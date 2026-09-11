@@ -1,0 +1,53 @@
+# Reverse proxy TLS satu-origin untuk DLabsOS (aktifkan call WebRTC di akses REMOTE).
+#
+# Masalah yang dipecahkan: getUserMedia/getDisplayMedia HANYA jalan di secure context
+# (HTTPS atau localhost). Akses remote via http://IP:port = insecure → call mati. Halaman
+# HTTPS pun tak boleh fetch daemon http:// (mixed content), sedangkan browser fetch p2pd
+# (:3040) & metricsd (:3030) LANGSUNG. Solusi: Caddy jadi SATU front TLS yang mem-proxy
+# app + daemon di bawah satu origin → secure context + tanpa mixed-content + tanpa CORS.
+#
+# Dijalankan lewat binary `frankenphp` (embed Caddy) sbg program supervisor `caddy`
+# (lihat supervisord.conf). Dipakai via overlay docker-compose.https.yml (opt-in) yang
+# mem-map port host ke :5443 & set daemon base RELATIF (/__p2pd, /__metricsd).
+#
+# TLS: `tls internal` = CA internal Caddy (self-signed). Untuk uji otomatis/mesin lain,
+# percayai CA-nya (root.crt Caddy) atau terima cert sekali; untuk verifikasi call cepat
+# tanpa cert, pakai tunnel port peer ke http://localhost (localhost = secure context juga).
+
+{
+	auto_https disable_redirects
+	# Semua sertifikat dari CA internal Caddy (cocok untuk IP/host tanpa domain publik).
+	local_certs
+	admin off
+	# Akses by-IP TAK mengirim SNI (RFC 6066: SNI hanya untuk hostname) → tanpa ini Caddy
+	# gagal memilih cert saat ClientHello kosong-SNI ('tlsv1 internal error'). default_sni
+	# memaksa pakai cert PUBLIC_HOST saat SNI absen. WAJIB untuk akses https by-IP.
+	default_sni {$PUBLIC_HOST:localhost}
+}
+
+# Alamat site = host akses (PUBLIC_HOST, bisa IP) supaya CA internal Caddy menerbitkan
+# sertifikat dgn SAN yang cocok — TANPA ini, akses by-IP gagal handshake (tlsv1 internal
+# error) karena cert catch-all tak punya SAN IP. Default localhost utk mode lokal.
+{$PUBLIC_HOST:localhost}:5443 {
+	tls internal
+
+	# Daemon P2P (p2pd) — strip prefix, teruskan ke daemon lokal. flush_interval -1 wajib
+	# supaya SSE /__p2pd/events tak di-buffer (streaming realtime).
+	handle_path /__p2pd/* {
+		reverse_proxy 127.0.0.1:3040 {
+			flush_interval -1
+		}
+	}
+
+	# Metrics daemon (metricsd) — SSE juga, flush langsung.
+	handle_path /__metricsd/* {
+		reverse_proxy 127.0.0.1:3030 {
+			flush_interval -1
+		}
+	}
+
+	# Sisanya = app Laravel (Octane FrankenPHP internal, tetap plain http di loopback).
+	handle {
+		reverse_proxy 127.0.0.1:5758
+	}
+}

@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1
+# Image "READY DEPLOY" (tahap 2 dari 3) — dependency ter-install sebagai LAYER
+# IMAGE SUNGGUHAN (bukan `--mount=type=cache` BuildKit — itu cache lokal builder
+# machine, TIDAK ikut ter-push/pull/save ke mesin lain). Tiga stage independen,
+# WAJIB di-build terpisah pakai --target lalu masing-masing di-tag (lihat
+# README.md untuk urutan lengkap):
+#
+#   docker build -t dlabsos-deps-assets:local  -f .deploy/docker/Dockerfile.deps --target assets-deps  .
+#   docker build -t dlabsos-deps-daemons:local -f .deploy/docker/Dockerfile.deps --target daemon-deps  .
+#   docker build -t dlabsos-deps:local         -f .deploy/docker/Dockerfile.deps --target deps         .
+#
+# `Dockerfile.desktop` (tahap 3, "update cepat") FROM ketiga tag ini, replace
+# source terbaru, lalu compile ulang INCREMENTAL — composer/npm/cargo/go semua
+# sudah punya vendor/node_modules/target/module-cache sebagai bagian filesystem
+# image, jadi tidak ada network fetch sama sekali di tahap 3 (kecuali lockfile
+# berubah).
+#
+# Ulangi build tahap ini HANYA kalau composer.lock / package-lock.json /
+# daemons/*/Cargo.lock atau go.sum / requirements.txt berubah (dependency baru).
+# Kalau cuma source code yang berubah, langsung ke tahap 3 (Dockerfile.desktop).
+
+ARG PHP_VERSION=8.4
+
+# ---------------------------------------------------------------------------
+# assets-deps -> dlabsos-deps-assets:local (node_modules sbg layer nyata)
+# ---------------------------------------------------------------------------
+FROM node:24-bookworm-slim AS assets-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+# Tanpa `COPY . .` / `npm run build` di sini — source & build ada di tahap 3.
+
+# ---------------------------------------------------------------------------
+# daemon-deps -> dlabsos-deps-daemons:local (cargo registry+target warm, go
+# module cache warm, venv python lengkap)
+# ---------------------------------------------------------------------------
+FROM dlabsos-builder:local AS daemon-deps
+WORKDIR /build
+
+# p2p (Rust): warm-up dependency graph pakai dummy src/main.rs — pola sama
+# persis dengan daemons/p2p/Dockerfile yang sudah ada di repo ini.
+COPY daemons/p2p/Cargo.toml daemons/p2p/Cargo.lock ./p2p/
+RUN mkdir -p p2p/src && echo 'fn main() {}' > p2p/src/main.rs
+RUN cd p2p && cargo build --profile dockertest --locked
+
+# metrics & dcode (Go): go mod download cukup — tujuan utama hindari
+# re-download dependency; GOCACHE build-object terisi natural saat build
+# sungguhan pertama di tahap 3.
+COPY daemons/metrics/go.mod daemons/metrics/go.sum ./metrics/
+RUN cd metrics && go mod download
+COPY daemons/dcode/go.mod daemons/dcode/go.sum ./dcode/
+RUN cd dcode && go mod download
+
+# ai-chat & dcode-agent (Python venv lengkap, bukan cuma pip cache)
+COPY daemons/ai-chat/requirements.txt ./ai-chat/
+RUN python3 -m venv /out/ai-chat/.venv \
+    && /out/ai-chat/.venv/bin/pip install --disable-pip-version-check -r ai-chat/requirements.txt
+COPY daemons/dcode-agent/requirements.txt ./dcode-agent/
+RUN python3 -m venv /out/dcode-agent/.venv \
+    && /out/dcode-agent/.venv/bin/pip install --disable-pip-version-check -r dcode-agent/requirements.txt
+
+# ---------------------------------------------------------------------------
+# deps -> dlabsos-deps:local (PHP runtime + composer vendor/, default target)
+# ---------------------------------------------------------------------------
+FROM dunglas/frankenphp:php${PHP_VERSION}-bookworm AS deps
+WORKDIR /app
+RUN install-php-extensions pdo_sqlite pcntl zip \
+    && apt-get update && apt-get install -y --no-install-recommends supervisor unzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+COPY composer.json composer.lock ./
+# packages/ WAJIB ikut sebelum install — ada dependency "path" lokal
+# (dlabs/dmarket-licensing-kit) yang di-resolve composer dari sini, bukan Packagist.
+COPY packages/ ./packages/
+RUN composer install --no-dev --no-interaction --prefer-dist --no-scripts
+# Tanpa --optimize-autoloader di sini: app/ belum ada (classmap generation tak
+# optimal). Optimasi ulang dijalankan di tahap 3 setelah source lengkap
+# ter-COPY (murah, tak perlu network apa pun karena vendor/ sudah lokal).
+# Tanpa `COPY . .` juga — full source ada di Dockerfile.desktop.

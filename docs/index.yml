@@ -1,0 +1,517 @@
+# Index mesin-terbaca untuk docs/. Satu baris per dokumen: apa isinya, bukan riwayatnya.
+# Wajib diperbarui setiap kali ada dokumen ditambah, dipindah, atau dihapus.
+# Ringkasan dibatasi satu kalimat dengan sengaja — kalau butuh lebih, baca dokumennya.
+version: 2
+
+root:
+  - path: README.md
+    title: "Dokumentasi — DLabsOS"
+    summary: "Index dokumentasi project. Mulai dari sini: peta folder, urutan baca untuk sesi baru, dan prinsip penulisan."
+  - path: ADR.md
+    title: "ADR — Keputusan Arsitektur DLabsOS"
+    summary: "Satu-satunya tempat keputusan arsitektur yang masih berlaku, berikut alasan dan alternatif yang ditolak."
+  - path: 00-naming-convention.md
+    title: "Konvensi Penamaan Dokumentasi"
+    summary: "Aturan penomoran folder/file (ordinal vs tanggal), skala dokumen, dan cara cek broken link."
+
+folders:
+  - path: 00-reference
+    purpose: "Struktur, skema, dan arsitektur project SAAT INI — ikut kode, bukan rencana."
+    files:
+      - path: 00-architecture.md
+        title: "Arsitektur"
+        summary: "Overview komponen (Laravel/FrankenPHP-Octane, SQLite, metricsd, aichatd, kernel P2P p2pd, Reverb, Nginx, Supervisor, MariaDB/PostgreSQL, Redis, PHP-FPM) + flow request +…"
+      - path: 05-branding.md
+        title: "Branding"
+        summary: "DLabsOS adalah nama brand produk (admin + workspace), server.test tetap hostname/domain teknis lokal — dua hal berbeda, jangan disamakan"
+      - path: 10-structure.md
+        title: "Struktur Folder & Konvensi Naming"
+        summary: "Tree folder repo + konvensi naming. Source daemon di daemons/{slug} (runtime go/python/rust), artefak build di storage/daemons/{slug}; tree di dokumen itu CONTOH, daftar…"
+      - path: 20-database.md
+        title: "Database Schema"
+        summary: "ERD + skema SQLite internal (projects flat, project_processes, settings, users) + tabel milik DWebEnv (workspaces berhierarki, dwebenv_workspace_project sbg link…"
+      - path: 30-runtime-paths.md
+        title: "Runtime Paths"
+        summary: "Lokasi file/binary yang dibaca-tulis app saat runtime (storage/nginx, /opt/homebrew, /etc/hosts, sudoers, port PHP-FPM)"
+      - path: 35-process-runner.md
+        title: "DRunner — Runner Proses"
+        summary: "drunnerd: satu daemon Go yang menjalankan & mengawasi semua daemon paket, menggantikan satu-plist-launchd-per-daemon"
+      - path: 40-feature-map.md
+        title: "Feature Map"
+        summary: "Trace per-fitur: route→controller→service→runtime"
+      - path: 50-workspace/00-desktop-kernel.md
+        title: "Desktop Kernel (Window Manager)"
+        summary: "Shell inti resources/js/kernel/desktop/ (+ komponen bersama resources/js/kernel/components/) — tabel file, theme, chrome window (ctx.window), Launchpad, keanggotaan dock (dock_hidden) & rail dua kolom, ikon desktop."
+      - path: 50-workspace/10-plugins.md
+        title: "Sistem Plugin"
+        summary: "Kontrak plugin (dock): tiap `main.js` **wajib** export `mount(container, ctx)` dan `unmount`"
+      - path: 50-workspace/20-widgets.md
+        title: "Sistem Widget (+ konvensi docs paket)"
+        summary: "Widget = surface desktop persisten (rail/overlay/window) jadi paket mandiri widgets/{Nama}/frontend + backend opsional widgets/{Nama} + daemon opsional…"
+      - path: 50-workspace/30-design-system.md
+        title: "Design System (@dlabsos/ui) + Arsitektur CSS"
+        summary: "TIGA lapis by penyokong tampilan: (1) NATIVE baseline — elemen HTML polos input/select/textarea/table/kbd/code/hr/range bergaya dari app.css @layer dlabsos-base tanpa…"
+      - path: 50-workspace/40-skins.md
+        title: "Sistem Skin / Tema Runtime"
+        summary: "Sumbu data-skin (tema kustom) ORTOGONAL dari mode light/dark (data-theme) — best practice Primer/Radix, skin BUKAN nilai keempat mode"
+      - path: 50-workspace/50-mcp-tools.md
+        title: "MCP Tools (Laravel sebagai MCP server)"
+        summary: "Asisten AI dapat 'tangan' untuk baca/operasikan desktop lewat tool MCP"
+      - path: 50-workspace/60-lock-onboarding.md
+        title: "Lock Screen (PIN) & Welcome Wizard"
+        summary: "Dua gerbang render layar penuh di Desktop.svelte (komponen kernel, bukan plugin): {#if !onboarded} WelcomeWizard {:else if locked} LockScreen {:else} desktop"
+      - path: 50-workspace/70-p2p/00-konsep-topologi.md
+        title: "Konsep & Topologi"
+        summary: "Model desentralisasi, peer=daemon (bukan browser), dial-by-key EndpointId, decentralized DB/CRDT konvergen + catch-up sync (dgn diagram mermaid), ringkasan transport…"
+      - path: 50-workspace/70-p2p/10-transport-api.md
+        title: "Transport & Referensi API"
+        summary: "Kontrak stabilitas, tabel empat pipa (mailbox/topic/doc/feed), tabel route substrat + ALPN (termasuk /config/nickname/refresh, /pins*, /docs/key, /blobs/pull + ALPN…"
+      - path: 50-workspace/70-p2p/20-contacts-directory.md
+        title: "Contacts & Directory"
+        summary: "ContactStore CRDT skema baru {nickname,enc_pubkey,enc_pubkey_sig,updated_at} — enc_pubkey terikat sig ed25519 pemilik (anti-MITM poisoning full-merge)"
+      - path: 50-workspace/70-p2p/30-doc-fabric.md
+        title: "Pipa doc() — Fabric Dokumen Generik"
+        summary: "DocStore KV flat-scalar CRDT-LWW, wire snapshot + catch-up sync, endpoint /docs/* (termasuk /docs/key, /docs/put_many, /docs/forget), SDK ctx.p2p.doc, invariant…"
+      - path: 50-workspace/70-p2p/40-mailbox.md
+        title: "Pipa mailbox() — Point-to-Point Generik"
+        summary: "Kontrak mailbox 1:1 ECDH X25519+ChaCha20+sig ed25519 (sender_enc_pubkey ikut ditandatangani), dua ALPN (dial langsung + relay store-and-forward), dedupe(app,id)…"
+      - path: 50-workspace/70-p2p/50-feed.md
+        title: "Pipa feed() — Append-Only Fork-Aware"
+        summary: "FeedEvent{app,feed_id,event_id=sha256,refs,seq,payload,sender,sig}, quarantine unknown-parent + deteksi fork simpan KEDUA cabang tak pilih canonical, FEED_SYNC…"
+      - path: 50-workspace/70-p2p/60-trust-resilience.md
+        title: "Ketahanan, Trust Model Kernel & NAT/Relay"
+        summary: "Jaminan kernel: atomic write disk, resync SSE anti-silent-drop, gating sync CRDT per-jenis, gating file blob masuk, gating signaling anti call-injection (is_known),…"
+      - path: 50-workspace/70-p2p/80-sentinel.md
+        title: "Colekan Sentinel — Perambatan Muatan Kebesaran"
+        summary: "Index folder: [`README.md`](README.md). Batas frame & jalur cadangannya:"
+      - path: 50-workspace/70-p2p/README.md
+        title: "Core Communication P2P — Index"
+        summary: "Index folder + diagram 'Batas kernel vs plugin' (Rust buta-domain, semantik chat/dmarket/dwallet 100% di plugin lewat SDK client.js/P2pService.php), peta dokumen,…"
+      - path: 50-workspace/80-svelte-legacy-reactivity.md
+        title: "Reaktivitas Store Runes di Komponen Svelte Legacy-Mode"
+        summary: "Komponen legacy-mode (export let/$:) yang mengonsumsi store runes: blok $: beku kalau store datang dari context/import (dep list compiler tak menyertakannya), store…"
+      - path: 50-workspace/README.md
+        title: "Workspace & Sistem Plugin — Index"
+        summary: "Index folder + Konsep (desktop environment Svelte island, window manager, dock) + Keputusan arsitektur (Svelte vs Vue/React, island vs Inertia, plugin modul mandiri,…"
+      - path: 60-licensing.md
+        title: "Licensing Engine (app/Licensing/)"
+        summary: "Mesin lisensi DLabsOS: canonical encoding, rantai kepercayaan (root → cert →"
+      - path: 70-docker-test-harness.md
+        title: "Harness Uji Docker (multi-peer)"
+        summary: "Harness empat peer (peer-a..peer-d) untuk fitur multi-instalasi: P2P/DChat, DMarket lintas-node, DWallet"
+  - path: 10-planning
+    purpose: "Rencana yang BELUM atau sedang dikerjakan. Fase yang sudah lulus tidak diceritakan di sini."
+    files:
+      - path: 20-backlog.md
+        title: "Backlog & Catatan Arah Jangka Panjang"
+        summary: "Item mentah belum jadi rencana detail — reshaping produk, plugin task/calendar, audit stub, dll"
+      - path: 30-p2p-mesh-fabric.md
+        title: "P2P sebagai Mesh Fabric (north-star)"
+        summary: "Reposisi lapisan P2P jadi substrate generik kernel (3 lapis) — generalisasi CRDT (DocumentStore + WireMsg::DocOp + ctx.p2p.doc), chat jadi profil, identity…"
+      - path: 45-p2p-global-directory-sync.md
+        title: "Direktori kontak global via CF KV + sinkronisasi swarm paralel"
+        summary: "Perilaku kode yang berjalan hari ini ada di `../00-reference/50-workspace/70-p2p/`"
+      - path: 50-dmarket/00-overview.md
+        title: "DMarket — Overview, Peran, dan Scope"
+        summary: "lisensi** — yang sudah dibangun. Sejak DMarket diputuskan jadi ekosistem jual-beli P2P yang juga menampung barang fisik, positioning menyeluruh"
+      - path: 50-dmarket/02-ecosystem-concept.md
+        title: "DMarket sebagai Ekosistem P2P — Konsep, Vertikal, dan Batas"
+        summary: "klaster: baca ini sebelum dokumen teknis mana pun, karena ia menentukan dokumen mana yang berlaku untuk pekerjaanmu"
+      - path: 50-dmarket/05-design-invariants.md
+        title: "Invariant Desain DMarket & Lisensi v1"
+        summary: "dengan invariant ini, implementasi yang salah — bukan dokumen yang dilonggarkan vertikal** dan tak boleh dilanggar vertikal marketplace"
+      - path: 50-dmarket/10-trust-chain.md
+        title: "Rantai Trust — Root Council, Operational Signer, Reseller, License"
+        summary: "mengikat **vertikal lisensi** dan **verified badge penjual** (`52-marketplace/20-verified-badge.md`)"
+      - path: 50-dmarket/15-threat-model.md
+        title: "Threat Model DMarket & Lisensi v1"
+        summary: "dan pembatasan kerusakan, **bukan** DRM keras terhadap owner device yang punya root shares dan operational/reseller private keys"
+      - path: 50-dmarket/32-market-catalog-and-discovery.md
+        title: "MarketStore, Katalog, Offer, dan Bootstrap Discovery"
+        summary: "TERIMPLEMENTASI (slice 6A): ProductDefinition/VendorOffer/CatalogVerifier/MarketStore/CatalogIngestPipeline + CLI catalog:publish-*, resolusi cert pra-pembelian,…"
+      - path: 50-dmarket/35-order-protocol.md
+        title: "Protokol Order P2P"
+        summary: "`32-market-catalog-and-discovery.md`. Pembayaran tetap manual; protokol ini membawa order, status, dan LicenseBundle"
+      - path: 50-dmarket/38-reputation-and-trust-graph.md
+        title: "Reputasi & Trust Graph — Pengganti Escrow di Jaringan Tanpa Perantara"
+        summary: "Reputasi ber-tanda tangan + web of trust: skor dihitung lokal per-node berbobot jarak sosial, dipakai vertikal marketplace dan boleh dipakai lisensi untuk menilai reseller."
+      - path: 50-dmarket/45-key-protection.md
+        title: "Proteksi Key: Machine-ID, Passphrase, Root Ceremony"
+        summary: "Envelope Argon2id + AEAD, machine-id lintas OS, hot key vault, root M-of-N ceremony, backup/restore/rotasi, distribusi pubkey signer via P2P"
+      - path: 50-dmarket/50-license/00-license-chain.md
+        title: "License Forest — Chain per Issuer & Skema Event"
+        summary: "Forest hash-chain per issuer content-addressed, public commitment vs private payload, skema IssuerEvent, sequence/counter, dan deteksi fork"
+      - path: 50-dmarket/50-license/10-replication-and-verification.md
+        title: "Replikasi & Verifikasi LicenseStore"
+        summary: "Validated append-only store, catch-up inventory, quarantine missing refs, authority forest governance, checkpoint/anti-rollback, verifier"
+      - path: 50-dmarket/50-license/20-reseller-delegation.md
+        title: "Delegasi Reseller — Cert, Kuota, Top-up, Revoke"
+        summary: "ResellerCert, kuota struktural + issue_counter, top-up signed, deteksi fork key hasil copy, revoke-cascade tiga tingkat"
+      - path: 50-dmarket/50-license/30-license-lifecycle.md
+        title: "Lifecycle Lisensi — Issue, Renew, Revoke, Migrate"
+        summary: "Alur penerbitan, perpanjangan subscription, pencabutan, dan migrasi device (reinstall/transfer) dengan idempotensi berbasis request_id"
+      - path: 50-dmarket/50-license/40-package-delivery.md
+        title: "Package Delivery — Signed Release & Supply Chain"
+        summary: "PackageRelease/PackageWithdrawal ditandatangani release signer terpisah, artifact hash/manifest hash, mirror & availability, install safety, batas source loader"
+      - path: 50-dmarket/50-license/50-runtime-enforcement.md
+        title: "Runtime Enforcement — ctx.license & Gating"
+        summary: "Verifier lokal murni PHP, ctx.license kernel, gating plugin/widget/core, restricted shell, trial mode, batas clock-tamper"
+      - path: 50-dmarket/50-license/README.md
+        title: "Vertikal Lisensi — Index"
+        summary: "Beda vertikal ini dgn marketplace (otoritas listing, distribusi katalog, ujung transaksi), urutan baca 6 dokumen, dan daftar dokumen kernel commerce yang dipakai"
+      - path: 50-dmarket/52-marketplace/00-listing-and-seller.md
+        title: "Listing & Identitas Penjual"
+        summary: "Listing barang fisik: self-signed merchant key penjual, tanpa cert DLabs; penyaringan ada di sisi penerima, bukan di titik terbit."
+      - path: 50-dmarket/52-marketplace/10-fulfillment-and-disputes.md
+        title: "Pemenuhan Pesanan Barang Fisik & Sengketa"
+        summary: "`../35-order-protocol.md` — dokumen ini hanya mendefinisikan yang **berbeda** untuk barang fisik"
+      - path: 50-dmarket/52-marketplace/20-verified-badge.md
+        title: "Verified Badge Penjual (Berbayar)"
+        summary: "SellerBadgeCert bermasa-berlaku root-signed, dijual lewat produk dmarket-verified-seller + order protocol + CertIssuanceCeremony yang SUDAH ADA (nol mekanisme baru),…"
+      - path: 50-dmarket/52-marketplace/README.md
+        title: "Vertikal Marketplace — Index"
+        summary: "Tabel beda dgn vertikal lisensi, apa yang TIDAK berbeda (privasi, append-only, fail-closed), dan urutan baca 3 dokumen"
+      - path: 50-dmarket/55-policy-and-operations.md
+        title: "Kebijakan Produk, Terms, Privasi, dan Operasi Bisnis"
+        summary: "internal, **bukan teks kontrak final atau nasihat hukum**. Terms/EULA/reseller agreement wajib direview profesional sebelum penjualan nyata"
+      - path: 50-dmarket/60-decision-register.md
+        title: "Decision Register, Default v1, dan Gate Operasional"
+        summary: "**Keputusan, alasan, dan default v1 tidak lagi di sini** — semuanya pindah ke `../../ADR.md` (§3 Lisensi & DMarket, termasuk tabel *Default v1*"
+      - path: 50-dmarket/70-next-steps.md
+        title: "Next Steps — Urutan Implementasi DMarket & Lisensi"
+        summary: "di `../../00-reference/60-licensing.md`; dokumen ini menyisakan fase yang **belum tuntas** beserta exit criteria-nya"
+      - path: 50-dmarket/README.md
+        title: "DMarket — Ekosistem Jual-Beli P2P DLabsOS — Index"
+        summary: "jadi **kernel commerce + dua vertikal**. Vertikal lisensi sebagian besar **sudah terimplementasi**; vertikal marketplace masih **murni desain**"
+      - path: 60-drunner.md
+        title: "DRunner — satu runner untuk semua proses DLabsOS"
+        summary: "Runner proses sudah berdiri dan menjalankan seluruh daemon paket"
+      - path: 70-dwallet/00-overview.md
+        title: "Overview, TrustNet, dan Scope"
+        summary: "DWallet adalah ledger fully-backed dalam network pool identity-known"
+      - path: 70-dwallet/05-design-invariants.md
+        title: "Invariant Desain DWallet v1"
+        summary: "Invariant binding wallet ke member, reserve/liability, holder authorization, canonicality, fee conservation, physical fee redemption, unit, key separation, dan fail-safe"
+      - path: 70-dwallet/10-identity-and-trust-net.md
+        title: "Identity dan TrustNet"
+        summary: "MemberRecord, MembershipCert, introducer endorsement, WalletBindingCert, dan TrustDirectory direplikasi seluruh pool sehingga setiap account dapat di-resolve ke…"
+      - path: 70-dwallet/12-wallet-creation.md
+        title: "Pembuatan Wallet DWallet"
+        summary: "Alur teknis: pilih pool/member, generate master-spend-recovery key lokal, encrypted bundle, registration request, endorsement, issuer validation, atomic…"
+      - path: 70-dwallet/15-threat-model.md
+        title: "Threat Model DWallet v1"
+        summary: "mapping member↔wallet dan integrity TrustDirectory; reserve lot/allocation/custody evidence"
+      - path: 70-dwallet/20-trust-architecture.md
+        title: "TrustNet, Role, Certificate, dan Key Separation"
+        summary: "Rantai trust TransactionIntent→WalletBinding→MembershipCert→introducer/issuer→PoolGenesis→DLabs Root CA"
+      - path: 70-dwallet/25-physical-verification.md
+        title: "Reserve, Assay, Custody, dan Allocation"
+        summary: "AssetSpec+fineness_ppm+fine_milligram, ReserveLotAttestation, global ReserveAllocation, MintAuthorization, reserve/liability checkpoint, migrasi vault dual-attestation"
+      - path: 70-dwallet/28-pool-boundary.md
+        title: "Batas Pool"
+        summary: "Pool adalah satu TrustDirectory+issuer sequencer+asset spec+liability domain"
+      - path: 70-dwallet/30-asset-chain-schema.md
+        title: "PoolLedger — Canonical Event Log"
+        summary: "Pola signed append-only chain tetap dipakai, tetapi tidak “replika persis LicenseChain”. Ledger aset membutuhkan holder authorization, supply accounting"
+      - path: 70-dwallet/32-wallet-mechanism.md
+        title: "Wallet Account, Recovery, dan Balance Proof"
+        summary: "Komponen wallet setelah activation, multi-wallet per member, master/spend/recovery/device key, guardian-member recovery"
+      - path: 70-dwallet/35-transaction-protocol.md
+        title: "Protokol Transaksi Intra-pool"
+        summary: "Draft --> Signed: member signs exact intent Signed --> Validating: delivered to issuer"
+      - path: 70-dwallet/40-network-and-issuer-fees.md
+        title: "Biaya DWallet — Gram-Native ke DLabs, Fiat Cuma Tampilan"
+        summary: "Fee DLabs default asset_credit (fine_mg atomic, role asset_network_fee)"
+      - path: 70-dwallet/45-cross-pool-exchange.md
+        title: "Exchange Lintas-pool"
+        summary: "`28-pool-boundary.md` dan `48-rate-discovery.md`"
+      - path: 70-dwallet/47-pool-exchange-store.md
+        title: "SettlementStore Global"
+        summary: "Immutable proposal/lock/approval/commit/abort per custody network, counterpart member references, checkpoint, dan key recovery"
+      - path: 70-dwallet/48-rate-discovery.md
+        title: "Quote dan Haircut Lintas-pool"
+        summary: "Same-spec memakai 1:1 fine mass; DLabs settlement fee, destination fee, dan haircut explicit di signed quote; tidak ada market-rate tersembunyi"
+      - path: 70-dwallet/50-redemption.md
+        title: "Redemption Holder dan Fee DLabs"
+        summary: "Network/settlement fee DLabs default sudah lunas sebagai `fine_mg` credit atomic di block transaksi (mode `asset_credit`, lihat"
+      - path: 70-dwallet/55-governance-recovery-operations.md
+        title: "TrustNet Governance, Recovery, dan Operasi"
+        summary: "Member/profile/device recovery, guardian quorum, succession/pewarisan (SuccessionDirective + pool succession policy), issuer fork/successor + prosedur ForkResolution…"
+      - path: 70-dwallet/60-open-questions.md
+        title: "Decision Register dan Gate Operasional"
+        summary: "Decision register lengkap (termasuk recovery/guardian, succession, fee deterministik, ForkResolution, klaim→bar, threshold cost-recovery)"
+      - path: 70-dwallet/62-arsitektur-implementasi.md
+        title: "Arsitektur Implementasi DWallet"
+        summary: "protokolnya**; dokumen ini menjawab **di mana kodenya hidup, proses apa yang sebelum satu baris kode DWallet pun ada — supaya keputusan-keputusan ini"
+      - path: 70-dwallet/65-ui-mockups/00-shared/00-flow-map.md
+        title: "Flow Map — Peta State Machine Lintas Semua Mockup"
+        summary: "Peta alur lintas-peran: mengumpulkan state yang sudah didefinisikan dokumen teknis ke satu tempat, tanpa memperkenalkan state baru."
+      - path: 70-dwallet/65-ui-mockups/00-shared/10-unit-display-toggle.md
+        title: "Komponen Bersama — Toggle Tampilan Gram ↔ Fiat"
+        summary: "`../../40-network-and-issuer-fees.md`. Ini **komponen bersama**, bukan halaman berdiri sendiri — sama seperti"
+      - path: 70-dwallet/65-ui-mockups/00-shared/20-incident-banner.md
+        title: "Komponen Bersama — Banner Incident & Suspension"
+        summary: "`../../15-threat-model.md`, `../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/00-shared/README.md
+        title: "Shared — Komponen & Referensi Lintas-Role"
+        summary: "Folder ini menampung artefak mockup yang **bukan milik satu role** — dipakai ulang lintas layar. Sesuai prinsip \"satu fakta satu rumah\", isinya tidak"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/00-membership-join.md
+        title: "Mockup — Gabung Komunitas (sebelum Wallet)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../10-identity-and-trust-net.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/10-wallet-creation.md
+        title: "Mockup — Buat Wallet (Onboarding)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../12-wallet-creation.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/100-recovery-request.md
+        title: "Mockup — Ajukan Recovery (Sisi Pemohon)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../32-wallet-mechanism.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/110-direct-fee-payment.md
+        title: "Mockup — Bayar Fee Langsung ke DLabs (`fiat_direct`, OPSIONAL)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../40-network-and-issuer-fees.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/120-topup-buy.md
+        title: "Mockup — Beli Topup dari DLabs (Sisi Member)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../40-network-and-issuer-fees.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/20-dashboard.md
+        title: "Mockup — Dashboard Wallet"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../32-wallet-mechanism.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/30-directory-browse.md
+        title: "Mockup — Browse Directory Komunitas"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../10-identity-and-trust-net.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/40-add-wallet.md
+        title: "Mockup — Tambah Wallet Baru"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../12-wallet-creation.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/50-pool-detail-root-ca.md
+        title: "Mockup — Detail Pool & Verifikasi Root CA"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../20-trust-architecture.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/60-transfer-compose.md
+        title: "Mockup — Susun Transfer (Pilih Penerima)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../35-transaction-protocol.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/65-transfer-fee-sign.md
+        title: "Mockup — Rincian Fee & Tanda Tangan Transfer"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../40-network-and-issuer-fees.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/70-transfer-states.md
+        title: "Mockup — State Transfer (Queued & Rejected)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../35-transaction-protocol.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/75-transaction-receipt.md
+        title: "Mockup — Receipt & Proof Transaksi"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../32-wallet-mechanism.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/80-exchange.md
+        title: "Mockup — Exchange Lintas Pool"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../45-cross-pool-exchange.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/85-exchange-states.md
+        title: "Mockup — State Exchange (Expired & Aborted)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../45-cross-pool-exchange.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/90-redemption.md
+        title: "Mockup — Redemption Fisik & Fiat (Sisi Holder)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../50-redemption.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/00-holder/README.md
+        title: "Holder — Mockup Wallet Member Biasa"
+        summary: "konsep, bukan spec final.** Semua layar di folder ini dibayangkan sebagai satu **window plugin DWallet** di personal workspace DLabsOS (rute `/`), mengikuti"
+      - path: 70-dwallet/65-ui-mockups/10-member/10-introducer/00-endorse-member.md
+        title: "Mockup — Endorse Calon Member (Sisi Introducer)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../10-identity-and-trust-net.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/10-introducer/README.md
+        title: "Introducer — Member yang Menjamin Calon Baru"
+        summary: "Layar introducer — mengesahkan member baru. Aksinya terjadi di dalam app member yang sama, bukan console terpisah."
+      - path: 70-dwallet/65-ui-mockups/10-member/20-guardian/00-approve-recovery.md
+        title: "Mockup — Konfirmasi Recovery (Sisi Guardian)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/20-guardian/README.md
+        title: "Guardian — Member yang Mengonfirmasi Recovery"
+        summary: "Layar guardian — menyetujui recovery. Aksinya terjadi di dalam app member yang sama, bukan console terpisah."
+      - path: 70-dwallet/65-ui-mockups/10-member/30-beneficiary/00-succession-claim.md
+        title: "Mockup — Klaim Suksesi (Sisi Beneficiary)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/10-member/30-beneficiary/README.md
+        title: "Beneficiary — Penerima Suksesi (Warisan Aset)"
+        summary: "Layar beneficiary — mengajukan klaim suksesi. Aksinya terjadi di dalam app member yang sama, bukan console terpisah."
+      - path: 70-dwallet/65-ui-mockups/10-member/README.md
+        title: "Tier Member — Individu End-User"
+        summary: "Tingkat paling bawah trust network: **individu** yang mengendalikan wallet-nya sendiri. Semua surface di tier ini adalah **wallet app DLabsOS** (bukan console"
+      - path: 70-dwallet/65-ui-mockups/20-pool/00-governance-root/00-proposal-create.md
+        title: "Mockup — Ajukan Proposal Governance"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/00-governance-root/10-proposal-review-quorum.md
+        title: "Mockup — Review Period & Approval Kuorum"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/00-governance-root/20-genesis-prep-submit.md
+        title: "Mockup — Persiapan & Submit Genesis Pool"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/00-governance-root/30-fork-resolution.md
+        title: "Mockup — Fork Resolution (Adjudikasi Fork Issuer)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/00-governance-root/40-member-suspension.md
+        title: "Mockup — Suspend & Reinstate Member/Wallet"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/00-governance-root/50-succession-adjudication.md
+        title: "Mockup — Adjudikasi Suksesi (Jalur B)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/00-governance-root/60-reissue-request.md
+        title: "Mockup — Minta Reissue Cert Manual"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/00-governance-root/README.md
+        title: "Governance Root — Mockup Console Multisig Founder"
+        summary: "konsep, bukan spec final.** Semua layar di folder ini dibayangkan sebagai **console elevated** — window terpisah dari plugin holder biasa, dipakai"
+      - path: 70-dwallet/65-ui-mockups/20-pool/10-issuer/00-account-binding-open.md
+        title: "Mockup — Account Binding & Open (Sisi Issuer)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../12-wallet-creation.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/10-issuer/10-mint-authorization.md
+        title: "Mockup — Mint Authorization (Sisi Issuer)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../25-physical-verification.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/10-issuer/20-ledger-sequencer.md
+        title: "Mockup — Ledger Sequencer (Sisi Issuer)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../35-transaction-protocol.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/10-issuer/30-transfer-finalize.md
+        title: "Mockup — Transfer Finalize (Sisi Issuer)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../35-transaction-protocol.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/10-issuer/40-redemption-validate.md
+        title: "Mockup — Redemption Validate (Sisi Issuer)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../50-redemption.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/10-issuer/50-fee-billing-console.md
+        title: "Mockup — Fee Billing Console (Sisi Issuer)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../40-network-and-issuer-fees.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/10-issuer/60-issuer-winddown.md
+        title: "Mockup — Issuer Wind-down & Outage (Sisi Issuer)"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/10-issuer/README.md
+        title: "Issuer / Sequencer — Console Operator Pool"
+        summary: "konsep, bukan spec final.** Semua layar di folder ini dibayangkan sebagai **console operator elevated** (bukan window holder biasa), state machine"
+      - path: 70-dwallet/65-ui-mockups/20-pool/20-allocation-authority/00-reserve-allocation.md
+        title: "Mockup — Reserve Allocation"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../25-physical-verification.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/20-allocation-authority/README.md
+        title: "Allocation Authority — Mockup Console Alokasi Reserve"
+        summary: "konsep, bukan spec final.** State machine mint: `../../00-shared/00-flow-map.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/30-membership-operator/00-membership-review-issue.md
+        title: "Mockup — Review & Terbitkan Membership"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../10-identity-and-trust-net.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/30-membership-operator/README.md
+        title: "Membership Operator — Mockup Console Keanggotaan"
+        summary: "konsep, bukan spec final.** State machine membership: `../../00-shared/00-flow-map.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/40-custodian/00-lot-attestation.md
+        title: "Mockup — Lot Attestation"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../25-physical-verification.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/40-custodian/10-custody-transfer.md
+        title: "Mockup — Custody Transfer"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../25-physical-verification.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/40-custodian/20-inventory-audit-response.md
+        title: "Mockup — Inventory & Respons Audit Fisik"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../25-physical-verification.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/40-custodian/30-redemption-fulfillment.md
+        title: "Mockup — Redemption Fulfillment"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../50-redemption.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/40-custodian/README.md
+        title: "Custodian — Mockup Portal Custody Fisik"
+        summary: "`../../../25-physical-verification.md`. Custodian adalah **pemegang logam fisik dan dokumen kanonis** — brankas, bar"
+      - path: 70-dwallet/65-ui-mockups/20-pool/50-assayer/00-assay-report.md
+        title: "Mockup — Assay Report"
+        summary: "`../../00-shared/00-flow-map.md`. Rujukan: `../../../25-physical-verification.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/50-assayer/README.md
+        title: "Assayer — Mockup Portal Assay"
+        summary: "`../../../25-physical-verification.md`. Assayer adalah role yang **mengukur dan menandatangani massa + kemurnian logam**"
+      - path: 70-dwallet/65-ui-mockups/20-pool/60-auditor/00-reserve-monitoring.md
+        title: "Mockup — Reserve Monitoring (Proof-of-Reserve)"
+        summary: "`../../../25-physical-verification.md`, `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/60-auditor/10-noc-dashboard.md
+        title: "Mockup — NOC Dashboard (Monitoring Agregat)"
+        summary: "`../../../55-governance-recovery-operations.md`, `../../../20-trust-architecture.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/60-auditor/20-reconciliation.md
+        title: "Mockup — Rekonsiliasi (Migrasi Vault & Korroborasi Fork)"
+        summary: "`../../../25-physical-verification.md`, `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/60-auditor/30-physical-audit.md
+        title: "Mockup — Audit Fisik Vault"
+        summary: "`../../../20-trust-architecture.md`, `../../../55-governance-recovery-operations.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/60-auditor/40-disaster-recovery.md
+        title: "Mockup — Disaster Recovery"
+        summary: "`../../../55-governance-recovery-operations.md`, `../../../25-physical-verification.md`"
+      - path: 70-dwallet/65-ui-mockups/20-pool/60-auditor/README.md
+        title: "Auditor/Monitor — Mockup Rekonsiliasi & Audit Fisik Independen"
+        summary: "konsep, bukan spec final.** Semua layar di folder ini dibayangkan sebagai satu **console operasional DWallet** (bukan wallet member biasa) di personal"
+      - path: 70-dwallet/65-ui-mockups/20-pool/README.md
+        title: "Tier Pool — Koperasi/Komunitas"
+        summary: "Tingkat menengah: **pool** yang menjalankan ledger, reserve fisik, dan keanggotaan. Kebanyakan surface di tier ini adalah **console operator** (role"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/00-root-ca/00-genesis-signing.md
+        title: "Mockup — Signing Ceremony Genesis (Root CA)"
+        summary: "`../../00-shared/00-flow-map.md` (titik masuk sebelum `active`). Rujukan:"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/00-root-ca/10-cert-lifecycle.md
+        title: "Mockup — Cert Lifecycle & Sertifikasi Signer (Root CA)"
+        summary: "`../../00-shared/00-flow-map.md`. `../../../20-trust-architecture.md`"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/00-root-ca/README.md
+        title: "Root CA — Mockup Ceremony Multisig Dingin DLabs"
+        summary: "konsep, bukan spec final.** Semua layar di folder ini dibayangkan sebagai **ceremony console cold** — dijalankan jarang, dari lingkungan terisolasi"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/10-settlement-operator/00-settlement-console.md
+        title: "Mockup — Settlement Operator Console"
+        summary: "`../../00-shared/00-flow-map.md`. `../../../45-cross-pool-exchange.md`"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/10-settlement-operator/README.md
+        title: "Settlement Operator — Mockup Console Finalisasi Exchange"
+        summary: "konsep, bukan spec final.** Layar di folder ini dibayangkan sebagai **console operasional online** milik signer settlement DLabs (key hot, machine-bound"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/20-billing/00-fee-policy-publish.md
+        title: "Mockup — Publikasi & Versioning `DlabsFeePolicy`"
+        summary: "`../../00-shared/00-flow-map.md`. `../../../40-network-and-issuer-fees.md`"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/20-billing/10-fee-income.md
+        title: "Mockup — Income Fee Gram-Native (Sisi DLabs)"
+        summary: "`../../00-shared/00-flow-map.md`. `../../../40-network-and-issuer-fees.md`"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/20-billing/20-fiat-invoice.md
+        title: "Mockup — Fiat Invoice (Sisi DLabs Penerbit)"
+        summary: "`../../00-shared/00-flow-map.md`. `../../../40-network-and-issuer-fees.md`"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/20-billing/30-topup-provider.md
+        title: "Mockup — Topup Provider (Sisi DLabs)"
+        summary: "`../../00-shared/00-flow-map.md`. `../../../40-network-and-issuer-fees.md`"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/20-billing/README.md
+        title: "Billing — Mockup Console Fee & Fiat Operasional DLabs"
+        summary: "Layar billing DLabs sebagai console back-office. Konsep, bukan spec final."
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/30-renewal-signer/00-renewal-dashboard.md
+        title: "Mockup — Renewal Dashboard (Operational Signer)"
+        summary: "`../../00-shared/00-flow-map.md`. `../../../20-trust-architecture.md`"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/30-renewal-signer/README.md
+        title: "Renewal Signer — Mockup Dashboard Auto-Renewal"
+        summary: "konsep, bukan spec final.** Layar di folder ini dibayangkan sebagai **console operasional online** milik operational renewal signer (key hot, machine-bound"
+      - path: 70-dwallet/65-ui-mockups/30-dlabs/README.md
+        title: "Tier DLabs — Network Operator"
+        summary: "Tingkat paling atas: **DLabs** sebagai operator network — pengesah tunggal dan pihak yang dipercaya lintas-pool. Semua role di sini berupa **console operator**"
+      - path: 70-dwallet/65-ui-mockups/README.md
+        title: "DWallet — Mockup UI/UX (ASCII), Disusun per-Role — Index"
+        summary: "Peta 3 tier organisasi (member→pool→dlabs) + shared, tabel tier/role, konteks platform (judul window per role), cara baca lewat flow-map dan README per folder"
+      - path: 70-dwallet/70-next-steps.md
+        title: "Roadmap — Urutan Implementasi dengan Exit Criteria"
+        summary: "`62-arsitektur-implementasi.md`. Gate operasional: `60-open-questions.md`"
+      - path: 70-dwallet/README.md
+        title: "DWallet — Index"
+        summary: "Yang sudah ada kodenya: canonical encoding + domain separation, tujuh belas"
+      - path: 80-dlotte/00-overview.md
+        title: "Overview dan Scope"
+        summary: "DLotte hanya mengakomodir grup, status putaran, dan eksekusi transfer"
+      - path: 80-dlotte/10-group-and-mode.md
+        title: "Grup, Keanggotaan, dan Mode"
+        summary: "LotteGroup, keanggotaan wajib subset satu pool DWallet, satu asset_spec_id tetap per grup, mode_label (fixed/random/lelang) murni metadata bukan logika, collector_policy…"
+      - path: 80-dlotte/20-round-lifecycle.md
+        title: "Lifecycle Putaran"
+        summary: "LotteRound state machine Created→Collecting→ReadyToRelease→WinnerAgreed→Released→Closed"
+      - path: 80-dlotte/30-deposit-and-custody.md
+        title: "Setoran dan Model Custody"
+        summary: "Setoran = transfer intra-pool biasa ke wallet collector"
+      - path: 80-dlotte/40-payout-and-partner-redemption.md
+        title: "Pencairan ke Pemenang dan Handoff Redemption"
+        summary: "Rilis pot = satu transfer intra-pool collector→pemenang"
+      - path: 80-dlotte/50-open-questions.md
+        title: "Open Questions dan Next Steps"
+        summary: "Decision register, default prototype (no rilis parsial), gate G1 (dependency DWallet) dan G2 (struktur plugin), risiko residu, dan next steps"
+      - path: 80-dlotte/README.md
+        title: "DLotte — Index"
+        summary: "9 keputusan inti dan urutan baca 5 dokumen konsep"
+  - path: 20-research
+    purpose: "Catatan riset point-in-time. Bahan pertimbangan, bukan keputusan — keputusan ada di ADR.md."
+    files:
+      - path: 20260819-ahu-engine-sinkronisasi-existing.md
+        title: "Observasi: perangkat sinkronisasi AHU yang sudah berjalan"
+        summary: "permanen, dan **bukan keputusan arsitektur**. Ini bahan mentah untuk merancang DMigrasi (`../plugins/DMigrasi/docs/README.md`)"
+  - path: 30-sessions
+    purpose: "Dokumen operasional evergreen untuk memulai sesi kerja."
+    files:
+      - path: 10-session-context.md
+        title: "Konteks Sesi"
+        summary: "Hal operasional yang belum ada tempatnya di reference/ — .env koneksi DB project, log path supervisor, riwayat setup install.sh"
+# Dokumen kasus & peta project TIDAK didaftarkan di sini — batasnya ADR-501:
+#   .dlabs/dmigrasi/            fakta lingkungan satu domain
+#   storage/dmigrasi/{project}/ peta satu project migrasi
+#   plugins/*/README.md         detail paket (katalog = filesystem, bukan docs)
+#   plugins/*/docs/             dokumen & registri uji yang ikut paketnya

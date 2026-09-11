@@ -1,0 +1,38 @@
+async function request(apiBase, path, options = {}) {
+    const res = await fetch(`${apiBase}${path}`, {
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(options.headers || {}) },
+        ...options,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+        throw new Error(data?.message || `Request gagal (${res.status})`);
+    }
+    return data;
+}
+
+export function createApi(apiBase) {
+    return {
+        getItems: () => request(apiBase, '/items'),
+
+        install: async (file) => {
+            const formData = new FormData();
+            formData.append('package', file);
+            // Jangan set Content-Type — biar browser isi boundary multipart.
+            const res = await fetch(`${apiBase}/install`, { method: 'POST', headers: { Accept: 'application/json' }, body: formData });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) {
+                throw new Error(data?.message || `Install gagal (${res.status})`);
+            }
+            return data;
+        },
+
+        uninstall: ({ type, slug, purge = false }) =>
+            request(apiBase, '/uninstall', { method: 'POST', body: JSON.stringify({ type, slug, purge }) }),
+
+        rebuildStatus: () => request(apiBase, '/rebuild/status'),
+
+        getMcp: () => request(apiBase, '/mcp'),
+
+        updateMcp: (payload) => request(apiBase, '/mcp', { method: 'PUT', body: JSON.stringify(payload) }),
+    };
+}

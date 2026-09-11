@@ -1,0 +1,24 @@
+{
+    "slug": "p2p",
+    "name": "DLabsOS Core P2P",
+    "version": "0.1.0",
+    "kind": "core",
+    "description": "Kernel P2P (iroh) — fabric generik buta-domain: lima pipa (mailbox 1:1, topic pubsub, doc CRDT-LWW, feed append-only, stream terowongan byte berpagar). Tak tahu semantik plugin. Bawaan kernel, selalu hidup, tak bisa di-uninstall.",
+    "daemon": {
+        "name": "p2p",
+        "runtime": "rust",
+        "build": [
+            "cargo build --release",
+            "cp target/release/p2pd {RUNTIME}/p2pd"
+        ],
+        "ready": "{RUNTIME}/p2pd",
+        "program": [
+            "{RUNTIME}/p2pd",
+            "--addr", "127.0.0.1:{PORT}",
+            "--identity", "{RUNTIME}/identity.key",
+            "--config", "{RUNTIME}/config.json"
+        ],
+        "health": "http://127.0.0.1:{PORT}/healthz",
+        "port": 3040
+    }
+}

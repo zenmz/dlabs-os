@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.dlabs.server-test-queue</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/opt/php@8.5/bin/php</string>
+        <string>/Users/dlabs/projects/server.test/artisan</string>
+        <string>queue:work</string>
+        <string>database</string>
+        <string>--queue=default</string>
+        <string>--tries=1</string>
+        <string>--sleep=1</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/dlabs/projects/server.test</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/dlabs/projects/server.test/storage/logs/launchd-server-test-queue.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/dlabs/projects/server.test/storage/logs/launchd-server-test-queue-error.log</string>
+</dict>
+</plist>

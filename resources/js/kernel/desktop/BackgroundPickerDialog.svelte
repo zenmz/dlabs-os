@@ -1,0 +1,194 @@
+<script>
+    import { Modal, Button, Input } from '@dlabsos/ui';
+    import { setBackground, resetBackground } from './backgroundStore.js';
+
+    export let onClose = () => {};
+
+    let query = '';
+    let results = [];
+    let loading = false;
+    let error = null;
+    let searched = false;
+
+    async function search() {
+        const q = query.trim();
+        if (!q) return;
+        loading = true;
+        error = null;
+        searched = true;
+        try {
+            const res = await fetch(`/api/unsplash/search?q=${encodeURIComponent(q)}`);
+            if (!res.ok) {
+                const body = await res.json().catch(() => null);
+                throw new Error(body?.message ?? `Gagal mencari (HTTP ${res.status})`);
+            }
+            const data = await res.json();
+            results = data.results ?? [];
+        } catch (err) {
+            error = err.message;
+            results = [];
+        } finally {
+            loading = false;
+        }
+    }
+
+    function onSubmit(event) {
+        event.preventDefault();
+        search();
+    }
+
+    function choose(photo) {
+        setBackground({
+            full: photo.full,
+            photographer: photo.photographer,
+            photographer_url: photo.photographer_url,
+            download_location: photo.download_location,
+        });
+        onClose();
+    }
+
+    function useDefault() {
+        resetBackground();
+        onClose();
+    }
+</script>
+
+<Modal bare shadow={false} draggable={false} label="Ubah background" on:backdrop={onClose}>
+    <div class="bg-picker">
+        <div class="bg-picker-header">
+            <h2>Ubah Background</h2>
+            <Button variant="ghost" size="sm" on:click={onClose}>✕</Button>
+        </div>
+
+        <form class="bg-picker-search" on:submit={onSubmit}>
+            <div class="bg-picker-search-field">
+                <Input
+                    placeholder="Cari foto di Unsplash… (mis. kota futuristik, gunung, luar angkasa)"
+                    bind:value={query}
+                />
+            </div>
+            <Button variant="primary" type="submit" disabled={loading || !query.trim()}>Cari</Button>
+            <Button on:click={useDefault}>Pakai default</Button>
+        </form>
+
+        <div class="bg-picker-body">
+            {#if loading}
+                <p class="bg-picker-status">Mencari…</p>
+            {:else if error}
+                <p class="bg-picker-status bg-picker-error">{error}</p>
+            {:else if searched && results.length === 0}
+                <p class="bg-picker-status">Tidak ada hasil.</p>
+            {:else if results.length > 0}
+                <div class="bg-picker-grid">
+                    {#each results as photo (photo.id)}
+                        <button
+                            class="bg-picker-item"
+                            style="background-color:{photo.color}"
+                            on:click={() => choose(photo)}
+                            title={photo.description ?? 'Pakai foto ini'}
+                        >
+                            <img src={photo.thumb} alt={photo.description ?? ''} loading="lazy" />
+                            <span class="bg-picker-credit">{photo.photographer}</span>
+                        </button>
+                    {/each}
+                </div>
+            {:else}
+                <p class="bg-picker-status">Ketik kata kunci lalu tekan Cari.</p>
+            {/if}
+        </div>
+    </div>
+</Modal>
+
+<style>
+    .bg-picker {
+        width: min(42rem, 92vw);
+        max-height: 80vh;
+        display: flex;
+        flex-direction: column;
+        border-radius: var(--dlabsos-radius-xl);
+        border: 1px solid var(--dlabsos-surface-border);
+        background: var(--dlabsos-surface);
+        backdrop-filter: blur(4px) saturate(180%);
+        box-shadow: 0 24px 48px -12px rgb(30 41 59 / 0.4);
+        overflow: hidden;
+    }
+
+    .bg-picker-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.9rem 1.1rem 0.6rem;
+    }
+
+    .bg-picker-header h2 {
+        margin: 0;
+        font-size: 0.95rem;
+        font-weight: 600;
+        color: var(--dlabsos-text);
+    }
+
+    .bg-picker-search {
+        display: flex;
+        gap: 0.5rem;
+        padding: 0 1.1rem 0.9rem;
+        align-items: center;
+    }
+
+    .bg-picker-search-field {
+        flex: 1;
+    }
+
+    .bg-picker-body {
+        overflow-y: auto;
+        padding: 0 1.1rem 1.1rem;
+    }
+
+    .bg-picker-status {
+        margin: 1.5rem 0;
+        text-align: center;
+        font-size: 0.8rem;
+        color: var(--dlabsos-text-muted);
+    }
+
+    .bg-picker-error {
+        color: var(--dlabsos-danger);
+    }
+
+    .bg-picker-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 0.6rem;
+    }
+
+    .bg-picker-item {
+        position: relative;
+        aspect-ratio: 4 / 3;
+        border: none;
+        border-radius: var(--dlabsos-radius-md);
+        overflow: hidden;
+        cursor: pointer;
+        padding: 0;
+    }
+
+    .bg-picker-item img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+
+    .bg-picker-credit {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        padding: 0.2rem 0.4rem;
+        font-size: 0.6rem;
+        color: #fff;
+        background: linear-gradient(0deg, rgb(0 0 0 / 0.55), transparent);
+        text-align: left;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+</style>

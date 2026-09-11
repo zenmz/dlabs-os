@@ -1,0 +1,167 @@
+# Compose deploy multi-peer DLabsOS (promosi dari .dlabs/docker/, 2026-07-31 —
+# konsep 3-image builder→deps→desktop sudah terbukti di harness uji, sekarang jadi
+# tooling resmi project buat menjalankan >1 instance DLabsOS sekaligus, dipakai baik
+# untuk uji P2P/DChat multi-peer maupun deploy nyata ke homelab/VPS). Peer-a/b/c/d
+# di Docker, plus HOST LOKAL (daemon p2p native, lihat docs/00-reference/50-workspace/
+# 70-p2p/) bisa jadi node tambahan. Lihat docker/README.md untuk detail.
+#
+# WAJIB tiga tahap build sebelum compose up (lihat README.md untuk penjelasan
+# lengkap pipeline builder → deps "ready deploy" → desktop "update cepat"):
+#   1) docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
+#   2) docker build -t dlabsos-deps-assets:local  -f .deploy/docker/Dockerfile.deps --target assets-deps  .
+#      docker build -t dlabsos-deps-daemons:local -f .deploy/docker/Dockerfile.deps --target daemon-deps  .
+#      docker build -t dlabsos-deps:local         -f .deploy/docker/Dockerfile.deps --target deps         .
+#   3) docker compose -f docker-compose.yml build
+# Lalu: docker compose -f docker-compose.yml up
+#
+# Iterasi harian (ganti kode lalu tes ulang): ULANGI HANYA langkah 3. Langkah 1
+# cukup sekali; langkah 2 cukup diulang kalau composer.lock/package-lock.json/
+# Cargo.lock/go.sum/requirements.txt berubah (dependency baru).
+#
+# Browser: peer-a → http://localhost:15758, peer-b → http://localhost:15759
+# (keduanya `localhost`, jadi secure context — camera/mic call jalan, lihat README).
+#
+# Akses REMOTE (mis. container jalan di homelab, browser di mesin lain): set
+# PUBLIC_HOST ke IP host Docker-nya SEBELUM `up`, mis.
+#   PUBLIC_HOST=192.168.112.105 docker --context homelab compose -f docker-compose.yml up -d
+# Wajib — tanpa ini P2P_DAEMON_BASE_PUBLIC tetap 127.0.0.1 (browser fetch daemon P2P
+# LANGSUNG, bukan lewat Laravel, ke alamat sendiri yang kosong, bukan ke host Docker).
+# Call kamera/mic/voice TAK jalan lewat rute http-direct remote ini (bukan secure context,
+# plain HTTP non-localhost) — cukup buat uji messaging/status online. Untuk CALL lewat akses
+# remote, tumpuk overlay HTTPS satu-origin (secure context): tambahkan
+#   -f docker-compose.https.yml
+# lalu buka https://${PUBLIC_HOST}:15443 dst (lihat docker-compose.https.yml).
+
+x-desktop-build: &desktop-build
+  context: .
+  dockerfile: Dockerfile
+
+x-desktop-common: &desktop-common
+  image: dlabsos:latest
+  restart: unless-stopped
+
+# Ambang ghost-pruning kontak (liveness) — SENGAJA lewat env, bukan config.json:
+# `P2pService::writeDaemonConfig()` menulis ULANG config.json dengan tepat empat kunci,
+# jadi apa pun yang ditaruh di sana akan terhapus diam-diam tiap boot `p2p:listen`.
+# Kosong = pakai default konservatif daemon (TTL 24 jam, grace 6 jam, streak 3, hide on).
+# Untuk MEMBUKTIKAN pruning dalam hitungan menit (bukan sehari):
+#   P2P_LIVENESS_TTL_MS=120000 P2P_LIVENESS_GRACE_MS=120000 P2P_LIVENESS_FAIL_STREAK=2 \
+#     docker compose up -d
+# Kill switch tanpa redeploy binary: P2P_LIVENESS_HIDE=0 (bukti tetap dikumpulkan,
+# tak ada yang disembunyikan).
+x-liveness-env: &liveness-env
+  P2P_LIVENESS_TTL_MS: ${P2P_LIVENESS_TTL_MS:-}
+  P2P_LIVENESS_GRACE_MS: ${P2P_LIVENESS_GRACE_MS:-}
+  P2P_LIVENESS_FAIL_STREAK: ${P2P_LIVENESS_FAIL_STREAK:-}
+  P2P_LIVENESS_HIDE: ${P2P_LIVENESS_HIDE:-}
+
+services:
+  peer-a:
+    <<: *desktop-common
+    build: *desktop-build
+    # network_mode:host DICOBA lalu DIBATALKAN (lihat git log) — di Docker Desktop
+    # macOS, VM Linux internal punya network namespace sendiri; host mode di situ
+    # TIDAK ter-forward ke localhost Mac tanpa fitur beta "Enable host networking"
+    # (Settings > Resources > Network) aktif — tanpa itu container jadi tak bisa
+    # diakses browser sama sekali. Balik ke bridge+ports: (selalu jalan di semua
+    # setup Docker Desktop) + sysctl matikan IPv6 (lihat catatan di bawah).
+    ports:
+      - "15758:5758"
+      - "13040:3040"
+      - "13030:3030"
+    sysctls:
+      # iroh pkarr/relay discovery salah pilih AAAA duluan lalu gagal ("Network is
+      # unreachable") di bridge network default Docker (tak ada rute IPv6) — matikan
+      # IPv6 di stack container supaya resolver hanya kembalikan A record (IPv4).
+      - net.ipv6.conf.all.disable_ipv6=1
+    environment:
+      <<: *liveness-env
+      APP_URL: http://${PUBLIC_HOST:-localhost}:15758
+      # P2P_DAEMON_BASE SENGAJA tidak di-set — default config/p2p.php sudah pas
+      # (127.0.0.1:3040, port di DALAM container, dipakai Laravel sendiri via Http::).
+      # P2P_DAEMON_BASE_PUBLIC beda: itu yang dikirim ke BROWSER (fetch langsung ke
+      # daemon, bukan lewat Laravel) — wajib alamat yang BENAR-BENAR dijangkau browser
+      # (host-mapped port; PUBLIC_HOST override utk akses remote, lihat catatan atas).
+      P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13040
+      P2P_ALLOW_ORIGIN: http://localhost:15758,http://127.0.0.1:15758,http://${PUBLIC_HOST:-127.0.0.1}:15758
+      # Base metricsd utk browser (widget System Monitor) — port host per-peer, sama
+      # pola P2P_DAEMON_BASE_PUBLIC. Origin CORS-nya reuse P2P_ALLOW_ORIGIN di daemon.
+      METRICS_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13030
+      # Satu pool presence dgn host lokal — WAJIB seragam supaya node lintas-jaringan
+      # (host macOS ↔ container homelab) saling temu (mDNS tak lintas jaringan). Container
+      # fresh default ke presence.dlabs.id; override ke self-host yang sama dgn host lokal.
+      P2P_PRESENCE_URL: ${P2P_PRESENCE_URL:-http://dietnyaman.co.id:8084}
+    volumes:
+      - peer-a-db:/app/database
+      - peer-a-storage:/app/storage
+
+  peer-b:
+    # Sengaja tanpa `build:` — image sama persis dgn peer-a (tag dlabsos:latest),
+    # `docker compose build` cukup sekali (lewat peer-a), peer-b tinggal pakai tag-nya.
+    <<: *desktop-common
+    ports:
+      - "15759:5758"
+      - "13041:3040"
+      - "13031:3030"
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=1
+    environment:
+      <<: *liveness-env
+      APP_URL: http://${PUBLIC_HOST:-localhost}:15759
+      P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13041
+      P2P_ALLOW_ORIGIN: http://localhost:15759,http://127.0.0.1:15759,http://${PUBLIC_HOST:-127.0.0.1}:15759
+      METRICS_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13031
+      P2P_PRESENCE_URL: ${P2P_PRESENCE_URL:-http://dietnyaman.co.id:8084}
+    volumes:
+      - peer-b-db:/app/database
+      - peer-b-storage:/app/storage
+
+  peer-c:
+    # Peer ketiga (uji topologi 3-node + lintas-jaringan). Image sama (tag dlabsos:latest).
+    <<: *desktop-common
+    ports:
+      - "15760:5758"
+      - "13042:3040"
+      - "13032:3030"
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=1
+    environment:
+      <<: *liveness-env
+      APP_URL: http://${PUBLIC_HOST:-localhost}:15760
+      P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13042
+      P2P_ALLOW_ORIGIN: http://localhost:15760,http://127.0.0.1:15760,http://${PUBLIC_HOST:-127.0.0.1}:15760
+      METRICS_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13032
+      P2P_PRESENCE_URL: ${P2P_PRESENCE_URL:-http://dietnyaman.co.id:8084}
+    volumes:
+      - peer-c-db:/app/database
+      - peer-c-storage:/app/storage
+
+  peer-d:
+    # Peer keempat (uji 4-node: grup 3-4 anggota + byte file offline pull). Image sama.
+    <<: *desktop-common
+    ports:
+      - "15761:5758"
+      - "13043:3040"
+      - "13033:3030"
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=1
+    environment:
+      <<: *liveness-env
+      APP_URL: http://${PUBLIC_HOST:-localhost}:15761
+      P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13043
+      P2P_ALLOW_ORIGIN: http://localhost:15761,http://127.0.0.1:15761,http://${PUBLIC_HOST:-127.0.0.1}:15761
+      METRICS_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13033
+      P2P_PRESENCE_URL: ${P2P_PRESENCE_URL:-http://dietnyaman.co.id:8084}
+    volumes:
+      - peer-d-db:/app/database
+      - peer-d-storage:/app/storage
+
+volumes:
+  peer-a-db:
+  peer-a-storage:
+  peer-b-db:
+  peer-b-storage:
+  peer-c-db:
+  peer-c-storage:
+  peer-d-db:
+  peer-d-storage:

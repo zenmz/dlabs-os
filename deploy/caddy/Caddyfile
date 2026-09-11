@@ -1,0 +1,67 @@
+# Caddyfile project — SALINAN vendor/laravel/octane/src/Commands/stubs/Caddyfile
+# dengan SATU tambahan: directive `bind` di blok site.
+#
+# Kenapa perlu: `octane:start --host=127.0.0.1` TIDAK berpengaruh untuk server frankenphp.
+# Octane menyusun alamat site-nya sendiri sebagai "http://:$port" tanpa host (lihat
+# StartFrankenPhpCommand::handle()), jadi Caddy bind ke SEMUA interface — workspace ini
+# (yang berisi terminal PTY, file explorer, dan aksi git) sebenarnya terbuka di LAN, dan
+# yang menahannya cuma Application Firewall macOS. `bind` mengubah alamat listener TANPA
+# menyentuh host matching, jadi http://server.test:5758 tetap dilayani seperti biasa —
+# beda dari mengganti site address jadi http://127.0.0.1:5758, yang justru akan menolak
+# Host `server.test`.
+#
+# Buka ke jaringan HANYA kalau memang perlu (mis. uji lintas-mesin): set OCTANE_BIND_HOST
+# di blok EnvironmentVariables deploy/launchd/com.dlabs.server-test.plist lalu
+# `deploy/service.sh restart`. Tanpa env itu, default-nya localhost.
+#
+# Dipakai lewat argumen `--caddyfile=` di plist. Karena ini salinan, rekonsiliasi isinya
+# dengan stub upstream tiap kali laravel/octane di-upgrade.
+
+{
+	{$CADDY_GLOBAL_OPTIONS}
+
+	admin {$CADDY_SERVER_ADMIN_HOST}:{$CADDY_SERVER_ADMIN_PORT}
+
+	frankenphp {
+		worker {
+			file "{$APP_PUBLIC_PATH}/frankenphp-worker.php"
+			{$CADDY_SERVER_WORKER_DIRECTIVE}
+			{$CADDY_SERVER_WATCH_DIRECTIVES}
+		}
+	}
+}
+
+{$CADDY_EXTRA_CONFIG}
+
+{$CADDY_SERVER_SERVER_NAME} {
+	bind {$OCTANE_BIND_HOST:127.0.0.1}
+
+	log {
+		level {$CADDY_SERVER_LOG_LEVEL}
+
+		# Redact the authorization query parameter that can be set by Mercure...
+		format filter {
+			wrap {$CADDY_SERVER_LOGGER}
+			fields {
+				uri query {
+					replace authorization REDACTED
+				}
+			}
+		}
+	}
+
+	route {
+		root * "{$APP_PUBLIC_PATH}"
+		encode zstd br gzip
+
+		# Mercure configuration is injected here...
+		{$CADDY_SERVER_EXTRA_DIRECTIVES}
+
+		php_server {
+			index frankenphp-worker.php
+			try_files {path} frankenphp-worker.php
+			# Required for the public/storage/ directory...
+			resolve_root_symlink
+		}
+	}
+}

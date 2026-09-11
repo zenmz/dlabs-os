@@ -1,0 +1,10 @@
+#!/bin/sh
+# Unit CEREWET: menghasilkan log cepat, supaya rotasi bisa dibuktikan dalam
+# hitungan detik alih-alih menunggu berjam-jam. Panjang barisnya sengaja tetap
+# supaya ukuran yang dituntut skrip bisa dihitung, bukan ditebak.
+i=0
+while :; do
+  i=$((i + 1))
+  echo "cerewet $i ------------------------------------------------------------"
+  sleep 0.05
+done

@@ -1,0 +1,200 @@
+// Map key icon semantik (disimpan di manifest.json plugin / dipakai widget) ke
+// komponen Lucide — satu sumber kebenaran biar icon dock & widget konsisten,
+// bukan campuran emoji lintas platform. Key baru: tambahkan di sini + di
+// manifest.json plugin terkait.
+import Database from '@lucide/svelte/icons/database';
+import Globe from '@lucide/svelte/icons/globe';
+import Puzzle from '@lucide/svelte/icons/puzzle';
+import Server from '@lucide/svelte/icons/server';
+import HardDrive from '@lucide/svelte/icons/hard-drive';
+import MemoryStick from '@lucide/svelte/icons/memory-stick';
+import AppWindow from '@lucide/svelte/icons/app-window';
+import Settings from '@lucide/svelte/icons/settings';
+import Palette from '@lucide/svelte/icons/palette';
+import Bot from '@lucide/svelte/icons/bot';
+import DollarSign from '@lucide/svelte/icons/dollar-sign';
+import Gauge from '@lucide/svelte/icons/gauge';
+import History from '@lucide/svelte/icons/history';
+import Brain from '@lucide/svelte/icons/brain';
+import Drama from '@lucide/svelte/icons/drama';
+import Plus from '@lucide/svelte/icons/plus';
+import ChevronDown from '@lucide/svelte/icons/chevron-down';
+import ChevronRight from '@lucide/svelte/icons/chevron-right';
+import MessageCircle from '@lucide/svelte/icons/message-circle';
+import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+import User from '@lucide/svelte/icons/user';
+import Lock from '@lucide/svelte/icons/lock';
+import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+import Copy from '@lucide/svelte/icons/copy';
+import X from '@lucide/svelte/icons/x';
+import Video from '@lucide/svelte/icons/video';
+import VideoOff from '@lucide/svelte/icons/video-off';
+import Mic from '@lucide/svelte/icons/mic';
+import MicOff from '@lucide/svelte/icons/mic-off';
+import Play from '@lucide/svelte/icons/play';
+import Pause from '@lucide/svelte/icons/pause';
+import Trash2 from '@lucide/svelte/icons/trash-2';
+import Phone from '@lucide/svelte/icons/phone';
+import MonitorUp from '@lucide/svelte/icons/monitor-up';
+import File from '@lucide/svelte/icons/file';
+import Loader from '@lucide/svelte/icons/loader';
+import Paperclip from '@lucide/svelte/icons/paperclip';
+import Send from '@lucide/svelte/icons/send';
+import WifiOff from '@lucide/svelte/icons/wifi-off';
+import Wifi from '@lucide/svelte/icons/wifi';
+import Network from '@lucide/svelte/icons/network';
+import Radar from '@lucide/svelte/icons/radar';
+import MessageSquare from '@lucide/svelte/icons/message-square';
+import PhoneOff from '@lucide/svelte/icons/phone-off';
+import Check from '@lucide/svelte/icons/check';
+import CheckCheck from '@lucide/svelte/icons/check-check';
+import Clock from '@lucide/svelte/icons/clock';
+import CircleAlert from '@lucide/svelte/icons/circle-alert';
+import RotateCw from '@lucide/svelte/icons/rotate-cw';
+import Users from '@lucide/svelte/icons/users';
+import UserPlus from '@lucide/svelte/icons/user-plus';
+import UserMinus from '@lucide/svelte/icons/user-minus';
+import Smile from '@lucide/svelte/icons/smile';
+import Pencil from '@lucide/svelte/icons/pencil';
+import Search from '@lucide/svelte/icons/search';
+import Pin from '@lucide/svelte/icons/pin';
+import PinOff from '@lucide/svelte/icons/pin-off';
+import BellOff from '@lucide/svelte/icons/bell-off';
+import Archive from '@lucide/svelte/icons/archive';
+import GripHorizontal from '@lucide/svelte/icons/grip-horizontal';
+import MoreHorizontal from '@lucide/svelte/icons/more-horizontal';
+import Share2 from '@lucide/svelte/icons/share-2';
+import SquarePen from '@lucide/svelte/icons/square-pen';
+import Star from '@lucide/svelte/icons/star';
+import Heart from '@lucide/svelte/icons/heart';
+import Download from '@lucide/svelte/icons/download';
+import KeyRound from '@lucide/svelte/icons/key-round';
+import ShieldCheck from '@lucide/svelte/icons/shield-check';
+import ShieldBan from '@lucide/svelte/icons/shield-ban';
+import PaintBucket from '@lucide/svelte/icons/paint-bucket';
+import BellRing from '@lucide/svelte/icons/bell-ring';
+import CircleHelp from '@lucide/svelte/icons/circle-help';
+import Store from '@lucide/svelte/icons/store';
+import Compass from '@lucide/svelte/icons/compass';
+import LayoutGrid from '@lucide/svelte/icons/layout-grid';
+import Code from '@lucide/svelte/icons/code';
+import ListPlus from '@lucide/svelte/icons/list-plus';
+import Scale from '@lucide/svelte/icons/scale';
+import Package from '@lucide/svelte/icons/package';
+import Mailbox from '@lucide/svelte/icons/mailbox';
+import Wallet from '@lucide/svelte/icons/wallet';
+import House from '@lucide/svelte/icons/house';
+import Upload from '@lucide/svelte/icons/upload';
+import Handshake from '@lucide/svelte/icons/handshake';
+import QrCode from '@lucide/svelte/icons/qr-code';
+import ListChecks from '@lucide/svelte/icons/list-checks';
+import Inbox from '@lucide/svelte/icons/inbox';
+import FolderPlus from '@lucide/svelte/icons/folder-plus';
+import CalendarCheck from '@lucide/svelte/icons/calendar-check';
+// Dipakai item footer window (ctx.window.setStatus merujuk ikon DENGAN NAMA lewat
+// registry ini, bukan dengan mengoper komponen).
+import CircleX from '@lucide/svelte/icons/circle-x';
+import CircleCheck from '@lucide/svelte/icons/circle-check';
+import GitBranch from '@lucide/svelte/icons/git-branch';
+
+export const ICONS = {
+    'circle-x': CircleX,
+    'circle-check': CircleCheck,
+    'git-branch': GitBranch,
+    database: Database,
+    globe: Globe,
+    puzzle: Puzzle,
+    server: Server,
+    'hard-drive': HardDrive,
+    'memory-stick': MemoryStick,
+    'app-window': AppWindow,
+    settings: Settings,
+    palette: Palette,
+    bot: Bot,
+    'dollar-sign': DollarSign,
+    gauge: Gauge,
+    history: History,
+    brain: Brain,
+    drama: Drama,
+    plus: Plus,
+    'chevron-down': ChevronDown,
+    'chevron-right': ChevronRight,
+    'chevron-left': ChevronLeft,
+    'message-circle': MessageCircle,
+    'sliders-horizontal': SlidersHorizontal,
+    user: User,
+    lock: Lock,
+    copy: Copy,
+    x: X,
+    video: Video,
+    'video-off': VideoOff,
+    mic: Mic,
+    'mic-off': MicOff,
+    play: Play,
+    pause: Pause,
+    'trash-2': Trash2,
+    phone: Phone,
+    'monitor-up': MonitorUp,
+    file: File,
+    loader: Loader,
+    paperclip: Paperclip,
+    send: Send,
+    'wifi-off': WifiOff,
+    wifi: Wifi,
+    network: Network,
+    radar: Radar,
+    'message-square': MessageSquare,
+    'phone-off': PhoneOff,
+    check: Check,
+    'check-check': CheckCheck,
+    clock: Clock,
+    'circle-alert': CircleAlert,
+    'rotate-cw': RotateCw,
+    users: Users,
+    'user-plus': UserPlus,
+    'user-minus': UserMinus,
+    smile: Smile,
+    pencil: Pencil,
+    search: Search,
+    pin: Pin,
+    'pin-off': PinOff,
+    'bell-off': BellOff,
+    archive: Archive,
+    'grip-horizontal': GripHorizontal,
+    'more-horizontal': MoreHorizontal,
+    'share-2': Share2,
+    'square-pen': SquarePen,
+    star: Star,
+    heart: Heart,
+    download: Download,
+    'key-round': KeyRound,
+    'shield-check': ShieldCheck,
+    'shield-ban': ShieldBan,
+    'paint-bucket': PaintBucket,
+    'bell-ring': BellRing,
+    'circle-help': CircleHelp,
+    store: Store,
+    compass: Compass,
+    'layout-grid': LayoutGrid,
+    'list-plus': ListPlus,
+    scale: Scale,
+    package: Package,
+    mailbox: Mailbox,
+    wallet: Wallet,
+    house: House,
+    upload: Upload,
+    handshake: Handshake,
+    'qr-code': QrCode,
+    'list-checks': ListChecks,
+    inbox: Inbox,
+    'folder-plus': FolderPlus,
+    'calendar-check': CalendarCheck,
+    // Dipakai manifest DCode — sebelum ini tak ada di peta, jadi diam-diam
+    // jatuh ke AppWindow (nyaris tak kelihatan di dock 22px, mencolok di
+    // grid Launchpad 30px).
+    code: Code,
+};
+
+export function resolveIcon(key) {
+    return ICONS[key] ?? AppWindow;
+}

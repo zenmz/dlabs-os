@@ -1,0 +1,4 @@
+#!/bin/sh
+# Unit BUNTU: hidup terus, tapi berhenti menjawab. Inilah kegagalan yang tak
+# bisa dilihat launchd sama sekali — prosesnya ada, jadi dari luar ia sehat.
+exec python3 "$(dirname "$0")/buntu.py"

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Unit yang selalu gagal seketika.
+echo "runtuh: keluar dengan kode 1"
+exit 1

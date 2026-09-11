@@ -1,0 +1,74 @@
+{
+    "slug": "metrics",
+    "name": "System Metrics",
+    "version": "1.0.0",
+    "compat": {
+        "min_kernel": "1.2.0"
+    },
+    "description": "Kartu rail CPU/Storage/Memory + window System Monitor (CPU per-core, RAM, Storage). Data dari daemon metricsd via SSE.",
+    "backend": "Metrics",
+    "surfaces": [
+        {
+            "id": "cpu",
+            "kind": "rail",
+            "order": 1,
+            "grid": {
+                "colSpan": 6,
+                "rowSpan": 2
+            }
+        },
+        {
+            "id": "storage",
+            "kind": "rail",
+            "order": 2,
+            "grid": {
+                "colSpan": 6,
+                "rowSpan": 4
+            }
+        },
+        {
+            "id": "memory",
+            "kind": "rail",
+            "order": 3,
+            "grid": {
+                "colSpan": 6,
+                "rowSpan": 4
+            }
+        },
+        {
+            "id": "system-monitor",
+            "kind": "window",
+            "title": "System Monitor",
+            "width": 460,
+            "height": 680
+        }
+    ],
+    "daemon": {
+        "name": "metricsd",
+        "runtime": "go",
+        "build": [
+            "go build -ldflags=\"-s -w\" -o {RUNTIME}/metricsd ."
+        ],
+        "ready": "{RUNTIME}/metricsd",
+        "program": [
+            "{RUNTIME}/metricsd",
+            "-addr",
+            "127.0.0.1:{PORT}",
+            "-interval",
+            "1s",
+            "-history",
+            "120",
+            "-db",
+            "{RUNTIME}/metrics.sqlite",
+            "-persist-interval",
+            "15s",
+            "-retention",
+            "168h",
+            "-mount",
+            "/"
+        ],
+        "health": "http://127.0.0.1:{PORT}/healthz",
+        "port": 3030
+    },
+    "protected": true
+}

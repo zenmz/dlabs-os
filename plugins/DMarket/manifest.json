@@ -1,0 +1,15 @@
+{
+    "slug": "dmarket",
+    "name": "DMarket",
+    "backend": "DMarket",
+    "compat": {
+        "min_kernel": "1.2.0"
+    },
+    "version": "0.1.0",
+    "description": "Storefront DMarket untuk peran Buyer — beli & aktifkan lisensi (ajukan order, lapor pembayaran, lihat lisensi aktif device ini), pasang paket/rilis yang sudah dibeli, serta vertikal Barang antar peer lewat P2P. Peran operator/penerbit ada di plugin terpisah.",
+    "icon": "store",
+    "category": "marketplace",
+    "width": 1040,
+    "height": 680,
+    "protected": true
+}

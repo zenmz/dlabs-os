@@ -1,0 +1,6 @@
+#!/bin/sh
+# Unit BANDEL: SIGTERM ditangkap lalu diabaikan. Ia hanya bisa dihentikan
+# SIGKILL — yang memaksa runner membuktikan bahwa eskalasinya benar-benar ada,
+# bukan menggantung menunggu proses yang tak akan pernah keluar sendiri.
+trap 'echo "bandel: TERM diabaikan"' TERM
+while :; do sleep 1 & wait $!; done

@@ -1,0 +1,6 @@
+# Konteks build p2pd = manifest + src saja. Tanpa ini `target/` (7 GB+ sesudah beberapa
+# build release) ikut dikirim ke daemon Docker — lewat SSH ke VPS itu berarti menunggu
+# puluhan menit untuk sesuatu yang tak pernah dipakai Dockerfile. Pelajaran yang sama
+# pernah dibayar mahal di `.dockerignore` root (artefak php-source-loader).
+target/
+presence-worker/node_modules/

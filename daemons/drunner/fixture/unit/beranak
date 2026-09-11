@@ -1,0 +1,10 @@
+#!/bin/sh
+# Unit BERANAK: meniru bentuk yang benar-benar ada di repo ini — manifest
+# ai-chat menjalankan /bin/sh -c "…; exec …" dan proses per-project DWebEnv
+# dibungkus /bin/zsh -lc. Induknya keluar rapi saat TERM TANPA membunuh
+# anaknya, jadi kalau runner cuma menembak PID induk, anaknya tetap hidup
+# memegang sumber daya dan spawn berikutnya gagal.
+sh -c 'while :; do sleep 3600 & wait $!; done # DRUNNER_ANAK_PENANDA' &
+echo "beranak: anak pid $!"
+trap 'echo "beranak: induk keluar, anak SENGAJA dibiarkan"; exit 0' TERM
+while :; do sleep 1 & wait $!; done

@@ -1,0 +1,62 @@
+{
+    "canonical_vectors": {
+        "empty_object": {
+            "payload": [],
+            "canonical": "[]",
+            "sha256_hex": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "simple": {
+            "payload": {
+                "b": 2,
+                "a": 1
+            },
+            "canonical": "{\"a\":1,\"b\":2}",
+            "sha256_hex": "43258cff783fe7036d8a43033f830adfc60ec037382473548ac742b888292777"
+        },
+        "nested_with_null": {
+            "payload": {
+                "z": null,
+                "a": {
+                    "y": 1,
+                    "x": [
+                        3,
+                        1,
+                        2
+                    ]
+                }
+            },
+            "canonical": "{\"a\":{\"x\":[3,1,2],\"y\":1},\"z\":null}",
+            "sha256_hex": "daed9ae20c54f899010a14f7a9fd36c357b7a81105c8ab910815afff7fe16702"
+        },
+        "unicode_string": {
+            "payload": {
+                "name": "Léon Ω"
+            },
+            "canonical": "{\"name\":\"Léon Ω\"}",
+            "sha256_hex": "a58f2c364c16deb00bf958bb4f4dd65bf9f452a2513ccaf43c5fb9633f1d29d1"
+        },
+        "bool_and_int": {
+            "payload": {
+                "ok": true,
+                "n": -5
+            },
+            "canonical": "{\"n\":-5,\"ok\":true}",
+            "sha256_hex": "5f4e693d4ddca42eab6cecb87b1071e3595734fa51974f245bbe30501cda22ca"
+        }
+    },
+    "sign_vector": {
+        "seed_hex": "4242424242424242424242424242424242424242424242424242424242424242",
+        "public_key_hex": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+        "object_type": "golden-object",
+        "payload": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "cert_id": "golden-cert-1",
+            "holder_pubkey": "2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+            "not_before": 1700000000,
+            "not_after": 1800000000
+        },
+        "signing_bytes_hex": "444c4142534f532d444d41524b45542d563100676f6c64656e2d6f626a6563740038306238646338656436383735393735666538626438313336343066616166386363643139616635643630666266663334353732656665653133666666363939",
+        "signature_hex": "877d1c5c9d09314ad7755fa79ef6698e772faa11e61991a4f41d2bdbb7e89443af39db502991df4cc7bf6ca3429bae0f64e491a13ebe14b943aa1b3cecc6ca04"
+    }
+}

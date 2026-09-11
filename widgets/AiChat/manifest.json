@@ -1,0 +1,48 @@
+{
+    "slug": "ai-chat",
+    "name": "AI Chat",
+    "version": "1.0.0",
+    "compat": {
+        "min_kernel": "1.2.0"
+    },
+    "description": "Panel chat AI mengambang (Claude Code CLI) di tengah-bawah desktop. Backend: widgets/AiChat (route api/ai-chat/*, tabel ai_chat_sessions).",
+    "backend": "AiChat",
+    "apiBase": "/api/ai-chat",
+    "surfaces": [
+        {
+            "id": "panel",
+            "kind": "overlay",
+            "order": 1,
+            "grid": {
+                "colSpan": 10,
+                "rowSpan": 6,
+                "minColSpan": 5,
+                "minRowSpan": 3
+            }
+        }
+    ],
+    "daemon": {
+        "name": "aichatd",
+        "runtime": "python",
+        "build": [
+            "python3 -m venv {RUNTIME}/.venv",
+            "{RUNTIME}/.venv/bin/pip install --quiet --disable-pip-version-check -r requirements.txt"
+        ],
+        "ready": "{RUNTIME}/.venv/bin/uvicorn",
+        "program": [
+            "/bin/sh",
+            "-c",
+            "rm -f {SOCKET}; exec {RUNTIME}/.venv/bin/uvicorn main:app --uds {SOCKET} --workers 1 --no-access-log"
+        ],
+        "cwd": "{SOURCE}",
+        "env": {
+            "LARAVEL_ROOT": "{ROOT}"
+        },
+        "socket": "{RUNTIME}/aichatd.sock",
+        "health": {
+            "type": "unix",
+            "path": "{SOCKET}"
+        }
+    },
+    "protected": true
+}

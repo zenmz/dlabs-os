@@ -1,0 +1,88 @@
+*.log
+.DS_Store
+/bin/
+# Artefak build & runtime daemon (binary, venv, socket, sqlite) — di-generate DaemonManager,
+# per-mesin. Source daemon tracked di dalam paketnya ({paket}/daemon/{slug}/) atau di
+# daemons/{slug}/ untuk daemon core; ini hasil buildnya (tidak).
+/storage/daemons/
+# Transisi: artefak daemon di lokasi LAMA (sebelum pindah ke storage/daemons/). Masih ditulis
+# daemon Supervisor lama sampai swap ke launchd tuntas — jangan sampai ter-commit. Boleh dihapus
+# setelah `supervisorctl stop metricsd aichatd` + swap ke `php artisan daemon:sync`.
+/storage/metrics.sqlite
+/storage/metrics.sqlite-shm
+/storage/metrics.sqlite-wal
+/storage/aichatd.sock
+# Snapshot backup DB (dibuat sebelum migrasi/fase besar) — per-mesin, bukan artefak repo.
+/storage/backups/
+# KeyVault DMarket (app/Licensing/KeyVault) — envelope/attempts-tracker berisi ciphertext +
+# metadata sensitif, per-mesin, tidak boleh ter-commit sama sekali.
+/storage/licensing/
+.playwright-mcp/
+/*.png
+.env
+.env.backup
+.env.production
+.phpactor.json
+.phpunit.result.cache
+/.codex
+/.cursor/
+/.idea
+/.nova
+/.phpunit.cache
+/.vscode
+/.zed
+/auth.json
+/node_modules
+/public/build
+/public/fonts-manifest.dev.json
+/public/hot
+/public/storage
+/storage/*.key
+/storage/nginx/
+/storage/pail
+/storage/supervisor/
+/vendor
+_ide_helper.php
+Homestead.json
+Homestead.yaml
+Thumbs.db
+
+# Data runtime Caddy (autosave.json, instance.uuid, locks) — dibuat frankenphp saat jalan.
+# SENGAJA `/caddy`, bukan `**/caddy`: pola lama ikut menelan deploy/caddy/Caddyfile yang
+# justru config in-repo (dipakai `--caddyfile=` di plist launchd).
+/caddy
+frankenphp
+frankenphp-worker.php
+
+# FrankenPHP binary (diunduh octane:install, bukan source)
+/frankenphp
+
+
+.dlabs/webos-rnd
+
+# Simpanan rollback milik daemon DMigrasi, ditulis tiap `apply`. Riwayat mapping yang
+# sesungguhnya adalah git atas berkas YAML-nya sendiri — yang ini akan mengotori tree
+# tiap kali seseorang menekan Apply di panel.
+/storage/dmigrasi/*/versions/
+
+# Zip handover dokumen kasus AHU — dibungkus dari folder yang SUDAH tracked di sebelahnya,
+# jadi ia turunan murni. Kalau ikut ter-commit, ia basi diam-diam begitu dokumennya
+# disunting dan git tak bisa men-diff-nya. Buat saat mau mengirim, jangan disimpan:
+#   cd .dlabs/dmigrasi/ahu && zip -rq 70-yayasan-handover-$(date +%F).zip 70-yayasan -x '*.DS_Store'
+/.dlabs/dmigrasi/ahu/*.zip
+
+# ── paket custom ────────────────────────────────────────────────────────────────
+# Tiap paket custom punya repo sendiri di org dlabs-os dan di-clone LANGSUNG jadi
+# folder paket di sini (ADR-013), jadi git core tak boleh ikut melacaknya. Paket
+# bawaan — yang bertanda `"protected": true` — tetap tracked karena ia dikirim
+# bersama core dan jadi jalur pemulihan.
+/plugins/*
+!/plugins/DSystem/
+!/plugins/DKit/
+!/plugins/DMarket*/
+
+# Kerja-kasus & kredensial klien tidak pernah tinggal di repo kode (ADR-015);
+# rumahnya repo kerja-kasus privat.
+/.dlabs/
+/storage/dmigrasi/
+/storage/dmigrasi-worker/

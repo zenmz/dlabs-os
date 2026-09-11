@@ -1,0 +1,9 @@
+{
+    "kind": "theme",
+    "slug": "mickey",
+    "name": "Mickey",
+    "version": "1.0.0",
+    "description": "Nuansa Mickey Mouse — merah ceria & kuning sarung tangan.",
+    "author": "DLabs",
+    "swatch": ["#E52521", "#FFCC00", "#1a1a1a"]
+}

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.dlabs.server-test.runner</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/dlabs/projects/server.test/storage/daemons/drunner/drunnerd</string>
+        <string>serve</string>
+        <string>--root</string>
+        <string>/Users/dlabs/projects/server.test</string>
+        <string>--addr</string>
+        <string>127.0.0.1:3034</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/dlabs/projects/server.test</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!--
+      KeepAlive di sini POLOS (selalu), berbeda dari plist per-daemon yang
+      memakai dict {Crashed: true, SuccessfulExit: false}.
+
+      Sebabnya: yang di bawah runner ini adalah seluruh daemon DLabsOS. Kalau
+      runner keluar dengan kode 0 — mis. seseorang mengirim SIGTERM — plist
+      bergaya SuccessfulExit:false TIDAK akan membangkitkannya, dan mesin
+      tertinggal tanpa pengawas tanpa satu pun tanda. Menghentikan runner
+      dilakukan lewat `launchctl bootout gui/$(id -u)/com.dlabs.server-test.runner`,
+      yang memang tidak dilawan KeepAlive.
+
+      Konsekuensi yang harus disadari: `kill` biasa pada drunnerd tak akan
+      menghentikannya lama-lama. Itu disengaja.
+    -->
+    <key>KeepAlive</key>
+    <true/>
+
+    <!--
+      Lebih panjang dari 5 detik milik plist daemon. Runner yang gagal menyala
+      karena kuncinya masih dipegang instans sebelumnya keluar dengan kode 3,
+      dan kunci itu baru dinyatakan basi sesudah 15 detik — throttle yang lebih
+      pendek cuma menghasilkan percobaan yang pasti gagal.
+    -->
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/dlabs/projects/server.test/storage/logs/launchd-runner.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/dlabs/projects/server.test/storage/logs/launchd-runner-error.log</string>
+</dict>
+</plist>

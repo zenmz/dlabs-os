@@ -1,0 +1,13 @@
+{
+    "slug": "dmarket-catalog",
+    "name": "DMarket Catalog",
+    "backend": "DMarketCatalog",
+    "version": "0.1.0",
+    "compat": { "min_kernel": "1.2.0" },
+    "description": "Panel Kelola Katalog untuk Operational Admin Signer — terbitkan ProductDefinition dan VendorOffer (beserta SignerEndpointBinding ber-tanda tangan) ke MarketStore. Dipecah dari DMarketAdmin (2026-07-29).",
+    "icon": "package",
+    "category": "marketplace",
+    "width": 1040,
+    "height": 680,
+    "protected": true
+}

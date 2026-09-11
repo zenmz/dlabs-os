@@ -1,0 +1,15 @@
+{
+    "slug": "dsystem",
+    "name": "DSystem",
+    "backend": "DSystem",
+    "compat": {
+        "min_kernel": "1.2.0"
+    },
+    "description": "Pusat Sistem — kelola (install/uninstall) widget & plugin workspace secara visual, ala macOS System Settings.",
+    "icon": "settings",
+    "category": "system",
+    "width": 820,
+    "height": 560,
+    "protected": true,
+    "version": "1.0.0"
+}

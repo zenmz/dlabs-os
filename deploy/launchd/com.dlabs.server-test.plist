@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.dlabs.server-test</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/opt/php@8.5/bin/php</string>
+        <string>/Users/dlabs/projects/server.test/artisan</string>
+        <string>octane:start</string>
+        <string>--server=frankenphp</string>
+        <!-- --host TIDAK dipakai frankenphp (Octane menyusun alamat site sendiri sebagai
+             "http://:$port"), jadi alamat listen sebenarnya ditentukan directive `bind` di
+             --caddyfile di bawah. Dibiarkan tertulis karena Octane memakainya untuk cek
+             ketersediaan port sebelum start. -->
+        <string>--host=127.0.0.1</string>
+        <string>--port=5758</string>
+        <string>--admin-port=2019</string>
+        <string>--caddyfile=/Users/dlabs/projects/server.test/deploy/caddy/Caddyfile</string>
+        <string>--workers=8</string>
+        <string>--max-requests=500</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/dlabs/projects/server.test</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>PHPRC</key>
+        <string>/Users/dlabs/projects/server.test/php.ini</string>
+        <!-- Alamat listen Caddy (dibaca deploy/caddy/Caddyfile). Default 127.0.0.1 kalau
+             tak di-set; isi 0.0.0.0 HANYA saat perlu uji dari mesin lain, lalu kembalikan. -->
+        <key>OCTANE_BIND_HOST</key>
+        <string>127.0.0.1</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/dlabs/projects/server.test/storage/logs/launchd-server-test.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/Users/dlabs/projects/server.test/storage/logs/launchd-server-test-error.log</string>
+</dict>
+</plist>

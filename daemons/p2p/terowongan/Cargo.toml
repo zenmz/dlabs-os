@@ -1,0 +1,15 @@
+[package]
+name = "terowongan"
+version = "0.1.0"
+edition = "2021"
+description = "Pipa stream DLabsOS — terowongan byte berpagar, tanpa satu pun subsistem kernel lain"
+
+# Sengaja sesedikit ini. Tiap dependensi yang ditambahkan di sini ikut ke mesin jauh,
+# dan `terowongand` ada justru supaya mesin itu tak memikul kernel P2P utuh.
+[dependencies]
+anyhow = "1.0.104"
+iroh = "1.0.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+tokio = { version = "1.53.1", features = ["net", "io-util", "time", "sync", "rt", "macros"] }
+tracing = "0.1.44"

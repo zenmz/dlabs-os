@@ -1,0 +1,12 @@
+{
+    "slug": "drunner",
+    "name": "DRunner",
+    "version": "0.1.0",
+    "kind": "core",
+    "protected": true,
+    "description": "drunnerd — runner proses DLabsOS. Menemukan sendiri unit yang bisa dijalankan (manifest core, plugin, widget, dan dropin units.d), menjalankannya dalam process group sendiri, mengawasi kesehatannya, dan menyajikan keadaannya lewat HTTP + SSE di 127.0.0.1:3034. Tujuannya menyisakan SATU plist launchd di mesin ini, menggantikan satu plist per daemon.",
+
+    "_kenapa_tak_ada_blok_daemon": "SENGAJA. Blok \"daemon\" akan membuat drunner ditemukan sebagai unit — oleh DaemonManager PHP (yang lalu menulis plist untuknya) DAN oleh drunnerd sendiri (yang lalu mengawasi dirinya sendiri: menghentikannya berarti menghentikan yang menghentikan). Runner adalah satu-satunya proses di sini yang dijalankan launchd secara langsung.",
+
+    "_cara_menjalankannya": "deploy/launchd/com.dlabs.server-test.runner.plist. Itu satu-satunya sumber kebenaran untuk argv, label, dan alamat runner; menyalinnya ke sini akan melahirkan salinan kedua yang tak dibaca siapa pun dan bisa menyimpang tanpa satu galat pun."
+}

@@ -1,0 +1,51 @@
+/* Terminal — skin MAKSIMAL: menyentuh semua keluarga token (warna + radius + font +
+   shadow) sekaligus. Ini sekaligus uji override paling galak: apa pun yang tak ikut
+   berubah = hardcode (bukan token). Efeknya gelap-mandiri (define bg/text sendiri),
+   jadi praktis mode-agnostic. --dlabsos-danger dijaga (semantik error).
+
+   Dimuat runtime lewat <link> oleh skinStore.js. */
+body[data-skin='terminal'] {
+    /* Warna — fosfor hijau. */
+    --dlabsos-blue: #00e676;
+    --dlabsos-blue-rgb: 0 230 118;
+    --dlabsos-blue-light: #66ffa6;
+    --dlabsos-green: #00e676;
+    --dlabsos-green-rgb: 0 230 118;
+
+    --dlabsos-text: #d0ffd8;
+    --dlabsos-text-muted: #5fbf7a;
+
+    --dlabsos-panel-bg: #0a0f0a;
+    --dlabsos-panel-bg-muted: #0f160f;
+    --dlabsos-panel-border: rgb(0 230 118 / 0.25);
+    --dlabsos-input-bg: #050805;
+
+    --dlabsos-surface: rgb(6 12 6 / 0.85);
+    --dlabsos-surface-strong: #0a0f0a;
+    --dlabsos-surface-soft: rgb(6 12 6 / 0.7);
+    --dlabsos-surface-hover: rgb(0 230 118 / 0.14);
+    --dlabsos-surface-border: rgb(0 230 118 / 0.22);
+    --dlabsos-divider: rgb(0 230 118 / 0.18);
+
+    /* Radius — siku TOTAL (brutalist). Termasuk radius-full: pil, avatar, & status
+       dot pun ikut siku — identitas Terminal. (Beda dari default/Mickey yang jaga
+       lingkaran; skin lain boleh tetap membiarkan radius-full.) */
+    --dlabsos-radius-sm: 0;
+    --dlabsos-radius-md: 0;
+    --dlabsos-radius-lg: 0;
+    --dlabsos-radius-xl: 0;
+    --dlabsos-radius-full: 0;
+
+    /* Shadow — flat. */
+    --dlabsos-shadow-sm: none;
+    --dlabsos-shadow-md: none;
+    --dlabsos-shadow-lg: none;
+    --dlabsos-window-shadow: 0 0 0 1px rgb(0 230 118 / 0.3);
+    --dlabsos-window-shadow-focused: 0 0 0 1px rgb(0 230 118 / 0.5);
+
+    /* Font — mono untuk seluruh UI (langsung, bukan lewat token; komponen yang
+       hardcode font-family akan menolak = ketahuan). */
+    font-family: var(--font-mono);
+
+    color-scheme: dark;
+}

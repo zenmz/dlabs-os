@@ -1,0 +1,54 @@
+# Overlay HTTPS satu-origin (OPT-IN) — tumpuk di atas docker-compose.yml untuk mengaktifkan
+# secure context supaya CALL WebRTC (voice/video/screen) jalan lewat akses REMOTE (bukan cuma
+# localhost). Tanpa overlay ini, compose tetap mode http-direct seperti biasa (uji messaging).
+#
+# Cara pakai (contoh homelab/VPS — PUBLIC_HOST wajib = IP host Docker):
+#   PUBLIC_HOST=192.168.112.105 docker --context homelab \
+#     compose -f docker-compose.yml -f docker-compose.https.yml up -d
+# Lalu buka di browser: https://192.168.112.105:15443 (peer-a), :15444 (peer-b), dst.
+# (Sertifikat CA internal Caddy → terima peringatan sekali / percayai root.crt Caddy.)
+#
+# Kenapa daemon base jadi RELATIF (/__p2pd): browser fetch daemon LANGSUNG; dgn Caddy jadi
+# satu origin TLS, path relatif menyelesaikan ke origin halaman (https Caddy) → tak ada
+# mixed-content & tak ada CORS. Port http-direct (15758 dst) tetap ter-map tapi JANGAN
+# dipakai di mode ini (daemon base relatif tak nyambung ke Octane langsung).
+
+# PUBLIC_HOST diteruskan ke ENV container (bukan cuma interpolasi) supaya Caddy
+# (program `caddy`) memakainya sbg alamat site → CA internal menerbitkan cert ber-SAN
+# host itu (termasuk IP), sehingga akses https by-IP handshake sukses.
+services:
+  peer-a:
+    ports:
+      - "15443:5443"
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      APP_URL: https://${PUBLIC_HOST:-localhost}:15443
+      P2P_DAEMON_BASE_PUBLIC: /__p2pd
+      METRICS_DAEMON_BASE_PUBLIC: /__metricsd
+
+  peer-b:
+    ports:
+      - "15444:5443"
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      APP_URL: https://${PUBLIC_HOST:-localhost}:15444
+      P2P_DAEMON_BASE_PUBLIC: /__p2pd
+      METRICS_DAEMON_BASE_PUBLIC: /__metricsd
+
+  peer-c:
+    ports:
+      - "15445:5443"
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      APP_URL: https://${PUBLIC_HOST:-localhost}:15445
+      P2P_DAEMON_BASE_PUBLIC: /__p2pd
+      METRICS_DAEMON_BASE_PUBLIC: /__metricsd
+
+  peer-d:
+    ports:
+      - "15446:5443"
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      APP_URL: https://${PUBLIC_HOST:-localhost}:15446
+      P2P_DAEMON_BASE_PUBLIC: /__p2pd
+      METRICS_DAEMON_BASE_PUBLIC: /__metricsd

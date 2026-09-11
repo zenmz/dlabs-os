@@ -1,0 +1,13 @@
+{
+    "slug": "dmarket-reseller-admin",
+    "name": "DMarket Reseller Admin",
+    "backend": "DMarketResellerAdmin",
+    "version": "0.1.0",
+    "compat": { "min_kernel": "1.2.0" },
+    "description": "Panel Kelola Reseller untuk Operational Admin Signer — top-up kuota & cascade-revoke ResellerCert (beda dari DMarketReseller: itu portal milik reseller sendiri, ini panel admin yang mengelola reseller). Penerbitan ResellerCert baru ada di DMarketGovernance. Dipecah dari DMarketAdmin (2026-07-29); UI tersambung ke service nyata sejak 2026-08-06.",
+    "icon": "users",
+    "category": "marketplace",
+    "width": 1040,
+    "height": 680,
+    "protected": true
+}

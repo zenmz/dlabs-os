@@ -1,0 +1,12 @@
+#!/bin/sh
+# Unit ONESHOT: mencatat satu baris lalu keluar. Berkas hitungannya ada di
+# DRUNNER_UJI_HITUNG, bukan di stdout, karena stdout unit dirotasi dan
+# skrip yang menghitung baris log akan mengukur rotasi, bukan penjalanan.
+#
+# DRUNNER_UJI_LAMBAT membuatnya bertahan lebih lama dari jadwalnya — itulah
+# cara kebijakan overlap diuji tanpa mengarang unit kedua yang berbeda.
+echo "hitung $$ $(date +%s)" >> "${DRUNNER_UJI_HITUNG:-/dev/null}"
+if [ -n "${DRUNNER_UJI_LAMBAT:-}" ]; then
+  sleep "$DRUNNER_UJI_LAMBAT" & wait $!
+fi
+exit "${DRUNNER_UJI_KODE:-0}"

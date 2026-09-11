@@ -1,0 +1,25 @@
+{
+    "slug": "greeting",
+    "name": "Greeting",
+    "description": "Sapaan personal + jam + pantun harian (AI) di pojok kiri-atas desktop. Backend: widgets/Greeting (route api/greeting/*, pantun di-generate AI & cache di Setting).",
+    "backend": "Greeting",
+    "compat": {
+        "min_kernel": "1.2.0"
+    },
+    "apiBase": "/api/greeting",
+    "surfaces": [
+        {
+            "id": "greeting",
+            "kind": "overlay",
+            "order": 1,
+            "grid": {
+                "colSpan": 5,
+                "rowSpan": 2,
+                "minColSpan": 3,
+                "minRowSpan": 2
+            }
+        }
+    ],
+    "protected": true,
+    "version": "1.0.0"
+}

@@ -1,0 +1,13 @@
+{
+    "slug": "dmarket-order-approval",
+    "name": "DMarket Order Approval",
+    "backend": "DMarketOrderApproval",
+    "version": "0.1.0",
+    "compat": { "min_kernel": "1.2.0" },
+    "description": "Panel Approval Order untuk Operational Admin Signer — terima order, approve & terbitkan lisensi. Dipecah dari plugin admin monolitik lama (2026-07-29).",
+    "icon": "mailbox",
+    "category": "marketplace",
+    "width": 1040,
+    "height": 680,
+    "protected": true
+}

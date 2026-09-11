@@ -1,0 +1,15 @@
+name = "dlabsos-p2p-presence"
+main = "src/index.js"
+compatibility_date = "2024-09-23"
+workers_dev = false
+
+# Custom domain — dlabs.id sudah jadi zona DNS di akun Cloudflare yang sama.
+# Cloudflare otomatis provision DNS record + TLS cert untuk hostname ini.
+routes = [
+  { pattern = "presence.dlabs.id", custom_domain = true }
+]
+
+# Dibuat via dashboard Cloudflare atau `wrangler kv namespace create PRESENCE`.
+kv_namespaces = [
+  { binding = "PRESENCE", id = "ec06a718274e4a62980f974d2769d9af" }
+]
