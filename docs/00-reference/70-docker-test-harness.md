@@ -4,7 +4,6 @@ Harness empat peer (`peer-a`…`peer-d`) untuk menguji fitur yang butuh lebih da
 
 - Compose: `docker-compose.yml` di **root repo** (varian HTTPS: `docker-compose.https.yml`).
 - Tooling image: `.deploy/docker/` (`Dockerfile.deps`, `Dockerfile.builder`, `entrypoint.sh`, `supervisord.conf`, `Caddyfile`).
-- Skenario e2e khusus (DChat lifecycle, rotasi grup, DWallet F3, ceremony dry-run): `.dlabs/docker/`.
 
 Di dalam container tidak ada launchd dan `drunnerd` belum dipasang di image ini, jadi daemon DLabsOS dijalankan **Supervisor** — kebalikan dari host macOS, tempat Supervisor justru dipakai untuk proses per-project DWebEnv dan daemon dijalankan runner. `DaemonManager` hanya bisa `launchctl`, jadi jangan berharap `daemon:sync` bermakna di dalam container.
 
@@ -14,7 +13,7 @@ Supervisor menjalankan `p2pd` dari `/app/storage/daemons/p2p/p2pd`, sementara co
 
 Akibatnya: setelah mengubah kode daemon, `compose build` + `up --force-recreate` akan tampak sukses tapi container tetap menjalankan binary **lama**. Gejalanya menyesatkan — route baru menjawab 404/405 walau kodenya benar dan terkompilasi, sehingga terbaca seperti bug routing.
 
-**Aturan:** setiap kali kode di `daemons/*/` berubah, uji harness wajib didahului `docker compose down -v` (buang volume) sebelum `up`. Verifikasi binary yang benar-benar jalan lewat perilaku/route barunya via `curl`, bukan dari keluaran "build sukses".
+**Aturan:** setiap kali kode daemon berubah — baik daemon core (`daemons/*/`) maupun daemon milik paket (`{paket}/daemon/{slug}/`) — uji harness wajib didahului `docker compose down -v` (buang volume) sebelum `up`. Verifikasi binary yang benar-benar jalan lewat perilaku/route barunya via `curl`, bukan dari keluaran "build sukses".
 
 Laravel dan frontend tidak kena jebakan ini karena masuk image lewat `COPY . .`, tidak lewat volume. Justru itu yang bikin sesi uji bisa "lolos" separuh: bagian web sudah baru, daemonnya belum.
 

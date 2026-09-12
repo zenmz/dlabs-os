@@ -9,15 +9,15 @@
 #   docker build -t dlabsos-deps-daemons:local -f .deploy/docker/Dockerfile.deps --target daemon-deps  .
 #   docker build -t dlabsos-deps:local         -f .deploy/docker/Dockerfile.deps --target deps         .
 #
-# `Dockerfile.desktop` (tahap 3, "update cepat") FROM ketiga tag ini, replace
+# `Dockerfile (akar)` (tahap 3, "update cepat") FROM ketiga tag ini, replace
 # source terbaru, lalu compile ulang INCREMENTAL — composer/npm/cargo/go semua
 # sudah punya vendor/node_modules/target/module-cache sebagai bagian filesystem
 # image, jadi tidak ada network fetch sama sekali di tahap 3 (kecuali lockfile
 # berubah).
 #
 # Ulangi build tahap ini HANYA kalau composer.lock / package-lock.json /
-# daemons/*/Cargo.lock atau go.sum / requirements.txt berubah (dependency baru).
-# Kalau cuma source code yang berubah, langsung ke tahap 3 (Dockerfile.desktop).
+# Cargo.lock / go.sum / requirements.txt daemon berubah (dependency baru).
+# Kalau cuma source code yang berubah, langsung ke tahap 3 (Dockerfile (akar)).
 
 ARG PHP_VERSION=8.4
 
@@ -37,27 +37,27 @@ RUN npm ci
 FROM dlabsos-builder:local AS daemon-deps
 WORKDIR /build
 
-# p2p (Rust): warm-up dependency graph pakai dummy src/main.rs — pola sama
-# persis dengan daemons/p2p/Dockerfile yang sudah ada di repo ini.
+# p2p (Rust): warm-up dependency graph pakai source dummy — pola sama persis
+# dengan daemons/p2p/Dockerfile. Cargo.toml anggota workspace WAJIB ikut walau
+# isinya belum dipakai: cargo menolak workspace yang anggotanya tak ada.
 COPY daemons/p2p/Cargo.toml daemons/p2p/Cargo.lock ./p2p/
-RUN mkdir -p p2p/src && echo 'fn main() {}' > p2p/src/main.rs
-RUN cd p2p && cargo build --profile dockertest --locked
+COPY daemons/p2p/terowongan/Cargo.toml ./p2p/terowongan/
+COPY daemons/p2p/terowongand/Cargo.toml ./p2p/terowongand/
+RUN mkdir -p p2p/src p2p/terowongan/src p2p/terowongand/src \
+    && echo 'fn main() {}' > p2p/src/main.rs \
+    && : > p2p/terowongan/src/lib.rs \
+    && echo 'fn main() {}' > p2p/terowongand/src/main.rs
+RUN cd p2p && cargo build --profile dockertest --locked -p p2pd
 
-# metrics & dcode (Go): go mod download cukup — tujuan utama hindari
-# re-download dependency; GOCACHE build-object terisi natural saat build
-# sungguhan pertama di tahap 3.
-COPY daemons/metrics/go.mod daemons/metrics/go.sum ./metrics/
+# metrics (Go): go mod download cukup — tujuan utama hindari re-download
+# dependency; GOCACHE build-object terisi natural saat build sungguhan di tahap 3.
+COPY widgets/Metrics/daemon/metrics/go.mod widgets/Metrics/daemon/metrics/go.sum ./metrics/
 RUN cd metrics && go mod download
-COPY daemons/dcode/go.mod daemons/dcode/go.sum ./dcode/
-RUN cd dcode && go mod download
 
-# ai-chat & dcode-agent (Python venv lengkap, bukan cuma pip cache)
-COPY daemons/ai-chat/requirements.txt ./ai-chat/
+# ai-chat (Python venv lengkap, bukan cuma pip cache)
+COPY widgets/AiChat/daemon/ai-chat/requirements.txt ./ai-chat/
 RUN python3 -m venv /out/ai-chat/.venv \
     && /out/ai-chat/.venv/bin/pip install --disable-pip-version-check -r ai-chat/requirements.txt
-COPY daemons/dcode-agent/requirements.txt ./dcode-agent/
-RUN python3 -m venv /out/dcode-agent/.venv \
-    && /out/dcode-agent/.venv/bin/pip install --disable-pip-version-check -r dcode-agent/requirements.txt
 
 # ---------------------------------------------------------------------------
 # deps -> dlabsos-deps:local (PHP runtime + composer vendor/, default target)
@@ -76,4 +76,4 @@ RUN composer install --no-dev --no-interaction --prefer-dist --no-scripts
 # Tanpa --optimize-autoloader di sini: app/ belum ada (classmap generation tak
 # optimal). Optimasi ulang dijalankan di tahap 3 setelah source lengkap
 # ter-COPY (murah, tak perlu network apa pun karena vendor/ sudah lokal).
-# Tanpa `COPY . .` juga — full source ada di Dockerfile.desktop.
+# Tanpa `COPY . .` juga — full source ada di Dockerfile (akar).

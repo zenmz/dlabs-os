@@ -1,5 +1,5 @@
-# Shortcut Docker multi-peer DLabsOS (docker/, docker-compose.yml) — bukan
-# dependency repo, sekadar pembungkus perintah docker compose. Lihat docker/README.md.
+# Shortcut Docker multi-peer DLabsOS (.deploy/docker/, docker-compose.yml) — bukan
+# dependency repo, sekadar pembungkus perintah docker compose. Lihat .deploy/docker/README.md.
 # Menjalankan >1 instance DLabsOS sekaligus (peer-a/b/c/d): uji P2P/DChat lintas
 # peer, uji alur install → wizard "Welcome" → lock screen, dan deploy nyata ke
 # homelab/VPS (PUBLIC_HOST=<ip> docker --context <ctx> compose up -d).

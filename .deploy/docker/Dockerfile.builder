@@ -1,6 +1,6 @@
 # Image BUILDER lokal (Go + Rust + Python) — dibangun sekali, dipakai berkali-kali
 # sebagai base compile daemon (p2p/metrics/ai-chat) di Dockerfile.deps (tahap 2 dari
-# pipeline 3-image: builder → deps "ready deploy" → Dockerfile.desktop "update
+# pipeline 3-image: builder → deps "ready deploy" → Dockerfile (akar) "update
 # cepat", lihat README.md). Toolchain jarang berubah; dipisah dari image
 # deps/desktop supaya iterasi tes tidak install ulang Go/Rust/Python tiap build.
 #
@@ -8,7 +8,7 @@
 #   docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
 #
 # Base debian:bookworm-slim SENGAJA disamakan dengan base runtime
-# (dunglas/frankenphp:php*-bookworm di Dockerfile.desktop) — glibc yang beda antara
+# (dunglas/frankenphp:php*-bookworm di Dockerfile (akar)) — glibc yang beda antara
 # stage compile & stage jalan bisa bikin binary Rust/Go gagal start di container
 # runtime ("GLIBC_2.xx not found").
 

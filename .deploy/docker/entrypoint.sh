@@ -3,7 +3,7 @@
 # Laravel-setup dari bin/install.sh secara Linux-native, sama pola dengan
 # docker/entrypoint.sh (uji-install) — beda: di sini juga siapkan dir daemon
 # (identity p2pd persist di volume) & wajibkan P2P_ALLOW_ORIGIN terisi sebelum
-# supervisord start p2pd (lihat supervisord.desktop.conf).
+# supervisord start p2pd (lihat supervisord.conf).
 set -euo pipefail
 
 # Image base biasanya TIDAK datang dengan /etc/machine-id terisi (beda dari host

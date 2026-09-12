@@ -1,18 +1,13 @@
 # Docker multi-peer — banyak instance DLabsOS untuk uji & deploy P2P/DChat
 
-> **Tooling resmi project** (promosi 2026-07-31 dari `.dlabs/docker/` — konsep
-> 3-image builder→deps→desktop sudah terbukti sejak 2026-07-23, sekarang
-> dipakai juga untuk deploy nyata lintas mesin: local → homelab → VPS, bukan
-> cuma bahan uji sekali pakai; menggantikan harness single-instance lama
-> `docker/` yang sudah basi — dihapus, digantikan setup ini). Beda tujuan dari
-> `daemons/p2p/Dockerfile` (uji NAT dua mesin beda jaringan, `--network host`).
-> Harness ini: **dua+ instance DLabsOS lengkap di satu/banyak mesin**, tiap
-> instance identity/DB/port sendiri, buat tes fitur DChat (call, PiP, toast,
-> dsb), uji alur install → wizard "Welcome" → lock screen, & deploy multi-node
-> tanpa repot bikin daemon+Laravel kedua manual tiap sesi (lihat catatan sesi
-> 2026-07-23 di memory `project_dchat-refactor-paused.md` — sebelumnya ini
-> dilakukan ad-hoc di scratchpad, sekarang jadi Docker resmi di `.deploy/docker/`
-> + `docker-compose.yml` di root).
+Harness ini menjalankan **beberapa instance DLabsOS lengkap** di satu atau banyak
+mesin — tiap instance punya identity, DB, dan port sendiri. Dipakai untuk menguji
+fitur yang menuntut lebih dari satu instalasi (P2P, DChat, DMarket lintas-node),
+untuk menelusuri alur install → wizard "Welcome" → lock screen, dan untuk deploy
+nyata ke homelab/VPS.
+
+Beda tujuan dari `daemons/p2p/Dockerfile`, yang menguji NAT antara dua mesin di
+jaringan berbeda dengan `--network host`.
 
 ## Struktur
 
@@ -31,8 +26,8 @@ Pipeline build 3 image (builder → deps "ready deploy" → desktop "update cepa
   cuma replace source code terbaru + rebuild INCREMENTAL (tanpa network fetch)
   → runtime FrankenPHP+Octane+supervisord (app + daemon p2p jalan bareng dalam
   satu container, gantinya launchd produksi). Ini yang diulang tiap iterasi kode.
-- **`supervisord.conf`** — proses dalam container: `octane`, `queue`,
-  `p2pd` (selalu nyala), `metricsd`/`aichatd` (nonaktif default, lihat Batasan).
+- **`supervisord.conf`** — proses dalam container: `octane`, `queue`, `p2plisten`,
+  `p2pd`, `metricsd`, `caddy` (semua nyala); `aichatd` nonaktif default.
 - **`entrypoint.sh`** — setup Laravel (key:generate, migrate, dst) +
   siapkan dir daemon, lalu start supervisord.
 - **`.env.docker`** — template `.env` container.
@@ -117,32 +112,26 @@ jaringan berbeda, makanya `config/p2p.php` punya DUA base URL:
 - p2pd **wajib** bind `--addr 0.0.0.0:3040` (bukan `127.0.0.1`) di dalam container
   — publish port Docker (`-p`) hanya menjangkau proses yang listen di semua
   interface container, bukan cuma loopback container itu sendiri. Sudah begitu di
-  `supervisord.desktop.conf`.
+  `supervisord.conf`.
 
-## Daemon lain (metrics/ai-chat/DCode) — dibangun, tapi tidak auto-start
+## Daemon yang dibangun ke image
 
-Semua daemon berdeklarasi manifest (`grep -rl '"daemon"' resources/js/widgets
-app/Plugins daemons` — saat ini: `metrics`, `ai-chat`, `p2p`, dan dua daemon
-plugin DCode `dcode`/`dcode-agent`) **dibangun ke image**, tapi cuma `p2pd` yang
-`autostart=true` di `supervisord.desktop.conf` — sisanya `autostart=false`:
+Repo ini memuat tiga daemon: kernel P2P `p2pd` (`daemons/p2p/`), `metricsd`
+(`widgets/Metrics/daemon/metrics/`), dan `aichatd`
+(`widgets/AiChat/daemon/ai-chat/`). Ketiganya ter-build ke image; dua yang pertama
+`autostart=true`, `aichatd` tidak.
 
-- **`metricsd`**: widget System Monitor **hardcode** `http://127.0.0.1:3030` di
-  frontend (`resources/js/widgets/metrics/metricsStore.js:11`) — tak ada env
-  override, jadi tak multi-peer-friendly apa adanya (peer kedua akan salah
-  alamat). Kalau cuma jalankan **satu** peer & mau coba widget ini: publish port
-  `13030:3030` di compose peer itu lalu
-  `docker exec <container> supervisorctl start metricsd`.
-- **`aichatd`**: butuh `CLAUDE_CODE_OAUTH_TOKEN` rahasia (lihat
-  `daemons/ai-chat/.env.example`) — isi env di compose lalu
-  `docker exec <container> supervisorctl start aichatd` kalau perlu.
-- **`termd`/`dcode-agent`** (plugin DCode — mini code workbench + terminal PTY):
-  di luar fokus harness ini (P2P/DChat), tapi binary/venv-nya sudah ter-build.
-  `docker exec <container> supervisorctl start termd dcode-agent` kalau perlu
-  dites juga.
+- **`metricsd`**: alamat daemon untuk browser datang dari
+  `METRICS_DAEMON_BASE_PUBLIC` lewat `/api/metrics/info` (`config/metrics.php`,
+  `widgets/Metrics/frontend/metricsStore.js`), jadi tiap peer menunjuk port
+  host-mapped-nya sendiri. Port `3030` wajib di-publish per-peer di compose — sudah
+  begitu di `docker-compose.yml`.
+- **`aichatd`**: butuh `CLAUDE_CODE_OAUTH_TOKEN`, yang dibaca dari
+  `widgets/AiChat/daemon/ai-chat/.env` (`config.py`) atau dari env proses. Isi env
+  di compose lalu `docker exec <container> supervisorctl start aichatd`.
 
-Nyalakan semua sekaligus (kalau butuh desktop lengkap, bukan cuma DChat):
-`docker exec <container> supervisorctl start metricsd aichatd termd dcode-agent`
-(map/isi port & env yang relevan dulu sesuai poin di atas).
+Daemon milik paket custom (DCode, DMigrasi, DNetAdmin, DataTracert) tidak ada di
+repo ini — paketnya punya repo sendiri, dan image ini tidak membangunnya.
 
 ## Gotcha uji ganti kode daemon — rebuild image saja TAK cukup
 

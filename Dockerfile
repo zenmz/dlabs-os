@@ -39,29 +39,25 @@ WORKDIR /build
 # p2p (Rust) — pakai profil `dockertest` (Cargo.toml), reuse registry+target
 # warm dari dlabsos-deps-daemons:local (incremental, cuma compile crate sendiri).
 COPY daemons/p2p/Cargo.toml daemons/p2p/Cargo.lock ./p2p/
+COPY daemons/p2p/terowongan ./p2p/terowongan
+COPY daemons/p2p/terowongand/Cargo.toml ./p2p/terowongand/
 COPY daemons/p2p/src ./p2p/src
-RUN touch p2p/src/main.rs \
-    && cd p2p && cargo build --profile dockertest --locked \
+# terowongand cuma dipinjam Cargo.toml-nya (anggota workspace wajib ada); binernya
+# milik mesin jauh, tak ikut image ini — stub src menjaga `-p p2pd` tetap cukup.
+RUN mkdir -p p2p/terowongand/src && echo 'fn main() {}' > p2p/terowongand/src/main.rs \
+    && touch p2p/src/main.rs p2p/terowongan/src/lib.rs \
+    && cd p2p && cargo build --profile dockertest --locked -p p2pd \
     && mkdir -p /out/p2p && cp target/dockertest/p2pd /out/p2p/p2pd
 
 # metrics (Go) — module cache sudah warm dari tahap 2, cuma compile source sendiri.
-COPY daemons/metrics/go.mod daemons/metrics/go.sum ./metrics/
-COPY daemons/metrics/*.go ./metrics/
+COPY widgets/Metrics/daemon/metrics/go.mod widgets/Metrics/daemon/metrics/go.sum ./metrics/
+COPY widgets/Metrics/daemon/metrics/*.go ./metrics/
 RUN cd metrics && go build -ldflags="-s -w" -o /out/metrics/metricsd .
 
 # ai-chat (Python venv) — venv sudah lengkap dari tahap 2; re-sync idempotent
 # (no-op kalau requirements.txt sama dengan yang sudah ter-install).
-COPY daemons/ai-chat/requirements.txt ./ai-chat/requirements.txt
+COPY widgets/AiChat/daemon/ai-chat/requirements.txt ./ai-chat/requirements.txt
 RUN /out/ai-chat/.venv/bin/pip install --disable-pip-version-check -r ai-chat/requirements.txt
-
-# dcode/termd (Go) — sama pola dengan metrics.
-COPY daemons/dcode/go.mod daemons/dcode/go.sum ./dcode/
-COPY daemons/dcode/*.go ./dcode/
-RUN cd dcode && go build -ldflags="-s -w" -o /out/dcode/termd .
-
-# dcode-agent (Python venv) — sama pola dengan ai-chat.
-COPY daemons/dcode-agent/requirements.txt ./dcode-agent/requirements.txt
-RUN /out/dcode-agent/.venv/bin/pip install --disable-pip-version-check -r dcode-agent/requirements.txt
 
 # --- Stage 3: runtime (FrankenPHP + PHP + supervisord + daemon hasil stage 2),
 #     FROM tag "ready deploy" tahap 2 (vendor/ sudah ada) ---
@@ -85,9 +81,7 @@ COPY --from=assets /app/public/build ./public/build
 COPY --from=daemons /out/p2p/p2pd storage/daemons/p2p/p2pd
 COPY --from=daemons /out/metrics/metricsd storage/daemons/metrics/metricsd
 COPY --from=daemons /out/ai-chat/.venv storage/daemons/ai-chat/.venv
-COPY --from=daemons /out/dcode/termd storage/daemons/dcode/termd
-COPY --from=daemons /out/dcode-agent/.venv storage/daemons/dcode-agent/.venv
-RUN chmod +x storage/daemons/p2p/p2pd storage/daemons/metrics/metricsd storage/daemons/dcode/termd
+RUN chmod +x storage/daemons/p2p/p2pd storage/daemons/metrics/metricsd
 
 COPY .deploy/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY .deploy/docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
@@ -97,13 +91,11 @@ COPY .deploy/docker/Caddyfile /etc/caddy/Caddyfile
 RUN chmod +x /usr/local/bin/entrypoint.sh \
     && mkdir -p database storage/framework/{cache,sessions,views} storage/logs bootstrap/cache \
        storage/daemons/p2p storage/daemons/metrics storage/daemons/ai-chat \
-       storage/daemons/dcode storage/daemons/dcode-agent \
     && find /app \
        -path /app/storage/daemons/ai-chat/.venv -prune -o \
-       -path /app/storage/daemons/dcode-agent/.venv -prune -o \
        -exec chown -h www-data:www-data {} +
-# venv Python (.venv ai-chat/dcode-agent, ~680MB/15rb file gabungan — jauh lebih
-# besar dari vendor/ yang cuma 55MB/8rb file) di-PRUNE dari chown -R: python
+# venv Python (.venv ai-chat, ratusan MB/ribuan file — jauh lebih besar dari
+# vendor/ yang cuma 55MB/8rb file) di-PRUNE dari chown -R: python
 # cuma butuh baca+eksekusi untuk jalan, bukan tulis, jadi tak perlu ownership
 # www-data — memangkas mayoritas waktu chown yang sebelumnya jadi bottleneck
 # utama build tahap 3 (~245s dari total ~370s).
