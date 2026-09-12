@@ -51,8 +51,9 @@ jobs:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
           RUN_TOKEN: ${{ secrets.GITEA_TOKEN }}
         run: |
+          set -x
           printf '%s' "${REGISTRY_TOKEN:-$RUN_TOKEN}" \
-            | docker login git.dlabs.id -u "${{ gitea.actor }}" --password-stdin
+            | docker login git.dlabs.id -u "${{ github.actor }}" --password-stdin
           TAG="$(git rev-parse --short HEAD)"
           for t in latest "$TAG"; do
             docker tag dlabsos:latest "git.dlabs.id/dlabs-os/core:$t"
