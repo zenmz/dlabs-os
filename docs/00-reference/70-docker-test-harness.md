@@ -3,7 +3,8 @@
 Harness empat peer (`peer-a`…`peer-d`) untuk menguji fitur yang butuh lebih dari satu instalasi DLabsOS: P2P/DChat, DMarket lintas-node, DWallet replikasi pool.
 
 - Compose: `docker-compose.yml` di **root repo** (varian HTTPS: `docker-compose.https.yml`).
-- Tooling image: `.deploy/docker/` (`Dockerfile.deps`, `Dockerfile.builder`, `entrypoint.sh`, `supervisord.conf`, `Caddyfile`).
+- Tooling image: `.deploy/docker/` (`Dockerfile.builder`, `entrypoint.sh`, `supervisord.conf`, `Caddyfile`) dan `Dockerfile` di akar. Dua image: toolchain dan hasil.
+- Daemon yang ikut ke image **tidak** didaftar di Dockerfile — `php artisan daemon:build` membacanya dari blok `"daemon"` tiap manifest, jadi yang terbangun mengikuti paket yang ada di repo itu.
 
 Di dalam container tidak ada launchd dan `drunnerd` belum dipasang di image ini, jadi daemon DLabsOS dijalankan **Supervisor** — kebalikan dari host macOS, tempat Supervisor justru dipakai untuk proses per-project DWebEnv dan daemon dijalankan runner. `DaemonManager` hanya bisa `launchctl`, jadi jangan berharap `daemon:sync` bermakna di dalam container.
 

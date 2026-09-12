@@ -298,6 +298,9 @@ class DaemonManager
         }
     }
 
+    /** Harus sama dengan TenggatPerPerintah di daemons/drunner/bangun/bangun.go — dijaga DaemonBuildTimeoutParityTest. */
+    public const int BUILD_TIMEOUT_SECONDS = 3600;
+
     /**
      * Jalankan langkah build (cwd = source daemon), skip kalau artefak "ready" sudah ada.
      *
@@ -334,7 +337,7 @@ class DaemonManager
         foreach ($config['build'] ?? [] as $cmd) {
             $result = Process::path($source)
                 ->env(['PATH' => $this->buildPath()])
-                ->timeout(600)
+                ->timeout(self::BUILD_TIMEOUT_SECONDS)
                 ->run(strtr($cmd, $tokens));
 
             if (! $result->successful()) {

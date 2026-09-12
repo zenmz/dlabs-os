@@ -1,22 +1,14 @@
-# Compose deploy multi-peer DLabsOS (promosi dari .dlabs/docker/, 2026-07-31 —
-# konsep 3-image builder→deps→desktop sudah terbukti di harness uji, sekarang jadi
-# tooling resmi project buat menjalankan >1 instance DLabsOS sekaligus, dipakai baik
-# untuk uji P2P/DChat multi-peer maupun deploy nyata ke homelab/VPS). Peer-a/b/c/d
-# di Docker, plus HOST LOKAL (daemon p2p native, lihat docs/00-reference/50-workspace/
-# 70-p2p/) bisa jadi node tambahan. Lihat docker/README.md untuk detail.
+# Compose deploy multi-peer DLabsOS: menjalankan >1 instance sekaligus, untuk uji
+# P2P/DChat lintas peer maupun deploy nyata ke homelab/VPS. Peer-a/b/c/d di Docker,
+# plus HOST LOKAL (daemon p2p native, lihat docs/00-reference/50-workspace/70-p2p/)
+# bisa jadi node tambahan. Detail: .deploy/docker/README.md.
 #
-# WAJIB tiga tahap build sebelum compose up (lihat README.md untuk penjelasan
-# lengkap pipeline builder → deps "ready deploy" → desktop "update cepat"):
-#   1) docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
-#   2) docker build -t dlabsos-deps-assets:local  -f .deploy/docker/Dockerfile.deps --target assets-deps  .
-#      docker build -t dlabsos-deps-daemons:local -f .deploy/docker/Dockerfile.deps --target daemon-deps  .
-#      docker build -t dlabsos-deps:local         -f .deploy/docker/Dockerfile.deps --target deps         .
-#   3) docker compose -f docker-compose.yml build
-# Lalu: docker compose -f docker-compose.yml up
+# Image toolchain dibangun sekali sebelum compose up (lihat .deploy/docker/README.md):
+#   docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
+# Lalu: docker compose build && docker compose up
 #
-# Iterasi harian (ganti kode lalu tes ulang): ULANGI HANYA langkah 3. Langkah 1
-# cukup sekali; langkah 2 cukup diulang kalau composer.lock/package-lock.json/
-# Cargo.lock/go.sum/requirements.txt berubah (dependency baru).
+# Iterasi harian (ganti kode lalu tes ulang): ULANGI HANYA `compose build`. Dependency
+# tinggal di cache mount BuildKit, jadi tak ada unduhan ulang selama lockfile tetap.
 #
 # Browser: peer-a → http://localhost:15758, peer-b → http://localhost:15759
 # (keduanya `localhost`, jadi secure context — camera/mic call jalan, lihat README).

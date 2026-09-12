@@ -11,83 +11,60 @@ jaringan berbeda dengan `--network host`.
 
 ## Struktur
 
-Pipeline build 3 image (builder → deps "ready deploy" → desktop "update cepat"):
+Dua image, dan yang kedua satu-satunya yang diulang saat kode berubah:
 
-- **`Dockerfile.builder`** — image toolchain (Go + Rust + Python), dibangun lokal
-  sekali & jarang berubah, dipakai sebagai base compile daemon di `Dockerfile.deps`
-  (biar iterasi tes cepat, tak install ulang toolchain tiap build).
-- **`Dockerfile.deps`** — "ready deploy": 3 stage independen (`assets-deps`,
-  `daemon-deps`, `deps`), tiap stage di-build terpisah via `--target` lalu
-  di-tag sendiri. Isinya SEMUA dependency ter-install (`node_modules/`, cargo
-  registry+target warm, go module cache, python venv, composer `vendor/`)
-  sebagai **layer image sungguhan** — bukan `--mount=type=cache` BuildKit (lihat
-  "Kenapa 3 image" di bawah). Cukup diulang saat lockfile dependency berubah.
-- **`Dockerfile` (root)** — "update cepat": FROM ketiga tag `dlabsos-deps-*`,
-  cuma replace source code terbaru + rebuild INCREMENTAL (tanpa network fetch)
-  → runtime FrankenPHP+Octane+supervisord (app + daemon p2p jalan bareng dalam
-  satu container, gantinya launchd produksi). Ini yang diulang tiap iterasi kode.
+- **`Dockerfile.builder`** — toolchain: PHP (base yang sama dengan runtime) plus Go,
+  Rust, Python, composer. PHP-nya bukan pelengkap — daemon dibangun lewat
+  `php artisan daemon:build`, jadi penafsir manifest dan compiler harus satu tempat.
+  Dibangun sekali, diulang hanya saat versi toolchain berganti.
+- **`Dockerfile` (akar)** — tiga stage (`assets` di `node:24`, `deps` di atas builder,
+  `runtime` di `frankenphp` bersih) menghasilkan satu tag `dlabsos:latest`.
 - **`supervisord.conf`** — proses dalam container: `octane`, `queue`, `p2plisten`,
   `p2pd`, `metricsd`, `caddy` (semua nyala); `aichatd` nonaktif default.
-- **`entrypoint.sh`** — setup Laravel (key:generate, migrate, dst) +
-  siapkan dir daemon, lalu start supervisord.
+- **`entrypoint.sh`** — setup Laravel (key:generate, migrate, dst) + siapkan dir
+  daemon, lalu start supervisord.
 - **`.env.docker`** — template `.env` container.
-- **`docker-compose.yml`** (root) — 4 peer siap pakai (`peer-a`..`peer-d`).
+- **`docker-compose.yml`** (akar) — 4 peer siap pakai (`peer-a`..`peer-d`).
 
 ## Cara pakai
 
 ```bash
-# 1) Builder image (sekali, atau tiap ganti versi toolchain di Dockerfile.builder)
+# 1) Image toolchain (sekali, atau tiap ganti versi Go/Rust/PHP di Dockerfile.builder)
 docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
 
-# 2) Deps image "ready deploy" (sekali, atau tiap kali composer.lock/
-#    package-lock.json/Cargo.lock/go.sum/requirements.txt berubah — dependency
-#    baru). Dari root repo, 3 tag terpisah:
-docker build -t dlabsos-deps-assets:local  -f .deploy/docker/Dockerfile.deps --target assets-deps  .
-docker build -t dlabsos-deps-daemons:local -f .deploy/docker/Dockerfile.deps --target daemon-deps  .
-docker build -t dlabsos-deps:local         -f .deploy/docker/Dockerfile.deps --target deps         .
+# 2) Image DLabsOS — ULANGI HANYA INI tiap ganti kode
+docker compose build
 
-# 3) Build image desktop "update cepat" (dipakai kedua peer, lihat komentar
-#    docker-compose.yml) — ULANGI HANYA INI tiap ganti kode, tidak perlu
-#    unduh ulang dependency apa pun.
-docker compose -f docker-compose.yml build
-
-# 4) Jalankan
-docker compose -f docker-compose.yml up
+# 3) Jalankan
+docker compose up
 ```
 
-### Kenapa 3 image, bukan 2
+`.deploy/build-docker.sh` membungkus keduanya dan bisa sekalian mendorong hasilnya
+ke registry (`--push`).
 
-`--mount=type=cache` BuildKit itu cache LOKAL ke mesin builder — tidak ikut
-`docker save`/push/pull. Kalau dependency (`vendor/`, `node_modules/`, cargo
-`target/`, go module cache, python venv) cuma hidup di cache mount, pindah ke
-mesin lain (atau registry image lintas-CI) berarti unduh ulang semua dari nol.
-Memisahkannya jadi image `dlabsos-deps-*` tersendiri membuat dependency itu
-benar-benar bagian **filesystem image** — portable, dan `Dockerfile` (root)
-(tahap 3) tinggal `FROM` tag itu untuk compile **incremental** (cargo/go reuse
-objek dependency dari `target/`/module-cache yang sudah warm, composer/npm cuma
-verifikasi lock tanpa fetch ulang).
+### Dependency tinggal di cache, bukan di image
 
-Trade-off yang diterima: image `dlabsos-deps-daemons:local` akan besar (cargo
-`target/dockertest` warm bisa beberapa GB) — konsekuensi demi tujuan "tidak
-unduh ulang dependency tiap build".
+`RUN --mount=type=cache` menyimpan registry cargo, module cache Go, cache pip/npm,
+dan cache composer di luar layer image, dan isinya bertahan antar-build di mesin
+yang sama. Build pertama di sebuah mesin mengunduh semuanya; sesudah itu tidak lagi,
+kecuali lockfile berubah.
 
-Buka di browser:
-- **peer-a** → `http://localhost:15758` (Laravel), p2pd di `13040`
-- **peer-b** → `http://localhost:15759` (Laravel), p2pd di `13040`
+Cache itu **lokal** ke mesin yang membangun. Yang membuat itu tak jadi soal adalah
+registry: mesin lain menarik image jadinya, bukan membangun ulang. Registry melayani
+`linux/amd64` (dibangun native di homelab, ditarik VPS); Mac membangun arm64 untuk
+dirinya sendiri, karena mengompilasi Rust lewat emulasi jauh lebih mahal daripada
+membangun native di dua tempat.
 
-Keduanya diakses via hostname **`localhost`** (bukan `server.test`) → secure context
-di Chrome → `crypto.subtle` & `navigator.mediaDevices` tersedia, call video/audio
-bisa dites penuh (beda dari limitasi yang ditemukan saat tes ad-hoc via
-`server.test`, lihat memory `project_dchat-refactor-paused.md`).
+### Daemon mana yang ikut
 
-Tiap peer: DB SQLite + `storage/daemons/p2p` (identity.key, contacts.automerge,
-conversations) persisten di named volume — restart container tidak mengganti
-identity P2P atau data chat. Reset total satu peer: `docker compose ... down -v`
-lalu `up` lagi (fresh identity + fresh DB, mulai dari wizard "Welcome").
+Tidak ditentukan Dockerfile. `php artisan daemon:build` membaca blok `"daemon"` di
+tiap manifest — sumber yang sama yang dibaca `drunnerd` di produksi — lalu menaruh
+artefaknya di `storage/daemons/{slug}`. Paket ber-daemon yang ada di repo ikut
+terbangun; yang tak ada, tidak. Menambah paket baru tak menuntut berkas ini disentuh.
 
-Tambah peer ketiga dst: copy blok `peer-b` di `docker-compose.yml`, ganti nama
-service + port (mis. `15760`/`13042`) + `P2P_ALLOW_ORIGIN`/`P2P_DAEMON_BASE_PUBLIC`
-mengikuti port baru, dan volume baru.
+Konsekuensi yang diterima: build memakai `cargo build --release` sesuai manifest —
+profil produksi, dengan LTO. Build pertama lama; berikutnya memakai cache mount yang
+sudah hangat, dan binernya identik dengan yang dijalankan produksi.
 
 ## Kenapa `P2P_ALLOW_ORIGIN`/`P2P_DAEMON_BASE_PUBLIC` wajib diisi per-peer
 
@@ -114,12 +91,11 @@ jaringan berbeda, makanya `config/p2p.php` punya DUA base URL:
   interface container, bukan cuma loopback container itu sendiri. Sudah begitu di
   `supervisord.conf`.
 
-## Daemon yang dibangun ke image
+## Daemon yang dijalankan supervisord
 
-Repo ini memuat tiga daemon: kernel P2P `p2pd` (`daemons/p2p/`), `metricsd`
-(`widgets/Metrics/daemon/metrics/`), dan `aichatd`
-(`widgets/AiChat/daemon/ai-chat/`). Ketiganya ter-build ke image; dua yang pertama
-`autostart=true`, `aichatd` tidak.
+Yang **dibangun** ditentukan manifest (lihat "Daemon mana yang ikut" di atas). Yang
+**dinyalakan** ditentukan `supervisord.conf`, dan itu pilihan sadar — bukan semua
+yang terbangun perlu hidup di harness ini.
 
 - **`metricsd`**: alamat daemon untuk browser datang dari
   `METRICS_DAEMON_BASE_PUBLIC` lewat `/api/metrics/info` (`config/metrics.php`,
@@ -129,9 +105,6 @@ Repo ini memuat tiga daemon: kernel P2P `p2pd` (`daemons/p2p/`), `metricsd`
 - **`aichatd`**: butuh `CLAUDE_CODE_OAUTH_TOKEN`, yang dibaca dari
   `widgets/AiChat/daemon/ai-chat/.env` (`config.py`) atau dari env proses. Isi env
   di compose lalu `docker exec <container> supervisorctl start aichatd`.
-
-Daemon milik paket custom (DCode, DMigrasi, DNetAdmin, DataTracert) tidak ada di
-repo ini — paketnya punya repo sendiri, dan image ini tidak membangunnya.
 
 ## Gotcha uji ganti kode daemon — rebuild image saja TAK cukup
 

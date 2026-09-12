@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+# Image BASE — lapisan OS yang dipakai bersama runtime dan builder: PHP FrankenPHP
+# plus ekstensi dan paket sistem yang dibutuhkan container. TANPA source repo, supaya
+# layer-nya tetap bisa dipakai ulang tanpa peduli kode berubah.
+#
+# Dipisah karena penyiapan ini menyentuh jaringan (apt + install-php-extensions) dan
+# isinya hanya berubah saat versi PHP diganti — beda dari dependency project, yang
+# berubah tiap lockfile berubah dan karena itu tinggal di cache mount, bukan di image.
+#
+# Builder diturunkan dari image ini, bukan disejajarkan dengannya: itu yang membuat
+# glibc stage compile dan stage runtime dijamin sama secara struktur. Binary Rust/Go
+# yang dibangun di atas glibc lebih baru gagal start dengan "GLIBC_2.xx not found",
+# dan jaminan itu terlalu penting untuk hanya dititipkan ke komentar.
+#
+#   docker build -t dlabsos-base:local -f .deploy/docker/Dockerfile.base .deploy/docker
+
+ARG PHP_VERSION=8.4
+FROM dunglas/frankenphp:php${PHP_VERSION}-bookworm
+
+RUN install-php-extensions pdo_sqlite pcntl zip \
+    && apt-get update && apt-get install -y --no-install-recommends supervisor unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app

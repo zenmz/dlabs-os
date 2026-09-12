@@ -43,14 +43,3 @@ opt-level = "z"
 lto = true
 strip = true
 codegen-units = 1
-
-# Profil khusus image Docker uji (.dlabs/docker/) — LTO+codegen-units=1 di atas
-# bikin compile jauh lebih lambat demi binary kecil, yang tak perlu utk container
-# tes lokal. TIDAK dipakai produksi (manifest.json daemon tetap `cargo build
-# --release`) — murni tambahan, tak mengubah profil release.
-[profile.dockertest]
-inherits = "release"
-lto = false
-codegen-units = 16
-opt-level = 1
-strip = false

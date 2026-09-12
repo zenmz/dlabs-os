@@ -13,7 +13,6 @@
 # TLS: `tls internal` = CA internal Caddy (self-signed). Untuk uji otomatis/mesin lain,
 # percayai CA-nya (root.crt Caddy) atau terima cert sekali; untuk verifikasi call cepat
 # tanpa cert, pakai tunnel port peer ke http://localhost (localhost = secure context juga).
-
 {
 	auto_https disable_redirects
 	# Semua sertifikat dari CA internal Caddy (cocok untuk IP/host tanpa domain publik).

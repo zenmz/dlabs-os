@@ -4,9 +4,15 @@
 # peer, uji alur install → wizard "Welcome" → lock screen, dan deploy nyata ke
 # homelab/VPS (PUBLIC_HOST=<ip> docker --context <ctx> compose up -d).
 
-.PHONY: build up down fresh logs shell
+.PHONY: toolchain build up down fresh logs shell push
 
-# Bangun image (peer-a saja perlu build: peer lain reuse tag dlabsos-desktop:local).
+# Image base + builder — sekali, atau tiap versi PHP/Go/Rust berganti. Builder turun
+# dari base, jadi urutannya wajib base dulu.
+toolchain:
+	docker build -t dlabsos-base:local    -f .deploy/docker/Dockerfile.base    .deploy/docker
+	docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
+
+# Bangun image (peer-a saja perlu build: peer lain reuse tag dlabsos:latest).
 build:
 	docker compose build
 
@@ -32,3 +38,7 @@ logs:
 # Shell ke peer-a (ganti nama service kalau mau peer lain: docker compose exec peer-b bash).
 shell:
 	docker compose exec peer-a bash
+
+# Dorong hasil build ke registry Gitea supaya mesin lain menarik, bukan membangun ulang.
+push:
+	.deploy/build-docker.sh --push

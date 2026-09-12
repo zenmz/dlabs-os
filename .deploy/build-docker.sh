@@ -1,87 +1,71 @@
 #!/usr/bin/env bash
-# Build image "builder" + "deps" (dlabsos-builder, dlabsos-deps-assets,
-# dlabsos-deps-daemons, dlabsos-deps) — layer MAHAL & jarang berubah dari
-# pipeline 3-image di .deploy/docker/ (lihat README.md di situ untuk kenapa
-# 3 image, bukan 2). Cukup diulang saat lockfile dependency berubah
-# (composer.lock/package-lock.json/Cargo.lock/go.sum/requirements.txt).
+# Bangun image DLabsOS di satu docker context, opsional dorong ke registry Gitea.
 #
-# TIDAK membangun image "desktop" (dlabsos:latest) — itu "update cepat" yang
-# diulang tiap iterasi kode via `docker compose build`, bukan skrip ini.
+# Tiga tag, dan hanya yang terakhir diulang saat kode berubah:
+#   dlabsos-base:local     lapisan OS (PHP + ekstensi + supervisor), tanpa source
+#   dlabsos-builder:local  base + Go/Rust/Python/composer
+#   dlabsos:latest         hasil
+# Dua yang pertama berubah hanya saat versi PHP/toolchain diganti (--toolchain).
+# Dependency project TIDAK dibekukan jadi image; ia tinggal di cache mount BuildKit.
 #
-# Pipeline: LOCAL (verifikasi dulu) → HOMELAB + VPS p2ptest PARALEL. "Kirim ke
-# p2ptest" di sini = build ULANG per docker context (bukan docker save/scp/load)
-# — dua context itu daemon terpisah tanpa registry bersama; `docker --context
-# <ctx> build` mengirim build CONTEXT (source) ke daemon remote lalu build di
-# sana. Hasil akhir identik, tanpa perlu registry. Trade-off yang diterima:
-# compile ulang per-host, bukan sekali-lalu-disalin.
+# Mesin lain TIDAK perlu membangun ulang: registry menyimpan hasil untuk ditarik.
+# Yang didorong ke registry adalah build linux/amd64 dari homelab; Mac (arm64)
+# membangun lokal untuk dirinya sendiri. Melayani dua arsitektur dari satu build
+# berarti emulasi, dan mengompilasi Rust di QEMU jauh lebih mahal daripada
+# membangun native di dua tempat.
 #
-# Pakai: .deploy/build-docker.sh [local|homelab|p2ptest|all]
-#   (default: all — local dulu berurutan, lalu homelab & p2ptest PARALEL)
+# Pakai:
+#   .deploy/build-docker.sh                      # build lokal
+#   .deploy/build-docker.sh --context homelab --push
+#   .deploy/build-docker.sh --toolchain          # bangun ulang base + builder dulu
 #
-# Env override: HOMELAB_CTX (default homelab), P2PTEST_CTX (default p2ptest) —
-# nama docker context, lihat `docker context ls`.
+# `docker login git.dlabs.id` dijalankan sekali oleh manusia; skrip ini tak
+# menyentuh kredensial.
 
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-DOCKER_DIR=".deploy/docker"
-HOMELAB_CTX="${HOMELAB_CTX:-homelab}"
-P2PTEST_CTX="${P2PTEST_CTX:-p2ptest}"
+REGISTRY="${DLABSOS_REGISTRY:-git.dlabs.id/dlabs-os/core}"
+CTX=""
+PUSH=0
+TOOLCHAIN=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --context) CTX="$2"; shift 2 ;;
+    --push)    PUSH=1; shift ;;
+    --toolchain) TOOLCHAIN=1; shift ;;
+    *) echo "Argumen tak dikenal: $1" >&2; exit 1 ;;
+  esac
+done
+
+ctx_flag=()
+[ -n "$CTX" ] && ctx_flag=(--context "$CTX")
 
 log() { printf '\n\033[1;36m[build-docker]\033[0m %s\n' "$1"; }
 
-# Bangun builder + 3 target deps di docker context tertentu (kosong = lokal).
-build_stage() {
-  local ctx="$1"
-  local label="${ctx:-local}"
-  local ctx_flag=()
-  [ -n "$ctx" ] && ctx_flag=(--context "$ctx")
+if [ "$TOOLCHAIN" = 1 ]; then
+  log "Image base — lapisan OS (context: ${CTX:-local})"
+  docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-base:local \
+    -f .deploy/docker/Dockerfile.base .deploy/docker
 
-  log "Build builder image (context: $label)"
+  log "Image builder — base + toolchain (context: ${CTX:-local})"
   docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-builder:local \
-    -f "$DOCKER_DIR/Dockerfile.builder" "$DOCKER_DIR"
+    -f .deploy/docker/Dockerfile.builder .deploy/docker
+fi
 
-  log "Build deps image — assets-deps (context: $label)"
-  docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-deps-assets:local \
-    -f "$DOCKER_DIR/Dockerfile.deps" --target assets-deps .
+log "Image DLabsOS (context: ${CTX:-local})"
+docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos:latest -f Dockerfile .
 
-  log "Build deps image — daemon-deps (context: $label)"
-  docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-deps-daemons:local \
-    -f "$DOCKER_DIR/Dockerfile.deps" --target daemon-deps .
+if [ "$PUSH" = 1 ]; then
+  TAG="$(git rev-parse --short HEAD)"
+  log "Dorong ke ${REGISTRY} (:latest dan :${TAG})"
+  for t in latest "$TAG"; do
+    docker ${ctx_flag[@]+"${ctx_flag[@]}"} tag dlabsos:latest "${REGISTRY}:${t}"
+    docker ${ctx_flag[@]+"${ctx_flag[@]}"} push "${REGISTRY}:${t}"
+  done
+fi
 
-  log "Build deps image — deps (context: $label)"
-  docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-deps:local \
-    -f "$DOCKER_DIR/Dockerfile.deps" --target deps .
-
-  log "Selesai: builder+deps siap (context: $label)"
-}
-
-case "${1:-all}" in
-  local)
-    build_stage ""
-    ;;
-  homelab)
-    build_stage "$HOMELAB_CTX"
-    ;;
-  p2ptest)
-    build_stage "$P2PTEST_CTX"
-    ;;
-  all)
-    log "=== TAHAP 1: LOCAL ==="
-    build_stage ""
-    log "=== TAHAP 2+3: HOMELAB ‖ VPS p2ptest (paralel) ==="
-    build_stage "$HOMELAB_CTX" &
-    pid_homelab=$!
-    build_stage "$P2PTEST_CTX" &
-    pid_p2ptest=$!
-    wait "$pid_homelab" "$pid_p2ptest"
-    log "=== SELESAI — builder+deps siap di local, homelab, p2ptest ==="
-    log "Lanjut: docker compose build && docker compose up  (image desktop dlabsos:latest, per host/context)"
-    ;;
-  *)
-    echo "Pakai: $0 [local|homelab|p2ptest|all]" >&2
-    exit 1
-    ;;
-esac
+log "Selesai"

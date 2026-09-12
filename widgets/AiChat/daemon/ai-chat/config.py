@@ -1,4 +1,4 @@
-"""Konfigurasi aichatd: load env (daemons/ai-chat/.env) + resolve path binary `claude`."""
+"""Konfigurasi aichatd: load env (.env di folder ini) + resolve path binary `claude`."""
 from __future__ import annotations
 
 import logging

@@ -19,7 +19,10 @@ import (
 	"drunnerd/unit"
 )
 
-const TenggatPerPerintah = 600 * time.Second
+// Harus sama dengan DaemonManager::BUILD_TIMEOUT_SECONDS di PHP. Ini pagar terhadap
+// build yang menggantung, bukan anggaran kecepatan: satu-satunya daemon Rust di sini
+// dikompilasi --release dengan LTO, dan dari cache dingin itu melewati sepuluh menit.
+const TenggatPerPerintah = 3600 * time.Second
 
 type Hasil struct {
 	Dijalankan bool // false = dilewati karena artefaknya sudah ada
