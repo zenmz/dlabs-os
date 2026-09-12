@@ -11,14 +11,17 @@ jaringan berbeda dengan `--network host`.
 
 ## Struktur
 
-Dua image, dan yang kedua satu-satunya yang diulang saat kode berubah:
+Tiga image dalam satu garis keturunan, dan hanya yang terakhir diulang saat kode
+berubah:
 
-- **`Dockerfile.builder`** — toolchain: PHP (base yang sama dengan runtime) plus Go,
-  Rust, Python, composer. PHP-nya bukan pelengkap — daemon dibangun lewat
-  `php artisan daemon:build`, jadi penafsir manifest dan compiler harus satu tempat.
-  Dibangun sekali, diulang hanya saat versi toolchain berganti.
-- **`Dockerfile` (akar)** — tiga stage (`assets` di `node:24`, `deps` di atas builder,
-  `runtime` di `frankenphp` bersih) menghasilkan satu tag `dlabsos:latest`.
+- **`Dockerfile.base`** → `dlabsos-base:local`. Lapisan OS: FrankenPHP + ekstensi PHP
+  + supervisor. Tanpa source repo, supaya layer-nya tak ikut basi saat kode berubah.
+- **`Dockerfile.builder`** → `dlabsos-builder:local`, `FROM` base + Go, Rust, Python,
+  composer. PHP-nya bukan pelengkap: daemon dibangun lewat `php artisan daemon:build`,
+  jadi penafsir manifest dan compiler harus satu tempat. Menurunkannya dari base juga
+  yang menjamin glibc stage compile sama dengan stage jalan.
+- **`Dockerfile` (akar)** → `dlabsos:latest`. Tiga stage: `assets` di `node:24`,
+  `deps` di atas builder, `runtime` kembali ke base.
 - **`supervisord.conf`** — proses dalam container: `octane`, `queue`, `p2plisten`,
   `p2pd`, `metricsd`, `caddy` (semua nyala); `aichatd` nonaktif default.
 - **`entrypoint.sh`** — setup Laravel (key:generate, migrate, dst) + siapkan dir
@@ -29,8 +32,9 @@ Dua image, dan yang kedua satu-satunya yang diulang saat kode berubah:
 ## Cara pakai
 
 ```bash
-# 1) Image toolchain (sekali, atau tiap ganti versi Go/Rust/PHP di Dockerfile.builder)
-docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
+# 1) Base lalu builder (sekali, atau tiap ganti versi PHP/Go/Rust). Urutannya wajib:
+#    builder turun dari base.
+make toolchain
 
 # 2) Image DLabsOS — ULANGI HANYA INI tiap ganti kode
 docker compose build
@@ -39,8 +43,8 @@ docker compose build
 docker compose up
 ```
 
-`.deploy/build-docker.sh` membungkus keduanya dan bisa sekalian mendorong hasilnya
-ke registry (`--push`).
+`.deploy/build-docker.sh` membungkus ketiganya (`--toolchain`) dan bisa sekalian
+mendorong hasilnya ke registry (`--push`).
 
 ### Dependency tinggal di cache, bukan di image
 
