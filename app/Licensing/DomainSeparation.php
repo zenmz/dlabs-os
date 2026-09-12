@@ -66,7 +66,7 @@ final class DomainSeparation
      * Vertikal marketplace (barang fisik) — listing self-signed, tak berantai ke
      * root. Tag domainnya tetap di sini karena kosakata object-type memang tunggal
      * untuk seluruh network (mencegah signature satu tipe dipakai ulang sebagai
-     * tipe lain), walau struct-nya hidup di `App\Marketplace\*`.
+     * tipe lain), walau struct-nya hidup di paket vertikal barang.
      */
     public const string OBJECT_LISTING = 'listing';
 

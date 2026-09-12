@@ -12,10 +12,8 @@ use Illuminate\Support\Facades\Schema;
  * Default `license` disengaja: seluruh order yang sudah ada memang order lisensi,
  * dan membiarkan kolomnya null akan membuat baris lama tak punya state machine.
  *
- * Tabelnya sendiri dibuat migration di packages/dmarket-licensing-kit/ dan SENGAJA
- * tidak dipindah ke sini walau tabelnya kini milik core: berkas itu sudah tercatat
- * dijalankan di DB yang hidup, dan memindahkannya membuat Laravel menganggapnya
- * migration baru lalu mencoba CREATE TABLE ulang.
+ * Tabelnya sendiri dibuat `2026_07_28_100000_create_dmarket_orders_table`, kini
+ * bertetangga di folder ini bersama pemiliknya.
  */
 return new class extends Migration
 {

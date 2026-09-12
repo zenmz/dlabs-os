@@ -1,0 +1,61 @@
+# Bangun image DLabsOS di runner sendiri, lalu dorong ke registry Gitea.
+#
+# Build TIDAK lagi berangkat dari laptop: cache BuildKit — satu-satunya alasan
+# build kedua hitungan menit, bukan puluhan menit — melekat pada mesin yang
+# membangun, jadi mesin itu harus tetap yang sama. Runner di VPS memenuhi itu
+# sekaligus membuat hasilnya linux/amd64 native, bukan emulasi.
+#
+# Runner: act_runner label `vps-amd64`, mode host (lihat docs/00-reference/70-docker-test-harness.md).
+
+name: build-image
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Dua build Rust berbarengan di 2 vCPU hanya saling melambatkan; yang berjalan
+# dibiarkan selesai supaya cache-nya tersimpan, bukan dibatalkan di tengah.
+concurrency:
+  group: build-image-${{ gitea.ref }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: vps-amd64
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bangun image
+        run: .deploy/build-docker.sh --toolchain
+
+      - name: Pastikan tak ada paket non-core yang lolos
+        run: |
+          docker run --rm --entrypoint sh dlabsos:latest -c '
+            bocor=""
+            for m in plugins/*/manifest.json widgets/*/manifest.json; do
+              grep -q "\"protected\"[[:space:]]*:[[:space:]]*true" "$m" || bocor="$bocor $m"
+            done
+            if [ -n "$bocor" ]; then
+              echo "Paket non-core lolos ke image:$bocor" >&2
+              exit 1
+            fi
+            echo "Image core bersih:" $(ls -d plugins/* widgets/*)
+          '
+
+      # Token bawaan run dipakai lebih dulu; REGISTRY_TOKEN hanya dibutuhkan kalau
+      # instance ini menolak token ephemeral untuk tulis-paket.
+      - name: Dorong ke registry
+        env:
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          RUN_TOKEN: ${{ secrets.GITEA_TOKEN }}
+        run: |
+          printf '%s' "${REGISTRY_TOKEN:-$RUN_TOKEN}" \
+            | docker login git.dlabs.id -u "${{ gitea.actor }}" --password-stdin
+          TAG="$(git rev-parse --short HEAD)"
+          for t in latest "$TAG"; do
+            docker tag dlabsos:latest "git.dlabs.id/dlabs-os/core:$t"
+            docker push "git.dlabs.id/dlabs-os/core:$t"
+          done
+          docker logout git.dlabs.id

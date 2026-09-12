@@ -7,7 +7,7 @@
 <script>
     import { Toolbar, Select, Button, DataGrid, StatusText, EmptyState } from '@dlabsos/ui';
     import { useDmarket } from '../../context.js';
-    import { statusState, statusLabel } from '@dlabsos/kernel/lib/dmarketStatus.js';
+    import { statusState, statusLabel } from '../../lib/status.js';
     import ReportPaymentDialog from './ReportPaymentDialog.svelte';
 
     const { ctx, store } = useDmarket();

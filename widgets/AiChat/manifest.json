@@ -36,12 +36,14 @@
         ],
         "cwd": "{SOURCE}",
         "env": {
-            "LARAVEL_ROOT": "{ROOT}"
+            "LARAVEL_ROOT": "{ROOT}",
+            "HOME": "{HOME}"
         },
         "socket": "{RUNTIME}/aichatd.sock",
         "health": {
             "type": "unix",
-            "path": "{SOCKET}"
+            "path": "{SOCKET}",
+            "grace": "150s"
         }
     },
     "protected": true

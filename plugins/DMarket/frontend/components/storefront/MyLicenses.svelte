@@ -20,7 +20,7 @@
 <script>
     import { Button, DataGrid, StatusText, EmptyState } from '@dlabsos/ui';
     import { useDmarket } from '../../context.js';
-    import { statusState, statusLabel } from '@dlabsos/kernel/lib/dmarketStatus.js';
+    import { statusState, statusLabel } from '../../lib/status.js';
 
     const { store } = useDmarket();
 

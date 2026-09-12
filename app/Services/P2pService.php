@@ -473,7 +473,7 @@ class P2pService
      * (`POST /blobs/pull`). Kernel yang memverifikasi sha256 konten == `$id` sebelum
      * menyimpan — byte yang tak cocok dibuang, jadi pemanggil tak pernah menerima
      * konten yang hash-nya salah (verifikasi domain tetap perlu, lihat
-     * `App\Licensing\Package\ArtifactVerifier`).
+     * verifier artefak di paket DMarket).
      *
      * `false` = peer terjangkau tapi tak punya byte itu (404). Peer tak terjangkau
      * (502) melempar `RequestException` — dua hal berbeda, jangan disamakan jadi

@@ -37,7 +37,6 @@ class CommentConventionTest extends TestCase
                 base_path('resources/js'),
                 base_path('config'),
                 base_path('database'),
-                base_path('packages'),
                 base_path('routes'),
                 base_path('tests'),
                 base_path('daemons'),

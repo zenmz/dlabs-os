@@ -92,12 +92,18 @@ Models (app/Models/ inti + plugins/DWebEnv/Models/) + SQLite  ── state
   Konsep domain project di-abstraksi lewat interface `App\Contracts\ProjectDomainResolver`
   (default null di inti, diimplementasi DWebEnv); daftar plugin/widget terpasang lewat
   `App\Contracts\InstalledSurfaces` (dipakai gerbang lisensi tanpa `app/Licensing` menyentuh `App\Plugins\*`).
-- **Selain control-plane web-env, inti juga memuat subsistem domain-netral** yang bukan plugin:
-  `app/Licensing/` (verifikasi lisensi & entitlement — [`60-licensing.md`](60-licensing.md)),
-  `app/Commerce/` + `app/Marketplace/` (order, listing, reputasi, pencarian antar-peer),
-  `app/Mcp/` (Laravel sebagai MCP server — [`50-workspace/50-mcp-tools.md`](50-workspace/50-mcp-tools.md)).
-  Plugin DMarket/DChat dst. adalah **wajah UI** di atasnya, bukan pemiliknya — itu sebabnya mencopot
-  satu plugin tak menghapus data lisensi/order.
+- **Yang tetap di inti cuma yang dibutuhkan SETIAP node** (ADR-016): `app/Licensing/`
+  (gerbang lisensi & entitlement — [`60-licensing.md`](60-licensing.md)), `app/KeyVault/`
+  (kustodi kunci penandatangan, dipakai pembeli & DWallet), `app/Commerce/` (substrat order
+  yang dipakai kedua vertikal), `app/Mcp/` (Laravel sebagai MCP server —
+  [`50-workspace/50-mcp-tools.md`](50-workspace/50-mcp-tools.md)).
+  Domainnya sendiri tinggal di paketnya: apa yang dijual & byte rilisnya di `plugins/DMarket/`,
+  barang fisik di `plugins/DMarketGoods/`, ledger logam di `plugins/DWallet/`, dan seluruh
+  perkakas penandatangan di paket headless `DMarketIssuance`/`DWalletIssuance` yang **tak
+  pernah ikut terkirim** ke mesin yang bukan penerbit.
+  Saat inti perlu mengabari paket, ia **memancarkan event** (`CertRevoked`,
+  `AuthorityEventStored`) atau membaca **registry** (`McpToolRegistry`, `PinnedBlobRegistry`) —
+  tak pernah memanggil kelas paket langsung.
   Fitur desktop konkret (metrics, greeting, ai-chat) = **paket widget** (`widgets/*` backend opsional
   + `widgets/{Nama}/frontend/*`), inti 0-dependency balik — lihat [`50-workspace/20-widgets.md`](50-workspace/20-widgets.md).
 - **Controller wajib tipis**. Kalau ada `exec`, `shell_exec`, atau parsing file di controller, itu smell — pindahkan ke service.

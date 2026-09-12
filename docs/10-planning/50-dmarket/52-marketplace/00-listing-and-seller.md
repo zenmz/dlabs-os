@@ -37,9 +37,9 @@ Konsekuensi yang harus disadari implementasi:
 
 ## 2. Objek `Listing`
 
-> **TERIMPLEMENTASI (M1, 2026-08-06)** — `App\Marketplace\Listing\Listing` +
+> **TERIMPLEMENTASI (M1, 2026-08-06)** — `App\Plugins\DMarketGoods\Listing\Listing` +
 > `ListingVerifier`/`ListingWireCodec`/`ListingTopic`/`ListingPublishService`,
-> store `App\Marketplace\Store\*` (`ListingIngestPipeline`/`ListingStore`/
+> store `App\Plugins\DMarketGoods\Store\*` (`ListingIngestPipeline`/`ListingStore`/
 > `MerchantSubscriptions`), listener `App\Listeners\ListingFeedIngestListener`,
 > tabel `dmarket_listings` + `dmarket_merchant_follows`, CLI `listing:publish`/
 > `listing:retire`/`listing:list`/`merchant:follow`. Hasil verifikasi memakai

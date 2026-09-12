@@ -8,7 +8,7 @@ set -euo pipefail
 
 # Image base biasanya TIDAK datang dengan /etc/machine-id terisi (beda dari host
 # Linux asli yang selalu punya ini sejak install) — tanpa ini,
-# `DLabs\DMarketLicensingKit\KeyVault\MachineId\LinuxMachineId::current()` gagal
+# `App\KeyVault\MachineId\LinuxMachineId::current()` gagal
 # "Gagal membaca machine-id dari /etc/machine-id", bikin `key:generate`/root
 # ceremony/unlock APAPUN gagal duluan sebelum sempat coba apa-apa. Seed sekali,
 # idempoten (skip kalau sudah ada isinya) — nilai TIDAK perlu match host asli,

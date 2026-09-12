@@ -12,7 +12,7 @@ import { getContext, setContext } from 'svelte';
 //
 // CATATAN: komponen DIALOG (mis. ctx.ui.dialog) di-mount di portal DI LUAR
 // tree App.svelte — getContext tak menjangkaunya. Dialog tetap wajib terima
-// data lewat props (lihat kernel/components/dmarket/UnlockSignerDialog.svelte).
+// data lewat props (lihat kernel/components/keyvault/UnlockSignerDialog.svelte).
 export function createPluginContext(name) {
     const KEY = Symbol(name);
 

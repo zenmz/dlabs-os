@@ -20,6 +20,7 @@ def build_options(
     mcp_servers: dict | None = None,
     cwd: str | None = None,
     tools: list[str] | None = None,
+    auth_env: dict | None = None,
 ) -> ClaudeAgentOptions:
     kwargs: dict = {
         # cwd default = workspace "rumah" asisten (bukan root repo) — kesadaran atas
@@ -64,6 +65,9 @@ def build_options(
         kwargs["system_prompt"] = append_prompt
     if mcp_servers:
         kwargs["mcp_servers"] = mcp_servers
+    if auth_env:
+        # Disuntik per-koneksi, bukan lewat env proses — lihat auth.py soal kenapa.
+        kwargs["env"] = auth_env
 
     # started=True → sesi sudah pernah jalan sebelumnya (di proses aichatd manapun, termasuk
     # sebelum restart) → resume transcript yang tersimpan CLI. started=False → sesi baru,

@@ -3,8 +3,8 @@
 namespace App\Console\Commands;
 
 use App\Commerce\Order\Models\OrderRecord;
-use App\Licensing\Package\PackageStore;
 use App\Services\P2pService;
+use App\Support\PinnedBlobRegistry;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -34,9 +34,9 @@ class P2pBlobPinsSyncCommand extends Command
 
     protected $description = 'Selaraskan pin blob daemon dengan artifact rilis & bukti bayar di DB';
 
-    public function handle(P2pService $p2p, PackageStore $packages): int
+    public function handle(P2pService $p2p, PinnedBlobRegistry $registry): int
     {
-        $wanted = $this->wantedIds($p2p, $packages);
+        $wanted = $this->wantedIds($p2p, $registry);
         $current = $this->option('dry-run') ? [] : $p2p->blobPins();
 
         $missing = array_values(array_diff($wanted, $current));
@@ -81,18 +81,22 @@ class P2pBlobPinsSyncCommand extends Command
      *
      * @return string[]
      */
-    private function wantedIds(P2pService $p2p, PackageStore $packages): array
+    private function wantedIds(P2pService $p2p, PinnedBlobRegistry $registry): array
     {
         $ids = [];
 
-        try {
-            foreach ($packages->allVerifiedReleases() as $release) {
-                if ($p2p->blobHas($release->artifactHash)) {
-                    $ids[] = $release->artifactHash;
+        // Paket mendaftarkan sendiri apa yang ia andalkan — core tak tahu satu
+        // pun di antaranya, dan node tanpa paket itu cuma melewatinya.
+        foreach ($registry->sources() as $label => $source) {
+            try {
+                foreach ($source() as $id) {
+                    if (is_string($id) && $id !== '' && $p2p->blobHas($id)) {
+                        $ids[] = $id;
+                    }
                 }
+            } catch (Throwable $e) {
+                $this->warn("Gagal membaca blob yang diandalkan {$label}: ".$e->getMessage());
             }
-        } catch (Throwable $e) {
-            $this->warn('Gagal membaca release terverifikasi: '.$e->getMessage());
         }
 
         try {

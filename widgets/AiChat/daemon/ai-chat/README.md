@@ -5,21 +5,27 @@ Daemon Python persisten untuk widget AI Chat (`app/Widgets/AiChat/`), pengganti 
 hidup lintas beberapa giliran chat dalam satu sesi, alih-alih respawn tiap pesan.
 
 Diakses HANYA dari Laravel (`AiChatService::sendMessage()`) lewat Unix domain socket
-`storage/daemons/ai-chat/aichatd.sock` — **tidak pernah langsung dari browser**. Auth
-**opsional** pakai `CLAUDE_CODE_OAUTH_TOKEN` (hasil `claude setup-token`, tagihan ke
-subscription Pro/Max yang sudah dibayar, bukan API key billing terpisah) — kalau kosong,
-`claude_agent_sdk` fallback ke macOS Keychain ("Claude Code-credentials", hasil `claude login`
-global di mesin ini), terverifikasi jalan normal selama daemon tetap proses yang tidak
-fork() dan di-spawn dari rantai launchd (di sini: launchd → `drunnerd` → `aichatd`). Isi token tetap berguna untuk portabilitas/rotasi kredensial non-interaktif.
+`storage/daemons/ai-chat/aichatd.sock` — **tidak pernah langsung dari browser**.
+
+Auth: sumber utamanya **login Claude di macOS** (item Keychain `Claude Code-credentials`,
+hasil `claude login` global di mesin ini), yang jalan normal selama daemon tetap proses yang
+tidak fork() dan di-spawn dari rantai launchd (di sini: launchd → `drunnerd` → `aichatd`).
+`CLAUDE_CODE_OAUTH_TOKEN` di `.env` (hasil `claude setup-token`, tagihan ke subscription
+Pro/Max yang sudah dibayar, bukan API key billing terpisah) adalah **cadangan**: dipakai hanya
+setelah CLI gagal MEMBACA kredensial Keychain, lalu giliran itu diulang sekali. Mekanisme +
+kenapa token tidak boleh menempel di env proses: `auth.py`. Mode yang sedang berlaku dibaca
+dari `GET /healthz` (`auth`), dan peralihan ke cadangan menulis `WARNING` ke log daemon.
+
+Syarat jalur utama yang mudah terlewat: proses daemon wajib punya `USER` di env — `claude` mencari item Keychain lewat `security find-generic-password -a <account>`, sedangkan `drunnerd` membangun env anak dari nol. `auth.py` menyuntikkannya sendiri; gejala kalau hilang: `Not logged in · Please run /login` padahal login macOS sehat.
 
 ## Lokasi & lifecycle
 
 Sejak refactor "daemon jadi milik widget", daemon ini = milik widget `ai-chat`:
 
-- **Source** (folder ini): `daemons/ai-chat/` (tracked, ikut `widget:pack`).
+- **Source** (folder ini): `widgets/AiChat/daemon/ai-chat/` (tracked, ikut `widget:pack`).
 - **Artefak runtime**: `storage/daemons/ai-chat/` (gitignored) — virtualenv `.venv/` + socket `aichatd.sock`.
 - **Dibangun** `php artisan daemon:sync`: membaca blok `"daemon"` di
-  `resources/js/widgets/ai-chat/manifest.json` lalu membangun venv. Dipicu otomatis oleh
+  `widgets/AiChat/manifest.json` lalu membangun venv. Dipicu otomatis oleh
   `widget:install`, `bin/install.sh` STEP 9.6, dan `RebuildAssetsJob`.
 - **Dijalankan** `drunnerd`, yang menemukan unit ini dari manifest yang sama —
   `drunnerd status|restart|logs ai-chat`. Log: `storage/logs/drunner/ai-chat*.log`.
@@ -27,21 +33,21 @@ Sejak refactor "daemon jadi milik widget", daemon ini = milik widget `ai-chat`:
 ## Setup secret
 
 ```bash
-cd daemons/ai-chat
+cd widgets/AiChat/daemon/ai-chat
 cp .env.example .env
-# CLAUDE_CODE_OAUTH_TOKEN opsional — kosong = fallback macOS Keychain (lihat atas).
-# Isi kalau mau portabel/non-interaktif: `claude setup-token`.
+# CLAUDE_CODE_OAUTH_TOKEN opsional — kosong = murni ikut login macOS, tanpa cadangan.
+# Isi dengan hasil `claude setup-token` kalau mau daemon tetap hidup saat Keychain bermasalah.
 php artisan daemon:sync   # build venv; runner yang menjalankannya (dari root project)
 ```
 
 ## Jalan manual (dev, tanpa runner)
 
 ```bash
-cd daemons/ai-chat
-python3 -m venv ../../storage/daemons/ai-chat/.venv
-source ../../storage/daemons/ai-chat/.venv/bin/activate
+cd widgets/AiChat/daemon/ai-chat
+python3 -m venv ../../../../storage/daemons/ai-chat/.venv
+source ../../../../storage/daemons/ai-chat/.venv/bin/activate
 pip install -r requirements.txt
-uvicorn main:app --uds ../../storage/daemons/ai-chat/aichatd.sock --reload
+uvicorn main:app --uds ../../../../storage/daemons/ai-chat/aichatd.sock --reload
 ```
 
 Tidak masuk `composer run dev`. Di produksi dijalankan `drunnerd`, sama seperti daemon
@@ -87,7 +93,7 @@ tapi tiap POST pesan langsung balas `503`.
 ## Test manual via curl (Unix socket)
 
 ```bash
-SOCK=../../storage/daemons/ai-chat/aichatd.sock   # dari daemons/ai-chat/; sesuaikan kalau cwd beda
+SOCK=../../../../storage/daemons/ai-chat/aichatd.sock   # dari widgets/AiChat/daemon/ai-chat/; sesuaikan kalau cwd beda
 curl -s --unix-socket "$SOCK" http://localhost/healthz | jq
 
 SID=$(uuidgen)

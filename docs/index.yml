@@ -44,7 +44,7 @@ folders:
         summary: "Shell inti resources/js/kernel/desktop/ (+ komponen bersama resources/js/kernel/components/) — tabel file, theme, chrome window (ctx.window), Launchpad, keanggotaan dock (dock_hidden) & rail dua kolom, ikon desktop."
       - path: 50-workspace/10-plugins.md
         title: "Sistem Plugin"
-        summary: "Kontrak plugin (dock): tiap `main.js` **wajib** export `mount(container, ctx)` dan `unmount`"
+        summary: "Kontrak plugin (dock): tiap `main.js` **wajib** export `mount(container, ctx)` dan `unmount`. Flag manifest `protected` (dikirim bersama core) & `headless` (punya provider/command tanpa window)."
       - path: 50-workspace/20-widgets.md
         title: "Sistem Widget (+ konvensi docs paket)"
         summary: "Widget = surface desktop persisten (rail/overlay/window) jadi paket mandiri widgets/{Nama}/frontend + backend opsional widgets/{Nama} + daemon opsional…"
@@ -94,14 +94,17 @@ folders:
         title: "Workspace & Sistem Plugin — Index"
         summary: "Index folder + Konsep (desktop environment Svelte island, window manager, dock) + Keputusan arsitektur (Svelte vs Vue/React, island vs Inertia, plugin modul mandiri,…"
       - path: 60-licensing.md
-        title: "Licensing Engine (app/Licensing/)"
-        summary: "Mesin lisensi DLabsOS: canonical encoding, rantai kepercayaan (root → cert →"
+        title: "Gerbang Lisensi (app/Licensing/)"
+        summary: "Gerbang lisensi DLabsOS di core: canonical encoding, rantai kepercayaan (root → cert → event), fold entitlement, runtime gate. Apa yang dijual & byte rilisnya ada di paket DMarket; penerbitannya di paket headless DMarketIssuance."
       - path: 70-docker-test-harness.md
         title: "Harness Uji Docker (multi-peer)"
         summary: "Harness empat peer (peer-a..peer-d) untuk fitur multi-instalasi: P2P/DChat, DMarket lintas-node, DWallet"
   - path: 10-planning
     purpose: "Rencana yang BELUM atau sedang dikerjakan. Fase yang sudah lulus tidak diceritakan di sini."
     files:
+      - path: 15-cutover-repo-paket.md
+        title: "Cutover Repo Paket — Checklist"
+        summary: "Runbook menjalankan ADR-013/016 sampai tuntas di mesin ini: paket mana ikut core, mana punya repo sendiri, urutan git yang aman, dan uji clone-bersih yang membuktikan perkakas penandatangan benar-benar tak ikut terkirim. Menyentuh mesin produksi."
       - path: 20-backlog.md
         title: "Backlog & Catatan Arah Jangka Panjang"
         summary: "Item mentah belum jadi rencana detail — reshaping produk, plugin task/calendar, audit stub, dll"

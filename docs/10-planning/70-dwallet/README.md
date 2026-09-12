@@ -5,8 +5,8 @@
 > struct signed, Merkle RFC 6962 + inclusion proof, state machine ledger,
 > validasi node #1–#13, struktur reserve, vault kunci holder, dan siklus hidup
 > wallet single-node (registrasi → binding + `account_open` atomic → aktivasi,
-> rotasi, backup/restore, second factor, freeze) — di `app/Wallet/` dan
-> `packages/dwallet-issuer-kit/`, semuanya dengan vektor emas.
+> rotasi, backup/restore, second factor, freeze) — di `plugins/DWallet/Wallet/` dan
+> `plugins/DWalletIssuance/`, semuanya dengan vektor emas.
 >
 > **Yang masih desain**: jaringan/replikasi (F3), reserve fisik sungguhan (F4),
 > transfer & fee (F5), aturan #14–#19 (pool ber-bond, suksesi), dan seluruh UI.

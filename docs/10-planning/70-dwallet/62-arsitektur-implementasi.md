@@ -17,7 +17,7 @@ DChat. Yang benar-benar baru cuma domainnya (logam, reserve, cap/bond).
 ## 1. Peta paket
 
 ```text
-app/Wallet/                       CORE — sisi VERIFIKASI, dipakai SEMUA node
+plugins/DWallet/Wallet/                       CORE — sisi VERIFIKASI, dipakai SEMUA node
   Canonical.php, DomainSeparation.php   encoding kanonik + domain separation
   Cert/                            PoolGenesis, IssuerQuorumCert, MonitorCert,
                                    FinalityMonitorQuorumCert, WalletBindingCert
@@ -27,7 +27,7 @@ app/Wallet/                       CORE — sisi VERIFIKASI, dipakai SEMUA node
   Store/                           ingest pipeline, fork-choice, SQLite store
   Runtime/                         keputusan yang dipakai UI (saldo, freshness)
 
-packages/dwallet-issuer-kit/      BUKAN core — sisi PENERBIT (ADA sejak 2026-08-22)
+plugins/DWalletIssuance/      BUKAN core — sisi PENERBIT (ADA sejak 2026-08-22)
   src/KeyVault/                    key ter-wrap machine-id + passphrase
   src/Issuance/                    account_open, binding, mint authorization
   src/Sequencer/                   append serial, journal idempotensi
@@ -79,7 +79,7 @@ M-of-N, dan pemisahan peran.
 - **Kode dipakai ulang**: `App\Licensing\Cert\RootPolicy` (M-of-N +
   `verifyThresholdSignatures()`), `App\Licensing\SignedStruct`,
   `App\Licensing\Canonical`, `App\Licensing\DomainSeparation`, dan
-  `DLabs\DMarketLicensingKit\KeyVault\*` (wrap machine-id + passphrase, sudah
+  `App\KeyVault\*` (wrap machine-id + passphrase, sudah
   lintas-OS) adalah engine yang sama persis kebutuhannya. Menulis ulang dari nol
   berarti mengulang bug yang sudah diperbaiki di sana.
 - **Kunci TIDAK dipakai ulang.** Keputusan 2026-07-25 tetap berlaku tanpa

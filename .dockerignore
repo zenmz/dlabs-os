@@ -18,22 +18,36 @@ database/database.sqlite
 bin/metricsd
 tests
 .github
+.gitea
 *.md
 
 # Artefak build daemon (dibangun ulang di image, jangan bawa hasil build host —
-# beda arch/libc & bisa gigabytes, lihat .deploy/docker/). Daemon core tinggal di
-# daemons/, daemon milik paket di dalam paketnya — keduanya ikut disaring.
+# beda arch/libc & bisa gigabytes, lihat .deploy/docker/).
 daemons/*/target
 daemons/**/__pycache__
 daemons/*/.venv
-widgets/*/daemon/*/target
-widgets/*/daemon/**/__pycache__
-widgets/*/daemon/*/.venv
-plugins/*/daemon/*/target
-plugins/*/daemon/**/__pycache__
-plugins/*/daemon/*/.venv
 
-# .dlabs/php-source-loader menyimpan artefak uji multi-GB (3GB+) — tanpa exclude ini
-# build context membengkak & transfer SSH ke homelab jadi puluhan menit. (Dockerfile (root)
-# sekarang COPY entrypoint+supervisord dari .deploy/docker/, bukan lagi dari .dlabs/docker/.)
-.dlabs/php-source-loader
+# .dlabs/ memuat kredensial & data kasus klien (ADR-015) dan artefak uji multi-GB di
+# php-source-loader/ — tak satu pun Dockerfile menyalinnya, jadi seluruh pohonnya
+# ditahan di luar konteks: image tak boleh jadi jalan kredensial itu menyeberang, dan
+# konteksnya dikirim lewat SSH tiap build di mesin jauh.
+.dlabs
+
+# ── konteks worker jauh DMigrasi ────────────────────────────────────────────────
+# `plugins/DMigrasi/daemon/dmigrasi/worker-jauh/Dockerfile.jauh` memakai AKAR REPO
+# sebagai context: satu image memuat biner Go (paket DMigrasi) dan biner Rust (kernel
+# P2P), dan sejak daemon ikut paketnya, akar satu-satunya induk bersama kedua pohon itu.
+# Docker hanya membaca `.dockerignore` di akar context, jadi aturannya tinggal di sini.
+#
+# Aturan yang menentukan daftar ini: yang TIDAK disalin Dockerfile mana pun tak boleh
+# menyeberang — konteksnya dikirim lewat SSH tiap kali image dibangun di VPS.
+daemons/p2p/fixture
+daemons/p2p/presence-worker
+plugins/DMigrasi/daemon/dmigrasi/skrip
+plugins/DMigrasi/daemon/dmigrasi/fixture
+plugins/DMigrasi/daemon/dmigrasi/dmigrasid-linux
+plugins/DMigrasi/daemon/dmigrasi/worker-jauh
+# ...kecuali pembungkus vpnc-script, yang memang disalin Dockerfile.jauh. Negasi ini
+# harus tetap SESUDAH baris di atasnya: urutan menentukan di .dockerignore.
+!plugins/DMigrasi/daemon/dmigrasi/worker-jauh/vpnc-split.sh
+storage/dmigrasi

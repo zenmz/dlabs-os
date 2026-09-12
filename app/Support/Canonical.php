@@ -7,7 +7,7 @@ use InvalidArgumentException;
 /**
  * Canonical encoding + hashing + ed25519 sign/verify — primitif DOMAIN-NETRAL,
  * dipakai lebih dari satu subsistem (licensing/DMarket lewat
- * `App\Licensing\Canonical`, ledger logam lewat `App\Wallet\SignedStruct`).
+ * `App\Licensing\Canonical`, ledger logam lewat paket DWallet).
  *
  * Ada di `App\Support` justru supaya cuma ada SATU implementasi: byte yang
  * ditandatangani wajib identik di setiap tempat dan selamanya — pergeseran

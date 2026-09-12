@@ -14,7 +14,7 @@ use Tests\TestCase;
  * Pesan file yang tiba lewat mailbox membawa METADATA-nya saja; byte-nya masih di pengirim.
  * Listener yang sama (residen lewat `p2p:listen`) yang menariknya, supaya berkas ikut mendarat
  * tanpa perlu ada tab browser terbuka. Frame P2pInboundEvent sintetis, tanpa daemon nyata —
- * pola sama DMarketOrderMailboxListenerTest.
+ * pola sama LicenseOrderMailboxListenerTest.
  */
 class DChatFileBytePullTest extends TestCase
 {

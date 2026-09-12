@@ -12,37 +12,25 @@ Layout repo + aturan main penamaan file/class/route. Sumber kebenaran: struktur 
 server.test/
 ├── app/                       # Kode aplikasi Laravel
 │   ├── Commerce/              # Primitif order lintas-vertikal (SigningKey, VerifyResult, Order/) — core
-│   ├── Console/Commands/      # Artisan command custom (paket, daemon, lisensi, marketplace, p2p:listen)
-│   ├── Contracts/             # Interface inti (ProjectDomainResolver, InstalledSurfaces) — batas ke plugin
+│   ├── Console/Commands/      # Artisan command custom core (paket, daemon, tema, license:catch-up,
+│   │                          # p2p:listen, p2p:blob-pins:sync) — command domain ikut paketnya
+│   ├── Contracts/             # Interface inti (ProjectDomainResolver, InstalledSurfaces) — batas ke paket
 │   ├── Events/, Listeners/, Jobs/  # Event core (mis. EntitlementChanged) + job antrean (rebuild aset, tarik artifact)
 │   ├── Http/Controllers/      # Controller inti tipis: base + Workspace/ (shell desktop, preferensi, lock, p2p, lisensi)
-│   ├── Licensing/             # Engine VERIFIKASI lisensi DLabsOS (App\Licensing\*, core, tanpa key) —
-│   │                          # sisi PENERBIT (key vault, issuance) BUKAN di sini, lihat packages/ di
-│   │                          # bawah + plugin admin/reseller. Detail: 60-licensing.md
-│   ├── Marketplace/           # Barang fisik antar peer: Listing/Order/Reputation/Search/Store — core
+│   ├── KeyVault/              # Kustodi kunci penandatangan (App\KeyVault\*): HotKeyVault, envelope
+│   │                          # Argon2id, MachineId, trait unlock utk controller & CLI. Dipakai pembeli,
+│   │                          # penjual barang, dan DWallet — ceremony root ada di DMarketIssuance
+│   ├── Licensing/             # GERBANG lisensi DLabsOS (App\Licensing\*, core, tanpa key): canonical,
+│   │                          # cert, governance, fold, verifier, store, runtime. Apa yang DIJUAL dan
+│   │                          # byte rilisnya ada di plugins/DMarket/; penerbitannya di
+│   │                          # plugins/DMarketIssuance/. Detail: 60-licensing.md
 │   ├── Mcp/                   # Laravel sebagai MCP server (Servers/ agregator + Tools/ core) — 50-workspace/50-mcp-tools.md
 │   ├── Models/                # Model inti: Project, ProjectProcess, Setting, User
 │   ├── Services/               # Service inti yang shared (Database/AiConfig/Lock/P2p + Concerns/) — server-mgmt pindah ke plugin
 │   ├── Support/               # Impl default kontrak + DaemonManager, PluginManager/WidgetManager (scan+register
 │   │                          # paket), PluginPackager (zip export/import), PluginLifecycle, McpToolRegistry,
-│   │                          # *Layout, ThemePackager, dan Canonical (encoding kanonik + ed25519
-│   │                          # DOMAIN-NETRAL, dipakai Licensing & Wallet)
-│   ├── Wallet/                 # DWallet — ledger kepemilikan logam fisik. DomainSeparation/SignedStruct/Cert/Fee/Amount
-│   │                          # + Merkle/ (RFC 6962, bukan hash agregat) + Ledger/ (LedgerFold state machine, inclusion
-│   │                          # proof) + Ledger/Validation/ (NodeValidator #1-#13; #2/#13 eksplisit belum ditegakkan)
-│   │                          # + Reserve/ (lot/allocation/mint authorization)
-│   │                          # + KeyVault/ (bundle holder, 2 envelope: lokal machine-bound vs recovery package yang TIDAK)
-│   │                          # + Holder/ (registrasi, recovery policy, second factor, notice, freeze) + Store/Models
-│   │                          # + Store/StateRebuilder (state DITURUNKAN dari block, dipakai endpoint saldo plugin)
-│   │                          # + Transport/ (WalletTopic — feed_id = sha256 nama, syarat kernel; WireCodec header+body;
-│   │                          # DirectorySeal + MemberKeyEnvelope; FreshnessGate; SpendGate)
-│   │                          # + Ledger/Fork/ (fork = BERHENTI final, bukan pilih cabang terpanjang)
-│   │                          # + Store/Ingest/ (pipeline block & directory, karantina) + Store/Views/ (impl SQLite
-│   │                          # empat read model) + Store/ReplicaBlockSource (store "yang saya dengar", fork = DATA;
-│   │                          # beda tabel dari chain "yang saya terbitkan" yang fork-nya = bug) + WalletNode.
-│   │                          # Sisi PENERBIT di packages/dwallet-issuer-kit/, wajah holder di plugins/DWallet/.
-│   │                          # Status fase: 10-planning/70-dwallet/70-next-steps.md (bergerak per sesi).
-│   │                          # Desain: 10-planning/70-dwallet/, arsitektur: 70-dwallet/62-arsitektur-implementasi.md
+│   │                          # *Layout, ThemePackager, PinnedBlobRegistry, dan Canonical (encoding
+│   │                          # kanonik + ed25519 DOMAIN-NETRAL, dipakai Licensing & DWallet)
 │   ├── Widgets/                # Backend opsional paket widget (di-scan WidgetManager)
 │   └── Providers/             # Service provider standard (auto-register plugin providers + bind kontrak)
 ├── bin/
@@ -65,19 +53,19 @@ server.test/
 │   ├── newsyslog/              # Rotasi stdout runner (dipasang manual ke /etc/newsyslog.d/)
 │   └── service.sh              # Wrapper launchctl (setara systemctl) — TIDAK menyentuh plist runner
 ├── docs/                      # Dokumen ini (reference/, planning/, research/, sessions/)
-├── packages/                  # Package Composer LOKAL (path-repository di composer.json root) — BUKAN
-│   │                          # "plugin" DLabsOS (tak ada manifest.json/window, tak kena plugin:uninstall)
-│   ├── dmarket-licensing-kit/ # Engine PENERBIT lisensi role-agnostic (DLabs\DMarketLicensingKit\*):
-│   │                          # KeyVault + Issuance + Order + CLI generik key:*/license:*, plus
-│   │                          # migration dmarket_orders. Dipakai plugin admin & reseller dari sisi
-│   │                          # berlawanan lewat service yang sama. Detail: 60-licensing.md
-│   └── dwallet-issuer-kit/    # Sisi PENERBIT DWallet (DLabs\DWalletIssuerKit\*):
-│                              # Issuance (binding + account_open atomic, rotasi key, freeze, second
-│                              # factor), Store (jurnal idempotensi + chain lokal issuer), Transport/ (PoolPublisher
-│                              # selalu subscribe-lalu-append; PoolSyncService "terbitkan yang belum terbit"),
-│                              # MembershipIssuanceService (gerbang 2 introducer aktif), CLI dwallet:register /
-│                              # member:add|join|status / epoch:rotate / publish / fork:simulate (digerbangi env).
-│                              # Sisi VERIFIKASI-nya di app/Wallet/ (semua node)
+├── plugins/DWallet/           # Ledger kepemilikan logam fisik — PROTOKOL (Wallet/) sekaligus wajah holder.
+│   │                          # Wallet/: DomainSeparation/SignedStruct/Cert + Merkle (RFC 6962, bukan hash
+│   │                          # agregat) + Ledger/ (LedgerFold state machine, inclusion proof) +
+│   │                          # Ledger/Validation/ (NodeValidator #1-#13; #2/#13 eksplisit belum ditegakkan) +
+│   │                          # Ledger/Fork/ (fork = BERHENTI final, bukan pilih cabang terpanjang) +
+│   │                          # Reserve/ + KeyVault/ (bundle holder, 2 envelope: lokal machine-bound vs
+│   │                          # recovery package yang TIDAK) + Holder/ + Transport/ (WalletTopic, WireCodec,
+│   │                          # DirectorySeal, FreshnessGate, SpendGate) + Store/ (ingest, read model SQLite,
+│   │                          # StateRebuilder, ReplicaBlockSource — store "yang saya dengar", fork = DATA;
+│   │                          # beda tabel dari chain "yang saya terbitkan" yang fork-nya = bug) + WalletNode.
+│   │                          # Sisi PENERBIT terpisah di plugins/DWalletIssuance/ (headless, mesin penerbit saja).
+│   │                          # Status fase: 10-planning/70-dwallet/70-next-steps.md (bergerak per sesi).
+│   │                          # Desain: 10-planning/70-dwallet/, arsitektur: 70-dwallet/62-arsitektur-implementasi.md
 ├── plugins/{Nama}/            # SATU FOLDER per plugin dock (PascalCase; slug ada di manifest).
 │   │                          # PHP datar di akar (PSR-4 App\Plugins\{Nama}), frontend/, daemon/{slug}/,
 │   │                          # config/, Tests/, docs/, manifest.json, README.md.
@@ -206,7 +194,7 @@ Istilah baku: **pack** (bungkus `.zip`), **install** (pasang), **uninstall** (co
 
 Selain itu ada **keluarga command CLI untuk lisensi & marketplace** (`catalog:*`, `package:*`, `listing:*`, `market:order:*`, `market:receipt:*`, `merchant:*`, `license:catch-up`) — sengaja tidak dienumerasi di sini karena jumlahnya bergerak terus; `php artisan list` adalah katalog yang tak bisa basi, semantiknya di [`60-licensing.md`](60-licensing.md).
 
-Perhatikan **tiga asal** command, jangan disamakan: `app/Console/Commands/` (inti), package `packages/dmarket-licensing-kit/` (`key:*`, `license:bundle:*`, `order:*` — sisi penerbit), dan **plugin** (`governance:*` ada di `plugins/DMarketGovernance/Console/Commands/`, bukan package).
+Perhatikan **tiga asal** command, jangan disamakan: `app/Console/Commands/` (inti), package `plugins/DMarketIssuance/` (`key:*`, `license:bundle:*`, `order:*` — sisi penerbit), dan **plugin** (`governance:*` ada di `plugins/DMarketGovernance/Console/Commands/`, bukan package).
 
 ---
 

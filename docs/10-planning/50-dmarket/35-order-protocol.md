@@ -14,7 +14,7 @@
 >    cuma expose `endpoint_id` publik, tak ada endpoint sign generik — dan
 >    `15-threat-model.md` eksplisit melarang "arbitrary-sign API"). Buyer
 >    memakai **role KeyVault baru `buyer`** (pola sama admin/reseller/
->    release-signer, `packages/dmarket-licensing-kit/src/KeyVault/`) — key
+>    release-signer, `plugins/DMarketIssuance/KeyVault/`) — key
 >    terpisah dari identitas transport, murni PHP, Rust tak disentuh.
 > 2. **`buyer_reply_address.signature_by_endpoint_key` DIHAPUS** — redundan
 >    thd `signature_by_buyer_node` yang menandatangani SELURUH payload
@@ -217,7 +217,7 @@ Refund otomatis keluar scope. Bila operator melakukan refund di luar sistem:
 > **TERIMPLEMENTASI (M0, 2026-08-06).** Protokol bersama pindah ke core
 > `App\Commerce\Order\*` (`OrderService` + `OrderMessenger` + `OrderRecords` +
 > `OrderStateMachine` per-vertikal + `OrderVertical`); ujung vertikal lisensi
-> pindah ke `DLabs\DMarketLicensingKit\Order\LicenseOrderService`
+> pindah ke `App\Plugins\DMarket\Order\LicenseOrderInbox`
 > (`approve`/`ingestApproved`/`markDelivered`). `OrderService` sekarang cuma
 > menerima `(OrderMessenger, MarketStore)` — tak ada lagi jalur dari protokol
 > bersama ke penerbitan lisensi. Kolom `dmarket_orders.vertical` (default
@@ -232,7 +232,7 @@ Refund otomatis keluar scope. Bila operator melakukan refund di luar sistem:
 > `accepted_terms_hash`/`signer_endpoint_binding_hash` — semuanya khas lisensi, dan
 > `OrderService::submit()` me-resolve `offer_id` ke `VendorOffer` di katalog. Jadi
 > vertikal marketplace mendapat wire object #1 & #2 sendiri
-> (`App\Marketplace\Order\ListingOrderRequest`/`ListingOrderAccepted`); yang
+> (`App\Plugins\DMarketGoods\Order\ListingOrderRequest`/`ListingOrderAccepted`); yang
 > benar-benar dipakai bersama adalah `PaymentReported`, `OrderMessenger`,
 > `OrderRecords`, tabel `dmarket_orders`, dan `OrderStateMachine`.
 >

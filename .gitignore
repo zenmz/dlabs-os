@@ -1,6 +1,10 @@
 *.log
 .DS_Store
-/bin/
+# bin/ menampung artefak build per-mesin (metricsd), tapi install.sh sumber — di repo
+# lama ia lolos karena sudah terlacak sebelum baris ini ada, dan itu tak menyeberang
+# ke clone baru: repo core hasil salin isi kehilangan installer-nya diam-diam.
+/bin/*
+!/bin/install.sh
 # Artefak build & runtime daemon (binary, venv, socket, sqlite) — di-generate DaemonManager,
 # per-mesin. Source daemon tracked di dalam paketnya ({paket}/daemon/{slug}/) atau di
 # daemons/{slug}/ untuk daemon core; ini hasil buildnya (tidak).
@@ -71,18 +75,14 @@ frankenphp-worker.php
 #   cd .dlabs/dmigrasi/ahu && zip -rq 70-yayasan-handover-$(date +%F).zip 70-yayasan -x '*.DS_Store'
 /.dlabs/dmigrasi/ahu/*.zip
 
-# ── paket custom ────────────────────────────────────────────────────────────────
-# Tiap paket custom punya repo sendiri di org dlabs-os dan di-clone LANGSUNG jadi
-# folder paket di sini (ADR-013), jadi git core tak boleh ikut melacaknya. Paket
-# bawaan — yang bertanda `"protected": true` — tetap tracked karena ia dikirim
-# bersama core dan jadi jalur pemulihan.
+# Paket custom punya repo sendiri di org dlabs-os (ADR-013/016). Core hanya
+# mengirim paket bawaan — yang ditandai `"protected": true` di manifest — jadi
+# paket baru yang muncul di sini diabaikan secara default, dan itu memang benar.
+#
+# Selama cutover masih setengah jalan, pola blanket ini SEMPAT dicabut: ia ikut
+# mengabaikan paket yang belum dilepas tapi masih terlacak core, dan file baru di
+# dalamnya hilang dari `git status` tanpa peringatan. Sekarang seluruh paket sudah
+# punya repo sendiri, jadi tak ada lagi keadaan setengah itu.
 /plugins/*
+!/plugins/DMarket/
 !/plugins/DSystem/
-!/plugins/DKit/
-!/plugins/DMarket*/
-
-# Kerja-kasus & kredensial klien tidak pernah tinggal di repo kode (ADR-015);
-# rumahnya repo kerja-kasus privat.
-/.dlabs/
-/storage/dmigrasi/
-/storage/dmigrasi-worker/

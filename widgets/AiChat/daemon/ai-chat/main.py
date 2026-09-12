@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+import auth
 import claude_client
 import config
 from session_manager import SessionManager
@@ -57,6 +58,10 @@ async def healthz() -> dict:
         "status": "ok",
         "claude_cli": config.CLAUDE_CLI_PATH,
         "active_sessions": sessions.active_count(),
+        # "keychain" = ikut login Claude di macOS (normal); "fallback_token" = Keychain tak
+        # terbaca CLI dan daemon sedang bertahan pakai token .env.
+        "auth": auth.mode(),
+        "fallback_token_configured": auth.token_configured(),
     }
 
 
@@ -80,9 +85,32 @@ async def send_message(claude_session_id: str, body: MessageRequest) -> dict:
         try:
             reply, cost_usd, usage = await claude_client.run_turn(entry.client, body.text)
         except claude_client.ClaudeTurnError as exc:
-            # Error KONTEN (CLI melapor is_error / tak ada balasan) — koneksi masih sehat,
-            # client boleh dipakai lagi untuk turn berikutnya. Jangan reset.
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            # Gagal BACA kredensial (bukan kredensial salah) → coba sekali lagi dengan token
+            # cadangan .env. Sengaja tidak menyerah diam-diam: sesi ini sudah punya transcript.
+            if auth.is_credential_error(str(exc)) and auth.activate_fallback(str(exc)):
+                try:
+                    await sessions.reconnect_locked(
+                        entry,
+                        claude_session_id,
+                        model=body.model,
+                        effort=body.effort,
+                        append_prompt=body.append_prompt,
+                        mcp_servers=body.mcp_servers,
+                        cwd=body.cwd,
+                        tools=body.tools,
+                    )
+                    reply, cost_usd, usage = await claude_client.run_turn(entry.client, body.text)
+                except claude_client.ClaudeTurnError as retry_exc:
+                    raise HTTPException(status_code=422, detail=str(retry_exc)) from retry_exc
+                except Exception as retry_exc:
+                    entry.client = None
+                    raise HTTPException(
+                        status_code=500, detail=f"aichatd gagal memproses pesan: {retry_exc}"
+                    ) from retry_exc
+            else:
+                # Error KONTEN (CLI melapor is_error / tak ada balasan) — koneksi masih sehat,
+                # client boleh dipakai lagi untuk turn berikutnya. Jangan reset.
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         except Exception as exc:
             # Error KONEKSI/subprocess (bukan ClaudeTurnError) — anggap client rusak.
             # Buang koneksi best-effort selagi masih pegang lock supaya turn berikutnya

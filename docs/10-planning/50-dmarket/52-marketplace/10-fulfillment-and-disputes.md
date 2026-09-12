@@ -4,7 +4,7 @@
 > [`../35-order-protocol.md`](../35-order-protocol.md) — dokumen ini hanya
 > mendefinisikan yang **berbeda** untuk barang fisik.
 >
-> **STATUS: TERIMPLEMENTASI (M3, 2026-08-07)** — `App\Marketplace\Order\*`
+> **STATUS: TERIMPLEMENTASI (M3, 2026-08-07)** — `App\Plugins\DMarketGoods\Order\*`
 > (`MarketplaceOrderService`, `ListingOrderRequest`/`ListingOrderAccepted`/
 > `Shipment`/`DeliveryConfirmation`/`DisputeNote`, `ShippingContact`/`ContactStore`/
 > `ContactRetention`), tabel `dmarket_order_contacts` + kolom

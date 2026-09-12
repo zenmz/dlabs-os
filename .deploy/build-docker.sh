@@ -9,7 +9,7 @@
 # Dependency project TIDAK dibekukan jadi image; ia tinggal di cache mount BuildKit.
 #
 # Mesin lain TIDAK perlu membangun ulang: registry menyimpan hasil untuk ditarik.
-# Yang didorong ke registry adalah build linux/amd64 dari homelab; Mac (arm64)
+# Yang didorong ke registry adalah build linux/amd64 dari runner CI; Mac (arm64)
 # membangun lokal untuk dirinya sendiri. Melayani dua arsitektur dari satu build
 # berarti emulasi, dan mengompilasi Rust di QEMU jauh lebih mahal daripada
 # membangun native di dua tempat.
@@ -19,8 +19,10 @@
 #   .deploy/build-docker.sh --context homelab --push
 #   .deploy/build-docker.sh --toolchain          # bangun ulang base + builder dulu
 #
-# `docker login git.dlabs.id` dijalankan sekali oleh manusia; skrip ini tak
-# menyentuh kredensial.
+# Skrip ini tak menyentuh kredensial. Jalur terbitnya CI
+# (.gitea/workflows/build-image.yml, ADR-020), yang login sendiri dengan token run;
+# `--push` dari mesin sendiri menuntut `docker login git.dlabs.id` dijalankan manusia
+# lebih dulu.
 
 set -euo pipefail
 

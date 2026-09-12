@@ -72,10 +72,10 @@ adanya:
 |---|---|---|
 | Wrapper kernel | `P2pService::blobSend/blobPull/blobHas/blobPath` | `POST /blobs`, `POST /blobs/pull`; `config('p2p.blob_dir')` satu-satunya tempat PHP tahu layout blob store |
 | Penerbit menyediakan byte | `ArtifactStore::materializeToBlobStore()` | hardlink ke blob store daemon **sebelum** broadcast metadata; `ArtifactStore` tetap sumber kebenaran (blob store bisa terhapus `daemon:sync --purge`) |
-| Fakta byte | `App\Licensing\Package\ArtifactInspector` | dipakai BERSAMA penerbit & penerima supaya `artifact_hash`/`manifest_hash` tak pernah beda karena beda cara baca |
-| Verifikasi byte | `App\Licensing\Package\ArtifactVerifier` | hash, ukuran, manifest_hash, product_id, platform, min/max kernel, withdrawn |
-| Pengambilan | `App\Licensing\Package\ArtifactFetcher` | lokal → peer eksplisit → mirror; file manual yang salah **berhenti**, tak diam-diam beralih ke jaringan |
-| Mirror | `App\Licensing\Package\MirrorDirectory` | doc CRDT `dlabsos-dmarket-mirror-v1`, kunci `artifact:{hash}:{endpoint}` (doc kernel LWW datar — kunci tanpa endpoint akan saling menimpa) |
+| Fakta byte | `App\Plugins\DMarket\Package\ArtifactInspector` | dipakai BERSAMA penerbit & penerima supaya `artifact_hash`/`manifest_hash` tak pernah beda karena beda cara baca |
+| Verifikasi byte | `App\Plugins\DMarket\Package\ArtifactVerifier` | hash, ukuran, manifest_hash, product_id, platform, min/max kernel, withdrawn |
+| Pengambilan | `App\Plugins\DMarket\Package\ArtifactFetcher` | lokal → peer eksplisit → mirror; file manual yang salah **berhenti**, tak diam-diam beralih ke jaringan |
+| Mirror | `App\Plugins\DMarket\Package\MirrorDirectory` | doc CRDT `dlabsos-dmarket-mirror-v1`, kunci `artifact:{hash}:{endpoint}` (doc kernel LWW datar — kunci tanpa endpoint akan saling menimpa) |
 | Install | `App\Support\PackageInstaller` + `PluginPackager::import()` | di `Support/`, bukan `Licensing/`: core licensing wajib jalan tanpa kode plugin ter-load |
 | CLI | `package:fetch`, `package:install`, `package:mirror` | |
 
@@ -104,8 +104,8 @@ dibangun justru sebaliknya — **buyer menarik** — dan itu keputusan sadar:
 |---|---|---|
 | Pemicu | `DMarketOrderMailboxListener::onApproved()` | sesudah `ingestApproved()`, **dispatch job** — byte tak pernah ditarik di dalam listener, yang hidup di koneksi SSE `p2p:listen` |
 | Job | `App\Jobs\FetchPurchasedArtifactJob` | queue `database`; idempoten (byte lokal yang lolos verifikasi tak ditarik ulang) |
-| Pemilih + pencatat | `App\Licensing\Package\PackageDeliveryService` | pilih release terbaru yang installable, tarik dari endpoint penjual, catat hasilnya |
-| Catatan pengiriman | `App\Licensing\Package\PackageDelivery` | disimpan di `dmarket_orders.fulfillment_json` key `package` |
+| Pemilih + pencatat | `App\Plugins\DMarket\Package\PackageDeliveryService` | pilih release terbaru yang installable, tarik dari endpoint penjual, catat hasilnya |
+| Catatan pengiriman | `App\Plugins\DMarket\Package\PackageDelivery` | disimpan di `dmarket_orders.fulfillment_json` key `package` |
 | UI buyer | `DMarketPackageController` + `plugins/DMarket/frontend/components/packages/` | daftar per entitlement aktif, panel verifikasi, install + antre rebuild |
 
 **Status order tidak bertambah.** Dokumen ini sempat menyebut

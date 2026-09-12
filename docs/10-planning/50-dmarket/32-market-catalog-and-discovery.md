@@ -6,7 +6,7 @@
 >
 > **STATUS (2026-07-30): TERIMPLEMENTASI (slice 6A)** — `ProductDefinition`/
 > `VendorOffer`/`CatalogVerifier`/`MarketStore`/`CatalogIngestPipeline` di
-> `app/Licensing/Catalog/`; publish via `packages/.../Catalog/CatalogPublishService`
+> `plugins/DMarket/Catalog/`; publish via `packages/.../Catalog/CatalogPublishService`
 > + CLI `catalog:publish-product`/`catalog:publish-offer`; `OrderService::submit`
 > meresolve offer terverifikasi (offer tak lagi sintetis). Detail status +
 > BLOCKER tersisa (endpoint-key signature `SignerEndpointBinding`, uji 2-host
@@ -180,7 +180,7 @@ buyer ──query(kata kunci, kategori)──► peer tersambung (bounded)
                                             (TTL kecil, mis. 2 hop)
 ```
 
-> **STATUS: TERIMPLEMENTASI (M2, 2026-08-07)** — `App\Marketplace\Search\*`
+> **STATUS: TERIMPLEMENTASI (M2, 2026-08-07)** — `App\Plugins\DMarketGoods\Search\*`
 > (`SearchService`/`SearchQuery`/`SearchAnswer`/`SearchWireCodec`/`SearchTopic`/
 > `SearchLimits`/`ListingMatcher`/`SearchRanker`), tabel `dmarket_search_queries` +
 > `dmarket_search_results`, listener `App\Listeners\ListingSearchMailboxListener`,

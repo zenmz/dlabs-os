@@ -4,9 +4,9 @@ namespace App\Licensing\License;
 
 /**
  * Payload privat yang dipegang node ini. Core memakai kontrak ini dan bukan
- * modelnya langsung karena penyimpanan payload milik penerbitan
- * (`packages/dmarket-licensing-kit/`), sementara yang butuh membacanya adalah
- * jalur ingest feed yang wajib tetap ada walau kit-nya tak dipakai.
+ * modelnya langsung karena penyimpanan payload milik paket App Store, sementara
+ * yang membacanya adalah jalur ingest feed yang wajib tetap ada walau paket itu
+ * tak terpasang — lihat {@see NoPayloadVault}.
  */
 interface PayloadVault
 {

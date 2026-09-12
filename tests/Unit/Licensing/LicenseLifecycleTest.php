@@ -254,16 +254,13 @@ class LicenseLifecycleTest extends TestCase
 
     public function test_fold_produk_dlabsos_core_jalan_tanpa_kode_plugin_dmarket_ter_load(): void
     {
-        // `get_declared_classes()` TIDAK bisa lagi dipakai sbg proxy di sini
-        // sejak Fase 3: `DMarketAdmin` sekarang punya backend nyata dgn
-        // ServiceProvider, dan Laravel eager-boot SEMUA provider terdaftar
-        // (App\Support\PluginManager::serviceProviderClasses()) di setiap
-        // request/test TERLEPAS fitur apa yang dipakai — jadi kelas
-        // App\Plugins\DMarketAdmin\* selalu ter-declare begitu app boot,
-        // bukan krn LicenseFold::fold() (di bawah) memicunya. Assersi yang
-        // BENAR-BENAR relevan adalah arah dependency KODE SUMBER (core
-        // tak boleh `use App\Plugins\...`), bukan state runtime class table
-        // yang dipengaruhi provider plugin lain yang tak terkait fold ini.
+        // `get_declared_classes()` bukan proxy yang sah di sini: Laravel
+        // eager-boot SEMUA provider paket terdaftar
+        // (App\Support\PluginManager::serviceProviderClasses()) di tiap
+        // request/test terlepas fitur apa yang dipakai, jadi kelas paket selalu
+        // ter-declare begitu app boot — bukan karena LicenseFold::fold() di
+        // bawah memicunya. Yang BENAR-BENAR relevan adalah arah dependency KODE
+        // SUMBER, bukan state runtime class table.
         $licensingDir = __DIR__.'/../../../app/Licensing';
         $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($licensingDir, \FilesystemIterator::SKIP_DOTS));
 

@@ -15,7 +15,7 @@ use Throwable;
  * pesan yang tiba lewat mailbox tetap TERSIMPAN ke riwayat walau TAK ada tab browser
  * terbuka — persis yang menutup keluhan "kirim pesan gak sampai kalau app penerima
  * tertutup". Idempoten: put key sama = LWW no-op kalau snapshot gossip/echo browser juga
- * membawanya. Pola filter `type=mailbox && app=dchat` sama `DMarketOrderMailboxListener`.
+ * membawanya. Pola filter `type=mailbox && app=dchat` sama listener mailbox order.
  * Frame rusak di-log & lanjut (jangan jatuhkan koneksi SSE p2p:listen).
  */
 class DChatMessageMailboxListener

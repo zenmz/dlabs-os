@@ -2,6 +2,7 @@
 
 namespace App\Licensing\Store;
 
+use App\Events\AuthorityEventStored;
 use App\Events\CertRevoked;
 use App\Licensing\Capability;
 use App\Licensing\Cert\OperationalSignerCert;
@@ -102,6 +103,11 @@ final class AuthorityIngestPipeline
                 CertRevoked::dispatch($certId);
             }
         }
+
+        // Kebalikannya: cert yang BARU TIBA bisa membuka gembok artefak yang
+        // menunggunya di lapisan lain. Dipancarkan di titik yang sama, dengan
+        // alasan yang sama.
+        AuthorityEventStored::dispatch($eventHash, $event->action);
 
         return IngestResult::valid($eventHash);
     }

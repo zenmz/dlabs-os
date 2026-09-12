@@ -5,7 +5,7 @@
 > reseller — tapi lisensi tidak bergantung padanya (di sana jaminan datang dari
 > rantai cert, lihat [`10-trust-chain.md`](10-trust-chain.md)).
 >
-> **Status: TERIMPLEMENTASI (M4, 2026-08-07).** `App\Marketplace\Reputation\*`
+> **Status: TERIMPLEMENTASI (M4, 2026-08-07).** `App\Plugins\DMarketGoods\Reputation\*`
 > (`TradeReceipt`, `TradeReceiptVerifier`, `ReputationService`, `ReputationScorer`,
 > `ReputationScore`, `ReputationLimits`, `ReputationWireCodec`, `ReputationTopic`) +
 > `Store\ReputationStore`/`ReputationIngestPipeline` + tabel

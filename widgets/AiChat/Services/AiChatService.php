@@ -178,7 +178,7 @@ class AiChatService
 
         if ($response->failed()) {
             throw ValidationException::withMessages([
-                'ai' => (string) ($response->json('error') ?: 'aichatd gagal memproses pesan.'),
+                'ai' => self::describeDaemonError((string) $response->json('error')),
             ]);
         }
 
@@ -192,6 +192,29 @@ class AiChatService
         $this->logTurn($session->id, $text, $reply);
 
         return ['reply' => $reply, 'usage' => $usage, 'cost_usd' => $costUsd];
+    }
+
+    /**
+     * Terjemahkan error aichatd sebelum sampai ke UI. Satu kelas error butuh terjemahan:
+     * "Not logged in · Please run /login" dari CLI berarti CLI gagal MEMBACA kredensial
+     * (mis. ACL item Keychain tak lagi mengizinkannya), bukan user belum login — kalimat
+     * aslinya menyesatkan karena login macOS-nya memang aktif. Sisanya lewat apa adanya.
+     */
+    public static function describeDaemonError(string $error): string
+    {
+        if ($error === '') {
+            return 'aichatd gagal memproses pesan.';
+        }
+
+        foreach (['Not logged in', 'Login expired', 'Please run /login'] as $marker) {
+            if (str_contains($error, $marker)) {
+                return 'Claude CLI tidak bisa membaca kredensial login macOS (ACL Keychain). '
+                    .'Jalankan `claude login` di Terminal, lalu kirim ulang pesan ini. '
+                    ."Pesan asli dari CLI: {$error}";
+            }
+        }
+
+        return $error;
     }
 
     /**

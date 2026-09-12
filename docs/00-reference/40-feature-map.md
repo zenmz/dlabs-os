@@ -50,15 +50,16 @@ Semantik plugin (chat, order DMarket, wallet) **tidak** ada di kernel — itu at
 
 | Item | Lokasi |
 |---|---|
-| Verifikasi & entitlement | `app/Licensing/` (semua node) — [`60-licensing.md`](60-licensing.md) |
-| Order lintas-vertikal | `app/Commerce/` |
-| Barang fisik antar peer | `app/Marketplace/` (listing, pencarian menyebar, reputasi) |
-| Sisi PENERBIT | `packages/dmarket-licensing-kit/` (package Composer lokal, **bukan** plugin) |
+| Gerbang lisensi & entitlement | `app/Licensing/` + `app/KeyVault/` (semua node) — [`60-licensing.md`](60-licensing.md) |
+| Substrat order lintas-vertikal | `app/Commerce/` (semua node) |
+| App Store: katalog, paket, order lisensi | `plugins/DMarket/` (protected, dikirim bersama core) |
+| Barang fisik antar peer | `plugins/DMarketGoods/` (listing, pencarian menyebar, reputasi) |
+| Sisi PENERBIT | `plugins/DMarketIssuance/` (paket **headless** — hanya mesin penerbit) |
 | API | `GET /api/licenses/*`, `POST /api/licenses/decision/{product_id}/require` (`Workspace\LicensingController`) |
 | Gerbang frontend | `resources/js/kernel/license/` (`client.js` → `ctx.license`, `restrictedShell.js`) + komponen `resources/js/kernel/desktop/LicenseGate.svelte` (dipasang `Window.svelte::gateOrNull`) |
 | Tabel | `license_*`, `dmarket_*` — [`20-database.md`](20-database.md#tabel-inti-lisensi--commerce) |
 
-Plugin DMarket (katalog, approval, reseller, publikasi release) = **wajah UI**; mencopotnya tak menghapus data lisensi/order.
+Plugin operasional (`DMarketCatalog`, `DMarketOrderApproval`, `DMarketReseller`, `DMarketReleasePublishing`, dst.) = **wajah UI** dan tak dikirim bersama core; mencopotnya tak menghapus data lisensi/order.
 
 ---
 

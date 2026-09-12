@@ -6,10 +6,10 @@ Skema DB internal app (SQLite di `database/database.sqlite`). Sumber kebenaran: 
 
 | Lokasi | Pemilik | Di-load oleh |
 |---|---|---|
-| `database/migrations/` | inti (termasuk subsistem core `app/Licensing/`, `app/Commerce/`, `app/Marketplace/`) | Laravel default |
+| `database/migrations/` | inti (termasuk `app/Licensing/` dan `app/Commerce/`) | Laravel default |
 | `plugins/{Nama}/database/migrations/` | plugin | `{Nama}ServiceProvider::boot()` |
 | `widgets/{Nama}/database/migrations/` | widget | provider widget |
-| `packages/dmarket-licensing-kit/database/migrations/` | package Composer lokal (sisi penerbit lisensi + order): `dmarket_orders`, `license_approval_journal`, `license_bundle_vault` | `DMarketLicensingKitServiceProvider` |
+| `plugins/DMarketIssuance/database/migrations/` | paket headless sisi penerbit: `license_approval_journal` | `DMarketIssuanceServiceProvider` |
 
 **Dokumen ini memetakan tabel INTI + DWebEnv secara kolom-per-kolom.** Tabel milik plugin/widget lain (`dproject_*`, `dcode_*`, `dchitchat_*`, `dmarket_ops_*`, `ai_chat_*`) **sengaja tidak disalin ke sini** — sama alasannya dengan larangan enumerasi plugin di [`00-naming-convention.md`](../00-naming-convention.md): daftar manual cepat basi. Skemanya ada di migration paket masing-masing + README paket.
 
@@ -309,7 +309,14 @@ Plus tabel framework: `password_reset_tokens`, `sessions`, `cache`, `cache_locks
 
 ## Tabel inti: lisensi & commerce
 
-Ditambahkan sejak 2026-07-27 oleh subsistem **core** `app/Licensing/`, `app/Commerce/`, dan `app/Marketplace/` — bukan plugin. Sebagian besar migration-nya di `database/migrations/`, **tiga di antaranya lahir di package** `packages/dmarket-licensing-kit/` (`dmarket_orders`, `license_approval_journal`, `license_bundle_vault`) karena dipakai sisi penerbit; ditandai di tabel di bawah. Plugin DMarket (`DMarketCatalog`, `DMarketOrderApproval`, dst.) hanyalah **wajah UI** di atas tabel-tabel ini.
+Tabelnya dimiliki tiga lapis berbeda, dan itu menentukan mana yang ada di node mana:
+
+- **Core** (`database/migrations/`) — `license_*` milik gerbang (`app/Licensing/`) dan `dmarket_orders` milik substrat order (`app/Commerce/`). Ada di **setiap** node.
+- **Paket `DMarket`** — `dmarket_catalog_*`, `dmarket_package_*`, `license_bundle_vault`. Ada di setiap node juga (App Store `protected`), tapi pemiliknya paket, bukan inti.
+- **Paket `DMarketGoods`** — `dmarket_listings`, `dmarket_merchant_follows`, `dmarket_search_*`, `dmarket_trade_receipts`, `dmarket_order_contacts`. Hanya di node yang memasangnya.
+- **Paket `DMarketIssuance`** — `license_approval_journal`. Hanya di mesin penerbit.
+
+Plugin operasional (`DMarketCatalog`, `DMarketOrderApproval`, dst.) hanyalah **wajah UI** di atasnya.
 
 Kolom di sini tidak disalin satu-satu — semantik tiap field (kenapa ada `verify_status`, apa arti `missing_refs`, bagaimana fork ditangani) ada di [`60-licensing.md`](60-licensing.md), dan bentuk kanoniknya di `app/Licensing/`. Yang perlu dijaga di dokumen ini: **tabel apa saja yang ada dan apa perannya**, supaya sesi baru tak menyangka DB inti masih cuma `projects`+`settings`.
 
@@ -321,8 +328,8 @@ Kolom di sini tidak disalin satu-satu — semantik tiap field (kenapa ada `verif
 | `license_authority_events` | Event otoritas (cert issue/revoke, kebijakan root) ber-`root_epoch` + `root_signatures` | `event_hash` PK |
 | `license_checkpoints` | Ringkasan periodik (`authority_heads`/`issuer_heads`/`merkle_root_of_events`) yang ditandatangani | `id` |
 | `license_entitlement_cache` | **Turunan**, bukan sumber kebenaran — hasil lipatan event jadi jawaban "boleh/tidak" per `(license_id, product_id, node_pubkey)` | `license_id` |
-| `license_bundle_vault` | Simpanan `LicensePayload` per `license_commitment` — dipakai menelusuri rantai saat renew/migrate. **Migration di package** | `license_commitment` |
-| `license_approval_journal` | Write-ahead journal idempotensi persetujuan (`unsigned_payload` → `collected_signatures` → `event_hash`). **Migration di package** | `request_id` |
+| `license_bundle_vault` | Simpanan `LicensePayload` per `license_commitment` — dipakai menelusuri rantai saat renew/migrate. **Milik paket `DMarket`**: yang menyimpan payload privat adalah pembeli | `license_commitment` |
+| `license_approval_journal` | Write-ahead journal idempotensi persetujuan (`unsigned_payload` → `collected_signatures` → `event_hash`). **Milik paket `DMarketIssuance`** | `request_id` |
 | `license_trials` | Masa coba lokal per `(product_id, node_pubkey)`; `mac` mengikat high-water-mark jam → salin-DB & jam-mundur ketahuan, fail-closed | `product_id` |
 | `license_gate_snapshots` | Satu baris per hari: keputusan gerbang core mode observasi (`would_block_slugs`, `clock_suspicious`, `stale`/`forked`). Ditulis saat desktop boot, bukan scheduler | `observed_on` |
 
@@ -334,7 +341,7 @@ Kolom di sini tidak disalin satu-satu — semantik tiap field (kenapa ada `verif
 |---|---|
 | `dmarket_catalog_products` | Definisi produk ber-tanda-tangan penerbit katalog |
 | `dmarket_catalog_offers` | Penawaran penjual atas produk (harga, term, binding signer↔endpoint) |
-| `dmarket_orders` | Satu baris per order, `role` buyer/seller; tiap fase protokol disimpan utuh sebagai JSON ber-tanda-tangan (`request_json`…`approved_json`). Migration-nya di **`packages/dmarket-licensing-kit/`**, kolom-kolom lanjutannya (`vertical`, `counterparty_endpoint_id`, `fulfillment_json`, `receipt_issued_at`, `seller_cert_id`) ditambah dari `database/migrations/` |
+| `dmarket_orders` | Satu baris per order, `role` buyer/seller; tiap fase protokol disimpan utuh sebagai JSON ber-tanda-tangan (`request_json`…`approved_json`). **Core** (`app/Commerce/`) — dipakai kedua vertikal, jadi ia tak boleh ikut salah satu paket |
 | `dmarket_order_contacts` | Alamat kirim barang fisik — punya `purge_after`, sengaja fana |
 | `dmarket_package_releases` / `dmarket_package_withdrawals` | Release artifact ber-tanda-tangan release-signer + penarikannya |
 | `dmarket_trade_receipts` | Bukti transaksi bersaksi (rating, countersignature) — bahan reputasi |

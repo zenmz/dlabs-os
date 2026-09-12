@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
+import auth
 import claude_client
 import config
 
@@ -95,26 +96,85 @@ class SessionManager:
                 # user. CATATAN lifecycle: mcp_servers/append_prompt hanya dipakai saat client
                 # PERTAMA dibuat — perubahan konfigurasi/plugin baru berlaku di sesi baru atau
                 # setelah invalidate() (lihat POST /v1/invalidate).
-                entry.client = await claude_client.new_client(
+                await self._connect_locked(
+                    entry,
+                    claude_session_id,
                     # Reconnect (client lama sudah pernah query di proses ini) HARUS resume,
                     # bukan session_id baru — walau `started` yang dikirim Laravel kebetulan False.
                     started=started or entry.ever_connected,
-                    claude_session_id=claude_session_id,
                     model=model,
                     effort=effort,
                     append_prompt=append_prompt,
                     mcp_servers=mcp_servers,
                     cwd=cwd,
-                    tools=list(tools) if tools is not None else None,
+                    tools_key=tools_key,
                 )
-                entry.model = model
-                entry.effort = effort
-                entry.cwd = cwd
-                entry.tools = tools_key
-                entry.ever_connected = True
             entry.last_used = time.monotonic()
 
         return entry
+
+    async def _connect_locked(
+        self,
+        entry: SessionEntry,
+        claude_session_id: str,
+        *,
+        started: bool,
+        model: str | None,
+        effort: str | None,
+        append_prompt: str | None,
+        mcp_servers: dict | None,
+        cwd: str | None,
+        tools_key: tuple[str, ...] | None,
+    ) -> None:
+        entry.client = await claude_client.new_client(
+            started=started,
+            claude_session_id=claude_session_id,
+            model=model,
+            effort=effort,
+            append_prompt=append_prompt,
+            mcp_servers=mcp_servers,
+            cwd=cwd,
+            tools=list(tools_key) if tools_key is not None else None,
+            auth_env=auth.env(),
+        )
+        entry.model = model
+        entry.effort = effort
+        entry.cwd = cwd
+        entry.tools = tools_key
+        entry.ever_connected = True
+
+    async def reconnect_locked(
+        self,
+        entry: SessionEntry,
+        claude_session_id: str,
+        *,
+        model: str | None,
+        effort: str | None,
+        append_prompt: str | None,
+        mcp_servers: dict | None,
+        cwd: str | None,
+        tools: list[str] | None,
+    ) -> None:
+        """Sambung ulang client sesi ini dengan mode auth yang berlaku SEKARANG. Pemanggil
+        wajib sudah memegang entry.lock — entry.lock bukan lock reentrant."""
+        stale_client = entry.client
+        entry.client = None
+        if stale_client is not None:
+            try:
+                await stale_client.disconnect()
+            except Exception:
+                pass
+        await self._connect_locked(
+            entry,
+            claude_session_id,
+            started=True,
+            model=model,
+            effort=effort,
+            append_prompt=append_prompt,
+            mcp_servers=mcp_servers,
+            cwd=cwd,
+            tools_key=tuple(tools) if tools is not None else None,
+        )
 
     async def invalidate_all(self) -> int:
         """Disconnect semua client cached (tanpa membuang mapping sesi). Turn berikutnya tiap

@@ -1,6 +1,6 @@
 <?php
 
-use App\Licensing\Store\Models\StoredVendorOffer;
+use App\Plugins\DMarket\Catalog\Models\StoredVendorOffer;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;

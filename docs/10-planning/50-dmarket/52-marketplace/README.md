@@ -6,10 +6,10 @@
 >
 > **Status (2026-08-07): M0–M4 SELESAI.** Order dipisah dari penerbitan lisensi
 > (`App\Commerce\Order\*`), listing + feed per-penjual berjalan
-> (`App\Marketplace\Listing\*`), pencarian fan-out menemukan penjual yang belum
-> diikuti (`App\Marketplace\Search\*`), pemenuhan pesanan + penanganan PII berjalan
-> sampai serah-terima (`App\Marketplace\Order\*`), dan kesaksian transaksi +
-> skor lokal sudah hidup (`App\Marketplace\Reputation\*`) — semuanya terbukti antar
+> (`App\Plugins\DMarketGoods\Listing\*`), pencarian fan-out menemukan penjual yang belum
+> diikuti (`App\Plugins\DMarketGoods\Search\*`), pemenuhan pesanan + penanganan PII berjalan
+> sampai serah-terima (`App\Plugins\DMarketGoods\Order\*`), dan kesaksian transaksi +
+> skor lokal sudah hidup (`App\Plugins\DMarketGoods\Reputation\*`) — semuanya terbukti antar
 > daemon nyata. **UI-nya sudah ada** (2026-08-07): bagian "Barang (P2P)" di dalam
 > plugin `DMarket` — jual, cari, pesan, alamat, bayar, kirim, terima, sengketa,
 > kesaksian & skor. Sisa: verified badge (M5) — lihat

@@ -3,8 +3,9 @@
 Harness empat peer (`peer-a`…`peer-d`) untuk menguji fitur yang butuh lebih dari satu instalasi DLabsOS: P2P/DChat, DMarket lintas-node, DWallet replikasi pool.
 
 - Compose: `docker-compose.yml` di **root repo** (varian HTTPS: `docker-compose.https.yml`).
-- Tooling image: `.deploy/docker/` (`Dockerfile.builder`, `entrypoint.sh`, `supervisord.conf`, `Caddyfile`) dan `Dockerfile` di akar. Dua image: toolchain dan hasil.
+- Tooling image: `.deploy/docker/` (`Dockerfile.base`, `Dockerfile.builder`, `entrypoint.sh`, `supervisord.conf`, `Caddyfile`) dan `Dockerfile` di akar. Tiga image satu garis keturunan: base → builder → hasil.
 - Daemon yang ikut ke image **tidak** didaftar di Dockerfile — `php artisan daemon:build` membacanya dari blok `"daemon"` tiap manifest, jadi yang terbangun mengikuti paket yang ada di repo itu.
+- Paket yang ikut juga tidak didaftar: `php artisan package:prune-noncore` membuang apa pun tanpa `"protected": true` sebelum classmap, daemon, dan aset dibangun (ADR-019).
 
 Di dalam container tidak ada launchd dan `drunnerd` belum dipasang di image ini, jadi daemon DLabsOS dijalankan **Supervisor** — kebalikan dari host macOS, tempat Supervisor justru dipakai untuk proses per-project DWebEnv dan daemon dijalankan runner. `DaemonManager` hanya bisa `launchctl`, jadi jangan berharap `daemon:sync` bermakna di dalam container.
 
@@ -16,7 +17,7 @@ Akibatnya: setelah mengubah kode daemon, `compose build` + `up --force-recreate`
 
 **Aturan:** setiap kali kode daemon berubah — baik daemon core (`daemons/*/`) maupun daemon milik paket (`{paket}/daemon/{slug}/`) — uji harness wajib didahului `docker compose down -v` (buang volume) sebelum `up`. Verifikasi binary yang benar-benar jalan lewat perilaku/route barunya via `curl`, bukan dari keluaran "build sukses".
 
-Laravel dan frontend tidak kena jebakan ini karena masuk image lewat `COPY . .`, tidak lewat volume. Justru itu yang bikin sesi uji bisa "lolos" separuh: bagian web sudah baru, daemonnya belum.
+Laravel dan frontend tidak kena jebakan ini karena masuk image lewat layer (stage `deps`/`assets`), tidak lewat volume. Justru itu yang bikin sesi uji bisa "lolos" separuh: bagian web sudah baru, daemonnya belum.
 
 ## Recreate container membunuh key machine-bound
 
@@ -54,6 +55,16 @@ Tanpa itu daemon tidak terjangkau dari browser, `myId` jadi `null`, dan DChat me
 
 ## Build context
 
-`.dockerignore` **wajib** mengecualikan `.dlabs/php-source-loader` — folder itu menyimpan artefak uji multi-GB. Tanpa exclude, build context membengkak 3GB+ dan transfer ke context remote memakan puluhan menit.
+`.dockerignore` **wajib** mengecualikan seluruh `.dlabs/` — selain menyimpan artefak uji multi-GB di `php-source-loader/` (tanpa exclude, context membengkak 3GB+ dan transfer ke context remote memakan puluhan menit), folder itu memuat kredensial dan data kasus klien yang tak boleh menyeberang lewat image (ADR-015).
 
 Build lewat `docker --context homelab` jauh lebih cepat daripada build lokal; container ujinya sendiri tetap bisa dijalankan di Docker lokal.
+
+## Siapa yang membangun image yang dipakai
+
+Yang terbit ke registry **tidak** dibangun dari laptop. `.gitea/workflows/build-image.yml` menjalankan `.deploy/build-docker.sh --toolchain` di `act_runner` berlabel `vps-amd64` (ADR-020), lalu mendorong `git.dlabs.id/dlabs-os/core:latest` dan `:{sha-pendek}`.
+
+Runner-nya **mode host**, bukan `docker`: step berjalan langsung di shell VPS sehingga `docker build` memakai daemon dan cache BuildKit milik mesin itu. Cache itulah yang membedakan build kedua (menit) dari build pertama (jam) — mode `docker` membuangnya tiap run.
+
+Konsekuensi yang diterima: runner VPS 2 vCPU, dan `cargo build --release` dengan LTO dari cache dingin di sana memakan jauh lebih lama daripada di homelab. Batas waktu job Gitea sendiri default 3 jam; `timeout` runner sudah diset 6 jam, tapi batas instance yang menentukan.
+
+Build lokal di Mac tetap sah untuk menguji harness ini — hasilnya arm64, untuk mesin itu sendiri, dan tak didorong ke registry.

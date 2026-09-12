@@ -8,46 +8,63 @@ Dokumen ini menjelaskan **keadaan yang berlaku**. Keputusan arsitektur beserta
 alternatif yang ditolak tinggal di [`../ADR.md`](../ADR.md); desain rinci per
 sub-topik di [`../10-planning/50-dmarket/`](../10-planning/50-dmarket/README.md).
 
-## Kenapa core, bukan plugin
+## Apa yang tinggal di core, dan kenapa cuma itu
 
-`app/Licensing/` adalah **bagian dari core (`app/`), bukan bagian dari plugin
-`DMarket`** — `ctx.license` menggerbangi *semua* plugin/widget lain, termasuk
-aktivasi DLabsOS core sendiri (produk `dlabsos-core`). Kalau engine ini hidup di
-dalam folder plugin, DLabsOS **tidak bisa** aktivasi kalau plugin itu
-hilang/corrupt — bertentangan dengan "inti 0-dependency ke plugin & widget"
-([`00-architecture.md`](00-architecture.md), ADR-003).
+`app/Licensing/` memegang **gerbangnya**, bukan seluruh mesin lisensi.
+`ctx.license` menggerbangi *semua* paket, termasuk aktivasi DLabsOS core sendiri
+(produk `dlabsos-core`) — kalau gerbang itu hidup di dalam folder paket, DLabsOS
+**tidak bisa** aktivasi saat paket itu hilang/corrupt (ADR-326).
 
-Arah dependensi yang berlaku:
+Yang **tidak** ikut: apa yang dijual (`Catalog/`), byte rilisnya (`Package/`), dan
+seluruh penerbitan. Node yang tak pernah berbelanja tetap bisa memverifikasi
+lisensinya tanpa satu pun di antaranya.
+
+Arah dependensi yang berlaku — satu arah, dijaga uji
+(`tests/Unit/Licensing/LicenseLifecycleTest.php` menolak `App\Plugins\*` di
+`app/Licensing/`, bahkan di komentar):
 
 ```
-DMarket plugin (storefront/order/reseller UI)  ──uses──▶  app/Licensing (core)
-app/Licensing                                   ──NEVER──▶  App\Plugins\DMarket\*
+paket (DMarket, DMarketIssuance, DMarketOps, …)  ──uses──▶  app/Licensing (core)
+app/Licensing                                     ──NEVER──▶  App\Plugins\*
 ```
 
-Plugin `DMarket*` (`DMarket`, `DMarketReseller`, dan plugin operasional granular
-per fungsi: `DMarketGovernance`, `DMarketCatalog`, `DMarketOrderApproval`,
-`DMarketResellerAdmin`, `DMarketReleasePublishing`, `DMarketOps`) adalah
-satu-satunya cara memperoleh lisensi lewat storefront. Kalau dicopot (hipotetis —
-`DMarket` `protected: true`), lisensi yang sudah ter-issue tetap terverifikasi.
+Saat core perlu memberi tahu paket bahwa sesuatu terjadi, ia **memancarkan
+event**, bukan memanggil: `CertRevoked` (cert dicabut ⇒ artefak katalog/paket
+ikut lenyap) dan `AuthorityEventStored` (cert tiba ⇒ artefak yang menunggunya
+keluar dari quarantine). Keduanya ditangani listener di paket `DMarket`
+(ADR-364). Pola yang sama dipakai `PinnedBlobRegistry` untuk blob yang wajib
+dipin.
 
 Rust (`daemons/p2p/`) **tidak disentuh sama sekali** oleh licensing — kernel P2P
 100% kernel-owned, nol pekerjaan Rust untuk DMarket/DWallet (ADR-201 & ADR-202,
 lihat [`../ADR.md`](../ADR.md)).
 
-## Tiga lapis: verifikasi, penerbitan, wajah
+## Tiga lapis: verifikasi, perdagangan, penerbitan
 
-| Lapis | Lokasi | Isi | Kapan dibutuhkan |
+| Lapis | Lokasi | Isi | Terkirim ke siapa |
 |---|---|---|---|
-| **Verifikasi** | `app/Licensing/` (core) | struct, verifier, store, runtime gate | SETIAP node, termasuk cek lisensi core sendiri |
-| **Penerbitan** | `packages/dmarket-licensing-kit/` (Composer path-repo, `DLabs\DMarketLicensingKit\*`) | KeyVault, Issuance, CLI | hanya penerbit (admin/reseller) |
-| **Wajah** | `plugins/DMarket*/` + `plugins/DMarket/frontend*/` | UI, routes, controller | hanya kalau plugin terpasang |
+| **Verifikasi** | `app/Licensing/` (core) | canonical, cert, governance, fold, verifier, store, runtime gate | **setiap** node |
+| **Kustodi kunci** | `app/KeyVault/` (core) | `HotKeyVault`, `KeyEnvelope`, `MachineId`, `UnlocksRoleKey`/`UnlocksKey` | **setiap** node — pembeli menandatangani order sendiri (ADR-365) |
+| **Perdagangan** | paket `DMarket` (protected) | `Catalog/`, `Package/`, alur order pembeli, `VaultPayloads`, UI | setiap node — ia jalur pemulihan lisensi |
+| **Penerbitan** | paket `DMarketIssuance` (headless) | `Issuance/`, ceremony root, publikasi katalog & rilis, CLI | **hanya mesin penerbit** |
+| **Wajah operasional** | `DMarketGovernance`, `DMarketCatalog`, `DMarketOrderApproval`, `DMarketResellerAdmin`, `DMarketReleasePublishing`, `DMarketOps`, `DMarketReseller` | UI, routes, controller | hanya mesin kantor/mitra |
 
-Kit penerbit **bukan plugin DLabsOS** — tak punya `manifest.json`/window, didaftarkan
-lewat `composer.json` (`repositories` + `require` + auto-discovery
-`extra.laravel.providers`), jadi **tak pernah kena `plugin:uninstall`**. Perilaku
-command-nya identik siapa pun penjalannya; yang membedakan admin dari reseller
-hanyalah cert & key yang di-unlock. Preseden yang sama diikuti
-`packages/dwallet-issuer-kit/`.
+Paket penerbitan **headless** (ADR-017): punya provider & command ceremony, tanpa
+window, dan tak muncul di dock. Perilaku command-nya identik siapa pun
+penjalannya; yang membedakan admin dari reseller hanyalah cert & key yang
+di-unlock. Preseden yang sama diikuti `DWalletIssuance`.
+
+Sisi pembeli dan sisi penerbit **dipisah kelas**, bukan cuma dipisah folder:
+`LicenseOrderInbox` (menerima lisensi) versus `LicenseOrderApproval`
+(menerbitkannya). Menerima lisensi tak butuh kunci, cert, atau ceremony apa pun —
+selama keduanya satu kelas, App Store yang dikirim ke pembeli menuntut kelas
+penerbitan yang tak pernah terpasang di mesinnya (ADR-363).
+
+Payload privat lisensi disimpan **pembeli**, jadi `VaultPayloads` + tabel
+`license_bundle_vault` milik paket `DMarket`. Core cuma punya kontraknya
+(`PayloadVault`) dengan binding bawaan `NoPayloadVault` — vault kosong menggeser
+entitlement ke arah aman: tanpa payload privat, renew/migrate tak terbaca
+(ADR-362), jadi lisensi tampak habis lebih awal, bukan tampak hidup lebih lama.
 
 ## Peta modul `app/Licensing/`
 
@@ -87,6 +104,13 @@ hanyalah cert & key yang di-unlock. Preseden yang sama diikuti
   `LicenseStore` (facade query: `tipFor()`, `entitlementFor()`, `forkedIssuers()`,
   `reprocessQuarantine()`, `statusSummary()`), `EntitlementCacheUpdater`,
   `CheckpointBuilder` (+ `RollbackDetectedException`), `WireCodec`.
+- **`Runtime/` — gerbang:** `LicenseService`, `LicenseDecision`,
+  `LicenseFreshness`, `GateReadiness`/`GateSnapshot`, `Trial/*`.
+
+Dua modul berikut **bukan** bagian core — keduanya milik paket `DMarket`
+(`App\Plugins\DMarket\*`), didokumentasikan di sini karena verifikasinya
+memakai `Cert/` + `Verifier/` di atas:
+
 - **`Catalog/` — apa yang dijual:** `ProductDefinition`, `VendorOffer`, `CatalogVerifier` (cert → revocation → root
   threshold → validity → product scope → signature), `CatalogIngestPipeline`
   (quarantine untuk rujukan yang belum tiba, tolak permanen untuk yang tak akan
@@ -95,15 +119,15 @@ hanyalah cert & key yang di-unlock. Preseden yang sama diikuti
   `source_protection`), `PackageWithdrawal`, `PackageVerifier`,
   `PackageIngestPipeline`, `PackageStore` (`installableReleases()` menyaring yang
   ditarik + platform tak cocok), `ArtifactFetcher`/`ArtifactVerifier`/
-  `ArtifactInspector`, `MirrorDirectory`, `PackageDeliveryService`.
-- **`Runtime/` — gerbang:** `LicenseService`, `LicenseDecision`,
-  `LicenseFreshness`, `GateReadiness`/`GateSnapshot`, `Trial/*`.
+  `ArtifactInspector`, `MirrorDirectory`, `PackageDeliveryService`,
+  `PackageInstaller`.
 
-Tabel core (migration di `database/migrations/` root, bukan plugin):
-`license_{issuer_events,authority_events,checkpoints,entitlement_cache,trials,gate_snapshots}`,
-`dmarket_catalog_{products,offers}`, `dmarket_package_{releases,withdrawals}`.
-Milik kit penerbit (`packages/dmarket-licensing-kit/database/migrations/`):
-`license_approval_journal`, `license_bundle_vault`, `dmarket_orders`.
+Tabel core (`database/migrations/`):
+`license_{issuer_events,authority_events,checkpoints,entitlement_cache,trials,gate_snapshots}`
+dan `dmarket_orders` (milik `App\Commerce`, dipakai kedua vertikal).
+Milik paket `DMarket`: `dmarket_catalog_{products,offers}`,
+`dmarket_package_{releases,withdrawals}`, `license_bundle_vault`.
+Milik paket `DMarketIssuance`: `license_approval_journal`.
 
 ## Kontrak yang dipakai dari luar
 
@@ -272,9 +296,9 @@ internal antar plugin. Ceremony 9-langkah di `CertIssuanceCeremony::issue()`,
 validasi field per cert type di `Issuance\CertFieldSpec`, tipe→vault di
 `KeyVault\Support\CertVaultRole`.
 
-## KeyVault (sisi penerbit)
+## KeyVault (core, dipakai siapa pun yang menandatangani)
 
-`packages/dmarket-licensing-kit/src/KeyVault/` — `ext-sodium` (Argon2id via
+`app/KeyVault/` — `ext-sodium` (Argon2id via
 `sodium_crypto_pwhash`, AEAD `xchacha20poly1305_ietf`), tanpa dependency Composer
 baru. `HotKeyVault` mengurus generate/unlock/rewrap + idle-lock (default 15
 menit) + backoff 5 gagal beruntun; private key **hanya** di memory proses
@@ -421,6 +445,7 @@ tertutup satu window.
   delegasi, lifecycle, runtime.
 - `tests/Feature/Licensing/` — ingest pipeline, listener feed, catch-up,
   controller, katalog, package, KeyVault CLI, runtime/trial/gate.
-- `tests/Feature/DMarketLicensingKit/` — issuance, journal idempotency,
-  migration guard, bundle round-trip offline, root ceremony.
+- `plugins/DMarketIssuance/Tests/` — issuance, journal idempotency, migration
+  guard, bundle round-trip offline, root ceremony.
+- `plugins/DMarketGoods/Tests/` — listing, pencarian, pemenuhan, reputasi.
 - `resources/js/__tests__/restricted-shell.test.js` — fail-open gerbang core.

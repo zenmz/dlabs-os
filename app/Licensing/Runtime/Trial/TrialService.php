@@ -2,7 +2,7 @@
 
 namespace App\Licensing\Runtime\Trial;
 
-use DLabs\DMarketLicensingKit\KeyVault\MachineId\MachineIdResolver;
+use App\KeyVault\MachineId\MachineIdResolver;
 use Illuminate\Database\QueryException;
 use RuntimeException;
 

@@ -44,7 +44,7 @@ class OrderStateMachineTest extends TestCase
             'submitted->approved (lompat)' => [OrderStatus::Submitted, OrderStatus::Approved],
             'submitted->payment_reported (lompat)' => [OrderStatus::Submitted, OrderStatus::PaymentReported],
             'accepted->approved (skip payment_reported)' => [OrderStatus::Accepted, OrderStatus::Approved],
-            'approved->approved (bukan idempotency di sini, di LicenseOrderService)' => [OrderStatus::Approved, OrderStatus::Approved],
+            'approved->approved (bukan idempotency di sini, di LicenseOrderApproval)' => [OrderStatus::Approved, OrderStatus::Approved],
             'rejected->accepted (terminal)' => [OrderStatus::Rejected, OrderStatus::Accepted],
             'delivered->approved (terminal)' => [OrderStatus::Delivered, OrderStatus::Approved],
             'cancelled->submitted (terminal)' => [OrderStatus::Cancelled, OrderStatus::Submitted],

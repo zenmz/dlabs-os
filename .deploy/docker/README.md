@@ -20,8 +20,8 @@ berubah:
   composer. PHP-nya bukan pelengkap: daemon dibangun lewat `php artisan daemon:build`,
   jadi penafsir manifest dan compiler harus satu tempat. Menurunkannya dari base juga
   yang menjamin glibc stage compile sama dengan stage jalan.
-- **`Dockerfile` (akar)** → `dlabsos:latest`. Tiga stage: `assets` di `node:24`,
-  `deps` di atas builder, `runtime` kembali ke base.
+- **`Dockerfile` (akar)** → `dlabsos:latest`. Tiga stage: `deps` di atas builder,
+  `assets` di `node:24` yang mengambil paket dari `deps`, `runtime` kembali ke base.
 - **`supervisord.conf`** — proses dalam container: `octane`, `queue`, `p2plisten`,
   `p2pd`, `metricsd`, `caddy` (semua nyala); `aichatd` nonaktif default.
 - **`entrypoint.sh`** — setup Laravel (key:generate, migrate, dst) + siapkan dir
@@ -46,6 +46,10 @@ docker compose up
 `.deploy/build-docker.sh` membungkus ketiganya (`--toolchain`) dan bisa sekalian
 mendorong hasilnya ke registry (`--push`).
 
+Image yang **terbit** ke registry tidak dibangun lewat langkah di atas: itu kerja CI
+(`.gitea/workflows/build-image.yml`, runner `vps-amd64`, ADR-020). Langkah di atas
+untuk membangun harness di mesin sendiri.
+
 ### Dependency tinggal di cache, bukan di image
 
 `RUN --mount=type=cache` menyimpan registry cargo, module cache Go, cache pip/npm,
@@ -58,6 +62,20 @@ registry: mesin lain menarik image jadinya, bukan membangun ulang. Registry mela
 `linux/amd64` (dibangun native di homelab, ditarik VPS); Mac membangun arm64 untuk
 dirinya sendiri, karena mengompilasi Rust lewat emulasi jauh lebih mahal daripada
 membangun native di dua tempat.
+
+### Paket mana yang ikut
+
+Tidak ditentukan Dockerfile, dan bukan daftar nama. `php artisan package:prune-noncore`
+membuang tiap `plugins/*`/`widgets/*` yang manifest-nya tanpa `"protected": true` —
+penanda yang sama yang melarang paket bawaan dicopot (`App\Support\ProtectedPackage`).
+Yang dibuang dicetak ke log build, jadi pohon sumber yang kotor terbaca, bukan
+tersembunyi.
+
+Letaknya di hulu dan itu disengaja: sebelum `composer dump-autoload`, sebelum
+`daemon:build`, dan sebelum stage `assets` mengambil `plugins/`+`widgets/` dari
+stage `deps`. Kebocoran terbesar justru di stage terakhir itu — `pluginLoader.js`
+memakai `import.meta.glob('plugins/*/frontend/main.js')`, jadi paket apa pun yang
+hadir saat `npm run build` ikut terbundel ke `public/build`.
 
 ### Daemon mana yang ikut
 

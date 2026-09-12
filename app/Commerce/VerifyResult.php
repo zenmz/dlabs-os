@@ -11,7 +11,7 @@ namespace App\Commerce;
  * listing self-signed tak menunggu apa pun — tapi bentuknya dipertahankan supaya
  * satu tipe hasil bisa melayani kedua vertikal.
  *
- * Kembaran `App\Licensing\Catalog\CatalogVerifyResult` SENGAJA dibiarkan hidup
+ * Kembaran `App\Plugins\DMarket\Catalog\CatalogVerifyResult` SENGAJA dibiarkan hidup
  * sendiri: memindahkan jalur lisensi yang sudah berjalan ke tipe ini hanya demi
  * kerapian bukan tukar yang sepadan. Kalau suatu saat ia disentuh untuk alasan
  * lain, di situlah waktunya disatukan.

@@ -117,12 +117,32 @@ Diakses **dua arah**: browser lewat `ctx.p2p` (SSE + HTTP ke `127.0.0.1:3040`) d
 
 | Path | Fungsi |
 |---|---|
-| `widgets/AiChat/daemon/ai-chat/{main,config,session_manager,claude_client}.py` | Source Python |
+| `widgets/AiChat/daemon/ai-chat/{main,config,session_manager,claude_client,auth}.py` | Source Python |
 | `widgets/AiChat/daemon/ai-chat/requirements.txt` | Dependency (fastapi, uvicorn, claude-agent-sdk, python-dotenv) |
-| `widgets/AiChat/daemon/ai-chat/.env` | `CLAUDE_CODE_OAUTH_TOKEN` (hasil `claude setup-token`) — **opsional**, fallback macOS Keychain kalau kosong, lihat catatan Keychain di bawah — TIDAK di `.env` Laravel |
+| `widgets/AiChat/daemon/ai-chat/.env` | `CLAUDE_CODE_OAUTH_TOKEN` (hasil `claude setup-token`) — **cadangan, bukan sumber utama**; sumber utamanya login macOS lewat Keychain, lihat [Sumber kredensial CLI](#sumber-kredensial-cli-claude) di bawah — TIDAK di `.env` Laravel |
 | `storage/daemons/ai-chat/.venv/` | Virtualenv (dibuat `daemon:sync`, gitignored) |
 | `storage/daemons/ai-chat/aichatd.sock` | Unix socket — satu-satunya jalur Laravel↔aichatd, gitignored |
 | `storage/logs/drunner/ai-chat*.log` | stdout/stderr, berotasi oleh runner |
+
+### Sumber kredensial CLI `claude`
+
+Sumber utamanya **login Claude di macOS** (item Keychain generic-password `Claude Code-credentials`, hasil `claude login`). Token `CLAUDE_CODE_OAUTH_TOKEN` di `.env` daemon hanya **cadangan** — dan peran cadangan itu ditegakkan oleh daemon, bukan oleh CLI: precedence bawaan CLI menaruh `CLAUDE_CODE_OAUTH_TOKEN` **di atas** login Keychain, jadi token yang menempel di env proses akan merebut peran sumber utama. Karena itu `config.py` mem-**pop** token dari `os.environ` (bukan `get`), dan `auth.py` baru menyuntikkannya per-koneksi lewat `ClaudeAgentOptions.env` setelah percobaan Keychain gagal. Daemon `dcode-agent` memakai `auth.py` yang kembar identik.
+
+`GET /healthz` menyatakan mode yang sedang berlaku: `auth: "keychain"` (normal) vs `auth: "fallback_token"` (Keychain tak terbaca, daemon bertahan pakai token `.env`), plus `fallback_token_configured` untuk tahu apakah cadangan itu ada. Peralihan ke cadangan juga menulis satu baris `WARNING` ke `storage/logs/drunner/ai-chat-error.log`.
+
+**Syarat yang mudah terlewat: proses daemon wajib punya `USER` di environment.** CLI mencari kredensialnya lewat `security find-generic-password -a <account> -s <service>`, dan `<account>` diambil dari identitas user proses. `drunnerd` membangun env anak **dari nol** (`awasi/proses.go`, tanpa `os.environ`), jadi `USER` memang absen kecuali dideklarasikan — dan CLI yang tak menemukan item itu melapor `Not logged in · Please run /login` meski login macOS-nya sehat. `auth.py` karena itu selalu menyuntikkan `USER` (dan `HOME` kalau kosong) ke env subprocess CLI.
+
+Terukur di mesin ini, `claude -p` dengan env bersih:
+
+| env | hasil |
+|---|---|
+| `HOME` saja | `Not logged in · Please run /login` |
+| `USER` saja | sukses |
+| `HOME` + `USER` | sukses |
+
+**Mode kegagalan: `Not logged in · Please run /login` padahal login macOS aktif.** Artinya CLI gagal **menemukan/membaca** kredensial, bukan kredensialnya ditolak — penandanya `duration_api_ms: 0`, API tak pernah dipanggil. Periksa `USER` di env proses daemon lebih dulu (`ps -Eww -p <pid>`); itu penyebab yang sudah pernah terjadi. Sesi Claude Code interaktif yang sedang berjalan tetap normal karena kredensialnya sudah di memori — jadi "sesi saya masih jalan" bukan bukti daemon bisa login.
+
+Yang **bukan** penyebab, supaya tidak salah kejar: blok `access:` item Keychain yang hanya menyebut `/usr/bin/security` itu **normal**, bukan ACL rusak — CLI memang membaca dan menulis item ini dengan memanggil `security` sebagai subprocess, jadi itulah aplikasi yang tercatat di ACL-nya. `claude login` ulang, bahkan menghapus item lalu login lagi, tidak mengubah apa pun kalau `USER`-nya yang hilang.
 
 Diakses HANYA dari Laravel (`AiChatService::sendMessage()`, lewat `Http::` facade + `CURLOPT_UNIX_SOCKET_PATH`) — **tidak pernah langsung dari browser**, beda dari `metricsd`. Default `AICHATD_SOCKET` di `config/services.php` = `storage_path('widgets/AiChat/daemon/ai-chat/aichatd.sock')`. Detail kontrak endpoint: `widgets/AiChat/daemon/ai-chat/README.md`.
 

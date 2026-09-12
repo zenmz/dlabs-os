@@ -3,11 +3,9 @@
 namespace App\Listeners;
 
 use App\Events\P2pInboundEvent;
-use App\Licensing\Catalog\CatalogIngestPipeline;
 use App\Licensing\DomainSeparation;
 use App\Licensing\Governance\AuthorityEvent;
 use App\Licensing\License\IssuerEvent;
-use App\Licensing\Package\PackageIngestPipeline;
 use App\Licensing\Store\AuthorityIngestPipeline;
 use App\Licensing\Store\EntitlementRefresher;
 use App\Licensing\Store\IngestResult;
@@ -23,13 +21,12 @@ use App\Licensing\Store\WireCodec;
  * pipeline verifikasi Fase 2, lalu reprocess quarantine (unlock berantai
  * kalau event ini kebetulan jadi parent/cert/authz yang dinanti event lain).
  *
- * Saat envelope-nya `AuthorityEvent` (mis. cert-issue) — cert bisa jadi
- * dependency offer/product KATALOG yang di-quarantine (`CatalogVerifier`
- * quarantine kalau `cert:...` belum tiba). Feed katalog & feed lisensi
- * jalan di topic terpisah, jadi kedatangan cert lewat feed LISENSI ini
- * TIDAK memicu `CatalogFeedIngestListener` — makanya kita reprocess
- * quarantine KATALOG di sini juga (kalau tidak, offer bisa nyangkut
- * quarantine selamanya sampai ada event katalog lain tiba / catch-up manual).
+ * Cert yang tiba lewat feed ini bisa jadi dependency artefak yang di-quarantine
+ * di lapisan lain (offer/product katalog, release package). Feed katalog & feed
+ * lisensi jalan di topic terpisah, jadi kedatangan cert di sini TIDAK memicu
+ * listener katalog — yang menyambungkannya event `AuthorityEventStored`, bukan
+ * pemanggilan langsung: lapisan itu tinggal di paket yang bisa saja tak
+ * terpasang.
  */
 class LicenseFeedIngestListener
 {
@@ -37,8 +34,6 @@ class LicenseFeedIngestListener
         private readonly LicenseIngestPipeline $issuerPipeline,
         private readonly AuthorityIngestPipeline $authorityPipeline,
         private readonly LicenseStore $store,
-        private readonly CatalogIngestPipeline $catalogPipeline,
-        private readonly PackageIngestPipeline $packagePipeline,
         private readonly EntitlementRefresher $refresher,
     ) {}
 
@@ -76,14 +71,5 @@ class LicenseFeedIngestListener
             IngestResult::validHashes([...($result === null ? [] : [$result]), ...$released]),
             time(),
         );
-
-        // Cert governance yang baru tiba bisa membuka gembok offer/product
-        // katalog — DAN release package yang menunggu `cert:<release-signer>`
-        // (kelas bug sama, lihat CatalogUnlockViaLicenseFeedTest).
-        if ($envelope instanceof AuthorityEvent) {
-            $now = time();
-            $this->catalogPipeline->reprocessQuarantine($now);
-            $this->packagePipeline->reprocessQuarantine($now);
-        }
     }
 }
