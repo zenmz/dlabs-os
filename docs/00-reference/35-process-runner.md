@@ -89,7 +89,15 @@ Semuanya opsional kecuali `program`. Bawaannya menyamai perilaku plist launchd
 (`restart: on-failure` setara `KeepAlive{Crashed}`), jadi manifest yang tak menyebut apa pun
 berjalan sebagaimana ia berjalan di bawah launchd.
 
-Token: `{ROOT}` `{SOURCE}` `{RUNTIME}` `{HOME}` `{UID}` `{PORT}` `{SOCKET}`.
+Token: `{ROOT}` `{SOURCE}` `{RUNTIME}` `{HOME}` `{UID}` `{PORT}` `{SOCKET}` `{EXE}` `{CARGO_OUT}`.
+
+`{EXE}` dan `{CARGO_OUT}` menggambarkan **sasaran build**, bukan mesin yang membaca manifest:
+`{EXE}` = `.exe` di Windows dan kosong di tempat lain; `{CARGO_OUT}` = `target/release` saat
+membangun untuk diri sendiri, dan `target/{triple}/release` begitu `--target` dipakai. Keduanya
+yang membuat SATU perintah build melayani native maupun lintas-arch — pasangannya env
+`GOOS`/`GOARCH`/`CARGO_BUILD_TARGET` yang disuntik pembangun, bukan ditulis di manifest, karena
+Go dan cargo memang membacanya sendiri. Runner selalu memakai nilai native: ia tak pernah
+membangun untuk mesin lain; yang lintas-arch hanya jalur artefak rilis (ADR-049).
 
 `{SOURCE}` diturunkan dari **letak manifest**, bukan dari slug: manifest paket (dua sumber
 pertama) → `{paket}/daemon/{slugDaemon}`, manifest core (sumber ketiga) → folder manifest itu
@@ -103,6 +111,15 @@ dari `port` dan `socket` blok itu sendiri — itu gunanya mendeklarasikannya: sa
 dipakai di argv, env, dan health sekaligus. Tiga angka port yang ditulis terpisah cepat atau
 lambat berbeda, dan health yang menunjuk port yang salah melaporkan daemon sehat sebagai mati.
 Token yang tak dikenal **dibiarkan utuh**, tidak diganti string kosong.
+
+> **Menambah token = mengubah kontrak dua pembaca, dan urutannya mengikat.** `drunnerd` yang
+> sedang hidup memindai manifest sendiri; begitu sebuah manifest memakai token yang belum
+> dikenal binary runner yang terpasang, ia membangun ulang unit itu dengan token yang
+> dibiarkan utuh — `cp {CARGO_OUT}/p2pd{EXE} …` — lalu unitnya MATI dengan `build failed`.
+> Jadi: pasang binary runner yang baru DULU (`go build -o storage/daemons/drunner/drunnerd .`
+> lalu restart runner), baru sentuh manifest. Kesetaraan kedua pembaca dibuktikan
+> `fixture/setara-plist-proof.sh` (`BIN=… bash …` untuk menguji binary yang belum terpasang)
+> dan dijaga `tests/Feature/Console/DaemonTokenParityTest.php`.
 
 `port` dan `socket` tidak mengikat apa pun: runner tak membukanya dan tak memaksa unit
 memakainya. Yang memakainya `doctor`, untuk memeriksa tabrakan.

@@ -106,11 +106,30 @@ RUN ARCH="$(dpkg --print-architecture)" \
     && tar -C /usr/local -xzf /tmp/go.tgz \
     && rm /tmp/go.tgz
 
-# Rust + target Windows. Target GNU (bukan MSVC) karena hanya itu yang bisa dirakit tanpa
-# toolchain Microsoft; pasangannya mingw-w64 yang dipasang di atas.
+# Toolchain cross untuk arsitektur Linux SEBERANG — amd64 di host arm64, dan sebaliknya.
+# Itu yang membuat satu runner menerbitkan linux-amd64 DAN linux-arm64.
+#
+# `libc6-dev-*-cross` TIDAK boleh ketinggalan, walau `gcc-*-linux-gnu` saja terlihat cukup:
+# tanpa header & libc sasaran, gcc-nya terpasang dan bisa dipanggil, tapi tiap crate yang
+# membawa kode C — `ring` di p2pd — gagal di cc-rs dengan galat yang tak menyebut header
+# yang hilang. Pernah terjadi persis begitu saat unduhan paket itu putus di tengah.
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "$ARCH" in \
+         amd64) SEBERANG="gcc-aarch64-linux-gnu libc6-dev-arm64-cross" ;; \
+         arm64) SEBERANG="gcc-x86-64-linux-gnu libc6-dev-amd64-cross" ;; \
+       esac \
+    && apt-get -o Acquire::Check-Valid-Until=false update \
+    && apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=8 \
+        install -y --no-install-recommends $SEBERANG \
+    && rm -rf /var/lib/apt/lists/*
+
+# Rust + target Windows dan Linux seberang. Target GNU (bukan MSVC) untuk Windows karena
+# hanya itu yang bisa dirakit tanpa toolchain Microsoft; pasangannya mingw-w64 di atas.
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
         sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION}" \
-    && /root/.cargo/bin/rustup target add x86_64-pc-windows-gnu
+    && /root/.cargo/bin/rustup target add x86_64-pc-windows-gnu \
+    && /root/.cargo/bin/rustup target add \
+        "$(dpkg --print-architecture | sed 's/amd64/aarch64-unknown-linux-gnu/; s/arm64/x86_64-unknown-linux-gnu/')"
 
 # Urutan PATH ini harus memuat apa yang dicari DaemonManager::buildPath().
 ENV PATH="/usr/local/go/bin:/root/go/bin:/root/.cargo/bin:${PATH}"

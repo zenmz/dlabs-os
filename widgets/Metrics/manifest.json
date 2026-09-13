@@ -47,11 +47,11 @@
         "name": "metricsd",
         "runtime": "go",
         "build": [
-            "go build -ldflags=\"-s -w\" -o {RUNTIME}/metricsd ."
+            "go build -ldflags=\"-s -w\" -o {RUNTIME}/metricsd{EXE} ."
         ],
-        "ready": "{RUNTIME}/metricsd",
+        "ready": "{RUNTIME}/metricsd{EXE}",
         "program": [
-            "{RUNTIME}/metricsd",
+            "{RUNTIME}/metricsd{EXE}",
             "-addr",
             "127.0.0.1:{PORT}",
             "-interval",
@@ -70,10 +70,6 @@
         "health": "http://127.0.0.1:{PORT}/healthz",
         "port": 3030,
         "windows": {
-            "build": [
-                "go build -ldflags=\"-s -w\" -o {RUNTIME}/metricsd.exe ."
-            ],
-            "ready": "{RUNTIME}/metricsd.exe",
             "program": [
                 "{RUNTIME}/metricsd.exe",
                 "-addr",

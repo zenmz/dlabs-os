@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\Daemon\BuildTarget;
 use App\Support\DaemonManager;
 use Illuminate\Console\Command;
 use RuntimeException;
@@ -15,12 +16,21 @@ class DaemonBuildCommand extends Command
     protected $signature = 'daemon:build
         {--slug=* : Batasi ke slug tertentu (boleh diulang); kosong = semua yang dideklarasikan manifest}
         {--lewati-runtime=* : Lewati daemon ber-"runtime" tertentu (mis. python). Dipakai jalur bundle: artefak yang tak akan ikut terbawa tak perlu dibangun}
+        {--target= : Sasaran os-arch (mis. linux-arm64, windows-amd64). Bawaan: mesin ini}
         {--force : Bangun ulang walau artefaknya sudah ada}';
 
     protected $description = 'Bangun artefak daemon dari deklarasi manifest, tanpa launchd';
 
     public function handle(DaemonManager $manager): int
     {
+        try {
+            $sasaran = $this->option('target') ? BuildTarget::dari($this->option('target')) : BuildTarget::host();
+        } catch (\InvalidArgumentException $e) {
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
         $semua = $manager->discover();
         $diminta = $this->option('slug');
 
@@ -50,9 +60,13 @@ class DaemonBuildCommand extends Command
             return self::SUCCESS;
         }
 
+        if (! $sasaran->sama(BuildTarget::host())) {
+            $this->line("  <comment>sasaran</comment>: {$sasaran} (lintas-arch dari ".BuildTarget::host().')');
+        }
+
         foreach ($terpilih as $slug => $config) {
             try {
-                $dibangun = $manager->build($slug, $config, (bool) $this->option('force'));
+                $dibangun = $manager->build($slug, $config, (bool) $this->option('force'), $sasaran);
             } catch (RuntimeException $e) {
                 $this->error($e->getMessage());
 

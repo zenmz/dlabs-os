@@ -195,6 +195,11 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 		u.Cwd = DaemonSource(akar, pathManifest, slug)
 	}
 	u.Env["PATH"] = RuntimePath
+	// HOME travels with PATH, and not for tidiness: Caddy — which FrankenPHP embeds —
+	// warns "unable to determine directory for user configuration" without it and then
+	// writes its config into the cwd. A manifest that declares HOME itself still wins,
+	// because the merge below overwrites. Counterpart: DaemonManager::rencana().
+	u.Env["HOME"] = Home()
 	if env, ok := mapFrom(b["env"]); ok {
 		for k, v := range env {
 			// Keys are NOT substituted — only values. Same as PHP.

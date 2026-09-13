@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Support\Daemon\BuildTarget;
 use App\Support\Daemon\LaunchdServiceManager;
 use App\Support\Daemon\ServiceManager;
 use App\Support\Daemon\SystemdServiceManager;
@@ -166,14 +167,22 @@ class DaemonManager
      * menjalankan daemon, dan token yang tak dikenal di sini berangkat apa
      * adanya ke argv.
      */
-    public function tokens(string $slug, ?array $config = null): array
+    public function tokens(string $slug, ?array $config = null, ?BuildTarget $sasaran = null): array
     {
+        $sasaran ??= BuildTarget::host();
+
         $tokens = [
             '{ROOT}' => base_path(),
             '{SOURCE}' => $this->sourceDir($slug),
             '{RUNTIME}' => storage_path("daemons/{$slug}"),
             '{HOME}' => $this->home(),
             '{UID}' => (string) $this->uid(),
+            // Dua token sasaran. Tanpa keduanya, satu perintah build tak bisa melayani
+            // native maupun lintas-arch: cargo memindahkan keluarannya ke
+            // target/{triple}/release begitu --target dipakai, dan Windows menuntut akhiran
+            // .exe yang tak boleh muncul di OS lain. Pasangannya di Go: unit.Token().
+            '{EXE}' => $sasaran->exe(),
+            '{CARGO_OUT}' => $sasaran->cargoOut(),
         ];
 
         $port = $config['port'] ?? null;
@@ -346,10 +355,11 @@ class DaemonManager
      *
      * @return bool apakah build benar-benar jalan (false = di-skip krn artefak "ready" sudah ada)
      */
-    public function build(string $slug, ?array $config = null, bool $force = false): bool
+    public function build(string $slug, ?array $config = null, bool $force = false, ?BuildTarget $sasaran = null): bool
     {
         $config ??= $this->discover()[$slug] ?? throw new RuntimeException("Daemon \"{$slug}\" tak dideklarasikan di manifest widget mana pun.");
-        $tokens = $this->tokens($slug, $config);
+        $sasaran ??= BuildTarget::host();
+        $tokens = $this->tokens($slug, $config, $sasaran);
         $source = $this->sourceDir($slug);
         $runtime = storage_path("daemons/{$slug}");
         $commands = $this->buildCommandsFor($config);
@@ -380,8 +390,12 @@ class DaemonManager
         }
 
         foreach ($commands as $cmd) {
+            // Env sasaran disuntik, bukan ditulis di manifest: Go membaca GOOS/GOARCH dan
+            // cargo membaca CARGO_BUILD_TARGET sendiri, jadi perintah build yang sama
+            // melayani native maupun lintas-arch tanpa satu huruf pun berubah. Yang memilih
+            // SINTAKS perintah tetap host (buildCommandsFor); yang memilih SASARAN ini.
             $result = Process::path($source)
-                ->env(['PATH' => $this->buildPath()])
+                ->env(['PATH' => $this->buildPath()] + $sasaran->env())
                 ->timeout(self::BUILD_TIMEOUT_SECONDS)
                 ->run(strtr($cmd, $tokens));
 

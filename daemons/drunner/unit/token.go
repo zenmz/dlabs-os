@@ -3,20 +3,38 @@ package unit
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 // Token mirrors DaemonManager::tokens() in PHP exactly. The values depend on the slug, so
 // two units from one manifest (the `daemon` block plus a `daemons[]` entry) get different
 // SOURCE and RUNTIME.
+//
+// {EXE} and {CARGO_OUT} describe the BUILD TARGET. The runner only ever builds for the
+// machine it runs on, so here they are always the native values — the cross-compiling
+// variants exist on the PHP side alone (App\Support\Daemon\BuildTarget), which is what
+// assembles release artefacts for other machines. Both tokens must still be defined here:
+// a manifest that uses them has to resolve identically whichever side runs the build, and
+// a token left unsubstituted travels into argv verbatim.
 func Token(akar, pathManifest, slug string) map[string]string {
 	return map[string]string{
-		"{ROOT}":    akar,
-		"{SOURCE}":  DaemonSource(akar, pathManifest, slug),
-		"{RUNTIME}": filepath.Join(akar, "storage", "daemons", slug),
-		"{HOME}":    Home(),
-		"{UID}":     uidToken(),
+		"{ROOT}":      akar,
+		"{SOURCE}":    DaemonSource(akar, pathManifest, slug),
+		"{RUNTIME}":   filepath.Join(akar, "storage", "daemons", slug),
+		"{HOME}":      Home(),
+		"{UID}":       uidToken(),
+		"{EXE}":       exeToken(),
+		"{CARGO_OUT}": "target/release",
 	}
+}
+
+// exeToken is the executable suffix on THIS machine. Counterpart: BuildTarget::exe().
+func exeToken() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
 }
 
 // DaemonSource derives {SOURCE} from WHERE the manifest sits, not from the slug — a
