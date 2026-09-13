@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\Updater\UpdatePolicy;
 use App\Support\Updater\Updater;
 use Illuminate\Console\Command;
 
@@ -13,13 +14,22 @@ class UpdateApplyCommand extends Command
 {
     protected $signature = 'update:apply
         {--only= : Batasi ke satu repo (mis. core, plugin:DProject)}
+        {--terjadwal : Dipanggil unit terjadwal — hormati saklar pembaruan otomatis}
         {--dry-run : Laporkan yang AKAN ditarik, jangan tarik}
         {--no-rebuild : Tarik saja; jangan jalankan langkah pembangunan ulang}';
 
     protected $description = 'Terapkan commit baru dari git ke core & paket, lalu bangun ulang';
 
-    public function handle(Updater $updater): int
+    public function handle(Updater $updater, UpdatePolicy $policy): int
     {
+        // Saklarnya hanya menahan jalur TERJADWAL. Pemanggilan tangan — perintah ini tanpa
+        // flag, atau tombol di layar — memang jalan pintasnya, dan itu disengaja.
+        if ($this->option('terjadwal') && ! $policy->autoEnabled()) {
+            $this->info('Pembaruan otomatis dimatikan; tak ada yang ditarik.');
+
+            return self::SUCCESS;
+        }
+
         $hasil = $updater->apply(
             $this->option('only') ?: null,
             (bool) $this->option('dry-run'),

@@ -4,6 +4,7 @@ namespace Tests\Feature\Updater;
 
 use App\Support\Updater\GitRepo;
 use App\Support\Updater\RepoInventory;
+use App\Support\Updater\UpdatePolicy;
 use App\Support\Updater\Updater;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Process;
@@ -198,6 +199,37 @@ class UpdaterTest extends TestCase
             'cabang ini tak melacak remote mana pun',
             $this->updater($clone)->check()[0]['reason'],
         );
+    }
+
+    public function test_satu_repo_bisa_diperiksa_sendiri(): void
+    {
+        [$kerja, $clone] = $this->repoDanClone();
+
+        file_put_contents($kerja.'/README.md', "dua\n");
+        $this->commit($kerja, 'dua');
+        $this->git($kerja, ['git', 'push', 'origin', 'HEAD:main']);
+
+        $status = $this->updater($clone)->checkOne('uji');
+
+        $this->assertSame(Updater::STATE_BEHIND, $status['state']);
+        $this->assertNull($this->updater($clone)->checkOne('entah'));
+    }
+
+    /** Kerangka layar tak boleh menyentuh git — itu seluruh sebab ia dipisah. */
+    public function test_daftar_repo_tak_menyentuh_git(): void
+    {
+        [, $clone] = $this->repoDanClone();
+
+        $this->assertSame([['name' => 'uji', 'path' => $clone]], $this->updater($clone)->repos());
+    }
+
+    public function test_saklar_otomatis_bawaannya_menyala(): void
+    {
+        $this->assertTrue(app(UpdatePolicy::class)->autoEnabled());
+
+        app(UpdatePolicy::class)->setAutoEnabled(false);
+
+        $this->assertFalse(app(UpdatePolicy::class)->autoEnabled());
     }
 
     public function test_commit_yang_akan_masuk_disebutkan(): void

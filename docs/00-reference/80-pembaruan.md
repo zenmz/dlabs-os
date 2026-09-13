@@ -13,11 +13,23 @@ belum ada, dan dokumen ini tak berpura-pura punya keduanya.
 ```bash
 php artisan update:check                  # lapor keadaan tiap repo, tak menyentuh apa pun
 php artisan update:check --only=core
-php artisan update:apply                  # tarik + bangun ulang
+php artisan update:apply                  # tarik + bangun ulang (melewati saklar otomatis)
+php artisan update:apply --terjadwal      # hormati saklar — dipakai unit drunner
 php artisan update:apply --dry-run        # sebutkan yang AKAN ditarik
 php artisan update:apply --no-rebuild     # tarik saja
 php artisan update:rebuild                # langkah pembangunan ulang saja
 ```
+
+## Saklar otomatis, dan kenapa ia tak menggerbang semuanya
+
+`App\Support\Updater\UpdatePolicy` menyimpan satu nilai di `Setting` (`updater_auto`,
+bawaan **menyala** — node tanpa orang di depannya harus tetap ikut mutakhir sendiri).
+Dibaca segar tiap panggil, jadi mematikannya berlaku seketika tanpa `octane:reload`.
+
+Yang digerbang **hanya `--terjadwal`**, yaitu jalur yang dipanggil unit drunner. Penerapan
+tangan — `update:apply` polos, atau tombol Terapkan di layar — sengaja lewat begitu saja.
+Saklar yang juga membungkam tombol itu menghasilkan tombol yang tak melakukan apa pun
+tanpa mengatakan kenapa, dan itu kebalikan dari gunanya saklar ini.
 
 ## Yang diperiksa, dan apa yang membuat sebuah repo dilewati
 
@@ -72,9 +84,23 @@ Cara kerja runner sendiri ada di [`35-process-runner.md`](35-process-runner.md).
 ## Di layar
 
 Pusat Sistem → **Pembaruan** (`plugins/DSystem/frontend/components/UpdatePanel.svelte`):
-keadaan tiap repo, commit yang akan masuk, tombol periksa & terapkan, dan hasil jalan
-terakhir. Logikanya tetap di core (`app/Support/Updater/`) — mencopot DSystem
-menghilangkan layarnya, bukan pembaruannya.
+saklar otomatis, tabel keadaan tiap repo, tombol periksa & terapkan, dan hasil jalan
+terakhir. Logikanya tetap di core (`app/Support/Updater/`) — mencopot DSystem menghilangkan
+layarnya, bukan pembaruannya.
+
+Permintaannya dipecah supaya barisnya bisa tampil sebelum satu pun keadaan diketahui:
+
+| Endpoint | Isi |
+|---|---|
+| `GET /api/plugins/dsystem/updates` | daftar repo + saklar + jalan terakhir — **tanpa menyentuh git** |
+| `GET /api/plugins/dsystem/updates/{name}` | keadaan satu repo, berikut `git fetch`-nya |
+| `PUT /api/plugins/dsystem/updates/settings` | `{auto: bool}` |
+| `POST /api/plugins/dsystem/updates/apply` | tarik + bangun ulang sekarang |
+
+Layar melepas semua permintaan per-repo sekaligus dan tiap baris memutar ikonnya sendiri
+sampai jawabannya mendarat. Menggabungkannya jadi satu permintaan berarti satu worker Octane
+tertahan selama seluruh `git fetch` berlangsung — di instalasi dengan dua puluhan repo itu
+lebih dari semenit dengan layar kosong, tanpa tanda sudah sampai mana.
 
 ## Batas
 

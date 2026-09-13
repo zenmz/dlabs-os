@@ -18,6 +18,9 @@ class Updater
 {
     public const SETTING_KEY = 'updater_last_run';
 
+    /** Berapa `git fetch` boleh jalan berbarengan — lihat `fetchAll()`. */
+    private const FETCH_SERENTAK = 6;
+
     public const STATE_CURRENT = 'current';
 
     public const STATE_BEHIND = 'behind';
@@ -60,6 +63,41 @@ class Updater
     }
 
     /**
+     * Keadaan SATU repo. Dipakai layar, yang meminta tiap barisnya sendiri-sendiri supaya
+     * daftarnya bisa tampil sebelum satu pun jawaban datang.
+     *
+     * @return array<string, mixed>|null null = nama repo itu tak ada di instalasi ini
+     */
+    public function checkOne(string $name, bool $fetch = true): ?array
+    {
+        $path = $this->inventory->all()[$name] ?? null;
+
+        if ($path === null) {
+            return null;
+        }
+
+        $repo = new GitRepo($path);
+        $fetched = $fetch ? $repo->fetch() : false;
+
+        return $this->inspect($name, $repo, $fetched, $fetch);
+    }
+
+    /**
+     * Daftar repo tanpa menyentuh git sama sekali — yang dipakai layar untuk menggambar
+     * barisnya lebih dulu.
+     *
+     * @return array<int, array{name: string, path: string}>
+     */
+    public function repos(): array
+    {
+        return array_map(
+            fn (string $name, string $path) => ['name' => $name, 'path' => $path],
+            array_keys($this->inventory->all()),
+            array_values($this->inventory->all()),
+        );
+    }
+
+    /**
      * Fetch seluruh repo BERSAMAAN. Berurutan, dua puluhan repo di atas SSH memakan lebih
      * dari semenit — cukup lama untuk membuat jalur UI-nya tak bisa dipakai sama sekali.
      *
@@ -68,17 +106,22 @@ class Updater
      */
     private function fetchAll(array $repos): array
     {
-        $hasil = Process::concurrently(function ($pool) use ($repos) {
-            foreach ($repos as $path) {
-                $pool->path($path)->timeout(60)->command(['git', 'fetch', '--prune']);
-            }
-        });
-
         $gagal = [];
 
-        foreach (array_keys($repos) as $i => $name) {
-            if (! $hasil[$i]->successful()) {
-                $gagal[] = $name;
+        // Berombak enam-enam, bukan dua puluhan sekaligus: server git menolak sebagian
+        // koneksi SSH yang datang berbarengan, dan yang tertolak terbaca sebagai remote
+        // yang mati. Berurutan penuh memakan lebih dari semenit, jadi bukan itu jalannya.
+        foreach (array_chunk($repos, self::FETCH_SERENTAK, preserve_keys: true) as $gelombang) {
+            $hasil = Process::concurrently(function ($pool) use ($gelombang) {
+                foreach ($gelombang as $path) {
+                    $pool->path($path)->timeout(60)->command(['git', 'fetch', '--prune']);
+                }
+            });
+
+            foreach (array_keys($gelombang) as $i => $name) {
+                if (! $hasil[$i]->successful()) {
+                    $gagal[] = $name;
+                }
             }
         }
 

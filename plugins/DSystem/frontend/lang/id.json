@@ -80,9 +80,13 @@
     "updates.lastRun": "Jalan terakhir: {at}",
     "updates.noRepos": "Tak ada clone git di instalasi ini",
     "updates.noReposDescription": "Pembaruan lewat git butuh folder yang memang clone repo-nya. Instalasi hasil artefak rilis tak membawa riwayat git.",
-    "updates.checking": "Memeriksa ke remote…",
-    "updates.staleHint": "Keadaan di atas dibaca dari hasil pemeriksaan terakhir — tekan \"Periksa lagi\" untuk menanyakan remote sekarang.",
     "updates.state.current": "terbaru",
     "updates.state.skipped": "dilewati",
-    "updates.state.updated": "diperbarui"
+    "updates.state.updated": "diperbarui",
+    "updates.columnRepo": "Repo",
+    "updates.columnState": "Keadaan",
+    "updates.columnDetail": "Keterangan",
+    "updates.checkFailed": "gagal diperiksa",
+    "updates.autoTitle": "Pembaruan otomatis",
+    "updates.autoDescription": "Node menarik commit baru sendiri tiap 15 menit. Mematikannya tak menghalangi tombol Terapkan di bawah — penerapan manual selalu bisa."
 }

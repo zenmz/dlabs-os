@@ -19,7 +19,7 @@ kontrak platform: [`docs/00-reference/50-workspace/10-plugins.md`](../../docs/00
 | Bagian | Isi |
 |---|---|
 | `DSystemServiceProvider.php` | `loadRoutesFrom`; register tool MCP ke `McpToolRegistry` |
-| `routes.php` | `/api/plugins/dsystem/*`: `GET items`, `POST install`, `POST uninstall`, `GET rebuild/status`, `GET updates`, `POST updates/apply` |
+| `routes.php` | `/api/plugins/dsystem/*`: `GET items`, `POST install`, `POST uninstall`, `GET rebuild/status`, `GET updates`, `GET updates/{name}`, `PUT updates/settings`, `POST updates/apply` |
 | `Http/Controllers/DSystemController.php` | List item, install dari upload `.zip` (auto-deteksi widget/plugin dari `surfaces` di manifest), uninstall (confirm + opsi `--purge`) |
 | `Support/DSystemInventory.php` | **Sumber kebenaran daftar terpasang**: scan `plugins/*/manifest.json` (plugin) + `widgets/{Nama}/frontend/*/manifest.json` (widget; backend opsional dari field `backend`). DSystem sendiri ditandai `removable:false` (tak boleh copot diri) |
 | `Jobs/RebuildAssetsJob.php` | Auto-rebuild penuh tiap aksi: `composer dump-autoload` + `npm run build` + `migrate` + `octane:reload` (+ `daemon:sync` bila perlu — build artefak daemon lalu suruh runner muat ulang), queue `default`; UI polling `GET rebuild/status` |
@@ -35,8 +35,11 @@ null = auto-deteksi `~/.nvm/versions/node/<terbaru>/bin`).
 `/api/plugins/dsystem/*`. UI: daftar widget & plugin terpasang, tombol uninstall (confirm via
 `ctx.ui.confirm` + opsi hapus data/`--purge`), upload `.zip` untuk install, indikator rebuild.
 
-**Pembaruan** (`components/UpdatePanel.svelte`): keadaan tiap clone git, commit yang akan masuk,
-tombol periksa & terapkan. Logikanya milik core (`app/Support/Updater/`, lihat
+**Pembaruan** (`components/UpdatePanel.svelte`): saklar otomatis, tabel keadaan tiap clone git,
+commit yang akan masuk, tombol periksa & terapkan. Barisnya digambar dari daftar repo yang tak
+menyentuh git, lalu tiap baris menanyakan keadaannya sendiri — spinner per baris, bukan satu
+spinner yang menahan seluruh layar selama `git fetch` dua puluhan repo. Saklar yang mati **tidak**
+mematikan tombol Terapkan: yang digerbang hanya jalur terjadwal. Logikanya milik core (`app/Support/Updater/`, lihat
 [`docs/00-reference/80-pembaruan.md`](../../docs/00-reference/80-pembaruan.md)) — copot DSystem,
 layarnya hilang tapi `update:check`/`update:apply` tetap jalan. Repo yang dilewati ditampilkan
 berikut alasannya, bukan disembunyikan: alasan paling sering ("ada perubahan yang belum

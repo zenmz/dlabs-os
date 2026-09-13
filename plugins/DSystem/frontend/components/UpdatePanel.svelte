@@ -1,44 +1,76 @@
 <!--
-  Keadaan pembaruan node. Tiap baris = satu clone git (repo core, plus paket yang punya
-  repo sendiri). Yang DILEWATI disebutkan berikut alasannya, bukan disembunyikan: alasan
-  paling sering — "ada perubahan yang belum di-commit" — justru keadaan normal di mesin
-  tempat orang bekerja, dan menyembunyikannya membuat orang menyimpulkan updater-nya mati.
+  Keadaan pembaruan node. Satu baris = satu clone git (repo core, plus paket yang punya
+  repo sendiri).
+
+  Barisnya digambar DULU dari daftar repo — yang tak menyentuh git sama sekali — lalu tiap
+  baris menanyakan keadaannya sendiri dan memutar ikonnya sampai jawabannya datang. Satu
+  permintaan untuk semuanya berarti layar kosong selama `git fetch` dua puluhan repo, dan
+  itu puluhan detik memandangi satu spinner tanpa tahu sudah sampai mana.
+
+  Yang DILEWATI disebutkan berikut alasannya, bukan disembunyikan: alasan paling sering —
+  "ada perubahan yang belum di-commit" — justru keadaan normal di mesin tempat orang
+  bekerja, dan menyembunyikannya membuat orang menyimpulkan updater-nya mati.
 -->
 <script>
     import { onMount } from 'svelte';
     import { scopedT } from '@dlabsos/i18n';
-    import { SettingsList, Row, Button, Badge, EmptyState, Spinner, Alert, Toolbar } from '@dlabsos/ui';
+    import { SettingsList, Row, Toggle, Table, Button, Badge, EmptyState, Spinner, Alert, Toolbar } from '@dlabsos/ui';
 
     export let api;
 
     const t = scopedT('dsystem');
 
     let loading = true;
-    let checking = false;
     let applying = false;
     let error = '';
     let repos = [];
+    let auto = true;
     let lastRun = null;
+
+    $: columns = [
+        { key: 'name', label: $t('updates.columnRepo') },
+        { key: 'state', label: $t('updates.columnState') },
+        { key: 'detail', label: $t('updates.columnDetail') },
+    ];
+
+    $: behind = repos.filter((r) => r.status?.state === 'behind');
+    $: checking = repos.some((r) => !r.status && !r.error);
 
     onMount(load);
 
-    // Pemuatan awal TIDAK menjangkau jaringan — ia menjawab dari ref yang sudah ditarik
-    // pemeriksaan/unit terjadwal sebelumnya. Memeriksa ke remote adalah aksi tersendiri
-    // karena `git fetch` dua puluhan repo memakan puluhan detik.
-    async function load(fromRemote = false) {
-        if (fromRemote) checking = true;
-        else loading = true;
+    async function load() {
+        loading = true;
         error = '';
         try {
-            const data = fromRemote ? await api.checkUpdates() : await api.getUpdates();
-            repos = data.repos ?? [];
+            const data = await api.getUpdates();
+            auto = data.auto;
             lastRun = data.last_run ?? null;
+            repos = (data.repos ?? []).map((r) => ({ ...r, status: null, error: '' }));
         } catch (e) {
             error = e.message;
+            return;
         } finally {
             loading = false;
-            checking = false;
         }
+        checkAll();
+    }
+
+    /**
+     * Semua baris dilepas sekaligus; yang menahan hanya jumlah worker, dan tiap jawaban
+     * mendarat di barisnya sendiri begitu datang. Satu baris gagal = satu baris bertanda
+     * gagal, bukan seluruh layar.
+     */
+    function checkAll() {
+        repos = repos.map((r) => ({ ...r, status: null, error: '' }));
+        for (const repo of repos) {
+            api.getUpdateRepo(repo.name)
+                .then((status) => patch(repo.name, { status }))
+                .catch((e) => patch(repo.name, { error: e.message }));
+        }
+    }
+
+    function patch(name, fields) {
+        repos = repos.map((r) => (r.name === name ? { ...r, ...fields } : r));
     }
 
     async function apply() {
@@ -47,11 +79,21 @@
         try {
             const res = await api.applyUpdates();
             if (!res.ok) error = res.output;
-            await load(true);
+            await load();
         } catch (e) {
             error = e.message;
         } finally {
             applying = false;
+        }
+    }
+
+    async function toggleAuto(next) {
+        try {
+            const res = await api.setUpdateAuto(next);
+            auto = res.auto;
+        } catch (e) {
+            error = e.message;
+            auto = !next; // saklar di layar tak boleh menunjukkan keadaan yang gagal disimpan
         }
     }
 
@@ -61,12 +103,23 @@
         return 'success';
     }
 
-    $: behind = repos.filter((r) => r.state === 'behind');
+    function detail(repo) {
+        if (repo.error) return repo.error;
+        return repo.status?.reason ?? repo.status?.incoming?.join(' · ') ?? '';
+    }
 </script>
 
 <header class="dsys-header"><h2>{$t('nav.updates')}</h2></header>
 
 {#if error}<Alert variant="danger">{error}</Alert>{/if}
+
+<SettingsList>
+    <Row title={$t('updates.autoTitle')} description={$t('updates.autoDescription')}>
+        <svelte:fragment slot="trailing">
+            <Toggle checked={auto} on:change={(e) => toggleAuto(e.target.checked)} />
+        </svelte:fragment>
+    </Row>
+</SettingsList>
 
 {#if loading}
     <Spinner />
@@ -74,29 +127,31 @@
     <EmptyState title={$t('updates.noRepos')} description={$t('updates.noReposDescription')} />
 {:else}
     <Toolbar>
-        <Button on:click={() => load(true)} disabled={applying || checking}>
-            {checking ? $t('updates.checking') : $t('updates.recheck')}
-        </Button>
-        <Button variant="primary" on:click={apply} disabled={applying || checking || behind.length === 0}>
+        <Button on:click={checkAll} disabled={applying || checking}>{$t('updates.recheck')}</Button>
+        <Button variant="primary" on:click={apply} disabled={applying || behind.length === 0}>
             {applying ? $t('updates.applying') : $t('updates.apply', { count: behind.length })}
         </Button>
     </Toolbar>
 
-    <SettingsList>
-        {#each repos as repo (repo.name)}
-            <Row title={repo.name} description={repo.reason ?? repo.incoming.join(' · ')}>
-                <svelte:fragment slot="trailing">
-                    <Badge variant={variant(repo.state)}>
-                        {repo.state === 'behind'
-                            ? $t('updates.behind', { count: repo.behind })
-                            : $t(`updates.state.${repo.state}`)}
-                    </Badge>
-                </svelte:fragment>
-            </Row>
-        {/each}
-    </SettingsList>
-
-    <p class="dsys-updates-last">{$t('updates.staleHint')}</p>
+    <Table {columns} rows={repos}>
+        <svelte:fragment slot="cell" let:row let:column>
+            {#if column.key === 'name'}
+                <code>{row.name}</code>
+            {:else if column.key === 'state'}
+                {#if row.error}
+                    <Badge variant="danger">{$t('updates.checkFailed')}</Badge>
+                {:else if !row.status}
+                    <Spinner size={14} />
+                {:else if row.status.state === 'behind'}
+                    <Badge variant="warning">{$t('updates.behind', { count: row.status.behind })}</Badge>
+                {:else}
+                    <Badge variant={variant(row.status.state)}>{$t(`updates.state.${row.status.state}`)}</Badge>
+                {/if}
+            {:else}
+                <span class="dsys-updates-detail">{detail(row)}</span>
+            {/if}
+        </svelte:fragment>
+    </Table>
 
     {#if lastRun}
         <p class="dsys-updates-last">{$t('updates.lastRun', { at: lastRun.at })}</p>
@@ -104,6 +159,10 @@
 {/if}
 
 <style>
+    .dsys-updates-detail {
+        color: var(--dlabsos-text-muted);
+    }
+
     .dsys-updates-last {
         margin-top: 1rem;
         color: var(--dlabsos-text-muted);

@@ -80,9 +80,13 @@
     "updates.lastRun": "Last run: {at}",
     "updates.noRepos": "No git clones in this installation",
     "updates.noReposDescription": "Updating over git needs folders that are clones of their repository. Installations from a release artifact carry no git history.",
-    "updates.checking": "Checking remotes…",
-    "updates.staleHint": "The states above come from the last check — press \"Check again\" to ask the remotes now.",
     "updates.state.current": "up to date",
     "updates.state.skipped": "skipped",
-    "updates.state.updated": "updated"
+    "updates.state.updated": "updated",
+    "updates.columnRepo": "Repo",
+    "updates.columnState": "State",
+    "updates.columnDetail": "Details",
+    "updates.checkFailed": "check failed",
+    "updates.autoTitle": "Automatic updates",
+    "updates.autoDescription": "The node pulls new commits by itself every 15 minutes. Turning this off does not block the Apply button below — applying by hand always works."
 }

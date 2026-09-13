@@ -9,6 +9,7 @@ use App\Support\ApiMessage;
 use App\Support\McpToggleStore;
 use App\Support\McpToolRegistry;
 use App\Support\PluginPackager;
+use App\Support\Updater\UpdatePolicy;
 use App\Support\Updater\Updater;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -113,24 +114,39 @@ class DSystemController extends Controller
      * Keadaan pembaruan node. Logikanya milik core (`App\Support\Updater`) — DSystem cuma
      * permukaannya, jadi mencopot paket ini menghilangkan layarnya, bukan pembaruannya.
      */
-    public function updates(Updater $updater): JsonResponse
+    /**
+     * Kerangka layar: daftar repo, saklar, dan hasil jalan terakhir. TANPA menyentuh git
+     * sama sekali, supaya barisnya bisa digambar sebelum satu pun keadaan diketahui —
+     * tiap baris menanyakan keadaannya sendiri lewat `updatesRepo()`.
+     */
+    public function updates(Updater $updater, UpdatePolicy $policy): JsonResponse
     {
-        // TANPA menjangkau jaringan: dijawab dari ref remote yang sudah ada di disk.
-        // Memeriksa ulang ke remote di sini berarti satu permintaan HTTP menahan worker
-        // Octane lebih dari semenit di instalasi dengan dua puluhan repo.
         return response()->json([
-            'repos' => $updater->check(fetch: false),
+            'repos' => $updater->repos(),
+            'auto' => $policy->autoEnabled(),
             'last_run' => $updater->lastRun(),
         ]);
     }
 
-    /** Periksa ke remote — lambat dengan sendirinya, jadi selalu dari aksi yang diminta orang. */
-    public function updatesCheck(Updater $updater): JsonResponse
+    /** Keadaan SATU repo, berikut fetch-nya. Satu baris layar = satu permintaan. */
+    public function updatesRepo(string $name, Updater $updater): JsonResponse
     {
-        return response()->json([
-            'repos' => $updater->check(),
-            'last_run' => $updater->lastRun(),
-        ]);
+        $status = $updater->checkOne($name);
+
+        if ($status === null) {
+            return response()->json(['message' => "Repo \"{$name}\" tak ada di instalasi ini."], 404);
+        }
+
+        return response()->json($status);
+    }
+
+    /** Saklar pembaruan otomatis. Penerapan manual sengaja TIDAK ikut digerbang. */
+    public function updatesSettings(Request $request, UpdatePolicy $policy): JsonResponse
+    {
+        $data = $request->validate(['auto' => ['required', 'boolean']]);
+        $policy->setAutoEnabled($data['auto']);
+
+        return response()->json(['auto' => $policy->autoEnabled()]);
     }
 
     /**

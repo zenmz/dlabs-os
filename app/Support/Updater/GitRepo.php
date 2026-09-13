@@ -13,9 +13,24 @@ class GitRepo
 {
     public function __construct(public readonly string $path) {}
 
+    /**
+     * Sekali ulang sebelum menyerah: menjalankan banyak fetch berbarengan membuat sebagian
+     * koneksi SSH ditolak server, dan yang tertolak muncul di layar sebagai repo yang
+     * "tak bisa dihubungi" — tak terbedakan dari remote yang memang mati.
+     */
     public function fetch(int $timeout = 120): bool
     {
-        return Process::path($this->path)->timeout($timeout)->run(['git', 'fetch', '--prune'])->successful();
+        foreach ([0, 1] as $percobaan) {
+            if ($percobaan > 0) {
+                sleep(1);
+            }
+
+            if (Process::path($this->path)->timeout($timeout)->run(['git', 'fetch', '--prune'])->successful()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public function head(): ?string
