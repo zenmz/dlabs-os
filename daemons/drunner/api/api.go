@@ -1,10 +1,9 @@
-// Package sajian menyajikan keadaan runner lewat HTTP dan SSE.
+// Package api serves the runner's state over HTTP and SSE.
 //
-// Polanya menyalin daemon lain di repo ini: token dibaca dari header ATAU
-// query (EventSource tak bisa mengirim header kustom), dibandingkan
-// constant-time, dan origin asing DITOLAK dengan sebabnya — bukan didiamkan
-// sampai browser memunculkan galat CORS generik yang mengirim orang mencari
-// kesalahan di tempat yang salah.
+// The pattern mirrors the other daemons in this repo: the token is read from a header OR a
+// query parameter (EventSource cannot send custom headers), compared in constant time, and
+// a foreign origin is REJECTED with its reason — not left silent until the browser raises a
+// generic CORS error that sends people looking for the fault in the wrong place.
 package api
 
 import (
@@ -29,13 +28,12 @@ type Server struct {
 	token  string
 	origin map[string]bool
 
-	// induk berumur sepanjang runner, bukan sepanjang satu request.
+	// induk lives as long as the runner, not as long as one request.
 	//
-	// reload dan start memicu build yang bisa berjalan menit-menitan (venv
-	// Python, cargo). Diberi context request, build itu dibatalkan begitu
-	// kliennya berhenti menunggu — dan `daemon:sync` memang punya timeout
-	// pendek. Yang tersisa: artefak setengah jadi, atau artefak lama yang tetap
-	// dijalankan seolah build-nya berhasil.
+	// reload and start trigger builds that can run for minutes (a Python venv, cargo). Given
+	// the request context, such a build is cancelled the moment its client stops waiting —
+	// and `daemon:sync` does have a short timeout. What is left behind: a half-finished
+	// artefact, or an old artefact that keeps running as though the build had succeeded.
 	induk context.Context
 }
 
@@ -70,8 +68,8 @@ func LoadOrCreateToken(path string) (string, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	// healthz sengaja tanpa token: yang menanyakannya adalah pemeriksa luar
-	// yang belum tentu punya kredensial, dan jawabannya tak membocorkan apa pun.
+	// healthz is deliberately unauthenticated: what asks it is an outside prober that may
+	// have no credentials, and the answer leaks nothing.
 	mux.HandleFunc("GET /healthz", s.healthz)
 
 	mux.Handle("GET /units", s.guarded(s.unitList))
@@ -135,8 +133,8 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 func (s *Server) unitList(w http.ResponseWriter, r *http.Request) {
 	sendJSON(w, http.StatusOK, map[string]any{
 		"unit": s.runner.All(),
-		// Dependensi yang menunjuk unit tak dikenal ikut dilaporkan: diabaikan
-		// diam-diam, ia terbaca sebagai urutan yang sudah dijamin.
+		// Dependencies pointing at unknown units are reported too: ignored silently, they
+		// read as an order that is already guaranteed.
 		"requires_hilang": s.runner.Missing(),
 	})
 }
@@ -230,7 +228,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	ch, lepas := s.runner.Broadcast().Subscribe()
 	defer lepas()
 
-	// Keadaan awal dikirim segera supaya panel tak menunggu baris pertama.
+	// The initial state is sent at once so the panel need not wait for a first line.
 	writeEvent(w, "keadaan", s.runner.All())
 	fl.Flush()
 
@@ -243,8 +241,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			return
 		case b, ok := <-ch:
 			if !ok {
-				// Penonton yang tertinggal diputus, dan diberi tahu SEBABNYA.
-				// Pemutusan senyap terbaca seperti daemon yang mati.
+				// A lagging viewer is dropped, and told WHY. A silent disconnect reads
+				// like a daemon that died.
 				writeEvent(w, "putus", map[string]string{
 					"sebab": "viewer tertinggal — sambung ulang lalu tarik riwayat lewat /units/{slug}/logs",
 				})
@@ -274,9 +272,8 @@ func sendJSON(w http.ResponseWriter, kode int, isi any) {
 	_ = json.NewEncoder(w).Encode(isi)
 }
 
-// Serve membuka listener SECARA EKSPLISIT sebelum melayani, supaya "port sudah
-// dipakai" jadi galat yang dikembalikan — bukan baris log setengah detik
-// kemudian yang gampang terlewat.
+// Serve opens the listener EXPLICITLY before serving, so "port already in use" becomes a
+// returned error — not a log line half a second later that is easy to miss.
 func Serve(ctx context.Context, alamat string, h http.Handler) error {
 	ln, err := net.Listen("tcp", alamat)
 	if err != nil {
@@ -286,7 +283,7 @@ func Serve(ctx context.Context, alamat string, h http.Handler) error {
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
-		// WriteTimeout SENGAJA tidak diset: /stream adalah SSE yang panjang umur.
+		// WriteTimeout is DELIBERATELY unset: /stream is long-lived SSE.
 	}
 
 	go func() {

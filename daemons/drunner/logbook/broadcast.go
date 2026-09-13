@@ -12,8 +12,8 @@ type Line struct {
 	Waktu  time.Time `json:"time"`
 }
 
-// Ring menyimpan baris terakhir sebuah unit di memori supaya `logs --tail`
-// dan pembuka panel tak perlu membaca berkas dari awal.
+// Ring keeps a unit's last lines in memory so `logs --tail` and anyone opening the panel
+// need not read the file from the start.
 type Ring struct {
 	mu    sync.Mutex
 	isi   []Line
@@ -61,7 +61,7 @@ func (c *Ring) Get(n int) []Line {
 	return out
 }
 
-// --- penyiaran ---
+// --- broadcasting ---
 
 const viewerBuffer = 64
 
@@ -71,13 +71,13 @@ type viewer struct {
 	tutup bool
 }
 
-// send menjatuhkan viewer yang tertinggal alih-alih memblokir penulis.
+// send drops a lagging viewer instead of blocking the writer.
 //
-// Pemeriksaan "sudah tertutup?" berada DI DALAM mutex yang sama dengan yang
-// menutup kanalnya. Kalau tidak, viewer yang baru saja ditutup goroutine-nya
-// masih terdaftar saat siaran berikutnya lewat, dan `send on closed channel`
-// memanikkan goroutine penyiar — panik di goroutine tak bisa ditangkap
-// pemanggilnya, jadi satu panel lambat akan menjatuhkan SELURUH runner.
+// The "already closed?" check sits INSIDE the same mutex that closes the channel. Without
+// that, a viewer whose goroutine has just closed is still registered when the next
+// broadcast goes by, and `send on closed channel` panics the broadcasting goroutine — a
+// panic in a goroutine cannot be recovered by its caller, so one slow panel would take
+// down the WHOLE runner.
 func (p *viewer) send(b Line) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

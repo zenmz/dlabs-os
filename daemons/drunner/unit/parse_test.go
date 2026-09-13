@@ -7,13 +7,11 @@ import (
 	"time"
 )
 
-// BATAS YANG DINYATAKAN untuk seluruh berkas ini: yang diuji adalah
-// PENERJEMAHAN manifest jadi Unit. Tak satu pun uji di sini menjalankan proses,
-// menyentuh filesystem, atau membuktikan bahwa program yang disebut manifest
-// benar-benar ada. Kesetaraan hasil terjemahan ini dengan yang dulu dihasilkan
-// DaemonManager PHP dibuktikan di tempat lain — fixture/setara-plist-proof.sh —
-// karena yang bisa membuktikannya cuma artefak nyata di mesin, bukan asersi
-// yang ditulis dari ingatan.
+// STATED LIMIT for this whole file: what is tested is the TRANSLATION of a manifest into a
+// Unit. Not one test here runs a process, touches the filesystem, or proves that the program
+// a manifest names actually exists. That this translation matches what the PHP DaemonManager
+// used to produce is proven elsewhere — fixture/setara-plist-proof.sh — because only real
+// artefacts on the machine can prove it, not assertions written from memory.
 
 const testRoot = "/repo"
 
@@ -27,10 +25,10 @@ func oneUnit(t *testing.T, isi string) Unit {
 }
 
 func TestSingleBlockSlugComesFromManifestSlugNotDaemonName(t *testing.T) {
-	// dmigrasi bernama "dmigrasid" tapi berslug "dmigrasi", dan SELURUH artefak
-	// di mesin (plist, storage/daemons/<slug>) memakai slug itu. Membacanya dari
-	// name akan melahirkan unit baru bernama dmigrasid yang runtime dir-nya
-	// kosong — tanpa satu galat pun.
+	// dmigrasi is named "dmigrasid" but has slug "dmigrasi", and EVERY artefact on the
+	// machine (plist, storage/daemons/<slug>) uses that slug. Reading it from name would
+	// give birth to a new unit called dmigrasid whose runtime dir is empty — without a
+	// single error.
 	u := oneUnit(t, `{"slug":"dmigrasi","daemon":{"name":"dmigrasid","program":["x"]}}`)
 	if u.Slug != "dmigrasi" {
 		t.Fatalf("slug = %q, mau dmigrasi — artefak di mesin memakai slug, bukan name", u.Slug)
@@ -48,8 +46,8 @@ func TestSingleBlockSlugFallsBackToFolderNameWhenEmpty(t *testing.T) {
 }
 
 func TestDaemonsEntrySlugComesFromItsOwnName(t *testing.T) {
-	// Aturan yang BERLAWANAN dengan blok tunggal, dan keduanya hidup di satu
-	// manifest yang sama (DCode: daemon=termd berslug dcode, daemons[0]=dcode-agent).
+	// The OPPOSITE rule from the single block, and both live in one and the same manifest
+	// (DCode: daemon=termd with slug dcode, daemons[0]=dcode-agent).
 	us := FromManifest(testRoot, "/repo/plugins/DCode/manifest.json", AsalPlugin,
 		[]byte(`{"slug":"dcode","daemon":{"name":"termd","program":["a"]},
 		         "daemons":[{"name":"dcode-agent","program":["b"]}]}`))
@@ -63,8 +61,8 @@ func TestDaemonsEntrySlugComesFromItsOwnName(t *testing.T) {
 }
 
 func TestDaemonsEntryWithoutNameReportedNotSkipped(t *testing.T) {
-	// PHP melewatinya diam-diam. Entri yang hilang tanpa jejak tak bisa
-	// dibedakan dari entri yang tak pernah ditulis.
+	// PHP skipped it silently. An entry that vanishes without trace cannot be told apart
+	// from an entry that was never written.
 	us := FromManifest(testRoot, "/repo/daemons/x/manifest.json", AsalCore,
 		[]byte(`{"slug":"x","daemons":[{"program":["a"]}]}`))
 	if len(us) != 1 {
@@ -76,8 +74,8 @@ func TestDaemonsEntryWithoutNameReportedNotSkipped(t *testing.T) {
 }
 
 func TestBrokenManifestBecomesBrokenUnitNotMissing(t *testing.T) {
-	// Di PHP ini berarti daemonnya lenyap dari discovery lalu plist-nya disapu
-	// sebagai yatim: satu koma salah ketik membongkar daemon yang sehat.
+	// In PHP this meant the daemon vanished from discovery and its plist was then swept away
+	// as an orphan: one mistyped comma dismantled a healthy daemon.
 	us := FromManifest(testRoot, "/repo/daemons/x/manifest.json", AsalCore, []byte(`{ "daemon": }`))
 	if len(us) != 1 {
 		t.Fatalf("manifest rusak menghasilkan %d unit, mau 1 yang bertanda rusak", len(us))
@@ -88,9 +86,8 @@ func TestBrokenManifestBecomesBrokenUnitNotMissing(t *testing.T) {
 }
 
 func TestDropinUnitSlugFromFileNameNotParentFolder(t *testing.T) {
-	// Folder induk tiap dropin SELALU "units.d". Memakainya membuat dua dropin
-	// rusak bernama sama, lalu dilaporkan sebagai bentrokan slug yang tak
-	// pernah ada.
+	// Every dropin's parent folder is ALWAYS "units.d". Using it would give two broken
+	// dropins the same name, then report them as a slug collision that never existed.
 	a := FallbackName("/repo/daemons/drunner/units.d/queue.json", AsalRepo)
 	b := FallbackName("/repo/daemons/drunner/units.d/reverb.json", AsalRepo)
 	if a != "queue" || b != "reverb" {
@@ -128,9 +125,9 @@ func TestTokensSubstitutedInFivePlacesOnly(t *testing.T) {
 }
 
 func TestEnvKeysAreNOTSubstituted(t *testing.T) {
-	// PHP hanya menyubstitusi value. Menyubstitusi key juga akan melahirkan
-	// variabel bernama path — dan tak ada yang akan menyadarinya sampai daemon
-	// mengeluh soal variabel yang hilang.
+	// PHP substitutes values only. Substituting keys as well would give birth to variables
+	// named after paths — and nobody would notice until the daemon complained about a
+	// missing variable.
 	u := oneUnit(t, `{"slug":"m","daemon":{"program":["x"],"env":{"{ROOT}":"nilai"}}}`)
 	if _, ada := u.Env["{ROOT}"]; !ada {
 		t.Fatalf("key env ikut tersubstitusi: %v", u.Env)
@@ -138,9 +135,8 @@ func TestEnvKeysAreNOTSubstituted(t *testing.T) {
 }
 
 func TestSubstitutionIsNotRecursive(t *testing.T) {
-	// strtr PHP satu lintasan. Kalau hasilnya disubstitusi ulang, sebuah path
-	// yang kebetulan memuat "{ROOT}" akan meledak jadi sesuatu yang tak pernah
-	// ditulis siapa pun.
+	// PHP's strtr is a single pass. Were the result substituted again, a path that happens
+	// to contain "{ROOT}" would explode into something nobody ever wrote.
 	u := oneUnit(t, `{"slug":"m","daemon":{"program":["x"],"env":{"A":"{ROOT}"}}}`)
 	if u.Env["A"] != testRoot {
 		t.Fatalf("env A = %q, mau %q sekali substitusi", u.Env["A"], testRoot)
@@ -166,9 +162,8 @@ func TestEmptyProgramRejected(t *testing.T) {
 }
 
 func TestLegacyHealthStringBecomesHTTPCheck(t *testing.T) {
-	// Enam manifest di repo ini menulis health sebagai string URL, dan sampai
-	// sekarang tak ada yang membacanya. Menerjemahkannya adalah pengaktifan
-	// janji yang sudah lama tertulis.
+	// Six manifests in this repo write health as a URL string, and until now nothing read
+	// it. Translating it activates a promise written long ago.
 	u := oneUnit(t, `{"slug":"m","daemon":{"program":["x"],"health":"http://127.0.0.1:3030/healthz"}}`)
 	if u.Health == nil {
 		t.Fatal("health bentuk string diabaikan")
@@ -179,9 +174,9 @@ func TestLegacyHealthStringBecomesHTTPCheck(t *testing.T) {
 	if u.Health.OnFailure != GagalRestart {
 		t.Fatalf("on_fail bawaan = %q, mau restart", u.Health.OnFailure)
 	}
-	// Bentuk pendek ini yang dipakai enam manifest produksi. Kalau default
-	// ambang tak sampai ke sini, keenamnya kembali mati pada kegagalan probe
-	// PERTAMA — tanpa satu galat pun, dan tanpa ada yang berubah di manifest.
+	// This short form is what six production manifests use. Should the threshold default
+	// fail to reach here, all six go back to dying on the FIRST probe failure — without a
+	// single error, and without anything changing in the manifests.
 	if u.Health.Ambang != BawaanSehatAmbang {
 		t.Fatalf("ambang bawaan = %d, mau %d", u.Health.Ambang, BawaanSehatAmbang)
 	}
@@ -201,7 +196,7 @@ func TestHealthConsecutiveFailureThreshold(t *testing.T) {
 		`{"slug":"m","daemon":{"program":["x"],"health":{"type":"tcp","addr":"a:1","failures":0}}}`,
 		`{"slug":"m","daemon":{"program":["x"],"health":{"type":"tcp","addr":"a:1","failures":-1}}}`,
 		`{"slug":"m","daemon":{"program":["x"],"health":{"type":"tcp","addr":"a:1","failures":"tiga"}}}`,
-		// Dibulatkan diam-diam, ambangnya jadi angka yang tak pernah dimaksudkan siapa pun.
+		// Rounded silently, the threshold becomes a number nobody ever intended.
 		`{"slug":"m","daemon":{"program":["x"],"health":{"type":"tcp","addr":"a:1","failures":2.5}}}`,
 	} {
 		if oneUnit(t, isi).Valid() {
@@ -246,9 +241,9 @@ func TestOneshotWithoutScheduleRejectedAndViceVersa(t *testing.T) {
 	}
 }
 
-// Sebelum ada penjadwal, isi blok schedule diterima apa adanya tanpa dibaca
-// siapa pun — "setiap hari" lolos utuh. Now ia diurai, dan manifest yang
-// setelannya tak bisa berlaku ditolak alih-alih diam.
+// Before there was a scheduler the schedule block was accepted verbatim without anyone
+// reading it — "setiap hari" passed through intact. Now it is parsed, and a manifest whose
+// setting cannot apply is rejected rather than ignored.
 func TestScheduleParsedAndNonsenseRejected(t *testing.T) {
 	u := oneUnit(t, `{"slug":"m","daemon":{"program":["x"],"type":"oneshot","schedule":{"cron":"*/5 * * * *","overlap":"queue","timeout":"90s"}}}`)
 	if !u.Valid() {
@@ -274,8 +269,8 @@ func TestScheduleParsedAndNonsenseRejected(t *testing.T) {
 }
 
 func TestBackoffFactorBelowOneRejected(t *testing.T) {
-	// Faktor < 1 membuat jeda MENGECIL tiap percobaan: unit rusak dicoba makin
-	// cepat, persis kebalikan dari gunanya.
+	// A factor < 1 makes the delay SHRINK with each attempt: a broken unit is retried ever
+	// faster, exactly the opposite of the point.
 	if oneUnit(t, `{"slug":"m","daemon":{"program":["x"],"backoff":{"factor":0.5}}}`).Valid() {
 		t.Fatal("backoff.factor 0.5 diterima")
 	}
@@ -298,8 +293,8 @@ func TestSelfRequiresRejected(t *testing.T) {
 }
 
 func TestAllErrorsCollectedNotJustTheFirst(t *testing.T) {
-	// Menolak pada kesalahan pertama membuat pembetulannya jadi permainan tebak
-	// berulang: perbaiki satu, jalankan lagi, ketemu satu lagi.
+	// Rejecting on the first error turns fixing it into a repeated guessing game: correct
+	// one, run again, find another.
 	u := oneUnit(t, `{"slug":"m","daemon":{"restart":"kadang","type":"aneh","stop_timeout":"lama"}}`)
 	for _, potongan := range []string{"program", "kadang", "aneh", "lama"} {
 		if !contains(u.Broken, potongan) {
@@ -328,8 +323,8 @@ func TestLogSizeAcceptsUnitsAndPlainNumbers(t *testing.T) {
 }
 
 func TestFingerprintChangesOnlyForArgvCwdEnv(t *testing.T) {
-	// Inilah yang membuat reload tidak merestart tujuh daemon setiap kali
-	// seseorang merapikan sebuah manifest.
+	// This is what keeps a reload from restarting seven daemons every time someone tidies
+	// up a manifest.
 	dasar := oneUnit(t, `{"slug":"m","daemon":{"program":["x","-a"],"env":{"A":"1"}}}`)
 
 	sama := []string{
@@ -359,8 +354,8 @@ func TestFingerprintChangesOnlyForArgvCwdEnv(t *testing.T) {
 }
 
 func TestFingerprintUnaffectedByEnvOrder(t *testing.T) {
-	// Peta Go tak berurutan. Fingerprint yang ikut urutan iterasi akan berbeda tiap
-	// proses, dan setiap reload merestart segalanya.
+	// Go maps are unordered. A fingerprint that follows iteration order would differ between
+	// processes, and every reload would restart everything.
 	a := oneUnit(t, `{"slug":"m","daemon":{"program":["x"],"env":{"A":"1","B":"2","C":"3"}}}`)
 	for i := 0; i < 50; i++ {
 		b := oneUnit(t, `{"slug":"m","daemon":{"program":["x"],"env":{"C":"3","B":"2","A":"1"}}}`)
@@ -371,8 +366,8 @@ func TestFingerprintUnaffectedByEnvOrder(t *testing.T) {
 }
 
 func TestFingerprintDistinguishesDifferentlyJoinedArgv(t *testing.T) {
-	// ["ab","c"] dan ["a","bc"] menghasilkan baris perintah yang berbeda. Fingerprint
-	// yang cuma menyambung string akan menganggapnya sama.
+	// ["ab","c"] and ["a","bc"] produce different command lines. A fingerprint that merely
+	// concatenates strings would treat them as the same.
 	a := oneUnit(t, `{"slug":"m","daemon":{"program":["ab","c"]}}`)
 	b := oneUnit(t, `{"slug":"m","daemon":{"program":["a","bc"]}}`)
 	if a.Fingerprint() == b.Fingerprint() {
@@ -404,11 +399,11 @@ func contains(s, sub string) bool {
 
 // --- port & socket ---
 
-// {PORT} dan {SOCKET} harus tergantikan di SEMUA tempat yang menerima token,
-// bukan hanya di program. Manifest yang menulis port sekali lalu memakainya di
-// argv dan di URL health adalah satu-satunya bentuk yang tak bisa menyimpang
-// diam-diam — tiga angka yang ditulis terpisah cepat atau lambat berbeda, dan
-// health yang menunjuk port yang salah melaporkan daemon sehat sebagai mati.
+// {PORT} and {SOCKET} have to be substituted in EVERY place that accepts tokens, not only in
+// program. A manifest that writes the port once and then uses it in argv and in the health
+// URL is the only shape that cannot drift silently — three numbers written separately differ
+// sooner or later, and a health check pointing at the wrong port reports a healthy daemon as
+// dead.
 func TestPortAndSocketAvailableAsTokens(t *testing.T) {
 	u := oneUnit(t, `{"slug":"x","daemon":{
 		"port": 3030,
@@ -438,10 +433,9 @@ func TestPortAndSocketAvailableAsTokens(t *testing.T) {
 	}
 }
 
-// Manifest yang TIDAK mendeklarasikan port meninggalkan {PORT} apa adanya,
-// tidak menggantinya dengan kosong. Argumen "-addr 127.0.0.1:" akan failed
-// menyala dengan galat yang tak menyebut manifest sama sekali; "{PORT}" yang
-// utuh setidaknya menunjuk sebabnya.
+// A manifest that does NOT declare a port leaves {PORT} as it is rather than replacing it
+// with nothing. The argument "-addr 127.0.0.1:" fails to start with an error that never
+// mentions the manifest at all; an intact "{PORT}" at least points at the cause.
 func TestUnknownPortTokenLeftIntact(t *testing.T) {
 	u := oneUnit(t, `{"slug":"x","daemon":{"program":["xd","-addr","127.0.0.1:{PORT}"]}}`)
 	if u.Program[2] != "127.0.0.1:{PORT}" {
@@ -469,9 +463,9 @@ func TestBadPortRejected(t *testing.T) {
 	}
 }
 
-// Port dan socket TIDAK boleh masuk sidik selama tak dipakai di argv:
-// mendeklarasikannya adalah metadata, dan metadata yang merestart proses
-// membuat menambahkan satu baris ke manifest jadi tindakan yang memutus layanan.
+// Port and socket must NOT enter the fingerprint while unused in argv: declaring them is
+// metadata, and metadata that restarts processes turns adding one line to a manifest into an
+// action that interrupts service.
 func TestPortAndSocketOutsideFingerprintWhileUnusedInArgv(t *testing.T) {
 	tanpa := oneUnit(t, `{"slug":"x","daemon":{"program":["xd","-addr","127.0.0.1:3030"]}}`)
 	dengan := oneUnit(t, `{"slug":"x","daemon":{"port":3030,"socket":"/tmp/x.sock","program":["xd","-addr","127.0.0.1:3030"]}}`)
@@ -480,8 +474,8 @@ func TestPortAndSocketOutsideFingerprintWhileUnusedInArgv(t *testing.T) {
 	}
 }
 
-// Dan sebaliknya: begitu {PORT} DIPAKAI di argv, mengubah portnya memang harus
-// merestart. Kalau tidak, nilai barunya tak pernah berlaku.
+// And conversely: once {PORT} IS used in argv, changing the port genuinely has to restart.
+// Otherwise the new value never takes effect.
 func TestPortUsedInArgvChangesFingerprint(t *testing.T) {
 	a := oneUnit(t, `{"slug":"x","daemon":{"port":3030,"program":["xd","-addr","127.0.0.1:{PORT}"]}}`)
 	b := oneUnit(t, `{"slug":"x","daemon":{"port":3031,"program":["xd","-addr","127.0.0.1:{PORT}"]}}`)
@@ -490,8 +484,8 @@ func TestPortUsedInArgvChangesFingerprint(t *testing.T) {
 	}
 }
 
-// Menokenkan manifest yang argv akhirnya sama TIDAK boleh merestart apa pun.
-// Inilah yang membuat kerapian di B1 bisa dikerjakan tanpa memutus tujuh daemon.
+// Tokenising a manifest whose final argv is unchanged must restart nothing. This is what
+// made the tidy-up in B1 possible without interrupting seven daemons.
 func TestTokenizingManifestDoesNotChangeFingerprint(t *testing.T) {
 	harfiah := oneUnit(t, `{"slug":"x","daemon":{
 		"program":["xd","-addr","127.0.0.1:3030"],
@@ -508,9 +502,9 @@ func TestTokenizingManifestDoesNotChangeFingerprint(t *testing.T) {
 	}
 }
 
-// DaemonSource punya tiga cabang, dan yang salah cabang tak berteriak: build
-// running di folder yang salah, atau cwd menunjuk direktori yang tak ada. PHP
-// (DaemonManager::sourceFor) harus menjawab sama persis untuk ketiganya.
+// DaemonSource has three branches, and taking the wrong one does not shout: the build runs
+// in the wrong folder, or cwd points at a directory that does not exist. PHP
+// (DaemonManager::sourceFor) has to answer identically for all three.
 func TestDaemonSourcePerBranch(t *testing.T) {
 	kasus := []struct {
 		nama, manifest, slug, mau string
@@ -532,9 +526,9 @@ func TestDaemonSourcePerBranch(t *testing.T) {
 	}
 }
 
-// Dua daemon dari SATU manifest paket harus punya source yang berbeda. Kalau
-// keduanya jatuh ke folder yang sama, build kedua menimpa artefak build pertama
-// dan yang kalah cuma terlihat sebagai daemon yang "tak menyala".
+// Two daemons from ONE package manifest must have different sources. Were both to land in
+// the same folder, the second build would overwrite the first one's artefact and the loser
+// would merely look like a daemon that "does not start".
 func TestTwoDaemonsOnePackageHaveDifferentSources(t *testing.T) {
 	us := FromManifest(testRoot, "/repo/plugins/DCode/manifest.json", AsalPlugin,
 		[]byte(`{"slug":"dcode","daemon":{"name":"termd","program":["a"],"cwd":"{SOURCE}"},

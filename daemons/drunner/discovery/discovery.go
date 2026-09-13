@@ -1,8 +1,7 @@
-// Package temu menemukan unit dari manifest paket dan direktori units.d.
+// Package discovery finds units from package manifests and the units.d directories.
 //
-// BATAS YANG DINYATAKAN: paket ini tidak tahu apa pun tentang proses yang
-// sedang hidup, tidak membaca state, dan tidak menjalankan build. Ia menjawab
-// satu pertanyaan saja: "apa yang dideklarasikan repo ini hari ini".
+// STATED LIMIT: this package knows nothing about live processes, reads no state, and runs no
+// builds. It answers one question only: "what does this repo declare today".
 package discovery
 
 import (
@@ -14,8 +13,8 @@ import (
 	"drunnerd/unit"
 )
 
-// Source adalah lima tempat unit dideklarasikan. Tiga yang pertama menyalin
-// glob DaemonManager::discover() persis, termasuk urutannya.
+// Source lists the five places units are declared. The first three mirror the globs in
+// DaemonManager::discover() exactly, order included.
 type Source struct {
 	Pola   string
 	Origin unit.Origin
@@ -35,13 +34,12 @@ type Result struct {
 	Unit []unit.Unit
 }
 
-// Discover mengembalikan seluruh unit dalam urutan yang stabil (slug menaik).
+// Discover returns every unit in a stable order (slug ascending).
 //
-// Slug yang dideklarasikan dua manifest membuat KEDUANYA ditandai rusak, bukan
-// yang belakangan menang. Di PHP, tabrakan slug adalah assignment map biasa —
-// sebuah plugin bisa membajak daemon widget tanpa satu pun peringatan, dan
-// yang menang ditentukan urutan glob. Menjalankan salah satunya berarti
-// menjalankan sesuatu yang tak pernah diputuskan siapa pun.
+// A slug declared by two manifests marks BOTH broken rather than letting the later one win.
+// In PHP a slug collision is an ordinary map assignment — a plugin could hijack a widget's
+// daemon without a single warning, and which one wins is decided by glob order. Running
+// either of them means running something nobody ever decided on.
 func Discover(akar string) (Result, error) {
 	var semua []unit.Unit
 
@@ -66,8 +64,8 @@ func Discover(akar string) (Result, error) {
 		}
 	}
 
-	// Manifest tanpa blok daemon sama sekali menghasilkan nol unit; itu bukan
-	// kesalahan dan tak dilaporkan (sebagian besar plugin memang tak berdaemon).
+	// A manifest with no daemon block at all yields zero units; that is not an error and is
+	// not reported (most plugins genuinely have no daemon).
 
 	perSlug := map[string][]int{}
 	for i, u := range semua {
@@ -99,7 +97,7 @@ func join(a, b string) string {
 	return a + "; " + b
 }
 
-// Find mengembalikan unit berslug tertentu.
+// Find returns the unit with the given slug.
 func (h Result) Find(slug string) (unit.Unit, bool) {
 	for _, u := range h.Unit {
 		if u.Slug == slug {
@@ -109,7 +107,7 @@ func (h Result) Find(slug string) (unit.Unit, bool) {
 	return unit.Unit{}, false
 }
 
-// Valid mengembalikan hanya unit yang layak dijalankan.
+// Valid returns only the units fit to run.
 func (h Result) Valid() []unit.Unit {
 	var out []unit.Unit
 	for _, u := range h.Unit {
@@ -120,8 +118,8 @@ func (h Result) Valid() []unit.Unit {
 	return out
 }
 
-// Broken mengembalikan unit yang TIDAK layak running, supaya pemanggil bisa
-// melaporkannya. Tak ada jalur di paket ini yang membuang unit rusak diam-diam.
+// Broken returns the units NOT fit to run, so the caller can report them. No path in this
+// package discards a broken unit silently.
 func (h Result) Broken() []unit.Unit {
 	var out []unit.Unit
 	for _, u := range h.Unit {

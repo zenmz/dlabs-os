@@ -16,12 +16,12 @@ func readLimit(t *testing.T) syscall.Rlimit {
 	return r
 }
 
-// Batas lunak yang rendah BENAR-BENAR naik.
+// A low soft limit REALLY does get raised.
 //
-// Value awalnya diturunkan dulu ke 256 — persis yang diberi launchd — supaya uji
-// ini tak bisa lulus di mesin yang batasnya kebetulan sudah tinggi. Tanpa
-// penurunan itu, `RaiseFileLimit` mengambil cabang "sudah cukup" dan tak satu
-// pun barisnya yang penting dijalankan.
+// The starting value is first lowered to 256 — exactly what launchd hands out — so this test
+// cannot pass on a machine whose limit already happens to be high. Without that lowering,
+// `RaiseFileLimit` takes the "already enough" branch and not one of its meaningful lines
+// runs.
 func TestRaiseFileLimitRaisesALowOne(t *testing.T) {
 	asli := readLimit(t)
 	t.Cleanup(func() { _ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &asli) })
@@ -48,17 +48,16 @@ func TestRaiseFileLimitRaisesALowOne(t *testing.T) {
 		t.Fatalf("batas baru %d, seharusnya %d", baru, diharap)
 	}
 
-	// Yang dikembalikan harus angka yang BERLAKU, bukan angka yang diminta.
+	// What comes back has to be the number IN FORCE, not the number requested.
 	if berlaku := readLimit(t); berlaku.Cur != baru {
 		t.Fatalf("dilaporkan %d tapi yang berlaku %d", baru, berlaku.Cur)
 	}
 }
 
-// Kontrol pembanding: batas yang sudah cukup tinggi TIDAK diturunkan.
+// The control case: a limit that is already high enough is NOT lowered.
 //
-// Tanpa uji ini, implementasi yang selalu menulis `DesiredFileLimit` juga
-// lulus uji di atas — dan di mesin yang batasnya sengaja disetel lebih tinggi, ia
-// diam-diam memangkasnya.
+// Without this test an implementation that always writes `DesiredFileLimit` passes the test
+// above too — and on a machine whose limit was deliberately set higher, it quietly trims it.
 func TestRaiseFileLimitDoesNotLowerAHighOne(t *testing.T) {
 	asli := readLimit(t)
 	if asli.Max <= DesiredFileLimit {
@@ -81,11 +80,11 @@ func TestRaiseFileLimitDoesNotLowerAHighOne(t *testing.T) {
 	}
 }
 
-// Permintaan tak pernah melampaui batas KERAS.
+// The request never exceeds the HARD limit.
 //
-// Setrlimit menolak seluruh panggilan kalau Cur melebihi Max, jadi implementasi
-// yang tak menjepit ke Max failed menaikkan apa pun di mesin berbatas keras rendah
-// — dan gagalnya berbentuk galat, bukan batas yang naik sebagian.
+// Setrlimit rejects the whole call when Cur exceeds Max, so an implementation that does not
+// clamp to Max fails to raise anything at all on a machine with a low hard limit — and it
+// fails as an error, not as a partially raised limit.
 func TestRaiseFileLimitClampsToHardLimit(t *testing.T) {
 	asli := readLimit(t)
 	t.Cleanup(func() { _ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &asli) })

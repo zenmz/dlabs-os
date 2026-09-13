@@ -40,8 +40,8 @@ func cmdServe(args []string) int {
 		*dirLog = supervise.DefaultLogDir(akar)
 	}
 
-	// Dinaikkan SEBELUM unit pertama dijalankan: batas ini diwarisi anak saat
-	// fork, jadi menaikkannya sesudah itu tak menolong satu pun yang sudah running.
+	// Raised BEFORE the first unit starts: this limit is inherited by children at fork, so
+	// raising it afterwards helps none of the ones already running.
 	// Reporting the ceiling is half the point of raising it, so a platform without one says so
 	// rather than printing "0 -> 0", which reads as a limit that was found and left alone.
 	if !supervise.FileLimitApplies {
@@ -60,9 +60,8 @@ func cmdServe(args []string) int {
 	}
 	defer store.Close()
 
-	// Lock diambil SEBELUM listener dibuka dan sebelum satu unit pun
-	// disentuh: dua runner yang sama-sama merasa berhak akan men-spawn
-	// salinan kedua tiap daemon.
+	// The lock is taken BEFORE the listener opens and before a single unit is touched: two
+	// runners that both believe they are entitled will spawn a second copy of every daemon.
 	kunci, err := state.Get(store)
 	if err != nil {
 		if errors.Is(err, state.ErrLocked) {
@@ -93,8 +92,8 @@ func cmdServe(args []string) int {
 		log.Printf("proses diadopsi kembali: %s", strings.Join(diadopsi, ", "))
 	}
 	if len(dilupakan) > 0 {
-		// Dilaporkan, tidak didiamkan: catatan yang dibuang berarti runner
-		// kehilangan jejak sesuatu, dan itu harus bisa dibaca sesudahnya.
+		// Reported, not swallowed: a discarded record means the runner lost track of
+		// something, and that has to be readable afterwards.
 		log.Printf("catatan proses dibuang (tak lolos verifikasi, prosesnya TIDAK disentuh): %s",
 			strings.Join(dilupakan, ", "))
 	}
@@ -142,9 +141,8 @@ func cmdServe(args []string) int {
 	return exitOK
 }
 
-// defaultScanInterval memberi running keluar lewat environment untuk mesin yang
-// direktori repo-nya mahal dibaca (mount jaringan), tanpa menuntut plist
-// diubah.
+// defaultScanInterval offers a way out through the environment for machines whose repo
+// directory is expensive to read (a network mount), without demanding the plist be edited.
 func defaultScanInterval() time.Duration {
 	if v := os.Getenv("DRUNNER_JEDA_PINDAI"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {

@@ -1,10 +1,10 @@
-// Package bangun menjalankan langkah build sebuah unit.
+// Package build runs a unit's build steps.
 //
-// Perilakunya menyalin DaemonManager::build() supaya artefak yang dihasilkan
-// runner dan yang dihasilkan `php artisan daemon:sync` identik: cwd selalu
-// {SOURCE} (field cwd manifest hanya berlaku saat RUNTIME, bukan saat build),
-// PATH memakai BuildPath, dan perintahnya dijalankan lewat shell karena
-// manifest yang ada memuat kutipan seperti -ldflags="-s -w".
+// Its behaviour mirrors DaemonManager::build() so the artefact produced by the runner and
+// the one produced by `php artisan daemon:sync` are identical: cwd is always {SOURCE} (the
+// manifest's cwd field applies at RUNTIME only, never at build time), PATH comes from
+// BuildPath, and the commands go through a shell because the existing manifests carry
+// quoting such as -ldflags="-s -w".
 package build
 
 import (
@@ -19,18 +19,18 @@ import (
 	"drunnerd/unit"
 )
 
-// Harus sama dengan DaemonManager::BUILD_TIMEOUT_SECONDS di PHP. Ini pagar terhadap
-// build yang menggantung, bukan anggaran kecepatan: satu-satunya daemon Rust di sini
-// dikompilasi --release dengan LTO, dan dari cache dingin itu melewati sepuluh menit.
+// Must match DaemonManager::BUILD_TIMEOUT_SECONDS in PHP. This is a fence against a build
+// that hangs, not a speed budget: the one Rust daemon here compiles --release with LTO, and
+// from a cold cache that runs past ten minutes.
 const PerCommandTimeout = 3600 * time.Second
 
 type Result struct {
-	Dijalankan bool // false = dilewati karena artefaknya sudah ada
+	Dijalankan bool // false = skipped because the artefact already exists
 	Alasan     string
 }
 
-// Build menyiapkan artefak unit. Mengembalikan Dijalankan=false kalau `ready`
-// menunjuk berkas yang sudah ada dan paksa=false.
+// Build prepares a unit's artefact. Returns Dijalankan=false when `ready` points at a file
+// that already exists and paksa=false.
 func Build(ctx context.Context, akar string, u unit.Unit, paksa bool) (Result, error) {
 	source := unit.DaemonSource(akar, u.PathManifest, u.Slug)
 	runtime := filepath.Join(akar, "storage", "daemons", u.Slug)
@@ -39,13 +39,11 @@ func Build(ctx context.Context, akar string, u unit.Unit, paksa bool) (Result, e
 		return Result{}, fmt.Errorf("siapkan runtime dir: %w", err)
 	}
 
-	// Unit tanpa langkah build tak perlu folder source sama sekali, dan
-	// menuntutnya ada akan menolak seluruh kelas unit yang sah: dropin di
-	// units.d/ menjalankan perintah yang sudah terpasang di mesin (php artisan
-	// queue:work, reverb) dan tak punya daemons/{slug}/ untuk dibangun.
-	// Diperiksa lebih dulu karena pemeriksaan source di bawah ada untuk memberi
-	// galat yang jelas pada build yang MEMANG akan dijalankan — bukan sebagai
-	// syarat menjalankan proses.
+	// A unit with no build steps needs no source folder at all, and demanding one would
+	// reject a whole legitimate class of units: dropins in units.d/ run commands already
+	// installed on the machine (php artisan queue:work, reverb) and have no daemons/{slug}/
+	// to build. Checked first because the source check below exists to give a clear error
+	// for a build that WILL actually run — not as a precondition for running a process.
 	if len(u.Build) == 0 {
 		return Result{Dijalankan: false, Alasan: "tak ada langkah build"}, nil
 	}

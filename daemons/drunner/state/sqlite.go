@@ -1,10 +1,10 @@
-// Package keadaan menyimpan hal-hal yang harus selamat dari matinya runner:
-// proses mana milik unit mana (supaya bisa diadopsi kembali), unit mana yang
-// sudah diambil alih dari launchd, dan riwayat restart.
+// Package state stores what has to survive the runner dying: which process belongs to which
+// unit (so it can be adopted back), which units have been taken over from launchd, and the
+// restart history.
 //
-// BATAS YANG DINYATAKAN: state di sini boleh dibuang. Yang hilang bersamanya
-// adalah kemampuan mengadopsi proses yang sedang running — bukan kebenaran
-// konfigurasi, yang selalu dihitung ulang dari manifest.
+// STATED LIMIT: the state here may be thrown away. What goes with it is the ability to adopt
+// running processes — not the correctness of the configuration, which is always recomputed
+// from the manifests.
 package state
 
 import (
@@ -22,8 +22,8 @@ type Store struct {
 	path string
 }
 
-// schema. Tanpa backtick di dalamnya — ini raw string Go, dan satu backtick
-// akan mengakhirinya lebih awal dengan galat sintaks yang jauh dari sebabnya.
+// schema. No backtick inside it — this is a Go raw string, and one backtick would end it
+// early with a syntax error far from its cause.
 const schema = `
 CREATE TABLE IF NOT EXISTS kunci (
     id            INTEGER PRIMARY KEY CHECK (id = 1),
@@ -78,8 +78,8 @@ func Open(runtimeDir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("buka state: %w", err)
 	}
-	// SQLite hanya punya satu penulis; pool yang lebih besar cuma mengubah
-	// serialisasi jadi SQLITE_BUSY.
+	// SQLite has a single writer; a larger pool merely turns serialisation into
+	// SQLITE_BUSY.
 	db.SetMaxOpenConns(1)
 
 	if _, err := db.Exec(schema); err != nil {
@@ -101,18 +101,18 @@ func Open(runtimeDir string) (*Store, error) {
 	return &Store{db: db, path: path}, nil
 }
 
-// migrate = daftar ALTER yang galat "duplicate column" nya ditelan. Bukan tabel
-// versi: state ini kecil dan boleh dibuang, jadi mesin migrate penuh cuma
-// menambah hal yang bisa salah.
+// migrate = a list of ALTERs whose "duplicate column" errors are swallowed. Not a version
+// table: this state is small and disposable, so a full migration engine would only add more
+// that can go wrong.
 func migrate(db *sql.DB) error {
 	tambahan := []string{
-		// DEFAULT 1 di sini, DEFAULT 0 di schema, dan bedanya disengaja.
+		// DEFAULT 1 here, DEFAULT 0 in the schema, and the difference is deliberate.
 		//
-		// Skema menjawab "baris baru: apakah kepemilikannya sudah diputuskan?"
-		// — belum. ALTER menjawab pertanyaan lain: "baris yang sudah ada
-		// sebelum kolom ini lahir." Di sana nilai dikelola-nya SUDAH menjadi
-		// keputusan yang berlaku, dan membacanya sebagai 'belum diputuskan'
-		// akan menyalakan sendiri unit yang sengaja dilepas operator.
+		// The schema answers "a new row: has its ownership been decided?" — not yet. The
+		// ALTER answers a different question: "rows that existed before this column was
+		// born." For those, the managed value has ALREADY become a decision in force, and
+		// reading it as 'not yet decided' would start up a unit the operator deliberately
+		// released.
 		`ALTER TABLE unit_state ADD COLUMN kelola_diputuskan INTEGER NOT NULL DEFAULT 1`,
 	}
 	for _, q := range tambahan {
@@ -121,14 +121,14 @@ func migrate(db *sql.DB) error {
 		}
 	}
 
-	// Penggantian nama kolom, bukan penambahan: `CREATE TABLE IF NOT EXISTS` tak menyentuh
-	// tabel yang sudah ada, jadi mesin yang sudah punya runner.sqlite tetap memakai nama
-	// lama sampai ALTER ini jalan. Tanpa itu setiap penutupan riwayat gagal dengan "no such
-	// column" — di jalur yang galatnya cuma dicatat, jadi yang terlihat hanyalah riwayat
-	// yang diam-diam berhenti terisi.
+	// A column rename, not an addition: `CREATE TABLE IF NOT EXISTS` does not touch a table
+	// that already exists, so a machine that already has runner.sqlite keeps the old name
+	// until this ALTER runs. Without it every history close fails with "no such column" — on
+	// a path whose error is merely logged, so all anyone sees is history that quietly stops
+	// filling.
 	//
-	// Dua galat yang ditelan menjawab dua keadaan sah: basis data baru sudah memakai nama
-	// barunya, dan basis data yang sudah pernah dimigrasi tak punya kolom lamanya lagi.
+	// The two swallowed errors answer two legitimate states: a new database already uses the
+	// new name, and an already-migrated one no longer has the old column.
 	for _, q := range []string{
 		`ALTER TABLE riwayat RENAME COLUMN sinyal TO signal`,
 	} {

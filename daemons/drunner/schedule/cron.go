@@ -7,27 +7,26 @@ import (
 	"time"
 )
 
-// searchLimit membatasi pencarian nyala berikutnya. Ekspresi yang mustahil
-// (29 Februari di tahun yang tak kabisat sudah tertangkap; "30 Februari" tidak)
-// harus BERHENTI mencari, bukan memutar selamanya. Lima tahun melampaui setiap
-// kombinasi tanggal-bulan yang mungkin, termasuk siklus kabisat.
+// searchLimit bounds the search for the next firing. An impossible expression (29 February
+// in a non-leap year is already caught; "30 February" is not) must STOP searching rather
+// than spin forever. Five years exceeds every possible day-month combination, leap cycle
+// included.
 const searchLimit = 5 * 366 * 24 * time.Hour
 
-// Cron adalah ekspresi 5 field: menit jam tanggal bulan hari-pekan.
+// Cron is a 5-field expression: minute hour day-of-month month day-of-week.
 //
-// Yang TIDAK diterima, dan sengaja: nama bulan/hari ("JAN", "MON"), field ke-6
-// untuk detik, dan pintasan "@daily". Menerima nama lalu menguraikannya jadi
-// angka nol adalah jadwal yang menyala pada clock yang tak pernah diminta
-// siapa pun — dan tak ada galat yang menyertainya.
+// NOT accepted, deliberately: month and day names ("JAN", "MON"), a sixth field for seconds,
+// and the "@daily" shorthands. Accepting a name and then parsing it into zero is a schedule
+// firing at a time nobody ever asked for — with no error alongside it.
 type Cron struct {
 	asli   string
 	menit  [60]bool
 	jam    [24]bool
-	tgl    [32]bool // indeks 1..31
-	bulan  [13]bool // indeks 1..12
-	pekan  [7]bool  // 0 = Minggu
-	tglAll bool     // field tanggal ditulis persis "*"
-	pknAll bool     // field hari-pekan ditulis persis "*"
+	tgl    [32]bool // index 1..31
+	bulan  [13]bool // index 1..12
+	pekan  [7]bool  // 0 = Sunday
+	tglAll bool     // the day-of-month field is written exactly "*"
+	pknAll bool     // the day-of-week field is written exactly "*"
 }
 
 func ParseCron(s string) (Cron, error) {
@@ -49,9 +48,9 @@ func ParseCron(s string) (Cron, error) {
 		{"jam", f[1], 0, 23, func(n int) { c.jam[n] = true }},
 		{"tanggal", f[2], 1, 31, func(n int) { c.tgl[n] = true }},
 		{"bulan", f[3], 1, 12, func(n int) { c.bulan[n] = true }},
-		// 7 diterima dan dipetakan ke 0: crontab di mana-mana menulis Minggu
-		// dengan kedua angka itu, dan menolak salah satunya membuat ekspresi
-		// yang disalin dari mesin lain failed tanpa sebab yang jelas.
+		// 7 is accepted and mapped to 0: crontabs everywhere write Sunday as either number,
+		// and rejecting one of them makes an expression copied from another machine fail for
+		// no visible reason.
 		{"hari-pekan", f[4], 0, 7, func(n int) { c.pekan[n%7] = true }},
 	}
 	for _, s := range daftar {
@@ -62,8 +61,8 @@ func ParseCron(s string) (Cron, error) {
 	return c, nil
 }
 
-// parseField membaca satu field: daftar dipisah koma, tiap bagian berupa "*",
-// "n", "a-b", "*/k", atau "a-b/k".
+// parseField reads one field: a comma-separated list whose parts are "*", "n", "a-b", "*/k"
+// or "a-b/k".
 func parseField(teks string, min, max int, set func(int)) error {
 	if teks == "" {
 		return fmt.Errorf("kosong")
@@ -113,14 +112,12 @@ func parseField(teks string, min, max int, set func(int)) error {
 
 func (c Cron) String() string { return c.asli }
 
-// dayMatches menerapkan aturan Vixie: kalau field tanggal DAN field hari-pekan
-// sama-sama dibatasi, keduanya di-OR — "0 0 13 * 5" menyala tiap tanggal 13
-// DAN tiap Jumat, bukan hanya Jumat tanggal 13. Kalau cuma salah satu yang
-// dibatasi, yang itulah yang berlaku.
+// dayMatches applies the Vixie rule: when the day-of-month AND day-of-week fields are both
+// restricted, the two are OR-ed — "0 0 13 * 5" fires on every 13th AND every Friday, not
+// only on Friday the 13th. When only one is restricted, that one applies.
 //
-// "Dibatasi" di sini berarti field-nya bukan persis "*". Jadi "*/2" pada
-// tanggal ikut membatasi, dan itu perlu dinyatakan karena cron lain berbeda
-// pendapat soal ini.
+// "Restricted" here means the field is not exactly "*". So "*/2" in day-of-month counts as
+// restricting, and that has to be stated because other crons disagree about it.
 func (c Cron) dayMatches(t time.Time) bool {
 	tgl := c.tgl[t.Day()]
 	pkn := c.pekan[int(t.Weekday())]
@@ -136,15 +133,14 @@ func (c Cron) dayMatches(t time.Time) bool {
 	}
 }
 
-// Next mencari saat menyala pertama SESUDAH t, dinilai pada jam lokal mesin.
-// Zero berarti tak ada dalam lima tahun ke depan — satu-satunya sebab yang
-// nyata adalah tanggal yang tak pernah ada (mis. "0 0 30 2 *"), dan Parse
-// menolaknya sebelum unitnya sempat berstatus scheduled.
+// Next finds the first firing AFTER t, evaluated against the machine's local time. Zero
+// means there is none within five years — the only real cause being a date that never exists
+// (say "0 0 30 2 *"), and Parse rejects that before its unit can reach scheduled status.
 func (c Cron) Next(t time.Time) time.Time {
 	loc := t.Location()
 	batas := t.Add(searchLimit)
-	// Detik dan nanodetik dibuang: granularitas cron adalah satu menit, dan
-	// menyisakannya membuat nyala berikutnya bergeser sedikit demi sedikit.
+	// Seconds and nanoseconds are dropped: cron's granularity is one minute, and keeping
+	// them would drift the next firing bit by bit.
 	n := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, loc).Add(time.Minute)
 
 	for n.Before(batas) {

@@ -13,8 +13,8 @@ const (
 	muatCincin = 500
 )
 
-// UnitLog menggabungkan dua berkas (stdout & stderr) satu unit dengan cincin
-// baris terakhir dan penyiarannya.
+// UnitLog joins a unit's two files (stdout and stderr) with the ring of last lines and its
+// broadcasting.
 type UnitLog struct {
 	Slug string
 
@@ -28,7 +28,7 @@ type UnitLog struct {
 	batal context.CancelFunc
 }
 
-// Open menyiapkan berkas log satu unit di dirLog.
+// Open prepares one unit's log files under dirLog.
 func Open(dirLog, slug string, siaran *Broadcast) (*UnitLog, error) {
 	out, err := OpenLogFile(filepath.Join(dirLog, slug+".log"))
 	if err != nil {
@@ -54,13 +54,13 @@ type logStream struct {
 	nama   Stream
 }
 
-// Watch menyalakan pembaca ekor untuk kedua aliran, plus pemeriksa rotasi.
-// Dipanggil sekali per unit, dan aman dipanggil ulang (yang lama dihentikan).
+// Watch starts the tail readers for both streams plus the rotation checker. Called once per
+// unit, and safe to call again (the previous one is stopped).
 //
-// SATU goroutine mengurus keduanya. Membaca di satu goroutine dan merotasi di
-// goroutine lain membuat "tarik sisa, rotasi, ulang position" jadi tiga langkah
-// yang bisa saling menyela — dan baris yang lewat di sela itu hilang tanpa
-// jejak, pada saat yang justru paling perlu dibaca orang.
+// ONE goroutine handles both. Reading in one goroutine and rotating in another turns "drain
+// the remainder, rotate, reset the position" into three steps that can interrupt each other
+// — and lines passing through that gap are lost without trace, at precisely the moment
+// someone most needs to read them.
 func (l *UnitLog) Watch(ukuranMaks int64, simpan int) {
 	l.mu.Lock()
 	if l.batal != nil {
@@ -70,9 +70,9 @@ func (l *UnitLog) Watch(ukuranMaks int64, simpan int) {
 	l.batal = batal
 	l.mu.Unlock()
 
-	// Begin dari UJUNG berkas, bukan dari awal: log yang sudah ada adalah
-	// riwayat, dan menyiarkannya ulang tiap runner menyala akan terbaca
-	// sebagai unit yang baru saja mengeluarkan semuanya lagi.
+	// Begin at the END of the file, not the start: existing log content is history, and
+	// rebroadcasting it every time the runner comes up would read as a unit that has just
+	// emitted all of it again.
 	aliran := []logStream{
 		{l.Out, NewTail(l.Out.Path(), false), Keluar},
 		{l.Err, NewTail(l.Err.Path(), false), Galat},
@@ -109,13 +109,13 @@ func (l *UnitLog) rotate(ctx context.Context, aliran []logStream, ukuranMaks int
 				if ukuranMaks <= 0 || a.berkas.Size() < ukuranMaks {
 					continue
 				}
-				// Sisa ditarik lebih dulu (tepat di atas), baru berkasnya
-				// dirotasi, baru posisinya diulang. Order ini yang membuat
-				// baris terakhir sebelum rotasi tetap sampai ke panel.
+				// The remainder is drained first (just above), then the file is
+				// rotated, then the position is reset. That order is what keeps the
+				// last lines before a rotation reaching the panel.
 				if _, err := a.berkas.Rotate(simpan); err != nil {
-					// Kegagalan rotasi TIDAK didiamkan: berkas yang failed
-					// dirotasi tumbuh sampai disk habis, dan dari luar itu
-					// terlihat persis sama dengan "belum sampai ambang".
+					// A failed rotation is NOT swallowed: a file that fails to rotate
+					// grows until the disk is full, and from outside that looks exactly
+					// like "has not reached the threshold yet".
 					l.Record(Galat, "drunner: rotasi "+a.berkas.Path()+" failed: "+err.Error())
 					continue
 				}
@@ -131,12 +131,11 @@ func (l *UnitLog) emit(al Stream, teks string) {
 	l.siaran.Send(b)
 }
 
-// Record menyisipkan baris dari runner sendiri (bukan dari unit) ke aliran yang
-// sama, supaya sebab sebuah restart terbaca berdampingan dengan keluaran unit
-// yang menyebabkannya.
+// Record inserts a line from the runner itself (not from the unit) into the same stream, so
+// the reason for a restart reads alongside the unit output that caused it.
 //
-// Barisnya hanya DITULIS ke berkas; yang memancarkannya ke cincin & siaran
-// tetap pembaca ekor, supaya tak ada baris yang muncul dua kali.
+// The line is only WRITTEN to the file; what emits it to the ring and the broadcast remains
+// the tail reader, so no line ever appears twice.
 func (l *UnitLog) Record(al Stream, teks string) {
 	berkas := l.Out
 	if al == Galat {

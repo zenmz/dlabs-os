@@ -77,9 +77,9 @@ func cmdStatus(args []string) int {
 
 	var err error
 	if *luring {
-		// Mode luring ada supaya hasil discovery bisa DIBANDINGKAN dengan plist
-		// yang dulu ditulis DaemonManager PHP, tanpa menjalankan satu proses
-		// pun. Tanpa pembanding itu, "port discovery-nya setia" cuma klaim.
+		// The offline mode exists so the discovery result can be COMPARED against the
+		// plists DaemonManager once wrote in PHP, without running a single process.
+		// Without that comparison, "the discovery port is faithful" is only a claim.
 		return offlineStatus(u, *sebagaiJSON)
 	}
 
@@ -90,10 +90,10 @@ func cmdStatus(args []string) int {
 	}
 
 	if err != nil {
-		// Runner tidak berjalan. Yang bisa dijawab tinggal hasil discovery —
-		// dan itu DIKATAKAN. Menampilkan semuanya sebagai "mati" tanpa
-		// menyebutkan sebabnya membuat runner yang tak menyala terbaca persis
-		// seperti tujuh unit yang benar-benar mati.
+		// The runner is not up. All that can be answered is the discovery result — and
+		// that is SAID OUT LOUD. Showing everything as "dead" without naming the reason
+		// makes a runner that never started read exactly like seven units that really
+		// did die.
 		akar, _, e2 := u.resolve()
 		if e2 != nil {
 			return failed("%v", e2)
@@ -107,7 +107,7 @@ func cmdStatus(args []string) int {
 		for _, x := range hasil.Unit {
 			st := "?"
 			if !x.Valid() {
-				st = "rusak"
+				st = "broken"
 			}
 			fmt.Printf("  %-14s %-8s %-9s %s\n", x.Slug, x.Origin, st, summarizeArgv(x.Program))
 			if !x.Valid() {
@@ -156,10 +156,9 @@ func cmdStatus(args []string) int {
 	return exitOK
 }
 
-// summarizeSchedule menulis satu baris untuk unit oneshot: kapan berikutnya, dan
-// apa hasil terakhirnya. Result terakhir ikut karena unit scheduled yang selalu
-// failed terlihat persis sama dengan yang selalu berhasil kalau yang ditampilkan
-// cuma jadwalnya.
+// summarizeSchedule writes one line for a oneshot unit: when it runs next, and what its
+// last result was. The last result is included because a scheduled unit that always fails
+// looks exactly like one that always succeeds when only its schedule is shown.
 func summarizeSchedule(r supervise.Summary) string {
 	bagian := []string{r.Schedule}
 	if r.BerikutUnix > 0 {
@@ -235,7 +234,7 @@ func scheduleText(u unit.Unit) string {
 	return u.Schedule.String()
 }
 
-// --- riwayat ---
+// --- history ---
 
 func cmdHistory(args []string) int {
 	fs := flag.NewFlagSet("riwayat", flag.ContinueOnError)

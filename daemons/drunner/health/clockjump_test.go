@@ -1,8 +1,8 @@
-// Uji di sini tak membaca jam dan tak menyentuh filesystem — itulah alasan
-// keputusan health dipisah jadi fungsi murni di lompat.go. Perilaku runtime-nya
-// (bahwa runner benar-benar TIDAK membunuh unit yang pulih sebelum ambang, dan
-// benar-benar mengampuni probe yang jaraknya melompat) dibuktikan
-// fixture/sehat-proof.sh dan fixture/lompat-proof.sh.
+// The tests here read no clock and touch no filesystem — that is precisely why the health
+// decision was split out into pure functions in clockjump.go. Its runtime behaviour (that
+// the runner really does NOT kill a unit that recovers before the threshold, and really
+// does forgive a probe whose gap jumped) is proven by fixture/sehat-proof.sh and
+// fixture/lompat-proof.sh.
 package health
 
 import (
@@ -42,9 +42,9 @@ func TestJumped(t *testing.T) {
 	}
 }
 
-// Lantai toleransi 2 detik ada supaya unit ber-interval sangat pendek tidak
-// menganggap jitter penjadwal biasa sebagai lompatan clock — kalau itu terjadi,
-// kegagalan ASLI ikut diampuni dan health check-nya diam-diam tak berlaku.
+// The 2-second tolerance floor exists so units with very short intervals do not mistake
+// ordinary scheduler jitter for a clock jump — were that to happen, REAL failures would be
+// forgiven too and the health check would quietly stop applying.
 func TestJumpedToleranceFloor(t *testing.T) {
 	j := Delay{AntarProbe: 3 * time.Second, LamaProbe: time.Millisecond}
 	if lompat, _ := Jumped(j, time.Second, time.Second); lompat {
@@ -72,9 +72,9 @@ func TestScorerAccumulatesToThreshold(t *testing.T) {
 	}
 }
 
-// Uji yang membedakan "berturut-turut" dari "kumulatif". Implementasi yang
-// menghitung kumulatif lolos semua uji lain di berkas ini — dan di produksi ia
-// tetap membunuh daemon sehat, hanya lebih lambat.
+// The test that separates "consecutive" from "cumulative". An implementation that counts
+// cumulatively passes every other test in this file — and in production it still kills
+// healthy daemons, just more slowly.
 func TestScorerSuccessResetsStreak(t *testing.T) {
 	p := &Scorer{Interval: interval, Tenggat: tenggat, Ambang: 3}
 
@@ -109,8 +109,8 @@ func TestScorerJumpResetsStreak(t *testing.T) {
 	}
 }
 
-// Lompatan clock bisa mengarang kegagalan; ia tak bisa mengarang keberhasilan.
-// Membuang probe yang BERHASIL cuma menunda pengakuan atas unit yang sehat.
+// A clock jump can invent a failure; it cannot invent a success. Discarding a SUCCESSFUL
+// probe only delays recognising a unit that is healthy.
 func TestScorerSuccessDuringJumpStillCounts(t *testing.T) {
 	p := &Scorer{Interval: interval, Tenggat: tenggat, Ambang: 3}
 	if aksi, _, _ := p.Value(false, Delay{AntarProbe: 9 * time.Hour}); aksi != AksiSehat {
@@ -118,8 +118,8 @@ func TestScorerSuccessDuringJumpStillCounts(t *testing.T) {
 	}
 }
 
-// Mengunci ARAH GAGAL-nya: ambang yang lupa diisi berperilaku seperti versi
-// lama (bertindak atas satu kegagalan), bukan seperti health check yang mati.
+// Pins the FAILURE DIRECTION: a threshold left unset behaves like the old version (acting
+// on a single failure) rather than like a health check that is dead.
 func TestScorerZeroThresholdMeansOne(t *testing.T) {
 	p := &Scorer{Interval: interval, Tenggat: tenggat}
 	if aksi, _, _ := p.Value(true, normalized()); aksi != AksiTindak {

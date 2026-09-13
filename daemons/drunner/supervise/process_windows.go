@@ -46,13 +46,13 @@ func ProcessInfo(pid int) (mulai, perintah string, err error) {
 		return "", "", fmt.Errorf("baca nama proses %d: %w", pid, err)
 	}
 
-	// Diformat persis seperti `ps -o lstart=` supaya StartTime() yang dipakai bersama
-	// tak perlu tahu ia sedang membaca hasil Win32 atau hasil ps.
+	// Formatted exactly like `ps -o lstart=` so the shared StartTime() need not know whether
+	// it is reading a Win32 result or a ps one.
 	mulai = time.Unix(0, dibuat.Nanoseconds()).Local().Format("Mon Jan _2 15:04:05 2006")
 	return mulai, windows.UTF16ToString(buf[:n]), nil
 }
 
-// Alive memeriksa apakah PID masih ada TANPA mengirim sinyal sungguhan.
+// Alive checks whether a PID still exists WITHOUT sending a real signal.
 func Alive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -180,7 +180,7 @@ func StopProcess(pid int, sinyalHalus syscall.Signal, tenggat time.Duration) (di
 	}
 
 	if !closeJob(pid) {
-		// Tanpa job (mis. anak yang diadopsi, bukan yang kita spawn) sasarannya PID itu saja.
+		// With no job (an adopted child rather than one we spawned) the target is that PID alone.
 		if h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid)); err == nil {
 			windows.TerminateProcess(h, 1)
 			windows.CloseHandle(h)

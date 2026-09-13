@@ -5,36 +5,33 @@ import (
 	"time"
 )
 
-// KENAPA BERKAS INI TERPISAH DARI pengawas.go. Seluruh keputusan "apakah unit
-// ini pantas dibunuh" ada di sini sebagai fungsi murni — tanpa jam, tanpa
-// proses, tanpa berkas — supaya ia bisa diuji `go test`. Yang tersisa di
-// `awasi.watchHealth` cuma pengambilan clock dan penyambungan; bagian yang tak
-// punya uji dibuat setipis mungkin.
+// WHY THIS FILE IS SEPARATE FROM watcher.go. Every "does this unit deserve to be killed"
+// decision lives here as pure functions — no clock, no processes, no files — so it can be
+// exercised by `go test`. What is left in `supervise.watchHealth` is only reading the clock
+// and wiring things together; the part that has no tests is kept as thin as possible.
 //
-// SEJARAH YANG MELAHIRKANNYA: sebelum ini satu probe failed langsung membunuh
-// unit. `metrics` — satu-satunya unit yang dipegang runner — direstart 23 kali
-// dalam 24 jam, semuanya bersebab "context deadline exceeded" atas endpoint
-// yang menjawab dalam 0,5 ms. Gap antar-restart-nya sepanjang mesin tidur
-// semalam.
+// THE HISTORY THAT PRODUCED IT: before this, a single failed probe killed a unit outright.
+// `metrics` — the only unit the runner held — was restarted 23 times in 24 hours, all of
+// them blamed on "context deadline exceeded" against an endpoint answering in 0.5 ms. The
+// gap between restarts was as long as the machine had slept overnight.
 
-// Delay adalah DUA pengukuran JAM DINDING (time.Now().Round(0) — pembacaan
-// monotonik dilucuti di kedua ujungnya). Jam dinding dipakai karena ia satu-
-// satunya yang tetap maju saat prosesnya sendiri dibekukan.
+// Delay is TWO WALL-CLOCK measurements (time.Now().Round(0) — the monotonic reading is
+// stripped at both ends). Wall clock is used because it is the only one that keeps moving
+// while the process itself is frozen.
 type Delay struct {
-	AntarProbe time.Duration // awal probe sebelumnya -> awal probe ini; 0 = belum ada pembanding
-	LamaProbe  time.Duration // awal -> akhir probe ini
+	AntarProbe time.Duration // start of previous probe -> start of this one; 0 = nothing to compare
+	LamaProbe  time.Duration // start -> end of this probe
 }
 
-// Jumped menjawab: apakah jarak yang terukur ini mustahil dihasilkan proses
-// yang berjalan normalized?
+// Jumped answers: is this measured gap impossible for a normally running process to
+// produce?
 //
-// YANG SENGAJA TIDAK DIPAKAI: divergensi jam dinding vs jam monotonik. Di bawah
-// `kill -STOP` kedua jam sama-sama maju (selisih nol); di bawah sleep macOS
-// mach_absolute_time berhenti sementara jam dinding running. Predikat yang
-// bersandar pada divergensi karena itu tak bisa dibuktikan skrip mana pun di
-// mesin ini — ia akan merah atas kode yang benar, dan godaan berikutnya adalah
-// melemahkan skripnya. Predikat "jarak jam dinding jauh melebihi jadwal"
-// menyala pada KEDUA kasus.
+// DELIBERATELY NOT USED: divergence between the wall clock and the monotonic clock. Under
+// `kill -STOP` both clocks advance together (zero difference); under macOS sleep
+// mach_absolute_time stops while the wall clock keeps running. A predicate resting on
+// divergence therefore cannot be proven by any script on this machine — it would go red over
+// correct code, and the next temptation would be to weaken the script. The predicate
+// "wall-clock gap far exceeds the schedule" fires in BOTH cases.
 func Jumped(j Delay, interval, tenggat time.Duration) (bool, string) {
 	toleransi := interval
 	if toleransi < 2*time.Second {
@@ -45,15 +42,15 @@ func Jumped(j Delay, interval, tenggat time.Duration) (bool, string) {
 		return true, fmt.Sprintf("jarak antar-probe %s (jadwal %s, batas %s)",
 			rounded(j.AntarProbe), rounded(interval), rounded(batas))
 	}
-	// Beku DI TENGAH request: jaraknya normalized, tapi probe-nya sendiri berumur
-	// berjam-jam. Ini bentuk yang paling cocok dengan galat produksi
-	// "context deadline exceeded" — tenggatnya blong justru karena mesin diam.
+	// Frozen MID-REQUEST: the gap looks normal but the probe itself is hours old. This is
+	// the shape that best matches the production error "context deadline exceeded" — the
+	// deadline blew precisely because the machine stood still.
 	if batas := tenggat + toleransi; j.LamaProbe > batas {
 		return true, fmt.Sprintf("satu probe berlangsung %s (tenggat %s, batas %s)",
 			rounded(j.LamaProbe), rounded(tenggat), rounded(batas))
 	}
-	// Jam dinding dimundurkan (koreksi NTP saat bangun). Tak bisa dibedakan
-	// dari beku, dan tindakan amannya sama.
+	// The wall clock moved backwards (an NTP correction on wake). Indistinguishable from a
+	// freeze, and the safe response is the same.
 	if j.AntarProbe < -toleransi {
 		return true, fmt.Sprintf("jam dinding mundur %s", rounded(-j.AntarProbe))
 	}
@@ -63,14 +60,14 @@ func Jumped(j Delay, interval, tenggat time.Duration) (bool, string) {
 type Action int
 
 const (
-	AksiSehat      Action = iota // probe berhasil
-	AksiBelumCukup               // failed, tapi belum menyentuh ambang
-	AksiTindak                   // failed berturut-turut sampai ambang
-	AksiAbaikan                  // hasilnya tak sah: proses/mesin baru saja beku
+	AksiSehat      Action = iota // the probe succeeded
+	AksiBelumCukup               // failed, but has not reached the threshold
+	AksiTindak                   // failed consecutively up to the threshold
+	AksiAbaikan                  // the result is not valid: process or machine had just frozen
 )
 
-// Scorer menyimpan panjang rentetan kegagalan berturut-turut. Satu penilai per
-// penjalanan proses; ia mati bersama goroutine health-nya.
+// Scorer holds the length of the consecutive failure streak. One scorer per process run; it
+// dies together with its health goroutine.
 type Scorer struct {
 	Interval time.Duration
 	Tenggat  time.Duration
@@ -79,15 +76,15 @@ type Scorer struct {
 	berturut int
 }
 
-// Value mengembalikan aksi, panjang rentetan sesudah probe ini, dan alasan yang
-// bisa dibaca manusia (kosong kalau tak ada yang perlu dijelaskan).
+// Value returns the action, the streak length after this probe, and a human-readable reason
+// (empty when there is nothing to explain).
 //
-// Order tiga cabangnya adalah bagian dari kontrak:
+// The order of its three branches is part of the contract:
 //
-//  1. Keberhasilan tak pernah dibuang, bahkan saat jaraknya melompat. Lompatan
-//     clock bisa mengarang KEGAGALAN; ia tak bisa mengarang keberhasilan.
-//  2. Kegagalan yang jaraknya melompat dibuang dan rentetannya dinolkan.
-//  3. Sisanya menumpuk sampai ambang.
+//  1. A success is never discarded, not even when its gap jumped. A clock jump can invent a
+//     FAILURE; it cannot invent a success.
+//  2. A failure whose gap jumped is discarded and the streak is reset to zero.
+//  3. Everything else accumulates towards the threshold.
 func (p *Scorer) Value(failed bool, j Delay) (Action, int, string) {
 	if !failed {
 		p.berturut = 0
@@ -100,11 +97,10 @@ func (p *Scorer) Value(failed bool, j Delay) (Action, int, string) {
 	}
 
 	p.berturut++
-	// Ambang < 1 diperlakukan 1: failed ke arah perilaku lama (bertindak atas
-	// satu kegagalan), bukan ke arah "tak pernah bertindak". Yang menjaga agar
-	// nol tak pernah sampai ke sini adalah default di unit.readHealth — dan itu
-	// dikunci uji, karena kelalaian di sana membangkitkan bug lamanya tanpa
-	// satu galat pun.
+	// A threshold < 1 is treated as 1: it fails towards the old behaviour (acting on a
+	// single failure) rather than towards "never acts". What keeps a zero from ever reaching
+	// here is the default in unit.readHealth — and that is pinned by a test, because an
+	// oversight there would resurrect the old bug without a single error.
 	ambang := p.Ambang
 	if ambang < 1 {
 		ambang = 1

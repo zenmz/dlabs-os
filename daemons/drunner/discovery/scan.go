@@ -1,27 +1,26 @@
 package discovery
 
-// Decider memutuskan kapan hasil discovery layak dipasang.
+// Decider decides when a discovery result deserves to be installed.
 //
-// Ia menuntut cap yang SAMA pada dua pembacaan berturut-turut. Alasannya konkret:
-// editor, `git checkout`, dan `plugin:install` menulis manifest tak-atomik, dan
-// pembacaan yang menangkapnya setengah jadi menghasilkan unit "rusak". Dipasang
-// seketika, itu menghentikan daemon yang sehat karena sepersekian detik isi
-// berkas yang belum selesai ditulis.
+// It demands the SAME stamp on two consecutive reads. The reason is concrete: editors,
+// `git checkout` and `plugin:install` write manifests non-atomically, and a read that
+// catches one half-written yields a "broken" unit. Installed immediately, that stops a
+// healthy daemon over a fraction of a second of unfinished file content.
 //
-// Yang TIDAK dilakukannya: menganggap manifest rusak sebagai keadaan yang boleh
-// diabaikan. Manifest yang rusak dan DIBIARKAN rusak akan tampil sama pada dua
-// pembacaan, lolos ke Load, dan unitnya ditandai rusak sebagaimana mestinya.
-// Yang diredam hanya keadaan yang tak bertahan.
+// What it does NOT do: treat a broken manifest as a condition to be ignored. A manifest
+// that is broken and STAYS broken looks the same on both reads, passes through to Load, and
+// its unit is marked broken as it should be. Only conditions that do not persist are
+// damped.
 type Decider struct {
-	terpasang string // cap yang terakhir diteruskan ke pemanggil
-	calon     string // cap yang sedang menunggu konfirmasi
+	terpasang string // the stamp last handed to the caller
+	calon     string // the stamp currently awaiting confirmation
 }
 
-// Value mengembalikan true kalau cap ini layak dipasang.
+// Value reports true when this stamp deserves to be installed.
 func (p *Decider) Value(cap string) bool {
 	if cap == p.terpasang {
-		// Tak ada yang berubah. Calon yang menggantung dibatalkan: berkas yang
-		// sempat rusak lalu kembali seperti semula tak menyisakan apa pun.
+		// Nothing changed. A pending candidate is dropped: a file that was briefly broken
+		// and then returned to what it was leaves nothing behind.
 		p.calon = ""
 		return false
 	}
@@ -33,8 +32,8 @@ func (p *Decider) Value(cap string) bool {
 	return true
 }
 
-// Install menyatakan cap mana yang sedang terpasang tanpa melalui penantian —
-// dipakai sekali saat boot, ketika runner memang baru saja memuat isinya.
+// Install declares which stamp is currently installed without going through the wait —
+// used once at boot, when the runner has in fact just loaded that content.
 func (p *Decider) Install(cap string) {
 	p.terpasang, p.calon = cap, ""
 }

@@ -1,13 +1,12 @@
-// Package sehat menjalankan pemeriksaan kesehatan unit.
+// Package health runs a unit's health checks.
 //
-// KENAPA ADA. launchd hanya tahu satu hal: proses mati atau tidak. Daemon yang
-// HIDUP tapi berhenti menjawab — deadlock, pool koneksi habis, goroutine
-// penerima mati — terlihat persis seperti daemon yang sehat. Enam manifest di
-// repo ini sudah menuliskan field `health` sejak lama, dan sampai sekarang tak
-// ada satu baris pun yang membacanya.
+// WHY IT EXISTS. launchd knows one thing only: whether a process is dead. A daemon that is
+// ALIVE but has stopped answering — a deadlock, an exhausted connection pool, a dead
+// accepting goroutine — looks exactly like a healthy one. Six manifests in this repo have
+// carried a `health` field for a long time, and until now not one line read it.
 //
-// BATAS YANG DINYATAKAN: pemeriksaan di sini membuktikan endpoint-nya menjawab,
-// bukan bahwa unitnya mengerjakan pekerjaannya dengan benar.
+// STATED LIMIT: the checks here prove the endpoint answers, not that the unit is doing its
+// job correctly.
 package health
 
 import (
@@ -20,20 +19,20 @@ import (
 	"drunnerd/unit"
 )
 
-// Probe memakai koneksi sekali pakai, bukan http.DefaultClient.
+// Probes use single-use connections rather than http.DefaultClient.
 //
-// Client bawaan menyimpan koneksi idle di pool. Sesudah mesin bangun tidur,
-// koneksi di pool itu sudah mati di sisi kernel tapi belum diketahui Go —
-// request berikutnya menghabiskan SELURUH tenggat di koneksi bangkai, dan
-// hasilnya "context deadline exceeded" atas endpoint yang sebenarnya menjawab
-// dalam sepersekian milidetik. Proxy dinolkan supaya probe ke 127.0.0.1 tak
-// tunduk pada HTTP_PROXY yang kebetulan ada di environment runner.
+// The default client keeps idle connections in a pool. After the machine wakes from sleep
+// those pooled connections are already dead on the kernel side but Go does not know it yet —
+// the next request spends its ENTIRE deadline on a corpse of a connection, and the result is
+// "context deadline exceeded" against an endpoint that actually answers in a fraction of a
+// millisecond. Proxy is zeroed so a probe to 127.0.0.1 is not subject to whatever HTTP_PROXY
+// happens to sit in the runner's environment.
 //
-// BATAS: perbaikan ini masuk atas penalaran, bukan pembuktian — memerahkannya
-// menuntut mesin benar-benar tidur, dan tak ada skrip di sini yang bisa.
+// LIMIT: this fix went in on reasoning, not on proof — turning it red would require the
+// machine to genuinely sleep, and no script here can do that.
 var client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil}}
 
-// Check mengembalikan nil kalau unit sehat.
+// Check returns nil when the unit is healthy.
 func Check(ctx context.Context, s *unit.Health) error {
 	if s == nil {
 		return nil

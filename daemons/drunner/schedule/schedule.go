@@ -1,15 +1,14 @@
-// Package jadwal memutuskan KAPAN sebuah unit oneshot harus dijalankan.
+// Package schedule decides WHEN a oneshot unit should run.
 //
-// KENAPA PAKET SENDIRI, TERPISAH DARI awasi. Seluruh keputusan di sini adalah
-// fungsi murni — tanpa jam, tanpa proses, tanpa berkas — mengikuti preseden
-// sehat/lompat.go. Yang tersisa di supervise.Scheduler cuma pengambilan clock dan
-// penyambungan, karena bagian yang tak bisa diuji harus setipis mungkin.
+// WHY ITS OWN PACKAGE, SEPARATE FROM supervise. Every decision here is a pure function — no
+// clock, no processes, no files — following the precedent of health/clockjump.go. What is
+// left in supervise.Scheduler is only reading the clock and wiring things together, because
+// the part that cannot be tested has to be as thin as possible.
 //
-// Dan satu bagian di sini memang TIDAK BISA dibuktikan skrip mana pun di mesin
-// ini: penekanan tick yang tertinggal selama mesin tidur (lihat Due). Skrip
-// hanya bisa membekukan proses, dan proses yang dibekukan tak membekukan jam
-// dinding — jadi satu-satunya tempat perilaku itu bisa dinyatakan benar adalah
-// `go test` atas fungsi yang menerima waktunya sebagai argumen.
+// And one part here genuinely CANNOT be proven by any script on this machine: suppressing
+// the ticks missed while the machine slept (see Due). A script can only freeze a process,
+// and a frozen process does not freeze the wall clock — so the only place that behaviour can
+// be asserted correct is `go test` over a function that takes its time as an argument.
 package schedule
 
 import (
@@ -22,20 +21,20 @@ import (
 type Overlap string
 
 const (
-	OverlapSkip    Overlap = "skip"  // bawaan
-	OverlapAntre   Overlap = "queue" // paling banyak satu yang mengantre
+	OverlapSkip    Overlap = "skip"  // the default
+	OverlapAntre   Overlap = "queue" // at most one waiting in line
 	OverlapParalel Overlap = "parallel"
 	TenggatBawaan          = time.Hour
 )
 
-// testEpoch adalah titik tolak tetap untuk memeriksa apakah sebuah ekspresi cron
-// pernah menyala sama sekali. Tetap, bukan time.Now(), supaya manifest yang
-// sama diterima atau ditolak dengan cara yang sama di hari apa pun.
+// testEpoch is a fixed starting point for checking whether a cron expression ever fires at
+// all. Fixed rather than time.Now(), so the same manifest is accepted or rejected the same
+// way on any day.
 var testEpoch = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// Schedule adalah bentuk terurai blok "schedule" sebuah manifest. Tepat satu dari
-// Cron dan Setiap terisi — menerima keduanya berarti salah satunya tak akan
-// pernah dipakai, dan tak ada pembaca yang bisa menebak yang mana.
+// Schedule is the parsed form of a manifest's "schedule" block. Exactly one of Cron and
+// Setiap is filled — accepting both would mean one of them is never used, and no reader
+// could guess which.
 type Schedule struct {
 	Cron    *Cron
 	Setiap  time.Duration
@@ -43,10 +42,10 @@ type Schedule struct {
 	Tenggat time.Duration
 }
 
-// Parse membaca blok schedule. Berbeda dari sisa parser manifest yang longgar,
-// di sini kunci yang tak dikenal DITOLAK: sebelum ada penjadwal, seluruh isi
-// blok ini diterima apa adanya tanpa dibaca siapa pun, dan orang yang menulis
-// "interval" alih-alih "every" berhak tahu bahwa setelannya tak berlaku.
+// Parse reads the schedule block. Unlike the rest of the manifest parser, which is lenient,
+// unknown keys are REJECTED here: before there was a scheduler the whole block was accepted
+// verbatim without anyone reading it, and whoever writes "interval" instead of "every"
+// deserves to know their setting does not apply.
 func Parse(m map[string]any) (Schedule, error) {
 	j := Schedule{Overlap: OverlapSkip, Tenggat: TenggatBawaan}
 
@@ -79,10 +78,10 @@ func Parse(m map[string]any) (Schedule, error) {
 		if err != nil {
 			return j, fmt.Errorf("schedule.cron: %w", err)
 		}
-		// Ekspresi yang sah secara sintaks tapi tak pernah menyala ("0 0 30 2 *")
-		// ditolak DI SINI. Dibiarkan lolos, unitnya berstatus scheduled
-		// selamanya, tak menjalankan apa pun, dan tak menimbulkan satu galat
-		// pun — yang menulisnya berhak mengira jadwalnya berlaku.
+		// An expression that is syntactically valid but never fires ("0 0 30 2 *") is
+		// rejected HERE. Let through, its unit sits scheduled forever, runs nothing, and
+		// raises not one error — and whoever wrote it is entitled to believe the schedule
+		// applies.
 		if c.Next(testEpoch).IsZero() {
 			return j, fmt.Errorf("schedule.cron %q tak pernah menyala — tak ada tanggal yang memenuhinya", c.String())
 		}
@@ -93,9 +92,9 @@ func Parse(m map[string]any) (Schedule, error) {
 		if err != nil {
 			return j, fmt.Errorf("schedule.every %q bukan durasi yang sah (mis. \"60s\", \"5m\")", s)
 		}
-		// Batas bawah = jeda tick penjadwal. Di bawah itu ia tak bisa ditepati,
-		// dan jadwal yang tak bisa ditepati lebih baik ditolak daripada
-		// dijalankan sesukanya lalu dikira berlaku.
+		// The lower bound is the scheduler's tick interval. Below that it cannot be
+		// honoured, and a schedule that cannot be honoured is better rejected than run
+		// approximately and believed.
 		if d < time.Second {
 			return j, fmt.Errorf("schedule.every %s lebih rapat dari satu detik — penjadwal ticking tiap detik", d)
 		}
@@ -127,9 +126,9 @@ func Parse(m map[string]any) (Schedule, error) {
 	return j, nil
 }
 
-// Next mengembalikan saat menyala pertama yang JAUH-nya di atas sesudah.
-// Zero berarti tak pernah menyala lagi; itu hanya mungkin untuk ekspresi cron
-// yang mustahil, dan Parse sudah menolaknya lebih dulu.
+// Next returns the first firing strictly after `sesudah`. Zero means it never fires again;
+// that is only possible for an impossible cron expression, and Parse has already rejected
+// those.
 func (j Schedule) Next(sesudah time.Time) time.Time {
 	if j.Cron != nil {
 		return j.Cron.Next(sesudah)
@@ -140,10 +139,10 @@ func (j Schedule) Next(sesudah time.Time) time.Time {
 	return time.Time{}
 }
 
-// Gap adalah perkiraan jarak antar-nyala, dipakai doctor untuk menemukan
-// kombinasi tenggat/overlap yang dijamin melewatkan run. Untuk cron ia diukur
-// dari dua nyala berikutnya, jadi ia perkiraan — ekspresi yang jaraknya tak
-// tetap (mis. "0 9 * * 1-5") melaporkan jarak yang berlaku saat itu saja.
+// Gap is an estimate of the interval between firings, used by doctor to find
+// timeout/overlap combinations guaranteed to miss a run. For cron it is measured from the
+// next two firings, so it is an estimate — an expression whose spacing is uneven (say
+// "0 9 * * 1-5") reports only the gap that applies at that moment.
 func (j Schedule) Gap(sejak time.Time) time.Duration {
 	if j.Setiap > 0 {
 		return j.Setiap
@@ -172,19 +171,18 @@ func (j Schedule) String() string {
 	return fmt.Sprintf("%s, overlap=%s, tenggat=%s", kapan, j.Overlap, j.Tenggat)
 }
 
-// Due menjawab dua hal sekaligus: apakah tick ini menyalakan unit, dan kapan
-// nyala berikutnya dijadwalkan.
+// Due answers two things at once: does this tick fire the unit, and when is the next firing
+// scheduled.
 //
-// SATU ATURAN YANG MENENTUKAN SELURUHNYA: nyala berikutnya dihitung dari
-// SEKARANG, bukan dari jadwal yang terlewat. Mesin yang tidur delapan jam
-// membuat unit "every: 60s" tertinggal 480 tick; menghitung dari jadwal lama
-// menyalakannya 480 kali beruntun saat bangun — dan itu bukan mengejar
-// ketertinggalan, itu badai yang tak pernah diminta siapa pun. Yang terlewat
-// dijalankan SEKALI, lalu jadwalnya disetel ulang ke depan.
+// ONE RULE DECIDES EVERYTHING: the next firing is computed from NOW, not from the schedule
+// that was missed. A machine asleep for eight hours leaves an "every: 60s" unit 480 ticks
+// behind; computing from the old schedule fires it 480 times in a row on wake — and that is
+// not catching up, it is a storm nobody ever asked for. What was missed runs ONCE, then the
+// schedule is reset forward.
 //
-// Ini tak bisa dibuktikan skrip: `kill -STOP` membekukan proses tanpa
-// membekukan jam dinding, dan mesin ini tak bisa disuruh tidur di tengah uji.
-// Karena itu waktunya masuk sebagai argumen, dan pembuktiannya di go test.
+// This cannot be proven by a script: `kill -STOP` freezes a process without freezing the
+// wall clock, and this machine cannot be told to sleep mid-test. So the time comes in as an
+// argument, and the proof lives in go test.
 func Due(sekarang, next time.Time, j Schedule) (bool, time.Time) {
 	if next.IsZero() {
 		return false, j.Next(sekarang)

@@ -17,18 +17,18 @@ import (
 type Status string
 
 const (
-	Mati      Status = "mati"      // tak running, dan tak sedang diusahakan
-	Build     Status = "bangun"    // proses ada, masih dalam tenggang health
-	Running   Status = "running"   // proses ada dan (kalau ada health) sehat
-	Berhenti  Status = "berhenti"  // sedang dihentikan
-	CrashLoop Status = "crashloop" // berhenti dicoba: terlalu sering mati
-	Diamati   Status = "diamati"   // ditemukan tapi belum diambil alih dari launchd
-	Broken    Status = "rusak"     // manifestnya tak sah
-	Disabled  Status = "dimatikan" // sengaja dimatikan operator atau enabled:false
-	Terjadwal Status = "scheduled" // oneshot: menunggu jadwalnya, bukan proses yang hidup
+	Mati      Status = "dead"      // not running, and no attempt under way
+	Build     Status = "starting"  // the process exists, still inside the health grace
+	Running   Status = "running"   // the process exists and (if health is set) is healthy
+	Berhenti  Status = "stopping"  // being stopped
+	CrashLoop Status = "crashloop" // no longer retried: dies too often
+	Diamati   Status = "observed"  // found but not yet taken over from launchd
+	Broken    Status = "broken"    // its manifest is not valid
+	Disabled  Status = "disabled"  // deliberately disabled by the operator, or enabled:false
+	Terjadwal Status = "scheduled" // oneshot: waiting for its schedule, not a live process
 )
 
-// Watcher mengawasi satu unit.
+// Watcher supervises one unit.
 type Watcher struct {
 	mu sync.Mutex
 
@@ -45,32 +45,31 @@ type Watcher struct {
 	sehatKata  string
 	sehatGagal int
 
-	adopsi *state.Process // diisi sekali sebelum running(), kalau ada yang bisa diadopsi
+	adopsi *state.Process // filled once before running(), when there is something to adopt
 
-	// mulaiAdopsi = clock proses yang diadopsi benar-benar menyala, dibaca dari
-	// ps. Terpisah dari mulaiPada supaya uptime tak melompat balik ke nol tiap
-	// kali runner-nya sendiri restart.
+	// mulaiAdopsi = when the adopted process actually started, read from ps. Kept separate
+	// from mulaiPada so uptime does not jump back to zero every time the runner itself
+	// restarts.
 	mulaiAdopsi time.Time
 
-	// hidup menandai apakah goroutine pengawasnya sedang berjalan. Ia terpisah
-	// dari batal karena goroutine itu bisa berhenti SENDIRI (crashloop, atau
-	// kebijakan restart never) tanpa ada yang membatalkannya — dan kalau
-	// batal dipakai sebagai penanda, unit yang menyerah tak akan pernah bisa
-	// dihidupkan lagi dengan tangan: satu unit rusak menyandera seluruh runner
-	// sampai ada yang me-reboot prosesnya.
+	// hidup marks whether its watching goroutine is running. It is separate from batal
+	// because that goroutine can stop BY ITSELF (crashloop, or a restart policy of never)
+	// with nobody cancelling it — and were batal used as the marker, a unit that gave up
+	// could never be brought back by hand: one broken unit would hold the whole runner
+	// hostage until someone rebooted the process.
 	hidup   bool
 	batal   context.CancelFunc
 	selesai chan struct{}
 
-	// next dan hasilRun diisi Scheduler, dibaca Summary. Watcher tidak
-	// menghitung jadwal sendiri — keputusan itu milik paket jadwal, dan
-	// menyalinnya ke sini berarti dua tempat yang bisa berbeda pendapat.
+	// next and hasilRun are filled by Scheduler and read by Summary. Watcher computes no
+	// schedule of its own — that decision belongs to package schedule, and copying it here
+	// would create two places that can disagree.
 	next     time.Time
 	hasilRun *RunResult
 
-	// paksaRestart dinaikkan oleh health check: unit yang dibunuh karena buntu
-	// harus dihidupkan lagi walau kebijakan restart-nya "never", sebab yang
-	// membunuhnya adalah kita, bukan kegagalannya sendiri.
+	// paksaRestart is raised by the health check: a unit killed for being stuck has to be
+	// brought back even when its restart policy is "never", because what killed it was us,
+	// not a failure of its own.
 	paksaRestart bool
 }
 
@@ -99,11 +98,10 @@ type Summary struct {
 	Restart  int         `json:"restart"`
 	Sebab    string      `json:"sebab,omitempty"`
 	Health   string      `json:"sehat,omitempty"`
-	// Managed dilaporkan sebagai fakta tersendiri, bukan disimpulkan dari
-	// status "diamati". Pembaca di luar Go (daemon:sync) memakainya untuk
-	// memutuskan apakah boleh menulis plist launchd untuk slug ini — dan
-	// menyimpulkannya dari label status berarti label itu tak boleh berubah
-	// lagi selamanya tanpa membongkar penulis plist di sisi lain.
+	// Managed is reported as a fact in its own right, not inferred from the "observed"
+	// status. Readers outside Go (daemon:sync) use it to decide whether they may write a
+	// launchd plist for this slug — and inferring it from a status label would mean that
+	// label could never change again without breaking the plist writer on the other side.
 	Managed     bool              `json:"dikelola"`
 	SehatGagal  int               `json:"sehat_gagal,omitempty"`
 	Broken      string            `json:"rusak,omitempty"`
@@ -114,15 +112,15 @@ type Summary struct {
 	Kind        unit.Kind         `json:"tipe"`
 	Manifest    string            `json:"manifest"`
 
-	// Schedule kosong berarti unit ini bukan oneshot. BerikutUnix 0 berarti
-	// scheduled tapi belum dijadwalkan — unit yang dihentikan operator, atau
-	// yang masih ditahan gerbang plist.
+	// An empty Schedule means this unit is not a oneshot. BerikutUnix 0 means scheduled but
+	// not yet scheduled for a time — a unit the operator stopped, or one still held back by
+	// the plist gate.
 	Schedule    string     `json:"jadwal,omitempty"`
 	BerikutUnix int64      `json:"berikutnya_unix,omitempty"`
 	RunTerakhir *RunResult `json:"run_terakhir,omitempty"`
 }
 
-// RunResult adalah hasil satu penjalanan unit oneshot.
+// RunResult is the outcome of one run of a oneshot unit.
 type RunResult struct {
 	SelesaiUnix int64  `json:"selesai_unix"`
 	DurasiDtk   int64  `json:"durasi_detik"`
@@ -158,8 +156,8 @@ func (p *Watcher) Summary() Summary {
 	return r
 }
 
-// ReadyForAdoption menandai bahwa proses yang tercatat masih milik unit ini, sehingga
-// putaran pertama tidak men-spawn proses kedua.
+// ReadyForAdoption marks that the recorded process still belongs to this unit, so the first
+// round does not spawn a second one.
 func (p *Watcher) ReadyForAdoption(pr state.Process) {
 	p.mu.Lock()
 	p.adopsi = &pr
@@ -182,9 +180,9 @@ func (p *Watcher) Begin() {
 	go p.running(ctx, selesai)
 }
 
-// Stop menghentikan unit dan MENUNGGU prosesnya benar-benar hilang. Menunggu
-// itu bagian dari kontraknya: `restart` yang men-spawn sebelum yang lama mati
-// akan failed bind port, dan gejalanya terbaca seperti daemon yang rusak.
+// Stop stops the unit and WAITS for its process to actually be gone. That wait is part of
+// the contract: a `restart` that spawns before the old one dies fails to bind its port, and
+// the symptom reads like a broken daemon.
 func (p *Watcher) Stop() {
 	p.mu.Lock()
 	batal, selesai := p.batal, p.selesai
@@ -222,10 +220,10 @@ func (p *Watcher) running(ctx context.Context, selesai chan struct{}) {
 			continue
 		}
 
-		// Adopsi BUKAN penjalanan. Mencatatnya di riwayat membuat penghitung
-		// crash-loop naik tiap kali runner-nya sendiri restart — dan unit yang
-		// tak pernah mati sekalipun bisa didorong ke crashloop oleh kegelisahan
-		// runner, bukan oleh kegagalannya sendiri.
+		// Adoption is NOT a run. Recording it in the history raises the crash-loop counter
+		// every time the runner itself restarts — and a unit that never died at all could
+		// be pushed into crashloop by the runner's restlessness rather than by any failure
+		// of its own.
 		var riwayatID int64
 		if !diadopsi {
 			riwayatID, _ = p.store.StartHistory(p.u.Slug)
@@ -259,9 +257,9 @@ func (p *Watcher) running(ctx context.Context, selesai chan struct{}) {
 		p.mu.Lock()
 		p.pid = 0
 		p.restart++
-		// Percobaan backoff di-reset kalau proses sempat hidup lama. Tanpa ini,
-		// unit yang mati sekali sebulan akan menunggu 60 detik pada kematian
-		// berikutnya karena penghitungnya tak pernah turun.
+		// The backoff attempt count is reset when the process managed to live a long time.
+		// Without this a unit that dies once a month waits 60 seconds on the next death,
+		// because its counter never comes back down.
 		if umur >= p.u.Backoff.Max {
 			p.percobaan = 0
 		}
@@ -282,8 +280,8 @@ func (p *Watcher) running(ctx context.Context, selesai chan struct{}) {
 	}
 }
 
-// launch mengembalikan pid proses yang diawasi — hasil spawn baru, atau hasil
-// adopsi proses yang sudah running.
+// launch returns the pid of the supervised process — either a fresh spawn, or an adoption
+// of one already running.
 func (p *Watcher) launch() (pid int, cmd *exec.Cmd, diadopsi bool, err error) {
 	p.mu.Lock()
 	ad := p.adopsi
@@ -307,11 +305,10 @@ func (p *Watcher) launch() (pid int, cmd *exec.Cmd, diadopsi bool, err error) {
 	}
 	pid = cmd.Process.Pid
 
-	// Catatan adopsi ditulis SESUDAH proses ada, dan isinya dibaca dari ps —
-	// bukan dari niat kita. Kalau ps tak bisa dibaca, catatannya tidak ditulis
-	// sama sekali: catatan yang tak bisa diverifikasi lebih berbahaya daripada
-	// tak ada catatan, karena ia akan membuat runner berikutnya mengadopsi
-	// sesuatu yang belum tentu milik kita.
+	// The adoption record is written AFTER the process exists, and its content is read from
+	// ps — not from our intent. When ps cannot be read the record is not written at all: an
+	// unverifiable record is more dangerous than no record, because it would have the next
+	// runner adopt something that may well not be ours.
 	if mulai, perintah, e := ProcessInfo(pid); e == nil {
 		_ = p.store.RecordProcess(state.Process{
 			Slug: u.Slug, PID: pid, MulaiPada: mulai, ArgvSidik: ArgvFingerprint(perintah),
@@ -320,10 +317,10 @@ func (p *Watcher) launch() (pid int, cmd *exec.Cmd, diadopsi bool, err error) {
 	return pid, cmd, false, nil
 }
 
-// wait menanti proses berakhir. Process hasil spawn ditunggu lewat Wait;
-// proses yang DIADOPSI tak bisa — ia bukan anak kita lagi setelah runner
-// restart, ia diwarisi launchd. Untuk yang itu satu-satunya cara adalah
-// menanyai keberadaannya berulang, dan itu dinyatakan, bukan disamarkan.
+// wait waits for a process to end. A spawned process is awaited through Wait; an ADOPTED
+// one cannot be — after a runner restart it is no longer our child, it was inherited by
+// launchd. For that one the only way is to poll for its existence repeatedly, and that is
+// stated rather than disguised.
 func (p *Watcher) wait(ctx context.Context, pid int, cmd *exec.Cmd) (kode int, signalFor string) {
 	selesai := make(chan struct{})
 	var status syscall.WaitStatus
@@ -389,12 +386,12 @@ func (p *Watcher) needsRestart(kode int, signalFor string) bool {
 	}
 }
 
-// mayRetry menegakkan batas crash-loop lalu menunggu backoff. Mengembalikan
-// false kalau unit harus berhenti dicoba.
+// mayRetry enforces the crash-loop limit and then waits out the backoff. Returns false when
+// the unit should stop being retried.
 //
-// launchd merestart selamanya tanpa memberi tahu siapa pun; unit yang rusak
-// permanen di sana terlihat sama dengan unit yang sehat, karena keduanya
-// "ada di daftar". Di sini ia berhenti, dan berhentinya punya nama.
+// launchd restarts forever without telling anyone; a permanently broken unit there looks the
+// same as a healthy one, because both are "in the list". Here it stops, and the stopping has
+// a name.
 func (p *Watcher) mayRetry(ctx context.Context) bool {
 	p.mu.Lock()
 	u := p.u
@@ -428,8 +425,8 @@ func (p *Watcher) watchHealth(ctx context.Context, pid int, mulai time.Time) {
 	p.mu.Unlock()
 
 	if s == nil {
-		// Tanpa health check, unit dianggap running begitu prosesnya ada. Itu
-		// persis yang dijamin launchd hari ini — tak lebih.
+		// Without a health check a unit counts as running as soon as its process exists.
+		// That is exactly what launchd guarantees today — no more.
 		p.promoteToRunning("")
 		return
 	}
@@ -441,17 +438,16 @@ func (p *Watcher) watchHealth(ctx context.Context, pid int, mulai time.Time) {
 	}
 
 	pen := &health.Scorer{Interval: s.Interval, Tenggat: s.Tenggat, Ambang: s.Ambang}
-	// Dinormalisasi sama seperti di Scorer, supaya angka yang dilaporkan ke
-	// log dan ke /units tak pernah berbunyi "1/0".
+	// Normalised the same way as in Scorer, so the number reported to the log and to /units
+	// never reads "1/0".
 	ambang := s.Ambang
 	if ambang < 1 {
 		ambang = 1
 	}
 
-	// probeLalu memakai JAM DINDING: Round(0) melucuti pembacaan monotonik di
-	// KEDUA ujung pengurangan. Tanpa itu, Sub memakai jalur monotonik dan
-	// lompatan clock — satu-satunya hal yang sedang dicari di sini — tak pernah
-	// terlihat.
+	// probeLalu uses the WALL CLOCK: Round(0) strips the monotonic reading from BOTH ends of
+	// the subtraction. Without that, Sub takes the monotonic path and a clock jump — the one
+	// thing being looked for here — is never visible.
 	var probeLalu time.Time
 
 	t := time.NewTicker(s.Interval)
@@ -478,9 +474,9 @@ func (p *Watcher) watchHealth(ctx context.Context, pid int, mulai time.Time) {
 			pulihDari := p.sehatGagal
 			p.sehatGagal = 0
 			p.mu.Unlock()
-			// Pemulihan dicatat karena ia satu-satunya jejak yang tersisa
-			// sesudah sehatKata kembali ke "ok" — tanpanya, tak ada cara
-			// membuktikan kegagalan sub-ambang pernah benar-benar terjadi.
+			// A recovery is logged because it is the only trace left once sehatKata
+			// returns to "ok" — without it there is no way to prove a sub-threshold
+			// failure ever actually happened.
 			if pulihDari > 0 {
 				p.log.Record(logbook.Galat, fmt.Sprintf(
 					"drunner: health %s pulih sesudah %d kegagalan berturut", slug, pulihDari))
@@ -492,9 +488,9 @@ func (p *Watcher) watchHealth(ctx context.Context, pid int, mulai time.Time) {
 			p.sehatKata = fmt.Sprintf("failed %d/%d: %v", n, ambang, err)
 			p.sehatGagal = n
 			p.mu.Unlock()
-			// Hanya kegagalan pertama tiap rentetan yang dicatat: unit
-			// on_fail:report yang buntu permanen tak pernah berhenti failed,
-			// dan mencatat tiap probe akan menenggelamkan log unitnya.
+			// Only the first failure of each streak is logged: an on_fail:report unit that
+			// is permanently stuck never stops failing, and logging every probe would
+			// drown its unit log.
 			if n == 1 {
 				p.log.Record(logbook.Galat, fmt.Sprintf(
 					"drunner: health %s failed (%v) — 1/%d, unit dibiarkan running",
@@ -515,11 +511,11 @@ func (p *Watcher) watchHealth(ctx context.Context, pid int, mulai time.Time) {
 			case <-ctx.Done():
 				return
 			}
-			// Tiga langkah, ketiganya wajib dan tak satu pun menghasilkan galat
-			// kalau dilupakan: tick yang menumpuk selama beku dikuras (kalau
-			// tidak, probe menyala seketika sesudah tenggang), ticker disetel
-			// ulang, dan probeLalu dimajukan (kalau tidak, probe berikutnya
-			// melihat lompatan palsu kedua yang jaraknya sama).
+			// Three steps, all three required and not one of them raising an error if
+			// forgotten: the ticks piled up during the freeze are drained (otherwise
+			// probes fire instantly after the grace), the ticker is reset, and probeLalu
+			// is moved forward (otherwise the next probe sees a second false jump of the
+			// same size).
 			select {
 			case <-t.C:
 			default:
@@ -536,9 +532,9 @@ func (p *Watcher) watchHealth(ctx context.Context, pid int, mulai time.Time) {
 				p.mu.Unlock()
 				break
 			}
-			// Gap antar-probe ikut dicatat supaya kejadian berikutnya bisa
-			// dipisahkan dalam satu pandangan: daemon yang benar-benar buntu
-			// punya jarak sesuai jadwal, mesin yang beku tidak.
+			// The gap between probes is logged too so the next incident can be told apart
+			// at a glance: a genuinely stuck daemon shows a gap matching its schedule, a
+			// frozen machine does not.
 			p.log.Record(logbook.Galat, fmt.Sprintf(
 				"drunner: health %s failed %dx berturut (%v) padahal proses %d masih hidup — "+
 					"dihentikan untuk dijalankan ulang; jarak antar-probe %s",

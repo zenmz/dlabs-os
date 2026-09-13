@@ -10,11 +10,10 @@ import (
 	"time"
 )
 
-// BATAS YANG DINYATAKAN: rotasi di sini copy-truncate, dan copy-truncate punya
-// balapan yang tak bisa dihilangkan — baris yang ditulis anak antara penyalinan
-// dan pemotongan hilang. Tak satu pun uji di berkas ini menjanjikan "nol baris
-// hilang"; yang dijamin adalah isi lama tersimpan, batas simpan ditegakkan, dan
-// pembacanya pulih sesudah berkasnya menyusut.
+// STATED LIMIT: rotation here is copy-truncate, and copy-truncate carries a race that cannot
+// be removed — lines the child writes between the copy and the truncate are lost. Not one
+// test in this file promises "zero lines lost"; what is guaranteed is that old content is
+// kept, the retention limit is enforced, and the reader recovers after the file shrinks.
 
 func testFile(t *testing.T) *LogFile {
 	t.Helper()
@@ -47,9 +46,9 @@ func TestRotationKeepsOldContentAndEmptiesTheNew(t *testing.T) {
 }
 
 func TestWritesAfterRotationStillLand(t *testing.T) {
-	// Inti dari memilih O_APPEND: fd yang dipegang anak tetap sah sesudah
-	// berkasnya dipotong. Tanpa O_APPEND, penulisan berikutnya jatuh di offset
-	// lama dan berkasnya jadi lubang nol sepanjang isi yang sudah dibuang.
+	// The whole point of choosing O_APPEND: the descriptor the child holds stays valid after
+	// the file is truncated. Without O_APPEND the next write lands at the old offset and the
+	// file becomes a hole of zeros as long as the content just discarded.
 	b := testFile(t)
 	fmt.Fprintln(b.File(), strings.Repeat("x", 500))
 	if _, err := b.Rotate(2); err != nil {
@@ -77,8 +76,8 @@ func TestRetentionLimitEnforcedAndOldestDropped(t *testing.T) {
 	if _, err := os.Stat(b.Path() + ".3"); err == nil {
 		t.Fatal("berkas .3 ada padahal keep=2 — disk akan penuh diam-diam")
 	}
-	// Dan yang tersisa harus yang TERBARU, bukan yang tertua: rotasi yang
-	// menyimpan salinan pertama selamanya sama saja dengan tak berotasi.
+	// And what remains has to be the NEWEST, not the oldest: a rotation that keeps the first
+	// copy forever is the same as not rotating at all.
 	isi, _ := os.ReadFile(b.Path() + ".1")
 	if !strings.Contains(string(isi), "putaran 5") {
 		t.Fatalf(".1 bukan yang terbaru: %q", isi)
@@ -86,9 +85,9 @@ func TestRetentionLimitEnforcedAndOldestDropped(t *testing.T) {
 }
 
 func TestTailRecoversFromExternalTruncationViaSize(t *testing.T) {
-	// Jaring kedua: pemotongan yang TIDAK lewat Rotate (mis. seseorang
-	// menjalankan logrotate sendiri, atau berkasnya dikosongkan tangan) tetap
-	// harus terdeteksi, walau tak ada yang memanggil Repeat().
+	// The second net: a truncation that does NOT come through Rotate (someone running their
+	// own logrotate, say, or emptying the file by hand) still has to be detected, even
+	// though nothing called Repeat().
 	b := testFile(t)
 	e := NewTail(b.Path(), true)
 
@@ -108,9 +107,9 @@ func TestTailRecoversFromExternalTruncationViaSize(t *testing.T) {
 }
 
 func TestTailRecoversAfterFileTruncated(t *testing.T) {
-	// Pembaca yang menyimpan position baca akan selamanya menunggu di position yang
-	// lebih besar dari size berkas: log berhenti mengalir tanpa satu galat
-	// pun, dan panelnya terlihat seperti unit yang berhenti bekerja.
+	// A reader holding a saved read position would wait forever at a position beyond the
+	// file's size: the log stops flowing without a single error, and the panel looks like a
+	// unit that stopped working.
 	b := testFile(t)
 	e := NewTail(b.Path(), true)
 
@@ -119,10 +118,9 @@ func TestTailRecoversAfterFileTruncated(t *testing.T) {
 		t.Fatalf("baca pertama = %v", got)
 	}
 
-	// Order yang sama dengan yang dipakai UnitLog: rotasi lalu Repeat().
-	// Menebak rotasi dari size berkas TIDAK cukup — di sini isi barunya
-	// kebetulan sepanjang isi lama, jadi ukurannya kembali persis ke position
-	// baca dan berkasnya terlihat seperti tak pernah berubah.
+	// The same order UnitLog uses: rotate, then Repeat(). Inferring rotation from file size
+	// is NOT enough — here the new content happens to be as long as the old, so the size
+	// returns exactly to the read position and the file looks like it never changed.
 	if _, err := b.Rotate(1); err != nil {
 		t.Fatalf("rotasi: %v", err)
 	}
@@ -177,7 +175,7 @@ func TestLaggingViewerClosed_NotBlockingBroadcaster(t *testing.T) {
 	ch, lepas := s.Subscribe()
 	defer lepas()
 
-	// Tak ada yang membaca ch. Penyiar TIDAK boleh menggantung.
+	// Nothing reads ch. The broadcaster must NOT hang.
 	selesai := make(chan struct{})
 	go func() {
 		defer close(selesai)
@@ -192,17 +190,16 @@ func TestLaggingViewerClosed_NotBlockingBroadcaster(t *testing.T) {
 		t.Fatal("penyiar memblokir pada viewer yang tak membaca — satu panel lambat menghentikan seluruh runner")
 	}
 
-	// Kanal yang tertinggal harus TERTUTUP, supaya pembacanya tahu ia diputus
-	// alih-alih menunggu selamanya baris yang tak akan datang.
+	// A lagging channel has to be CLOSED, so its reader knows it was cut off rather than
+	// waiting forever for lines that will never come.
 	for range ch {
 	}
 }
 
 func TestBroadcastDoesNotPanicOnConcurrentViewerRelease(t *testing.T) {
-	// Panik di goroutine tak bisa ditangkap pemanggilnya: satu "send on closed
-	// channel" menjatuhkan SELURUH runner. Yang mencegahnya adalah pemeriksaan
-	// tutup di dalam mutex yang sama dengan yang menutup kanalnya — dan itu
-	// hanya bisa dibuktikan dengan menabrakkannya berulang.
+	// A panic in a goroutine cannot be recovered by its caller: one "send on closed channel"
+	// takes down the WHOLE runner. What prevents it is the closed check inside the same mutex
+	// that closes the channel — and that can only be proven by colliding them repeatedly.
 	s := NewBroadcast()
 	var wg sync.WaitGroup
 

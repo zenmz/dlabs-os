@@ -6,25 +6,24 @@ import (
 	"time"
 )
 
-// --- daftar kelola ---
+// --- the managed list ---
 //
-// TIGA keadaan, bukan dua, dan bedanya penting. Line yang TAK ADA berarti
-// belum ada yang pernah memutuskan apa pun tentang unit ini — dan itu bukan
-// hal yang sama dengan "sudah diputuskan untuk tidak dijalankan". Yang pertama
-// diputuskan runner sendiri (running, kecuali masih ada plist launchd yang
-// memegangnya); yang kedua adalah kehendak operator lewat `kembalikan`, dan ia
-// harus bertahan sampai dicabut.
+// THREE states, not two, and the difference matters. A row that is ABSENT means nobody has
+// ever decided anything about this unit — and that is not the same thing as "it has been
+// decided not to run". The first is decided by the runner itself (run it, unless a launchd
+// plist still holds it); the second is the operator's will expressed through `kembalikan`,
+// and it has to survive until revoked.
 //
-// Kalau keduanya disamakan, `kembalikan` cuma bertahan sampai reload
-// berikutnya: unit yang baru saja dilepas akan dijalankan lagi oleh runner
-// justru pada detik ketika plist penggantinya belum sempat ditulis.
+// Conflate the two and `kembalikan` only lasts until the next reload: a unit just released
+// gets started again by the runner at precisely the second its replacement plist has not
+// yet been written.
 
 func (s *Store) Managed(slug string) (bool, error) {
 	kelola, _, err := s.ManagedRecorded(slug)
 	return kelola, err
 }
 
-// ManagedRecorded mengembalikan nilainya DAN apakah ia pernah dicatat.
+// ManagedRecorded returns the value AND whether it was ever recorded.
 func (s *Store) ManagedRecorded(slug string) (kelola, tercatat bool, err error) {
 	var n int
 	var diputuskan int
@@ -33,8 +32,8 @@ func (s *Store) ManagedRecorded(slug string) (kelola, tercatat bool, err error) 
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}
-	// tercatat berarti ADA YANG BERPENDAPAT soal kepemilikan unit ini — bukan
-	// sekadar "barisnya ada". Line bisa lahir dari `stop`, yang tak berpendapat.
+	// tercatat means SOMEONE HAS AN OPINION about who owns this unit — not merely "a row
+	// exists". A row can be born from `stop`, which expresses no such opinion.
 	return n == 1, diputuskan == 1, err
 }
 
@@ -53,14 +52,14 @@ func (s *Store) SetManaged(slug string, kelola bool) error {
 	return err
 }
 
-// Disabled adalah penonaktifan MANUAL lewat `drunnerd stop`, terpisah dari
-// `enabled: false` di manifest. Dua sumbu berbeda: yang satu keputusan operator
-// hari ini, yang satu deklarasi paket. Menyatukannya berarti `reload` menghidupkan
-// kembali unit yang baru saja sengaja dimatikan orang.
-// SetDisabled menulis kelola_diputuskan = 0 secara eksplisit, dan tak
-// menyentuhnya saat barisnya sudah ada: menghentikan sebuah unit bukan
-// pernyataan bahwa runner tak lagi berwenang atasnya. Mengandalkan DEFAULT
-// kolom di sini bekerja hari ini dan diam-diam salah begitu defaultnya berubah.
+// Disabled is a MANUAL deactivation through `drunnerd stop`, separate from `enabled: false`
+// in the manifest. Two different axes: one is the operator's decision today, the other is
+// the package's declaration. Merge them and `reload` brings back a unit someone has just
+// deliberately shut down.
+// SetDisabled writes kelola_diputuskan = 0 explicitly, and leaves it alone when the row
+// already exists: stopping a unit is not a statement that the runner no longer has authority
+// over it. Relying on the column DEFAULT here works today and is quietly wrong the moment
+// that default changes.
 func (s *Store) SetDisabled(slug string, mati bool) error {
 	n := 0
 	if mati {
@@ -82,12 +81,12 @@ func (s *Store) Disabled(slug string) (bool, error) {
 	return n == 1, err
 }
 
-// --- catatan proses, untuk adopsi ---
+// --- process records, for adoption ---
 
 type Process struct {
 	Slug      string
 	PID       int
-	MulaiPada string // keluaran `ps -o lstart=` apa adanya
+	MulaiPada string // `ps -o lstart=` output verbatim
 	ArgvSidik string
 }
 
@@ -123,7 +122,7 @@ func (s *Store) AllProcesses() ([]Process, error) {
 	return out, rows.Err()
 }
 
-// --- riwayat ---
+// --- history ---
 
 type History struct {
 	Slug      string
@@ -149,11 +148,10 @@ func (s *Store) CloseHistory(id int64, exitCode int, sig, sebab string) error {
 	return err
 }
 
-// RestartsSince menghitung berapa kali unit dimulai sejak clock tertentu.
-// Dipakai deteksi crash-loop, dan sengaja dibaca dari riwayat yang PERSISTEN:
-// penghitung di memori mengulang dari nol tiap runner restart, sehingga unit
-// yang rusak permanen tak pernah dinyatakan crash-loop selama runner-nya juga
-// ikut gelisah.
+// RestartsSince counts how many times a unit started since a given time. Used for
+// crash-loop detection, and deliberately read from PERSISTENT history: an in-memory counter
+// restarts from zero on every runner restart, so a permanently broken unit would never be
+// declared a crash-loop for as long as its runner was restless too.
 func (s *Store) RestartsSince(slug string, sejak time.Time) (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM riwayat WHERE slug = ? AND mulai_pada >= ?`,
@@ -198,9 +196,9 @@ func (s *Store) LastHistory(slug string, batas int) ([]History, error) {
 	return out, rows.Err()
 }
 
-// PruneHistory menahan tabel riwayat supaya tak tumbuh selamanya. Count yang
-// dibuang DIKEMBALIKAN supaya pemanggil bisa mencatatnya — pemangkasan senyap
-// terbaca sebagai "tak pernah ada apa-apa di sana".
+// PruneHistory keeps the history table from growing forever. The number discarded is
+// RETURNED so the caller can record it — a silent prune reads as "there was never anything
+// there".
 func (s *Store) PruneHistory(simpanPerUnit int) (int64, error) {
 	res, err := s.db.Exec(`
         DELETE FROM riwayat WHERE id NOT IN (
