@@ -68,35 +68,11 @@ frankenphp-worker.php
 /.dlabs/
 /storage/dmigrasi/
 
-# Paket custom punya repo sendiri di org dlabs-os (ADR-013/016). Core hanya
-# mengirim paket bawaan — yang ditandai `"protected": true` di manifest — jadi
-# paket baru yang muncul di sini diabaikan secara default, dan itu memang benar.
-#
-# Selama cutover masih setengah jalan, pola blanket ini SEMPAT dicabut: ia ikut
-# mengabaikan paket yang belum dilepas tapi masih terlacak core, dan file baru di
-# dalamnya hilang dari `git status` tanpa peringatan. Sekarang seluruh paket sudah
-# punya repo sendiri, jadi tak ada lagi keadaan setengah itu.
+# Paket custom punya repo sendiri di org dlabs-os (ADR-013/016/044). Core hanya
+# mengirim paket bawaan — yang ditandai `"protected": true` di manifest; selebihnya
+# folder di sini ADALAH clone repo paketnya sendiri, jadi core tak mencatatnya sama
+# sekali dan perubahannya muncul di `git status` repo paket masing-masing.
 /plugins/*
 !/plugins/DChat
-!/plugins/DChitChat
-!/plugins/DCode
-!/plugins/DKit
 !/plugins/DMarket
-!/plugins/DMarketCatalog
-!/plugins/DMarketGoods
-!/plugins/DMarketGovernance
-!/plugins/DMarketIssuance
-!/plugins/DMarketOps
-!/plugins/DMarketOrderApproval
-!/plugins/DMarketReleasePublishing
-!/plugins/DMarketReseller
-!/plugins/DMarketResellerAdmin
-!/plugins/DMigrasi
-!/plugins/DNetAdmin
-!/plugins/DProject
 !/plugins/DSystem
-!/plugins/DTabula
-!/plugins/DWallet
-!/plugins/DWalletIssuance
-!/plugins/DWebEnv
-!/plugins/DataTracert

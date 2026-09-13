@@ -31,9 +31,9 @@ jobs:
     runs-on: vps-amd64
     timeout-minutes: 300
     steps:
-      # TANPA `submodules: true`, dan itu disengaja: image core memang core-only
-      # (ADR-019), paket non-bawaan dibuang lagi oleh `package:prune-noncore`, dan
-      # menariknya menuntut kunci SSH untuk 20 repo privat di runner ini.
+      # Checkout core saja sudah cukup: image ini memang core-only (ADR-019), dan
+      # paket non-bawaan tak lagi tercatat di repo core sama sekali (ADR-044) —
+      # sisanya dibuang lagi oleh `package:prune-noncore`.
       - uses: actions/checkout@v4
 
       # Tanpa flag, base+builder dibangun hanya kalau belum ada di runner — isinya
