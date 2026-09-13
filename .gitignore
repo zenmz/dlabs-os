@@ -62,18 +62,11 @@ frankenphp-worker.php
 /frankenphp
 
 
-.dlabs/webos-rnd
-
-# Simpanan rollback milik daemon DMigrasi, ditulis tiap `apply`. Riwayat mapping yang
-# sesungguhnya adalah git atas berkas YAML-nya sendiri — yang ini akan mengotori tree
-# tiap kali seseorang menekan Apply di panel.
-/storage/dmigrasi/*/versions/
-
-# Zip handover dokumen kasus AHU — dibungkus dari folder yang SUDAH tracked di sebelahnya,
-# jadi ia turunan murni. Kalau ikut ter-commit, ia basi diam-diam begitu dokumennya
-# disunting dan git tak bisa men-diff-nya. Buat saat mau mengirim, jangan disimpan:
-#   cd .dlabs/dmigrasi/ahu && zip -rq 70-yayasan-handover-$(date +%F).zip 70-yayasan -x '*.DS_Store'
-/.dlabs/dmigrasi/ahu/*.zip
+# Kerja-kasus klien: dokumen, kredensial, dan state daemon DMigrasi per proyek. Repo ini
+# dibagikan — ADR-015 memisahkan data klien dari kode, dan direktori penuh yang diabaikan
+# adalah satu-satunya bentuk yang tak bisa bocor lewat berkas baru yang belum terpikirkan.
+/.dlabs/
+/storage/dmigrasi/
 
 # Paket custom punya repo sendiri di org dlabs-os (ADR-013/016). Core hanya
 # mengirim paket bawaan — yang ditandai `"protected": true` di manifest — jadi
