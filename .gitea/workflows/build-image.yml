@@ -12,6 +12,7 @@ name: build-image
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 # Dua build Rust berbarengan di 2 vCPU hanya saling melambatkan; yang berjalan
@@ -46,6 +47,10 @@ jobs:
 
       # Token bawaan run dipakai lebih dulu; REGISTRY_TOKEN hanya dibutuhkan kalau
       # instance ini menolak token ephemeral untuk tulis-paket.
+      #
+      # Push tag v* = rilis yang disengaja, ditandai nama tag itu sendiri (bukan
+      # short-SHA) — short-SHA commit yang sama sudah terbit lewat build main
+      # sebelumnya, jadi tag & short-SHA tak pernah didorong bersamaan (ADR-034).
       - name: Dorong ke registry
         env:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
@@ -54,8 +59,12 @@ jobs:
           set -x
           printf '%s' "${REGISTRY_TOKEN:-$RUN_TOKEN}" \
             | docker login git.dlabs.id -u "${{ github.actor }}" --password-stdin
-          TAG="$(git rev-parse --short HEAD)"
-          for t in latest "$TAG"; do
+          if [ "${{ gitea.ref_type }}" = "tag" ]; then
+            IDENT="${{ gitea.ref_name }}"
+          else
+            IDENT="$(git rev-parse --short HEAD)"
+          fi
+          for t in latest "$IDENT"; do
             docker tag dlabsos:latest "git.dlabs.id/dlabs-os/core:$t"
             docker push "git.dlabs.id/dlabs-os/core:$t"
           done
