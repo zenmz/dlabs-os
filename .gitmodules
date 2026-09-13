@@ -1,0 +1,60 @@
+[submodule "plugins/DKit"]
+	path = plugins/DKit
+	url = git@git.dlabs.id:dlabs-os/DKit.git
+[submodule "plugins/DMarketCatalog"]
+	path = plugins/DMarketCatalog
+	url = git@git.dlabs.id:dlabs-os/DMarketCatalog.git
+[submodule "plugins/DMarketGoods"]
+	path = plugins/DMarketGoods
+	url = git@git.dlabs.id:dlabs-os/DMarketGoods.git
+[submodule "plugins/DMarketGovernance"]
+	path = plugins/DMarketGovernance
+	url = git@git.dlabs.id:dlabs-os/DMarketGovernance.git
+[submodule "plugins/DMarketIssuance"]
+	path = plugins/DMarketIssuance
+	url = git@git.dlabs.id:dlabs-os/DMarketIssuance.git
+[submodule "plugins/DMarketOps"]
+	path = plugins/DMarketOps
+	url = git@git.dlabs.id:dlabs-os/DMarketOps.git
+[submodule "plugins/DMarketOrderApproval"]
+	path = plugins/DMarketOrderApproval
+	url = git@git.dlabs.id:dlabs-os/DMarketOrderApproval.git
+[submodule "plugins/DMarketReleasePublishing"]
+	path = plugins/DMarketReleasePublishing
+	url = git@git.dlabs.id:dlabs-os/DMarketReleasePublishing.git
+[submodule "plugins/DMarketReseller"]
+	path = plugins/DMarketReseller
+	url = git@git.dlabs.id:dlabs-os/DMarketReseller.git
+[submodule "plugins/DMarketResellerAdmin"]
+	path = plugins/DMarketResellerAdmin
+	url = git@git.dlabs.id:dlabs-os/DMarketResellerAdmin.git
+[submodule "plugins/DWalletIssuance"]
+	path = plugins/DWalletIssuance
+	url = git@git.dlabs.id:dlabs-os/DWalletIssuance.git
+[submodule "plugins/DChitChat"]
+	path = plugins/DChitChat
+	url = git@git.dlabs.id:dlabs-os/DChitChat.git
+[submodule "plugins/DMigrasi"]
+	path = plugins/DMigrasi
+	url = git@git.dlabs.id:dlabs-os/DMigrasi.git
+[submodule "plugins/DNetAdmin"]
+	path = plugins/DNetAdmin
+	url = git@git.dlabs.id:dlabs-os/DNetAdmin.git
+[submodule "plugins/DTabula"]
+	path = plugins/DTabula
+	url = git@git.dlabs.id:dlabs-os/DTabula.git
+[submodule "plugins/DWallet"]
+	path = plugins/DWallet
+	url = git@git.dlabs.id:dlabs-os/DWallet.git
+[submodule "plugins/DWebEnv"]
+	path = plugins/DWebEnv
+	url = git@git.dlabs.id:dlabs-os/DWebEnv.git
+[submodule "plugins/DataTracert"]
+	path = plugins/DataTracert
+	url = git@git.dlabs.id:dlabs-os/DataTracert.git
+[submodule "plugins/DCode"]
+	path = plugins/DCode
+	url = git@git.dlabs.id:dlabs-os/DCode.git
+[submodule "plugins/DProject"]
+	path = plugins/DProject
+	url = git@git.dlabs.id:dlabs-os/DProject.git

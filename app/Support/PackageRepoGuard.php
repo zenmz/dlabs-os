@@ -15,7 +15,10 @@ class PackageRepoGuard
     /** Alasan menahan penghapusan, atau null kalau tak ada yang bisa hilang. */
     public static function pendingWork(string $packageDir): ?string
     {
-        if (! is_dir($packageDir.'/.git')) {
+        // Submodule menaruh gitdir-nya di `.git/modules/` dan menyisakan `.git` berupa
+        // BERKAS penunjuk, bukan direktori — `is_dir()` di sini membuat guard diam-diam
+        // berhenti melindungi tepat paket yang paling mungkin punya kerja belum ter-push.
+        if (! file_exists($packageDir.'/.git')) {
             return null;
         }
 
