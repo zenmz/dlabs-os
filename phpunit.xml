@@ -4,20 +4,15 @@
          bootstrap="vendor/autoload.php"
          colors="true"
 >
+    <!-- DUA suite, dan keduanya harus saling lepas. Sempat ada `Unit`/`Feature` di sini yang
+         memayungi path yang sama: PHPUnit menolak memasukkan satu berkas ke dua suite, memuntahkan
+         238 "Test Runner Triggered Warning", dan KELUAR DENGAN KODE 1 — sementara ringkasannya
+         tetap menulis 1856 lulus, 0 gagal. `composer test` jadi tak pernah bisa menyatakan berhasil,
+         dan kode keluarnya berhenti berarti apa-apa persis di tempat CI membacanya.
+
+         Lingkup kerja sehari-hari: sentuh inti -> `Core`, sentuh satu paket -> jalankan path Tests
+         paket itu (mis. `php artisan test plugins/DMarket/Tests`). Tanpa argumen = keduanya. -->
     <testsuites>
-        <testsuite name="Unit">
-            <directory>tests/Unit</directory>
-            <directory>plugins/*/Tests/Unit</directory>
-            <directory>widgets/*/Tests/Unit</directory>
-        </testsuite>
-        <testsuite name="Feature">
-            <directory>tests/Feature</directory>
-            <directory>plugins/*/Tests/Feature</directory>
-            <directory>widgets/*/Tests/Feature</directory>
-        </testsuite>
-        <!-- Lingkup kerja sehari-hari: sentuh inti -> `Core`, sentuh satu paket ->
-             jalankan path Tests paket itu (mis. `php artisan test plugins/DMarket/Tests`).
-             `Unit`/`Feature` di atas tetap gabungan keduanya, dipakai suite menyeluruh. -->
         <testsuite name="Core">
             <directory>tests/Unit</directory>
             <directory>tests/Feature</directory>
