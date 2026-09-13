@@ -36,10 +36,15 @@ class P2pController extends Controller
         // Daemon mengurut by endpoint_id; sajikan by nama tampilan (local_name →
         // nickname → endpoint_id) utk keterbacaan — samakan resolusi dgn FE
         // (chat.svelte.js:524), field 'name' sendiri tak pernah dikirim daemon.
-        $displayName = fn ($c) => $c['local_name'] ?? $c['nickname'] ?? $c['endpoint_id'] ?? '';
-        usort($contacts, fn ($a, $b) => strcasecmp($displayName($a), $displayName($b)));
+        usort($contacts, fn ($a, $b) => strcasecmp(self::displayName($a), self::displayName($b)));
 
         return response()->json($contacts);
+    }
+
+    /** Nama tampilan kontak. Daemon tak pernah mengirim field ini — FE meresolusinya sama. */
+    private static function displayName(array $contact): string
+    {
+        return $contact['local_name'] ?? $contact['nickname'] ?? $contact['endpoint_id'] ?? '';
     }
 
     public function addContact(Request $request)
@@ -72,9 +77,12 @@ class P2pController extends Controller
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        return response()->json(
-            $this->p2p->searchContacts($data['q'] ?? '', $data['limit'] ?? 20)
-        );
+        $contacts = $this->p2p->searchContacts($data['q'] ?? '', $data['limit'] ?? 20);
+        // Daemon mengurut by endpoint_id di sini juga — samakan dengan `contacts()` supaya
+        // dua daftar yang tampil berdampingan tak punya dua urutan yang berbeda.
+        usort($contacts, fn ($a, $b) => strcasecmp(self::displayName($a), self::displayName($b)));
+
+        return response()->json($contacts);
     }
 
     public function setLocalName(Request $request, string $endpoint_id)

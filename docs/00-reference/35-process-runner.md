@@ -26,7 +26,7 @@ Lima sumber, dipindai dalam urutan ini:
 | `widgets/*/manifest.json` | `widget` |
 | `plugins/*/manifest.json` | `plugin` |
 | `daemons/*/manifest.json` | `core` |
-| `daemons/drunner/units.d/*.json` | `repo` — unit milik repo yang bukan paket |
+| `daemons/drunner/units.d/*.json` | `repo` — unit milik repo yang bukan paket (mis. `core-self-update`, lihat [`80-pembaruan.md`](80-pembaruan.md)) |
 | `storage/daemons/drunner/units.d/*.json` | `runtime` — unit yang di-generate |
 
 Tiga yang pertama menyalin glob `DaemonManager::discover()` persis, termasuk urutannya.

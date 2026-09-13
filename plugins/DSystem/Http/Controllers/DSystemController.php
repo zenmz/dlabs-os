@@ -9,10 +9,12 @@ use App\Support\ApiMessage;
 use App\Support\McpToggleStore;
 use App\Support\McpToolRegistry;
 use App\Support\PluginPackager;
+use App\Support\Updater\Updater;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Process;
 use RuntimeException;
 use Throwable;
 use ZipArchive;
@@ -105,6 +107,48 @@ class DSystemController extends Controller
     public function rebuildStatus(): JsonResponse
     {
         return response()->json(Cache::get(RebuildAssetsJob::CACHE_KEY, ['state' => 'idle']));
+    }
+
+    /**
+     * Keadaan pembaruan node. Logikanya milik core (`App\Support\Updater`) — DSystem cuma
+     * permukaannya, jadi mencopot paket ini menghilangkan layarnya, bukan pembaruannya.
+     */
+    public function updates(Updater $updater): JsonResponse
+    {
+        // TANPA menjangkau jaringan: dijawab dari ref remote yang sudah ada di disk.
+        // Memeriksa ulang ke remote di sini berarti satu permintaan HTTP menahan worker
+        // Octane lebih dari semenit di instalasi dengan dua puluhan repo.
+        return response()->json([
+            'repos' => $updater->check(fetch: false),
+            'last_run' => $updater->lastRun(),
+        ]);
+    }
+
+    /** Periksa ke remote — lambat dengan sendirinya, jadi selalu dari aksi yang diminta orang. */
+    public function updatesCheck(Updater $updater): JsonResponse
+    {
+        return response()->json([
+            'repos' => $updater->check(),
+            'last_run' => $updater->lastRun(),
+        ]);
+    }
+
+    /**
+     * Terapkan sekarang, tanpa menunggu unit terjadwal. Dijalankan sebagai proses terpisah
+     * dengan alasan yang sama dengan `update:apply` memanggil `update:rebuild` terpisah:
+     * pohon kode yang barusan bergerak tak boleh dilanjutkan proses yang memuatnya sebelum
+     * bergerak — di sini proses itu adalah worker Octane yang melayani permintaan ini.
+     */
+    public function updatesApply(): JsonResponse
+    {
+        $result = Process::path(base_path())
+            ->timeout((int) config('dsystem.rebuild_timeout', 600))
+            ->run('php artisan update:apply');
+
+        return response()->json([
+            'ok' => $result->successful(),
+            'output' => trim($result->errorOutput() ?: $result->output()),
+        ]);
     }
 
     public function mcpTools(McpToolRegistry $registry, McpToggleStore $toggles): JsonResponse

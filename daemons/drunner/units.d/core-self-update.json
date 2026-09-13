@@ -1,0 +1,24 @@
+{
+    "slug": "core-self-update",
+    "name": "DLabsOS — pembaruan node dari git",
+    "kind": "core",
+    "description": "Menarik commit baru repo core dan tiap paket ber-repo sendiri, lalu membangun ulang instalasi. Ia ada karena tak ada apa pun yang mengamati commit baru: tanpa unit ini, node yang tak disentuh orang tertinggal diam-diam sampai ada yang login dan menarik tangan. Repo yang menyimpan perubahan belum di-commit, commit belum di-push, atau riwayat yang menyimpang DILEWATI dan dilaporkan — pembaruan tak pernah boleh menghapus kerja pemiliknya. Dijadikan unit drunner, bukan entri scheduler Laravel: tak ada satu pun yang menjalankan `schedule:run` di instalasi ini, jadi entri di sana akan jadi jaminan tanpa penegak. `overlap: skip` bukan hiasan — satu siklus memuat `npm run build` yang bisa jauh lebih lama dari selang cron-nya.",
+    "daemon": {
+        "name": "core-self-update",
+        "type": "oneshot",
+        "schedule": {
+            "cron": "*/15 * * * *",
+            "overlap": "skip",
+            "timeout": "30m"
+        },
+        "cwd": "{ROOT}",
+        "program": [
+            "php",
+            "{ROOT}/artisan",
+            "update:apply"
+        ],
+        "env": {
+            "HOME": "{HOME}"
+        }
+    }
+}

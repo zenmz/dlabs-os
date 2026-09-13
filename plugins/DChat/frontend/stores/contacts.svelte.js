@@ -78,6 +78,7 @@ export function createContactsStore({ svc, toast, hub }) {
                 contacts = [...contacts, { endpoint_id: id, name: shortId(id) }];
             }
         }
+        contacts = byName(contacts);
         if (myId()) {
             const next = { ...topicByContact };
             for (const c of list) {
@@ -86,6 +87,15 @@ export function createContactsStore({ svc, toast, hub }) {
             }
             topicByContact = next;
         }
+    }
+
+    // Diurut di sini, bukan dipasrahkan ke sumbernya: `/contacts` mengurut by nama tapi
+    // `/contacts/search` mengurut by endpoint_id, dan placeholder pesan-masuk ditempelkan
+    // di ekor apa pun urutan aslinya.
+    function byName(list) {
+        return [...list].sort((a, b) =>
+            (a.name || a.endpoint_id).localeCompare(b.name || b.endpoint_id, undefined, { sensitivity: 'base' }),
+        );
     }
 
     async function addContact(id, trusted, qrNonce) {
@@ -124,7 +134,7 @@ export function createContactsStore({ svc, toast, hub }) {
         if (!topicByContact[author]) topicByContact = { ...topicByContact, [author]: expected };
         if (!contacts.some((c) => c.endpoint_id === author)) {
             inboundPlaceholders.add(author);
-            contacts = [...contacts, { endpoint_id: author, name: shortId(author) }];
+            contacts = byName([...contacts, { endpoint_id: author, name: shortId(author) }]);
             refreshContacts();
         }
         hub.presence.pinContact(author); // konsisten dgn startDirect/addContact

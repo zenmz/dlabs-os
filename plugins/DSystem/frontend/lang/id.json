@@ -71,5 +71,18 @@
     "license.entitlementsEmpty": "Node ini belum memegang lisensi apa pun.",
     "license.entitlementExpiry": "Berlaku sampai {expiry}",
     "license.noExpiry": "tanpa kedaluwarsa",
-    "license.statusSideEffect": "Membuka halaman ini ikut mencatat satu baris pengamatan kesiapan gerbang per hari — ia bukan pembacaan bebas efek samping."
+    "license.statusSideEffect": "Membuka halaman ini ikut mencatat satu baris pengamatan kesiapan gerbang per hari — ia bukan pembacaan bebas efek samping.",
+    "nav.updates": "Pembaruan",
+    "updates.recheck": "Periksa lagi",
+    "updates.apply": "Terapkan {count} pembaruan",
+    "updates.applying": "Menerapkan…",
+    "updates.behind": "tertinggal {count} commit",
+    "updates.lastRun": "Jalan terakhir: {at}",
+    "updates.noRepos": "Tak ada clone git di instalasi ini",
+    "updates.noReposDescription": "Pembaruan lewat git butuh folder yang memang clone repo-nya. Instalasi hasil artefak rilis tak membawa riwayat git.",
+    "updates.checking": "Memeriksa ke remote…",
+    "updates.staleHint": "Keadaan di atas dibaca dari hasil pemeriksaan terakhir — tekan \"Periksa lagi\" untuk menanyakan remote sekarang.",
+    "updates.state.current": "terbaru",
+    "updates.state.skipped": "dilewati",
+    "updates.state.updated": "diperbarui"
 }

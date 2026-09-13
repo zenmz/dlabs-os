@@ -71,5 +71,18 @@
     "license.entitlementsEmpty": "This node holds no licenses yet.",
     "license.entitlementExpiry": "Valid until {expiry}",
     "license.noExpiry": "no expiry",
-    "license.statusSideEffect": "Opening this page records one gate-readiness observation per day — it is not a side-effect-free read."
+    "license.statusSideEffect": "Opening this page records one gate-readiness observation per day — it is not a side-effect-free read.",
+    "nav.updates": "Updates",
+    "updates.recheck": "Check again",
+    "updates.apply": "Apply {count} update(s)",
+    "updates.applying": "Applying…",
+    "updates.behind": "{count} commit(s) behind",
+    "updates.lastRun": "Last run: {at}",
+    "updates.noRepos": "No git clones in this installation",
+    "updates.noReposDescription": "Updating over git needs folders that are clones of their repository. Installations from a release artifact carry no git history.",
+    "updates.checking": "Checking remotes…",
+    "updates.staleHint": "The states above come from the last check — press \"Check again\" to ask the remotes now.",
+    "updates.state.current": "up to date",
+    "updates.state.skipped": "skipped",
+    "updates.state.updated": "updated"
 }

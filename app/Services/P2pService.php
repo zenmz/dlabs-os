@@ -420,6 +420,50 @@ class P2pService
             ->throw();
     }
 
+    /**
+     * Tulis banyak entri sekaligus: SATU simpan + SATU broadcast. Wire doc adalah snapshot
+     * penuh per tulis, jadi N panggilan `docPut()` berarti N serialisasi dokumen yang tiap
+     * kali makin besar — kuadratik terhadap N. Daemon membatasi 100 entri per panggilan.
+     *
+     * @param  array<string, array|string>  $entries  key => value
+     */
+    public function docPutMany(string $topic, array $entries): void
+    {
+        foreach (array_chunk($entries, 100, preserve_keys: true) as $chunk) {
+            $payload = [];
+
+            foreach ($chunk as $key => $value) {
+                $payload[] = ['key' => (string) $key, 'value' => is_array($value) ? json_encode($value) : $value];
+            }
+
+            Http::acceptJson()
+                ->post($this->daemonBase().'/docs/put_many', ['topic' => $topic, 'entries' => $payload])
+                ->throw();
+        }
+    }
+
+    /** Hapus satu entri (tombstone CRDT) — bukan menulis penanda "dihapus" di value. */
+    public function docDelete(string $topic, string $key): void
+    {
+        Http::acceptJson()
+            ->post($this->daemonBase().'/docs/delete', ['topic' => $topic, 'key' => $key])
+            ->throw();
+    }
+
+    /**
+     * Berlangganan topic doc + catch-up ke anggota yang sudah online. TANPA ini tulisan
+     * cuma mendarat di disk lokal dan tak pernah menyeberang — `docPut()` tak otomatis
+     * subscribe. Idempoten. `$members` = endpoint_id bootstrap untuk catch-up.
+     *
+     * @param  string[]  $members
+     */
+    public function docJoin(string $topic, array $members = []): void
+    {
+        Http::acceptJson()
+            ->post($this->daemonBase().'/docs', ['topic' => $topic, 'members' => array_values($members)])
+            ->throw();
+    }
+
     /** Semua entri dokumen topik sebagai map key→value(string). */
     public function docEntries(string $topic): array
     {

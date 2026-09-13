@@ -143,6 +143,10 @@ folders:
     title: Rilis Native — Artefak Bundle Core
     summary: 'Jalur pemasangan tanpa container: core:bundle merakit artefak per-OS/arch berisi dependency, aset, daemon terkompilasi,
       dan engine; installer hanya mengonfigurasi'
+  - path: 80-pembaruan.md
+    title: Pembaruan Node lewat Git
+    summary: 'Deteksi commit baru di repo core & tiap paket ber-repo sendiri, tarik yang bisa fast-forward, bangun ulang sekali.
+      Repo yang menyimpan kerja belum tersalin atau riwayatnya menyimpang dilewati dan dilaporkan; dijadwalkan unit oneshot drunner'
 - path: 10-planning
   purpose: Rencana yang BELUM atau sedang dikerjakan. Fase yang sudah lulus tidak diceritakan di sini.
   files:

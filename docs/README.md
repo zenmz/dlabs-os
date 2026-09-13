@@ -31,6 +31,7 @@ folder), [`20-database.md`](00-reference/20-database.md) (skema + lokasi migrati
   Ini subsistem core; pasarnya ada di `plugins/DMarket/docs/`.
 - **Uji multi-instalasi** → [`00-reference/70-docker-test-harness.md`](00-reference/70-docker-test-harness.md).
 - **Memasang di mesin lain** → [`00-reference/75-rilis-native.md`](00-reference/75-rilis-native.md).
+- **Memperbarui node yang sudah terpasang** → [`00-reference/80-pembaruan.md`](00-reference/80-pembaruan.md).
 - **Konteks operasional mesin ini** → [`30-sessions/10-session-context.md`](30-sessions/10-session-context.md).
 
 ## Pekerjaan terbuka

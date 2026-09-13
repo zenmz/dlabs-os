@@ -9,12 +9,14 @@
     import Check from '@lucide/svelte/icons/check';
     import Plug from '@lucide/svelte/icons/plug';
     import ShieldCheck from '@lucide/svelte/icons/shield-check';
+    import RefreshCw from '@lucide/svelte/icons/refresh-cw';
     import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner } from '@dlabsos/ui';
     import { skin, setSkin } from '@dlabsos/kernel/desktop/skinStore.js';
     import { resolveDescription } from '@dlabsos/kernel/lib/packageText.js';
     import { createApi } from './api.js';
     import McpPanel from './components/McpPanel.svelte';
     import LicensePanel from './components/LicensePanel.svelte';
+    import UpdatePanel from './components/UpdatePanel.svelte';
 
     export let ctx;
 
@@ -29,6 +31,7 @@
         { key: 'appearance', labelKey: 'nav.appearance', icon: Palette },
         { key: 'mcp', labelKey: 'nav.mcp', icon: Plug },
         { key: 'license', labelKey: 'nav.license', icon: ShieldCheck },
+        { key: 'updates', labelKey: 'nav.updates', icon: RefreshCw },
         { key: 'install', labelKey: 'nav.installPackage', icon: Upload },
         { key: 'about', labelKey: 'nav.about', icon: Info },
     ];
@@ -283,6 +286,8 @@
             <McpPanel {api} />
         {:else if active === 'license'}
             <LicensePanel />
+        {:else if active === 'updates'}
+            <UpdatePanel {api} />
         {:else if active === 'install'}
             <header class="dsys-header"><h2>{$t('nav.installPackage')}</h2></header>
             <div class="dsys-install-card">

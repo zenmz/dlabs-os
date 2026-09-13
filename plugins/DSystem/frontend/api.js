@@ -31,6 +31,12 @@ export function createApi(apiBase) {
 
         rebuildStatus: () => request(apiBase, '/rebuild/status'),
 
+        getUpdates: () => request(apiBase, '/updates'),
+
+        checkUpdates: () => request(apiBase, '/updates/check', { method: 'POST' }),
+
+        applyUpdates: () => request(apiBase, '/updates/apply', { method: 'POST' }),
+
         getMcp: () => request(apiBase, '/mcp'),
 
         updateMcp: (payload) => request(apiBase, '/mcp', { method: 'PUT', body: JSON.stringify(payload) }),
