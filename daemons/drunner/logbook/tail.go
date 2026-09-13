@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// Tail membaca berkas log dari position terakhir dan memancarkan baris barunya.
-// Ia membaca dari LUAR proses anak, jadi ia tetap bekerja untuk proses yang
-// diadopsi kembali sesudah runner restart — pipe tak bisa melakukan itu.
+// Tail reads a log file from the last position and emits its new lines. It reads from
+// OUTSIDE the child process, so it keeps working for a process adopted back after a runner
+// restart — a pipe cannot do that.
 type Tail struct {
 	path     string
 	position int64
@@ -27,26 +27,25 @@ func NewTail(path string, dariAwal bool) *Tail {
 	return e
 }
 
-// Repeat mengembalikan position baca ke awal berkas.
+// Repeat returns the read position to the start of the file.
 //
-// Dipanggil pemilik berkas SESUDAH ia merotasi. Pemberitahuan eksplisit ini
-// perlu karena menebak rotasi dari size berkas TIDAK cukup: berkas yang
-// dipotong lalu ditulisi lagi sampai kebetulan seukuran position baca lama
-// terlihat persis seperti berkas yang tak berubah, dan baris di dalamnya
-// dilewati tanpa satu galat pun. Perbandingan size di Read() tetap ada
-// sebagai jaring kedua untuk pemotongan yang datang dari luar proses ini
-// (mis. seseorang menjalankan logrotate sendiri).
+// Called by the file's owner AFTER it rotates. This explicit notification is needed because
+// inferring rotation from file size is NOT enough: a file truncated and then written again
+// until it happens to match the old read position looks exactly like a file that never
+// changed, and the lines inside it are skipped without a single error. The size comparison
+// in Read() remains as a second net for truncation coming from outside this process (someone
+// running their own logrotate, say).
 func (e *Tail) Repeat() {
 	e.position = 0
 	e.sisa = nil
 }
 
-// Read menarik baris yang belum terbaca.
+// Read pulls the lines not yet read.
 //
-// BATAS YANG DINYATAKAN: Tail TIDAK aman dipakai dua goroutine sekaligus.
-// Pemakainya (UnitLog) sengaja menariknya dari SATU goroutine yang juga yang
-// merotasi — supaya "tarik sisa, rotasi, ulang position" jadi satu urutan yang
-// tak bisa disela, bukan tiga langkah yang saling berkejaran.
+// STATED LIMIT: Tail is NOT safe for two goroutines at once. Its user (UnitLog) deliberately
+// drives it from ONE goroutine, the same one that rotates — so that "drain the remainder,
+// rotate, reset the position" is a single uninterruptible sequence rather than three steps
+// racing each other.
 func (e *Tail) Read() []string {
 	st, err := os.Stat(e.path)
 	if err != nil {
@@ -77,8 +76,8 @@ func (e *Tail) Read() []string {
 
 	data := append(e.sisa, buf...)
 	bagian := bytes.Split(data, []byte("\n"))
-	// Potongan terakhir belum tentu baris utuh — ia ditahan sampai newline-nya
-	// datang, supaya baris tak terbelah dua di panel.
+	// The last chunk is not necessarily a whole line — it is held back until its newline
+	// arrives, so a line is never split in two in the panel.
 	e.sisa = bagian[len(bagian)-1]
 
 	out := make([]string, 0, len(bagian)-1)
@@ -88,7 +87,7 @@ func (e *Tail) Read() []string {
 	return out
 }
 
-// Running memancarkan baris baru sampai ctx dibatalkan.
+// Running emits new lines until ctx is cancelled.
 func (e *Tail) Running(ctx context.Context, jeda time.Duration, terima func(string)) {
 	t := time.NewTicker(jeda)
 	defer t.Stop()

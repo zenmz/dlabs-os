@@ -1,19 +1,18 @@
-// Package record mengurus keluaran unit: berkas log, rotasinya, dan penyiaran
-// baris baru ke viewer.
+// Package logbook handles unit output: the log files, their rotation, and broadcasting new
+// lines to viewers.
 //
-// KENAPA fd BERKAS, BUKAN PIPE. Supervisor biasanya memberi anaknya pipe
-// supaya bisa membaca keluarannya baris demi baris. Di sini tidak bisa: begitu
-// runner mati dan anaknya diadopsi kembali oleh runner berikutnya, pipe-nya
-// ikut mati bersama proses lama dan log unit itu senyap selamanya — tepat pada
-// keadaan yang paling perlu dibaca orang. Karena itu anak menulis langsung ke
-// fd berkas yang diwarisi (sama seperti StandardOutPath launchd), dan runner
-// membaca berkas itu dari luar.
+// WHY FILE DESCRIPTORS, NOT PIPES. A supervisor normally hands its child a pipe so it can
+// read the output line by line. That is not possible here: once the runner dies and its
+// child is adopted back by the next runner, the pipe dies with the old process and that
+// unit's log goes silent forever — at exactly the moment someone most needs to read it. So
+// the child writes straight into an inherited file descriptor (the same way launchd's
+// StandardOutPath does), and the runner reads that file from outside.
 //
-// BATAS YANG DINYATAKAN: konsekuensinya rotasi harus copy-truncate, dan
-// copy-truncate punya balapan yang tak bisa dihilangkan — baris yang ditulis
-// anak antara penyalinan dan pemotongan hilang. Yang dijamin di sini: isi lama
-// tersimpan di berkas .1 dan berkas utama tidak tumbuh tanpa batas. Yang TIDAK
-// dijamin: nol baris hilang saat rotasi.
+// STATED LIMIT: the consequence is that rotation must be copy-truncate, and copy-truncate
+// carries a race that cannot be removed — lines the child writes between the copy and the
+// truncate are lost. What is guaranteed here: the old content is kept in the .1 file and the
+// main file does not grow without bound. What is NOT guaranteed: zero lines lost on
+// rotation.
 package logbook
 
 import (
@@ -31,7 +30,7 @@ const (
 	Galat  Stream = "err"
 )
 
-// LogFile adalah satu berkas log milik satu aliran satu unit.
+// LogFile is one log file belonging to one stream of one unit.
 type LogFile struct {
 	mu   sync.Mutex
 	path string
@@ -51,8 +50,8 @@ func OpenLogFile(path string) (*LogFile, error) {
 
 func (b *LogFile) Path() string { return b.path }
 
-// File adalah fd yang diwariskan ke anak. Karena dibuka O_APPEND, penulisan
-// anak selalu jatuh di ujung berkas — termasuk sesudah berkasnya dipotong.
+// File is the descriptor inherited by the child. Because it is opened O_APPEND the child's
+// writes always land at the end of the file — including after the file has been truncated.
 func (b *LogFile) File() *os.File { return b.f }
 
 func (b *LogFile) Size() int64 {
@@ -63,22 +62,22 @@ func (b *LogFile) Size() int64 {
 	return st.Size()
 }
 
-// Rotate menggeser .1 -> .2 -> ... lalu menyalin isi berkas utama ke .1 dan
-// memotongnya. Mengembalikan false kalau tak ada yang dirotasi.
+// Rotate shifts .1 -> .2 -> ... then copies the main file's content into .1 and truncates
+// it. Returns false when nothing was rotated.
 func (b *LogFile) Rotate(simpan int) (bool, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	if simpan <= 0 {
-		// keep: 0 berarti "jangan simpan salinan" — berkasnya cukup dipotong.
+		// keep: 0 means "keep no copy" — truncating the file is enough.
 		if err := os.Truncate(b.path, 0); err != nil {
 			return false, err
 		}
 		return true, nil
 	}
 
-	// Yang paling tua dibuang lebih dulu; kalau tidak, penggeseran menimpanya
-	// satu per satu dan berkas terakhir tak pernah benar-benar hilang.
+	// The oldest is dropped first; otherwise the shift overwrites them one by one and the
+	// last file never actually disappears.
 	_ = os.Remove(fmt.Sprintf("%s.%d", b.path, simpan))
 	for i := simpan - 1; i >= 1; i-- {
 		lama := fmt.Sprintf("%s.%d", b.path, i)

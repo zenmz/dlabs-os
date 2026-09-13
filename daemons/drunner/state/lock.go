@@ -14,17 +14,16 @@ import (
 var ErrLocked = errors.New("drunnerd lain sedang berjalan")
 
 const (
-	// Detak dan UmurBasi memakai pola yang sama dengan daemons/dmigrasi:
-	// umur basi adalah KELIPATAN detak, bukan angka rounded yang kebetulan
-	// terlihat rapi — supaya "berapa detak boleh terlewat" bisa dijawab.
+	// Detak and UmurBasi follow the same pattern as daemons/dmigrasi: the stale age is a
+	// MULTIPLE of the heartbeat, not a round number that merely looks tidy — so that "how
+	// many beats may be missed" has an answer.
 	Detak    = 5 * time.Second
 	UmurBasi = 3 * Detak
 )
 
-// Lock memastikan hanya satu drunnerd yang mengawasi. Tanpanya, sebuah
-// `drunnerd serve` yang diketik tangan di samping instans launchd akan
-// menjalankan SALINAN KEDUA tiap unit: metricsd kedua failed bind 3030 dan
-// aichatd kedua merebut socket milik yang pertama.
+// Lock ensures only one drunnerd supervises. Without it a hand-typed `drunnerd serve`
+// alongside the launchd instance would start a SECOND COPY of every unit: the second
+// metricsd fails to bind 3030 and the second aichatd steals the first one's socket.
 type Lock struct {
 	store   *Store
 	pemilik string
@@ -34,16 +33,15 @@ type Lock struct {
 func identity() string {
 	host, _ := os.Hostname()
 	var n [8]byte
-	// Bagian ketiga sengaja nonce acak, bukan boot id: membaca boot id butuh
-	// asumsi platform yang berbeda antara macOS dan Linux, dan runner ini
-	// harus bisa dipindah.
+	// The third part is deliberately a random nonce rather than a boot id: reading a boot
+	// id needs platform assumptions that differ between macOS and Linux, and this runner has
+	// to stay portable.
 	_, _ = rand.Read(n[:])
 	return fmt.Sprintf("%s:%d:%s", host, os.Getpid(), hex.EncodeToString(n[:]))
 }
 
-// Get merebut kunci, atau mengembalikan ErrLocked kalau pemiliknya masih
-// ticking. Pemanggil KELUAR saat itu terjadi — tidak menunggu, supaya proses
-// tak menumpuk.
+// Get seizes the lock, or returns ErrLocked while its owner is still beating. The caller
+// EXITS when that happens — it does not wait, so processes do not pile up.
 func Get(s *Store) (*Lock, error) {
 	aku := identity()
 	sekarang := time.Now().Unix()
@@ -64,8 +62,8 @@ func Get(s *Store) (*Lock, error) {
 		if sekarang-detak < int64(UmurBasi.Seconds()) {
 			return nil, fmt.Errorf("%w: dipegang %s (detak %ds lalu)", ErrLocked, *pemilik, sekarang-detak)
 		}
-		// Pengambilalihan senyap membuat "kenapa unit ini restart" jadi
-		// pertanyaan tanpa jejak.
+		// A silent take-over turns "why did this unit restart" into a question with no
+		// trail to follow.
 		log.Printf("kunci basi milik %s diambil alih (detak terakhir %ds lalu)", *pemilik, sekarang-detak)
 	}
 
@@ -90,9 +88,9 @@ func (k *Lock) ticking(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			// Berpagar pemilik: kalau kunci sudah direbut orang lain, kita
-			// BERHENTI dan mengatakannya — memperpanjang kunci yang bukan
-			// milik kita membuat dua runner sama-sama merasa berhak.
+			// Owner-fenced: if the lock has been seized by someone else we STOP and say
+			// so — extending a lock that is not ours leaves two runners both believing
+			// they are entitled.
 			res, err := k.store.db.Exec(
 				`UPDATE kunci SET detak_pada = ? WHERE id = 1 AND pemilik = ?`,
 				time.Now().Unix(), k.pemilik)
@@ -113,7 +111,6 @@ func (k *Lock) Release() {
 		return
 	}
 	k.batal()
-	// Pagar pemilik yang sama: pemilik lama tak boleh mengosongkan kunci
-	// pemilik baru.
+	// The same owner fence: a former owner must not clear the new owner's lock.
 	_, _ = k.store.db.Exec(`UPDATE kunci SET pemilik = NULL WHERE id = 1 AND pemilik = ?`, k.pemilik)
 }

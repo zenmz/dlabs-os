@@ -1,9 +1,8 @@
-// drunnerd — satu runner untuk semua proses DLabsOS.
+// drunnerd — one runner for every DLabsOS process.
 //
-// Ia menemukan sendiri apa yang bisa dijalankan (manifest core, plugin, widget,
-// dan direktori units.d), menjalankannya, mengawasinya, dan menyajikan
-// keadaannya lewat HTTP. Tujuannya menyisakan SATU plist launchd di mesin ini,
-// menggantikan satu plist per daemon.
+// It discovers for itself what can be run (core, plugin and widget manifests, plus the
+// units.d directories), runs it, watches it, and serves its state over HTTP. The point is
+// to leave exactly ONE launchd plist on this machine instead of one plist per daemon.
 package main
 
 import (
@@ -74,7 +73,7 @@ func failed(f string, a ...any) int {
 	return exitError
 }
 
-// --- flag yang dipakai bersama ---
+// --- flags shared by every subcommand ---
 
 type common struct {
 	akar       *string
@@ -107,9 +106,9 @@ func commonFlags(fs *flag.FlagSet) *common {
 	}
 	u.runtimeDir = fs.String("runtime-dir", os.Getenv("DRUNNER_RUNTIME_DIR"),
 		"direktori state & token (bawaan: {ROOT}/storage/daemons/drunner)")
-	// Ada supaya skrip pembuktian bisa menguji kaidah "jangan jalankan unit yang
-	// masih dipegang launchd" tanpa menyentuh ~/Library/LaunchAgents mesin ini —
-	// di sana ada plist daemon yang benar-benar hidup.
+	// Exists so the proof scripts can exercise the "do not run a unit still held by
+	// launchd" rule without touching this machine's ~/Library/LaunchAgents — that folder
+	// holds plists for daemons that are genuinely live.
 	u.dirPlist = fs.String("launch-agents-dir", os.Getenv("DRUNNER_LAUNCH_AGENTS_DIR"),
 		"direktori plist launchd (bawaan: ~/Library/LaunchAgents)")
 	return u

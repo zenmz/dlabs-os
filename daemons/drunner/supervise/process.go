@@ -7,13 +7,13 @@ import (
 	"time"
 )
 
-// StartTime menerjemahkan keluaran `ps -o lstart=` jadi clock.
+// StartTime turns `ps -o lstart=` output into a time.
 //
-// Dipakai saat mengadopsi: tanpa ia, uptime unit yang diadopsi dihitung sejak
-// DIADOPSI, bukan sejak prosesnya menyala — dan angka itu berbohong tepat pada
-// keadaan yang paling perlu dibaca orang ("sudah berapa lama daemon ini hidup
-// tanpa gangguan?"). Kalau formatnya tak terbaca, pemanggil memakai clock
-// sekarang: uptime yang terlalu kecil lebih jujur daripada clock karangan.
+// Used when adopting: without it an adopted unit's uptime counts from when it was ADOPTED
+// rather than from when the process started — and that number lies at exactly the moment
+// someone most needs to read it ("how long has this daemon been up undisturbed?"). When the
+// format cannot be read the caller falls back to now: an uptime that is too small is more
+// honest than an invented one.
 func StartTime(lstart string) (time.Time, bool) {
 	for _, format := range []string{"Mon Jan _2 15:04:05 2006", "Mon Jan 2 15:04:05 2006"} {
 		if t, err := time.ParseInLocation(format, strings.TrimSpace(lstart), time.Local); err == nil {
@@ -28,13 +28,12 @@ func ArgvFingerprint(perintah string) string {
 	return hex.EncodeToString(h[:])[:16]
 }
 
-// IsOurs menjawab apakah PID yang tercatat benar-benar proses yang dulu kita
-// jalankan.
+// IsOurs answers whether the recorded PID really is the process we once started.
 //
-// Tiga hal diperiksa, dan ketiganya perlu: PID saja tak cukup karena nomor PID
-// didaur ulang sistem, dan proses lain yang kebetulan mewarisi nomor itu akan
-// kita adopsi lalu kita bunuh. Waktu start memisahkan daur ulang; baris
-// perintah memisahkan proses yang kebetulan lahir pada detik yang sama.
+// Three things are checked and all three are needed: the PID alone is not enough because
+// the system recycles PID numbers, and another process that happens to inherit that number
+// would be adopted and then killed by us. Start time separates the recycling; the command
+// line separates processes that happen to be born in the same second.
 func IsOurs(pid int, mulaiTercatat, argvTercatat string) bool {
 	if !Alive(pid) {
 		return false

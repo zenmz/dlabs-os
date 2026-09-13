@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// Token menyalin persis DaemonManager::tokens() di PHP. Nilainya bergantung
-// slug, jadi dua unit dari satu manifest (blok `daemon` + entri `daemons[]`)
-// memakai SOURCE dan RUNTIME yang berbeda.
+// Token mirrors DaemonManager::tokens() in PHP exactly. The values depend on the slug, so
+// two units from one manifest (the `daemon` block plus a `daemons[]` entry) get different
+// SOURCE and RUNTIME.
 func Token(akar, pathManifest, slug string) map[string]string {
 	return map[string]string{
 		"{ROOT}":    akar,
@@ -19,18 +19,18 @@ func Token(akar, pathManifest, slug string) map[string]string {
 	}
 }
 
-// DaemonSource menentukan {SOURCE} dari LETAK manifest, bukan dari slug —
-// source daemon milik paket tinggal di dalam folder paketnya sendiri.
+// DaemonSource derives {SOURCE} from WHERE the manifest sits, not from the slug — a
+// package's daemon source lives inside the package's own folder.
 //
-// Pasangannya di PHP: DaemonManager::sourceFor(). Ketiga cabangnya harus tetap
-// sama: di mesin tanpa drunnerd, plist yang dirender PHP-lah yang menjalankan
-// daemon, dan cabang yang menyimpang cuma terasa di mesin yang tak dipakai.
+// Counterpart in PHP: DaemonManager::sourceFor(). All three branches must stay identical:
+// on a machine without drunnerd it is the plist PHP renders that runs the daemon, and a
+// branch that drifts is only felt on the machine nobody is using.
 func DaemonSource(akar, pathManifest, slug string) string {
 	dir := filepath.Dir(pathManifest)
 
 	switch filepath.Dir(dir) {
 	case filepath.Join(akar, "daemons"):
-		return dir // daemon core: folder manifestnya sendiri
+		return dir // core daemon: the manifest's own folder
 	case filepath.Join(akar, "plugins"), filepath.Join(akar, "widgets"):
 		return filepath.Join(dir, "daemon", slug)
 	default:
@@ -46,8 +46,8 @@ func Home() string {
 	return h
 }
 
-// substitute meniru strtr() PHP: satu lintasan, TIDAK rekursif (hasil substitusi tak
-// disubstitusi ulang), dan token yang tak dikenal dibiarkan apa adanya.
+// substitute mimics PHP strtr(): a single pass, NOT recursive (a substitution result is
+// never substituted again), and unknown tokens are left exactly as they are.
 func substitute(s string, tok map[string]string) string {
 	pasangan := make([]string, 0, len(tok)*2)
 	for k, v := range tok {
@@ -56,14 +56,13 @@ func substitute(s string, tok map[string]string) string {
 	return strings.NewReplacer(pasangan...).Replace(s)
 }
 
-// BuildPath menyusun PATH untuk menjalankan perintah build, menyalin
+// BuildPath assembles the PATH used to run build commands, mirroring
 // DaemonManager::buildPath().
 //
-// Node dipilih dengan mengambil entri TERAKHIR hasil glob yang tersortir —
-// yakni terakhir secara ALFABETIS, bukan versi semver tertinggi (v9 > v10 di
-// urutan alfabetis). Itu perilaku PHP-nya, dan disalin apa adanya supaya build
-// di sini memakai toolchain yang sama dengan build lewat `daemon:sync`;
-// memperbaikinya di satu sisi saja membuat dua jalur build memakai node berbeda.
+// Node is picked by taking the LAST entry of the sorted glob — last ALPHABETICALLY, not the
+// highest semver (v9 sorts after v10). That is the PHP behaviour, copied as-is so a build
+// here uses the same toolchain as a build through `daemon:sync`; fixing it on one side only
+// would leave the two build paths on different node versions.
 func BuildPath() string {
 	home := Home()
 	var bagian []string
@@ -89,9 +88,9 @@ func BuildPath() string {
 	return strings.Join(bagian, string(os.PathListSeparator))
 }
 
-// RepoRoot menentukan akar repo dari path executable, dengan naik sampai
-// menemukan penanda yang hanya ada di akar. Dipakai sebagai bawaan supaya
-// runner yang dijalankan launchd tak bergantung pada cwd.
+// RepoRoot derives the repo root from the executable path by walking up until it finds the
+// markers that only exist at the root. Used as the default so a runner started by launchd
+// does not depend on cwd.
 func RepoRoot(mulai string) (string, bool) {
 	d := mulai
 	for i := 0; i < 12; i++ {

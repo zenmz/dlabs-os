@@ -11,25 +11,20 @@ import (
 	"drunnerd/unit"
 )
 
-// Stamp meringkas SELURUH hasil discovery jadi satu string, supaya pemindai bisa
-// menjawab "ada yang berubah?" tanpa menyentuh satu proses pun.
+// Stamp reduces the WHOLE discovery result to one string, so the scanner can answer "has
+// anything changed?" without touching a single process.
 //
-// Ia sengaja LEBIH LUAS dari Unit.Fingerprint(). Fingerprint hanya memuat hal yang menuntut
-// proses dijalankan ulang (argv, cwd, env); cap juga memuat kebijakan restart,
-// health, rotasi log, requires, port, dan socket. Sebabnya: mengubah
-// health.failures memang tidak boleh merestart apa pun, tapi perubahan itu tetap
-// harus TERPASANG. Pemindai yang membandingkan sidik saja tak akan pernah
-// memanggil Load untuk perubahan semacam itu, dan nilai barunya tak pernah
-// berlaku sampai ada yang merestart runner dengan tangan — tanpa satu galat pun.
-//
-// Stamp tidak memuat clock-ubah berkas. Menyimpan ulang manifest tanpa mengubah
-// isinya tak boleh menggerakkan apa pun.
+// It is deliberately BROADER than Unit.Fingerprint(). The fingerprint carries only what
+// demands a process be restarted (argv, cwd, env); the stamp also carries restart policy,
+// health, log rotation, requires, port and socket. The reason: changing health.failures must
+// indeed restart nothing, but the change still has to be INSTALLED. A scanner comparing
+// fingerprints alone would never call Load for such a change, and the new value would never
+// take effect until someone restarted the runner by hand — without a single error.
 func Stamp(h Result) string {
 	hs := sha256.New()
-	// Unit sudah diurutkan menurut slug oleh Discover, tapi cap tak boleh
-	// bergantung pada janji pemanggil: cap yang goyah oleh urutan membuat tiap
-	// tick terlihat seperti perubahan, dan runner memasang ulang segalanya
-	// berulang-ulang.
+	// Discover already sorts units by slug, but the stamp must not rely on a caller's
+	// promise: a stamp that wobbles with ordering makes every tick look like a change, and
+	// the runner reinstalls everything over and over.
 	for _, u := range slugOrder(h.Unit) {
 		fmt.Fprintf(hs, "slug=%s asal=%s manifest=%s\n", u.Slug, u.Origin, u.PathManifest)
 		fmt.Fprintf(hs, "sidik=%s rusak=%s\n", u.Fingerprint(), u.Broken)
@@ -47,8 +42,8 @@ func policyStamp(u unit.Unit) string {
 	fmt.Fprintf(h, "log=%d/%d\n", u.Log.UkuranMaks, u.Log.Simpan)
 	fmt.Fprintf(h, "port=%d socket=%s\n", u.Port, u.Socket)
 	fmt.Fprintf(h, "build=%q ready=%s\n", u.Build, u.Ready)
-	// Butuh berpengaruh pada urutan start, jadi perubahannya harus terbaca.
-	// Urutannya bermakna di sini (ia daftar, bukan himpunan) dan tidak disortir.
+	// Requires affects start order, so a change to it has to be visible. The order is
+	// meaningful here (it is a list, not a set) and is not sorted.
 	fmt.Fprintf(h, "butuh=%q\n", u.Butuh)
 	if u.Health == nil {
 		fmt.Fprint(h, "sehat=-\n")
@@ -62,9 +57,9 @@ func policyStamp(u unit.Unit) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// scheduleStamp memakai bentuk terbaca jadwal, bukan peta mentahnya. Peta Go tak
-// berurutan, dan %v atasnya menghasilkan string yang berbeda antar-iterasi —
-// cap yang memuatnya berubah tiap tick tanpa ada yang menyunting apa pun.
+// scheduleStamp uses the schedule's readable form rather than its raw map. Go maps are
+// unordered, and %v over one yields a different string between iterations — a stamp carrying
+// that would change every tick without anyone editing a thing.
 func scheduleStamp(j *schedule.Schedule) string {
 	if j == nil {
 		return "-"
@@ -72,8 +67,8 @@ func scheduleStamp(j *schedule.Schedule) string {
 	return j.String()
 }
 
-// slugOrder mengembalikan salinan yang terurut — cap tak boleh bergantung pada
-// janji pemanggil bahwa masukannya sudah rapi.
+// slugOrder returns a sorted copy — the stamp must not rely on the caller's promise that
+// its input already arrived tidy.
 func slugOrder(u []unit.Unit) []unit.Unit {
 	out := append([]unit.Unit(nil), u...)
 	sort.SliceStable(out, func(i, j int) bool {

@@ -15,10 +15,10 @@ import (
 
 var portPattern = regexp.MustCompile(`:(\d{2,5})\b`)
 
-// cmdDoctor memeriksa manifest tanpa menjalankan apa pun.
+// cmdDoctor inspects the manifests without running anything.
 //
-// Ia sengaja read-only dan bisa dijalankan saat runner mati: gunanya menjawab
-// "apakah yang tertulis masuk akal", bukan "apakah yang berjalan sehat".
+// It is deliberately read-only and works while the runner is down: its job is to answer
+// "does what is written make sense", not "is what is running healthy".
 func cmdDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	u := commonFlags(fs)
@@ -66,13 +66,13 @@ func cmdDoctor(args []string) int {
 		fmt.Println()
 	}
 
-	// Tabrakan port dibaca dari field "port" yang dideklarasikan kalau ada, dan
-	// baru jatuh ke dugaan-dari-argv kalau tidak.
+	// Port collisions are read from the declared "port" field when there is one, and only
+	// fall back to guessing-from-argv when there is not.
 	//
-	// Bedanya bukan kosmetik. Dugaan dari argv menyapu tiap angka dua sampai
-	// lima digit yang mengikuti titik dua — termasuk yang bukan port sama
-	// sekali. Deklarasi menjawab pertanyaan yang benar, dan sejak {PORT} bisa
-	// dipakai di argv, deklarasi itu juga yang benar-benar menjalankan daemonnya.
+	// The difference is not cosmetic. Guessing from argv sweeps up every two- to five-digit
+	// number following a colon — including ones that are not ports at all. The declaration
+	// answers the right question, and since {PORT} can be used in argv, that declaration is
+	// also what actually runs the daemon.
 	pemilik := map[string][]string{}
 	tebakan := map[string]bool{}
 	for _, x := range hasil.Valid() {
@@ -97,9 +97,9 @@ func cmdDoctor(args []string) int {
 		if len(uniq) > 1 {
 			tanda := ""
 			if tebakan[port] {
-				// Dinyatakan per baris, bukan sekali di judul: satu bentrokan
-				// bisa melibatkan unit yang mendeklarasikan portnya dan unit
-				// yang portnya ditebak, dan keduanya tak sama kuat.
+				// Stated per line rather than once in the heading: one collision can
+				// involve a unit that declares its port and a unit whose port was
+				// guessed, and the two do not carry equal weight.
 				tanda = " (sebagian DUGAAN dari argv)"
 			}
 			bentrok = append(bentrok, fmt.Sprintf("  port %s: %s%s", port, strings.Join(uniq, ", "), tanda))
@@ -113,8 +113,8 @@ func cmdDoctor(args []string) int {
 		masalah++
 	}
 
-	// Socket dibaca hanya dari deklarasi. Menebaknya dari argv berarti menyapu
-	// tiap path yang berakhiran .sock, termasuk yang cuma dibaca, bukan dibuka.
+	// Sockets are read from the declaration only. Guessing from argv would sweep up every
+	// path ending in .sock, including ones that are merely read rather than bound.
 	pemilikSock := map[string][]string{}
 	for _, x := range hasil.Valid() {
 		if x.Socket != "" {

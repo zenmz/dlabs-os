@@ -13,12 +13,11 @@ import (
 	"drunnerd/supervise"
 )
 
-// cmdTakeOver memindahkan satu unit dari launchd ke runner.
+// cmdTakeOver moves one unit from launchd to the runner.
 //
-// Perpindahan dilakukan SATU UNIT PADA SATU WAKTU dan bisa dibatalkan, bukan
-// sekali tukar untuk tujuh daemon: selama masa transisi, unit yang belum
-// diambil alih masih dijalankan plist-nya sendiri, dan menjalankan salinan
-// kedua berarti dua metricsd berebut port 3030.
+// The move happens ONE UNIT AT A TIME and is reversible, not one swap for seven daemons:
+// during the transition a unit not yet taken over is still run by its own plist, and
+// starting a second copy means two metricsd fighting over port 3030.
 func cmdTakeOver(args []string) int {
 	fs := flag.NewFlagSet("ambil-alih", flag.ContinueOnError)
 	u := commonFlags(fs)
@@ -65,8 +64,8 @@ func cmdTakeOver(args []string) int {
 	}
 
 	if adaPlist {
-		// bootout dibiarkan failed: job yang memang sudah tak ter-load
-		// mengembalikan galat, dan itu bukan kegagalan pengambilalihan.
+		// bootout is allowed to fail: a job that is genuinely not loaded returns an error,
+		// and that is not a failed take-over.
 		runLaunchctl("bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), label))
 		if err := os.Remove(plist); err != nil && !os.IsNotExist(err) {
 			return failed("hapus plist: %v", err)

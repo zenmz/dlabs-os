@@ -7,9 +7,9 @@ import (
 	"drunnerd/unit"
 )
 
-// BATAS YANG DINYATAKAN: yang diuji urutan MEMULAI, bukan kesiapan. Tak satu
-// pun uji di sini menjanjikan pendahulu sudah siap melayani saat penerusnya
-// menyala — itu urusan health check, dan sengaja dipisah.
+// STATED LIMIT: what is tested is STARTING order, not readiness. Not one test here
+// promises a prerequisite is ready to serve by the time its dependant starts — that is the
+// health check's job, and the separation is deliberate.
 
 func unitWith(slug string, butuh ...string) unit.Unit {
 	return unit.Unit{Slug: slug, Butuh: butuh}
@@ -25,9 +25,8 @@ func position(urut []string, slug string) int {
 }
 
 func TestPrerequisitesAlwaysComeFirst(t *testing.T) {
-	// Slug sengaja dipilih supaya urutan yang benar BUKAN urutan abjad dan
-	// BUKAN urutan pendaftaran — hasil yang benar tak boleh bisa lahir dari
-	// kebetulan.
+	// The slugs are chosen so the correct order is NEITHER alphabetical NOR registration
+	// order — a correct result must not be able to arise by coincidence.
 	daftar := []unit.Unit{
 		unitWith("zebra"),
 		unitWith("alfa", "zebra"),
@@ -46,9 +45,9 @@ func TestPrerequisitesAlwaysComeFirst(t *testing.T) {
 }
 
 func TestOrderStableAcrossCalls(t *testing.T) {
-	// Peta Go tak berurutan. Order yang ikut iterasi peta membuat tiap reload
-	// menyalakan unit dalam urutan berbeda — dan bug yang lahir darinya cuma
-	// muncul sesekali.
+	// Go maps are unordered. An Order that follows map iteration starts units in a
+	// different sequence on every reload — and the bugs born from that surface only now
+	// and then.
 	daftar := []unit.Unit{unitWith("a"), unitWith("b"), unitWith("c"), unitWith("d", "a", "b")}
 	pertama, _, err := Order(daftar)
 	if err != nil {
@@ -63,8 +62,8 @@ func TestOrderStableAcrossCalls(t *testing.T) {
 }
 
 func TestCycleRejectedAndItsPathNamed(t *testing.T) {
-	// "ada lingkaran" tanpa jalurnya memaksa yang membacanya menelusuri sendiri
-	// seluruh manifest.
+	// "there is a cycle" without naming its path forces whoever reads it to walk every
+	// manifest by hand.
 	_, _, err := Order([]unit.Unit{
 		unitWith("a", "b"),
 		unitWith("b", "c"),
@@ -84,9 +83,9 @@ func TestCycleRejectedAndItsPathNamed(t *testing.T) {
 }
 
 func TestDependencyOnUnknownUnitReportedNotFatal(t *testing.T) {
-	// Paket bisa dicopot sementara paket lain masih menyebutnya. Menggagalkan
-	// seluruh runner karenanya berarti satu uninstall menjatuhkan segalanya;
-	// mendiamkannya berarti urutan yang tak dijamin terbaca seperti dijamin.
+	// A package can be uninstalled while another still names it. Failing the whole runner
+	// over that means one uninstall takes everything down; staying silent about it means an
+	// order that is not guaranteed reads as though it were.
 	urut, hilang, err := Order([]unit.Unit{unitWith("a", "hantu"), unitWith("b")})
 	if err != nil {
 		t.Fatalf("Order failed padahal cuma dependensi hilang: %v", err)

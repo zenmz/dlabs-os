@@ -1,11 +1,10 @@
-// Package urut menyusun urutan start dari `requires`.
+// Package ordering derives start order from `requires`.
 //
-// BATAS YANG DINYATAKAN: urutan di sini adalah urutan MEMULAI, bukan jaminan
-// kesiapan. `requires` menjamin B disuruh running setelah A disuruh running; ia
-// tidak menjamin A sudah siap melayani saat B menyala. Yang menjamin kesiapan
-// adalah health check A, dan itu sengaja dipisah: unit yang menunggu
-// kesiapan pendahulunya tanpa batas akan menggantung selamanya kalau
-// pendahulunya memang tak pernah sehat.
+// STATED LIMIT: the order here is STARTING order, not a readiness guarantee. `requires`
+// guarantees B is told to start after A is told to start; it does not guarantee A is ready
+// to serve by the time B comes up. Readiness is guaranteed by A's health check, and the
+// separation is deliberate: a unit that waits without bound on its prerequisite's readiness
+// hangs forever when that prerequisite never becomes healthy.
 package ordering
 
 import (
@@ -16,13 +15,12 @@ import (
 	"drunnerd/unit"
 )
 
-// Order mengembalikan slug dalam urutan aman untuk dimulai. Menghentikan
-// dilakukan dalam urutan terbalik.
+// Order returns the slugs in an order safe to start in. Stopping happens in reverse.
 //
-// Dependensi ke unit yang tidak ada BUKAN galat: paket bisa dicopot sementara
-// paket lain masih menyebutnya. Ia dilaporkan lewat `hilang` supaya pemanggil
-// bisa mencetaknya — diabaikan diam-diam akan terbaca sebagai "urutannya sudah
-// dijamin" atas jaminan yang tak pernah ada.
+// A dependency on a unit that does not exist is NOT an error: a package can be uninstalled
+// while another still names it. It is reported through `hilang` so the caller can print it
+// — silently ignoring it would read as "the order is guaranteed" on a guarantee that never
+// existed.
 func Order(unit []unit.Unit) (urut []string, hilang map[string][]string, err error) {
 	ada := map[string]bool{}
 	butuh := map[string][]string{}
@@ -59,8 +57,8 @@ func Order(unit []unit.Unit) (urut []string, hilang map[string][]string, err err
 		case selesai:
 			return nil
 		case dikunjungi:
-			// Siklusnya DISEBUT, bukan cuma "ada lingkaran": tanpa jalurnya,
-			// yang membacanya harus menelusuri sendiri seluruh manifest.
+			// The cycle is NAMED, not merely "there is a cycle": without its path,
+			// whoever reads it has to walk every manifest by hand.
 			mulai := 0
 			for i, j := range jalur {
 				if j == s {
@@ -96,7 +94,7 @@ func Order(unit []unit.Unit) (urut []string, hilang map[string][]string, err err
 	return urut, hilang, nil
 }
 
-// Reverse mengembalikan salinan terbalik — urutan menghentikan.
+// Reverse returns a reversed copy — the stopping order.
 func Reverse(s []string) []string {
 	out := make([]string, len(s))
 	for i, v := range s {

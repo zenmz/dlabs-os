@@ -7,41 +7,39 @@ import (
 	"syscall"
 )
 
-// DesiredFileLimit adalah jumlah deskriptor berkas yang diminta runner
-// untuk dirinya sendiri, dan karena itu untuk seluruh anaknya.
+// DesiredFileLimit is the number of file descriptors the runner asks for itself, and
+// therefore for every one of its children.
 //
-// Angkanya bukan tebakan longgar: `kern.maxfilesperproc` di macOS 10240, jadi
-// meminta lebih hanya menghasilkan penolakan. Yang penting bukan nilai persisnya
-// melainkan bahwa ia jauh di atas 256.
+// The number is not a loose guess: `kern.maxfilesperproc` on macOS is 10240, so asking for
+// more only earns a refusal. What matters is not the exact value but that it sits far
+// above 256.
 const DesiredFileLimit uint64 = 10240
 
-// FileLimitApplies menandai apakah platform ini punya batas deskriptor per proses.
+// FileLimitApplies marks whether this platform has a per-process descriptor limit at all.
 const FileLimitApplies = true
 
-// RaiseFileLimit menaikkan RLIMIT_NOFILE runner, dan mengembalikan batas
-// lunak sebelum & sesudahnya.
+// RaiseFileLimit raises the runner's RLIMIT_NOFILE and returns the soft limit before and
+// after.
 //
-// Ia lahir dari p2pd yang mati berulang saat direstart, dengan errno 24 —
-// EMFILE, batas PER PROSES, bukan kuota mesin. Runner menyerah dengan vonis
-// `crashloop`, satu kata yang menunjuk ke kode daemonnya dan bukan ke jatah
-// deskriptor yang menampungnya.
+// It was born from p2pd dying over and over on restart with errno 24 — EMFILE, a PER
+// PROCESS limit, not a machine-wide quota. The runner gave up with the verdict `crashloop`,
+// one word that points at the daemon's code and not at the descriptor budget holding it.
 //
-// Yang terbukti: p2pd yang sama, dijalankan tangan, mati pada `ulimit -n 256`
-// dengan galat itu dan hidup pada 10240 — di keadaan tenang ia memakai ~190
-// deskriptor, jadi yang membunuhnya lonjakan saat menyala (contact-sync ke
-// seluruh peer sekaligus), dan 190 pun sudah terlalu dekat ke 256.
+// What was proven: that same p2pd, run by hand, died under `ulimit -n 256` with that error
+// and lived under 10240 — at rest it uses ~190 descriptors, so what killed it was the spike
+// on startup (contact-sync to every peer at once), and even 190 sits far too close to 256.
 //
-// Yang TIDAK terbukti, dan karena itu tak boleh ditulis sebagai sebab: dari mana
-// angka 256 itu datang. Sesudahnya runner selalu menyala dengan batas lunak
-// 10240 — lewat `kickstart` maupun `bootout`+`bootstrap` — sehingga fungsi ini
-// jadi no-op di mesin ini, dan keadaan yang membunuh p2pd tak bisa diulang.
-// `launchctl limit maxfiles` melaporkan 256 tapi jelas bukan itu yang berlaku.
+// What was NOT proven, and therefore must not be written down as the cause: where that 256
+// came from. Ever since, the runner has always started with a soft limit of 10240 — via
+// `kickstart` as well as `bootout`+`bootstrap` — so this function is a no-op on this
+// machine, and the condition that killed p2pd cannot be reproduced. `launchctl limit
+// maxfiles` reports 256, but that is plainly not what applies.
 //
-// Karena itu nilai fungsi ini terletak pada dua hal yang tetap berlaku entah
-// sebabnya apa: ia mengangkat plafon di mesin yang memang memberi jatah sempit,
-// dan ia MENCETAK plafon yang berlaku. Batas yang tak pernah disebut tak bisa
-// dibedakan dari batas yang kebetulan cukup — dan itulah yang membuat kejadian
-// pertama menghabiskan clock pada tersangka yang salah.
+// The value of this function therefore rests on two things that hold whatever the cause: it
+// lifts the ceiling on a machine that really does hand out a narrow budget, and it PRINTS
+// the ceiling in force. A limit nobody ever states cannot be told apart from a limit that
+// merely happened to suffice — and that is what made the first incident spend its time on
+// the wrong suspect.
 func RaiseFileLimit() (lama, baru uint64, err error) {
 	var r syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &r); err != nil {
@@ -50,9 +48,8 @@ func RaiseFileLimit() (lama, baru uint64, err error) {
 	lama = r.Cur
 
 	target := DesiredFileLimit
-	// Batas keras yang lebih rendah menang. Meminta di atasnya membuat
-	// Setrlimit failed seluruhnya, jadi batas lunak yang sebetulnya masih bisa
-	// dinaikkan malah tak jadi naik sama sekali.
+	// A lower hard limit wins. Asking above it makes Setrlimit fail outright, so a soft
+	// limit that could genuinely have been raised ends up not raised at all.
 	if r.Max < target {
 		target = r.Max
 	}
@@ -65,9 +62,8 @@ func RaiseFileLimit() (lama, baru uint64, err error) {
 		return lama, lama, fmt.Errorf("naikkan RLIMIT_NOFILE ke %d: %w", target, err)
 	}
 
-	// Dibaca ULANG, bukan diasumsikan dari nilai yang barusan ditulis: kernel
-	// boleh memberi kurang dari yang diminta, dan angka yang dilaporkan harus
-	// angka yang berlaku.
+	// Read BACK, not assumed from the value just written: the kernel may grant less than
+	// asked, and the number reported has to be the number in force.
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &r); err != nil {
 		return lama, lama, fmt.Errorf("baca ulang RLIMIT_NOFILE: %w", err)
 	}
