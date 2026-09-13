@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Process;
 use Tests\TestCase;
 
 /*
@@ -109,7 +110,7 @@ function homeTes(): string
  */
 function jalankanDiFolder(string $dir, string $perintah): string
 {
-    $hasil = Illuminate\Support\Facades\Process::path($dir)->run($perintah);
+    $hasil = Process::path($dir)->run($perintah);
 
     return $hasil->output().$hasil->errorOutput();
 }

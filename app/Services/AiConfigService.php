@@ -10,6 +10,7 @@ class AiConfigService
     public const PROVIDERS = ['claude', 'codex'];
 
     private array $binaryCache = [];
+
     private ?array $configCache = null;
 
     public function get(): array
@@ -72,7 +73,7 @@ class AiConfigService
 
     public function binaryPath(string $provider): ?string
     {
-        $cacheKey = 'resolved_' . $provider;
+        $cacheKey = 'resolved_'.$provider;
         if (array_key_exists($cacheKey, $this->binaryCache)) {
             return $this->binaryCache[$cacheKey];
         }
@@ -121,7 +122,7 @@ class AiConfigService
         $normalized = [];
 
         foreach ($endpoints as $endpoint) {
-            if (!is_array($endpoint)) {
+            if (! is_array($endpoint)) {
                 continue;
             }
 
@@ -146,8 +147,8 @@ class AiConfigService
     public function normalizeModels(array $models): array
     {
         return array_values(array_unique(array_filter(
-            array_map(fn($model) => trim((string) $model), $models),
-            fn(string $model) => $model !== ''
+            array_map(fn ($model) => trim((string) $model), $models),
+            fn (string $model) => $model !== ''
         )));
     }
 
@@ -182,7 +183,7 @@ class AiConfigService
 
         foreach ($this->searchDirs() as $dir) {
             foreach ($this->binaryNames($binary) as $name) {
-                $candidate = $dir . '/' . $name;
+                $candidate = $dir.'/'.$name;
                 if ($this->isRunnable($candidate)) {
                     return $this->binaryCache[$binary] = $candidate;
                 }
@@ -199,7 +200,7 @@ class AiConfigService
     private function binaryNames(string $binary): array
     {
         return PHP_OS_FAMILY === 'Windows'
-            ? [$binary . '.exe', $binary . '.cmd', $binary . '.bat', $binary]
+            ? [$binary.'.exe', $binary.'.cmd', $binary.'.bat', $binary]
             : [$binary];
     }
 
@@ -243,26 +244,26 @@ class AiConfigService
 
             return array_values(array_filter([
                 // Installer resmi Claude Code menaruh claude.exe di sini.
-                $home . '/.local/bin',
+                $home.'/.local/bin',
                 // npm -g menaruh shim .cmd di sini.
-                $appData !== '' ? $appData . '/npm' : '',
-                $home . '/.volta/bin',
-                $home . '/.bun/bin',
-                $localAppData !== '' ? $localAppData . '/Programs/claude' : '',
+                $appData !== '' ? $appData.'/npm' : '',
+                $home.'/.volta/bin',
+                $home.'/.bun/bin',
+                $localAppData !== '' ? $localAppData.'/Programs/claude' : '',
             ]));
         }
 
         $dirs = [
             '/opt/homebrew/bin',
             '/usr/local/bin',
-            $home . '/.local/bin',
-            $home . '/.volta/bin',
-            $home . '/.bun/bin',
-            $home . '/.asdf/shims',
-            $home . '/.fnm/aliases/default/bin',
+            $home.'/.local/bin',
+            $home.'/.volta/bin',
+            $home.'/.bun/bin',
+            $home.'/.asdf/shims',
+            $home.'/.fnm/aliases/default/bin',
         ];
 
-        foreach (glob($home . '/.nvm/versions/node/*/bin', GLOB_ONLYDIR) ?: [] as $nvmBin) {
+        foreach (glob($home.'/.nvm/versions/node/*/bin', GLOB_ONLYDIR) ?: [] as $nvmBin) {
             $dirs[] = $nvmBin;
         }
 
@@ -276,7 +277,7 @@ class AiConfigService
 
         foreach ($this->candidateDirs() as $dir) {
             foreach ($this->binaryNames($binary) as $name) {
-                $paths[] = $dir . '/' . $name;
+                $paths[] = $dir.'/'.$name;
             }
         }
 
@@ -310,7 +311,7 @@ class AiConfigService
     private function detectCodexDefaultModel(): string
     {
         $path = $this->homePath('.codex/config.toml');
-        if (!is_file($path)) {
+        if (! is_file($path)) {
             return '';
         }
 
@@ -348,6 +349,6 @@ class AiConfigService
 
     private function homePath(string $relative): string
     {
-        return rtrim($this->homeDir(), '/\\') . '/' . ltrim($relative, '/');
+        return rtrim($this->homeDir(), '/\\').'/'.ltrim($relative, '/');
     }
 }

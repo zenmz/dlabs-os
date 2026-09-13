@@ -16,7 +16,7 @@ class DatabaseService
     {
         $engine = $this->normalizeEngine($engine ?: $project->db_engine);
         $dbName = $this->sanitize($project->slug ?: $project->name);
-        $dbUser = $dbName . '_usr';
+        $dbUser = $dbName.'_usr';
         $password = Str::random(16);
 
         if ($engine === 'pgsql') {
@@ -28,11 +28,11 @@ class DatabaseService
         $config = $this->connectionConfig($engine);
 
         $project->update([
-            'db_engine'   => $engine,
-            'db_host'     => $config['host'] ?? '127.0.0.1',
-            'db_port'     => (int) ($config['port'] ?? $this->defaultPort($engine)),
-            'db_name'     => $dbName,
-            'db_user'     => $dbUser,
+            'db_engine' => $engine,
+            'db_host' => $config['host'] ?? '127.0.0.1',
+            'db_port' => (int) ($config['port'] ?? $this->defaultPort($engine)),
+            'db_name' => $dbName,
+            'db_user' => $dbUser,
             'db_password' => $password,
         ]);
 
@@ -57,18 +57,18 @@ class DatabaseService
         $config = $this->connectionConfig($engine);
 
         return [
-            'dbName'   => $dbName,
-            'dbUser'   => $dbUser,
+            'dbName' => $dbName,
+            'dbUser' => $dbUser,
             'password' => $password,
-            'engine'   => $engine,
-            'host'     => $config['host'] ?? '127.0.0.1',
-            'port'     => (int) ($config['port'] ?? $this->defaultPort($engine)),
+            'engine' => $engine,
+            'host' => $config['host'] ?? '127.0.0.1',
+            'port' => (int) ($config['port'] ?? $this->defaultPort($engine)),
         ];
     }
 
     public function dropForProject(Project $project): void
     {
-        if (!$project->db_name) {
+        if (! $project->db_name) {
             return;
         }
 
@@ -91,10 +91,10 @@ class DatabaseService
 
         if ($this->engineForProject($project) === 'pgsql') {
             $conn = $this->connection('pgsql');
-            $conn->statement('ALTER ROLE ' . $this->quoteIdentifier($project->db_user) . ' WITH PASSWORD ' . $this->quoteLiteral($conn, $password));
+            $conn->statement('ALTER ROLE '.$this->quoteIdentifier($project->db_user).' WITH PASSWORD '.$this->quoteLiteral($conn, $password));
         } else {
             $conn = $this->connection('mariadb');
-            $conn->statement("ALTER USER '{$project->db_user}'@'localhost' IDENTIFIED BY " . $this->quoteLiteral($conn, $password));
+            $conn->statement("ALTER USER '{$project->db_user}'@'localhost' IDENTIFIED BY ".$this->quoteLiteral($conn, $password));
             $conn->statement('FLUSH PRIVILEGES');
         }
 
@@ -115,20 +115,21 @@ class DatabaseService
 
     public function getDatabaseSize(Project $project): string
     {
-        if (!$project->db_name) {
+        if (! $project->db_name) {
             return '< 1 MB';
         }
 
         if ($this->engineForProject($project) === 'pgsql') {
             $rows = $this->connection('pgsql')->select('SELECT pg_database_size(?) AS bytes', [$project->db_name]);
+
             return $this->formatBytes((int) ($rows[0]->bytes ?? 0));
         }
 
-        $rows = $this->connection('mariadb')->select("
+        $rows = $this->connection('mariadb')->select('
             SELECT ROUND(SUM(data_length + index_length) / 1024 / 1024, 2) AS size_mb
             FROM information_schema.tables
             WHERE table_schema = ?
-        ", [$project->db_name]);
+        ', [$project->db_name]);
 
         $mb = $rows[0]->size_mb ?? 0;
 
@@ -137,7 +138,7 @@ class DatabaseService
 
     public function getTableCount(Project $project): int
     {
-        if (!$project->db_name) {
+        if (! $project->db_name) {
             return 0;
         }
 
@@ -170,11 +171,11 @@ class DatabaseService
     {
         $engine = $this->normalizeEngine($engine);
 
-        if (!$database) {
+        if (! $database) {
             return $this->connection($engine);
         }
 
-        $name = 'dtabula_' . $engine . '_' . $this->sanitize($database);
+        $name = 'dtabula_'.$engine.'_'.$this->sanitize($database);
         $config = $this->connectionConfig($engine);
         $config['database'] = $database;
 
@@ -189,8 +190,8 @@ class DatabaseService
         $conn = $this->connection('mariadb');
 
         $conn->statement("CREATE DATABASE IF NOT EXISTS `{$dbName}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-        $conn->statement("CREATE USER IF NOT EXISTS '{$dbUser}'@'localhost' IDENTIFIED BY " . $this->quoteLiteral($conn, $password));
-        $conn->statement("ALTER USER '{$dbUser}'@'localhost' IDENTIFIED BY " . $this->quoteLiteral($conn, $password));
+        $conn->statement("CREATE USER IF NOT EXISTS '{$dbUser}'@'localhost' IDENTIFIED BY ".$this->quoteLiteral($conn, $password));
+        $conn->statement("ALTER USER '{$dbUser}'@'localhost' IDENTIFIED BY ".$this->quoteLiteral($conn, $password));
         $conn->statement("GRANT ALL PRIVILEGES ON `{$dbName}`.* TO '{$dbUser}'@'localhost'");
         $conn->statement('FLUSH PRIVILEGES');
     }
@@ -199,7 +200,7 @@ class DatabaseService
     {
         $conn = $this->connection('pgsql');
 
-        $roleIdentifier  = $this->quoteIdentifier($dbUser);
+        $roleIdentifier = $this->quoteIdentifier($dbUser);
         $passwordLiteral = $this->quoteLiteral($conn, $password);
 
         $roleExists = $conn->selectOne(
@@ -214,20 +215,20 @@ class DatabaseService
 
         $exists = $conn->selectOne('SELECT 1 FROM pg_database WHERE datname = ?', [$dbName]);
 
-        if (!$exists) {
+        if (! $exists) {
             $conn->statement(
-                'CREATE DATABASE ' . $this->quoteIdentifier($dbName)
-                . ' OWNER ' . $roleIdentifier . " ENCODING 'UTF8'"
+                'CREATE DATABASE '.$this->quoteIdentifier($dbName)
+                .' OWNER '.$roleIdentifier." ENCODING 'UTF8'"
             );
         }
 
         $conn->statement(
-            'GRANT ALL PRIVILEGES ON DATABASE ' . $this->quoteIdentifier($dbName) . ' TO ' . $roleIdentifier
+            'GRANT ALL PRIVILEGES ON DATABASE '.$this->quoteIdentifier($dbName).' TO '.$roleIdentifier
         );
 
         // Grant schema public diperlukan untuk PostgreSQL 15+ (default privilege CREATE dicabut)
-        $tempConn = 'project_pgsql_setup_' . $dbName;
-        $config            = $this->connectionConfig('pgsql');
+        $tempConn = 'project_pgsql_setup_'.$dbName;
+        $config = $this->connectionConfig('pgsql');
         $config['database'] = $dbName;
         Config::set("database.connections.{$tempConn}", $config);
         DB::purge($tempConn);
@@ -249,13 +250,13 @@ class DatabaseService
         $conn = $this->connection('pgsql');
 
         $conn->statement('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = ? AND pid <> pg_backend_pid()', [$project->db_name]);
-        $conn->statement('DROP DATABASE IF EXISTS ' . $this->quoteIdentifier($project->db_name));
-        $conn->statement('DROP ROLE IF EXISTS ' . $this->quoteIdentifier($project->db_user));
+        $conn->statement('DROP DATABASE IF EXISTS '.$this->quoteIdentifier($project->db_name));
+        $conn->statement('DROP ROLE IF EXISTS '.$this->quoteIdentifier($project->db_user));
     }
 
     private function projectPostgresConnection(Project $project): Connection
     {
-        $name = 'project_pgsql_' . $project->id;
+        $name = 'project_pgsql_'.$project->id;
         $config = $this->connectionConfig('pgsql');
         $config['database'] = $project->db_name;
 
@@ -272,7 +273,7 @@ class DatabaseService
 
     private function connectionConfig(string $engine): array
     {
-        return config('database.connections.' . $this->connectionName($engine), []);
+        return config('database.connections.'.$this->connectionName($engine), []);
     }
 
     private function connectionName(string $engine): string
@@ -302,7 +303,7 @@ class DatabaseService
 
     private function quoteIdentifier(string $identifier): string
     {
-        return '"' . str_replace('"', '""', $identifier) . '"';
+        return '"'.str_replace('"', '""', $identifier).'"';
     }
 
     private function quoteLiteral(Connection $connection, string $value): string
@@ -316,6 +317,6 @@ class DatabaseService
             return '< 1 MB';
         }
 
-        return round($bytes / 1024 / 1024, 2) . ' MB';
+        return round($bytes / 1024 / 1024, 2).' MB';
     }
 }

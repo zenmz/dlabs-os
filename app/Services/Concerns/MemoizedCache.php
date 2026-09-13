@@ -25,6 +25,7 @@ trait MemoizedCache
     {
         if ($memoKey === null) {
             $this->memo = [];
+
             return;
         }
         unset($this->memo[$memoKey]);

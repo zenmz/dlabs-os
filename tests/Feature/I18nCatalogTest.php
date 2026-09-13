@@ -77,7 +77,7 @@ class I18nCatalogTest extends TestCase
             $enFile = "{$dir}/en.json";
             $this->assertFileExists(
                 $enFile,
-                "{$dir} punya locale ".implode(', ', $codes)." tapi tak punya en.json — "
+                "{$dir} punya locale ".implode(', ', $codes).' tapi tak punya en.json — '
                 .'en adalah fallback locale kernel (lihat lib/i18n/index.js FALLBACK_LOCALE), wajib ada.',
             );
 
