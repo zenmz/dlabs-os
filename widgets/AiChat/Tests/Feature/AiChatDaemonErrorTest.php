@@ -16,7 +16,11 @@ class AiChatDaemonErrorTest extends TestCase
         $pesan = AiChatService::describeDaemonError('Not logged in · Please run /login');
 
         $this->assertStringContainsString('claude login', $pesan);
-        $this->assertStringContainsString('Keychain', $pesan);
+        // Sumber kredensial beda per OS: Keychain di macOS, credential store CLI di Windows.
+        $this->assertStringContainsString(
+            PHP_OS_FAMILY === 'Windows' ? 'credential store' : 'Keychain',
+            $pesan
+        );
         $this->assertStringContainsString('Not logged in', $pesan, 'pesan asli CLI tetap dibawa');
     }
 

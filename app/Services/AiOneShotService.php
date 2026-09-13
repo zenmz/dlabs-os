@@ -37,9 +37,15 @@ class AiOneShotService
         // tool/memory), biar ringan & murah.
         $sessionId = (string) Str::uuid();
 
+        $timeout = max(5, (int) ($opts['timeout'] ?? 120));
+
+        // Lihat AiChatService::sendMessage(): batas eksekusi PHP bawaan lebih pendek dari
+        // satu giliran AI, jadi ia yang memutus duluan kalau tidak dinaikkan di sini.
+        @set_time_limit($timeout + 30);
+
         try {
             $response = AichatdTransport::client()
-                ->timeout(max(5, (int) ($opts['timeout'] ?? 120)))
+                ->timeout($timeout)
                 ->connectTimeout(5)
                 ->post("/v1/sessions/{$sessionId}/messages", [
                     'text' => $text,

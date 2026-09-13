@@ -5,7 +5,7 @@
     import { appendMessage, chatState, createSession, deleteSession, clearSessions, selectSession, setEffort, setModel } from './chatStore.js';
     import ClaudeLogo from './ClaudeLogo.svelte';
     import ContextUsageChart from './ContextUsageChart.svelte';
-    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState } from '@dlabsos/ui';
+    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge } from '@dlabsos/ui';
     import InfoTooltip from '@dlabsos/kernel/components/InfoTooltip.svelte';
     import { safeRenderer, escapeHtml } from '@dlabsos/kernel/lib/markdown.js';
     import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
@@ -188,6 +188,7 @@
             const data = await res.json();
             settingsData = data;
             settingsDraft = {
+                enabled: !!data.enabled,
                 rate_per_minute: data.rate_per_minute,
                 daily_cost_cap: data.daily_cost_cap,
                 currency: data.currency,
@@ -221,6 +222,7 @@
             method: 'PUT',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             body: JSON.stringify({
+                enabled: !!settingsDraft.enabled,
                 rate_per_minute: Number(settingsDraft.rate_per_minute),
                 daily_cost_cap: Number(settingsDraft.daily_cost_cap),
                 currency: settingsDraft.currency,
@@ -803,6 +805,32 @@
                 <p class="ai-settings-hint ai-settings-fallback">Memuat…</p>
             {:else if settingsDraft}
                 <div class="ai-settings-body">
+                    <h3 class="ai-settings-group-title">Koneksi Claude Code</h3>
+                    <SettingsList>
+                        <Row icon="power" title="Aktifkan asisten">
+                            <svelte:fragment slot="badges">
+                                <InfoTooltip text="Mati = semua pesan ditolak sebelum sampai ke CLI. Nyalakan setelah status di bawah hijau." />
+                            </svelte:fragment>
+                            <svelte:fragment slot="trailing">
+                                <Toggle bind:checked={settingsDraft.enabled} />
+                            </svelte:fragment>
+                        </Row>
+                        <Row icon="terminal" title="Claude Code CLI" description={settingsData?.connection?.claude_cli || 'Tidak ditemukan di PATH maupun folder instalasi yang lazim'}>
+                            <svelte:fragment slot="trailing">
+                                <Badge variant={settingsData?.connection?.claude_detected ? 'success' : 'warn'}>
+                                    {settingsData?.connection?.claude_detected ? 'Terdeteksi' : 'Tidak ada'}
+                                </Badge>
+                            </svelte:fragment>
+                        </Row>
+                        <Row icon="activity" title="Daemon aichatd" description={settingsData?.connection?.daemon_running ? `Jalan — ${settingsData.connection.active_sessions} sesi aktif, auth: ${settingsData.connection.auth || '-'}` : 'Mati — jalankan `php artisan daemon:sync` atau lihat widgets/AiChat/daemon/ai-chat/README.md'}>
+                            <svelte:fragment slot="trailing">
+                                <Badge variant={settingsData?.connection?.daemon_running ? 'success' : 'warn'}>
+                                    {settingsData?.connection?.daemon_running ? 'Terhubung' : 'Mati'}
+                                </Badge>
+                            </svelte:fragment>
+                        </Row>
+                    </SettingsList>
+
                     {#if settingsData && Number(settingsDraft.daily_cost_cap) > 0}
                         <Field label="Terpakai hari ini">
                             <span class="ai-usage-value" slot="label-end">

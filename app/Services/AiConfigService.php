@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\Project;
 use App\Models\Setting;
-use Illuminate\Support\Facades\Process;
 
 class AiConfigService
 {
@@ -80,7 +79,7 @@ class AiConfigService
 
         $config = $this->get();
         $override = trim((string) ($config['providers'][$provider]['binary_path'] ?? ''));
-        if ($override !== '' && is_executable($override)) {
+        if ($override !== '' && $this->isRunnable($override)) {
             return $this->binaryCache[$cacheKey] = $override;
         }
 
@@ -181,30 +180,78 @@ class AiConfigService
             return $this->binaryCache[$binary];
         }
 
-        $candidateDirs = $this->candidateDirs();
-        $enrichedPath = implode(':', $candidateDirs) . ':' . (getenv('PATH') ?: '/usr/bin:/bin');
-
-        $result = Process::env(['PATH' => $enrichedPath])
-            ->timeout(2)
-            ->run('command -v ' . escapeshellarg($binary) . ' 2>/dev/null');
-        $path = trim($result->output());
-
-        if ($result->successful() && $path !== '') {
-            return $this->binaryCache[$binary] = $path;
-        }
-
-        foreach ($this->candidatePaths($binary) as $candidate) {
-            if (is_executable($candidate)) {
-                return $this->binaryCache[$binary] = $candidate;
+        foreach ($this->searchDirs() as $dir) {
+            foreach ($this->binaryNames($binary) as $name) {
+                $candidate = $dir . '/' . $name;
+                if ($this->isRunnable($candidate)) {
+                    return $this->binaryCache[$binary] = $candidate;
+                }
             }
         }
 
         return $this->binaryCache[$binary] = null;
     }
 
+    /**
+     * Nama file yang dicoba per OS. Windows memasang CLI sebagai claude.exe (installer resmi)
+     * atau shim claude.cmd (npm -g), jadi nama telanjang tak pernah cocok di sana.
+     */
+    private function binaryNames(string $binary): array
+    {
+        return PHP_OS_FAMILY === 'Windows'
+            ? [$binary . '.exe', $binary . '.cmd', $binary . '.bat', $binary]
+            : [$binary];
+    }
+
+    /**
+     * Windows tidak punya permission bit POSIX — is_executable() di sana menilai dari PATHEXT
+     * dan .cmd/.bat bisa lolos atau tidak tergantung isi variabel itu. Yang menentukan cuma
+     * "file-nya ada".
+     */
+    private function isRunnable(string $path): bool
+    {
+        return PHP_OS_FAMILY === 'Windows' ? is_file($path) : is_executable($path);
+    }
+
+    /**
+     * Semua folder yang disisir: folder instalasi yang lazim dulu (lebih spesifik), lalu PATH
+     * proses. PATH dibaca sendiri di PHP, bukan lewat `command -v` seperti dulu — command itu
+     * cuma ada di shell POSIX, sedangkan Process::run() di Windows jalan lewat cmd.exe dan
+     * selalu gagal di sana.
+     */
+    private function searchDirs(): array
+    {
+        $dirs = $this->candidateDirs();
+
+        foreach (explode(PATH_SEPARATOR, (string) (getenv('PATH') ?: '')) as $dir) {
+            $dir = rtrim(trim($dir), '/\\');
+            if ($dir !== '') {
+                $dirs[] = $dir;
+            }
+        }
+
+        return array_values(array_unique($dirs));
+    }
+
     private function candidateDirs(): array
     {
-        $home = rtrim($_SERVER['HOME'] ?? getenv('HOME') ?: '', '/');
+        $home = rtrim($this->homeDir(), '/\\');
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            $appData = rtrim((string) (getenv('APPDATA') ?: ''), '/\\');
+            $localAppData = rtrim((string) (getenv('LOCALAPPDATA') ?: ''), '/\\');
+
+            return array_values(array_filter([
+                // Installer resmi Claude Code menaruh claude.exe di sini.
+                $home . '/.local/bin',
+                // npm -g menaruh shim .cmd di sini.
+                $appData !== '' ? $appData . '/npm' : '',
+                $home . '/.volta/bin',
+                $home . '/.bun/bin',
+                $localAppData !== '' ? $localAppData . '/Programs/claude' : '',
+            ]));
+        }
+
         $dirs = [
             '/opt/homebrew/bin',
             '/usr/local/bin',
@@ -222,21 +269,15 @@ class AiConfigService
         return $dirs;
     }
 
+    /** Dipakai providerStatus() untuk diagnosa: folder lazim yang disisir, tanpa PATH (itu dilaporkan terpisah). */
     private function candidatePaths(string $binary): array
     {
-        $home = rtrim($_SERVER['HOME'] ?? getenv('HOME') ?: '', '/');
-        $paths = [
-            '/opt/homebrew/bin/' . $binary,
-            '/usr/local/bin/' . $binary,
-            $home . '/.local/bin/' . $binary,
-            $home . '/.volta/bin/' . $binary,
-            $home . '/.bun/bin/' . $binary,
-            $home . '/.asdf/shims/' . $binary,
-            $home . '/.fnm/aliases/default/bin/' . $binary,
-        ];
+        $paths = [];
 
-        foreach (glob($home . '/.nvm/versions/node/*/bin/' . $binary) ?: [] as $nvmPath) {
-            $paths[] = $nvmPath;
+        foreach ($this->candidateDirs() as $dir) {
+            foreach ($this->binaryNames($binary) as $name) {
+                $paths[] = $dir . '/' . $name;
+            }
         }
 
         return $paths;
@@ -299,8 +340,14 @@ class AiConfigService
         return $this->normalizeModels($models);
     }
 
+    /** Windows tidak punya HOME; USERPROFILE satu-satunya sumber di sana. */
+    private function homeDir(): string
+    {
+        return (string) ($_SERVER['HOME'] ?? getenv('HOME') ?: (getenv('USERPROFILE') ?: ''));
+    }
+
     private function homePath(string $relative): string
     {
-        return rtrim($_SERVER['HOME'] ?? getenv('HOME') ?: '', '/') . '/' . ltrim($relative, '/');
+        return rtrim($this->homeDir(), '/\\') . '/' . ltrim($relative, '/');
     }
 }

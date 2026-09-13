@@ -57,10 +57,24 @@ def _identity_env() -> dict[str, str]:
     # Windows uses different variable names; nothing there reads USER/HOME.
     nama_user, nama_home = ("USERNAME", "USERPROFILE") if os.name == "nt" else ("USER", "HOME")
     if not os.environ.get(nama_user):
-        extra[nama_user] = getpass.getuser()
+        extra[nama_user] = _nama_user()
     if not os.environ.get(nama_home):
         extra[nama_home] = str(Path.home())
     return extra
+
+
+def _nama_user() -> str:
+    """Nama user proses ini.
+
+    getpass.getuser() jatuh ke modul `pwd` begitu semua env nama user kosong — dan `pwd`
+    tidak ada di Windows, jadi di sana ia melempar ModuleNotFoundError alih-alih memberi
+    nama. Proses anak drunnerd persis kasus itu: env-nya dibangun dari nol, jadi USERNAME
+    memang kosong. Nama folder home dipakai sebagai sumber terakhir.
+    """
+    try:
+        return getpass.getuser()
+    except Exception:
+        return Path.home().name
 
 
 def activate_fallback(reason: str) -> bool:
