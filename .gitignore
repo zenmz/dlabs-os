@@ -84,5 +84,7 @@ frankenphp-worker.php
 # dalamnya hilang dari `git status` tanpa peringatan. Sekarang seluruh paket sudah
 # punya repo sendiri, jadi tak ada lagi keadaan setengah itu.
 /plugins/*
+!/plugins/DChat/
 !/plugins/DMarket/
+!/plugins/DNode/
 !/plugins/DSystem/

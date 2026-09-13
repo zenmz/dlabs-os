@@ -1,0 +1,5 @@
+.DS_Store
+node_modules
+
+# Artefak build & runtime daemon hidup di storage/daemons/{slug} milik HOST,
+# bukan di dalam paket — yang di sini source, dan DaemonManager yang membangunnya.

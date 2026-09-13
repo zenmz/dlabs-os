@@ -1,0 +1,374 @@
+/* dchat.css (DChat) — REDESIGN "SIGNAL LOG / AURORA MESH".
+ *
+ * Thesis: ini bukan messenger biasa — ini LOG komunikasi mesh P2P. Identitas = kunci
+ * (sigil generatif, bukan foto), koneksi = fisika teramati (reachability), percakapan = link
+ * antar-node. WA menyembunyikan itu; kita merayakannya — elegan, bukan dump terminal.
+ *
+ * Sistem:
+ *  - Dualitas font: Instrument Sans = SUARA manusia (isi pesan/nama); JetBrains Mono (.dcv-mono)
+ *    = KEBENARAN mesin (id/waktu/reachability/status).
+ *  - AURORA = SINYAL: gradasi biru DLabs → lembayung ungu → oranye Repsol dipakai BERMAKNA
+ *    (live = spektrum penuh, idle = hangat, offline = abu). Hanya di elemen signature
+ *    (spine pesan-diri, link-state, sigil-diri, tombol kirim, glow). Zona baca TETAP netral solid.
+ *  - Transkrip EDITORIAL (gutter sigil + spine), BUKAN bubble kiri-kanan berwarna.
+ *  - Kontrak glass ([[reference_plugin-surface-glass-contract]]): root transparan, chrome
+ *    translucent, kanvas thread solid. Warna via token dlabsos/dcv; literal baru HANYA
+ *    di blok token dcv ini. Prefix kelas `dcv-`. Plain CSS global. */
+
+.dcv {
+    /* — layout — */
+    --dcv-rail-w: 19rem;
+    --dcv-canvas: var(--dlabsos-panel-bg-muted);
+    --dcv-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    /* — ramp aurora (light) — */
+    --dcv-blue: #2088c0;
+    --dcv-violet: #7c5cf0;
+    --dcv-orange: #ff6a00;
+    --dcv-aurora: linear-gradient(120deg, var(--dcv-blue), var(--dcv-violet), var(--dcv-orange));
+    --dcv-aurora-wash: linear-gradient(120deg, rgb(32 136 192 / 0.14), rgb(124 92 240 / 0.14), rgb(255 106 0 / 0.14));
+    --dcv-glow: rgb(124 92 240 / 0.18);
+
+    /* — semantik sinyal — */
+    --dcv-idle: var(--dlabsos-warn);
+    --dcv-off: var(--dlabsos-status-muted);
+    --dcv-spine-mine: var(--dcv-aurora);
+    --dcv-spine-other: var(--dlabsos-divider);
+
+    display: flex; height: 100%; min-height: 0;
+    container-type: inline-size;
+}
+body[data-theme='dark'] .dcv {
+    --dcv-blue: #4fa8da;
+    --dcv-violet: #a996ff;
+    --dcv-orange: #ff7a1a;
+    --dcv-aurora: linear-gradient(120deg, var(--dcv-blue), var(--dcv-violet), var(--dcv-orange));
+    --dcv-aurora-wash: linear-gradient(120deg, rgb(79 168 218 / 0.18), rgb(169 150 255 / 0.18), rgb(255 122 26 / 0.18));
+    --dcv-glow: rgb(169 150 255 / 0.22);
+}
+.dcv-peer-mode { display: flex; }
+.dcv-mono { font-family: var(--dcv-mono); font-variant-numeric: tabular-nums; letter-spacing: 0.01em; }
+
+/* ============================ RAIL (chrome, translucent) ============================ */
+.dcv-rail {
+    width: var(--dcv-rail-w); flex-shrink: 0; display: flex; flex-direction: column;
+    border-right: 1px solid var(--dlabsos-divider); min-height: 0;
+}
+
+/* Header node-diri: identitas KITA sebagai node di mesh (bukan judul "Percakapan"). */
+.dcv-self {
+    display: flex; align-items: center; gap: var(--dlabsos-space-3);
+    padding: var(--dlabsos-space-3) var(--dlabsos-space-3) var(--dlabsos-space-2);
+    border-bottom: 1px solid var(--dlabsos-divider);
+}
+.dcv-self-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dcv-self-name {
+    display: inline-flex; align-items: center; gap: 0.3rem; align-self: flex-start; max-width: 100%;
+    border: none; background: none; cursor: pointer; padding: 0; color: var(--dlabsos-text);
+    font-size: var(--dlabsos-fs-lg); font-weight: var(--dlabsos-fw-semibold); letter-spacing: -0.01em;
+}
+.dcv-self-name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcv-self-name svg { flex-shrink: 0; opacity: 0; transition: opacity var(--dlabsos-dur-fast, 0.15s) ease; }
+.dcv-self-name:hover svg { opacity: 0.6; }
+.dcv-self-sub { display: flex; align-items: center; gap: 0.5rem; font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); }
+.dcv-self-hex { letter-spacing: 0.02em; }
+.dcv-self-live { display: inline-flex; align-items: center; gap: 0.28rem; color: var(--dlabsos-text-muted); }
+.dcv-self-live::before { content: ''; width: 7px; height: 7px; border-radius: var(--dlabsos-radius-full); background: var(--dcv-aurora); box-shadow: 0 0 0 3px var(--dcv-glow); }
+.dcv-self-actions { display: flex; align-items: center; gap: 0.05rem; flex-shrink: 0; }
+
+/* Cari + filter segmented */
+.dcv-railtools { display: flex; flex-direction: column; gap: var(--dlabsos-space-2); padding: var(--dlabsos-space-2) var(--dlabsos-space-3); }
+.dcv-seg { display: flex; gap: 2px; padding: 2px; background: var(--dlabsos-surface-soft); border-radius: var(--dlabsos-radius-md); }
+.dcv-seg-btn {
+    flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem;
+    border: none; background: transparent; color: var(--dlabsos-text-muted); cursor: pointer;
+    padding: 0.28rem 0.4rem; border-radius: var(--dlabsos-radius-sm);
+    font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); font-weight: var(--dlabsos-fw-medium);
+    letter-spacing: 0.02em; text-transform: uppercase; white-space: nowrap;
+    transition: background var(--dlabsos-dur-fast, 0.15s) ease, color var(--dlabsos-dur-fast, 0.15s) ease;
+}
+.dcv-seg-btn:hover { color: var(--dlabsos-text); }
+.dcv-seg-btn.active { background: var(--dlabsos-surface-strong); color: var(--dlabsos-text); box-shadow: var(--dlabsos-shadow-sm); }
+.dcv-seg-count { display: inline-grid; place-items: center; min-width: 1.05rem; height: 1.05rem; padding: 0 0.24rem; border-radius: var(--dlabsos-radius-full); background: var(--dcv-aurora); color: #fff; font-size: 0.58rem; font-weight: var(--dlabsos-fw-bold); }
+
+/* Daftar thread */
+.dcv-threads { flex: 1; overflow-y: auto; min-height: 0; padding: var(--dlabsos-space-1) var(--dlabsos-space-2) var(--dlabsos-space-3); display: flex; flex-direction: column; gap: 1px; }
+.dcv-threads-empty { padding: var(--dlabsos-space-4) var(--dlabsos-space-3); }
+.dcv-row {
+    position: relative; display: flex; align-items: center; gap: var(--dlabsos-space-3); width: 100%;
+    padding: var(--dlabsos-space-2) var(--dlabsos-space-2) var(--dlabsos-space-2) var(--dlabsos-space-3);
+    border: none; background: transparent; border-radius: var(--dlabsos-radius-md);
+    cursor: pointer; text-align: left; color: inherit;
+    transition: background var(--dlabsos-dur-fast, 0.15s) ease;
+}
+.dcv-row:hover { background: var(--dlabsos-surface-soft); }
+.dcv-row.active { background: var(--dlabsos-surface-strong); }
+.dcv-row.active::before {
+    content: ''; position: absolute; left: 0; top: 20%; bottom: 20%; width: 3px;
+    border-radius: var(--dlabsos-radius-full); background: var(--dcv-aurora);
+}
+.dcv-row:focus-visible { outline: 2px solid var(--dcv-violet); outline-offset: -2px; }
+.dcv-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dcv-row-top { display: flex; align-items: baseline; justify-content: space-between; gap: 0.4rem; }
+.dcv-row-name { font-size: var(--dlabsos-fs-lg); font-weight: var(--dlabsos-fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcv-row-name.unread { font-weight: var(--dlabsos-fw-bold); }
+.dcv-row-time { flex-shrink: 0; display: inline-flex; align-items: center; gap: 0.25rem; font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); }
+.dcv-row-sub { display: flex; align-items: center; gap: 0.4rem; min-height: 1.05rem; }
+.dcv-row-preview { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.35rem; font-size: var(--dlabsos-fs-md); color: var(--dlabsos-text-muted); }
+.dcv-row-preview-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcv-row-badges { display: inline-flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
+
+/* Node-dot reachability (ganti StatusDot hijau) */
+.dcv-node { width: 8px; height: 8px; border-radius: var(--dlabsos-radius-full); flex-shrink: 0; background: var(--dcv-off); }
+.dcv-node.live { background: var(--dcv-aurora); box-shadow: 0 0 0 2px var(--dcv-glow); }
+.dcv-node.idle { background: var(--dcv-idle); animation: dcv-pulse 1.6s ease-in-out infinite; }
+.dcv-node.off { background: var(--dcv-off); }
+@keyframes dcv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .dcv-node.idle { animation: none; } }
+
+.dcv-unread { min-width: 1.1rem; height: 1.1rem; padding: 0 0.3rem; display: inline-flex; align-items: center; justify-content: center; background: var(--dcv-aurora); color: #fff; font-family: var(--dcv-mono); font-size: 0.6rem; font-weight: var(--dlabsos-fw-bold); border-radius: var(--dlabsos-radius-full); }
+.dcv-mention-badge { width: 1.1rem; height: 1.1rem; display: inline-flex; align-items: center; justify-content: center; background: var(--dcv-aurora-wash); color: var(--dcv-violet); font-size: 0.72rem; font-weight: 800; border-radius: var(--dlabsos-radius-full); }
+
+/* row-actions hover */
+.dcv-row-actions {
+    position: absolute; right: var(--dlabsos-space-2); top: 50%; transform: translateY(-50%);
+    display: flex; gap: 1px; opacity: 0; pointer-events: none;
+    background: var(--dlabsos-surface-strong); border: 1px solid var(--dlabsos-divider);
+    border-radius: var(--dlabsos-radius-md); padding: 2px; box-shadow: var(--dlabsos-shadow-sm);
+    transition: opacity var(--dlabsos-dur-fast, 0.15s) ease;
+}
+.dcv-row:hover .dcv-row-actions, .dcv-row:focus-within .dcv-row-actions { opacity: 1; pointer-events: auto; }
+.dcv-row-act { border: none; background: transparent; color: var(--dlabsos-text-muted); border-radius: var(--dlabsos-radius-sm); padding: 4px; cursor: pointer; display: grid; place-items: center; line-height: 0; }
+.dcv-row-act:hover { background: var(--dlabsos-surface-soft); color: var(--dlabsos-text); }
+.dcv-row-act.danger:hover { color: var(--dlabsos-danger); background: rgb(var(--dlabsos-danger-rgb) / 0.12); }
+@media (prefers-reduced-motion: reduce) { .dcv-row-actions, .dcv-row { transition: none; } }
+
+/* ============================ PANEL UTAMA ============================ */
+.dcv-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.dcv-fallback { flex: 1; display: grid; place-items: center; height: 100%; min-height: 0; }
+
+/* Header + LINK-STATE strip (chrome, translucent) */
+.dcv-head {
+    display: flex; align-items: center; gap: var(--dlabsos-space-3);
+    padding: var(--dlabsos-space-3) var(--dlabsos-space-4); min-height: 3.9rem;
+    border-bottom: 1px solid var(--dlabsos-panel-border);
+}
+.dcv-head-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.dcv-head-name { font-weight: var(--dlabsos-fw-semibold); font-size: var(--dlabsos-fs-lg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcv-head-link {
+    display: inline-flex; align-items: center; gap: 0.4rem; min-width: 0;
+    font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted);
+    letter-spacing: 0.02em;
+}
+.dcv-head-link .sep { opacity: 0.5; }
+.dcv-head-peer { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcv-link-label { text-transform: uppercase; letter-spacing: 0.04em; font-weight: var(--dlabsos-fw-medium); }
+.dcv-head-link.live .dcv-link-label { color: var(--dcv-violet); }
+.dcv-head-link.idle .dcv-link-label { color: var(--dcv-idle); }
+.dcv-head-link.off .dcv-link-label { color: var(--dlabsos-text-muted); }
+.dcv-lock { display: inline-flex; align-items: center; line-height: 0; opacity: 0.7; }
+/* wire: garis "menggambar" saat thread dibuka (di-key per peer di komponen) */
+.dcv-wire { position: relative; width: 22px; height: 2px; border-radius: 2px; overflow: hidden; background: var(--dlabsos-divider); flex-shrink: 0; }
+.dcv-wire::after { content: ''; position: absolute; inset: 0; border-radius: 2px; transform-origin: left center; transform: scaleX(0); animation: dcv-draw 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.dcv-head-link.live .dcv-wire::after { background: var(--dcv-aurora); }
+.dcv-head-link.idle .dcv-wire::after { background: var(--dcv-idle); }
+.dcv-head-link.off .dcv-wire::after { background: var(--dlabsos-text-muted); opacity: 0.5; }
+@keyframes dcv-draw { to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) { .dcv-wire::after { animation: none; transform: scaleX(1); } }
+.dcv-head-actions { display: flex; gap: 0.1rem; flex-shrink: 0; }
+
+.dcv-search-bar { display: flex; align-items: center; gap: 0.5rem; padding: var(--dlabsos-space-2) var(--dlabsos-space-4); border-bottom: 1px solid var(--dlabsos-divider); color: var(--dlabsos-text-muted); }
+.dcv-search-bar input { flex: 1; border: none; background: transparent; color: var(--dlabsos-text); outline: none; font-size: var(--dlabsos-fs-md); }
+.dcv-search-count { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); flex-shrink: 0; }
+
+/* ============================ KANVAS THREAD (zona baca SOLID) ============================ */
+.dcv-thread {
+    flex: 1; overflow-y: auto; padding: var(--dlabsos-space-4) var(--dlabsos-space-5) var(--dlabsos-space-3);
+    display: flex; flex-direction: column; gap: 1px;
+    background-color: var(--dcv-canvas);
+}
+.dcv-thread-empty { flex: 1; display: grid; place-items: center; }
+
+/* Pemisah hari = hairline rule + tanggal mono (bukan pil melayang) */
+/* Kepala jendela riwayat — hanya muncul kalau ada pesan yang sengaja belum dirender.
+   Dibiarkan sederhana: ini pagar performa, bukan elemen yang perlu menarik perhatian. */
+.dcv-older { display: flex; justify-content: center; padding: var(--dlabsos-space-3) 0 var(--dlabsos-space-2); }
+.dcv-older button { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); background: var(--dlabsos-surface-soft); border: 1px solid var(--dlabsos-divider); border-radius: var(--dlabsos-radius-full); padding: var(--dlabsos-space-1) var(--dlabsos-space-4); cursor: pointer; }
+.dcv-older button:hover { color: var(--dlabsos-text); border-color: var(--dlabsos-divider-solid); }
+
+.dcv-day { display: flex; align-items: center; gap: var(--dlabsos-space-3); margin: var(--dlabsos-space-4) 0 var(--dlabsos-space-2); }
+.dcv-day::before, .dcv-day::after { content: ''; flex: 1; height: 1px; background: var(--dlabsos-divider); }
+.dcv-day-label { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); font-weight: var(--dlabsos-fw-medium); color: var(--dlabsos-text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+
+/* ============================ MESSAGE ROW (editorial, tanpa bubble) ============================ */
+.dcv-msg { display: flex; align-items: flex-start; gap: var(--dlabsos-space-3); padding: 1px 0; }
+.dcv-msg.mine { flex-direction: row-reverse; }
+.dcv-msg.group-start { margin-top: var(--dlabsos-space-3); }
+.dcv-gutter { width: 34px; flex-shrink: 0; display: flex; justify-content: center; padding-top: 2px; }
+
+.dcv-msg-body { position: relative; flex: 0 1 auto; min-width: 0; max-width: min(72ch, 84%); padding-inline-start: 0.7rem; display: flex; flex-direction: column; gap: 3px; }
+.dcv-msg-body::before { content: ''; position: absolute; top: 2px; bottom: 2px; inset-inline-start: 0; width: 2px; border-radius: 2px; background: var(--dcv-spine-other); opacity: 0.7; }
+.dcv-msg.mine .dcv-msg-body { padding-inline-start: 0; padding-inline-end: 0.7rem; align-items: flex-end; }
+.dcv-msg.mine .dcv-msg-body::before { inset-inline-start: auto; inset-inline-end: 0; background: var(--dcv-spine-mine); opacity: 1; }
+
+.dcv-msg-head { display: flex; align-items: baseline; gap: 0.5rem; margin-bottom: 1px; }
+.dcv-msg.mine .dcv-msg-head { flex-direction: row-reverse; }
+.dcv-msg-name { font-size: var(--dlabsos-fs-md); font-weight: var(--dlabsos-fw-semibold); }
+.dcv-msg-hex { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); opacity: 0.75; letter-spacing: 0.02em; }
+
+.dcv-ai-proxy-badge { display: inline-flex; align-items: center; gap: 3px; font-size: var(--dlabsos-fs-xs); font-weight: var(--dlabsos-fw-semibold); color: var(--dcv-violet); opacity: 0.9; }
+.dcv-quote { display: flex; flex-direction: column; gap: 1px; padding: 0.24rem 0.5rem; border-inline-start: 2px solid var(--dcv-violet); background: var(--dcv-aurora-wash); border-radius: var(--dlabsos-radius-sm); font-size: var(--dlabsos-fs-md); max-width: 100%; }
+.dcv-quote-name { font-weight: var(--dlabsos-fw-semibold); color: var(--dcv-violet); font-size: var(--dlabsos-fs-xs); }
+.dcv-quote-text { color: var(--dlabsos-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.dcv-text { line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.dcv-text.jumbo { font-size: 2.1rem; line-height: 1.15; }
+/* Pesan yang tak bisa dibuka: dibedakan jelas dari teks biasa (miring + redup), tapi tetap
+   satu baris transkrip yang utuh — bukan gelembung kosong seperti dulu. */
+.dcv-terkunci { display: inline-flex; align-items: center; gap: .4em; font-style: italic; opacity: .68; }
+.dcv-mention { color: var(--dcv-violet); font-weight: var(--dlabsos-fw-semibold); border-radius: var(--dlabsos-radius-sm); padding: 0 1px; }
+.dcv-mention.me { background: var(--dcv-aurora-wash); padding: 0 3px; }
+
+.dcv-meta { display: inline-flex; align-items: center; gap: 0.4rem; font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); }
+.dcv-msg.mine .dcv-meta { flex-direction: row-reverse; }
+.dcv-time { opacity: 0.7; }
+.dcv-edited { font-style: italic; opacity: 0.6; }
+.dcv-readratio { border: none; background: none; cursor: pointer; padding: 0; font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dcv-violet); line-height: 1; }
+.dcv-readratio:hover { text-decoration: underline; }
+
+/* media / file / invite */
+.dcv-media { position: relative; display: block; padding: 0; border: 1px solid var(--dlabsos-panel-border); background: none; cursor: pointer; border-radius: var(--dlabsos-radius-md); overflow: hidden; line-height: 0; max-width: 260px; }
+.dcv-media-el { max-width: 260px; max-height: 300px; width: auto; height: auto; display: block; object-fit: cover; }
+.dcv-media-play { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgba(0, 0, 0, 0.28); }
+.dcv-media-play svg { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.6)); }
+.dcv-file { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.4rem 0.6rem; border: 1px solid var(--dlabsos-panel-border); background: var(--dlabsos-panel-bg); border-radius: var(--dlabsos-radius-md); max-width: 100%; }
+.dcv-file-link { color: var(--dcv-blue); text-decoration: none; font-weight: var(--dlabsos-fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcv-file-link:hover { text-decoration: underline; }
+.dcv-file-size { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); opacity: 0.6; flex-shrink: 0; }
+.dcv-file-retry { font-size: var(--dlabsos-fs-xs); opacity: 0.75; cursor: pointer; background: none; border: none; padding: 0; color: var(--dcv-idle); text-decoration: underline; }
+.dcv-file-retry:hover { opacity: 1; }
+/* Byte sedang ditarik. Jalur cepat (byte sudah ada lokal) selesai dalam puluhan milidetik —
+   kalau penanda ini langsung tampil, tiap membuka percakapan jadi berkedip. Jadi ia MUNCUL
+   TERTUNDA lewat animasi 0 detik dgn delay: tak ada timer JS, tak ada state tambahan. */
+.dcv-file.menunggu-byte { opacity: 0; animation: dcv-byte-wait 0s 400ms forwards; }
+.dcv-file-wait { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); flex-shrink: 0; }
+@keyframes dcv-byte-wait { to { opacity: 1; } }
+.dcv-invite { display: flex; flex-direction: column; gap: 0.2rem; min-width: 180px; padding: 0.55rem 0.7rem; border: 1px solid var(--dlabsos-panel-border); background: var(--dlabsos-panel-bg); border-radius: var(--dlabsos-radius-md); }
+.dcv-invite-head { display: inline-flex; align-items: center; gap: 0.3rem; font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.dcv-invite-title { font-weight: var(--dlabsos-fw-bold); }
+.dcv-invite-sub { font-size: var(--dlabsos-fs-sm); color: var(--dlabsos-text-muted); }
+.dcv-invite-joined { font-size: var(--dlabsos-fs-sm); color: var(--dcv-violet); font-weight: var(--dlabsos-fw-semibold); }
+.dcv-invite-btn { margin-top: 0.35rem; align-self: flex-start; border: none; cursor: pointer; background: var(--dcv-aurora); color: #fff; font-weight: var(--dlabsos-fw-semibold); padding: 0.32rem 1rem; border-radius: var(--dlabsos-radius-full); font-size: var(--dlabsos-fs-md); }
+.dcv-invite-btn:hover { filter: brightness(1.06); }
+
+/* aksi hover pesan (reaksi/balas/edit) + bar reaksi + chip + readers */
+.dcv-row-hover { display: flex; gap: 1px; opacity: 0; pointer-events: none; padding-top: 2px; transition: opacity var(--dlabsos-dur-fast, 0.15s) ease; }
+.dcv-msg:hover .dcv-row-hover, .dcv-msg:focus-within .dcv-row-hover { opacity: 1; pointer-events: auto; }
+.dcv-msg-act { border: none; background: var(--dlabsos-surface-strong); color: var(--dlabsos-text-muted); border-radius: var(--dlabsos-radius-full); padding: 4px; cursor: pointer; display: grid; place-items: center; line-height: 0; box-shadow: var(--dlabsos-shadow-sm); }
+.dcv-msg-act:hover { background: var(--dlabsos-surface-hover); color: var(--dlabsos-text); }
+@media (prefers-reduced-motion: reduce) { .dcv-row-hover { transition: none; } }
+.dcv-react-bar { display: flex; gap: 2px; padding: 3px; background: var(--dlabsos-surface-strong); border: 1px solid var(--dlabsos-divider); border-radius: var(--dlabsos-radius-full); box-shadow: var(--dlabsos-shadow-md); align-self: flex-start; }
+.dcv-msg.mine .dcv-react-bar { align-self: flex-end; }
+.dcv-react-pick { border: none; background: none; cursor: pointer; font-size: 1.05rem; padding: 2px 4px; border-radius: var(--dlabsos-radius-full); line-height: 1; transition: transform var(--dlabsos-dur-fast, 0.15s) ease; }
+.dcv-react-pick:hover { background: var(--dlabsos-surface-soft); transform: scale(1.22); }
+@media (prefers-reduced-motion: reduce) { .dcv-react-pick { transition: none; } .dcv-react-pick:hover { transform: none; } }
+.dcv-reactions { display: flex; flex-wrap: wrap; gap: 3px; }
+.dcv-react-chip { display: inline-flex; align-items: center; gap: 2px; cursor: pointer; border: 1px solid var(--dlabsos-divider); background: var(--dlabsos-surface-strong); border-radius: var(--dlabsos-radius-full); padding: 1px 7px; line-height: 1.4; box-shadow: var(--dlabsos-shadow-sm); }
+.dcv-react-chip.mine { background: var(--dcv-aurora-wash); border-color: transparent; }
+.dcv-react-chip:hover { background: var(--dlabsos-surface-hover); }
+.dcv-react-emoji { font-size: 0.85rem; }
+.dcv-react-count { font-family: var(--dcv-mono); font-size: 0.62rem; opacity: 0.75; }
+.dcv-readers { display: flex; flex-direction: column; gap: 2px; padding: 0.4rem 0.55rem; border-radius: var(--dlabsos-radius-md); background: var(--dlabsos-surface-strong); border: 1px solid var(--dlabsos-divider); font-size: var(--dlabsos-fs-md); max-width: 220px; box-shadow: var(--dlabsos-shadow-sm); }
+.dcv-reader { display: flex; align-items: center; gap: 0.4rem; color: var(--dlabsos-text-muted); }
+.dcv-reader.read { color: var(--dcv-violet); }
+
+.dcv-thread.drag { outline: 2px dashed var(--dcv-violet); outline-offset: -8px; }
+.dcv-drop-hint { position: sticky; bottom: 0; align-self: center; margin-top: auto; background: var(--dcv-aurora); color: #fff; padding: 0.35rem 0.9rem; border-radius: var(--dlabsos-radius-full); font-size: var(--dlabsos-fs-md); pointer-events: none; box-shadow: var(--dlabsos-shadow-md); }
+
+.dcv-fab {
+    position: absolute; right: 18px; bottom: 88px; z-index: 5; width: 36px; height: 36px; display: grid; place-items: center;
+    border: 1px solid var(--dlabsos-divider); border-radius: var(--dlabsos-radius-full);
+    background: var(--dlabsos-surface-strong); color: var(--dlabsos-text); cursor: pointer; box-shadow: var(--dlabsos-shadow-md);
+}
+.dcv-fab:hover { background: var(--dlabsos-surface-hover); }
+
+/* ============================ EMPTY STATE (aurora glow) ============================ */
+.dcv-empty-canvas { flex: 1; display: grid; place-items: center; min-height: 0; background-color: var(--dcv-canvas); }
+.dcv-empty-lockup { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--dlabsos-space-3); text-align: center; max-width: 22rem; padding: var(--dlabsos-space-5); }
+.dcv-empty-orb { position: relative; display: grid; place-items: center; }
+.dcv-empty-orb::before { content: ''; position: absolute; inset: -22px; border-radius: var(--dlabsos-radius-full); background: var(--dcv-aurora-wash); filter: blur(14px); z-index: -1; }
+.dcv-empty-title { font-size: var(--dlabsos-fs-xl); font-weight: var(--dlabsos-fw-bold); letter-spacing: -0.01em; }
+.dcv-empty-desc { font-size: var(--dlabsos-fs-md); color: var(--dlabsos-text-muted); line-height: 1.55; }
+.dcv-empty-hint { display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.2rem; padding: 0.3rem 0.7rem; border: 1px solid var(--dlabsos-divider); border-radius: var(--dlabsos-radius-full); font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); }
+
+/* ============================ COMPOSER (berbingkai, aurora send) ============================ */
+.dcv-context-bar { display: flex; align-items: center; gap: var(--dlabsos-space-2); padding: var(--dlabsos-space-2) var(--dlabsos-space-4); border-top: 1px solid var(--dlabsos-divider); color: var(--dcv-violet); }
+.dcv-context-bar.is-edit { color: var(--dlabsos-text-muted); }
+/* Peringatan "belum bisa kirim" — oranye Repsol, sinyal yang sama dipakai keadaan tertahan. */
+.dcv-context-bar.is-warn { color: var(--dcv-orange); align-items: flex-start; }
+.dcv-context-info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dcv-context-name { font-size: var(--dlabsos-fs-sm); font-weight: var(--dlabsos-fw-semibold); }
+.dcv-context-text { font-size: var(--dlabsos-fs-sm); color: var(--dlabsos-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcv-context-close { border: none; background: transparent; color: var(--dlabsos-text-muted); cursor: pointer; padding: 2px; display: grid; place-items: center; line-height: 0; }
+.dcv-context-close:hover { color: var(--dlabsos-text); }
+
+.dcv-composer { position: relative; padding: var(--dlabsos-space-3) var(--dlabsos-space-4); border-top: 1px solid var(--dlabsos-divider); }
+.dcv-inputbar {
+    display: flex; align-items: flex-end; gap: 0.25rem; padding: 0.28rem 0.32rem 0.28rem 0.5rem;
+    border: 1px solid var(--dlabsos-divider); border-radius: var(--dlabsos-radius-lg);
+    background: var(--dlabsos-input-bg);
+    transition: border-color var(--dlabsos-dur-fast, 0.15s) ease, box-shadow var(--dlabsos-dur-fast, 0.15s) ease;
+}
+.dcv-inputbar:focus-within { border-color: transparent; box-shadow: 0 0 0 1.5px var(--dcv-violet), 0 0 0 5px var(--dcv-glow); }
+@media (prefers-reduced-motion: reduce) { .dcv-inputbar { transition: none; } }
+.dcv-inputbar .dlabsos-textarea, .dcv-inputbar textarea { flex: 1; resize: none; border: none !important; background: transparent !important; box-shadow: none !important; padding: 0.35rem 0.1rem !important; min-height: 1.6rem; }
+.dcv-inputbar textarea:focus { outline: none; }
+.dcv-cbtn { flex-shrink: 0; width: 34px; height: 34px; display: grid; place-items: center; border: none; background: transparent; color: var(--dlabsos-text-muted); border-radius: var(--dlabsos-radius-full); cursor: pointer; line-height: 0; transition: background var(--dlabsos-dur-fast, 0.15s) ease, color var(--dlabsos-dur-fast, 0.15s) ease; }
+.dcv-cbtn:hover:not(:disabled) { background: var(--dlabsos-surface-hover); color: var(--dlabsos-text); }
+.dcv-cbtn:disabled { opacity: 0.5; cursor: default; }
+.dcv-cbtn.send { color: #fff; background: var(--dcv-aurora); }
+.dcv-cbtn.send:hover:not(:disabled) { filter: brightness(1.08); }
+.dcv-cbtn.send:disabled { background: var(--dlabsos-surface-soft); color: var(--dlabsos-text-muted); filter: none; }
+.dcv-cbtn.mic:hover:not(:disabled) { color: var(--dcv-orange); }
+.dcv-cbtn:focus-visible { outline: 2px solid var(--dcv-violet); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .dcv-cbtn { transition: none; } }
+
+.dcv-emoji-pop { position: absolute; bottom: calc(100% + 4px); left: var(--dlabsos-space-4); z-index: 10; }
+.dcv-mention-pop { position: absolute; bottom: calc(100% + 4px); left: var(--dlabsos-space-4); right: var(--dlabsos-space-4); max-width: 280px; z-index: 10; max-height: 200px; overflow-y: auto; background: var(--dlabsos-surface-strong); border: 1px solid var(--dlabsos-divider); border-radius: var(--dlabsos-radius-md); box-shadow: var(--dlabsos-shadow-md); padding: 3px; }
+.dcv-mention-item { display: flex; align-items: center; gap: 0.5rem; width: 100%; text-align: left; border: none; background: none; cursor: pointer; color: var(--dlabsos-text); padding: 0.38rem 0.5rem; border-radius: var(--dlabsos-radius-sm); font-size: var(--dlabsos-fs-md); }
+.dcv-mention-item.active { background: var(--dlabsos-surface-soft); }
+.dcv-mention-dot { width: 8px; height: 8px; border-radius: var(--dlabsos-radius-full); flex-shrink: 0; }
+
+.dcv-rec { display: flex; align-items: center; gap: 0.6rem; width: 100%; padding: 0.2rem 0.3rem; }
+.dcv-rec-dot { width: 10px; height: 10px; border-radius: var(--dlabsos-radius-full); background: var(--dlabsos-danger); flex-shrink: 0; animation: dcv-recblink 1s ease-in-out infinite; }
+@keyframes dcv-recblink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .dcv-rec-dot { animation: none; } }
+.dcv-rec-time { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-lg); font-weight: var(--dlabsos-fw-semibold); }
+.dcv-rec-label { font-size: var(--dlabsos-fs-md); color: var(--dlabsos-text-muted); }
+.dcv-rec-spacer { flex: 1; }
+.dcv-rec-btn { width: 36px; height: 36px; border-radius: var(--dlabsos-radius-full); border: none; cursor: pointer; display: grid; place-items: center; color: #fff; }
+.dcv-rec-btn.cancel { background: var(--dlabsos-surface-strong); color: var(--dlabsos-text-muted); }
+.dcv-rec-btn.cancel:hover { color: var(--dlabsos-danger); }
+.dcv-rec-btn.send { background: var(--dcv-aurora); }
+.dcv-rec-btn.send:hover { filter: brightness(1.08); }
+
+/* ============================ RESPONSIVE (window sempit) ============================ */
+@container (max-width: 620px) {
+    .dcv-rail { --dcv-rail-w: 15rem; }
+}
+
+/* Daftar anggota grup di bawah header (toggle) — dipakai untuk mengeluarkan anggota.
+   Sengaja panel datar, bukan popover: ia jarang dibuka dan tak perlu menutupi thread. */
+.dcv-members {
+    display: flex; flex-direction: column;
+    border-bottom: 1px solid var(--dlabsos-panel-border);
+    background: var(--dlabsos-surface-soft);
+}
+.dcv-member {
+    display: flex; align-items: center; gap: var(--dlabsos-space-2);
+    padding: var(--dlabsos-space-2) var(--dlabsos-space-4);
+}
+.dcv-member + .dcv-member { border-top: 1px solid var(--dlabsos-divider); }
+.dcv-member-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcv-member-id { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); }
+.dcv-member-empty { color: var(--dlabsos-text-muted); font-size: var(--dlabsos-fs-sm); }
