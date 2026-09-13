@@ -105,9 +105,6 @@ folders:
   - path: 10-planning
     purpose: "Rencana yang BELUM atau sedang dikerjakan. Fase yang sudah lulus tidak diceritakan di sini."
     files:
-      - path: 15-cutover-repo-paket.md
-        title: "Cutover Repo Paket — Checklist"
-        summary: "Runbook menjalankan ADR-013/016 sampai tuntas di mesin ini: paket mana ikut core, mana punya repo sendiri, urutan git yang aman, dan uji clone-bersih yang membuktikan perkakas penandatangan benar-benar tak ikut terkirim. Menyentuh mesin produksi."
       - path: 20-backlog.md
         title: "Backlog & Catatan Arah Jangka Panjang"
         summary: "Item mentah belum jadi rencana detail — reshaping produk, plugin task/calendar, audit stub, dll"

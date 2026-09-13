@@ -135,61 +135,20 @@ clusters:
       # plugins/DChat/docs/20260815-02-dchat-mergedoc-live-lintas-host.yml. Sisa skenario yang
       # BELUM tersentuh dipindah ke cluster p2p_kernel → `gossip-live-sisa-skenario`.
 
-  tata_letak_paket:
-    catatan: >-
-      Tata letak satu-folder-per-paket sudah berlaku (plugins/{Nama}, widgets/{Nama}), dan
-      tiap paket custom sudah punya repo sendiri di org dlabs-os (ADR-013..015, ADR-118..119).
-      Keadaannya ada di docs/00-reference/50-workspace/ + ADR. Yang tersisa cuma cutover
-      working tree mesin ini.
-    items:
-      - id: pemisahan-repo-cutover-working-tree
-        summary: >-
-          Fase 5 pemisahan repo (ADR-013): jadikan working tree ~/projects/server.test clone
-          dlabs-os/core, dan pasang paket custom sebagai clone di plugins/{Nama}. Menyentuh
-          mesin produksi — plist launchd menyebut path absolut, DWebEnv memegang path project
-          nyata, database.sqlite dan storage/daemons/ per-mesin. Sampai ini dikerjakan, working
-          tree masih di sysadmin/DLabsOS dan repo-repo baru adalah seed yang menua sejak
-          di-push, jadi jendelanya harus pendek. Butuh checklist sendiri, bukan disambi.
-        selesai_2026_09_12: >-
-          SELURUH 21 paket custom sudah di-cutover ke repo masing-masing di dlabs-os; core
-          tinggal melacak DMarket + DSystem (+ tiga widget bawaan). Seed lama sepuluh repo
-          yang sudah ada TIDAK hilang — tersimpan sebagai tag seed-sebelum-cutover-20260912.
-          Pemisahan kodenya juga tuntas (app/ nol `use App\Plugins\*`, packages/ habis).
-        pertanyaan_terbuka_working_tree: >-
-          YANG TERSISA BUKAN KERJA GIT, melainkan pertanyaan yang belum terjawab: apakah
-          working tree ini memang seharusnya pindah ke dlabs-os/core sama sekali?
-          Dua temuan yang membuatnya bukan sekadar `git remote set-url`:
-          (1) .dlabs/ TERLACAK di working tree ini (180 file, termasuk 10-kredensial.md) plus
-          138 file storage/dmigrasi/ — mendorongnya ke core = kredensial klien masuk repo yang
-          dibagikan, melanggar ADR-015; `git rm --cached` tak cukup karena tetap ada di riwayat.
-          (2) dlabs-os/core BUKAN repo kosong: riwayatnya TERPISAH (nol commit-nya ada di lokal)
-          tapi pesan commit-nya sama persis pada SHA berbeda — ia salinan repo ini yang sudah
-          ditulis ulang tanpa .dlabs/, dan masih dirawat. Mendorong lokal ke sana menimpa jalur
-          paralel itu.
-          ADR-015 justru memberi sysadmin/DLabsOS peran sendiri sebagai repo kerja-kasus privat,
-          dan working tree yang memuat .dlabs/ cocok di sana. Sampai ini diputuskan, origin
-          working tree tetap sysadmin/DLabsOS.
-          Detail: docs/10-planning/15-cutover-repo-paket.md
-        isi_core_disegarkan_2026_09_12: >-
-          Terpisah dari pertanyaan di atas: ISI dlabs-os/core sudah disegarkan dari HEAD
-          monorepo (kecuali .dlabs/ dan storage/dmigrasi/) lewat `git archive`, bukan dengan
-          mendorong riwayat — mekanisme yang sama yang dipakai seed pertamanya. Tracked paket
-          di sana kini tepat lima. Jadi core tak lagi basi, dan pertanyaan pindah-working-tree
-          tetap terbuka tanpa memblokir apa pun.
-
   konvensi_penamaan_kode:
     catatan: >-
       Aturan baru 2026-08-30 (CLAUDE.md §Konvensi bahasa): nama file kode & identifier
       bahasa Inggris, docs tetap Indonesia. plugins/DMigrasi/daemon/dmigrasi/ (218 file .go, package
       ekspr/gerbang/rakit/mesin/pratinjau/skrip/telusur, fungsi & variabel Indonesia)
       adalah utang existing, BUKAN pelanggaran baru — dibiarkan sampai daemon aman
-      di-restart di luar jendela backfill aktif. Bocor juga ke daemons/drunner/keadaan/,
+      di-restart di luar jendela backfill aktif. Bocor juga ke
       app/Plugins/DMigrasi/Support/Gerbang.php, resources/js/plugins/dmigrasi/lib/gerbang.js.
+      daemons/drunner/ SUDAH selesai — kontributor merename seluruh paketnya ke Inggris.
     items:
       - id: dmigrasi-rename-identifier-inggris
         summary: >-
           Rename package/fungsi/variabel/nama-file Indonesia di plugins/DMigrasi/daemon/dmigrasi/ (218
-          file .go) ke Inggris, plus turunannya di drunner/keadaan, app/Plugins/DMigrasi,
+          file .go) ke Inggris, plus turunannya di app/Plugins/DMigrasi dan
           resources/js/plugins/dmigrasi. TUNGGU jendela tanpa backfill aktif — rename
           package = breaking import path di seluruh 218 file + wajib restart dmigrasid.
           Kerjakan bertahap per package, satu commit per package, `daemon:sync` +
