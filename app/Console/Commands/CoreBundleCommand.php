@@ -4,6 +4,8 @@ namespace App\Console\Commands;
 
 use App\Support\BinaryFinder;
 use App\Support\CoreBundle;
+use App\Support\Daemon\BuildTarget;
+use App\Support\TargetRuntime;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
@@ -26,6 +28,8 @@ class CoreBundleCommand extends Command
         {--out= : Direktori tujuan artefak (bawaan: storage/app/bundles)}
         {--staging= : Direktori kerja (bawaan: direktori temporer; isinya dihapus lebih dulu)}
         {--port=5758 : Port HTTP yang ditulis ke unit sidecar & installer}
+        {--target=* : Sasaran os-arch (mis. linux-arm64, windows-amd64). Boleh diulang; bawaan: mesin ini}
+        {--cache= : Folder cache unduhan runtime lintas-arch (bawaan: temp)}
         {--tanpa-daemon : Lewati kompilasi daemon — artefak jadi TIDAK bisa dipasang, hanya untuk memeriksa isi pohon}
         {--tanpa-arsip : Berhenti di staging, jangan bungkus jadi arsip}
         {--simpan-staging : Jangan hapus direktori staging sesudah selesai}';
@@ -34,9 +38,32 @@ class CoreBundleCommand extends Command
 
     public function handle(): int
     {
-        ['os' => $os, 'arch' => $arch] = CoreBundle::host();
+        try {
+            $daftar = $this->option('target') ?: [(string) BuildTarget::host()];
+            $sasaran = array_map(BuildTarget::dari(...), $daftar);
+        } catch (\InvalidArgumentException $e) {
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
         $versi = $this->option('versi') ?: $this->versiDariGit();
-        $nama = CoreBundle::namaArtefak($versi);
+
+        // Beberapa sasaran dirakit berurutan, bukan paralel: semuanya berbagi satu cache
+        // unduhan dan satu registry cargo, dan dua rakitan yang berebut keduanya cuma saling
+        // memperlambat sambil menambah cara baru untuk gagal.
+        foreach ($sasaran as $s) {
+            if (($kode = $this->rakit($s, $versi)) !== self::SUCCESS) {
+                return $kode;
+            }
+        }
+
+        return self::SUCCESS;
+    }
+
+    private function rakit(BuildTarget $sasaran, string $versi): int
+    {
+        $nama = CoreBundle::namaArtefak($versi, $sasaran);
 
         $staging = rtrim($this->option('staging') ?: sys_get_temp_dir().'/dlabsos-bundle', '/');
         $staging .= '/'.$nama;
@@ -51,7 +78,8 @@ class CoreBundleCommand extends Command
         $out = rtrim($this->option('out') ?: storage_path('app/bundles'), '/');
         $port = (int) $this->option('port');
 
-        $this->info("Merakit {$nama} ({$os}/{$arch})");
+        $this->newLine();
+        $this->info("Merakit {$nama}".($sasaran->sama(BuildTarget::host()) ? '' : ' — lintas-arch dari '.BuildTarget::host()));
 
         if (is_dir($staging)) {
             if (! $this->option('no-interaction') && ! confirm("Staging {$staging} sudah ada — hapus?", default: true)) {
@@ -61,7 +89,7 @@ class CoreBundleCommand extends Command
         }
         File::ensureDirectoryExists($staging);
 
-        $bundle = new CoreBundle($staging, fn (string $pesan) => $this->line($pesan));
+        $bundle = new CoreBundle($staging, fn (string $pesan) => $this->line($pesan), $sasaran);
 
         try {
             $this->line('<info>1/7</info> salin pohon core');
@@ -84,7 +112,10 @@ class CoreBundleCommand extends Command
             }
 
             $this->line('<info>5/7</info> engine + runtime');
-            $bundle->tanamRuntime($this->sumberRuntime());
+            $bundle->tanamRuntime(
+                (new TargetRuntime($sasaran, $this->cacheUnduhan(), fn (string $p) => $this->line($p)))
+                    ->siapkan($this->sumberRuntime()),
+            );
 
             $this->line('<info>6/7</info> unit, installer, manifest');
             $bundle->tulisDropinSidecar($port);
@@ -226,6 +257,16 @@ class CoreBundleCommand extends Command
         }
 
         return null;
+    }
+
+    /**
+     * Cache unduhan runtime. Di LUAR pohon kerja secara bawaan — sama seperti staging, dan
+     * untuk alasan yang sama. Di CI ia di-mount sebagai volume supaya rilis berikutnya tak
+     * menarik ulang ratusan MB.
+     */
+    private function cacheUnduhan(): string
+    {
+        return rtrim($this->option('cache') ?: sys_get_temp_dir().'/dlabsos-bundle-cache', '/');
     }
 
     private function composer(): ?string

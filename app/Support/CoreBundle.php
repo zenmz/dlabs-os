@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Support\Daemon\BuildTarget;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
@@ -87,10 +88,20 @@ class CoreBundle
     /** @var list<string> */
     private array $catatan = [];
 
+    private readonly BuildTarget $sasaran;
+
     public function __construct(
         private readonly string $staging,
         private readonly \Closure $report,
-    ) {}
+        ?BuildTarget $sasaran = null,
+    ) {
+        $this->sasaran = $sasaran ?? BuildTarget::host();
+    }
+
+    public function sasaran(): BuildTarget
+    {
+        return $this->sasaran;
+    }
 
     /** OS + arch mesin ini, dalam ejaan yang dipakai nama artefak. */
     public static function host(): array
@@ -112,11 +123,11 @@ class CoreBundle
         ];
     }
 
-    public static function namaArtefak(string $versi): string
+    public static function namaArtefak(string $versi, ?BuildTarget $sasaran = null): string
     {
-        ['os' => $os, 'arch' => $arch] = self::host();
+        $sasaran ??= BuildTarget::host();
 
-        return "dlabsos-core-{$versi}-{$os}-{$arch}";
+        return "dlabsos-core-{$versi}-{$sasaran}";
     }
 
     /** @return list<string> catatan batas yang ditemui saat merakit (masuk ke README artefak) */
@@ -337,10 +348,47 @@ class CoreBundle
         $this->jalankan([...$php, $this->staging.'/artisan', 'package:discover'], 'package:discover');
     }
 
+    /**
+     * Aset dibangun dengan node HOST — ia yang bisa dijalankan di sini. Untuk sasaran lain,
+     * `node_modules` SESUDAHNYA ditukar ke binding sasaran.
+     *
+     * Dua fase, dan urutannya mengikat. Pohon node memuat paket native per-OS/arch
+     * (`@rolldown/binding-*`, `@tailwindcss/oxide-*`, `lightningcss-*`): yang dipasang untuk
+     * sasaran tak bisa menjalankan build di sini, dan yang dipasang untuk host tak berguna di
+     * mesin pemakai saat ia memasang paket kiriman. Jadi bangun dulu dengan host, baru ganti.
+     *
+     * `node_modules/.cache/laravel-vite-plugin/fonts` diselamatkan melintasi pertukaran: ia
+     * lahir dari build fase pertama, dan tanpanya `npm run build` di mesin pemakai menjangkau
+     * fonts.bunny.net — yaitu menuntut internet, hal yang artefak ini ada untuk menghapus.
+     */
     public function bangunAset(string $npm, string $node): void
     {
         $this->jalankan([$node, $npm, 'ci', '--no-audit', '--no-fund'], 'npm ci');
         $this->jalankan([$node, $npm, 'run', 'build'], 'npm run build');
+
+        if ($this->sasaran->sama(BuildTarget::host())) {
+            return;
+        }
+
+        $cacheFont = $this->staging.'/node_modules/.cache';
+        $simpanan = $this->staging.'/.cache-vite';
+
+        if (is_dir($cacheFont)) {
+            rename($cacheFont, $simpanan);
+        }
+
+        ($this->report)('  tukar node_modules ke binding '.$this->sasaran);
+        $this->hapusDirektori($this->staging.'/node_modules');
+
+        $this->jalankan([
+            $node, $npm, 'ci', '--no-audit', '--no-fund',
+            '--os='.($this->sasaran->os === 'windows' ? 'win32' : $this->sasaran->os),
+            '--cpu='.($this->sasaran->arch === 'amd64' ? 'x64' : $this->sasaran->arch),
+        ], 'npm ci ('.$this->sasaran.')');
+
+        if (is_dir($simpanan)) {
+            rename($simpanan, $cacheFont);
+        }
     }
 
     /**
@@ -369,7 +417,7 @@ class CoreBundle
             // bundler berbasis bullseye membawa Python 3.9, sementara sebagian dependency
             // daemon menuntut yang lebih baru — kegagalan yang tak ada gunanya ditanggung.
             $this->jalankan(
-                [...$php, $this->staging.'/artisan', 'daemon:build', '--force', '--lewati-runtime=python'],
+                [...$php, $this->staging.'/artisan', 'daemon:build', '--force', '--lewati-runtime=python', '--target='.$this->sasaran],
                 'daemon:build',
             );
         } finally {
@@ -456,14 +504,21 @@ class CoreBundle
      */
     public function bangunRunner(): void
     {
-        $ext = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
-        $keluaran = $this->staging.'/storage/daemons/drunner/drunnerd'.$ext;
+        $keluaran = $this->staging.'/storage/daemons/drunner/drunnerd'.$this->sasaran->exe();
 
         if (! is_dir(dirname($keluaran))) {
             mkdir(dirname($keluaran), 0755, true);
         }
 
-        $this->jalankan(['go', 'build', '-o', $keluaran, '.'], 'go build drunnerd', $this->staging.'/daemons/drunner');
+        // GOOS/GOARCH lewat env, bukan lewat perintah: sama dengan jalur daemon lain, dan Go
+        // memang membacanya sendiri. drunnerd pure-Go (modernc/sqlite, tanpa cgo), jadi
+        // lintas-arch di sini tak menuntut linker apa pun.
+        $this->jalankan(
+            ['go', 'build', '-o', $keluaran, '.'],
+            'go build drunnerd',
+            $this->staging.'/daemons/drunner',
+            $this->sasaran->env(),
+        );
     }
 
     // --- engine & runtime -------------------------------------------------
@@ -490,13 +545,28 @@ class CoreBundle
         if ($sumber['frankenphp'] && is_file($sumber['frankenphp'])) {
             $this->salinBerkas($sumber['frankenphp'], $this->staging.'/frankenphp');
             chmod($this->staging.'/frankenphp', 0755);
-        } else {
+        } elseif ($this->sasaran->os !== 'windows') {
             $this->catat('Engine FrankenPHP TIDAK ikut — instalasi akan menuntut PHP sistem.');
         }
 
+        // Windows tak dapat FrankenPHP (ADR-049): yang dibawa PHP resmi Windows sebagai
+        // FOLDER UTUH — php.exe menuntut DLL runtime dan folder ext/ di sampingnya, jadi
+        // menyalin php.exe sendirian menghasilkan berkas yang ada dan tak bisa jalan — plus
+        // rr.exe sebagai server Octane.
+        if (($sumber['phpDir'] ?? null) && is_dir($sumber['phpDir'])) {
+            $this->salinDirektori($sumber['phpDir'], $runtime, 'runtime', saring: false);
+        }
+
+        if (($sumber['rr'] ?? null) && is_file($sumber['rr'])) {
+            $this->salinBerkas($sumber['rr'], $this->staging.'/rr'.$this->sasaran->exe());
+            chmod($this->staging.'/rr'.$this->sasaran->exe(), 0755);
+        } elseif ($this->sasaran->os === 'windows') {
+            $this->catat('rr (RoadRunner) TIDAK ikut — Octane tak punya server di artefak Windows ini.');
+        }
+
         if ($sumber['node'] && is_file($sumber['node'])) {
-            $this->salinBerkas($sumber['node'], $runtime.'/node');
-            chmod($runtime.'/node', 0755);
+            $this->salinBerkas($sumber['node'], $runtime.'/node'.$this->sasaran->exe());
+            chmod($runtime.'/node'.$this->sasaran->exe(), 0755);
         } else {
             $this->catat('Binary node TIDAK ikut — pemasangan paket berjendela akan gagal di mesin tanpa node.');
         }
@@ -535,7 +605,7 @@ class CoreBundle
      */
     private function tulisShim(string $runtime): void
     {
-        if (PHP_OS_FAMILY === 'Windows') {
+        if ($this->sasaran->os === 'windows') {
             $this->tulisShimWindows($runtime);
 
             return;
@@ -597,15 +667,16 @@ class CoreBundle
      */
     public function tulisManifest(string $versi, array $tambahan = []): array
     {
-        ['os' => $os, 'arch' => $arch] = self::host();
-
         $manifest = array_merge([
             'nama' => 'dlabsos-core',
             'versi' => $versi,
-            'os' => $os,
-            'arch' => $arch,
+            'os' => $this->sasaran->os,
+            'arch' => $this->sasaran->arch,
             'commit' => $this->commit(),
-            'php' => PHP_VERSION,
+            // Versi PHP yang DIBAWA artefak, bukan yang merakitnya: keduanya berbeda begitu
+            // artefak dirakit lintas-arch, dan yang berarti bagi pemakai cuma yang pertama.
+            'php' => $this->sasaran->os === 'windows' ? TargetRuntime::PHP_WINDOWS : TargetRuntime::FRANKENPHP.' (FrankenPHP)',
+            'dirakit_di' => (string) BuildTarget::host(),
             'daemon' => $this->daemonTerbawa(),
             'sha256' => $this->sidikArtefakBesar(),
             'catatan' => $this->catatan,
@@ -681,7 +752,8 @@ class CoreBundle
             mkdir($out, 0755, true);
         }
 
-        if (PHP_OS_FAMILY === 'Windows') {
+        // Bentuk arsip mengikuti SASARAN, bukan mesin perakit: zip Windows dirakit dari Linux.
+        if ($this->sasaran->os === 'windows') {
             return $this->arsipkanZip($out, $nama);
         }
 
@@ -760,7 +832,10 @@ class CoreBundle
             mkdir($dir, 0755, true);
         }
 
-        $php = ['{ROOT}/frankenphp', 'php-cli', '{ROOT}/artisan'];
+        // Windows memanggil php.exe langsung; di tempat lain FrankenPHP merangkap PHP CLI.
+        $php = $this->sasaran->os === 'windows'
+            ? ['{ROOT}/runtime/php.exe', '{ROOT}/artisan']
+            : ['{ROOT}/frankenphp', 'php-cli', '{ROOT}/artisan'];
 
         $unit = [
             'app-http' => [
@@ -770,10 +845,12 @@ class CoreBundle
                 // yang menyajikan HTTP, jadi instalasinya tampak selesai lalu tak melayani
                 // apa pun. Jalur container sudah menyertakannya (supervisord.conf); dropin ini
                 // sempat tidak, dan itu hanya terlihat saat benar-benar dijalankan.
-                'program' => [
-                    ...$php, 'octane:start', '--server=frankenphp',
-                    '--host=127.0.0.1', '--port='.$port, '--admin-port='.self::PORT_ADMIN_OCTANE,
-                ],
+                'program' => $this->sasaran->os === 'windows'
+                    ? [...$php, 'octane:start', '--server=roadrunner', '--host=127.0.0.1', '--port='.$port]
+                    : [
+                        ...$php, 'octane:start', '--server=frankenphp',
+                        '--host=127.0.0.1', '--port='.$port, '--admin-port='.self::PORT_ADMIN_OCTANE,
+                    ],
                 'port' => $port,
                 'health' => ['url' => "http://127.0.0.1:{$port}/up", 'failures' => 5],
             ],
@@ -1061,11 +1138,12 @@ class CoreBundle
 
     // --- internal ---------------------------------------------------------
 
-    private function jalankan(array $perintah, string $label, ?string $cwd = null): void
+    private function jalankan(array $perintah, string $label, ?string $cwd = null, array $env = []): void
     {
         ($this->report)("  {$label}…");
 
         $hasil = Process::path($cwd ?? $this->staging)
+            ->env($env)
             ->timeout(DaemonManager::BUILD_TIMEOUT_SECONDS)
             ->run($perintah);
 

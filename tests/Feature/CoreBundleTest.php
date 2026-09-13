@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Support\CoreBundle;
+use App\Support\Daemon\BuildTarget;
 use App\Support\Daemon\LaunchdServiceManager;
 use App\Support\Daemon\RunnerService;
 use App\Support\Daemon\SystemdServiceManager;
@@ -374,6 +375,44 @@ class CoreBundleTest extends TestCase
         } finally {
             hapusFolderTes($staging);
         }
+    }
+
+    /**
+     * Artefak Windows tak boleh membawa jejak POSIX, dan sebaliknya.
+     *
+     * Shim `sh` di artefak Windows adalah berkas yang ADA tapi tak pernah bisa dijalankan —
+     * `PluginLifecycle` akan melaporkan "composer tak ditemukan" di instalasi yang justru
+     * membawanya. Yang menentukan bentuknya SASARAN, bukan mesin perakit; sebelum ini
+     * `tulisShim()` memilih dari `PHP_OS_FAMILY` dan karena itu selalu salah saat merakit
+     * lintas-OS.
+     */
+    public function test_bentuk_shim_mengikuti_sasaran_bukan_mesin_perakit(): void
+    {
+        $staging = sys_get_temp_dir().'/dlabsos-shim-win-'.getmypid();
+        @mkdir($staging, 0755, true);
+
+        try {
+            $bundle = new CoreBundle($staging, fn () => null, BuildTarget::dari('windows-amd64'));
+            $bundle->tanamRuntime(['frankenphp' => null, 'node' => null, 'npmLib' => null, 'composer' => null]);
+
+            foreach (['php', 'composer', 'npm', 'npx'] as $nama) {
+                $this->assertFileExists($staging."/runtime/{$nama}.cmd");
+                $this->assertFileDoesNotExist($staging."/runtime/{$nama}");
+            }
+
+            $this->assertStringContainsString('%~dp0', (string) file_get_contents($staging.'/runtime/php.cmd'));
+        } finally {
+            hapusFolderTes($staging);
+        }
+    }
+
+    /** Nama artefak menyebut SASARAN, bukan mesin yang merakitnya. */
+    public function test_nama_artefak_mengikuti_sasaran(): void
+    {
+        $this->assertSame(
+            'dlabsos-core-1.2.3-windows-amd64',
+            CoreBundle::namaArtefak('1.2.3', BuildTarget::dari('windows-amd64')),
+        );
     }
 
     /**

@@ -4,7 +4,7 @@
 # peer, uji alur install → wizard "Welcome" → lock screen, dan deploy nyata ke
 # homelab/VPS (PUBLIC_HOST=<ip> docker --context <ctx> compose up -d).
 
-.PHONY: toolchain build up down fresh logs shell push bundle bundler bundle-linux
+.PHONY: toolchain build up down fresh logs shell push bundle bundler bundle-matriks
 
 # Image base + builder — sekali, atau tiap versi PHP/Go/Rust berganti. Builder turun
 # dari base, jadi urutannya wajib base dulu.
@@ -56,15 +56,23 @@ bundle:
 bundler:
 	docker build -t dlabsos-bundler:local -f .deploy/docker/Dockerfile.bundler .deploy/docker
 
-# Artefak rilis LINUX untuk arsitektur mesin ini, dirakit di dalam image bundler. Staging
-# di /tmp DALAM container: core:bundle menolak staging yang berada di dalam base_path(),
-# dan /app adalah mount pohon kerja.
-bundle-linux: bundler
+# Artefak rilis yang bisa dirakit dari Linux: native + dua sasaran lintas-arch. Sama dengan
+# yang dijalankan CI pada tag. darwin TIDAK ada di sini — macOS tak punya jalur cross-compile
+# yang sah, jadi ia diterbitkan `make bundle` dari mesin Mac (ADR-053).
+#
+# Staging di /tmp DALAM container: core:bundle menolak staging yang berada di dalam
+# base_path(), dan /app adalah mount pohon kerja. Cache unduhan runtime di volume supaya
+# rakitan berikutnya tak menarik ulang ratusan MB engine.
+bundle-matriks: bundler
 	mkdir -p storage/app/bundles
 	docker run --rm \
 	  -v "$(PWD):/app" \
 	  -v dlabsos-bundle-cargo:/root/.cargo/registry \
 	  -v dlabsos-bundle-go:/root/go/pkg/mod \
+	  -v dlabsos-bundle-gobuild:/root/.cache/go-build \
 	  -v dlabsos-bundle-npm:/root/.npm \
+	  -v dlabsos-bundle-runtime:/cache \
 	  -w /app dlabsos-bundler:local \
-	  php artisan core:bundle --out=/app/storage/app/bundles --staging=/tmp/bundle --no-interaction
+	  php artisan core:bundle \
+	    --target=linux-amd64 --target=linux-arm64 --target=windows-amd64 \
+	    --out=/app/storage/app/bundles --staging=/tmp/bundle --cache=/cache --no-interaction

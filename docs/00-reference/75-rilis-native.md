@@ -14,24 +14,31 @@ pengembang menghilangkan paket yang sejak ADR-044 tak tercatat di repo core mana
 
 ```bash
 make bundle                                  # artefak untuk mesin ini (macOS: darwin-arm64)
-make bundle-linux                            # artefak Linux, dirakit di image bundler
-php artisan core:bundle --versi=1.4.0 --out=/tmp/rilis
+make bundle-matriks                          # linux-amd64 + linux-arm64 + windows-amd64, di image bundler
+php artisan core:bundle --target=linux-arm64 --target=windows-amd64
 php artisan core:bundle --tanpa-daemon --tanpa-arsip   # periksa isi pohon, cepat
 ```
 
-Artefak selalu untuk **OS + arsitektur mesin yang merakitnya**, dan tak ada opsi untuk
-mengubahnya: daemon dikompilasi native dan engine yang dibawa adalah binary host. Satu
-artefak tak pernah melayani dua OS. Yang menghasilkan banyak zip adalah banyak mesin
-perakit, bukan banyak flag.
+`--target` boleh diulang; sasaran dirakit **berurutan**, bukan paralel — ketiganya berbagi
+satu registry cargo dan satu cache unduhan, dan dua rakitan yang berebut keduanya cuma saling
+memperlambat sambil menambah cara baru untuk gagal.
+
+Satu artefak melayani **satu** OS+arch. Yang memilih sintaks perintah build adalah HOST;
+yang memilih token, env, engine, dan bentuk arsip adalah SASARAN. Pemisahan itu yang membuat
+satu runner amd64 menerbitkan tiga zip sekaligus.
 
 ```
-tag v*  ──┬── runner vps-amd64   → bundler:amd64 → linux-amd64.tar.gz
-          ├── Docker Desktop Mac → bundler:arm64 → linux-arm64.tar.gz
-          ├── Mac (make bundle)                  → darwin-arm64.tar.gz
-          └── bundler + mingw    → cross-compile → windows-amd64.zip
+tag v*  ──┬── runner vps-amd64, SATU langkah, tiga sasaran berurutan
+          │     ├── linux-amd64.tar.gz    native
+          │     ├── linux-arm64.tar.gz    cross (gcc-aarch64 + rustup target)
+          │     └── windows-amd64.zip     cross (mingw-w64 + unduhan PHP/rr/node Windows)
+          │
+          └── Mac (manual)
+                └── darwin-arm64.tar.gz   `make bundle`, lalu dilampirkan ke rilis yang sama
 ```
 
-Windows satu-satunya pengecualian: ia dirakit DARI Linux (ADR-049).
+**darwin tak bisa dirakit dari Linux** — macOS tak punya jalur cross-compile yang sah, jadi
+ia satu-satunya yang tetap manual.
 
 **Formatnya gzip, bukan zstd — dan itu diukur, bukan disukai.** Di Debian 11, Ubuntu 20.04,
 Ubuntu 24.04, Rocky 9, dan Alpine yang baru dipasang, `tar` dan `gzip` ada di kelimanya
@@ -101,6 +108,42 @@ konstanta itu — bukan dari PATH — lalu menyusun perintah cacat yang gagal de
 "Invalid working directory specified, allow_url_fopen=1 does not exist". Karena itu
 langkah composer memakai `--no-scripts` dan `package:discover` dipanggil sebagai langkah
 tersendiri. Shim `php` tidak menolong di sini, dan tak ada gunanya mencoba.
+
+## Lintas-arch: apa yang diunduh, apa yang dikompilasi
+
+Sasaran **native** memakai binary mesin perakit — sudah ada, sudah terbukti jalan. Sasaran
+**lintas-arch** tak punya pilihan itu:
+
+| Bagian | Native | Lintas-arch |
+|---|---|---|
+| engine | binary host (`frankenphp` di akar repo / PATH) | diunduh: `frankenphp-linux-{x86_64\|aarch64}`, atau — untuk Windows — PHP resmi Windows + `rr.exe` |
+| `node` + `npm` | binary host | diunduh per-sasaran dari nodejs.org |
+| `composer.phar` | host | host (netral platform) |
+| daemon Go | `go build` | `go build` dengan env `GOOS`/`GOARCH` — perintahnya **tak berubah** |
+| daemon Rust | `cargo build --release` | env `CARGO_BUILD_TARGET` + linker cross; salinannya lewat token `{CARGO_OUT}` |
+| `node_modules` | sekali | **dua fase** — lihat di bawah |
+
+Unduhan di-cache lintas-rakitan (`--cache`, di CI sebuah volume) dan diverifikasi terhadap
+`Content-Length`: berkas yang sudah ada tapi ukurannya tak cocok **diunduh ulang**. Unduhan
+terpotong adalah kegagalan termahal di jalur ini — ia lolos sampai mesin pemakai lalu SIGSEGV.
+
+### `node_modules` dua fase, dan urutannya mengikat
+
+Pohon node memuat paket native per-OS/arch (`@rolldown/binding-*`, `@tailwindcss/oxide-*`,
+`lightningcss-*`). Yang dipasang untuk sasaran **tak bisa** membangun aset di mesin perakit;
+yang dipasang untuk host **tak berguna** di mesin pemakai saat ia memasang paket kiriman.
+Jadi: `npm ci` host → `npm run build` → tukar ke `npm ci --os=… --cpu=…` sasaran.
+
+`node_modules/.cache/laravel-vite-plugin/fonts` diselamatkan melintasi pertukaran itu. Ia
+lahir dari build fase pertama, dan tanpanya `npm run build` di mesin pemakai menjangkau
+`fonts.bunny.net` — yaitu menuntut internet, hal yang artefak ini ada untuk menghapus.
+
+### Windows tak dapat FrankenPHP
+
+FrankenPHP tak punya build Windows, jadi artefak Windows membawa **folder PHP resmi Windows
+utuh** (php.exe menuntut DLL runtime dan `ext/` di sampingnya — menyalin php.exe sendirian
+menghasilkan berkas yang ada dan tak bisa jalan) plus `rr.exe` sebagai server Octane
+(ADR-046). Shim-nya `.cmd` ber-`%~dp0`, bukan skrip `sh`.
 
 ## Konfigurasi nol
 
@@ -188,10 +231,16 @@ sama sekali.
 
 | Target | Siapa yang merakit |
 |---|---|
-| `linux-amd64` | CI, runner `vps-amd64` (`.gitea/workflows/build-bundle.yml`), terbit sebagai lampiran rilis pada tag `v*` |
-| `linux-arm64` | image bundler di mesin arm64 (Docker Desktop / VPS ARM) |
-| `darwin-arm64` | manual dari mesin Mac (`make bundle`) — tak ada runner Mac |
-| `windows-amd64` | cross-compile di image bundler; terbit HANYA kalau lengkap (ADR-049) |
+| `linux-amd64` | CI, runner `vps-amd64` — native |
+| `linux-arm64` | CI, runner yang sama — cross (`gcc-aarch64-linux-gnu` + rustup target) |
+| `windows-amd64` | CI, runner yang sama — cross (mingw-w64 + unduhan PHP/rr/node Windows) |
+| `darwin-arm64` | **manual** dari mesin Mac (`make bundle`), lalu dilampirkan ke rilis yang sama |
+
+Ketiga sasaran CI dirakit di **satu langkah, berurutan** (`.gitea/workflows/build-bundle.yml`),
+lalu tiap artefak diperiksa `.deploy/periksa-artefak.sh` sebelum dilampirkan ke rilis tag `v*`.
+Skrip pemeriksa tinggal di repo, bukan di YAML, supaya bisa dijalankan tangan terhadap artefak
+lokal — tiga positif-palsu di pemeriksaan itu ketahuan persis karena dijalankan terhadap
+artefak nyata.
 
 Image bundler dibangun terpisah dari image container:
 

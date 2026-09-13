@@ -41,12 +41,21 @@ jobs:
           docker image inspect dlabsos-bundler:local >/dev/null 2>&1 \
             || docker build -t dlabsos-bundler:local -f .deploy/docker/Dockerfile.bundler .deploy/docker
 
+      # TIGA sasaran dari SATU runner amd64: linux-amd64 native, linux-arm64 dan
+      # windows-amd64 lintas-arch. darwin-arm64 sengaja tak ada di sini — macOS tak punya
+      # jalur cross-compile yang sah, jadi ia diterbitkan manual dari mesin Mac (`make bundle`)
+      # lalu dilampirkan ke rilis yang sama.
+      #
+      # Sasaran dirakit BERURUTAN di satu langkah, bukan sebagai job paralel: ketiganya
+      # berbagi satu registry cargo dan satu cache unduhan, dan dua rakitan yang berebut
+      # keduanya cuma saling memperlambat sambil menambah cara baru untuk gagal.
+      #
       # Staging di /tmp DI DALAM container: core:bundle menolak staging yang berada di
       # dalam base_path(), dan /app adalah mount pohon kerja.
       #
-      # Cache cargo/go/npm/composer di-mount dari volume bernama supaya rilis kedua tak
-      # mengompilasi iroh dari nol lagi — alasan yang sama yang membuat image dibangun
-      # di runner tetap, bukan di laptop (ADR-020).
+      # Cache cargo/go/npm/composer + unduhan runtime di-mount dari volume bernama supaya
+      # rilis kedua tak mengompilasi iroh dari nol dan tak menarik ulang ratusan MB engine —
+      # alasan yang sama yang membuat image dibangun di runner tetap, bukan di laptop (ADR-020).
       - name: Rakit artefak
         run: |
           mkdir -p "$PWD/artefak"
@@ -58,100 +67,32 @@ jobs:
             -v dlabsos-bundle-gobuild:/root/.cache/go-build \
             -v dlabsos-bundle-npm:/root/.npm \
             -v dlabsos-bundle-composer:/root/.composer/cache \
+            -v dlabsos-bundle-runtime:/cache \
             -w /app \
             dlabsos-bundler:local \
             php artisan core:bundle \
               --versi="${{ gitea.ref_name }}" \
+              --target=linux-amd64 \
+              --target=linux-arm64 \
+              --target=windows-amd64 \
               --out=/artefak \
               --staging=/tmp/bundle \
+              --cache=/cache \
               --no-interaction
 
       # Artefak yang tak bisa dipasang harus gagal DI SINI, bukan di mesin pemakai.
       # Yang diperiksa hal-hal yang absennya senyap: engine, binary daemon, aset ter-build,
       # dan node_modules yang membuat pemasangan paket tak menuntut jaringan.
+      # Artefak yang tak bisa dipasang harus gagal DI SINI, bukan di mesin pemakai.
+      # Skripnya tinggal di repo, bukan di YAML ini, supaya pemeriksaan yang sama bisa
+      # dijalankan tangan terhadap artefak lokal — tiga positif-palsu di pemeriksaan ini
+      # ketahuan persis karena dijalankan terhadap artefak nyata, bukan dibaca saja.
       - name: Periksa komposisi artefak
         run: |
           set -eu
-          cd artefak
-          ARSIP="$(ls dlabsos-core-*-linux-amd64.tar.* | head -1)"
-          NAMA="${ARSIP%%.tar.*}"
-          echo "Artefak: $ARSIP ($(du -h "$ARSIP" | cut -f1))"
-          tar tf "$ARSIP" > isi.txt
-
-          for wajib in \
-            frankenphp \
-            runtime/node \
-            runtime/composer.phar \
-            runtime/php \
-            runtime/composer \
-            runtime/npm \
-            public/build/manifest.json \
-            storage/daemons/p2p/p2pd \
-            storage/daemons/drunner/drunnerd \
-            storage/daemons/drunner/units.d/app-http.json \
-            MANIFEST.json install.sh
-          do
-            grep -q "/${wajib}\$" isi.txt || { echo "HILANG dari artefak: $wajib" >&2; exit 1; }
+          for a in artefak/dlabsos-core-*; do
+            .deploy/periksa-artefak.sh "$a"
           done
-
-          # Engine WAJIB ELF. Saat perakitan berjalan di container dengan pohon kerja
-          # di-mount, binary FrankenPHP milik mesin host (Mach-O di Mac) ada di akar repo dan
-          # bisa terpilih tanpa satu keluhan pun — artefak Linux yang membawanya baru gagal
-          # saat dijalankan pemakai. `core:bundle` sudah memilih engine dengan MENJALANKANNYA,
-          # ini lapisan kedua yang membaca hasilnya.
-          MAGIC="$(tar -xOf "$ARSIP" "$NAMA/frankenphp" 2>/dev/null | head -c 4 | od -An -tx1 | tr -d ' \n')"
-          if [ "$MAGIC" != "7f454c46" ]; then
-            echo "Engine di artefak bukan ELF (magic: $MAGIC) — kemungkinan binary platform lain." >&2
-            exit 1
-          fi
-
-          grep -q '/vendor/autoload.php$'      isi.txt || { echo "HILANG: vendor/"      >&2; exit 1; }
-          grep -q '/node_modules/'             isi.txt || { echo "HILANG: node_modules/" >&2; exit 1; }
-
-          # Direktori build lahir DI STAGING sesudah pohon disalin, jadi daftar kecuali
-          # penyalinan tak pernah melihatnya. Kalau ia lolos, artefak membengkak berkali
-          # lipat oleh hasil kompilasi yang tak seorang pun butuh di mesin pemakai.
-          # `bootstrap/cache/.gitignore` SAH — ia kerangka yang memang dibawa artefak; yang
-          # dilarang cuma manifest discovery (*.php) hasil mesin perakit.
-          if grep -qE '/target/|/bootstrap/cache/.+\.php$' isi.txt; then
-            echo "Artefak memuat sisa build:" >&2
-            grep -E '/target/|/bootstrap/cache/.+\.php$' isi.txt | head >&2
-            exit 1
-          fi
-
-          # venv Python terikat path absolut mesin perakit: kalau ia lolos, daemon-nya
-          # mendarat di mesin pemakai dengan shebang yang menunjuk direktori yang tak ada,
-          # dan itu tak bergejala sebagai galat pemasangan.
-          if grep -q '/\.venv/' isi.txt; then
-            echo "Artefak memuat virtualenv Python:" >&2
-            grep '/\.venv/' isi.txt | head >&2
-            exit 1
-          fi
-
-          # ADR-038: artefak tak pernah membawa suite REPO INI. `vendor/` dan
-          # `node_modules/` dikecualikan — paket pihak ketiga membawa tests/-nya sendiri,
-          # `composer --no-dev` dan `npm ci` tak memangkasnya, dan itu bukan suite yang
-          # bisa dijalankan siapa pun di sini.
-          MILIK_REPO="$(grep -vE '/(vendor|node_modules)/' isi.txt || true)"
-          if printf '%s' "$MILIK_REPO" | grep -qE '/(tests|Tests)/'; then
-            echo "Artefak memuat direktori test milik repo:" >&2
-            printf '%s' "$MILIK_REPO" | grep -E '/(tests|Tests)/' | head >&2
-            exit 1
-          fi
-
-          # Paket non-bawaan tak boleh lolos — penanda yang sama dengan pipeline image.
-          # Diikat ke AKAR artefak (`^nama/plugins/`): tanpa jangkar itu, `node_modules/
-          # @xyflow/svelte/dist/plugins/*` ikut terbaca sebagai paket dan pemeriksaan ini
-          # gagal atas sesuatu yang tak ada hubungannya.
-          TERBAWA="$(grep -oE '^[^/]+/(plugins|widgets)/[^/]+/' isi.txt | sort -u || true)"
-          if printf '%s\n' "$TERBAWA" | grep -vE '/(DChat|DMarket|DSystem|AiChat|Greeting|Metrics)/$' | grep -q .; then
-            echo "Paket non-bawaan lolos ke artefak:" >&2
-            printf '%s\n' "$TERBAWA" | grep -vE '/(DChat|DMarket|DSystem|AiChat|Greeting|Metrics)/$' >&2
-            exit 1
-          fi
-          printf 'Paket bawaan terbawa:\n%s\n' "$TERBAWA"
-
-          echo "Komposisi artefak OK."
 
       - name: Lampirkan ke rilis
         env:
@@ -171,7 +112,7 @@ jobs:
           fi
           [ -n "$ID" ] || { echo "Gagal mendapatkan id rilis untuk $TAG" >&2; exit 1; }
 
-          for f in artefak/dlabsos-core-*-linux-amd64.tar.*; do
+          for f in artefak/dlabsos-core-*; do
             echo "Melampirkan $(basename "$f")"
             curl -sS -f -X POST -H "Authorization: $AUTH" \
               -F "attachment=@${f}" \
