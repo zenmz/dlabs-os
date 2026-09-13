@@ -31,7 +31,15 @@ class PluginLifecycle
     public function steps(): array
     {
         return [
-            ['label' => 'Autoload composer', 'cmd' => 'composer dump-autoload -o'],
+            // --no-scripts, lalu discovery dipanggil sendiri sebagai langkah berikutnya.
+            // Script post-autoload-dump composer adalah `@php artisan package:discover`, dan
+            // composer menurunkan `@php` dari konstanta PHP_BINARY — yang KOSONG saat PHP
+            // berjalan di bawah `frankenphp php-cli`, yaitu di tiap instalasi hasil
+            // `core:bundle`. Composer lalu menyusun perintah cacat dan gagal dengan
+            // "Invalid working directory specified, allow_url_fopen=1 does not exist".
+            // Memanggilnya sendiri menghasilkan efek yang sama tanpa melewati resolusi itu.
+            ['label' => 'Autoload composer', 'cmd' => 'composer dump-autoload -o --no-scripts'],
+            ['label' => 'Discovery paket composer', 'cmd' => 'php artisan package:discover'],
             ['label' => 'Build frontend (npm run build)', 'cmd' => 'npm run build'],
             ['label' => 'Migrasi database', 'cmd' => 'php artisan migrate --force'],
             ['label' => 'Sinkronkan daemon (launchd)', 'cmd' => 'php artisan daemon:sync', 'optional' => true],
@@ -102,7 +110,14 @@ class PluginLifecycle
             $nodeBin = $candidates ? end($candidates) : null; // versi terbaru (glob tersortir)
         }
 
+        // runtime/ PALING DEPAN kalau ada: itu penanda instalasi hasil `core:bundle`, yang
+        // membawa shim php/composer/npm sendiri dan sengaja tak menuntut satu pun dari
+        // sistem. Tanpa ini tiap langkah di steps() memanggil perintah telanjang yang
+        // memang tak ada di mesin seperti itu, dan pemasangan paket gagal di langkah pertama.
+        $runtime = base_path('runtime');
+
         return implode(':', array_filter([
+            is_dir($runtime) ? $runtime : null,
             $nodeBin,
             '/opt/homebrew/bin',
             '/opt/homebrew/opt/php@8.5/bin',

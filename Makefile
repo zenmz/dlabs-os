@@ -4,7 +4,7 @@
 # peer, uji alur install → wizard "Welcome" → lock screen, dan deploy nyata ke
 # homelab/VPS (PUBLIC_HOST=<ip> docker --context <ctx> compose up -d).
 
-.PHONY: toolchain build up down fresh logs shell push
+.PHONY: toolchain build up down fresh logs shell push bundle
 
 # Image base + builder — sekali, atau tiap versi PHP/Go/Rust berganti. Builder turun
 # dari base, jadi urutannya wajib base dulu.
@@ -42,3 +42,10 @@ shell:
 # Dorong hasil build ke registry Gitea supaya mesin lain menarik, bukan membangun ulang.
 push:
 	.deploy/build-docker.sh --push
+
+# Artefak rilis NATIVE untuk mesin ini (darwin-arm64 di Mac). Bukan image: jalur
+# pemasangan tanpa container, lihat docs/00-reference/75-rilis-native.md. Tak ada
+# runner Mac di CI, jadi artefak darwin diterbitkan dari sini; linux-amd64 dibangun
+# .gitea/workflows/build-bundle.yml.
+bundle:
+	php artisan core:bundle

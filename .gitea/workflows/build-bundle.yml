@@ -1,0 +1,171 @@
+# Rakit artefak rilis NATIVE linux-amd64 dan lampirkan ke rilis Gitea.
+#
+# Beda dari build-image.yml: yang itu menghasilkan image container, yang ini
+# menghasilkan artefak untuk mesin tanpa container (lihat
+# docs/00-reference/75-rilis-native.md). Keduanya berangkat dari commit yang sama dan
+# memakai penanda paket yang sama; yang berbeda cuma bentuk hasilnya.
+#
+# Perakitan berjalan DI DALAM dlabsos-builder:local, bukan di host runner: PHP, node,
+# composer, Go, Rust, dan Python sudah ada di sana dalam versi yang sama dengan yang
+# membangun image. Menuntut runner memasang toolchain-nya sendiri berarti dua
+# lingkungan yang bisa menyimpang tanpa ada yang sadar.
+#
+# Hanya tag: artefak native adalah hasil rilis yang disengaja. Build dev per-push sudah
+# dilayani image (ADR-034), dan merakit bundle penuh menuntut kompilasi Rust dari nol
+# di runner 2 vCPU yang sama.
+
+name: build-bundle
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: build-bundle-${{ gitea.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    runs-on: vps-amd64
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      # Image builder biasanya sudah ada dari build-image.yml; kalau runner ini belum
+      # pernah membangunnya, bangun sekarang. Base wajib lebih dulu — builder turun darinya.
+      - name: Pastikan image builder ada
+        run: |
+          docker image inspect dlabsos-builder:local >/dev/null 2>&1 || {
+            docker build -t dlabsos-base:local    -f .deploy/docker/Dockerfile.base    .deploy/docker
+            docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
+          }
+
+      # Staging di /tmp DI DALAM container: core:bundle menolak staging yang berada di
+      # dalam base_path(), dan /app adalah mount pohon kerja.
+      #
+      # Cache cargo/go/npm/composer di-mount dari volume bernama supaya rilis kedua tak
+      # mengompilasi iroh dari nol lagi — alasan yang sama yang membuat image dibangun
+      # di runner tetap, bukan di laptop (ADR-020).
+      - name: Rakit artefak
+        run: |
+          mkdir -p "$PWD/artefak"
+          docker run --rm \
+            -v "$PWD:/app" \
+            -v "$PWD/artefak:/artefak" \
+            -v dlabsos-bundle-cargo:/root/.cargo/registry \
+            -v dlabsos-bundle-go:/root/go/pkg/mod \
+            -v dlabsos-bundle-gobuild:/root/.cache/go-build \
+            -v dlabsos-bundle-npm:/root/.npm \
+            -v dlabsos-bundle-composer:/root/.composer/cache \
+            -w /app \
+            dlabsos-builder:local \
+            php artisan core:bundle \
+              --versi="${{ gitea.ref_name }}" \
+              --out=/artefak \
+              --staging=/tmp/bundle \
+              --no-interaction
+
+      # Artefak yang tak bisa dipasang harus gagal DI SINI, bukan di mesin pemakai.
+      # Yang diperiksa hal-hal yang absennya senyap: engine, binary daemon, aset ter-build,
+      # dan node_modules yang membuat pemasangan paket tak menuntut jaringan.
+      - name: Periksa komposisi artefak
+        run: |
+          set -eu
+          cd artefak
+          ARSIP="$(ls dlabsos-core-*-linux-amd64.tar.* | head -1)"
+          echo "Artefak: $ARSIP ($(du -h "$ARSIP" | cut -f1))"
+          tar tf "$ARSIP" > isi.txt
+
+          for wajib in \
+            frankenphp \
+            runtime/node \
+            runtime/composer.phar \
+            runtime/php \
+            runtime/composer \
+            runtime/npm \
+            public/build/manifest.json \
+            storage/daemons/p2p/p2pd \
+            storage/daemons/drunner/drunnerd \
+            storage/daemons/drunner/units.d/app-http.json \
+            MANIFEST.json install.sh
+          do
+            grep -q "/${wajib}\$" isi.txt || { echo "HILANG dari artefak: $wajib" >&2; exit 1; }
+          done
+
+          grep -q '/vendor/autoload.php$'      isi.txt || { echo "HILANG: vendor/"      >&2; exit 1; }
+          grep -q '/node_modules/'             isi.txt || { echo "HILANG: node_modules/" >&2; exit 1; }
+
+          # Direktori build lahir DI STAGING sesudah pohon disalin, jadi daftar kecuali
+          # penyalinan tak pernah melihatnya. Kalau ia lolos, artefak membengkak berkali
+          # lipat oleh hasil kompilasi yang tak seorang pun butuh di mesin pemakai.
+          # `bootstrap/cache/.gitignore` SAH — ia kerangka yang memang dibawa artefak; yang
+          # dilarang cuma manifest discovery (*.php) hasil mesin perakit.
+          if grep -qE '/target/|/bootstrap/cache/.+\.php$' isi.txt; then
+            echo "Artefak memuat sisa build:" >&2
+            grep -E '/target/|/bootstrap/cache/.+\.php$' isi.txt | head >&2
+            exit 1
+          fi
+
+          # venv Python terikat path absolut mesin perakit: kalau ia lolos, daemon-nya
+          # mendarat di mesin pemakai dengan shebang yang menunjuk direktori yang tak ada,
+          # dan itu tak bergejala sebagai galat pemasangan.
+          if grep -q '/\.venv/' isi.txt; then
+            echo "Artefak memuat virtualenv Python:" >&2
+            grep '/\.venv/' isi.txt | head >&2
+            exit 1
+          fi
+
+          # ADR-038: artefak tak pernah membawa suite REPO INI. `vendor/` dan
+          # `node_modules/` dikecualikan — paket pihak ketiga membawa tests/-nya sendiri,
+          # `composer --no-dev` dan `npm ci` tak memangkasnya, dan itu bukan suite yang
+          # bisa dijalankan siapa pun di sini.
+          MILIK_REPO="$(grep -vE '/(vendor|node_modules)/' isi.txt || true)"
+          if printf '%s' "$MILIK_REPO" | grep -qE '/(tests|Tests)/'; then
+            echo "Artefak memuat direktori test milik repo:" >&2
+            printf '%s' "$MILIK_REPO" | grep -E '/(tests|Tests)/' | head >&2
+            exit 1
+          fi
+
+          # Paket non-bawaan tak boleh lolos — penanda yang sama dengan pipeline image.
+          # Diikat ke AKAR artefak (`^nama/plugins/`): tanpa jangkar itu, `node_modules/
+          # @xyflow/svelte/dist/plugins/*` ikut terbaca sebagai paket dan pemeriksaan ini
+          # gagal atas sesuatu yang tak ada hubungannya.
+          TERBAWA="$(grep -oE '^[^/]+/(plugins|widgets)/[^/]+/' isi.txt | sort -u || true)"
+          if printf '%s\n' "$TERBAWA" | grep -vE '/(DChat|DMarket|DSystem|AiChat|Greeting|Metrics)/$' | grep -q .; then
+            echo "Paket non-bawaan lolos ke artefak:" >&2
+            printf '%s\n' "$TERBAWA" | grep -vE '/(DChat|DMarket|DSystem|AiChat|Greeting|Metrics)/$' >&2
+            exit 1
+          fi
+          printf 'Paket bawaan terbawa:\n%s\n' "$TERBAWA"
+
+          echo "Komposisi artefak OK."
+
+      - name: Lampirkan ke rilis
+        env:
+          TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+          RUN_TOKEN: ${{ secrets.GITEA_TOKEN }}
+        run: |
+          set -eu
+          TAG="${{ gitea.ref_name }}"
+          AUTH="token ${TOKEN:-$RUN_TOKEN}"
+          API="${{ gitea.server_url }}/api/v1/repos/${{ gitea.repository }}"
+
+          ID="$(curl -sS -H "Authorization: $AUTH" "$API/releases/tags/$TAG" | sed -n 's/.*"id":[[:space:]]*\([0-9]\+\).*/\1/p' | head -1)"
+          if [ -z "$ID" ]; then
+            ID="$(curl -sS -X POST -H "Authorization: $AUTH" -H 'Content-Type: application/json' \
+              -d "{\"tag_name\":\"$TAG\",\"name\":\"$TAG\"}" "$API/releases" \
+              | sed -n 's/.*"id":[[:space:]]*\([0-9]\+\).*/\1/p' | head -1)"
+          fi
+          [ -n "$ID" ] || { echo "Gagal mendapatkan id rilis untuk $TAG" >&2; exit 1; }
+
+          for f in artefak/dlabsos-core-*-linux-amd64.tar.*; do
+            echo "Melampirkan $(basename "$f")"
+            curl -sS -f -X POST -H "Authorization: $AUTH" \
+              -F "attachment=@${f}" \
+              "$API/releases/$ID/assets?name=$(basename "$f")" > /dev/null
+          done
+
+      - name: Bersihkan
+        if: always()
+        run: rm -rf artefak

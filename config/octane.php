@@ -31,14 +31,16 @@ return [
     |--------------------------------------------------------------------------
     |
     | This value determines the default "server" that will be used by Octane
-    | when starting, restarting, or stopping your server via the CLI. You
-    | are free to change this to the supported server of your choosing.
+    | when starting, restarting, or stopping your server via the CLI.
     |
     | Supported: "roadrunner", "swoole", "frankenphp"
     |
     */
 
-    'server' => env('OCTANE_SERVER', 'roadrunner'),
+    // Derived from the OS, not from .env: FrankenPHP has no Windows build, and a
+    // mismatch here is silent — `octane:reload` picks its inspector from this value,
+    // so the wrong one leaves stale workers serving a deleted Vite manifest.
+    'server' => PHP_OS_FAMILY === 'Windows' ? 'roadrunner' : 'frankenphp',
 
     /*
     |--------------------------------------------------------------------------

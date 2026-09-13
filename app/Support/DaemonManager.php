@@ -565,7 +565,7 @@ class DaemonManager
     }
 
     /** PATH untuk daemon saat RUNTIME (dibaca di descriptor service). Kandidat per-OS + bawaan. */
-    private function runtimePath(): string
+    public function runtimePath(): string
     {
         if (PHP_OS_FAMILY === 'Windows') {
             return getenv('PATH') ?: '';

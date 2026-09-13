@@ -59,22 +59,6 @@ brew_install() {
     fi
 }
 
-# ─── Wait for service ─────────────────────────────────────────────────────────
-wait_for() {
-    local label="$1"
-    local check_cmd="$2"
-    local max=30
-    info "Menunggu $label siap..."
-    for i in $(seq 1 $max); do
-        if eval "$check_cmd" &>/dev/null; then
-            success "$label siap."
-            return 0
-        fi
-        sleep 1
-    done
-    warn "$label belum siap setelah ${max}s, lanjutkan saja."
-}
-
 # ─── Patch .env value ─────────────────────────────────────────────────────────
 # Replaces the line "KEY=..." in the .env, or appends if missing.
 # Escapes sed metacharacters in both key and value so values containing
@@ -119,29 +103,13 @@ step "STEP 2: Install Homebrew Packages"
 info "Update Homebrew..."
 "$BREW" update --quiet
 
-# Core kernel-only: php (8.5, CLI utk artisan/octane) + node + composer + redis (cache/session/
-# queue). Infra web-env (nginx/mariadb/postgresql/supervisor + multi-PHP-FPM) diprovision plugin
-# DWebEnv, lihat plugins/DWebEnv/provision.sh (STEP 9.7).
-for pkg in php node composer redis; do
+# Core kernel-only: php (8.5, CLI utk artisan/octane) + node + composer. Cache/session/queue
+# memakai driver file+database bawaan .env.example — Redis bukan prasyarat core, dan mesin yang
+# menginginkannya cukup mengisi REDIS_* di .env sendiri. Infra web-env (nginx/mariadb/postgresql/
+# supervisor + multi-PHP-FPM) diprovision plugin DWebEnv, lihat plugins/DWebEnv/provision.sh (STEP 9.7).
+for pkg in php node composer; do
     brew_install "$pkg"
 done
-
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 3: CONFIGURE REDIS
-# ──────────────────────────────────────────────────────────────────────────────
-step "STEP 3: Configure Redis"
-
-brew_install redis
-
-if "$BREW" services list | awk '$1 == "redis" && $2 == "started" { found=1 } END { exit !found }'; then
-    info "Redis sudah running."
-else
-    "$BREW" services start redis
-fi
-
-wait_for "Redis" "${BREW_PREFIX}/bin/redis-cli ping | grep -q PONG"
-success "Redis siap di 127.0.0.1:6379."
-
 
 # ──────────────────────────────────────────────────────────────────────────────
 # CATATAN: prasyarat web-env (Nginx, MariaDB, PostgreSQL, Supervisor, multi-PHP-FPM)
@@ -181,14 +149,6 @@ fi
 set_env "APP_NAME" '"Server Manager"'
 set_env "APP_URL" "http://server.test:5758"
 set_env "DB_CONNECTION" "sqlite"
-set_env "REDIS_CLIENT" "predis"
-set_env "REDIS_HOST" "127.0.0.1"
-set_env "REDIS_PORT" "6379"
-set_env "REDIS_PASSWORD" "null"
-set_env "REDIS_PREFIX" ""
-set_env "CACHE_STORE" "redis"
-set_env "SESSION_DRIVER" "redis"
-set_env "QUEUE_CONNECTION" "redis"
 
 success ".env dikonfigurasi."
 
@@ -310,12 +270,7 @@ step "STEP 11: Summary"
 
 echo ""
 echo -e "${BOLD}Services Status:${NC}"
-"$BREW" services list | grep -E "nginx|mariadb|postgresql|supervisor|^php|redis" || true
-
-echo ""
-echo -e "${BOLD}Redis:${NC}"
-REDIS_PING=$("${BREW_PREFIX}/bin/redis-cli" ping 2>/dev/null || echo "FAIL")
-printf "  redis-cli ping: %s\n" "$REDIS_PING"
+"$BREW" services list | grep -E "nginx|mariadb|postgresql|supervisor|^php" || true
 
 echo ""
 echo -e "${BOLD}PHP-FPM Ports:${NC}"
