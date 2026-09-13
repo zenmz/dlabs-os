@@ -109,6 +109,7 @@ class PluginPackager
         }
 
         $folderName ??= $this->studly($manifest['slug']);
+        $this->assertSafeFolderName((string) $folderName, (string) $manifest['slug'], $zip);
         $target = $packagesDir.'/'.$folderName;
 
         if (! $force && is_dir($target)) {
@@ -238,6 +239,27 @@ class PluginPackager
     private function studly(string $slug): string
     {
         return str_replace(' ', '', ucwords(str_replace(['-', '_'], ' ', $slug)));
+    }
+
+    /**
+     * Nama folder tujuan berasal dari `manifest.backend` — field yang dikuasai PENGIRIM,
+     * sementara `assertSafeEntries()` hanya memeriksa nama entry di dalam zip. Tanpa
+     * pemeriksaan di sini, `"backend": "../../app"` menulis di luar `plugins/`, dan
+     * `"backend": "DChat"` dengan slug tak berbahaya menimpa paket lain.
+     *
+     * Folder diikat ke slug (huruf besar-kecil & tanda hubung diabaikan) karena namespace
+     * PSR-4 memang diturunkan dari nama folder: folder yang tak sesuai slug adalah paket
+     * yang menyamar, bukan varian penamaan.
+     */
+    private function assertSafeFolderName(string $folderName, string $slug, ZipArchive $zip): void
+    {
+        $sah = preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $folderName) === 1
+            && strtolower($folderName) === strtolower(str_replace(['-', '_'], '', $slug));
+
+        if (! $sah) {
+            $zip->close();
+            throw new RuntimeException("Nama folder paket \"{$folderName}\" tidak sah untuk slug \"{$slug}\" — ditolak.");
+        }
     }
 
     /**

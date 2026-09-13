@@ -170,6 +170,45 @@ class PluginPackagerInstallSafetyTest extends TestCase
         $this->import($zipPath);
     }
 
+    /**
+     * `manifest.backend` menentukan folder tujuan dan dikuasai PENGIRIM, sementara
+     * pemeriksaan entry zip cuma melihat nama berkas di dalamnya.
+     */
+    public function test_manifest_backend_dengan_traversal_ditolak(): void
+    {
+        $zipPath = $this->makePackage('backend-jahat.zip', ['backend' => '../../app']);
+
+        try {
+            $this->import($zipPath);
+            $this->fail('manifest.backend yang keluar dari direktori paket seharusnya ditolak.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('tidak sah', $e->getMessage());
+        }
+
+        $this->assertDirectoryDoesNotExist(dirname($this->packagesDir).'/app');
+    }
+
+    /** Folder yang tak sesuai slug = paket yang menyamar jadi paket lain. */
+    public function test_manifest_backend_yang_tak_sesuai_slug_ditolak(): void
+    {
+        $zipPath = $this->makePackage('menyamar.zip', ['slug' => 'foto-lucu', 'backend' => 'DChat']);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessageMatches('/tidak sah/');
+
+        $this->import($zipPath);
+    }
+
+    /** Tanda hubung & kapitalisasi tak dihitung: `dmarket-order-approval` ↔ `DMarketOrderApproval`. */
+    public function test_folder_studly_dari_slug_bertanda_hubung_tetap_diterima(): void
+    {
+        $zipPath = $this->makePackage('berhubung.zip', ['slug' => 'foo-bar', 'backend' => 'FooBar']);
+
+        $this->import($zipPath);
+
+        $this->assertFileExists($this->packagesDir.'/FooBar/manifest.json');
+    }
+
     public function test_paket_tak_lengkap_ditolak_dan_versi_lama_tetap_utuh(): void
     {
         $this->import($this->makePackage('v1.zip'));
