@@ -1,0 +1,121 @@
+# syntax=docker/dockerfile:1
+# Image BUNDLER — merakit artefak rilis NATIVE (`php artisan core:bundle`), bukan image
+# container. Lihat docs/00-reference/75-rilis-native.md.
+#
+# GARIS KETURUNAN KEDUA, DAN ITU DISENGAJA. Dockerfile.base/builder berbasis bookworm dan
+# tak boleh diturunkan: ADR-040 menjamin glibc stage compile = stage runtime lewat
+# pewarisan `FROM base`, jadi menurunkan base demi bundle akan menyeret image container
+# ikut turun. Bundle punya tuntutan yang berbeda — ia dipasang di mesin ORANG LAIN, yang
+# glibc-nya tak kita kuasai — sehingga ia berangkat dari bullseye sendiri.
+#
+# Bullseye (glibc 2.31) memilih lantai kompatibilitas artefak: Debian 11+, Ubuntu 20.04+,
+# RHEL 8+. Dibangun di bookworm (2.36), Ubuntu 22.04 LTS gagal start dengan
+# "GLIBC_2.36 not found" — dan itu masih LTS yang sangat banyak dipakai di VPS.
+#
+#   docker build -t dlabsos-bundler:local -f .deploy/docker/Dockerfile.bundler .deploy/docker
+
+FROM debian:bullseye-slim
+
+ARG GO_VERSION=1.23.4
+ARG NODE_VERSION=24.15.0
+ARG FRANKENPHP_VERSION=1.12.7
+ARG RUST_VERSION=stable
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Bullseye SUDAH EOL (LTS berakhir 31 Agustus 2026), jadi deb.debian.org menjawab 404 untuk
+# seluruh paketnya dan archive.debian.org belum melayaninya. Yang dipakai snapshot.debian.org
+# — baris bertanggal yang sudah dibawa image ini sendiri, tinggal diaktifkan.
+#
+# Untuk image BUILD ini bukan kompromi melainkan peningkatan: snapshot memin set paket ke satu
+# titik waktu, jadi bundler yang dibangun ulang bulan depan memuat hal yang sama persis. Yang
+# harus disadari: bullseye tak lagi menerima perbaikan keamanan. Image ini tak melayani
+# jaringan dan tak pernah dikirim ke siapa pun — ia hanya mengompilasi — jadi risikonya
+# terkurung di situ. Lantai glibc 2.31-nya yang membuatnya dipilih.
+#
+# Check-Valid-Until dimatikan karena berkas Release snapshot memang sudah lewat masa berlakunya.
+#
+# mingw-w64 untuk cross-compile target Windows. zstd dipasang untuk memeriksa arsip, BUKAN
+# untuk membuatnya: artefak selalu gzip, karena `zstd` tak ada di satu pun OS baru yang
+# jadi targetnya (lihat CoreBundle::arsipkan).
+RUN sed -i 's|^# deb |deb |g; \|^deb http://deb.debian.org|d; \|^deb http://security.debian.org|d' /etc/apt/sources.list \
+    && grep -q '^deb http://snapshot.debian.org' /etc/apt/sources.list \
+    && apt-get -o Acquire::Check-Valid-Until=false update \
+    && apt-get -o Acquire::Check-Valid-Until=false install -y --no-install-recommends \
+        ca-certificates curl git unzip xz-utils zstd \
+        build-essential pkg-config \
+        mingw-w64 \
+        python3 python3-venv python3-pip \
+    && rm -rf /var/lib/apt/lists/*
+
+# FrankenPHP: binary STATIC dari rilis resmi, bukan diambil dari image Debian.
+#
+# Dua alasan, dan keduanya mengikat. (1) Tak ada image frankenphp berbasis bullseye, jadi
+# jalur "salin dari image" memang tak tersedia di sini. (2) Binary static menghapus
+# frankenphp dari daftar hal yang terikat glibc sama sekali — terbukti jalan di Debian 11,
+# Ubuntu 20.04, DAN Alpine, dengan 77 ekstensi termasuk pdo_sqlite/pcntl/zip/sodium/intl.
+#
+# `frankenphp version` dijalankan DI LAYER YANG SAMA dengan unduhannya, dan itu bukan
+# kelebihan: unduhan yang terpotong tetap menghasilkan berkas yang bisa di-chmod dan
+# terlihat wajar, lalu SIGSEGV saat dijalankan — jauh dari sini, di mesin pemakai.
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "$ARCH" in \
+         amd64) FP_ARCH=x86_64 ;; \
+         arm64) FP_ARCH=aarch64 ;; \
+         *) echo "arch tak didukung: $ARCH" >&2; exit 1 ;; \
+       esac \
+    && curl -fL --retry 3 --retry-all-errors \
+        -o /usr/local/bin/frankenphp \
+        "https://github.com/php/frankenphp/releases/download/v${FRANKENPHP_VERSION}/frankenphp-linux-${FP_ARCH}" \
+    && chmod +x /usr/local/bin/frankenphp \
+    && /usr/local/bin/frankenphp version
+
+# PHP untuk menjalankan `artisan core:bundle` adalah frankenphp itu sendiri — tak ada PHP
+# distro di image ini. Shim `php` dibutuhkan karena composer dan langkah build memanggil
+# `php` telanjang lewat PATH.
+#
+# CATATAN yang menempel pada jalur ini: di bawah `frankenphp php-cli`, konstanta PHP_BINARY
+# KOSONG. Composer menurunkan `@php` untuk script post-autoload-dump dari konstanta itu —
+# bukan dari PATH — lalu menyusun perintah cacat. Karena itu tiap `composer install`/
+# `dump-autoload` di jalur bundle memakai `--no-scripts` + `package:discover` terpisah.
+RUN printf '%s\n' '#!/bin/sh' 'exec /usr/local/bin/frankenphp php-cli "$@"' > /usr/local/bin/php \
+    && chmod +x /usr/local/bin/php \
+    && php -v | head -1
+
+RUN curl -fL --retry 3 -o /usr/local/bin/composer https://getcomposer.org/composer-stable.phar \
+    && chmod +x /usr/local/bin/composer \
+    && composer --version
+
+# Node dari tarball RESMI, bukan dari image node: image node resmi berbasis bookworm/alpine,
+# dan yang bookworm membawa lantai glibc yang justru ingin dihindari di sini. Tarball-nya
+# sendiri menuntut glibc 2.28+, jadi bullseye (2.31) memenuhinya.
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "$ARCH" in \
+         amd64) NODE_ARCH=x64 ;; \
+         arm64) NODE_ARCH=arm64 ;; \
+       esac \
+    && curl -fL --retry 3 -o /tmp/node.tar.xz \
+        "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NODE_ARCH}.tar.xz" \
+    && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
+    && rm /tmp/node.tar.xz \
+    && node -v && npm -v
+
+# Go — arch dari `dpkg --print-architecture` kebetulan sama persis dengan penamaan rilis Go.
+RUN ARCH="$(dpkg --print-architecture)" \
+    && curl -fL --retry 3 -o /tmp/go.tgz "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" \
+    && tar -C /usr/local -xzf /tmp/go.tgz \
+    && rm /tmp/go.tgz
+
+# Rust + target Windows. Target GNU (bukan MSVC) karena hanya itu yang bisa dirakit tanpa
+# toolchain Microsoft; pasangannya mingw-w64 yang dipasang di atas.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+        sh -s -- -y --profile minimal --default-toolchain "${RUST_VERSION}" \
+    && /root/.cargo/bin/rustup target add x86_64-pc-windows-gnu
+
+# Urutan PATH ini harus memuat apa yang dicari DaemonManager::buildPath().
+ENV PATH="/usr/local/go/bin:/root/go/bin:/root/.cargo/bin:${PATH}"
+
+# Linker untuk target Windows — cargo mencarinya lewat nama ini, bukan lewat PATH saja.
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+
+WORKDIR /app

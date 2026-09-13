@@ -447,7 +447,11 @@ class DaemonManager
 
         $cwd = isset($config['cwd']) ? strtr($config['cwd'], $tokens) : $this->sourceDir($slug);
 
-        $env = ['PATH' => $this->runtimePath()];
+        // HOME ikut, bukan hanya PATH: Caddy (yang dipakai FrankenPHP) memperingatkan
+        // "unable to determine directory for user configuration" tanpanya lalu menulis
+        // konfigurasinya ke cwd. Manifest yang mendeklarasikan HOME sendiri tetap menang —
+        // merge di bawah yang menimpanya.
+        $env = ['PATH' => $this->runtimePath(), 'HOME' => $this->home()];
         foreach (($config['env'] ?? []) as $key => $val) {
             // Key TIDAK disubstitusi — hanya value.
             $env[$key] = strtr((string) $val, $tokens);
@@ -564,18 +568,27 @@ class DaemonManager
         ]));
     }
 
-    /** PATH untuk daemon saat RUNTIME (dibaca di descriptor service). Kandidat per-OS + bawaan. */
+    /**
+     * PATH untuk daemon saat RUNTIME (dibaca di descriptor service). Kandidat per-OS + bawaan.
+     *
+     * `runtime/` paling depan kalau ada: itu penanda instalasi hasil `core:bundle`, yang
+     * membawa shim php/composer/npm sendiri dan sengaja tak menuntut satu pun dari sistem.
+     * Kandidat Homebrew di bawahnya tak ada di mesin yang baru dipasang OS-nya.
+     */
     public function runtimePath(): string
     {
+        $bundel = base_path('runtime');
+        $awalan = is_dir($bundel) ? $bundel.PATH_SEPARATOR : '';
+
         if (PHP_OS_FAMILY === 'Windows') {
-            return getenv('PATH') ?: '';
+            return $awalan.(getenv('PATH') ?: '');
         }
 
         $osCandidates = PHP_OS_FAMILY === 'Linux'
             ? '/home/linuxbrew/.linuxbrew/bin:'
             : '/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:';
 
-        return $osCandidates.'/usr/bin:/bin:/usr/sbin:/sbin';
+        return $awalan.$osCandidates.'/usr/bin:/bin:/usr/sbin:/sbin';
     }
 
     private function removeDirectory(string $dir): void

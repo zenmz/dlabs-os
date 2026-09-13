@@ -14,6 +14,7 @@ class DaemonBuildCommand extends Command
 {
     protected $signature = 'daemon:build
         {--slug=* : Batasi ke slug tertentu (boleh diulang); kosong = semua yang dideklarasikan manifest}
+        {--lewati-runtime=* : Lewati daemon ber-"runtime" tertentu (mis. python). Dipakai jalur bundle: artefak yang tak akan ikut terbawa tak perlu dibangun}
         {--force : Bangun ulang walau artefaknya sudah ada}';
 
     protected $description = 'Bangun artefak daemon dari deklarasi manifest, tanpa launchd';
@@ -30,6 +31,18 @@ class DaemonBuildCommand extends Command
         }
 
         $terpilih = $diminta ? array_intersect_key($semua, array_flip($diminta)) : $semua;
+
+        // Dilewati berdasarkan RUNTIME, bukan nama paket: kode di sini tak boleh memuat
+        // daftar daemon — itu yang membuat paket ber-daemon baru ikut terbangun tanpa
+        // berkas ini disentuh.
+        if ($dilewati = $this->option('lewati-runtime')) {
+            foreach ($terpilih as $slug => $config) {
+                if (in_array($config['runtime'] ?? '', $dilewati, true)) {
+                    unset($terpilih[$slug]);
+                    $this->line("  <comment>{$slug}</comment>: dilewati (runtime ".$config['runtime'].')');
+                }
+            }
+        }
 
         if (empty($terpilih)) {
             $this->info('Tidak ada daemon yang dideklarasikan.');

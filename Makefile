@@ -4,7 +4,7 @@
 # peer, uji alur install → wizard "Welcome" → lock screen, dan deploy nyata ke
 # homelab/VPS (PUBLIC_HOST=<ip> docker --context <ctx> compose up -d).
 
-.PHONY: toolchain build up down fresh logs shell push bundle
+.PHONY: toolchain build up down fresh logs shell push bundle bundler bundle-linux
 
 # Image base + builder — sekali, atau tiap versi PHP/Go/Rust berganti. Builder turun
 # dari base, jadi urutannya wajib base dulu.
@@ -49,3 +49,22 @@ push:
 # .gitea/workflows/build-bundle.yml.
 bundle:
 	php artisan core:bundle
+
+# Image bundler — berdiri sendiri, BUKAN turunan base/builder (ADR-048). Bullseye dipilih
+# karena lantai glibc artefak ditentukan mesin yang membangunnya. Sekali saja, atau tiap
+# versi toolchain di dalamnya berganti.
+bundler:
+	docker build -t dlabsos-bundler:local -f .deploy/docker/Dockerfile.bundler .deploy/docker
+
+# Artefak rilis LINUX untuk arsitektur mesin ini, dirakit di dalam image bundler. Staging
+# di /tmp DALAM container: core:bundle menolak staging yang berada di dalam base_path(),
+# dan /app adalah mount pohon kerja.
+bundle-linux: bundler
+	mkdir -p storage/app/bundles
+	docker run --rm \
+	  -v "$(PWD):/app" \
+	  -v dlabsos-bundle-cargo:/root/.cargo/registry \
+	  -v dlabsos-bundle-go:/root/go/pkg/mod \
+	  -v dlabsos-bundle-npm:/root/.npm \
+	  -w /app dlabsos-bundler:local \
+	  php artisan core:bundle --out=/app/storage/app/bundles --staging=/tmp/bundle --no-interaction

@@ -96,12 +96,39 @@ class RunnerService
         if ($changed) {
             file_put_contents($path, $descriptor);
 
-            if (PHP_OS_FAMILY === 'Linux') {
+            if (PHP_OS_FAMILY === 'Linux' && $this->serviceManagerTersedia()) {
                 $this->systemctl(['daemon-reload']);
             }
         }
 
         return ['path' => $path, 'changed' => $changed];
+    }
+
+    /**
+     * Apakah service-manager OS ini benar-benar ada.
+     *
+     * Container Linux tak punya systemd, dan itu bukan kerusakan melainkan keadaan yang
+     * wajar. Pemasangan tak boleh berhenti karenanya — seluruh langkah lain sudah selesai,
+     * dan yang tersisa hanya "siapa yang menyalakan runner saat boot".
+     */
+    public function serviceManagerTersedia(): bool
+    {
+        $bin = match (PHP_OS_FAMILY) {
+            'Windows' => 'schtasks',
+            'Linux' => 'systemctl',
+            default => 'launchctl',
+        };
+
+        return Process::run(['sh', '-c', 'command -v '.escapeshellarg($bin)])->successful();
+    }
+
+    /** Perintah untuk menjalankan runner dengan tangan, saat tak ada service-manager. */
+    public function perintahManual(): string
+    {
+        return implode(' ', array_map(
+            fn (string $a) => str_contains($a, ' ') ? '"'.$a.'"' : $a,
+            $this->rencana()['program'],
+        ));
     }
 
     public function bootstrap(bool $changed = false): void

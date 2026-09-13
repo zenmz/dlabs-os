@@ -68,7 +68,7 @@ class CoreBundleCommand extends Command
             $this->line("  {$berkas} berkas");
 
             $this->line('<info>2/7</info> dependency PHP');
-            $bundle->pasangDependency($this->composer(), PHP_BINARY);
+            $bundle->pasangDependency($this->penafsirPhp(), $this->composer());
 
             $this->line('<info>3/7</info> aset frontend');
             $bundle->bangunAset($this->npmCli(), $this->nodeBin());
@@ -77,7 +77,7 @@ class CoreBundleCommand extends Command
             if ($this->option('tanpa-daemon')) {
                 $this->warn('  dilewati (--tanpa-daemon) — artefak ini TIDAK bisa dipasang');
             } else {
-                $bundle->bangunDaemon(PHP_BINARY);
+                $bundle->bangunDaemon($this->penafsirPhp());
                 $bundle->bangunRunner();
                 $bundle->pangkasSisaBuild();
             }
@@ -164,15 +164,67 @@ class CoreBundleCommand extends Command
         $node = $this->nodeBin();
         $npmLib = $node ? dirname(dirname($node)).'/lib/node_modules/npm' : null;
 
-        // Akar repo dulu (di situ `octane:install` menaruhnya), lalu PATH: binary ini
-        // gitignored, jadi clone segar — termasuk yang dipakai CI — tak akan punya
-        // salinannya di akar, sementara image builder membawanya di /usr/local/bin.
         return [
-            'frankenphp' => is_file(base_path('frankenphp')) ? base_path('frankenphp') : $this->cari('frankenphp'),
+            'frankenphp' => $this->frankenphp(),
             'node' => $node,
             'npmLib' => $npmLib && is_dir($npmLib) ? $npmLib : null,
             'composer' => $this->composer(),
         ];
+    }
+
+    /**
+     * Awalan argv penafsir PHP untuk subproses perakitan.
+     *
+     * TIDAK memakai `PHP_BINARY` begitu saja: konstanta itu KOSONG saat PHP berjalan di
+     * bawah `frankenphp php-cli`, dan itulah satu-satunya penafsir di image bundler —
+     * tak ada PHP distro di sana. `PHP_BINARY` kosong menghasilkan argv yang diawali
+     * string kosong, yang gagal dengan pesan yang tak menyebut PHP sama sekali.
+     *
+     * @return list<string>
+     */
+    private function penafsirPhp(): array
+    {
+        if (PHP_BINARY !== '' && is_executable(PHP_BINARY)) {
+            return [PHP_BINARY];
+        }
+
+        if ($php = $this->cari('php')) {
+            return [$php];
+        }
+
+        if ($fp = ($this->cari('frankenphp') ?: (is_file(base_path('frankenphp')) ? base_path('frankenphp') : null))) {
+            return [$fp, 'php-cli'];
+        }
+
+        throw new RuntimeException('Tak ada penafsir PHP yang bisa dipakai untuk merakit (PHP_BINARY kosong, `php` dan `frankenphp` tak ada di PATH).');
+    }
+
+    /**
+     * Engine FrankenPHP yang akan DIBAWA artefak — dipilih dengan MENJALANKANNYA, bukan
+     * dengan memeriksa keberadaan berkasnya.
+     *
+     * Dua kelas cacat yang hanya tertangkap dengan menjalankan:
+     *
+     * 1. **Platform salah.** Saat perakitan berjalan di container dengan pohon kerja
+     *    di-mount, `base_path('frankenphp')` adalah binary macOS milik mesin host — ia ada,
+     *    bisa dibaca, dan akan mendarat di artefak Linux tanpa satu pun keluhan sampai
+     *    seseorang menjalankannya.
+     * 2. **Unduhan terpotong.** Berkas yang tak utuh tetap bisa di-chmod dan terlihat wajar,
+     *    lalu SIGSEGV saat dijalankan — jauh dari sini, di mesin pemakai.
+     *
+     * PATH didahulukan karena di sanalah engine milik LINGKUNGAN PERAKIT berada (image
+     * bundler menaruhnya di /usr/local/bin); akar repo jadi cadangan untuk mesin pengembang,
+     * tempat `octane:install` menaruhnya dan PATH tak memuatnya.
+     */
+    private function frankenphp(): ?string
+    {
+        foreach ([$this->cari('frankenphp'), base_path('frankenphp')] as $calon) {
+            if ($calon && is_file($calon) && Process::run([$calon, 'version'])->successful()) {
+                return $calon;
+            }
+        }
+
+        return null;
     }
 
     private function composer(): ?string

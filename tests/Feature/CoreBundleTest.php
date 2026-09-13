@@ -236,6 +236,222 @@ class CoreBundleTest extends TestCase
     }
 
     /**
+     * `env:init` mengisi tiap kunci yang wajib ada di instalasi baru — itu yang membuat
+     * pemasangan tak bertanya apa pun. REVERB_* kosong membuat `reverb:start` mati, dan
+     * matinya tak terbaca sebagai galat pemasangan.
+     */
+    public function test_env_init_mengisi_kunci_wajib(): void
+    {
+        $path = sys_get_temp_dir().'/dlabsos-env-uji-'.getmypid();
+        @unlink($path);
+
+        try {
+            $this->artisan('env:init', ['--port' => 15758, '--path' => $path])->assertExitCode(0);
+
+            $isi = (string) file_get_contents($path);
+
+            foreach (['REVERB_APP_ID', 'REVERB_APP_KEY', 'REVERB_APP_SECRET', 'AICHAT_MCP_TOKEN'] as $kunci) {
+                $this->assertMatchesRegularExpression(
+                    '/^'.$kunci.'=\S+$/m',
+                    $isi,
+                    "{$kunci} masih kosong sesudah env:init — instalasi baru akan menuntut pengisian tangan."
+                );
+            }
+
+            $this->assertStringContainsString('APP_URL=http://127.0.0.1:15758', $isi);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /**
+     * `env:init` TIDAK pernah menimpa nilai yang sudah dikonfigurasi.
+     *
+     * Installer boleh dijalankan ulang di instalasi yang hidup. Kredensial Reverb baru
+     * memutus tiap tab yang sedang tersambung, dan APP_KEY baru membuat tiap envelope
+     * KeyVault tak bisa dibuka lagi — keduanya tanpa satu pesan galat pun.
+     */
+    public function test_env_init_tak_menimpa_nilai_yang_sudah_ada(): void
+    {
+        $path = sys_get_temp_dir().'/dlabsos-env-idem-'.getmypid();
+        @unlink($path);
+
+        try {
+            $this->artisan('env:init', ['--port' => 5758, '--path' => $path])->assertExitCode(0);
+            $sebelum = (string) file_get_contents($path);
+
+            $this->artisan('env:init', ['--port' => 9999, '--path' => $path])->assertExitCode(0);
+            $sesudah = (string) file_get_contents($path);
+
+            $this->assertSame($sebelum, $sesudah, 'env:init mengubah .env yang sudah terkonfigurasi.');
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /**
+     * `echo.js` tak boleh lagi membaca konfigurasi dari `import.meta.env`.
+     *
+     * Nilai VITE_* dipanggang ke bundle saat `npm run build`. Instalasi hasil bundle memakai
+     * aset yang dibangun di mesin perakit sementara kredensial Reverb-nya digenerate di mesin
+     * pemakai saat pasang — yang dipanggang tak akan pernah cocok, dan gejalanya bukan galat
+     * melainkan sinkronisasi antar-tab yang diam-diam tak pernah nyambung.
+     *
+     * Isi payload-nya sendiri diuji di Tests\Feature\Workspace\BootPayloadTest.
+     */
+    public function test_echo_tak_membaca_konfigurasi_saat_build(): void
+    {
+        // Baris komentar dibuang dulu: berkas itu MENJELASKAN kenapa jalur lama ditinggalkan,
+        // dan penjelasannya menyebut nama variabel yang dilarang. Yang diuji apa yang
+        // dieksekusi, bukan apa yang ditulis tentangnya.
+        $echo = implode("\n", array_filter(
+            preg_split('/\R/', (string) file_get_contents(resource_path('js/echo.js'))) ?: [],
+            fn (string $baris) => ! str_starts_with(ltrim($baris), '//'),
+        ));
+
+        $this->assertStringNotContainsString('import.meta.env', $echo);
+        $this->assertStringContainsString('__DLABS_BOOT__', $echo);
+    }
+
+    /**
+     * Kredensial nyata di `.env.example` dikosongkan sebelum ikut artefak.
+     *
+     * Di repo, access key Unsplash yang berlaku itu satu hal. Di artefak rilis ia jadi
+     * kredensial yang ikut ke tiap mesin yang memasang DLabsOS, dan tak ada yang akan
+     * mencabutnya kembali.
+     */
+    public function test_kredensial_nyata_tak_ikut_env_example_artefak(): void
+    {
+        $staging = sys_get_temp_dir().'/dlabsos-env-rahasia-'.getmypid();
+        @mkdir($staging, 0755, true);
+
+        try {
+            (new CoreBundle($staging, fn () => null))->salinPohon();
+
+            $contoh = (string) file_get_contents($staging.'/.env.example');
+
+            $this->assertMatchesRegularExpression('/^UNSPLASH_ACCESS_KEY=\s*$/m', $contoh);
+        } finally {
+            exec('rm -rf '.escapeshellarg($staging));
+        }
+    }
+
+    /**
+     * Unit HTTP harus membawa `--admin-port`.
+     *
+     * `octane:start --server=frankenphp` tak bisa menurunkannya sendiri dan keluar dengan
+     * "Unable to determine admin port". Yang membuatnya berbahaya: ia SATU-SATUNYA unit yang
+     * menyajikan HTTP, jadi pemasangan tetap melaporkan sukses dan instalasinya diam saja —
+     * gejalanya "tak bisa dibuka", bukan pesan galat. Jalur container sudah menyertakannya
+     * (`.deploy/docker/supervisord.conf`); dropin ini sempat tidak.
+     */
+    public function test_dropin_http_membawa_admin_port(): void
+    {
+        $staging = sys_get_temp_dir().'/dlabsos-adminport-uji-'.getmypid();
+        @mkdir($staging.'/storage/daemons/drunner/units.d', 0755, true);
+
+        try {
+            (new CoreBundle($staging, fn () => null))->tulisDropinSidecar(5758);
+
+            $unit = json_decode(
+                (string) file_get_contents($staging.'/storage/daemons/drunner/units.d/app-http.json'),
+                true,
+            );
+
+            $argv = implode(' ', $unit['daemon']['program']);
+
+            $this->assertStringContainsString('--admin-port=', $argv);
+            $this->assertStringContainsString('--port=5758', $argv);
+        } finally {
+            exec('rm -rf '.escapeshellarg($staging));
+        }
+    }
+
+    /**
+     * Arsip harus bisa dibuka OS yang baru dipasang, tanpa memasang apa pun dulu.
+     *
+     * Diukur di lima OS target (Debian 11, Ubuntu 20.04, Ubuntu 24.04, Rocky 9, Alpine):
+     * `tar` dan `gzip` ada di kelimanya, `zstd` dan `xz` TIDAK ADA di satu pun. Artefak
+     * ber-zstd menuntut pemakainya memasang alat lebih dulu — yaitu menuntut internet,
+     * persis hal yang artefak ini ada untuk menghapus. Kegagalannya pun terjadi di langkah
+     * PERTAMA, sebelum satu baris installer sempat jalan.
+     */
+    public function test_arsip_memakai_format_yang_ada_di_os_polos(): void
+    {
+        $induk = sys_get_temp_dir().'/dlabsos-arsip-uji-'.getmypid();
+        $nama = 'dlabsos-core-uji-'.getmypid();
+        $staging = $induk.'/'.$nama;
+
+        @mkdir($staging, 0755, true);
+        file_put_contents($staging.'/isi.txt', 'halo');
+
+        try {
+            $artefak = (new CoreBundle($staging, fn () => null))->arsipkan($induk.'/keluar', $nama);
+
+            $this->assertStringEndsWith('.tar.gz', $artefak);
+            $this->assertFileExists($artefak);
+
+            // gzip sungguhan, bukan sekadar bernama .gz: dua byte pertamanya 1f 8b.
+            $this->assertSame("\x1f\x8b", file_get_contents($artefak, length: 2));
+        } finally {
+            exec('rm -rf '.escapeshellarg($induk));
+        }
+    }
+
+    /**
+     * Yang dipangkas dari artefak tak perlu dibangun lebih dulu.
+     *
+     * venv Python tak bisa direlokasi, jadi ia selalu dibuang dari artefak. Membangunnya
+     * saat merakit karena itu pekerjaan yang hasilnya langsung dihapus — dan lebih buruk,
+     * ia BISA GAGAL: image bundler berbasis bullseye membawa Python 3.9 sementara
+     * `claude-agent-sdk` menuntut yang lebih baru, sehingga seluruh perakitan berhenti
+     * karena artefak yang memang tak akan ikut.
+     *
+     * `--slug=ai-chat` dipakai supaya uji ini tak pernah menyentuh daemon lain di mesin ini.
+     */
+    public function test_daemon_python_dilewati_saat_merakit(): void
+    {
+        $this->artisan('daemon:build', ['--slug' => ['ai-chat'], '--lewati-runtime' => ['python']])
+            ->expectsOutputToContain('dilewati (runtime python)')
+            ->assertExitCode(0);
+    }
+
+    /**
+     * Symlink tak pernah ikut artefak.
+     *
+     * `public/storage` menunjuk path ABSOLUT mesin perakit (dibuat `storage:link`).
+     * Menyalinnya berarti mengikuti tautan ke tempat yang tak ada di mesin lain: di
+     * container dengan pohon kerja di-mount, penyalinannya gagal terang-terangan; di mesin
+     * yang kebetulan punya path yang sama, ia justru berhasil menyalin isi yang salah.
+     * Installer membuatnya ulang dengan `storage:link`.
+     */
+    public function test_symlink_tak_ikut_artefak(): void
+    {
+        $this->assertTrue(
+            is_link(public_path('storage')),
+            'public/storage bukan symlink di mesin ini — uji ini kehilangan maknanya.'
+        );
+
+        $staging = sys_get_temp_dir().'/dlabsos-symlink-uji-'.getmypid();
+        @mkdir($staging, 0755, true);
+
+        try {
+            $bundle = new CoreBundle($staging, fn () => null);
+            $bundle->salinPohon();
+            $bundle->tulisInstaller(5758);
+
+            $this->assertFileDoesNotExist($staging.'/public/storage');
+            $this->assertStringContainsString(
+                'storage:link',
+                (string) file_get_contents($staging.'/install.sh'),
+                'Symlink dibuang tapi installer tak membuatnya ulang — storage publik jadi tak terjangkau.'
+            );
+        } finally {
+            exec('rm -rf '.escapeshellarg($staging));
+        }
+    }
+
+    /**
      * Dropin `units.d` milik repo tak ikut artefak.
      *
      * Isinya tak dijamin punya pasangan di sana: satu unit memanggil

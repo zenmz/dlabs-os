@@ -78,6 +78,12 @@ class CoreBundle
 
     private const EXCLUDE_SUFFIX = ['.sqlite', '.sqlite-journal', '.log'];
 
+    /** Kunci `.env.example` yang nilainya kredensial nyata — dikosongkan sebelum ikut artefak. */
+    private const ENV_RAHASIA = ['UNSPLASH_ACCESS_KEY'];
+
+    /** Port admin Octane. Angka yang sama dengan jalur container (.deploy/docker/supervisord.conf). */
+    private const PORT_ADMIN_OCTANE = 2019;
+
     /** @var list<string> */
     private array $catatan = [];
 
@@ -150,8 +156,45 @@ class CoreBundle
         }
 
         $this->kerangkaStorage();
+        $this->sanitasiContohEnv();
 
         return $n;
+    }
+
+    /**
+     * Kosongkan kredensial nyata dari `.env.example` yang ikut artefak.
+     *
+     * `.env.example` di repo memuat access key Unsplash yang BENAR-BENAR berlaku. Di repo
+     * itu satu hal; di artefak rilis ia jadi kredensial yang ikut ke tiap mesin yang
+     * memasang DLabsOS, dan tak ada yang akan mencabutnya. Fitur yang memakainya (cari foto
+     * background desktop) mati sampai pemakai mengisi key sendiri — itu degradasi yang
+     * benar untuk kredensial pihak ketiga.
+     */
+    private function sanitasiContohEnv(): void
+    {
+        $path = $this->staging.'/.env.example';
+
+        if (! is_file($path)) {
+            return;
+        }
+
+        $isi = (string) file_get_contents($path);
+        $dikosongkan = [];
+
+        foreach (self::ENV_RAHASIA as $kunci) {
+            $pola = '/^('.preg_quote($kunci, '/').'=)(.+)$/m';
+
+            if (preg_match($pola, $isi)) {
+                $isi = (string) preg_replace($pola, '$1', $isi);
+                $dikosongkan[] = $kunci;
+            }
+        }
+
+        if ($dikosongkan) {
+            file_put_contents($path, $isi);
+            $this->catat('Kredensial dikosongkan dari .env.example artefak ('.implode(', ', $dikosongkan)
+                .'); isi sendiri di .env kalau fiturnya dibutuhkan.');
+        }
     }
 
     /**
@@ -198,6 +241,15 @@ class CoreBundle
             $rel = substr($item->getPathname(), strlen($sumber) + 1);
 
             if ($saring && $this->dikecualikan($rel, $relAkar.'/'.$rel)) {
+                continue;
+            }
+
+            // Symlink TIDAK pernah ikut. `public/storage` menunjuk path absolut mesin
+            // perakit (`storage:link`), jadi menyalinnya berarti mengikuti tautan ke tempat
+            // yang tak ada di mesin lain — di container dengan pohon kerja di-mount, `copy()`
+            // gagal terang-terangan di sini; di mesin yang kebetulan punya path yang sama, ia
+            // justru berhasil menyalin isi yang salah. Installer yang membuatnya ulang.
+            if ($item->isLink()) {
                 continue;
             }
 
@@ -266,9 +318,23 @@ class CoreBundle
 
     // --- dependency & aset ------------------------------------------------
 
-    public function pasangDependency(string $composer, string $php): void
+    /**
+     * @param  list<string>  $php  awalan argv penafsir PHP — satu path, atau dua elemen
+     *                             untuk engine yang menuntut subperintah (`frankenphp php-cli`)
+     */
+    public function pasangDependency(array $php, string $composer): void
     {
-        $this->jalankan([$php, $composer, 'install', '--no-dev', '--no-interaction', '--prefer-dist', '--optimize-autoloader'], 'composer install');
+        // --no-scripts, lalu discovery dipanggil sendiri. Script post-autoload-dump composer
+        // adalah `@php artisan package:discover`, dan composer menurunkan `@php` dari
+        // konstanta PHP_BINARY — yang KOSONG di bawah `frankenphp php-cli`, yaitu penafsir
+        // satu-satunya di image bundler. Composer lalu menyusun perintah cacat dan gagal
+        // dengan "Invalid working directory specified, allow_url_fopen=1 does not exist".
+        $this->jalankan(
+            [...$php, $composer, 'install', '--no-dev', '--no-interaction', '--prefer-dist', '--optimize-autoloader', '--no-scripts'],
+            'composer install',
+        );
+
+        $this->jalankan([...$php, $this->staging.'/artisan', 'package:discover'], 'package:discover');
     }
 
     public function bangunAset(string $npm, string $node): void
@@ -282,7 +348,8 @@ class CoreBundle
      * staging — bukan lewat DaemonManager proses ini, yang base_path()-nya pohon kerja
      * dan akan menaruh artefaknya di storage/ mesin ini.
      */
-    public function bangunDaemon(string $php): void
+    /** @param  list<string>  $php  awalan argv penafsir PHP — lihat pasangDependency() */
+    public function bangunDaemon(array $php): void
     {
         // .env sementara supaya artisan staging bisa boot. Ia WAJIB dihapus lagi: artefak
         // yang membawanya memasang instalasi ber-APP_KEY yang sama dengan tiap instalasi
@@ -296,7 +363,15 @@ class CoreBundle
         }
 
         try {
-            $this->jalankan([$php, $this->staging.'/artisan', 'daemon:build', '--force'], 'daemon:build');
+            // Daemon Python dilewati: venv-nya TIDAK ikut artefak (path absolutnya terikat
+            // mesin perakit — lihat pangkasSisaBuild()), jadi membangunnya di sini adalah
+            // pekerjaan yang hasilnya langsung dibuang. Ia juga tak selalu bisa: image
+            // bundler berbasis bullseye membawa Python 3.9, sementara sebagian dependency
+            // daemon menuntut yang lebih baru — kegagalan yang tak ada gunanya ditanggung.
+            $this->jalankan(
+                [...$php, $this->staging.'/artisan', 'daemon:build', '--force', '--lewati-runtime=python'],
+                'daemon:build',
+            );
         } finally {
             if ($sementara && is_file($env)) {
                 unlink($env);
@@ -573,8 +648,12 @@ class CoreBundle
             return $this->arsipkanZip($out, $nama);
         }
 
-        $adaZstd = Process::run(['sh', '-c', 'command -v zstd'])->successful();
-        $ext = $adaZstd ? 'tar.zst' : 'tar.gz';
+        // gzip, BUKAN zstd — dan ini diukur, bukan disukai. Di Debian 11, Ubuntu 20.04,
+        // Ubuntu 24.04, Rocky 9, dan Alpine yang baru dipasang, `tar` dan `gzip` ADA di
+        // kelimanya sementara `zstd` dan `xz` TIDAK ADA di satu pun. Artefak ber-zstd
+        // menuntut pemakainya memasang alat dulu — yaitu menuntut internet, persis hal yang
+        // artefak ini ada untuk menghapus. Selisih ukurannya harga yang dibayar sadar.
+        $ext = 'tar.gz';
         $artefak = rtrim($out, '/')."/{$nama}.{$ext}";
 
         // Direktori staging SUDAH bernama sama dengan artefak (dijamin pemanggil), jadi
@@ -584,15 +663,11 @@ class CoreBundle
             throw new RuntimeException('Nama staging harus sama dengan nama artefak: '.basename($this->staging)." != {$nama}");
         }
 
-        // -f: tanpanya zstd MENOLAK menimpa, jadi merakit ulang versi yang sama gagal di
-        // langkah terakhir — sesudah seluruh kompilasi selesai.
-        $kompres = $adaZstd ? 'zstd -T0 -19 -q -f -o '.escapeshellarg($artefak) : 'gzip -9 > '.escapeshellarg($artefak);
-
         $hasil = Process::timeout(3600)->run(['sh', '-c', sprintf(
-            'tar -cf - -C %s %s | %s',
+            'tar -czf %s -C %s %s',
+            escapeshellarg($artefak),
             escapeshellarg(dirname($this->staging)),
             escapeshellarg($nama),
-            $kompres,
         )]);
 
         if (! $hasil->successful()) {
@@ -653,7 +728,15 @@ class CoreBundle
         $unit = [
             'app-http' => [
                 'name' => 'DLabsOS — Octane (HTTP)',
-                'program' => [...$php, 'octane:start', '--server=frankenphp', '--host=127.0.0.1', '--port='.$port],
+                // --admin-port WAJIB: tanpanya `octane:start --server=frankenphp` keluar dengan
+                // "Unable to determine admin port" dan unit-nya crashloop — satu-satunya unit
+                // yang menyajikan HTTP, jadi instalasinya tampak selesai lalu tak melayani
+                // apa pun. Jalur container sudah menyertakannya (supervisord.conf); dropin ini
+                // sempat tidak, dan itu hanya terlihat saat benar-benar dijalankan.
+                'program' => [
+                    ...$php, 'octane:start', '--server=frankenphp',
+                    '--host=127.0.0.1', '--port='.$port, '--admin-port='.self::PORT_ADMIN_OCTANE,
+                ],
                 'port' => $port,
                 'health' => ['url' => "http://127.0.0.1:{$port}/up", 'failures' => 5],
             ],
@@ -707,7 +790,11 @@ class CoreBundle
         [ -x "\$AKAR/frankenphp" ] || { echo "frankenphp tak ada di artefak ini." >&2; exit 1; }
 
         echo "→ .env"
-        [ -f .env ] || cp .env.example .env
+        # env:init membuat .env dan mengisi tiap kunci yang wajib ada di instalasi baru
+        # (REVERB_*, AICHAT_MCP_TOKEN, APP_URL). Ia IDEMPOTEN: nilai yang sudah dikonfigurasi
+        # tak pernah ditimpa, jadi menjalankan ulang installer tak memutus tab yang sedang
+        # tersambung atau menerbitkan kredensial kedua.
+        \$PHP artisan env:init --port={$port}
         grep -q '^APP_KEY=base64:' .env || \$PHP artisan key:generate --force --ansi
 
         echo "→ discovery paket"
@@ -720,6 +807,11 @@ class CoreBundle
         mkdir -p database storage/framework/{cache/data,sessions,views} storage/logs bootstrap/cache
         [ -f database/database.sqlite ] || touch database/database.sqlite
         \$PHP artisan migrate --force
+
+        echo "→ tautan storage"
+        # public/storage tak ikut artefak (symlink berpath absolut mesin perakit) — dibuat
+        # di sini, menunjuk storage/app/public instalasi INI.
+        \$PHP artisan storage:link --force
 
         echo "→ kebijakan root lisensi"
         \$PHP artisan license:root-policy:seed
@@ -802,7 +894,8 @@ class CoreBundle
         if (Test-Path "\$PSScriptRoot\\frankenphp.exe") { \$php = @("\$PSScriptRoot\\frankenphp.exe", "php-cli") }
 
         Write-Host "-> .env"
-        if (-not (Test-Path ".env")) { Copy-Item ".env.example" ".env" }
+        # Lihat catatan env:init di install.sh.
+        & \$php artisan env:init --port={$port}
         if (-not (Select-String -Path ".env" -Pattern '^APP_KEY=base64:' -Quiet)) {
             & \$php artisan key:generate --force
         }
@@ -814,6 +907,9 @@ class CoreBundle
         New-Item -ItemType Directory -Force -Path database, storage\\logs, storage\\framework\\cache\\data, storage\\framework\\sessions, storage\\framework\\views, bootstrap\\cache | Out-Null
         if (-not (Test-Path "database\\database.sqlite")) { New-Item -ItemType File -Path "database\\database.sqlite" | Out-Null }
         & \$php artisan migrate --force
+
+        Write-Host "-> tautan storage"
+        & \$php artisan storage:link --force
 
         Write-Host "-> kebijakan root lisensi"
         & \$php artisan license:root-policy:seed

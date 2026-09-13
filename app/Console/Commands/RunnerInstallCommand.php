@@ -60,6 +60,20 @@ class RunnerInstallCommand extends Command
         }
 
         $hasil = $runner->install();
+
+        // Mesin tanpa service-manager (container Linux tak punya systemd) BUKAN kegagalan
+        // pemasangan: seluruh langkah lain sudah selesai, dan yang tersisa cuma "siapa yang
+        // menyalakan runner saat boot". Yang tak boleh terjadi adalah diam — perintah
+        // manualnya dicetak utuh, supaya orang tak perlu menebak argv-nya.
+        if (! $runner->serviceManagerTersedia()) {
+            $this->warn('Tak ada service-manager di mesin ini — descriptor ditulis, tapi runner TIDAK didaftarkan.');
+            $this->line('  Descriptor: '.$hasil['path']);
+            $this->line('  Jalankan runner sendiri:');
+            $this->line('    '.$runner->perintahManual());
+
+            return self::SUCCESS;
+        }
+
         $runner->bootstrap($hasil['changed']);
 
         $this->info('Runner terpasang: '.$hasil['path'].($hasil['changed'] ? ' (ditulis ulang + restart)' : ' (tak berubah)'));

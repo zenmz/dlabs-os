@@ -5,10 +5,12 @@
 # docs/00-reference/75-rilis-native.md). Keduanya berangkat dari commit yang sama dan
 # memakai penanda paket yang sama; yang berbeda cuma bentuk hasilnya.
 #
-# Perakitan berjalan DI DALAM dlabsos-builder:local, bukan di host runner: PHP, node,
-# composer, Go, Rust, dan Python sudah ada di sana dalam versi yang sama dengan yang
-# membangun image. Menuntut runner memasang toolchain-nya sendiri berarti dua
-# lingkungan yang bisa menyimpang tanpa ada yang sadar.
+# Perakitan berjalan DI DALAM dlabsos-bundler:local — image tersendiri berbasis Debian
+# bullseye, BUKAN dlabsos-builder yang bookworm (ADR-048). Lantai glibc artefak ditentukan
+# mesin yang membangunnya: bookworm (2.36) meninggalkan Ubuntu 22.04 LTS, bullseye (2.31)
+# menjangkau Ubuntu 20.04+ / Debian 11+ / RHEL 8+. Rantai bookworm tak bisa diturunkan
+# untuk itu — ia melayani image container, yang glibc-nya dijamin sama dengan stage
+# compile-nya lewat pewarisan (ADR-040).
 #
 # Hanya tag: artefak native adalah hasil rilis yang disengaja. Build dev per-push sudah
 # dilayani image (ADR-034), dan merakit bundle penuh menuntut kompilasi Rust dari nol
@@ -32,14 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Image builder biasanya sudah ada dari build-image.yml; kalau runner ini belum
-      # pernah membangunnya, bangun sekarang. Base wajib lebih dulu — builder turun darinya.
-      - name: Pastikan image builder ada
+      # Bundler berdiri sendiri — tak mewarisi base/builder, jadi tak ada urutan yang perlu
+      # dijaga di sini.
+      - name: Pastikan image bundler ada
         run: |
-          docker image inspect dlabsos-builder:local >/dev/null 2>&1 || {
-            docker build -t dlabsos-base:local    -f .deploy/docker/Dockerfile.base    .deploy/docker
-            docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
-          }
+          docker image inspect dlabsos-bundler:local >/dev/null 2>&1 \
+            || docker build -t dlabsos-bundler:local -f .deploy/docker/Dockerfile.bundler .deploy/docker
 
       # Staging di /tmp DI DALAM container: core:bundle menolak staging yang berada di
       # dalam base_path(), dan /app adalah mount pohon kerja.
@@ -59,7 +59,7 @@ jobs:
             -v dlabsos-bundle-npm:/root/.npm \
             -v dlabsos-bundle-composer:/root/.composer/cache \
             -w /app \
-            dlabsos-builder:local \
+            dlabsos-bundler:local \
             php artisan core:bundle \
               --versi="${{ gitea.ref_name }}" \
               --out=/artefak \
@@ -74,6 +74,7 @@ jobs:
           set -eu
           cd artefak
           ARSIP="$(ls dlabsos-core-*-linux-amd64.tar.* | head -1)"
+          NAMA="${ARSIP%%.tar.*}"
           echo "Artefak: $ARSIP ($(du -h "$ARSIP" | cut -f1))"
           tar tf "$ARSIP" > isi.txt
 
@@ -92,6 +93,17 @@ jobs:
           do
             grep -q "/${wajib}\$" isi.txt || { echo "HILANG dari artefak: $wajib" >&2; exit 1; }
           done
+
+          # Engine WAJIB ELF. Saat perakitan berjalan di container dengan pohon kerja
+          # di-mount, binary FrankenPHP milik mesin host (Mach-O di Mac) ada di akar repo dan
+          # bisa terpilih tanpa satu keluhan pun — artefak Linux yang membawanya baru gagal
+          # saat dijalankan pemakai. `core:bundle` sudah memilih engine dengan MENJALANKANNYA,
+          # ini lapisan kedua yang membaca hasilnya.
+          MAGIC="$(tar -xOf "$ARSIP" "$NAMA/frankenphp" 2>/dev/null | head -c 4 | od -An -tx1 | tr -d ' \n')"
+          if [ "$MAGIC" != "7f454c46" ]; then
+            echo "Engine di artefak bukan ELF (magic: $MAGIC) — kemungkinan binary platform lain." >&2
+            exit 1
+          fi
 
           grep -q '/vendor/autoload.php$'      isi.txt || { echo "HILANG: vendor/"      >&2; exit 1; }
           grep -q '/node_modules/'             isi.txt || { echo "HILANG: node_modules/" >&2; exit 1; }
