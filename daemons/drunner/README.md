@@ -152,7 +152,7 @@ Perubahan harus **bertahan dua pembacaan** sebelum dipasang. Editor, `git checko
 `plugin:install` menulis manifest tak-atomik; pembacaan yang menangkapnya setengah jadi
 melihat JSON rusak, dan memasangnya seketika menghentikan daemon yang sehat karena
 sepersekian detik isi berkas yang belum selesai ditulis. Manifest yang rusak dan
-**dibiarkan** rusak tetap lolos dan tetap dilaporkan `rusak`.
+**dibiarkan** rusak tetap lolos dan tetap dilaporkan `broken`.
 
 Yang dipindai **deklarasi, bukan kode sumber** — lihat §Batas.
 
@@ -198,7 +198,7 @@ Ditulis di sini supaya tak ada yang bersandar pada jaminan yang tak pernah diber
   yang disebut manifest benar-benar bisa berjalan. Deteksi tabrakan portnya adalah
   dibaca dari `port` yang dideklarasikan, dan baru ditebak dari argv kalau unitnya tak
   mendeklarasikan port. Ia juga tak melihat port yang dipakai proses di luar runner.
-- **Yang dipindai adalah deklarasi, bukan kode sumber.** `bangun` melewati build kalau
+- **Yang dipindai adalah deklarasi, bukan kode sumber.** `starting` melewati build kalau
   artefak `ready` sudah ada, jadi mengubah `.go` sebuah paket tidak membangun ulang apa
   pun dan tidak merestart apa pun. Build tetap digerakkan `daemon:sync`/`plugin:install`.
 - **Latensi pemindai = dua tick**, jadi ±10 detik dengan bawaan. Itu harga dari menolak

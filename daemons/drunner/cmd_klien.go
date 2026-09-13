@@ -107,7 +107,7 @@ func cmdStatus(args []string) int {
 		for _, x := range hasil.Unit {
 			st := "?"
 			if !x.Valid() {
-				st = "rusak"
+				st = "broken"
 			}
 			fmt.Printf("  %-14s %-8s %-9s %s\n", x.Slug, x.Origin, st, summarizeArgv(x.Program))
 			if !x.Valid() {

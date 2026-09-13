@@ -17,14 +17,14 @@ import (
 type Status string
 
 const (
-	Mati      Status = "mati"      // not running, and no attempt under way
-	Build     Status = "bangun"    // the process exists, still inside the health grace
+	Mati      Status = "dead"      // not running, and no attempt under way
+	Build     Status = "starting"  // the process exists, still inside the health grace
 	Running   Status = "running"   // the process exists and (if health is set) is healthy
-	Berhenti  Status = "berhenti"  // being stopped
+	Berhenti  Status = "stopping"  // being stopped
 	CrashLoop Status = "crashloop" // no longer retried: dies too often
-	Diamati   Status = "diamati"   // found but not yet taken over from launchd
-	Broken    Status = "rusak"     // its manifest is not valid
-	Disabled  Status = "dimatikan" // deliberately disabled by the operator, or enabled:false
+	Diamati   Status = "observed"  // found but not yet taken over from launchd
+	Broken    Status = "broken"    // its manifest is not valid
+	Disabled  Status = "disabled"  // deliberately disabled by the operator, or enabled:false
 	Terjadwal Status = "scheduled" // oneshot: waiting for its schedule, not a live process
 )
 
@@ -98,7 +98,7 @@ type Summary struct {
 	Restart  int         `json:"restart"`
 	Sebab    string      `json:"sebab,omitempty"`
 	Health   string      `json:"sehat,omitempty"`
-	// Managed is reported as a fact in its own right, not inferred from the "diamati"
+	// Managed is reported as a fact in its own right, not inferred from the "observed"
 	// status. Readers outside Go (daemon:sync) use it to decide whether they may write a
 	// launchd plist for this slug — and inferring it from a status label would mean that
 	// label could never change again without breaking the plist writer on the other side.

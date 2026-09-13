@@ -127,7 +127,7 @@ perilaku setiap cron, dan ekspresi yang disalin dari crontab harus berperilaku s
 "Dibatasi" berarti field-nya bukan persis `*`, jadi `*/2` pada tanggal ikut membatasi.
 
 **Ekspresi yang tak pernah menyala ditolak saat manifest dibaca.** `0 0 30 2 *` sah secara
-sintaks dan tak akan menyala sekali pun; dibiarkan lolos, unitnya berstatus `terjadwal`
+sintaks dan tak akan menyala sekali pun; dibiarkan lolos, unitnya berstatus `scheduled`
 selamanya sambil tak mengerjakan apa pun.
 
 `overlap` menentukan apa yang terjadi saat jadwal tiba sementara run sebelumnya masih berjalan:
@@ -182,7 +182,7 @@ Tiga sifat yang menentukan perilakunya:
   `plugin:install` menulis manifest tak-atomik; pembacaan yang menangkapnya setengah jadi melihat
   JSON rusak, dan memasangnya seketika menghentikan daemon yang sehat karena sepersekian detik isi
   berkas yang belum selesai ditulis. Manifest yang rusak dan **dibiarkan** rusak tetap lolos dan
-  tetap dilaporkan `rusak`.
+  tetap dilaporkan `broken`.
 - **Yang dipindai deklarasi, bukan kode sumber.** Mengubah `.go` sebuah paket tidak membangun ulang
   apa pun dan tidak merestart apa pun. Build tetap digerakkan `php artisan daemon:sync`,
   `plugin:install`, dan `widget:install`.

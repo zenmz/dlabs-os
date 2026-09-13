@@ -100,7 +100,7 @@ jaring kedua (perbandingan ukuran di `Baca`) menangkapnya. Yang mengunci
 ### 4. Batas dan pelewatan DILAPORKAN
 
 Sudah ditegakkan, dan jangan dilemahkan: manifest rusak muncul sebagai unit
-bertanda `rusak` (di PHP ia lenyap diam-diam lalu plist-nya disapu sebagai
+bertanda `broken` (di PHP ia lenyap diam-diam lalu plist-nya disapu sebagai
 yatim); slug bentrok membuat **keduanya** ditahan beserta path kedua
 manifestnya; catatan proses yang dibuang dicatat di log; `requires` yang
 menunjuk unit tak dikenal dilaporkan; `setara-plist-proof.sh` menuntut HIMPUNAN
