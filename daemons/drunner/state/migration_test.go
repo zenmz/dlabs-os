@@ -8,11 +8,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Skema lama, persis seperti yang sudah terpasang di mesin yang memakai drunnerd sebelum
-// kolomnya berganti nama. Hanya tabel riwayat yang perlu — migrasi yang diuji cuma
-// menyentuh itu, dan menyalin seluruh skema lama ke sini akan jadi salinan kedua yang
-// menyimpang diam-diam dari yang asli.
-const skemaRiwayatLama = `
+// The old schema, exactly as installed on a machine that ran drunnerd before the column was
+// renamed. Only the history table is needed — the migration under test touches nothing else,
+// and copying the whole old schema here would be a second copy quietly drifting from the
+// original.
+const oldHistorySchema = `
 CREATE TABLE IF NOT EXISTS riwayat (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     slug          TEXT NOT NULL,
@@ -23,14 +23,14 @@ CREATE TABLE IF NOT EXISTS riwayat (
     sebab         TEXT
 );`
 
-// KELAS CACAT YANG DIJAGA DI SINI TIDAK BERTERIAK.
+// THE DEFECT CLASS GUARDED HERE DOES NOT SHOUT.
 //
-// `CREATE TABLE IF NOT EXISTS` tak menyentuh tabel yang sudah ada, jadi mesin yang sudah
-// menjalankan drunnerd tetap memakai nama kolom lama sesudah kodenya berganti nama. Yang
-// gagal lalu hanya penutupan riwayat — di jalur yang galatnya dicatat lalu dilanjutkan —
-// sehingga gejalanya bukan galat melainkan riwayat unit yang diam-diam berhenti terisi,
-// dan itu baru disadari saat seseorang mencarinya.
-func TestRiwayatLamaTerbawaSesudahKolomBergantiNama(t *testing.T) {
+// `CREATE TABLE IF NOT EXISTS` does not touch an existing table, so a machine already
+// running drunnerd keeps the old column name after the code renames it. What then fails is
+// only the history close — on a path whose error is logged and then carried past — so the
+// symptom is not an error but unit history that quietly stops filling, noticed only when
+// someone goes looking for it.
+func TestOldHistorySurvivesColumnRename(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "runner.sqlite")
 
@@ -38,7 +38,7 @@ func TestRiwayatLamaTerbawaSesudahKolomBergantiNama(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buka db lama: %v", err)
 	}
-	if _, err := db.Exec(skemaRiwayatLama); err != nil {
+	if _, err := db.Exec(oldHistorySchema); err != nil {
 		t.Fatalf("pasang skema lama: %v", err)
 	}
 	if _, err := db.Exec(
@@ -54,9 +54,9 @@ func TestRiwayatLamaTerbawaSesudahKolomBergantiNama(t *testing.T) {
 	}
 	defer store.Close()
 
-	// Baris lama harus tetap terbaca lewat nama kolom yang baru: RENAME COLUMN memindahkan
-	// isinya, dan migrasi yang keliru membuang kolom lalu menambah yang baru akan lulus
-	// pemeriksaan nama sambil mengosongkan datanya.
+	// The old row has to remain readable through the new column name: RENAME COLUMN carries
+	// its content across, and a mistaken migration that drops the column and adds a new one
+	// would pass a name check while emptying the data.
 	riwayat, err := store.LastHistory("metrics", 10)
 	if err != nil {
 		t.Fatalf("LastHistory sesudah migrasi: %v", err)
@@ -68,7 +68,7 @@ func TestRiwayatLamaTerbawaSesudahKolomBergantiNama(t *testing.T) {
 		t.Errorf("sinyal baris lama = %q, mau %q — isinya hilang saat rename", riwayat[0].Sinyal, "SIGTERM")
 	}
 
-	// Dan penulisan baru harus mendarat di kolom yang sama.
+	// And new writes have to land in that same column.
 	id, err := store.StartHistory("metrics")
 	if err != nil {
 		t.Fatalf("StartHistory: %v", err)
@@ -78,9 +78,9 @@ func TestRiwayatLamaTerbawaSesudahKolomBergantiNama(t *testing.T) {
 	}
 }
 
-// Basis data baru tak punya kolom lama untuk diganti namanya, dan migrasi yang menganggap
-// itu kegagalan akan membuat setiap instalasi bersih menolak menyala.
-func TestMigrasiTakMenggagalkanBasisDataBaru(t *testing.T) {
+// A fresh database has no old column to rename, and a migration treating that as a failure
+// would make every clean install refuse to start.
+func TestMigrationDoesNotFailAFreshDatabase(t *testing.T) {
 	store, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("Open db baru: %v", err)

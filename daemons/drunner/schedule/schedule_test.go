@@ -6,14 +6,14 @@ import (
 	"time"
 )
 
-// BATAS YANG DINYATAKAN. Yang diuji di sini cuma keputusan murni: kapan sebuah
-// jadwal menyala. Bahwa unit yang menyala benar-benar dijalankan, bahwa run
-// yang buntu dibunuh beserta anaknya, dan bahwa unit yang dihentikan operator
-// tidak dijadwalkan — semuanya dibuktikan fixture/jadwal-proof.sh.
+// STATED LIMIT. What is tested here is only the pure decision: when a schedule fires. That
+// a firing unit actually runs, that a stuck run is killed along with its children, and that
+// a unit stopped by the operator is not scheduled — all of that is proven by
+// fixture/jadwal-proof.sh.
 //
-// Sebaliknya, penekanan tick yang tertinggal (TestLanjut…) HANYA bisa dibuktikan
-// di sini: skrip tak punya cara membuat mesin tidur, dan `kill -STOP` memajukan
-// jam dinding sehingga ia bukan tiruannya.
+// Conversely, suppressing missed ticks (TestDue…) can ONLY be proven here: a script has no
+// way to make the machine sleep, and `kill -STOP` keeps the wall clock advancing so it is no
+// imitation of one.
 
 func clock(t *testing.T, s string) time.Time {
 	t.Helper()
@@ -45,14 +45,14 @@ func next(t *testing.T, ekspresi, dari string) string {
 func TestNextCrossesBoundary(t *testing.T) {
 	kasus := []struct{ ekspresi, dari, mau string }{
 		{"*/5 * * * *", "2026-03-01 10:02:30", "2026-03-01 10:05:00"},
-		// Detik dibuang: nyala jatuh tepat di detik nol, tidak menggeser
-		// sedikit demi sedikit tiap putaran.
+		// Seconds are dropped: a firing lands exactly on second zero rather than drifting
+		// bit by bit each round.
 		{"* * * * *", "2026-03-01 10:02:59", "2026-03-01 10:03:00"},
 		{"0 * * * *", "2026-03-01 10:00:00", "2026-03-01 11:00:00"},
 		{"30 2 * * *", "2026-03-01 03:00:00", "2026-03-02 02:30:00"},
 		{"0 0 1 * *", "2026-03-15 12:00:00", "2026-04-01 00:00:00"},
 		{"0 0 1 1 *", "2026-06-01 00:00:00", "2027-01-01 00:00:00"},
-		// 29 Februari: dilewati tiga tahun, lalu menyala di tahun kabisat.
+		// 29 February: skipped for three years, then fires in the leap year.
 		{"0 0 29 2 *", "2026-03-01 00:00:00", "2028-02-29 00:00:00"},
 		{"0 9 * * 1", "2026-03-01 00:00:00", "2026-03-02 09:00:00"}, // Senin
 		{"15,45 * * * *", "2026-03-01 10:20:00", "2026-03-01 10:45:00"},
@@ -67,20 +67,20 @@ func TestNextCrossesBoundary(t *testing.T) {
 	}
 }
 
-// Aturan Vixie: tanggal dan hari-pekan yang sama-sama dibatasi di-OR, bukan
-// di-AND. Diuji KEDUA arah — "0 0 13 * 5" harus menyala di tanggal 13 yang
-// bukan Jumat, dan di Jumat yang bukan tanggal 13. Kalau ia di-AND, hanya satu
-// dari dua tuntutan ini yang merah, jadi keduanya perlu ada.
+// The Vixie rule: day-of-month and day-of-week, when both are restricted, are OR-ed rather
+// than AND-ed. Tested in BOTH directions — "0 0 13 * 5" has to fire on a 13th that is not a
+// Friday, and on a Friday that is not the 13th. Were it AND-ed, only one of these two
+// assertions would go red, so both are needed.
 func TestVixieDayOfMonthOrDayOfWeek(t *testing.T) {
-	// 2026-03-13 adalah Jumat; 2026-04-13 adalah Senin.
+	// 2026-03-13 is a Friday; 2026-04-13 is a Monday.
 	if dapat := next(t, "0 0 13 * 5", "2026-04-01 00:00:00"); dapat != "2026-04-03 00:00:00" {
 		t.Errorf("Jumat yang bukan tanggal 13 harus menyala, dapat %s", dapat)
 	}
 	if dapat := next(t, "0 0 13 * 5", "2026-04-11 00:00:00"); dapat != "2026-04-13 00:00:00" {
 		t.Errorf("tanggal 13 yang bukan Jumat harus menyala, dapat %s", dapat)
 	}
-	// Kontrol: kalau HANYA satu yang dibatasi, tak ada OR — yang dibatasi
-	// itulah satu-satunya yang berlaku.
+	// The control case: when only ONE is restricted there is no OR — the restricted one is
+	// the only thing that applies.
 	if dapat := next(t, "0 0 13 * *", "2026-04-01 00:00:00"); dapat != "2026-04-13 00:00:00" {
 		t.Errorf("tanggal saja: %s", dapat)
 	}
@@ -116,9 +116,9 @@ func TestParseCronRejects(t *testing.T) {
 	}
 }
 
-// Ekspresi yang sah secara sintaks tapi tak pernah menyala harus ditolak SAAT
-// URAI. Kalau tidak, unitnya berstatus scheduled selamanya tanpa satu galat pun
-// — dan itu persis bentuk kegagalan yang paling sulit dilihat di paket ini.
+// An expression that is syntactically valid but never fires has to be rejected AT PARSE
+// TIME. Otherwise its unit sits scheduled forever without a single error — and that is
+// exactly the hardest failure shape to see in this package.
 func TestScheduleThatNeverFiresRejected(t *testing.T) {
 	_, err := Parse(map[string]any{"cron": "0 0 30 2 *"})
 	if err == nil {
@@ -127,7 +127,7 @@ func TestScheduleThatNeverFiresRejected(t *testing.T) {
 	if !strings.Contains(err.Error(), "tak pernah menyala") {
 		t.Fatalf("galatnya %q tak menyebutkan sebabnya", err)
 	}
-	// Kontrol: 29 Februari NYATA ada, cuma jarang. Ia harus diterima.
+	// The control case: 29 February DOES exist, it is merely rare. It has to be accepted.
 	if _, err := Parse(map[string]any{"cron": "0 0 29 2 *"}); err != nil {
 		t.Fatalf("29 Februari ditolak: %v", err)
 	}
@@ -175,11 +175,10 @@ func TestParseDefaults(t *testing.T) {
 	}
 }
 
-// INI YANG TAK BISA DIBUKTIKAN SKRIP MANA PUN. Mesin yang tidur delapan jam
-// meninggalkan jadwal "every: 60s" tertinggal 480 tick. Yang benar: satu run,
-// lalu jadwalnya disetel ulang ke DEPAN. Yang salah — menghitung dari jadwal
-// lama — menyalakannya 480 kali beruntun, dan tak satu pun dari 480 itu
-// menghasilkan galat.
+// THIS IS WHAT NO SCRIPT CAN PROVE. A machine asleep for eight hours leaves an "every: 60s"
+// schedule 480 ticks behind. The correct answer: one run, then the schedule is reset
+// FORWARD. The wrong one — computing from the old schedule — fires it 480 times in a row,
+// and not one of those 480 produces an error.
 func TestDueSuppressesMissedTick(t *testing.T) {
 	j, err := Parse(map[string]any{"every": "60s"})
 	if err != nil {
@@ -201,9 +200,9 @@ func TestDueSuppressesMissedTick(t *testing.T) {
 			selisih)
 	}
 
-	// Hitung berapa kali ia akan menyala kalau tick berjalan tanpa clock maju.
-	// Jawabannya harus satu. Implementasi yang menghitung dari jadwal lama
-	// menghasilkan 480 di sini.
+	// Count how many times it would fire if ticks ran without the clock advancing. The
+	// answer has to be one. An implementation computing from the old schedule yields 480
+	// here.
 	n := 0
 	b := tertinggal
 	for i := 0; i < 1000; i++ {
@@ -234,9 +233,9 @@ func TestDueNotYet(t *testing.T) {
 	}
 }
 
-// Unit yang baru didaftarkan (next = zero) TIDAK menyala saat itu juga.
-// Kalau ia menyala, tiap restart runner memicu gelombang run yang tak pernah
-// diminta siapa pun — dan runner direstart tiap kali binernya dibangun ulang.
+// A newly registered unit (next = zero) does NOT fire immediately. Were it to, every runner
+// restart would trigger a wave of runs nobody ever asked for — and the runner is restarted
+// every time its binary is rebuilt.
 func TestRegistrationDoesNotFireImmediately(t *testing.T) {
 	j, _ := Parse(map[string]any{"every": "60s"})
 	sekarang := clock(t, "2026-03-01 08:00:00")
@@ -261,9 +260,9 @@ func TestGap(t *testing.T) {
 	}
 }
 
-// String dipakai discovery.Stamp. Stamp yang goyah membuat tiap pemindaian terlihat
-// seperti perubahan manifest; cap yang tak berubah saat jadwalnya berubah
-// membuat jadwal baru tak pernah terpasang.
+// String is used by discovery.Stamp. A wobbling stamp makes every scan look like a manifest
+// change; a stamp that does not change when the schedule does means a new schedule is never
+// installed.
 func TestStringStableAndSensitive(t *testing.T) {
 	a, _ := Parse(map[string]any{"cron": "*/5 * * * *", "overlap": "skip", "timeout": "5m"})
 	for i := 0; i < 50; i++ {
