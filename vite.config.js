@@ -8,7 +8,8 @@ import path from 'node:path';
 
 // Tiap plugin workspace punya entry Svelte sendiri di plugins/{Nama}/frontend/main.js
 // supaya Vite men-split masing-masing jadi chunk terpisah (lazy-loaded per window).
-const pluginEntries = globSync('plugins/*/frontend/main.js');
+// globSync yields backslash paths on Windows, and Vite keys the manifest by this literal.
+const pluginEntries = globSync('plugins/*/frontend/main.js').map((p) => p.split(path.sep).join('/'));
 
 export default defineConfig({
     plugins: [

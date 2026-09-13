@@ -96,9 +96,23 @@ REGQUERY;
         $this->assertSame('darwin:upper-case-id-with-spaces', MachineIdResolver::normalizedId($adapter));
     }
 
-    public function test_detect_memilih_macos_adapter_di_lingkungan_ini(): void
+    public function test_detect_picks_the_adapter_of_the_running_platform(): void
     {
-        // Repo ini single-user/localhost/macOS (CLAUDE.md) — detect() WAJIB pilih MacOsMachineId di sini.
-        $this->assertInstanceOf(MacOsMachineId::class, MachineIdResolver::detect());
+        // detect() picks from PHP_OS_FAMILY, so what is guarded here is the match between the
+        // platform CURRENTLY running the tests and the adapter chosen. Naming one adapter
+        // literally makes this test report a healthy machine as broken the moment the repo runs
+        // on another platform — which is exactly what the Windows port hit.
+        $diharapkan = match (PHP_OS_FAMILY) {
+            'Darwin' => MacOsMachineId::class,
+            'Linux' => LinuxMachineId::class,
+            'Windows' => WindowsMachineId::class,
+            default => null,
+        };
+
+        if ($diharapkan === null) {
+            $this->markTestSkipped('Platform '.PHP_OS_FAMILY.' tak punya adapter machine-id.');
+        }
+
+        $this->assertInstanceOf($diharapkan, MachineIdResolver::detect());
     }
 }

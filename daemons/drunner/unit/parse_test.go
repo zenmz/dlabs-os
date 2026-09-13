@@ -420,11 +420,11 @@ func TestPortDanSocketTersediaSebagaiToken(t *testing.T) {
 	if u.Rusak != "" {
 		t.Fatalf("unit rusak: %s", u.Rusak)
 	}
-	sock := filepath.Join(akarUji, "storage/daemons/x/x.sock")
+	sock := filepath.Join(akarUji, "storage", "daemons", "x") + "/x.sock"
 	if u.Port != 3030 || u.Socket != sock {
 		t.Fatalf("port/socket = %d / %q, mau 3030 / %q", u.Port, u.Socket, sock)
 	}
-	mau := []string{filepath.Join(akarUji, "storage/daemons/x/xd"), "-addr", "127.0.0.1:3030", "--uds", sock}
+	mau := []string{filepath.Join(akarUji, "storage", "daemons", "x") + "/xd", "-addr", "127.0.0.1:3030", "--uds", sock}
 	for i := range mau {
 		if u.Program[i] != mau[i] {
 			t.Fatalf("program[%d] = %q, mau %q", i, u.Program[i], mau[i])
@@ -526,7 +526,7 @@ func TestSumberDaemonPerCabang(t *testing.T) {
 	}
 
 	for _, k := range kasus {
-		if got := SumberDaemon(akarUji, k.manifest, k.slug); got != k.mau {
+		if got := SumberDaemon(akarUji, k.manifest, k.slug); got != filepath.FromSlash(k.mau) {
 			t.Errorf("%s: SumberDaemon = %q, mau %q", k.nama, got, k.mau)
 		}
 	}

@@ -34,7 +34,11 @@ def token_configured() -> bool:
 
 
 def mode() -> str:
-    return "fallback_token" if _fallback_active else "keychain"
+    if _fallback_active:
+        return "fallback_token"
+    # Windows has no Keychain: the CLI uses its own credential store there, and calling it
+    # "keychain" sends people looking for something their machine does not have.
+    return "cli_login" if os.name == "nt" else "keychain"
 
 
 def env() -> dict[str, str]:
@@ -50,10 +54,12 @@ def _identity_env() -> dict[str, str]:
     jadi USER yang kosong membuatnya melapor "Not logged in" walau login macOS-nya sehat.
     drunnerd membangun env anak dari nol (tanpa os.environ), jadi USER/HOME bisa memang absen."""
     extra: dict[str, str] = {}
-    if not os.environ.get("USER"):
-        extra["USER"] = getpass.getuser()
-    if not os.environ.get("HOME"):
-        extra["HOME"] = str(Path.home())
+    # Windows uses different variable names; nothing there reads USER/HOME.
+    nama_user, nama_home = ("USERNAME", "USERPROFILE") if os.name == "nt" else ("USER", "HOME")
+    if not os.environ.get(nama_user):
+        extra[nama_user] = getpass.getuser()
+    if not os.environ.get(nama_home):
+        extra[nama_home] = str(Path.home())
     return extra
 
 
@@ -64,8 +70,8 @@ def activate_fallback(reason: str) -> bool:
         return False
     _fallback_active = True
     logger.warning(
-        "Kredensial Keychain tak terbaca CLI (%s) — pindah ke CLAUDE_CODE_OAUTH_TOKEN dari .env. "
-        "Selama ini aktif, login macOS tidak dipakai; pulihkan dengan `claude login` di Terminal.",
+        "Kredensial login CLI tak terbaca (%s) — pindah ke CLAUDE_CODE_OAUTH_TOKEN dari .env. "
+        "Selama ini aktif, login CLI tidak dipakai; pulihkan dengan `claude login` di terminal.",
         reason,
     )
     return True

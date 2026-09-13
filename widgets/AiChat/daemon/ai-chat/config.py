@@ -84,14 +84,33 @@ else:
         )
         MAX_SESSIONS = _MAX_SESSIONS_DEFAULT
 
-_CANDIDATE_DIRS = [
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    str(Path.home() / ".local/bin"),
-    str(Path.home() / ".volta/bin"),
-    str(Path.home() / ".bun/bin"),
-    str(Path.home() / ".asdf/shims"),
-]
+_WINDOWS = os.name == "nt"
+
+# Windows installs `claude` as a .cmd shim, so the bare name alone never matches.
+_CLI_NAMES = ("claude.cmd", "claude.exe", "claude.bat", "claude") if _WINDOWS else ("claude",)
+
+if _WINDOWS:
+    _appdata = os.environ.get("APPDATA", "")
+    _local_appdata = os.environ.get("LOCALAPPDATA", "")
+    _CANDIDATE_DIRS = [
+        d
+        for d in (
+            os.path.join(_appdata, "npm") if _appdata else "",
+            str(Path.home() / ".volta/bin"),
+            str(Path.home() / ".bun/bin"),
+            os.path.join(_local_appdata, "Programs", "claude") if _local_appdata else "",
+        )
+        if d
+    ]
+else:
+    _CANDIDATE_DIRS = [
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+        str(Path.home() / ".local/bin"),
+        str(Path.home() / ".volta/bin"),
+        str(Path.home() / ".bun/bin"),
+        str(Path.home() / ".asdf/shims"),
+    ]
 
 
 def _nvm_bin_dirs() -> list[str]:
@@ -123,9 +142,10 @@ def resolve_claude_cli_path() -> str | None:
         return found
 
     for directory in search_dirs:
-        candidate = Path(directory) / "claude"
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
+        for nama in _CLI_NAMES:
+            candidate = Path(directory) / nama
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
 
     return None
 

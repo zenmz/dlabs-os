@@ -62,7 +62,8 @@ func Bangun(ctx context.Context, akar string, u unit.Unit, paksa bool) (Hasil, e
 
 	for _, c := range u.Build {
 		cctx, batal := context.WithTimeout(ctx, TenggatPerPerintah)
-		cmd := exec.CommandContext(cctx, "/bin/sh", "-c", c)
+		argv := shellCommand(c)
+		cmd := exec.CommandContext(cctx, argv[0], argv[1:]...)
 		cmd.Dir = sumber
 		cmd.Env = append(os.Environ(), "PATH="+unit.PathBuild())
 		out, err := cmd.CombinedOutput()

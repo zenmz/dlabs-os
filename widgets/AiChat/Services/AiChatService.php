@@ -5,11 +5,11 @@ namespace App\Widgets\AiChat\Services;
 use App\Models\Project;
 use App\Models\Setting;
 use App\Services\AiConfigService;
+use App\Support\AichatdTransport;
 use App\Widgets\AiChat\Models\AiChatMessage;
 use App\Widgets\AiChat\Models\AiChatSession;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -157,12 +157,10 @@ class AiChatService
         $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
 
         try {
-            $response = Http::withOptions([
-                'curl' => [CURLOPT_UNIX_SOCKET_PATH => config('services.aichatd.socket')],
-            ])
+            $response = AichatdTransport::client()
                 ->timeout(max(1, (int) ($config['timeout'] ?? 600)))
                 ->connectTimeout(5)
-                ->post("http://localhost/v1/sessions/{$session->claude_session_id}/messages", [
+                ->post("/v1/sessions/{$session->claude_session_id}/messages", [
                     'text' => $text,
                     'started' => $session->started,
                     'model' => $model !== '' ? $model : null,

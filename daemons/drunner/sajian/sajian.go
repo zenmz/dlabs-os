@@ -61,6 +61,9 @@ func MuatAtauBuatToken(path string) (string, error) {
 	if err := os.WriteFile(path, []byte(tok), 0o600); err != nil {
 		return "", fmt.Errorf("tulis token: %w", err)
 	}
+	if err := lockSecretFile(path); err != nil {
+		return "", fmt.Errorf("kunci izin token: %w", err)
+	}
 	return tok, nil
 }
 

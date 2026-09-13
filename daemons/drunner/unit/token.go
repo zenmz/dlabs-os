@@ -3,7 +3,6 @@ package unit
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
@@ -16,7 +15,7 @@ func Token(akar, pathManifest, slug string) map[string]string {
 		"{SOURCE}":  SumberDaemon(akar, pathManifest, slug),
 		"{RUNTIME}": filepath.Join(akar, "storage", "daemons", slug),
 		"{HOME}":    Home(),
-		"{UID}":     strconv.Itoa(os.Getuid()),
+		"{UID}":     uidToken(),
 	}
 }
 
@@ -78,24 +77,17 @@ func PathBuild() string {
 		}
 	}
 
-	bagian = append(bagian,
-		"/opt/homebrew/bin",
-		"/opt/homebrew/opt/php@8.5/bin",
-		"/usr/local/go/bin",
-	)
+	bagian = append(bagian, platformToolchainPath()...)
 
 	if p := os.Getenv("PATH"); p != "" {
 		bagian = append(bagian, p)
 	} else {
-		bagian = append(bagian, "/usr/bin:/bin:/usr/sbin:/sbin")
+		bagian = append(bagian, fallbackPath())
 	}
 
-	return strings.Join(bagian, ":")
+	// Joining with ":" is fatal on Windows, where a drive letter already contains one.
+	return strings.Join(bagian, string(os.PathListSeparator))
 }
-
-// PathRuntime menyalin DaemonManager::runtimePath() — konstan, tanpa node/cargo/go.
-// Boleh ditimpa `env.PATH` di manifest, sama seperti di plist.
-const PathRuntime = "/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 // AkarRepo menentukan akar repo dari path executable, dengan naik sampai
 // menemukan penanda yang hanya ada di akar. Dipakai sebagai bawaan supaya

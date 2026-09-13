@@ -130,6 +130,7 @@ func NamaCadangan(pathManifest string, asal Asal) string {
 }
 
 func dariBlok(akar, slug string, asal Asal, pathManifest string, b map[string]any) Unit {
+	b = mergeOSVariant(b)
 	tok := Token(akar, pathManifest, slug)
 
 	u := Unit{
@@ -538,10 +539,6 @@ func sinyal(s string) (syscall.Signal, bool) {
 		return syscall.SIGHUP, true
 	case "KILL":
 		return syscall.SIGKILL, true
-	case "USR1":
-		return syscall.SIGUSR1, true
-	case "USR2":
-		return syscall.SIGUSR2, true
 	}
-	return 0, false
+	return platformSignal(s)
 }

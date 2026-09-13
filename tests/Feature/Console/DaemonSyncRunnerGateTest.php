@@ -26,6 +26,18 @@ use Tests\TestCase;
  */
 class DaemonSyncRunnerGateTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // This whole class tests the plist gate, and Windows has no launchd: sync() stops there
+        // after the build. Skipped, NOT loosened — the gate stays fully guarded on macOS, the only
+        // platform where it can go wrong.
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Gerbang plist khusus launchd; Windows tak punya padanannya.');
+        }
+    }
+
     private function tokenPalsu(string $isi = 'token-uji'): string
     {
         $path = sys_get_temp_dir().'/drunner-uji-token-'.getmypid();

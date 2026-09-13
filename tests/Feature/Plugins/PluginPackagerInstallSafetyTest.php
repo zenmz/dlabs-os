@@ -200,6 +200,13 @@ class PluginPackagerInstallSafetyTest extends TestCase
      */
     public function test_install_gagal_mengembalikan_versi_lama_utuh(): void
     {
+        // The failure here is simulated by revoking write permission via chmod, which has no
+        // effect on directories under Windows — the test would "fail" because the install
+        // succeeded, not because the rollback is broken.
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('chmod tak mencabut izin tulis direktori di Windows.');
+        }
+
         $this->import($this->makePackage('v1.zip'));
         file_put_contents($this->packagesDir.'/Foo/PENANDA-LAMA.txt', 'versi lama');
 

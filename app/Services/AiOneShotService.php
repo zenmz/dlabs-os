@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use Illuminate\Support\Facades\Http;
+use App\Support\AichatdTransport;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -38,12 +38,10 @@ class AiOneShotService
         $sessionId = (string) Str::uuid();
 
         try {
-            $response = Http::withOptions([
-                'curl' => [CURLOPT_UNIX_SOCKET_PATH => config('services.aichatd.socket')],
-            ])
+            $response = AichatdTransport::client()
                 ->timeout(max(5, (int) ($opts['timeout'] ?? 120)))
                 ->connectTimeout(5)
-                ->post("http://localhost/v1/sessions/{$sessionId}/messages", [
+                ->post("/v1/sessions/{$sessionId}/messages", [
                     'text' => $text,
                     'started' => false,
                     'model' => $model !== '' ? $model : null,

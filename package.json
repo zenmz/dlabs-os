@@ -5,7 +5,7 @@
     "scripts": {
         "build": "vite build",
         "dev": "vite",
-        "test:js": "node --test 'resources/js/kernel/lib/__tests__/*.test.js' 'plugins/*/frontend/lib/__tests__/*.test.js' 'resources/js/__tests__/*.test.js'"
+        "test:js": "node --test \"resources/js/kernel/lib/__tests__/*.test.js\" \"plugins/*/frontend/lib/__tests__/*.test.js\" \"resources/js/__tests__/*.test.js\""
     },
     "devDependencies": {
         "@sveltejs/vite-plugin-svelte": "^7.2.0",

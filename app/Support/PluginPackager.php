@@ -292,7 +292,7 @@ class PluginPackager
 
     private function addDirectory(ZipArchive $zip, string $sourceDir, string $zipPrefix): void
     {
-        $sourceDir = rtrim($sourceDir, '/');
+        $sourceDir = rtrim($sourceDir, '/'.DIRECTORY_SEPARATOR);
         $iterator = new RecursiveIteratorIterator(
             new RecursiveCallbackFilterIterator(
                 new RecursiveDirectoryIterator($sourceDir, FilesystemIterator::SKIP_DOTS),
@@ -302,7 +302,10 @@ class PluginPackager
         );
 
         foreach ($iterator as $item) {
-            $inside = substr($item->getPathname(), strlen($sourceDir) + 1);
+            // ZIP mewajibkan '/' sebagai pemisah, sedangkan getPathname() memberi '\' di Windows.
+            // Entry berbackslash tetap tersimpan, tapi jadi SATU nama berisi backslash — paketnya
+            // lolos dibuat lalu gagal dipasang di mesin mana pun, termasuk yang membuatnya.
+            $inside = strtr(substr($item->getPathname(), strlen($sourceDir) + 1), [DIRECTORY_SEPARATOR => '/']);
             // Prefix kosong = isi paket duduk di akar zip; menambah '/' di depan
             // akan bikin entry berpath absolut, yang ditolak assertSafeEntries().
             $relative = $zipPrefix === '' ? $inside : $zipPrefix.'/'.$inside;

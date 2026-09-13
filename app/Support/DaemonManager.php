@@ -23,6 +23,9 @@ use RuntimeException;
  */
 class DaemonManager
 {
+    /** Name of the per-OS override block inside a manifest daemon block. */
+    private const OS_VARIANT_KEY = 'windows';
+
     /** Prefix label launchd — sejajar dgn com.dlabs.server-test(.queue) untuk app. */
     public const LABEL_PREFIX = 'com.dlabs.server-test.daemon.';
 
@@ -66,7 +69,7 @@ class DaemonManager
 
             if (! empty($manifest['daemon'])) {
                 $slug = $manifest['slug'] ?? basename(dirname($manifestPath));
-                $daemons[$slug] = $manifest['daemon'];
+                $daemons[$slug] = $this->mergeOsVariant($manifest['daemon']);
                 $sources[$slug] = $this->sourceFor($manifestPath, $slug);
             }
 
@@ -74,7 +77,7 @@ class DaemonManager
                 if (! is_array($config) || empty($config['name'])) {
                     continue;
                 }
-                $daemons[$config['name']] = $config;
+                $daemons[$config['name']] = $this->mergeOsVariant($config);
                 $sources[$config['name']] = $this->sourceFor($manifestPath, $config['name']);
             }
         }
@@ -82,6 +85,28 @@ class DaemonManager
         $this->sourceMap = $sources;
 
         return $daemons;
+    }
+
+    /**
+     * Overlay the "windows" block onto the daemon fields when running on Windows.
+     *
+     * Counterpart in Go: unit.gabungVarianOS() (daemons/drunner/unit/varian_windows.go).
+     * The overlay is SHALLOW and per-field — a field is replaced whole, never merged element
+     * by element, because a mixed argv is not something any manifest ever declared. Identity
+     * (name/slug) is deliberately not overridable: a slug differing per OS splits one package
+     * into two units, and the collision only shows up on one platform.
+     */
+    private function mergeOsVariant(array $config): array
+    {
+        $variant = $config[self::OS_VARIANT_KEY] ?? null;
+
+        if (PHP_OS_FAMILY !== 'Windows' || ! is_array($variant)) {
+            return $config;
+        }
+
+        unset($variant['name'], $variant['slug']);
+
+        return array_replace($config, $variant);
     }
 
     /**
@@ -200,6 +225,23 @@ class DaemonManager
         }
 
         $dikelolaRunner = $abaikanRunner ? [] : $this->dikelolaRunner($dryRun);
+
+        // Windows has drunnerd but no launchd. Artefacts are still built and the runner is
+        // still reloaded; only the plist half stops here. Going on would call a launchctl that
+        // does not exist, and the error would point at sync rather than at the cause.
+        if (PHP_OS_FAMILY === 'Windows') {
+            foreach ($discovered as $slug => $config) {
+                if ($only !== null && $slug !== $only) {
+                    continue;
+                }
+
+                $summary[$slug] = ($built[$slug] ? "{$verb}+" : '').(isset($dikelolaRunner[$slug])
+                    ? 'runner dimuat ulang'
+                    : 'menunggu drunnerd (tak ada launchd di Windows)');
+            }
+
+            return $summary;
+        }
 
         foreach ($discovered as $slug => $config) {
             if ($only !== null && $slug !== $only) {
@@ -502,14 +544,20 @@ class DaemonManager
         return $this->guiDomain().'/'.$this->label($slug);
     }
 
+    /** Windows has no POSIX uid; unit.uidToken() in Go answers 0 there too, so both readers agree. */
     private function uid(): int
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            return 0;
+        }
+
         return function_exists('posix_getuid') ? posix_getuid() : (int) getmyuid();
     }
 
+    /** Windows has no HOME; USERPROFILE is the only home variable there. */
     private function home(): string
     {
-        return $_SERVER['HOME'] ?? getenv('HOME') ?: '';
+        return $_SERVER['HOME'] ?? getenv('HOME') ?: (getenv('USERPROFILE') ?: '');
     }
 
     /**
@@ -524,19 +572,29 @@ class DaemonManager
         $nodeBin = $candidates ? end($candidates) : null;
         $cargoBin = $home && is_dir($home.'/.cargo/bin') ? $home.'/.cargo/bin' : null;
 
-        return implode(':', array_filter([
-            $nodeBin,
-            $cargoBin,
+        // Joining with ':' is fatal on Windows, where a drive letter already contains one.
+        $prefixes = PHP_OS_FAMILY === 'Windows' ? [] : [
             '/opt/homebrew/bin',
             '/opt/homebrew/opt/php@8.5/bin',
             '/usr/local/go/bin',
-            getenv('PATH') ?: '/usr/bin:/bin:/usr/sbin:/sbin',
+        ];
+
+        return implode(PATH_SEPARATOR, array_filter([
+            $nodeBin,
+            $cargoBin,
+            ...$prefixes,
+            getenv('PATH') ?: $this->runtimePath(),
         ]));
     }
 
     /** PATH untuk daemon saat RUNTIME (dibaca di plist). Cukup homebrew + bawaan. */
     private function runtimePath(): string
     {
+        // Windows has no plist to pin a PATH into, so the daemon inherits the caller's.
+        if (PHP_OS_FAMILY === 'Windows') {
+            return getenv('PATH') ?: 'C:\Windows\system32';
+        }
+
         return '/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:/usr/bin:/bin:/usr/sbin:/sbin';
     }
 

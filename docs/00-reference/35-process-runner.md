@@ -266,3 +266,14 @@ Ditulis di sini supaya tak ada yang bersandar pada jaminan yang tak pernah diber
   tak terawasi. Konsekuensinya: **membangun ulang `drunnerd` memutus semua daemon sesaat.** Adopsi
   hanya berlaku saat runner mati mendadak (`kill -9`, panik, mesin tercekik).
 - **Belum ada padanan systemd.** `ambil-alih` dan plist jelas macOS-only.
+- **Windows: runner jalan, launchd tidak ada.** `drunnerd` dikompilasi untuk `GOOS=windows` sejak
+  port Windows — grup proses POSIX diganti **job object** (`CREATE_NEW_PROCESS_GROUP` +
+  `KILL_ON_JOB_CLOSE`), sinyal berhenti halus jadi `CTRL_BREAK`, dan `RLIMIT_NOFILE` tak punya
+  padanan sehingga dilewati dengan sebutan apa adanya di log, bukan dilaporkan sebagai `0 -> 0`.
+  Yang TIDAK ada di sana: `ambil-alih`/`kembalikan` (tak ada plist untuk dilepas — `launchctl`
+  gagal dengan pesan jelas, bukan diam), `SIGUSR1`/`SIGUSR2` (ditolak saat parse, bukan gagal
+  senyap), dan argv lengkap pada verifikasi PID-reuse — Win32 hanya memberi path executable,
+  jadi yang memisahkan proses daur-ulang tinggal waktu start.
+- **Perbedaan per-OS di manifest, bukan di kode.** Blok `"windows"` di dalam blok `daemon` menimpa
+  field secara dangkal saat berjalan di Windows (ADR-021); `unit.gabungVarianOS()` dan
+  `DaemonManager::mergeOsVariant()` harus tetap sepakat, seperti halnya token.

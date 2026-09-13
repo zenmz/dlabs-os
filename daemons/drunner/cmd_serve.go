@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -41,7 +42,11 @@ func cmdServe(args []string) int {
 
 	// Dinaikkan SEBELUM unit pertama dijalankan: batas ini diwarisi anak saat
 	// fork, jadi menaikkannya sesudah itu tak menolong satu pun yang sudah jalan.
-	if lama, baru, err := awasi.NaikkanBatasBerkas(); err != nil {
+	// Reporting the ceiling is half the point of raising it, so a platform without one says so
+	// rather than printing "0 -> 0", which reads as a limit that was found and left alone.
+	if !awasi.FileLimitApplies {
+		log.Printf("batas deskriptor berkas: tak ada padanan per-proses di %s — dilewati", runtime.GOOS)
+	} else if lama, baru, err := awasi.NaikkanBatasBerkas(); err != nil {
 		log.Printf("PERINGATAN: batas deskriptor berkas tetap %d — %v. Daemon yang "+
 			"membuka banyak koneksi sekaligus akan mati saat menyala, dan yang "+
 			"terbaca cuma `crashloop`", lama, err)

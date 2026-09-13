@@ -32,10 +32,10 @@ folders:
         summary: "ERD + skema SQLite internal (projects flat, project_processes, settings, users) + tabel milik DWebEnv (workspaces berhierarki, dwebenv_workspace_project sbg link…"
       - path: 30-runtime-paths.md
         title: "Runtime Paths"
-        summary: "Lokasi file/binary yang dibaca-tulis app saat runtime (storage/nginx, /opt/homebrew, /etc/hosts, sudoers, port PHP-FPM)"
+        summary: "Lokasi file/binary yang dibaca-tulis app saat runtime (storage/nginx, /opt/homebrew, /etc/hosts, sudoers, port PHP-FPM); termasuk apa yang TIDAK berlaku di Windows"
       - path: 35-process-runner.md
         title: "DRunner — Runner Proses"
-        summary: "drunnerd: satu daemon Go yang menjalankan & mengawasi semua daemon paket, menggantikan satu-plist-launchd-per-daemon"
+        summary: "drunnerd: satu daemon Go yang menjalankan & mengawasi semua daemon paket, menggantikan satu-plist-launchd-per-daemon; termasuk perilakunya di Windows (job object, tanpa launchd)"
       - path: 40-feature-map.md
         title: "Feature Map"
         summary: "Trace per-fitur: route→controller→service→runtime"

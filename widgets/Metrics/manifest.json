@@ -68,7 +68,30 @@
             "/"
         ],
         "health": "http://127.0.0.1:{PORT}/healthz",
-        "port": 3030
+        "port": 3030,
+        "windows": {
+            "build": [
+                "go build -ldflags=\"-s -w\" -o {RUNTIME}/metricsd.exe ."
+            ],
+            "ready": "{RUNTIME}/metricsd.exe",
+            "program": [
+                "{RUNTIME}/metricsd.exe",
+                "-addr",
+                "127.0.0.1:{PORT}",
+                "-interval",
+                "1s",
+                "-history",
+                "120",
+                "-db",
+                "{RUNTIME}/metrics.sqlite",
+                "-persist-interval",
+                "15s",
+                "-retention",
+                "168h",
+                "-mount",
+                "C:\\"
+            ]
+        }
     },
     "protected": true
 }

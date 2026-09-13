@@ -2,7 +2,7 @@
 
 Lokasi file & artefak yang dibaca/ditulis saat app jalan. Penting untuk debugging ("kenapa nginx ga reload?" → cek path sini dulu).
 
-App ini sendiri dilayani **Laravel Octane di atas FrankenPHP** (port 5758, via launchd), bukan `php artisan serve`. Daemon paket (metricsd/aichatd/termd/dcode-agent/dnetadmind) hidup di dalam paketnya, `{paket}/daemon/{slugDaemon}` + `storage/daemons/{slugDaemon}`; daemon core (p2pd, dmigrasid, drunnerd) tetap di `daemons/{slug}`, dijalankan runner `drunnerd` — bukan Supervisor, bukan plist per-daemon. Deklarasi daemon dibaca dari **tiga** lokasi manifest (lihat §Daemon di bawah). Driver internal: `SESSION_DRIVER=file`, `CACHE_STORE=file`, `QUEUE_CONNECTION=database`. Path hardcode mengasumsikan Homebrew Apple Silicon (`/opt/homebrew/`).
+App ini sendiri dilayani **Laravel Octane di atas FrankenPHP** (port 5758, via launchd), bukan `php artisan serve`. Daemon paket (metricsd/aichatd/termd/dcode-agent/dnetadmind) hidup di dalam paketnya, `{paket}/daemon/{slugDaemon}` + `storage/daemons/{slugDaemon}`; daemon core (p2pd, dmigrasid, drunnerd) tetap di `daemons/{slug}`, dijalankan runner `drunnerd` — bukan Supervisor, bukan plist per-daemon. Deklarasi daemon dibaca dari **tiga** lokasi manifest (lihat §Daemon di bawah). Driver internal: `SESSION_DRIVER=file`, `CACHE_STORE=file`, `QUEUE_CONNECTION=database`. Path hardcode mengasumsikan Homebrew Apple Silicon (`/opt/homebrew/`). **Di Windows tak satu pun path itu berlaku**: tak ada launchd, tak ada Octane/FrankenPHP (app dilayani `php artisan serve`), dan tak ada Unix socket — `aichatd` dihubungi lewat loopback TCP (ADR-022). Perbedaan per-daemon dinyatakan di blok `"windows"` manifestnya (ADR-021), bukan di kode.
 
 ---
 
@@ -121,7 +121,7 @@ Diakses **dua arah**: browser lewat `ctx.p2p` (SSE + HTTP ke `127.0.0.1:3040`) d
 | `widgets/AiChat/daemon/ai-chat/requirements.txt` | Dependency (fastapi, uvicorn, claude-agent-sdk, python-dotenv) |
 | `widgets/AiChat/daemon/ai-chat/.env` | `CLAUDE_CODE_OAUTH_TOKEN` (hasil `claude setup-token`) — **cadangan, bukan sumber utama**; sumber utamanya login macOS lewat Keychain, lihat [Sumber kredensial CLI](#sumber-kredensial-cli-claude) di bawah — TIDAK di `.env` Laravel |
 | `storage/daemons/ai-chat/.venv/` | Virtualenv (dibuat `daemon:sync`, gitignored) |
-| `storage/daemons/ai-chat/aichatd.sock` | Unix socket — satu-satunya jalur Laravel↔aichatd, gitignored |
+| `storage/daemons/ai-chat/aichatd.sock` | Unix socket — jalur Laravel↔aichatd di POSIX, gitignored. Di Windows jalurnya `127.0.0.1:3036`, tanpa berkas socket sama sekali |
 | `storage/logs/drunner/ai-chat*.log` | stdout/stderr, berotasi oleh runner |
 
 ### Sumber kredensial CLI `claude`
@@ -144,7 +144,7 @@ Terukur di mesin ini, `claude -p` dengan env bersih:
 
 Yang **bukan** penyebab, supaya tidak salah kejar: blok `access:` item Keychain yang hanya menyebut `/usr/bin/security` itu **normal**, bukan ACL rusak — CLI memang membaca dan menulis item ini dengan memanggil `security` sebagai subprocess, jadi itulah aplikasi yang tercatat di ACL-nya. `claude login` ulang, bahkan menghapus item lalu login lagi, tidak mengubah apa pun kalau `USER`-nya yang hilang.
 
-Diakses HANYA dari Laravel (`AiChatService::sendMessage()`, lewat `Http::` facade + `CURLOPT_UNIX_SOCKET_PATH`) — **tidak pernah langsung dari browser**, beda dari `metricsd`. Default `AICHATD_SOCKET` di `config/services.php` = `storage_path('widgets/AiChat/daemon/ai-chat/aichatd.sock')`. Detail kontrak endpoint: `widgets/AiChat/daemon/ai-chat/README.md`.
+Diakses HANYA dari Laravel (`AiChatService::sendMessage()`, lewat `App\Support\AichatdTransport` yang memilih Unix socket atau loopback TCP dari config — lihat ADR-022) — **tidak pernah langsung dari browser**, beda dari `metricsd`. Default `AICHATD_SOCKET` di `config/services.php` = `storage_path('widgets/AiChat/daemon/ai-chat/aichatd.sock')`. Detail kontrak endpoint: `widgets/AiChat/daemon/ai-chat/README.md`.
 
 ---
 

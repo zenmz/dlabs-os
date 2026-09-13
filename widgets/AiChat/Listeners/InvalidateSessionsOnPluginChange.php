@@ -3,7 +3,7 @@
 namespace App\Widgets\AiChat\Listeners;
 
 use App\Events\PluginChanged;
-use Illuminate\Support\Facades\Http;
+use App\Support\AichatdTransport;
 use Throwable;
 
 /**
@@ -17,12 +17,10 @@ class InvalidateSessionsOnPluginChange
     public function handle(PluginChanged $event): void
     {
         try {
-            Http::withOptions([
-                'curl' => [CURLOPT_UNIX_SOCKET_PATH => config('services.aichatd.socket')],
-            ])
+            AichatdTransport::client()
                 ->connectTimeout(2)
                 ->timeout(5)
-                ->post('http://localhost/v1/invalidate');
+                ->post('/v1/invalidate');
         } catch (Throwable) {
             // aichatd mati/tak terjangkau — abaikan; sesi baru tetap dapat tool terbaru.
         }

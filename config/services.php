@@ -52,19 +52,23 @@ return [
         'token_path' => env('DRUNNER_TOKEN_PATH', storage_path('daemons/drunner/token')),
     ],
 
-    // Daemon Python persisten untuk AI Chat desktop widget (lihat daemons/ai-chat/ + AiChatService).
-    // Diakses lewat Unix domain socket (bukan TCP) — cuma dari Laravel, tidak pernah dari
-    // browser. Path socket bukan secret, aman di-commit sebagai default. Socket hidup di
-    // storage/daemons/ai-chat/ (runtime artefak per-mesin, sejajar dgn {RUNTIME} DaemonManager).
+    // Daemon Python persisten untuk AI Chat desktop widget (lihat widgets/AiChat/daemon/ai-chat/
+    // + AiChatService). Cuma dihubungi Laravel, tidak pernah dari browser — transportnya Unix
+    // socket di POSIX dan loopback TCP di Windows (lihat App\Support\AichatdTransport). Keduanya
+    // bukan secret, aman di-commit sebagai default; artefaknya hidup di storage/daemons/ai-chat/.
     'aichatd' => [
         'socket' => env('AICHATD_SOCKET', storage_path('daemons/ai-chat/aichatd.sock')),
+        // Kosong = pakai Unix socket di atas. Diisi = pakai loopback TCP, dan itu satu-satunya
+        // jalur di Windows: CPython di sana tak punya AF_UNIX, jadi `uvicorn --uds` tak bisa bind.
+        'base' => env('AICHATD_BASE', PHP_OS_FAMILY === 'Windows' ? 'http://127.0.0.1:3036' : ''),
         // Folder "rumah" asisten (cwd daemon). Harus sama dengan WORKSPACE_DIR di
         // daemons/ai-chat/config.py. HARUS di luar repo server.test (bukan storage/app/...)
         // — Claude Code CLI meresolve "project" utk AutoMem/CLAUDE.md dgn jalan ke atas dari
         // cwd sampai ketemu root git terdekat, bukan dari cwd literal. Nested di repo ini
         // bikin CLAUDE.md + AutoMem repo (punya sesi coding lain) ikut ke tiap giliran chat
         // asisten.
-        'workspace' => env('AICHAT_WORKSPACE', $_SERVER['HOME'].'/.dlabsos/ai-chat/workspace'),
+        // Windows has no HOME; USERPROFILE is the only home variable there.
+        'workspace' => env('AICHAT_WORKSPACE', rtrim((string) (getenv('HOME') ?: getenv('USERPROFILE')), '/\\').'/.dlabsos/ai-chat/workspace'),
         // MCP server Laravel (routes/ai.php) yang di-connect aichatd. Laravel menyuntik
         // URL+token ini ke mcp_servers yang dikirim ke daemon tiap turn. URL loopback ke
         // port Octane FrankenPHP. Token bersama diverifikasi VerifyMcpToken.

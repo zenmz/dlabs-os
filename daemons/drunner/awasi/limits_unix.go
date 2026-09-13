@@ -1,3 +1,5 @@
+//go:build unix
+
 package awasi
 
 import (
@@ -12,6 +14,9 @@ import (
 // meminta lebih hanya menghasilkan penolakan. Yang penting bukan nilai persisnya
 // melainkan bahwa ia jauh di atas 256.
 const BatasBerkasDiinginkan uint64 = 10240
+
+// FileLimitApplies menandai apakah platform ini punya batas deskriptor per proses.
+const FileLimitApplies = true
 
 // NaikkanBatasBerkas menaikkan RLIMIT_NOFILE runner, dan mengembalikan batas
 // lunak sebelum & sesudahnya.
