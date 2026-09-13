@@ -19,6 +19,7 @@ Design system bawaan supaya plugin/widget/system **tidak copy-paste CSS** untuk 
 **Alias** (didaftar di `vite.config.js` → `resolve.alias`):
 - `@dlabsos/ui` → `resources/js/kernel/components/ui` — komponen primitive (subfolder `primitives/`, `layout/`, `feedback/`).
 - `@dlabsos/shared` → `resources/js/kernel/components` — helper (`icons.js`/`resolveIcon`, `InfoTooltip.svelte`, `draggableDialog.js`, `motion.js`, `DlabsLogo.svelte` (wordmark iDLABS theme-aware dari `resources/assets/logo-*.png`), `BrandBackdrop.svelte` (latar aurora brand biru+hijau, dipakai onboarding)). Pakai ini alih-alih path relatif `../../../kernel/components/...` yang rapuh.
+- `@dlabsos/i18n` → `resources/js/kernel/lib/i18n` — runtime terjemahan (`t`/`scopedT`/`tSync`/`fmt`, katalog flat dot-key), lihat [`90-i18n.md`](90-i18n.md).
 
 **Skala token non-warna** (di `app.css` blok `body`): `--dlabsos-space-1..6`, `--dlabsos-radius-sm/md/lg/xl/full` (`xl`=1rem sudut besar window/dialog; skin boleh menol-kan tiap radius), `--dlabsos-fs-xs/sm/md/lg/xl`, `--dlabsos-shadow-sm/md/lg` (shadow di-override lebih pekat di `body[data-theme='dark']`). Ada juga **ukuran DISPLAY** `--dlabsos-fs-2xl/3xl/display` (teks hero: jam raksasa lock screen, sapaan "Hello" wizard — bukan teks UI biasa) + skala **weight** `--dlabsos-fw-light/regular/medium/semibold/bold` (menstandarkan angka weight, hindari nilai ad-hoc). Atom komponen fondasi memakai token ini; komponen baru **wajib** pakai token (bukan angka literal) untuk spacing/radius/shadow/font-size, sama seperti aturan warna.
 

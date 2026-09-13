@@ -70,6 +70,16 @@ memakai ini, bukan bikin ALPN/wire sendiri. Latar belakang & keputusan lengkap:
   sukses MAUPUN saat retry/proxy sukses** (`deliver_to_recipient`) — tapi hanya di node
   **pengirim asli** (`wire.sender == self`), bukan di proxy yang meneruskan titipan orang
   lain.
+- **Frame yang dipancarkan** — `{type:"mailbox", app, msg_type, id, payload, sender}`.
+  `sender` adalah **bukti, bukan klaim**: `verify_signature()` memverifikasi tanda tangan
+  terhadap `wire.sender` sebagai public key, dan jalur proxy menolak
+  `from != wire.sender`. Konsumen yang menggerbangi sesuatu berdasarkan siapa pengirimnya
+  (mis. DNode: hanya node pengelola boleh memasang paket) **wajib** memakai field ini —
+  nilai apa pun di dalam `payload` ditulis pengirim sendiri dan bisa diisi apa saja oleh
+  kontak dikenal mana pun. Kernel tetap buta domain: ia tak tahu siapa memakainya untuk apa.
+  Pengurasan `p2p:listen` meneruskan `sender` yang sama dari entri inbox durable — kalau
+  tidak, gerbang berbasis pengirim akan menolak tepat kiriman yang mendarat saat tak ada
+  pelanggan SSE, tanpa satu pun galat (dijaga `tests/Feature/Console/P2pListenDrainSenderTest.php`).
 - **SDK** — `ctx.p2p.mailbox(app)` → `{ send(recipient,type,id,payload), on(cb) }`; `on`
   filter event SSE `mailbox` by `app` + parse payload.
 
@@ -111,6 +121,13 @@ Pengurasnya `p2p:listen`, lewat **dua jalur yang keduanya wajib**:
    menumpuk sampai TTL 7 hari dan tiap reconnect memutar ulang seluruh backlog — bukan dobel
    yang tak berbahaya: `HandleAgentQuery` akan memanggil LLM lagi dan menjawab query berumur
    berhari-hari, dan transisi order DMarket didorong mundur ke state lama.
+
+**Paket yang baru dipasang menuntut `p2p:listen` dimuat ulang.** Listener mailbox
+didaftarkan di service provider paket, sementara proses `p2p:listen` sudah boot sebelum
+paket itu ada — jadi frame untuk `app` miliknya diuras lalu di-ack tanpa ada yang
+menanganinya, permanen dan tanpa satu pun galat. `PluginLifecycle::steps()` menutup ini
+dengan langkah `optional` `php artisan p2p:listen-reload`, yang mencoba runner yang
+tersedia di mesin itu (supervisor → launchd) dan diam saja kalau tak satu pun ada.
 
 Dua batas yang perlu jujur dicatat: (a) ack dikirim sesudah `event()` tak melempar, tapi
 hampir semua listener mailbox menelan galatnya sendiri — jadi "gagal diproses" umumnya tak

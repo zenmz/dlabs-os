@@ -412,7 +412,10 @@ tertutup satu window.
 - **`config/licensing.root_policy.root_keys` kosong secara default** = tak ada
   root terkonfigurasi ⇒ ingest event root-authored fail-closed. Root policy nyata
   DB-backed (`Setting licensing_root_policy` via `RootPolicyStore`); blok config
-  hanya fallback sampai row-nya ada.
+  hanya fallback sampai row-nya ada. Isinya boleh datang dari env
+  `LICENSING_ROOT_KEYS` (JSON array `{key_id,pubkey}`), dan parsing di config
+  sengaja **lenient** — JSON rusak jadi `[]`, yaitu arah fail-closed. Yang memeriksa
+  dengan keras adalah `license:root-policy:seed`.
 - **`allow_insecure_ui_bootstrap` default `false` dan harus tetap begitu di
   `.env`.** Endpoint `POST /root/bootstrap` menggenerate root private key lewat
   proses server — prototipe alur UX, bukan pola aman produksi.
@@ -420,7 +423,14 @@ tertutup satu window.
   Jeda/Batal dan progress persen di tab "Paket" sengaja tidak dibuat — `POST
   /blobs/pull` satu panggilan blocking, jadi tombol jeda di sana akan bohong.
 - **Buyer node baru butuh RootPolicy genesis ter-bake** untuk bisa memverifikasi
-  cert apa pun. Instalasi OS baru wajib ship dengannya.
+  cert apa pun, dan jalur resminya `php artisan license:root-policy:seed`
+  (`--file=` berkas JSON, atau env `LICENSING_ROOT_KEYS`; `--force`, `--dry-run`).
+  Yang ditanam hanya **public key + threshold** — private key root tak pernah
+  menyentuh jalur ini. Sifatnya: idempoten, **menolak menimpa** policy yang sudah
+  tersimpan tanpa `--force` (kalau tidak, sebuah instalasi bisa dialihkan ke root
+  lain hanya dengan boot ulang), memeriksa pubkey 64-hex + threshold dalam rentang +
+  pubkey unik, dan **exit 0 saat tak ada genesis** karena `entrypoint.sh`
+  memanggilnya tiap boot di bawah `set -e`.
 
 ## Yang belum ada
 

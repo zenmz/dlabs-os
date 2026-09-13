@@ -1,5 +1,6 @@
 <script>
     import { Modal, Button, Input } from '@dlabsos/ui';
+    import { t, tSync } from '@dlabsos/i18n';
     import { setBackground, resetBackground } from './backgroundStore.js';
 
     export let onClose = () => {};
@@ -20,7 +21,7 @@
             const res = await fetch(`/api/unsplash/search?q=${encodeURIComponent(q)}`);
             if (!res.ok) {
                 const body = await res.json().catch(() => null);
-                throw new Error(body?.message ?? `Gagal mencari (HTTP ${res.status})`);
+                throw new Error(body?.message ?? tSync('backgroundPicker.error.searchFailed', { status: res.status }));
             }
             const data = await res.json();
             results = data.results ?? [];
@@ -53,31 +54,31 @@
     }
 </script>
 
-<Modal bare shadow={false} draggable={false} label="Ubah background" on:backdrop={onClose}>
+<Modal bare shadow={false} draggable={false} label={$t('backgroundPicker.modalLabel')} on:backdrop={onClose}>
     <div class="bg-picker">
         <div class="bg-picker-header">
-            <h2>Ubah Background</h2>
+            <h2>{$t('backgroundPicker.title')}</h2>
             <Button variant="ghost" size="sm" on:click={onClose}>✕</Button>
         </div>
 
         <form class="bg-picker-search" on:submit={onSubmit}>
             <div class="bg-picker-search-field">
                 <Input
-                    placeholder="Cari foto di Unsplash… (mis. kota futuristik, gunung, luar angkasa)"
+                    placeholder={$t('backgroundPicker.searchPlaceholder')}
                     bind:value={query}
                 />
             </div>
-            <Button variant="primary" type="submit" disabled={loading || !query.trim()}>Cari</Button>
-            <Button on:click={useDefault}>Pakai default</Button>
+            <Button variant="primary" type="submit" disabled={loading || !query.trim()}>{$t('backgroundPicker.search')}</Button>
+            <Button on:click={useDefault}>{$t('backgroundPicker.useDefault')}</Button>
         </form>
 
         <div class="bg-picker-body">
             {#if loading}
-                <p class="bg-picker-status">Mencari…</p>
+                <p class="bg-picker-status">{$t('backgroundPicker.status.searching')}</p>
             {:else if error}
                 <p class="bg-picker-status bg-picker-error">{error}</p>
             {:else if searched && results.length === 0}
-                <p class="bg-picker-status">Tidak ada hasil.</p>
+                <p class="bg-picker-status">{$t('backgroundPicker.status.noResults')}</p>
             {:else if results.length > 0}
                 <div class="bg-picker-grid">
                     {#each results as photo (photo.id)}
@@ -85,7 +86,7 @@
                             class="bg-picker-item"
                             style="background-color:{photo.color}"
                             on:click={() => choose(photo)}
-                            title={photo.description ?? 'Pakai foto ini'}
+                            title={photo.description ?? $t('backgroundPicker.usePhoto')}
                         >
                             <img src={photo.thumb} alt={photo.description ?? ''} loading="lazy" />
                             <span class="bg-picker-credit">{photo.photographer}</span>
@@ -93,7 +94,7 @@
                     {/each}
                 </div>
             {:else}
-                <p class="bg-picker-status">Ketik kata kunci lalu tekan Cari.</p>
+                <p class="bg-picker-status">{$t('backgroundPicker.status.prompt')}</p>
             {/if}
         </div>
     </div>

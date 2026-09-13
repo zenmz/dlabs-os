@@ -27,7 +27,7 @@ apa adanya, dua arah, dan kernel tak menafsir satu pun di antaranya.
 
 | Pipa | Semantik | Modul | Route utama | SSE event | Detail |
 |---|---|---|---|---|---|
-| **mailbox** | 1:1 terenkripsi (ECDH X25519 + ChaCha20 + sig ed25519), at-least-once, dedupe `(app,id)`, store-and-forward, **pendaratan durable di penerima** | `mailbox.rs` | `POST /mailbox/send`, `GET /mailbox/status`, `GET /mailbox/inbox`, `POST /mailbox/ack` | `mailbox`, `delivered` | [`40-mailbox.md`](40-mailbox.md) |
+| **mailbox** | 1:1 terenkripsi (ECDH X25519 + ChaCha20 + sig ed25519), at-least-once, dedupe `(app,id)`, store-and-forward, **pendaratan durable di penerima**; frame membawa `sender` yang sudah terverifikasi tanda tangan | `mailbox.rs` | `POST /mailbox/send`, `GET /mailbox/status`, `GET /mailbox/inbox`, `POST /mailbox/ack` | `mailbox`, `delivered` | [`40-mailbox.md`](40-mailbox.md) |
 | **topic** (pubsub) | broadcast ephemeral opaque | `fabric.rs` | `POST /topics/subscribe`, `/topics/publish` | `topic` | — |
 | **doc** | shared state CRDT-LWW opaque (Automerge, wire = bytes snapshot; value bisa terenkripsi per-topic) | `doc.rs`, `merge_sync.rs` | `POST /docs`, `/docs/put`, `/docs/put_many`, `/docs/delete`, `/docs/forget`, `/docs/key`, `GET /docs/entries` | `change` | [`30-doc-fabric.md`](30-doc-fabric.md) |
 | **feed** | shared state append-only content-addressed fork-aware opaque | `feed.rs` | `POST /feed/subscribe`, `/feed/append`, `GET /feed/inventory`, `/feed/get`, `/feed/heads`, `/feed/status` | `feed`, `feed_fork`, `feed_full` | [`50-feed.md`](50-feed.md) |

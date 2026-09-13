@@ -9,6 +9,7 @@
 <script>
     import Lock from '@lucide/svelte/icons/lock';
     import { EmptyState, Button } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
 
     /** @type {string} */
     export let productId;
@@ -17,20 +18,20 @@
     /** @type {(productId: string) => void} */
     export let openMarket;
 
-    const MESSAGES = {
-        absent: 'Belum ada lisensi untuk fitur ini.',
-        expired: 'Lisensi sudah kedaluwarsa.',
-        revoked: 'Lisensi dicabut.',
-        quarantined: 'Lisensi sedang diverifikasi ulang — coba lagi sebentar.',
+    $: MESSAGES = {
+        absent: $t('licenseGate.status.absent'),
+        expired: $t('licenseGate.status.expired'),
+        revoked: $t('licenseGate.status.revoked'),
+        quarantined: $t('licenseGate.status.quarantined'),
     };
 
-    $: description = MESSAGES[decision?.status] ?? 'Fitur ini butuh lisensi aktif.';
+    $: description = MESSAGES[decision?.status] ?? $t('licenseGate.status.default');
 </script>
 
 <div class="license-gate">
-    <EmptyState icon={Lock} title="Fitur premium" {description}>
+    <EmptyState icon={Lock} title={$t('licenseGate.title')} {description}>
         <svelte:fragment slot="action">
-            <Button variant="primary" size="sm" on:click={() => openMarket(productId)}>Buka DMarket</Button>
+            <Button variant="primary" size="sm" on:click={() => openMarket(productId)}>{$t('licenseGate.openMarket')}</Button>
         </svelte:fragment>
     </EmptyState>
 </div>

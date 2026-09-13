@@ -30,7 +30,7 @@ desktop). `apiBase: /api/ai-chat`. Deklarasi lengkap di `manifest.json`.
 | Bagian | Detail |
 |---|---|
 | Route | `api/ai-chat/*` (`routes.php`), controller `Http/Controllers/AiChatController` |
-| Service | `Services/AiChatService` — memanggil daemon `aichatd` lewat Unix socket **sinkron** (bukan job async / bukan shell-out CLI). Pakai `App\Services\AiConfigService` untuk setting AI |
+| Service | `Services/AiChatService` — memanggil daemon `aichatd` lewat TCP loopback **sinkron** (bukan job async / bukan shell-out CLI). Pakai `App\Services\AiConfigService` untuk setting AI |
 | Model | `Models/AiChatSession` + migration `ai_chat_sessions` (kolom `started` = sudah punya transcript di CLI atau belum) |
 
 **Batas dependency:** widget→core yang wajar boleh (`AiChatService` pakai `AiConfigService` inti),
@@ -41,7 +41,7 @@ route `api/ai-chat/*` hilang, sisanya jalan.
 
 ```
 Browser (AiChat.svelte) → POST /api/ai-chat/* (Laravel, AiChatController)
-   → AiChatService  → Unix socket storage/daemons/ai-chat/aichatd.sock
+   → AiChatService  → TCP loopback 127.0.0.1:3037
       → aichatd (Python, ClaudeSDKClient)  → claude CLI
 ```
 

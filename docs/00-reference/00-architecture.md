@@ -12,7 +12,7 @@ Overview komponen + alur request. Untuk struktur folder rinci lihat [`10-structu
 | **DB internal** | SQLite (`database/database.sqlite`) | State app: projects, processes, settings, subdomains |
 | **Frontend** | Svelte + Tailwind 4 + Vite (desktop `/`), island architecture | Personal workspace desktop di browser; plugin per-app (lihat [`50-workspace/README.md`](50-workspace/README.md)). Admin Blade+Alpine lama sudah dihapus. |
 | **Metrics daemon** | Go binary (source `widgets/Metrics/daemon/metrics/`, binary `storage/daemons/metrics/metricsd`), milik widget `metrics` | Sampling CPU/RAM/disk + SQLite ring buffer + SSE stream. Dijalankan `drunnerd` (bukan Supervisor, bukan launchd) |
-| **AI chat daemon** | Python persisten (FastAPI+uvicorn, source `widgets/AiChat/daemon/ai-chat/`), milik widget `ai-chat` | Sesi `ClaudeSDKClient` (Claude Agent SDK) per percakapan AI Chat — diakses lewat Unix socket `storage/daemons/ai-chat/aichatd.sock` **dari Laravel saja** (beda dari metricsd, tidak pernah langsung dari browser). Dijalankan `drunnerd` |
+| **AI chat daemon** | Python persisten (FastAPI+uvicorn, source `widgets/AiChat/daemon/ai-chat/`), milik widget `ai-chat` | Sesi `ClaudeSDKClient` (Claude Agent SDK) per percakapan AI Chat — diakses lewat TCP loopback `127.0.0.1:3037` **dari Laravel saja** (sama seperti metricsd, tidak pernah langsung dari browser). Dijalankan `drunnerd` |
 | **Kernel P2P** | Rust binary `p2pd` (source `daemons/p2p/`, di atas iroh + iroh-gossip + Automerge), **milik core** (`manifest.json` `kind:"core"`, bukan milik widget/plugin) | Fabric komunikasi antar-node: empat pipa generik (mailbox 1:1, topic pubsub, doc CRDT, feed append-only) + direktori kontak. **Buta domain** — semantik DChat/DMarket/DWallet 100% di plugin. HTTP lokal `127.0.0.1:3040`, dijalankan `drunnerd` (lihat [`50-workspace/70-p2p/`](50-workspace/70-p2p/README.md)) |
 | **WebSocket broadcast** | Laravel Reverb (LaunchAgent terpisah) | Sinkron realtime antar tab (layout window, perubahan entitlement/order) — localhost saja |
 | **Reverse proxy** | Nginx (Homebrew) | Vhost per-project (bukan untuk app ini sendiri — lihat `server.test` di bawah) |
@@ -125,7 +125,7 @@ Models (app/Models/ inti + plugins/DWebEnv/Models/) + SQLite  ── state
 | Storage vhost project (`storage/nginx/{domain}.{conf,json}`) | DB MariaDB/PostgreSQL per-project |
 | Deploy template (`deploy/nginx-metrics.conf`) | Redis instance + PHP-FPM master per versi |
 | SQLite app (`database/database.sqlite`) | SQLite metricsd (`storage/daemons/metrics/metrics.sqlite`) |
-| `widgets/AiChat/daemon/ai-chat/.env` (`CLAUDE_CODE_OAUTH_TOKEN` opsional — fallback macOS Keychain, gitignored) | Unix socket (`storage/daemons/ai-chat/aichatd.sock`, runtime, gitignored) |
+| `widgets/AiChat/daemon/ai-chat/.env` (`CLAUDE_CODE_OAUTH_TOKEN` opsional — fallback macOS Keychain, gitignored) | TCP loopback `127.0.0.1:3037` (`config('services.aichatd.port')`) |
 
 Lihat [`30-runtime-paths.md`](30-runtime-paths.md) untuk inventaris lengkap.
 

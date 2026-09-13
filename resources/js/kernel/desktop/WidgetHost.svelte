@@ -16,6 +16,8 @@
     import GripVertical from '@lucide/svelte/icons/grip-vertical';
     import { listWidgetSurfaces, loadWidget } from './widgetLoader.js';
     import { buildWidgetCtx } from './widgetContext.js';
+    import { locale, ensureCatalog } from '@dlabsos/i18n';
+    import { get } from 'svelte/store';
     import { license } from '../license/client.js';
     import { CORE_PRODUCT_ID, surfacesBlockedByCoreGate } from '../license/restrictedShell.js';
     import LicenseGate from './LicenseGate.svelte';
@@ -271,7 +273,7 @@
     function surface(node, s) {
         let bundle;
         let gateInstance;
-        const ctx = buildWidgetCtx({ dialogKey: `widget:${keyOf(s)}`, apiBase: s.apiBase });
+        const ctx = buildWidgetCtx({ dialogKey: `widget:${keyOf(s)}`, apiBase: s.apiBase, slug: s.slug });
 
         (async () => {
             // Gerbang CORE tak ditangani di sini: surface-nya sudah disaring
@@ -295,6 +297,10 @@
             }
             try {
                 bundle = await loadWidget(s.slug);
+                // Katalog paket lazy — dipastikan siap sebelum mount supaya frame
+                // pertama rail/overlay tak menampilkan key mentah (no-op kalau
+                // widget itu tak punya manifest.i18n).
+                await ensureCatalog(s.slug, get(locale));
                 bundle.mountSurface(s.id, node, ctx);
             } catch (err) {
                 node.textContent = `Widget gagal dimuat: ${err.message}`;

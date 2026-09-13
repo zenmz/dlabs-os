@@ -40,8 +40,17 @@ class PruneNonCorePackagesCommand extends Command
                 $this->line("  <comment>{$jenis}/{$nama}</comment>: ".($dry ? 'akan dibuang' : 'dibuang'));
                 $dibuang++;
 
+                // Artefak daemonnya dibuang sekalian: provider paket non-core sempat
+                // menulis ke storage/daemons/{slug} saat boot artisan yang menjalankan
+                // command ini, jadi sisanya ikut ke image walau foldernya sudah hilang.
+                $runtime = $this->runtimeDaemon($dir.'/manifest.json');
+
                 if (! $dry) {
                     File::deleteDirectory($dir);
+
+                    foreach ($runtime as $slugDaemon) {
+                        File::deleteDirectory(storage_path("daemons/{$slugDaemon}"));
+                    }
                 }
             }
         }
@@ -51,5 +60,39 @@ class PruneNonCorePackagesCommand extends Command
             : "{$dibuang} paket non-core ".($dry ? 'terdeteksi.' : 'dibuang.'));
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Slug daemon yang dideklarasikan satu manifest — blok "daemon" (tunggal, slug =
+     * slug paket) dan "daemons" (jamak, tiap entri punya "name" sendiri), sama seperti
+     * yang dibaca DaemonManager::discover().
+     *
+     * @return list<string>
+     */
+    private function runtimeDaemon(string $manifestPath): array
+    {
+        if (! is_file($manifestPath)) {
+            return [];
+        }
+
+        $manifest = json_decode((string) file_get_contents($manifestPath), true);
+
+        if (! is_array($manifest)) {
+            return [];
+        }
+
+        $slug = [];
+
+        if (! empty($manifest['daemon'])) {
+            $slug[] = $manifest['slug'] ?? basename(dirname($manifestPath));
+        }
+
+        foreach ($manifest['daemons'] ?? [] as $config) {
+            if (is_array($config) && ! empty($config['name'])) {
+                $slug[] = $config['name'];
+            }
+        }
+
+        return $slug;
     }
 }

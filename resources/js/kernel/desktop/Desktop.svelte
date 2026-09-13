@@ -22,6 +22,7 @@
     import WelcomeWizard from './WelcomeWizard.svelte';
     import { locked, pinEnabled, lock } from './lockStore.js';
     import { onboarded } from './onboardingStore.js';
+    import { displayFullscreen, displayFullscreenSupported, toggleDisplayFullscreen, escapeBelongsToFullscreen } from './displayStore.js';
     import { isEditableTarget } from '../lib/formKeys.js';
     import { computeDockLayout, insertionIndex, DOCK_ICON_MAX, DOCK_ICON_MIN } from '../lib/dockLayout.js';
     import { gridMetrics } from '../lib/desktopIcons.js';
@@ -413,6 +414,15 @@
             launchpadOpen = !launchpadOpen;
             return;
         }
+        // Layar penuh browser (bukan zoom/space level window). Sama seperti
+        // Launchpad, dicek sebelum guard isEditableTarget — F11 & Cmd+Shift+F
+        // bukan karakter yang diketik.
+        if (event.key === 'F11' || (event.metaKey && event.shiftKey && (event.key === 'f' || event.key === 'F'))) {
+            if ($locked || !$onboarded) return;
+            event.preventDefault();
+            toggleDisplayFullscreen();
+            return;
+        }
         // Selagi Launchpad terbuka, keyboard sepenuhnya miliknya (Escape ditelan
         // Modal, panah/Enter oleh panel) — jangan ada shortcut desktop yang ikut
         // menyala di belakangnya.
@@ -421,6 +431,9 @@
         // Cmd+↓ / Cmd+↑ = pindah space (cadangan andal selain scroll).
         if (event.metaKey && event.key === 'ArrowDown') { event.preventDefault(); goToSpace(1); }
         else if (event.metaKey && event.key === 'ArrowUp') { event.preventDefault(); goToSpace(-1); }
+        // Esc yang dipakai browser utk keluar layar penuh jangan sekaligus
+        // menutup space — satu tekan, satu efek.
+        else if (event.key === 'Escape' && escapeBelongsToFullscreen()) { return; }
         // Esc di sebuah space → balik ke desktop biasa.
         else if (event.key === 'Escape' && $activeSpaceId !== null) { exitSpace(); }
     }
@@ -669,11 +682,26 @@
             <span class="desktop-dock-empty">Dock kosong</span>
         {/if}
 
-        {#if systemApp}
+        <!-- Kelompok sistem: layar penuh + pengaturan berbagi SATU divider —
+             keduanya kontrol desktop, bukan app yang bisa di-reorder. -->
+        {#if displayFullscreenSupported || systemApp}
             <div class="desktop-dock-divider"></div>
-            <DockContextMenu app={systemApp} onAddToDesktop={addDesktopIcon} let:menuOpen>
-                <DockIcon icon={systemApp.icon ?? 'settings'} name={systemApp.name} slug={systemApp.slug} {menuOpen} glyphSize={dockGlyphSize} onClick={() => launch(systemApp)} />
-            </DockContextMenu>
+            <div class="desktop-dock-system">
+                {#if displayFullscreenSupported}
+                    <DockIcon
+                        icon={$displayFullscreen ? 'minimize' : 'maximize'}
+                        name={$displayFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
+                        slug="fullscreen"
+                        glyphSize={dockGlyphSize}
+                        onClick={toggleDisplayFullscreen}
+                    />
+                {/if}
+                {#if systemApp}
+                    <DockContextMenu app={systemApp} onAddToDesktop={addDesktopIcon} let:menuOpen>
+                        <DockIcon icon={systemApp.icon ?? 'settings'} name={systemApp.name} slug={systemApp.slug} {menuOpen} glyphSize={dockGlyphSize} onClick={() => launch(systemApp)} />
+                    </DockContextMenu>
+                {/if}
+            </div>
         {/if}
     </div>
 </div>
@@ -798,6 +826,16 @@
         width: 1.5rem;
         height: 1px;
         background: var(--dlabsos-surface-border);
+    }
+
+    /* Kelompok sistem ikut kolom dock (bukan satu baris penuh seperti item pinned
+       lain) — wadahnya yang memenuhi baris, isinya berdampingan seperti ubin app. */
+    .desktop-dock-system {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: repeat(var(--dock-cols, 1), auto);
+        justify-items: center;
+        gap: var(--dock-gap, 0.85rem);
     }
 
     /* Hot corner kiri-bawah → Launchpad. Selalu ada di DOM (dan bisa diklik

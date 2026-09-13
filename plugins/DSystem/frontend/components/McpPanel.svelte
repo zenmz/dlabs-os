@@ -1,8 +1,11 @@
 <script>
     import { onMount } from 'svelte';
+    import { scopedT } from '@dlabsos/i18n';
     import { SettingsList, Row, Toggle, EmptyState } from '@dlabsos/ui';
 
     export let api;
+
+    const t = scopedT('dsystem');
 
     let loading = true;
     let error = '';
@@ -70,10 +73,10 @@
 {/if}
 
 {#if loading}
-    <EmptyState compact>Memuat…</EmptyState>
+    <EmptyState compact>{$t('common.loading')}</EmptyState>
 {:else}
     <SettingsList>
-        <Row title="Server MCP aktif" description="Matikan untuk menonaktifkan seluruh tool MCP sekaligus, tanpa uninstall plugin/widget.">
+        <Row title={$t('mcp.activeServersTitle')} description={$t('mcp.activeServersDescription')}>
             <svelte:fragment slot="trailing">
                 <Toggle checked={globalEnabled} on:change={(e) => toggleGlobal(e.target.checked)} />
             </svelte:fragment>
@@ -81,7 +84,7 @@
     </SettingsList>
 
     {#if !tools.length}
-        <EmptyState compact>Belum ada tool MCP terdaftar.</EmptyState>
+        <EmptyState compact>{$t('mcp.emptyTools')}</EmptyState>
     {:else}
         <div class="dsys-mcp-groups" class:is-muted={!globalEnabled}>
             {#each groups as [group, groupTools] (group)}

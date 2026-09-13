@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\RequireLicense;
+use App\Http\Middleware\SetLocale;
 use App\Http\Middleware\VerifyMcpToken;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -15,6 +16,12 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Global, BUKAN grup `web` — route plugin/widget dimuat lewat `loadRoutesFrom`
+        // di provider masing-masing, di luar grup `web`, jadi middleware grup itu
+        // tak menjangkaunya. app()->getLocale() harus benar di mana pun (MCP tool,
+        // route paket, bukan cuma shell desktop).
+        $middleware->append(SetLocale::class);
+
         // Route ai-chat, dock-order, desktop-icons & desktop-preferences dipanggil via fetch dari
         // Svelte (bukan form Blade), sama seperti route plugin lain yang juga di
         // luar proteksi CSRF — app ini single-user/localhost, bukan multi-tenant.

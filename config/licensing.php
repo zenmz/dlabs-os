@@ -14,11 +14,23 @@ return [
     // key:root:generate-share + key:root:aggregate) atau lewat panel
     // Bootstrap Root Policy (DMarketGovernance, prototipe).
     'root_policy' => [
-        'epoch' => (int) env('LICENSING_ROOT_EPOCH', 1),
-        'threshold' => (int) env('LICENSING_ROOT_THRESHOLD', 2),
-        'valid_from' => (int) env('LICENSING_ROOT_VALID_FROM', 0),
-        'valid_until' => env('LICENSING_ROOT_VALID_UNTIL') !== null ? (int) env('LICENSING_ROOT_VALID_UNTIL') : null,
-        'root_keys' => [],
+        // `?: default`, bukan argumen default `env()`: env yang HADIR tapi KOSONG
+        // (compose `${VAR:-}`, .env `VAR=`) membuat `env()` mengembalikan string
+        // kosong, jadi default-nya terlewat dan `(int) ''` = 0 — threshold 0
+        // ditolak RootPolicy, dan `valid_until` 0 berarti policy sudah kedaluwarsa
+        // sejak epoch Unix. Keduanya gagal dengan cara yang tak menyebut env kosong
+        // sebagai penyebabnya.
+        'epoch' => (int) (env('LICENSING_ROOT_EPOCH') ?: 1),
+        'threshold' => (int) (env('LICENSING_ROOT_THRESHOLD') ?: 2),
+        'valid_from' => (int) (env('LICENSING_ROOT_VALID_FROM') ?: 0),
+        'valid_until' => ($vu = env('LICENSING_ROOT_VALID_UNTIL')) !== null && $vu !== '' ? (int) $vu : null,
+        // Genesis boleh ikut ter-bake ke instalasi lewat env (JSON array of
+        // {key_id,pubkey}) — hanya PUBLIC key, jadi aman ikut image. Parsing di
+        // sini sengaja lenient: JSON rusak jadi [] = tak ada root terkonfigurasi
+        // = ingest root-authored fail-closed. Yang memeriksa dengan KERAS adalah
+        // `license:root-policy:seed`, dan itu jalur yang disanksikan untuk
+        // menanamkannya (lihat docs/00-reference/60-licensing.md).
+        'root_keys' => is_array($k = json_decode((string) env('LICENSING_ROOT_KEYS', '[]'), true)) ? $k : [],
     ],
 
     // Gerbang endpoint POST /root/bootstrap (prototipe UI generate root
@@ -100,6 +112,11 @@ return [
         'dmarket-ops',
         'dsystem',
         'dchat',
+
+        // Jalan keluar dari mesin yang terkunci justru sering datang dari node LAIN:
+        // paket perbaikan dikirim lewat DNode. Menutupnya berarti gerbang lisensi ikut
+        // menutup satu-satunya jalur pemulihan jarak jauh untuk node tanpa layar.
+        'dnode',
 
         // Widget: diagnosa keadaan mesin saat desktop terkunci (lihat catatan di atas).
         'metrics',

@@ -30,19 +30,22 @@
         ],
         "ready": "{RUNTIME}/.venv/bin/uvicorn",
         "program": [
-            "/bin/sh",
-            "-c",
-            "rm -f {SOCKET}; exec {RUNTIME}/.venv/bin/uvicorn main:app --uds {SOCKET} --workers 1 --no-access-log"
+            "{RUNTIME}/.venv/bin/uvicorn",
+            "main:app",
+            "--host", "127.0.0.1",
+            "--port", "{PORT}",
+            "--workers", "1",
+            "--no-access-log"
         ],
         "cwd": "{SOURCE}",
         "env": {
             "LARAVEL_ROOT": "{ROOT}",
             "HOME": "{HOME}"
         },
-        "socket": "{RUNTIME}/aichatd.sock",
+        "port": 3037,
         "health": {
-            "type": "unix",
-            "path": "{SOCKET}",
+            "type": "http",
+            "url": "http://127.0.0.1:{PORT}/healthz",
             "grace": "150s"
         },
         "windows": {

@@ -6,6 +6,7 @@
 -->
 <script>
     import { Modal, Button, Select, Field, PinInput } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
     import { pinEnabled, idleMinutes, pinLength } from './lockStore.js';
 
     export let onClose = () => {};
@@ -20,13 +21,13 @@
     let error = '';
     let busy = false;
 
-    const idleOptions = [
-        { value: '0', label: 'Mati' },
-        { value: '1', label: '1 menit' },
-        { value: '5', label: '5 menit' },
-        { value: '10', label: '10 menit' },
-        { value: '15', label: '15 menit' },
-        { value: '30', label: '30 menit' },
+    $: idleOptions = [
+        { value: '0', label: $t('lockSettings.idle.off') },
+        { value: '1', label: $t('lockSettings.idle.min1') },
+        { value: '5', label: $t('lockSettings.idle.min5') },
+        { value: '10', label: $t('lockSettings.idle.min10') },
+        { value: '15', label: $t('lockSettings.idle.min15') },
+        { value: '30', label: $t('lockSettings.idle.min30') },
     ];
 
     async function req(url, method, body) {
@@ -40,12 +41,12 @@
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-                error = data?.errors?.current?.[0] ?? data?.errors?.pin?.[0] ?? data?.message ?? 'Gagal menyimpan.';
+                error = data?.errors?.current?.[0] ?? data?.errors?.pin?.[0] ?? data?.message ?? $t('lockSettings.error.saveFailed');
                 return null;
             }
             return data;
         } catch {
-            error = 'Gagal menghubungi server.';
+            error = $t('lockSettings.error.serverUnreachable');
             return null;
         } finally {
             busy = false;
@@ -84,30 +85,30 @@
      dan tiap aksi memakai <form> sendiri yang bersaudara (bukan bersarang).
      Tombol "Ubah PIN" duduk di footer, jauh dari field-nya — dihubungkan lewat
      atribut `form` (fitur HTML biasa), bukan dengan memindah DOM. -->
-<Modal width="26rem" label="Pengaturan PIN" formShell={false} on:backdrop={onClose}>
-    <h2 class="lsd-title">Pengaturan PIN</h2>
+<Modal width="26rem" label={$t('lockSettings.title')} formShell={false} on:backdrop={onClose}>
+    <h2 class="lsd-title">{$t('lockSettings.title')}</h2>
 
     <div class="lsd-fields">
         <form id="lsd-pin-form" on:submit|preventDefault={savePin}>
             {#if $pinEnabled}
-                <Field label="PIN saat ini">
+                <Field label={$t('lockSettings.currentPin.label')}>
                     <PinInput bind:value={current} length={$pinLength} masked />
                 </Field>
-                <Field label="PIN baru (kosongkan bila hanya mematikan)">
+                <Field label={$t('lockSettings.newPin.label')}>
                     <PinInput bind:value={next} length={NEW_LENGTH} masked />
                 </Field>
             {:else}
-                <Field label="Atur PIN baru (6 digit)">
+                <Field label={$t('lockSettings.setupPin.label')}>
                     <PinInput bind:value={next} length={NEW_LENGTH} masked autofocus />
                 </Field>
             {/if}
         </form>
 
         <form id="lsd-idle-form" on:submit|preventDefault={saveIdle}>
-            <Field label="Kunci otomatis setelah tak aktif">
+            <Field label={$t('lockSettings.idleField.label')}>
                 <div class="lsd-idle">
                     <Select bind:value={idle} options={idleOptions} />
-                    <Button type="submit" variant="secondary" size="sm" disabled={busy}>Simpan</Button>
+                    <Button type="submit" variant="secondary" size="sm" disabled={busy}>{$t('lockSettings.idleField.save')}</Button>
                 </div>
             </Field>
         </form>
@@ -121,9 +122,9 @@
         {#if $pinEnabled}
             <!-- Mematikan PIN itu aksi destruktif yang tak punya field sendiri —
                  tetap klik sadar, jangan pernah jadi tombol default Enter. -->
-            <Button type="button" variant="danger-outline" on:click={disablePin} disabled={busy || current.length < 4}>Matikan PIN</Button>
+            <Button type="button" variant="danger-outline" on:click={disablePin} disabled={busy || current.length < 4}>{$t('lockSettings.disablePin')}</Button>
         {/if}
-        <Button type="button" variant="ghost" on:click={onClose}>Tutup</Button>
+        <Button type="button" variant="ghost" on:click={onClose}>{$t('lockSettings.close')}</Button>
         <!-- `form="lsd-pin-form"`: tombol ini berada di footer, di LUAR form field
              PIN, jadi ia diikat lewat atribut `form` — dengan begitu Enter di kotak
              PIN memicu tepat tombol ini, bukan "Simpan" milik baris idle. -->
@@ -133,7 +134,7 @@
             variant="primary"
             loading={busy}
             disabled={busy || next.length !== NEW_LENGTH}
-        >{$pinEnabled ? 'Ubah PIN' : 'Aktifkan'}</Button>
+        >{$pinEnabled ? $t('lockSettings.submit.change') : $t('lockSettings.submit.activate')}</Button>
     </div>
 </Modal>
 

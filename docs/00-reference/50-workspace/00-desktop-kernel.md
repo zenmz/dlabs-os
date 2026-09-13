@@ -110,6 +110,8 @@ Plugin **otomatis mewarisi** var ini lewat cascade DOM biasa (plugin di-mount di
 
 Toggle tema ada di context menu desktop (klik kanan di background kosong → "Ubah Tema…") — bukan `<select>`, tapi dialog visual (`ThemeDialog.svelte`) ala macOS System Settings ▸ Appearance: tiga kartu preview Light/Dark/Auto, klik = langsung apply.
 
+Store bahasa aktif sejajar pola `themeStore.js` di atas tapi hidup di `kernel/desktop/localeStore.js` — ia menjembatani `locale` (sumber kebenarannya `lib/i18n/index.js`, dibutuhkan sebelum frame pertama) ke persistensi server (`Setting` key `locale`). Detail lengkap runtime i18n: [`90-i18n.md`](90-i18n.md).
+
 ## Chrome window: footer & inspector (`ctx.window`)
 
 **Kontrak resmi (2026-08-16)**: plugin **tidak** menggambar status bar atau panel detail kanan sendiri. Keduanya milik chrome window — dirender `WindowChrome.svelte` (`@dlabsos/ui`), state-nya di `resources/js/kernel/desktop/windowChromeStore.js` (berkunci `windowId`, pola sama `pipStore.js`), dan diekspos ke plugin lewat `ctx.window` yang dirakit `Window.svelte`.

@@ -18,8 +18,12 @@ class PruneNonCorePackagesCommandTest extends TestCase
     {
         parent::setUp();
 
+        // setBasePath sekalian memindahkan storagePath ke bawah akar sementara —
+        // itu yang membuat asersi storage/daemons di sini tak menyentuh storage mesin.
         $this->akar = sys_get_temp_dir().'/prune-noncore-'.bin2hex(random_bytes(6));
         $this->app->setBasePath($this->akar);
+
+        $this->assertStringStartsWith($this->akar, storage_path());
     }
 
     protected function tearDown(): void
@@ -97,5 +101,22 @@ class PruneNonCorePackagesCommandTest extends TestCase
             ->assertSuccessful();
 
         $this->assertTrue($this->ada('plugins', 'DMarket'));
+    }
+
+    public function test_artefak_daemon_paket_non_core_ikut_dibuang(): void
+    {
+        $this->paket('plugins', 'DCode', '{"slug":"dcode","daemon":{"program":"termd"},"daemons":[{"name":"dcode-agent"}]}');
+        $this->paket('widgets', 'Metrics', '{"slug":"metrics","protected":true,"daemon":{"program":"metricsd"}}');
+
+        foreach (['dcode', 'dcode-agent', 'metrics'] as $slug) {
+            File::ensureDirectoryExists(storage_path("daemons/{$slug}"));
+            File::put(storage_path("daemons/{$slug}/artefak"), 'x');
+        }
+
+        $this->artisan('package:prune-noncore')->assertSuccessful();
+
+        $this->assertFalse(is_dir(storage_path('daemons/dcode')));
+        $this->assertFalse(is_dir(storage_path('daemons/dcode-agent')));
+        $this->assertTrue(is_dir(storage_path('daemons/metrics')), 'Artefak daemon paket bawaan tak boleh ikut terbuang.');
     }
 }

@@ -11,7 +11,7 @@ use Throwable;
  * satu balasan, tanpa sesi chat persisten / logging / cost-cap (itu domain widget
  * AiChat). Plumbing generik CORE supaya fitur lain (mis. pantun harian widget
  * greeting) bisa memanggil AI TANPA bergantung pada widget ai-chat — hanya butuh
- * daemon-nya lewat socket di config core (services.aichatd.socket). Acid test aman:
+ * daemon-nya lewat TCP loopback di config core (services.aichatd.port). Acid test aman:
  * hapus app/Widgets/AiChat → service ini balas null (fallback bersih), core tetap boot.
  *
  * Semua kegagalan (AI mati, daemon tak jalan, timeout, error) → null, biar pemanggil

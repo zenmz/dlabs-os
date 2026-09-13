@@ -8,27 +8,42 @@
     import Palette from '@lucide/svelte/icons/palette';
     import Check from '@lucide/svelte/icons/check';
     import Plug from '@lucide/svelte/icons/plug';
+    import ShieldCheck from '@lucide/svelte/icons/shield-check';
     import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner } from '@dlabsos/ui';
     import { skin, setSkin } from '@dlabsos/kernel/desktop/skinStore.js';
+    import { resolveDescription } from '@dlabsos/kernel/lib/packageText.js';
     import { createApi } from './api.js';
     import McpPanel from './components/McpPanel.svelte';
+    import LicensePanel from './components/LicensePanel.svelte';
 
     export let ctx;
+
+    const t = ctx.t;
+    const { locale, availableLocales, setLocale } = ctx.i18n;
 
     const api = createApi(ctx.apiBase);
 
     const CATEGORIES = [
-        { key: 'widget', label: 'Widget', icon: LayoutGrid },
-        { key: 'plugin', label: 'Plugin', icon: Puzzle },
-        { key: 'appearance', label: 'Tampilan', icon: Palette },
-        { key: 'mcp', label: 'MCP', icon: Plug },
-        { key: 'install', label: 'Instal Paket', icon: Upload },
-        { key: 'about', label: 'Tentang', icon: Info },
+        { key: 'widget', labelKey: 'nav.widget', icon: LayoutGrid },
+        { key: 'plugin', labelKey: 'nav.plugin', icon: Puzzle },
+        { key: 'appearance', labelKey: 'nav.appearance', icon: Palette },
+        { key: 'mcp', labelKey: 'nav.mcp', icon: Plug },
+        { key: 'license', labelKey: 'nav.license', icon: ShieldCheck },
+        { key: 'install', labelKey: 'nav.installPackage', icon: Upload },
+        { key: 'about', labelKey: 'nav.about', icon: Info },
     ];
 
     // "Default" = tanpa skin (base + mode light/dark saja); tema terpasang menyusul
     // dari /api/themes. `$skin` = skin aktif (store kernel, sumbu terpisah dari mode).
-    const DEFAULT_SKIN = { slug: 'default', name: 'Default', description: 'Tema bawaan DLabsOS (ikut mode terang/gelap).', swatch: [] };
+    $: DEFAULT_SKIN = { slug: 'default', name: 'Default', description: $t('theme.defaultDescription'), swatch: [] };
+
+    function localeName(code) {
+        try {
+            return new Intl.DisplayNames([code], { type: 'language' }).of(code) || code;
+        } catch {
+            return code;
+        }
+    }
     let themes = [];
     $: skinOptions = [DEFAULT_SKIN, ...themes];
 
@@ -50,14 +65,14 @@
             state: rebuild.state,
             left: rebuild.state === 'failed'
                 ? [
-                      { icon: 'circle-x', text: `Gagal menerapkan: ${rebuild.step}` },
+                      { icon: 'circle-x', text: $t('rebuild.failed', { step: rebuild.step }) },
                       rebuild.log && { text: `— ${rebuild.log}`, title: rebuild.log, tone: 'dim' },
                   ]
                 : rebuild.state === 'done'
-                  ? [{ icon: 'circle-check', text: 'Selesai — perubahan aktif.' }]
+                  ? [{ icon: 'circle-check', text: $t('rebuild.done') }]
                   : [{
                         spinner: true,
-                        text: `Menerapkan… ${rebuild.step ?? ''}${rebuild.total ? ` (${rebuild.index}/${rebuild.total})` : ''}`,
+                        text: `${$t('rebuild.applying', { step: rebuild.step ?? '' })}${rebuild.total ? ` (${rebuild.index}/${rebuild.total})` : ''}`,
                     }],
         });
     }
@@ -118,22 +133,26 @@
 
     async function handleUninstall(item) {
         const ok = await ctx.ui.confirm({
-            message: `Copot ${item.type} "${item.name}"? File frontend${item.backend ? ' + backend' : ''}-nya akan dihapus.`,
+            message: $t('confirm.uninstallMessage', {
+                type: item.type,
+                name: item.name,
+                backendSuffix: item.backend ? $t('confirm.backendSuffix') : '',
+            }),
             confirmWord: item.slug,
-            confirmLabel: 'Uninstall',
+            confirmLabel: $t('confirm.uninstallLabel'),
         });
         if (!ok) return;
 
         let purge = false;
         if (item.hasMigrations) {
             purge = await ctx.ui.confirm({
-                message: `"${item.name}" punya tabel database sendiri. Hapus tabelnya juga (permanen)? Batal = simpan data, cukup copot file.`,
-                confirmLabel: 'Hapus data',
+                message: $t('confirm.purgeMessage', { name: item.name }),
+                confirmLabel: $t('confirm.purgeLabel'),
             });
         }
 
         try {
-            rebuild = { state: 'queued', step: 'Menyiapkan…', index: 0, total: 4 };
+            rebuild = { state: 'queued', step: $t('status.preparing'), index: 0, total: 4 };
             await api.uninstall({ type: item.type, slug: item.slug, purge });
             startPolling();
         } catch (e) {
@@ -150,7 +169,7 @@
         installing = true;
         error = '';
         try {
-            rebuild = { state: 'queued', step: 'Menyalin paket…', index: 0, total: 4 };
+            rebuild = { state: 'queued', step: $t('status.copyingPackage'), index: 0, total: 4 };
             const res = await api.install(file);
             active = res.type === 'widget' ? 'widget' : 'plugin';
             startPolling();
@@ -170,7 +189,7 @@
 <Split>
     <Sidebar key="dsystem">
         {#each CATEGORIES as cat}
-            <NavItem icon={cat.icon} label={cat.label} active={active === cat.key} on:click={() => (active = cat.key)} />
+            <NavItem icon={cat.icon} label={$t(cat.labelKey)} active={active === cat.key} on:click={() => (active = cat.key)} />
         {/each}
     </Sidebar>
 
@@ -181,28 +200,28 @@
 
         {#if active === 'widget' || active === 'plugin'}
             <header class="dsys-header">
-                <h2>{active === 'widget' ? 'Widget Terpasang' : 'Plugin Terpasang'}</h2>
+                <h2>{active === 'widget' ? $t('list.installedWidgets') : $t('list.installedPlugins')}</h2>
                 <Button variant="primary" disabled={busy || installing} on:click={() => fileInput.click()}>
-                    <Upload size={15} strokeWidth={2} /> Instal .zip
+                    <Upload size={15} strokeWidth={2} /> {$t('list.installZip')}
                 </Button>
             </header>
 
             {#if loading}
-                <EmptyState compact>Memuat…</EmptyState>
+                <EmptyState compact>{$t('common.loading')}</EmptyState>
             {:else if rows.length === 0}
-                <EmptyState compact>Belum ada {active} terpasang.</EmptyState>
+                <EmptyState compact>{$t('list.emptyInstalled', { type: active })}</EmptyState>
             {:else}
                 <SettingsList>
                     {#each rows as item (item.slug)}
-                        <Row icon={iconFor(item)} title={item.name} description={item.description}>
+                        <Row icon={iconFor(item)} title={item.name} description={resolveDescription(item, item.slug, $locale)}>
                             <svelte:fragment slot="badges">
                                 {#if item.backend}<Badge>backend</Badge>{/if}
-                                {#if !item.removable}<Badge variant="accent">dilindungi</Badge>{/if}
+                                {#if !item.removable}<Badge variant="accent">{$t('item.protectedBadge')}</Badge>{/if}
                             </svelte:fragment>
                             <button
                                 slot="trailing"
                                 class="dsys-uninstall"
-                                title={item.removable ? 'Uninstall' : 'Paket bawaan yang dilindungi — dibutuhkan untuk memulihkan sistem'}
+                                title={item.removable ? $t('item.uninstallTitle') : $t('item.protectedTooltip')}
                                 disabled={!item.removable || busy}
                                 on:click={() => handleUninstall(item)}
                             >
@@ -213,10 +232,9 @@
                 </SettingsList>
             {/if}
         {:else if active === 'appearance'}
-            <header class="dsys-header"><h2>Tema</h2></header>
+            <header class="dsys-header"><h2>{$t('appearance.themeHeading')}</h2></header>
             <p class="dsys-about-note" style="margin: 0 0 0.7rem;">
-                Tema (skin) berdiri sendiri dari mode terang/gelap — ia meng-override warna, radius, atau font
-                di atas mode. Ganti seketika, tanpa rebuild.
+                {$t('appearance.themeDescription')}
             </p>
             <div class="dsys-skins">
                 {#each skinOptions as opt (opt.slug)}
@@ -242,30 +260,54 @@
                     </button>
                 {/each}
             </div>
+
+            <header class="dsys-header" style="margin-top: 1.1rem;"><h2>{$t('appearance.languageHeading')}</h2></header>
+            <p class="dsys-about-note" style="margin: 0 0 0.7rem;">
+                {$t('appearance.languageDescription')}
+            </p>
+            <div class="dsys-skins">
+                {#each $availableLocales as code (code)}
+                    <button
+                        class="dsys-skin"
+                        class:is-active={$locale === code}
+                        on:click={() => setLocale(code)}
+                    >
+                        <span class="dsys-skin-body">
+                            <span class="dsys-skin-name">{localeName(code)}</span>
+                        </span>
+                        {#if $locale === code}<Check size={16} strokeWidth={2.4} class="dsys-skin-check" />{/if}
+                    </button>
+                {/each}
+            </div>
         {:else if active === 'mcp'}
             <McpPanel {api} />
+        {:else if active === 'license'}
+            <LicensePanel />
         {:else if active === 'install'}
-            <header class="dsys-header"><h2>Instal Paket</h2></header>
+            <header class="dsys-header"><h2>{$t('nav.installPackage')}</h2></header>
             <div class="dsys-install-card">
                 <Upload size={28} strokeWidth={1.3} />
-                <p>Pilih file <code>.zip</code> hasil <code>widget:pack</code> / <code>plugin:pack</code>. Tipe (widget/plugin) dideteksi otomatis dari manifest.</p>
+                <p>
+                    {$t('install.descriptionPrefix')} <code>.zip</code> {$t('install.descriptionMid')}
+                    <code>widget:pack</code> / <code>plugin:pack</code>. {$t('install.descriptionSuffix')}
+                </p>
                 <Button variant="primary" disabled={busy || installing} on:click={() => fileInput.click()}>
-                    <Upload size={15} strokeWidth={2} /> Pilih file .zip
+                    <Upload size={15} strokeWidth={2} /> {$t('install.chooseFile')}
                 </Button>
             </div>
         {:else if active === 'about'}
-            <header class="dsys-header"><h2>Tentang</h2></header>
+            <header class="dsys-header"><h2>{$t('nav.about')}</h2></header>
             <SettingsList>
-                <Row title="Widget terpasang">
+                <Row title={$t('about.installedWidgets')}>
                     <span slot="trailing" class="dsys-count">{widgets.length}</span>
                 </Row>
-                <Row title="Plugin terpasang">
+                <Row title={$t('about.installedPlugins')}>
                     <span slot="trailing" class="dsys-count">{plugins.length}</span>
                 </Row>
             </SettingsList>
             <p class="dsys-about-note">
-                Perubahan install/uninstall diterapkan otomatis: <code>npm run build</code>, <code>composer dump-autoload</code>,
-                <code>migrate</code>, lalu <code>octane:reload</code> — berjalan di background lewat queue worker.
+                {$t('about.autoApplyPrefix')} <code>npm run build</code>, <code>composer dump-autoload</code>,
+                <code>migrate</code>, {$t('about.autoApplyThen')} <code>octane:reload</code> {$t('about.autoApplySuffix')}
             </p>
         {/if}
     </Content>

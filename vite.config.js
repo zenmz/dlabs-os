@@ -46,6 +46,9 @@ export default defineConfig({
             // jadi jalur relatif ke kernel tak lagi mungkin — dan paket yang bisa dipindah
             // memang tak boleh tahu di mana kernel duduk.
             '@dlabsos/kernel': path.resolve(import.meta.dirname, 'resources/js/kernel'),
+            // Runtime i18n — dipakai plugin/widget lewat `ctx.t`/`ctx.i18n`, tapi
+            // juga bisa diimpor langsung (mis. store non-Svelte) tanpa jalur relatif.
+            '@dlabsos/i18n': path.resolve(import.meta.dirname, 'resources/js/kernel/lib/i18n'),
         },
     },
     server: {

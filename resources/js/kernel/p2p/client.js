@@ -438,8 +438,10 @@ export const p2p = {
      * semua opaque (Rust tak pernah tahu isi `payload`, cuma `app` sbg label routing).
      *
      * PENTING (kontrak semantik): delivery **at-least-once, BUKAN exactly-once** — dedupe
-     * `(app,id)` daemon in-memory & reset saat restart. `id` WAJIB unik per **event/state
-     * pesan**. Plugin WAJIB idempoten thd payload-nya sendiri berbasis `id`.
+     * `(app,id)` daemon dipersist (`mailbox_seen.json`) dan bertahan lintas restart, tapi
+     * ia bukan jaminan exactly-once: entrinya ber-TTL dan pengirim boleh mengulang dengan
+     * `id` baru. `id` WAJIB unik per **event/state pesan**, dan plugin WAJIB idempoten
+     * terhadap payload-nya sendiri berbasis `id`.
      * @param {string} app label pendek unik plugin (mis. 'dmarket', 'dwallet').
      * @returns handle { send, on }
      */

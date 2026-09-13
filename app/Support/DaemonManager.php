@@ -2,6 +2,10 @@
 
 namespace App\Support;
 
+use App\Support\Daemon\LaunchdServiceManager;
+use App\Support\Daemon\ServiceManager;
+use App\Support\Daemon\SystemdServiceManager;
+use App\Support\Daemon\WindowsServiceManager;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
@@ -14,23 +18,31 @@ use RuntimeException;
  * (binary/venv/socket/db) di storage/daemons/{slugDaemon}/ (per-mesin, gitignored).
  *
  * Auto-detect = derivasi: himpunan daemon-yang-jalan ditarik dari himpunan widget terpasang
- * yang punya blok "daemon". sync() merekonsiliasi launchd dengan himpunan itu — dipicu otomatis
- * oleh widget:install/uninstall & RebuildAssetsJob, bukan command manual. Lepas dari Supervisor;
- * tiap daemon = satu plist launchd (KeepAlive) yang di-generate (tak ada path absolut hardcode).
+ * yang punya blok "daemon". sync() merekonsiliasi service-manager OS (launchd/systemd/Task
+ * Scheduler — lihat App\Support\Daemon\ServiceManager) dengan himpunan itu — dipicu otomatis
+ * oleh widget:install/uninstall & RebuildAssetsJob, bukan command manual.
  *
  * Token yang di-substitusi saat render: {ROOT}=base_path, {SOURCE}=source daemon
  * (lihat sourceFor()), {RUNTIME}=storage/daemons/{slug}, {HOME}, {UID}.
  */
 class DaemonManager
 {
-    /** Name of the per-OS override block inside a manifest daemon block. */
+    /** Nama blok penimpaan per-OS di dalam blok daemon manifest. */
     private const OS_VARIANT_KEY = 'windows';
-
-    /** Prefix label launchd — sejajar dgn com.dlabs.server-test(.queue) untuk app. */
-    public const LABEL_PREFIX = 'com.dlabs.server-test.daemon.';
 
     /** @var array<string, string>|null slug daemon => direktori source, diisi discover() */
     private ?array $sourceMap = null;
+
+    private ServiceManager $serviceManager;
+
+    public function __construct(?ServiceManager $serviceManager = null)
+    {
+        $this->serviceManager = $serviceManager ?? match (PHP_OS_FAMILY) {
+            'Windows' => new WindowsServiceManager,
+            'Linux' => new SystemdServiceManager,
+            default => new LaunchdServiceManager,
+        };
+    }
 
     /**
      * Semua widget/plugin terpasang yang mendeklarasikan blok "daemon" (tunggal) dan/atau
@@ -90,7 +102,7 @@ class DaemonManager
     /**
      * Overlay the "windows" block onto the daemon fields when running on Windows.
      *
-     * Counterpart in Go: unit.gabungVarianOS() (daemons/drunner/unit/varian_windows.go).
+     * Counterpart in Go: unit.mergeOSVariant() (daemons/drunner/unit/variant_windows.go).
      * The overlay is SHALLOW and per-field — a field is replaced whole, never merged element
      * by element, because a mixed argv is not something any manifest ever declared. Identity
      * (name/slug) is deliberately not overridable: a slug differing per OS splits one package
@@ -177,28 +189,14 @@ class DaemonManager
         return $tokens;
     }
 
-    public function label(string $slug): string
-    {
-        return self::LABEL_PREFIX.$slug;
-    }
-
-    /**
-     * Plist di-generate langsung ke ~/Library/LaunchAgents/ — sama seperti plist app
-     * (deploy/service.sh). Ini yang bikin daemon auto-load lagi saat login/reboot (paritas
-     * dengan autostart Supervisor dulu); bootstrap dari path arbitrer hanya bertahan 1 sesi.
-     */
-    public function launchAgentsDir(): string
-    {
-        return $this->home().'/Library/LaunchAgents';
-    }
-
+    /** Lokasi descriptor service (plist/unit file/task) untuk satu slug — lihat ServiceManager. */
     public function plistPath(string $slug): string
     {
-        return $this->launchAgentsDir().'/'.$this->label($slug).'.plist';
+        return $this->serviceManager->unitPath($slug);
     }
 
     /**
-     * Rekonsiliasi launchd dgn himpunan widget-berdaemon terpasang.
+     * Rekonsiliasi service-manager OS dgn himpunan widget-berdaemon terpasang.
      *
      * @param  string|null  $only  batasi ke satu slug (dipakai lifecycle install/uninstall)
      * @param  bool  $purge  saat sweep orphan / remove: hapus juga artefak storage/daemons/{slug}
@@ -354,12 +352,17 @@ class DaemonManager
         $tokens = $this->tokens($slug, $config);
         $source = $this->sourceDir($slug);
         $runtime = storage_path("daemons/{$slug}");
+        $commands = $this->buildCommandsFor($config);
 
         // Unit tanpa langkah build tak butuh folder source sama sekali (mis. oneshot
         // DProject yang menjalankan `php artisan`). Menuntutnya ada membuat SATU unit
         // seperti itu menggagalkan seluruh `daemon:sync`. Pasangannya di Go:
         // build.Build() (daemons/drunner/build/build.go).
-        if (empty($config['build'])) {
+        //
+        // Juga jalan untuk daemon yang "build"-nya per-OS (lihat buildCommandsFor())
+        // tapi OS ini tak punya varian sama sekali — mis. daemon Rust yang belum
+        // dikompilasi untuk Windows.
+        if (empty($commands)) {
             return false;
         }
 
@@ -376,7 +379,7 @@ class DaemonManager
             return false; // sudah ter-build
         }
 
-        foreach ($config['build'] ?? [] as $cmd) {
+        foreach ($commands as $cmd) {
             $result = Process::path($source)
                 ->env(['PATH' => $this->buildPath()])
                 ->timeout(self::BUILD_TIMEOUT_SECONDS)
@@ -388,6 +391,37 @@ class DaemonManager
         }
 
         return true;
+    }
+
+    /**
+     * Daftar command build untuk OS proses ini. `"build"` di manifest boleh:
+     * - list string polos (berlaku sama di semua OS — bentuk lama, dipertahankan
+     *   untuk command yang genuinely cross-platform, mis. daemon oneshot `php artisan`), atau
+     * - object `{"darwin": [...], "linux": [...], "windows": [...]}` untuk daemon
+     *   yang command build-nya beda per OS (mis. `GOOS`/`GOARCH` berbeda, atau Rust
+     *   yang belum punya varian Windows sama sekali).
+     *
+     * @return list<string>
+     */
+    private function buildCommandsFor(array $config): array
+    {
+        $build = $config['build'] ?? [];
+        if (empty($build)) {
+            return [];
+        }
+
+        // List sequential (indeks 0..n) = bentuk lama, berlaku semua OS.
+        if (array_is_list($build)) {
+            return $build;
+        }
+
+        $key = match (PHP_OS_FAMILY) {
+            'Windows' => 'windows',
+            'Linux' => 'linux',
+            default => 'darwin',
+        };
+
+        return $build[$key] ?? [];
     }
 
     /**
@@ -423,81 +457,37 @@ class DaemonManager
     }
 
     /**
-     * Render plist launchd ke ~/Library/LaunchAgents/.
+     * Render descriptor service (plist/unit file/task — lihat ServiceManager).
      *
      * @param  bool  $tulis  false = hitung saja, jangan sentuh berkasnya (dipakai --dry-run)
-     * @return array{path: string, changed: bool} path plist + apakah isinya berubah dari sebelumnya
+     * @return array{path: string, changed: bool} path descriptor + apakah isinya berubah
      */
     public function renderPlist(string $slug, ?array $config = null, bool $tulis = true): array
     {
-        ['program' => $program, 'cwd' => $cwd, 'env' => $env] = $this->rencana($slug, $config);
-
-        $label = $this->label($slug);
-        $logDir = storage_path('logs');
-        $xml = $this->plistXml($label, $program, $cwd, $env, [
-            'out' => "{$logDir}/launchd-daemon-{$slug}.log",
-            'err' => "{$logDir}/launchd-daemon-{$slug}-error.log",
-        ]);
-
-        $path = $this->plistPath($slug);
-        $existing = is_file($path) ? file_get_contents($path) : null;
-        $changed = $existing !== $xml;
-
-        // --dry-run dijanjikan "aman di produksi", jadi ia tak boleh meninggalkan
-        // berkas apa pun. Plist yang tertinggal untuk daemon yang sudah pindah ke
-        // drunner adalah salinan kedua yang menunggu bootstrap atau login
-        // berikutnya untuk menyala — dan tak ada yang akan mengaitkannya dengan
-        // sebuah dry-run berhari-hari sebelumnya.
-        if (! $tulis) {
-            return ['path' => $path, 'changed' => $changed];
-        }
-
-        $dir = $this->launchAgentsDir();
-        if (! is_dir($dir)) {
-            mkdir($dir, 0755, true);
-        }
-        if ($changed) {
-            file_put_contents($path, $xml);
-        }
-
-        return ['path' => $path, 'changed' => $changed];
+        return $this->serviceManager->install($slug, $this->rencana($slug, $config), $tulis);
     }
 
     /**
-     * Muat/segarkan daemon di launchd (idempoten).
+     * Muat/segarkan daemon di service-manager OS (idempoten).
      *
-     * @param  bool  $changed  restart (`kickstart -k`) HANYA kalau plist/build berubah — daemon
+     * @param  bool  $changed  restart HANYA kalau descriptor/build berubah — daemon
      *                         yang sudah jalan & tak berubah dibiarkan, supaya sync() blanket
      *                         (dipicu tiap plugin/widget install/uninstall) tak me-restart daemon
      *                         lain yang tak terkait (mis. p2pd).
      */
     public function bootstrap(string $slug, bool $changed = false): void
     {
-        $plist = $this->plistPath($slug);
-        if (! is_file($plist)) {
+        if (! is_file($this->plistPath($slug))) {
             $this->renderPlist($slug);
         }
 
-        if ($this->isLoaded($slug)) {
-            if ($changed) {
-                $this->launchctl(['kickstart', '-k', $this->domainTarget($slug)]);
-            }
-
-            return;
-        }
-
-        $this->launchctl(['bootstrap', $this->guiDomain(), $plist]);
+        $this->serviceManager->bootstrap($slug, $changed);
     }
 
-    /** Lepas daemon dari launchd + hapus plist. --purge: hapus juga artefak runtime. */
+    /** Lepas daemon dari service-manager OS + hapus descriptor. --purge: hapus juga artefak runtime. */
     public function remove(string $slug, bool $purge = false): void
     {
-        $this->launchctl(['bootout', $this->domainTarget($slug)], allowFail: true);
-
-        $plist = $this->plistPath($slug);
-        if (is_file($plist)) {
-            unlink($plist);
-        }
+        $this->serviceManager->remove($slug);
 
         if ($purge) {
             $this->removeDirectory(storage_path("daemons/{$slug}"));
@@ -506,45 +496,17 @@ class DaemonManager
 
     public function isLoaded(string $slug): bool
     {
-        return $this->launchctl(['print', $this->domainTarget($slug)], allowFail: true)->successful();
+        return $this->serviceManager->isLoaded($slug);
     }
 
-    /** Slug daemon yang punya plist ter-generate di ~/Library/LaunchAgents/. */
+    /** Slug daemon yang punya descriptor ter-generate di service-manager OS ini. */
     public function installedPlistSlugs(): array
     {
-        $slugs = [];
-        foreach (glob($this->launchAgentsDir().'/'.self::LABEL_PREFIX.'*.plist') ?: [] as $file) {
-            $label = basename($file, '.plist');
-            $slugs[] = substr($label, strlen(self::LABEL_PREFIX));
-        }
-
-        return $slugs;
+        return $this->serviceManager->installedSlugs();
     }
 
     // --- internal ---------------------------------------------------------
 
-    private function launchctl(array $args, bool $allowFail = false)
-    {
-        $result = Process::run(array_merge(['launchctl'], $args));
-
-        if (! $allowFail && ! $result->successful()) {
-            throw new RuntimeException('launchctl '.implode(' ', $args).' gagal: '.trim($result->errorOutput() ?: $result->output()));
-        }
-
-        return $result;
-    }
-
-    private function guiDomain(): string
-    {
-        return 'gui/'.$this->uid();
-    }
-
-    private function domainTarget(string $slug): string
-    {
-        return $this->guiDomain().'/'.$this->label($slug);
-    }
-
-    /** Windows has no POSIX uid; unit.uidToken() in Go answers 0 there too, so both readers agree. */
     private function uid(): int
     {
         if (PHP_OS_FAMILY === 'Windows') {
@@ -561,101 +523,59 @@ class DaemonManager
     }
 
     /**
-     * PATH untuk langkah BUILD (go/python/node/rust tak ada di PATH launchd/Octane).
-     * Pola sama dgn RebuildAssetsJob::buildPath() — node/nvm + homebrew + php@8.5 + bawaan.
-     * ~/.cargo/bin ditambah untuk daemon Rust (mis. p2pd/iroh) yang di-build via `cargo`.
+     * PATH untuk langkah BUILD (go/python/node/rust belum tentu ada di PATH proses induk).
+     * Kandidat dipilih per-OS — macOS pakai Homebrew, Linux pakai lokasi paket distro +
+     * Linuxbrew, Windows pakai lokasi installer default Go/Rust. `$PATH` yang sudah ada
+     * selalu ikut sebagai fallback, jadi toolchain yang dipasang di lokasi non-standar
+     * tetap kebaca selama proses induk sendiri sudah punya PATH yang benar.
      */
     private function buildPath(): string
     {
         $home = $this->home();
-        $candidates = $home ? glob($home.'/.nvm/versions/node/*/bin') : [];
-        $nodeBin = $candidates ? end($candidates) : null;
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            $candidates = [
+                $home ? $home.'\\go\\bin' : null,
+                $home ? $home.'\\.cargo\\bin' : null,
+                getenv('ProgramFiles').'\\Go\\bin',
+                getenv('PATH') ?: '',
+            ];
+
+            return implode(';', array_filter($candidates));
+        }
+
+        $nvmCandidates = $home ? glob($home.'/.nvm/versions/node/*/bin') : [];
+        $nodeBin = $nvmCandidates ? end($nvmCandidates) : null;
         $cargoBin = $home && is_dir($home.'/.cargo/bin') ? $home.'/.cargo/bin' : null;
 
-        // Joining with ':' is fatal on Windows, where a drive letter already contains one.
-        $prefixes = PHP_OS_FAMILY === 'Windows' ? [] : [
-            '/opt/homebrew/bin',
-            '/opt/homebrew/opt/php@8.5/bin',
-            '/usr/local/go/bin',
-        ];
+        // Windows tak dapat satu pun prefix POSIX, dan penggabungnya WAJIB PATH_SEPARATOR:
+        // huruf drive sudah memuat ':', jadi menggabung dengan ':' memecah PATH-nya.
+        $osCandidates = match (PHP_OS_FAMILY) {
+            'Windows' => [],
+            'Linux' => ['/home/linuxbrew/.linuxbrew/bin', '/usr/local/go/bin', '/usr/bin', '/bin'],
+            default => ['/opt/homebrew/bin', '/opt/homebrew/opt/php@8.5/bin', '/usr/local/go/bin'],
+        };
 
         return implode(PATH_SEPARATOR, array_filter([
             $nodeBin,
             $cargoBin,
-            ...$prefixes,
+            ...$osCandidates,
             getenv('PATH') ?: $this->runtimePath(),
         ]));
     }
 
-    /** PATH untuk daemon saat RUNTIME (dibaca di plist). Cukup homebrew + bawaan. */
+    /** PATH untuk daemon saat RUNTIME (dibaca di descriptor service). Kandidat per-OS + bawaan. */
     private function runtimePath(): string
     {
-        // Windows has no plist to pin a PATH into, so the daemon inherits the caller's.
         if (PHP_OS_FAMILY === 'Windows') {
-            return getenv('PATH') ?: 'C:\Windows\system32';
+            return getenv('PATH') ?: '';
         }
 
-        return '/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:/usr/bin:/bin:/usr/sbin:/sbin';
-    }
+        $osCandidates = PHP_OS_FAMILY === 'Linux'
+            ? '/home/linuxbrew/.linuxbrew/bin:'
+            : '/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:';
 
-    private function plistXml(string $label, array $program, string $cwd, array $env, array $logs): string
-    {
-        $args = implode("\n", array_map(
-            fn ($a) => '        <string>'.htmlspecialchars($a, ENT_XML1).'</string>',
-            $program,
-        ));
-
-        $envEntries = '';
-        foreach ($env as $key => $val) {
-            $envEntries .= '        <key>'.htmlspecialchars($key, ENT_XML1).'</key>'."\n";
-            $envEntries .= '        <string>'.htmlspecialchars($val, ENT_XML1).'</string>'."\n";
-        }
-
-        $e = fn (string $s) => htmlspecialchars($s, ENT_XML1);
-
-        return <<<XML
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-          "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0">
-        <dict>
-            <key>Label</key>
-            <string>{$e($label)}</string>
-
-            <key>ProgramArguments</key>
-            <array>
-        {$args}
-            </array>
-
-            <key>WorkingDirectory</key>
-            <string>{$e($cwd)}</string>
-
-            <key>EnvironmentVariables</key>
-            <dict>
-        {$envEntries}    </dict>
-
-            <key>RunAtLoad</key>
-            <true/>
-
-            <key>KeepAlive</key>
-            <dict>
-                <key>Crashed</key>
-                <true/>
-                <key>SuccessfulExit</key>
-                <false/>
-            </dict>
-
-            <key>ThrottleInterval</key>
-            <integer>5</integer>
-
-            <key>StandardOutPath</key>
-            <string>{$e($logs['out'])}</string>
-
-            <key>StandardErrorPath</key>
-            <string>{$e($logs['err'])}</string>
-        </dict>
-        </plist>
-        XML;
+        return $osCandidates.'/usr/bin:/bin:/usr/sbin:/sbin';
     }
 
     private function removeDirectory(string $dir): void

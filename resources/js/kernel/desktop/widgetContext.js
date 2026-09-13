@@ -9,6 +9,10 @@ import { toast } from './toastStore.js';
 import { p2p } from '../p2p/client.js';
 import { license } from '../license/client.js';
 import { chromeFor } from './windowChromeStore.js';
+import { locale, availableLocales, scopedT } from '@dlabsos/i18n';
+// setLocale PERSIST (bukan runtime-only dari '@dlabsos/i18n') — ctx.i18n.setLocale
+// yang dipanggil widget harus ikut ter-simpan ke Setting server-side. Lihat localeStore.js.
+import { setLocale } from './localeStore.js';
 
 /**
  * @param {object} opts
@@ -17,8 +21,9 @@ import { chromeFor } from './windowChromeStore.js';
  * @param {string|null} [opts.apiBase]  base URL API backend widget (kalau ada).
  * @param {string|null} [opts.windowId]  diisi HANYA untuk surface kind:'window' —
  *                                 rail/overlay tidak punya chrome window untuk diisi.
+ * @param {string} opts.slug  slug widget — namespace katalog utk ctx.t (scopedT).
  */
-export function buildWidgetCtx({ dialogKey, apiBase = null, windowId = null }) {
+export function buildWidgetCtx({ dialogKey, apiBase = null, windowId = null, slug }) {
     return {
         // Chrome window (footer + inspector kanan) — paritas dengan ctx plugin yang
         // dirakit di Window.svelte. Hanya ada untuk surface yang benar-benar hidup di
@@ -43,5 +48,8 @@ export function buildWidgetCtx({ dialogKey, apiBase = null, windowId = null }) {
         // modul license/client.js yang module-level & tak punya akses openWindow).
         license: { ...license, openMarket: (productId) => openWindow({ pluginSlug: 'dmarket', args: { product_id: productId } }) },
         apiBase,
+        // Terikat namespace = slug widget — sejajar ctx.t plugin di Window.svelte.
+        t: scopedT(slug),
+        i18n: { locale, availableLocales, setLocale },
     };
 }

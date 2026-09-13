@@ -77,6 +77,8 @@ import CircleHelp from '@lucide/svelte/icons/circle-help';
 import Store from '@lucide/svelte/icons/store';
 import Compass from '@lucide/svelte/icons/compass';
 import LayoutGrid from '@lucide/svelte/icons/layout-grid';
+import Maximize from '@lucide/svelte/icons/maximize';
+import Minimize from '@lucide/svelte/icons/minimize';
 import Code from '@lucide/svelte/icons/code';
 import ListPlus from '@lucide/svelte/icons/list-plus';
 import Scale from '@lucide/svelte/icons/scale';
@@ -176,6 +178,8 @@ export const ICONS = {
     store: Store,
     compass: Compass,
     'layout-grid': LayoutGrid,
+    maximize: Maximize,
+    minimize: Minimize,
     'list-plus': ListPlus,
     scale: Scale,
     package: Package,

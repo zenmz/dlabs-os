@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\Process;
  *
  * Kenapa tiap langkah perlu: import.meta.glob Vite di-resolve saat build (frontend baru tak
  * muncul tanpa build); provider/route backend baru tak aktif di Octane in-memory tanpa
- * octane:reload; migrasi & dump-autoload untuk backend baru; daemon:sync untuk daemon widget.
+ * octane:reload; migrasi & dump-autoload untuk backend baru; daemon:sync untuk daemon widget;
+ * p2p:listen-reload supaya listener mailbox paket baru ikut aktif tanpa restart manual.
  */
 class PluginLifecycle
 {
@@ -34,6 +35,10 @@ class PluginLifecycle
             ['label' => 'Build frontend (npm run build)', 'cmd' => 'npm run build'],
             ['label' => 'Migrasi database', 'cmd' => 'php artisan migrate --force'],
             ['label' => 'Sinkronkan daemon (launchd)', 'cmd' => 'php artisan daemon:sync', 'optional' => true],
+            // Listener mailbox paket baru didaftarkan di service provider, sementara
+            // `p2p:listen` sudah boot sebelum paket itu ada — frame untuk `app`
+            // miliknya akan diuras & di-ACK tanpa penanganan, permanen.
+            ['label' => 'Muat ulang p2p:listen', 'cmd' => 'php artisan p2p:listen-reload', 'optional' => true],
             ['label' => 'Reload server (octane)', 'cmd' => 'php artisan octane:reload', 'optional' => true],
         ];
     }

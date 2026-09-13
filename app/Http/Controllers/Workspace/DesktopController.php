@@ -20,6 +20,7 @@ class DesktopController extends Controller
                 'idleMinutes' => $lock->idleMinutes(),
                 'pinLength' => $lock->isEnabled() ? $lock->pinLength() : 6,
                 'displayName' => Setting::where('key', 'user_display_name')->value('value') ?? '',
+                'locale' => app()->getLocale(),
             ],
         ]);
     }

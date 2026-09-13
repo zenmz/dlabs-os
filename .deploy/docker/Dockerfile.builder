@@ -15,12 +15,14 @@ FROM dlabsos-base:local
 ARG GO_VERSION=1.23.4
 ARG RUST_VERSION=stable
 
+# ca-certificates, curl, git, dan composer TIDAK didaftar di sini — base sudah
+# membawanya (runtime ikut butuh: `npm ci`/`composer dump-autoload` saat memasang
+# paket kiriman, dan `git clone` repo project). Menyebutnya dua kali berarti dua
+# tempat yang bisa menyimpang.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates curl git build-essential pkg-config \
+        build-essential pkg-config \
         python3 python3-venv python3-pip \
     && rm -rf /var/lib/apt/lists/*
-
-COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 # Go — tarball resmi. Arch dari `dpkg --print-architecture` (amd64/arm64) kebetulan
 # sama persis dengan penamaan rilis Go, jadi jalan di Apple Silicon maupun CI amd64

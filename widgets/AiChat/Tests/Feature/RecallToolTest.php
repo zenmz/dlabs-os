@@ -1,6 +1,6 @@
 <?php
 
-namespace Tests\Feature\AiChat;
+namespace App\Widgets\AiChat\Tests\Feature;
 
 use App\Widgets\AiChat\Mcp\Tools\RecallTool;
 use App\Widgets\AiChat\Models\AiChatMessage;

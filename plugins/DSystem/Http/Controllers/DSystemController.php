@@ -5,6 +5,7 @@ namespace App\Plugins\DSystem\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Jobs\RebuildAssetsJob;
 use App\Plugins\DSystem\Support\DSystemInventory;
+use App\Support\ApiMessage;
 use App\Support\McpToggleStore;
 use App\Support\McpToolRegistry;
 use App\Support\PluginPackager;
@@ -46,7 +47,7 @@ class DSystemController extends Controller
                 $result = $packager->import($zipPath, base_path('plugins'), force: true, requireBackend: true, kernelVersion: $kernelVersion);
             }
         } catch (RuntimeException $e) {
-            return response()->json(['message' => $e->getMessage()], 422);
+            return ApiMessage::error($e->getMessage());
         }
 
         $this->queueRebuild("install {$type}:{$result['slug']}");
@@ -74,11 +75,11 @@ class DSystemController extends Controller
         $item = $inventory->find($data['type'], $data['slug']);
 
         if (! $item) {
-            return response()->json(['message' => "{$data['type']} \"{$data['slug']}\" tidak terpasang."], 404);
+            return ApiMessage::error('dsystem::errors.item_not_installed', ['type' => $data['type'], 'slug' => $data['slug']], 404);
         }
 
         if (! $item['removable']) {
-            return response()->json(['message' => 'DSystem tidak bisa mencopot dirinya sendiri.'], 422);
+            return ApiMessage::error('dsystem::errors.cannot_uninstall_self');
         }
 
         $packageDir = $this->packageDir($item);
@@ -90,7 +91,7 @@ class DSystemController extends Controller
             try {
                 Artisan::call('migrate:reset', ['--path' => $rel, '--force' => true]);
             } catch (Throwable $e) {
-                return response()->json(['message' => 'Gagal rollback migrasi: '.$e->getMessage()], 500);
+                return ApiMessage::error('dsystem::errors.migration_rollback_failed', ['error' => $e->getMessage()], 500);
             }
         }
 
@@ -174,20 +175,20 @@ class DSystemController extends Controller
         $zip = new ZipArchive;
 
         if ($zip->open($zipPath) !== true) {
-            throw new RuntimeException('Tidak bisa membuka file zip.');
+            throw new RuntimeException('dsystem::errors.zip_unreadable');
         }
 
         $json = $zip->getFromName('manifest.json');
         $zip->close();
 
         if ($json === false) {
-            throw new RuntimeException('manifest.json tidak ditemukan di dalam zip — bukan paket yang valid.');
+            throw new RuntimeException('dsystem::errors.manifest_missing');
         }
 
         $manifest = json_decode($json, true);
 
         if (! is_array($manifest)) {
-            throw new RuntimeException('manifest.json tidak valid.');
+            throw new RuntimeException('dsystem::errors.manifest_invalid');
         }
 
         // Widget punya daftar surface; plugin tidak.

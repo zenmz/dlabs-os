@@ -170,6 +170,12 @@ clusters:
           dan working tree yang memuat .dlabs/ cocok di sana. Sampai ini diputuskan, origin
           working tree tetap sysadmin/DLabsOS.
           Detail: docs/10-planning/15-cutover-repo-paket.md
+        isi_core_disegarkan_2026_09_12: >-
+          Terpisah dari pertanyaan di atas: ISI dlabs-os/core sudah disegarkan dari HEAD
+          monorepo (kecuali .dlabs/ dan storage/dmigrasi/) lewat `git archive`, bukan dengan
+          mendorong riwayat — mekanisme yang sama yang dipakai seed pertamanya. Tracked paket
+          di sana kini tepat lima. Jadi core tak lagi basi, dan pertanyaan pindah-working-tree
+          tetap terbuka tanpa memblokir apa pun.
 
   konvensi_penamaan_kode:
     catatan: >-

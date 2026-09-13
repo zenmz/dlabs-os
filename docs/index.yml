@@ -90,6 +90,9 @@ folders:
       - path: 50-workspace/80-svelte-legacy-reactivity.md
         title: "Reaktivitas Store Runes di Komponen Svelte Legacy-Mode"
         summary: "Komponen legacy-mode (export let/$:) yang mengonsumsi store runes: blok $: beku kalau store datang dari context/import (dep list compiler tak menyertakannya), store…"
+      - path: 50-workspace/90-i18n.md
+        title: "Internasionalisasi (i18n)"
+        summary: "Runtime @dlabsos/i18n tulisan sendiri, katalog flat dot-key milik paket (frontend/lang/), kontrak ctx.t/ctx.i18n, pesan backend {message,key,params} via ApiMessage."
       - path: 50-workspace/README.md
         title: "Workspace & Sistem Plugin — Index"
         summary: "Index folder + Konsep (desktop environment Svelte island, window manager, dock) + Keputusan arsitektur (Svelte vs Vue/React, island vs Inertia, plugin modul mandiri,…"

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Http\Controllers\Controller;
 use App\Models\Setting;
+use App\Support\ApiMessage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -20,6 +21,13 @@ class DesktopPreferencesController extends Controller
     private const THEME_KEY = 'desktop_theme';
 
     private const SKIN_KEY = 'desktop_skin';
+
+    private const LOCALE_KEY = 'locale';
+
+    // Daftar keras (lihat docs/ADR.md §0). Beda dari SKIN_KEY yang divalidasi
+    // ke direktori terpasang: locale bukan sesuatu yang "diinstal", jadi enum
+    // eksplisit yang benar, bukan scan filesystem.
+    private const SUPPORTED_LOCALES = ['en', 'id'];
 
     public function showBackground(): JsonResponse
     {
@@ -89,5 +97,23 @@ class DesktopPreferencesController extends Controller
         Setting::updateOrCreate(['key' => self::SKIN_KEY], ['value' => $slug]);
 
         return response()->json(['skin' => $slug]);
+    }
+
+    public function showLocale(): JsonResponse
+    {
+        return response()->json(['locale' => Setting::where('key', self::LOCALE_KEY)->value('value') ?? config('app.locale')]);
+    }
+
+    public function updateLocale(Request $request): JsonResponse
+    {
+        $locale = (string) $request->input('locale');
+
+        if (! in_array($locale, self::SUPPORTED_LOCALES, true)) {
+            return ApiMessage::error('desktop.locale_unsupported', ['locale' => $locale]);
+        }
+
+        Setting::updateOrCreate(['key' => self::LOCALE_KEY], ['value' => $locale]);
+
+        return response()->json(['locale' => $locale]);
     }
 }

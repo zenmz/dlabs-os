@@ -5,8 +5,13 @@
 //   untuk menata rail/overlay TANPA harus mengeksekusi bundle widget dulu.
 // - main.js di-glob LAZY: baru di-fetch saat surface benar-benar di-mount
 //   (rail/overlay saat load desktop; window saat openWindow).
+import { registerCatalogLoader } from '@dlabsos/i18n';
+
 const manifestModules = import.meta.glob('../../../../widgets/*/manifest.json', { eager: true });
 const bundleModules = import.meta.glob('../../../../widgets/*/frontend/main.js');
+// Katalog LAZY per locale — loader saja yang didaftarkan di sini; ensureCatalog()
+// (WidgetHost/Window.svelte) memicu import sungguhan saat surface-nya dimount.
+const catalogModules = import.meta.glob('../../../../widgets/*/frontend/lang/*.json');
 
 // Segmen path adalah nama folder PascalCase paket, bukan slug — dipakai untuk
 // menemukan bundle-nya, sedangkan slug selalu datang dari manifest.
@@ -24,6 +29,14 @@ for (const [path, mod] of Object.entries(manifestModules)) {
 
     if (slug && importer) {
         bundleBySlug.set(slug, importer);
+    }
+
+    if (!slug || !folder) continue;
+    for (const [catalogPath, catalogImporter] of Object.entries(catalogModules)) {
+        const catalogFolder = catalogPath.match(/\/widgets\/([^/]+)\/frontend\/lang\//)?.[1];
+        if (catalogFolder !== folder) continue;
+        const code = catalogPath.match(/([a-zA-Z0-9-]+)\.json$/)?.[1];
+        if (code) registerCatalogLoader(slug, code, catalogImporter);
     }
 }
 

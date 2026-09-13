@@ -17,6 +17,11 @@ use App\Mcp\Tools\DesktopSetBackgroundTool;
 use App\Mcp\Tools\DesktopSetThemeTool;
 use App\Mcp\Tools\WidgetSetPositionTool;
 use App\Mcp\Tools\WidgetSetSizeTool;
+use App\Support\CodeRootRegistry;
+use App\Support\Daemon\LaunchdServiceManager;
+use App\Support\Daemon\ServiceManager;
+use App\Support\Daemon\SystemdServiceManager;
+use App\Support\Daemon\WindowsServiceManager;
 use App\Support\ManifestInstalledSurfaces;
 use App\Support\McpToolRegistry;
 use App\Support\NullProjectDomainResolver;
@@ -35,10 +40,19 @@ class AppServiceProvider extends ServiceProvider
         // bisa mendaftarkan tool-nya di boot() (lihat DlabsServer + McpToolRegistry).
         $this->app->singleton(McpToolRegistry::class);
         $this->app->singleton(PinnedBlobRegistry::class);
+        $this->app->singleton(CodeRootRegistry::class);
 
         // Node tanpa App Store tak menyimpan payload privat apa pun; paket itu
         // yang menimpanya dengan vault sungguhan.
         $this->app->bind(PayloadVault::class, NoPayloadVault::class);
+
+        // Service-manager daemon dipilih sekali per OS tempat DLabsOS berjalan —
+        // DaemonManager sendiri tak lagi tahu bentuk launchd/systemd/Task Scheduler.
+        $this->app->singleton(ServiceManager::class, fn () => match (PHP_OS_FAMILY) {
+            'Windows' => new WindowsServiceManager,
+            'Linux' => new SystemdServiceManager,
+            default => new LaunchdServiceManager,
+        });
 
         // Default: Project tak berdomain. Plugin web-env (DWebEnv) menimpanya di
         // boot() dengan resolver asli. Di-bind sebelum plugin di-register di bawah.

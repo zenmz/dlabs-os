@@ -4,8 +4,9 @@ Daemon Python persisten untuk widget AI Chat (`app/Widgets/AiChat/`), pengganti 
 `claude` CLI per pesan. Pakai `claude_agent_sdk` (`ClaudeSDKClient`) — satu proses CLI tetap
 hidup lintas beberapa giliran chat dalam satu sesi, alih-alih respawn tiap pesan.
 
-Diakses HANYA dari Laravel (`AiChatService::sendMessage()`) lewat Unix domain socket
-`storage/daemons/ai-chat/aichatd.sock` — **tidak pernah langsung dari browser**.
+Diakses HANYA dari Laravel (`AiChatService::sendMessage()`) lewat TCP loopback
+`127.0.0.1:{PORT}` (lihat `port` di `widgets/AiChat/manifest.json`) — **tidak pernah
+langsung dari browser**.
 
 Auth: sumber utamanya **login Claude di macOS** (item Keychain `Claude Code-credentials`,
 hasil `claude login` global di mesin ini), yang jalan normal selama daemon tetap proses yang
@@ -23,7 +24,7 @@ Syarat jalur utama yang mudah terlewat: proses daemon wajib punya `USER` di env 
 Sejak refactor "daemon jadi milik widget", daemon ini = milik widget `ai-chat`:
 
 - **Source** (folder ini): `widgets/AiChat/daemon/ai-chat/` (tracked, ikut `widget:pack`).
-- **Artefak runtime**: `storage/daemons/ai-chat/` (gitignored) — virtualenv `.venv/` + socket `aichatd.sock`.
+- **Artefak runtime**: `storage/daemons/ai-chat/` (gitignored) — virtualenv `.venv/`.
 - **Dibangun** `php artisan daemon:sync`: membaca blok `"daemon"` di
   `widgets/AiChat/manifest.json` lalu membangun venv. Dipicu otomatis oleh
   `widget:install`, `bin/install.sh` STEP 9.6, dan `RebuildAssetsJob`.
@@ -47,7 +48,7 @@ cd widgets/AiChat/daemon/ai-chat
 python3 -m venv ../../../../storage/daemons/ai-chat/.venv
 source ../../../../storage/daemons/ai-chat/.venv/bin/activate
 pip install -r requirements.txt
-uvicorn main:app --uds ../../../../storage/daemons/ai-chat/aichatd.sock --reload
+uvicorn main:app --host 127.0.0.1 --port 3037 --reload
 ```
 
 Tidak masuk `composer run dev`. Di produksi dijalankan `drunnerd`, sama seperti daemon
@@ -90,28 +91,28 @@ Response gagal (non-2xx):
 `claude_cli` bernilai `null` kalau binary tidak ketemu saat startup — daemon tetap jalan,
 tapi tiap POST pesan langsung balas `503`.
 
-## Test manual via curl (Unix socket)
+## Test manual via curl (TCP loopback)
 
 ```bash
-SOCK=../../../../storage/daemons/ai-chat/aichatd.sock   # dari widgets/AiChat/daemon/ai-chat/; sesuaikan kalau cwd beda
-curl -s --unix-socket "$SOCK" http://localhost/healthz | jq
+BASE=http://127.0.0.1:3037   # sesuaikan port dengan widgets/AiChat/manifest.json
+curl -s "$BASE/healthz" | jq
 
 SID=$(uuidgen)
-curl -s --unix-socket "$SOCK" -X POST \
-  http://localhost/v1/sessions/$SID/messages \
+curl -s -X POST \
+  "$BASE/v1/sessions/$SID/messages" \
   -H 'Content-Type: application/json' \
   -d '{"text":"Halo, ini test pertama","started":false,"model":"sonnet"}' | jq
 
 # kirim pesan kedua ke SID YANG SAMA dengan "started": true — Claude harus "ingat" pesan pertama
-curl -s --unix-socket "$SOCK" -X POST \
-  http://localhost/v1/sessions/$SID/messages \
+curl -s -X POST \
+  "$BASE/v1/sessions/$SID/messages" \
   -H 'Content-Type: application/json' \
   -d '{"text":"Apa pesan pertama saya tadi?","started":true,"model":"sonnet"}' | jq
 ```
 
-## Kenapa Unix socket, bukan TCP port
+## Kenapa TCP loopback, bukan Unix socket
 
-`aichatd` cuma diakses dari Laravel (PHP), tidak pernah langsung dari browser — beda dari
-`metricsd` yang sengaja pakai TCP karena browser connect langsung via SSE. Unix socket
-menghindari risiko bentrok port di mesin yang sudah banyak service, dan akses dibatasi
-permission filesystem.
+`127.0.0.1:{PORT}` bisa dijangkau dari service-manager OS mana pun (launchd, systemd,
+Task Scheduler) tanpa perbedaan kode — Unix domain socket tak punya padanan native di
+Windows. Diikat ke loopback (bukan `0.0.0.0`) + tetap diakses hanya dari Laravel
+(`AiChatService`), sejalan dengan `metricsd` yang juga TCP.

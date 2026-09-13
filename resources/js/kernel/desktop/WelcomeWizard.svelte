@@ -14,6 +14,7 @@
     import { Button, Input, Field, Toggle, SegmentedControl, PinInput, Icon } from '@dlabsos/ui';
     import BrandBackdrop from '@dlabsos/shared/BrandBackdrop.svelte';
     import DlabsLogo from '@dlabsos/shared/DlabsLogo.svelte';
+    import { t } from '@dlabsos/i18n';
     import { setTheme, theme, resolvedTheme } from './themeStore.js';
     import { completeOnboarding } from './onboardingStore.js';
     import { pinEnabled, pinLength, displayName as displayNameStore } from './lockStore.js';
@@ -75,10 +76,10 @@
 
     let phase = 'hello'; // 'hello' | 'steps'
     // Metadata langkah ala macOS Setup Assistant: ikon glyph + judul + deskripsi.
-    const STEPS = [
-        { icon: 'user', title: 'Siapa namamu?', desc: 'Dipakai di layar kunci & sapaan desktop.' },
-        { icon: 'lock', title: 'Amankan dengan PIN', desc: 'Kunci layar ala macOS — bisa diatur nanti lewat klik kanan desktop.' },
-        { icon: 'palette', title: 'Pilih tampilan', desc: 'Bisa diubah kapan saja. Background lewat klik kanan desktop.' },
+    $: STEPS = [
+        { icon: 'user', title: $t('welcomeWizard.step1.title'), desc: $t('welcomeWizard.step1.desc') },
+        { icon: 'lock', title: $t('welcomeWizard.step2.title'), desc: $t('welcomeWizard.step2.desc') },
+        { icon: 'palette', title: $t('welcomeWizard.step3.title'), desc: $t('welcomeWizard.step3.desc') },
     ];
     let current = 0;
     let dir = 1; // arah transisi slide: 1 maju, -1 mundur
@@ -93,10 +94,10 @@
     let submitting = false;
     let error = '';
 
-    const themeOptions = [
-        { value: 'light', label: 'Terang' },
-        { value: 'dark', label: 'Gelap' },
-        { value: 'auto', label: 'Otomatis' },
+    $: themeOptions = [
+        { value: 'light', label: $t('welcomeWizard.theme.light') },
+        { value: 'dark', label: $t('welcomeWizard.theme.dark') },
+        { value: 'auto', label: $t('welcomeWizard.theme.auto') },
     ];
 
     // Event `change` hanya dipancarkan saat user memilih (bukan mount) → preview
@@ -177,7 +178,7 @@
             }
             // onboarded=true (di completeOnboarding) mengganti gerbang → desktop.
         } catch {
-            error = 'Gagal menyimpan. Coba lagi.';
+            error = $t('welcomeWizard.error.saveFailed');
             submitting = false;
         }
     }
@@ -210,7 +211,7 @@
 
     {#if phase === 'steps' && current > 0}
         <button class="ww-back" type="button" on:click={back} in:fade={{ duration: 150 }}>
-            <Icon name="chevron-left" size={18} /> Kembali
+            <Icon name="chevron-left" size={18} /> {$t('welcomeWizard.back')}
         </button>
     {/if}
 
@@ -230,8 +231,8 @@
                     stroke-linecap="round"
                 />
             </svg>
-            <p class="ww-sub">Selamat datang di ruang kerja pribadimu.</p>
-            <Button variant="primary" on:click={startSteps}>Mulai</Button>
+            <p class="ww-sub">{$t('welcomeWizard.hello.subtitle')}</p>
+            <Button variant="primary" on:click={startSteps}>{$t('welcomeWizard.hello.start')}</Button>
         </div>
     {:else}
         <form class="ww-steps" bind:this={stepsEl} on:submit|preventDefault={onStepSubmit}>
@@ -246,15 +247,15 @@
 
                         <div class="ww-fields">
                             {#if current === 0}
-                                <Field label="Nama tampilan">
-                                    <Input bind:value={displayName} placeholder="mis. Dhuta" data-autofocus />
+                                <Field label={$t('welcomeWizard.step1.nameLabel')}>
+                                    <Input bind:value={displayName} placeholder={$t('welcomeWizard.step1.namePlaceholder')} data-autofocus />
                                 </Field>
-                                <Field label="Nama workspace (opsional)">
-                                    <Input bind:value={workspaceName} placeholder="mis. DLabsOS" />
+                                <Field label={$t('welcomeWizard.step1.workspaceLabel')}>
+                                    <Input bind:value={workspaceName} placeholder={$t('welcomeWizard.step1.workspacePlaceholder')} />
                                 </Field>
                             {:else if current === 1}
                                 <div class="ww-center">
-                                    <Toggle bind:checked={usePin} label="Aktifkan kunci PIN" />
+                                    <Toggle bind:checked={usePin} label={$t('welcomeWizard.step2.pinToggle')} />
                                     {#if usePin}
                                         <!-- autofocus bawaan PinInput (bukan data-autofocus — toggle bukan
                                              target fokus yang baik, lihat exclusion checkbox/radio di Modal). -->
@@ -277,9 +278,9 @@
 
             <div class="ww-cta">
                 {#if current < STEPS.length - 1}
-                    <Button variant="primary" type="submit">Lanjut</Button>
+                    <Button variant="primary" type="submit">{$t('welcomeWizard.cta.next')}</Button>
                 {:else}
-                    <Button variant="primary" type="submit" loading={submitting} disabled={submitting || !canFinish}>Selesai</Button>
+                    <Button variant="primary" type="submit" loading={submitting} disabled={submitting || !canFinish}>{$t('welcomeWizard.cta.finish')}</Button>
                 {/if}
             </div>
         </form>

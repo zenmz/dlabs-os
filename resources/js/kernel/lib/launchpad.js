@@ -7,6 +7,8 @@
 // hidup di sini supaya ada yang menjaganya. Polanya meniru
 // `plugins/dkit/catalog/index.js` (`filterCatalog`).
 
+import { resolveDescription } from './packageText.js';
+
 // Kategori yang dikenal. `key` = nilai field `category` di manifest.json plugin,
 // `label` = teks tab. Urutan di sini = urutan tab tampil.
 export const CATEGORIES = [
@@ -43,10 +45,10 @@ export function availableCategories(apps) {
 }
 
 // Peringkat kecocokan: makin kecil makin di atas. -1 = tidak cocok sama sekali.
-function rank(app, q) {
+function rank(app, q, activeLocale) {
     const name = String(app?.name ?? '').toLowerCase();
     const slug = String(app?.slug ?? '').toLowerCase();
-    const desc = String(app?.description ?? '').toLowerCase();
+    const desc = String(resolveDescription(app, slug, activeLocale) ?? '').toLowerCase();
 
     if (name.startsWith(q) || slug.startsWith(q)) return 0;
     if (name.includes(q) || slug.includes(q)) return 1;
@@ -67,8 +69,11 @@ function rank(app, q) {
  * memutuskan, dan hasil teratas (yang dibuka Enter) jadi app yang paling tak
  * spesifik. Urutan masukan tinggal jadi tiebreak terakhir supaya sort tetap
  * deterministik untuk nama sama panjang.
+ *
+ * @param {string} [activeLocale]  locale aktif untuk resolusi `manifest.description`
+ *   terlokalkan (lihat packageText.js); default 'en' kalau pemanggil tak menyertakan.
  */
-export function filterApps(apps, query, categoryKey = 'all') {
+export function filterApps(apps, query, categoryKey = 'all', activeLocale) {
     const list = apps ?? [];
     const inCategory =
         !categoryKey || categoryKey === 'all' ? list : list.filter((app) => categoryOf(app) === categoryKey);
@@ -77,7 +82,7 @@ export function filterApps(apps, query, categoryKey = 'all') {
     if (!q) return inCategory.slice();
 
     return inCategory
-        .map((app, i) => ({ app, i, r: rank(app, q), len: String(app?.name ?? '').length }))
+        .map((app, i) => ({ app, i, r: rank(app, q, activeLocale), len: String(app?.name ?? '').length }))
         .filter((x) => x.r >= 0)
         .sort((a, b) => a.r - b.r || a.len - b.len || a.i - b.i)
         .map((x) => x.app);

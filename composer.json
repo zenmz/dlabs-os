@@ -62,6 +62,14 @@
             "@php artisan config:clear --ansi @no_additional_args",
             "@php artisan test"
         ],
+        "test:core": [
+            "@php artisan config:clear --ansi @no_additional_args",
+            "@php artisan test --testsuite=Core"
+        ],
+        "test:packages": [
+            "@php artisan config:clear --ansi @no_additional_args",
+            "@php artisan test --testsuite=Packages"
+        ],
         "post-autoload-dump": [
             "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
             "@php artisan package:discover --ansi"

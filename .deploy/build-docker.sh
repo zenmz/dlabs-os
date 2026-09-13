@@ -5,7 +5,8 @@
 #   dlabsos-base:local     lapisan OS (PHP + ekstensi + supervisor), tanpa source
 #   dlabsos-builder:local  base + Go/Rust/Python/composer
 #   dlabsos:latest         hasil
-# Dua yang pertama berubah hanya saat versi PHP/toolchain diganti (--toolchain).
+# Dua yang pertama dibangun hanya kalau belum ada di mesin ini; `--toolchain` memaksa
+# keduanya dibangun ulang, dipakai saat versi PHP/Go/Rust diganti.
 # Dependency project TIDAK dibekukan jadi image; ia tinggal di cache mount BuildKit.
 #
 # Mesin lain TIDAK perlu membangun ulang: registry menyimpan hasil untuk ditarik.
@@ -48,7 +49,11 @@ ctx_flag=()
 
 log() { printf '\n\033[1;36m[build-docker]\033[0m %s\n' "$1"; }
 
-if [ "$TOOLCHAIN" = 1 ]; then
+ada() {
+  docker ${ctx_flag[@]+"${ctx_flag[@]}"} image inspect "$1" >/dev/null 2>&1
+}
+
+if [ "$TOOLCHAIN" = 1 ] || ! ada dlabsos-base:local || ! ada dlabsos-builder:local; then
   log "Image base — lapisan OS (context: ${CTX:-local})"
   docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-base:local \
     -f .deploy/docker/Dockerfile.base .deploy/docker

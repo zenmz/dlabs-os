@@ -1,8 +1,8 @@
 """aichatd — daemon Python persisten untuk widget AI Chat (Claude Agent SDK).
 
-Diakses HANYA dari Laravel (app/Widgets/AiChat/Services/AiChatService.php) lewat Unix
-domain socket — tidak pernah langsung dari browser. Lihat README.md untuk kontrak endpoint
-dan cara jalan manual.
+Diakses HANYA dari Laravel (widgets/AiChat/Services/AiChatService.php) lewat TCP
+loopback (127.0.0.1) — tidak pernah langsung dari browser. Lihat README.md untuk kontrak
+endpoint dan cara jalan manual.
 """
 from __future__ import annotations
 

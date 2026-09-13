@@ -13,8 +13,10 @@
 # BuildKit, yang bertahan antar-build di mesin yang sama. Mesin lain menarik image
 # jadinya dari registry, bukan membangun ulang (lihat .deploy/build-docker.sh).
 
-# --- Stage 1: pohon sumber core + vendor PHP + seluruh daemon ---
-FROM dlabsos-builder:local AS deps
+# --- Stage 1: pohon sumber core + vendor PHP ---
+# Dipisah dari stage daemon supaya `assets` tak perlu menunggu `cargo build --release`
+# selesai: yang dibutuhkannya cuma pohon yang sudah dipangkas, dan itu selesai di sini.
+FROM dlabsos-builder:local AS source
 WORKDIR /app
 
 COPY composer.json composer.lock ./
@@ -34,6 +36,10 @@ RUN mkdir -p bootstrap/cache storage/framework/{cache,sessions,views} storage/lo
 # Penanda tunggalnya "protected": true di manifest (ADR-016/119) — bukan daftar
 # nama di berkas ini. Yang dibuang dicetak ke log build.
 RUN php artisan package:prune-noncore
+
+# --- Stage 2: seluruh daemon yang dideklarasikan paket ---
+FROM source AS deps
+WORKDIR /app
 
 RUN composer dump-autoload --no-dev --optimize --no-scripts
 
@@ -58,21 +64,21 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
 # setelan P2P per-peer.
 RUN rm -f /app/.env
 
-# --- Stage 2: aset frontend (Vite) ---
-# plugins/ & widgets/ diambil dari `deps` yang SUDAH dipangkas: pluginLoader.js
+# --- Stage 3: aset frontend (Vite) ---
+# plugins/ & widgets/ diambil dari `source` yang SUDAH dipangkas: pluginLoader.js
 # memakai import.meta.glob('plugins/*/frontend/main.js'), jadi paket apa pun yang
 # hadir di sini ikut terbundel ke public/build tanpa satu baris pun menyebutnya.
 FROM node:24-bookworm-slim AS assets
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci
-COPY --from=deps /app/plugins ./plugins
-COPY --from=deps /app/widgets ./widgets
+COPY --from=source /app/plugins ./plugins
+COPY --from=source /app/widgets ./widgets
 COPY resources/ ./resources/
 COPY vite.config.js ./
 RUN npm run build
 
-# --- Stage 3: runtime (dlabsos-base + supervisord) ---
+# --- Stage 4: runtime (dlabsos-base + supervisord) ---
 # Pohon app datang UTUH dari `deps`, bukan disalin ulang dari konteks build —
 # jalur kedua berarti paket yang baru dipangkas bisa masuk lagi lewat pintu
 # belakang.
@@ -81,6 +87,16 @@ WORKDIR /app
 
 COPY --from=deps /app ./
 COPY --from=assets /app/public/build ./public/build
+# node_modules ikut ke runtime karena `npm run build` di node ini adalah jalur
+# NYATA, bukan sisa build: paket yang dikirim dari node lain di-pack sebagai source
+# dan di-compile di sini (PluginLifecycle::steps()). Disalin dari `assets` alih-alih
+# `npm ci` saat pemasangan — pemasangan tak boleh bergantung pada registry npm yang
+# terjangkau, dan versinya wajib sama dengan yang membangun public/build di image.
+# Ikut terbawa: node_modules/.cache/laravel-vite-plugin/fonts, hasil `npm run build`
+# di stage ini. Itu yang membuat build di node tujuan tak perlu menjangkau
+# fonts.bunny.net — vite.config.js memanggil bunny() dan tanpa cache itu build
+# gagal di node tanpa internet.
+COPY --from=assets /app/node_modules ./node_modules
 
 COPY .deploy/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY .deploy/docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
@@ -88,12 +104,15 @@ COPY .deploy/docker/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 # lewat docker-compose.https.yml) — mengaktifkan secure context di akses remote.
 COPY .deploy/docker/Caddyfile /etc/caddy/Caddyfile
 
-# venv Python daemon di-PRUNE dari chown: python cuma butuh baca+eksekusi, dan
-# venv-nya berisi ribuan file — memangkasnya menghilangkan bottleneck terbesar
-# stage ini. Polanya glob, jadi venv daemon baru ikut terlewati sendiri.
+# venv Python daemon dan node_modules di-PRUNE dari chown: keduanya cuma butuh
+# baca+eksekusi, dan masing-masing berisi puluhan ribu file — memangkasnya
+# menghilangkan bottleneck terbesar stage ini. Seluruh proses supervisord jalan
+# sebagai root (`user=root`), jadi `npm run build` tak butuh kepemilikan www-data.
+# Pola venv-nya glob, jadi venv daemon baru ikut terlewati sendiri.
 RUN chmod +x /usr/local/bin/entrypoint.sh \
     && mkdir -p database storage/framework/{cache,sessions,views} storage/logs bootstrap/cache \
-    && find /app -path '/app/storage/daemons/*/.venv' -prune -o \
+    && find /app -path '/app/storage/daemons/*/.venv' -prune \
+       -o -path /app/node_modules -prune -o \
        -exec chown -h www-data:www-data {} +
 
 EXPOSE 5758 3040 5443

@@ -107,6 +107,14 @@ final class LicenseStore
             'issuer_events_quarantined' => StoredIssuerEvent::query()->where('status', StoredIssuerEvent::STATUS_QUARANTINED)->count(),
             'authority_events_valid' => StoredAuthorityEvent::query()->where('status', StoredAuthorityEvent::STATUS_VALID)->count(),
             'authority_events_quarantined' => StoredAuthorityEvent::query()->where('status', StoredAuthorityEvent::STATUS_QUARANTINED)->count(),
+            // Cache entitlement ikut di sini, bukan di endpoint index tersendiri:
+            // `entitlementFor()` menuntut pemanggil sudah tahu `product_id`, jadi
+            // tanpa ini tak ada satu pun jalan menampilkan "lisensi apa saja yang
+            // dipegang node ini" tanpa menebak nama produk.
+            'entitlements' => EntitlementCacheRecord::query()
+                ->orderBy('product_id')
+                ->get(['license_id', 'product_id', 'node_pubkey', 'kind', 'state', 'effective_expiry', 'reason_code'])
+                ->all(),
             'forked_issuers' => $this->forkedIssuers(),
             'forked_authorities' => $this->forkedAuthorities(),
             'latest_checkpoint' => LicenseCheckpointRecord::query()->orderByDesc('generated_at')->first(),

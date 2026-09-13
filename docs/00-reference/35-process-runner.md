@@ -205,7 +205,8 @@ sehat.
 1. **Build dijalankan** untuk semua slug — artefaknya tetap harus ada sebelum runner mencoba
    menjalankannya, dan build adalah bagian sync yang masih bermakna bagi unit runner.
 2. **Runner disuruh `POST /reload`**, lalu ditanya `GET /units` slug mana yang dipegangnya.
-3. **Slug yang dipegang runner tidak dirender plist-nya** dan tidak di-`launchctl`.
+3. **Slug yang dipegang runner tidak dirender descriptor service-nya** (plist/unit file/task,
+   tergantung OS — lihat `App\Support\Daemon\ServiceManager`) dan tidak disentuh service-manager.
 
 Urutan langkah 2 bagian dari kontraknya. Paket yang baru dipasang belum dikenal runner sampai ia
 diminta membaca ulang; PHP yang bertanya lebih dulu akan menyimpulkan slug itu bebas lalu menulis
@@ -217,9 +218,11 @@ pemulihan plist selalu lewat `daemon:sync`.
 Kalau runner **terpasang tapi diam**, `daemon:sync` berhenti dengan galat alih-alih menebak —
 diam-diam kembali menulis plist adalah persis bahaya yang gerbang ini tutup. Pelariannya
 `--abaikan-runner`. Di mesin yang memang tak punya runner (instalasi baru, CI, image Docker),
-`daemon:sync` bekerja seperti biasa dan launchd tetap yang menjalankan daemon — karena itu
-substitusi token di `DaemonManager` harus tetap setara dengan pembaca Go, dan kesetaraan itu
-ditegakkan `daemons/drunner/fixture/setara-plist-proof.sh`.
+`daemon:sync` bekerja seperti biasa dan service-manager OS (launchd macOS, systemd Linux, Task
+Scheduler Windows — lihat `App\Support\Daemon\ServiceManager`) tetap yang menjalankan daemon —
+karena itu substitusi token di `DaemonManager` harus tetap setara dengan pembaca Go, dan
+kesetaraan itu ditegakkan `daemons/drunner/fixture/setara-plist-proof.sh` (untuk jalur launchd;
+runner sendiri baru mendukung macOS, lihat batas di `daemons/drunner/CLAUDE.md`).
 
 ## Batas yang dinyatakan
 

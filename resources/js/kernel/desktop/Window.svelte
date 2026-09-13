@@ -18,6 +18,12 @@
     import { chromeFor, clearChromeForWindow, closeInspectorByUser, windowChromes } from './windowChromeStore.js';
     import { p2p } from '../p2p/client.js';
     import { WindowChrome } from '@dlabsos/ui';
+    import { locale, availableLocales, scopedT, ensureCatalog } from '@dlabsos/i18n';
+    // setLocale PERSIST (bukan runtime-only dari '@dlabsos/i18n') — ctx.i18n.setLocale
+    // yang dipanggil plugin harus ikut ter-simpan ke Setting server-side, sejajar
+    // pemilih tema/bahasa kernel sendiri. Lihat localeStore.js.
+    import { setLocale } from './localeStore.js';
+    import { get } from 'svelte/store';
 
     // Window "bawaan" desktop — bukan plugin dock (tidak di app/Plugins/, tidak
     // muncul di dock/export-import), tapi tetap dibuka lewat mesin window yang sama.
@@ -171,12 +177,14 @@
                 }
                 const bundle = await loadWidget(winSurface.slug);
                 if (dibatalkan()) return;
+                await ensureCatalog(winSurface.slug, get(locale));
+                if (dibatalkan()) return;
                 widgetBundle = bundle;
                 widgetSurfaceId = winSurface.id;
                 widgetBundle.mountSurface(
                     winSurface.id,
                     bodyEl,
-                    buildWidgetCtx({ dialogKey: win.id, apiBase: winSurface.apiBase, windowId: win.id }),
+                    buildWidgetCtx({ dialogKey: win.id, apiBase: winSurface.apiBase, windowId: win.id, slug: winSurface.slug }),
                 );
                 return;
             }
@@ -218,10 +226,19 @@
             // punya instance untuk dibongkar.
             const modul = await loadPlugin(win.pluginSlug);
             if (dibatalkan()) return;
+            // Dipanggil SEBELUM mount() supaya frame pertama plugin tak menampilkan
+            // key mentah — katalog paket lazy (registerCatalogLoader di pluginLoader.js),
+            // no-op kalau paket itu tak punya blok manifest.i18n.
+            await ensureCatalog(win.pluginSlug, get(locale));
+            if (dibatalkan()) return;
             pluginModule = modul;
             pluginModule.mount(bodyEl, {
                 windowId: win.id,
                 apiBase: `/api/plugins/${win.pluginSlug}`,
+                // Terikat namespace = slug plugin ini — `$t('key')` me-resolve
+                // ke `{slug}:key` tanpa plugin menulis prefiksnya sendiri.
+                t: scopedT(win.pluginSlug),
+                i18n: { locale, availableLocales, setLocale },
                 // Argumen awal saat window dibuka (mis. dari plugin lain lewat
                 // ctx.openWindow({ pluginSlug, args })). Data polos, ikut persist.
                 args: win.args ?? null,

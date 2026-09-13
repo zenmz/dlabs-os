@@ -62,6 +62,8 @@ Route::prefix('api')->name('api.')->group(function () {
         // Skin = tema kustom, sumbu terpisah dari theme (mode light/dark).
         Route::get('/skin', [DesktopPreferencesController::class, 'showSkin'])->name('skin.show');
         Route::put('/skin', [DesktopPreferencesController::class, 'updateSkin'])->name('skin.update');
+        Route::get('/locale', [DesktopPreferencesController::class, 'showLocale'])->name('locale.show');
+        Route::put('/locale', [DesktopPreferencesController::class, 'updateLocale'])->name('locale.update');
     });
 
     // Tema kustom (skin) — daftar terpasang + penyajian CSS mentah untuk <link>

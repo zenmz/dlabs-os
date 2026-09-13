@@ -118,6 +118,11 @@ class P2pListen extends Command
                     'msg_type' => (string) ($item['msg_type'] ?? ''),
                     'id' => $id,
                     'payload' => (string) ($item['payload'] ?? ''),
+                    // Wajib ikut: listener yang menggerbangi sesuatu berdasarkan pengirim
+                    // (mis. DNode — hanya pengelola boleh memasang paket) akan melihat
+                    // frame dari SSE punya `sender` dan frame dari pengurasan tidak, lalu
+                    // menolak separuh kiriman yang sah tanpa satu pun galat.
+                    'sender' => (string) ($item['sender'] ?? ''),
                 ]));
             } catch (Throwable $e) {
                 $this->warn("p2p:listen — gagal proses titipan {$app}/{$id}: ".$e->getMessage());

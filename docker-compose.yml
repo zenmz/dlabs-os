@@ -47,6 +47,23 @@ x-liveness-env: &liveness-env
   P2P_LIVENESS_FAIL_STREAK: ${P2P_LIVENESS_FAIL_STREAK:-}
   P2P_LIVENESS_HIDE: ${P2P_LIVENESS_HIDE:-}
 
+# Gerbang lisensi core — kosong (default) = TIDAK diarmir, sama seperti host macOS.
+# Diarmir hanya di harness ini, dan hanya saat memang sedang menguji aktivasi:
+#   LICENSING_CORE_GATE=true docker compose up -d
+# Mengarmirnya memulai jam trial 30 hari yang sungguhan di node itu dan menutup
+# seluruh permukaan di luar `recovery_surfaces` (dmarket*, dsystem, dchat, metrics) —
+# termasuk app yang sedang kita uji kirim. Karena itu ia saklar per-run, bukan nilai
+# tetap di berkas ini. `core_gate` di mesin host TIDAK ikut tersentuh (ADR-904).
+x-licensing-env: &licensing-env
+  LICENSING_CORE_GATE: ${LICENSING_CORE_GATE:-}
+  # RootPolicy genesis (JSON array {key_id,pubkey}) — PUBLIC key saja, jadi aman
+  # lewat env. `entrypoint.sh` memanggil `license:root-policy:seed` yang
+  # menanamkannya ke Setting; kosong = node boot tanpa root terkonfigurasi dan
+  # ingest event root-authored fail-closed (tak satu pun cert terverifikasi).
+  LICENSING_ROOT_KEYS: ${LICENSING_ROOT_KEYS:-}
+  LICENSING_ROOT_THRESHOLD: ${LICENSING_ROOT_THRESHOLD:-}
+  LICENSING_ROOT_EPOCH: ${LICENSING_ROOT_EPOCH:-}
+
 services:
   peer-a:
     <<: *desktop-common
@@ -67,7 +84,7 @@ services:
       # IPv6 di stack container supaya resolver hanya kembalikan A record (IPv4).
       - net.ipv6.conf.all.disable_ipv6=1
     environment:
-      <<: *liveness-env
+      <<: [*liveness-env, *licensing-env]
       APP_URL: http://${PUBLIC_HOST:-localhost}:15758
       # P2P_DAEMON_BASE SENGAJA tidak di-set — default config/p2p.php sudah pas
       # (127.0.0.1:3040, port di DALAM container, dipakai Laravel sendiri via Http::).
@@ -98,7 +115,7 @@ services:
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
     environment:
-      <<: *liveness-env
+      <<: [*liveness-env, *licensing-env]
       APP_URL: http://${PUBLIC_HOST:-localhost}:15759
       P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13041
       P2P_ALLOW_ORIGIN: http://localhost:15759,http://127.0.0.1:15759,http://${PUBLIC_HOST:-127.0.0.1}:15759
@@ -118,7 +135,7 @@ services:
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
     environment:
-      <<: *liveness-env
+      <<: [*liveness-env, *licensing-env]
       APP_URL: http://${PUBLIC_HOST:-localhost}:15760
       P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13042
       P2P_ALLOW_ORIGIN: http://localhost:15760,http://127.0.0.1:15760,http://${PUBLIC_HOST:-127.0.0.1}:15760
@@ -138,7 +155,7 @@ services:
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
     environment:
-      <<: *liveness-env
+      <<: [*liveness-env, *licensing-env]
       APP_URL: http://${PUBLIC_HOST:-localhost}:15761
       P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13043
       P2P_ALLOW_ORIGIN: http://localhost:15761,http://127.0.0.1:15761,http://${PUBLIC_HOST:-127.0.0.1}:15761

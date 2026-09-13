@@ -15,10 +15,34 @@
 #   docker build -t dlabsos-base:local -f .deploy/docker/Dockerfile.base .deploy/docker
 
 ARG PHP_VERSION=8.4
+ARG NODE_TAG=24-bookworm-slim
+
+# Stage pinjaman, bukan lapisan: `COPY --from` tak menerima variabel, jadi tag
+# ber-ARG harus melewati nama stage lebih dulu.
+FROM node:${NODE_TAG} AS nodesrc
+
 FROM dunglas/frankenphp:php${PHP_VERSION}-bookworm
 
 RUN install-php-extensions pdo_sqlite pcntl zip \
-    && apt-get update && apt-get install -y --no-install-recommends supervisor unzip \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        supervisor unzip ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
+
+# Node + npm + composer ada di RUNTIME, bukan cuma di builder, karena node yang
+# menerima paket kiriman harus bisa menjalankan `PluginLifecycle::steps()` sendiri:
+# paket di-pack sebagai SOURCE dan di-compile ulang oleh host tujuan (lihat alias
+# @dlabsos/* di vite.config.js). Tanpa toolchain di sini, plugin berjendela mendarat
+# di filesystem tapi frontend-nya tak pernah ter-bundel.
+#
+# Disalin dari image node resmi, bukan diunduh per-versi: tag major saja yang
+# disebut, jadi tak ada nomor patch yang bisa basi di berkas ini, dan `node` yang
+# dipakai runtime identik dengan yang dipakai stage `assets`. Tag-nya bookworm, sama
+# dengan base frankenphp — satu glibc, sama seperti alasan builder diturunkan dari sini.
+COPY --from=nodesrc /usr/local/bin/node /usr/local/bin/node
+COPY --from=nodesrc /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 WORKDIR /app

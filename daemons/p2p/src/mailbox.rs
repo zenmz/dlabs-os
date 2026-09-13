@@ -606,9 +606,15 @@ async fn handle_final_delivery(node: &Node, wire: MailboxWire) -> Vec<u8> {
         return accept_ok();
     }
 
+    // `sender` ikut dipancarkan karena ia BUKTI, bukan klaim: `verify_signature` di atas
+    // memverifikasi tanda tangan TERHADAP `wire.sender` sebagai public key, dan jalur
+    // proxy menolak `from != wire.sender`. Tanpa field ini konsumen yang perlu tahu
+    // siapa pengirimnya hanya punya nilai yang ditulis pengirim sendiri di dalam
+    // payload — bisa diisi apa saja oleh kontak dikenal mana pun. Tetap domain-blind:
+    // kernel tak tahu siapa memakainya untuk apa.
     emit(
         &node.events,
-        json!({ "type": "mailbox", "app": plain.app, "msg_type": plain.msg_type, "id": plain.id, "payload": plain.payload }),
+        json!({ "type": "mailbox", "app": plain.app, "msg_type": plain.msg_type, "id": plain.id, "payload": plain.payload, "sender": wire.sender }),
     );
     info!(app = %plain.app, id = %plain.id, "mailbox: diterima & diteruskan ke plugin");
     accept_ok()
