@@ -12,11 +12,10 @@ import (
 	"time"
 )
 
-// ProcessInfo membaca clock start dan baris perintah sebuah PID lewat ps.
+// ProcessInfo reads a PID's start time and command line through ps.
 //
-// Dua panggilan terpisah, bukan satu dengan dua kolom: keluaran lstart memuat
-// spasi dan command memuat spasi, jadi satu baris gabungan tak bisa dipecah
-// tanpa menebak lebar kolom.
+// Two separate calls rather than one with two columns: lstart output contains spaces and so
+// does command, so a single combined line cannot be split without guessing column widths.
 func ProcessInfo(pid int) (mulai, perintah string, err error) {
 	baca := func(kolom string) (string, error) {
 		out, err := exec.Command("ps", "-o", kolom+"=", "-p", fmt.Sprint(pid)).Output()
@@ -37,7 +36,7 @@ func ProcessInfo(pid int) (mulai, perintah string, err error) {
 	return mulai, perintah, nil
 }
 
-// Alive memeriksa apakah PID masih ada TANPA mengirim sinyal sungguhan.
+// Alive checks whether a PID still exists WITHOUT sending a real signal.
 func Alive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -45,13 +44,13 @@ func Alive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
-// Spawn men-spawn proses dalam process group SENDIRI.
+// Spawn starts the process in its OWN process group.
 //
-// Setpgid wajib, bukan kehati-hatian berlebih: manifest ai-chat menjalankan
-// /bin/sh -c "rm -f …; exec …" dan proses per-project DWebEnv dibungkus
-// /bin/zsh -lc. Membunuh PID pembungkusnya meninggalkan anaknya hidup, masih
-// memegang port atau socket, dan spawn berikutnya failed bind — kegagalan yang
-// terbaca seperti "daemonnya rusak", bukan seperti "yang lama belum mati".
+// Setpgid is required, not excess caution: the ai-chat manifest runs /bin/sh -c "rm -f …;
+// exec …" and DWebEnv's per-project processes are wrapped in /bin/zsh -lc. Killing the
+// wrapper's PID leaves its child alive, still holding a port or socket, and the next spawn
+// fails to bind — a failure that reads as "the daemon is broken" rather than as "the old one
+// has not died yet".
 func Spawn(argv []string, cwd string, env map[string]string, out, errF *os.File) (*exec.Cmd, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("argv kosong")
@@ -75,13 +74,13 @@ func Spawn(argv []string, cwd string, env map[string]string, out, errF *os.File)
 	return cmd, nil
 }
 
-// StopProcess mengirim sinyal ke SELURUH process group, menunggu tenggat, lalu
-// naik ke SIGKILL. Mengembalikan true kalau sampai harus di-SIGKILL.
+// StopProcess sends a signal to the WHOLE process group, waits out the deadline, then
+// escalates to SIGKILL. Returns true when it had to reach SIGKILL.
 func StopProcess(pid int, sinyalHalus syscall.Signal, tenggat time.Duration) (dipaksa bool) {
 	pgid, err := syscall.Getpgid(pid)
 	if err != nil || pgid <= 1 {
-		// Tanpa process group yang sah, satu-satunya sasaran yang aman adalah
-		// PID itu sendiri. Menembak -1 akan membunuh seluruh proses milik user.
+		// Without a valid process group the only safe target is the PID itself. Firing at
+		// -1 would kill every process the user owns.
 		pgid = 0
 	}
 
@@ -98,8 +97,8 @@ func StopProcess(pid int, sinyalHalus syscall.Signal, tenggat time.Duration) (di
 	batas := time.Now().Add(tenggat)
 	for time.Now().Before(batas) {
 		if !Alive(pid) {
-			// Anak sudah mati; sisa anggota grup disapu sekali lagi supaya
-			// cucu yang tak ikut mati tak meninggalkan port terpakai.
+			// The child is dead; the remaining group members are swept once more so
+			// grandchildren that did not die leave no port held.
 			if pgid > 1 {
 				_ = syscall.Kill(-pgid, syscall.SIGKILL)
 			}

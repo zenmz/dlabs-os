@@ -17,17 +17,16 @@ import (
 	"drunnerd/unit"
 )
 
-// Runner memegang seluruh unit dan menjaga keadaan nyata tetap sama dengan
-// keadaan yang dideklarasikan manifest.
+// Runner holds every unit and keeps the real state equal to the state the manifests
+// declare.
 type Runner struct {
 	mu sync.Mutex
 
-	// muatMu menyerialkan LoadFrom terhadap dirinya sendiri. Rekonsiliasi
-	// berjalan di LUAR mu (ia menghentikan dan menjalankan proses, dan menahan
-	// mu selama itu akan membekukan seluruh API), jadi dua pemuatan yang tumpang
-	// tindih menyusun dua peta pengawas dari `lama` yang sama; yang terakhir
-	// menang dan pengawas milik penantangnya bocor — proses hidup yang tak lagi
-	// diawasi siapa pun, dan tak ada galat yang menyebutkannya.
+	// muatMu serialises LoadFrom against itself. Reconciliation runs OUTSIDE mu (it stops
+	// and starts processes, and holding mu throughout would freeze the whole API), so two
+	// overlapping loads build two watcher maps from the same `lama`; the last one wins and
+	// its rival's watchers leak — live processes nobody watches any more, with no error
+	// mentioning them.
 	muatMu sync.Mutex
 
 	akar   string
@@ -40,23 +39,22 @@ type Runner struct {
 	temuan   discovery.Result
 	hilang   map[string][]string
 
-	// capTerpasang adalah cap discovery yang terakhir benar-benar dipasang, dari
-	// jalur mana pun — pemindai maupun POST /reload. Pemindai yang memakai
-	// catatannya sendiri akan memuat ulang sekali lagi beberapa detik sesudah
-	// tiap `daemon:sync`, karena perubahan yang sudah terpasang lewat HTTP masih
-	// tampak baru baginya.
+	// capTerpasang is the discovery stamp last actually installed, from whichever path —
+	// the scanner or POST /reload. A scanner relying on its own record would reload once
+	// more a few seconds after every `daemon:sync`, because a change already installed over
+	// HTTP still looks new to it.
 	capTerpasang string
 
-	// hidup menandai bahwa StartAll sudah lewat. Sebelum itu LoadFrom tak
-	// menjalankan apa pun: jalur boot sengaja memuat dulu, mengadopsi proses
-	// yang selamat, baru menjalankan sisanya dalam urutan requires. Memulai unit
-	// dari dalam pemuatan pertama akan mendahului adopsi — dan menyalakan
-	// salinan kedua dari proses yang sebenarnya masih hidup.
+	// hidup marks that StartAll has happened. Before that LoadFrom starts nothing: the boot
+	// path deliberately loads first, adopts the processes that survived, and only then
+	// starts the rest in requires order. Starting units from inside the first load would
+	// get ahead of adoption — and bring up a second copy of a process that is in fact still
+	// alive.
 	hidup bool
 
-	// penjadwal memegang unit oneshot. Ia terpisah dari peta pengawas karena
-	// pertanyaannya berbeda: pengawas menjawab "apakah proses ini masih hidup",
-	// penjadwal menjawab "kapan berikutnya".
+	// penjadwal holds the oneshot units. It is separate from the watcher map because the
+	// question differs: a watcher answers "is this process still alive", a scheduler answers
+	// "when is the next one".
 	penjadwal *Scheduler
 }
 
@@ -73,7 +71,7 @@ func (r *Runner) Scheduler() *Scheduler { return r.penjadwal }
 
 func (r *Runner) Broadcast() *logbook.Broadcast { return r.siaran }
 
-// Load menemukan ulang unit dari disk lalu menyelaraskan pengawas.
+// Load rediscovers the units from disk and then reconciles the watchers.
 func (r *Runner) Load(ctx context.Context) error {
 	temuan, err := discovery.Discover(r.akar)
 	if err != nil {
@@ -83,25 +81,24 @@ func (r *Runner) Load(ctx context.Context) error {
 	return nil
 }
 
-// LoadFrom menyelaraskan pengawas dengan hasil discovery yang SUDAH dibaca —
-// TANPA menyentuh proses yang unitnya tak berubah.
+// LoadFrom reconciles the watchers against an ALREADY-READ discovery result — WITHOUT
+// touching processes whose units did not change.
 //
-// Discovery diterima sebagai argumen, bukan dibaca di sini, karena pemindai
-// periodik sudah memegangnya untuk menghitung cap. Membacanya ulang bukan cuma
-// kerja ganda: di antara pembacaan pemindai dan pembacaan ini ada jendela ketika
-// manifest bisa berubah lagi, dan yang terpasang lalu bukan yang dinilai layak.
+// The discovery comes in as an argument rather than being read here, because the periodic
+// scanner already holds it to compute the stamp. Re-reading it is not merely duplicate work:
+// between the scanner's read and this one there is a window in which the manifests can
+// change again, and what then gets installed is not what was judged fit.
 //
-// Pembandingnya sidik ternormalisasi (argv+cwd+env), bukan clock ubah berkas:
-// menyunting deskripsi manifest atau merapikan spasi tak boleh merestart tujuh
-// daemon sekaligus.
+// The comparison is the normalised fingerprint (argv+cwd+env), not the file mtime: editing a
+// manifest description or tidying whitespace must not restart seven daemons at once.
 func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 	r.muatMu.Lock()
 	defer r.muatMu.Unlock()
 
 	pesanan, hilang, errUrut := ordering.Order(temuan.Valid())
 	if errUrut != nil {
-		// Lingkaran requires TIDAK menghentikan runner: unit yang tak terlibat
-		// tetap harus dilayani. Ia dilaporkan, dan yang terlibat tak dijalankan.
+		// A requires cycle does NOT stop the runner: units not involved still have to be
+		// served. It is reported, and the ones involved are not started.
 		log.Printf("PERINGATAN: %v", errUrut)
 	}
 
@@ -126,20 +123,19 @@ func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 			l.Watch(u.Log.UkuranMaks, u.Log.Simpan)
 			p = NewWatcher(u, r.store, l)
 			baru[u.Slug] = p
-			// Unit yang baru muncul HARUS dijalankan di sini. Cuma
-			// mendaftarkannya berarti paket yang baru dipasang menempati satu
-			// baris di /units dan tak pernah menyala sampai ada yang merestart
-			// runner — tanpa satu galat pun, dan tanpa apa pun yang mengaitkan
-			// daemon yang diam itu dengan pemasangan tadi.
+			// A newly appeared unit MUST be started here. Merely registering it means a
+			// freshly installed package occupies one row in /units and never comes up
+			// until somebody restarts the runner — without a single error, and without
+			// anything connecting that silent daemon to the install.
 			perluMulai[u.Slug] = true
 			continue
 		}
 
 		baru[u.Slug] = p
 		if p.Unit().Fingerprint() == u.Fingerprint() && p.Unit().Broken == u.Broken {
-			// Kebijakan yang tak masuk sidik (restart, health, rotasi log)
-			// tetap diperbarui — ia berlaku pada putaran berikutnya tanpa
-			// perlu memutus proses yang sedang sehat.
+			// Policy outside the fingerprint (restart, health, log rotation) is still
+			// updated — it takes effect on the next round without interrupting a process
+			// that is currently healthy.
 			p.mu.Lock()
 			p.u = u
 			p.mu.Unlock()
@@ -147,26 +143,24 @@ func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 		}
 
 		p.Stop()
-		// Schedule lama dilepas SEBELUM unitnya ditukar: run yang sedang running
-		// memakai argv lama, dan membiarkannya berarti manifest yang sudah
-		// diganti masih menjalankan program yang sudah tak dideklarasikan.
+		// The old schedule is released BEFORE its unit is swapped: a run in progress uses
+		// the old argv, and leaving it means a replaced manifest is still running a program
+		// that is no longer declared.
 		r.penjadwal.Release(u.Slug)
 		p.mu.Lock()
 		p.u = u
 		p.mu.Unlock()
-		// Yang memutuskan boleh-tidaknya unit ini menyala adalah startOne, dan
-		// hanya startOne. Menebaknya dari status yang teramati sebelum Stop
-		// adalah pembacaan KEDUA atas pertanyaan yang sama, dan pembacaan itu
-		// salah persis di kasus yang paling penting: unit yang manifestnya
-		// sempat rusak berstatus `rusak`, bukan `running`, sehingga manifest yang
-		// diperbaiki tak pernah menghidupkannya kembali.
+		// What decides whether this unit may come up is startOne, and startOne alone.
+		// Inferring it from the status observed before Stop is a SECOND reading of the same
+		// question, and that reading is wrong in precisely the case that matters most: a
+		// unit whose manifest was briefly broken carries status `broken` rather than
+		// `running`, so a repaired manifest never brings it back.
 		perluMulai[u.Slug] = true
 	}
 
-	// Unit yang lenyap dari manifest dihentikan — tapi TIDAK dihapus artefaknya.
-	// Membongkar berkas atas dasar "manifestnya tak terbaca hari ini" adalah
-	// persis kegagalan yang membuat satu koma salah ketik di PHP menyapu daemon
-	// yang sehat.
+	// A unit that has vanished from the manifests is stopped — but its artefacts are NOT
+	// removed. Dismantling files on the grounds of "its manifest did not parse today" is
+	// exactly the failure that let one mistyped comma in PHP sweep away a healthy daemon.
 	for slug, p := range lama {
 		if _, masih := baru[slug]; masih {
 			continue
@@ -183,13 +177,12 @@ func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 	r.mu.Unlock()
 
 	if !hidup {
-		// Boot: StartAll yang menjalankan, sesudah adopsi.
+		// Boot: StartAll is what starts things, after adoption.
 		return
 	}
 
-	// Order requires berlaku juga di sini. Dua paket yang dipasang sekaligus
-	// dan saling bergantung akan menyala terbalik kalau yang dipakai adalah
-	// urutan iterasi peta.
+	// The requires order applies here too. Two packages installed at once that depend on
+	// each other come up in the wrong order if map iteration order is what gets used.
 	for _, slug := range pesanan {
 		if perluMulai[slug] {
 			delete(perluMulai, slug)
@@ -198,9 +191,9 @@ func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 			}
 		}
 	}
-	// Sisanya: unit rusak dan unit yang tak masuk pesanan karena terlibat
-	// lingkaran requires. Tetap dilayani supaya statusnya terisi dengan sebab
-	// yang bisa dibaca, bukan dibiarkan kosong.
+	// The rest: broken units, and units left out of the order because they are caught in a
+	// requires cycle. Still serviced so their status carries a readable reason rather than
+	// being left blank.
 	for _, slug := range slugOrder(perluMulai) {
 		if p, ada := baru[slug]; ada {
 			r.startOne(ctx, p)
@@ -208,27 +201,26 @@ func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 	}
 }
 
-// Scan membaca ulang manifest secara berkala dan memasang perubahannya
-// sendiri, tanpa menunggu siapa pun memanggil reload.
+// Scan re-reads the manifests periodically and installs the changes itself, without waiting
+// for anyone to call reload.
 //
-// Kenapa polling dan bukan fsnotify: yang harus terdeteksi bukan hanya berkas
-// yang berubah, tapi DIREKTORI PAKET YANG BARU MUNCUL — `plugin:install`
-// membuat plugins/Anu/ beserta manifestnya sekaligus, dan viewer yang
-// hanya memegang daftar berkas yang sudah ada tak akan pernah melihatnya. Itu
-// menuntut menonton tiap direktori induk juga, satu fd per direktori di kqueue
-// macOS, demi menghemat lima glob dan belasan berkas JSON kecil per beberapa
-// detik. Harganya tak sepadan, dan dependensinya nyata.
+// Why polling rather than fsnotify: what has to be detected is not only a changed file but a
+// NEWLY APPEARED PACKAGE DIRECTORY — `plugin:install` creates plugins/Whatever/ together
+// with its manifest, and a watcher holding only a list of files that already exist would
+// never see it. That would demand watching every parent directory too, one fd per directory
+// under macOS kqueue, to save five globs and a dozen small JSON files every few seconds. The
+// price is not worth it, and the dependency is real.
 //
-// jeda <= 0 mematikan pemindai sepenuhnya.
+// jeda <= 0 disables the scanner entirely.
 func (r *Runner) Scan(ctx context.Context, jeda time.Duration) {
 	if jeda <= 0 {
 		log.Printf("pemindai manifest dimatikan — perubahan hanya berlaku lewat reload")
 		return
 	}
 
-	// Keadaan saat ini sudah dipasang oleh jalur boot. Tanpa ini, pembacaan
-	// pertama pemindai terlihat sebagai perubahan dan seluruh unit dipasang
-	// ulang beberapa detik sesudah runner menyala.
+	// The current state was already installed by the boot path. Without this the scanner's
+	// first read looks like a change and every unit is reinstalled a few seconds after the
+	// runner comes up.
 	var penentu discovery.Decider
 	penentu.Install(r.currentStamp())
 
@@ -246,17 +238,16 @@ func (r *Runner) Scan(ctx context.Context, jeda time.Duration) {
 			}
 			cap := discovery.Stamp(temuan)
 			if cap == r.currentStamp() {
-				// Sudah terpasang — lewat reload HTTP, misalnya. Disamakan
-				// tanpa penantian: menunggunya "mantap" lebih dulu hanya
-				// menunda pengakuan atas keadaan yang memang sudah berlaku.
+				// Already installed — through an HTTP reload, say. Accepted without the
+				// wait: requiring it to "settle" first only delays acknowledging a state
+				// that is already in force.
 				penentu.Install(cap)
 				continue
 			}
 			if !penentu.Value(cap) {
-				// Dicatat, bukan didiamkan. Penahanan ini punya bentuk yang
-				// sama dengan "pemindai tidak bekerja" kalau dilihat dari luar,
-				// dan tanpa baris ini tak ada cara membedakan keduanya —
-				// termasuk oleh skrip yang mencoba membuktikannya.
+				// Logged, not swallowed. From outside, this hold-back has the same shape
+				// as "the scanner is not working", and without this line there is no way
+				// to tell the two apart — including for a script trying to prove it.
 				log.Printf("perubahan manifest ditahan — menunggu pembacaan kedua")
 				continue
 			}
@@ -284,9 +275,9 @@ func (r *Runner) unitLog(u unit.Unit) (*logbook.UnitLog, error) {
 		return nil, err
 	}
 	r.mu.Lock()
-	// Pemuatan sudah diserialkan muatMu, tapi peta yang sama dibaca API di
-	// goroutine lain: menulisnya tanpa mu adalah data race yang tak pernah
-	// terlihat sampai pemindai memanggilnya ratusan kali sehari.
+	// Loads are already serialised by muatMu, but the same map is read by the API in
+	// another goroutine: writing it without mu is a data race that stays invisible until
+	// the scanner calls it hundreds of times a day.
 	if lama, ada := r.log[u.Slug]; ada {
 		r.mu.Unlock()
 		l.CloseAll()
@@ -309,9 +300,8 @@ func (r *Runner) closeLog(slug string) {
 	}
 }
 
-// slugOrder mengembalikan kunci peta dalam urutan yang stabil. Order iterasi
-// peta Go acak, dan unit yang dijalankan menurut urutan acak adalah unit yang
-// kadang menyala sebelum yang dibutuhkannya.
+// slugOrder returns the map keys in a stable order. Go's map iteration order is random, and
+// units started in a random order are units that sometimes come up before what they need.
 func slugOrder(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -321,11 +311,11 @@ func slugOrder(m map[string]bool) []string {
 	return out
 }
 
-// RemainingAdoptions mencocokkan catatan proses dengan proses yang benar-benar
-// hidup, dan menandai yang cocok supaya tidak di-spawn ulang.
+// RemainingAdoptions matches process records against processes that are genuinely alive,
+// and marks the matches so they are not spawned again.
 //
-// Ini yang membuat `kill -9 drunnerd` bukan bencana: launchd membangkitkan
-// runner, dan tujuh daemon di bawahnya tidak ikut mati maupun terduplikasi.
+// This is what makes `kill -9 drunnerd` not a catastrophe: launchd brings the runner back,
+// and the seven daemons beneath it are neither killed nor duplicated.
 func (r *Runner) RemainingAdoptions() (diadopsi []string, dilupakan []string) {
 	catatan, err := r.store.AllProcesses()
 	if err != nil {
@@ -339,21 +329,20 @@ func (r *Runner) RemainingAdoptions() (diadopsi []string, dilupakan []string) {
 
 	for _, c := range catatan {
 		p, ada := pengawas[c.Slug]
-		// Run scheduled TIDAK diadopsi. Adopsi hanya masuk akal untuk proses
-		// yang memang harus terus hidup; run oneshot yang selamat dari matinya
-		// runner akan diambil oleh launch() milik run BERIKUTNYA — dan run
-		// berikutnya lalu "berjalan" tanpa pernah menjalankan apa pun,
-		// menerapkan tenggatnya sendiri pada proses lain, dan selesai dengan
-		// exit code milik sesuatu yang tak pernah ia mulai. Catatannya dibuang;
-		// prosesnya, seperti selalu, tidak disentuh.
+		// Scheduled runs are NOT adopted. Adoption only makes sense for processes that are
+		// meant to stay alive; a oneshot run that survived the runner's death would be
+		// picked up by the NEXT run's launch() — and that next run would then "run" without
+		// ever starting anything, apply its own timeout to someone else's process, and
+		// finish with the exit code of something it never began. The record is discarded;
+		// the process, as always, is left alone.
 		if ada && p.Unit().Kind == unit.TipeOneshot {
 			_ = r.store.ForgetProcess(c.Slug)
 			dilupakan = append(dilupakan, c.Slug+" (run scheduled, tak diadopsi)")
 			continue
 		}
 		if !ada || !IsOurs(c.PID, c.MulaiPada, c.ArgvSidik) {
-			// PID yang tak lolos verifikasi TIDAK DIBUNUH. Nomor PID didaur
-			// ulang sistem; yang menempatinya sekarang bisa milik siapa saja.
+			// A PID that fails verification is NOT killed. The system recycles PID
+			// numbers; whoever occupies it now could be anyone.
 			_ = r.store.ForgetProcess(c.Slug)
 			dilupakan = append(dilupakan, c.Slug)
 			continue
@@ -366,7 +355,7 @@ func (r *Runner) RemainingAdoptions() (diadopsi []string, dilupakan []string) {
 	return diadopsi, dilupakan
 }
 
-// StartAll menjalankan unit yang sudah diambil alih, dalam urutan requires.
+// StartAll starts the units already taken over, in requires order.
 func (r *Runner) StartAll(ctx context.Context) {
 	r.mu.Lock()
 	temuan := r.temuan
@@ -390,18 +379,17 @@ func (r *Runner) StartAll(ctx context.Context) {
 		r.startOne(ctx, p)
 	}
 
-	// Unit rusak & unit yang belum diambil alih tetap diberi status supaya
-	// muncul di daftar dengan sebab yang bisa dibaca.
+	// Broken units and units not yet taken over still get a status so they appear in the
+	// list with a readable reason.
 	for _, p := range pengawas {
 		if p.Summary().Status == Mati {
 			r.markNotRunning(p)
 		}
 	}
 
-	// Sejak titik ini pemuatan berikutnya boleh menjalankan sendiri unit yang
-	// baru muncul. Sebelumnya tidak: adopsi berjalan di antara pemuatan pertama
-	// dan pemanggilan ini, dan unit yang dijalankan lebih awal adalah salinan
-	// kedua dari proses yang masih hidup.
+	// From this point on a subsequent load may start newly appeared units itself. Not
+	// before: adoption runs between the first load and this call, and a unit started any
+	// earlier is a second copy of a process that is still alive.
 	r.mu.Lock()
 	r.hidup = true
 	r.mu.Unlock()
@@ -427,9 +415,9 @@ func (r *Runner) startOne(ctx context.Context, p *Watcher) {
 		return
 	}
 	if u.Kind == unit.TipeOneshot {
-		// Build tetap dijalankan: unit oneshot boleh punya artefak seperti unit
-		// service, dan menundanya sampai nyala pertama berarti kegagalan build
-		// muncul berjam-jam sesudah manifestnya dipasang.
+		// The build still runs: a oneshot unit may have artefacts just like a service unit,
+		// and deferring it to the first firing means build failures surface hours after the
+		// manifest was installed.
 		if hasil, err := build.Build(ctx, r.akar, u, false); err != nil {
 			p.set(Mati, 0, "build failed: "+err.Error())
 			if l, ada := r.UnitLogs(u.Slug); ada {
@@ -454,38 +442,36 @@ func (r *Runner) startOne(ctx context.Context, p *Watcher) {
 		log.Printf("%s: build dijalankan", u.Slug)
 	}
 
-	// Dicatat sebelum spawn, dan untuk SETIAP unit. Sebelumnya jejak satu-satunya
-	// di stdout runner adalah baris "build dijalankan", yang tak muncul untuk unit
-	// tanpa langkah build — jadi unit yang paling sering dipertanyakan orang
-	// (dropin units.d) justru yang paling sedikit meninggalkan jejak.
+	// Recorded before the spawn, and for EVERY unit. Previously the only trace on the
+	// runner's stdout was the "build ran" line, which never appears for a unit with no build
+	// steps — so the units people question most often (units.d dropins) were precisely the
+	// ones leaving the least trace.
 	log.Printf("menjalankan %s", u.Slug)
 	p.Begin()
 }
 
-// mayRun menerapkan kaidah bawaan runner: unit yang ditemukan
-// DIJALANKAN, kecuali ada pihak lain yang masih berwenang menjalankannya.
+// mayRun applies the runner's default rule: a unit that is found IS RUN, unless some other
+// party still has authority to run it.
 //
-// Bawaannya sengaja "running", bukan "wait perintah". Paket sudah membawa
-// setup-nya sendiri di manifest; menuntut satu langkah manual sesudah tiap
-// install berarti daemon yang tak menyala dan tak ada yang tahu kenapa.
+// The default is deliberately "run", not "wait for a command". A package already carries its
+// own setup in its manifest; demanding one manual step after every install means daemons
+// that never come up and nobody knows why.
 //
-// Dua hal yang bisa menahannya, dan keduanya harus bisa dibedakan dari
-// "belum diputuskan":
+// Two things can hold it back, and both must be distinguishable from "not yet decided":
 //
-//  1. plist launchd untuk slug itu masih ada — launchd akan menjalankannya
-//     sendiri saat login berikutnya, dan dua proses berebut satu port tak
-//     menghasilkan galat, cuma daemon yang berperilaku aneh.
-//  2. operator sudah melepasnya lewat `kembalikan` (tercatat dikelola = 0).
+//  1. a launchd plist for that slug still exists — launchd will run it itself at the next
+//     login, and two processes fighting over one port produce no error, only a daemon
+//     behaving strangely.
+//  2. the operator has released it through `kembalikan` (recorded as managed = 0).
 func (r *Runner) mayRun(slug string) (bool, string) {
 	return MayRun(r.store, slug)
 }
 
-// MayRun dipakai DUA pihak dan harus menjawab sama untuk keduanya:
-// runner (apakah unit ini dinyalakan) dan laporan /units (apakah runner
-// berwenang atas unit ini). Kalau keduanya memakai jawaban yang berbeda,
-// `daemon:sync` akan mengira unit yang dijalankan runner masih bebas lalu
-// menulis plist untuknya — dan pada reload berikutnya runner melihat plist itu
-// lalu berhenti menjalankannya. Daemonnya mati, dan tak ada satu galat pun.
+// MayRun is used by TWO parties and has to answer the same for both: the runner (is this
+// unit started) and the /units report (does the runner have authority over this unit). Were
+// the two to use different answers, `daemon:sync` would think a unit the runner is running
+// is still free and write a plist for it — and on the next reload the runner sees that plist
+// and stops running it. The daemon dies, and there is not a single error.
 func MayRun(st *state.Store, slug string) (bool, string) {
 	kelola, tercatat, _ := st.ManagedRecorded(slug)
 	if tercatat && !kelola {
@@ -509,7 +495,7 @@ func (r *Runner) markNotRunning(p *Watcher) {
 	}
 }
 
-// StopAll menghentikan dalam urutan TERBALIK dari urutan start.
+// StopAll stops in the REVERSE of the start order.
 func (r *Runner) StopAll() {
 	r.mu.Lock()
 	temuan := r.temuan
@@ -535,14 +521,14 @@ func (r *Runner) StopAll() {
 	}
 	wg.Wait()
 
-	// Run scheduled tak punya goroutine pengawas, jadi p.Stop() di atas tak
-	// menyentuhnya. Menunggunya di sini adalah syarat dari janji "runner
-	// berhenti rapi = seluruh unitnya ikut berhenti": tanpa ini, proses induk
-	// keluar sementara run yang sedang running tetap hidup tanpa pengawas.
+	// A scheduled run has no watcher goroutine, so the p.Stop() above never touches it.
+	// Waiting for it here is what makes the promise "the runner stops cleanly = all its
+	// units stop with it" true: without this the parent process exits while a run in
+	// progress stays alive, unwatched.
 	r.penjadwal.WaitDone()
 }
 
-// --- operasi per unit ---
+// --- per-unit operations ---
 
 func (r *Runner) Watcher(slug string) (*Watcher, bool) {
 	r.mu.Lock()
@@ -606,20 +592,19 @@ func (r *Runner) Stop(slug string) error {
 	if err := r.store.SetDisabled(slug, true); err != nil {
 		return err
 	}
-	// Unit oneshot tak punya goroutine pengawas, jadi p.Stop() saja tak
-	// menghentikan apa pun padanya: yang harus dicabut adalah jadwalnya, dan
-	// run yang sedang berlangsung. Tanpa ini `stop` menjawab ok lalu unitnya
-	// tetap menyala tiap tick — dan tak ada satu galat pun yang menyertainya.
+	// A oneshot unit has no watcher goroutine, so p.Stop() alone stops nothing on it: what
+	// has to be withdrawn is its schedule and any run in progress. Without this `stop`
+	// answers ok and the unit keeps firing every tick — with not one error alongside it.
 	r.penjadwal.Release(slug)
 	p.Stop()
 	p.SetStatus(Disabled)
 	return nil
 }
 
-// Spawn memicu satu run unit oneshot di luar jadwalnya. Ia menolak unit yang
-// tidak scheduled alih-alih diam: unit service yang diminta "run" hampir pasti
-// salah ketik untuk "restart", dan menjalankan restart diam-diam atas nama
-// perintah lain adalah kejutan yang mahal.
+// Spawn triggers one run of a oneshot unit outside its schedule. It rejects a unit that is
+// not scheduled rather than staying quiet: a service unit asked to "run" is almost certainly
+// a typo for "restart", and silently performing a restart under another command's name is an
+// expensive surprise.
 func (r *Runner) Spawn(slug string) error {
 	if _, ada := r.Watcher(slug); !ada {
 		return fmt.Errorf("unit %q tak dikenal", slug)
@@ -630,9 +615,9 @@ func (r *Runner) Spawn(slug string) error {
 	return r.penjadwal.Now(slug)
 }
 
-// RunSummary adalah bentuk kawat satu baris riwayat. Waktunya detik-unix, sama
-// seperti sisa API — bukan RFC3339 — supaya pembaca di sisi lain tak perlu
-// mengurai dua format tanggal yang berbeda dari satu daemon yang sama.
+// RunSummary is the wire form of one history row. Its time is unix seconds, like the rest of
+// the API — not RFC3339 — so a reader on the other side need not parse two different date
+// formats coming from one and the same daemon.
 type RunSummary struct {
 	MulaiUnix   int64  `json:"mulai_unix"`
 	SelesaiUnix int64  `json:"selesai_unix,omitempty"`

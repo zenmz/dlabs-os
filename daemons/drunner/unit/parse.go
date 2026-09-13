@@ -16,16 +16,15 @@ import (
 	"time"
 )
 
-// Bawaan disamakan dengan perilaku plist launchd hari ini supaya migrate tidak
-// mengubah perilaku diam-diam:
+// The defaults match today's launchd plist behaviour so migrating changes nothing quietly:
 //
 //	restart on-failure  ≡ KeepAlive{Crashed:true, SuccessfulExit:false}
-//	stop TERM lalu KILL ≡ yang dilakukan launchd saat bootout
+//	stop TERM then KILL ≡ what launchd does on bootout
 //
-// Satu hal yang SENGAJA berbeda dan harus disadari: launchd memakai
-// ThrottleInterval 5 detik yang datar dan mencoba selamanya. Di sini jedanya
-// eksponensial 1s→60s DAN ada batas crash-loop, jadi unit yang rusak permanen
-// berhenti dicoba alih-alih merestart tanpa henti dalam senyap.
+// One thing is DELIBERATELY different and worth knowing: launchd uses a flat 5-second
+// ThrottleInterval and retries forever. Here the delay is exponential 1s→60s AND there is a
+// crash-loop limit, so a permanently broken unit stops being retried instead of restarting
+// endlessly in silence.
 const (
 	BawaanBackoffMin    = 1 * time.Second
 	BawaanBackoffMax    = 60 * time.Second
@@ -40,23 +39,22 @@ const (
 	BawaanSehatTenggat  = 5 * time.Second
 	BawaanSehatTenggang = 20 * time.Second
 
-	// Satu probe meleset bukan bukti daemon buntu: ia juga bentuk yang diambil
-	// mesin yang baru bangun tidur, koneksi pool yang jadi bangkai, dan proses
-	// yang menyalip bind port sesudah restart. Membunuh unit atas satu probe
-	// berarti daemon sehat mati tiap kali laptop ditutup.
+	// One missed probe is no proof a daemon is stuck: it is also the shape taken by a
+	// machine just waking from sleep, a pooled connection gone stale, and a process racing
+	// to bind its port after a restart. Killing a unit on one probe means healthy daemons
+	// die every time the laptop lid closes.
 	BawaanSehatAmbang = 3
 
 	BawaanLogUkuran int64 = 10 << 20
 	BawaanLogSimpan       = 3
 )
 
-// FromManifest menerjemahkan satu berkas manifest jadi nol atau lebih unit.
+// FromManifest turns one manifest file into zero or more units.
 //
-// Manifest yang tak bisa diurai TIDAK dilewati diam-diam — ia menghasilkan satu
-// unit bertanda rusak yang tetap muncul di daftar. Di PHP, manifest rusak
-// membuat daemonnya lenyap dari discovery, lalu plist-nya disapu sebagai yatim
-// pada sync berikutnya: satu koma yang salah ketik membongkar daemon yang
-// sehat, tanpa satu pun pesan.
+// A manifest that cannot be parsed is NOT skipped silently — it yields a single unit marked
+// broken that still appears in the list. In PHP a broken manifest made its daemon vanish
+// from discovery, and the next sync then swept its plist away as an orphan: one mistyped
+// comma dismantled a healthy daemon, without a single message.
 func FromManifest(akar, pathManifest string, asal Origin, isi []byte) []Unit {
 	folder := FallbackName(pathManifest, asal)
 
@@ -73,10 +71,10 @@ func FromManifest(akar, pathManifest string, asal Origin, isi []byte) []Unit {
 	var hasil []Unit
 
 	if blok, ada := mapFrom(m["daemon"]); ada {
-		// Slug blok tunggal datang dari manifest.slug, BUKAN daemon.name.
-		// `plugins/DMigrasi/daemon/dmigrasi/manifest.json` bernama "dmigrasid" tapi berslug
-		// "dmigrasi", dan seluruh artefak di mesin ini (plist, runtime dir)
-		// memakai slug itu.
+		// A single block's slug comes from manifest.slug, NOT daemon.name.
+		// `plugins/DMigrasi/daemon/dmigrasi/manifest.json` is named "dmigrasid" but has
+		// slug "dmigrasi", and every artefact on this machine (plist, runtime dir) uses
+		// that slug.
 		slug := textFrom(m["slug"])
 		if slug == "" {
 			slug = folder
@@ -99,7 +97,7 @@ func FromManifest(akar, pathManifest string, asal Origin, isi []byte) []Unit {
 			})
 			continue
 		}
-		// Entri array berslug dari `name`-nya sendiri, bukan dari slug paket.
+		// An array entry takes its slug from its own `name`, not the package's slug.
 		nama := textFrom(blok["name"])
 		if nama == "" {
 			hasil = append(hasil, Unit{
@@ -114,13 +112,13 @@ func FromManifest(akar, pathManifest string, asal Origin, isi []byte) []Unit {
 	return hasil
 }
 
-// FallbackName adalah slug yang dipakai kalau manifest tak menyebutkan slug-nya
-// sendiri — termasuk saat manifestnya rusak dan tak ada yang bisa dibaca darinya.
+// FallbackName is the slug used when a manifest names no slug of its own — including when
+// the manifest is broken and nothing can be read from it.
 //
-// Untuk manifest paket, itu nama folder induk (persis seperti PHP). Untuk dropin
-// di units.d, folder induknya SELALU "units.d", jadi memakainya membuat setiap
-// dropin rusak bernama sama — dan dua di antaranya akan dilaporkan sebagai
-// bentrokan slug yang tak pernah ada.
+// For a package manifest that is the parent folder's name (exactly as in PHP). For a dropin
+// in units.d the parent folder is ALWAYS "units.d", so using it would give every broken
+// dropin the same name — and two of them would then be reported as a slug collision that
+// never existed.
 func FallbackName(pathManifest string, asal Origin) string {
 	if asal == AsalRepo || asal == AsalRuntime {
 		nama := filepath.Base(pathManifest)
@@ -153,11 +151,11 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 	var salah []string
 	tolak := func(f string, a ...any) { salah = append(salah, fmt.Sprintf(f, a...)) }
 
-	// --- port & socket dibaca LEBIH DULU: keduanya jadi token bagi field lain ---
+	// --- port & socket are read FIRST: both become tokens for the other fields ---
 	//
-	// Urutannya mengikat. Dibaca sesudah program/health, {PORT} dan {SOCKET} di
-	// sana tak akan pernah tergantikan dan argv-nya berangkat apa adanya — sebuah
-	// daemon yang failed menyala dengan argumen yang tak masuk akal.
+	// The order binds. Read after program/health, the {PORT} and {SOCKET} in those would
+	// never be substituted and the argv would depart verbatim — a daemon failing to start
+	// with arguments that make no sense.
 	readCount(b, "port", 1, &u.Port, tolak)
 	if u.Port > 65535 {
 		tolak("port %d di luar jangkauan (1-65535)", u.Port)
@@ -171,7 +169,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 		tok["{SOCKET}"] = u.Socket
 	}
 
-	// --- field yang disubstitusi token (lima, persis seperti PHP) ---
+	// --- the token-substituted fields (five, exactly as in PHP) ---
 
 	for _, c := range textList(b["build"]) {
 		u.Build = append(u.Build, substitute(c, tok))
@@ -185,22 +183,21 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 	if s := textFrom(b["cwd"]); s != "" {
 		u.Cwd = substitute(s, tok)
 	} else if asal == AsalRepo || asal == AsalRuntime {
-		// Dropin units.d menjalankan perintah yang sudah terpasang di mesin
-		// (php artisan queue:work, reverb) dan tak punya daemons/{slug}/.
-		// Membawakan cwd ke sana berarti spawn yang failed chdir — proses yang
-		// tak pernah menyala, dengan galat yang menyebut folder yang memang tak
-		// seharusnya ada.
+		// A units.d dropin runs commands already installed on the machine (php artisan
+		// queue:work, reverb) and has no daemons/{slug}/. Pointing cwd there means a spawn
+		// that fails to chdir — a process that never starts, with an error naming a folder
+		// that was never supposed to exist.
 		u.Cwd = akar
 	} else {
-		// Untuk unit paket, bawaannya HARUS source daemonnya: itu yang dipakai
-		// DaemonManager PHP, dan kesetaraan keduanya ditegakkan
+		// For a package unit the default MUST be its daemon source: that is what the PHP
+		// DaemonManager uses, and the equivalence of the two is enforced by
 		// fixture/setara-plist-proof.sh.
 		u.Cwd = DaemonSource(akar, pathManifest, slug)
 	}
 	u.Env["PATH"] = RuntimePath
 	if env, ok := mapFrom(b["env"]); ok {
 		for k, v := range env {
-			// Key TIDAK disubstitusi — hanya value. Sama seperti PHP.
+			// Keys are NOT substituted — only values. Same as PHP.
 			u.Env[k] = substitute(textFrom(v), tok)
 		}
 	}
@@ -209,7 +206,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 		tolak("field \"program\" kosong — tak ada yang bisa dijalankan")
 	}
 
-	// --- field baru DRunner ---
+	// --- fields new to DRunner ---
 
 	if s := textFrom(b["type"]); s != "" {
 		switch Kind(s) {
@@ -318,11 +315,10 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 	return u
 }
 
-// readHealth menerima DUA bentuk: string URL (bentuk yang sudah dipakai enam
-// manifest hari ini) dan objek. Bentuk lama tak pernah dibaca siapa pun sampai
-// sekarang, jadi menerjemahkannya jadi health check http adalah pengaktifan —
-// dan itu disengaja: field yang ditulis orang tapi tak dikonsumsi siapa pun
-// adalah janji yang tak pernah ditepati.
+// readHealth accepts TWO shapes: a URL string (the shape six manifests already use today)
+// and an object. The old shape had never been read by anyone until now, so turning it into
+// an http health check is an activation — and that is deliberate: a field people write but
+// nobody consumes is a promise never kept.
 func readHealth(v any, tok map[string]string, tolak func(string, ...any)) *Health {
 	if v == nil {
 		return nil
@@ -396,13 +392,13 @@ func readHealth(v any, tok map[string]string, tolak func(string, ...any)) *Healt
 	return s
 }
 
-// Fingerprint adalah hash unit TERNORMALISASI: hanya hal-hal yang mengharuskan proses
-// dijalankan ulang kalau berubah — argv, cwd, env. Kebijakan restart, health,
-// dan rotasi log SENGAJA di luar: mengubahnya berlaku pada putaran berikutnya
-// tanpa perlu memutus proses yang sedang sehat.
+// Fingerprint is a NORMALISED hash of the unit: only the things that require the process to
+// be rerun when they change — argv, cwd, env. Restart policy, health and log rotation are
+// DELIBERATELY outside it: changing those takes effect on the next round without having to
+// interrupt a process that is currently healthy.
 //
-// Bukan mtime manifest: menyunting deskripsi atau menambah spasi tak boleh
-// merestart tujuh daemon.
+// Not the manifest's mtime: editing a description or adding whitespace must not restart
+// seven daemons.
 func (u Unit) Fingerprint() string {
 	h := sha256.New()
 	for _, a := range u.Program {
@@ -420,7 +416,7 @@ func (u Unit) Fingerprint() string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// --- pembantu pembacaan JSON longgar ---
+// --- helpers for lenient JSON reading ---
 
 func mapFrom(v any) (map[string]any, bool) {
 	m, ok := v.(map[string]any)
@@ -477,9 +473,9 @@ func readDuration(m map[string]any, kunci string, ke *time.Duration, tolak func(
 	*ke = d
 }
 
-// readCount membaca bilangan rounded >= min. Pecahan ditolak alih-alih
-// dibulatkan: "failures": 2.5 adalah salah tulis, dan membulatkannya diam-diam
-// menghasilkan ambang yang tak pernah dimaksudkan siapa pun.
+// readCount reads a whole number >= min. Fractions are rejected rather than rounded:
+// "failures": 2.5 is a typo, and rounding it quietly yields a threshold nobody ever
+// intended.
 func readCount(m map[string]any, kunci string, min int, ke *int, tolak func(string, ...any)) {
 	v, ada := m[kunci]
 	if !ada {

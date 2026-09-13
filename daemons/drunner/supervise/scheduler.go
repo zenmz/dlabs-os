@@ -11,36 +11,34 @@ import (
 	"drunnerd/schedule"
 )
 
-// SchedulerTick adalah granularitas penjadwal. Ia juga batas bawah
-// schedule.every — jadwal yang lebih rapat dari satu detik ditolak parser
-// alih-alih dijalankan sesukanya lalu dikira berlaku.
+// SchedulerTick is the scheduler's granularity. It is also the lower bound for
+// schedule.every — a schedule tighter than one second is rejected by the parser rather than
+// run approximately and believed.
 const SchedulerTick = time.Second
 
-// Scheduler menjalankan unit oneshot menurut jadwalnya.
+// Scheduler runs oneshot units according to their schedule.
 //
-// KENAPA TERPISAH DARI Watcher. Unit service diawasi terus-menerus: ia punya
-// backoff, health, dan penghitung crash-loop. Unit oneshot tidak punya satu pun
-// dari itu — yang dipunyainya cuma "kapan berikutnya" dan "apa yang terjadi
-// terakhir kali". Menjejalkan keduanya ke satu loop berarti kebijakan restart
-// diam-diam berlaku pada run scheduled, dan unit yang keluar dengan kode 1
-// akan diulang backoff alih-alih menunggu jadwal berikutnya.
+// WHY SEPARATE FROM Watcher. A service unit is supervised continuously: it has backoff,
+// health, and a crash-loop counter. A oneshot unit has none of those — all it has is "when
+// is the next one" and "what happened last time". Forcing both into one loop means the
+// restart policy quietly applies to scheduled runs, and a unit exiting with code 1 gets
+// retried through backoff instead of waiting for its next schedule.
 //
-// Keputusan "apakah tick ini menyala" TIDAK ada di sini. Ia di schedule.Due,
-// sebagai fungsi murni, karena kasus terpentingnya — mesin yang tidur semalam —
-// tak bisa ditimbulkan skrip mana pun di mesin ini.
+// The decision "does this tick fire" is NOT here. It lives in schedule.Due as a pure
+// function, because its most important case — a machine asleep overnight — cannot be
+// produced by any script on this machine.
 type Scheduler struct {
 	mu     sync.Mutex
 	daftar map[string]*scheduled
 
-	// wg menghitung run yang sedang berlangsung, supaya penghentian runner bisa
-	// MENUNGGU keduanya benar-benar mati. Tanpa itu, proses induk keluar sambil
-	// meninggalkan run yang masih hidup — daemon yatim yang tak terawasi
-	// siapa pun, dan tak ada yang mencatat bahwa ia ditinggalkan.
+	// wg counts the runs in progress so stopping the runner can WAIT for them to actually
+	// die. Without it the parent process exits leaving a live run behind — an orphaned
+	// daemon nobody supervises, with nothing recording that it was abandoned.
 	wg sync.WaitGroup
 
-	// akar adalah ctx seumur runner. Run diturunkan darinya, bukan dari ctx
-	// pemanggil: `POST /units/x/run` yang client-nya memutus koneksi tak boleh
-	// membunuh run yang sudah dimulai.
+	// akar is a ctx that lives as long as the runner. Runs derive from it rather than from
+	// the caller's ctx: a `POST /units/x/run` whose client drops the connection must not
+	// kill a run that has already begun.
 	akar context.Context
 }
 
@@ -49,9 +47,9 @@ type scheduled struct {
 	j    schedule.Schedule
 	next time.Time
 
-	running int                        // run yang sedang berlangsung
-	antre   bool                       // satu tick tertahan menunggu run selesai
-	batal   map[int]context.CancelFunc // per nomor run
+	running int                        // runs in progress
+	antre   bool                       // one tick held back waiting for a run to finish
+	batal   map[int]context.CancelFunc // per run number
 	nomor   int
 	sedang  sync.Mutex
 }
@@ -60,18 +58,18 @@ func NewScheduler(akar context.Context) *Scheduler {
 	return &Scheduler{daftar: map[string]*scheduled{}, akar: akar}
 }
 
-// Register memasukkan unit ke jadwal. Nyala pertamanya dihitung dari SEKARANG,
-// jadi runner yang menyala ulang tidak memicu gelombang run — dan runner
-// direstart tiap kali binernya dibangun ulang, jadi ini bukan kasus langka.
+// Register puts a unit on the schedule. Its first firing is computed from NOW, so a runner
+// coming back up triggers no wave of runs — and the runner is restarted every time its
+// binary is rebuilt, so this is not a rare case.
 func (s *Scheduler) Register(p *Watcher, j schedule.Schedule) {
 	slug := p.Unit().Slug
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Unit yang sudah terdaftar dengan jadwal yang sama mempertahankan nyala
-	// berikutnya. Menyetel ulang tiap pemindaian membuat unit berjadwal jarang
-	// tak pernah menyala sama sekali: tiap lima detik jadwalnya didorong maju.
+	// A unit already registered with the same schedule keeps its next firing. Resetting it
+	// on every scan means an infrequently scheduled unit never fires at all: every five
+	// seconds its schedule gets pushed forward.
 	if lama, ada := s.daftar[slug]; ada && lama.j.String() == j.String() {
 		return
 	}
@@ -81,8 +79,8 @@ func (s *Scheduler) Register(p *Watcher, j schedule.Schedule) {
 	p.setSchedule(t.next)
 }
 
-// Release mengeluarkan unit dari jadwal dan membatalkan run yang sedang running.
-// Dipanggil saat unit dihentikan operator, lenyap dari manifest, atau berubah.
+// Release takes a unit off the schedule and cancels any run in progress. Called when the
+// operator stops a unit, when it vanishes from the manifests, or when it changes.
 func (s *Scheduler) Release(slug string) {
 	s.mu.Lock()
 	t, ada := s.daftar[slug]
@@ -101,9 +99,8 @@ func (s *Scheduler) Release(slug string) {
 	}
 }
 
-// WaitDone menunggu seluruh run yang sedang berlangsung berakhir. Ia
-// TIDAK membatalkan apa pun sendiri — yang membatalkan adalah ctx akar yang
-// sudah lebih dulu ditutup pemanggilnya.
+// WaitDone waits for every run in progress to end. It cancels nothing itself — what
+// cancels is the root ctx, already closed by its caller beforehand.
 func (s *Scheduler) WaitDone() { s.wg.Wait() }
 
 func (s *Scheduler) Registered(slug string) bool {
@@ -113,8 +110,8 @@ func (s *Scheduler) Registered(slug string) bool {
 	return ada
 }
 
-// Running menyalakan loop penjadwal. Berhenti saat ctx dibatalkan; run yang
-// sedang berlangsung ikut dibatalkan karena ctx-nya diturunkan dari sini.
+// Running starts the scheduler loop. It stops when ctx is cancelled; runs in progress are
+// cancelled with it because their ctx derives from here.
 func (s *Scheduler) Running(ctx context.Context) {
 	tick := time.NewTicker(SchedulerTick)
 	defer tick.Stop()
@@ -149,10 +146,10 @@ func (s *Scheduler) oneTick(sekarang time.Time) {
 	}
 }
 
-// Now menjalankan unit di luar jadwalnya. Ia SENGAJA tidak menggeser nyala
-// berikutnya: "jalankan sekarang" adalah pertanyaan tentang saat ini, bukan
-// perintah untuk menjadwalkan ulang — dan jadwal yang bergeser tiap kali
-// seseorang menekan tombol tak pernah lagi jatuh di clock yang diminta manifest.
+// Now runs a unit outside its schedule. It DELIBERATELY does not move the next firing:
+// "run now" is a question about this moment, not an instruction to reschedule — and a
+// schedule that shifts every time someone presses a button never again lands at the time the
+// manifest asked for.
 func (s *Scheduler) Now(slug string) error {
 	s.mu.Lock()
 	t, ada := s.daftar[slug]
@@ -174,10 +171,9 @@ func (s *Scheduler) trigger(t *scheduled, sebab string) {
 			t.p.record(logbook.Keluar, "drunner: run dilewati — yang sebelumnya masih running (overlap=skip)")
 			return
 		case schedule.OverlapAntre:
-			// Antrean berhenti di satu. Antrean tak berbatas adalah kebocoran
-			// memori yang menyamar jadi fitur: unit yang tiap run-nya lebih
-			// lama dari jadwalnya akan menumpuk selamanya, dan yang menumpuk
-			// itu tak pernah bisa habis. Yang dibuang DILAPORKAN.
+			// The queue stops at one. An unbounded queue is a memory leak disguised as a
+			// feature: a unit whose every run outlasts its schedule piles up forever, and
+			// what piles up can never drain. What is dropped IS REPORTED.
 			if t.antre {
 				t.sedang.Unlock()
 				t.p.record(logbook.Keluar, "drunner: run dibuang — satu sudah mengantre (overlap=queue)")
@@ -213,9 +209,8 @@ func (s *Scheduler) runOne(ctx context.Context, t *scheduled, nomor int, sebab s
 		t.antre = false
 		t.sedang.Unlock()
 
-		// trigger (yang menaikkan wg) dipanggil SEBELUM Done, supaya penghitungnya
-		// tak pernah menyentuh nol di sela antara run yang selesai dan run
-		// antrean yang menggantikannya.
+		// trigger (which raises wg) is called BEFORE Done, so the counter never touches zero
+		// in the gap between a finished run and the queued run replacing it.
 		if ulang && s.akar.Err() == nil {
 			s.trigger(t, "antrean")
 		}
@@ -227,7 +222,7 @@ func (s *Scheduler) runOne(ctx context.Context, t *scheduled, nomor int, sebab s
 	t.p.runOnce(ctx, t.j.Tenggat, sebab)
 }
 
-// --- sisi Watcher ---
+// --- the Watcher side ---
 
 func (p *Watcher) setSchedule(next time.Time) {
 	p.mu.Lock()
@@ -244,13 +239,12 @@ func (p *Watcher) record(al logbook.Stream, pesan string) {
 	}
 }
 
-// runOnce menjalankan unit tepat satu kali dan menunggunya selesai.
+// runOnce runs a unit exactly once and waits for it to finish.
 //
-// Ia memakai ulang launch/wait — jadi log, process group, dan catatan
-// riwayat berperilaku persis sama dengan unit service — tapi TIDAK memakai
-// loop restart, backoff, health, maupun penghitung crash-loop. Run yang failed
-// menunggu jadwal berikutnya; itulah bedanya oneshot dari service, dan
-// menjalankannya lewat loop yang sama akan menghapus beda itu diam-diam.
+// It reuses launch/wait — so logs, process groups and history records behave exactly as they
+// do for a service unit — but uses NO restart loop, no backoff, no health, and no crash-loop
+// counter. A failed run waits for its next schedule; that is what separates a oneshot from a
+// service, and driving it through the same loop would erase the difference quietly.
 func (p *Watcher) runOnce(induk context.Context, tenggat time.Duration, sebab string) {
 	ctx, batal := context.WithTimeout(induk, tenggat)
 	defer batal()
@@ -275,9 +269,9 @@ func (p *Watcher) runOnce(induk context.Context, tenggat time.Duration, sebab st
 	kode, signalFor := p.wait(ctx, pid, cmd)
 
 	catatan := ""
-	// Tenggat dinilai dari ctx INDUK yang masih hidup: kalau yang batal cuma
-	// ctx run, sebabnya tenggat; kalau induknya juga batal, runner-nya yang
-	// berhenti dan itu bukan kesalahan unitnya.
+	// The timeout is judged against the PARENT ctx still being alive: if only the run's ctx
+	// was cancelled the cause was the timeout; if the parent was cancelled too, the runner
+	// is stopping and that is no fault of the unit's.
 	if ctx.Err() != nil && induk.Err() == nil {
 		catatan = fmt.Sprintf("tenggat %s terlampaui — dihentikan", tenggat)
 		p.record(logbook.Galat, "drunner: "+catatan)
@@ -302,8 +296,8 @@ func (p *Watcher) storeResult(mulai time.Time, kode int, signalFor, catatan stri
 		Sinyal:      signalFor,
 		Sebab:       catatan,
 	}
-	// Status kembali ke scheduled, BUKAN mati. "mati" untuk unit oneshot
-	// terbaca seperti kegagalan, padahal selesai adalah keadaan normalnya.
+	// The status returns to scheduled, NOT dead. "dead" on a oneshot unit reads like a
+	// failure, when having finished is its normal state.
 	if p.status == Running {
 		p.status = Terjadwal
 	}
