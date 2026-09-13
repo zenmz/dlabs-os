@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"strings"
 
-	"drunnerd/temu"
-	"drunnerd/urut"
+	"drunnerd/discovery"
+	"drunnerd/ordering"
 )
 
-var polaPort = regexp.MustCompile(`:(\d{2,5})\b`)
+var portPattern = regexp.MustCompile(`:(\d{2,5})\b`)
 
 // cmdDoctor memeriksa manifest tanpa menjalankan apa pun.
 //
@@ -21,36 +21,36 @@ var polaPort = regexp.MustCompile(`:(\d{2,5})\b`)
 // "apakah yang tertulis masuk akal", bukan "apakah yang berjalan sehat".
 func cmdDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
-	u := flagUmum(fs)
+	u := commonFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
-	akar, _, err := u.selesaikan()
+	akar, _, err := u.resolve()
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 
-	hasil, err := temu.Temukan(akar)
+	hasil, err := discovery.Discover(akar)
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 
 	masalah := 0
 	fmt.Printf("akar   : %s\n", akar)
 	fmt.Printf("unit   : %d ditemukan (%d sah, %d rusak)\n\n",
-		len(hasil.Unit), len(hasil.Sah()), len(hasil.Rusak()))
+		len(hasil.Unit), len(hasil.Valid()), len(hasil.Broken()))
 
-	if r := hasil.Rusak(); len(r) > 0 {
+	if r := hasil.Broken(); len(r) > 0 {
 		fmt.Println("UNIT RUSAK — tidak akan dijalankan:")
 		for _, x := range r {
-			fmt.Printf("  %-16s %s\n", x.Slug, x.Rusak)
+			fmt.Printf("  %-16s %s\n", x.Slug, x.Broken)
 			fmt.Printf("  %-16s %s\n", "", x.PathManifest)
 			masalah++
 		}
 		fmt.Println()
 	}
 
-	if _, hilang, err := urut.Urutan(hasil.Sah()); err != nil {
+	if _, hilang, err := ordering.Order(hasil.Valid()); err != nil {
 		fmt.Printf("LINGKARAN requires: %v\n\n", err)
 		masalah++
 	} else if len(hilang) > 0 {
@@ -75,7 +75,7 @@ func cmdDoctor(args []string) int {
 	// dipakai di argv, deklarasi itu juga yang benar-benar menjalankan daemonnya.
 	pemilik := map[string][]string{}
 	tebakan := map[string]bool{}
-	for _, x := range hasil.Sah() {
+	for _, x := range hasil.Valid() {
 		if x.Port > 0 {
 			p := strconv.Itoa(x.Port)
 			pemilik[p] = append(pemilik[p], x.Slug)
@@ -85,7 +85,7 @@ func cmdDoctor(args []string) int {
 			if !strings.Contains(a, ":") {
 				continue
 			}
-			for _, m := range polaPort.FindAllStringSubmatch(a, -1) {
+			for _, m := range portPattern.FindAllStringSubmatch(a, -1) {
 				pemilik[m[1]] = append(pemilik[m[1]], x.Slug)
 				tebakan[m[1]] = true
 			}
@@ -93,7 +93,7 @@ func cmdDoctor(args []string) int {
 	}
 	var bentrok []string
 	for port, daftar := range pemilik {
-		uniq := unikkan(daftar)
+		uniq := dedupe(daftar)
 		if len(uniq) > 1 {
 			tanda := ""
 			if tebakan[port] {
@@ -116,14 +116,14 @@ func cmdDoctor(args []string) int {
 	// Socket dibaca hanya dari deklarasi. Menebaknya dari argv berarti menyapu
 	// tiap path yang berakhiran .sock, termasuk yang cuma dibaca, bukan dibuka.
 	pemilikSock := map[string][]string{}
-	for _, x := range hasil.Sah() {
+	for _, x := range hasil.Valid() {
 		if x.Socket != "" {
 			pemilikSock[x.Socket] = append(pemilikSock[x.Socket], x.Slug)
 		}
 	}
 	var bentrokSock []string
 	for sock, daftar := range pemilikSock {
-		if uniq := unikkan(daftar); len(uniq) > 1 {
+		if uniq := dedupe(daftar); len(uniq) > 1 {
 			bentrokSock = append(bentrokSock, fmt.Sprintf("  %s: %s", sock, strings.Join(uniq, ", ")))
 		}
 	}
@@ -147,7 +147,7 @@ func cmdDoctor(args []string) int {
 	return exitError
 }
 
-func unikkan(s []string) []string {
+func dedupe(s []string) []string {
 	lihat := map[string]bool{}
 	var out []string
 	for _, v := range s {

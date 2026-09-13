@@ -12,7 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"drunnerd/awasi"
+	"drunnerd/supervise"
 	"drunnerd/unit"
 )
 
@@ -25,7 +25,7 @@ const (
 	exitKunciAda = 3
 )
 
-var subAktif = "drunnerd"
+var activeSubs = "drunnerd"
 
 func main() { os.Exit(run(os.Args[1:])) }
 
@@ -35,7 +35,7 @@ func run(args []string) int {
 		return exitUsage
 	}
 	sub, sisa := args[0], args[1:]
-	subAktif = sub
+	activeSubs = sub
 
 	switch sub {
 	case "serve":
@@ -43,19 +43,19 @@ func run(args []string) int {
 	case "status":
 		return cmdStatus(sisa)
 	case "start", "stop", "restart", "run":
-		return cmdAksi(sub, sisa)
+		return cmdAction(sub, sisa)
 	case "logs":
 		return cmdLogs(sisa)
 	case "riwayat":
-		return cmdRiwayat(sisa)
+		return cmdHistory(sisa)
 	case "reload":
 		return cmdReload(sisa)
 	case "doctor":
 		return cmdDoctor(sisa)
 	case "ambil-alih":
-		return cmdAmbilAlih(sisa)
+		return cmdTakeOver(sisa)
 	case "kembalikan":
-		return cmdKembalikan(sisa)
+		return cmdHandBack(sisa)
 	case "version", "-version", "--version":
 		fmt.Printf("drunnerd %s\n", version)
 		return exitOK
@@ -69,40 +69,40 @@ func run(args []string) int {
 	}
 }
 
-func gagal(f string, a ...any) int {
-	fmt.Fprintf(os.Stderr, "drunnerd %s: %s\n", subAktif, fmt.Sprintf(f, a...))
+func failed(f string, a ...any) int {
+	fmt.Fprintf(os.Stderr, "drunnerd %s: %s\n", activeSubs, fmt.Sprintf(f, a...))
 	return exitError
 }
 
 // --- flag yang dipakai bersama ---
 
-type umum struct {
+type common struct {
 	akar       *string
 	runtimeDir *string
 	dirPlist   *string
 	alamat     *string
 }
 
-func flagUmum(fs *flag.FlagSet) *umum {
+func commonFlags(fs *flag.FlagSet) *common {
 	akarBawaan := os.Getenv("DRUNNER_ROOT")
 	if akarBawaan == "" {
 		if exe, err := os.Executable(); err == nil {
-			if a, ok := unit.AkarRepo(filepath.Dir(exe)); ok {
+			if a, ok := unit.RepoRoot(filepath.Dir(exe)); ok {
 				akarBawaan = a
 			}
 		}
 	}
 	if akarBawaan == "" {
 		if wd, err := os.Getwd(); err == nil {
-			if a, ok := unit.AkarRepo(wd); ok {
+			if a, ok := unit.RepoRoot(wd); ok {
 				akarBawaan = a
 			}
 		}
 	}
 
-	u := &umum{
+	u := &common{
 		akar: fs.String("root", akarBawaan, "akar repo (tempat artisan & daemons/ berada)"),
-		alamat: fs.String("addr", bawaanEnv("DRUNNER_ADDR", "127.0.0.1:3034"),
+		alamat: fs.String("addr", defaultEnv("DRUNNER_ADDR", "127.0.0.1:3034"),
 			"alamat HTTP runner"),
 	}
 	u.runtimeDir = fs.String("runtime-dir", os.Getenv("DRUNNER_RUNTIME_DIR"),
@@ -115,7 +115,7 @@ func flagUmum(fs *flag.FlagSet) *umum {
 	return u
 }
 
-func (u *umum) selesaikan() (akar, runtimeDir string, err error) {
+func (u *common) resolve() (akar, runtimeDir string, err error) {
 	akar = *u.akar
 	if akar == "" {
 		return "", "", fmt.Errorf("akar repo tak ditemukan — sebutkan dengan --root")
@@ -128,12 +128,12 @@ func (u *umum) selesaikan() (akar, runtimeDir string, err error) {
 		runtimeDir = filepath.Join(akar, "storage", "daemons", "drunner")
 	}
 	if u.dirPlist != nil && *u.dirPlist != "" {
-		awasi.DirLaunchAgents = *u.dirPlist
+		supervise.LaunchAgentsDir = *u.dirPlist
 	}
 	return akar, runtimeDir, nil
 }
 
-func bawaanEnv(kunci, bawaan string) string {
+func defaultEnv(kunci, bawaan string) string {
 	if v := os.Getenv(kunci); v != "" {
 		return v
 	}
@@ -147,7 +147,7 @@ Pemakaian:
   drunnerd <subcommand> [flag]
 
 Subcommand:
-  serve         Jalankan runner: temukan unit, jalankan dan awasi, pindai
+  serve         Spawn runner: temukan unit, jalankan dan awasi, pindai
                 manifest secara berkala, sajikan HTTP + SSE. Hanya SATU instans
                 yang boleh berjalan; yang kedua keluar dengan kode 3, tidak
                 menunggu.
@@ -159,16 +159,16 @@ Subcommand:
   start|stop|restart <unit>
                 Ubah keadaan satu unit lewat runner yang sedang berjalan.
 
-  run <unit>    Jalankan unit oneshot sekarang, di luar jadwalnya. Jadwal
+  run <unit>    Spawn unit oneshot sekarang, di luar jadwalnya. Schedule
                 berikutnya TIDAK bergeser karenanya.
 
   logs <unit>   Tarik baris terakhir log unit.
   riwayat <unit>
-                Riwayat penjalanan unit: mulai, durasi, exit code, sebab.
-  reload        Temukan ulang manifest sekarang juga, tanpa menunggu pemindai
+                History penjalanan unit: mulai, durasi, exit code, sebab.
+  reload        Discover ulang manifest sekarang juga, tanpa menunggu pemindai
                 berkala. Unit yang sidiknya tak berubah TIDAK direstart.
 
-  doctor        Periksa manifest tanpa menjalankan apa pun: unit rusak, slug
+  doctor        Check manifest tanpa menjalankan apa pun: unit rusak, slug
                 bentrok, requires yang menunjuk unit tak dikenal, lingkaran
                 requires, serta tabrakan port dan socket.
 
@@ -179,12 +179,12 @@ Subcommand:
                 Kebalikannya. Plist-nya dipulihkan dengan:
                 php artisan daemon:sync --slug=<unit>
 
-Flag umum:
+Flag common:
   --root         akar repo (bawaan: diturunkan dari path executable)
   --runtime-dir  state & token (bawaan: {ROOT}/storage/daemons/drunner)
   --addr         alamat HTTP runner (bawaan: 127.0.0.1:3034)
   --jeda-pindai  selang pemindaian manifest (bawaan: 5s; 0 mematikannya)
 
-Jalankan "drunnerd <subcommand> -h" untuk flag masing-masing.
+Spawn "drunnerd <subcommand> -h" untuk flag masing-masing.
 `)
 }

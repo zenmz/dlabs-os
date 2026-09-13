@@ -8,32 +8,32 @@
 package unit
 
 import (
-	"drunnerd/jadwal"
+	"drunnerd/schedule"
 
 	"fmt"
 	"syscall"
 	"time"
 )
 
-// Asal menyatakan dari mana sebuah unit ditemukan. Dipakai untuk pelaporan;
+// Origin menyatakan dari mana sebuah unit ditemukan. Dipakai untuk pelaporan;
 // TIDAK dipakai untuk memutuskan perilaku apa pun — DaemonManager PHP juga
 // tak pernah membaca `kind`, dan "core tak bisa dicopot" di sana adalah sifat
 // emergen dari lokasi glob, bukan aturan kode.
-type Asal string
+type Origin string
 
 const (
-	AsalCore    Asal = "core"    // daemons/*/manifest.json
-	AsalPlugin  Asal = "plugin"  // plugins/*/manifest.json
-	AsalWidget  Asal = "widget"  // widgets/*/manifest.json
-	AsalRepo    Asal = "repo"    // daemons/drunner/units.d/*.json
-	AsalRuntime Asal = "runtime" // storage/daemons/drunner/units.d/*.json
+	AsalCore    Origin = "core"    // daemons/*/manifest.json
+	AsalPlugin  Origin = "plugin"  // plugins/*/manifest.json
+	AsalWidget  Origin = "widget"  // widgets/*/manifest.json
+	AsalRepo    Origin = "repo"    // daemons/drunner/units.d/*.json
+	AsalRuntime Origin = "runtime" // storage/daemons/drunner/units.d/*.json
 )
 
-type Tipe string
+type Kind string
 
 const (
-	TipeService Tipe = "service"
-	TipeOneshot Tipe = "oneshot" // dijalankan menurut schedule, bukan diawasi terus-menerus
+	TipeService Kind = "service"
+	TipeOneshot Kind = "oneshot" // dijalankan menurut schedule, bukan diawasi terus-menerus
 )
 
 type Restart string
@@ -50,10 +50,10 @@ type Backoff struct {
 	Faktor float64
 }
 
-// Jeda mengembalikan lama tunggu sebelum percobaan ke-n (n dimulai dari 0 untuk
+// Delay mengembalikan lama wait sebelum percobaan ke-n (n dimulai dari 0 untuk
 // restart pertama). Dipisah jadi fungsi murni supaya ada ujinya — aritmetika
 // yang hidup di dalam loop supervisor tak pernah bisa dibuktikan sendirian.
-func (b Backoff) Jeda(percobaan int) time.Duration {
+func (b Backoff) Delay(percobaan int) time.Duration {
 	if percobaan < 0 {
 		percobaan = 0
 	}
@@ -75,31 +75,31 @@ type CrashLoop struct {
 	Jendela time.Duration // dalam berapa lama
 }
 
-type JenisSehat string
+type HealthKind string
 
 const (
-	SehatHTTP JenisSehat = "http"
-	SehatTCP  JenisSehat = "tcp"
-	SehatUnix JenisSehat = "unix"
-	SehatExec JenisSehat = "exec"
+	SehatHTTP HealthKind = "http"
+	SehatTCP  HealthKind = "tcp"
+	SehatUnix HealthKind = "unix"
+	SehatExec HealthKind = "exec"
 )
 
-type SaatGagal string
+type OnFailure string
 
 const (
-	GagalRestart SaatGagal = "restart"
-	GagalLapor   SaatGagal = "report"
+	GagalRestart OnFailure = "restart"
+	GagalLapor   OnFailure = "report"
 )
 
-type Sehat struct {
-	Jenis     JenisSehat
+type Health struct {
+	Jenis     HealthKind
 	URL       string   // http
 	Alamat    string   // tcp host:port / unix path
 	Perintah  []string // exec
 	Interval  time.Duration
 	Tenggat   time.Duration
 	Tenggang  time.Duration // grace: sejak proses menyala, kegagalan diabaikan
-	SaatGagal SaatGagal
+	OnFailure OnFailure
 	Ambang    int // berapa kegagalan BERTURUT-TURUT sebelum ditindak
 }
 
@@ -112,7 +112,7 @@ type Log struct {
 // token dan sudah bernilai bawaan — pembacanya tak perlu tahu bentuk manifest.
 type Unit struct {
 	Slug         string
-	Asal         Asal
+	Origin         Origin
 	PathManifest string
 
 	Nama    string // daemon.name — informatif saja; slug TIDAK berasal dari sini
@@ -130,12 +130,12 @@ type Unit struct {
 	// keduanya tersedia sebagai token {PORT}/{SOCKET} sehingga satu nilai bisa
 	// dipakai ulang di program, env, dan health tanpa ditulis berkali-kali.
 	//
-	// Keduanya di luar Sidik(): mengubahnya tanpa memakainya di argv tidak
+	// Keduanya di luar Fingerprint(): mengubahnya tanpa memakainya di argv tidak
 	// mengubah proses, jadi tak ada yang perlu direstart.
 	Port   int
 	Socket string
 
-	Tipe        Tipe
+	Kind        Kind
 	Aktif       bool
 	Restart     Restart
 	Backoff     Backoff
@@ -143,25 +143,25 @@ type Unit struct {
 	Butuh       []string
 	SinyalStop  syscall.Signal
 	TenggatStop time.Duration
-	Sehat       *Sehat
+	Health       *Health
 	Log         Log
 
-	// Jadwal hanya terisi untuk TipeOneshot, dan sebaliknya: unit oneshot
-	// tanpa jadwal ditolak. Ia di luar Sidik() — mengubah jadwal tak mengubah
+	// Schedule hanya terisi untuk TipeOneshot, dan sebaliknya: unit oneshot
+	// tanpa jadwal ditolak. Ia di luar Fingerprint() — mengubah jadwal tak mengubah
 	// proses, jadi tak ada yang perlu dijalankan ulang karenanya.
-	Jadwal *jadwal.Jadwal
+	Schedule *schedule.Schedule
 
-	// Rusak berisi alasan unit tak layak jalan. Unit rusak TETAP ada di daftar
+	// Broken berisi alasan unit tak layak running. Unit rusak TETAP ada di daftar
 	// dan tetap dilaporkan — ia tak pernah lenyap diam-diam, karena unit yang
 	// hilang dari daftar tak bisa dibedakan dari unit yang tak pernah ada.
-	Rusak string
+	Broken string
 }
 
-func (u Unit) Sah() bool { return u.Rusak == "" }
+func (u Unit) Valid() bool { return u.Broken == "" }
 
 func (u Unit) String() string {
-	if u.Rusak != "" {
-		return fmt.Sprintf("%s (rusak: %s)", u.Slug, u.Rusak)
+	if u.Broken != "" {
+		return fmt.Sprintf("%s (rusak: %s)", u.Slug, u.Broken)
 	}
 	return u.Slug
 }

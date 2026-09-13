@@ -27,9 +27,9 @@ func fallbackPath() string {
 	return filepath.Join(akar, "system32") + string(os.PathListSeparator) + akar
 }
 
-// PathRuntime has no plist counterpart on Windows, so it inherits the runner's own PATH
+// RuntimePath has no plist counterpart on Windows, so it inherits the runner's own PATH
 // rather than pinning prefixes that do not exist here.
-var PathRuntime = runtimePath()
+var RuntimePath = runtimePath()
 
 func runtimePath() string {
 	if p := os.Getenv("PATH"); p != "" {

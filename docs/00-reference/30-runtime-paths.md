@@ -130,7 +130,7 @@ Sumber utamanya **login Claude di macOS** (item Keychain generic-password `Claud
 
 `GET /healthz` menyatakan mode yang sedang berlaku: `auth: "keychain"` (normal) vs `auth: "fallback_token"` (Keychain tak terbaca, daemon bertahan pakai token `.env`), plus `fallback_token_configured` untuk tahu apakah cadangan itu ada. Peralihan ke cadangan juga menulis satu baris `WARNING` ke `storage/logs/drunner/ai-chat-error.log`.
 
-**Syarat yang mudah terlewat: proses daemon wajib punya `USER` di environment.** CLI mencari kredensialnya lewat `security find-generic-password -a <account> -s <service>`, dan `<account>` diambil dari identitas user proses. `drunnerd` membangun env anak **dari nol** (`awasi/proses.go`, tanpa `os.environ`), jadi `USER` memang absen kecuali dideklarasikan — dan CLI yang tak menemukan item itu melapor `Not logged in · Please run /login` meski login macOS-nya sehat. `auth.py` karena itu selalu menyuntikkan `USER` (dan `HOME` kalau kosong) ke env subprocess CLI.
+**Syarat yang mudah terlewat: proses daemon wajib punya `USER` di environment.** CLI mencari kredensialnya lewat `security find-generic-password -a <account> -s <service>`, dan `<account>` diambil dari identitas user proses. `drunnerd` membangun env anak **dari nol** (`supervise/process_unix.go`, tanpa `os.environ`), jadi `USER` memang absen kecuali dideklarasikan — dan CLI yang tak menemukan item itu melapor `Not logged in · Please run /login` meski login macOS-nya sehat. `auth.py` karena itu selalu menyuntikkan `USER` (dan `HOME` kalau kosong) ke env subprocess CLI.
 
 Terukur di mesin ini, `claude -p` dengan env bersih:
 

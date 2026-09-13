@@ -8,51 +8,51 @@ import (
 	"os/exec"
 	"strings"
 
-	"drunnerd/awasi"
-	"drunnerd/keadaan"
-	"drunnerd/temu"
+	"drunnerd/supervise"
+	"drunnerd/state"
+	"drunnerd/discovery"
 )
 
-// cmdAmbilAlih memindahkan satu unit dari launchd ke runner.
+// cmdTakeOver memindahkan satu unit dari launchd ke runner.
 //
 // Perpindahan dilakukan SATU UNIT PADA SATU WAKTU dan bisa dibatalkan, bukan
 // sekali tukar untuk tujuh daemon: selama masa transisi, unit yang belum
 // diambil alih masih dijalankan plist-nya sendiri, dan menjalankan salinan
 // kedua berarti dua metricsd berebut port 3030.
-func cmdAmbilAlih(args []string) int {
+func cmdTakeOver(args []string) int {
 	fs := flag.NewFlagSet("ambil-alih", flag.ContinueOnError)
-	u := flagUmum(fs)
+	u := commonFlags(fs)
 	kering := fs.Bool("dry-run", false, "tampilkan yang akan dikerjakan, jangan kerjakan")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return gagal("sebutkan satu unit: drunnerd ambil-alih <unit>")
+		return failed("sebutkan satu unit: drunnerd ambil-alih <unit>")
 	}
 	slug := fs.Arg(0)
 
-	akar, runtimeDir, err := u.selesaikan()
+	akar, runtimeDir, err := u.resolve()
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 
-	hasil, err := temu.Temukan(akar)
+	hasil, err := discovery.Discover(akar)
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
-	x, ada := hasil.Cari(slug)
+	x, ada := hasil.Find(slug)
 	if !ada {
-		return gagal("unit %q tak ditemukan di manifest mana pun", slug)
+		return failed("unit %q tak ditemukan di manifest mana pun", slug)
 	}
-	if !x.Sah() {
-		return gagal("unit %q rusak, tak boleh diambil alih: %s", slug, x.Rusak)
+	if !x.Valid() {
+		return failed("unit %q rusak, tak boleh diambil alih: %s", slug, x.Broken)
 	}
 
-	label := awasi.PrefixLabel + slug
-	plist := awasi.PathPlist(slug)
-	adaPlist := berkasAda(plist)
+	label := supervise.PrefixLabel + slug
+	plist := supervise.PlistPath(slug)
+	adaPlist := fileExists(plist)
 
-	fmt.Printf("unit    : %s (%s)\n", slug, x.Asal)
+	fmt.Printf("unit    : %s (%s)\n", slug, x.Origin)
 	fmt.Printf("program : %s\n", strings.Join(x.Program, " "))
 	if adaPlist {
 		fmt.Printf("launchd : %s akan di-bootout, plist-nya dihapus\n", label)
@@ -65,69 +65,69 @@ func cmdAmbilAlih(args []string) int {
 	}
 
 	if adaPlist {
-		// bootout dibiarkan gagal: job yang memang sudah tak ter-load
+		// bootout dibiarkan failed: job yang memang sudah tak ter-load
 		// mengembalikan galat, dan itu bukan kegagalan pengambilalihan.
-		jalankanLaunchctl("bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), label))
+		runLaunchctl("bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), label))
 		if err := os.Remove(plist); err != nil && !os.IsNotExist(err) {
-			return gagal("hapus plist: %v", err)
+			return failed("hapus plist: %v", err)
 		}
 		fmt.Printf("plist dihapus: %s\n", plist)
 	}
 
-	store, err := keadaan.Buka(runtimeDir)
+	store, err := state.Open(runtimeDir)
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 	defer store.Close()
-	if err := store.SetDikelola(slug, true); err != nil {
-		return gagal("tandai dikelola: %v", err)
+	if err := store.SetManaged(slug, true); err != nil {
+		return failed("tandai dikelola: %v", err)
 	}
 
-	k, err := klienDari(u)
+	k, err := clientFrom(u)
 	if err != nil {
 		fmt.Printf("\nditandai dikelola, tapi runner tak bisa dihubungi (%v).\n"+
 			"Unit akan menyala pada `drunnerd serve` berikutnya.\n", err)
 		return exitOK
 	}
-	var r awasi.Ringkas
-	if err := k.panggil(http.MethodPost, "/units/"+slug+"/start", &r); err != nil {
-		return gagal("runner menolak menjalankan: %v", err)
+	var r supervise.Summary
+	if err := k.call(http.MethodPost, "/units/"+slug+"/start", &r); err != nil {
+		return failed("runner menolak menjalankan: %v", err)
 	}
 	fmt.Printf("\n%s sekarang dijalankan runner: %s (pid %d)\n", slug, r.Status, r.PID)
 	fmt.Printf("membatalkan: drunnerd kembalikan %s && php artisan daemon:sync --slug=%s\n", slug, slug)
 	return exitOK
 }
 
-func cmdKembalikan(args []string) int {
+func cmdHandBack(args []string) int {
 	fs := flag.NewFlagSet("kembalikan", flag.ContinueOnError)
-	u := flagUmum(fs)
+	u := commonFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return gagal("sebutkan satu unit: drunnerd kembalikan <unit>")
+		return failed("sebutkan satu unit: drunnerd kembalikan <unit>")
 	}
 	slug := fs.Arg(0)
 
-	_, runtimeDir, err := u.selesaikan()
+	_, runtimeDir, err := u.resolve()
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 
-	if k, err := klienDari(u); err == nil {
-		var r awasi.Ringkas
-		if err := k.panggil(http.MethodPost, "/units/"+slug+"/stop", &r); err != nil {
+	if k, err := clientFrom(u); err == nil {
+		var r supervise.Summary
+		if err := k.call(http.MethodPost, "/units/"+slug+"/stop", &r); err != nil {
 			fmt.Fprintf(os.Stderr, "peringatan: runner tak bisa menghentikan %s: %v\n", slug, err)
 		}
 	}
 
-	store, err := keadaan.Buka(runtimeDir)
+	store, err := state.Open(runtimeDir)
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 	defer store.Close()
-	if err := store.SetDikelola(slug, false); err != nil {
-		return gagal("%v", err)
+	if err := store.SetManaged(slug, false); err != nil {
+		return failed("%v", err)
 	}
 
 	fmt.Printf("%s dilepas dari runner.\n\n"+
@@ -137,12 +137,12 @@ func cmdKembalikan(args []string) int {
 	return exitOK
 }
 
-func berkasAda(p string) bool {
+func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
 }
 
-func jalankanLaunchctl(args ...string) {
+func runLaunchctl(args ...string) {
 	out, err := exec.Command("launchctl", args...).CombinedOutput()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "launchctl %s: %v %s\n", strings.Join(args, " "), err, strings.TrimSpace(string(out)))

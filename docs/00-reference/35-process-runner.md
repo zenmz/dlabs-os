@@ -95,7 +95,7 @@ Token: `{ROOT}` `{SOURCE}` `{RUNTIME}` `{HOME}` `{UID}` `{PORT}` `{SOCKET}`.
 pertama) → `{paket}/daemon/{slugDaemon}`, manifest core (sumber ketiga) → folder manifest itu
 sendiri, dropin `units.d` (dua sumber terakhir) → `daemons/{slug}`. `{RUNTIME}` tetap
 `storage/daemons/{slugDaemon}` untuk semuanya. Ketiga cabang itu ada di dua tempat yang harus
-sama — `DaemonManager::sourceFor()` (PHP) dan `unit.SumberDaemon()` (Go) — dan kesetaraannya
+sama — `DaemonManager::sourceFor()` (PHP) dan `unit.DaemonSource()` (Go) — dan kesetaraannya
 ditegakkan `fixture/setara-plist-proof.sh`.
 
 `{PORT}` dan `{SOCKET}` diambil

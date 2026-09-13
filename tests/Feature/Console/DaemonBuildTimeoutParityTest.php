@@ -15,16 +15,16 @@ class DaemonBuildTimeoutParityTest extends TestCase
 {
     public function test_tenggat_build_php_dan_go_sama(): void
     {
-        $go = base_path('daemons/drunner/bangun/bangun.go');
+        $go = base_path('daemons/drunner/build/build.go');
         $this->assertFileExists($go);
 
         $cocok = preg_match(
-            '/const\s+TenggatPerPerintah\s*=\s*(\d+)\s*\*\s*time\.Second/',
+            '/const\s+PerCommandTimeout\s*=\s*(\d+)\s*\*\s*time\.Second/',
             file_get_contents($go),
             $m,
         );
 
-        $this->assertSame(1, $cocok, 'TenggatPerPerintah tak terbaca di bangun.go — kalau bentuknya berubah, perbarui juga penjaga ini.');
+        $this->assertSame(1, $cocok, 'PerCommandTimeout tak terbaca di build.go — kalau bentuknya berubah, perbarui juga penjaga ini.');
         $this->assertSame(
             DaemonManager::BUILD_TIMEOUT_SECONDS,
             (int) $m[1],

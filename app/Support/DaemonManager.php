@@ -113,7 +113,7 @@ class DaemonManager
      * Direktori source satu daemon, ditentukan dari LETAK manifest — bukan dari slug,
      * sejak source daemon milik paket tinggal di dalam folder paketnya sendiri.
      *
-     * Pasangannya di Go: unit.SumberDaemon() (daemons/drunner/unit/token.go). Ketiga
+     * Pasangannya di Go: unit.DaemonSource() (daemons/drunner/unit/token.go). Ketiga
      * cabangnya harus tetap sama: di mesin tanpa drunnerd, plist yang dirender di
      * sinilah yang menjalankan daemon.
      */
@@ -340,7 +340,7 @@ class DaemonManager
         }
     }
 
-    /** Harus sama dengan TenggatPerPerintah di daemons/drunner/bangun/bangun.go — dijaga DaemonBuildTimeoutParityTest. */
+    /** Harus sama dengan PerCommandTimeout di daemons/drunner/build/build.go — dijaga DaemonBuildTimeoutParityTest. */
     public const int BUILD_TIMEOUT_SECONDS = 3600;
 
     /**
@@ -358,7 +358,7 @@ class DaemonManager
         // Unit tanpa langkah build tak butuh folder source sama sekali (mis. oneshot
         // DProject yang menjalankan `php artisan`). Menuntutnya ada membuat SATU unit
         // seperti itu menggagalkan seluruh `daemon:sync`. Pasangannya di Go:
-        // bangun.Bangun() (daemons/drunner/bangun/bangun.go).
+        // build.Build() (daemons/drunner/build/build.go).
         if (empty($config['build'])) {
             return false;
         }

@@ -12,18 +12,18 @@ import (
 	"strings"
 	"time"
 
-	"drunnerd/awasi"
-	"drunnerd/temu"
+	"drunnerd/supervise"
+	"drunnerd/discovery"
 	"drunnerd/unit"
 )
 
-type klien struct {
+type client struct {
 	alamat string
 	token  string
 }
 
-func klienDari(u *umum) (*klien, error) {
-	_, runtimeDir, err := u.selesaikan()
+func clientFrom(u *common) (*client, error) {
+	_, runtimeDir, err := u.resolve()
 	if err != nil {
 		return nil, err
 	}
@@ -31,10 +31,10 @@ func klienDari(u *umum) (*klien, error) {
 	if err != nil {
 		return nil, fmt.Errorf("token tak terbaca (%s) — runner belum pernah dijalankan?", filepath.Join(runtimeDir, "token"))
 	}
-	return &klien{alamat: *u.alamat, token: strings.TrimSpace(string(b))}, nil
+	return &client{alamat: *u.alamat, token: strings.TrimSpace(string(b))}, nil
 }
 
-func (k *klien) panggil(metode, jalur string, keluar any) error {
+func (k *client) call(metode, jalur string, keluar any) error {
 	req, err := http.NewRequest(metode, "http://"+k.alamat+jalur, nil)
 	if err != nil {
 		return err
@@ -62,7 +62,7 @@ func (k *klien) panggil(metode, jalur string, keluar any) error {
 
 func cmdStatus(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	u := flagUmum(fs)
+	u := commonFlags(fs)
 	sebagaiJSON := fs.Bool("json", false, "keluarkan JSON mentah")
 	luring := fs.Bool("luring", false,
 		"jangan hubungi runner — laporkan hasil pembacaan manifest saja (argv, cwd, env setelah substitusi token)")
@@ -71,7 +71,7 @@ func cmdStatus(args []string) int {
 	}
 
 	var balasan struct {
-		Unit           []awasi.Ringkas     `json:"unit"`
+		Unit           []supervise.Summary     `json:"unit"`
 		RequiresHilang map[string][]string `json:"requires_hilang"`
 	}
 
@@ -80,13 +80,13 @@ func cmdStatus(args []string) int {
 		// Mode luring ada supaya hasil discovery bisa DIBANDINGKAN dengan plist
 		// yang dulu ditulis DaemonManager PHP, tanpa menjalankan satu proses
 		// pun. Tanpa pembanding itu, "port discovery-nya setia" cuma klaim.
-		return statusLuring(u, *sebagaiJSON)
+		return offlineStatus(u, *sebagaiJSON)
 	}
 
-	var k *klien
-	k, err = klienDari(u)
+	var k *client
+	k, err = clientFrom(u)
 	if err == nil {
-		err = k.panggil(http.MethodGet, "/units", &balasan)
+		err = k.call(http.MethodGet, "/units", &balasan)
 	}
 
 	if err != nil {
@@ -94,24 +94,24 @@ func cmdStatus(args []string) int {
 		// dan itu DIKATAKAN. Menampilkan semuanya sebagai "mati" tanpa
 		// menyebutkan sebabnya membuat runner yang tak menyala terbaca persis
 		// seperti tujuh unit yang benar-benar mati.
-		akar, _, e2 := u.selesaikan()
+		akar, _, e2 := u.resolve()
 		if e2 != nil {
-			return gagal("%v", e2)
+			return failed("%v", e2)
 		}
-		hasil, e3 := temu.Temukan(akar)
+		hasil, e3 := discovery.Discover(akar)
 		if e3 != nil {
-			return gagal("%v", e3)
+			return failed("%v", e3)
 		}
 		fmt.Fprintf(os.Stderr, "runner tidak berjalan (%v)\n"+
 			"yang di bawah ini hasil pembacaan manifest saja, BUKAN keadaan proses:\n\n", err)
 		for _, x := range hasil.Unit {
 			st := "?"
-			if !x.Sah() {
+			if !x.Valid() {
 				st = "rusak"
 			}
-			fmt.Printf("  %-14s %-8s %-9s %s\n", x.Slug, x.Asal, st, ringkasArgv(x.Program))
-			if !x.Sah() {
-				fmt.Printf("  %-14s          %s\n", "", x.Rusak)
+			fmt.Printf("  %-14s %-8s %-9s %s\n", x.Slug, x.Origin, st, summarizeArgv(x.Program))
+			if !x.Valid() {
+				fmt.Printf("  %-14s          %s\n", "", x.Broken)
 			}
 		}
 		return exitError
@@ -127,14 +127,14 @@ func cmdStatus(args []string) int {
 	fmt.Printf("%-14s %-8s %-10s %8s %8s %8s  %s\n", "UNIT", "ASAL", "STATUS", "PID", "UPTIME", "RESTART", "CATATAN")
 	for _, r := range balasan.Unit {
 		catatan := r.Sebab
-		if catatan == "" && r.Sehat != "" && r.Sehat != "ok" {
-			catatan = "health: " + r.Sehat
+		if catatan == "" && r.Health != "" && r.Health != "ok" {
+			catatan = "health: " + r.Health
 		}
-		if r.Rusak != "" {
-			catatan = r.Rusak
+		if r.Broken != "" {
+			catatan = r.Broken
 		}
-		if r.Jadwal != "" && catatan == "" {
-			catatan = ringkasJadwal(r)
+		if r.Schedule != "" && catatan == "" {
+			catatan = summarizeSchedule(r)
 		}
 		pid := ""
 		if r.PID > 0 {
@@ -144,7 +144,7 @@ func cmdStatus(args []string) int {
 		if r.SejakDtk > 0 {
 			up = (time.Duration(r.SejakDtk) * time.Second).String()
 		}
-		fmt.Printf("%-14s %-8s %-10s %8s %8s %8d  %s\n", r.Slug, r.Asal, r.Status, pid, up, r.Restart, potong(catatan, 60))
+		fmt.Printf("%-14s %-8s %-10s %8s %8s %8d  %s\n", r.Slug, r.Origin, r.Status, pid, up, r.Restart, truncate(catatan, 60))
 	}
 
 	if len(balasan.RequiresHilang) > 0 {
@@ -156,12 +156,12 @@ func cmdStatus(args []string) int {
 	return exitOK
 }
 
-// ringkasJadwal menulis satu baris untuk unit oneshot: kapan berikutnya, dan
-// apa hasil terakhirnya. Hasil terakhir ikut karena unit terjadwal yang selalu
-// gagal terlihat persis sama dengan yang selalu berhasil kalau yang ditampilkan
+// summarizeSchedule menulis satu baris untuk unit oneshot: kapan berikutnya, dan
+// apa hasil terakhirnya. Result terakhir ikut karena unit scheduled yang selalu
+// failed terlihat persis sama dengan yang selalu berhasil kalau yang ditampilkan
 // cuma jadwalnya.
-func ringkasJadwal(r awasi.Ringkas) string {
-	bagian := []string{r.Jadwal}
+func summarizeSchedule(r supervise.Summary) string {
+	bagian := []string{r.Schedule}
 	if r.BerikutUnix > 0 {
 		sisa := time.Until(time.Unix(r.BerikutUnix, 0)).Round(time.Second)
 		if sisa < 0 {
@@ -172,7 +172,7 @@ func ringkasJadwal(r awasi.Ringkas) string {
 	if h := r.RunTerakhir; h != nil {
 		hasil := fmt.Sprintf("terakhir kode %d", h.Kode)
 		if h.Sinyal != "" {
-			hasil = "terakhir sinyal " + h.Sinyal
+			hasil = "terakhir signalFor " + h.Sinyal
 		}
 		if h.Sebab != "" {
 			hasil += " (" + h.Sebab + ")"
@@ -182,34 +182,34 @@ func ringkasJadwal(r awasi.Ringkas) string {
 	return strings.Join(bagian, ", ")
 }
 
-func statusLuring(u *umum, sebagaiJSON bool) int {
-	akar, _, err := u.selesaikan()
+func offlineStatus(u *common, sebagaiJSON bool) int {
+	akar, _, err := u.resolve()
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
-	hasil, err := temu.Temukan(akar)
+	hasil, err := discovery.Discover(akar)
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 
 	type baris struct {
 		Slug     string            `json:"slug"`
-		Asal     string            `json:"asal"`
+		Origin     string            `json:"asal"`
 		Manifest string            `json:"manifest"`
 		Program  []string          `json:"program"`
 		Cwd      string            `json:"cwd"`
 		Env      map[string]string `json:"env"`
-		Sidik    string            `json:"sidik"`
-		Tipe     string            `json:"tipe"`
-		Jadwal   string            `json:"jadwal,omitempty"`
-		Rusak    string            `json:"rusak,omitempty"`
+		Fingerprint    string            `json:"sidik"`
+		Kind     string            `json:"tipe"`
+		Schedule   string            `json:"jadwal,omitempty"`
+		Broken    string            `json:"rusak,omitempty"`
 	}
 	out := make([]baris, 0, len(hasil.Unit))
 	for _, x := range hasil.Unit {
 		out = append(out, baris{
-			Slug: x.Slug, Asal: string(x.Asal), Manifest: x.PathManifest,
-			Program: x.Program, Cwd: x.Cwd, Env: x.Env, Sidik: x.Sidik(),
-			Tipe: string(x.Tipe), Jadwal: jadwalTeks(x), Rusak: x.Rusak,
+			Slug: x.Slug, Origin: string(x.Origin), Manifest: x.PathManifest,
+			Program: x.Program, Cwd: x.Cwd, Env: x.Env, Fingerprint: x.Fingerprint(),
+			Kind: string(x.Kind), Schedule: scheduleText(x), Broken: x.Broken,
 		})
 	}
 
@@ -220,51 +220,51 @@ func statusLuring(u *umum, sebagaiJSON bool) int {
 		return exitOK
 	}
 	for _, b := range out {
-		fmt.Printf("%-14s %-8s %s\n", b.Slug, b.Asal, ringkasArgv(b.Program))
-		if b.Rusak != "" {
-			fmt.Printf("%-14s %-8s RUSAK: %s\n", "", "", b.Rusak)
+		fmt.Printf("%-14s %-8s %s\n", b.Slug, b.Origin, summarizeArgv(b.Program))
+		if b.Broken != "" {
+			fmt.Printf("%-14s %-8s RUSAK: %s\n", "", "", b.Broken)
 		}
 	}
 	return exitOK
 }
 
-func jadwalTeks(u unit.Unit) string {
-	if u.Jadwal == nil {
+func scheduleText(u unit.Unit) string {
+	if u.Schedule == nil {
 		return ""
 	}
-	return u.Jadwal.String()
+	return u.Schedule.String()
 }
 
 // --- riwayat ---
 
-func cmdRiwayat(args []string) int {
+func cmdHistory(args []string) int {
 	fs := flag.NewFlagSet("riwayat", flag.ContinueOnError)
-	u := flagUmum(fs)
+	u := commonFlags(fs)
 	n := fs.Int("n", 20, "berapa baris terakhir")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return gagal("sebutkan satu unit: drunnerd riwayat <unit>")
+		return failed("sebutkan satu unit: drunnerd riwayat <unit>")
 	}
 
-	k, err := klienDari(u)
+	k, err := clientFrom(u)
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 	var balasan struct {
-		Riwayat []awasi.RunRingkas `json:"riwayat"`
+		History []supervise.RunSummary `json:"riwayat"`
 	}
-	if err := k.panggil(http.MethodGet, fmt.Sprintf("/units/%s/riwayat?n=%d", fs.Arg(0), *n), &balasan); err != nil {
-		return gagal("%v", err)
+	if err := k.call(http.MethodGet, fmt.Sprintf("/units/%s/riwayat?n=%d", fs.Arg(0), *n), &balasan); err != nil {
+		return failed("%v", err)
 	}
-	if len(balasan.Riwayat) == 0 {
+	if len(balasan.History) == 0 {
 		fmt.Println("belum pernah dijalankan")
 		return exitOK
 	}
 
 	fmt.Printf("%-20s %10s %6s  %s\n", "MULAI", "DURASI", "KODE", "CATATAN")
-	for _, r := range balasan.Riwayat {
+	for _, r := range balasan.History {
 		mulai := time.Unix(r.MulaiUnix, 0).Format("2006-01-02 15:04:05")
 		durasi, kode := "-", "-"
 		if r.SelesaiUnix > 0 {
@@ -283,24 +283,24 @@ func cmdRiwayat(args []string) int {
 
 // --- start / stop / restart / run ---
 
-func cmdAksi(aksi string, args []string) int {
+func cmdAction(aksi string, args []string) int {
 	fs := flag.NewFlagSet(aksi, flag.ContinueOnError)
-	u := flagUmum(fs)
+	u := commonFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return gagal("sebutkan satu unit: drunnerd %s <unit>", aksi)
+		return failed("sebutkan satu unit: drunnerd %s <unit>", aksi)
 	}
 	slug := fs.Arg(0)
 
-	k, err := klienDari(u)
+	k, err := clientFrom(u)
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
-	var r awasi.Ringkas
-	if err := k.panggil(http.MethodPost, "/units/"+slug+"/"+aksi, &r); err != nil {
-		return gagal("%v", err)
+	var r supervise.Summary
+	if err := k.call(http.MethodPost, "/units/"+slug+"/"+aksi, &r); err != nil {
+		return failed("%v", err)
 	}
 	fmt.Printf("%s: %s", r.Slug, r.Status)
 	if r.PID > 0 {
@@ -317,33 +317,33 @@ func cmdAksi(aksi string, args []string) int {
 
 func cmdLogs(args []string) int {
 	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
-	u := flagUmum(fs)
+	u := commonFlags(fs)
 	n := fs.Int("n", 200, "berapa baris terakhir")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return gagal("sebutkan satu unit: drunnerd logs <unit>")
+		return failed("sebutkan satu unit: drunnerd logs <unit>")
 	}
 
-	k, err := klienDari(u)
+	k, err := clientFrom(u)
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 	var balasan struct {
-		Baris []struct {
-			Aliran string    `json:"aliran"`
+		Line []struct {
+			Stream string    `json:"aliran"`
 			Teks   string    `json:"teks"`
-			Waktu  time.Time `json:"waktu"`
+			Waktu  time.Time `json:"clock"`
 		} `json:"baris"`
 	}
-	if err := k.panggil(http.MethodGet, fmt.Sprintf("/units/%s/logs?tail=%d", fs.Arg(0), *n), &balasan); err != nil {
-		return gagal("%v", err)
+	if err := k.call(http.MethodGet, fmt.Sprintf("/units/%s/logs?tail=%d", fs.Arg(0), *n), &balasan); err != nil {
+		return failed("%v", err)
 	}
 	var buf bytes.Buffer
-	for _, b := range balasan.Baris {
+	for _, b := range balasan.Line {
 		tanda := " "
-		if b.Aliran == "err" {
+		if b.Stream == "err" {
 			tanda = "!"
 		}
 		fmt.Fprintf(&buf, "%s %s %s\n", b.Waktu.Format("15:04:05"), tanda, b.Teks)
@@ -356,29 +356,29 @@ func cmdLogs(args []string) int {
 
 func cmdReload(args []string) int {
 	fs := flag.NewFlagSet("reload", flag.ContinueOnError)
-	u := flagUmum(fs)
+	u := commonFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
-	k, err := klienDari(u)
+	k, err := clientFrom(u)
 	if err != nil {
-		return gagal("%v", err)
+		return failed("%v", err)
 	}
 	var balasan struct {
-		Unit []awasi.Ringkas `json:"unit"`
+		Unit []supervise.Summary `json:"unit"`
 	}
-	if err := k.panggil(http.MethodPost, "/reload", &balasan); err != nil {
-		return gagal("%v", err)
+	if err := k.call(http.MethodPost, "/reload", &balasan); err != nil {
+		return failed("%v", err)
 	}
 	fmt.Printf("reload selesai — %d unit\n", len(balasan.Unit))
 	return exitOK
 }
 
-func ringkasArgv(argv []string) string {
-	return potong(strings.Join(argv, " "), 70)
+func summarizeArgv(argv []string) string {
+	return truncate(strings.Join(argv, " "), 70)
 }
 
-func potong(s string, n int) string {
+func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}

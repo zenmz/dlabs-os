@@ -14,9 +14,9 @@ const manifestVariant = `{"slug":"x","daemon":{
 // stops working the daemon starts with POSIX argv on Windows and fails for a reason that points
 // at the daemon rather than at the manifest.
 func TestWindowsVariantOverridesPerField(t *testing.T) {
-	u := satuUnit(t, manifestVariant)
-	if u.Rusak != "" {
-		t.Fatalf("unit rusak: %s", u.Rusak)
+	u := oneUnit(t, manifestVariant)
+	if u.Broken != "" {
+		t.Fatalf("unit rusak: %s", u.Broken)
 	}
 	if got := u.Program[len(u.Program)-1]; got != `C:\` {
 		t.Errorf("argumen -mount = %q, mau %q", got, `C:\`)
@@ -29,7 +29,7 @@ func TestWindowsVariantOverridesPerField(t *testing.T) {
 // Unit identity must not be overridable: a slug differing per OS splits one package into two
 // units, and the collision only surfaces on one platform.
 func TestWindowsVariantLeavesIdentityAlone(t *testing.T) {
-	u := satuUnit(t, manifestVariant)
+	u := oneUnit(t, manifestVariant)
 	if u.Nama != "xd" {
 		t.Errorf("nama = %q, mau tetap %q", u.Nama, "xd")
 	}
