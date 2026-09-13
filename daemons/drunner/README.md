@@ -54,8 +54,15 @@ antaranya menyalin glob `DaemonManager::discover()` persis:
 1. `widgets/*/manifest.json`
 2. `plugins/*/manifest.json`
 3. `daemons/*/manifest.json`
-4. `daemons/drunner/units.d/*.json` — dropin milik repo (sidecar Laravel, dst.)
+4. `daemons/drunner/units.d/*.json` — dropin milik repo
 5. `storage/daemons/drunner/units.d/*.json` — dropin yang di-generate runtime
+
+Dropin repo boleh membawa kunci tingkat atas **`"bundle": false`**. Runner mengabaikannya —
+ia hanya membaca kunci yang dikenalnya — dan yang membacanya `core:bundle`: dropin bertanda
+itu tak ikut artefak rilis, dipakai untuk unit yang mekanismenya memang tak ada di instalasi
+hasil artefak (`core-self-update` bekerja lewat git; artefak tak membawa `.git`). Dropin
+tanpa penanda tetap disaring dengan syarat kedua: perintah artisan-nya harus ada di pohon
+artefak. Lihat ADR-054 dan `docs/00-reference/75-rilis-native.md`.
 
 Blok `"daemon"` (tunggal) dan `"daemons"` (array) keduanya berlaku. Token:
 `{ROOT} {SOURCE} {RUNTIME} {HOME} {UID}`, ditambah `{PORT}` dan `{SOCKET}` yang

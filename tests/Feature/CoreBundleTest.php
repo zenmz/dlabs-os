@@ -626,4 +626,255 @@ class CoreBundleTest extends TestCase
             );
         }
     }
+
+    /**
+     * `core-self-update` menyaring DIRINYA lewat `"bundle": false`, bukan lewat aturan
+     * perintah — buktinya: ia tetap keluar dari artefak meski `update:apply` ADA di daftar
+     * perintah staging. Yang dijaga di sini keputusan ADR-054: pembaruan bekerja lewat git,
+     * artefak tak membawa `.git`, jadi unit itu cron tanpa pegangan di mesin pemakai.
+     */
+    public function test_dropin_bertanda_bundle_false_tak_ikut_meski_perintahnya_ada(): void
+    {
+        $this->denganDropinDisalin(['update:apply', 'dmigrasi:vpn-jaga'], function (string $dir) {
+            $this->assertFileDoesNotExist($dir.'/core-self-update.json');
+            $this->assertFileExists(
+                $dir.'/dmigrasi-vpn-jaga.json',
+                'Penyaring yang bekerja bukan penandanya — kedua dropin hilang karena sebab lain.'
+            );
+        });
+    }
+
+    /**
+     * Dropin yang memanggil perintah milik paket non-bawaan tersaring karena perintahnya tak
+     * ada di pohon artefak. Yang lolos bukan unit yang mati diam: `dmigrasi-vpn-jaga` oneshot
+     * bercron tiap menit, jadi ia gagal tiap menit selamanya di mesin pemakai.
+     */
+    public function test_dropin_yang_perintahnya_tak_ada_di_staging_tersaring(): void
+    {
+        $this->denganDropinDisalin(['update:apply'], function (string $dir) {
+            $this->assertFileDoesNotExist($dir.'/dmigrasi-vpn-jaga.json');
+        });
+    }
+
+    /**
+     * Dropin yang lolos WAJIB keluar dengan PHP milik artefak. `unit.RuntimePath` drunnerd
+     * adalah PATH tetap bergaya Homebrew, dan instalasi hasil bundle tak punya `php` di
+     * sana — dropin ber-`php` telanjang gagal spawn, bukan menghasilkan galat pemasangan.
+     */
+    public function test_dropin_yang_lolos_memakai_php_artefak(): void
+    {
+        $this->denganDropinDisalin(['dmigrasi:vpn-jaga'], function (string $dir) {
+            $unit = json_decode((string) file_get_contents($dir.'/dmigrasi-vpn-jaga.json'), true);
+
+            $this->assertSame(
+                ['{ROOT}/frankenphp', 'php-cli', '{ROOT}/artisan', 'dmigrasi:vpn-jaga'],
+                $unit['daemon']['program'],
+            );
+            $this->assertArrayNotHasKey('bundle', $unit);
+        });
+    }
+
+    /** Sasaran Windows tak punya FrankenPHP (ADR-049) — php.exe yang dipanggil di sana. */
+    public function test_dropin_sasaran_windows_memakai_php_exe(): void
+    {
+        $this->denganDropinDisalin(['dmigrasi:vpn-jaga'], function (string $dir) {
+            $unit = json_decode((string) file_get_contents($dir.'/dmigrasi-vpn-jaga.json'), true);
+
+            $this->assertSame(
+                ['{ROOT}/runtime/php.exe', '{ROOT}/artisan', 'dmigrasi:vpn-jaga'],
+                $unit['daemon']['program'],
+            );
+        }, BuildTarget::dari('windows-amd64'));
+    }
+
+    /**
+     * Pemeriksa keutuhan artefak harus benar-benar MENOLAK berkas yang berubah.
+     *
+     * Dijalankan sungguhan sebagai subproses, bukan dibaca: skrip yang exit 0 apa pun
+     * isinya adalah langkah pemasangan yang terlihat menjaga sesuatu dan tidak menjaga
+     * apa-apa — kelas cacat yang lebih buruk daripada tak punya pemeriksa sama sekali.
+     */
+    public function test_pemeriksa_keutuhan_menolak_berkas_yang_berubah(): void
+    {
+        if (PHP_BINARY === '' || ! is_executable(PHP_BINARY)) {
+            $this->markTestSkipped('Tak ada penafsir PHP yang bisa dipanggil sebagai subproses.');
+        }
+
+        $staging = sys_get_temp_dir().'/dlabsos-keutuhan-uji-'.getmypid();
+        @mkdir($staging.'/runtime', 0755, true);
+
+        try {
+            file_put_contents($staging.'/runtime/node', 'binary-palsu');
+            (new CoreBundle($staging, fn () => null))->tulisPemeriksaKeutuhan();
+
+            file_put_contents($staging.'/MANIFEST.json', json_encode([
+                'sha256' => ['runtime/node' => hash('sha256', 'binary-palsu')],
+            ]));
+
+            $skrip = $staging.'/runtime/periksa-keutuhan.php';
+
+            $this->assertSame(0, $this->jalankanSkrip($skrip), 'Artefak yang utuh ditolak.');
+
+            file_put_contents($staging.'/runtime/node', 'binary-palsu-yang-diubah');
+            $this->assertSame(1, $this->jalankanSkrip($skrip), 'Berkas yang berubah lolos pemeriksaan.');
+
+            unlink($staging.'/runtime/node');
+            $this->assertSame(1, $this->jalankanSkrip($skrip), 'Berkas yang hilang lolos pemeriksaan.');
+        } finally {
+            hapusFolderTes($staging);
+        }
+    }
+
+    private function jalankanSkrip(string $skrip): int
+    {
+        $proc = proc_open(
+            [PHP_BINARY, $skrip],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+        );
+
+        foreach ($pipes as $pipe) {
+            stream_get_contents($pipe);
+            fclose($pipe);
+        }
+
+        return proc_close($proc);
+    }
+
+    /**
+     * Artefak tanpa wheel Python harus MENGATAKAN batasnya.
+     *
+     * Daemon Python di artefak tanpa wheel tetap terpasang — ia cuma menuntut jaringan saat
+     * `daemon:sync`. Yang tak boleh adalah kekurangan itu tak terbaca di mana pun: aichatd
+     * nonaktif bawaan, jadi tanpa catatan ini kekurangannya baru terasa saat seseorang
+     * menyalakannya di mesin tanpa jaringan.
+     */
+    public function test_perakit_tanpa_pip_mencatat_daemon_python_butuh_jaringan(): void
+    {
+        $staging = sys_get_temp_dir().'/dlabsos-pywheel-uji-'.getmypid();
+        @mkdir($staging, 0755, true);
+
+        try {
+            $bundle = new CoreBundle($staging, fn () => null);
+            $bundle->salinPohon();
+            $bundle->tanamWheelPython(null);
+
+            $this->assertDirectoryDoesNotExist($staging.'/runtime/pywheels');
+            $this->assertNotEmpty(
+                array_filter($bundle->catatan(), fn (string $c) => str_contains($c, 'menuntut jaringan')),
+                'Artefak tanpa wheel Python tak menyebut batasnya sama sekali.'
+            );
+        } finally {
+            hapusFolderTes($staging);
+        }
+    }
+
+    /**
+     * Penyalinan dropin WAJIB membersihkan cache discovery yang lahir dari boot-nya sendiri.
+     *
+     * Langkah itu mem-boot artisan staging untuk menanyai `artisan list`, dan boot menulis
+     * `bootstrap/cache/packages.php` + `services.php` — SESUDAH `pangkasSisaBuild()` lewat.
+     * Yang lolos adalah hasil discovery mesin perakit, yang bisa basi diam-diam terhadap
+     * paket yang benar-benar ada di artefak. Regresi ini nyata: ia terbit di artefak sungguhan
+     * dan ditangkap `.deploy/periksa-artefak.sh`, bukan oleh pembacaan kode.
+     */
+    public function test_penyalinan_dropin_membersihkan_cache_bootstrap(): void
+    {
+        $this->denganDropinDisalin(['dmigrasi:vpn-jaga'], function (string $dir) {
+            $this->assertSame(
+                [],
+                glob(dirname($dir, 4).'/bootstrap/cache/*.php') ?: [],
+                'Cache discovery mesin perakit ikut ke artefak.'
+            );
+        }, siapkan: function (string $staging) {
+            @mkdir($staging.'/bootstrap/cache', 0755, true);
+            file_put_contents($staging.'/bootstrap/cache/packages.php', '<?php return [];');
+        });
+    }
+
+    /**
+     * mtime WAJIB bertahan melintasi penyalinan pohon.
+     *
+     * `copy()` menstempel waktu sekarang, dan cargo memutuskan apa yang perlu dikompilasi
+     * ulang dari mtime. Tanpa ini tiap staging tampak seluruhnya baru, jadi cache `target/`
+     * sebesar apa pun tak pernah menghemat satu detik pun — kegagalan yang tak bergejala
+     * selain "rakitan selalu lama".
+     */
+    public function test_mtime_bertahan_saat_pohon_disalin(): void
+    {
+        $staging = sys_get_temp_dir().'/dlabsos-mtime-uji-'.getmypid();
+        @mkdir($staging, 0755, true);
+
+        try {
+            (new CoreBundle($staging, fn () => null))->salinPohon();
+
+            $sumber = base_path('artisan');
+            $salinan = $staging.'/artisan';
+
+            $this->assertFileExists($salinan);
+            $this->assertSame(
+                filemtime($sumber),
+                filemtime($salinan),
+                'mtime tak ikut tersalin — cache kompilasi cargo tak akan pernah kena.'
+            );
+        } finally {
+            hapusFolderTes($staging);
+        }
+    }
+
+    /**
+     * Kunci cache kompilasi berubah begitu sasarannya berubah. Isi `target/` untuk triple
+     * Rust yang berbeda tak boleh dipakai ulang, dan yang menjaganya harus nama foldernya —
+     * bukan kepercayaan bahwa cargo akan menyadarinya sendiri.
+     */
+    public function test_kunci_cache_daemon_beda_per_sasaran_dan_rustc(): void
+    {
+        $linux = new CoreBundle('/tmp/x', fn () => null, BuildTarget::dari('linux-amd64'));
+        $windows = new CoreBundle('/tmp/x', fn () => null, BuildTarget::dari('windows-amd64'));
+
+        $this->assertNotSame(
+            $linux->kunciCacheDaemon('rustc 1.89.0'),
+            $windows->kunciCacheDaemon('rustc 1.89.0'),
+        );
+
+        $this->assertNotSame(
+            $linux->kunciCacheDaemon('rustc 1.89.0'),
+            $linux->kunciCacheDaemon('rustc 1.90.0'),
+        );
+
+        $this->assertStringStartsWith('linux-amd64-', $linux->kunciCacheDaemon('rustc 1.89.0'));
+    }
+
+    /**
+     * Jalankan `salinDropinRepo()` dengan daftar perintah staging yang dipalsukan.
+     *
+     * Artisan staging dipalsukan oleh skrip PHP, bukan skrip shell: `CrossOsConventionTest`
+     * menjaga inti tetap jalan di Windows, dan `sh` tak ada di sana.
+     *
+     * @param  list<string>  $perintah  yang akan dilaporkan `artisan list --raw` staging
+     */
+    private function denganDropinDisalin(array $perintah, callable $periksa, ?BuildTarget $sasaran = null, ?callable $siapkan = null): void
+    {
+        if (PHP_BINARY === '' || ! is_executable(PHP_BINARY)) {
+            $this->markTestSkipped('Tak ada penafsir PHP yang bisa dipanggil sebagai subproses.');
+        }
+
+        $staging = sys_get_temp_dir().'/dlabsos-dropin-layak-'.getmypid();
+        @mkdir($staging, 0755, true);
+
+        $stub = $staging.'/artisan-palsu.php';
+        file_put_contents($stub, '<?php echo '.var_export(implode("\n", $perintah)."\n", true).';');
+
+        if ($siapkan) {
+            $siapkan($staging);
+        }
+
+        try {
+            (new CoreBundle($staging, fn () => null, $sasaran))->salinDropinRepo([PHP_BINARY, $stub]);
+
+            $periksa($staging.'/storage/daemons/drunner/units.d');
+        } finally {
+            hapusFolderTes($staging);
+        }
+    }
 }

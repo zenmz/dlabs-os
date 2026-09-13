@@ -54,8 +54,13 @@ jobs:
       # dalam base_path(), dan /app adalah mount pohon kerja.
       #
       # Cache cargo/go/npm/composer + unduhan runtime di-mount dari volume bernama supaya
-      # rilis kedua tak mengompilasi iroh dari nol dan tak menarik ulang ratusan MB engine —
-      # alasan yang sama yang membuat image dibangun di runner tetap, bukan di laptop (ADR-020).
+      # rilis kedua tak menarik ulang ratusan MB dependency & engine — alasan yang sama yang
+      # membuat image dibangun di runner tetap, bukan di laptop (ADR-020).
+      #
+      # `dlabsos-bundle-target` berbeda dari yang lain dan itu bukan penamaan belaka: ia
+      # menyimpan HASIL KOMPILASI Rust, bukan unduhannya. Tanpa volume ini registry cargo
+      # yang di-mount di atas hanya menghapus waktu unduh, dan iroh tetap dikompilasi dari
+      # nol tiap rilis (ADR-054).
       - name: Rakit artefak
         run: |
           mkdir -p "$PWD/artefak"
@@ -68,6 +73,7 @@ jobs:
             -v dlabsos-bundle-npm:/root/.npm \
             -v dlabsos-bundle-composer:/root/.composer/cache \
             -v dlabsos-bundle-runtime:/cache \
+            -v dlabsos-bundle-target:/cache-target \
             -w /app \
             dlabsos-bundler:local \
             php artisan core:bundle \
@@ -78,6 +84,7 @@ jobs:
               --out=/artefak \
               --staging=/tmp/bundle \
               --cache=/cache \
+              --cache-daemon=/cache-target \
               --no-interaction
 
       # Artefak yang tak bisa dipasang harus gagal DI SINI, bukan di mesin pemakai.

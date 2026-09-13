@@ -79,6 +79,13 @@ penegak (alasan yang sama dengan `dmigrasi-vpn-jaga`).
 `overlap: skip` bukan hiasan: satu siklus memuat `npm run build`, yang bisa jauh lebih
 lama dari selang cron-nya.
 
+Dropin itu bertanda **`"bundle": false`**, jadi ia tak ikut artefak `core:bundle`. Alasannya
+bukan kehati-hatian: pembaruan di halaman ini seluruhnya bekerja lewat git, sementara artefak
+sengaja tak membawa `.git` — `RepoInventory` di instalasi seperti itu kosong, dan unit ini
+jadi cron yang tak punya pegangan. Kanal pembaruan untuk instalasi hasil artefak adalah
+pertanyaan yang belum dijawab (ADR-052 menolaknya sebagai lingkup terpisah); penyaringnya
+sendiri dijelaskan di [`75-rilis-native.md`](75-rilis-native.md) dan ADR-054.
+
 Cara kerja runner sendiri ada di [`35-process-runner.md`](35-process-runner.md).
 
 ## Di layar

@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use ReflectionMethod;
 use Symfony\Component\Console\Input\ArrayInput;
-use Symfony\Component\Console\Output\NullOutput;
+use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\TestCase;
 
 class P2pListenDrainSenderTest extends TestCase
@@ -29,6 +29,14 @@ class P2pListenDrainSenderTest extends TestCase
      * `drainInbox()` dipanggil lewat refleksi karena `handle()` adalah loop tak
      * berujung: satu-satunya alternatifnya menambah opsi ke command produksi demi
      * test.
+     *
+     * DUA PILIHAN YANG MEMBUAT TEST INI TAK LAGI BERGANTUNG KEADAAN. `Event::fake` dipakai
+     * alih-alih mendaftarkan closure sendiri: closure test selalu terdaftar PALING AKHIR di
+     * belakang 19 listener produksi, dan satu di antaranya yang melempar membuat
+     * `drainInbox()` melompat ke item berikutnya — closure-nya tak pernah dipanggil, dan
+     * gejalanya cuma "actual size 0". Keluaran command ditampung `BufferedOutput`, bukan
+     * dibuang ke `NullOutput`: kalau pengurasan gagal membaca inbox ia MEMPERINGATKAN lalu
+     * kembali diam-diam, jadi tanpa ditampung kegagalan jenis itu juga menyamar jadi 0.
      */
     public function test_pengurasan_inbox_meneruskan_sender(): void
     {
@@ -46,22 +54,25 @@ class P2pListenDrainSenderTest extends TestCase
             '*/mailbox/ack' => Http::response(['ok' => true]),
         ]);
 
-        $diterima = [];
-        Event::listen(P2pInboundEvent::class, function (P2pInboundEvent $e) use (&$diterima) {
-            $diterima[] = $e->payload;
-        });
+        Event::fake([P2pInboundEvent::class]);
 
         $command = app(P2pListen::class);
-        $command->setOutput(new OutputStyle(
-            new ArrayInput([]),
-            new NullOutput,
-        ));
+        $keluaran = new BufferedOutput;
+        $command->setOutput(new OutputStyle(new ArrayInput([]), $keluaran));
 
         $drain = new ReflectionMethod($command, 'drainInbox');
         $drain->invoke($command, app(P2pService::class));
 
-        $this->assertCount(1, $diterima);
-        $this->assertSame('mailbox', $diterima[0]['type']);
-        $this->assertSame($sender, $diterima[0]['sender'] ?? null);
+        $this->assertStringNotContainsString(
+            'inbox daemon belum bisa dibaca',
+            $keluaran->fetch(),
+            'Pengurasan gagal membaca inbox — periksa fake HTTP-nya, bukan payload event.'
+        );
+
+        Event::assertDispatched(
+            P2pInboundEvent::class,
+            fn (P2pInboundEvent $e) => $e->payload['type'] === 'mailbox'
+                && ($e->payload['sender'] ?? null) === $sender,
+        );
     }
 }

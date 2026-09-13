@@ -68,12 +68,10 @@ class CoreBundle
         'daemons/p2p/fixture',
         'daemons/p2p/presence-worker',
         'daemons/drunner/fixture',
-        // Dropin milik REPO ini, dan isinya tak dijamin punya pasangan di artefak: satu
-        // unit di sana memanggil `php artisan dmigrasi:vpn-jaga`, sementara DMigrasi bukan
-        // paket bawaan dan karena itu tak ikut. Yang lolos bukan unit yang mati diam —
-        // ia oneshot bercron, jadi ia gagal tiap menit, selamanya. Dropin milik ARTEFAK
-        // ditulis tulisDropinSidecar() ke storage/daemons/drunner/units.d/, di luar
-        // jangkauan daftar ini.
+        // Dropin repo tak pernah ikut LEWAT PENYALINAN: fase ini berjalan sebelum
+        // `composer install`, jadi staging belum bisa ditanya perintah artisan mana yang
+        // benar-benar ada padanya. Yang layak ikut dipilih salinDropinRepo() di fase 6 dan
+        // mendarat di storage/daemons/drunner/units.d/, di luar jangkauan daftar ini.
         'daemons/drunner/units.d',
     ];
 
@@ -325,6 +323,13 @@ class CoreBundle
         // daemon kehilangan maknanya tanpa itu, dan gejalanya "permission denied" di
         // mesin pemakai, jauh dari sini.
         chmod($tujuan, fileperms($sumber) & 0777);
+
+        // mtime ikut karena cargo memutuskan apa yang perlu dikompilasi ulang dengannya.
+        // `copy()` menstempel waktu SEKARANG, jadi tiap staging tampak seluruhnya baru dan
+        // cache target/ apa pun jadi sia-sia — lihat cacheDaemon() di CoreBundleCommand.
+        if (($mtime = @filemtime($sumber)) !== false) {
+            @touch($tujuan, $mtime);
+        }
     }
 
     // --- dependency & aset ------------------------------------------------
@@ -397,7 +402,27 @@ class CoreBundle
      * dan akan menaruh artefaknya di storage/ mesin ini.
      */
     /** @param  list<string>  $php  awalan argv penafsir PHP — lihat pasangDependency() */
-    public function bangunDaemon(array $php): void
+    /**
+     * Nama folder cache kompilasi untuk rakitan ini.
+     *
+     * Tiga sumbu yang kalau berbeda membuat isi `target/` tak boleh dipakai ulang: sasaran
+     * (triple Rust-nya beda), versi rustc (cargo memang membangun ulang, tapi cache yang
+     * bercampur cuma menumpuk sampah), dan `Cargo.lock` (himpunan dependency yang beda).
+     * Ketidakcocokan = mulai dingin, bukan dipakai paksa — cache dingin cuma lambat,
+     * cache yang dipaksa cocok adalah kelas cacat.
+     */
+    public function kunciCacheDaemon(string $rustc): string
+    {
+        $lock = base_path('daemons/p2p/Cargo.lock');
+
+        return $this->sasaran.'-'.substr(hash('sha256', $rustc.'|'.(is_file($lock) ? (string) hash_file('sha256', $lock) : '')), 0, 16);
+    }
+
+    /**
+     * @param  list<string>  $php
+     * @param  string|null  $cache  folder `target/` persisten milik rakitan ini, atau null
+     */
+    public function bangunDaemon(array $php, ?string $cache = null): void
     {
         // .env sementara supaya artisan staging bisa boot. Ia WAJIB dihapus lagi: artefak
         // yang membawanya memasang instalasi ber-APP_KEY yang sama dengan tiap instalasi
@@ -409,6 +434,8 @@ class CoreBundle
         if ($sementara) {
             copy($this->staging.'/.env.example', $env);
         }
+
+        $this->pasangCacheDaemon($cache);
 
         try {
             // Daemon Python dilewati: venv-nya TIDAK ikut artefak (path absolutnya terikat
@@ -424,6 +451,64 @@ class CoreBundle
             if ($sementara && is_file($env)) {
                 unlink($env);
             }
+
+            // Dikembalikan juga saat build GAGAL: hasil parsial tetap menghemat rakitan
+            // berikutnya, dan cargo yang memutuskan mana di antaranya yang masih sah.
+            $this->simpanCacheDaemon($cache);
+        }
+    }
+
+    /**
+     * Pindahkan `target/` dari cache ke staging sebelum kompilasi.
+     *
+     * Yang di-cache hanya `daemons/p2p` — satu-satunya yang `target/`-nya ratusan MB (816 MB
+     * terukur di darwin-arm64), bukan tiap daemon yang kebetulan punya `target/`. Cache
+     * DIPINDAH, bukan disalin: menyalin sebanyak itu dua kali per rakitan menghapus
+     * penghematannya sendiri.
+     *
+     * Yang menjaga hasilnya tetap benar adalah fingerprinting cargo, bukan kode di sini —
+     * dan itu baru berlaku karena salinBerkas() mempertahankan mtime.
+     */
+    private function pasangCacheDaemon(?string $cache): void
+    {
+        if ($cache === null || ! is_dir($cache)) {
+            return;
+        }
+
+        $target = $this->staging.'/daemons/p2p/target';
+
+        if (is_dir($target)) {
+            $this->hapusDirektori($target);
+        }
+
+        if (@rename($cache, $target)) {
+            ($this->report)('  cache kompilasi dipakai: '.$cache);
+
+            return;
+        }
+
+        $this->catat("Cache kompilasi {$cache} tak bisa dipindah ke staging (beda filesystem?); rakitan ini mengompilasi dari nol.");
+    }
+
+    /** Kembalikan `target/` ke cache. Gagal memindah tak menggagalkan rakitan — ia cuma lambat. */
+    private function simpanCacheDaemon(?string $cache): void
+    {
+        $target = $this->staging.'/daemons/p2p/target';
+
+        if ($cache === null || ! is_dir($target)) {
+            return;
+        }
+
+        if (is_dir($cache)) {
+            $this->hapusDirektori($cache);
+        }
+
+        if (! is_dir(dirname($cache))) {
+            mkdir(dirname($cache), 0755, true);
+        }
+
+        if (! @rename($target, $cache)) {
+            $this->catat("Cache kompilasi tak bisa disimpan ke {$cache}; rakitan berikutnya mengompilasi dari nol.");
         }
     }
 
@@ -519,6 +604,161 @@ class CoreBundle
             $this->staging.'/daemons/drunner',
             $this->sasaran->env(),
         );
+    }
+
+    // --- wheel Python -----------------------------------------------------
+
+    /**
+     * Versi penafsir yang wheel-nya dibawa. Bukan "semua versi": tiap tambahan menggandakan
+     * unduhan wheel ber-ABI, dan tiga versi saja sudah menambah ~100 MB. Penafsir di luar
+     * daftar ini GAGAL memasang, bukan jatuh ke jaringan — `PIP_NO_INDEX` menutup jalur itu
+     * dengan sengaja (lihat DaemonManager::envWheelPython()). Disebut di README artefak.
+     */
+    private const PYTHON_ABI = ['3.11', '3.12', '3.13'];
+
+    /**
+     * Bawa wheel dependency daemon Python ke dalam artefak.
+     *
+     * venv-nya sendiri TIDAK bisa ikut — `pyvenv.cfg` dan tiap shebang `bin/` memuat path
+     * absolut mesin perakit. Yang dihapus langkah ini bukan kebutuhan venv, melainkan
+     * kebutuhan JARINGAN saat membangunnya: `daemon:sync` di mesin pemakai memasang dari
+     * `runtime/pywheels/` lewat env yang disuntik `DaemonManager::envWheelPython()`.
+     *
+     * `pip download` tak menuntut penafsir lokal yang cocok dengan yang diunduh, jadi
+     * Python 3.9 di image bundler bukan penghalang — dan itu penting, karena dependency
+     * aichatd sendiri menuntut penafsir yang lebih baru daripada yang ada di sana.
+     *
+     * @param  list<string>|null  $pip  argv pip perakit, atau null kalau pip tak ada
+     */
+    public function tanamWheelPython(?array $pip): void
+    {
+        $requirements = $this->requirementsPython();
+
+        if ($requirements === []) {
+            return;
+        }
+
+        // null = dimatikan operator (--tanpa-wheel-python) ATAU pip tak ada di mesin
+        // perakit. Keduanya menghasilkan artefak yang sama, jadi catatannya menyebut
+        // akibatnya — yang dibaca pemakai — bukan menebak sebabnya.
+        if ($pip === null) {
+            $this->catat('Wheel Python tak ikut artefak ini: pemasangan daemon Python akan menuntut jaringan.');
+
+            return;
+        }
+
+        $platform = $this->platformWheel();
+
+        if ($platform === []) {
+            $this->catat("Tak ada tag wheel untuk {$this->sasaran}: wheel Python tak ikut.");
+
+            return;
+        }
+
+        $dir = $this->staging.'/runtime/pywheels';
+        if (! is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+
+        $gagal = [];
+
+        foreach ($requirements as $req) {
+            foreach (self::PYTHON_ABI as $abi) {
+                // TANPA --no-cache-dir: unduhannya ~100 MB, dan cache HTTP pip itulah yang
+                // membuat rakitan kedua tak menariknya ulang dari jaringan.
+                $argv = [...$pip, 'download', '--only-binary=:all:',
+                    '--python-version', $abi, '--implementation', 'cp', '--dest', $dir];
+
+                foreach ($platform as $tag) {
+                    $argv[] = '--platform';
+                    $argv[] = $tag;
+                }
+
+                $hasil = Process::path($this->staging)
+                    ->timeout(DaemonManager::BUILD_TIMEOUT_SECONDS)
+                    ->run([...$argv, '-r', $req]);
+
+                if (! $hasil->successful()) {
+                    $gagal[] = basename(dirname($req))." (python {$abi})";
+                }
+            }
+        }
+
+        // Kegagalan dilaporkan, bukan menggagalkan rakitan: sisa artefak tetap sah, dan
+        // daemon yang kekurangan wheel toh nonaktif bawaan. Yang tak boleh adalah
+        // kekurangan itu tak terbaca di mana pun sampai seseorang menyalakannya.
+        if ($gagal) {
+            $this->catat('Wheel Python tak lengkap untuk: '.implode(', ', array_unique($gagal))
+                .'. Daemon itu GAGAL dibangun di mesin pemakai (PIP_NO_INDEX menutup jalur jaringan).');
+        }
+
+        $berkas = glob($dir.'/*') ?: [];
+        $mb = round(array_sum(array_map(fn (string $f) => (int) filesize($f), $berkas)) / 1048576, 1);
+
+        ($this->report)('  wheel Python: '.count($berkas)." berkas, {$mb} MB, untuk python ".implode('/', self::PYTHON_ABI));
+
+        $this->catat("Wheel Python menambah {$mb} MB ke artefak ini (matikan dengan --tanpa-wheel-python). "
+            .'Daemon Python tetap menuntut python3 di mesin pemakai — yang dihapus wheel ini hanya kebutuhan jaringannya.');
+    }
+
+    /**
+     * `requirements.txt` tiap daemon Python di pohon STAGING. Dibaca dari manifest, bukan
+     * dari glob berkas: yang menentukan sebuah daemon Python adalah `runtime: python`, dan
+     * `requirements.txt` yang tergeletak tanpa daemon bukan urusan artefak ini.
+     *
+     * @return list<string>
+     */
+    private function requirementsPython(): array
+    {
+        $hasil = [];
+
+        foreach (glob($this->staging.'/{plugins,widgets}/*/manifest.json', GLOB_BRACE) ?: [] as $path) {
+            $manifest = json_decode((string) file_get_contents($path), true);
+
+            if (! is_array($manifest)) {
+                continue;
+            }
+
+            $blok = array_merge(
+                isset($manifest['daemon']) ? [($manifest['slug'] ?? basename(dirname($path))) => $manifest['daemon']] : [],
+                array_column($manifest['daemons'] ?? [], null, 'name'),
+            );
+
+            foreach ($blok as $slug => $config) {
+                if (($config['runtime'] ?? null) !== 'python') {
+                    continue;
+                }
+
+                $req = dirname($path)."/daemon/{$slug}/requirements.txt";
+
+                if (is_file($req)) {
+                    $hasil[] = $req;
+                }
+            }
+        }
+
+        return $hasil;
+    }
+
+    /**
+     * Tag platform wheel untuk sasaran ini.
+     *
+     * manylinux disebut dalam beberapa ejaan karena satu wheel bisa terbit dengan tag lama
+     * (`manylinux2014_*`) atau penamaan glibc (`manylinux_2_17_*`), dan pip mencocokkan tag
+     * secara harfiah — menyebut satu saja berarti sebagian wheel senyap tak terunduh.
+     *
+     * @return list<string>
+     */
+    private function platformWheel(): array
+    {
+        return match ("{$this->sasaran->os}-{$this->sasaran->arch}") {
+            'linux-amd64' => ['manylinux2014_x86_64', 'manylinux_2_17_x86_64', 'manylinux_2_28_x86_64'],
+            'linux-arm64' => ['manylinux2014_aarch64', 'manylinux_2_17_aarch64', 'manylinux_2_28_aarch64'],
+            'darwin-arm64' => ['macosx_11_0_arm64', 'macosx_12_0_arm64'],
+            'darwin-amd64' => ['macosx_10_9_x86_64', 'macosx_11_0_x86_64'],
+            'windows-amd64' => ['win_amd64'],
+            default => [],
+        };
     }
 
     // --- engine & runtime -------------------------------------------------
@@ -832,10 +1072,7 @@ class CoreBundle
             mkdir($dir, 0755, true);
         }
 
-        // Windows memanggil php.exe langsung; di tempat lain FrankenPHP merangkap PHP CLI.
-        $php = $this->sasaran->os === 'windows'
-            ? ['{ROOT}/runtime/php.exe', '{ROOT}/artisan']
-            : ['{ROOT}/frankenphp', 'php-cli', '{ROOT}/artisan'];
+        $php = [...$this->argvPhpArtefak(), '{ROOT}/artisan'];
 
         $unit = [
             'app-http' => [
@@ -887,6 +1124,252 @@ class CoreBundle
         }
     }
 
+    /**
+     * Kirim dropin `units.d` milik repo yang benar-benar punya pasangan di artefak.
+     *
+     * Dua penyaring, dan keduanya menjawab kegagalan yang berbeda:
+     *
+     * 1. `"bundle": false` — dropin menyatakan sendiri ia tak berlaku di instalasi hasil
+     *    artefak. Dipakai `core-self-update`: pembaruannya bekerja lewat git, dan artefak
+     *    sengaja tak membawa `.git`, jadi di sana ia unit yang tak punya pegangan (ADR-052).
+     * 2. Perintah artisan yang dipanggilnya harus ADA di `artisan list --raw` pohon staging.
+     *    Staging sudah memuat paket bawaan saja, jadi ia sumber kebenaran yang tepat dan tak
+     *    menuntut daftar nama di kode. Yang tersaring di sini — `dmigrasi-vpn-jaga`, milik
+     *    paket non-bawaan — bukan unit yang mati diam: ia oneshot bercron, jadi ia gagal tiap
+     *    menit, selamanya, di mesin pemakai.
+     *
+     * Yang lolos DITULIS ULANG argv PHP-nya. Dropin repo memanggil `php` telanjang, sementara
+     * `unit.RuntimePath` drunnerd adalah PATH tetap bergaya Homebrew — instalasi bundle tak
+     * punya `php` di sana, dan gejalanya unit yang gagal spawn, bukan galat pemasangan.
+     *
+     * Hasilnya mendarat di `storage/daemons/drunner/units.d/` (asal `runtime`), satu tempat
+     * dengan sidecar: pohon `daemons/` artefak tetap tanpa dropin sama sekali.
+     *
+     * @param  list<string>  $php  argv penafsir PHP untuk menanyai artisan staging
+     */
+    public function salinDropinRepo(array $php): void
+    {
+        $sumber = glob(base_path('daemons/drunner/units.d/*.json')) ?: [];
+
+        if ($sumber === []) {
+            return;
+        }
+
+        $dir = $this->staging.'/storage/daemons/drunner/units.d';
+        if (! is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+
+        $tersedia = null;
+
+        foreach ($sumber as $path) {
+            $dropin = json_decode((string) file_get_contents($path), true);
+
+            if (! is_array($dropin)) {
+                throw new RuntimeException("Dropin repo tak terbaca sebagai JSON: {$path}");
+            }
+
+            $nama = basename($path);
+
+            if (($dropin['bundle'] ?? true) === false) {
+                $this->catat("Dropin {$nama} tak ikut artefak: ia menyatakan `bundle: false`.");
+
+                continue;
+            }
+
+            $perintah = $this->perintahArtisan($dropin['daemon']['program'] ?? []);
+
+            if ($perintah !== null) {
+                $tersedia ??= $this->perintahArtisanStaging($php);
+
+                if (! in_array($perintah, $tersedia, true)) {
+                    $this->catat("Dropin {$nama} tak ikut artefak: `{$perintah}` tak ada di pohon artefak.");
+
+                    continue;
+                }
+            }
+
+            unset($dropin['bundle']);
+
+            // Hanya ditulis ulang kalau memang ADA. Menulis `program` ke dropin yang tak
+            // punya blok daemon melahirkan unit rusak dari dropin yang tadinya sah.
+            if (isset($dropin['daemon']['program'])) {
+                $dropin['daemon']['program'] = $this->argvArtefak($dropin['daemon']['program']);
+            }
+
+            file_put_contents(
+                $dir.'/'.$nama,
+                json_encode($dropin, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n",
+            );
+        }
+
+        $this->bersihkanCacheBootstrap();
+    }
+
+    /**
+     * Buang cache discovery yang lahir dari MEM-BOOT artisan staging.
+     *
+     * Langkah ini berjalan SESUDAH `pangkasSisaBuild()`, jadi ia tak bisa menitipkan
+     * pembersihannya ke sana: `artisan list` mem-boot aplikasi, dan boot itu menulis ulang
+     * `bootstrap/cache/packages.php` + `services.php` yang barusan dipangkas. Yang lolos
+     * bukan berkas besar melainkan hasil discovery MESIN PERAKIT, yang bisa basi diam-diam
+     * terhadap paket yang benar-benar ada di artefak. Ditangkap `.deploy/periksa-artefak.sh`.
+     */
+    private function bersihkanCacheBootstrap(): void
+    {
+        foreach (glob($this->staging.'/bootstrap/cache/*.php') ?: [] as $berkas) {
+            unlink($berkas);
+        }
+    }
+
+    /**
+     * Nama perintah artisan yang dipanggil sebuah argv, atau null kalau ia tak memanggil
+     * artisan sama sekali. Argumen sesudah `artisan` yang diambil — bukan yang terakhir —
+     * karena unit boleh membawa flag (`update:apply --terjadwal`).
+     *
+     * @param  array<int, mixed>  $program
+     */
+    private function perintahArtisan(array $program): ?string
+    {
+        foreach ($program as $i => $arg) {
+            if (is_string($arg) && str_ends_with($arg, 'artisan')) {
+                $berikut = $program[$i + 1] ?? null;
+
+                return is_string($berikut) && $berikut !== '' && ! str_starts_with($berikut, '-')
+                    ? $berikut
+                    : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Perintah artisan yang ada di pohon STAGING — bukan di pohon kerja ini. Bedanya justru
+     * inti persoalannya: pohon kerja memuat paket non-bawaan, staging tidak.
+     *
+     * @param  list<string>  $php
+     * @return list<string>
+     */
+    private function perintahArtisanStaging(array $php): array
+    {
+        $hasil = Process::path($this->staging)
+            ->timeout(DaemonManager::BUILD_TIMEOUT_SECONDS)
+            ->run([...$php, $this->staging.'/artisan', 'list', '--raw']);
+
+        if (! $hasil->successful()) {
+            throw new RuntimeException("artisan list gagal di staging:\n".trim($hasil->errorOutput() ?: $hasil->output()));
+        }
+
+        $perintah = [];
+
+        foreach (preg_split('/\R/', $hasil->output()) ?: [] as $baris) {
+            if (preg_match('/^\s*(\S+)/', $baris, $m)) {
+                $perintah[] = $m[1];
+            }
+        }
+
+        return $perintah;
+    }
+
+    /**
+     * Ganti penafsir PHP di awal argv dengan milik artefak. Yang dicocokkan `php` telanjang
+     * atau path yang berakhiran `php`/`php.exe` — bukan seluruh argv, supaya `{ROOT}/artisan`
+     * dan flag sesudahnya lewat tanpa disentuh.
+     *
+     * @param  array<int, mixed>  $program
+     * @return list<string>
+     */
+    private function argvArtefak(array $program): array
+    {
+        $argv = array_values(array_map(strval(...), $program));
+
+        if ($argv === []) {
+            return $argv;
+        }
+
+        $awal = basename(str_replace('\\', '/', $argv[0]));
+
+        if ($awal === 'php' || $awal === 'php.exe') {
+            array_shift($argv);
+            $argv = [...$this->argvPhpArtefak(), ...$argv];
+        }
+
+        return $argv;
+    }
+
+    /**
+     * Cara artefak memanggil PHP-nya sendiri. Windows memanggil php.exe langsung; di tempat
+     * lain FrankenPHP merangkap PHP CLI (ADR-049).
+     *
+     * @return list<string>
+     */
+    private function argvPhpArtefak(): array
+    {
+        return $this->sasaran->os === 'windows'
+            ? ['{ROOT}/runtime/php.exe']
+            : ['{ROOT}/frankenphp', 'php-cli'];
+    }
+
+    /**
+     * Pemeriksa keutuhan yang ikut artefak, dijalankan installer sebelum apa pun disentuh.
+     *
+     * Yang dibuktikan KEUTUHAN, bukan asal-usul: ia membandingkan berkas yang baru dibongkar
+     * dengan sha256 di MANIFEST.json artefak yang sama. Pembuktian asal-usul ada di
+     * `core:bundle-verify`, dan ia menuntut mesin yang sudah memegang RootPolicy — sesuatu
+     * yang menurut definisinya belum dimiliki pemasangan pertama.
+     *
+     * Ditulis sebagai skrip PHP, bukan `sha256sum`/`shasum`: ketersediaan keduanya berbeda
+     * per-OS, dan itu persis alasan yang sudah membuang zstd dari jalur ini. PHP-nya dibawa
+     * artefak, jadi ia ada di mana pun artefak ini dibongkar.
+     */
+    public function tulisPemeriksaKeutuhan(): void
+    {
+        $runtime = $this->staging.'/runtime';
+
+        if (! is_dir($runtime)) {
+            mkdir($runtime, 0755, true);
+        }
+
+        file_put_contents($runtime.'/periksa-keutuhan.php', <<<'PHP'
+        <?php
+        // Dibangkitkan core:bundle. Membandingkan berkas yang dibongkar dengan sha256 di
+        // MANIFEST.json — yang disidik di sana cuma engine & binary daemon, bukan seluruh
+        // pohon. Keutuhan, bukan asal-usul (lihat `core:bundle-verify`).
+
+        $akar = dirname(__DIR__);
+        $manifest = json_decode((string) @file_get_contents($akar.'/MANIFEST.json'), true);
+
+        if (! is_array($manifest) || ! is_array($manifest['sha256'] ?? null)) {
+            fwrite(STDERR, "MANIFEST.json tak terbaca — artefak ini tak bisa diperiksa.\n");
+            exit(1);
+        }
+
+        $rusak = [];
+
+        foreach ($manifest['sha256'] as $rel => $harapan) {
+            $path = $akar.'/'.$rel;
+
+            if (! is_file($path)) {
+                $rusak[] = "{$rel}: hilang";
+
+                continue;
+            }
+
+            if (hash_file('sha256', $path) !== $harapan) {
+                $rusak[] = "{$rel}: isinya berbeda";
+            }
+        }
+
+        if ($rusak) {
+            fwrite(STDERR, "Artefak tidak utuh:\n  ".implode("\n  ", $rusak)."\n");
+            exit(1);
+        }
+
+        printf("keutuhan: %d berkas cocok dengan MANIFEST.json\n", count($manifest['sha256']));
+        PHP);
+    }
+
     /** Installer yang ikut artefak — hanya mengonfigurasi, tak pernah mengompilasi. */
     public function tulisInstaller(int $port): void
     {
@@ -902,6 +1385,13 @@ class CoreBundle
 
         PHP="\$AKAR/frankenphp php-cli"
         [ -x "\$AKAR/frankenphp" ] || { echo "frankenphp tak ada di artefak ini." >&2; exit 1; }
+
+        echo "→ keutuhan artefak"
+        # Sebelum apa pun disentuh: pembongkaran yang terpotong menghasilkan berkas yang ADA
+        # dan tak utuh, lalu gagal jauh di dalam pemasangan dengan pesan yang tak menyebut
+        # arsipnya sama sekali. Ini membuktikan KEUTUHAN, bukan asal-usul — asal-usul
+        # diperiksa `core:bundle-verify` di mesin yang sudah memegang RootPolicy.
+        \$PHP runtime/periksa-keutuhan.php
 
         echo "→ .env"
         # env:init membuat .env dan mengisi tiap kunci yang wajib ada di instalasi baru
@@ -1007,6 +1497,10 @@ class CoreBundle
         \$php = @("\$PSScriptRoot\\runtime\\php.exe")
         if (Test-Path "\$PSScriptRoot\\frankenphp.exe") { \$php = @("\$PSScriptRoot\\frankenphp.exe", "php-cli") }
 
+        Write-Host "-> keutuhan artefak"
+        # Lihat catatan keutuhan di install.sh — keutuhan, bukan asal-usul.
+        & \$php runtime\\periksa-keutuhan.php
+
         Write-Host "-> .env"
         # Lihat catatan env:init di install.sh.
         & \$php artisan env:init --port={$port}
@@ -1107,10 +1601,17 @@ class CoreBundle
 
         ## Batas yang diketahui
         {$catatan}
-        - **venv daemon AI chat tidak ikut.** Virtualenv Python memuat path absolut di
-          shebang dan `pyvenv.cfg`, jadi ia tak bisa direlokasi dengan jujur. `daemon:sync`
-          membangunnya saat pasang kalau `python3` ada; tanpa itu `aichatd` tak menyala —
-          dan ia memang tak aktif secara bawaan.
+        - **venv daemon AI chat tidak ikut; wheel-nya ikut.** Virtualenv Python memuat path
+          absolut di shebang dan `pyvenv.cfg`, jadi ia tak bisa direlokasi dengan jujur.
+          `daemon:sync` membangunnya saat pasang dari `runtime/pywheels/` — tanpa jaringan,
+          tapi tetap menuntut `python3`, dan hanya versi 3.11/3.12/3.13 yang wheel-nya
+          dibawa. Penafsir di luar itu gagal dengan "No matching distribution found" alih-alih
+          menarik dari jaringan; itu disengaja. `aichatd` memang tak aktif secara bawaan.
+        - **Keutuhan diperiksa, asal-usul tidak.** `install.sh` menjalankan
+          `runtime/periksa-keutuhan.php`, yang membandingkan berkas dengan sha256 di
+          `MANIFEST.json` artefak ini sendiri. Itu menangkap pembongkaran yang terpotong,
+          BUKAN artefak yang ditukar orang. Pembuktian asal-usul butuh `core:bundle-verify`
+          di mesin yang sudah memegang RootPolicy.
         - **Artefak ini khusus {$manifest['os']}/{$manifest['arch']}.** Daemon dikompilasi
           native dan engine-nya binary host; tak ada satu artefak yang melayani banyak OS.
         - **Instalasi kedua di satu mesin menuntut port & nama sendiri.** `p2pd` (3040),

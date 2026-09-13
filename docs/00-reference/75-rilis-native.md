@@ -17,11 +17,39 @@ make bundle                                  # artefak untuk mesin ini (macOS: d
 make bundle-matriks                          # linux-amd64 + linux-arm64 + windows-amd64, di image bundler
 php artisan core:bundle --target=linux-arm64 --target=windows-amd64
 php artisan core:bundle --tanpa-daemon --tanpa-arsip   # periksa isi pohon, cepat
+php artisan core:bundle --cache-daemon=/cache-target    # target/ Rust persisten
 ```
 
 `--target` boleh diulang; sasaran dirakit **berurutan**, bukan paralel — ketiganya berbagi
 satu registry cargo dan satu cache unduhan, dan dua rakitan yang berebut keduanya cuma saling
 memperlambat sambil menambah cara baru untuk gagal.
+
+### Cache kompilasi daemon
+
+`--cache-daemon=DIR` menyimpan `daemons/p2p/target` di luar staging dan memindahkannya masuk
+sebelum kompilasi. Foldernya dikunci per **sasaran + versi rustc + hash `Cargo.lock`**;
+ketidakcocokan salah satunya = mulai dingin, bukan dipakai paksa. `--tanpa-cache-daemon`
+mematikannya.
+
+Prasyaratnya ada di tempat yang tak terduga: **`CoreBundle` mempertahankan mtime saat
+menyalin pohon.** `copy()` menstempel waktu sekarang, dan cargo memutuskan apa yang perlu
+dikompilasi ulang dari mtime — tanpa itu tiap staging tampak seluruhnya baru dan cache
+sebesar apa pun tak pernah kena. Yang menjaga hasilnya tetap benar adalah fingerprinting
+cargo, bukan aturan tambahan di sisi kita.
+
+Cache registry cargo yang di-mount CI **bukan** padanannya: ia hanya menutup unduhan
+dependency, bukan kompilasinya.
+
+Terukur di darwin-arm64 (`core:bundle --tanpa-arsip`, seluruh rakitan):
+
+| Rakitan | Waktu |
+|---|---|
+| cache kosong | 5 m 55 s |
+| cache hangat, path staging sama | 1 m 18 s |
+| cache hangat, path staging **dan** versi berbeda | 42 s |
+
+Baris ketiga yang menentukan apakah ini berguna di CI: path staging di sana memuat label
+versi, jadi tiap tag merakit di direktori yang berbeda. Cache-nya bertahan. Isi cache 816 MB.
 
 Satu artefak melayani **satu** OS+arch. Yang memilih sintaks perintah build adalah HOST;
 yang memilih token, env, engine, dan bentuk arsip adalah SASARAN. Pemisahan itu yang membuat
@@ -74,7 +102,9 @@ lewat `..`. Perakitan hanya pernah membaca pohon kerja.
 | `public/build/` | hasil `npm run build` |
 | `storage/daemons/{slug}/` | binary daemon yang **sudah** dikompilasi |
 | `frankenphp` | di akar, bukan di `runtime/` — Octane mencarinya di sana |
-| `runtime/` | `node` + `npm-cli/`, `composer.phar`, dan shim `php`/`composer`/`npm`/`npx` |
+| `runtime/` | `node` + `npm-cli/`, `composer.phar`, shim `php`/`composer`/`npm`/`npx`, `periksa-keutuhan.php` |
+| `runtime/pywheels/` | wheel dependency daemon Python untuk sasaran ini — lihat "Daemon Python" |
+| `storage/daemons/drunner/units.d/` | unit sidecar Laravel, plus dropin repo yang lolos kelayakan |
 | `MANIFEST.json` | os, arch, versi, commit, daftar daemon, sha256 engine & binary |
 | `install.sh` / `install.ps1` | installer artefak |
 | `README.md` | cara pasang + batas yang berlaku untuk artefak itu |
@@ -220,6 +250,67 @@ artefak**, bukan di-commit ke pohon repo. Dropin yang di-commit akan ditemukan
 launchd lewat `deploy/service.sh` — dua proses berebut port 5758, yang tak berteriak
 sama sekali.
 
+### Dropin repo: yang ikut artefak dipilih per-dropin
+
+`daemons/drunner/units.d/*.json` adalah dropin milik **repo**, dan tak semuanya berlaku di
+instalasi hasil artefak. Yang memutuskan dua penyaring, bukan satu aturan yang menyapu
+sekaligus (ADR-054):
+
+| Penyaring | Menjawab |
+|---|---|
+| `"bundle": false` di dropin | unit yang mekanismenya memang tak ada di instalasi artefak — dipakai `core-self-update`, yang bekerja lewat git sementara artefak tak membawa `.git` |
+| perintah artisan-nya harus ada di `artisan list --raw` pohon staging | unit milik paket non-bawaan — `dmigrasi-vpn-jaga` memanggil perintah yang tak ikut artefak, dan ia oneshot bercron: gagal tiap menit, selamanya |
+
+Yang lolos **ditulis ulang argv PHP-nya** ke `{ROOT}/frankenphp php-cli` (atau
+`{ROOT}/runtime/php.exe`). `unit.RuntimePath` drunnerd adalah PATH tetap bergaya Homebrew,
+jadi dropin ber-`php` telanjang gagal spawn di instalasi bundle — bukan menghasilkan galat
+pemasangan, melainkan unit yang tak pernah menyala.
+
+## Daemon Python: wheel ikut, venv tidak
+
+venv **tak bisa** ikut artefak: `pyvenv.cfg` dan tiap shebang `bin/` memuat path absolut
+mesin perakit, jadi ia tak bisa dipindah dengan jujur. Yang ikut adalah **wheel**-nya, di
+`runtime/pywheels/`, diunduh saat merakit untuk tag platform sasaran dan untuk python
+3.11/3.12/3.13. `DaemonManager` menyuntikkan `PIP_NO_INDEX` + `PIP_FIND_LINKS` ke langkah
+build daemon ber-`runtime: python`, jadi `daemon:sync` memasang tanpa menyentuh jaringan —
+dan manifest paket tak perlu tahu artefak rilis itu ada.
+
+**Batas yang tetap berlaku:** python3 masih dituntut ada di mesin pemakai. `PIP_NO_INDEX`
+berarti pemasangan itu **offline sungguhan** — penafsir di luar tiga versi di atas tak jatuh
+kembali ke jaringan, ia **gagal** dengan "No matching distribution found" dari pip. Itu
+dipilih dengan sadar: artefak ini ada untuk menghapus tuntutan jaringan, dan jalur yang
+diam-diam menariknya kembali adalah kegagalan yang lebih buruk daripada pesan galat. Yang
+butuh jaringan menjalankan `pip install` sendiri di venv itu.
+
+Satu-satunya jalan menghapus tuntutan python3 adalah membungkus daemonnya jadi binary
+tunggal — tak bisa di-cross-compile, jadi ia harus dibangun di tiap sasaran. Belum
+dikerjakan.
+
+## Keutuhan dan asal-usul
+
+Dua hal berbeda, dan artefak ini memisahkannya:
+
+| | Membuktikan | Dijalankan | Menuntut |
+|---|---|---|---|
+| `runtime/periksa-keutuhan.php` | engine & tiap binary daemon cocok dengan sha256 di `MANIFEST.json` — **bukan seluruh pohon**; MANIFEST memang hanya menyidik keduanya | `install.sh`/`install.ps1`, sebelum apa pun disentuh | tak ada — PHP-nya dibawa artefak |
+| `core:bundle-verify <artefak>` | artefak ini benar terbit dari pemegang cert release-signer | tangan | mesin yang sudah memegang RootPolicy |
+
+```bash
+php artisan core:bundle-sign storage/app/bundles/dlabsos-core-v1-linux-amd64.tar.gz --cert-id=…
+php artisan core:bundle-verify storage/app/bundles/dlabsos-core-v1-linux-amd64.tar.gz
+```
+
+Penandatanganan **bukan** langkah `core:bundle`, dan itu keputusan: membuka key menuntut
+passphrase di depan orang, jadi menyelipkannya ke perakitan berarti CI memegang key
+penandatangan rilis. CI merakit tanpa tanda tangan; manusia yang menandatangani sesudahnya,
+di mesin yang memegang vault-nya. Tanda tangannya detached — `<artefak>.sig.json` di
+samping arsipnya.
+
+Konsekuensi yang disebut apa adanya: **pemasangan pertama di mesin kosong tak bisa
+memverifikasi asal-usul** — ia belum punya RootPolicy untuk memeriksanya. Di sana artefak
+tetap sekuat kanal yang mengantarkannya, dan yang dilakukan installer cuma memeriksa
+keutuhan.
+
 ## Server Octane per-OS
 
 `config/octane.php` menetapkan `server` dari `PHP_OS_FAMILY`: `frankenphp` di POSIX,
@@ -303,13 +394,14 @@ sendiri jalan di Alpine.
 
 ## Batas yang berlaku
 
-- **Daemon Python tak ikut artefak, dan tak dibangun saat merakit.** Virtualenv memuat
-  path absolut di `pyvenv.cfg` dan tiap shebang `bin/`, jadi ia tak bisa direlokasi —
-  karena itu `core:bundle` melewatinya sejak awal (`daemon:build --lewati-runtime=python`)
-  alih-alih membangun lalu membuang. Ia juga tak selalu bisa dibangun di sana: image
-  bundler berbasis bullseye membawa Python 3.9, sementara `claude-agent-sdk` menuntut yang
-  lebih baru. `daemon:sync` membangunnya di mesin tujuan kalau `python3` yang memadai ada;
-  `aichatd` memang tak aktif secara bawaan.
+- **venv daemon Python tak ikut artefak; wheel-nya ikut.** Virtualenv memuat path absolut
+  di `pyvenv.cfg` dan tiap shebang `bin/`, jadi ia tak bisa direlokasi — karena itu
+  `core:bundle` melewatinya sejak awal (`daemon:build --lewati-runtime=python`) alih-alih
+  membangun lalu membuang. Ia juga tak bisa dibangun di sana: image bundler berbasis
+  bullseye membawa Python 3.9, sementara `claude-agent-sdk` menuntut yang lebih baru.
+  `daemon:sync` membangun venv-nya di mesin tujuan dari `runtime/pywheels/` — tanpa
+  jaringan, tapi **tetap menuntut python3**, dan penafsir di luar 3.11/3.12/3.13 GAGAL
+  alih-alih menarik dari jaringan. `aichatd` memang tak aktif secara bawaan.
 - **Symlink tak pernah ikut artefak.** `public/storage` menunjuk path absolut mesin
   perakit; installer membuatnya ulang dengan `storage:link`.
 - **Instalasi kedua di satu mesin menuntut port & nama sendiri.** `p2pd` (3040),
@@ -321,6 +413,8 @@ sendiri jalan di Alpine.
 - **Mesin tanpa service-manager tetap dipasang, tapi runner tak didaftarkan.** Container
   Linux tak punya systemd; `runner:install` menulis descriptor-nya, mencetak perintah
   manual lengkap, dan pemasangan tetap sukses. Yang tak boleh terjadi adalah diam.
-- **Artefak tak ditandatangani.** `MANIFEST.json` membawa sha256 engine dan tiap binary
-  daemon; penandatanganan lewat `app/KeyVault/` belum ada.
+- **Pemasangan pertama memeriksa keutuhan, bukan asal-usul.** `core:bundle-sign` /
+  `core:bundle-verify` membuktikan artefak terbit dari pemegang cert release-signer, tapi
+  verifikasinya menuntut mesin yang sudah memegang RootPolicy. Di mesin kosong artefak
+  tetap sekuat kanal yang mengantarkannya.
 - **Tak ada update inkremental.** Tiap artefak penuh.

@@ -72,7 +72,9 @@ bundle-matriks: bundler
 	  -v dlabsos-bundle-gobuild:/root/.cache/go-build \
 	  -v dlabsos-bundle-npm:/root/.npm \
 	  -v dlabsos-bundle-runtime:/cache \
+	  -v dlabsos-bundle-target:/cache-target \
 	  -w /app dlabsos-bundler:local \
 	  php artisan core:bundle \
 	    --target=linux-amd64 --target=linux-arm64 --target=windows-amd64 \
-	    --out=/app/storage/app/bundles --staging=/tmp/bundle --cache=/cache --no-interaction
+	    --out=/app/storage/app/bundles --staging=/tmp/bundle \
+	    --cache=/cache --cache-daemon=/cache-target --no-interaction

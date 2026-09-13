@@ -395,7 +395,7 @@ class DaemonManager
             // melayani native maupun lintas-arch tanpa satu huruf pun berubah. Yang memilih
             // SINTAKS perintah tetap host (buildCommandsFor); yang memilih SASARAN ini.
             $result = Process::path($source)
-                ->env(['PATH' => $this->buildPath()] + $sasaran->env())
+                ->env(['PATH' => $this->buildPath()] + $sasaran->env() + $this->envWheelPython($config))
                 ->timeout(self::BUILD_TIMEOUT_SECONDS)
                 ->run(strtr($cmd, $tokens));
 
@@ -405,6 +405,31 @@ class DaemonManager
         }
 
         return true;
+    }
+
+    /**
+     * Arahkan pip ke wheel yang dibawa artefak, kalau ada.
+     *
+     * venv Python tak bisa ikut artefak — `pyvenv.cfg` dan tiap shebang `bin/` memuat path
+     * absolut mesin perakit, jadi ia tak bisa dipindah dengan jujur. Yang BISA ikut adalah
+     * wheel-nya, dan itu menghapus satu-satunya langkah pemasangan yang masih menuntut
+     * jaringan. Yang TIDAK terhapus: python3 tetap dituntut ada di mesin pemakai.
+     *
+     * Lewat env, bukan lewat perintah di manifest: satu tempat, berlaku untuk daemon Python
+     * mana pun, dan manifest paket tak perlu tahu artefak rilis itu ada.
+     *
+     * @param  array<string, mixed>  $config
+     * @return array<string, string>
+     */
+    private function envWheelPython(array $config): array
+    {
+        $dir = base_path('runtime/pywheels');
+
+        if (($config['runtime'] ?? null) !== 'python' || ! is_dir($dir)) {
+            return [];
+        }
+
+        return ['PIP_NO_INDEX' => '1', 'PIP_FIND_LINKS' => $dir];
     }
 
     /**

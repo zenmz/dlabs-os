@@ -30,6 +30,9 @@ class CoreBundleCommand extends Command
         {--port=5758 : Port HTTP yang ditulis ke unit sidecar & installer}
         {--target=* : Sasaran os-arch (mis. linux-arm64, windows-amd64). Boleh diulang; bawaan: mesin ini}
         {--cache= : Folder cache unduhan runtime lintas-arch (bawaan: temp)}
+        {--cache-daemon= : Folder cache kompilasi daemon Rust (bawaan: di dalam --cache)}
+        {--tanpa-cache-daemon : Selalu kompilasi daemon dari nol}
+        {--tanpa-wheel-python : Jangan bawa wheel daemon Python — pemasangannya akan menuntut jaringan}
         {--tanpa-daemon : Lewati kompilasi daemon — artefak jadi TIDAK bisa dipasang, hanya untuk memeriksa isi pohon}
         {--tanpa-arsip : Berhenti di staging, jangan bungkus jadi arsip}
         {--simpan-staging : Jangan hapus direktori staging sesudah selesai}';
@@ -106,12 +109,13 @@ class CoreBundleCommand extends Command
             if ($this->option('tanpa-daemon')) {
                 $this->warn('  dilewati (--tanpa-daemon) — artefak ini TIDAK bisa dipasang');
             } else {
-                $bundle->bangunDaemon($this->penafsirPhp());
+                $bundle->bangunDaemon($this->penafsirPhp(), $this->cacheDaemon($bundle));
                 $bundle->bangunRunner();
                 $bundle->pangkasSisaBuild();
             }
 
             $this->line('<info>5/7</info> engine + runtime');
+            $bundle->tanamWheelPython($this->option('tanpa-wheel-python') ? null : $this->pip());
             $bundle->tanamRuntime(
                 (new TargetRuntime($sasaran, $this->cacheUnduhan(), fn (string $p) => $this->line($p)))
                     ->siapkan($this->sumberRuntime()),
@@ -119,7 +123,10 @@ class CoreBundleCommand extends Command
 
             $this->line('<info>6/7</info> unit, installer, manifest');
             $bundle->tulisDropinSidecar($port);
+            $bundle->salinDropinRepo($this->penafsirPhp());
             $bundle->tulisInstaller($port);
+            // Sebelum manifest: sha256-nya sendiri ikut tercatat di sana.
+            $bundle->tulisPemeriksaKeutuhan();
             $manifest = $bundle->tulisManifest($versi);
             $bundle->tulisReadme($manifest, $port);
 
@@ -267,6 +274,53 @@ class CoreBundleCommand extends Command
     private function cacheUnduhan(): string
     {
         return rtrim($this->option('cache') ?: sys_get_temp_dir().'/dlabsos-bundle-cache', '/');
+    }
+
+    /**
+     * Folder `target/` persisten untuk rakitan ini, atau null kalau tak dipakai.
+     *
+     * Jalur image sudah punya padanannya (cache mount BuildKit di stage `deps`); jalur bundle
+     * selama ini mengompilasi iroh dari nol tiap kali karena stagingnya selalu baru. Cache
+     * registry cargo yang di-mount CI hanya menutup UNDUHAN dependency, bukan kompilasinya.
+     *
+     * Null saat rustc tak ada: tanpa versinya kunci cache tak bisa dibentuk, dan cache tanpa
+     * kunci versi adalah cara menyimpan hasil dari toolchain yang salah.
+     */
+    private function cacheDaemon(CoreBundle $bundle): ?string
+    {
+        if ($this->option('tanpa-cache-daemon')) {
+            return null;
+        }
+
+        $rustc = Process::run(['rustc', '-V']);
+
+        if (! $rustc->successful()) {
+            return null;
+        }
+
+        $akar = rtrim($this->option('cache-daemon') ?: $this->cacheUnduhan().'/target', '/');
+
+        return $akar.'/'.$bundle->kunciCacheDaemon(trim($rustc->output()));
+    }
+
+    /**
+     * pip mesin perakit, dipanggil sebagai `python -m pip`.
+     *
+     * Modul, bukan executable `pip`: di sebagian distro `pip` telanjang tak ada sementara
+     * modulnya ada, dan versi penafsir perakit tak perlu cocok dengan yang wheel-nya diunduh
+     * (`pip download --python-version`).
+     *
+     * @return list<string>|null
+     */
+    private function pip(): ?array
+    {
+        foreach (['python3', 'python'] as $bin) {
+            if (($path = $this->cari($bin)) && Process::run([$path, '-m', 'pip', '--version'])->successful()) {
+                return [$path, '-m', 'pip'];
+            }
+        }
+
+        return null;
     }
 
     private function composer(): ?string

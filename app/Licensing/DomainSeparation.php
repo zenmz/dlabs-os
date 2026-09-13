@@ -48,6 +48,13 @@ final class DomainSeparation
 
     public const string OBJECT_PACKAGE_RELEASE = 'package-release';
 
+    /**
+     * Artefak rilis CORE (`core:bundle`) — objek tersendiri, bukan `package-release`.
+     * Keduanya ditandatangani release-signer yang sama, jadi tanpa `object_type` yang
+     * berbeda sebuah tanda tangan artefak core bisa dibaca ulang sebagai rilis paket.
+     */
+    public const string OBJECT_CORE_RELEASE = 'core-release';
+
     public const string OBJECT_PACKAGE_WITHDRAWAL = 'package-withdrawal';
 
     public const string OBJECT_ORDER_REQUEST = 'order-request';
