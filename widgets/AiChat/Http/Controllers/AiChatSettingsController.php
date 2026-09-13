@@ -19,6 +19,7 @@ class AiChatSettingsController extends Controller
     public function update(Request $request, AiChatService $aiChat, AiConfigService $aiConfig)
     {
         $validated = $request->validate([
+            'enabled' => ['required', 'boolean'],
             'rate_per_minute' => ['required', 'integer', 'min:0', 'max:600'],
             'daily_cost_cap' => ['required', 'numeric', 'min:0', 'max:1000'],
             'currency' => ['required', Rule::in(['usd', 'idr'])],
@@ -40,6 +41,7 @@ class AiChatSettingsController extends Controller
         $model = trim((string) ($validated['default_model'] ?? ''));
 
         $aiConfig->update([
+            'enabled' => (bool) $validated['enabled'],
             'default_provider' => $provider,
             'system_message' => (string) ($validated['system_message'] ?? ''),
             'providers' => [
@@ -61,7 +63,21 @@ class AiChatSettingsController extends Controller
         $guard = $aiChat->guardConfig();
         $ai = $aiConfig->get();
 
+        // Status koneksi ke Claude Code lokal — ikut di setiap payload supaya UI bisa
+        // bilang KENAPA chat tidak jalan (saklar mati, daemon mati, atau CLI tak ketemu)
+        // alih-alih cuma menolak pesan.
+        $status = $aiChat->connectionStatus();
+        $providers = $aiConfig->providerStatus();
+
         return [
+            'enabled' => (bool) ($ai['enabled'] ?? false),
+            'connection' => [
+                'daemon_running' => $status['daemon_running'],
+                'claude_cli' => $status['claude_cli'],
+                'claude_detected' => $status['claude_cli'] !== '' || $providers['claude']['available'],
+                'auth' => $status['auth'],
+                'active_sessions' => $status['active_sessions'],
+            ],
             'rate_per_minute' => $guard['rate_per_minute'],
             'daily_cost_cap' => $guard['daily_cost_cap'],
             'currency' => $guard['currency'],
@@ -74,11 +90,15 @@ class AiChatSettingsController extends Controller
                     'label' => 'Claude Code',
                     'models' => $ai['providers']['claude']['models'] ?? [],
                     'default_model' => $ai['providers']['claude']['default_model'] ?? '',
+                    'available' => $providers['claude']['available'],
+                    'binary' => $providers['claude']['binary'] ?? '',
                 ],
                 'codex' => [
                     'label' => 'Codex',
                     'models' => $ai['providers']['codex']['models'] ?? [],
                     'default_model' => $ai['providers']['codex']['default_model'] ?? '',
+                    'available' => $providers['codex']['available'],
+                    'binary' => $providers['codex']['binary'] ?? '',
                 ],
             ],
         ];

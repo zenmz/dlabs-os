@@ -57,9 +57,16 @@ class AiChatService
         return array_merge(self::BUILTIN_COMMANDS, $skills);
     }
 
+    /** Windows tidak punya HOME maupun ext-posix; USERPROFILE satu-satunya sumber di sana. */
     private function homeDir(): string
     {
-        return getenv('HOME') ?: (posix_getpwuid(posix_getuid())['dir'] ?? '');
+        $home = $_SERVER['HOME'] ?? getenv('HOME') ?: (getenv('USERPROFILE') ?: '');
+
+        if ($home === '' && function_exists('posix_getpwuid') && function_exists('posix_getuid')) {
+            $home = posix_getpwuid(posix_getuid())['dir'] ?? '';
+        }
+
+        return $home;
     }
 
     private function scanSkillDir(string $dir, string $source): array
@@ -156,9 +163,17 @@ class AiChatService
 
         $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
 
+        $timeout = max(1, (int) ($config['timeout'] ?? 600));
+
+        // Satu giliran chat wajar jalan sampai menitan. Batas eksekusi PHP bawaan (30 detik
+        // di server built-in `artisan serve`) memutusnya di tengah jalan, dan user cuma
+        // dapat 500 tanpa penjelasan. Samakan dengan timeout HTTP ke daemon plus kelonggaran,
+        // supaya yang bicara duluan tetap timeout HTTP — pesannya jauh lebih jelas.
+        @set_time_limit($timeout + 30);
+
         try {
             $response = AichatdTransport::client()
-                ->timeout(max(1, (int) ($config['timeout'] ?? 600)))
+                ->timeout($timeout)
                 ->connectTimeout(5)
                 ->post("/v1/sessions/{$session->claude_session_id}/messages", [
                     'text' => $text,
@@ -206,8 +221,12 @@ class AiChatService
 
         foreach (['Not logged in', 'Login expired', 'Please run /login'] as $marker) {
             if (str_contains($error, $marker)) {
-                return 'Claude CLI tidak bisa membaca kredensial login macOS (ACL Keychain). '
-                    .'Jalankan `claude login` di Terminal, lalu kirim ulang pesan ini. '
+                $sumber = PHP_OS_FAMILY === 'Windows'
+                    ? 'credential store Claude Code di profil user'
+                    : 'login macOS (ACL Keychain)';
+
+                return "Claude CLI tidak bisa membaca kredensial {$sumber}. "
+                    .'Jalankan `claude login` di terminal, lalu kirim ulang pesan ini. '
                     ."Pesan asli dari CLI: {$error}";
             }
         }
@@ -387,6 +406,45 @@ class AiChatService
      * Guard anti-spam/anti-biaya-kabur (rate_per_minute, daily_cost_cap) — default dari
      * config/ai-chat.php (env), bisa dioverride user lewat UI (Setting key 'ai_chat').
      */
+    /**
+     * Status koneksi ke Claude Code lokal, buat ditampilkan di Pengaturan: daemon aichatd
+     * hidup atau tidak, dan binary `claude` mana yang dipakainya. Sumbernya /healthz daemon
+     * (dia yang benar-benar memanggil CLI), dengan deteksi sisi Laravel (AiConfigService)
+     * sebagai pelengkap kalau daemon sedang mati.
+     *
+     * Best-effort: daemon mati / timeout → daemon_running=false, bukan exception, karena ini
+     * cuma dipakai untuk menampilkan status.
+     *
+     * @return array{daemon_running: bool, claude_cli: string, auth: string, active_sessions: int}
+     */
+    public function connectionStatus(): array
+    {
+        $status = [
+            'daemon_running' => false,
+            'claude_cli' => (string) ($this->config->binaryPath('claude') ?? ''),
+            'auth' => '',
+            'active_sessions' => 0,
+        ];
+
+        try {
+            $response = AichatdTransport::client()->timeout(3)->connectTimeout(2)->get('/healthz');
+        } catch (ConnectionException) {
+            return $status;
+        }
+
+        if ($response->failed()) {
+            return $status;
+        }
+
+        return [
+            'daemon_running' => true,
+            // Path versi daemon yang menang — dia yang beneran men-spawn CLI-nya.
+            'claude_cli' => (string) ($response->json('claude_cli') ?: $status['claude_cli']),
+            'auth' => (string) $response->json('auth', ''),
+            'active_sessions' => (int) $response->json('active_sessions', 0),
+        ];
+    }
+
     public function guardConfig(): array
     {
         $stored = Setting::where('key', 'ai_chat')->value('value') ?? [];

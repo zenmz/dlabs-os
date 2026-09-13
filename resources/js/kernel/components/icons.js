@@ -80,6 +80,9 @@ import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 import Maximize from '@lucide/svelte/icons/maximize';
 import Minimize from '@lucide/svelte/icons/minimize';
 import Code from '@lucide/svelte/icons/code';
+import Power from '@lucide/svelte/icons/power';
+import Terminal from '@lucide/svelte/icons/terminal';
+import Activity from '@lucide/svelte/icons/activity';
 import ListPlus from '@lucide/svelte/icons/list-plus';
 import Scale from '@lucide/svelte/icons/scale';
 import Package from '@lucide/svelte/icons/package';
@@ -197,6 +200,11 @@ export const ICONS = {
     // jatuh ke AppWindow (nyaris tak kelihatan di dock 22px, mencolok di
     // grid Launchpad 30px).
     code: Code,
+    // Dipakai panel "Koneksi Claude Code" di widget AiChat: saklar aktif, path binary CLI,
+    // dan status daemon.
+    power: Power,
+    terminal: Terminal,
+    activity: Activity,
 };
 
 export function resolveIcon(key) {
