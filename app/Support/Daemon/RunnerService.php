@@ -2,6 +2,7 @@
 
 namespace App\Support\Daemon;
 
+use App\Support\BinaryFinder;
 use App\Support\DaemonManager;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
@@ -119,7 +120,9 @@ class RunnerService
             default => 'launchctl',
         };
 
-        return Process::run(['sh', '-c', 'command -v '.escapeshellarg($bin)])->successful();
+        // Lewat BinaryFinder, bukan `command -v`: yang terakhir cuma ada di shell POSIX, dan
+        // di Windows ia selalu gagal — membuat schtasks yang ADA terbaca sebagai tak ada.
+        return BinaryFinder::ada($bin);
     }
 
     /** Perintah untuk menjalankan runner dengan tangan, saat tak ada service-manager. */

@@ -535,6 +535,12 @@ class CoreBundle
      */
     private function tulisShim(string $runtime): void
     {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->tulisShimWindows($runtime);
+
+            return;
+        }
+
         // $0 dipakai untuk menemukan akar instalasi: artefak dibongkar ke mana saja, jadi
         // tak ada satu pun path absolut yang boleh ditanam di sini.
         $prolog = '#!/usr/bin/env sh'."\n".'AKAR="$(cd "$(dirname "$0")/.." && pwd)"'."\n";
@@ -550,6 +556,37 @@ class CoreBundle
             $path = $runtime.'/'.$nama;
             file_put_contents($path, $prolog.$baris."\n");
             chmod($path, 0755);
+        }
+    }
+
+    /**
+     * Padanan Windows: `.cmd`, bukan skrip `sh`.
+     *
+     * Windows tak punya `sh`, dan shebang tak berarti apa-apa di sana — shim POSIX yang
+     * terbawa ke artefak Windows adalah berkas yang ADA tapi tak pernah bisa dijalankan,
+     * dan `PluginLifecycle` akan melaporkan "composer tak ditemukan" di mesin yang
+     * artefaknya justru membawanya.
+     *
+     * `%~dp0` = folder skrip ini, jadi akarnya tetap diturunkan dari letak berkas — sama
+     * seperti `$0` di sisi POSIX, bukan path yang ditanam saat merakit.
+     *
+     * PHP-nya `runtime\php.exe`: FrankenPHP tak punya build Windows, jadi `frankenphp
+     * php-cli` tak tersedia di sana (lihat ADR-049 dan install.ps1).
+     */
+    private function tulisShimWindows(string $runtime): void
+    {
+        $shim = [
+            'php' => '"%~dp0php.exe" %*',
+            'composer' => '"%~dp0php.exe" "%~dp0composer.phar" %*',
+            'npm' => '"%~dp0node.exe" "%~dp0npm-cli\\bin\\npm-cli.js" %*',
+            'npx' => '"%~dp0node.exe" "%~dp0npm-cli\\bin\\npx-cli.js" %*',
+        ];
+
+        foreach ($shim as $nama => $baris) {
+            file_put_contents(
+                $runtime.'/'.$nama.'.cmd',
+                "@echo off\r\n".$baris."\r\n",
+            );
         }
     }
 

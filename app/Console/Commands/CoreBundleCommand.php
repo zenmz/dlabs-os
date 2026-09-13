@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\BinaryFinder;
 use App\Support\CoreBundle;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
@@ -250,12 +251,14 @@ class CoreBundleCommand extends Command
         return $cli;
     }
 
+    /**
+     * TIDAK memakai `command -v`: perintah itu hanya ada di shell POSIX, sementara
+     * `Process::run()` di Windows berjalan lewat `cmd.exe` dan selalu gagal di sana —
+     * gagalnya terbaca sebagai "perkakasnya tak ada", bukan "caranya salah".
+     */
     private function cari(string $bin): ?string
     {
-        $hasil = Process::run(['sh', '-c', 'command -v '.escapeshellarg($bin)]);
-        $path = trim($hasil->output());
-
-        return $hasil->successful() && $path !== '' ? $path : null;
+        return BinaryFinder::diPath($bin);
     }
 
     private function ukuran(string $path): string

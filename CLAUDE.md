@@ -20,6 +20,7 @@ Panduan untuk Claude Code di repo ini (`dlabs-os/core`).
 - **Rust `daemons/p2p/` = kernel, bukan domain logic.** Jangan tambah semantik plugin ke Rust; pakai `ctx.p2p.mailbox`. Pekerjaan P2P + Worker presence dikerjakan otonom tanpa konfirmasi tiap langkah.
 - **Lingkup test mengikuti yang disentuh** (ADR-039): inti → `composer test:core`; satu paket → `php artisan test plugins/{Nama}/Tests`. `composer test` menyeluruh hanya kalau diminta.
 - **Build image tak pernah menjalankan test** (ADR-038).
+- **Kode core jalan di macOS, Linux, DAN Windows.** Jangan panggil perkakas POSIX lewat shell: `command -v` → `App\Support\BinaryFinder`; `exec('rm -rf …')` → `hapusFolderTes()`; `exec("cd $dir && …")` → `jalankanDiFolder()` (keduanya di `tests/Pest.php` — `cd` tanpa `/d` di cmd.exe tak pindah drive, dan itu sempat melahirkan commit liar di repo core). Pisahkan PATH dengan `PATH_SEPARATOR`, bukan `:`. Dijaga `tests/Feature/CrossOsConventionTest.php`; jangkauannya core saja — test paket tinggal di repo paketnya.
 - **String user-facing baru wajib lewat `t()`/`ctx.t()`** (`docs/00-reference/50-workspace/90-i18n.md`).
 - **Verifikasi browser boleh untuk fungsi UI, bukan rasa visual** (ADR-010): navigasi, state, form, data, error console boleh diuji sendiri; komposisi/spasi/warna/timing animasi dinilai user. Bersihkan tab yang kamu buka.
 - **Keputusan arsitektur dicatat**: platform → `docs/ADR.md`; milik paket → README/`docs/` paketnya. Dokumen `00-reference/` yang relevan diperbarui di commit yang sama.

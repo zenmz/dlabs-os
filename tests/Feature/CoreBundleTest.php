@@ -198,18 +198,27 @@ class CoreBundleTest extends TestCase
                 'frankenphp' => null, 'node' => null, 'npmLib' => null, 'composer' => null,
             ]);
 
+            // Bentuknya berbeda per OS dan itu memang keharusan: Windows tak punya `sh`,
+            // jadi shim POSIX di sana adalah berkas yang ADA tapi tak pernah bisa dijalankan.
+            $windows = PHP_OS_FAMILY === 'Windows';
+            $akhiran = $windows ? '.cmd' : '';
+            $penanda = $windows ? '%~dp0' : '$AKAR';
+
             foreach (['php', 'composer', 'npm', 'npx'] as $shim) {
-                $path = $staging.'/runtime/'.$shim;
+                $path = $staging.'/runtime/'.$shim.$akhiran;
 
                 $this->assertFileExists($path);
-                $this->assertTrue(is_executable($path), "runtime/{$shim} tak bisa dieksekusi.");
+
+                if (! $windows) {
+                    $this->assertTrue(is_executable($path), "runtime/{$shim} tak bisa dieksekusi.");
+                }
 
                 $isi = (string) file_get_contents($path);
-                $this->assertStringContainsString('$AKAR', $isi);
+                $this->assertStringContainsString($penanda, $isi);
                 $this->assertStringNotContainsString($staging, $isi, "runtime/{$shim} menanam path mesin perakit.");
             }
         } finally {
-            exec('rm -rf '.escapeshellarg($staging));
+            hapusFolderTes($staging);
         }
     }
 
@@ -332,7 +341,7 @@ class CoreBundleTest extends TestCase
 
             $this->assertMatchesRegularExpression('/^UNSPLASH_ACCESS_KEY=\s*$/m', $contoh);
         } finally {
-            exec('rm -rf '.escapeshellarg($staging));
+            hapusFolderTes($staging);
         }
     }
 
@@ -363,7 +372,7 @@ class CoreBundleTest extends TestCase
             $this->assertStringContainsString('--admin-port=', $argv);
             $this->assertStringContainsString('--port=5758', $argv);
         } finally {
-            exec('rm -rf '.escapeshellarg($staging));
+            hapusFolderTes($staging);
         }
     }
 
@@ -394,7 +403,7 @@ class CoreBundleTest extends TestCase
             // gzip sungguhan, bukan sekadar bernama .gz: dua byte pertamanya 1f 8b.
             $this->assertSame("\x1f\x8b", file_get_contents($artefak, length: 2));
         } finally {
-            exec('rm -rf '.escapeshellarg($induk));
+            hapusFolderTes($induk);
         }
     }
 
@@ -447,7 +456,7 @@ class CoreBundleTest extends TestCase
                 'Symlink dibuang tapi installer tak membuatnya ulang — storage publik jadi tak terjangkau.'
             );
         } finally {
-            exec('rm -rf '.escapeshellarg($staging));
+            hapusFolderTes($staging);
         }
     }
 
@@ -475,7 +484,7 @@ class CoreBundleTest extends TestCase
                 'Dropin repo ikut ke artefak — unit yang plugin-nya tak terbawa akan gagal berulang di mesin pemakai.'
             );
         } finally {
-            exec('rm -rf '.escapeshellarg($staging));
+            hapusFolderTes($staging);
         }
     }
 
@@ -517,7 +526,7 @@ class CoreBundleTest extends TestCase
             // Yang dipangkas hanya sisa build — binary daemon justru alasan artefak ini ada.
             $this->assertFileExists($staging.'/storage/daemons/p2p/p2pd');
         } finally {
-            exec('rm -rf '.escapeshellarg($staging));
+            hapusFolderTes($staging);
         }
     }
 
