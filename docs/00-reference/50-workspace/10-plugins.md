@@ -128,6 +128,45 @@ nilai yang tak dikenal, termasuk plugin pihak ketiga yang di-install dari `.zip`
 apa adanya ke `GET /api/plugins` (tak divalidasi/di-strip), jadi tak ada
 perubahan backend yang perlu menyertainya.
 
+## Manifest field `cards` / `threadActions` (opsional)
+
+```json
+{
+  "slug": "dnode",
+  "protected": true,
+  "headless": true,
+  "cards": ["package-offer"],
+  "threadActions": ["send-package"]
+}
+```
+
+Paket boleh menyumbang potongan UI ke permukaan milik paket lain — hari ini: kartu di
+dalam pesan DChat dan tombol di header percakapan. Pendaftarannya **deklaratif di sini**,
+bukan panggilan runtime, supaya kernel yang memvalidasi: `kind` yang beredar di pesan
+berbentuk `{slug}.{nama}` dan prefiksnya wajib sama dengan slug paket yang
+mendaftarkannya, jadi ia tak bisa diklaim paket yang bukan pemiliknya.
+
+Modulnya mengekspor `mountCard(container, ctx, { kind, ref })` / `unmountCard(container)`
+dan/atau `mountThreadAction(container, ctx, { peerEndpointId })` /
+`unmountThreadAction(container)` — sejajar `mount`/`unmount` window dan `mountSurface`
+widget. `ctx` yang diterima sama dengan `ctx` widget, dengan `apiBase` menunjuk paket
+penyumbang sendiri, plus `ctx.cards.send(peer, {kind, ref})` yang disediakan permukaan
+penampung.
+
+Dua batas yang ditegakkan `resources/js/kernel/desktop/cardLoader.js` (ADR-035):
+
+- **Hanya paket `"protected": true`.** Kartu mount di origin yang sama, dengan sesi dan
+  `ctx.p2p` penuh, tanpa sandbox — menerima kartu dari paket pihak ketiga sama dengan
+  menjalankan kode pihak ketiga di dalam permukaan tepercaya.
+- **Gerbang lisensi paket penyumbang dijalankan ulang sebelum mount.** Gerbang di
+  `Window.svelte` hanya berlaku untuk window; kartu hidup di dalam window paket LAIN, jadi
+  tanpa ini paket berbayar cukup mengirim kartu untuk dipakai penuh.
+
+Paket penyumbang boleh `"headless": true` sekaligus punya `frontend/` (ADR-036) — tak
+muncul di dock, tapi modulnya tetap ter-glob dan bisa dimuat. Manifest paket seperti itu
+dibaca dari `pluginLoader.pluginManifest()`, bukan dari `pluginRegistry` yang bersumber
+`GET /api/plugins`: `PluginManager::all()` memang melewati paket headless.
+
 ## Manifest field `license` (opsional, informational only)
 
 ```json

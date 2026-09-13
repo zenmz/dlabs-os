@@ -8,6 +8,7 @@ const manifestModules = import.meta.glob('../../../../plugins/*/manifest.json', 
 const bundleModules = import.meta.glob('../../../../plugins/*/frontend/main.js');
 
 const bySlug = new Map();
+const manifestBySlug = new Map();
 
 for (const [path, mod] of Object.entries(manifestModules)) {
     const manifest = mod?.default ?? mod;
@@ -18,11 +19,29 @@ for (const [path, mod] of Object.entries(manifestModules)) {
         continue;
     }
 
+    manifestBySlug.set(slug, manifest);
+
     const importer = bundleModules[`../../../../plugins/${folder}/frontend/main.js`];
 
     if (importer) {
         bySlug.set(slug, importer);
     }
+}
+
+/**
+ * Manifest plugin apa adanya dari filesystem (glob build-time).
+ *
+ * BEDA dengan pluginRegistry.getManifest() yang bersumber `/api/plugins`: paket
+ * `headless` sengaja dilewati PluginManager::all(), jadi ia tak pernah muncul di sana
+ * padahal modulnya tetap bisa dimuat. Pemanggil yang butuh manifest paket headless
+ * (mis. cardLoader) wajib lewat sini.
+ */
+export function pluginManifest(slug) {
+    return manifestBySlug.get(slug) ?? null;
+}
+
+export function pluginSlugs() {
+    return [...manifestBySlug.keys()];
 }
 
 export function loadPlugin(slug) {

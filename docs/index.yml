@@ -44,7 +44,7 @@ folders:
         summary: "Shell inti resources/js/kernel/desktop/ (+ komponen bersama resources/js/kernel/components/) — tabel file, theme, chrome window (ctx.window), Launchpad, keanggotaan dock (dock_hidden) & rail dua kolom, ikon desktop."
       - path: 50-workspace/10-plugins.md
         title: "Sistem Plugin"
-        summary: "Kontrak plugin (dock): tiap `main.js` **wajib** export `mount(container, ctx)` dan `unmount`. Flag manifest `protected` (dikirim bersama core) & `headless` (punya provider/command tanpa window)."
+        summary: "Kontrak plugin (dock): tiap `main.js` **wajib** export `mount(container, ctx)` dan `unmount`. Flag manifest `protected` (dikirim bersama core) & `headless` (punya provider/command tanpa window, boleh tetap punya frontend). Kontrak kartu lintas-paket `cards`/`threadActions` → `mountCard`/`mountThreadAction`."
       - path: 50-workspace/20-widgets.md
         title: "Sistem Widget (+ konvensi docs paket)"
         summary: "Widget = surface desktop persisten (rail/overlay/window) jadi paket mandiri widgets/{Nama}/frontend + backend opsional widgets/{Nama} + daemon opsional…"

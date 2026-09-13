@@ -7,6 +7,9 @@
     import { pluginRegistry } from './pluginRegistry.js';
     import { license } from '../license/client.js';
     import { CORE_PRODUCT_ID, isCoreGateArmed, isRecoverySurface } from '../license/restrictedShell.js';
+    // Dipakai bersama dengan cardLoader.js — kartu pesan mount di dalam window paket
+    // lain, jadi gerbang per-paket harus hidup di luar komponen ini.
+    import { gateOrNull } from '../license/gateManifest.js';
     import LicenseGate from './LicenseGate.svelte';
     import { resolvedTheme } from './themeStore.js';
     import { confirmFor, openDialogFor, closeDialogsForWindow } from './dialogStore.js';
@@ -110,22 +113,6 @@
             collapsed = true;
             requestAnimationFrame(() => requestAnimationFrame(() => { collapsed = false; }));
         }
-    }
-
-    // Loader gating (Fase 5 lanjutan) — kalau manifest.license.required=true dan
-    // entitlement tak aktif, kembalikan decision (utk LicenseGate); null = lolos
-    // (termasuk manifest tanpa `license` sama sekali — fail-open pada non-premium).
-    async function gateOrNull(licenseManifest) {
-        if (!licenseManifest?.required) return null;
-        if (!licenseManifest.product_id) {
-            // `required: true` tanpa `product_id` tak bisa digerbangkan dan tak
-            // boleh lolos diam-diam — salah ketik field di manifest jadi
-            // pembuka gerbang gratis kalau dibiarkan.
-            console.warn('[license] manifest menuntut lisensi tapi tak menyebut product_id — paket ditolak.');
-            return { product_id: null, status: 'absent', allowed: false, reason_code: 'manifest-tanpa-product-id', trial: null };
-        }
-        const decision = await license.require(licenseManifest.product_id);
-        return decision.allowed ? null : decision;
     }
 
     /**
