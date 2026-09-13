@@ -2,7 +2,7 @@
 
 Tempat lisensi dibeli, diaktifkan, dan paketnya dipasang. Rencana arsitektur
 lengkap ada di
-[`docs/10-planning/50-dmarket/`](../../docs/10-planning/50-dmarket/README.md).
+[`docs/`](docs/README.md).
 
 ## Isi paket
 

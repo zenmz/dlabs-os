@@ -65,7 +65,7 @@ export function listWidgetSurfaces() {
                 // membangun ctx (widget backend seperti ai-chat: '/api/ai-chat').
                 apiBase: manifest.apiBase ?? null,
                 // Field opsional { product_id, required, trial:{days} } — dipakai loader
-                // gating kernel (lihat docs/00-reference/60-licensing.md). null kalau
+                // gating kernel (lihat docs/00-reference/60-licensing/README.md). null kalau
                 // widget tak punya manifest.license (free, default).
                 license: manifest.license ?? null,
             });

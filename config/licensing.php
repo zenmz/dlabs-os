@@ -29,7 +29,7 @@ return [
         // sini sengaja lenient: JSON rusak jadi [] = tak ada root terkonfigurasi
         // = ingest root-authored fail-closed. Yang memeriksa dengan KERAS adalah
         // `license:root-policy:seed`, dan itu jalur yang disanksikan untuk
-        // menanamkannya (lihat docs/00-reference/60-licensing.md).
+        // menanamkannya (lihat docs/00-reference/60-licensing/README.md).
         'root_keys' => is_array($k = json_decode((string) env('LICENSING_ROOT_KEYS', '[]'), true)) ? $k : [],
     ],
 

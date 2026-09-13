@@ -59,7 +59,7 @@ sequenceDiagram
 ## Rasionale — kenapa satu primitif generik, bukan store-per-produk
 
 Keputusan (2026-07-26, lihat
-[`60-decision-register.md`](../../../10-planning/50-dmarket/60-decision-register.md)):
+`60-decision-register.md` (`plugins/DMarket/docs/60-decision-register.md`)):
 Rust 100% kernel-owned + **nol pekerjaan Rust saat DMarket/DWallet coding**. Sebelumnya
 sempat dipertimbangkan `ValidatedAppendChain` per-produk di Rust — dibatalkan karena
 melanggar batas kernel-buta-domain. Dekomposisi: lapisan transport/struktur (append-only +

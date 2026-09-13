@@ -4,7 +4,7 @@ namespace App\Commerce\Order;
 
 /**
  * Vertikal transaksi — menentukan bagaimana order BERAKHIR
- * (docs/10-planning/50-dmarket/02-ecosystem-concept.md).
+ * (plugins/DMarket/docs/02-ecosystem-concept.md).
  *
  * Tiga langkah pertama (`Request → Accepted → PaymentReported`) sama untuk
  * semuanya; yang berbeda cuma ujungnya: lisensi menerbitkan `IssuerEvent` +

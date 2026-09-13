@@ -11,7 +11,7 @@ use App\Licensing\SignedStruct;
  * Ditandatangani `signer_pubkey` (satu signature) — bukan lagi dua seperti
  * draft awal 10-trust-chain.md.
  *
- * KEPUTUSAN (user, opsi (a) — lihat 60-licensing.md §"Yang belum
+ * KEPUTUSAN (user, opsi (a) — lihat docs/00-reference/60-licensing/README.md §"Yang belum
  * ada"/ADR di 10-trust-chain.md & 15-threat-model.md): `signature_by_endpoint_key`
  * DILONGGARKAN jadi opsional/tak diverifikasi. Alasan: private key iroh cuma
  * hidup di daemon Rust — tak ada jalur runtime menghasilkan signature itu

@@ -67,32 +67,44 @@ npm run build      # wajib bersih setiap kali menyentuh Svelte/CSS
 Sesudah `npm run build` di mesin yang memakai Octane: `php artisan octane:reload`, kalau
 tidak halamannya kosong.
 
-### Fresh install (macOS)
+### Fresh install dari sumber (mesin pengembang, macOS)
 
 ```bash
 ./bin/install.sh
 ```
 
 Script idempotent: pasang Homebrew packages, bootstrap Laravel, layani dirinya lewat launchd,
-dan tulis entry `/etc/hosts`.
+dan tulis entry `/etc/hosts`. Ia merakit dari sumber — `composer install`, `npm install`, lalu
+kompilasi tiap daemon — jadi ia menuntut toolchain lengkap dan waktu.
 
 > ⚠️ Di mesin yang sudah jalan production: **jangan** jalankan `install.sh` tanpa review —
 > ia idempotent tapi menyentuh service sistem.
+
+### Memasang di mesin lain
+
+Jangan pakai jalur di atas. Ada dua artefak yang sudah membawa dependency-nya:
+
+```bash
+php artisan core:bundle          # rakit artefak native untuk OS mesin ini
+docker pull git.dlabs.id/dlabs-os/core:latest   # atau jalur container
+```
+
+Artefak native unpack → `./install.sh` → jalan, tanpa satu pun langkah build. Detailnya di
+[`docs/00-reference/75-rilis-native.md`](docs/00-reference/75-rilis-native.md).
 
 ---
 
 ## Struktur Kode
 
 ```
-app/                       # Inti, 0-dependency ke paket (ADR-003). Subsistem domain-netral:
-                           # Licensing/, Commerce/, Marketplace/, Wallet/, Mcp/, Support/
+app/                       # Inti, 0-dependency ke paket (ADR-003). Hanya yang dibutuhkan
+                           # setiap node: Licensing/, KeyVault/, Commerce/, Mcp/, Support/
 resources/js/kernel/       # Shell desktop Svelte: desktop/ (window manager, dock, dialog),
                            # components/ (pustaka UI @dlabsos/ui), lib/, license/, p2p/
 plugins/{Nama}/            # Satu folder per app dock — PHP datar + manifest.json + frontend/
                            # (+ daemon/, config/, Tests/, docs/). Isi folder = isi .zip = isi repo
 widgets/{Nama}/            # Idem untuk surface desktop persisten
 daemons/                   # HANYA daemon core: drunner/ (runner) dan p2p/ (kernel P2P)
-packages/                  # Kit Composer sisi penerbit (dmarket-licensing-kit, dwallet-issuer-kit)
 storage/daemons/{slug}/    # Artefak build+runtime daemon — gitignored, per-mesin
 deploy/                    # plist launchd + service.sh
 ```
@@ -112,20 +124,11 @@ deploy/                    # plist launchd + service.sh
 
 ## Dokumentasi Lanjutan
 
-Index lengkap: [`docs/README.md`](docs/README.md) — mulai di sana, jangan hafalkan daftar di bawah ini (bisa berubah seiring `docs/` berkembang). Konvensi penamaan file docs: [`docs/00-naming-convention.md`](docs/00-naming-convention.md).
+Mulai dari [`docs/README.md`](docs/README.md) — index dokumentasi core, lengkap dengan
+urutan bacanya. Keputusan arsitektur platform (dan alternatif yang sudah ditolak) ada di
+[`docs/ADR.md`](docs/ADR.md); baca sebelum mengusulkan perubahan arsitektur.
 
-**Reference (SoT untuk AI / sesi baru):**
-
-- [`docs/00-reference/00-architecture.md`](docs/00-reference/00-architecture.md) — overview komponen + flow request.
-- [`docs/00-reference/20-database.md`](docs/00-reference/20-database.md) — skema DB (ERD + tabel + cast + migration).
-- [`docs/00-reference/10-structure.md`](docs/00-reference/10-structure.md) — struktur folder + konvensi naming.
-- [`docs/00-reference/30-runtime-paths.md`](docs/00-reference/30-runtime-paths.md) — lokasi file runtime di host.
-- [`docs/00-reference/40-feature-map.md`](docs/00-reference/40-feature-map.md) — trace fitur → route → controller → service → model → view.
-- [`docs/00-reference/50-workspace/README.md`](docs/00-reference/50-workspace/README.md) — arsitektur desktop + sistem plugin & widget.
-- [`docs/ADR.md`](docs/ADR.md) — **seluruh keputusan arsitektur yang masih berlaku**, beserta alternatif yang sudah ditolak. Baca bagian yang relevan sebelum mengusulkan perubahan arsitektur.
-
-**Konteks & roadmap:**
-
-- [`.claude/handovers/README.md`](.claude/handovers/README.md) — konvensi handover antar-sesi.
-- [`docs/30-sessions/10-session-context.md`](docs/30-sessions/10-session-context.md) — konteks operasional (sudoers, .env, riwayat setup).
-- [`docs/10-planning/20-backlog.md`](docs/10-planning/20-backlog.md) — item mentah yang belum jadi rencana detail.
+Dokumen milik paket **tidak** ada di `docs/` core: ia tinggal di repo paketnya
+(`plugins/{Nama}/docs/`, README paket), bersama register pekerjaan terbukanya. Pekerjaan
+terbuka core dan paket bawaan ada di `.dlabs/handovers/pending-work.yml` — lokal mesin ini,
+tak berversi.

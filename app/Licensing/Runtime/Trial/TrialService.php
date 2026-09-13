@@ -7,7 +7,7 @@ use Illuminate\Database\QueryException;
 use RuntimeException;
 
 /**
- * Masa coba lokal — docs/10-planning/50-dmarket/50-license/50-runtime-enforcement.md
+ * Masa coba lokal — docs/00-reference/60-licensing/30-delivery-and-runtime.md
  * §Trial & §"Subscription time".
  *
  * **Kenapa MAC machine-id, bukan tanda tangan key panas.** Trial harus bisa

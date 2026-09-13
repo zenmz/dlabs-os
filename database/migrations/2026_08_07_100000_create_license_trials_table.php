@@ -8,7 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Masa coba lokal per produk (docs/10-planning/50-dmarket/50-license/
+        // Masa coba lokal per produk (docs/00-reference/60-licensing/
         // 50-runtime-enforcement.md §Trial). BUKAN objek terverifikasi rantai
         // seperti license_issuer_events — ini catatan lokal yang hanya berarti
         // di mesin ini, karena itu tak punya signature key panas, cuma MAC

@@ -318,7 +318,7 @@ Tabelnya dimiliki tiga lapis berbeda, dan itu menentukan mana yang ada di node m
 
 Plugin operasional (`DMarketCatalog`, `DMarketOrderApproval`, dst.) hanyalah **wajah UI** di atasnya.
 
-Kolom di sini tidak disalin satu-satu — semantik tiap field (kenapa ada `verify_status`, apa arti `missing_refs`, bagaimana fork ditangani) ada di [`60-licensing.md`](60-licensing.md), dan bentuk kanoniknya di `app/Licensing/`. Yang perlu dijaga di dokumen ini: **tabel apa saja yang ada dan apa perannya**, supaya sesi baru tak menyangka DB inti masih cuma `projects`+`settings`.
+Kolom di sini tidak disalin satu-satu — semantik tiap field (kenapa ada `verify_status`, apa arti `missing_refs`, bagaimana fork ditangani) ada di [`60-licensing/`](60-licensing/README.md), dan bentuk kanoniknya di `app/Licensing/`. Yang perlu dijaga di dokumen ini: **tabel apa saja yang ada dan apa perannya**, supaya sesi baru tak menyangka DB inti masih cuma `projects`+`settings`.
 
 ### Rantai lisensi (ingest & verifikasi — ada di SEMUA node)
 

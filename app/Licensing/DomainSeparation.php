@@ -5,7 +5,7 @@ namespace App\Licensing;
 /**
  * Domain-separation tags & object_type kanonik. WAJIB dipakai oleh setiap
  * struct signed di app/Licensing — mencegah replay lintas network/object
- * type (lihat docs/10-planning/50-dmarket/05-design-invariants.md
+ * type (lihat docs/00-reference/60-licensing/40-invariants.md
  * dan 15-threat-model.md).
  */
 final class DomainSeparation

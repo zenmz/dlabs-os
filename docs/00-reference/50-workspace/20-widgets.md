@@ -42,7 +42,7 @@ export function unmountSurface(surfaceId) { /* unmount instance yang disimpan di
 - `theme` — store subscribe-able `resolvedTheme` (bukan snapshot). Untuk styling cukup `var(--dlabsos-*)` yang inherit dari `body[data-theme]`; `ctx.theme` hanya untuk logika JS.
 - `ui` — `{ confirm, dialog }`, sama seperti plugin (lihat [Dialog & konfirmasi](00-desktop-kernel.md#dialog--konfirmasi-ctxui)).
 - `p2p` — SDK P2P bersama (`kernel/p2p/client.js`), lihat [`70-p2p/`](70-p2p/README.md).
-- `license` — `{ status(productId), require(productId, opts?), refresh(productId), onChange(productId, cb), openMarket(productId) }` (`kernel/license/client.js`) — cek entitlement fitur-tier sendiri. Loader gating manifest `license.required` (lihat [`60-licensing.md`](../60-licensing.md)) sudah dicek SEBELUM `mountSurface` dipanggil; field ini untuk widget yang mau cek entitlement TAMBAHAN di dalam kodenya sendiri (mis. fitur premium parsial).
+- `license` — `{ status(productId), require(productId, opts?), refresh(productId), onChange(productId, cb), openMarket(productId) }` (`kernel/license/client.js`) — cek entitlement fitur-tier sendiri. Loader gating manifest `license.required` (lihat [`60-licensing/`](../60-licensing/README.md)) sudah dicek SEBELUM `mountSurface` dipanggil; field ini untuk widget yang mau cek entitlement TAMBAHAN di dalam kodenya sendiri (mis. fitur premium parsial).
 - `apiBase` — dari field manifest `apiBase` (mis. ai-chat: `/api/ai-chat`); `null` untuk widget tanpa backend.
 - `t` / `i18n` — `t` = `scopedT(slug)` terikat namespace widget; `i18n` = `{ locale, availableLocales, setLocale }` (`setLocale` versi persist ke server, sejajar plugin) — lihat [`90-i18n.md`](90-i18n.md).
 
@@ -163,7 +163,7 @@ Jarang dipanggil manual — dipicu otomatis:
 ```
 
 Sama konvensi dengan [plugin](10-plugins.md#manifest-field-license-opsional-informational-only)
-— lihat [`60-licensing.md`](../60-licensing.md) (DMarket Licensing, Fase 5).
+— lihat [`60-licensing/`](../60-licensing/README.md) (DMarket Licensing, Fase 5).
 Field opsional, widget tanpa `license` tetap free. **Belum ada
 consumer/enforcement**: `widgetLoader.js` cuma mengambil eksplisit
 `slug/name/surfaces/apiBase` dari manifest saat ini — field `license` akan

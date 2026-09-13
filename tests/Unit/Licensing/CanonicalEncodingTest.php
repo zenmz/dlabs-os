@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\Unit\Licensing\Concerns\GeneratesTestKeys;
 
 /**
- * Gate G1 (docs/10-planning/50-dmarket/60-decision-register.md):
+ * Gate G1 (plugins/DMarket/docs/60-decision-register.md):
  * canonical bytes/hash stabil, domain-separation, schema/network rejection,
  * mutation test (1 bit berubah -> verify gagal).
  */

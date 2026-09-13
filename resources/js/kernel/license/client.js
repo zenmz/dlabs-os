@@ -8,7 +8,7 @@
 // p2p yang punya SSE daemon lokal). `refresh(productId)` cuma refetch manual +
 // notify listener yang sudah subscribe; dipanggil pemanggil eksplisit (mis. widget
 // DMarket setelah user "beli" lisensi). Push realtime sungguhan = next-step kalau
-// dibutuhkan (lihat docs/10-planning/50-dmarket/50-license/50-runtime-enforcement.md).
+// dibutuhkan (lihat docs/00-reference/60-licensing/30-delivery-and-runtime.md).
 //
 // `status()` dan `require()` BEDA endpoint, dan bedanya bukan kosmetik:
 // `status()` GET (aman dipanggil layar status berkali-kali — ia memang memajukan

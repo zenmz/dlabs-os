@@ -23,7 +23,7 @@ server.test/
 │   ├── Licensing/             # GERBANG lisensi DLabsOS (App\Licensing\*, core, tanpa key): canonical,
 │   │                          # cert, governance, fold, verifier, store, runtime. Apa yang DIJUAL dan
 │   │                          # byte rilisnya ada di plugins/DMarket/; penerbitannya di
-│   │                          # plugins/DMarketIssuance/. Detail: 60-licensing.md
+│   │                          # plugins/DMarketIssuance/. Detail: 60-licensing/README.md
 │   ├── Mcp/                   # Laravel sebagai MCP server (Servers/ agregator + Tools/ core) — 50-workspace/50-mcp-tools.md
 │   ├── Models/                # Model inti: Project, ProjectProcess, Setting, User
 │   ├── Services/               # Service inti yang shared (Database/AiConfig/Lock/P2p + Concerns/) — server-mgmt pindah ke plugin
@@ -64,8 +64,8 @@ server.test/
 │   │                          # StateRebuilder, ReplicaBlockSource — store "yang saya dengar", fork = DATA;
 │   │                          # beda tabel dari chain "yang saya terbitkan" yang fork-nya = bug) + WalletNode.
 │   │                          # Sisi PENERBIT terpisah di plugins/DWalletIssuance/ (headless, mesin penerbit saja).
-│   │                          # Status fase: 10-planning/70-dwallet/70-next-steps.md (bergerak per sesi).
-│   │                          # Desain: 10-planning/70-dwallet/, arsitektur: 70-dwallet/62-arsitektur-implementasi.md
+│   │                          # Status fase: plugins/DWallet/docs/70-next-steps.md (bergerak per sesi).
+│   │                          # Desain: plugins/DWallet/docs/, arsitektur: plugins/DWallet/docs/62-arsitektur-implementasi.md
 ├── plugins/{Nama}/            # SATU FOLDER per plugin dock (PascalCase; slug ada di manifest).
 │   │                          # PHP datar di akar (PSR-4 App\Plugins\{Nama}), frontend/, daemon/{slug}/,
 │   │                          # config/, Tests/, docs/, manifest.json, README.md.
@@ -192,7 +192,7 @@ Istilah baku: **pack** (bungkus `.zip`), **install** (pasang), **uninstall** (co
 | `DaemonSyncCommand.php` | `php artisan daemon:sync {--slug=} {--purge} {--dry-run} {--abaikan-runner}` — build artefak daemon, lalu suruh `drunnerd` muat ulang; plist launchd hanya untuk slug yang TIDAK dipegang runner. Logic di `app/Support/DaemonManager.php`, klien runner di `app/Support/Runner.php`. |
 | `P2pListen.php` | `p2p:listen` — proses permanen yang menyerap event SSE dari `p2pd` ke sisi Laravel (identitas, feed lisensi/katalog, mailbox order) |
 
-Selain itu ada **keluarga command CLI untuk lisensi & marketplace** (`catalog:*`, `package:*`, `listing:*`, `market:order:*`, `market:receipt:*`, `merchant:*`, `license:catch-up`) — sengaja tidak dienumerasi di sini karena jumlahnya bergerak terus; `php artisan list` adalah katalog yang tak bisa basi, semantiknya di [`60-licensing.md`](60-licensing.md).
+Selain itu ada **keluarga command CLI untuk lisensi & marketplace** (`catalog:*`, `package:*`, `listing:*`, `market:order:*`, `market:receipt:*`, `merchant:*`, `license:catch-up`) — sengaja tidak dienumerasi di sini karena jumlahnya bergerak terus; `php artisan list` adalah katalog yang tak bisa basi, semantiknya di [`60-licensing/`](60-licensing/README.md).
 
 Perhatikan **tiga asal** command, jangan disamakan: `app/Console/Commands/` (inti), package `plugins/DMarketIssuance/` (`key:*`, `license:bundle:*`, `order:*` — sisi penerbit), dan **plugin** (`governance:*` ada di `plugins/DMarketGovernance/Console/Commands/`, bukan package).
 

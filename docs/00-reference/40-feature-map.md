@@ -50,7 +50,7 @@ Semantik plugin (chat, order DMarket, wallet) **tidak** ada di kernel — itu at
 
 | Item | Lokasi |
 |---|---|
-| Gerbang lisensi & entitlement | `app/Licensing/` + `app/KeyVault/` (semua node) — [`60-licensing.md`](60-licensing.md) |
+| Gerbang lisensi & entitlement | `app/Licensing/` + `app/KeyVault/` (semua node) — [`60-licensing/`](60-licensing/README.md) |
 | Substrat order lintas-vertikal | `app/Commerce/` (semua node) |
 | App Store: katalog, paket, order lisensi | `plugins/DMarket/` (protected, dikirim bersama core) |
 | Barang fisik antar peer | `plugins/DMarketGoods/` (listing, pencarian menyebar, reputasi) |

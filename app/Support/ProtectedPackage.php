@@ -12,7 +12,7 @@ namespace App\Support;
  *
  * Paket protected = dikirim bersama core, gratis, dan jadi jalur pemulihan
  * (DMarket adalah tempat lisensi dibeli ulang — mencopotnya membuat sistem tak
- * bisa disembuhkan dari dalam). Lihat docs/10-planning/50-dmarket/05-design-invariants.md.
+ * bisa disembuhkan dari dalam). Lihat docs/00-reference/60-licensing/40-invariants.md.
  */
 class ProtectedPackage
 {

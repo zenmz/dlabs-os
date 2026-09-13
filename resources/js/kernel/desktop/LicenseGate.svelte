@@ -4,7 +4,7 @@
   entitlement tak aktif (absent/expired/revoked/quarantined). Dipasang langsung
   via mount()/unmount() dari 'svelte' (bukan lewat mountSurface plugin/widget) —
   lihat Window.svelte & WidgetHost.svelte. Bagian dari loader gating Fase 5
-  lanjutan, docs/00-reference/60-licensing.md.
+  lanjutan, docs/00-reference/60-licensing/README.md.
 -->
 <script>
     import Lock from '@lucide/svelte/icons/lock';

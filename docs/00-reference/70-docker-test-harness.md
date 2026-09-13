@@ -39,21 +39,23 @@ Karena itu nilainya disimpan di `/app/storage/machine-id` (named volume `peer-*-
 
 Konsekuensinya image jadi ~2,6 GB (dari ~2,0 GB tanpa toolchain). Itu harga yang dipilih sadar supaya **jalur install tetap satu** (`PluginPackager::import()` → `PluginLifecycle`), bukan format paket kedua berisi aset pre-built yang chunk bersamanya (kernel, `@dlabsos/ui`, runtime Svelte, singleton `marked`) ber-hash beda tiap build.
 
-## `OCTANE_SERVER` wajib diisi, bukan dibiarkan default
+## Server Octane diturunkan dari OS, dan tak boleh disetel di `.env`
 
-Supervisord menyalakan Octane dengan `--server=frankenphp`, tapi `octane:reload` memilih
-inspector-nya dari `config('octane.server')` — yang defaultnya `roadrunner` — bukan dari flag
-itu. Inspector RoadRunner mencari `rpcPort` di state file yang ditulis FrankenPHP dan tak
-menemukannya, jadi reload berakhir `Undefined array key "rpcPort"`. Worker tak dimuat ulang,
-manifest Vite lama tetap disajikan, dan halaman jadi **putih**: bundle yang dirujuknya sudah
-dihapus build baru.
+`config/octane.php` menetapkan `server` dari `PHP_OS_FAMILY` — `frankenphp` di POSIX,
+`roadrunner` di Windows (satu-satunya OS yang FrankenPHP tak punya build-nya). Tak ada
+`OCTANE_SERVER` yang dibaca, dan menambahkannya kembali ke `.env` mana pun berarti
+menghidupkan lagi kelas cacat di bawah.
 
-Ini bukan cacat kosmetik. Langkah terakhir pemasangan paket dari node lain adalah
-`RebuildAssetsJob` → `octane:reload`; tanpa `OCTANE_SERVER=frankenphp` di `.env.docker`,
-tiap pemasangan jarak jauh ke node container berakhir dengan desktop yang tak bisa dibuka
-sampai seseorang me-restart Octane dengan tangan.
+Batas yang membuat ini penting: `octane:reload` memilih inspector-nya dari
+`config('octane.server')`, **bukan** dari flag `--server=` yang dipakai supervisord saat
+menyalakan. Kalau keduanya menyimpang, inspector RoadRunner mencari `rpcPort` di state file
+yang ditulis FrankenPHP dan reload berakhir `Undefined array key "rpcPort"` — worker tak
+dimuat ulang, manifest Vite lama tetap disajikan, dan halaman jadi **putih** karena bundle
+yang dirujuknya sudah dihapus build baru. Langkah terakhir pemasangan paket dari node lain
+adalah `RebuildAssetsJob` → `octane:reload`, jadi penyimpangannya muncul sebagai desktop
+yang tak bisa dibuka sampai Octane di-restart dengan tangan.
 
-Gejala dan cara memeriksanya: bandingkan hash yang disajikan dengan yang benar-benar ada —
+Cara memeriksa bahwa yang disajikan memang yang ada —
 `curl -s http://…:15758/ | grep -o 'assets/main-[A-Za-z0-9_-]*\.js'` harus menunjuk berkas
 yang ada di `public/build/assets/` di dalam container.
 

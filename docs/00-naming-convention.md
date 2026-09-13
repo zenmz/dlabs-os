@@ -17,7 +17,7 @@ Dipakai di nama **folder top-level** dan **file di dalam `00-reference/` & `10-p
 
 ### 2. Prefix tanggal (`YYYYMMDD-`) — untuk dokumen historis/point-in-time
 
-Dipakai di **`20-research/`**.
+Dipakai di **`20-research/`** — foldernya dibuat saat ada dokumen risetnya, dan boleh kosong/absen.
 
 - Format: `YYYYMMDD-topik-singkat.md` (mis. `20260819-ahu-engine-sinkronisasi-existing.md`). Tanpa dash di dalam tanggalnya supaya sort alfabetis = sort kronologis, dan tetap gampang dibaca manusia.
 - File jenis ini **snapshot pada tanggal itu** — kalau nanti riset ulang dengan hasil beda, buat file tanggal baru, jangan timpa file lama (biar histori keputusan tetap kebaca).
@@ -43,9 +43,9 @@ Penomoran di atas mengatur *urutan*, bukan *kapan satu topik jadi terlalu besar*
 
 Contoh nyata tingkat 3: `00-reference/50-workspace/` — `README.md` sebagai index plus satu file per subsistem mandiri (desktop kernel, plugin, widget, design system, skin, MCP tools, lock/onboarding), masing-masing dengan kontrak sendiri.
 
-## Log handover sesi ada di `.claude/handovers/`, bukan `docs/`
+## Log handover sesi ada di `.dlabs/handovers/`, bukan `docs/`
 
-Handover per sesi kerja (apa yang dikerjakan, keputusan, next step) **tidak** disimpan di `docs/30-sessions/` — itu bookkeeping proses kerja Claude Code, bukan dokumentasi produk, jadi tempatnya di `.claude/handovers/`. Skemanya varian dari prefix tanggal: **`YYYYMMDD-NN-topik-singkat.md`** (`NN` = urutan sesi di tanggal itu, mulai `01`). Sama seperti `20-research/`: file baru tiap sesi, tidak ditimpa. Konvensi lengkap ada di [`../.claude/handovers/README.md`](../.claude/handovers/README.md). `docs/30-sessions/` sekarang cuma isi dokumen operasional evergreen (mis. `10-session-context.md`), bukan log historis.
+Handover per sesi kerja (apa yang dikerjakan, keputusan, next step) **tidak** disimpan di `docs/30-sessions/` — itu bookkeeping proses kerja, bukan dokumentasi produk, jadi tempatnya di `.dlabs/handovers/` (lokal mesin, tak berversi). Skemanya varian dari prefix tanggal: **`YYYYMMDD-NN-topik-singkat.md`** (`NN` = urutan sesi di tanggal itu, mulai `01`); file baru tiap sesi, tidak pernah ditimpa. Konvensi lengkap ada di `.dlabs/handovers/README.md`. `docs/30-sessions/` hanya memuat dokumen operasional evergreen (mis. `10-session-context.md`).
 
 ---
 

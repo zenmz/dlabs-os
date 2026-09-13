@@ -348,7 +348,7 @@ class P2pService
      * dan penerbitnya sendiri tak melayani sync balik. Kelas bug itu pernah
      * benar-benar terjadi dan hanya tersingkap saat uji dua node nyata: cert &
      * katalog diterbitkan dengan sukses, tapi pembeli tak pernah melihat apa pun
-     * (lihat 60-licensing.md §"UJI LINTAS-HOST P2P NYATA" temuan 2).
+     * (lihat docs/00-reference/60-licensing/README.md §"UJI LINTAS-HOST P2P NYATA" temuan 2).
      *
      * Semua pemanggil `feedAppend()` yang ada sekarang sudah subscribe lebih
      * dulu; helper ini untuk penerbit BERIKUTNYA, supaya urutannya tak perlu

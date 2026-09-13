@@ -20,7 +20,7 @@ use Tests\TestCase;
  * yang hilang, bukan dari cacat kode.
  *
  * Test ini TIDAK menyatakan pendapat soal kapan gerbangnya dinyalakan (lihat
- * `docs/00-reference/60-licensing.md`) — ia cuma memastikan kalau dinyalakan, ada bantalannya.
+ * `docs/00-reference/60-licensing/README.md`) — ia cuma memastikan kalau dinyalakan, ada bantalannya.
  */
 class CoreTrialConfigTest extends TestCase
 {

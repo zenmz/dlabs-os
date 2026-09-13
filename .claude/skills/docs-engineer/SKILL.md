@@ -5,7 +5,15 @@ description: Menambah, memindah, atau merapikan dokumentasi di folder docs/ DLab
 
 # Docs Engineer — DLabsOS
 
-Dokumentasi project ini terstruktur ketat sejak 2026-07-14, bukan sekadar kumpulan file markdown bebas. **Baca [`../../../docs/00-naming-convention.md`](../../../docs/00-naming-convention.md) dulu** kalau ragu — dokumen ini merangkum poin praktisnya untuk kerja sehari-hari.
+Dokumentasi project ini terstruktur ketat, bukan sekadar kumpulan file markdown bebas. **Baca [`../../../docs/00-naming-convention.md`](../../../docs/00-naming-convention.md) dulu** kalau ragu — dokumen ini merangkum poin praktisnya untuk kerja sehari-hari.
+
+## 0. Tentukan repo-nya dulu
+
+`docs/` core **hanya** memuat platform: kernel desktop, sistem paket, kernel P2P, runner,
+gerbang lisensi & rantai kepercayaan (ADR-047). Dokumen yang menjelaskan domain satu paket
+tinggal di repo paket itu — `plugins/{Nama}/docs/` — bersama `pending-work.yml`-nya;
+keputusannya digabung ke README paket, bukan berkas ADR sendiri. Rencana produk yang belum
+punya paket, handover sesi, dan kerja-kasus klien tinggal di `.dlabs/` (lokal, tak berversi).
 
 ## 1. Tentukan folder yang benar dulu
 
@@ -13,10 +21,10 @@ Dokumentasi project ini terstruktur ketat sejak 2026-07-14, bukan sekadar kumpul
 |---|---|
 | Ini menjelaskan struktur/kode/arsitektur **SEKARANG** (akan di-update in-place seiring kode berubah)? | `docs/00-reference/` |
 | Ini rencana/roadmap yang **belum** (atau sedang) dikerjakan? | `docs/10-planning/` |
-| Ini hasil riset internet (perbandingan library, referensi arsitektur) — bahan pertimbangan, snapshot satu titik waktu? | `docs/20-research/` |
+| Ini hasil riset internet (perbandingan library, referensi arsitektur) — bahan pertimbangan, snapshot satu titik waktu? | `docs/20-research/` (dibuat saat ada dokumen risetnya) |
 | Ini status operasional/entry-point buat mulai sesi kerja? | `docs/30-sessions/` |
 
-Kalau ragu antara reference vs planning: reference = "begini kode sekarang", planning = "begini rencananya nanti". Jangan campur — kalau sebuah plan sudah selesai dieksekusi, isinya dipindah jadi update di `reference/` dan file plan lama boleh diarsipkan/dihapus (lihat riwayat `dhuta-planning.md` yang di-fold ke `10-planning/20-backlog.md` sebagai contoh).
+Kalau ragu antara reference vs planning: reference = "begini kode sekarang", planning = "begini rencananya nanti". Jangan campur — kalau sebuah plan sudah selesai dieksekusi, isinya dipindah jadi update di `reference/` dan file plan lama boleh diarsipkan/dihapus .
 
 ## 2. Dua skema penomoran, jangan salah pakai
 
@@ -30,9 +38,8 @@ Kalau ragu antara reference vs planning: reference = "begini kode sekarang", pla
 
 Sebelum menulis penjelasan panjang tentang sesuatu, cek dulu apakah itu sudah dijelaskan lengkap di file lain. Kalau sudah, **link ke situ**, jangan copy-paste ulang penjelasannya. Contoh yang pernah terjadi dan harus dihindari lagi:
 
-- `session-context.md` dulu menduplikasi seluruh tabel port PHP-FPM & sudoers dari `runtime-paths.md` — sekarang tinggal link.
-- `handover.md` dulu menduplikasi seluruh index `README.md` dengan format berbeda — sekarang tinggal link ke index, tidak mengulang daftar.
-- Command `composer run dev` dulu tertulis di 3 file berbeda — sekarang cuma di root `README.md`, yang lain link ke situ.
+- Tabel port PHP-FPM & sudoers hanya ada di `runtime-paths.md`; dokumen lain menautkannya.
+- Command `composer run dev` hanya ditulis di root `README.md`; dokumen lain menautkannya.
 
 Kalau kamu merasa perlu menulis ulang sesuatu yang "mirip" dengan isi file lain, itu sinyal untuk berhenti dan link saja, atau pindahkan kontennya ke satu tempat kanonis.
 
@@ -44,7 +51,7 @@ Kalau kamu merasa perlu menulis ulang sesuatu yang "mirip" dengan isi file lain,
    cd docs && for f in $(find . -name "*.md"); do dir=$(dirname "$f"); grep -oE '\]\([^)]+\)' "$f" | sed -E 's/^\]\(//; s/\)$//' | grep -v '^http' | while read -r link; do clean="${link%%#*}"; [ -f "$dir/$clean" ] || echo "BROKEN in $f -> $link"; done; done
    ```
 3. Cek juga apakah root **`README.md`** atau **`CLAUDE.md`** menyebut path docs yang berubah — keduanya sering punya link ke `docs/*` dan gampang kelewat.
-4. Kalau menambah dokumen arsitektur baru yang penting untuk sesi mendatang, pertimbangkan tambah pointer-nya di handover sesi ini (`.claude/handovers/YYYYMMDD-NN-topik.md`, lihat [`../handovers/README.md`](../../handovers/README.md)) juga, supaya sesi baru tidak melewatkannya (lihat kasus dokumen arsitektur workspace — kini `00-reference/50-workspace/` — yang awalnya cuma ada di memory Claude, tidak tercatat di repo sampai diperbaiki).
+4. Kalau menambah dokumen arsitektur baru yang penting untuk sesi mendatang, pertimbangkan tambah pointer-nya di handover sesi ini (`.dlabs/handovers/YYYYMMDD-NN-topik.md`) juga, supaya sesi baru tidak melewatkannya (lihat kasus dokumen arsitektur workspace — kini `00-reference/50-workspace/` — yang awalnya cuma ada di memory Claude, tidak tercatat di repo sampai diperbaiki).
 
 ## 5. Riset internet (`20-research/`) — wajib ada sumber
 

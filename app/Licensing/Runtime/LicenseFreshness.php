@@ -8,7 +8,7 @@ use App\Licensing\Store\Models\StoredAuthorityEvent;
 use App\Licensing\Store\Models\StoredIssuerEvent;
 
 /**
- * Status turunan `stale`/`forked` — docs/10-planning/50-dmarket/50-license/
+ * Status turunan `stale`/`forked` — docs/00-reference/60-licensing/
  * 50-runtime-enforcement.md §"Cache dan offline".
  *
  * **`stale` di sisi buyer adalah INDIKATOR, bukan gerbang.** Dokumen tegas soal

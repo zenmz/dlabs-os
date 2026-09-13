@@ -93,7 +93,7 @@ Models (app/Models/ inti + plugins/DWebEnv/Models/) + SQLite  ── state
   (default null di inti, diimplementasi DWebEnv); daftar plugin/widget terpasang lewat
   `App\Contracts\InstalledSurfaces` (dipakai gerbang lisensi tanpa `app/Licensing` menyentuh `App\Plugins\*`).
 - **Yang tetap di inti cuma yang dibutuhkan SETIAP node** (ADR-016): `app/Licensing/`
-  (gerbang lisensi & entitlement — [`60-licensing.md`](60-licensing.md)), `app/KeyVault/`
+  (gerbang lisensi & entitlement — [`60-licensing/`](60-licensing/README.md)), `app/KeyVault/`
   (kustodi kunci penandatangan, dipakai pembeli & DWallet), `app/Commerce/` (substrat order
   yang dipakai kedua vertikal), `app/Mcp/` (Laravel sebagai MCP server —
   [`50-workspace/50-mcp-tools.md`](50-workspace/50-mcp-tools.md)).

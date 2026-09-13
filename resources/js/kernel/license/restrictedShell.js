@@ -1,6 +1,6 @@
 // Restricted shell — keadaan desktop saat lisensi CORE tidak aktif.
 //
-// Aturan pokoknya dari docs/10-planning/50-dmarket/50-license/50-runtime-enforcement.md
+// Aturan pokoknya dari docs/00-reference/60-licensing/30-delivery-and-runtime.md
 // §"Lisensi core dan bootstrap": core TAK BOLEH mengunci user keluar total,
 // justru DMarket/DSystem/P2P-lah alat yang dipakai untuk memulihkan keadaan.
 // Mengunci semuanya akan membuat satu-satunya jalan keluar adalah mengedit

@@ -1,0 +1,56 @@
+# Pekerjaan terbuka — DMarket
+#
+# Daftar pekerjaan yang MASIH terbuka untuk paket ini. Item selesai dihapus
+# barisnya; riwayatnya dijaga git. Entri `done`/`reference` hanya ditahan selama
+# klaster pekerjaannya belum tuntas, sebagai arsip pembelajaran.
+#
+# status:   open | planning | user-action | done | reference
+# priority: high | medium | low
+
+clusters:
+
+  dmarket:
+    catatan: >-
+      sumber 20260730-03 (sudah dihapus 2026-08-14). Item SEDANG dari handover 03 SUDAH di-fix
+      pasca-handover: OfferForm+publishOffer, pemisahan badge verify_status, guard
+      threshold RootPolicy + dedup per-pubkey (commit 0534432 & 040fdd6) — TIDAK
+      diregistrasi lagi. Di bawah hanya yang masih terbuka.
+    items:
+      - id: dmarket-gerbang-core
+        summary: "Nyalakan gerbang CORE: config licensing.core_gate=true + pasang RequireLicense di route produksi (restricted shell sudah dibangun & diuji, tinggal diarmir)"
+        status: open
+        priority: medium
+        source: 20260729-01
+        notes: >-
+          Sisa TERAKHIR Fase 5. Semua prasyaratnya sudah jadi 2026-08-07 (trial, clock-suspicious,
+          stale/forked, License Center, push realtime, gerbang pertama menyala di DKit) — lihat
+          docs/00-reference/60-licensing/README.md §"Runtime enforcement menyala". Yang ditunggu BUKAN kode
+          melainkan BUKTI: masa coba harus terbukti bekerja di instalasi nyata beberapa hari dulu.
+          Ini satu-satunya langkah yang bisa mengunci pemilik dari desktopnya sendiri, jadi jangan
+          diarmir "karena testnya hijau".
+        bukti_20260815: >-
+          Buktinya kini DIKUMPULKAN OTOMATIS, tak lagi menunggu pasif: `GateReadiness` menulis satu
+          baris per hari ke `license_gate_snapshots` tiap desktop boot (keputusan core, masa coba
+          yang berjalan, clock_suspicious, stale/forked, jumlah permukaan terdampak), dan License
+          Center punya kartu "Kesiapan gerbang core" — status hari ini, hari sehat berturut, serta
+          "kalau dinyalakan hari ini: N plugin + M widget tertutup". Gerbang tetap MATI.
+          Keputusan widget SUDAH diambil 2026-08-15 sesudah angkanya kelihatan: hanya `metrics`
+          yang masuk daftar pemulihan (diagnosa mesin saat desktop terkunci); ai-chat & greeting
+          tidak. Sekaligus penyajiannya diperbaiki — surface rail/overlay yang tergerbang kini
+          DISEMBUNYIKAN, bukan diganti LicenseGate satu per satu (dulu: 3 kartu rail + 2 panel
+          mengambang jadi papan peringatan). Window tetap menggerbang. Dampak pengarmiran 8
+          permukaan (6 plugin + 2 widget). Sisa sebelum diarmir tinggal menunggu rangkaian hari
+          sehat terkumpul di kartu itu. Catatan: trial core
+          sendiri belum pernah lahir (require('dlabsos-core') tak pernah dipanggil selama gerbang
+          mati), jadi yang terekam adalah trial yang memang hidup (dlabsos-dkit) — jalur kodenya
+          sama. Detail: docs/00-reference/60-licensing/README.md §"Gerbang core: mode observasi".
+
+      # SELESAI 2026-08-15 (dihapus sesuai aturan file ini):
+      # - dmarket-order-expired-dan-idempotensi → penjual kini punya `OrderService::expire()`
+      #   + `order:expire`; auto-expire cron tetap SENGAJA tak ada (desktop single-user).
+      #   submit() ternyata sudah idempoten sejak lama, tinggal test-nya yang ditambah.
+      #   Lihat docs/00-reference/60-licensing/README.md §"Penjual bisa menghanguskan order".
+      # - dmarket-plugin-mock-belum-ter-wire → premisnya keliru; ketiga plugin (Reseller,
+      #   ResellerAdmin, ReleasePublishing) sudah menyuntik service asli, nol tombol toast.
+      #   Audit itu menyingkap dua cacat lain yang sudah di-fix (vault per-cert di CLI,
+      #   idempotency key top-up). Lihat docs/00-reference/60-licensing/README.md §"CLI mengikuti vault per-cert".

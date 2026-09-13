@@ -26,5 +26,5 @@ Keduanya saling-silang: skenario `known-gap` menaut ke `id` temuan; temuan boleh
       status: open | fixed | wontfix | needs-triage
       catatan: "opsional — konteks tambahan, link commit fix, dsb."
   ```
-- Kalau sebuah bug dari sini benar-benar mau dikerjakan sebagai pekerjaan terjadwal, pindahkan ringkasannya ke `.claude/handovers/pending-work.yml` (cluster yang relevan) — file di folder ini murni catatan temuan, bukan tracker pengerjaan.
-- Jangan lupa daftarkan file baru di `docs/index.yml`.
+- Kalau sebuah bug dari sini benar-benar mau dikerjakan sebagai pekerjaan terjadwal, pindahkan ringkasannya ke `.dlabs/handovers/pending-work.yml` (DChat paket bawaan) — file di folder ini murni catatan temuan, bukan tracker pengerjaan.
+- `docs/index.yml` core hanya mendaftar dokumen core — file di folder ini tak perlu didaftarkan di sana.
