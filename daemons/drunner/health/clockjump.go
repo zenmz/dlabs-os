@@ -64,9 +64,9 @@ type Action int
 
 const (
 	AksiSehat      Action = iota // probe berhasil
-	AksiBelumCukup             // failed, tapi belum menyentuh ambang
-	AksiTindak                 // failed berturut-turut sampai ambang
-	AksiAbaikan                // hasilnya tak sah: proses/mesin baru saja beku
+	AksiBelumCukup               // failed, tapi belum menyentuh ambang
+	AksiTindak                   // failed berturut-turut sampai ambang
+	AksiAbaikan                  // hasilnya tak sah: proses/mesin baru saja beku
 )
 
 // Scorer menyimpan panjang rentetan kegagalan berturut-turut. Satu penilai per

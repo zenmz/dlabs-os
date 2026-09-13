@@ -24,14 +24,14 @@ func sample() Result {
 		{
 			Slug: "satu", Origin: unit.AsalRepo, PathManifest: "/x/satu.json",
 			Program: []string{"/bin/a", "-p", "1"}, Cwd: "/x",
-			Env:   map[string]string{"PATH": "/bin", "A": "1", "B": "2"},
+			Env:    map[string]string{"PATH": "/bin", "A": "1", "B": "2"},
 			Health: &unit.Health{Jenis: unit.SehatHTTP, URL: "http://x/h", Ambang: 3, Interval: time.Second},
 		},
 		{
 			Slug: "dua", Origin: unit.AsalRepo, PathManifest: "/x/dua.json",
 			Program: []string{"/bin/b"}, Cwd: "/x",
-			Env:    map[string]string{"PATH": "/bin"},
-			Kind:   unit.TipeOneshot,
+			Env:      map[string]string{"PATH": "/bin"},
+			Kind:     unit.TipeOneshot,
 			Schedule: &sampleSchedule,
 		},
 	}}

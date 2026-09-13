@@ -17,7 +17,7 @@ import (
 // Source adalah lima tempat unit dideklarasikan. Tiga yang pertama menyalin
 // glob DaemonManager::discover() persis, termasuk urutannya.
 type Source struct {
-	Pola string
+	Pola   string
 	Origin unit.Origin
 }
 
@@ -56,9 +56,9 @@ func Discover(akar string) (Result, error) {
 			if err != nil {
 				semua = append(semua, unit.Unit{
 					Slug:         unit.FallbackName(b, s.Origin),
-					Origin:         s.Origin,
+					Origin:       s.Origin,
 					PathManifest: b,
-					Broken:        fmt.Sprintf("manifest tak terbaca: %v", err),
+					Broken:       fmt.Sprintf("manifest tak terbaca: %v", err),
 				})
 				continue
 			}

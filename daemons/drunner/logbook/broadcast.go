@@ -9,7 +9,7 @@ type Line struct {
 	Slug   string    `json:"slug"`
 	Stream Stream    `json:"aliran"`
 	Teks   string    `json:"teks"`
-	Waktu  time.Time `json:"clock"`
+	Waktu  time.Time `json:"time"`
 }
 
 // Ring menyimpan baris terakhir sebuah unit di memori supaya `logs --tail`
@@ -102,7 +102,7 @@ func (p *viewer) forceClose() {
 }
 
 type Broadcast struct {
-	mu       sync.Mutex
+	mu     sync.Mutex
 	viewer map[*viewer]struct{}
 }
 

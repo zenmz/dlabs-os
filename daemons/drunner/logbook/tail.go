@@ -12,9 +12,9 @@ import (
 // Ia membaca dari LUAR proses anak, jadi ia tetap bekerja untuk proses yang
 // diadopsi kembali sesudah runner restart — pipe tak bisa melakukan itu.
 type Tail struct {
-	path   string
+	path     string
 	position int64
-	sisa   []byte
+	sisa     []byte
 }
 
 func NewTail(path string, dariAwal bool) *Tail {

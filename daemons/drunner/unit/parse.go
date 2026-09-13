@@ -64,9 +64,9 @@ func FromManifest(akar, pathManifest string, asal Origin, isi []byte) []Unit {
 	if err := json.Unmarshal(isi, &m); err != nil {
 		return []Unit{{
 			Slug:         folder,
-			Origin:         asal,
+			Origin:       asal,
 			PathManifest: pathManifest,
-			Broken:        fmt.Sprintf("manifest tak bisa diurai: %v", err),
+			Broken:       fmt.Sprintf("manifest tak bisa diurai: %v", err),
 		}}
 	}
 
@@ -135,7 +135,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 
 	u := Unit{
 		Slug:         slug,
-		Origin:         asal,
+		Origin:       asal,
 		PathManifest: pathManifest,
 		Nama:         textFrom(b["name"]),
 		Runtime:      textFrom(b["runtime"]),

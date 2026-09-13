@@ -45,15 +45,15 @@ type Scheduler struct {
 }
 
 type scheduled struct {
-	p       *Watcher
-	j       schedule.Schedule
+	p    *Watcher
+	j    schedule.Schedule
 	next time.Time
 
-	running  int                        // run yang sedang berlangsung
-	antre  bool                       // satu tick tertahan menunggu run selesai
-	batal  map[int]context.CancelFunc // per nomor run
-	nomor  int
-	sedang sync.Mutex
+	running int                        // run yang sedang berlangsung
+	antre   bool                       // satu tick tertahan menunggu run selesai
+	batal   map[int]context.CancelFunc // per nomor run
+	nomor   int
+	sedang  sync.Mutex
 }
 
 func NewScheduler(akar context.Context) *Scheduler {

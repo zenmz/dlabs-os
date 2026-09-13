@@ -52,7 +52,7 @@ func ProcessInfo(pid int) (mulai, perintah string, err error) {
 	return mulai, windows.UTF16ToString(buf[:n]), nil
 }
 
-// Alive memeriksa apakah PID masih ada TANPA mengirim signalFor sungguhan.
+// Alive memeriksa apakah PID masih ada TANPA mengirim sinyal sungguhan.
 func Alive(pid int) bool {
 	if pid <= 0 {
 		return false

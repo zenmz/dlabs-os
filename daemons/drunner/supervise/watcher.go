@@ -8,9 +8,9 @@ import (
 	"syscall"
 	"time"
 
+	"drunnerd/health"
 	"drunnerd/logbook"
 	"drunnerd/state"
-	"drunnerd/health"
 	"drunnerd/unit"
 )
 
@@ -18,13 +18,13 @@ type Status string
 
 const (
 	Mati      Status = "mati"      // tak running, dan tak sedang diusahakan
-	Build    Status = "bangun"    // proses ada, masih dalam tenggang health
-	Running     Status = "running"     // proses ada dan (kalau ada health) sehat
+	Build     Status = "bangun"    // proses ada, masih dalam tenggang health
+	Running   Status = "running"   // proses ada dan (kalau ada health) sehat
 	Berhenti  Status = "berhenti"  // sedang dihentikan
 	CrashLoop Status = "crashloop" // berhenti dicoba: terlalu sering mati
 	Diamati   Status = "diamati"   // ditemukan tapi belum diambil alih dari launchd
-	Broken     Status = "rusak"     // manifestnya tak sah
-	Disabled Status = "dimatikan" // sengaja dimatikan operator atau enabled:false
+	Broken    Status = "rusak"     // manifestnya tak sah
+	Disabled  Status = "dimatikan" // sengaja dimatikan operator atau enabled:false
 	Terjadwal Status = "scheduled" // oneshot: menunggu jadwalnya, bukan proses yang hidup
 )
 
@@ -65,7 +65,7 @@ type Watcher struct {
 	// next dan hasilRun diisi Scheduler, dibaca Summary. Watcher tidak
 	// menghitung jadwal sendiri — keputusan itu milik paket jadwal, dan
 	// menyalinnya ke sini berarti dua tempat yang bisa berbeda pendapat.
-	next  time.Time
+	next     time.Time
 	hasilRun *RunResult
 
 	// paksaRestart dinaikkan oleh health check: unit yang dibunuh karena buntu
@@ -91,34 +91,34 @@ func (p *Watcher) SetStatus(s Status) {
 }
 
 type Summary struct {
-	Slug     string    `json:"slug"`
-	Origin     unit.Origin `json:"asal"`
-	Status   Status    `json:"status"`
-	PID      int       `json:"pid,omitempty"`
-	SejakDtk int64     `json:"uptime_detik,omitempty"`
-	Restart  int       `json:"restart"`
-	Sebab    string    `json:"sebab,omitempty"`
-	Health    string    `json:"sehat,omitempty"`
+	Slug     string      `json:"slug"`
+	Origin   unit.Origin `json:"asal"`
+	Status   Status      `json:"status"`
+	PID      int         `json:"pid,omitempty"`
+	SejakDtk int64       `json:"uptime_detik,omitempty"`
+	Restart  int         `json:"restart"`
+	Sebab    string      `json:"sebab,omitempty"`
+	Health   string      `json:"sehat,omitempty"`
 	// Managed dilaporkan sebagai fakta tersendiri, bukan disimpulkan dari
 	// status "diamati". Pembaca di luar Go (daemon:sync) memakainya untuk
 	// memutuskan apakah boleh menulis plist launchd untuk slug ini — dan
 	// menyimpulkannya dari label status berarti label itu tak boleh berubah
 	// lagi selamanya tanpa membongkar penulis plist di sisi lain.
-	Managed   bool              `json:"dikelola"`
-	SehatGagal int               `json:"sehat_gagal,omitempty"`
+	Managed     bool              `json:"dikelola"`
+	SehatGagal  int               `json:"sehat_gagal,omitempty"`
 	Broken      string            `json:"rusak,omitempty"`
-	Program    []string          `json:"program"`
-	Cwd        string            `json:"cwd"`
-	Env        map[string]string `json:"env"`
-	Fingerprint      string            `json:"sidik"`
-	Kind       unit.Kind         `json:"tipe"`
-	Manifest   string            `json:"manifest"`
+	Program     []string          `json:"program"`
+	Cwd         string            `json:"cwd"`
+	Env         map[string]string `json:"env"`
+	Fingerprint string            `json:"sidik"`
+	Kind        unit.Kind         `json:"tipe"`
+	Manifest    string            `json:"manifest"`
 
 	// Schedule kosong berarti unit ini bukan oneshot. BerikutUnix 0 berarti
 	// scheduled tapi belum dijadwalkan — unit yang dihentikan operator, atau
 	// yang masih ditahan gerbang plist.
-	Schedule      string    `json:"jadwal,omitempty"`
-	BerikutUnix int64     `json:"berikutnya_unix,omitempty"`
+	Schedule    string     `json:"jadwal,omitempty"`
+	BerikutUnix int64      `json:"berikutnya_unix,omitempty"`
 	RunTerakhir *RunResult `json:"run_terakhir,omitempty"`
 }
 
@@ -138,7 +138,7 @@ func (p *Watcher) Summary() Summary {
 	r := Summary{
 		Slug: p.u.Slug, Origin: p.u.Origin, Status: p.status, PID: p.pid,
 		Restart: p.restart, Sebab: p.sebab, Health: p.sehatKata, SehatGagal: p.sehatGagal,
-		Broken:   p.u.Broken,
+		Broken:  p.u.Broken,
 		Program: p.u.Program, Cwd: p.u.Cwd, Env: p.u.Env, Fingerprint: p.u.Fingerprint(),
 		Kind: p.u.Kind, Manifest: p.u.PathManifest,
 		RunTerakhir: p.hasilRun,

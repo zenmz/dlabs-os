@@ -8,9 +8,9 @@ import (
 	"os/exec"
 	"strings"
 
-	"drunnerd/supervise"
-	"drunnerd/state"
 	"drunnerd/discovery"
+	"drunnerd/state"
+	"drunnerd/supervise"
 )
 
 // cmdTakeOver memindahkan satu unit dari launchd ke runner.

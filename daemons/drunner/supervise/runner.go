@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"drunnerd/build"
-	"drunnerd/logbook"
-	"drunnerd/state"
 	"drunnerd/discovery"
-	"drunnerd/unit"
+	"drunnerd/logbook"
 	"drunnerd/ordering"
+	"drunnerd/state"
+	"drunnerd/unit"
 )
 
 // Runner memegang seluruh unit dan menjaga keadaan nyata tetap sama dengan

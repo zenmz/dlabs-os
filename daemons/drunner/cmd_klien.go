@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"drunnerd/supervise"
 	"drunnerd/discovery"
+	"drunnerd/supervise"
 	"drunnerd/unit"
 )
 
@@ -71,7 +71,7 @@ func cmdStatus(args []string) int {
 	}
 
 	var balasan struct {
-		Unit           []supervise.Summary     `json:"unit"`
+		Unit           []supervise.Summary `json:"unit"`
 		RequiresHilang map[string][]string `json:"requires_hilang"`
 	}
 
@@ -172,7 +172,7 @@ func summarizeSchedule(r supervise.Summary) string {
 	if h := r.RunTerakhir; h != nil {
 		hasil := fmt.Sprintf("terakhir kode %d", h.Kode)
 		if h.Sinyal != "" {
-			hasil = "terakhir signalFor " + h.Sinyal
+			hasil = "terakhir sinyal " + h.Sinyal
 		}
 		if h.Sebab != "" {
 			hasil += " (" + h.Sebab + ")"
@@ -193,16 +193,16 @@ func offlineStatus(u *common, sebagaiJSON bool) int {
 	}
 
 	type baris struct {
-		Slug     string            `json:"slug"`
-		Origin     string            `json:"asal"`
-		Manifest string            `json:"manifest"`
-		Program  []string          `json:"program"`
-		Cwd      string            `json:"cwd"`
-		Env      map[string]string `json:"env"`
-		Fingerprint    string            `json:"sidik"`
-		Kind     string            `json:"tipe"`
-		Schedule   string            `json:"jadwal,omitempty"`
-		Broken    string            `json:"rusak,omitempty"`
+		Slug        string            `json:"slug"`
+		Origin      string            `json:"asal"`
+		Manifest    string            `json:"manifest"`
+		Program     []string          `json:"program"`
+		Cwd         string            `json:"cwd"`
+		Env         map[string]string `json:"env"`
+		Fingerprint string            `json:"sidik"`
+		Kind        string            `json:"tipe"`
+		Schedule    string            `json:"jadwal,omitempty"`
+		Broken      string            `json:"rusak,omitempty"`
 	}
 	out := make([]baris, 0, len(hasil.Unit))
 	for _, x := range hasil.Unit {
@@ -334,7 +334,7 @@ func cmdLogs(args []string) int {
 		Line []struct {
 			Stream string    `json:"aliran"`
 			Teks   string    `json:"teks"`
-			Waktu  time.Time `json:"clock"`
+			Waktu  time.Time `json:"time"`
 		} `json:"baris"`
 	}
 	if err := k.call(http.MethodGet, fmt.Sprintf("/units/%s/logs?tail=%d", fs.Arg(0), *n), &balasan); err != nil {

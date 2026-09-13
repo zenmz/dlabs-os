@@ -37,7 +37,7 @@ func ProcessInfo(pid int) (mulai, perintah string, err error) {
 	return mulai, perintah, nil
 }
 
-// Alive memeriksa apakah PID masih ada TANPA mengirim signalFor sungguhan.
+// Alive memeriksa apakah PID masih ada TANPA mengirim sinyal sungguhan.
 func Alive(pid int) bool {
 	if pid <= 0 {
 		return false
@@ -75,7 +75,7 @@ func Spawn(argv []string, cwd string, env map[string]string, out, errF *os.File)
 	return cmd, nil
 }
 
-// StopProcess mengirim signalFor ke SELURUH process group, menunggu tenggat, lalu
+// StopProcess mengirim sinyal ke SELURUH process group, menunggu tenggat, lalu
 // naik ke SIGKILL. Mengembalikan true kalau sampai harus di-SIGKILL.
 func StopProcess(pid int, sinyalHalus syscall.Signal, tenggat time.Duration) (dipaksa bool) {
 	pgid, err := syscall.Getpgid(pid)

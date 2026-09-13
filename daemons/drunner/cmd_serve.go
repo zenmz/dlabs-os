@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	"drunnerd/supervise"
+	"drunnerd/api"
 	"drunnerd/logbook"
 	"drunnerd/state"
-	"drunnerd/api"
+	"drunnerd/supervise"
 )
 
 func cmdServe(args []string) int {

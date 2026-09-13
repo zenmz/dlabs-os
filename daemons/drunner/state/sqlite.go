@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS riwayat (
     mulai_pada    INTEGER NOT NULL,
     selesai_pada  INTEGER,
     exit_code     INTEGER,
-    signalFor        TEXT,
+    signal        TEXT,
     sebab         TEXT
 );
 
@@ -120,11 +120,32 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("migrate state: %s: %w", q, err)
 		}
 	}
+
+	// Penggantian nama kolom, bukan penambahan: `CREATE TABLE IF NOT EXISTS` tak menyentuh
+	// tabel yang sudah ada, jadi mesin yang sudah punya runner.sqlite tetap memakai nama
+	// lama sampai ALTER ini jalan. Tanpa itu setiap penutupan riwayat gagal dengan "no such
+	// column" — di jalur yang galatnya cuma dicatat, jadi yang terlihat hanyalah riwayat
+	// yang diam-diam berhenti terisi.
+	//
+	// Dua galat yang ditelan menjawab dua keadaan sah: basis data baru sudah memakai nama
+	// barunya, dan basis data yang sudah pernah dimigrasi tak punya kolom lamanya lagi.
+	for _, q := range []string{
+		`ALTER TABLE riwayat RENAME COLUMN sinyal TO signal`,
+	} {
+		if _, err := db.Exec(q); err != nil && !noSuchColumn(err) && !dupColumn(err) {
+			return fmt.Errorf("migrate state: %s: %w", q, err)
+		}
+	}
+
 	return nil
 }
 
 func dupColumn(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "duplicate column name")
+}
+
+func noSuchColumn(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "no such column")
 }
 
 func (s *Store) Close() error { return s.db.Close() }

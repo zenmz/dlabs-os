@@ -112,7 +112,7 @@ type Log struct {
 // token dan sudah bernilai bawaan — pembacanya tak perlu tahu bentuk manifest.
 type Unit struct {
 	Slug         string
-	Origin         Origin
+	Origin       Origin
 	PathManifest string
 
 	Nama    string // daemon.name — informatif saja; slug TIDAK berasal dari sini
@@ -143,7 +143,7 @@ type Unit struct {
 	Butuh       []string
 	SinyalStop  syscall.Signal
 	TenggatStop time.Duration
-	Health       *Health
+	Health      *Health
 	Log         Log
 
 	// Schedule hanya terisi untuk TipeOneshot, dan sebaliknya: unit oneshot

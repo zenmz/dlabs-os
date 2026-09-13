@@ -142,10 +142,10 @@ func (s *Store) StartHistory(slug string) (int64, error) {
 	return res.LastInsertId()
 }
 
-func (s *Store) CloseHistory(id int64, exitCode int, signalFor, sebab string) error {
+func (s *Store) CloseHistory(id int64, exitCode int, sig, sebab string) error {
 	_, err := s.db.Exec(
-		`UPDATE riwayat SET selesai_pada = ?, exit_code = ?, signalFor = ?, sebab = ? WHERE id = ?`,
-		time.Now().Unix(), exitCode, signalFor, sebab, id)
+		`UPDATE riwayat SET selesai_pada = ?, exit_code = ?, signal = ?, sebab = ? WHERE id = ?`,
+		time.Now().Unix(), exitCode, sig, sebab, id)
 	return err
 }
 
@@ -163,7 +163,7 @@ func (s *Store) RestartsSince(slug string, sejak time.Time) (int, error) {
 
 func (s *Store) LastHistory(slug string, batas int) ([]History, error) {
 	rows, err := s.db.Query(`
-        SELECT slug, mulai_pada, selesai_pada, exit_code, signalFor, sebab
+        SELECT slug, mulai_pada, selesai_pada, exit_code, signal, sebab
         FROM riwayat WHERE slug = ? ORDER BY id DESC LIMIT ?`, slug, batas)
 	if err != nil {
 		return nil, err
@@ -177,10 +177,10 @@ func (s *Store) LastHistory(slug string, batas int) ([]History, error) {
 			mulai   int64
 			selesai sql.NullInt64
 			kode    sql.NullInt64
-			signalFor  sql.NullString
+			sig     sql.NullString
 			sebab   sql.NullString
 		)
-		if err := rows.Scan(&r.Slug, &mulai, &selesai, &kode, &signalFor, &sebab); err != nil {
+		if err := rows.Scan(&r.Slug, &mulai, &selesai, &kode, &sig, &sebab); err != nil {
 			return nil, err
 		}
 		r.MulaiPada = time.Unix(mulai, 0)
@@ -192,7 +192,7 @@ func (s *Store) LastHistory(slug string, batas int) ([]History, error) {
 			k := int(kode.Int64)
 			r.ExitCode = &k
 		}
-		r.Sinyal, r.Sebab = signalFor.String, sebab.String
+		r.Sinyal, r.Sebab = sig.String, sebab.String
 		out = append(out, r)
 	}
 	return out, rows.Err()
