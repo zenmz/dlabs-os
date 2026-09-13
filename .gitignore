@@ -93,7 +93,6 @@ frankenphp-worker.php
 !/plugins/DMarketResellerAdmin
 !/plugins/DMigrasi
 !/plugins/DNetAdmin
-!/plugins/DNode
 !/plugins/DProject
 !/plugins/DSystem
 !/plugins/DTabula

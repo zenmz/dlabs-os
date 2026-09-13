@@ -46,7 +46,7 @@ for (const [path, mod] of Object.entries(manifestModules)) {
  * BEDA dengan pluginRegistry.getManifest() yang bersumber `/api/plugins`: paket
  * `headless` sengaja dilewati PluginManager::all(), jadi ia tak pernah muncul di sana
  * padahal modulnya tetap bisa dimuat. Pemanggil yang butuh manifest paket headless
- * (mis. cardLoader) wajib lewat sini.
+ * wajib lewat sini.
  */
 export function pluginManifest(slug) {
     return manifestBySlug.get(slug) ?? null;

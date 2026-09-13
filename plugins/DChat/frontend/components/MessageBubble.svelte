@@ -8,7 +8,7 @@
     import MessageStatus from './MessageStatus.svelte';
     import VoiceNote from './VoiceNote.svelte';
     import PeerSigil from './PeerSigil.svelte';
-    import CardSlot from './CardSlot.svelte';
+    import PackageOfferCard from './PackageOfferCard.svelte';
     import { fmtTime } from '../lib/time.js';
     import { shortId } from '../lib/format.js';
     import { fmtSize, isEmojiOnly } from '../lib/media.js';
@@ -75,8 +75,7 @@
         {/if}
 
         {#if m.card}
-            <!-- Isi & tombolnya milik paket penyumbang; DChat cuma menyediakan tempatnya. -->
-            <CardSlot card={m.card} />
+            <PackageOfferCard jobId={m.card.ref} />
         {:else if m.invite}
             <div class="dcv-invite">
                 <div class="dcv-invite-head"><Icon name="users" size={13} /> Undangan grup</div>

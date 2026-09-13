@@ -10,8 +10,7 @@
 import { sameDay, fmtDayLabel } from '../lib/time.js';
 import { shortId, uuid } from '../lib/format.js';
 import { parseInvite } from '../lib/invites.js';
-// Kartu beraksi milik paket LAIN — DChat cuma mengangkut pointernya (lihat cardLoader.js).
-import { encodeCard, parseCard } from '@dlabsos/kernel/desktop/cardLoader.js';
+import { encodeCard, parseCard } from '../lib/card.js';
 import { parseGroupKey } from '../lib/groupkeys.js';
 import { groupKeys } from '../lib/groups.js';
 import { mentionsMe } from '../lib/mentions.js';

@@ -89,7 +89,7 @@ class LicenseOrderMailboxListener
      * Byte sengaja tidak ditarik di sini: listener ini hidup di dalam koneksi SSE
      * `p2p:listen`, dan satu tarikan blob bisa menahan seluruh aliran mailbox
      * selama puluhan detik. Pola metadata-dulu-byte-menyusul ini persis
-     * `DChatMessageMailboxListener`.
+     * `MailboxMessageFoldListener`.
      *
      * Kalau lisensinya sendiri gagal diproses, tak ada yang diantrekan — tanpa
      * order approved yang tercatat, job hanya akan menemukan record yang statusnya

@@ -131,7 +131,7 @@ file tak pernah datang. Custody menutup itu dengan menitipkan salinan ke ≤3 ko
 - **Nol perubahan sisi browser/PHP**: saat byte mendarat, penerima menulis `incoming/{id}` +
   `{id}.mime` lalu memancarkan SSE `file` yang bentuknya identik jalur langsung (`from` =
   **pengirim asli**, plus penanda `via:"custody"`), sehingga `blobs.js::markReady` dan
-  `DChatMessageMailboxListener` bekerja tanpa tahu jalur ini ada.
+  `MailboxMessageFoldListener` bekerja tanpa tahu jalur ini ada.
 - Pengirim menyimpan entri custody-nya sendiri (`local:true`) dan mencoba replikasi ulang tiap
   tick sampai ≥1 penitip menerima — mailbox tak punya ini, dan tanpanya fitur gagal persis pada
   skenario "semua kontak kebetulan offline saat file dikirim".

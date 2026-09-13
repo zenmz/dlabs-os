@@ -10,8 +10,8 @@ use App\Licensing\License\PayloadVault;
 use App\Licensing\Store\RootPolicyResolver;
 use App\Licensing\Store\RootPolicyStore;
 use App\Listeners\CaptureAgentReply;
-use App\Listeners\DChatMessageMailboxListener;
 use App\Listeners\LicenseFeedIngestListener;
+use App\Listeners\MailboxMessageFoldListener;
 use App\Mcp\Tools\DesktopGetPreferencesTool;
 use App\Mcp\Tools\DesktopSetBackgroundTool;
 use App\Mcp\Tools\DesktopSetThemeTool;
@@ -110,6 +110,6 @@ class AppServiceProvider extends ServiceProvider
 
         // Spine keandalan DChat 1:1 (WS-A) — fold pesan mailbox ke doc CRDT walau tak ada
         // tab browser terbuka, supaya pesan SAMPAI+tersimpan meski app penerima tertutup.
-        Event::listen(P2pInboundEvent::class, DChatMessageMailboxListener::class);
+        Event::listen(P2pInboundEvent::class, MailboxMessageFoldListener::class);
     }
 }

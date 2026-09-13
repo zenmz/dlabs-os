@@ -35,8 +35,7 @@ export function createChatFacade(hub) {
         retryBlob: (m) => hub.conversations.retryBlob(m),
         toggleReaction: (m, e) => hub.conversations.toggleReaction(m, e),
         retry: (m) => hub.conversations.retry(m),
-        // Dipakai wadah kartu (CardSlot/ThreadActions) untuk menyerahkan `ctx.cards.send`
-        // ke paket penyumbang — ia mengirim kartunya sebagai pesan biasa.
+        // Kartu tawaran paket menyeberang lewat jalur pesan biasa (lib/card.js).
         sendCard: (peer, card) => hub.conversations.sendCard(peer, card),
     };
 }

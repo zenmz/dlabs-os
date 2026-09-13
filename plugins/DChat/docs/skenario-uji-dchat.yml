@@ -920,7 +920,7 @@ skenario:
     diharapkan:
       - "Pesan file TERCATAT walau penerima offline saat dikirim (daemon simpan byte dulu → `queued:true` + id, bukan 502)."
       - "Metadata file tampil walau penerima tadinya offline; byte tiba saat pengirim online (blobState reaktif)."
-      - "Byte mendarat walau penerima TAK PERNAH membuka browser (DChatMessageMailboxListener menarik saat fold)."
+      - "Byte mendarat walau penerima TAK PERNAH membuka browser (MailboxMessageFoldListener menarik saat fold)."
       - "Pengirim offline permanen → gelembung menampilkan 'menunggu pengirim online · coba lagi' (disengaja, bukan hang)."
     jangan_sampai:
       - "Gelembung file kosong tanpa status; atau UI menggantung tanpa penjelasan saat byte tak bisa ditarik."

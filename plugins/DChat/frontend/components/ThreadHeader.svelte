@@ -4,7 +4,7 @@
     // dibuka (di-key per peer). Aksi cari/panggil/undang kalem.
     import { Button, Icon } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
-    import ThreadActions from './ThreadActions.svelte';
+    import SendPackageButton from './SendPackageButton.svelte';
     import { shortId } from '../lib/format.js';
     import { useDchat } from '../context.js';
     import { callSupportReason } from '../lib/media.js';
@@ -83,7 +83,7 @@
             <Button size="sm" variant="ghost" title={screenReason || 'Bagikan layar (beta)'} on:click={() => view.startCall('screen')} disabled={!!view.call || !!screenReason}>
                 <Icon name="monitor-up" />
             </Button>
-            <ThreadActions peerEndpointId={chat.selected.peer} />
+            <SendPackageButton peerEndpointId={chat.selected.peer} />
         {:else if chat.selected.kind === 'group'}
             <Button size="sm" variant="ghost" title={membersOpen ? 'Tutup daftar anggota' : 'Anggota grup'} on:click={() => (membersOpen = !membersOpen)}>
                 <Icon name="users" />

@@ -119,7 +119,7 @@ class P2pListen extends Command
                     'id' => $id,
                     'payload' => (string) ($item['payload'] ?? ''),
                     // Wajib ikut: listener yang menggerbangi sesuatu berdasarkan pengirim
-                    // (mis. DNode — hanya pengelola boleh memasang paket) akan melihat
+                    // (mis. kiriman paket DChat — tawaran dicocokkan ke pengirimnya) akan melihat
                     // frame dari SSE punya `sender` dan frame dari pengurasan tidak, lalu
                     // menolak separuh kiriman yang sah tanpa satu pun galat.
                     'sender' => (string) ($item['sender'] ?? ''),

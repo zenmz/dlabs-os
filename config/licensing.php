@@ -111,12 +111,10 @@ return [
         // yang tak bisa ditempuh sama sekali dari desktop yang terkunci.
         'dmarket-ops',
         'dsystem',
-        'dchat',
-
-        // Jalan keluar dari mesin yang terkunci justru sering datang dari node LAIN:
-        // paket perbaikan dikirim lewat DNode. Menutupnya berarti gerbang lisensi ikut
+        // Jalan keluar dari mesin yang terkunci sering datang dari node LAIN: paket
+        // perbaikan ditawarkan lewat DChat, jadi menutupnya berarti gerbang lisensi ikut
         // menutup satu-satunya jalur pemulihan jarak jauh untuk node tanpa layar.
-        'dnode',
+        'dchat',
 
         // Widget: diagnosa keadaan mesin saat desktop terkunci (lihat catatan di atas).
         'metrics',

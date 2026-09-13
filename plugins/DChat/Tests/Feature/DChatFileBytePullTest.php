@@ -3,7 +3,7 @@
 namespace App\Plugins\DChat\Tests\Feature;
 
 use App\Events\P2pInboundEvent;
-use App\Listeners\DChatMessageMailboxListener;
+use App\Listeners\MailboxMessageFoldListener;
 use App\Services\P2pService;
 use Mockery;
 use Mockery\MockInterface;
@@ -59,7 +59,7 @@ class DChatFileBytePullTest extends TestCase
             });
         });
 
-        $this->app->make(DChatMessageMailboxListener::class)->handle($this->frame($this->filePayload()));
+        $this->app->make(MailboxMessageFoldListener::class)->handle($this->frame($this->filePayload()));
 
         $this->assertSame(['peer-a', self::BLOB], $pulled, 'byte ditarik dari penulis pesan, bukan peer lain');
         $this->assertSame('msg:peer-a:1700000000', $folded[0]);
@@ -75,7 +75,7 @@ class DChatFileBytePullTest extends TestCase
             $m->shouldReceive('blobPull')->never();
         });
 
-        $this->app->make(DChatMessageMailboxListener::class)->handle($this->frame($this->filePayload()));
+        $this->app->make(MailboxMessageFoldListener::class)->handle($this->frame($this->filePayload()));
 
         $this->addToAssertionCount(1); // ekspektasi mock (blobPull->never) yang jadi assertion-nya
     }
@@ -91,7 +91,7 @@ class DChatFileBytePullTest extends TestCase
 
         $payload = ['topic' => str_repeat('ab', 32), 'author' => 'peer-a', 'ts' => 1700000000, 'text' => 'halo'];
 
-        $this->app->make(DChatMessageMailboxListener::class)->handle($this->frame($payload));
+        $this->app->make(MailboxMessageFoldListener::class)->handle($this->frame($payload));
 
         $this->addToAssertionCount(1);
     }
@@ -106,7 +106,7 @@ class DChatFileBytePullTest extends TestCase
             $m->shouldReceive('blobPull')->once()->andThrow(new RuntimeException('peer tak terjangkau'));
         });
 
-        $this->app->make(DChatMessageMailboxListener::class)->handle($this->frame($this->filePayload()));
+        $this->app->make(MailboxMessageFoldListener::class)->handle($this->frame($this->filePayload()));
 
         // …dan listener tidak melempar keluar (kalau melempar, p2p:listen ikut jatuh).
         $this->assertTrue(true);

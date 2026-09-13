@@ -2,12 +2,21 @@
     "slug": "dchat",
     "name": "DChat",
     "backend": "DChat",
-    "version": "2.0.0",
-    "compat": { "min_kernel": "1.2.0" },
-    "description": "Chat P2P antar DLabsOS (privat 1:1 & grup) di atas core communication (iroh) — tanpa server, pesan mengalir langsung peer-ke-peer.",
+    "version": "2.1.0",
+    "compat": {
+        "min_kernel": "1.2.0"
+    },
+    "description": "Chat P2P antar DLabsOS (privat 1:1 & grup) di atas core communication (iroh) — tanpa server, pesan mengalir langsung peer-ke-peer. Termasuk menawarkan paket terpasang ke node lain.",
     "icon": "message-circle",
     "category": "communication",
     "width": 960,
     "height": 660,
-    "protected": true
+    "protected": true,
+    "i18n": {
+        "default": "en",
+        "available": [
+            "en",
+            "id"
+        ]
+    }
 }

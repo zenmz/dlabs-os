@@ -7,8 +7,6 @@
     import { pluginRegistry } from './pluginRegistry.js';
     import { license } from '../license/client.js';
     import { CORE_PRODUCT_ID, isCoreGateArmed, isRecoverySurface } from '../license/restrictedShell.js';
-    // Dipakai bersama dengan cardLoader.js — kartu pesan mount di dalam window paket
-    // lain, jadi gerbang per-paket harus hidup di luar komponen ini.
     import { gateOrNull } from '../license/gateManifest.js';
     import LicenseGate from './LicenseGate.svelte';
     import { resolvedTheme } from './themeStore.js';

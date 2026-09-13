@@ -3,10 +3,8 @@ import { license } from './client.js';
 /**
  * Gerbang lisensi per-paket dari blok `license` di manifest-nya.
  *
- * Tinggal di modul sendiri karena ada DUA titik mount yang wajib memakai aturan
- * yang persis sama: window (Window.svelte) dan kartu pesan (desktop/cardLoader.js).
- * Kartu mount di dalam window paket LAIN, jadi gerbang yang cuma hidup di
- * Window.svelte akan dilewatinya tanpa jejak.
+ * Tinggal di modul sendiri supaya aturannya bisa dipakai titik mount di luar
+ * Window.svelte tanpa menyeret komponennya.
  *
  * @returns {Promise<object|null>} null = lolos (termasuk manifest tanpa `license`);
  *                                 decision = harus digerbang.

@@ -19,14 +19,17 @@ dokumen kernel).
   `stores/` (domain), `lib/` (fungsi murni), `components/` (UI), `service.js` (jahitan p2p).
   `components/PeerMap.svelte` = window terpisah (`ctx.args.view === 'peer-map'`), visualisasi
   graph peer (`@xyflow/svelte` + `d3-force`), reuse kontak/`onlinePeers` yang sudah ada.
-- **Backend** — *tidak ada*. DChat murni konsumen `ctx.p2p` + API core `/api/p2p/*`
-  (kontak, config, ICE). Riwayat dibaca langsung dari store CRDT daemon (`doc()`).
-  Manifest ini hanya mendaftarkan app ke dock (slug `dchat`, ikon `message-circle`).
+- **Backend** `plugins/DChat/` (PHP datar di akar, di-scan `PluginManager`) — **hanya** untuk
+  kiriman paket antar-node (lihat [§Kirim paket ke node lain](#kirim-paket-ke-node-lain)):
+  `routes.php`, `Http/`, `Models/`, `Support/`, `Jobs/`, `Listeners/`, `Console/`,
+  `database/migrations/`, `lang/`. **Percakapannya sendiri tetap tanpa backend**: pesan,
+  kontak, dan riwayat murni lewat `ctx.p2p` + API core `/api/p2p/*`, dibaca langsung dari
+  store CRDT daemon (`doc()`) — tak ada satu pun tabel pesan di SQLite.
 
 ## Kontrak wire (WAJIB dipertahankan)
 
 Dipakai bersama oleh peer lain di jaringan **dan** oleh offline-fold core
-(`App\Listeners\DChatMessageMailboxListener`) — mengubahnya = memutus interop + korupsi riwayat:
+(`App\Listeners\MailboxMessageFoldListener`) — mengubahnya = memutus interop + korupsi riwayat:
 
 - Mailbox app = **`dchat`** (lihat `service.js`).
 - Doc key: `msg:{author}:{ts}` = `{text, replyTo, origin, file?, edited?}`,
@@ -90,7 +93,7 @@ unit-testable. `components/` = satu folder seragam, semua styling via token `--d
   terjangkau membalas `{queued:true, id}` (bukan error) → pesannya tetap tercatat lewat
   dual-carry doc+mailbox. Byte menyusul: penerima menariknya dari pengirim (`svc.pullFile` →
   `POST /blobs/pull`) — otomatis saat pengirim kembali online (`onPresence` → `ensureBlob`),
-  otomatis juga tanpa tab browser (`DChatMessageMailboxListener` menarik saat fold), dan manual
+  otomatis juga tanpa tab browser (`MailboxMessageFoldListener` menarik saat fold), dan manual
   lewat tombol "menunggu pengirim · coba lagi" di gelembungnya (file, media, maupun voice).
   `blobState` reaktif → byte tampil begitu tiba. **Pengirim tak lagi jadi satu-satunya sumber**:
   saat kirim ke peer offline, daemon juga menitipkan salinan TERENKRIPSI ke ≤3 kontak lain
@@ -162,10 +165,11 @@ tertutup — kernel tetap buta-domain, ini murni pola konsumsi plugin di atas pi
 Penerima **fold** payload mailbox → doc dengan key deterministik `msg:{author}:{ts}` yang SAMA
 dengan jalur gossip → **idempoten** (put key sama = LWW no-op kalau echo gossip juga membawanya).
 Fold terjadi di **dua tempat**: (1) FE (`service.js`, render instan saat app terbuka), dan (2)
-**server-side** oleh core listener `App\Listeners\DChatMessageMailboxListener` via `p2p:listen`
+**server-side** oleh core listener `App\Listeners\MailboxMessageFoldListener` via `p2p:listen`
 (always-on plist) → pesan tetap **tersimpan ke riwayat walau tak ada tab browser** terbuka. Ini
 yang menutup keluhan "kirim pesan gak sampai kalau app penerima tertutup". (Listener ini di
-`app/Listeners/` inti, bukan backend plugin — DChat sendiri tetap tanpa backend paket.)
+`app/Listeners/` inti, bukan backend paket: jalur pesan dibutuhkan setiap node, dan backend
+paket DChat sengaja tak memuat semantik percakapan sama sekali.)
 
 ### Riwayat besar tidak dirender seluruhnya (2026-08-20)
 
@@ -268,28 +272,199 @@ diundang). Pembuat auto-join topic grup saat membuat. Syarat: pengundang & pener
 jadi kontak (tak perlu pernah chat sebelumnya) & DChat pernah dibuka sekali di sisi penerima
 (`joinAllKnown()`, lihat §Chat 1:1).
 
-## Kartu beraksi dari paket lain
+## Kirim paket ke node lain
 
-Percakapan boleh memuat **kartu** yang isinya milik paket LAIN — mis. tawaran instalasi
-paket dari DNode, lengkap dengan tombol Pasang/Tolak. DChat tak pernah tahu apa isinya.
+**Tawarkan paket terpasang ke node DLabsOS lain lewat percakapan, dan biarkan orang di sana
+memutuskan tiap kiriman.** Ini satu-satunya bagian DChat yang punya backend.
 
-Yang mengalir di dalam pesan cuma pointer, sebagai sentinel teks
-`dlabsos:card:{"kind":"dnode.package-offer","ref":"…"}`. Isi kartunya dibaca dari API paket
-penyumbang di mesin masing-masing: nilai di doc CRDT ditulis peer, jadi ia klaim, bukan
-bukti. Sentinel — bukan bentuk value baru — karena `DChatMessageMailboxListener` mem-fold
-dengan dua cabang hard-coded: bentuk ketiga jadi teks kosong di jalur mailbox (jalur yang
-dipakai saat tab tertutup) dan gelembung kosong di peer versi lama, dua-duanya tanpa galat.
+Satu pemilik, beberapa node. Node core di Docker/VPS tak punya orang di depannya, dan
+platform ini sengaja tanpa akun (ADR-001) — jadi "siapa boleh memasang paket di sini" tak
+bisa dijawab dengan login. Yang tersedia adalah **akses ke node itu sendiri**: siapa yang
+bisa membuka desktopnya boleh memutuskan apa yang terpasang di sana.
 
-Pendaftaran, validasi, dan gerbang lisensi penyumbang dipegang kernel
-(`resources/js/kernel/desktop/cardLoader.js`, ADR-035). Tugas DChat cuma dua wadah:
-`components/CardSlot.svelte` di dalam pesan dan `components/ThreadActions.svelte` di header
-percakapan 1:1. Paket penyumbang menaruh kartu baru lewat `ctx.cards.send`, yang di sini
-tersambung ke `chat.sendCard()` — ia mengirimnya sebagai pesan biasa, jadi paket itu tak
-pernah menyentuh topic maupun doc milik percakapan ini.
+### Keputusan diambil per kiriman, bukan sekali untuk selamanya
 
-Kartu undangan grup **tidak** dipindahkan ke mekanisme ini: sentinel `dchat:invite:` wajib
-identik legacy demi interop wire, dan mengubahnya memutus peer versi lama tanpa galat yang
-terlihat.
+Tak ada konsep "pengelola". Yang masuk lewat mailbox paling jauh melahirkan baris
+`dchat_package_jobs` berstatus `offered`; yang menggerakkannya cuma tombol di kartu
+percakapan mesin itu (ADR-025).
+
+Kartunya menyebut apa yang akan terjadi — nama, versi, ukuran, dan **versi terpasang yang
+akan ditimpa**. Menimpa paket terpasang bukan operasi yang sama dengan memasang baru: ia
+mengganti kode yang mesin ini sudah percayai, jadi tombolnya berbunyi "Ganti" dan
+konfirmasinya menuntut slug paket itu diketik.
+
+Satu pengecualian, dan ia hanya bisa dinyalakan **dari mesin itu sendiri**:
+`dchat_auto_senders`. Endpoint yang ada di sana kirimannya dipasang tanpa ditanya. Ada
+karena node tanpa layar tak punya siapa pun untuk mengklik — dan node yang terkunci justru
+yang paling butuh dikirimi paket perbaikan.
+
+```bash
+php artisan dchat:auto-accept              # daftar pengirim tepercaya
+php artisan dchat:auto-accept {endpoint}   # nyalakan
+php artisan dchat:auto-accept {endpoint} --remove
+```
+
+Plafon tawaran menganggur: **3 per pengirim, 20 total**, kedaluwarsa **7 hari**. Yang lewat
+plafon maupun yang kedaluwarsa **dibalas alasannya**, bukan dibuang diam-diam — pengirim
+yang tak dikabari menggantung di `offered` selamanya.
+
+### Byte tak berpindah sebelum tawarannya diterima
+
+Empat langkah, dan byte bergerak di langkah ketiga:
+
+```
+install-request (metadata + sha256)  →  install-accept  →  install-ready (byte sudah didorong)  →  install-result
+```
+
+Sampai diterima, zip menunggu di disk pengirim (`storage/app/dchat/offers/`). Ini bukan
+kerapian: `POST /blobs` di daemon menulis salinan lokal **lalu** streaming ke peer, jadi
+mendorong byte bersamaan dengan tawaran berarti 64 MB mendarat sebelum ada keputusan apa pun
+— dan blob yang dipin kebal TTL maupun LRU (`daemons/p2p/src/blob_store.rs`).
+
+Hash artefak baru didaftarkan ke `PinnedBlobRegistry` (`Support/PushedBlobs.php`) sesudah
+byte benar-benar ada di blob store, yaitu state `sent`/`installing`. Pin dilepas begitu
+kiriman berhenti bergerak; melepasnya tidak menghapus byte.
+
+Plafon 64 MB **tanpa resume** — paket yang lebih besar ditolak di muka dengan angkanya
+disebut.
+
+### Protokol mailbox: satu app dengan percakapan
+
+Seluruh definisinya di `Support/DChatMailbox.php`. Rust tak pernah tahu arti apa pun di sini
+(ADR-201).
+
+| `msg_type` | Arah | Efek di penerima |
+|---|---|---|
+| `install-request` | penawar → node | baris `dchat_package_jobs` berstatus `offered`; **tak** ada yang dipasang |
+| `install-accept` | node → penawar | penawar mendorong byte, lalu mengabari `install-ready` |
+| `install-decline` | node → penawar | kiriman ditandai `declined`, artefaknya dibuang dari disk |
+| `install-ready` | penawar → node | hanya untuk kiriman yang SUDAH `accepted` di sini ⇒ antre `InstallPushedPackageJob` |
+| `install-result` | node → penawar | keadaan job bergerak; pin blob dilepas saat tuntas |
+
+`app` mailbox-nya **`dchat`**, sama dengan percakapan — yang memisahkan keduanya `msg_type`,
+dan tiap listener menyaring miliknya sendiri (`Listeners/PackageTransferListener.php` vs
+`App\Listeners\MailboxMessageFoldListener`).
+
+`id` mailbox unik per **peristiwa**, bukan per entitas — semuanya disandarkan pada `job_id`
+yang lahir baru tiap tawaran, sebab dedupe kernel `(app,id)` membuang peristiwa kedua tanpa
+galat di kedua sisi kalau id-nya sama.
+
+**`sender` frame adalah buktinya, bukan klaim.** `verify_signature` di kernel memverifikasi
+tanda tangan terhadap `wire.sender` sebagai public key, dan jalur proxy menolak
+`from != wire.sender`. Seluruh pencocokan di sini bersandar pada field itu — bukan pada nilai
+di dalam payload, yang bisa diisi apa saja.
+
+`install-ready` yang datang untuk kiriman yang belum diterima di mesin ini **diabaikan**;
+tanpa itu ia jadi jalan pintas yang melewati keputusannya.
+
+Peer yang belum diperbarui masih menaruh kirimannya di app terpisah `dnode` (nama paket yang
+dulu memegang fitur ini). Frame itu **dibalas penolakan eksplisit** di app yang sama, bukan
+didiamkan — yang diam membuatnya menunggu jawaban yang tak akan pernah datang.
+
+### Prasyarat: kedua node sudah saling jadi kontak
+
+Gerbang mailbox kernel adalah `ContactStore::is_known(wire.sender)` **di penerima**, dan
+`POST /mailbox/send` menuntut `enc_pubkey` penerima sudah diketahui pengirim. Jadi
+menawarkan paket hanya mungkin kalau **kedua** node sudah saling tercatat di direktori
+kontak — praktisnya sudah terpenuhi kalau Anda bisa mengajaknya chat, karena jalur kontaknya
+memang satu.
+
+Gejala kalau belum: tawarannya tak pernah sampai — node tujuan menolaknya di kernel, sebelum
+Laravel melihatnya. Periksa dengan `GET /crdt/contacts` di kedua daemon dan pastikan
+`enc_pubkey` lawan **terisi**, bukan `null`. Konsekuensi praktis di harness Docker:
+`docker compose down -v` membuang identitas node sekaligus direktori kontaknya.
+
+### Pemasangan memakai jalur install yang sama
+
+`InstallPushedPackageJob` → `PluginPackager::import()` → `RebuildAssetsJob`. Persis jalur
+`plugin:install`/DSystem, jadi guard traversal/symlink, pengikatan folder-ke-slug, cek
+`compat.min_kernel`, staging + rollback, dan seluruh perbaikan keamanan di sana otomatis
+berlaku untuk paket yang datang dari node lain. **Tidak ada jalur install kedua.**
+
+Job, bukan inline di listener: listener hidup di dalam koneksi SSE `p2p:listen`, dan satu
+tarikan blob bisa 30 detik per operasi baca — menahannya menunda SEMUA frame mailbox lain,
+termasuk pesan percakapan itu sendiri.
+
+Yang ditolak, dan kenapa:
+
+- **Menimpa paket `"protected": true`** — dibaca dari manifest **terpasang**, bukan dari
+  manifest di dalam zip: flag di zip dikuasai pengirim, jadi kiriman ber-slug `dchat` yang
+  menghilangkan flag itu akan lolos cek yang membaca dirinya sendiri.
+- **`slug` manifest ≠ yang dikabarkan** — kabar dan byte harus menyebut hal yang sama.
+- **sha256 tak cocok** — diperiksa ulang tepat sebelum zip dibuka, walau kernel sudah
+  memverifikasinya saat menyimpan: jeda antara "tersimpan" dan "dibuka" adalah jendela di
+  mana berkas bisa berubah, dan biayanya cuma satu hash.
+- **Paket ber-daemon di node tanpa runner** — akan terpasang mulus dan daemonnya tak pernah
+  menyala; "berhasil" yang tak ada artinya.
+- **Paket ber-frontend di node tanpa npm** — bundle-nya tak akan pernah terbentuk dan
+  window-nya terbuka kosong.
+
+Dua yang terakhir diperiksa **di penerima**, bukan di penawar: sesudah izin tahan lama
+dicabut, penawar tak lagi punya data terpercaya tentang mesin tujuan.
+
+### Kemampuan node dilaporkan, bukan ditebak
+
+`Support/NodeCapabilities.php`: `kernel_version`, `frontend_build` (ada `npm`),
+`daemon_runner` (`Runner::terpasang()` atau ada `launchctl`), `os`. Dibacakan lewat
+`GET /self` dan dipakai penerima untuk menolak paket yang tak akan berfungsi di sana.
+
+### Endpoint
+
+Prefix `api/plugins/dchat` (`VerifyBrowserOrigin`; tak ada route-model binding, jadi
+`SubstituteBindings` tak dipasang).
+
+| Method | Path | Guna |
+|---|---|---|
+| GET | `/self` | endpoint id mesin ini + kemampuannya |
+| GET | `/packages` | paket terpasang + apakah bisa ditawarkan |
+| POST | `/offers` | tawarkan satu paket ke satu node (**belum** mengirim byte) |
+| GET | `/jobs` | 50 kiriman terakhir; `?direction=` & `?peer=` |
+| GET | `/jobs/{jobId}` | satu kiriman — sumber isi kartu |
+| POST | `/jobs/{jobId}/accept` | terima tawaran masuk |
+| POST | `/jobs/{jobId}/decline` | tolak tawaran masuk |
+| GET | `/auto-senders` | pengirim yang kirimannya dipasang tanpa ditanya |
+| POST | `/auto-senders` | nyalakan untuk satu endpoint |
+| DELETE | `/auto-senders/{endpointId}` | cabut |
+
+Galat memakai kontrak `{message,key,params}` (`App\Support\ApiMessage`, ADR-029);
+katalognya `lang/{en,id}/errors.php`, dicerminkan ke `frontend/lang/*.json` supaya klien bisa
+menerjemahkan ulang kalau locale-nya beda dari locale server.
+
+### Kartunya UI DChat sendiri
+
+`components/PackageOfferCard.svelte` (di dalam pesan, dirender `MessageBubble.svelte`),
+`components/SendPackageButton.svelte` (header percakapan 1:1), dan
+`components/PackagePickerDialog.svelte` (dialog pemilih paket).
+
+Yang mengalir di dalam pesan cuma **pointer**, sebagai sentinel teks
+`dlabsos:card:{"kind":"dchat.package-offer","ref":"…"}` (`frontend/lib/card.js`). Isi kartunya
+dibaca dari `GET /jobs/{ref}` di mesin masing-masing: nilai di doc CRDT ditulis peer, jadi ia
+klaim, bukan bukti. Sentinel — bukan bentuk value baru di doc — karena
+`MailboxMessageFoldListener` mem-fold dengan dua cabang: bentuk ketiga jadi teks kosong di
+jalur mailbox (jalur yang dipakai saat tab tertutup) dan gelembung kosong di peer versi lama,
+dua-duanya tanpa galat.
+
+Prefiks `dnode.package-offer` tetap dikenali parser-nya: tawaran yang sudah tersimpan di
+transkrip sebelum fitur ini pindah memakai nama paket lamanya.
+
+### Batas yang berlaku
+
+- **Tak ada jaminan waktu.** Mailbox at-least-once; node yang mati menerima kirimannya saat
+  hidup lagi.
+- **Penawar harus online saat tawarannya diterima.** Byte baru didorong pada saat itu.
+- **Pemasangan menuntut rebuild aset di node tujuan.** `RebuildAssetsJob` memanggil
+  `npm run build` + `octane:reload` di sana; window paket baru muncul sesudah halaman dimuat
+  ulang.
+- **Alasan kegagalan menyeberang sebagai teks, bukan sebagai kunci.** `install-result`
+  membawa `reason` yang sudah diterjemahkan di node yang memproduksinya — jadi ia memakai
+  locale node itu, bukan locale layar yang membacanya.
+- **Kegagalan pemrosesan tak menahan ack.** `p2p:listen` meng-ack sesudah `event()` tak
+  melempar, dan listener ini menelan galatnya sendiri supaya satu frame rusak tak menjatuhkan
+  koneksi SSE — jadi keadaan sebenarnya tinggal di `dchat_package_jobs`, bukan di inbox
+  daemon.
+
+Kartu undangan grup **tidak** memakai mekanisme ini: sentinel `dchat:invite:` wajib identik
+legacy demi interop wire, dan mengubahnya memutus peer versi lama tanpa galat yang terlihat.
 
 ## Call, screen-share & PiP
 
@@ -397,6 +572,7 @@ kunci dari non-anggota/epoch mundur — ketiganya terverifikasi di uji multi-pee
 ## Verifikasi
 
 ```bash
+php artisan test plugins/DChat/Tests   # backend kiriman paket
 npm run test:js     # unit test fungsi murni lib/ (runner bawaan Node, nol dependency)
 npm run build       # build produksi — wajib bersih
 php artisan octane:reload   # wajib sesudah build (kalau tidak halaman blank)

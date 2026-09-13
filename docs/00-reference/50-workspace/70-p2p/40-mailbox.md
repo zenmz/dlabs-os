@@ -74,7 +74,8 @@ memakai ini, bukan bikin ALPN/wire sendiri. Latar belakang & keputusan lengkap:
   `sender` adalah **bukti, bukan klaim**: `verify_signature()` memverifikasi tanda tangan
   terhadap `wire.sender` sebagai public key, dan jalur proxy menolak
   `from != wire.sender`. Konsumen yang menggerbangi sesuatu berdasarkan siapa pengirimnya
-  (mis. DNode: hanya node pengelola boleh memasang paket) **wajib** memakai field ini —
+  (mis. kiriman paket DChat: tawaran hanya sah dari pengirim yang tercatat di barisnya)
+  **wajib** memakai field ini —
   nilai apa pun di dalam `payload` ditulis pengirim sendiri dan bisa diisi apa saja oleh
   kontak dikenal mana pun. Kernel tetap buta domain: ia tak tahu siapa memakainya untuk apa.
   Pengurasan `p2p:listen` meneruskan `sender` yang sama dari entri inbox durable — kalau

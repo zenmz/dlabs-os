@@ -21,7 +21,7 @@ class P2pListenDrainSenderTest extends TestCase
     /**
      * Pengurasan inbox WAJIB meneruskan `sender`, sama seperti jalur SSE.
      *
-     * Tanpa ini, listener yang menggerbangi sesuatu berdasarkan pengirim (DNode:
+     * Tanpa ini, listener yang menggerbangi sesuatu berdasarkan pengirim (kiriman paket DChat:
      * hanya pengelola boleh memasang paket) melihat frame dari SSE punya `sender` dan
      * frame dari pengurasan tidak — lalu menolak kiriman yang sah tanpa satu pun
      * galat, dan hanya pada kiriman yang mendarat saat tak ada pelanggan SSE.
@@ -37,7 +37,7 @@ class P2pListenDrainSenderTest extends TestCase
         Http::preventStrayRequests();
         Http::fake([
             '*/mailbox/inbox*' => Http::response(['items' => [[
-                'app' => 'dnode',
+                'app' => 'dchat',
                 'msg_type' => 'install-request',
                 'id' => 'install:JOB-1',
                 'payload' => '{"job_id":"JOB-1"}',
