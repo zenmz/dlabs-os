@@ -30,4 +30,18 @@ interface CodeWorkbench
      * @return array{id: int, created: bool}
      */
     public function pushTask(string $repoPath, string $title, ?string $description, string $externalRef): array;
+
+    /**
+     * Susulkan perubahan dari sistem asal ke pekerjaan yang SUDAH tertaut ke
+     * `$externalRef`. Tak pernah membuat pekerjaan baru — penciptaan tetap tindakan
+     * eksplisit orang lewat {@see self::pushTask()}: sebuah node yang cuma menerima
+     * salinan rencana tak boleh diam-diam menumbuhkan antrian agent di mesinnya.
+     *
+     * @param  array{title?: string, description?: string|null, status?: string|null}  $changes
+     * @return bool false = tak ada yang tertaut ke ref itu; itu bukan galat
+     */
+    public function syncTask(string $externalRef, array $changes): bool;
+
+    /** Putuskan tautan; pekerjaan di sisi perkakas kode TETAP ada — worktree & branch-nya nyata. */
+    public function detachTask(string $externalRef): void;
 }
