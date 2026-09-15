@@ -555,7 +555,7 @@ dibaca · Grup**; flag percakapan yang tersisa hanya `muted`.
 
 ## Status uji
 
-Voice / video / screen-share **terverifikasi end-to-end** di VPS p2ptest: 2 peer nyata, ICE
+Voice / video / screen-share **terverifikasi end-to-end** di VPS kemenpora-dev: 2 peer nyata, ICE
 `direct`, siklus ring→terima→tersambung→durasi→hangup bersih. Badge "Beta" masih tampil
 di `CallPanel` (relay/TURN & lintas-jaringan luas belum diuji lebar).
 

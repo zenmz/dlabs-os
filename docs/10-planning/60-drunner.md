@@ -39,8 +39,9 @@ sendiri.
 
 ## 3. UI di DSystem
 
-`plugins/DSystem/frontend/App.svelte` sudah berpola `Split > Sidebar(NavItem…) > Content`;
-ditambahkan dua kategori di antara `plugin` dan `appearance`.
+Panel pengaturan DSystem ([`plugins/DSystem/README.md`](../../plugins/DSystem/README.md)) sudah
+berpola `Split > Sidebar(NavItem…) > Content`; ditambahkan dua kategori di antara `plugin` dan
+`appearance`.
 
 **Proses** — `SettingsList` + `Row` (pola yang sudah dipakai daftar widget/plugin). Tiap baris:
 `StatusDot` · nama unit · badge asal · uptime · PID · jumlah restart · tombol start/stop/restart.

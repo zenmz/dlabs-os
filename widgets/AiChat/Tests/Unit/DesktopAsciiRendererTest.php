@@ -1,6 +1,6 @@
 <?php
 
-namespace Tests\Unit;
+namespace App\Widgets\AiChat\Tests\Unit;
 
 use App\Widgets\AiChat\Support\DesktopAsciiRenderer;
 use Tests\TestCase;

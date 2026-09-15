@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\Project;
 use App\Models\Setting;
 
 class AiConfigService
@@ -94,27 +93,6 @@ class AiConfigService
             'claude' => $this->detectClaudeModels(),
             default => [],
         };
-    }
-
-    public function resolveForProject(Project $project): array
-    {
-        $config = $this->get();
-        $provider = $project->ai_provider ?: ($config['default_provider'] ?? 'claude');
-        $model = $project->ai_model ?: ($config['providers'][$provider]['default_model'] ?? '');
-        $systemMessage = $project->ai_system_message ?: ($config['system_message'] ?? '');
-        $mcpEndpoints = $project->ai_mcp_endpoints ?: ($config['mcp_endpoints'] ?? []);
-        $resolvedProvider = in_array($provider, self::PROVIDERS, true) ? $provider : 'claude';
-
-        return [
-            'enabled' => (bool) ($config['enabled'] ?? false),
-            'provider' => $resolvedProvider,
-            'model' => (string) $model,
-            'system_message' => (string) $systemMessage,
-            'mcp_endpoints' => $this->normalizeMcpEndpoints($mcpEndpoints),
-            'timeout' => (int) ($config['timeout'] ?? 600),
-            'binary_path' => $this->binaryPath($resolvedProvider) ?? '',
-            'global' => $config,
-        ];
     }
 
     public function normalizeMcpEndpoints(array $endpoints): array

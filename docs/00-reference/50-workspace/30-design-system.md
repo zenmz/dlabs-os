@@ -58,7 +58,7 @@ Barrel juga re-export `resolveIcon`. Import selalu lewat barrel (`import { Butto
 
 **Elemen native (tanpa class)** — form & tabel dasar bergaya dari baseline `app.css`: `<input>`, `<select>`, `<textarea>`, `<input type=range|date|color>`, `<table>/<th>/<td>`, `<kbd>`, `<code>`, `<hr>`. Kelas lama `.dlabsos-input/select/textarea/table/kbd/slider/btn*` **sudah dihapus** (lihat kontrak di atas).
 
-Contoh pemakaian lengkap: `plugins/DSystem/frontend/App.svelte` (acuan component-first) & `plugins/DWebEnv/frontend/components/WorkspaceSwitcher.svelte`.
+Contoh pemakaian lengkap ada di paketnya: panel pengaturan **DSystem** (acuan component-first) dan komponen `WorkspaceSwitcher` milik **DWebEnv**.
 
 **Aturan**:
 - Plugin baru **wajib** pakai komponen `@dlabsos/ui`; jangan bikin ulang CSS sidebar/nav/list/row/badge/status, dan jangan tulis `class="dlabsos-*"` mentah (pakai wrapper). Form/tabel = elemen HTML polos. Kalau pola benar-benar khas plugin (tree widget dtabula, kartu dashboard, editor kode), boleh style lokal Svelte-scoped — design system **tidak dipaksakan** di tempat yang tak cocok, tapi tetap pakai token `--dlabsos-*` (jangan warna hardcode).

@@ -1,6 +1,6 @@
 <?php
 
-namespace Tests\Feature\AiChat;
+namespace Tests\Feature\Support;
 
 use App\Support\AichatdTransport;
 use Illuminate\Http\Client\Request;

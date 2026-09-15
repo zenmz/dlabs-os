@@ -33,6 +33,7 @@ membawa gerbangnya. Yang ada di folder ini adalah pasarnya.
 | 6 | [`32-market-catalog-and-discovery.md`](32-market-catalog-and-discovery.md) | Katalog signed, feed global vs feed per-penjual, search fan-out P2P. |
 | 7 | [`35-order-protocol.md`](35-order-protocol.md) | Mailbox terenkripsi, skema order wire, alur order→approve→deliver. |
 | 8 | [`38-reputation-and-trust-graph.md`](38-reputation-and-trust-graph.md) | `TradeReceipt`, skor lokal berbobot trust graph, anti-sybil. |
+| 9 | [`40-package-delivery.md`](40-package-delivery.md) | Modul `Catalog/`+`Package/`, jalur byte artifact, dan aturan "buyer menarik, penjual tidak mendorong". |
 | 10 | [`55-policy-and-operations.md`](55-policy-and-operations.md) | Terms, reseller agreement, refund/privasi/accounting, tanggung jawab penjual. |
 | 11 | [`60-decision-register.md`](60-decision-register.md) | Decision register (locked), default v1, gate, risiko residu. |
 | 12 | [`70-next-steps.md`](70-next-steps.md) | Urutan implementasi berfase dengan exit criteria. |

@@ -97,10 +97,10 @@ Berlaku untuk semua paket yang menyumbang tool aksi (angka/daftar konkret per pa
 | `plugins/{Nama}/Mcp/Tools/*` · `widgets/{Nama}/Mcp/Tools/*` | Tool yang disumbang tiap paket (+ Jobs/Concerns terkait) — didaftarkan lewat `{Nama}ServiceProvider::boot()`. Detail per paket di README-nya. |
 | `app/Mcp/Tools/Desktop*Tool.php` | Tool preferensi desktop, dimiliki CORE (bukan plugin/widget) |
 | `app/Http/Controllers/Workspace/DesktopPreferencesController.php` | Endpoint GET/PUT background/tema (dipakai frontend, dibaca/ditulis juga oleh tool `desktop.*`) |
-| `widgets/AiChat/daemon/ai-chat/` (`main.py` `/v1/invalidate`, `session_manager.py` `invalidate_all`) | Daemon meng-consume MCP server Laravel; **tak ada lagi** MCP in-process Python |
+| daemon `aichatd` (widget AiChat) | Meng-consume MCP server Laravel lewat endpoint invalidate-nya; **tak ada lagi** MCP in-process Python. Detail di README widget itu. |
 
 ## Catatan & batas
 
 - **Worker Octane**: turn menahan 1 worker selama durasinya; tiap MCP tool-call minjam 1 worker lagi (nested, Laravel→aichatd→Laravel). FrankenPHP worker mode = pool **tetap** (tak ada autoscale) — di-set `--workers` di plist launchd (`com.dlabs.server-test.plist`), saat ini 8.
-- **`recall` sengaja TIDAK memakai FTS5.** Pada ukuran tabel yang nyata (ratusan pesan, ratusan KB) LIKE selesai seketika, jadi FTS5 tak membeli kecepatan yang terasa sementara ia menambah tabel virtual + trigger sinkron + satu jalur lagi yang harus diingat di `widget:uninstall --purge`. Yang dikerjakan adalah kualitasnya: query dipecah per token dan **semua** token harus muncul di pesan yang sama (satu LIKE atas query utuh membuat dua kata berjauhan mustahil ketemu), hasil diperingkat (cakupan token dominan, kebaruan cuma bonus ≤2 poin agar tak berubah jadi `latest()`), potongan diambil di sekitar kecocokan (bukan 500 karakter pertama, yang sering tak memuat kata yang dicari), tiap hasil membawa satu pesan tetangga, maksimal 2 hasil per sesi, dan satu percakapan tak boleh memakan dua slot. Kalau tak ada pesan yang memuat semua token, ia jatuh ke pencocokan longgar **sambil menyatakannya** di teks jawaban. Logikanya di `widgets/AiChat/Support/RecallQuery.php` (murni, tanpa DB), dijaga `tests/Feature/AiChat/RecallToolTest.php`. **Tinjau ulang FTS5 kalau** `ai_chat_messages` menembus ~50 ribu baris atau recall mulai terasa lambat — bukan karena label FTS5-nya.
+- Kenapa `recall` tidak memakai FTS5, dan kapan itu perlu ditinjau ulang: README widget AiChat.
 - Token MCP eksternal user dibaca via `env()` → tak jalan kalau `config:cache`.

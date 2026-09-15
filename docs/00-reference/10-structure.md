@@ -25,8 +25,8 @@ server.test/
 │   │                          # byte rilisnya ada di plugins/DMarket/; penerbitannya di
 │   │                          # plugins/DMarketIssuance/. Detail: 60-licensing/README.md
 │   ├── Mcp/                   # Laravel sebagai MCP server (Servers/ agregator + Tools/ core) — 50-workspace/50-mcp-tools.md
-│   ├── Models/                # Model inti: Project, ProjectProcess, Setting, User
-│   ├── Services/               # Service inti yang shared (Database/AiConfig/Lock/P2p + Concerns/) — server-mgmt pindah ke plugin
+│   ├── Models/                # Model inti: Project, Setting, User
+│   ├── Services/               # Service inti yang shared (Database/AiConfig/Lock/P2p + Concerns/)
 │   ├── Support/               # Impl default kontrak + DaemonManager, PluginManager/WidgetManager (scan+register
 │   │                          # paket), PluginPackager (zip export/import), PluginLifecycle, McpToolRegistry,
 │   │                          # *Layout, ThemePackager, PinnedBlobRegistry, dan Canonical (encoding
@@ -135,22 +135,21 @@ Controller admin lama sudah dihapus. Yang tersisa di inti hanya pelayan desktop 
 | `Workspace/P2pController.php` | Jembatan browser → `p2pd` (kontak/identitas) |
 | `Workspace/LicensingController.php` | `GET/POST /api/licenses/*` — status, keputusan, masa coba |
 
-Controller web-env (Projects/Nginx/Supervisor/Health/Dashboard/dst) hidup di plugin: `plugins/DWebEnv/Http/Controllers/` — lihat [`40-feature-map.md`](40-feature-map.md). Controller AI chat (`AiChatController`) **pindah ke widget** `widgets/AiChat/Http/Controllers/` (lihat [Widget](#appwidgets--paket-widget-backend) di bawah).
+Controller web-env (Projects/Nginx/Supervisor/Health/Dashboard/dst) hidup di plugin: `plugins/DWebEnv/Http/Controllers/` — lihat [`40-feature-map.md`](40-feature-map.md). Controller AI chat (`AiChatController`) milik widget: `widgets/AiChat/Http/Controllers/` (lihat [Widget](#appwidgets--paket-widget-backend) di bawah).
 
 ### `app/Models/` (inti)
 
 | File | Tabel | Relasi |
 |---|---|---|
-| `Project.php` | `projects` | hasMany ProjectProcess. Relasi `workspace`/`domains`/`rootDomain` didaftarkan plugin DWebEnv via `resolveRelationUsing()` (inti tidak refer model plugin). Accessor `domain` lewat `ProjectDomainResolver`. |
-| `ProjectProcess.php` | `project_processes` | belongsTo Project |
+| `Project.php` | `projects` | Relasi `processes`/`workspaces`/`domains`/`rootDomain` didaftarkan plugin DWebEnv via `resolveRelationUsing()` (inti tidak refer model plugin). Accessor `domain` lewat `ProjectDomainResolver`. |
 | `Setting.php` | `settings` | — |
 | `User.php` | `users` | — (auth tidak dipakai) |
 
-`Workspace` model **pindah ke plugin** (`plugins/DWebEnv/Models/Workspace.php`).
+Model `Workspace` milik plugin DWebEnv — lihat [`plugins/DWebEnv/README.md`](../../plugins/DWebEnv/README.md).
 
 ### `app/Services/` (inti — hanya yang shared)
 
-Server-management (`Nginx/Supervisor/Health/Php/Hosts/Mkcert/EnvGlobal/BrewServicesProbe/Project/Redis`) **pindah ke** `plugins/DWebEnv/Services/`. Yang tersisa di inti:
+Service server-management (`Nginx/Supervisor/Health/Php/Hosts/Mkcert/EnvGlobal/BrewServicesProbe/Project/Redis`) milik `plugins/DWebEnv/Services/`. Yang tinggal di inti:
 
 | File | Fungsi |
 |---|---|
@@ -162,7 +161,7 @@ Server-management (`Nginx/Supervisor/Health/Php/Hosts/Mkcert/EnvGlobal/BrewServi
 | `P2pAgentService.php` | Jalur agent di atas P2P |
 | `Concerns/MemoizedCache.php` | Trait cache in-request untuk operasi shell mahal (dipakai inti + service plugin) |
 
-`AiChatService` (+ controller/job/model chat) **pindah ke widget** `widgets/AiChat/`. `MetricsDaemonService` dan `AiService` sudah **dihapus** (keduanya yatim pasca-admin).
+`AiChatService` (+ controller/job/model chat) milik widget `widgets/AiChat/`. Tidak ada `MetricsDaemonService` maupun `AiService` di inti.
 
 ### `widgets/` — paket widget (backend)
 
@@ -174,7 +173,7 @@ Frontend paket widget di `widgets/{Nama}/frontend/` (satu folder dengan backendn
 
 ### `plugins/` — modul workspace + web-env
 
-Satu folder per plugin (`manifest.json` + `{Nama}ServiceProvider.php` + `routes.php` + `Http/Controllers/` + opsional `Models/`, `Services/`, `database/migrations/`, plus `frontend/` dan `daemon/{slugDaemon}/`). Infra yang memindainya duduk di inti, bukan di sini: `app/Support/PluginManager.php` (scan+register) & `app/Support/PluginPackager.php` (export/import). Plugin **DWebEnv** kini paket web-env mandiri: punya controllers, models (termasuk `Workspace`), migrations, dan services server-management sendiri. **Detail lengkap**: [`50-workspace/README.md`](50-workspace/README.md) — jangan diduplikasi di sini.
+Satu folder per plugin (`manifest.json` + `{Nama}ServiceProvider.php` + `routes.php` + `Http/Controllers/` + opsional `Models/`, `Services/`, `database/migrations/`, plus `frontend/` dan `daemon/{slugDaemon}/`). Infra yang memindainya duduk di inti, bukan di sini: `app/Support/PluginManager.php` (scan+register) & `app/Support/PluginPackager.php` (export/import). Plugin **DWebEnv** adalah paket web-env mandiri: punya controllers, models (termasuk `Workspace`), migrations, dan services server-management sendiri. **Detail lengkap**: [`50-workspace/README.md`](50-workspace/README.md) — jangan diduplikasi di sini.
 
 ### `app/Console/Commands/` — Artisan command custom
 

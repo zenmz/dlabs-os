@@ -22,16 +22,16 @@ folders:
       MariaDB/PostgreSQL, Redis, PHP-FPM) + flow request +…
   - path: 05-branding.md
     title: Branding
-    summary: DLabsOS adalah nama brand produk (admin + workspace), server.test tetap hostname/domain teknis lokal — dua hal
-      berbeda, jangan disamakan
+    summary: DLabsOS adalah nama brand produk (satu wajah, workspace di rute /), server.test tetap hostname/domain teknis
+      lokal — dua hal berbeda, jangan disamakan
   - path: 10-structure.md
     title: Struktur Folder & Konvensi Naming
     summary: Tree folder repo + konvensi naming. Source daemon di daemons/{slug} (runtime go/python/rust), artefak build di
       storage/daemons/{slug}; tree di dokumen itu CONTOH, daftar…
   - path: 20-database.md
     title: Database Schema
-    summary: ERD + skema SQLite internal (projects flat, project_processes, settings, users) + tabel milik DWebEnv (workspaces
-      berhierarki, dwebenv_workspace_project sbg link…
+    summary: ERD + skema SQLite tabel INTI saja (projects, settings, users, license_*, dmarket_orders); tabel paket ada
+      di dokumen paketnya masing-masing.
   - path: 30-runtime-paths.md
     title: Runtime Paths
     summary: Lokasi file/binary yang dibaca-tulis app saat runtime (storage/nginx, /opt/homebrew, /etc/hosts, sudoers, port
@@ -101,7 +101,8 @@ folders:
       masuk, gating signaling anti call-injection (is_known),…'
   - path: 50-workspace/70-p2p/80-sentinel.md
     title: Colekan Sentinel — Perambatan Muatan Kebesaran
-    summary: 'Index folder: [`README.md`](README.md). Batas frame & jalur cadangannya:'
+    summary: Colekan sentinel saat muatan melewati batas frame — ambang, jalur cadangan, dan cara membuktikannya di harness
+      multi-peer.
   - path: 50-workspace/70-p2p/README.md
     title: Core Communication P2P — Index
     summary: Index folder + diagram 'Batas kernel vs plugin' (Rust buta-domain, semantik chat/dmarket/dwallet 100% di plugin
@@ -127,15 +128,14 @@ folders:
     summary: Forest hash-chain per issuer, replikasi & fork, delegasi reseller, dan lifecycle issue/renew/revoke/migrate.
   - path: 60-licensing/30-delivery-and-runtime.md
     title: Release, delivery, dan penegakan runtime
-    summary: PackageRelease bertanda tangan, tarikan byte oleh pembeli, gerbang `ctx.license` + middleware, trial, dan pencabutan
-      dari feed publik.
+    summary: PackageRelease bertanda tangan, gerbang `ctx.license` + middleware, trial, dan pencabutan dari feed publik;
+      jalur byte artifact ada di dokumen DMarket.
   - path: 60-licensing/40-invariants.md
     title: Invariant desain lisensi
     summary: 'Aturan WAJIB/DILARANG yang mengikat implementasi lisensi: trust, ledger, kunci, privasi.'
   - path: 60-licensing/README.md
     title: Licensing Engine
-    summary: 'Keadaan mesin lisensi core: canonical encoding, rantai kepercayaan, fold entitlement, katalog & release bertanda
-      tangan, gerbang runtime.'
+    summary: 'Keadaan mesin lisensi core: canonical encoding, rantai kepercayaan, fold entitlement, dan gerbang runtime.'
   - path: 70-docker-test-harness.md
     title: Harness Uji Docker (multi-peer)
     summary: 'Harness empat peer (peer-a..peer-d) untuk fitur multi-instalasi: P2P/DChat, DMarket lintas-node, DWallet'
@@ -168,5 +168,5 @@ folders:
   files:
   - path: 10-session-context.md
     title: Konteks Sesi
-    summary: Hal operasional yang belum ada tempatnya di reference/ — .env koneksi DB project, log path supervisor, riwayat
-      setup install.sh
+    summary: Hal operasional yang belum ada tempatnya di reference/ — .env koneksi DB project, log path supervisor, playbook
+      pemulihan, setup install.sh

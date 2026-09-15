@@ -5,7 +5,7 @@
 // KENAPA ADA: dua mode gagalnya tak pernah melempar error. Pesan yang tampil DOBEL (dual-carry
 // doc+mailbox dengan kunci sedikit berbeda) dan pesan yang duduk di URUTAN SALAH (jam pengirim
 // melenceng) sama-sama terlihat seperti aplikasi yang berjalan normal. Harness kernel
-// (.dlabs/docker/dchat-lifecycle-e2e.sh, bagian `skew` & `dual-carry`) cuma bisa membuktikan
+// (plugins/DChat/harness/dchat-lifecycle-e2e.sh, bagian `skew` & `dual-carry`) cuma bisa membuktikan
 // ts-nya sampai apa adanya — kernel tak punya opini soal urutan. Pengurutannya di sini.
 
 import { test } from 'node:test';

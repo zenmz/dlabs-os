@@ -20,7 +20,7 @@ docs/
 2. [`00-reference/00-architecture.md`](00-reference/00-architecture.md) — komponen + alur request.
 
 Lalu sesuai tugasnya: [`10-structure.md`](00-reference/10-structure.md) (struktur
-folder), [`20-database.md`](00-reference/20-database.md) (skema + lokasi migration),
+folder), [`20-database.md`](00-reference/20-database.md) (skema tabel inti + lokasi migration),
 [`30-runtime-paths.md`](00-reference/30-runtime-paths.md),
 [`35-process-runner.md`](00-reference/35-process-runner.md) (`drunnerd` + blok
 `daemon` di manifest), [`40-feature-map.md`](00-reference/40-feature-map.md).

@@ -35,6 +35,67 @@ class DocsBoundaryTest extends TestCase
         }
     }
 
+    /** @return list<string> seluruh berkas markdown di docs/, rekursif */
+    private function berkasDocs(): array
+    {
+        $berkas = [];
+
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(base_path('docs'))) as $f) {
+            if ($f->isFile() && $f->getExtension() === 'md') {
+                $berkas[] = $f->getPathname();
+            }
+        }
+
+        return $berkas;
+    }
+
+    public function test_docs_core_tidak_memuat_kelas_milik_paket(): void
+    {
+        foreach ($this->berkasDocs() as $doc) {
+            // ADR.md dikecualikan: register keputusan justru harus bisa menyebut pola yang DITOLAK
+            // ("import kelas paket lain") — melarangnya membuat alasan penolakan itu hilang.
+            if (basename($doc) === 'ADR.md') {
+                continue;
+            }
+
+            preg_match_all('/App\\\\(?:Plugins|Widgets)\\\\[A-Za-z]+/', file_get_contents($doc), $cocok);
+
+            $this->assertSame(
+                [],
+                array_values(array_unique($cocok[0])),
+                str_replace(base_path().'/', '', $doc).' menyebut kelas milik paket. '
+                .'docs/ core cuma memuat kontrak platform (ADR-047); pengetahuan domain paket tinggal '
+                .'di plugins|widgets/{Nama}/docs/ — di sini cukup satu tautan ke sana.'
+            );
+        }
+    }
+
+    public function test_docs_core_tidak_menunjuk_berkas_kode_milik_paket(): void
+    {
+        // Tautan ke README/docs paket justru pola yang dianjurkan 00-naming-convention.md;
+        // yang dilarang adalah menunjuk berkas KODE-nya, karena itu tanda isinya ikut disalin.
+        foreach ($this->berkasDocs() as $doc) {
+            // ADR.md dikecualikan dengan alasan yang sama seperti di atas: kolom rujukannya
+            // memang menunjuk berkas tempat keputusan itu hidup.
+            if (basename($doc) === 'ADR.md') {
+                continue;
+            }
+
+            preg_match_all(
+                '#\b(?:plugins|widgets)/[A-Za-z]+/(?!docs/|README\.md)[A-Za-z0-9_./-]*\.(?:php|svelte|js|go|rs|py)(?![A-Za-z0-9])#',
+                file_get_contents($doc),
+                $cocok
+            );
+
+            $this->assertSame(
+                [],
+                array_values(array_unique($cocok[0])),
+                str_replace(base_path().'/', '', $doc).' menunjuk berkas kode milik paket. '
+                .'Tunjuk README atau docs/ paketnya, bukan berkas kodenya (ADR-047).'
+            );
+        }
+    }
+
     public function test_kernel_docs_tidak_mengenumerasi_plugin_widget_konkret(): void
     {
         // Penanda tabel enumerasi lama yang sudah dibongkar — kalau muncul lagi berarti

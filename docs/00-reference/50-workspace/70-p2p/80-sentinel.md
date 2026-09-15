@@ -220,7 +220,7 @@ penerima saat tulisan kebesaran.
 
 ## Menguji
 
-`.dlabs/docker/dchat-transport-e2e.sh --only=sentinel` (8 peer, **topologi rantai** — peer i
+`plugins/DChat/harness/dchat-transport-e2e.sh --only=sentinel` (8 peer, **topologi rantai** — peer i
 hanya diberi `members=[peer i-1]`, jadi peer ujung tak punya jalur dial langsung ke penulis;
 dengan `members`=semua-peer, asersinya kosong karena `catch_up_with` jadi jalan pintas).
 

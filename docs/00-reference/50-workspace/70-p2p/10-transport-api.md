@@ -186,7 +186,7 @@ sumber entri custody lokal.
   mencabut pin yang salah menghilangkan byte permanen.
 - Yang **boleh** hilang: lampiran kiriman orang yang lama tak dibuka. DChat sudah memperlakukan
   itu sebagai keadaan normal (`lib/blobs.js`: status `missing` + tarik ulang ke author).
-- Terbukti hidup di VPS p2ptest (`dchat-transport-e2e.sh --only=kuota`, kuota uji 6 MiB): B
+- Terbukti hidup di VPS kemenpora-dev (`dchat-transport-e2e.sh --only=kuota`, kuota uji 6 MiB): B
   turun dari `count=6 bytes=12583596` ke `count=2 bytes=4194532` sementara blob TERPIN (yang
   paling tua kedua) selamat dan yang tertua tak-terpin memang 404; A memegang 12 MB asal-lokal
   — dua kali lipat kuota — dan tak kehilangan satu pun. Merah dulu dgn binary lama, dan yang

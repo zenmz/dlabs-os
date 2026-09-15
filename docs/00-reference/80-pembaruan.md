@@ -90,7 +90,7 @@ Cara kerja runner sendiri ada di [`35-process-runner.md`](35-process-runner.md).
 
 ## Di layar
 
-Pusat Sistem → **Pembaruan** (`plugins/DSystem/frontend/components/UpdatePanel.svelte`):
+Pusat Sistem → kategori **Pembaruan** (panel milik plugin DSystem):
 saklar otomatis, tabel keadaan tiap repo, tombol periksa & terapkan, dan hasil jalan
 terakhir. Logikanya tetap di core (`app/Support/Updater/`) — mencopot DSystem menghilangkan
 layarnya, bukan pembaruannya.

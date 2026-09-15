@@ -1,6 +1,6 @@
 <?php
 
-namespace Tests\Feature;
+namespace App\Widgets\Greeting\Tests\Feature;
 
 use App\Models\Setting;
 use App\Services\AiOneShotService;

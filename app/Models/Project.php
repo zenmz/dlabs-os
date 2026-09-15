@@ -4,7 +4,6 @@ namespace App\Models;
 
 use App\Contracts\ProjectDomainResolver;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Storage;
 
 class Project extends Model
@@ -28,10 +27,6 @@ class Project extends Model
         'db_password',
         'redis_enabled',
         'redis_prefix',
-        'ai_provider',
-        'ai_model',
-        'ai_system_message',
-        'ai_mcp_endpoints',
     ];
 
     protected $appends = [
@@ -50,7 +45,6 @@ class Project extends Model
     protected function casts(): array
     {
         return [
-            'ai_mcp_endpoints' => 'array',
             'db_password' => 'encrypted',
             'redis_enabled' => 'boolean',
             'types' => 'array',
@@ -105,16 +99,9 @@ class Project extends Model
         return rtrim((string) $this->redis_prefix, ':').':';
     }
 
-    public function processes(): HasMany
-    {
-        return $this->hasMany(ProjectProcess::class);
-    }
-
-    // Relasi workspaces()/domains()/rootDomain() dimiliki plugin web-env (DWebEnv)
-    // dan didaftarkan ke model ini lewat Project::resolveRelationUsing() di
+    // Relasi processes()/workspaces()/domains()/rootDomain() dimiliki plugin web-env
+    // (DWebEnv) dan didaftarkan ke model ini lewat Project::resolveRelationUsing() di
     // DWebEnvServiceProvider — core tidak menyimpan referensi ke model plugin.
-    // Sejak Fase C, asosiasi workspace pindah ke tabel dwebenv_workspace_project
-    // (milik DWebEnv) — tabel core `projects` TIDAK lagi punya kolom/FK workspace_id.
 
     public function getDomainAttribute(): ?string
     {

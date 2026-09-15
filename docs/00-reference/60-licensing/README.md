@@ -111,20 +111,11 @@ entitlement ke arah aman: tanpa payload privat, renew/migrate tak terbaca
 - **`Runtime/` — gerbang:** `LicenseService`, `LicenseDecision`,
   `LicenseFreshness`, `GateReadiness`/`GateSnapshot`, `Trial/*`.
 
-Dua modul berikut **bukan** bagian core — keduanya milik paket `DMarket`
-(`App\Plugins\DMarket\*`), didokumentasikan di sini karena verifikasinya
-memakai `Cert/` + `Verifier/` di atas:
-
-- **`Catalog/` — apa yang dijual:** `ProductDefinition`, `VendorOffer`, `CatalogVerifier` (cert → revocation → root
-  threshold → validity → product scope → signature), `CatalogIngestPipeline`
-  (quarantine untuk rujukan yang belum tiba, tolak permanen untuk yang tak akan
-  sembuh), `MarketStore` (`verified*()`), `CatalogTopic`, `CatalogWireCodec`.
-- **`Package/` — byte-nya:** `PackageRelease` (`artifact_format`, `platform`, `compatibility`, `manifest_hash`,
-  `source_protection`), `PackageWithdrawal`, `PackageVerifier`,
-  `PackageIngestPipeline`, `PackageStore` (`installableReleases()` menyaring yang
-  ditarik + platform tak cocok), `ArtifactFetcher`/`ArtifactVerifier`/
-  `ArtifactInspector`, `MirrorDirectory`, `PackageDeliveryService`,
-  `PackageInstaller`.
+Verifikasi katalog dan artifact paket **bukan** bagian core — modul `Catalog/` dan `Package/`
+milik paket `DMarket` dan memakai `Cert/` + `Verifier/` di atas
+sebagai fondasi. Petanya di
+[`plugins/DMarket/docs/32-market-catalog-and-discovery.md`](../../../plugins/DMarket/docs/32-market-catalog-and-discovery.md)
+dan [`plugins/DMarket/docs/40-package-delivery.md`](../../../plugins/DMarket/docs/40-package-delivery.md).
 
 Tabel core (`database/migrations/`):
 `license_{issuer_events,authority_events,checkpoints,entitlement_cache,trials,gate_snapshots}`

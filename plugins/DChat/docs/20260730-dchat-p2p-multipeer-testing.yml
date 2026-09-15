@@ -1,6 +1,6 @@
 # Temuan bug — uji manual DChat lintas-peer, 2026-07-30.
 # Environment: DLabsOS host (server.test:5758), 2 peer Docker Desktop lokal
-# (localhost:15758/15759), 4 peer VPS p2ptest (72.62.122.22:15758-15761).
+# (localhost:15758/15759), 4 peer VPS kemenpora-dev (72.62.122.22:15758-15761).
 # Konvensi skema: lihat README.md di folder ini.
 # Catatan: 2026-07-31 sesi verifikasi-live (build 0efbf10 di homelab) — 6 fix yang tadinya
 # needs-triage diverifikasi via browser. Entry fixed DIPERTAHANKAN di sini (bukan dihapus)
@@ -98,8 +98,8 @@ bugs:
     langkah_reproduksi:
       - "Di host, tail storage/logs/launchd-daemon-p2p.log → streak WARN relay-actor CaUsedAsEndEntity"
       - "openssl s_client -connect euc1-1.relay.n0.iroh.link:443 → subject/issuer O=Fortinet CN=Fortiguard SDNS Blocked Page, basicConstraints CA:TRUE"
-      - "host euc1-1.relay.n0.iroh.link → 208.91.112.55 (block-page Fortinet), sedangkan dari VPS p2ptest → 2a01:4f8:... (relay asli)"
-    environment: "Host server.test (:5758) di jaringan ber-FortiGuard. Pertama muncul 2026-07-30 06:14; intermittent (sempat lolos ke relay asli 2026-07-31 15:03). VPS p2ptest TIDAK terdampak."
+      - "host euc1-1.relay.n0.iroh.link → 208.91.112.55 (block-page Fortinet), sedangkan dari VPS kemenpora-dev → 2a01:4f8:... (relay asli)"
+    environment: "Host server.test (:5758) di jaringan ber-FortiGuard. Pertama muncul 2026-07-30 06:14; intermittent (sempat lolos ke relay asli 2026-07-31 15:03). VPS kemenpora-dev TIDAK terdampak."
     severity: high
     status: user-action
     dampak: >-
@@ -114,7 +114,7 @@ bugs:
       storage/daemons/p2p/config.json 'relay_url' ke situ (pola sama seperti presence self-host di
       dietnyaman.co.id) — paling robust, lepas dari FortiGuard; (2) whitelist *.iroh.link (relay+pkarr)
       di kebijakan FortiGuard; (3) DNS resolver alternatif tak terfilter di host. Verifikasi delivery
-      /1 yang bersih dilakukan di VPS p2ptest (bebas FortiGuard), bukan di host.
+      /1 yang bersih dilakukan di VPS kemenpora-dev (bebas FortiGuard), bukan di host.
 
   - id: compose-dialog-stale-contacts
     judul: "Dialog kontak (tombol pesan baru) menampilkan daftar kontak basi"
@@ -131,7 +131,7 @@ bugs:
       - "Kontak baru masuk ke ContactStore peer ini via contact-sync (mis. dari peer lain yang baru connect)"
       - "Klik ikon pesan baru (buka ComposeDialog) tanpa reload plugin"
       - "Kontak yang baru masuk tidak muncul di daftar, walau GET /contacts di daemon sudah punya datanya"
-    environment: "Ditemukan saat uji manual 7 environment DChat sekaligus (host server.test + 2 peer Docker lokal + 4 peer VPS p2ptest)"
+    environment: "Ditemukan saat uji manual 7 environment DChat sekaligus (host server.test + 2 peer Docker lokal + 4 peer VPS kemenpora-dev)"
     severity: medium
     status: fixed
     fix: "Commit 0efbf10 (review Opus): chat.refreshContacts() dipanggil di openComposeDialog() (view.svelte.js) sebelum dialog dirender — fetch fresh, tak mengandalkan snapshot SSE."
@@ -152,7 +152,7 @@ bugs:
       - "Tunggu konvergensi (~90s), buka DChat compose dialog di salah satu peer"
       - "Dialog menampilkan 7 peer fresh + ~22 ghost (id sesi lampau: 1a/1b/2a-2d, Peer-A/B, angka self-seed lama)"
       - "GET /crdt/contacts (atau /contacts) mengonfirmasi daemon memang menyimpan ~29 entri, termasuk id mati"
-    environment: "Ditemukan saat konfirmasi ulang pasca fresh-reset 7 environment (host + 2 Docker lokal + 4 VPS p2ptest), 2026-07-31"
+    environment: "Ditemukan saat konfirmasi ulang pasca fresh-reset 7 environment (host + 2 Docker lokal + 4 VPS kemenpora-dev), 2026-07-31"
     severity: medium
     status: fixed
     fix: >-
@@ -196,7 +196,7 @@ bugs:
       lama & belum pernah diinteraksi juga ikut tersembunyi (terlihat di uji: kontak 'ketiga'
       divonis mati saat daemonnya memang tak jalan) — itu justru definisi fiturnya, dan satu bukti
       hidup mengembalikannya. Exemption `online` TIDAK teruji di harness ini (angka presence
-      turunan gossip; lihat harness-colocated-container-live-gossip-fails) — uji di VPS p2ptest
+      turunan gossip; lihat harness-colocated-container-live-gossip-fails) — uji di VPS kemenpora-dev
       kalau perlu dipastikan.
 
   - id: harness-colocated-container-live-gossip-fails
@@ -223,10 +223,10 @@ bugs:
     dampak: >-
       Membatasi VALIDITAS UJI: skenario grup/gossip-live TIDAK bisa diuji andal di harness container
       co-located (homelab/docker-local). BUKAN dampak ke user produksi (di mesin terpisah nyata,
-      PUBLIC_HOST = IP berbeda → tak ada hairpin → gossip jalan; grup TERBUKTI jalan di VPS p2ptest
+      PUBLIC_HOST = IP berbeda → tak ada hairpin → gossip jalan; grup TERBUKTI jalan di VPS kemenpora-dev
       2026-07-30). 1:1 tetap andal di mana saja (mailbox).
     verifikasi: >-
-      DIKONFIRMASI ULANG 2026-08-01 di VPS p2ptest (build 0efbf10 baru): grup VPS peer-a+peer-b, A
+      DIKONFIRMASI ULANG 2026-08-01 di VPS kemenpora-dev (build 0efbf10 baru): grup VPS peer-a+peer-b, A
       kirim #1 + B (late-join) kirim #2 → GET /docs KONVERGEN (topic a1422f94 A=4 B=4), UI peer-a
       menampilkan pesan B ter-dekripsi penuh. Jadi B→A gossip grup JALAN di VPS (Linux publik) —
       kontras total dgn homelab (A=2 B=5 tak konvergen). Membuktikan isu = env homelab, bukan kode.
@@ -234,7 +234,7 @@ bugs:
       Konsisten dgn memory feedback_docker-harness-network-mode-host-fails-macos & catatan 'NAT-hairpin
       antar 2 peer 1 Docker host belum solved; uji P2P live pakai 2 mesin LAN asli / VPS'. IMPLIKASI
       KAMPANYE: uji skenario GRUP & gossip-live (read-receipt via gossip, fanout, dsb) HARUS di VPS
-      p2ptest (Linux, mesin publik) atau 2 mesin nyata — BUKAN homelab/docker-local co-located.
+      kemenpora-dev (Linux, mesin publik) atau 2 mesin nyata — BUKAN homelab/docker-local co-located.
       Skenario 1:1 (mailbox) tetap valid di homelab. Bukan dari 0efbf10.
 
   - id: add-contact-self-endpoint-id-misleading-error
@@ -250,7 +250,7 @@ bugs:
       - "DChat → Obrolan baru → Tambah kontak."
       - "Tempel endpoint_id peer INI SENDIRI (64 hex) di field 'Endpoint ID', klik Tambah."
       - "Muncul 'Endpoint ID harus 64 karakter hex.' (menyesatkan) — bukan 'Itu ID kamu sendiri'."
-    environment: "VPS p2ptest peer-a (72.62.122.22:15758), build 0efbf10, 2026-08-01."
+    environment: "VPS kemenpora-dev peer-a (72.62.122.22:15758), build 0efbf10, 2026-08-01."
     severity: low
     status: fixed
     fix: >-

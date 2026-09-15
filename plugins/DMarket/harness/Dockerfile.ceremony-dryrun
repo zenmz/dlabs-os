@@ -1,0 +1,33 @@
+# Image sekali-pakai buat dry-run root ceremony DMarket (governance:root:*,
+# key:root:*) — BUKAN target distribusi/produksi, bukan bagian harness P2P/
+# DChat di folder ini (plugins/DMarket/harness/README.md). Cuma PHP CLI (tanpa Vite/
+# Octane/daemon Rust-Go), karena ceremony murni artisan command + SQLite
+# throwaway. Container dibuang (`docker run --rm`) sesudah dry-run selesai,
+# tak ada state yang menyentuh mesin produksi ini.
+#
+# Build (context = root repo, wajib ada composer.json):
+#   docker --context homelab build -t dlabsos-ceremony-dryrun:local \
+#       -f plugins/DMarket/harness/Dockerfile.ceremony-dryrun .
+
+FROM dunglas/frankenphp:php8.4-bookworm
+
+RUN install-php-extensions pdo_sqlite pcntl zip \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+WORKDIR /app
+
+COPY composer.json composer.lock ./
+RUN --mount=type=cache,target=/root/.composer/cache \
+    composer install --no-dev --no-interaction --prefer-dist --no-scripts --optimize-autoloader
+
+COPY . .
+RUN mkdir -p database storage/framework/{cache,sessions,views} storage/logs bootstrap/cache
+
+COPY plugins/DMarket/harness/ceremony-dryrun.sh /usr/local/bin/ceremony-dryrun.sh
+RUN chmod +x /usr/local/bin/ceremony-dryrun.sh
+
+ENTRYPOINT ["/usr/local/bin/ceremony-dryrun.sh"]

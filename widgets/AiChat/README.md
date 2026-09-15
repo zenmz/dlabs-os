@@ -37,6 +37,10 @@ desktop). `apiBase: /api/ai-chat`. Deklarasi lengkap di `manifest.json`.
 tapi core **0-dependency balik** — acid test: hapus `widgets/AiChat` → core tetap boot,
 route `api/ai-chat/*` hilang, sisanya jalan.
 
+## Pencarian riwayat (`recall`)
+
+**`recall` sengaja TIDAK memakai FTS5.** Pada ukuran tabel yang nyata (ratusan pesan, ratusan KB) LIKE selesai seketika, jadi FTS5 tak membeli kecepatan yang terasa sementara ia menambah tabel virtual + trigger sinkron + satu jalur lagi yang harus diingat di `widget:uninstall --purge`. Yang dikerjakan adalah kualitasnya: query dipecah per token dan **semua** token harus muncul di pesan yang sama (satu LIKE atas query utuh membuat dua kata berjauhan mustahil ketemu), hasil diperingkat (cakupan token dominan, kebaruan cuma bonus ≤2 poin agar tak berubah jadi `latest()`), potongan diambil di sekitar kecocokan (bukan 500 karakter pertama, yang sering tak memuat kata yang dicari), tiap hasil membawa satu pesan tetangga, maksimal 2 hasil per sesi, dan satu percakapan tak boleh memakan dua slot. Kalau tak ada pesan yang memuat semua token, ia jatuh ke pencocokan longgar **sambil menyatakannya** di teks jawaban. Logikanya di `widgets/AiChat/Support/RecallQuery.php` (murni, tanpa DB), dijaga `widgets/AiChat/Tests/Feature/RecallToolTest.php`. **Tinjau ulang FTS5 kalau** `ai_chat_messages` menembus ~50 ribu baris atau recall mulai terasa lambat — bukan karena label FTS5-nya.
+
 ## Alur satu pesan
 
 ```

@@ -7,7 +7,7 @@
 # dan justru menemukan kenapa keduanya tak pernah terlihat: perubahan status blob memang tak
 # pernah dirender. Jadi dua item itu bukan "kurang beruntung di uji", tapi gejala satu bug.
 #
-# Environment uji live: VPS p2ptest (docker context p2ptest, 72.62.122.22) — peer-a (nick
+# Environment uji live: VPS Kemenpora (docker context `kemenpora-dev`, 72.62.122.22) — peer-a (nick
 # "ketiga", :15758) & peer-b (nick "285301", :15759). Aset build disalin ke container lalu
 # Octane di-restart (lihat bug `octane-reload-gagal-di-container`). Selama uji retry-on-presence,
 # `p2p:listen` peer-b DIBEKUKAN (`kill -STOP`) supaya tarikan byte hanya mungkin datang dari
@@ -30,7 +30,7 @@ bugs:
       - "Penerima punya pesan foto yang byte-nya belum ada; pengirim tak terjangkau."
       - "Buka DChat → gelembung tampil kosong/rusak; tunggu pull gagal (status jadi 'missing')."
       - "Layar tetap tak berubah — placeholder tak muncul walau state di memori sudah 'missing'."
-    environment: "VPS p2ptest peer-b (:15759). 2026-08-07."
+    environment: "VPS kemenpora-dev peer-b (:15759). 2026-08-07."
     severity: medium
     status: fixed
     fix: >-
@@ -61,7 +61,7 @@ bugs:
     langkah_reproduksi:
       - "Ubah komponen ke runes mode, panggil ensureBlob langsung di dalam $effect tanpa untrack."
       - "Buka percakapan berisi pesan file → panel Network dibanjiri /blobs/pull berulang."
-    environment: "VPS p2ptest peer-b (:15759). 2026-08-07."
+    environment: "VPS kemenpora-dev peer-b (:15759). 2026-08-07."
     severity: medium
     status: fixed
     fix: >-
@@ -88,7 +88,7 @@ bugs:
     langkah_reproduksi:
       - "Matikan peer pengirim; dari penerima minta byte yang belum ada (`POST /blobs/pull`)."
       - "Ukur waktunya — bisa lewat 4 menit; selama itu gelembung media tampak rusak tanpa penjelasan."
-    environment: "VPS p2ptest peer-a↔peer-b. 2026-08-07."
+    environment: "VPS kemenpora-dev peer-a↔peer-b. 2026-08-07."
     severity: medium
     status: fixed
     fix: >-
@@ -129,13 +129,13 @@ bugs:
     langkah_reproduksi:
       - "Salin public/build baru ke container lalu jalankan `php artisan octane:reload`."
       - "`curl http://…:15759/ | grep assets/main-` masih menunjuk hash lama."
-    environment: "VPS p2ptest peer-a & peer-b. 2026-08-07."
+    environment: "VPS kemenpora-dev peer-a & peer-b. 2026-08-07."
     severity: low
     status: workaround
     fix: >-
       Belum diperbaiki (Octane/FrankenPHP di dalam supervisord, di luar scope sesi ini).
       Workaround yang dipakai: matikan prosesnya, supervisor menghidupkan ulang —
-      `docker --context p2ptest exec <peer> sh -c "kill <pid php artisan octane:start>"`,
+      `docker --context kemenpora-dev exec <peer> sh -c "kill <pid php artisan octane:start>"`,
       lalu VERIFIKASI hash-nya cocok:
       `curl -s http://72.62.122.22:15759/ | grep -o 'assets/main-[A-Za-z0-9_-]*\.js'` harus
       sama dengan `manifest.json` lokal untuk `resources/js/kernel/desktop/main.js`.
@@ -155,7 +155,7 @@ verifikasi:
       gelembung 00.21 menampilkan ikon + nama berkas + tombol "menunggu pengirim · coba lagi",
       sementara foto tetangganya (00.19, byte ada) tetap tampil normal. Inilah pertama kalinya
       cabang itu benar-benar dirender sejak ditulis.
-    environment: "VPS p2ptest peer-b (:15759), bundle berisi fix runes+untrack. 2026-08-07."
+    environment: "VPS kemenpora-dev peer-b (:15759), bundle berisi fix runes+untrack. 2026-08-07."
     catatan: "Menutup `ui-menunggu-byte-media-voice` di 20260806-dchat-rename-slug-window-layout.yml."
 
   - id: blob-retry-otomatis-saat-peer-online
@@ -168,7 +168,7 @@ verifikasi:
       Atribusi: `p2p:listen` peer-b dalam keadaan BEKU (state `T`) sepanjang uji, jadi tarikan
       headless Laravel mustahil — satu-satunya pemicu adalah `onPresence` → `retryMissingBlobsFrom`
       di browser.
-    environment: "VPS p2ptest peer-a↔peer-b. 2026-08-07."
+    environment: "VPS kemenpora-dev peer-a↔peer-b. 2026-08-07."
     catatan: "Menutup `blob-retry-saat-presence-online` di 20260806-dchat-rename-slug-window-layout.yml."
 
   - id: komposer-voice-note-rekam-kirim-terima
@@ -181,7 +181,7 @@ verifikasi:
       "voice":true,"durationMs":14320}}` — kontrak nama berkas `dchat-voice-<ms>.webm` utuh —
       dan gelembung voice (<audio>) muncul di pengirim. Di peer-a byte tertarik dan dirender
       sebagai pesan suara (durasi 0:14), bukan lampiran biasa.
-    environment: "VPS p2ptest peer-b (:15759) → peer-a (:15758). 2026-08-07."
+    environment: "VPS kemenpora-dev peer-b (:15759) → peer-a (:15758). 2026-08-07."
     catatan: >-
       Konteks aman TIDAK diperlukan untuk uji ini: yang di-stub justru `mediaDevices`, dan tombol
       mic tak digerbang `mediaSupport()` (beda dari tombol call).
@@ -197,7 +197,7 @@ verifikasi:
       Peer-a dihidupkan → tanpa klik, placeholder hilang dan gambar tampil dgn `?v=r`
       (jalur presence 2026-08-07 tetap utuh). Muat ulang dgn semua byte lokal: penanda
       "menarik berkas…" TIDAK muncul sama sekali, keempat gambar langsung `?v=r`.
-    environment: "VPS p2ptest peer-b (:15759), binary p2pd + bundle berisi fix. 2026-08-07."
+    environment: "VPS kemenpora-dev peer-b (:15759), binary p2pd + bundle berisi fix. 2026-08-07."
 
   - id: non-regresi-kirim-foto-antar-peer-hidup
     judul: "Non-regresi: kirim foto antar peer hidup tetap normal"
@@ -205,7 +205,7 @@ verifikasi:
       peer-a → peer-b (keduanya hidup) kirim foto: sampai dgn badge belum-dibaca, gambar
       dirender langsung `?v=r`, tanpa melewati keadaan "menarik berkas…". Dua voice note
       sebelumnya tetap terputar (<audio> utuh). Konsol bersih di kedua sisi.
-    environment: "VPS p2ptest peer-a↔peer-b. 2026-08-07."
+    environment: "VPS kemenpora-dev peer-a↔peer-b. 2026-08-07."
 
 tidak_terverifikasi:
   - id: gate-rekaman-terlalu-pendek

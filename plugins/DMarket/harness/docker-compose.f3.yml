@@ -1,0 +1,65 @@
+# Compose TERPISAH untuk uji Fase 3 lintas-host DMarket (sesi audit 2026-07-30).
+# SENGAJA isolated dari harness kemenpora-dev 4-peer yang sudah jalan di VPS .22:
+#   - project name beda (dmarketf3) -> container names beda (dmarketf3-seller/-buyer)
+#   - port host beda (157xx/130xx +12) -> tak tabrakan 15758-15761/13040-13043
+#   - volume beda (f3-*) -> state terpisah
+#   - network compose sendiri -> mDNS isolated dari 4 peer lain
+#   - P2P_PRESENCE_URL dikosongkan -> tak join presence pool bersama (cegah
+#     cross-discovery/kontaminasi feed katalog network_id produksi). Dua peer ini
+#     saling temu lewat mDNS di bridge compose-nya sendiri.
+# Image: dlabsos-desktop:f3 (tag TERPISAH, dibangun dgn fix sesi ini — echo.js,
+# runes, revocation, cross-listener quarantine) supaya tak menimpa tag :local
+# yang dipakai 4 peer lain.
+#
+# Deploy (context pub = VPS .22):
+#   PUBLIC_HOST=72.62.122.22 docker --context pub compose -p dmarketf3 \
+#     -f plugins/DMarket/harness/docker-compose.f3.yml up -d
+# Bongkar (HANYA yang ini, 4 peer lain aman):
+#   docker --context pub compose -p dmarketf3 -f plugins/DMarket/harness/docker-compose.f3.yml down -v
+
+x-f3-common: &f3-common
+  image: dlabsos-desktop:f3
+  restart: unless-stopped
+  sysctls:
+    - net.ipv6.conf.all.disable_ipv6=1
+
+services:
+  seller:
+    <<: *f3-common
+    ports:
+      - "15770:5758"
+      - "13050:3040"
+    environment:
+      APP_URL: http://${PUBLIC_HOST:-127.0.0.1}:15770
+      P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13050
+      P2P_ALLOW_ORIGIN: http://localhost:15770,http://127.0.0.1:15770,http://${PUBLIC_HOST:-127.0.0.1}:15770
+      P2P_PRESENCE_URL: ${P2P_PRESENCE_URL:-}
+      # Ceremony root & pendaftaran cert lewat HTTP — prototipe yang SENGAJA
+      # insecure (private key digenerate proses server) dan memang ditujukan
+      # untuk lingkungan latihan/Docker seperti ini. Default produksi tetap
+      # false; yang dinyalakan hanya dua container throwaway ini.
+      LICENSING_INSECURE_UI_BOOTSTRAP: "true"
+    volumes:
+      - f3-seller-db:/app/database
+      - f3-seller-storage:/app/storage
+
+  buyer:
+    <<: *f3-common
+    ports:
+      - "15771:5758"
+      - "13051:3040"
+    environment:
+      APP_URL: http://${PUBLIC_HOST:-127.0.0.1}:15771
+      P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13051
+      P2P_ALLOW_ORIGIN: http://localhost:15771,http://127.0.0.1:15771,http://${PUBLIC_HOST:-127.0.0.1}:15771
+      P2P_PRESENCE_URL: ${P2P_PRESENCE_URL:-}
+      LICENSING_INSECURE_UI_BOOTSTRAP: "true"
+    volumes:
+      - f3-buyer-db:/app/database
+      - f3-buyer-storage:/app/storage
+
+volumes:
+  f3-seller-db:
+  f3-seller-storage:
+  f3-buyer-db:
+  f3-buyer-storage:

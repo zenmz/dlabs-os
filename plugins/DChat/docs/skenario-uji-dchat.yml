@@ -35,7 +35,7 @@ pra-uji:
   matriks-peer: >-
     Minimal untuk cakupan penuh: (1) host server.test :5758 (browser sama-mesin);
     (2) 2 peer Docker lokal :15758/:15759 (uji LAN + tutup/buka cepat); (3) ≥2 peer VPS
-    p2ptest 72.62.122.22:15758-15761 (uji lintas-internet + relay, BEBAS FortiGuard).
+    kemenpora-dev 72.62.122.22:15758-15761 (uji lintas-internet + relay, BEBAS FortiGuard).
     Peer container yang diakses dari browser mesin lain WAJIB PUBLIC_HOST=<IP host docker>
     (lihat edge-remote-tanpa-public-host). Relay host :5758 bisa ter-blok FortiGuard
     (lihat kategori relay) — uji delivery lintas-internet yang bersih lakukan di VPS.
@@ -175,7 +175,7 @@ skenario:
       bukan cuma entri grup di localStorage melainkan doc percakapannya juga. Sebelum ini grup
       memang tak "resurrect" di sidebar, tapi docnya tetap tinggal di daemon selamanya tanpa ada
       yang membacanya. Bagian ini belum diuji ulang lewat UI di ronde kedua; jalur kernelnya
-      diuji `.dlabs/docker/dchat-lifecycle-e2e.sh --only=lupakan-topic`.
+      diuji `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=lupakan-topic`.
     ref_bug: [receiver-applymsg-no-markknown-surface-gap, hapus-kontak-menyisakan-riwayat]
     catatan: >-
       Ini 'case A' (app terbuka saat pesan tiba). Case app-tertutup = tutup-app-baru-belum-kenal-gap.
@@ -239,7 +239,7 @@ skenario:
       - "Pesan hilang, dobel, atau urutan teracak."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=urutan`, 2026-08-20, VPS p2ptest (dua
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=urutan`, 2026-08-20, VPS kemenpora-dev (dua
       p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       60 pesan ditulis beruntun tanpa jeda: B punya tepat 60, dan HIMPUNAN kuncinya identik
       dengan A
@@ -263,7 +263,7 @@ skenario:
       - "Salah satu pesan tertelan / thread bercabang beda antar peer."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=serempak`, 2026-08-20, VPS p2ptest
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=serempak`, 2026-08-20, VPS kemenpora-dev
       (dua p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       40 pesan dari tiap sisi ditulis BERSAMAAN (dua subshell paralel): kedua peer berakhir dgn
       80
@@ -316,7 +316,7 @@ skenario:
       - "Pesan hilang saat A reconnect / dobel terkirim."
     status: partial
     catatan_20260820: >-
-      Uji browser 2026-08-20 (lanjutan), tiga peer container VPS p2ptest lewat tunnel SSH ke
+      Uji browser 2026-08-20 (lanjutan), tiga peer container VPS kemenpora-dev lewat tunnel SSH ke
       localhost.
       Bagian daemon-nya SUDAH terbukti di harness (dchat-lifecycle-e2e.sh `--only=tutup-cepat` &
       `boot-tertunda`): titipan selamat walau pengirim dibunuh SIGKILL, dan menyusul saat
@@ -366,8 +366,8 @@ skenario:
       - "Salah satu arah hilang / thread beda antar peer."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=keduanya-mati`, 2026-08-20, VPS
-      p2ptest (dua p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=keduanya-mati`, 2026-08-20, VPS
+      kemenpora-dev (dua p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       Enam pesan (3 dari tiap sisi) → kedua peer `docker stop` → dinyalakan lagi: riwayat utuh 6
       dan
       endpoint_id kedua peer tak berubah. Yang lebih penting dari riwayat lama juga diuji: pesan
@@ -421,8 +421,8 @@ skenario:
       - "Pesan hilang saat daemon B sempat mati."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=boot-tertunda`, 2026-08-20, VPS
-      p2ptest (dua p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=boot-tertunda`, 2026-08-20, VPS
+      kemenpora-dev (dua p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       Beda dari bagian `mailbox` di dchat-transport-e2e.sh: di sana penerima cuma di-stop
       sebentar
       dgn outbox pengirim sudah hangat. Di sini penerima mati SEBELUM kontak pernah dibangun.
@@ -444,7 +444,7 @@ skenario:
       - "Pesan dobel (mailbox re-deliver + fold), riwayat terpotong, atau status baca reset."
     status: ok
     catatan_20260820: >-
-      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS p2ptest lewat tunnel SSH
+      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS kemenpora-dev lewat tunnel SSH
       ke `localhost:15758`/`15759` (localhost = secure context, jadi mic/call bisa diuji tanpa
       sertifikat).
       INI item registri `dchat-verify-browser-file-reload`, dan ia LULUS. Dikirim tiga jenis
@@ -478,7 +478,7 @@ skenario:
     status: ok
     ref_bug: [mailbox-send-sukses-palsu]
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=tutup-cepat`, 2026-08-20, VPS p2ptest
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=tutup-cepat`, 2026-08-20, VPS kemenpora-dev
       (dua p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       SKENARIO INI MENEMUKAN CACAT NYATA pada percobaan pertamanya, dan cacatnya kehilangan
       data.
@@ -530,7 +530,7 @@ skenario:
       daring"), jadi kontrak `jangan_sampai` di atas kini dijaga kode. Sisanya keputusan infra
       user (self-host relay / whitelist / DNS alternatif). Skenario ini DIPERTAHANKAN sebagai
       catatan supaya jangan salah dibaca sebagai regresi kalau muncul lagi di jaringan itu —
-      tapi ia tidak dihitung sebagai utang kerja. Uji delivery bersih tetap di VPS p2ptest.
+      tapi ia tidak dihitung sebagai utang kerja. Uji delivery bersih tetap di VPS kemenpora-dev.
 
   - id: relay-flap-intermittent
     kategori: relay
@@ -544,7 +544,7 @@ skenario:
       - "Pesan hilang permanen saat relay putus di tengah kirim."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=flap`, 2026-08-20, VPS p2ptest (dua
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=flap`, 2026-08-20, VPS kemenpora-dev (dua
       p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       Tiga putaran `docker network disconnect/connect` sementara A terus menulis: 15 pesan
       lengkap di
@@ -566,7 +566,7 @@ skenario:
       - "Header 'terhubung' sudah tampil sebelum antrean benar-benar bisa flush."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=pulih`, 2026-08-20, VPS p2ptest (dua
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=pulih`, 2026-08-20, VPS kemenpora-dev (dua
       p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       Putusnya ditahan 75 detik — cukup lama untuk melewati ambang liveness (TTL 60s), jadi B
       sempat
@@ -662,7 +662,7 @@ skenario:
       - "Pesan tampil dua kali."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=dedupe`, 2026-08-20, VPS p2ptest (dua
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=dedupe`, 2026-08-20, VPS kemenpora-dev (dua
       p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       Naik dari `partial`. Dua jalur pengulangan yang BERBEDA diuji, bukan satu: (a) pemanggil
       mengirim 3x dgn id sama → 1 item inbox; (b) putus-sambung jaringan yang memicu pengantaran
@@ -691,7 +691,7 @@ skenario:
       - "Urutan bubble acak antar peer."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=skew`, 2026-08-20, VPS p2ptest (dua
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=skew`, 2026-08-20, VPS kemenpora-dev (dua
       p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       Klaimnya SENGAJA disempitkan, dan dibagi dua alat. Kernel tak punya opini soal urutan —
       `msg:{author}:{ts}` kunci buram baginya — jadi yang bisa dibuktikan harness cuma: ts
@@ -716,7 +716,7 @@ skenario:
       - "Crash / state korup saat menghadapi id lama yang kunci-nya sudah hilang."
     status: partial
     catatan_20260820: >-
-      Uji browser 2026-08-20 (lanjutan), peer container VPS p2ptest lewat tunnel SSH ke
+      Uji browser 2026-08-20 (lanjutan), peer container VPS kemenpora-dev lewat tunnel SSH ke
       localhost.
       peer-c benar-benar di-wipe (container + volume db/storage dihapus lalu dinyalakan ulang),
       dan
@@ -746,7 +746,7 @@ skenario:
       - "Tombol call seolah jalan lalu gagal senyap tanpa penjelasan."
     status: ok
     catatan_20260820: >-
-      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS p2ptest lewat tunnel SSH
+      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS kemenpora-dev lewat tunnel SSH
       ke `localhost:15758`/`15759` (localhost = secure context, jadi mic/call bisa diuji tanpa
       sertifikat).
       Halaman yang sama dibuka lewat `http://72.62.122.22:15758` (bukan localhost, bukan https):
@@ -818,8 +818,8 @@ skenario:
       - "Reaksi menumpuk (dobel emoji dari orang sama) atau cabutan tak terpropagasi."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=reaksi-cabut`, 2026-08-20, VPS
-      p2ptest (dua p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=reaksi-cabut`, 2026-08-20, VPS
+      kemenpora-dev (dua p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       Naik dari `partial`. Yang tercatat terbuka di 20260815-03-dchat-transport-lintas-peer.yml
       —
       "cabut reaksi (tombstone) & backfill saat offline" — kini tertutup: cabutan menyeberang
@@ -847,7 +847,7 @@ skenario:
       - "Status biru padahal baru satu orang buka (kebohongan 'dibaca')."
     status: partial
     catatan_20260820: >-
-      Uji browser 2026-08-20 (lanjutan), tiga peer container VPS p2ptest lewat tunnel SSH ke
+      Uji browser 2026-08-20 (lanjutan), tiga peer container VPS kemenpora-dev lewat tunnel SSH ke
       localhost.
       TIDAK BISA dituntaskan lewat otomasi, dan alasannya struktural — bukan kekurangan usaha.
       Status "read" digerbangi DUA lapis fokus (window kernel + tab browser). Sepanjang seluruh
@@ -893,7 +893,7 @@ skenario:
       - "Gelembung dobel dari doc + mailbox; atau status naik dari asumsi 'peer online', bukan ACK."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-lifecycle-e2e.sh --only=dual-carry`, 2026-08-20, VPS p2ptest
+      Harness `plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=dual-carry`, 2026-08-20, VPS kemenpora-dev
       (dua p2pd polos `p2pd:lv`, network `lcdiag`, akses lewat tunnel SSH).
       Satu pesan ditulis dua kali dgn `msg:{author}:{ts}` IDENTIK → penerima punya tepat 1
       kunci.
@@ -928,7 +928,7 @@ skenario:
     status: ok
     ref_bug: [kirim-file-ke-peer-offline-hilang-tanpa-jejak]
     catatan: >-
-      2026-08-06 VPS p2ptest: peer-b dimatikan → kirim foto dari peer-a → pesan TERCATAT
+      2026-08-06 VPS kemenpora-dev: peer-b dimatikan → kirim foto dari peer-a → pesan TERCATAT
       (sidebar "🖼 Foto", entri doc lengkap dgn id) → peer-b dinyalakan TANPA tab browser →
       `GET /blobs/{id}` di peer-b jadi 200 + doc-nya memuat pesan itu (jalur headless).
       2026-08-07 dua sisa itu ikut terbukti DI LAYAR — dan sebabnya bukan "byte keburu sampai"
@@ -953,7 +953,7 @@ skenario:
       - "Tab hang / kehabisan memori / gelembung rusak untuk file besar."
     status: partial
     catatan_20260820: >-
-      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS p2ptest lewat tunnel SSH
+      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS kemenpora-dev lewat tunnel SSH
       ke `localhost:15758`/`15759` (localhost = secure context, jadi mic/call bisa diuji tanpa
       sertifikat).
       Dikirim PNG 4000x4000 berisi derau (52,5 MB — sengaja tak bisa dikompresi, supaya
@@ -1009,7 +1009,7 @@ skenario:
     status: ok
     ref_bug: [window-layout-slug-yatim-setelah-rename]
     catatan: >-
-      2026-08-06 VPS p2ptest (tunnel localhost + getUserMedia sintetis): TERBUKTI end-to-end.
+      2026-08-06 VPS kemenpora-dev (tunnel localhost + getUserMedia sintetis): TERBUKTI end-to-end.
       Jalur ini bergantung pada slug hardcoded `dchat` di
       resources/js/kernel/desktop/p2pCallNotify.js — kalau slug plugin berubah lagi, skenario
       ini yang pertama patah.
@@ -1045,8 +1045,8 @@ skenario:
       - "Satu pesan rusak membuat seluruh thread/plugin blank atau loop error."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-recovery-e2e.sh --only=payload-rusak`, 2026-08-20, VPS
-      p2ptest (dua p2pd polos, network `rcdiag`, akses lewat tunnel SSH).
+      Harness `plugins/DChat/harness/dchat-recovery-e2e.sh --only=payload-rusak`, 2026-08-20, VPS
+      kemenpora-dev (dua p2pd polos, network `rcdiag`, akses lewat tunnel SSH).
       Naik dari `partial`. Sepuluh bentuk kiriman rusak: topic bukan-hex, kunci kosong, body
       tanpa
       kunci, bukan-JSON, array telanjang, null, kunci RAKSASA 64 KB, struktur bersarang 2000
@@ -1078,7 +1078,7 @@ skenario:
       - "Pesan 'queued' selamanya tanpa petunjuk versi, atau korupsi state akibat skew."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-recovery-e2e.sh --only=skew-versi`, 2026-08-20, VPS p2ptest
+      Harness `plugins/DChat/harness/dchat-recovery-e2e.sh --only=skew-versi`, 2026-08-20, VPS kemenpora-dev
       (dua p2pd polos, network `rcdiag`, akses lewat tunnel SSH).
       Dua kernel BEDA VERSI dalam satu pasangan: A=`p2pd:lv` (baru), B=`p2pd:pre-sentinel`
       (lama).
@@ -1104,8 +1104,8 @@ skenario:
       - "Seluruh DChat mati hanya karena presence server down; atau error tak dijelaskan."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-recovery-e2e.sh --only=presence-mati`, 2026-08-20, VPS
-      p2ptest (dua p2pd polos, network `rcdiag`, akses lewat tunnel SSH).
+      Harness `plugins/DChat/harness/dchat-recovery-e2e.sh --only=presence-mati`, 2026-08-20, VPS
+      kemenpora-dev (dua p2pd polos, network `rcdiag`, akses lewat tunnel SSH).
       presence_url diarahkan ke 127.0.0.1:9 (discard port — menolak seketika di dalam
       container).
       `/presence/search` menjawab dalam 0 detik (menyerah cepat, tidak menggantung — kalau ia
@@ -1161,7 +1161,7 @@ skenario:
       - "Tab saling menimpa state; receipt/reaksi terkirim dobel; badge unread tak konsisten."
     status: ok
     catatan_20260820: >-
-      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS p2ptest lewat tunnel SSH
+      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS kemenpora-dev lewat tunnel SSH
       ke `localhost:15758`/`15759` (localhost = secure context, jadi mic/call bisa diuji tanpa
       sertifikat).
       Dua tab browser membuka identitas peer-a yang SAMA, lalu peer-b mengirim satu pesan.
@@ -1225,7 +1225,7 @@ skenario:
       - "Sebagian peer dapat undangan tanpa key (bubble kosong walau join sesudah dibuat)."
     status: ok
     catatan_20260820: >-
-      Uji browser 2026-08-20 (lanjutan): tiga peer container di VPS p2ptest, Chrome di Mac lewat
+      Uji browser 2026-08-20 (lanjutan): tiga peer container di VPS kemenpora-dev, Chrome di Mac lewat
       tunnel SSH ke `localhost:15758/15759/15760`.
       Grup "Grup Uji Matriks" dibuat dari peer-a dengan MENCENTANG DUA anggota sekaligus (peer-b
       dan
@@ -1251,7 +1251,7 @@ skenario:
       - "Grup 'resurrect' tak terkendali atau memunculkan percakapan 1:1 hantu."
     status: ok
     catatan_20260820: >-
-      Uji browser 2026-08-20 (lanjutan), peer container VPS p2ptest lewat tunnel SSH ke
+      Uji browser 2026-08-20 (lanjutan), peer container VPS kemenpora-dev lewat tunnel SSH ke
       localhost.
       Grup baru dibuat (peer-a + peer-c), lalu dihapus lewat aksi baris "Hapus grup". Konfirmasi
       kernel muncul apa adanya ("Keluar & hapus grup ... Riwayat lokal ikut terhapus."), grup
@@ -1287,7 +1287,7 @@ skenario:
       - "Sumber non-mDNS keliru ditandai trusted; atau addContact gagal senyap untuk salah satu sumber."
     status: ok
     catatan_20260820: >-
-      Uji browser 2026-08-20 (lanjutan): tiga peer container di VPS p2ptest, Chrome di Mac lewat
+      Uji browser 2026-08-20 (lanjutan): tiga peer container di VPS kemenpora-dev, Chrome di Mac lewat
       tunnel SSH ke `localhost:15758/15759/15760`.
       Naik dari `partial`. Dialog "Tambah kontak" memuat KETIGA sumber sekaligus dan semuanya
       bermuara
@@ -1325,7 +1325,7 @@ skenario:
       - "UI hang saat hasil besar; atau seluruh direktori ter-dump ke sidebar."
     status: partial
     catatan_20260820: >-
-      Uji browser 2026-08-20 (lanjutan): tiga peer container di VPS p2ptest, Chrome di Mac lewat
+      Uji browser 2026-08-20 (lanjutan): tiga peer container di VPS kemenpora-dev, Chrome di Mac lewat
       tunnel SSH ke `localhost:15758/15759/15760`.
       Pencarian dijalankan (handle 'a') dan UI TIDAK menumpahkan apa pun ke sidebar — hasil
       tetap di
@@ -1356,7 +1356,7 @@ skenario:
       - "Draft hilang saat pindah thread; atau draft satu thread bocor ke thread lain."
     status: known-gap
     catatan_20260820: >-
-      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS p2ptest lewat tunnel SSH
+      Uji browser 2026-08-20: Chrome di Mac → dua peer container di VPS kemenpora-dev lewat tunnel SSH
       ke `localhost:15758`/`15759` (localhost = secure context, jadi mic/call bisa diuji tanpa
       sertifikat).
       TIDAK LULUS, dan sebabnya bukan bug melainkan fitur yang memang belum ada. `draft` di
@@ -1384,7 +1384,7 @@ skenario:
       - "Mention salah-tunjuk anggota / tampil sebagai teks mentah rusak."
     status: ok
     catatan_20260820: >-
-      Uji browser 2026-08-20 (lanjutan): tiga peer container di VPS p2ptest, Chrome di Mac lewat
+      Uji browser 2026-08-20 (lanjutan): tiga peer container di VPS kemenpora-dev, Chrome di Mac lewat
       tunnel SSH ke `localhost:15758/15759/15760`.
       Di grup 3 anggota, mengetik `@` memunculkan pemilih berisi PERSIS dua anggota lain (408894
       dan
@@ -1410,7 +1410,7 @@ skenario:
     status: ok
     ref_bug: [file-offline-pull, edge-call-non-secure-context]
     catatan: >-
-      Terbukti 2026-08-07 (VPS p2ptest peer-b → peer-a): MediaRecorder ASLI merekam dari stream
+      Terbukti 2026-08-07 (VPS kemenpora-dev peer-b → peer-a): MediaRecorder ASLI merekam dari stream
       sintetis (oscillator) karena container tak punya mic — yang di-stub cuma `getUserMedia`,
       recorder-nya sungguhan. Timer jalan, Kirim menghasilkan
       `dchat-voice-14320.webm` (230 KB, `voice:true`) di doc dan gelembung <audio> di kedua sisi.
@@ -1468,7 +1468,7 @@ skenario:
       - "Lag berat saat banyak percakapan / SSE update memblokir UI."
     status: ok
     catatan_20260820: >-
-      Uji browser 2026-08-20 (lanjutan), tiga peer container VPS p2ptest lewat tunnel SSH ke
+      Uji browser 2026-08-20 (lanjutan), tiga peer container VPS kemenpora-dev lewat tunnel SSH ke
       localhost.
       60 percakapan di-seed lewat daemon (peer sintetis, satu pesan masing-masing) sehingga
       sidebar
@@ -1499,7 +1499,7 @@ skenario:
       - "File doc/automerge korup; pesan hilang/dobel; plugin gagal load riwayat."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-recovery-e2e.sh --only=crash-atomic`, 2026-08-20, VPS p2ptest
+      Harness `plugins/DChat/harness/dchat-recovery-e2e.sh --only=crash-atomic`, 2026-08-20, VPS kemenpora-dev
       (dua p2pd polos, network `rcdiag`, akses lewat tunnel SSH).
       Tiga putaran `docker kill` (SIGKILL) dijatuhkan SAAT 40 penulisan sedang berlangsung,
       bukan
@@ -1523,8 +1523,8 @@ skenario:
       - "Tulis parsial merusak riwayat; knownContactIds hilang senyap."
     status: ok
     catatan_20260820: >-
-      Harness `.dlabs/docker/dchat-recovery-e2e.sh --only=storage-penuh`, 2026-08-20, VPS
-      p2ptest (dua p2pd polos, network `rcdiag`, akses lewat tunnel SSH).
+      Harness `plugins/DChat/harness/dchat-recovery-e2e.sh --only=storage-penuh`, 2026-08-20, VPS
+      kemenpora-dev (dua p2pd polos, network `rcdiag`, akses lewat tunnel SSH).
       Disk uji: berkas ext4 8 MB di VPS, di-mount loop lalu di-bind ke /data — BUKAN tmpfs.
       Percobaan
       pertama memakai tmpfs dan melaporkan "riwayat lama hilang" untuk produk yang benar, karena

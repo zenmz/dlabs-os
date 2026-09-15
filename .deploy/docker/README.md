@@ -147,7 +147,7 @@ ter-exclude saat menambah pattern ignore baru.
 Harness ini juga jadi test-bed **multi-peer P2P** (4 peer `peer-a`..`peer-d`) untuk uji
 fitur DChat lintas beberapa peer DLabsOS sekaligus — cross-peer blob pull, sinkronisasi
 kontak/nickname, pesan 1:1, dan grup terenkripsi. Jalankan lewat docker context ke mesin
-**Linux** (VPS atau homelab, mis. `docker context use p2ptest` / `homelab`), **bukan**
+**Linux** (VPS atau homelab, mis. `docker context use kemenpora-dev` / `homelab`), **bukan**
 Docker Desktop macOS: di Docker Desktop macOS multi-container P2P gagal konek (NAT-hairpin
 antar container di satu host Docker), sedangkan di Linux host container di satu bridge
 saling dial via mDNS tanpa perlu presence eksternal — detail sebabnya di

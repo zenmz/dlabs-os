@@ -55,7 +55,7 @@ Beda dari plugin/widget yang 100% build-time (`import.meta.glob`, butuh `npm run
 
 ## Switcher
 
-DSystem → kategori **"Tampilan"** (`plugins/DSystem/frontend/App.svelte`): fetch `/api/themes`, render "Default" + tiap tema (swatch + indikator aktif `$skin`), klik → `setSkin(slug)`.
+DSystem → kategori **"Tampilan"** di panel pengaturannya: fetch `/api/themes`, render "Default" + tiap tema (swatch + indikator aktif `$skin`), klik → `setSkin(slug)`.
 
 ## Katalog
 
