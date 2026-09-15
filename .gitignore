@@ -21,6 +21,9 @@
 # KeyVault DMarket (app/Licensing/KeyVault) — envelope/attempts-tracker berisi ciphertext +
 # metadata sensitif, per-mesin, tidak boleh ter-commit sama sekali.
 /storage/licensing/
+# Envelope master & tracker percobaan gagal DVault — sekelas storage/licensing/:
+# per-mesin, dan tak boleh ikut ter-commit oleh `git add` yang ceroboh.
+/storage/dvault/
 .playwright-mcp/
 /*.png
 .env

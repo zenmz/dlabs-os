@@ -94,6 +94,10 @@ import Handshake from '@lucide/svelte/icons/handshake';
 import QrCode from '@lucide/svelte/icons/qr-code';
 import ListChecks from '@lucide/svelte/icons/list-checks';
 import Inbox from '@lucide/svelte/icons/inbox';
+import Folder from '@lucide/svelte/icons/folder';
+import Tag from '@lucide/svelte/icons/tag';
+import Eye from '@lucide/svelte/icons/eye';
+import EyeOff from '@lucide/svelte/icons/eye-off';
 import FolderPlus from '@lucide/svelte/icons/folder-plus';
 import CalendarCheck from '@lucide/svelte/icons/calendar-check';
 // Dipakai item footer window (ctx.window.setStatus merujuk ikon DENGAN NAMA lewat
@@ -194,6 +198,10 @@ export const ICONS = {
     'qr-code': QrCode,
     'list-checks': ListChecks,
     inbox: Inbox,
+    folder: Folder,
+    tag: Tag,
+    eye: Eye,
+    'eye-off': EyeOff,
     'folder-plus': FolderPlus,
     'calendar-check': CalendarCheck,
     // Dipakai manifest DCode — sebelum ini tak ada di peta, jadi diam-diam
