@@ -838,8 +838,10 @@
         padding: 0.4rem 0.1rem;
     }
 
+    /* inline-flex: kotak block-level melebar seukuran sel, dan rotate() memutar ikon mengelilingi titik tengah kotak itu. */
     .dlabsos-spin {
-        display: flex;
+        display: inline-flex;
+        vertical-align: middle;
         animation: dlabsos-rot 0.9s linear infinite;
     }
 
