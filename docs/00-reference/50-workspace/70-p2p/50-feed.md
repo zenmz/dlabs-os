@@ -21,6 +21,14 @@
 - Catch-up `FEED_SYNC` = inventory-exchange (`have` → `{push,want}` → `push`), bukan merge
   snapshot. Eviction: hanya quarantine yang di-evict (TTL); event valid tak pernah di-LRU;
   over-cap disk → backpressure `feed_full` (bukan silent drop).
+- **`seq` = kedalaman DAG seluruh feed, bukan urutan per penulis**: `max(parent.seq)+1`
+  dari `refs`; `refs` kosong saat append diisi heads **seluruh** feed, termasuk event
+  penulis lain (`daemons/p2p/src/feed.rs:532-546`). Fork = "`seq` sama, `event_id` beda"
+  tanpa melihat `sender` (`feed.rs:365-374`), jadi dua penulis yang append bersamaan ke
+  satu feed memicu `feed_fork` walau tak ada yang berbohong. Kernel tak mengikat penulis ke
+  feed; ingest dan catch-up hanya berjalan untuk feed yang di-subscribe
+  (`feed.rs:288,444`). Pola konsumen yang aman: satu `feed_id` per penulis, `refs`
+  eksplisit ke event milik sendiri, urutan domain di payload (ADR-215).
 - **DWallet conservation-of-value**: kernel TIDAK memberi finalitas/konsensus. Plugin wajib
   desain domain (single-writer-per-account, seq=total-order, fork=bukti equivocation,
   validasi referensial by-hash, "jangan final sebelum yakin lengkap"). Kernel = fondasi.
