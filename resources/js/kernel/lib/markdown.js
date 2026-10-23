@@ -37,6 +37,8 @@
 // kurva & pelaporan pemotongan di pencarian/linimasa). Berisik tapi jujur lebih
 // baik daripada rapi tapi diam-diam hilang.
 
+import { diagramKindOf } from './diagram.js';
+
 /**
  * Skema yang boleh jadi tautan/gambar. Daftar IZIN, bukan daftar larangan:
  * skema aneh yang belum terpikirkan harus gagal tertutup, bukan lolos.
@@ -53,6 +55,14 @@ export const isSafeHref = (href) => /^(https?:|mailto:|#|\/)/i.test(String(href 
  */
 export const escapeHtml = (text) =>
     String(text ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// Tetap terbaca sebagai blok kode bila pemanggil tak memanggil `hydrateDiagrams`; encode URI menjauhkan `"`, `<`, `&` dari atribut.
+export function diagramPlaceholder(kind, text) {
+    if (diagramKindOf(kind) !== kind) throw new TypeError(`Unknown diagram kind: ${kind}`);
+    const code = String(text ?? '').replace(/\n$/, '');
+    return `<div class="dlabsos-diagram-source" data-dlabsos-diagram="${kind}" data-source="${encodeURIComponent(code)}">`
+        + `<pre><code class="language-${kind}">${escapeHtml(code)}\n</code></pre></div>\n`;
+}
 
 /**
  * Renderer marked yang menjinakkan HTML mentah (jadi teks harfiah) dan tautan
@@ -84,6 +94,17 @@ export function safeRenderer(marked) {
 
     renderer.image = function (token) {
         return isSafeHref(token?.href) ? base.image.call(this, token) : (token?.text ?? '');
+    };
+
+    renderer.code = function (token) {
+        const kind = diagramKindOf(token?.lang);
+        if (!kind) return base.code.call(this, token);
+        try {
+            return diagramPlaceholder(kind, token?.text);
+        } catch {
+            // encodeURIComponent melempar pada surrogate tunggal; blok kode biasa lebih baik daripada render yang gagal.
+            return base.code.call(this, token);
+        }
     };
 
     return renderer;

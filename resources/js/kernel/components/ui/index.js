@@ -96,6 +96,8 @@ export { default as CommandPalette } from './feedback/CommandPalette.svelte';
 export { default as ContextMenu } from './feedback/ContextMenu.svelte';
 export { default as Timeline } from './feedback/Timeline.svelte';
 export { default as Toaster } from './feedback/Toaster.svelte';
+export { default as DiagramView } from './feedback/DiagramView.svelte';
+export { hydrateDiagrams } from './feedback/hydrateDiagrams.js';
 
 // --- Brand (komponen identitas DLabsOS, dari kernel/components) ---
 export { default as DlabsLogo } from '../DlabsLogo.svelte';
@@ -103,3 +105,6 @@ export { default as BrandBackdrop } from '../BrandBackdrop.svelte';
 
 // --- Helper (re-export dari @dlabsos/shared demi kenyamanan) ---
 export { resolveIcon, ICONS } from '../icons.js';
+
+// --- Diagram (fungsi render di kernel/lib/diagram.js) ---
+export { renderDiagramSvg } from '../../lib/diagram.js';
