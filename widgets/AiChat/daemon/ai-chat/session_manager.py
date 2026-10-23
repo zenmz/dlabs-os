@@ -12,6 +12,10 @@ import claude_client
 import config
 
 
+class SessionModeConflict(Exception):
+    """Sesi ini sudah hidup dalam mode lain (isolated vs biasa) di proses ini."""
+
+
 @dataclass
 class SessionEntry:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -25,6 +29,7 @@ class SessionEntry:
     effort: str | None = None
     cwd: str | None = None
     tools: tuple[str, ...] | None = None
+    isolated: bool = False
     # True setelah client PERTAMA berhasil connect di proses ini — dipakai
     # membedakan "reconnect gara-gara ganti model" (harus resume) dari "sesi
     # benar-benar baru" (session_id baru), independen dari nilai model/effort
@@ -49,6 +54,7 @@ class SessionManager:
         mcp_servers: dict | None = None,
         cwd: str | None = None,
         tools: list[str] | None = None,
+        isolated: bool = False,
     ) -> SessionEntry:
         tools_key = tuple(tools) if tools is not None else None
         to_disconnect: list = []
@@ -58,7 +64,7 @@ class SessionManager:
                 # Cap jumlah sesi: sebelum menambah sesi baru, buang LRU yang tak aktif
                 # supaya proses CLI tak menumpuk tanpa batas.
                 to_disconnect = self._make_room_locked()
-                entry = SessionEntry()
+                entry = SessionEntry(isolated=isolated)
                 self._sessions[claude_session_id] = entry
 
         # Disconnect korban LRU di LUAR _map_lock (disconnect async, jangan tahan map lock).
@@ -72,6 +78,8 @@ class SessionManager:
         # koneksi/eksekusi sesi ini. Request KEDUA ke sesi yang SAMA (double-submit) akan
         # menunggu di sini sampai request pertama selesai, bukan di-reject.
         async with entry.lock:
+            if entry.isolated != isolated:
+                raise SessionModeConflict(claude_session_id)
             # Model/effort/cwd/tools beda dari yang dipakai client existing → reconnect (bukan
             # buat sesi baru): disconnect client lama, sambung ulang dgn resume=claude_session_id
             # supaya transcript tetap nyambung, tapi opsi baru kepakai. Tanpa ini, ganti
@@ -108,6 +116,7 @@ class SessionManager:
                     mcp_servers=mcp_servers,
                     cwd=cwd,
                     tools_key=tools_key,
+                    isolated=isolated,
                 )
             entry.last_used = time.monotonic()
 
@@ -125,6 +134,7 @@ class SessionManager:
         mcp_servers: dict | None,
         cwd: str | None,
         tools_key: tuple[str, ...] | None,
+        isolated: bool = False,
     ) -> None:
         entry.client = await claude_client.new_client(
             started=started,
@@ -135,12 +145,14 @@ class SessionManager:
             mcp_servers=mcp_servers,
             cwd=cwd,
             tools=list(tools_key) if tools_key is not None else None,
+            isolated=isolated,
             auth_env=auth.env(),
         )
         entry.model = model
         entry.effort = effort
         entry.cwd = cwd
         entry.tools = tools_key
+        entry.isolated = isolated
         entry.ever_connected = True
 
     async def reconnect_locked(
@@ -154,6 +166,7 @@ class SessionManager:
         mcp_servers: dict | None,
         cwd: str | None,
         tools: list[str] | None,
+        isolated: bool = False,
     ) -> None:
         """Sambung ulang client sesi ini dengan mode auth yang berlaku SEKARANG. Pemanggil
         wajib sudah memegang entry.lock — entry.lock bukan lock reentrant."""
@@ -174,6 +187,7 @@ class SessionManager:
             mcp_servers=mcp_servers,
             cwd=cwd,
             tools_key=tuple(tools) if tools is not None else None,
+            isolated=isolated,
         )
 
     async def invalidate_all(self) -> int:

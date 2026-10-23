@@ -1,6 +1,9 @@
 """Bangun ClaudeAgentOptions dan jalankan satu giliran chat lewat ClaudeSDKClient."""
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ResultMessage
 
 import config
@@ -8,6 +11,26 @@ import config
 
 class ClaudeTurnError(Exception):
     """Claude CLI melaporkan error saat memproses giliran chat ini."""
+
+
+ISOLATED_ENV = {
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
+}
+
+
+def contact_dir() -> Path:
+    """Folder kerja sesi isolated, dikosongkan tiap dipakai karena `@berkas` di cwd tetap terbaca."""
+    path = config.WORKSPACE_DIR.parent / "contact"
+    path.mkdir(parents=True, exist_ok=True)
+    for child in path.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    if any(path.iterdir()):
+        raise RuntimeError(f"Folder kontak {path} tak bisa dikosongkan.")
+    return path
 
 
 def build_options(
@@ -20,8 +43,15 @@ def build_options(
     mcp_servers: dict | None = None,
     cwd: str | None = None,
     tools: list[str] | None = None,
+    isolated: bool = False,
     auth_env: dict | None = None,
 ) -> ClaudeAgentOptions:
+    if isolated:
+        cwd = str(contact_dir())
+        tools = []
+        mcp_servers = None
+        model = config.ISOLATED_MODEL
+        effort = None
     kwargs: dict = {
         # cwd default = workspace "rumah" asisten (bukan root repo) — kesadaran atas
         # repo/kerjaan lewat tool dlabsos + MCP, bukan cwd. Caller boleh override (mis.
@@ -67,7 +97,16 @@ def build_options(
         kwargs["mcp_servers"] = mcp_servers
     if auth_env:
         # Disuntik per-koneksi, bukan lewat env proses — lihat auth.py soal kenapa.
-        kwargs["env"] = auth_env
+        kwargs["env"] = dict(auth_env)
+    if isolated:
+        # Tanpa strict CLI tetap memuat MCP tingkat user (~/.claude.json, konektor claude.ai).
+        kwargs["strict_mcp_config"] = True
+        kwargs["setting_sources"] = []
+        kwargs["env"] = {**kwargs.get("env", {}), **ISOLATED_ENV}
+        # --restricted menolak `@berkas` di luar cwd, dan CLI menolaknya bila digabung bypassPermissions.
+        kwargs["permission_mode"] = "default"
+        kwargs["extra_args"] = {"restricted": None}
+        kwargs["max_budget_usd"] = config.ISOLATED_MAX_BUDGET_USD
 
     # started=True → sesi sudah pernah jalan sebelumnya (di proses aichatd manapun, termasuk
     # sebelum restart) → resume transcript yang tersimpan CLI. started=False → sesi baru,

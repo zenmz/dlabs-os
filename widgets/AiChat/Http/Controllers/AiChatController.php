@@ -69,6 +69,11 @@ class AiChatController extends Controller
 
     public function sendMessage(Request $request, string $session, AiChatService $aiChat)
     {
+        // Sesi `p2p-*` milik jalur kontak terisolasi; menyambungnya dari sini memberinya tool + memori.
+        if (str_starts_with($session, 'p2p-')) {
+            return response()->json(['message' => 'Sesi ini milik jalur kontak P2P dan tak bisa dibuka dari AI Chat.'], 422);
+        }
+
         $validated = $request->validate([
             'text' => ['required', 'string', 'max:8000'],
             'model' => ['nullable', 'string', Rule::in(array_column(AiChatService::MODELS, 'id'))],

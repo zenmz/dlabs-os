@@ -84,6 +84,19 @@ else:
         )
         MAX_SESSIONS = _MAX_SESSIONS_DEFAULT
 
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    try:
+        return float(raw) if raw else default
+    except ValueError:
+        logger.warning("%s=%r bukan angka valid — fallback ke default %s.", name, raw, default)
+        return default
+
+
+# Sesi isolated (penjawab kontak P2P): model & --max-budget-usd ditentukan daemon, bukan request.
+ISOLATED_MODEL = os.environ.get("AICHATD_ISOLATED_MODEL", "").strip() or "haiku"
+ISOLATED_MAX_BUDGET_USD = _env_float("AICHATD_ISOLATED_MAX_BUDGET_USD", 0.05)
+
 _WINDOWS = os.name == "nt"
 
 # Windows installs `claude` as a .cmd shim, so the bare name alone never matches.

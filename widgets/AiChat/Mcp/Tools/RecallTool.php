@@ -145,6 +145,8 @@ class RecallTool extends Tool
     private function candidates(array $tokens, bool $ketat): Collection
     {
         return AiChatMessage::query()
+            // Transkrip jalur kontak P2P bukan obrolan dengan user, dan isinya dikendalikan kontak.
+            ->where('session_id', 'not like', 'p2p-%')
             ->where(function (Builder $q) use ($tokens, $ketat) {
                 foreach ($tokens as $token) {
                     $ketat

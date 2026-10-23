@@ -1,0 +1,199 @@
+"""Mode isolated (ADR-059): jalan dengan pytest maupun `python tests/test_isolated.py`."""
+from __future__ import annotations
+
+import atexit
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+DAEMON_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(DAEMON_DIR))
+# config.py membuat WORKSPACE_DIR saat di-import; arahkan ke temp supaya rumah asisten asli tak tersentuh.
+_TMP = tempfile.mkdtemp(prefix="aichatd-isolated-")
+atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
+os.environ["AICHAT_WORKSPACE"] = str(Path(_TMP) / "workspace")
+
+import claude_client  # noqa: E402
+import config  # noqa: E402
+from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport  # noqa: E402
+
+
+def _options(**overrides):
+    kwargs = dict(
+        started=False,
+        claude_session_id="00000000-0000-0000-0000-000000000001",
+        model=None,
+        effort=None,
+        append_prompt="persona kontak",
+        mcp_servers={"dlabs": {"type": "http", "url": "http://127.0.0.1/mcp"}},
+        cwd=str(Path(_TMP) / "repo"),
+        tools=["Read", "Bash"],
+        auth_env={"CLAUDE_CODE_OAUTH_TOKEN": "x"},
+    )
+    kwargs.update(overrides)
+    return claude_client.build_options(**kwargs)
+
+
+def _argv(opts) -> list[str]:
+    transport = SubprocessCLITransport(prompt="halo", options=opts)
+    transport._cli_path = "claude"
+    return transport._build_command()
+
+
+def _value_after(argv: list[str], flag: str) -> str:
+    return argv[argv.index(flag) + 1]
+
+
+def test_isolated_options():
+    contact = config.WORKSPACE_DIR.parent / "contact"
+    (contact / "sisa").mkdir(parents=True, exist_ok=True)
+    (contact / "sisa" / "rahasia.txt").write_text("x")
+    (contact / "catatan.md").write_text("x")
+
+    opts = _options(isolated=True, model="opus", effort="max")
+
+    assert opts.tools == []
+    assert opts.strict_mcp_config is True
+    assert opts.setting_sources == []
+    assert opts.skills == []
+    assert not opts.mcp_servers
+    assert opts.model == config.ISOLATED_MODEL == "haiku"
+    assert opts.effort is None
+    assert opts.max_budget_usd == config.ISOLATED_MAX_BUDGET_USD
+    assert opts.permission_mode == "default"
+    assert opts.extra_args == {"restricted": None}
+    assert opts.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
+    assert opts.env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == "1"
+    assert opts.env["CLAUDE_CODE_OAUTH_TOKEN"] == "x"
+    assert Path(opts.cwd) == contact
+    assert list(contact.iterdir()) == []
+
+
+def test_isolated_argv():
+    argv = _argv(_options(isolated=True))
+
+    assert _value_after(argv, "--tools") == ""
+    assert "--strict-mcp-config" in argv
+    assert "--setting-sources=" in argv
+    assert "--restricted" in argv
+    assert "--dangerously-skip-permissions" not in argv
+    assert _value_after(argv, "--permission-mode") != "bypassPermissions"
+    assert "bypassPermissions" not in argv
+    assert _value_after(argv, "--model") == "haiku"
+    assert float(_value_after(argv, "--max-budget-usd")) == config.ISOLATED_MAX_BUDGET_USD
+    assert "--mcp-config" not in argv
+    assert "--effort" not in argv
+    assert not any(a.startswith("--setting-sources=") and a != "--setting-sources=" for a in argv)
+
+
+def test_default_tetap_asisten_user():
+    opts = _options()
+    argv = _argv(opts)
+
+    assert opts.tools == ["Read", "Bash"]
+    assert opts.setting_sources == ["user"]
+    assert not opts.strict_mcp_config
+    assert opts.max_budget_usd is None
+    assert "CLAUDE_CODE_DISABLE_AUTO_MEMORY" not in opts.env
+    assert "--strict-mcp-config" not in argv
+    assert "--restricted" not in argv
+    assert "--dangerously-skip-permissions" in argv
+    assert "--setting-sources=user" in argv
+    assert "--mcp-config" in argv
+
+
+def _rejects(request_cls, **fields) -> bool:
+    import pydantic
+
+    try:
+        request_cls(**fields)
+    except pydantic.ValidationError:
+        return True
+    return False
+
+
+def test_request_menolak_field_tak_dikenal():
+    from main import IsolatedMessageRequest, MessageRequest
+
+    assert _rejects(MessageRequest, text="x", isolated=True)
+    assert _rejects(MessageRequest, text="x", strict_mcp=True)
+    assert IsolatedMessageRequest(text="x", started=True, append_prompt="p").started is True
+    for field in ("model", "effort", "tools", "cwd", "mcp_servers", "isolated"):
+        assert _rejects(IsolatedMessageRequest, text="x", **{field: "nilai"}), field
+
+
+def test_sesi_tak_bisa_berganti_mode():
+    import asyncio
+
+    import session_manager
+
+    class FakeClient:
+        async def disconnect(self):
+            pass
+
+    async def fake_new_client(**kwargs):
+        return FakeClient()
+
+    async def scenario():
+        original = session_manager.claude_client.new_client
+        session_manager.claude_client.new_client = fake_new_client
+        try:
+            manager = session_manager.SessionManager()
+            common = dict(started=False, model=None, effort=None, append_prompt=None)
+            await manager.get_or_create("sesi-1", isolated=True, **common)
+            try:
+                await manager.get_or_create("sesi-1", isolated=False, **common)
+            except session_manager.SessionModeConflict:
+                return True
+            return False
+        finally:
+            session_manager.claude_client.new_client = original
+
+    assert asyncio.run(scenario())
+
+
+def test_route_isolated_dan_409_saat_mode_berbeda():
+    from fastapi.testclient import TestClient
+
+    import main
+
+    captured = []
+
+    class FakeClient:
+        async def disconnect(self):
+            pass
+
+    async def fake_new_client(**kwargs):
+        captured.append(kwargs)
+        return FakeClient()
+
+    async def fake_run_turn(client, text):
+        return "jawaban", 0.0, {}
+
+    saved = (main.config.CLAUDE_CLI_PATH, main.claude_client.new_client, main.claude_client.run_turn)
+    main.config.CLAUDE_CLI_PATH = "claude"
+    main.claude_client.new_client = fake_new_client
+    main.claude_client.run_turn = fake_run_turn
+    try:
+        http = TestClient(main.app)
+        assert http.post("/v1/sessions/s-x/messages", json={"text": "x", "isolated": True}).status_code == 422
+        assert http.post("/v1/sessions/s-x/isolated-messages", json={"text": "x", "model": "opus"}).status_code == 422
+
+        ok = http.post("/v1/sessions/s-iso/isolated-messages", json={"text": "x", "append_prompt": "p"})
+        assert ok.status_code == 200 and ok.json()["reply"] == "jawaban"
+        assert captured[-1]["isolated"] is True
+        assert captured[-1]["mcp_servers"] is None and captured[-1]["tools"] is None
+
+        assert http.post("/v1/sessions/s-iso/messages", json={"text": "x"}).status_code == 409
+        assert "isolated" in http.get("/healthz").json()["features"]
+    finally:
+        main.config.CLAUDE_CLI_PATH, main.claude_client.new_client, main.claude_client.run_turn = saved
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            fn()
+            print(f"ok {name}")

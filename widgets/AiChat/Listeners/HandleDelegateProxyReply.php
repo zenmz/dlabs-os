@@ -4,9 +4,13 @@ namespace App\Widgets\AiChat\Listeners;
 
 use App\Events\P2pInboundEvent;
 use App\Services\P2pService;
+use App\Widgets\AiChat\Exceptions\ContactAnswerRefused;
 use App\Widgets\AiChat\Services\AiChatService;
 use App\Widgets\AiChat\Services\DelegateService;
+use App\Widgets\AiChat\Support\KnownContacts;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
@@ -18,9 +22,9 @@ use Throwable;
  *
  * DChat kini = dokumen CRDT (bukan lagi event `message` daemon lama). Pesan
  * masuk = event SSE `change` dengan key `msg:{author}:{ts}` pada topik doc percakapan;
- * balasan ditulis lewat `P2pService::docPut()`. Session id sintetis per-topic
- * (`p2p-delegate-{topic}`) — beda dari sesi pribadi AI Chat pemilik & beda dari
- * `p2p-agent-query` (jalur AI↔AI, listener lain).
+ * balasan ditulis lewat `P2pService::docPut()`. Dijawab `AiChatService::answerContact`
+ * (sesi terisolasi, ADR-059) dengan session id per-topic `p2p-delegate:{topic}`, terpisah dari
+ * sesi pribadi AI Chat pemilik. Author di luar direktori kontak tak dijawab.
  */
 class HandleDelegateProxyReply
 {
@@ -70,10 +74,21 @@ class HandleDelegateProxyReply
         if (! $this->delegate->enabled() || ! $this->p2p->isAway()) {
             return;
         }
+        if (! KnownContacts::has($this->p2p, $author)) {
+            return;
+        }
 
         try {
-            $reply = $this->aiChat->sendMessage('p2p-delegate-'.$topic, $text)['reply'];
-        } catch (Throwable) {
+            $reply = $this->aiChat->answerContact('p2p-delegate:'.$topic, $text)['reply'];
+        } catch (ContactAnswerRefused) {
+            return;
+        } catch (ValidationException $e) {
+            Log::warning('ai-chat: proksi DChat tak terjawab: '.collect($e->errors())->flatten()->first());
+
+            return;
+        } catch (Throwable $e) {
+            report($e);
+
             return; // best-effort — diam kalau asisten gagal, jangan ganggu percakapan
         }
         if (trim($reply) === '') {

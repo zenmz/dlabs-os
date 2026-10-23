@@ -11,12 +11,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 import auth
 import claude_client
 import config
-from session_manager import SessionManager
+from session_manager import SessionManager, SessionModeConflict
 
 sessions = SessionManager()
 
@@ -32,6 +32,9 @@ app = FastAPI(lifespan=lifespan)
 
 
 class MessageRequest(BaseModel):
+    # Field tak dikenal ditolak 422 supaya opsi keamanan yang salah eja tak diam-diam diabaikan.
+    model_config = ConfigDict(extra="forbid")
+
     text: str
     started: bool = False
     model: str | None = None
@@ -45,6 +48,14 @@ class MessageRequest(BaseModel):
     # Planner DCode supaya Claude bisa baca codebase project/worktree task lewat tool filesystem.
     cwd: str | None = None
     tools: list[str] | None = None
+
+
+class IsolatedMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    started: bool = False
+    append_prompt: str | None = None
 
 
 @app.exception_handler(HTTPException)
@@ -62,16 +73,16 @@ async def healthz() -> dict:
         # terbaca CLI dan daemon sedang bertahan pakai token .env.
         "auth": auth.mode(),
         "fallback_token_configured": auth.token_configured(),
+        "features": ["isolated"],
     }
 
 
 @app.post("/v1/sessions/{claude_session_id}/messages")
 async def send_message(claude_session_id: str, body: MessageRequest) -> dict:
-    if not config.CLAUDE_CLI_PATH:
-        raise HTTPException(status_code=503, detail="Binary claude CLI tidak ditemukan di aichatd.")
-
-    entry = await sessions.get_or_create(
+    return await _run(
         claude_session_id,
+        body.text,
+        isolated=False,
         started=body.started,
         model=body.model,
         effort=body.effort,
@@ -81,25 +92,46 @@ async def send_message(claude_session_id: str, body: MessageRequest) -> dict:
         tools=body.tools,
     )
 
+
+@app.post("/v1/sessions/{claude_session_id}/isolated-messages")
+async def send_isolated_message(claude_session_id: str, body: IsolatedMessageRequest) -> dict:
+    """Penjawab kontak P2P (ADR-059); yang dimatikan dirinci di claude_client.build_options."""
+    return await _run(
+        claude_session_id,
+        body.text,
+        isolated=True,
+        started=body.started,
+        model=None,
+        effort=None,
+        append_prompt=body.append_prompt,
+        mcp_servers=None,
+        cwd=None,
+        tools=None,
+    )
+
+
+async def _run(claude_session_id: str, text: str, *, isolated: bool, **opts) -> dict:
+    if not config.CLAUDE_CLI_PATH:
+        raise HTTPException(status_code=503, detail="Binary claude CLI tidak ditemukan di aichatd.")
+
+    started = opts.pop("started")
+    try:
+        entry = await sessions.get_or_create(claude_session_id, started=started, isolated=isolated, **opts)
+    except SessionModeConflict as exc:
+        raise HTTPException(status_code=409, detail="Sesi ini hidup dalam mode lain (isolated vs biasa).") from exc
+
     async with entry.lock:
+        if entry.isolated != isolated:
+            raise HTTPException(status_code=409, detail="Sesi ini hidup dalam mode lain (isolated vs biasa).")
         try:
-            reply, cost_usd, usage = await claude_client.run_turn(entry.client, body.text)
+            reply, cost_usd, usage = await claude_client.run_turn(entry.client, text)
         except claude_client.ClaudeTurnError as exc:
             # Gagal BACA kredensial (bukan kredensial salah) → coba sekali lagi dengan token
             # cadangan .env. Sengaja tidak menyerah diam-diam: sesi ini sudah punya transcript.
             if auth.is_credential_error(str(exc)) and auth.activate_fallback(str(exc)):
                 try:
-                    await sessions.reconnect_locked(
-                        entry,
-                        claude_session_id,
-                        model=body.model,
-                        effort=body.effort,
-                        append_prompt=body.append_prompt,
-                        mcp_servers=body.mcp_servers,
-                        cwd=body.cwd,
-                        tools=body.tools,
-                    )
-                    reply, cost_usd, usage = await claude_client.run_turn(entry.client, body.text)
+                    await sessions.reconnect_locked(entry, claude_session_id, isolated=isolated, **opts)
+                    reply, cost_usd, usage = await claude_client.run_turn(entry.client, text)
                 except claude_client.ClaudeTurnError as retry_exc:
                     raise HTTPException(status_code=422, detail=str(retry_exc)) from retry_exc
                 except Exception as retry_exc:

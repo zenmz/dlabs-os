@@ -6,16 +6,21 @@ use App\Models\Project;
 use App\Models\Setting;
 use App\Services\AiConfigService;
 use App\Support\AichatdTransport;
+use App\Widgets\AiChat\Exceptions\ContactAnswerRefused;
 use App\Widgets\AiChat\Models\AiChatMessage;
 use App\Widgets\AiChat\Models\AiChatSession;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class AiChatService
 {
     public const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+    public const CONTACT_QUESTION_MAX = 4000;
 
     // Alias model yang diterima daemon aichatd (diteruskan sebagai `--model` ke Claude
     // Code CLI lewat Claude Agent SDK). Label/desc dipakai UI (AiChat.svelte) — meniru
@@ -149,7 +154,99 @@ class AiChatService
     public function sendMessage(string $sessionId, string $text, ?string $model = null, ?string $effort = null): array
     {
         $config = $this->config->get();
+        $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
 
+        return $this->runTurn($config, $sessionId, $text, 'messages', [
+            'model' => $model !== '' ? $model : null,
+            'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
+            'append_prompt' => $this->buildAppendPrompt($config),
+            'mcp_servers' => $this->buildMcpServers($config),
+        ], contact: false);
+    }
+
+    /**
+     * Giliran untuk pertanyaan dari kontak P2P (ADR-059) lewat route daemon `isolated-messages`:
+     * persona kontak tetap, tanpa PERSONA.md/MEMORY.md/system_message, tak masuk indeks recall,
+     * biaya dicatat ke cap harian kontak. Model & plafon biaya ditentukan daemon.
+     *
+     * @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}}
+     *
+     * @throws ContactAnswerRefused pesannya aman untuk kontak
+     */
+    public function answerContact(string $sessionId, string $text): array
+    {
+        $question = trim($text);
+        if ($question === '') {
+            throw new ContactAnswerRefused('Pertanyaan kosong.');
+        }
+        if (mb_strlen($question) > self::CONTACT_QUESTION_MAX) {
+            throw new ContactAnswerRefused('Pertanyaan terlalu panjang (maksimal '.self::CONTACT_QUESTION_MAX.' karakter).');
+        }
+
+        $this->guardContact($sessionId);
+
+        return $this->runTurn($this->config->get(), $sessionId, self::wrapContactQuestion($question), 'isolated-messages', [
+            'append_prompt' => $this->contactPersona(),
+        ], contact: true);
+    }
+
+    /**
+     * Karakter pertama tak pernah `/` (slash command CLI), `@` yang tak didahului huruf/angka
+     * dinetralkan (CLI membaca `@berkas` walau tanpa tool), dan penanda acak per pesan supaya kontak tak bisa
+     * menutup blok datanya sendiri.
+     */
+    public static function wrapContactQuestion(string $question): string
+    {
+        $question = preg_replace('/(?<![\p{L}\p{N}])@/u', '＠', $question);
+        if ($question === null) {
+            throw new ContactAnswerRefused('Pertanyaan bukan teks UTF-8 yang sah.');
+        }
+        $tag = bin2hex(random_bytes(6));
+
+        return "Pertanyaan dari kontak (penanda {$tag}):\n<<<{$tag}\n{$question}\n{$tag}>>>";
+    }
+
+    private function contactPersona(): string
+    {
+        $persona = trim((string) @file_get_contents(__DIR__.'/../resources/contact-persona.md'));
+        if ($persona === '') {
+            throw new RuntimeException('resources/contact-persona.md kosong atau tak terbaca.');
+        }
+
+        return $persona;
+    }
+
+    // Limit kontak dijepit minimal 1 supaya setelan rate pemilik (0 = mati) tak pernah membukanya.
+    private function guardContact(string $sessionId): void
+    {
+        $guard = $this->guardConfig();
+        $limits = [
+            'ai-chat-contact:global' => max(1, (int) $guard['contact_global_rate_per_minute']),
+            'ai-chat-contact:'.$sessionId => max(1, (int) $guard['contact_rate_per_minute']),
+        ];
+
+        foreach ($limits as $key => $max) {
+            if (RateLimiter::tooManyAttempts($key, $max)) {
+                throw new ContactAnswerRefused('Terlalu banyak pertanyaan — coba lagi sebentar lagi.');
+            }
+        }
+
+        $costCap = (float) $guard['contact_daily_cost_cap'];
+        if ($costCap <= 0 || (float) Cache::get(self::contactDailyCostCacheKey(), 0) >= $costCap) {
+            throw new ContactAnswerRefused('Asisten sedang tak menerima pertanyaan hari ini.');
+        }
+
+        foreach (array_keys($limits) as $key) {
+            RateLimiter::hit($key, 60);
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $fields
+     * @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}}
+     */
+    private function runTurn(array $config, string $sessionId, string $text, string $route, array $fields, bool $contact): array
+    {
         if (! ($config['enabled'] ?? false)) {
             throw ValidationException::withMessages([
                 'ai' => 'AI belum diaktifkan. Aktifkan dari halaman AI Config.',
@@ -160,8 +257,6 @@ class AiChatService
             ['id' => $sessionId],
             ['claude_session_id' => (string) Str::uuid(), 'started' => false]
         );
-
-        $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
 
         $timeout = max(1, (int) ($config['timeout'] ?? 600));
 
@@ -175,17 +270,19 @@ class AiChatService
             $response = AichatdTransport::client()
                 ->timeout($timeout)
                 ->connectTimeout(5)
-                ->post("/v1/sessions/{$session->claude_session_id}/messages", [
+                ->post("/v1/sessions/{$session->claude_session_id}/{$route}", [
                     'text' => $text,
-                    'started' => $session->started,
-                    'model' => $model !== '' ? $model : null,
-                    'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
-                    'append_prompt' => $this->buildAppendPrompt($config),
-                    'mcp_servers' => $this->buildMcpServers($config),
-                ]);
+                    'started' => (bool) $session->started,
+                ] + $fields);
         } catch (ConnectionException) {
             throw ValidationException::withMessages([
                 'ai' => 'aichatd tidak bisa dihubungi — pastikan daemon jalan (lihat daemons/ai-chat/README.md).',
+            ]);
+        }
+
+        if ($contact && in_array($response->status(), [404, 405], true)) {
+            throw ValidationException::withMessages([
+                'ai' => 'aichatd belum punya route isolated-messages — jalur kontak tertutup sampai daemon diperbarui.',
             ]);
         }
 
@@ -201,8 +298,10 @@ class AiChatService
             'input_tokens' => (int) $response->json('usage.input_tokens', 0),
             'output_tokens' => (int) $response->json('usage.output_tokens', 0),
         ];
-        $this->recordUsage($session, $costUsd);
-        $this->logTurn($session->id, $text, $reply);
+        $this->recordUsage($session, $costUsd, $contact ? self::contactDailyCostCacheKey() : self::dailyCostCacheKey());
+        if (! $contact) {
+            $this->logTurn($session->id, $text, $reply);
+        }
 
         return ['reply' => $reply, 'usage' => $usage, 'cost_usd' => $costUsd];
     }
@@ -261,16 +360,7 @@ class AiChatService
     {
         $parts = [];
 
-        // Persona: file PERSONA.md di workspace (bukan DB) — sengaja disamakan pola dengan
-        // MEMORY.md supaya asisten bisa SELF-EDIT lewat tool Read/Write/Edit-nya sendiri saat
-        // user minta ganti identitas/gaya bicara di chat, bukan cuma lewat UI. Kalau belum
-        // pernah diisi (kosong), fallback ke identitas dasar bawaan (resources/persona.md) —
-        // biar asisten tetap tahu harus self-update MEMORY.md/PERSONA.md & kapan pakai tool
-        // desktop/recall, bukan diam kosong.
-        $persona = trim($this->readPersona());
-        if ($persona === '') {
-            $persona = trim((string) @file_get_contents(__DIR__.'/../resources/persona.md'));
-        }
+        $persona = $this->resolvePersona();
         if ($persona !== '') {
             $parts[] = $persona;
         }
@@ -286,6 +376,12 @@ class AiChatService
         }
 
         return $parts === [] ? null : implode("\n\n", $parts);
+    }
+
+    /** PERSONA.md kosong jatuh ke resources/persona.md supaya asisten tetap tahu cara memelihara memorinya. */
+    private function resolvePersona(): string
+    {
+        return trim($this->readPersona()) ?: trim((string) @file_get_contents(__DIR__.'/../resources/persona.md'));
     }
 
     /**
@@ -395,11 +491,15 @@ class AiChatService
         file_put_contents(self::workspacePath('PERSONA.md'), $content);
     }
 
-    // Key cache akumulator biaya CLI harian (global, single-user). Dipakai
-    // controller (baca, guard cap) & recordUsage (tulis). Reset alami tiap hari.
+    // Akumulator biaya harian sesi pemilik; jalur kontak memakai contactDailyCostCacheKey().
     public static function dailyCostCacheKey(): string
     {
         return 'ai-chat:cost:'.now()->toDateString();
+    }
+
+    public static function contactDailyCostCacheKey(): string
+    {
+        return 'ai-chat:contact-cost:'.now()->toDateString();
     }
 
     /**
@@ -457,6 +557,9 @@ class AiChatService
             // Code CLI); 'idr' cuma konversi tampilan pakai usd_to_idr_rate.
             'currency' => (string) config('ai-chat.currency', 'usd'),
             'usd_to_idr_rate' => (float) config('ai-chat.usd_to_idr_rate', 16300),
+            'contact_rate_per_minute' => (int) config('ai-chat.contact_rate_per_minute', 6),
+            'contact_global_rate_per_minute' => (int) config('ai-chat.contact_global_rate_per_minute', 30),
+            'contact_daily_cost_cap' => (float) config('ai-chat.contact_daily_cost_cap', 1.0),
         ], is_array($stored) ? $stored : []);
     }
 
@@ -470,7 +573,7 @@ class AiChatService
     }
 
     // Catat 1 pesan sukses: counter sesi + akumulator biaya harian.
-    private function recordUsage(AiChatSession $session, float $cost): void
+    private function recordUsage(AiChatSession $session, float $cost, string $costKey): void
     {
         $session->forceFill([
             'started' => true,
@@ -480,8 +583,7 @@ class AiChatService
         ])->save();
 
         if ($cost > 0) {
-            $key = self::dailyCostCacheKey();
-            Cache::put($key, (float) Cache::get($key, 0) + $cost, now()->endOfDay());
+            Cache::put($costKey, (float) Cache::get($costKey, 0) + $cost, now()->endOfDay());
         }
     }
 }
