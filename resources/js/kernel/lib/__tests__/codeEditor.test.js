@@ -1,10 +1,26 @@
-// node --test — pemetaan diagnostics diuji atas Text CodeMirror sungguhan, tokenizer atas StringStream sungguhan.
+// node --test — diagnostics atas Text CodeMirror sungguhan, tokenizer atas StringStream, completions atas CompletionContext sungguhan.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Text } from '@codemirror/state';
+import { EditorState, Text } from '@codemirror/state';
 import { StringStream } from '@codemirror/language';
+import { CompletionContext, insertBracket, pickedCompletion } from '@codemirror/autocomplete';
 
-import { dbmlStreamParser, mapDiagnostics, mermaidStreamParser, normalizeEol, positionOf } from '../codeEditor.js';
+import {
+    cleanText,
+    closerOverlap,
+    compileTrigger,
+    completionDebounce,
+    createCompletionSource,
+    createQueryRunner,
+    dbmlStreamParser,
+    mapDiagnostics,
+    matchTrigger,
+    mermaidStreamParser,
+    normalizeEol,
+    positionOf,
+    swallowingApply,
+    toCompletionOptions,
+} from '../codeEditor.js';
 
 const doc = Text.of(['Table users {', '  id int [pk]', '}', '']);
 
@@ -204,4 +220,238 @@ test('tokenizer: state berukuran tetap walau 200 rb baris `{` tak tertutup (stat
         assert.equal(kept.length, 2000);
     }
     assert.equal(stateGrowth(dbmlStreamParser, '{', 10).state.depth, 10);
+});
+
+const WIKI = /\[\[([^\]\n]*)$/;
+
+test('compileTrigger: regex selalu dibungkus berlabuh, flag g/y dibuang, string jadi awalan literal', () => {
+    assert.equal(compileTrigger(WIKI).source, `(?:${WIKI.source})$`);
+    const loose = compileTrigger(/@(\w*)/g);
+    assert.equal(loose.flags.includes('g'), false);
+    assert.equal(matchTrigger('a @b c', loose), null);
+    assert.deepEqual(matchTrigger('a @bo', loose), { from: 2, query: 'bo' });
+    const lit = compileTrigger('$.');
+    assert.deepEqual(matchTrigger('x $.na', lit), { from: 2, query: 'na' });
+    assert.equal(matchTrigger('x $.na b', lit), null);
+    assert.equal(compileTrigger(''), null);
+    assert.equal(compileTrigger(42), null);
+    assert.equal(matchTrigger('apa saja', null), null);
+});
+
+test('matchTrigger: grup 1 jadi query, tanpa grup seluruh cocokan, stabil dipanggil berulang', () => {
+    const re = compileTrigger(WIKI);
+    assert.deepEqual(matchTrigger('lihat [[Spe', re), { from: 6, query: 'Spe' });
+    assert.deepEqual(matchTrigger('[[', re), { from: 0, query: '' });
+    assert.equal(matchTrigger('[[Spec]] lalu', re), null);
+    assert.deepEqual(matchTrigger('lihat [[Spe', re), { from: 6, query: 'Spe' });
+    assert.deepEqual(matchTrigger('tag #ab', compileTrigger(/#\w+$/)), { from: 4, query: '#ab' });
+});
+
+test('matchTrigger: alternasi berlabuh di kedua cabang, query = grup pertama yang terisi, grup opsional', () => {
+    const alt = compileTrigger(/#(\w*)|@(\w*)$/);
+    assert.deepEqual(matchTrigger('a #tag', alt), { from: 2, query: 'tag' });
+    assert.deepEqual(matchTrigger('a @bu', alt), { from: 2, query: 'bu' });
+    assert.equal(matchTrigger('a #tag lalu', alt), null);
+    const opt = compileTrigger(/:(?:(\w+)\.)?(\w*)/);
+    assert.deepEqual(matchTrigger('x :mod.fn', opt), { from: 2, query: 'mod' });
+    assert.deepEqual(matchTrigger('x :fn', opt), { from: 2, query: 'fn' });
+    assert.deepEqual(matchTrigger('x :', opt), { from: 2, query: '' });
+});
+
+test('toCompletionOptions: label teks, insert jadi apply, kind disaring, item cacat dibuang', () => {
+    const out = toCompletionOptions([
+        { label: 'Spec A', detail: 'docs/a.md', insert: '[[Spec A]]', kind: 'text' },
+        { label: '<b>x</b>', insert: '', kind: 'bad"><img' },
+        { label: '' },
+        null,
+        'string',
+        { label: 7, detail: 0, insert: 9, kind: 'class property' },
+    ]);
+    const plain = out.map(({ apply, ...rest }) => (assert.equal(typeof apply, 'function'), rest));
+    assert.deepEqual(plain, [
+        { label: 'Spec A', detail: 'docs/a.md', type: 'text' },
+        { label: '<b>x</b>' },
+        { label: '7', detail: '0', type: 'class property' },
+    ]);
+    assert.equal('info' in out[0], false);
+    assert.equal(applied('<b>x</b>', out[1]), '<b>x</b>');
+    assert.equal(applied('9', out[2]), '9');
+    assert.deepEqual(toCompletionOptions(null), []);
+    assert.deepEqual(toCompletionOptions({ label: 'a' }), []);
+});
+
+test('toCompletionOptions: maks. 200 item, label/detail dipotong 200 karakter tanpa membelah surrogate, kontrol & bidi dibuang', () => {
+    const many = Array.from({ length: 250 }, (_, i) => ({ label: `n${i}` }));
+    assert.equal(toCompletionOptions(many).length, 200);
+    const [opt] = toCompletionOptions([{ label: 'a\u202Eb\u2066c\u0007d\ne', detail: 'x'.repeat(300) }]);
+    assert.equal(opt.label, 'abcde');
+    assert.equal(opt.detail.length, 200);
+    assert.equal(cleanText('x'.repeat(199) + '😀'), 'x'.repeat(199));
+    assert.equal(toCompletionOptions([{ label: '\u202E\u0000' }]).length, 0);
+});
+
+test('closerOverlap: hanya awalan berisi penutup yang juga akhiran insert', () => {
+    assert.equal(closerOverlap('[[Note]]', ']] tail'), 2);
+    assert.equal(closerOverlap('[[Note]]', '] tail'), 1);
+    assert.equal(closerOverlap('Note', ']] tail'), 0);
+    assert.equal(closerOverlap('f()', ')'), 1);
+    assert.equal(closerOverlap('[[Note]]', ' tail'), 0);
+    assert.equal(closerOverlap('a]]', 'x]]'), 0);
+});
+
+const headlessView = (state) => ({
+    state,
+    dispatch(spec) {
+        this.state = this.state.update(spec).state;
+        this.last = spec;
+    },
+});
+
+const applied = (doc, option, from = 0, to = doc.length, cursor = to) => {
+    const view = headlessView(EditorState.create({ doc, selection: { anchor: cursor } }));
+    option.apply(view, option, from, to);
+    return view.state.doc.toString();
+};
+
+test('swallowingApply: kasus [[n|]] tail menelan penutup otomatis, tanpa penutup tak menelan apa pun', () => {
+    let state = EditorState.create({ doc: 'lihat ', selection: { anchor: 6 } });
+    for (let i = 0; i < 2; i++) state = insertBracket(state, '[').state;
+    state = state.update({ changes: { from: state.selection.main.head, insert: 'n' }, selection: { anchor: state.selection.main.head + 1 } }).state;
+    state = state.update({ changes: { from: state.doc.length, insert: ' tail' } }).state;
+    assert.equal(state.doc.toString(), 'lihat [[n]] tail');
+    const cursor = state.selection.main.head;
+    const run = (insert, st) => {
+        const view = headlessView(st);
+        const completion = { label: 'Note A' };
+        swallowingApply(insert)(view, completion, 6, cursor);
+        assert.equal(view.last.annotations.value, completion);
+        assert.equal(view.last.annotations.type, pickedCompletion);
+        return view.state;
+    };
+    const full = run('[[Note A]]', state);
+    assert.equal(full.doc.toString(), 'lihat [[Note A]] tail');
+    assert.equal(full.selection.main.head, 'lihat [[Note A]]'.length);
+    assert.equal(run('Note B', state).doc.toString(), 'lihat Note B]] tail');
+    const manual = EditorState.create({ doc: 'lihat [[n tail', selection: { anchor: 9 } });
+    const view = headlessView(manual);
+    swallowingApply('[[Note A]]')(view, { label: 'Note A' }, 6, 9);
+    assert.equal(view.state.doc.toString(), 'lihat [[Note A]] tail');
+});
+
+test('completionDebounce: bawaan 120ms, negatif/NaN jatuh ke bawaan, dijepit 50–2000ms', () => {
+    assert.equal(completionDebounce({}), 120);
+    assert.equal(completionDebounce(null), 120);
+    assert.equal(completionDebounce({ debounceMs: 0 }), 50);
+    assert.equal(completionDebounce({ debounceMs: -5 }), 120);
+    assert.equal(completionDebounce({ debounceMs: 'x' }), 120);
+    assert.equal(completionDebounce({ debounceMs: 99999 }), 2000);
+});
+
+const deferred = () => {
+    let resolve;
+    const promise = new Promise((r) => (resolve = r));
+    return { promise, resolve };
+};
+
+test('createQueryRunner: kueri baru membatalkan yang lama, hasil basi jadi null', async () => {
+    const runner = createQueryRunner();
+    const signals = [];
+    const gates = [deferred(), deferred()];
+    const source = (q, { signal }) => {
+        signals.push(signal);
+        return gates[signals.length - 1].promise.then(() => [{ label: q }]);
+    };
+    const first = runner.run(source, 'a');
+    const second = runner.run(source, 'ab');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(signals[0].aborted, true);
+    gates[0].resolve();
+    gates[1].resolve();
+    assert.equal(await first, null);
+    assert.deepEqual(await second, [{ label: 'ab' }]);
+    assert.equal(signals[1].aborted, false);
+});
+
+test('createQueryRunner: debounce membuang kueri yang tersusul tanpa memanggil sumber', async () => {
+    const runner = createQueryRunner();
+    const calls = [];
+    const source = async (q) => (calls.push(q), [{ label: q }]);
+    const a = runner.run(source, 'a', { debounceMs: 20 });
+    const b = runner.run(source, 'ab', { debounceMs: 20 });
+    assert.equal(await a, null);
+    assert.deepEqual(await b, [{ label: 'ab' }]);
+    assert.deepEqual(calls, ['ab']);
+});
+
+test('createQueryRunner: galat sumber (sinkron/async) → null; sinyal luar batal menyelesaikan kueri meski sumber mengabaikan signal', async () => {
+    const runner = createQueryRunner();
+    assert.equal(await runner.run(() => { throw new Error('x'); }, 'q'), null);
+    assert.equal(await runner.run(async () => { throw new Error('x'); }, 'q'), null);
+    const outer = new AbortController();
+    let seen;
+    const pending = runner.run((q, { signal }) => ((seen = signal), new Promise(() => {})), 'q', { signal: outer.signal });
+    await new Promise((r) => setImmediate(r));
+    outer.abort();
+    assert.equal(seen.aborted, true);
+    assert.equal(await pending, null);
+});
+
+const contextAt = (text) => {
+    const state = EditorState.create({ doc: text, selection: { anchor: text.length } });
+    return new CompletionContext(state, text.length, false);
+};
+
+test('createCompletionSource: rentang mencakup teks pemicu, filter mati, apply = insert', async () => {
+    const queries = [];
+    const config = {
+        trigger: WIKI,
+        debounceMs: 0,
+        source: async (q) => (queries.push(q), [{ label: 'Spec A', detail: 'a', insert: '[[Spec A]]' }]),
+    };
+    const source = createCompletionSource(() => config);
+    const text = 'baris satu\nlihat [[Sp';
+    const result = await source(contextAt(text));
+    assert.deepEqual(queries, ['Sp']);
+    assert.equal(result.from, text.indexOf('[['));
+    assert.equal(result.to, text.length);
+    assert.equal(result.filter, false);
+    assert.equal(result.options.length, 1);
+    assert.equal(result.options[0].label, 'Spec A');
+    assert.equal(result.options[0].detail, 'a');
+    assert.equal(applied(text, result.options[0], result.from, result.to), 'baris satu\nlihat [[Spec A]]');
+    assert.equal(await source(contextAt('tanpa pemicu')), null);
+    assert.equal(queries.length, 1);
+});
+
+test('createCompletionSource: konfigurasi dibaca ulang tiap kueri; null/kosong/galat tak menghasilkan saran', async () => {
+    let config = { trigger: '@', debounceMs: 0, source: async (q) => [{ label: `u-${q}` }] };
+    const source = createCompletionSource(() => config);
+    assert.equal((await source(contextAt('hai @bu'))).options[0].label, 'u-bu');
+    config = { trigger: '#', debounceMs: 0, source: async (q) => [{ label: `t-${q}` }] };
+    assert.equal(await source(contextAt('hai @bu')), null);
+    assert.equal((await source(contextAt('hai #x'))).options[0].label, 't-x');
+    config = { trigger: '#', debounceMs: 0, source: async () => [] };
+    assert.equal(await source(contextAt('#x')), null);
+    config = { trigger: '#', debounceMs: 0, source: async () => { throw new Error('jaringan'); } };
+    assert.equal(await source(contextAt('#x')), null);
+    config = null;
+    assert.equal(await source(contextAt('#x')), null);
+});
+
+test('createCompletionSource: kueri yang tersusul kueri baru berakhir null', async () => {
+    const gate = deferred();
+    let calls = 0;
+    const config = {
+        trigger: WIKI,
+        debounceMs: 0,
+        source: (q) => (++calls === 1 ? gate.promise.then(() => [{ label: 'basi' }]) : Promise.resolve([{ label: q }])),
+    };
+    const source = createCompletionSource(() => config);
+    const old = source(contextAt('[[a'));
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(calls, 1);
+    const fresh = await source(contextAt('[[ab'));
+    gate.resolve();
+    assert.equal(await old, null);
+    assert.equal(fresh.options[0].label, 'ab');
 });

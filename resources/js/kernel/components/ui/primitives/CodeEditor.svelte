@@ -2,8 +2,8 @@
   CodeEditor — editor kode dengan syntax-highlight, di atas CodeMirror 6. Tema
   di-override ke token --dlabsos-* (theme-aware). `language`: php|javascript|json|yaml|
   markdown|mermaid|dbml (selain itu polos). bind:value dua-arah; `readonly`/`readOnly`;
-  `diagnostics` = garis bawah + marker gutter + tooltip; `revealLine(line, column?)`
-  lewat bind:this. Untuk tampil-saja ringan tanpa CodeMirror pakai <CodeBlock>. @dlabsos/ui.
+  `diagnostics` = garis bawah + marker gutter + tooltip; `completions` = saran async
+  berpemicu; `revealLine`/`insertText`/`getSelection` lewat bind:this. Untuk tampil-saja ringan tanpa CodeMirror pakai <CodeBlock>. @dlabsos/ui.
 -->
 <script context="module">
     const ALIASES = { js: 'javascript', yml: 'yaml', md: 'markdown', mmd: 'mermaid' };
@@ -109,6 +109,20 @@
             };
         });
 
+    const completionTheme = (EditorView) =>
+        EditorView.theme({
+            '.cm-tooltip.cm-tooltip-autocomplete': {
+                backgroundColor: 'var(--dlabsos-surface-strong)',
+                color: 'var(--dlabsos-text)',
+                border: '1px solid var(--dlabsos-panel-border)',
+                borderRadius: 'var(--dlabsos-radius-sm)',
+                overflow: 'hidden',
+            },
+            '.cm-tooltip.cm-tooltip-autocomplete > ul': { fontFamily: 'var(--font-mono)', maxHeight: '16rem' },
+            '.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'color-mix(in srgb, var(--dlabsos-blue) 22%, transparent)', color: 'var(--dlabsos-text)' },
+            '.cm-completionDetail': { color: 'inherit', opacity: '0.7', marginLeft: '0.75em' },
+        });
+
     async function languageExtension(l) {
         const key = normalize(l);
         if (!SUPPORT[key]) return [];
@@ -130,6 +144,8 @@
     export let diagnostics = null;
     export let ariaLabel = '';
     export let fill = false;
+    /** @type {{trigger: RegExp|string, source: (query: string, opts: {signal: AbortSignal}) => Promise<Array<{label: string, detail?: string, insert?: string, kind?: string}>>, debounceMs?: number} | null} */
+    export let completions = null;
 
     const dispatch = createEventDispatcher();
     let el;
@@ -145,7 +161,11 @@
     let langSeq = 0;
     let diagSeq = 0;
     let pendingReveal = null;
+    let pendingInserts = [];
     let applied;
+    let completionOn = false;
+    let completionRunner = null;
+    let completionExt = null;
 
     $: effectiveReadOnly = readOnly ?? readonly;
     $: label = ariaLabel || $t('codeEditor.label');
@@ -154,7 +174,7 @@
     const attrExt = (text) => (text ? cm.EditorView.contentAttributes.of({ 'aria-label': text }) : []);
 
     onMount(async () => {
-        const [{ EditorView, basicSetup }, { EditorState, Compartment }, pure, initialLang] = await Promise.all([
+        const [{ EditorView, basicSetup }, { EditorState, EditorSelection, Compartment }, pure, initialLang] = await Promise.all([
             import('codemirror'),
             import('@codemirror/state'),
             pureLib(),
@@ -162,9 +182,14 @@
         ]);
         if (destroyed) return;
 
-        cm = { EditorView, EditorState };
+        cm = { EditorView, EditorState, EditorSelection };
         lib = pure;
-        comps = { lang: new Compartment(), ro: new Compartment(), wrap: new Compartment(), attr: new Compartment(), lint: new Compartment() };
+        comps = { lang: new Compartment(), ro: new Compartment(), wrap: new Compartment(), attr: new Compartment(), lint: new Compartment(), complete: new Compartment() };
+        // Sumber dibaca dari prop terkini tiap kueri; dipasang lewat languageData agar menyatu dengan autocompletion() milik basicSetup.
+        completionRunner = pure.createQueryRunner();
+        const completionSource = pure.createCompletionSource(() => completions, completionRunner);
+        completionExt = [EditorState.languageData.of(() => [{ autocomplete: completionSource }]), completionTheme(EditorView)];
+        completionOn = isCompletionConfig(completions);
 
         // Tema CodeMirror pakai var() token kita → ikut light/dark tanpa tema CM terpisah.
         const theme = EditorView.theme({
@@ -188,6 +213,7 @@
                     comps.wrap.of(wrapExt(lineWrapping)),
                     comps.attr.of(attrExt(label)),
                     comps.lint.of([]),
+                    comps.complete.of(completionOn ? completionExt : []),
                     theme,
                     EditorView.updateListener.of((u) => {
                         if (u.docChanged) {
@@ -199,6 +225,9 @@
             }),
         });
 
+        const queued = pendingInserts;
+        pendingInserts = [];
+        queued.forEach((args) => insertText(...args));
         if (pendingReveal) {
             revealLine(...pendingReveal);
             pendingReveal = null;
@@ -206,8 +235,48 @@
     });
     onDestroy(() => {
         destroyed = true;
+        completionRunner?.cancel();
         view?.destroy();
+        view = null;
     });
+
+    function isCompletionConfig(c) {
+        return !!c && typeof c === 'object' && typeof c.source === 'function' && (c.trigger instanceof RegExp || (typeof c.trigger === 'string' && c.trigger !== ''));
+    }
+
+    /** Menyisipkan teks di kursor (menggantikan seleksi aktif), lalu memfokus editor; `select: true` menyeleksi teks sisipan. Dipanggil lewat bind:this; sebelum editor siap diantrekan. */
+    export function insertText(text, { select = false } = {}) {
+        if (!view) {
+            pendingInserts.push([text, { select }]);
+            return;
+        }
+        if (effectiveReadOnly) return;
+        const insert = lib.normalizeEol(text);
+        const { EditorSelection } = cm;
+        view.dispatch(
+            view.state.changeByRange((range) => ({
+                changes: { from: range.from, to: range.to, insert },
+                range: select ? EditorSelection.range(range.from, range.from + insert.length) : EditorSelection.cursor(range.from + insert.length),
+            })),
+            { scrollIntoView: true, userEvent: 'input' },
+        );
+        view.focus();
+    }
+
+    /** Seleksi utama `{from, to, text}` (offset dokumen UTF-16, akhir baris `\n`); null sebelum editor siap. */
+    export function getSelection() {
+        if (!view) return null;
+        const { from, to } = view.state.selection.main;
+        return { from, to, text: view.state.sliceDoc(from, to) };
+    }
+
+    function setCompletions(c) {
+        const on = isCompletionConfig(c);
+        if (on === completionOn) return;
+        completionOn = on;
+        if (!on) completionRunner.cancel();
+        view.dispatch({ effects: comps.complete.reconfigure(on ? completionExt : []) });
+    }
 
     /** Menaruh kursor di baris (dan kolom) 1-based, menggulirnya ke tengah, lalu memfokus editor; dipanggil lewat bind:this. */
     export function revealLine(line, column) {
@@ -267,6 +336,8 @@
     $: if (view) view.dispatch({ effects: comps.attr.reconfigure(attrExt(label)) });
     // Diagnostics dipetakan ke dokumen saat ini lewat efek state, jadi kursor, seleksi, dan riwayat undo tak tersentuh.
     $: if (view) applyDiagnostics(diagnostics);
+    // Hanya peralihan ada/tidaknya completions yang me-reconfigure; isi objek baru cukup dibaca sumber pada kueri berikutnya.
+    $: if (view) setCompletions(completions);
 </script>
 
 <div class="dlabsos-codemirror" class:fill bind:this={el}></div>

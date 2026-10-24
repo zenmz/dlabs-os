@@ -1,5 +1,6 @@
-// Bagian murni CodeEditor: pemetaan diagnostics dan tokenizer stream mermaid/dbml; hanya bergantung pada @codemirror/state agar bisa diuji di node --test.
+// Bagian murni CodeEditor: pemetaan diagnostics, tokenizer stream mermaid/dbml, dan sumber completions; tanpa DOM agar bisa diuji di node --test.
 import { findClusterBreak } from '@codemirror/state';
+import { insertCompletionText, pickedCompletion } from '@codemirror/autocomplete';
 
 export const SEVERITIES = Object.freeze(['error', 'warning', 'info']);
 
@@ -268,3 +269,171 @@ export const dbmlStreamParser = Object.freeze({
     },
     languageData: { commentTokens: { line: '//', block: { open: '/*', close: '*/' } } },
 });
+
+const TRIGGER_LOOKBACK = 500;
+const DEFAULT_DEBOUNCE_MS = 120;
+const MIN_DEBOUNCE_MS = 50;
+const MAX_DEBOUNCE_MS = 2000;
+const MAX_OPTIONS = 200;
+const MAX_TEXT = 200;
+
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Pemicu completions → RegExp yang berlabuh di akhir teks sebelum kursor; null bila tak valid.
+ * RegExp selalu dibungkus `(?:…)$` agar alternasi ikut berlabuh. String = awalan literal, query = karakter non-spasi sesudahnya.
+ */
+export function compileTrigger(trigger) {
+    if (trigger instanceof RegExp) {
+        // Flag g/y membuat exec() bergantung pada lastIndex sisa panggilan sebelumnya.
+        const flags = trigger.flags.replace(/[gy]/g, '');
+        return new RegExp(`(?:${trigger.source})$`, flags);
+    }
+    if (typeof trigger === 'string' && trigger !== '') return new RegExp(`${escapeRegExp(trigger)}(\\S*)$`);
+    return null;
+}
+
+/** Cocokkan pemicu pada teks sebelum kursor → `{ from, query }` (from = indeks awal teks pemicu; query = grup pertama yang terisi, atau seluruh cocokan). */
+export function matchTrigger(before, re) {
+    if (!re) return null;
+    const m = re.exec(String(before ?? ''));
+    if (!m) return null;
+    return { from: m.index, query: m.slice(1).find((g) => g !== undefined) ?? m[0] };
+}
+
+const kindClass = (kind) =>
+    String(kind ?? '')
+        .split(/\s+/)
+        .filter((k) => /^[A-Za-z][\w-]*$/.test(k))
+        .join(' ');
+
+// Karakter kontrol dan penimpa arah bidi dibuang agar label tak bisa menyamarkan urutan teks yang tampil.
+const UNSAFE_TEXT = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu;
+
+export function cleanText(value) {
+    const text = String(value ?? '').replace(UNSAFE_TEXT, '');
+    if (text.length <= MAX_TEXT) return text;
+    const cut = text.slice(0, MAX_TEXT);
+    return isHigh(cut.charCodeAt(cut.length - 1)) ? cut.slice(0, -1) : cut;
+}
+
+const CLOSERS = /^[)\]}>"'`]+$/;
+
+/** Panjang penutup sesudah kursor yang ikut ditelan: awalan terpanjang `after` yang hanya berisi penutup dan menjadi akhiran `insert`. */
+export function closerOverlap(insert, after) {
+    for (let n = Math.min(after.length, insert.length); n > 0; n--) {
+        const s = after.slice(0, n);
+        if (CLOSERS.test(s) && insert.endsWith(s)) return n;
+    }
+    return 0;
+}
+
+/** `apply` yang menelan penutup otomatis (closeBrackets) sesudah kursor bila `insert` sudah memuat penutup yang sama. */
+export function swallowingApply(insert) {
+    return (view, completion, from, to) => {
+        const k = closerOverlap(insert, view.state.sliceDoc(to, to + insert.length));
+        view.dispatch({ ...insertCompletionText(view.state, insert, from, to + k), annotations: pickedCompletion.of(completion) });
+    };
+}
+
+/**
+ * Hasil sumber `[{label, detail?, insert, kind?}]` → opsi CodeMirror `{label, detail?, apply, type?}` (maks. 200 item).
+ * Item tanpa label dibuang; `insert` kosong jatuh ke label; `kind` disaring jadi nama kelas aman karena dipakai di `cm-completionIcon-*`.
+ */
+export function toCompletionOptions(items) {
+    if (!Array.isArray(items)) return [];
+    const out = [];
+    for (const item of items) {
+        if (out.length >= MAX_OPTIONS) break;
+        if (!item || typeof item !== 'object') continue;
+        const label = item.label == null ? '' : cleanText(item.label);
+        if (!label) continue;
+        const insert = item.insert == null || item.insert === '' ? label : String(item.insert);
+        const option = { label, apply: swallowingApply(insert) };
+        const detail = item.detail == null ? '' : cleanText(item.detail);
+        if (detail) option.detail = detail;
+        const type = kindClass(item.kind);
+        if (type) option.type = type;
+        out.push(option);
+    }
+    return out;
+}
+
+export function completionDebounce(config) {
+    const n = Number(config?.debounceMs);
+    return Number.isFinite(n) && n >= 0 ? clamp(n, MIN_DEBOUNCE_MS, MAX_DEBOUNCE_MS) : DEFAULT_DEBOUNCE_MS;
+}
+
+function wait(ms, signal) {
+    return new Promise((resolve) => {
+        if (signal.aborted) return resolve();
+        const id = setTimeout(done, ms);
+        function done() {
+            clearTimeout(id);
+            signal.removeEventListener('abort', done);
+            resolve();
+        }
+        signal.addEventListener('abort', done);
+    });
+}
+
+/**
+ * Pelari kueri "hanya yang terbaru": tiap `run` membatalkan kueri sebelumnya lewat AbortController.
+ * Hasil `null` = basi, dibatalkan, atau sumber gagal; galat sumber ditelan agar editor tetap hidup.
+ */
+export function createQueryRunner() {
+    let active = null;
+    const cancel = () => {
+        active?.abort();
+        active = null;
+    };
+    async function run(source, query, { debounceMs = 0, signal } = {}) {
+        cancel();
+        const controller = new AbortController();
+        active = controller;
+        const abort = () => controller.abort();
+        if (signal?.aborted) abort();
+        signal?.addEventListener('abort', abort);
+        try {
+            if (debounceMs > 0) await wait(debounceMs, controller.signal);
+            if (controller.signal.aborted) return null;
+            // Sumber yang mengabaikan signal tak boleh menahan kueri; pembatalan langsung menyelesaikan dengan null.
+            const aborted = new Promise((resolve) => controller.signal.addEventListener('abort', () => resolve(null), { once: true }));
+            const items = await Promise.race([source(query, { signal: controller.signal }), aborted]);
+            return controller.signal.aborted ? null : items;
+        } catch {
+            return null;
+        } finally {
+            signal?.removeEventListener('abort', abort);
+            if (active === controller) active = null;
+        }
+    }
+    return { run, cancel };
+}
+
+/**
+ * CompletionSource CodeMirror di atas konfigurasi `completions` yang dibaca ulang tiap kueri, jadi prop baru tak perlu reconfigure.
+ * `filter: false` karena rentang mencakup teks pemicu; penyaringan & urutan jadi tanggung jawab `source`.
+ */
+export function createCompletionSource(getConfig, runner = createQueryRunner()) {
+    let compiled = { trigger: undefined, re: null };
+    return async (context) => {
+        const config = getConfig();
+        if (!config || typeof config !== 'object' || typeof config.source !== 'function') return null;
+        if (compiled.trigger !== config.trigger) compiled = { trigger: config.trigger, re: compileTrigger(config.trigger) };
+        const line = context.state.doc.lineAt(context.pos);
+        const start = Math.max(line.from, context.pos - TRIGGER_LOOKBACK);
+        const hit = matchTrigger(context.state.sliceDoc(start, context.pos), compiled.re);
+        if (!hit) {
+            runner.cancel();
+            return null;
+        }
+        const stale = new AbortController();
+        context.addEventListener?.('abort', () => stale.abort(), { onDocChange: true });
+        const items = await runner.run(config.source, hit.query, { debounceMs: completionDebounce(config), signal: stale.signal });
+        if (items === null || context.aborted) return null;
+        const options = toCompletionOptions(items);
+        if (!options.length) return null;
+        return { from: start + hit.from, to: context.pos, options, filter: false };
+    };
+}
