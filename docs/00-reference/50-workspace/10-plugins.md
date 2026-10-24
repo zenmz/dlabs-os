@@ -87,7 +87,15 @@ Aturan memasang:
   lolos, jadi menandai terbaca, menstempel, `git fetch`, atau memanggil layanan berbiaya
   harus lewat POST/PUT.
 - **Rute ber-token (agent, daemon, MCP) di grup terpisah tanpa penjaga.** Daemon tak mengirim
-  `Origin`; tokennya gerbangnya (pola `mcp.token`).
+  `Origin`; tokennya gerbangnya (pola `mcp.token`). Gerbang itu wajib berupa middleware milik
+  paket/inti yang nama kelasnya berakhiran `Token` (mis. `VerifyAgentToken`), dipasang langsung
+  atau lewat alias.
+
+`tests/Feature/Http/BrowserOriginCoverageTest.php` memeriksa **setiap** rute `api/*` yang
+terdaftar — inti maupun paket yang sedang terpasang — dan menggagalkan rute tanpa
+`browser.origin`. Satu-satunya pengecualian adalah rute yang membawa middleware berakhiran
+`Token` di luar namespace `Illuminate\` (jadi `VerifyCsrfToken` bawaan framework tak
+membebaskan). Rute token dengan gerbang bernama lain dianggap rute browser yang lupa dijaga.
 
 Alias `browser.origin` ada sejak `kernel_version` 1.3.0 (`config/workspace.php`). Paket yang
 memakainya menyatakan `compat.min_kernel: "1.3.0"`: di kernel lama aliasnya tak dikenal dan

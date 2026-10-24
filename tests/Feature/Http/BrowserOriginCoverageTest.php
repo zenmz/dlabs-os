@@ -3,11 +3,13 @@
 namespace Tests\Feature\Http;
 
 use App\Models\Setting;
-use App\Support\ProtectedPackage;
+use Closure;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Route as RouteDefinition;
 use Illuminate\Support\Facades\Route;
-use ReflectionClass;
 use Tests\TestCase;
 
 class BrowserOriginCoverageTest extends TestCase
@@ -16,48 +18,84 @@ class BrowserOriginCoverageTest extends TestCase
 
     private const HOST = 'server.test:5758';
 
-    private function ownedByCoreOrBuiltIn(RouteDefinition $route): bool
+    /** @return array{checked: int, missing: list<string>, tokenRoutes: list<string>} */
+    private function auditApiRoutes(): array
     {
-        $controller = $route->getControllerClass();
-
-        if ($controller === null || ! class_exists($controller)) {
-            return false;
-        }
-
-        $file = (string) (new ReflectionClass($controller))->getFileName();
-
-        foreach (['plugins', 'widgets'] as $kind) {
-            $root = base_path($kind).DIRECTORY_SEPARATOR;
-
-            if (str_starts_with($file, $root)) {
-                $folder = strtok(substr($file, strlen($root)), '/\\');
-
-                return ProtectedPackage::fromManifestPath($root.$folder.'/manifest.json');
-            }
-        }
-
-        return str_starts_with($file, app_path().DIRECTORY_SEPARATOR);
-    }
-
-    public function test_setiap_rute_api_inti_dan_paket_bawaan_memasang_penjaga_asal(): void
-    {
-        $missing = [];
         $checked = 0;
+        $missing = [];
+        $tokenRoutes = [];
 
         foreach (Route::getRoutes() as $route) {
-            if (! str_starts_with($route->uri(), 'api/') || ! $this->ownedByCoreOrBuiltIn($route)) {
+            if (! str_starts_with($route->uri(), 'api/')) {
+                continue;
+            }
+
+            $label = implode('|', $route->methods()).' '.$route->uri();
+
+            if ($this->guardedByToken($route)) {
+                $tokenRoutes[] = $label;
+
                 continue;
             }
 
             $checked++;
 
             if (! in_array('browser.origin', $route->gatherMiddleware(), true)) {
-                $missing[] = implode('|', $route->methods()).' '.$route->uri();
+                $missing[] = $label;
             }
         }
 
-        $this->assertGreaterThan(0, $checked);
-        $this->assertSame([], $missing, 'Rute browser tanpa `browser.origin` (ADR-125): pasang di grup prefix-nya.');
+        return ['checked' => $checked, 'missing' => $missing, 'tokenRoutes' => $tokenRoutes];
+    }
+
+    // Kontrak rute non-browser (10-plugins.md): gerbangnya middleware token milik pemanggil, dikenali dari nama kelas berakhiran `Token` di luar framework.
+    private function guardedByToken(RouteDefinition $route): bool
+    {
+        $aliases = app(HttpKernel::class)->getMiddlewareAliases() + app('router')->getMiddleware();
+
+        foreach ($route->gatherMiddleware() as $middleware) {
+            if (! is_string($middleware)) {
+                continue;
+            }
+
+            $name = strtok($middleware, ':');
+            $class = $aliases[$name] ?? $name;
+
+            if (is_string($class) && class_exists($class) && ! str_starts_with($class, 'Illuminate\\')
+                && str_ends_with(class_basename($class), 'Token')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function test_setiap_rute_api_terdaftar_memasang_penjaga_asal_kecuali_rute_token(): void
+    {
+        $audit = $this->auditApiRoutes();
+
+        $this->assertGreaterThan(0, $audit['checked']);
+        $this->assertSame([], $audit['missing'], 'Rute api/* tanpa `browser.origin` (ADR-125): pasang di grup prefix-nya, '
+            .'atau bila dipanggil daemon/agent, lindungi dengan middleware token (kelas berakhiran `Token`).');
+    }
+
+    public function test_pengecualian_hanya_untuk_middleware_token_di_luar_framework(): void
+    {
+        Route::middleware(ProbeAgentToken::class)->get('api/__probe/token', fn () => 'ok');
+        Route::middleware('mcp.token')->get('api/__probe/alias-token', fn () => 'ok');
+        Route::middleware(VerifyCsrfToken::class)->get('api/__probe/csrf', fn () => 'ok');
+        Route::middleware('throttle:8,1')->get('api/__probe/bare', fn () => 'ok');
+        Route::middleware('browser.origin')->get('api/__probe/guarded', fn () => 'ok');
+        app('router')->getRoutes()->refreshNameLookups();
+
+        $audit = $this->auditApiRoutes();
+
+        $this->assertContains('GET|HEAD api/__probe/token', $audit['tokenRoutes']);
+        $this->assertContains('GET|HEAD api/__probe/alias-token', $audit['tokenRoutes']);
+        $this->assertContains('GET|HEAD api/__probe/csrf', $audit['missing']);
+        $this->assertContains('GET|HEAD api/__probe/bare', $audit['missing']);
+        $this->assertNotContains('GET|HEAD api/__probe/guarded', $audit['missing']);
+        $this->assertNotContains('GET|HEAD api/__probe/guarded', $audit['tokenRoutes']);
     }
 
     public function test_form_lintas_situs_ke_rute_inti_ditolak_sebelum_handler(): void
@@ -100,5 +138,13 @@ class BrowserOriginCoverageTest extends TestCase
         ]);
 
         $this->assertFalse($simple->headers->has('Access-Control-Allow-Origin'));
+    }
+}
+
+class ProbeAgentToken
+{
+    public function handle(Request $request, Closure $next): mixed
+    {
+        return $next($request);
     }
 }
