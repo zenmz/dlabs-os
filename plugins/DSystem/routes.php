@@ -3,7 +3,7 @@
 use App\Plugins\DSystem\Http\Controllers\DSystemController;
 use Illuminate\Support\Facades\Route;
 
-Route::prefix('api/plugins/dsystem')->name('api.plugins.dsystem.')->group(function () {
+Route::prefix('api/plugins/dsystem')->name('api.plugins.dsystem.')->middleware('browser.origin')->group(function () {
     Route::get('/items', [DSystemController::class, 'items'])->name('items');
     Route::post('/install', [DSystemController::class, 'install'])->name('install');
     Route::post('/uninstall', [DSystemController::class, 'uninstall'])->name('uninstall');

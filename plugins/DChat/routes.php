@@ -2,14 +2,13 @@
 
 use App\Plugins\DChat\Http\Controllers\NodeController;
 use App\Plugins\DChat\Http\Controllers\PackageTransferController;
-use App\Plugins\DChat\Http\Middleware\VerifyBrowserOrigin;
 use Illuminate\Support\Facades\Route;
 
 // Tak ada route-model binding di sini (kiriman dialamati `job_id` ULID dan node
 // `endpoint_id` 64-hex, bukan id lokal), jadi SubstituteBindings tak diperlukan —
 // beda dari DWebEnv/DCode.
 Route::prefix('api/plugins/dchat')->name('api.plugins.dchat.')
-    ->middleware([VerifyBrowserOrigin::class])
+    ->middleware('browser.origin')
     ->group(function () {
         // Identitas mesin ini.
         Route::get('/self', [NodeController::class, 'self'])->name('self.show');

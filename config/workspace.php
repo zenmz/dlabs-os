@@ -18,10 +18,7 @@ return [
     |
     */
 
-    // 1.2.0: satu folder per paket — isi .zip kini datar di akar (bukan
-    // backend/{Nama} + frontend/), dan source daemon bersarang di daemon/{slug}.
-    // Kernel 1.2.0 masih membaca bentuk lama, tapi kernel LAMA tak bisa membaca
-    // bentuk baru — karena itu tiap paket di repo ini berkompat.min_kernel 1.2.0.
-    'kernel_version' => env('KERNEL_VERSION', '1.2.0'),
+    // Kernel di bawah 1.3.0 tak mengenal alias `browser.origin` (ADR-125), jadi paket yang memakainya gagal dimuat di sana.
+    'kernel_version' => env('KERNEL_VERSION', '1.3.0'),
 
 ];

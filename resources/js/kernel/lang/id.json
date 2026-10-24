@@ -1,6 +1,8 @@
 {
     "apiError.generic": "Terjadi kesalahan. Silakan coba lagi.",
     "desktop.locale_unsupported": "Locale \"{locale}\" belum didukung.",
+    "http.cross_site_rejected": "Permintaan lintas-situs ditolak.",
+    "http.request_marker_required": "Permintaan ditolak: kirim Content-Type: application/json atau header X-DLabsOS-Request.",
 
     "welcomeWizard.step1.title": "Siapa namamu?",
     "welcomeWizard.step1.desc": "Dipakai di layar kunci & sapaan desktop.",

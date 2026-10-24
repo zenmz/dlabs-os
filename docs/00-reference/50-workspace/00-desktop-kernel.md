@@ -245,29 +245,35 @@ ctx.ui.toast({ message: 'Deploy gagal', variant: 'danger', title: 'Error', durat
 
 ## Kegagalan simpan/muat & CSRF (`lib/log.js`)
 
-**Curl tanpa header bukan bukti bug CSRF.** `PreventRequestForgery` (Laravel 13,
-`bootstrap/app.php`) meloloskan write request yang membawa header
-`Sec-Fetch-Site: same-origin` — header yang dikirim **setiap browser** pada
-`fetch()` same-origin, terlepas dari apakah URI-nya ada di daftar `except`. Jadi:
+**Curl tanpa header bukan bukti bug CSRF — tapi `Sec-Fetch-Site` juga bukan jaminan.**
+`PreventRequestForgery` (Laravel 13, `bootstrap/app.php`) meloloskan write request
+yang membawa `Sec-Fetch-Site: same-origin`, terlepas dari daftar `except`. Browser
+hanya mengirim header Fetch Metadata itu ke origin *potentially trustworthy*:
+`https://…`, `http://localhost`, `http://127.0.0.1`. Panel yang dibuka lewat
+`http://server.test:5758` atau `http://{IP LAN}:5758` **tidak** menerimanya, jadi di
+sana rute grup `web` yang tak ada di `except` menuntut token CSRF, dan `fetch` polos
+tanpa `X-CSRF-TOKEN`/`X-XSRF-TOKEN` berakhir 419.
 
 ```bash
-# curl polos → 419 (TokenMismatchException). WAJAR, bukan bug.
+# curl polos → 419 (TokenMismatchException), sama seperti browser di http://server.test.
 curl -X PUT localhost:5758/api/widget-layout -d '{"layout":{}}'
 
-# baru pembanding yang valid — beginilah browser sungguhan menembak:
+# beginilah browser menembak dari origin trustworthy (localhost/https):
 curl -X PUT localhost:5758/api/widget-layout -H 'Sec-Fetch-Site: same-origin' -d '{"layout":{}}'
 ```
 
-Konsekuensinya daftar `except` di `bootstrap/app.php` sebagian besar sudah
-redundan untuk klien browser — ia dipertahankan sebagai register keputusan
-(dan jaring untuk klien non-browser/non-`fetch`, mis. `curl`/skrip/MCP tool
-langsung ke Laravel), bukan satu-satunya yang membuat endpoint kernel jalan.
+Karena itu daftar `except` di `bootstrap/app.php` **tidak** redundan: tanpanya
+rute kernel yang dipanggil `fetch` tanpa token gagal di origin HTTP non-localhost.
+Pengganti CSRF untuk rute-rute itu adalah penjaga asal `browser.origin`
+(ADR-125) yang terpasang di seluruh grup `api` `routes/desktop.php`; ia membaca
+`Origin` bila `Sec-Fetch-Site` absen.
 
 Diperparah: `PreventRequestForgery::runningUnitTests()` mengorsletkan CSRF
 total saat `RefreshDatabase`/Pest jalan — **suite hijau bukan bukti** endpoint
 ini tervalidasi dari sisi browser nyata. Kalau meragukan sebuah endpoint POST/PUT
-kernel, uji dengan header `Sec-Fetch-Site: same-origin` (atau dari devtools
-browser sungguhan), jangan simpulkan dari `curl` polos.
+kernel, uji dari browser sungguhan yang membuka panel lewat host yang dipakai
+pemakai (mis. `http://server.test:5758`), jangan simpulkan dari `curl` polos
+maupun dari tab `localhost`.
 
 **Kegagalan simpan/muat tak boleh senyap total.** Store kernel yang
 menulis/membaca state server-side (`window_layout`, `widget_layout`,

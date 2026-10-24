@@ -176,7 +176,7 @@ khusus-test.
 | `GET /api/licenses/status` | ringkasan forest + `core_gate` + `recovery_surfaces` + `freshness`. **Ikut menulis**: satu baris pengamatan per hari (`GateReadiness::snapshotToday()`). |
 | `GET /api/licenses/entitlements/{product_id}` | row mentah `EntitlementCacheRecord`, murni debug. |
 | `GET /api/licenses/decision/{product_id}` | `LicenseDecision`. Memajukan high-water mark jam trial (efek jinak), tak pernah memulai trial. |
-| `POST /api/licenses/decision/{product_id}/require` | gerbang; boleh memulai trial. Menuntut `Sec-Fetch-Site: same-origin`. |
+| `POST /api/licenses/decision/{product_id}/require` | gerbang; boleh memulai trial. Menuntut `X-Requested-With: XMLHttpRequest` dan lolos penjaga asal `browser.origin` (ADR-125). |
 | `GET /api/licenses/events` | introspeksi event tersimpan. |
 
 Tak satu pun endpoint di `/api/licenses/*` benar-benar side-effect-free — jangan

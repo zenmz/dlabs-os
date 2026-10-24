@@ -222,7 +222,7 @@ publish_release() {
 
 api_multipart_release() {
     dx "$SELLER" curl -sS -X POST http://localhost:5758/api/plugins/dmarket-release-publishing/releases \
-        -H 'Accept: application/json' \
+        -H 'Accept: application/json' -H 'X-Requested-With: XMLHttpRequest' \
         -F "release_id=$1" -F "product_id=$PRODUCT_ID" -F "version=$3" \
         -F "artifact=@$2;type=application/zip" \
         -F 'artifact_format=dlabsos-plugin-zip' -F 'platform=any' -F 'source_protection=none' \

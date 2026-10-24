@@ -26,7 +26,7 @@ Route::get('/', [DesktopController::class, 'index'])->name('workspace');
 
 Route::redirect('/workspace', '/', 301);
 
-Route::prefix('api')->name('api.')->group(function () {
+Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function () {
     Route::get('/plugins', [PluginController::class, 'index'])->name('plugins.index');
 
     Route::get('/dock-order', [DockOrderController::class, 'show'])->name('dock-order.show');

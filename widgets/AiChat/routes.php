@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Route;
 // API chat AI desktop (widget ai-chat). URI + nama route DIJAGA identik dengan
 // definisi lama di routes/desktop.php (api/ai-chat/*, api.ai-chat.*) supaya
 // tidak ada perubahan kontrak — hanya lokasi + FQN controller yang bergeser.
-Route::prefix('api/ai-chat')->name('api.ai-chat.')->group(function () {
+Route::prefix('api/ai-chat')->name('api.ai-chat.')->middleware('browser.origin')->group(function () {
     Route::get('/models', [AiChatController::class, 'models'])->name('models');
     Route::get('/commands', [AiChatController::class, 'commands'])->name('commands');
     Route::get('/memory', [AiChatController::class, 'memory'])->name('memory');

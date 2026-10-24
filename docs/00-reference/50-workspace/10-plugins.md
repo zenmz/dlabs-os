@@ -42,6 +42,66 @@ untuk tahu folder mana yang harus ditulis.
 
 ⚠️ **Route model binding butuh middleware eksplisit.** Karena `routes.php` plugin di-load lewat `loadRoutesFrom()` di luar grup `web` (lihat `bootstrap/app.php` — hanya `routes/web.php` yang dapat grup `web`), route seperti `Route::get('/projects/{project}', ...)` dengan controller `function show(Project $project)` **tidak otomatis** resolve `{project}` jadi instance Eloquent — tanpa perbaikan, `$project` jadi instance kosong (`new Project()`) tanpa error yang jelas (silent, controller tetap jalan tapi data salah). Tambahkan middleware `Illuminate\Routing\Middleware\SubstituteBindings::class` eksplisit ke grup route plugin kalau plugin butuh route model binding (DWebEnv memakainya — lihat README paket itu). Plugin yang hanya pakai query string (pola DTabula) tidak kena masalah ini.
 
+### Rute browser wajib memakai penjaga asal inti
+
+Rute paket ada di luar grup `web`, jadi **tak kena CSRF sama sekali**: form POST biasa dari
+situs mana pun bisa mengubah keadaan tanpa preflight. Setiap grup rute yang dipanggil
+workspace (browser) wajib memasang middleware inti `App\Http\Middleware\VerifyBrowserOrigin`
+(alias `browser.origin`) — bukan salinan per paket (ADR-125).
+
+```php
+Route::prefix('api/plugins/{slug}')
+    ->middleware(['browser.origin', SubstituteBindings::class])
+    ->group(function () { /* rute browser */ });
+```
+
+Aturannya, berurutan:
+
+| Keadaan request | Hasil |
+|---|---|
+| `Sec-Fetch-Site: same-origin` / `none` | lolos (vonis browser) |
+| `Sec-Fetch-Site` bernilai lain (`same-site`, `cross-site`, asing; tak peka huruf) | 403 |
+| `Sec-Fetch-Site` absen, `Origin: null` | 403 untuk metode pengubah keadaan, GET/HEAD/OPTIONS lolos |
+| `Sec-Fetch-Site` absen, `Origin` ada | lolos hanya bila scheme+host+port sama dengan scheme request + header `Host` (port bawaan 80/443 diisi); selain itu 403 |
+| `Sec-Fetch-Site` & `Origin` absen, GET/HEAD/OPTIONS | lolos |
+| `Sec-Fetch-Site` & `Origin` absen, metode lain | lolos hanya dengan penanda klien lokal: `Content-Type: application/json` (atau `application/*+json`), `X-Requested-With`, atau `X-DLabsOS-Request`; selain itu 403 |
+
+Metode dihitung dari metode asli **dan** hasil `_method`, jadi spoofing `_method=DELETE` lewat
+form tetap diperlakukan sebagai pengubah keadaan. Galat 403 berkontrak `ApiMessage`
+(`http.cross_site_rejected`, `http.request_marker_required`). Penjaga ini tidak membaca
+`APP_URL` maupun daftar host: panel sah dibuka dari host mana pun.
+
+Penanda di baris terakhir **bukan pemaksa preflight**. Ia jalur untuk klien tanpa `Origin`
+maupun `Sec-Fetch-Site` (curl, skrip, proses lokal); browser lintas situs sudah tersaring
+oleh `Origin` di baris sebelumnya.
+
+Aturan memasang:
+
+- **Di level grup prefix, termasuk GET.** Pembacaan lintas situs tak boleh bergantung pada
+  CORS saja: bawaan Laravel untuk `api/*` adalah `Access-Control-Allow-Origin: *`. Inti
+  menimpanya lewat `config/cors.php` (`allowed_origins: []`), tetapi itu jaring kedua — ia
+  tak menahan form POST, dan grup yang lupa memasang penjaga tetap terbuka bagi form itu.
+- **Sebelum `SubstituteBindings`**, supaya request yang ditolak tak sempat memicu query
+  route-model binding.
+- **Rute GET wajib bebas efek samping.** GET tanpa `Origin` (navigasi, `<img>`, tautan) tetap
+  lolos, jadi menandai terbaca, menstempel, `git fetch`, atau memanggil layanan berbiaya
+  harus lewat POST/PUT.
+- **Rute ber-token (agent, daemon, MCP) di grup terpisah tanpa penjaga.** Daemon tak mengirim
+  `Origin`; tokennya gerbangnya (pola `mcp.token`).
+
+Alias `browser.origin` ada sejak `kernel_version` 1.3.0 (`config/workspace.php`). Paket yang
+memakainya menyatakan `compat.min_kernel: "1.3.0"`: di kernel lama aliasnya tak dikenal dan
+rute paket gagal dimuat.
+
+Klien lokal non-browser (curl, skrip) cukup membawa salah satu penanda:
+
+```bash
+curl -X POST http://localhost:5758/api/plugins/{slug}/... \
+  -H 'Content-Type: application/json' -d '{"name":"x"}'
+curl -X DELETE http://localhost:5758/api/plugins/{slug}/... -H 'X-DLabsOS-Request: 1'
+```
+
+
 ⚠️ **Memanggil method komponen legacy dari dalam `$effect` membekukan tab.** Komponen anak yang belum runes (`export let`, `$:`) tetap dikompilasi ke sinyal, jadi `let timer = null` di dalamnya adalah state reaktif. Kalau induk runes memanggil method komponen itu dari dalam `$effect` (pola lazim: `bind:this` + `panel.mulai()` untuk menyalakan polling selagi layarnya terlihat), efek induk **berlangganan pada state yang detik itu juga ditulis method-nya** — efek membatalkan dirinya sendiri dan berputar selamanya. Yang muncul BUKAN `effect_update_depth_exceeded`: kalau tiap putaran menyentuh `await`, guard itu tak pernah tercapai, console tetap bersih, dan gejalanya cuma main thread yang mati sampai tab ditutup paksa. Beratnya sebanding beban tiap putaran, jadi ia lolos di data kecil dan baru muncul di data nyata. Perbaikannya `untrack(() => panel.mulai())` (`import { untrack } from 'svelte'`); pola yang sama berlaku untuk `$:` di komponen legacy yang memanggil fungsi yang MEMBACA lalu MENULIS state yang sama. Contoh nyatanya ada di frontend DMigrasi (dua `$effect` di komponen akarnya). Membedahnya butuh `Debugger.pause` lewat CDP — `Profiler.stop` dan `Runtime.evaluate` dilayani main thread yang sedang beku, jadi keduanya cuma ikut menggantung.
 
 ## Pack / install / uninstall plugin antar instalasi
@@ -57,7 +117,8 @@ Kebutuhan: plugin yang dibuat di satu instalasi (mis. milik pemilik project) bis
 `frontend/` + `daemon/` tunggal. `import()` mengenalinya dari keberadaan `backend/{Nama}/`, lalu
 meratakannya saat ekstraksi — jadi bentuk lama tetap terpasang, tapi zip yang **dihasilkan**
 selalu bentuk baru. Sebaliknya tak berlaku: kernel < 1.2.0 tak bisa membaca bentuk baru, karena
-itu tiap paket di repo ini menyatakan `compat.min_kernel: "1.2.0"`.
+itu tiap paket menyatakan `compat.min_kernel` minimal `"1.2.0"`; paket yang memasang
+`browser.origin` menyatakan `"1.3.0"` (paket bawaan sudah).
 
 **Paket yang dilindungi.** Manifest boleh membawa `"protected": true` (plugin *dan* widget). Paket bertanda itu **tak bisa dicopot** — `plugin:uninstall`/`widget:uninstall` berhenti sebelum menyentuh migrasi atau file, dan `--force` tidak membukanya (force cuma melewati konfirmasi). Aturannya tinggal di satu tempat, `app/Support/ProtectedPackage.php`, yang juga menurunkan `removable` di `DSystemInventory` sehingga DSystem UI + MCP `UninstallTool` ikut menolak. Penanda itu adalah **satu-satunya** pernyataan tentang mana yang bawaan (ADR-119): paket bertanda dikirim bersama core dan tinggal di repo `dlabs-os/core`, sisanya paket custom yang punya repo sendiri. Yang bertanda hari ini: `DMarket` (App Store — jalur pemulihan lisensi), `DSystem`, `DChat` (komunikasi antar-node, ADR-023), dan widget `AiChat`/`Greeting`/`Metrics`. Vertikal barang, dompet, perkakas penandatangan, dan seluruh plugin operasi kantor **tidak** (ADR-016).
 

@@ -3,7 +3,7 @@
     "name": "AI Chat",
     "version": "1.0.0",
     "compat": {
-        "min_kernel": "1.2.0"
+        "min_kernel": "1.3.0"
     },
     "description": "Panel chat AI mengambang (Claude Code CLI) di tengah-bawah desktop. Backend: widgets/AiChat (route api/ai-chat/*, tabel ai_chat_sessions).",
     "backend": "AiChat",

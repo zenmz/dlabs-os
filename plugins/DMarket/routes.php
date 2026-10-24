@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Route;
 
 // {orderId} SENGAJA string manual (bukan route-model-binding) — controller
 // query sendiri via OrderRecord::where('order_id', ...), pola sama DMarketOps.
-Route::prefix('api/plugins/dmarket')->name('api.plugins.dmarket.')->group(function () {
+Route::prefix('api/plugins/dmarket')->name('api.plugins.dmarket.')->middleware('browser.origin')->group(function () {
     Route::get('catalog', [DMarketBuyerController::class, 'catalog'])->name('catalog');
     Route::get('orders', [DMarketBuyerController::class, 'orders'])->name('orders.index');
     Route::post('orders', [DMarketBuyerController::class, 'storeOrder'])->name('orders.store');

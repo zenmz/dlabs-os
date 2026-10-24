@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\RequireLicense;
 use App\Http\Middleware\SetLocale;
+use App\Http\Middleware\VerifyBrowserOrigin;
 use App\Http\Middleware\VerifyMcpToken;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -64,6 +65,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'mcp.token' => VerifyMcpToken::class,
             'license' => RequireLicense::class,
+            'browser.origin' => VerifyBrowserOrigin::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

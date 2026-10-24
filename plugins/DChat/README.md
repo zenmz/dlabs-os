@@ -410,8 +410,8 @@ dicabut, penawar tak lagi punya data terpercaya tentang mesin tujuan.
 
 ### Endpoint
 
-Prefix `api/plugins/dchat` (`VerifyBrowserOrigin`; tak ada route-model binding, jadi
-`SubstituteBindings` tak dipasang).
+Prefix `api/plugins/dchat` (penjaga asal inti `browser.origin`, ADR-125; tak ada route-model
+binding, jadi `SubstituteBindings` tak dipasang).
 
 | Method | Path | Guna |
 |---|---|---|

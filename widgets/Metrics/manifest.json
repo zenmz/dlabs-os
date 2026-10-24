@@ -3,7 +3,7 @@
     "name": "System Metrics",
     "version": "1.0.0",
     "compat": {
-        "min_kernel": "1.2.0"
+        "min_kernel": "1.3.0"
     },
     "description": "Kartu rail CPU/Storage/Memory + window System Monitor (CPU per-core, RAM, Storage). Data dari daemon metricsd via SSE.",
     "backend": "Metrics",

@@ -8,8 +8,7 @@ use App\Support\ProtectedPackage;
  * Paket terpasang di mesin ini, apa adanya dari manifest di filesystem.
  *
  * Manifest di-scan sendiri alih-alih meminjam `DSystemInventory`: paket sengaja tak
- * saling meng-import supaya tetap bisa di-pack/uninstall sendiri-sendiri (pola sama
- * dengan `VerifyBrowserOrigin` yang disalin sadar antar paket).
+ * saling meng-import supaya tetap bisa di-pack/uninstall sendiri-sendiri.
  */
 final class PackageCatalog
 {
