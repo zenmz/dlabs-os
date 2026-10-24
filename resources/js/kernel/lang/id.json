@@ -99,5 +99,7 @@
     "diagram.flag.unique": "unik",
     "diagram.error.atLineColumn": "Galat diagram di baris {line}, kolom {column}",
     "diagram.shownAs": "tampil sebagai {name}",
-    "diagram.error.externalImage": "Node gambar (@{ img: … }) tidak diizinkan karena memuat berkas dari luar workspace"
+    "diagram.error.externalImage": "Node gambar (@{ img: … }) tidak diizinkan karena memuat berkas dari luar workspace",
+
+    "codeEditor.label": "Editor kode"
 }

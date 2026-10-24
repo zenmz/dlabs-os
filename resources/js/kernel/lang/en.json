@@ -99,5 +99,7 @@
     "diagram.flag.unique": "unique",
     "diagram.error.atLineColumn": "Diagram error on line {line}, column {column}",
     "diagram.shownAs": "shown as {name}",
-    "diagram.error.externalImage": "Image nodes (@{ img: … }) are not allowed because they load files from outside the workspace"
+    "diagram.error.externalImage": "Image nodes (@{ img: … }) are not allowed because they load files from outside the workspace",
+
+    "codeEditor.label": "Code editor"
 }
