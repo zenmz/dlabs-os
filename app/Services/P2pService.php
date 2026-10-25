@@ -49,10 +49,18 @@ class P2pService
      * memfilter, penjual yang kebetulan lama offline mendadak "bukan kontak" → mailbox
      * store-and-forward (yang justru dirancang untuk penerima offline) menolak bekerja, dan
      * node dgn direktori kecil bisa jadi pulau permanen. Yang MENYEMBUNYIKAN cuma lapisan
-     * tampilan (`P2pController::contacts()`). */
-    public function listContacts(bool $includeStale = true): array
+     * tampilan (`P2pController::contacts()`).
+     *
+     * `$timeoutSeconds` opsional untuk pemanggil yang hanya butuh label tampilan dan lebih
+     * baik tanpa nama daripada menunggu daemon yang macet; null = batas bawaan klien HTTP. */
+    public function listContacts(bool $includeStale = true, ?int $timeoutSeconds = null): array
     {
-        return Http::acceptJson()
+        $request = Http::acceptJson();
+        if ($timeoutSeconds !== null && $timeoutSeconds > 0) {
+            $request = $request->timeout($timeoutSeconds)->connectTimeout(min(1, $timeoutSeconds));
+        }
+
+        return $request
             ->get($this->daemonBase().'/crdt/contacts', $includeStale ? ['include_stale' => 1] : [])
             ->throw()
             ->json('contacts', []);
@@ -199,8 +207,11 @@ class P2pService
      *   2. cermin realtime (`p2p_effective_nickname`) yang di-mirror `p2p:listen` dari SSE
      *      `identity` — sumber normal;
      *   3. cold-start: proses baru banget & cermin belum sinkron → baca sekali `GET /identity`
-     *      daemon (on-demand, bukan poll; best-effort). */
-    public function presenceNickname(): string
+     *      daemon (on-demand, bukan poll; best-effort).
+     *
+     * `$timeoutSeconds` opsional membatasi langkah 3 untuk pemanggil yang hanya butuh label
+     * tampilan; null = batas bawaan klien HTTP. */
+    public function presenceNickname(?int $timeoutSeconds = null): string
     {
         $override = trim((string) (Setting::where('key', 'p2p_nickname')->value('value') ?? ''));
         if ($override !== '') {
@@ -212,8 +223,13 @@ class P2pService
             return $mirror;
         }
 
+        $request = Http::acceptJson();
+        if ($timeoutSeconds !== null && $timeoutSeconds > 0) {
+            $request = $request->timeout($timeoutSeconds)->connectTimeout(min(1, $timeoutSeconds));
+        }
+
         try {
-            return trim((string) Http::acceptJson()
+            return trim((string) $request
                 ->get($this->daemonBase().'/identity')
                 ->json('nickname', ''));
         } catch (Throwable) {
