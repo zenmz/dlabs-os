@@ -14,7 +14,7 @@
 // - DI windowStore.js (persisten, ikut `Setting window_layout`): lebar inspector &
 //   status terlipat — geometri window, bukan isi.
 import { get, writable } from 'svelte/store';
-import { setInspectorChrome } from './windowStore.js';
+import { setInspectorChrome, onWindowArgs, clearWindowArgListeners } from './windowStore.js';
 
 // [{ windowId, status, inspector }]
 //   status    = null | { state, left: item[], right: item[] }
@@ -150,6 +150,16 @@ export function chromeFor(windowId) {
                 return !!entry(windowId)?.inspector;
             },
         },
+
+        /**
+         * Args baru saat app lain memanggil `openWindow` untuk window ini yang SUDAH
+         * terbuka. Args saat window lahir tetap dibaca dari `ctx.args`; callback ini
+         * tak dipanggil untuknya. Mengembalikan pelepas; listener juga dibuang saat
+         * window dibongkar.
+         */
+        onArgs(callback) {
+            return onWindowArgs(windowId, callback);
+        },
     };
 }
 
@@ -163,4 +173,5 @@ export function closeInspectorByUser(windowId) {
 /** Dipanggil Window.svelte di onDestroy — window ditutup → chrome miliknya ikut hilang. */
 export function clearChromeForWindow(windowId) {
     windowChromes.update((list) => list.filter((c) => c.windowId !== windowId));
+    clearWindowArgListeners(windowId);
 }

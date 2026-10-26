@@ -182,7 +182,7 @@
                 widgetBundle.mountSurface(
                     winSurface.id,
                     bodyEl,
-                    buildWidgetCtx({ dialogKey: win.id, apiBase: winSurface.apiBase, windowId: win.id, slug: winSurface.slug }),
+                    buildWidgetCtx({ dialogKey: win.id, apiBase: winSurface.apiBase, windowId: win.id, slug: winSurface.slug, args: win.args ?? null }),
                 );
                 return;
             }

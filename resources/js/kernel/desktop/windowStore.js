@@ -1,5 +1,6 @@
 import { derived, get, writable } from 'svelte/store';
 import { swallow, warn } from '../lib/log.js';
+import { cloneWindowArgs, createWindowArgsChannel, restoredWindowArgs } from '../lib/windowArgs.js';
 // Inisialisasi window.Echo (broadcaster Reverb) — modul ini side-effect-only,
 // dipakai di bawah untuk sinkronisasi realtime antar tab/desktop.
 import '../../echo.js';
@@ -152,7 +153,7 @@ function normalizeChrome(chrome) {
 
 // Layout tersimpan bisa saja dibuat di layar lebih besar / posisi lain — clamp
 // ulang saat load supaya tak ada window yang restore ke luar layar.
-const initial = loadPersisted().map(fitToViewport).map((w) => ({ ...w, chrome: normalizeChrome(w.chrome) }));
+const initial = loadPersisted().map(fitToViewport).map((w) => ({ ...w, args: restoredWindowArgs(w.args), chrome: normalizeChrome(w.chrome) }));
 
 let nextZ = 0;
 
@@ -206,7 +207,7 @@ export function applyServerState(data) {
         pluginSlug: w.pluginSlug,
         title: w.title ?? '',
         instanceKey: w.instanceKey ?? null,
-        args: w.args ?? null,
+        args: restoredWindowArgs(w.args),
         x: w.x,
         y: w.y,
         width: w.width,
@@ -329,17 +330,35 @@ if (typeof window !== 'undefined') {
     });
 }
 
-export function openWindow({ pluginSlug, title, width = 480, height = 360, args, instanceKey }) {
+const windowArgs = createWindowArgsChannel();
+
+/** Langganan args baru untuk window `id` yang sudah hidup (dipakai `ctx.window.onArgs`); kembalikan pelepasnya. */
+export function onWindowArgs(id, callback) {
+    return windowArgs.subscribe(id, callback);
+}
+
+export function clearWindowArgListeners(id) {
+    windowArgs.clear(id);
+}
+
+export function openWindow({ pluginSlug, title, width = 480, height = 360, args: rawArgs, instanceKey }) {
+    const args = cloneWindowArgs(rawArgs);
     // Dedup: default satu window per plugin/widget (klik ulang = fokus/restore).
     // Kalau `instanceKey` diberikan, dedup pakai pluginSlug+instanceKey → plugin
     // bisa punya BANYAK window sekaligus dengan konteks berbeda (mis. terminal
     // per-project, instanceKey = id project). `args` (data polos) diteruskan ke
-    // mount() plugin lewat ctx dan ikut persist di localStorage.
+    // mount() plugin lewat ctx dan ikut persist di localStorage; window yang sudah
+    // ada menerima args barunya lewat ctx.window.onArgs (args lama diganti, bukan digabung).
     const existing = get(windows).find(
         (w) => w.pluginSlug === pluginSlug && (w.instanceKey ?? null) === (instanceKey ?? null),
     );
     if (existing) {
+        // `undefined` = pemanggil tak membawa args (klik dock); `null` sah sebagai "kosongkan".
+        if (args !== undefined) {
+            windows.update((list) => list.map((w) => (w.id === existing.id ? { ...w, args } : w)));
+        }
         restoreWindow(existing.id);
+        if (args !== undefined) windowArgs.deliver(existing.id, args);
         return existing.id;
     }
 
@@ -399,6 +418,7 @@ export function closeWindow(id) {
     // Kalau yang ditutup sedang jadi space aktif, balik ke desktop biasa.
     if (get(activeSpaceId) === id) activeSpaceId.set(null);
     windows.update((list) => list.filter((w) => w.id !== id));
+    windowArgs.clear(id);
     saveWindowLayout();
 }
 

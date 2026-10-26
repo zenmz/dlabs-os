@@ -2,7 +2,7 @@
 
 > Bagian dari [Workspace & Sistem Plugin](README.md). Plugin = **app dock** yang dilaunch manual jadi window. Beda dari [widget](20-widgets.md) (surface persisten yang auto-mount saat desktop load).
 
-Kontrak plugin (dock): tiap `main.js` **wajib** export `mount(container, ctx)` dan `unmount()`. `ctx` berisi `windowId`, `apiBase` (`/api/plugins/{slug}`), `theme` (`'light'`/`'dark'`, nilai resolved saat window dibuka — lihat [Theme](00-desktop-kernel.md#theme-darklightauto)), `ui` (`{ confirm, dialog, toast, pip }` — dialog/modal milik core, lihat [Dialog & konfirmasi](00-desktop-kernel.md#dialog--konfirmasi-ctxui)), `window` (chrome window milik core: `setStatus`/`clearStatus` untuk footer & `inspector.open/setTitle/close/onClose` untuk panel kanan — plugin **tidak** menggambar status bar atau panel detail sendiri, lihat [Chrome window](00-desktop-kernel.md#chrome-window-footer--inspector-ctxwindow)), `openWindow(opts)` (buka window plugin lain; mendukung `args` data-polos + `instanceKey` untuk multi-instance — lihat `windowStore.js` di [`00-desktop-kernel.md`](00-desktop-kernel.md)), `p2p` (SDK P2P bersama, lihat [`70-p2p/`](70-p2p/README.md)), `license` (`{ status, require, refresh, onChange, openMarket }` — cek entitlement fitur-tier, lihat [`60-licensing/`](../60-licensing/README.md); loader gating manifest `license.required` sudah dicek SEBELUM `mount()` dipanggil), `t` (`scopedT(slug)` — terjemahan terikat namespace paket) dan `i18n` (`{ locale, availableLocales, setLocale }`, `setLocale` versi persist — lihat [`90-i18n.md`](90-i18n.md)). Kontrak **widget** beda — lihat [`20-widgets.md`](20-widgets.md).
+Kontrak plugin (dock): tiap `main.js` **wajib** export `mount(container, ctx)` dan `unmount()`. `ctx` berisi `windowId`, `apiBase` (`/api/plugins/{slug}`), `theme` (`'light'`/`'dark'`, nilai resolved saat window dibuka — lihat [Theme](00-desktop-kernel.md#theme-darklightauto)), `ui` (`{ confirm, dialog, toast, pip }` — dialog/modal milik core, lihat [Dialog & konfirmasi](00-desktop-kernel.md#dialog--konfirmasi-ctxui)), `window` (chrome window milik core: `setStatus`/`clearStatus` untuk footer & `inspector.open/setTitle/close/onClose` untuk panel kanan — plugin **tidak** menggambar status bar atau panel detail sendiri, lihat [Chrome window](00-desktop-kernel.md#chrome-window-footer--inspector-ctxwindow); plus `onArgs(cb)` sejak kernel 1.4.0, lihat di bawah), `args` (data polos dari pembuka window, `null` kalau tak ada), `openWindow(opts)` (buka window plugin lain; mendukung `args` data-polos + `instanceKey` untuk multi-instance — lihat `windowStore.js` di [`00-desktop-kernel.md`](00-desktop-kernel.md)), `p2p` (SDK P2P bersama, lihat [`70-p2p/`](70-p2p/README.md)), `license` (`{ status, require, refresh, onChange, openMarket }` — cek entitlement fitur-tier, lihat [`60-licensing/`](../60-licensing/README.md); loader gating manifest `license.required` sudah dicek SEBELUM `mount()` dipanggil), `t` (`scopedT(slug)` — terjemahan terikat namespace paket) dan `i18n` (`{ locale, availableLocales, setLocale }`, `setLocale` versi persist — lihat [`90-i18n.md`](90-i18n.md)). Kontrak **widget** beda — lihat [`20-widgets.md`](20-widgets.md).
 
 ## Struktur folder plugin
 
@@ -100,6 +100,13 @@ membebaskan). Rute token dengan gerbang bernama lain dianggap rute browser yang 
 Alias `browser.origin` ada sejak `kernel_version` 1.3.0 (`config/workspace.php`). Paket yang
 memakainya menyatakan `compat.min_kernel: "1.3.0"`: di kernel lama aliasnya tak dikenal dan
 rute paket gagal dimuat.
+
+`ctx.window.onArgs(cb)` ada sejak `kernel_version` 1.4.0 (ADR-126): window yang sudah terbuka
+menerima args baru dari `openWindow()` lewat callback ini, sementara args saat lahir tetap di
+`ctx.args`. Paket yang ingin tetap terpasang di kernel 1.3.x memanggilnya dengan
+`ctx.window.onArgs?.(…)` dan tidak menaikkan `min_kernel`; paket yang bergantung padanya
+menyatakan `compat.min_kernel: "1.4.0"`. Semantiknya di
+[`00-desktop-kernel.md`](00-desktop-kernel.md#args-untuk-window-yang-sudah-terbuka-ctxwindowonargs).
 
 Klien lokal non-browser (curl, skrip) cukup membawa salah satu penanda:
 

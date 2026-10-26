@@ -22,9 +22,11 @@ import { setLocale } from './localeStore.js';
  * @param {string|null} [opts.windowId]  diisi HANYA untuk surface kind:'window' —
  *                                 rail/overlay tidak punya chrome window untuk diisi.
  * @param {string} opts.slug  slug widget — namespace katalog utk ctx.t (scopedT).
+ * @param {object|array|null} [opts.args]  args window saat lahir (paritas ctx.args plugin); null di rail/overlay.
  */
-export function buildWidgetCtx({ dialogKey, apiBase = null, windowId = null, slug }) {
+export function buildWidgetCtx({ dialogKey, apiBase = null, windowId = null, slug, args = null }) {
     return {
+        args,
         // Chrome window (footer + inspector kanan) — paritas dengan ctx plugin yang
         // dirakit di Window.svelte. Hanya ada untuk surface yang benar-benar hidup di
         // dalam window; di rail/overlay sengaja null supaya widget gagal terang-terangan
