@@ -7,6 +7,8 @@ import { Marked, marked, Renderer } from 'marked';
 
 import {
     DIAGRAM_KINDS, MERMAID_CONFIG, PURIFY_CONFIG, dbmlToMermaid, diagramKindOf, hasExternalImage, isExternalLink, isFragmentRef, scopedCssText, stripExternalCssUrls,
+    mermaidThemeConfig,
+    PRINT_FONT_FAMILY,
 } from '../diagram.js';
 import { diagramPlaceholder, safeRenderer } from '../markdown.js';
 
@@ -258,4 +260,22 @@ test('placeholder tetap terbaca sebagai blok kode dan menolak jenis asing', () =
     );
     assert.throws(() => diagramPlaceholder('x" onclick="alert(1)', 'a'));
     assert.ok(md.parse('```mermaid\n\uD800\n```').includes('<pre><code'));
+});
+
+test('tema print: terang tetap tanpa token workspace walau panel gelap; bawaan tak berubah', () => {
+    const vars = { primaryColor: '#123456', darkMode: true };
+    const print = mermaidThemeConfig({ print: true, dark: true, fontFamily: 'Panel', themeVariables: vars });
+    assert.equal(print.theme, 'neutral');
+    assert.equal(print.fontFamily, PRINT_FONT_FAMILY);
+    assert.equal(print.themeVariables, undefined);
+    assert.equal(print.securityLevel, 'strict');
+    assert.ok(print.secure.includes('theme') && print.secure.includes('darkMode'));
+    assert.ok(MERMAID_CONFIG.secure.every((key) => print.secure.includes(key)));
+
+    const workspace = mermaidThemeConfig({ dark: true, fontFamily: 'Panel', themeVariables: vars });
+    assert.equal(workspace.theme, 'base');
+    assert.deepEqual(workspace.themeVariables, { ...vars, fontFamily: 'Panel' });
+    assert.equal(mermaidThemeConfig({ dark: true, fontFamily: 'Panel' }).theme, 'dark');
+    assert.equal(mermaidThemeConfig({ fontFamily: 'Panel' }).theme, 'neutral');
+    assert.deepEqual(workspace.secure, [...MERMAID_CONFIG.secure]);
 });

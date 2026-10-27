@@ -455,21 +455,35 @@ function themeVariablesFromTokens(body, dark) {
     }
 }
 
-function applyMermaidConfig(mermaid) {
+export const PRINT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif';
+
+/**
+ * Konfigurasi `mermaid.initialize` untuk satu render. `print`: tema terang tetap tanpa token workspace, untuk artefak cetak yang
+ * dibuka di luar workspace (mode gelap panel tak boleh ikut ke PDF klien).
+ */
+export function mermaidThemeConfig({ print = false, dark = false, fontFamily = 'sans-serif', themeVariables = null } = {}) {
+    const vars = print ? null : themeVariables;
+    const font = print ? PRINT_FONT_FAMILY : fontFamily;
+    const theme = vars ? 'base' : !print && dark ? 'dark' : 'neutral';
+    return {
+        ...MERMAID_CONFIG,
+        // Tema cetak dikunci dari direktif %%{init}%% di sumber diagram, supaya artefak klien selalu terang.
+        secure: print ? [...MERMAID_CONFIG.secure, 'theme', 'darkMode'] : [...MERMAID_CONFIG.secure],
+        theme,
+        fontFamily: font,
+        ...(vars ? { themeVariables: { ...vars, fontFamily: font } } : {}),
+    };
+}
+
+function applyMermaidConfig(mermaid, print = false) {
     const body = typeof document !== 'undefined' ? document.body : null;
     const dark = body?.dataset?.theme === 'dark';
     const fontFamily = (body && getComputedStyle(body).fontFamily) || 'sans-serif';
-    const themeVariables = body ? themeVariablesFromTokens(body, dark) : null;
-    const theme = themeVariables ? 'base' : dark ? 'dark' : 'neutral';
-    const key = JSON.stringify([theme, fontFamily, themeVariables]);
+    const themeVariables = body && !print ? themeVariablesFromTokens(body, dark) : null;
+    const config = mermaidThemeConfig({ print, dark, fontFamily, themeVariables });
+    const key = JSON.stringify([config.theme, config.fontFamily, config.themeVariables ?? null]);
     if (key === appliedThemeKey) return;
-    mermaid.initialize({
-        ...MERMAID_CONFIG,
-        secure: [...MERMAID_CONFIG.secure],
-        theme,
-        fontFamily,
-        ...(themeVariables ? { themeVariables: { ...themeVariables, fontFamily } } : {}),
-    });
+    mermaid.initialize(config);
     appliedThemeKey = key;
 }
 
@@ -490,7 +504,7 @@ export const hasExternalImage = (source) => /@\{/.test(String(source ?? '')) && 
 
 const tooLarge = () => ({ error: { code: 'too_large', limit: MAX_TEXT_SIZE, message: `Diagram text exceeds ${MAX_TEXT_SIZE} characters` } });
 
-async function renderNow(kind, source, id) {
+async function renderNow(kind, source, id, theme) {
     if (!DIAGRAM_KINDS.includes(kind)) return { error: { code: 'unknown_kind', kind: String(kind), message: `Unknown diagram kind: ${kind}` } };
     if (source.length > MAX_TEXT_SIZE) return tooLarge();
     if (kind === 'mermaid' && hasExternalImage(source)) {
@@ -507,7 +521,7 @@ async function renderNow(kind, source, id) {
     }
 
     const mermaid = await loadMermaid();
-    applyMermaidConfig(mermaid);
+    applyMermaidConfig(mermaid, theme === 'print');
     const svgId = renderId(id);
     let svg;
     try {
@@ -528,12 +542,13 @@ export const sanitizeDiagramSvg = async (svg, svgId) => (await loadPurifier())(S
 /**
  * Diagram → SVG tersaring; panggilan diantrekan karena konfigurasi dan render mermaid berlaku untuk seluruh halaman.
  *
- * @param {{kind: 'mermaid'|'dbml', source: string, id?: string}} input `id` jadi awalan id SVG (`d-{id}-{n}`)
+ * @param {{kind: 'mermaid'|'dbml', source: string, id?: string, theme?: 'workspace'|'print'}} input `id` jadi awalan id SVG (`d-{id}-{n}`);
+ *   `theme: 'print'` memakai tema terang tetap (ekspor), bawaannya mengikuti tema workspace
  * @returns {Promise<{svg: string, details?: object} | {error: {message: string, line?: number, column?: number, code?: string}}>}
  */
-export function renderDiagramSvg({ kind, source, id } = {}) {
+export function renderDiagramSvg({ kind, source, id, theme = 'workspace' } = {}) {
     const job = queue.then(() =>
-        renderNow(kind, String(source ?? ''), id).catch((e) =>
+        renderNow(kind, String(source ?? ''), id, theme).catch((e) =>
             e?.loadFailed ? { error: { code: 'load_failed', message: e.message } } : { error: { message: String(e?.message ?? e) } },
         ),
     );
