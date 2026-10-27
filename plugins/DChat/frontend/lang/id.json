@@ -41,5 +41,24 @@
     "errors.offer_not_pending": "Tawaran itu sudah diputuskan.",
     "errors.offer_expired": "Tawaran ini kedaluwarsa sebelum diputuskan.",
     "errors.too_many_offers_from_sender": "Node ini sudah menahan {max} tawaran dari kamu yang belum diputuskan.",
-    "errors.too_many_offers_total": "Node ini sudah menahan {max} tawaran yang belum diputuskan."
+    "errors.too_many_offers_total": "Node ini sudah menahan {max} tawaran yang belum diputuskan.",
+
+    "card.generic": "Kartu {slug}",
+    "card.notInstalled": "Kartu dari paket {slug} (tak terpasang)",
+    "card.locked": "Kartu dari paket {slug} (butuh lisensi)",
+    "card.openOwner": "Buka {slug}",
+    "card.loadFailed": "Kartu {slug} gagal dimuat.",
+    "share.title": "Bagikan ke chat",
+    "share.pick": "Pilih percakapan langsung",
+    "share.loading": "Memuat percakapan…",
+    "share.emptyTitle": "Belum ada percakapan langsung",
+    "share.emptyDescription": "Kartu hanya bisa dibagikan ke percakapan 1:1 yang sudah ada.",
+    "share.sending": "Mengirim…",
+    "share.sent": "Terkirim",
+    "share.sentTo": "Terkirim ke {name}.",
+    "share.already": "Sudah dibagikan",
+    "share.closeHint": "Jendela ini boleh ditutup.",
+    "share.invalid": "Permintaan bagikan ini tidak valid.",
+    "share.unavailable": "percakapan ini belum siap",
+    "share.failed": "Kartu gagal dikirim: {error}"
 }

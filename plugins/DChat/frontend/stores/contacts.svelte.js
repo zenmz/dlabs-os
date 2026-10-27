@@ -27,7 +27,7 @@ export function createContactsStore({ svc, toast, hub }) {
     const inboundPlaceholders = new Set();
 
     // — persistensi known (namespace `dchatv2.*`, seed sekali dari key `dchat.*` lama) —
-    function loadKnownFromStorage() {
+    function loadKnownFromStorage({ persist = true } = {}) {
         const id = myId();
         const raw = localStorage.getItem('dchatv2.known.' + id);
         if (raw != null) {
@@ -36,7 +36,7 @@ export function createContactsStore({ svc, toast, hub }) {
         // Seed sekali dari key `dchat.known.*` lama — dibaca saja, tak pernah menulis balik.
         const legacy = localStorage.getItem('dchat.known.' + id);
         if (legacy != null) {
-            try { const s = new Set(JSON.parse(legacy) || []); saveKnown(s); return s; } catch (_) {}
+            try { const s = new Set(JSON.parse(legacy) || []); if (persist) saveKnown(s); return s; } catch (_) {}
         }
         return null; // belum pernah disimpan sama sekali.
     }
@@ -61,6 +61,11 @@ export function createContactsStore({ svc, toast, hub }) {
         knownContactIds = known ?? new Set();
         if (known == null) saveKnown();
         hub.presence.ensureKnownPinned(knownContactIds); // background
+    }
+    // Share window: read the directory and known list only; storage and pins stay the main window's.
+    async function bootReadOnly() {
+        await refreshContacts();
+        try { knownContactIds = loadKnownFromStorage({ persist: false }) ?? new Set(); } catch (_) { knownContactIds = new Set(); }
     }
 
     async function refreshContacts() {
@@ -188,7 +193,7 @@ export function createContactsStore({ svc, toast, hub }) {
         get contacts() { return contacts; },
         get knownContactIds() { return knownContactIds; },
         get topicByContact() { return topicByContact; },
-        boot, refreshContacts, addContact, startDirect, ensureInboundSurfaced,
+        boot, bootReadOnly, refreshContacts, addContact, startDirect, ensureInboundSurfaced,
         renameContact, removeContact, markKnown, senderName,
     };
 }

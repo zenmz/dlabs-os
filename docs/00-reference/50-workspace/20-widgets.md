@@ -39,7 +39,7 @@ export function unmountSurface(surfaceId) { /* unmount instance yang disimpan di
 
 `ctx` (dirakit `kernel/widgetContext.js`) = `{ args, window, openWindow, theme, ui, p2p, license, apiBase, t, i18n }`:
 - `args` — args saat surface `window` lahir (salinan beku, sama seperti `ctx.args` plugin); `null` di rail/overlay atau bila tak ada.
-- `window` — chrome window (`setStatus`, `inspector`, `onArgs`) hanya untuk surface `window`; `null` di rail/overlay. Lihat [Chrome window](00-desktop-kernel.md#chrome-window-footer--inspector-ctxwindow).
+- `window` — chrome window (`setStatus`, `inspector`, `onArgs`, `close`, `setArgs`) hanya untuk surface `window`; `null` di rail/overlay. Lihat [Chrome window](00-desktop-kernel.md#chrome-window-footer--inspector-ctxwindow).
 - `openWindow(opts)` — buka window (mis. kartu rail metrics buka window System Monitor). **Memutus** import langsung ke `kernel/windowStore.js`.
 - `theme` — store subscribe-able `resolvedTheme` (bukan snapshot). Untuk styling cukup `var(--dlabsos-*)` yang inherit dari `body[data-theme]`; `ctx.theme` hanya untuk logika JS.
 - `ui` — `{ confirm, dialog }`, sama seperti plugin (lihat [Dialog & konfirmasi](00-desktop-kernel.md#dialog--konfirmasi-ctxui)).

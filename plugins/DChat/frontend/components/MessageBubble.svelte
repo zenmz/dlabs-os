@@ -9,6 +9,8 @@
     import VoiceNote from './VoiceNote.svelte';
     import PeerSigil from './PeerSigil.svelte';
     import PackageOfferCard from './PackageOfferCard.svelte';
+    import RegisteredCard from './RegisteredCard.svelte';
+    import { isPackageOffer } from '../lib/card.js';
     import { fmtTime } from '../lib/time.js';
     import { shortId } from '../lib/format.js';
     import { fmtSize, isEmojiOnly } from '../lib/media.js';
@@ -74,8 +76,10 @@
             </div>
         {/if}
 
-        {#if m.card}
+        {#if m.card && isPackageOffer(m.card.kind)}
             <PackageOfferCard jobId={m.card.ref} />
+        {:else if m.card}
+            <RegisteredCard card={m.card} peer={m.author} />
         {:else if m.invite}
             <div class="dcv-invite">
                 <div class="dcv-invite-head"><Icon name="users" size={13} /> Undangan grup</div>

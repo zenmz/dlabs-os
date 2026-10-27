@@ -466,6 +466,73 @@ transkrip sebelum fitur ini pindah memakai nama paket lamanya.
 Kartu undangan grup **tidak** memakai mekanisme ini: sentinel `dchat:invite:` wajib identik
 legacy demi interop wire, dan mengubahnya memutus peer versi lama tanpa galat yang terlihat.
 
+## Kartu dari paket lain
+
+Kartu apa pun selain tawaran paket dirender lewat registry kartu kernel
+(`@dlabsos/kernel/lib/cardRegistry.js`, ADR-123), jadi paket baru tak pernah menyentuh DChat.
+Paket pemilik mendeklarasikan kind-nya di `frontend/cards.js` miliknya sendiri; kontraknya di
+[`00-desktop-kernel.md`](../../docs/00-reference/50-workspace/00-desktop-kernel.md#registry-kartu-chat-frontendcardsjs).
+
+- `lib/card.js` `parseCard` menerima `dchat.package-offer`, `dnode.package-offer`, atau kind
+  berbentuk `/^[a-z0-9-]{1,64}\.[a-z0-9-]{1,64}$/`, tanpa melihat registry. Aturan `ref`
+  (`/^[A-Za-z0-9_:-]{1,120}$/`) tidak berubah, karena peer lama menolak kartu yang melanggarnya.
+- `MessageBubble.svelte`: kedua kind tawaran paket tetap ke `PackageOfferCard`; kind lain ke
+  `components/RegisteredCard.svelte`, yang menunggu `ready()` registry, me-`resolve(kind)`,
+  memeriksa gerbang lisensi paket pemilik, memuat katalog pemilik dan komponennya, lalu
+  me-mount-nya di dalam `<svelte:boundary>` dengan `{kind, ref, peer, t, apiBase}` milik paket
+  pemilik. Stubnya: "Kartu dari paket {slug} (tak terpasang)" bila kind tak ter-resolve (paket
+  tak ada di daftar `/api/plugins`, termasuk paket `headless`), "(butuh lisensi)" dengan tombol
+  "Buka {slug}" bila `license.status()` pemilik belum mengizinkan (kartu tak pernah memulai masa
+  coba; window pemilik yang melakukannya), dan "gagal dimuat" bila komponennya tak ada atau
+  melempar.
+- `peer` = penulis pesan **menurut klaim** doc CRDT, bukan identitas terverifikasi; renderer
+  tidak boleh memakainya untuk otorisasi.
+- Pratinjau di daftar percakapan memakai label kind dari katalog pemilik; bila belum bisa,
+  "Kartu {slug}". Registry dan katalog pemilik dimuat di latar sesudah boot (boot dan panggilan
+  masuk tak menunggunya), lalu pratinjau yang berupa kartu diperbarui.
+- Peer DChat lama melihat kartu baru sebagai teks sentinel mentah, tanpa galat.
+
+### Bagikan kartu dari paket lain (`ctx.args.share`)
+
+Paket lain meminta DChat mengirim satu kartu dengan membuka window DChat baru:
+
+```js
+ctx.openWindow({
+    pluginSlug: 'dchat',
+    instanceKey: 'share:' + nonce,
+    title: 'Bagikan ke chat',
+    args: { share: { kind, ref, nonce } },
+});
+```
+
+- `kind` dan `ref` wajib lolos aturan `parseCard` di atas; `nonce` = hex acak per klik
+  (16–64 karakter hex; DSpec memakai 16 byte). Permintaan yang tak lolos menampilkan
+  "Permintaan bagikan ini tidak valid".
+- **Mode share ditentukan `instanceKey`, bukan args.** Hanya window ber-`instanceKey` berawalan
+  `share:` yang menjadi window share; pakai `'share:' + nonce` supaya tiap klik melahirkan window
+  baru. Window share yang sedang terbuka mengganti permintaannya bila menerima args baru lewat
+  `ctx.window.onArgs`. Window DChat lain (utama, peta peer) yang menerima `args.share` — lewat
+  `onArgs` atau dari layout tersimpan — tidak berubah jadi window share dan tetap menjawab
+  panggilan. Ia membuang `share` dari args-nya sendiri lewat `ctx.window.setArgs()`. Hanya
+  permintaan yang datang lewat `onArgs` (terjadi di satu tab saja) yang dibukakan window
+  `share:{nonce}`; permintaan yang terbawa layout tersimpan cuma dibuang, karena setiap tab me-mount
+  record itu dan akan membuka window share ganda.
+- Window share adalah tampilan ringan: boot-nya hanya identitas dan daftar kontak/known (baca
+  saja, tanpa menulis localStorage, tanpa join semua percakapan, tanpa `surfaceOfflineDocs`), ia
+  hanya mendaftar percakapan **direct** yang sudah ada (`sendCard` butuh topic 1:1) dan hanya
+  me-join percakapan yang dipilih, tidak berlangganan sinyal call, tidak mengambil offer panggilan
+  yang tertunda, tidak menandai apa pun dibaca, dan tidak memasang event daemon.
+- **Hanya window utama yang menjawab panggilan.** Window share dan peta peer tidak memasang
+  listener call, dan notifier panggilan kernel (`kernel/lib/callWindow.js`) hanya menghitung window
+  utama, jadi offer yang datang saat hanya window lain yang terbuka tetap membuka window utama.
+- Sesudah `sendCard` berhasil, nonce dicatat di localStorage (`dchatv2.shared`, 200 terakhir),
+  lalu window menutup dirinya lewat `ctx.window.close()` dengan toast "Terkirim ke {nama}".
+  Mount dengan nonce yang sudah tercatat (mis. muat ulang sebelum window tertutup) tidak
+  mengirim ulang: ia menampilkan "Sudah dibagikan" dan menutup diri.
+- Window DChat bisa hidup bersamaan (utama, share, peta peer): `main.js` menyimpan instance per
+  container dan kernel 1.5.0 menyerahkan container ke `unmount`, jadi menutup satu window tidak
+  membongkar window lain.
+
 ## Call, screen-share & PiP
 
 Media (call/screen/voice) = **WebRTC di browser** (`RTCPeerConnection`, `getDisplayMedia`/
@@ -525,7 +592,7 @@ mDNS/presence cache cuma bantu *menemukan* kandidat.
 ## Penyimpanan lokal
 
 Key localStorage per-identitas: `dchatv2.known.*` (kontak aktif), `dchatv2.groups.*` (grup),
-`dchatv2.flags.*` (hanya `muted`). Prefix `dchatv2.` **sengaja dipertahankan** walau slug sudah
+`dchatv2.flags.*` (hanya `muted`), dan `dchatv2.shared` (nonce kartu yang sudah dibagikan, tidak per identitas). Prefix `dchatv2.` **sengaja dipertahankan** walau slug sudah
 kembali jadi `dchat` — key `dchat.*` masih berisi state plugin lama (bentuk berbeda:
 arsip/favorit/starred) dan dibaca sekali sebagai **seed** saat namespace ini kosong. Percakapan
 1:1 yang sudah ada juga otomatis ter-surface dari CRDT doc daemon lewat `surfaceOfflineDocs()`

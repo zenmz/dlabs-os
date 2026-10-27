@@ -2,7 +2,7 @@
 
 > Bagian dari [Workspace & Sistem Plugin](README.md). Plugin = **app dock** yang dilaunch manual jadi window. Beda dari [widget](20-widgets.md) (surface persisten yang auto-mount saat desktop load).
 
-Kontrak plugin (dock): tiap `main.js` **wajib** export `mount(container, ctx)` dan `unmount()`. `ctx` berisi `windowId`, `apiBase` (`/api/plugins/{slug}`), `theme` (`'light'`/`'dark'`, nilai resolved saat window dibuka — lihat [Theme](00-desktop-kernel.md#theme-darklightauto)), `ui` (`{ confirm, dialog, toast, pip }` — dialog/modal milik core, lihat [Dialog & konfirmasi](00-desktop-kernel.md#dialog--konfirmasi-ctxui)), `window` (chrome window milik core: `setStatus`/`clearStatus` untuk footer & `inspector.open/setTitle/close/onClose` untuk panel kanan — plugin **tidak** menggambar status bar atau panel detail sendiri, lihat [Chrome window](00-desktop-kernel.md#chrome-window-footer--inspector-ctxwindow); plus `onArgs(cb)` sejak kernel 1.4.0, lihat di bawah), `args` (data polos dari pembuka window, `null` kalau tak ada), `openWindow(opts)` (buka window plugin lain; mendukung `args` data-polos + `instanceKey` untuk multi-instance — lihat `windowStore.js` di [`00-desktop-kernel.md`](00-desktop-kernel.md)), `p2p` (SDK P2P bersama, lihat [`70-p2p/`](70-p2p/README.md)), `license` (`{ status, require, refresh, onChange, openMarket }` — cek entitlement fitur-tier, lihat [`60-licensing/`](../60-licensing/README.md); loader gating manifest `license.required` sudah dicek SEBELUM `mount()` dipanggil), `t` (`scopedT(slug)` — terjemahan terikat namespace paket) dan `i18n` (`{ locale, availableLocales, setLocale }`, `setLocale` versi persist — lihat [`90-i18n.md`](90-i18n.md)). Kontrak **widget** beda — lihat [`20-widgets.md`](20-widgets.md).
+Kontrak plugin (dock): tiap `main.js` **wajib** export `mount(container, ctx)` dan `unmount(container)`; sejak kernel 1.5.0 kernel menyerahkan elemen yang sama dengan yang diterima `mount()`, jadi paket yang bisa punya beberapa window menyimpan instance per container (paket lama yang mengabaikan argumennya tetap jalan). `ctx` berisi `windowId`, `apiBase` (`/api/plugins/{slug}`), `theme` (`'light'`/`'dark'`, nilai resolved saat window dibuka — lihat [Theme](00-desktop-kernel.md#theme-darklightauto)), `ui` (`{ confirm, dialog, toast, pip }` — dialog/modal milik core, lihat [Dialog & konfirmasi](00-desktop-kernel.md#dialog--konfirmasi-ctxui)), `window` (chrome window milik core: `setStatus`/`clearStatus` untuk footer & `inspector.open/setTitle/close/onClose` untuk panel kanan — plugin **tidak** menggambar status bar atau panel detail sendiri, lihat [Chrome window](00-desktop-kernel.md#chrome-window-footer--inspector-ctxwindow); plus `onArgs(cb)` sejak kernel 1.4.0 serta `close()` dan `setArgs(args)` sejak kernel 1.5.0, lihat di bawah), `args` (data polos dari pembuka window, `null` kalau tak ada), `openWindow(opts)` (buka window plugin lain; mendukung `args` data-polos + `instanceKey` untuk multi-instance — lihat `windowStore.js` di [`00-desktop-kernel.md`](00-desktop-kernel.md)), `p2p` (SDK P2P bersama, lihat [`70-p2p/`](70-p2p/README.md)), `license` (`{ status, require, refresh, onChange, openMarket }` — cek entitlement fitur-tier, lihat [`60-licensing/`](../60-licensing/README.md); loader gating manifest `license.required` sudah dicek SEBELUM `mount()` dipanggil), `t` (`scopedT(slug)` — terjemahan terikat namespace paket) dan `i18n` (`{ locale, availableLocales, setLocale }`, `setLocale` versi persist — lihat [`90-i18n.md`](90-i18n.md)). Kontrak **widget** beda — lihat [`20-widgets.md`](20-widgets.md).
 
 ## Struktur folder plugin
 
@@ -24,7 +24,8 @@ plugins/{Nama}/
 ├── docs/                         # opsional — dokumen mekanisme alat ini, ikut paketnya
 ├── frontend/
 │   ├── App.svelte
-│   └── main.js                   # export mount(container, ctx) / unmount()
+│   ├── cards.js                  # opsional — kind kartu chat milik paket (ADR-123)
+│   └── main.js                   # export mount(container, ctx) / unmount(container)
 └── daemon/{slugDaemon}/          # opsional — source daemon (lihat 35-process-runner.md)
 ```
 
@@ -107,6 +108,15 @@ menerima args baru dari `openWindow()` lewat callback ini, sementara args saat l
 `ctx.window.onArgs?.(…)` dan tidak menaikkan `min_kernel`; paket yang bergantung padanya
 menyatakan `compat.min_kernel: "1.4.0"`. Semantiknya di
 [`00-desktop-kernel.md`](00-desktop-kernel.md#args-untuk-window-yang-sudah-terbuka-ctxwindowonargs).
+
+Kernel 1.5.0 menambah empat hal (ADR-123, ADR-124 P1–P2): `unmount(container)`,
+`ctx.window.close()` (window menutup dirinya sendiri, persis tombol tutup),
+`ctx.window.setArgs(args)` (ganti args tersimpan tanpa fokus dan tanpa `onArgs`), dan registry
+kartu chat. Paket yang memanggil `ctx.window.close?.()` dan punya jalan lain bila tak ada boleh
+tetap di `min_kernel` lamanya; paket yang menyumbang `frontend/cards.js` atau merender kartu
+lewat registry menyatakan `compat.min_kernel: "1.5.0"`. Lihat
+[Window sekali pakai](00-desktop-kernel.md#window-sekali-pakai-ctxwindowclose-dan-unmountcontainer)
+dan [Registry kartu chat](00-desktop-kernel.md#registry-kartu-chat-frontendcardsjs).
 
 Klien lokal non-browser (curl, skrip) cukup membawa salah satu penanda:
 

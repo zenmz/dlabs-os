@@ -14,7 +14,7 @@
 // - DI windowStore.js (persisten, ikut `Setting window_layout`): lebar inspector &
 //   status terlipat — geometri window, bukan isi.
 import { get, writable } from 'svelte/store';
-import { setInspectorChrome, onWindowArgs, clearWindowArgListeners } from './windowStore.js';
+import { setInspectorChrome, onWindowArgs, clearWindowArgListeners, closeWindow, setWindowArgs } from './windowStore.js';
 
 // [{ windowId, status, inspector }]
 //   status    = null | { state, left: item[], right: item[] }
@@ -159,6 +159,16 @@ export function chromeFor(windowId) {
          */
         onArgs(callback) {
             return onWindowArgs(windowId, callback);
+        },
+
+        /** Ganti args tersimpan window ini (ikut persist) tanpa fokus dan tanpa `onArgs`; untuk membuang permintaan sekali pakai sesudah ditangani. */
+        setArgs(args) {
+            return setWindowArgs(windowId, args);
+        },
+
+        /** Tutup window ini sendiri, sama seperti tombol tutup; untuk window sekali pakai yang args-nya tak boleh hidup lagi sesudah muat ulang. */
+        close() {
+            closeWindow(windowId);
         },
     };
 }

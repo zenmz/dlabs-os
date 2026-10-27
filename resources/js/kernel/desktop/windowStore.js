@@ -341,6 +341,16 @@ export function clearWindowArgListeners(id) {
     windowArgs.clear(id);
 }
 
+/** Ganti args window `id` tanpa memfokuskan dan tanpa memanggil `onArgs`; `false` (tanpa simpan layout) bila window tak ada atau args ditolak `cloneWindowArgs`. */
+export function setWindowArgs(id, rawArgs) {
+    if (!get(windows).some((w) => w.id === id)) return false;
+    const args = cloneWindowArgs(rawArgs);
+    if (args === undefined) return false;
+    windows.update((list) => list.map((w) => (w.id === id ? { ...w, args } : w)));
+    saveWindowLayout();
+    return true;
+}
+
 export function openWindow({ pluginSlug, title, width = 480, height = 360, args: rawArgs, instanceKey }) {
     const args = cloneWindowArgs(rawArgs);
     // Dedup: default satu window per plugin/widget (klik ulang = fokus/restore).

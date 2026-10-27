@@ -68,6 +68,8 @@
     // id-nya berganti — jadi ini keadaan biasa, bukan kasus tepi.
     let destroyed = false;
     let pluginModule;
+    // Disimpan sendiri karena `bodyEl` bisa sudah dilepas binding-nya saat onDestroy berjalan.
+    let pluginContainer;
     let builtinInstance;
     let widgetBundle;
     let widgetSurfaceId;
@@ -230,6 +232,7 @@
             await ensureCatalog(win.pluginSlug, get(locale));
             if (dibatalkan()) return;
             pluginModule = modul;
+            pluginContainer = bodyEl;
             pluginModule.mount(bodyEl, {
                 windowId: win.id,
                 apiBase: `/api/plugins/${win.pluginSlug}`,
@@ -289,7 +292,7 @@
         stopResize();
         closeDialogsForWindow(win.id);
         clearPipForWindow(win.id);
-        pluginModule?.unmount?.();
+        pluginModule?.unmount?.(pluginContainer);
         if (widgetBundle && widgetSurfaceId) widgetBundle.unmountSurface?.(widgetSurfaceId);
         if (builtinInstance) unmountComponent(builtinInstance);
         if (licenseGateInstance) unmountComponent(licenseGateInstance);

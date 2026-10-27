@@ -2,14 +2,17 @@
 // Kernel memanggil mount(container, ctx); ctx = objek yang dirakit Window.svelte.
 import { mount, unmount } from 'svelte';
 import App from './App.svelte';
+import { createInstanceMap } from './lib/instances.js';
 
-let instance;
+const instances = createInstanceMap({ unmount });
 
 export function mountPlugin(container, ctx) {
-    instance = mount(App, { target: container, props: { ctx } });
+    instances.release(container);
+    instances.add(container, mount(App, { target: container, props: { ctx } }));
 }
 
-export function unmountPlugin() {
+export function unmountPlugin(container) {
+    const instance = instances.take(container);
     if (instance) unmount(instance);
 }
 

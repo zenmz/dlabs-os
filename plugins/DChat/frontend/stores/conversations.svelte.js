@@ -10,7 +10,9 @@
 import { sameDay, fmtDayLabel } from '../lib/time.js';
 import { shortId, uuid } from '../lib/format.js';
 import { parseInvite } from '../lib/invites.js';
-import { encodeCard, parseCard } from '../lib/card.js';
+import { cardPreview, encodeCard, parseCard } from '../lib/card.js';
+import { labelFor, ownerOf } from '@dlabsos/kernel/lib/cardRegistry.js';
+import { tSync } from '@dlabsos/i18n';
 import { parseGroupKey } from '../lib/groupkeys.js';
 import { groupKeys } from '../lib/groups.js';
 import { mentionsMe } from '../lib/mentions.js';
@@ -49,7 +51,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         messages: () => byTopic.values(),
     });
     const { mediaSrc, blobStatus, ensureBlob, retryBlob } = blobs;
-    const joined = new Set();
+    // topic → join promise, so a send right after a join waits for the join and its key registration.
+    const joined = new Map();
     const lastReadSent = {};          // `${topic}:${author}` → ts tertinggi yg sudah di-ack
 
     // — DERIVASI —
@@ -145,7 +148,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         convMeta = {
             ...convMeta,
             [topic]: {
-                text: m.card ? '📦 ' + m.card.kind
+                text: m.card ? '📦 ' + cardPreview(m.card, { labelFor, ownerOf, t: (key, params) => tSync(key, params, 'dchat') })
                     : m.invite ? '📨 Undangan grup: ' + m.invite.title
                     : m.file
                     ? (m.file.voice ? '🎙 Pesan suara'
@@ -159,6 +162,13 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
                 mentioned: (prev.mentioned || false) || (incUnread && mentioned),
             },
         };
+    }
+    // Card labels come from owner catalogs that load after boot; re-derive previews whose last message is a card.
+    function refreshCardPreviews() {
+        for (const topic of Object.keys(convMeta)) {
+            const last = (byTopic.get(topic) ?? []).at(-1);
+            if (last?.card) touchMeta(topic, last);
+        }
     }
     function clearUnread(topic) {
         if (convMeta[topic]?.unread || convMeta[topic]?.mentioned) {
@@ -392,7 +402,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     function onFileProgress() {}
     // Daemon 'resync' (SSE tertinggal) → muat ulang tiap topic ter-join dari CRDT (dedup).
     async function onResync() {
-        for (const topic of joined) {
+        for (const topic of joined.keys()) {
             let hist;
             try { hist = await svc.crdtHistory(topic); } catch (_) { continue; }
             const list = byTopic.get(topic) ?? [];
@@ -510,8 +520,9 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     async function sendCard(peer, card) {
         const conv = convList.find((c) => c.kind === 'direct' && c.peer === peer);
         const topic = conv?.topic ?? (selected?.kind === 'direct' && selected.peer === peer ? currentTopic : null);
-        if (!topic) return;
+        if (!topic) return false;
         await svc.send(topic, encodeCard(card), null, peer);
+        return true;
     }
 
     async function sendVoice(blob, durationMs) {
@@ -543,10 +554,15 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             }
         }
     }
-    async function ensureJoined(conv) {
-        if (joined.has(conv.topic)) return;
-        joined.add(conv.topic);
-        try { await svc.join(conv.topic, conv.members); } catch (_) { joined.delete(conv.topic); return; }
+    function ensureJoined(conv) {
+        const pending = joined.get(conv.topic);
+        if (pending) return pending;
+        const promise = joinAndLoad(conv, () => { if (joined.get(conv.topic) === promise) joined.delete(conv.topic); });
+        joined.set(conv.topic, promise);
+        return promise;
+    }
+    async function joinAndLoad(conv, forget) {
+        try { await svc.join(conv.topic, conv.members); } catch (_) { forget(); return; }
         await registerKey(conv);
         try {
             const hist = await svc.crdtHistory(conv.topic);
@@ -567,10 +583,12 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         } catch (_) { if (!byTopic.has(conv.topic)) byTopic.set(conv.topic, []); }
     }
     // Join topic mentah (dipakai groups.inviteToGroup utk topic 1:1 pengundang↔peserta).
-    async function ensureJoinedTopic(topic, members) {
-        if (joined.has(topic)) return;
-        joined.add(topic);
-        try { await svc.join(topic, members); } catch (_) { joined.delete(topic); }
+    function ensureJoinedTopic(topic, members) {
+        const pending = joined.get(topic);
+        if (pending) return pending;
+        const promise = svc.join(topic, members).then(() => {}, () => { if (joined.get(topic) === promise) joined.delete(topic); });
+        joined.set(topic, promise);
+        return promise;
     }
 
     async function joinAllKnown() {
@@ -689,6 +707,6 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         // aksi
         open, deliver, retry, editMessage, toggleReaction, sendFile, sendVoice, sendCard,
         joinAllKnown, ensureJoined, ensureJoinedTopic, surfaceOfflineDocs, flushRead,
-        toggleMute, closeIfActive, boot, setSelected,
+        toggleMute, closeIfActive, boot, setSelected, refreshCardPreviews,
     };
 }

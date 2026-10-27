@@ -41,5 +41,24 @@
     "errors.offer_not_pending": "That offer has already been decided.",
     "errors.offer_expired": "This offer expired before it was decided.",
     "errors.too_many_offers_from_sender": "This node is already holding {max} undecided offers from you.",
-    "errors.too_many_offers_total": "This node is already holding {max} undecided offers."
+    "errors.too_many_offers_total": "This node is already holding {max} undecided offers.",
+
+    "card.generic": "{slug} card",
+    "card.notInstalled": "Card from the {slug} package (not installed)",
+    "card.locked": "Card from the {slug} package (license required)",
+    "card.openOwner": "Open {slug}",
+    "card.loadFailed": "Could not load the {slug} card.",
+    "share.title": "Share to chat",
+    "share.pick": "Choose a direct conversation",
+    "share.loading": "Loading conversations…",
+    "share.emptyTitle": "No direct conversations yet",
+    "share.emptyDescription": "Cards can only be shared to a one-to-one conversation that already exists.",
+    "share.sending": "Sending…",
+    "share.sent": "Sent",
+    "share.sentTo": "Sent to {name}.",
+    "share.already": "Already shared",
+    "share.closeHint": "You can close this window.",
+    "share.invalid": "This share request is malformed.",
+    "share.unavailable": "this conversation is not ready yet",
+    "share.failed": "Could not send the card: {error}"
 }

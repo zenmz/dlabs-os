@@ -13,6 +13,7 @@
 import { get } from 'svelte/store';
 import p2p from '../p2p/client.js';
 import { warn } from '../lib/log.js';
+import { isCallHandlerWindow } from '../lib/callWindow.js';
 import { windows, openWindow } from './windowStore.js';
 
 const DCHAT_SLUG = 'dchat';
@@ -24,9 +25,9 @@ let started = false;
 // Offer yang menunggu di-drain oleh App.svelte saat window DChat dibuka dari notifikasi.
 let pending = null; // { evt: {from, data}, at: epochMs }
 
-/** Apakah window DChat sedang ada (terbuka/minimized = plugin masih mounted → dia yang urus). */
+/** Apakah window utama DChat sedang ada (terbuka/minimized = plugin masih mounted → dia yang urus). */
 function dchatWindowOpen() {
-    try { return get(windows).some((w) => w.pluginSlug === DCHAT_SLUG); } catch (_) { return false; }
+    try { return get(windows).some((w) => isCallHandlerWindow(w, DCHAT_SLUG)); } catch (_) { return false; }
 }
 
 /**

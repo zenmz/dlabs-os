@@ -29,10 +29,20 @@ export function createStores({ svc, focus, ctx, dialogs }) {
     // (join + catch-up + surface offline). Dibungkus try/catch: kalau handshake identity gagal
     // KERAS (bukan resolve null), boot tak menggantung — store tetap ter-inisialisasi (kosong),
     // UI render fallback/empty, user bisa reload; sisa langkah tetap dicoba best-effort.
-    async function boot() {
+    // Share windows only need identity and the direct-conversation list; joins and storage writes stay the main window's.
+    async function bootLight(isAlive = () => true) {
+        try { await hub.identity.boot(); } catch (_) {}
+        if (!isAlive()) return;
+        try { await hub.contacts.bootReadOnly(); } catch (_) {}
+    }
+
+    // `isAlive` stops the sequence once the window is gone, so no subscription or background join outlives destroy().
+    async function boot(isAlive = () => true) {
         try { await hub.identity.boot(); } catch (_) { /* daemon belum terjangkau — lanjut kosong */ }
+        if (!isAlive()) return;
         try { hub.presence.boot(); } catch (_) {}
         try { await hub.contacts.boot(); } catch (_) {}
+        if (!isAlive()) return;
         try { hub.groups.boot(); } catch (_) {}
         try { hub.conversations.boot(); } catch (_) {}
     }
@@ -63,5 +73,5 @@ export function createStores({ svc, focus, ctx, dialogs }) {
         hub.view.destroy();
     }
 
-    return { hub, boot, wireEvents, destroy };
+    return { hub, boot, bootLight, wireEvents, destroy };
 }
