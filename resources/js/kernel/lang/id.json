@@ -3,6 +3,7 @@
     "desktop.locale_unsupported": "Locale \"{locale}\" belum didukung.",
     "http.cross_site_rejected": "Permintaan lintas-situs ditolak.",
     "http.request_marker_required": "Permintaan ditolak: kirim Content-Type: application/json atau header X-DLabsOS-Request.",
+    "p2p.contact_self_removal": "Kontak node ini sendiri tak bisa dihapus.",
 
     "welcomeWizard.step1.title": "Siapa namamu?",
     "welcomeWizard.step1.desc": "Dipakai di layar kunci & sapaan desktop.",

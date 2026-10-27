@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Http\Controllers\Controller;
 use App\Services\P2pService;
+use App\Support\ApiMessage;
 use App\Widgets\AiChat\Services\DelegateService;
 use Illuminate\Http\Request;
 
@@ -106,9 +107,23 @@ class P2pController extends Controller
             abort(422, 'endpoint_id invalid');
         }
 
+        if ($endpoint_id === $this->ownEndpoint()) {
+            return ApiMessage::error('p2p.contact_self_removal');
+        }
+
         $this->p2p->removeContact($endpoint_id);
 
         return response()->json(['ok' => true]);
+    }
+
+    // Daemon tak terjangkau: biarkan removeContact sendiri yang gagal; daemon tetap menolak hapus diri.
+    private function ownEndpoint(): ?string
+    {
+        try {
+            return $this->p2p->endpointId();
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     // --- kontak "auto-connect" (pin lokal, bukan CRDT) --------------------

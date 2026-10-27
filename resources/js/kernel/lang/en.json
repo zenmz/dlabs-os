@@ -3,6 +3,7 @@
     "desktop.locale_unsupported": "Locale \"{locale}\" is not supported yet.",
     "http.cross_site_rejected": "Cross-site request rejected.",
     "http.request_marker_required": "Request rejected: send Content-Type: application/json or an X-DLabsOS-Request header.",
+    "p2p.contact_self_removal": "This node's own contact cannot be removed.",
 
     "welcomeWizard.step1.title": "What's your name?",
     "welcomeWizard.step1.desc": "Used on the lock screen and desktop greeting.",

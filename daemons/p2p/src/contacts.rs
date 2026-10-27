@@ -12,6 +12,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tracing::warn;
 
 use crate::doc::DocStore;
 use crate::state::Node;
@@ -38,6 +39,17 @@ pub(crate) struct Contact {
 /// Directory kontak di atas `DocStore` flat-scalar (`contact:{id}:{field}` → string).
 pub(crate) struct ContactStore {
     inner: DocStore,
+    own: Option<OwnEntry>,
+}
+
+/// Entri diri yang dipegang di memori sejak boot, untuk dipasang lagi bila sync CRDT dari
+/// peer menghapus atau menimpanya: kernel menolak event dari pengirim yang bukan kontak, dan
+/// peer butuh `enc_pubkey` bertanda tangan untuk mailbox E2E, jadi entri diri tak boleh hilang.
+struct OwnEntry {
+    id: String,
+    enc_pubkey: String,
+    enc_pubkey_sig: String,
+    nickname: Option<String>,
 }
 
 impl ContactStore {
@@ -46,7 +58,7 @@ impl ContactStore {
         // Berkasnya memang ingin ada sejak boot. `DocStore::load_or_create` sengaja tak
         // menulis sendiri (lihat docblocknya), jadi di sini dipanggil terang-terangan.
         inner.save()?;
-        Ok(Self { inner })
+        Ok(Self { inner, own: None })
     }
 
     fn set(&mut self, id: &str, field: &str, value: &str, ts: i64) -> Result<()> {
@@ -61,10 +73,16 @@ impl ContactStore {
     pub(crate) fn upsert(&mut self, id: &str, ts: i64) -> Result<()> {
         self.inner
             .put(&format!("contact:{id}:updated_at"), &ts.to_string())?;
+        if self.is_own(id) {
+            self.ensure_own()?;
+        }
         Ok(())
     }
 
     pub(crate) fn upsert_nickname(&mut self, id: &str, name: &str, ts: i64) -> Result<()> {
+        if let Some(own) = self.own.as_mut().filter(|o| o.id == id) {
+            own.nickname = Some(name.to_string());
+        }
         self.set(id, "nickname", name, ts)
     }
 
@@ -79,10 +97,61 @@ impl ContactStore {
         ts: i64,
     ) -> Result<()> {
         self.set(id, "enc_pubkey", pubkey, ts)?;
-        self.set(id, "enc_pubkey_sig", sig, ts)
+        self.set(id, "enc_pubkey_sig", sig, ts)?;
+        self.own = Some(OwnEntry {
+            id: id.to_string(),
+            enc_pubkey: pubkey.to_string(),
+            enc_pubkey_sig: sig.to_string(),
+            nickname: self.nickname_of(id),
+        });
+        Ok(())
+    }
+
+    fn is_own(&self, id: &str) -> bool {
+        self.own.as_ref().is_some_and(|o| o.id == id)
+    }
+
+    /// Pasang lagi entri diri: `enc_pubkey`/sig ditegakkan persis (deterministik untuk satu
+    /// identitas), nickname dan `updated_at` hanya bila hilang, supaya dua daemon beridentitas
+    /// sama dengan nickname berbeda tetap konvergen lewat LWW. `true` bila ada yang ditulis.
+    pub(crate) fn ensure_own(&mut self) -> Result<bool> {
+        let Some(own) = self.own.as_ref() else {
+            return Ok(false);
+        };
+        let id = own.id.clone();
+        let strict = [
+            ("enc_pubkey", own.enc_pubkey.clone()),
+            ("enc_pubkey_sig", own.enc_pubkey_sig.clone()),
+        ];
+        let nickname = own.nickname.clone();
+        let mut wrote = false;
+        for (field, value) in strict {
+            let key = format!("contact:{id}:{field}");
+            match self.inner.get(&key)? {
+                Some(have) if have == value => continue,
+                Some(_) => warn!(field, "entri kontak diri ditimpa peer dengan nilai lain; dipasang lagi"),
+                None => {}
+            }
+            self.inner.put(&key, &value)?;
+            wrote = true;
+        }
+        if let Some(name) = nickname {
+            let key = format!("contact:{id}:nickname");
+            if self.inner.get(&key)?.is_none_or(|n| n.is_empty()) {
+                self.inner.put(&key, &name)?;
+                wrote = true;
+            }
+        }
+        let stamp = format!("contact:{id}:updated_at");
+        if wrote || self.inner.get(&stamp)?.is_none() {
+            self.inner.put(&stamp, &now_ms().to_string())?;
+            wrote = true;
+        }
+        Ok(wrote)
     }
 
     pub(crate) fn remove(&mut self, id: &str) -> Result<()> {
+        anyhow::ensure!(!self.is_own(id), "kontak diri tak bisa dihapus");
         for field in ["nickname", "enc_pubkey", "enc_pubkey_sig", "updated_at"] {
             let _ = self.inner.delete(&format!("contact:{id}:{field}"));
         }
@@ -158,8 +227,14 @@ impl ContactStore {
         &mut self,
         st: &mut automerge::sync::State,
         bytes: &[u8],
+        reasserted: &mut bool,
     ) -> Result<bool> {
-        self.inner.sync_receive(st, bytes)
+        let applied = self.inner.sync_receive(st, bytes)?;
+        // Sekali per sesi sync: sisa perselisihan entri diri dibereskan tick maintenance, bukan ping-pong 64 ronde.
+        if applied && !*reasserted && self.ensure_own()? {
+            *reasserted = true;
+        }
+        Ok(applied)
     }
 }
 
@@ -396,7 +471,12 @@ pub(crate) async fn upsert_contact(
     // langsung ke-fetch — tanpa ini kontak baru tak pernah di-sync sampai expired (30 hari)
     // atau di-pin (lihat spawn_maintenance). Peer offline saat add → gagal diam-diam, lalu
     // di-retry tick maintenance (yang kini juga menyertakan kontak ber-enc_pubkey null).
-    if let Ok(peer) = req.endpoint_id.parse::<iroh::EndpointId>() {
+    if let Some(peer) = req
+        .endpoint_id
+        .parse::<iroh::EndpointId>()
+        .ok()
+        .filter(|_| req.endpoint_id != node.self_id)
+    {
         let node = node.clone();
         tokio::spawn(async move {
             let _ = sync_contacts_with_peer(&node, peer).await;
@@ -511,6 +591,7 @@ pub(crate) async fn sync_contacts_with_peer(node: &Node, peer: iroh::EndpointId)
     let mut st = automerge::sync::State::new();
     let mut changed = false;
     let mut peer_done = false;
+    let mut reasserted = false;
 
     for _ in 0..SYNC_MAX_ROUNDS {
         // Lock singkat utk generate — TIDAK melintasi await jaringan.
@@ -533,7 +614,7 @@ pub(crate) async fn sync_contacts_with_peer(node: &Node, peer: iroh::EndpointId)
         if !reply.is_empty() {
             match {
                 let mut store = node.contacts.lock().await;
-                store.sync_receive(&mut st, &reply)
+                store.sync_receive(&mut st, &reply, &mut reasserted)
             } {
                 Ok(applied) => changed |= applied,
                 Err(_) => break,
@@ -579,6 +660,7 @@ impl iroh::protocol::ProtocolHandler for ContactSyncProto {
             // initiator selalu kirim duluan). Protokol & framing sama.
             let mut st = automerge::sync::State::new();
             let mut changed = false;
+            let mut reasserted = false;
             for _ in 0..SYNC_MAX_ROUNDS {
                 // Timeout per-read (anti slow-loris) — beda dari initiator yang dilindungi caller.
                 let incoming = match tokio::time::timeout(
@@ -598,7 +680,7 @@ impl iroh::protocol::ProtocolHandler for ContactSyncProto {
                     // ronde dgn `st` inkonsisten pada input korup).
                     match {
                         let mut store = self.node.contacts.lock().await;
-                        store.sync_receive(&mut st, &incoming)
+                        store.sync_receive(&mut st, &incoming, &mut reasserted)
                     } {
                         Ok(applied) => changed |= applied,
                         Err(_) => break,
@@ -668,6 +750,7 @@ mod tests {
     fn drive_sync(a: &mut ContactStore, b: &mut ContactStore) {
         let mut sa = automerge::sync::State::new();
         let mut sb = automerge::sync::State::new();
+        let (mut ra, mut rb) = (false, false);
         for _ in 0..SYNC_MAX_ROUNDS {
             let ma = a.sync_generate(&mut sa);
             let mb = b.sync_generate(&mut sb);
@@ -675,10 +758,10 @@ mod tests {
                 return;
             }
             if let Some(m) = ma {
-                b.sync_receive(&mut sb, &m).unwrap();
+                b.sync_receive(&mut sb, &m, &mut rb).unwrap();
             }
             if let Some(m) = mb {
-                a.sync_receive(&mut sa, &m).unwrap();
+                a.sync_receive(&mut sa, &m, &mut ra).unwrap();
             }
         }
         panic!("protokol sync tak konvergen dalam {SYNC_MAX_ROUNDS} ronde");
@@ -727,5 +810,101 @@ mod tests {
 
         std::fs::remove_file(&pa).ok();
         std::fs::remove_file(&pb).ok();
+    }
+
+    fn own_store(name: &str) -> (std::path::PathBuf, ContactStore, String, String) {
+        let path = tmp(name);
+        let mut store = ContactStore::load_or_create(&path).unwrap();
+        let key = iroh::SecretKey::generate();
+        let id = key.public().to_string();
+        let enc = "ab".repeat(32);
+        let sig = crate::util::to_hex(&key.sign(enc.as_bytes()).to_bytes());
+        store.upsert_nickname(&id, "nick-diri", 1000).unwrap();
+        store.upsert_self_enc_pubkey(&id, &enc, &sig, 1000).unwrap();
+        (path, store, id, enc)
+    }
+
+    #[test]
+    fn peer_removal_of_own_entry_is_reasserted_and_spreads_back() {
+        let (pa, mut a, id, enc) = own_store("own-a");
+        let pb = tmp("own-b");
+        let mut b = ContactStore::load_or_create(&pb).unwrap();
+        drive_sync(&mut a, &mut b);
+        assert_eq!(b.enc_pubkey_of(&id), Some(enc.clone()));
+
+        b.remove(&id).unwrap();
+        drive_sync(&mut a, &mut b);
+
+        for store in [&mut a, &mut b] {
+            assert!(store.is_known(&id), "entri diri harus kembali di kedua sisi");
+            assert_eq!(store.enc_pubkey_of(&id), Some(enc.clone()));
+            assert_eq!(store.nickname_of(&id), Some("nick-diri".to_string()));
+        }
+        std::fs::remove_file(&pa).ok();
+        std::fs::remove_file(&pb).ok();
+    }
+
+    #[test]
+    fn peer_overwrite_of_own_enc_pubkey_is_restored() {
+        let (pa, mut a, id, enc) = own_store("own-ow-a");
+        let pb = tmp("own-ow-b");
+        let mut b = ContactStore::load_or_create(&pb).unwrap();
+        drive_sync(&mut a, &mut b);
+
+        b.set(&id, "enc_pubkey", &"cd".repeat(32), now_ms()).unwrap();
+        drive_sync(&mut a, &mut b);
+
+        assert_eq!(a.enc_pubkey_of(&id), Some(enc.clone()));
+        assert_eq!(b.enc_pubkey_of(&id), Some(enc));
+        std::fs::remove_file(&pa).ok();
+        std::fs::remove_file(&pb).ok();
+    }
+
+    #[test]
+    fn own_entry_cannot_be_removed_locally_and_others_still_can() {
+        let (pa, mut a, id, _) = own_store("own-rm");
+        assert!(a.remove(&id).is_err());
+        assert!(a.is_known(&id));
+
+        a.upsert("y_endpoint", 1000).unwrap();
+        a.remove("y_endpoint").unwrap();
+        assert!(!a.is_known("y_endpoint"));
+        assert!(!a.ensure_own().unwrap(), "entri diri utuh tak ditulis ulang");
+        std::fs::remove_file(&pa).ok();
+    }
+
+    #[test]
+    fn two_daemons_with_same_identity_and_different_nicknames_converge() {
+        let key = iroh::SecretKey::generate();
+        let id = key.public().to_string();
+        let enc = "ab".repeat(32);
+        let sig = crate::util::to_hex(&key.sign(enc.as_bytes()).to_bytes());
+        let (pa, pb) = (tmp("same-id-a"), tmp("same-id-b"));
+        let mut a = ContactStore::load_or_create(&pa).unwrap();
+        let mut b = ContactStore::load_or_create(&pb).unwrap();
+        a.upsert_nickname(&id, "nama-a", 1000).unwrap();
+        a.upsert_self_enc_pubkey(&id, &enc, &sig, 1000).unwrap();
+        b.upsert_nickname(&id, "nama-b", 1000).unwrap();
+        b.upsert_self_enc_pubkey(&id, &enc, &sig, 1000).unwrap();
+
+        drive_sync(&mut a, &mut b);
+        assert!(!a.ensure_own().unwrap() && !b.ensure_own().unwrap());
+        drive_sync(&mut a, &mut b);
+
+        assert_eq!(a.nickname_of(&id), b.nickname_of(&id));
+        assert_eq!(a.enc_pubkey_of(&id), Some(enc.clone()));
+        assert_eq!(b.enc_pubkey_of(&id), Some(enc));
+        std::fs::remove_file(&pa).ok();
+        std::fs::remove_file(&pb).ok();
+    }
+
+    #[test]
+    fn nickname_change_after_boot_is_the_one_reasserted() {
+        let (pa, mut a, id, _) = own_store("own-nick");
+        a.upsert_nickname(&id, "nama-baru", 2000).unwrap();
+        a.inner.delete(&format!("contact:{id}:nickname")).unwrap();
+        assert!(a.ensure_own().unwrap());
+        assert_eq!(a.nickname_of(&id), Some("nama-baru".to_string()));
+        std::fs::remove_file(&pa).ok();
     }
 }

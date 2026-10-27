@@ -344,6 +344,17 @@ impl DocStore {
         Ok(())
     }
 
+    /// Satu entri string; `None` bila tak ada atau bukan string.
+    pub(crate) fn get(&mut self, key: &str) -> Result<Option<String>> {
+        Ok(match self.doc.get(&ROOT, key)? {
+            Some((Value::Scalar(s), _)) => match s.as_ref() {
+                ScalarValue::Str(s) => Some(s.to_string()),
+                _ => None,
+            },
+            _ => None,
+        })
+    }
+
     /// Semua entri (key→value string), terurut by key. Skip value non-string.
     pub(crate) fn entries(&mut self) -> Result<Vec<(String, String)>> {
         let keys: Vec<String> = self.doc.keys(&ROOT).collect();

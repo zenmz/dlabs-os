@@ -26,6 +26,25 @@ generik saja).
   MITM poisoning lewat full-merge CRDT**: peer jahat yang menimpa `enc_pubkey` peer lain
   lewat sync tak bisa memalsukan sig pemiliknya → kunci palsu ditolak, jalur mailbox/enkripsi
   doc tak bisa dibajak. `upsert_self_enc_pubkey` menulis pasangan (kunci, sig) diri sendiri.
+- **Hapus kontak berlaku global, kecuali untuk entri diri** (ADR-217). `DELETE
+  /crdt/contacts/{id}` menghapus keempat atribut `id`, dan merge CRDT menyebarkan
+  penghapusan itu ke setiap peer yang ber-sync. Entri diri tak ikut hilang:
+  `ContactStore` memegang (`enc_pubkey`, `enc_pubkey_sig`, nickname) diri sejak boot dan
+  `ensure_own` menulis lagi sesudah `sync_receive` yang menerapkan perubahan (paling banyak
+  sekali per sesi sync), saat `upsert` atas diri sendiri, dan di awal tiap tick maintenance.
+  `enc_pubkey`/`enc_pubkey_sig` ditegakkan persis (nilai lain dicatat `warn!` lalu ditimpa);
+  nickname dan `updated_at` hanya ditulis bila hilang, karena dua daemon beridentitas sama
+  dengan nickname berbeda akan saling menimpa tanpa henti. Tulisan ulang itu lebih baru
+  secara kausal daripada penghapusannya, jadi ia menang di merge dan kembali ke peer yang
+  tadinya menghapus. `DELETE` atas endpoint diri sendiri ditolak daemon (`400 kontak diri tak
+  bisa dihapus`) dan Laravel (`DELETE /api/p2p/contacts/{diri}` → 422
+  `p2p.contact_self_removal`, tanpa memanggil daemon); `upsert` atas diri tak memicu sync
+  ke diri sendiri. Tanpa ini, satu `removeContact` di node mana pun membuat node yang
+  dihapus menolak event feed miliknya sendiri (`feed.rs` gerbang `is_known`) dan membuat peer
+  kehilangan `enc_pubkey`-nya sampai p2pd node itu restart, sehingga mailbox E2E ke node itu
+  mati senyap. Konsekuensinya: menghapus kontak X hanya bertahan sampai X sinkron lagi dengan
+  node itu atau dengan peer mana pun yang sudah menerima tulisan ulangnya, termasuk bila X
+  sedang offline saat dihapus.
 - **`local_name` — override nama LOKAL & PRIVAT**, hidup di store lokal
   `daemons/p2p/src/local_names.rs` (file `local_names.json`, pola identik `pins.rs`/
   `trust.rs`) dan **tak pernah** di CRDT: field CRDT ikut ter-broadcast ke seluruh swarm

@@ -127,6 +127,14 @@ pub(crate) fn spawn_maintenance(node: Node) {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
 
+            {
+                let mut store = node.contacts.lock().await;
+                if store.ensure_own().unwrap_or(false) {
+                    let _ = store.save();
+                    emit(&node.events, json!({ "type": "contacts" }));
+                }
+            }
+
             let (contacts, mut expired, pinned, unresolved): (
                 Vec<String>,
                 Vec<(i64, String)>,
