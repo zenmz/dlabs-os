@@ -4,7 +4,8 @@
   (primary/secondary/ghost/danger/danger-outline/warn/dashed), `size='sm'`
   mengecilkan, `iconOnly` membuat tombol ikon persegi, `icon` (komponen Lucide
   atau string key) dirender di depan label, `loading` menampilkan spinner &
-  men-disable. Atribut lain (title/aria-label/…) diteruskan via $$restProps;
+  men-disable, `wrap` mengizinkan teks multiline (default false / inline nowrap).
+  Atribut lain (title/aria-label/…) diteruskan via $$restProps;
   klik di-forward (on:click). Bagian dari @dlabsos/ui.
 
   CATATAN: varian dipasang lewat direktif class: eksplisit (bukan string
@@ -22,6 +23,7 @@
     export let type = 'button';
     export let disabled = false;
     export let loading = false;
+    export let wrap = false; // default false (inline/nowrap); set true atau class .wrap / .whitespace-normal untuk multiline
 
     // Passthrough class untuk layout dari pemanggil (mis. margin/width). Digabung,
     // BUKAN menimpa .dlabsos-btn. Karena tombol dirender di komponen ini, aturan
@@ -43,6 +45,7 @@
     class:dashed={variant === 'dashed'}
     class:icon-only={iconOnly}
     class:sm={size === 'sm'}
+    class:wrap={wrap}
     {type}
     disabled={disabled || loading}
     {...$$restProps}
@@ -69,6 +72,8 @@
         align-items: center;
         justify-content: center;
         gap: 0.35rem;
+        white-space: nowrap;
+        flex-shrink: 0;
         border: 1px solid var(--dlabsos-panel-border);
         background: var(--dlabsos-panel-bg);
         color: var(--dlabsos-text);
@@ -77,6 +82,10 @@
         cursor: pointer;
         font-size: 0.75rem;
         font-family: inherit;
+    }
+
+    .wrap {
+        white-space: normal;
     }
 
     .dlabsos-btn:disabled {

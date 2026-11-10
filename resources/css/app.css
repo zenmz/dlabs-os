@@ -325,6 +325,17 @@
         @apply transition-colors duration-150;
     }
 
+    /* Native button baseline: inline / nowrap secara default.
+       Gunakan class .wrap / .whitespace-normal atau custom CSS pada tombol jika menginginkan text-wrapping.
+       Spesifisitas 0,0,0 (:where) agar custom CSS/utility langsung menang tanpa resistensi. */
+    :where(button) {
+        white-space: nowrap;
+    }
+
+    :where(button.wrap, button.whitespace-normal, button[data-wrap="true"]) {
+        white-space: normal;
+    }
+
     [x-cloak] {
         display: none !important;
     }
@@ -513,13 +524,16 @@
         align-items: center;
         justify-content: center;
         min-width: 1.2rem;
+        white-space: nowrap;
+        flex-shrink: 0;
         border: 1px solid var(--dlabsos-panel-border);
         border-bottom-width: 2px;
         border-radius: var(--dlabsos-radius-sm);
         background: var(--dlabsos-panel-bg-muted);
         color: var(--dlabsos-text);
-        padding: 0.05rem 0.35rem;
+        padding: 0.08rem 0.35rem;
         font-size: var(--dlabsos-fs-xs);
+        line-height: 1.2;
     }
     :where(pre) {
         overflow: auto;
@@ -979,6 +993,8 @@
         align-items: center;
         gap: var(--dlabsos-space-2);
         padding: var(--dlabsos-space-2) var(--dlabsos-space-3);
+        overflow-x: auto;
+        min-width: 0;
     }
     .dlabsos-toolbar-spacer { flex: 1; }
 
