@@ -10,6 +10,7 @@ use App\Http\Controllers\Workspace\OnboardingController;
 use App\Http\Controllers\Workspace\P2pController;
 use App\Http\Controllers\Workspace\PluginController;
 use App\Http\Controllers\Workspace\SidebarWidthController;
+use App\Http\Controllers\Workspace\TaskController;
 use App\Http\Controllers\Workspace\ThemeController;
 use App\Http\Controllers\Workspace\UnsplashController;
 use App\Http\Controllers\Workspace\WidgetLayoutController;
@@ -125,5 +126,15 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::get('/decision/{product_id}', [LicensingController::class, 'decision'])->name('decision.show');
         Route::post('/decision/{product_id}/require', [LicensingController::class, 'requireDecision'])->name('decision.require');
         Route::get('/events', [LicensingController::class, 'events'])->name('events.index');
+    });
+
+    // Workspace Tasks & Agenda
+    Route::prefix('tasks')->name('tasks.')->group(function () {
+        Route::get('/', [TaskController::class, 'index'])->name('index');
+        Route::post('/', [TaskController::class, 'store'])->name('store');
+        Route::get('/{task}', [TaskController::class, 'show'])->name('show');
+        Route::put('/{task}', [TaskController::class, 'update'])->name('update');
+        Route::post('/{task}/toggle', [TaskController::class, 'toggle'])->name('toggle');
+        Route::delete('/{task}', [TaskController::class, 'destroy'])->name('destroy');
     });
 });

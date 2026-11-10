@@ -16,6 +16,9 @@ use App\Mcp\Tools\DesktopGetPreferencesTool;
 use App\Mcp\Tools\DesktopListPackagesTool;
 use App\Mcp\Tools\DesktopSetBackgroundTool;
 use App\Mcp\Tools\DesktopSetThemeTool;
+use App\Mcp\Tools\TaskCreateTool;
+use App\Mcp\Tools\TaskListTool;
+use App\Mcp\Tools\TaskUpdateTool;
 use App\Mcp\Tools\WidgetSetPositionTool;
 use App\Mcp\Tools\WidgetSetSizeTool;
 use App\Support\CodeRootRegistry;
@@ -98,6 +101,9 @@ class AppServiceProvider extends ServiceProvider
             DesktopSetBackgroundTool::class,
             WidgetSetPositionTool::class,
             WidgetSetSizeTool::class,
+            TaskListTool::class,
+            TaskCreateTool::class,
+            TaskUpdateTool::class,
         ]);
 
         // Jalur AI↔AI (lihat AskPeerAgentTool widget AiChat) — sisi PENANYA: tangkap

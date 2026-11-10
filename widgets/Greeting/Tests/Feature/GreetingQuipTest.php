@@ -20,11 +20,25 @@ class GreetingQuipTest extends TestCase
         $this->app->instance(AiOneShotService::class, $mock);
     }
 
-    public function test_quip_di_generate_lalu_di_cache_per_tanggal(): void
+    public function test_quip_get_bebas_efek_samping_dan_mengembalikan_null_saat_cache_kosong(): void
+    {
+        // GET murni read-only: tak memanggil AI dan tak menulis database (ADR-125).
+        $mock = Mockery::mock(AiOneShotService::class);
+        $mock->shouldNotReceive('prompt');
+        $this->app->instance(AiOneShotService::class, $mock);
+
+        $this->getJson(route('api.greeting.quip'))
+            ->assertOk()
+            ->assertJson(['quip' => null]);
+
+        $this->assertNull(Setting::where('key', 'greeting_daily_quip')->value('value'));
+    }
+
+    public function test_quip_di_generate_via_post_lalu_di_cache_per_tanggal(): void
     {
         $this->fakeAi('Kopi soko Jowo, semangat soko Om!');
 
-        $this->getJson(route('api.greeting.quip'))
+        $this->postJson(route('api.greeting.quip.refresh'))
             ->assertOk()
             ->assertJson(['quip' => 'Kopi soko Jowo, semangat soko Om!']);
 

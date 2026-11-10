@@ -44,10 +44,13 @@
         refreshing = false;
     }
 
-    onMount(() => {
+    onMount(async () => {
         // Detik ikut ditampilkan (kecil di sebelah jam) — tick tiap 1 detik.
         timer = setInterval(() => { now = new Date(); }, 1_000);
-        loadQuip('GET', '/quip');
+        await loadQuip('GET', '/quip');
+        if (!quip) {
+            await loadQuip('POST', '/quip/refresh');
+        }
     });
     onDestroy(() => clearInterval(timer));
 

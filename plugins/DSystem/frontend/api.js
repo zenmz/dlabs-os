@@ -33,7 +33,7 @@ export function createApi(apiBase) {
 
         getUpdates: () => request(apiBase, '/updates'),
 
-        getUpdateRepo: (name) => request(apiBase, `/updates/${encodeURIComponent(name)}`),
+        getUpdateRepo: (name) => request(apiBase, `/updates/${encodeURIComponent(name)}/check`, { method: 'POST' }),
 
         setUpdateAuto: (auto) =>
             request(apiBase, '/updates/settings', { method: 'PUT', body: JSON.stringify({ auto }) }),

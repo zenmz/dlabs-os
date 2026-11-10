@@ -17,18 +17,18 @@ class GreetingController extends Controller
 {
     private const CACHE_KEY = 'greeting_daily_quip';
 
-    /** Pantun hari ini — pakai cache bila sudah ada untuk tanggal ini, else generate sekali. */
-    public function quip(AiOneShotService $ai)
+    /** Pantun hari ini dari cache — murni read-only tanpa efek samping (ADR-125). */
+    public function quip()
     {
         $cached = Setting::where('key', self::CACHE_KEY)->value('value');
         if (is_array($cached) && ($cached['date'] ?? null) === $this->today() && ! empty($cached['text'])) {
             return response()->json(['quip' => $cached['text']]);
         }
 
-        return response()->json(['quip' => $this->generate($ai)]);
+        return response()->json(['quip' => null]);
     }
 
-    /** Paksa generate pantun baru (tombol refresh), timpa cache hari ini. */
+    /** Paksa / trigger generate pantun baru via AI (POST eksplisit), simpan cache hari ini. */
     public function refreshQuip(AiOneShotService $ai)
     {
         return response()->json(['quip' => $this->generate($ai)]);
