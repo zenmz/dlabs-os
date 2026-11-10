@@ -1,7 +1,7 @@
 <script>
     import { onMount } from 'svelte';
     import { scopedT } from '@dlabsos/i18n';
-    import { SettingsList, Row, Toggle, EmptyState } from '@dlabsos/ui';
+    import { SettingsList, Row, Toggle, EmptyState, Button } from '@dlabsos/ui';
 
     export let api;
 
@@ -11,6 +11,9 @@
     let error = '';
     let globalEnabled = true;
     let tools = [];
+    let clients = null;
+    let activeClientTab = 'claude';
+    let copiedKey = '';
 
     $: groups = groupTools(tools);
 
@@ -23,6 +26,7 @@
             const data = await api.getMcp();
             globalEnabled = data.globalEnabled;
             tools = data.tools ?? [];
+            clients = data.clients ?? null;
         } catch (e) {
             error = e.message;
         } finally {
@@ -46,6 +50,7 @@
             const data = await api.updateMcp({ globalEnabled: enabled });
             globalEnabled = data.globalEnabled;
             tools = data.tools ?? [];
+            clients = data.clients ?? clients;
         } catch (e) {
             globalEnabled = prev;
             error = e.message;
@@ -59,10 +64,29 @@
             const data = await api.updateMcp({ tool: tool.name, enabled });
             globalEnabled = data.globalEnabled;
             tools = data.tools ?? [];
+            clients = data.clients ?? clients;
         } catch (e) {
             tools = prevTools;
             error = e.message;
         }
+    }
+
+    async function copySnippet(key, text) {
+        if (!text) return;
+        try {
+            await navigator.clipboard.writeText(text);
+            copiedKey = key;
+            setTimeout(() => {
+                if (copiedKey === key) copiedKey = '';
+            }, 2000);
+        } catch {
+            // Abaikan kegagalan clipboard izin browser
+        }
+    }
+
+    function parameterCount(tool) {
+        const props = tool?.inputSchema?.properties;
+        return props && typeof props === 'object' ? Object.keys(props).length : 0;
     }
 </script>
 
@@ -83,6 +107,61 @@
         </Row>
     </SettingsList>
 
+    {#if clients}
+        <div class="dsys-mcp-clients-card">
+            <div class="dsys-mcp-clients-header">
+                <div>
+                    <h3 class="dsys-mcp-clients-title">{$t('mcp.clientsTitle')}</h3>
+                    <p class="dsys-mcp-clients-desc">{$t('mcp.clientsDescription')}</p>
+                </div>
+                <div class="dsys-mcp-tabs">
+                    <button
+                        type="button"
+                        class="dsys-mcp-tab-btn"
+                        class:is-active={activeClientTab === 'claude'}
+                        on:click={() => (activeClientTab = 'claude')}
+                    >
+                        Claude Code
+                    </button>
+                    <button
+                        type="button"
+                        class="dsys-mcp-tab-btn"
+                        class:is-active={activeClientTab === 'cursor'}
+                        on:click={() => (activeClientTab = 'cursor')}
+                    >
+                        Cursor / Antigravity
+                    </button>
+                </div>
+            </div>
+
+            <div class="dsys-mcp-snippet-box">
+                {#if activeClientTab === 'claude'}
+                    <pre class="dsys-mcp-code"><code>{clients.snippets?.claudeCode}</code></pre>
+                    <div class="dsys-mcp-snippet-actions">
+                        <Button
+                            size="sm"
+                            variant="secondary"
+                            on:click={() => copySnippet('claude', clients.snippets?.claudeCode)}
+                        >
+                            {copiedKey === 'claude' ? $t('mcp.copied') : $t('mcp.copyCommand')}
+                        </Button>
+                    </div>
+                {:else}
+                    <pre class="dsys-mcp-code"><code>{clients.snippets?.cursorJson}</code></pre>
+                    <div class="dsys-mcp-snippet-actions">
+                        <Button
+                            size="sm"
+                            variant="secondary"
+                            on:click={() => copySnippet('cursor', clients.snippets?.cursorJson)}
+                        >
+                            {copiedKey === 'cursor' ? $t('mcp.copied') : $t('mcp.copyConfig')}
+                        </Button>
+                    </div>
+                {/if}
+            </div>
+        </div>
+    {/if}
+
     {#if !tools.length}
         <EmptyState compact>{$t('mcp.emptyTools')}</EmptyState>
     {:else}
@@ -92,9 +171,15 @@
                     <h3 class="dsys-mcp-group-title">{group}</h3>
                     <SettingsList>
                         {#each groupTools as tool (tool.name)}
+                            {@const count = parameterCount(tool)}
                             <Row title={tool.title || tool.name} description={tool.description}>
                                 <svelte:fragment slot="badges">
                                     <span class="dsys-mcp-name">{tool.name}</span>
+                                    {#if count > 0}
+                                        <span class="dsys-mcp-params">
+                                            {$t('mcp.viewParameters', { count })}
+                                        </span>
+                                    {/if}
                                 </svelte:fragment>
                                 <svelte:fragment slot="trailing">
                                     <Toggle
@@ -130,6 +215,80 @@
         font-size: 0.75rem;
         margin: 0 0 0.5rem;
     }
+    .dsys-mcp-clients-card {
+        background: var(--dlabsos-surface, #ffffff);
+        border: 1px solid var(--dlabsos-border, rgba(0, 0, 0, 0.08));
+        border-radius: var(--dlabsos-radius-md, 8px);
+        padding: 0.75rem 0.9rem;
+        margin-top: 0.75rem;
+    }
+    .dsys-mcp-clients-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.75rem;
+        margin-bottom: 0.6rem;
+        flex-wrap: wrap;
+    }
+    .dsys-mcp-clients-title {
+        font-size: 0.75rem;
+        font-weight: 600;
+        margin: 0 0 0.2rem;
+        color: var(--dlabsos-text);
+    }
+    .dsys-mcp-clients-desc {
+        font-size: 0.68rem;
+        margin: 0;
+        color: var(--dlabsos-text-muted);
+    }
+    .dsys-mcp-tabs {
+        display: flex;
+        gap: 0.3rem;
+        background: var(--dlabsos-bg, rgba(0, 0, 0, 0.03));
+        padding: 2px;
+        border-radius: var(--dlabsos-radius-sm, 6px);
+    }
+    .dsys-mcp-tab-btn {
+        background: transparent;
+        border: none;
+        font-size: 0.65rem;
+        font-weight: 500;
+        padding: 0.2rem 0.5rem;
+        border-radius: var(--dlabsos-radius-sm, 4px);
+        color: var(--dlabsos-text-muted);
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    .dsys-mcp-tab-btn.is-active {
+        background: var(--dlabsos-surface, #ffffff);
+        color: var(--dlabsos-text);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+    .dsys-mcp-snippet-box {
+        position: relative;
+        background: var(--dlabsos-bg-muted, #f8fafc);
+        border: 1px solid var(--dlabsos-border, rgba(0, 0, 0, 0.06));
+        border-radius: var(--dlabsos-radius-sm, 6px);
+        padding: 0.6rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+    .dsys-mcp-code {
+        margin: 0;
+        font-family: var(--dlabsos-font-mono, monospace);
+        font-size: 0.68rem;
+        line-height: 1.4;
+        white-space: pre-wrap;
+        word-break: break-all;
+        color: var(--dlabsos-text);
+        max-height: 120px;
+        overflow-y: auto;
+    }
+    .dsys-mcp-snippet-actions {
+        display: flex;
+        justify-content: flex-end;
+    }
     .dsys-mcp-groups {
         display: flex;
         flex-direction: column;
@@ -150,6 +309,13 @@
     .dsys-mcp-name {
         font-size: 0.65rem;
         font-family: var(--dlabsos-font-mono, monospace);
+        color: var(--dlabsos-text-muted);
+    }
+    .dsys-mcp-params {
+        font-size: 0.62rem;
+        background: var(--dlabsos-bg, rgba(0, 0, 0, 0.04));
+        padding: 0.1rem 0.35rem;
+        border-radius: 4px;
         color: var(--dlabsos-text-muted);
     }
 </style>

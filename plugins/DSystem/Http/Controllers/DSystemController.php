@@ -174,6 +174,7 @@ class DSystemController extends Controller
         $tools = collect($registry->toolClasses())
             ->map(function (string $class) use ($state) {
                 $tool = app($class);
+                $array = method_exists($tool, 'toArray') ? $tool->toArray() : [];
 
                 return [
                     'name' => $tool->name(),
@@ -181,14 +182,40 @@ class DSystemController extends Controller
                     'description' => $tool->description(),
                     'group' => $this->groupFor($class),
                     'enabled' => ! in_array($tool->name(), $state['disabled'], true),
+                    'inputSchema' => $array['inputSchema'] ?? null,
                 ];
             })
             ->sortBy(['group', 'name'])
             ->values();
 
+        $mcpUrl = (string) config('services.aichatd.mcp_url', url('/mcp/dlabs'));
+        $mcpToken = (string) config('services.aichatd.mcp_token', '');
+
+        $claudeSnippet = $mcpToken !== ''
+            ? "claude mcp add dlabs {$mcpUrl} --header \"Authorization: Bearer {$mcpToken}\""
+            : "claude mcp add dlabs {$mcpUrl}";
+
+        $cursorConfig = [
+            'mcpServers' => [
+                'dlabs' => array_filter([
+                    'url' => $mcpUrl,
+                    'headers' => $mcpToken !== '' ? ['Authorization' => "Bearer {$mcpToken}"] : null,
+                ]),
+            ],
+        ];
+
         return response()->json([
             'globalEnabled' => $state['enabled'],
             'tools' => $tools,
+            'clients' => [
+                'serverUrl' => $mcpUrl,
+                'hasToken' => $mcpToken !== '',
+                'token' => $mcpToken,
+                'snippets' => [
+                    'claudeCode' => $claudeSnippet,
+                    'cursorJson' => json_encode($cursorConfig, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES),
+                ],
+            ],
         ]);
     }
 

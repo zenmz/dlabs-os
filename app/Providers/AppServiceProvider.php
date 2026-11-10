@@ -13,6 +13,7 @@ use App\Listeners\CaptureAgentReply;
 use App\Listeners\LicenseFeedIngestListener;
 use App\Listeners\MailboxMessageFoldListener;
 use App\Mcp\Tools\DesktopGetPreferencesTool;
+use App\Mcp\Tools\DesktopListPackagesTool;
 use App\Mcp\Tools\DesktopSetBackgroundTool;
 use App\Mcp\Tools\DesktopSetThemeTool;
 use App\Mcp\Tools\WidgetSetPositionTool;
@@ -92,6 +93,7 @@ class AppServiceProvider extends ServiceProvider
         // (widget AiChat) supaya tak ada dua tool "keadaan desktop" yang tumpang tindih.
         $this->app->make(McpToolRegistry::class)->register([
             DesktopGetPreferencesTool::class,
+            DesktopListPackagesTool::class,
             DesktopSetThemeTool::class,
             DesktopSetBackgroundTool::class,
             WidgetSetPositionTool::class,

@@ -89,15 +89,40 @@ Berlaku untuk semua paket yang menyumbang tool aksi (angka/daftar konkret per pa
 
 | File | Peran |
 |---|---|
-| `routes/ai.php` | Registrasi endpoint MCP |
-| `app/Mcp/Servers/DlabsServer.php` | Server agregator |
+| `routes/ai.php` | Registrasi endpoint MCP (`/mcp/dlabs`) |
+| `app/Mcp/Servers/DlabsServer.php` | Server agregator MCP |
 | `app/Support/McpToolRegistry.php` | Registry tool lintas paket |
+| `app/Support/McpToggleStore.php` | Store toggle on/off tool & server |
 | `app/Http/Middleware/VerifyMcpToken.php` | Auth bearer |
 | `app/Events/PluginChanged.php` | Sinyal install/uninstall (core) |
 | `plugins/{Nama}/Mcp/Tools/*` · `widgets/{Nama}/Mcp/Tools/*` | Tool yang disumbang tiap paket (+ Jobs/Concerns terkait) — didaftarkan lewat `{Nama}ServiceProvider::boot()`. Detail per paket di README-nya. |
-| `app/Mcp/Tools/Desktop*Tool.php` | Tool preferensi desktop, dimiliki CORE (bukan plugin/widget) |
+| `app/Mcp/Tools/Desktop*Tool.php` | Tool milik CORE langsung: preferensi desktop, grid widget, dan inventaris paket terpasang (`DesktopListPackagesTool`) |
+| `plugins/DSystem/README.md` | API manajemen MCP (`GET/PUT /api/plugins/dsystem/mcp`) & panel kontrol MCP dengan ekspor konfigurasi 1-klik untuk Claude Code / Cursor / Antigravity |
 | `app/Http/Controllers/Workspace/DesktopPreferencesController.php` | Endpoint GET/PUT background/tema (dipakai frontend, dibaca/ditulis juga oleh tool `desktop.*`) |
 | daemon `aichatd` (widget AiChat) | Meng-consume MCP server Laravel lewat endpoint invalidate-nya; **tak ada lagi** MCP in-process Python. Detail di README widget itu. |
+
+## Integrasi Asisten AI Desktop Eksternal
+
+Selain asisten internal (`aichatd`), server MCP DLabsOS dapat dihubungkan ke agent eksternal yang berjalan di mesin lokal:
+
+1. **Claude Code CLI:**
+   ```bash
+   claude mcp add dlabs http://127.0.0.1:5758/mcp/dlabs --header "Authorization: Bearer <AICHAT_MCP_TOKEN>"
+   ```
+2. **Antigravity CLI / Cursor / Windsurf (`mcpServers` JSON):**
+   ```json
+   {
+     "mcpServers": {
+       "dlabs": {
+         "url": "http://127.0.0.1:5758/mcp/dlabs",
+         "headers": {
+           "Authorization": "Bearer <AICHAT_MCP_TOKEN>"
+         }
+       }
+     }
+   }
+   ```
+Snippet dan konfigurasi ini digenerate secara otomatis pada endpoint `GET /api/plugins/dsystem/mcp` dan dapat disalin langsung dari panel DSystem > MCP.
 
 ## Catatan & batas
 
