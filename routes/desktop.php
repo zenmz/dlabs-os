@@ -120,6 +120,7 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
     // Belum ada order/issue endpoint (Fase 6/7).
     Route::prefix('licenses')->name('licenses.')->group(function () {
         Route::get('/status', [LicensingController::class, 'status'])->name('status');
+        Route::post('/snapshot', [LicensingController::class, 'snapshot'])->name('snapshot');
         Route::get('/entitlements/{product_id}', [LicensingController::class, 'entitlement'])->name('entitlements.show');
         Route::get('/decision/{product_id}', [LicensingController::class, 'decision'])->name('decision.show');
         Route::post('/decision/{product_id}/require', [LicensingController::class, 'requireDecision'])->name('decision.require');

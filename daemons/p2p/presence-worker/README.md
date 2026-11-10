@@ -1,5 +1,9 @@
 # Presence Worker (Cloudflare) — cache rotate, bukan direktori permanen
 
+> **Catatan Arsitektur (ADR-218):**
+> Sejak berlakunya ADR-218, transport presence bawaan produksi DLabsOS menggunakan endpoint Redis/Valkey KV mandiri (`dietnyaman.co.id:8084`) untuk menghindari limitasi kuota harian Workers KV.
+> Direktori ini dipertahankan sebagai **referensi implementasi serverless alternatif** bagi pengembang yang ingin men-deploy infrastruktur presence mandiri di akun Cloudflare Workers pribadi.
+
 Cloudflare Worker kecil yang menampung heartbeat `{endpoint_id, handle}` dari daemon
 `p2pd` dengan TTL 120 detik (Workers KV `expirationTtl`) — dipakai fitur "cari handle
 online" di dialog Tambah Kontak DChat. Bukan bagian dari binary Rust, deploy-nya

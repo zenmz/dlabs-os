@@ -82,7 +82,7 @@ Prinsip arsitektur di dokumen kontrak plugin menetapkan bahwa **rute GET wajib b
 
 ## 3. Checklist Eksekusi Sesi Berikutnya
 
-- [ ] Refactor `LicensingController::status`: jadikan GET murni read-only.
-- [ ] Review dan merge branch `origin/fix/windows-claude-code-integration`.
-- [ ] Formalkan keputusan ADR-902 (Presence KV) di `docs/ADR.md`.
-- [ ] Buat skenario pengujian automated/VM untuk `core:bundle --target=windows-amd64`.
+- [x] Refactor `LicensingController::status`: jadikan GET murni read-only (snapshot harian via `POST /api/licenses/snapshot` dan server-side boot `DesktopController::index`).
+- [x] Review branch `origin/fix/windows-claude-code-integration` (terkonfirmasi commit `d3b5bfe5` sudah terintegrasi penuh di `main`).
+- [x] Formalkan keputusan ADR-902 (Presence KV) di `docs/ADR.md` (menjadi ADR-218; status `daemons/p2p/presence-worker/` diklarifikasi sebagai opsi alternatif).
+- [ ] Validasi live rilis native `core:bundle --target=windows-amd64` di mesin Windows fisik/VM.

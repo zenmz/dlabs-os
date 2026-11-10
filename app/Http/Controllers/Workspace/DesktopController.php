@@ -3,13 +3,17 @@
 namespace App\Http\Controllers\Workspace;
 
 use App\Http\Controllers\Controller;
+use App\Licensing\Runtime\GateReadiness;
 use App\Models\Setting;
 use App\Services\LockService;
 
 class DesktopController extends Controller
 {
-    public function index(LockService $lock)
+    public function index(LockService $lock, GateReadiness $gate)
     {
+        // Catat observasi kesiapan gerbang harian saat shell dimuat (idempoten 1x/hari).
+        $gate->snapshotToday();
+
         // Boot state di-inject inline ke shell (window.__DLABS_BOOT__) supaya
         // gerbang render lock/wizard tahu kondisi SEBELUM Svelte fetch apa pun —
         // menghindari flash desktop di belakang lock / kedip wizard.

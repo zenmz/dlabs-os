@@ -31,17 +31,11 @@ class LicensingController extends Controller
     ) {}
 
     /**
-     * Ikut MENULIS satu baris pengamatan per hari (`GateReadiness::snapshotToday()`).
-     * Bukan pelanggaran kontrak baru — docblock kelas ini sudah mencatat bahwa
-     * endpoint status pun menulis (high-water mark jam milik TrialService) —
-     * tapi disebut eksplisit supaya tak jadi kejutan. Jalur inilah yang dilewati
-     * tiap kali desktop boot, jadi jejaknya lahir dari pemakaian, bukan cron
-     * (repo ini sengaja tak punya scheduler).
+     * Ringkasan status lisensi untuk kernel frontend (restrictedShell.js & License Center).
+     * Murni read-only tanpa mutasi basis data (sesuai ADR-125).
      */
     public function status()
     {
-        $this->gate->snapshotToday();
-
         return response()->json([
             ...$this->store->statusSummary(),
             // Dibaca kernel/license/restrictedShell.js. Server yang memutuskan,
@@ -53,6 +47,15 @@ class LicensingController extends Controller
             'recovery_surfaces' => array_values((array) config('licensing.recovery_surfaces', [])),
             'freshness' => $this->freshness->summary(),
         ]);
+    }
+
+    /**
+     * Merekam satu baris pengamatan kesiapan gerbang per hari (`GateReadiness::snapshotToday()`).
+     * Disediakan sebagai POST agar mutasi keadaan bersifat eksplisit (ADR-125).
+     */
+    public function snapshot()
+    {
+        return response()->json($this->gate->snapshotToday());
     }
 
     public function entitlement(string $productId)

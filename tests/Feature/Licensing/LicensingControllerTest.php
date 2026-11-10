@@ -39,12 +39,30 @@ class LicensingControllerTest extends TestCase
         $this->assertContains('dmarket', $response->json('recovery_surfaces'));
     }
 
-    /** Mode observasi: satu baris pengamatan per hari, berapa kali pun status dipanggil. */
-    public function test_status_merekam_satu_snapshot_per_hari(): void
+    /** GET bebas efek samping: status tidak menulis baris snapshot (ADR-125). */
+    public function test_status_bebas_efek_samping_dan_tidak_merekam_snapshot(): void
     {
         $this->getJson('/api/licenses/status')->assertOk();
         $this->getJson('/api/licenses/status')->assertOk();
         $this->getJson('/api/licenses/status')->assertOk();
+
+        $this->assertSame(0, GateSnapshot::query()->count());
+    }
+
+    /** Mutasi eksplisit: POST snapshot merekam satu baris per hari secara idempoten. */
+    public function test_snapshot_merekam_satu_snapshot_per_hari(): void
+    {
+        $this->postJson('/api/licenses/snapshot')->assertOk();
+        $this->postJson('/api/licenses/snapshot')->assertOk();
+        $this->postJson('/api/licenses/snapshot')->assertOk();
+
+        $this->assertSame(1, GateSnapshot::query()->count());
+    }
+
+    /** Observasi boot: memuat shell desktop merekam snapshot harian. */
+    public function test_desktop_index_merekam_snapshot_saat_boot(): void
+    {
+        $this->get('/')->assertOk();
 
         $this->assertSame(1, GateSnapshot::query()->count());
     }
