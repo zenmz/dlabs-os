@@ -6,8 +6,6 @@ berjalan di bawahnya; launchd menjalankan satu hal di lapisan ini, yaitu runner.
 
 Kontrak unit dan batasnya, untuk pembaca di luar paket ini:
 [`docs/00-reference/35-process-runner.md`](../../docs/00-reference/35-process-runner.md).
-Yang belum ada (UI, serapan sidecar Laravel dan web server):
-[`docs/10-planning/60-drunner.md`](../../docs/10-planning/60-drunner.md).
 
 ## Bangun & jalankan
 

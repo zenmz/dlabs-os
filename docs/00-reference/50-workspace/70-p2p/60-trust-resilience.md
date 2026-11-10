@@ -36,8 +36,7 @@ Beberapa jaminan penting yang gampang keliru dianggap "gratis":
 
 ## Auto-connect keep-alive (pin) — WS-C
 
-Kontak yang di-toggle **auto-connect** ("pin", preferensi LOKAL, lihat `pins.rs` &
-[`45-p2p-global-directory-sync.md`](../../../10-planning/45-p2p-global-directory-sync.md) §2b)
+Kontak yang di-toggle **auto-connect** ("pin", preferensi LOKAL, lihat `pins.rs` & `20-contacts-directory.md`)
 **koneksinya ditahan HIDUP**, bukan sekadar metadata contact-sync yang di-refresh:
 
 - **`spawn_pin_keepalive`** (`tasks.rs`) menahan `Connection` iroh ke tiap pin + ping ringan

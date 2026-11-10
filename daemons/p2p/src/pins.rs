@@ -2,7 +2,7 @@
 //! di-CRDT-sync ke peer manapun (beda dari `ContactStore.trusted`). Persist file JSON
 //! sendiri (pola sama `Settings`/`config.json`) supaya daemon — bukan browser — jadi
 //! sumber kebenaran & pelaku background dial, tetap jalan walau browser ditutup. Lihat
-//! docs/10-planning/45-p2p-global-directory-sync.md §2b utk alasan lengkap kenapa ini
+//! docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §2b utk alasan lengkap kenapa ini
 //! bukan field CRDT: "aku mau connect ke X" bukan fakta yang perlu disebar ke X.
 
 use std::collections::BTreeSet;

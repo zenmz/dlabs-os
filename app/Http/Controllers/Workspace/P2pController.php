@@ -55,7 +55,7 @@ class P2pController extends Controller
         $data = $request->validate([
             'endpoint_id' => ['required', 'string', 'size:64', 'regex:/^[0-9a-f]{64}$/'],
             // Cuma jalur mDNS-neighbor ATAU QR nonce terverifikasi yang boleh kirim
-            // true — lihat docs/10-planning/45-p2p-global-directory-sync.md §3.
+            // true — lihat docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §3.
             'trusted' => ['nullable', 'boolean'],
             'qr_nonce' => ['nullable', 'string'],
         ]);

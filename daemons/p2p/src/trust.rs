@@ -5,7 +5,7 @@
 //! endpoint_id siapa pun lewat gossip sync biasa, menimpa nilai lokal begitu di-merge. Dipisah
 //! persis pola pins.rs (§2b) + divalidasi di boundary HTTP (contacts.rs::upsert_contact)
 //! thd node.lan_neighbors sebelum ditulis di sini. Lihat
-//! docs/10-planning/45-p2p-global-directory-sync.md §3.
+//! docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §3.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

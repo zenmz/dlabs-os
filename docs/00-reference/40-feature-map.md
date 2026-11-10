@@ -1,32 +1,30 @@
 # Feature Map
 
-Trace per-fitur: dari route URL sampai service & artefak runtime. Pakai ini untuk lompat ke kode tanpa crawling.
+Peta arsitektur fitur: dari route URL, pengontrol, service, hingga artefak runtime.
 
-Dua subsistem core, **kernel P2P** dan **lisensi/commerce**, punya baris trace sendiri di bawah — keduanya bagian inti, bukan plugin. Frontend desktop ada di `resources/js/kernel/` (bukan `resources/js/desktop/`, folder itu tidak ada).
+Subsistem platform inti mencakup **Desktop Workspace**, **Kernel P2P**, dan **Lisensi/Commerce**. Fitur domain spesifik dikelola oleh paket mandiri masing-masing.
 
-Fitur web-env (Projects/Nginx/Supervisor/Health/Hosts/Redis/Docker/ENV/PHP-FPM/Database) sepenuhnya ada di **plugin DWebEnv** (desktop Svelte, route `api/plugins/dwebenv/*`), bukan admin server terpisah — lihat section [Plugin DWebEnv](#plugin-dwebenv) + [`50-workspace/README.md`](50-workspace/README.md) untuk detail arsitektur, dan [`plugins/DWebEnv/README.md`](../../plugins/DWebEnv/README.md) untuk breakdown fitur lengkap (termasuk Import/Move project, hierarki workspace, `.dlabs/*.yml` sebagai source-of-truth Nginx/Supervisor/Database).
-
-Konvensi tabel: **Route** = path + method, **Controller** & **Service** = file path dari repo root, **View** = `resources/views/...` (atau `—` kalau tidak ada / redirect), **Runtime** = file yang ditulis ke host.
+Konvensi tabel: **Route** = path + method, **Controller** & **Service** = file path dari root repositori, **View** = view template Svelte/Blade, **Runtime** = berkas atau proses pada sistem host.
 
 ---
 
-## Web-env (Projects/Nginx/Supervisor/Health/Hosts/Redis/Docker/DB/PHP-FPM) → plugin DWebEnv
+## Manajemen Lingkungan Web (DWebEnv)
 
-Semua fitur ini ada sepenuhnya di **plugin DWebEnv** (desktop, route `api/plugins/dwebenv/*`) — tidak ada admin server terpisah. Ini plugin, **bukan bagian inti** — feature-map inti tak memetakan isinya. **Breakdown lengkap** (peta fitur-lama→controller→service, runtime path, riwayat) ada di dokumen paketnya: [`plugins/DWebEnv/README.md`](../../plugins/DWebEnv/README.md) (ikut `plugin:pack`). Skema DB: [`20-database.md`](20-database.md).
+Fitur manajemen server web (Projects, Nginx, Supervisor, PHP-FPM, Database, Redis, Hosts) dikelola oleh **plugin DWebEnv** (rute `api/plugins/dwebenv/*`). Dokumentasi domain dan alur teknisnya berada di [`plugins/DWebEnv/README.md`](../../plugins/DWebEnv/README.md).
 
-**AI chat** juga **paket widget** `ai-chat` (bukan inti) — detail di README paketnya: [`widgets/AiChat/README.md`](../../widgets/AiChat/README.md). Yang tetap di **inti**: `AiConfigService` (shared, dipakai `AiChatService` widget) dan `AiOneShotService`; `AiService` lama sudah **dihapus**. Config AI admin lama (`ai.config`/`projects.ai.*`) **di-drop**, tidak dipindah.
-
----
-
-## System metrics (metricsd)
-
-**Paket widget** `metrics` + daemon Go `metricsd` (bukan inti) — daemon di-konsumsi **langsung dari browser** via SSE (satu koneksi, tak lewat Laravel). Feature-map inti tak memetakan isinya; detail (source/build/endpoint/SSE) ada di README paket: [`widgets/Metrics/README.md`](../../widgets/Metrics/README.md) + daemon [`widgets/Metrics/daemon/metrics/README.md`](../../widgets/Metrics/daemon/metrics/README.md). Kontrak daemon-milik-paket: [`50-workspace/20-widgets.md`](50-workspace/20-widgets.md#daemon-widget-blok-manifest-daemon); runner yang menjalankannya: [`35-process-runner.md`](35-process-runner.md).
+Subsistem AI Chat didukung oleh **widget AiChat** (`widgets/AiChat/README.md`). Inti menyediakan service pendukung `AiConfigService` dan `AiOneShotService`.
 
 ---
 
-## AI chat daemon (aichatd)
+## Metrik Sistem (metricsd)
 
-**Paket widget** `ai-chat` + daemon Python `aichatd` (bukan inti) — beda dari `metricsd`, daemon ini diakses **hanya dari Laravel** (`AiChatService` via Unix socket), **bukan** langsung browser. Feature-map inti tak memetakan isinya; detail (source/socket/session/auth `CLAUDE_CODE_OAUTH_TOKEN`/endpoint) ada di README paket: [`widgets/AiChat/README.md`](../../widgets/AiChat/README.md) + daemon [`widgets/AiChat/daemon/ai-chat/README.md`](../../widgets/AiChat/daemon/ai-chat/README.md). Kontrak daemon-milik-paket: [`50-workspace/20-widgets.md`](50-workspace/20-widgets.md#daemon-widget-blok-manifest-daemon).
+Disediakan oleh **widget Metrics** (`widgets/Metrics/README.md`) dengan daemon Go `metricsd`. Daemon menyajikan metrik langsung ke peramban via Server-Sent Events (SSE). Detail daemon: [`widgets/Metrics/daemon/metrics/README.md`](../../widgets/Metrics/daemon/metrics/README.md).
+
+---
+
+## Daemon AI Chat (aichatd)
+
+Disediakan oleh **widget AiChat** (`widgets/AiChat/README.md`) dengan daemon Python `aichatd`. Daemon diakses secara privat oleh Laravel via Unix Domain Socket / TCP. Detail daemon: [`widgets/AiChat/daemon/ai-chat/README.md`](../../widgets/AiChat/daemon/ai-chat/README.md).
 
 ---
 

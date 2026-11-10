@@ -20,7 +20,7 @@ use crate::util::{emit, now_ms};
 /// Kontak yang `updated_at`-nya masih dalam rentang ini dianggap fresh (baik lewat
 /// sync langsung maupun kebawa gosip CRDT dari peer lain) — tick maintenance skip,
 /// tak perlu connect ulang. Mencegah setiap peer connect ke semua kontak tiap tick
-/// begitu direktori membesar (lihat docs/10-planning/45-p2p-global-directory-sync.md §2b).
+/// begitu direktori membesar (lihat docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §2b).
 pub(crate) const CONTACT_FRESH_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Concurrency dial contact-sync per tick — sama persis BOOTSTRAP_CONCURRENCY,
@@ -119,7 +119,7 @@ pub(crate) fn spawn_presence_heartbeat(node: Node) {
 
 /// Tiap 60s: sync directory ke kontak "auto-connect" (pin, selalu penuh, lihat
 /// pins.rs) + kontak yang datanya sudah expired (dibatasi `MAINTENANCE_EXPIRED_BATCH`
-/// per tick, paling basi duluan — lihat docs/10-planning/45-p2p-global-directory-sync.md
+/// per tick, paling basi duluan — lihat docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md
 /// §2b kenapa harus dibatasi), coba teruskan titipan mailbox ke recipient yang
 /// terjangkau, sapu titipan & quarantine feed yang kedaluwarsa.
 pub(crate) fn spawn_maintenance(node: Node) {
@@ -1195,7 +1195,7 @@ pub(crate) fn spawn_mdns_bridge(node: Node, mdns: iroh_mdns_address_lookup::Mdns
 /// SUDAH dikenal (itu tugas `spawn_maintenance`), tapi jaring untuk MENEMUKAN kontak
 /// BARU yang muncul di pool presence tapi belum pernah dikenal node ini — kebutuhan
 /// yang jarang berubah, jadi 6 jam sudah cukup responsif tanpa jadi beban. Rasionale
-/// "jangan dial semua kandidat tiap tick" (docs/10-planning/45-p2p-global-directory-sync.md
+/// "jangan dial semua kandidat tiap tick" (docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md
 /// §2b) tetap dihormati lewat interval longgar + batch kecil `DISCOVERY_NEW_BATCH`,
 /// bukan cuma soal kuota presence (self-host mungkin tak berkuota ketat seperti CF KV).
 const DIRECTORY_DISCOVERY_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);

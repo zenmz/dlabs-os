@@ -71,7 +71,7 @@ class P2pService
      * daemons/p2p/src/contacts.rs). `$trusted` cuma boleh true dari jalur bukti-fisik
      * (mDNS-neighbor ATAU QR nonce terverifikasi via `$qrNonce`) — bootstrap direktori
      * global/presence-search/manual selalu exist-only (lihat
-     * docs/10-planning/45-p2p-global-directory-sync.md §3). */
+     * docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §3). */
     public function addContact(string $endpointId, bool $trusted = false, ?string $qrNonce = null): void
     {
         Http::acceptJson()

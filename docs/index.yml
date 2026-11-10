@@ -160,12 +160,6 @@ folders:
     title: P2P sebagai Mesh Fabric (north-star)
     summary: Reposisi lapisan P2P jadi substrate generik kernel (3 lapis) — generalisasi CRDT (DocumentStore + WireMsg::DocOp
       + ctx.p2p.doc), chat jadi profil, identity…
-  - path: 45-p2p-global-directory-sync.md
-    title: Direktori kontak global via CF KV + sinkronisasi swarm paralel
-    summary: Perilaku kode yang berjalan hari ini ada di `../00-reference/50-workspace/70-p2p/`
-  - path: 60-drunner.md
-    title: DRunner — satu runner untuk semua proses DLabsOS
-    summary: Runner proses sudah berdiri dan menjalankan seluruh daemon paket
 - path: 30-sessions
   purpose: Dokumen operasional evergreen untuk memulai sesi kerja.
   files:

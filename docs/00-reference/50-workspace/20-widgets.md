@@ -195,4 +195,4 @@ Istilah baku: **pack** (bungkus jadi `.zip`), **install** (pasang dari `.zip`), 
 
 ## Dock
 
-Vertikal di sisi kiri layar (`position: fixed; left; top: 50%`), tiap ikon adalah kotak rounded (squircle ala macOS, `border-radius: 0.9rem`) glass individual (`backdrop-filter: blur(20px)`) — **tidak ada** bar/pill besar yang membungkus semua ikon seperti versi sebelumnya (dulu horizontal, bottom-center, dibungkus satu pill). Taskbar (daftar window minimized) tidak ikut dipindah, tetap di posisi top-center.
+Vertikal di sisi kiri layar (`position: fixed; left; top: 50%`), tiap ikon adalah kotak rounded (`border-radius: 0.9rem`) glass individual (`backdrop-filter: blur(20px)`). Taskbar (daftar window minimized) berada di posisi top-center.

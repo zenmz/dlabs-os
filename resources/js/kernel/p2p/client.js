@@ -527,7 +527,7 @@ export const p2p = {
         // Nama RESMI datang dari nickname yang di-broadcast peer itu sendiri lewat sync,
         // bukan diketik manual. trusted: cuma true dari jalur bukti-fisik (mDNS-neighbor
         // ATAU qrNonce terverifikasi via trust.issueQrNonce()) — lihat
-        // docs/10-planning/45-p2p-global-directory-sync.md §3.
+        // docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §3.
         add: (endpoint_id, trusted, qrNonce) =>
             laravel('/contacts', {
                 method: 'POST',
@@ -549,7 +549,7 @@ export const p2p = {
     },
 
     // Kontak "auto-connect" — preferensi LOKAL daemon (bukan CRDT, tak disync ke
-    // peer), lihat docs/10-planning/45-p2p-global-directory-sync.md §2b.
+    // peer), lihat docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §2b.
     pins: {
         list: () => laravel('/pins'),
         set: (endpoint_id, pinned) =>

@@ -374,11 +374,9 @@ ANTI-ENTROPY** — **sampel ACAK kecil (`ANTIENTROPY_SAMPLE_SIZE=4`) dari SEMUA 
 (terlepas fresh/expired) tiap tick. Ini yang bikin **PERUBAHAN konvergen** (mis. nickname
 override) ke seluruh mesh dalam O(log N) ronde — tanpa (c), (a)+(b) cuma refresh expired/unresolved
 sehingga perubahan pada kontak fresh **tak pernah merambat** ke peer yang tak terhubung (nyangkut
-s/d 30 hari). Fan-out per node tetap KECIL (anti-spam §2b terjaga), dan murah karena sync kini
+s/d 30 hari). Fan-out per node tetap KECIL, dan murah karena sync kini
 **digest-first** (lihat bawah). Alasan batasan (a)+(b): dial-semua-tiap-tick jadi vektor beban/spam
-begitu direktori membesar — lihat
-[`45-p2p-global-directory-sync.md`](../../../10-planning/45-p2p-global-directory-sync.md)
-§2b. Peer offline/gagal = diam, dicoba lagi tick berikutnya. **(d) probe liveness** — sapuan
+begitu direktori membesar. Peer offline/gagal = diam, dicoba lagi tick berikutnya. **(d) probe liveness** — sapuan
 bukti-hidup terpisah di tick yang sama; **probe ≠ sync** (dial `PING_ALPN`, tak menukar CRDT)
 dan urutannya **deterministik**, bukan acak seperti (c). Lihat §Liveness & ghost pruning.
 
@@ -513,8 +511,7 @@ yang jarang berubah). Tiap tick:
    cluster itu ikut menyebar **transitif** lewat contact-sync (tick maintenance), jadi
    batch kecil sudah cukup; sisanya (kalau pool presence membesar) terjaring di tick
    discovery berikutnya. Ini yang menjaga prinsip **"jangan dial semua kandidat tiap
-   tick"** ([`45-p2p-global-directory-sync.md`](../../../10-planning/45-p2p-global-directory-sync.md)
-   §2b) — lewat interval longgar + batch kecil, bukan cuma soal kuota presence (self-host
+   tick"** — lewat interval longgar + batch kecil, bukan cuma soal kuota presence (self-host
    mungkin tak berkuota ketat seperti CF Workers KV free tier).
 
 Semua konstanta (`DIRECTORY_DISCOVERY_INTERVAL`, `DISCOVERY_NEW_BATCH`) bernama +
