@@ -6,6 +6,7 @@
     export let y = 0;
     export let onClose = () => {};
     export let onOpenLaunchpad = () => {};
+    export let onOpenTasks = () => {};
     export let onChangeBackground = () => {};
     export let onChangeTheme = () => {};
     // onLock null = PIN belum aktif → item "Kunci" disembunyikan (tak ada gunanya
@@ -17,6 +18,7 @@
     // Backdrop menangkap klik-luar → tutup; onSelect tiap item jalankan aksi lalu tutup.
     $: items = [
         { label: 'Applications…', onSelect: () => { onOpenLaunchpad(); onClose(); } },
+        { label: 'Tugas & Agenda…', onSelect: () => { onOpenTasks(); onClose(); } },
         { label: 'Ubah Background…', onSelect: () => { onChangeBackground(); onClose(); } },
         { label: 'Ubah Tema…', onSelect: () => { onChangeTheme(); onClose(); } },
         { label: 'Rapikan Ikon', onSelect: () => { onArrangeIcons(); onClose(); } },

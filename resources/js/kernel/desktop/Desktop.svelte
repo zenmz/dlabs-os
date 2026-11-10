@@ -12,6 +12,7 @@
     import Launchpad from './Launchpad.svelte';
     import BackgroundPickerDialog from './BackgroundPickerDialog.svelte';
     import ThemeDialog from './ThemeDialog.svelte';
+    import TaskDialog from './TaskDialog.svelte';
     import DialogHost from './DialogHost.svelte';
     import ToastHost from './ToastHost.svelte';
     import PipHost from './PipHost.svelte';
@@ -34,6 +35,7 @@
     let contextMenu = null;
     let backgroundPickerOpen = false;
     let themeDialogOpen = false;
+    let taskDialogOpen = false;
     let lockSettingsOpen = false;
     let launchpadOpen = false;
     let taskbarVisible = false;
@@ -332,6 +334,14 @@
         themeDialogOpen = false;
     }
 
+    function openTaskDialog() {
+        taskDialogOpen = true;
+    }
+
+    function closeTaskDialog() {
+        taskDialogOpen = false;
+    }
+
     function openLockSettings() {
         lockSettingsOpen = true;
     }
@@ -549,6 +559,7 @@
             y={contextMenu.y}
             onClose={closeContextMenu}
             onOpenLaunchpad={openLaunchpad}
+            onOpenTasks={openTaskDialog}
             onChangeBackground={openBackgroundPicker}
             onChangeTheme={openThemeDialog}
             onLock={$pinEnabled ? lock : null}
@@ -567,6 +578,10 @@
 
     {#if themeDialogOpen}
         <ThemeDialog onClose={closeThemeDialog} />
+    {/if}
+
+    {#if taskDialogOpen}
+        <TaskDialog onClose={closeTaskDialog} />
     {/if}
 
     <DialogHost />
