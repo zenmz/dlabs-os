@@ -70,6 +70,9 @@ frankenphp-worker.php
 # adalah satu-satunya bentuk yang tak bisa bocor lewat berkas baru yang belum terpikirkan.
 /.dlabs/
 /storage/dmigrasi/
+/storage/.env.bak*
+/.mig-script/
+/.mig-script.zip
 
 # Paket custom punya repo sendiri di org dlabs-os (ADR-013/016/044). Core hanya
 # mengirim paket bawaan — yang ditandai `"protected": true` di manifest; selebihnya
