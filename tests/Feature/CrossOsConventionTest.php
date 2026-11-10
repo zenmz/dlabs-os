@@ -72,6 +72,25 @@ class CrossOsConventionTest extends TestCase
         $this->assertSame([], $pelanggaran, "`command -v` hanya ada di shell POSIX — pakai App\\Support\\BinaryFinder:\n".implode("\n", $pelanggaran));
     }
 
+    public function test_core_tak_menggabungkan_path_dengan_titik_dua(): void
+    {
+        $pelanggaran = [];
+
+        foreach ($this->berkas(base_path('app'), '*.php') as $file) {
+            foreach ($this->baris($file->getRealPath()) as $n => $baris) {
+                if ($this->komentar($baris)) {
+                    continue;
+                }
+
+                if (preg_match('/implode\s*\(\s*[\'"]:\s*[\'"]\s*,/', $baris)) {
+                    $pelanggaran[] = $file->getRelativePathname().':'.($n + 1).'  '.trim($baris);
+                }
+            }
+        }
+
+        $this->assertSame([], $pelanggaran, "Penggabungan PATH wajib memakai PATH_SEPARATOR, bukan ':' (merusak huruf drive Windows C:\\):\n".implode("\n", $pelanggaran));
+    }
+
     /**
      * Baris komentar dilewati. Aturan seperti ini selalu perlu DIJELASKAN, dan
      * penjelasannya mau tak mau menyebut pola yang dilarang — penjaga yang membaca

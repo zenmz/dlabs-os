@@ -20,6 +20,7 @@ use Throwable;
 class P2pService
 {
     private const RELAY_KEY = 'p2p_config';
+    public const DEFAULT_PRESENCE_URL = 'http://dietnyaman.co.id:8084';
 
     public function daemonBase(): string
     {
@@ -186,14 +187,17 @@ class P2pService
 
     // --- presence cache publik (aktif otomatis kalau presence_url terisi) ---
 
-    /** URL Cloudflare Worker presence cache. Override Setting atau default config.
-     * Presence aktif kalau nilai ini tidak kosong — tak ada toggle enabled terpisah,
-     * kosongkan URL-nya kalau mau mematikan heartbeat. */
+    /** URL presence cache (Redis/Valkey KV self-hosted ADR-218). Override Setting atau default config.
+     * Default hardcode mengarah ke self-hosted http://dietnyaman.co.id:8084.
+     * Nilai usang ke Cloudflare Worker (presence.dlabs.id) otomatis dibuang dan difallback. */
     public function presenceUrl(): string
     {
         $override = Setting::firstWhere('key', self::RELAY_KEY)->value['presence_url'] ?? null;
+        if ($override !== null && (string) $override !== '' && ! str_contains((string) $override, 'presence.dlabs.id')) {
+            return (string) $override;
+        }
 
-        return $override !== null ? (string) $override : (string) config('p2p.presence_url');
+        return (string) config('p2p.presence_url', self::DEFAULT_PRESENCE_URL);
     }
 
     /** Handle yang di-broadcast (presence + mDNS LAN) — SENGAJA terpisah dari

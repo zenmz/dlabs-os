@@ -220,17 +220,15 @@ Alur tambah kontak dasar tetap manual (tukar `endpoint_id` 64-hex) — ini dua l
 **aditif** yang mengurangi gesekan di dua skenario tanpa mengubah kontrak
 `ContactStore`/`ctx.p2p` yang sudah ada. LAN mDNS selalu jalan (tak ada matikan). Presence
 cache aktif **otomatis by default** — `config/p2p.php` `presence_url` default menunjuk ke
-Worker publik (`https://presence.dlabs.id`) begitu clone/install DLabsOS, tak ada toggle
+server self-hosted (`http://dietnyaman.co.id:8084`, ADR-218) begitu clone/install DLabsOS, tak ada toggle
 enabled terpisah; kosongkan `presence_url` (via `Setting` override/UI) kalau mau mematikan
 heartbeat instalasi tertentu.
 
-> ⚠️ **Backend presence bisa diganti, dan di instalasi ini memang sudah.** `presence_url`
-> efektif di-override ke **presence server self-hosted** (Node.js + Redis), bukan Cloudflare
-> Worker — cek nilai nyatanya di `Setting p2p_config`/`.env`, jangan berasumsi dari default
-> `config/p2p.php`. Konsekuensinya: seluruh rasionale kuota & TTL di bawah (1000 `put()`/hari
-> free tier, TTL 90 menit) **hanya berlaku untuk backend Worker**. Interval heartbeat 1 jam
-> (`HEARTBEAT_INTERVAL`, `tasks.rs`) tetap seperti apa adanya, tapi alasan aslinya sudah tak
-> mengikat.
+> ℹ️ **Transport presence utama:** Sesuai ADR-218, `presence_url` baku menggunakan
+> **presence server self-hosted** (`http://dietnyaman.co.id:8084`), bukan Cloudflare Worker.
+> Implementasi Cloudflare Worker lama (`https://presence.dlabs.id`) telah dipensiunkan
+> untuk menghindari batasan kuota penulisan harian free tier. Interval heartbeat 1 jam
+> (`HEARTBEAT_INTERVAL`, `tasks.rs`) tetap dipertahankan.
 
 ```mermaid
 flowchart TB
@@ -241,10 +239,10 @@ flowchart TB
     end
     subgraph Skenario2 [Skenario 2: lintas jaringan publik]
         direction LR
-        DB1[Daemon A] -->|POST /heartbeat<br/>tiap 1 jam| WK["Cloudflare Worker<br/>presence.dlabs.id"]
+        DB1[Daemon A] -->|POST /heartbeat<br/>tiap 1 jam| WK["Presence Server KV<br/>dietnyaman.co.id:8084"]
         DB2[Daemon B] -->|GET /presence/search<br/>proxy| DB1B[Daemon B]
         DB1B -->|GET /presence?handle=| WK
-        WK <--> KV[("Workers KV<br/>TTL 90 menit = rotate")]
+        WK <--> KV[("Redis/Valkey KV<br/>ADR-218")]
     end
 ```
 
@@ -295,7 +293,7 @@ flowchart TB
   *menemukan* kandidat `endpoint_id`, bukan sumber kebenaran identitas baru.
 - **Config baru** (pola sama `relay_url`): `presence_url` — SATU field ini saja yang
   settable (`P2pService::presenceUrl()/setPresence($url)`, `GET/PUT /api/p2p/config`),
-  default `https://presence.dlabs.id` (`config/p2p.php`). Tak ada field `presence_enabled`
+  default `http://dietnyaman.co.id:8084` (`config/p2p.php`). Tak ada field `presence_enabled`
   terpisah — presence aktif selama `presence_url` tidak kosong. URL berlaku tanpa restart
   daemon (config di-reload tiap tick heartbeat). `presence_name` di `config.json` =
   **override user saja** (`Setting p2p_nickname`, kosong kalau tak ada override) — bukan sumber

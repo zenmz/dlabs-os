@@ -1517,7 +1517,11 @@ class CoreBundle
         & \$php artisan migrate --force
 
         Write-Host "-> tautan storage"
-        & \$php artisan storage:link --force
+        try {
+            & \$php artisan storage:link --force
+        } catch {
+            Write-Warning "Pembuatan symbolic link storage gagal. Di Windows, aktifkan Developer Mode di Pengaturan Windows atau jalankan PowerShell sebagai Administrator."
+        }
 
         Write-Host "-> kebijakan root lisensi"
         & \$php artisan license:root-policy:seed

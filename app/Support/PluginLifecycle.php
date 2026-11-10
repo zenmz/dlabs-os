@@ -115,12 +115,24 @@ class PluginLifecycle
         // sistem. Tanpa ini tiap langkah di steps() memanggil perintah telanjang yang
         // memang tak ada di mesin seperti itu, dan pemasangan paket gagal di langkah pertama.
         $runtime = base_path('runtime');
+        $awalan = is_dir($runtime) ? $runtime : null;
 
-        return implode(':', array_filter([
-            is_dir($runtime) ? $runtime : null,
+        if (PHP_OS_FAMILY === 'Windows') {
+            return implode(PATH_SEPARATOR, array_filter([
+                $awalan,
+                $nodeBin,
+                getenv('PATH') ?: '',
+            ]));
+        }
+
+        $osCandidates = PHP_OS_FAMILY === 'Linux'
+            ? ['/home/linuxbrew/.linuxbrew/bin']
+            : ['/opt/homebrew/bin', '/opt/homebrew/opt/php@8.5/bin'];
+
+        return implode(PATH_SEPARATOR, array_filter([
+            $awalan,
             $nodeBin,
-            '/opt/homebrew/bin',
-            '/opt/homebrew/opt/php@8.5/bin',
+            ...$osCandidates,
             getenv('PATH') ?: '/usr/bin:/bin:/usr/sbin:/sbin',
         ]));
     }

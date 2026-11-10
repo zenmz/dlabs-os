@@ -52,9 +52,8 @@ return [
         'label' => env('P2P_TURN_LABEL', 'dlabs'),
     ],
 
-    // Presence cache publik — Cloudflare Worker cache-rotate (lihat
-    // daemons/p2p/presence-worker/) utk fitur "cari handle online" di add-contact.
-    // Aktif otomatis (tak ada toggle enabled terpisah): heartbeat jalan selama nilai
-    // ini tidak kosong. Kosongkan (mis. override Setting via UI) utk mematikan fitur.
-    'presence_url' => env('P2P_PRESENCE_URL', 'https://presence.dlabs.id'),
+    // Presence cache publik — Redis/Valkey KV self-hosted (ADR-218) utk fitur "cari
+    // handle online" di add-contact dan bootstrap direktori komunitas P2P.
+    // Default hardcode selalu mengarah ke dietnyaman.co.id:8084.
+    'presence_url' => env('P2P_PRESENCE_URL', 'http://dietnyaman.co.id:8084'),
 ];

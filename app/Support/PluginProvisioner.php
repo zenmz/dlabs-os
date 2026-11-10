@@ -117,6 +117,10 @@ class PluginProvisioner
             throw new RuntimeException("Script provision plugin \"{$slug}\" tak ditemukan: {$path}");
         }
 
+        if (PHP_OS_FAMILY === 'Windows' && ! BinaryFinder::ada('bash')) {
+            throw new RuntimeException("Provision plugin \"{$slug}\" membutuhkan bash yang belum tersedia di PATH Windows. Pasang Git Bash atau sediakan bash di PATH.");
+        }
+
         $result = Process::path(base_path())
             ->env([
                 'PATH' => $this->buildPath(),
@@ -139,11 +143,20 @@ class PluginProvisioner
         $candidates = $home ? glob($home.'/.nvm/versions/node/*/bin') : [];
         $nodeBin = $candidates ? end($candidates) : null;
 
-        return implode(':', array_filter([
+        if (PHP_OS_FAMILY === 'Windows') {
+            return implode(PATH_SEPARATOR, array_filter([
+                $nodeBin,
+                getenv('PATH') ?: '',
+            ]));
+        }
+
+        $osCandidates = PHP_OS_FAMILY === 'Linux'
+            ? ['/home/linuxbrew/.linuxbrew/bin']
+            : ['/opt/homebrew/bin', '/opt/homebrew/sbin', '/opt/homebrew/opt/php@8.5/bin'];
+
+        return implode(PATH_SEPARATOR, array_filter([
             $nodeBin,
-            '/opt/homebrew/bin',
-            '/opt/homebrew/sbin',
-            '/opt/homebrew/opt/php@8.5/bin',
+            ...$osCandidates,
             getenv('PATH') ?: '/usr/bin:/bin:/usr/sbin:/sbin',
         ]));
     }
