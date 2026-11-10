@@ -153,6 +153,9 @@ folders:
   - path: 20-backlog.md
     title: Backlog & Catatan Arah Jangka Panjang
     summary: Item mentah belum jadi rencana detail — reshaping produk, plugin task/calendar, audit stub, dll
+  - path: 25-plan-fase-lanjutan.md
+    title: Fase 1 Lanjutan & Roadmap Pengembangan Core
+    summary: Rencana kerja pasca-stabilisasi — migrasi GET berefek samping, resolusi ADR-902/904, portabilitas Windows, dan arah strategis (MCP/P2P fabric)
   - path: 30-p2p-mesh-fabric.md
     title: P2P sebagai Mesh Fabric (north-star)
     summary: Reposisi lapisan P2P jadi substrate generik kernel (3 lapis) — generalisasi CRDT (DocumentStore + WireMsg::DocOp
