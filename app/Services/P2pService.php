@@ -340,6 +340,130 @@ class P2pService
             ->throw();
     }
 
+    public function mailboxDiagnostics(): array
+    {
+        $status = [];
+        try {
+            $status = $this->mailboxStatus();
+        } catch (Throwable) {
+            // Daemon mungkin offline saat inspeksi statis disk.
+        }
+
+        $outboxCount = (int) ($status['count'] ?? 0);
+        $inboxPending = (int) ($status['inbox_pending'] ?? 0);
+
+        $baseDir = dirname((string) config('p2p.config_path', storage_path('daemons/p2p/config.json')));
+        $dirs = [$baseDir.'/mailbox', $baseDir.'/mailbox_inbox'];
+        $diskBytes = 0;
+        $appDistribution = [];
+
+        foreach ($dirs as $dir) {
+            if (! is_dir($dir)) {
+                continue;
+            }
+            foreach (scandir($dir) ?: [] as $file) {
+                if (! str_ends_with($file, '.json')) {
+                    continue;
+                }
+                $path = $dir.'/'.$file;
+                $diskBytes += (int) @filesize($path);
+                $content = @file_get_contents($path);
+                if ($content) {
+                    $json = json_decode($content, true);
+                    $app = $json['app'] ?? $json['wire']['app'] ?? 'unknown';
+                    $appDistribution[$app] = ($appDistribution[$app] ?? 0) + 1;
+                }
+            }
+        }
+
+        $total = $outboxCount + $inboxPending;
+        $health = $total >= 500 ? 'critical' : ($total >= 100 ? 'warning' : 'healthy');
+
+        return [
+            'outbox_count' => $outboxCount,
+            'inbox_pending' => $inboxPending,
+            'total_pending' => $total,
+            'disk_bytes' => $diskBytes,
+            'disk_formatted' => $this->formatBytes($diskBytes),
+            'app_distribution' => $appDistribution,
+            'health' => $health,
+            'checked_at' => now()->toISOString(),
+        ];
+    }
+
+    public function mailboxCompact(?int $maxAgeHours = 72, bool $dryRun = false): array
+    {
+        $baseDir = dirname((string) config('p2p.config_path', storage_path('daemons/p2p/config.json')));
+        $dirs = ['outbox' => $baseDir.'/mailbox', 'inbox' => $baseDir.'/mailbox_inbox'];
+        $nowMs = (int) (microtime(true) * 1000);
+        $maxAgeMs = ($maxAgeHours ?: 72) * 3600 * 1000;
+        $cutoffMs = $nowMs - $maxAgeMs;
+
+        $filesRemoved = 0;
+        $bytesFreed = 0;
+        $remaining = ['outbox' => 0, 'inbox' => 0];
+
+        foreach ($dirs as $type => $dir) {
+            if (! is_dir($dir)) {
+                continue;
+            }
+            foreach (scandir($dir) ?: [] as $file) {
+                if (! str_ends_with($file, '.json')) {
+                    continue;
+                }
+                $path = $dir.'/'.$file;
+                $size = (int) @filesize($path);
+                $content = @file_get_contents($path);
+                $shouldEvict = false;
+
+                if ($content) {
+                    $json = json_decode($content, true);
+                    $expiresAt = (int) ($json['expires_at'] ?? $json['wire']['expires_at'] ?? 0);
+                    $receivedAt = (int) ($json['received_at'] ?? $json['wire']['timestamp'] ?? 0);
+
+                    if ($expiresAt > 0 && $expiresAt < $nowMs) {
+                        $shouldEvict = true;
+                    } elseif ($receivedAt > 0 && $receivedAt < $cutoffMs) {
+                        $shouldEvict = true;
+                    }
+                } else {
+                    $shouldEvict = true;
+                }
+
+                if ($shouldEvict) {
+                    $filesRemoved++;
+                    $bytesFreed += $size;
+                    if (! $dryRun) {
+                        @unlink($path);
+                    }
+                } else {
+                    $remaining[$type]++;
+                }
+            }
+        }
+
+        return [
+            'dry_run' => $dryRun,
+            'files_removed' => $filesRemoved,
+            'bytes_freed' => $bytesFreed,
+            'bytes_freed_formatted' => $this->formatBytes($bytesFreed),
+            'remaining_outbox' => $remaining['outbox'],
+            'remaining_inbox' => $remaining['inbox'],
+        ];
+    }
+
+    private function formatBytes(int $bytes): string
+    {
+        if ($bytes < 1024) {
+            return $bytes.' B';
+        }
+        if ($bytes < 1048576) {
+            return round($bytes / 1024, 1).' KB';
+        }
+
+        return round($bytes / 1048576, 2).' MB';
+    }
+
     /**
      * Daftarkan node ini ke topic gossip feed_id (`ensure_subscribed`, mode
      * `AppendFeed`) — TANPA ini, `feedAppend()` cuma menyimpan lokal & node lain

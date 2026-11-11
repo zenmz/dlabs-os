@@ -274,4 +274,22 @@ class P2pController extends Controller
     {
         return response()->json($agent->listPeerAgents());
     }
+
+    public function mailboxDiagnostics()
+    {
+        return response()->json($this->p2p->mailboxDiagnostics());
+    }
+
+    public function mailboxCompact(Request $request)
+    {
+        $data = $request->validate([
+            'max_age_hours' => ['nullable', 'integer', 'min:1', 'max:720'],
+            'dry_run' => ['nullable', 'boolean'],
+        ]);
+
+        return response()->json($this->p2p->mailboxCompact(
+            $data['max_age_hours'] ?? 72,
+            $data['dry_run'] ?? false
+        ));
+    }
 }

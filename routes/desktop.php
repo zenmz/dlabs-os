@@ -118,6 +118,8 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::get('/agent-profile', [P2pController::class, 'agentProfile'])->name('agent-profile.show');
         Route::put('/agent-profile', [P2pController::class, 'updateAgentProfile'])->name('agent-profile.update');
         Route::get('/peer-agents', [P2pController::class, 'peerAgents'])->name('peer-agents.index');
+        Route::get('/mailbox/diagnostics', [P2pController::class, 'mailboxDiagnostics'])->name('mailbox.diagnostics');
+        Route::post('/mailbox/compact', [P2pController::class, 'mailboxCompact'])->name('mailbox.compact');
     });
 
     // License Forest (app/Licensing/Store) — read-only introspeksi/debug Fase 2.

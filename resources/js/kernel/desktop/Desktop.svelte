@@ -13,6 +13,7 @@
     import BackgroundPickerDialog from './BackgroundPickerDialog.svelte';
     import ThemeDialog from './ThemeDialog.svelte';
     import TaskDialog from './TaskDialog.svelte';
+    import P2pCaDialog from './P2pCaDialog.svelte';
     import DialogHost from './DialogHost.svelte';
     import ToastHost from './ToastHost.svelte';
     import PipHost from './PipHost.svelte';
@@ -36,6 +37,7 @@
     let backgroundPickerOpen = false;
     let themeDialogOpen = false;
     let taskDialogOpen = false;
+    let p2pCaDialogOpen = false;
     let lockSettingsOpen = false;
     let launchpadOpen = false;
     let taskbarVisible = false;
@@ -342,6 +344,14 @@
         taskDialogOpen = false;
     }
 
+    function openP2pCaDialog() {
+        p2pCaDialogOpen = true;
+    }
+
+    function closeP2pCaDialog() {
+        p2pCaDialogOpen = false;
+    }
+
     function openLockSettings() {
         lockSettingsOpen = true;
     }
@@ -560,6 +570,7 @@
             onClose={closeContextMenu}
             onOpenLaunchpad={openLaunchpad}
             onOpenTasks={openTaskDialog}
+            onOpenP2pCa={openP2pCaDialog}
             onChangeBackground={openBackgroundPicker}
             onChangeTheme={openThemeDialog}
             onLock={$pinEnabled ? lock : null}
@@ -582,6 +593,10 @@
 
     {#if taskDialogOpen}
         <TaskDialog onClose={closeTaskDialog} />
+    {/if}
+
+    {#if p2pCaDialogOpen}
+        <P2pCaDialog onClose={closeP2pCaDialog} />
     {/if}
 
     <DialogHost />

@@ -18,7 +18,9 @@ use App\Mcp\Tools\DesktopGetPreferencesTool;
 use App\Mcp\Tools\DesktopListPackagesTool;
 use App\Mcp\Tools\DesktopSetBackgroundTool;
 use App\Mcp\Tools\DesktopSetThemeTool;
+use App\Mcp\Tools\P2pCaStatusTool;
 use App\Mcp\Tools\P2pListPeerAgentsTool;
+use App\Mcp\Tools\P2pMailboxDiagnosticsTool;
 use App\Mcp\Tools\TaskCreateTool;
 use App\Mcp\Tools\TaskDelegateTool;
 use App\Mcp\Tools\TaskListTool;
@@ -110,6 +112,8 @@ class AppServiceProvider extends ServiceProvider
             TaskUpdateTool::class,
             TaskDelegateTool::class,
             P2pListPeerAgentsTool::class,
+            P2pCaStatusTool::class,
+            P2pMailboxDiagnosticsTool::class,
         ]);
 
         // Jalur AI↔AI (lihat AskPeerAgentTool widget AiChat) — sisi PENANYA: tangkap

@@ -7,6 +7,7 @@
     export let onClose = () => {};
     export let onOpenLaunchpad = () => {};
     export let onOpenTasks = () => {};
+    export let onOpenP2pCa = () => {};
     export let onChangeBackground = () => {};
     export let onChangeTheme = () => {};
     // onLock null = PIN belum aktif → item "Kunci" disembunyikan (tak ada gunanya
@@ -19,6 +20,7 @@
     $: items = [
         { label: 'Applications…', onSelect: () => { onOpenLaunchpad(); onClose(); } },
         { label: 'Tugas & Agenda…', onSelect: () => { onOpenTasks(); onClose(); } },
+        { label: 'Kepercayaan P2P & CA…', onSelect: () => { onOpenP2pCa(); onClose(); } },
         { label: 'Ubah Background…', onSelect: () => { onChangeBackground(); onClose(); } },
         { label: 'Ubah Tema…', onSelect: () => { onChangeTheme(); onClose(); } },
         { label: 'Rapikan Ikon', onSelect: () => { onArrangeIcons(); onClose(); } },
