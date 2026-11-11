@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Workspace\ActivityController;
 use App\Http\Controllers\Workspace\DesktopController;
 use App\Http\Controllers\Workspace\DesktopIconsController;
 use App\Http\Controllers\Workspace\DesktopPreferencesController;
@@ -163,5 +164,11 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
     Route::prefix('workspace/artifacts')->name('workspace.artifacts.')->group(function () {
         Route::get('/{uuid}/download', [WorkflowArtifactController::class, 'download'])->name('download');
         Route::get('/{uuid}/preview', [WorkflowArtifactController::class, 'preview'])->name('preview');
+    });
+
+    // Workspace Activity Timeline & Audit Trail
+    Route::prefix('workspace/activities')->name('workspace.activities.')->group(function () {
+        Route::get('/', [ActivityController::class, 'index'])->name('index');
+        Route::get('/{uuid}', [ActivityController::class, 'show'])->name('show');
     });
 });

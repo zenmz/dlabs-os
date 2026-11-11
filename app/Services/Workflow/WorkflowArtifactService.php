@@ -6,6 +6,7 @@ use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
 use App\Models\WorkspaceWorkflowArtifact;
 use App\Services\P2pService;
+use App\Services\Workspace\WorkspaceActivityLogger;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
 
@@ -13,7 +14,21 @@ class WorkflowArtifactService
 {
     public function __construct(
         private P2pService $p2p,
+        private ?WorkspaceActivityLogger $logger = null,
     ) {}
+
+    private function getLogger(): ?WorkspaceActivityLogger
+    {
+        if ($this->logger === null) {
+            try {
+                $this->logger = app(WorkspaceActivityLogger::class);
+            } catch (\Throwable) {
+                // Abaikan jika kontainer belum siap
+            }
+        }
+
+        return $this->logger;
+    }
 
     /**
      * Simpan konten mentah (teks/diff/markdown/json) langsung ke blob store beralamat sha256 kernel.
@@ -46,7 +61,7 @@ class WorkflowArtifactService
 
         $resolvedMime = $mimeType ?: $this->detectMimeType($name, $content);
 
-        return WorkspaceWorkflowArtifact::create([
+        $artifact = WorkspaceWorkflowArtifact::create([
             'uuid' => (string) Str::uuid(),
             'workflow_id' => $workflow?->id,
             'workflow_step_id' => $stepId,
@@ -59,6 +74,10 @@ class WorkflowArtifactService
             'creator_name' => $creatorName,
             'metadata' => $metadata,
         ]);
+
+        $this->getLogger()?->logArtifact($artifact, $creatorName, "Artefak berkas '{$name}' dilampirkan.");
+
+        return $artifact;
     }
 
     /**
@@ -88,7 +107,7 @@ class WorkflowArtifactService
 
         $this->p2p->blobPin($hash, true);
 
-        return WorkspaceWorkflowArtifact::create([
+        $artifact = WorkspaceWorkflowArtifact::create([
             'uuid' => (string) Str::uuid(),
             'workflow_id' => $workflow?->id,
             'workflow_step_id' => $stepId,
@@ -101,6 +120,10 @@ class WorkflowArtifactService
             'creator_name' => $creatorName,
             'metadata' => $metadata,
         ]);
+
+        $this->getLogger()?->logArtifact($artifact, $creatorName, "Berkas '{$artifact->name}' diunggah dan dilampirkan.");
+
+        return $artifact;
     }
 
     /**

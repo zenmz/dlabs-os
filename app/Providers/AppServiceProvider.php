@@ -32,6 +32,8 @@ use App\Mcp\Tools\WorkflowGetArtifactTool;
 use App\Mcp\Tools\WorkflowListArtifactsTool;
 use App\Mcp\Tools\WorkflowListTool;
 use App\Mcp\Tools\WorkflowStatusTool;
+use App\Mcp\Tools\WorkspaceAuditLogTool;
+use App\Services\Workspace\WorkspaceActivityLogger;
 use App\Support\CodeRootRegistry;
 use App\Support\Daemon\LaunchdServiceManager;
 use App\Support\Daemon\ServiceManager;
@@ -56,6 +58,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(McpToolRegistry::class);
         $this->app->singleton(PinnedBlobRegistry::class);
         $this->app->singleton(CodeRootRegistry::class);
+        $this->app->singleton(WorkspaceActivityLogger::class);
 
         // Node tanpa App Store tak menyimpan payload privat apa pun; paket itu
         // yang menimpanya dengan vault sungguhan.
@@ -126,6 +129,7 @@ class AppServiceProvider extends ServiceProvider
             WorkflowAttachArtifactTool::class,
             WorkflowGetArtifactTool::class,
             WorkflowListArtifactsTool::class,
+            WorkspaceAuditLogTool::class,
         ]);
 
         // Jalur AI↔AI (lihat AskPeerAgentTool widget AiChat) — sisi PENANYA: tangkap

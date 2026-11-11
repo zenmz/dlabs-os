@@ -3,11 +3,28 @@
 namespace App\Services\Workflow;
 
 use App\Models\WorkspaceWorkflow;
+use App\Services\Workspace\WorkspaceActivityLogger;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
 class WorkflowStateMachine
 {
+    public function __construct(
+        private ?WorkspaceActivityLogger $logger = null,
+    ) {}
+
+    private function getLogger(): ?WorkspaceActivityLogger
+    {
+        if ($this->logger === null) {
+            try {
+                $this->logger = app(WorkspaceActivityLogger::class);
+            } catch (\Throwable) {
+                // Abaikan jika kontainer belum siap
+            }
+        }
+
+        return $this->logger;
+    }
     public function createWorkflow(
         string $title,
         ?string $description = null,
@@ -26,7 +43,7 @@ class WorkflowStateMachine
 
         $normalizedSteps = $this->normalizeSteps($steps);
 
-        return WorkspaceWorkflow::create([
+        $workflow = WorkspaceWorkflow::create([
             'uuid' => (string) Str::uuid(),
             'title' => $trimmedTitle,
             'description' => $description,
@@ -36,6 +53,18 @@ class WorkflowStateMachine
             'context' => array_merge(['step_outputs' => []], $initialContext),
             'created_by' => $createdBy ?? 'System',
         ]);
+
+        $this->getLogger()?->logWorkflow(
+            type: 'workflow_started',
+            workflow: $workflow,
+            actorType: $createdBy && $createdBy !== 'System' ? 'user' : 'system',
+            actorName: $createdBy ?? 'System',
+            summary: "Alur kerja '{$trimmedTitle}' dimulai.",
+            details: ['total_steps' => count($normalizedSteps)],
+            severity: 'info'
+        );
+
+        return $workflow;
     }
 
     public function advanceStep(WorkspaceWorkflow $workflow, array $stepResult = []): WorkspaceWorkflow
@@ -81,6 +110,22 @@ class WorkflowStateMachine
         $workflow->context = $context;
         $workflow->save();
 
+        $role = $step['role'] ?? 'Agent';
+        $stepTitle = $step['title'] ?? 'Langkah';
+        $isFinished = $workflow->status === 'completed';
+
+        $this->getLogger()?->logWorkflow(
+            type: $isFinished ? 'workflow_completed' : 'workflow_step_advanced',
+            workflow: $workflow,
+            actorType: 'agent',
+            actorName: $role,
+            summary: $isFinished
+                ? "Seluruh alur kerja '{$workflow->title}' telah selesai dikerjakan."
+                : "Langkah {$currentIndex} ({$role}: {$stepTitle}) diselesaikan.",
+            details: ['step_index' => $currentIndex, 'output' => $stepResult],
+            severity: 'success'
+        );
+
         return $workflow;
     }
 
@@ -99,6 +144,16 @@ class WorkflowStateMachine
         $workflow->steps = $steps;
         $workflow->save();
 
+        $this->getLogger()?->logWorkflow(
+            type: 'workflow_failed',
+            workflow: $workflow,
+            actorType: 'system',
+            actorName: 'System',
+            summary: "Langkah ke-{$currentIndex} alur kerja '{$workflow->title}' gagal: {$reason}",
+            details: ['reason' => $reason],
+            severity: 'error'
+        );
+
         return $workflow;
     }
 
@@ -111,6 +166,15 @@ class WorkflowStateMachine
         $workflow->status = 'paused';
         $workflow->save();
 
+        $this->getLogger()?->logWorkflow(
+            type: 'workflow_paused',
+            workflow: $workflow,
+            actorType: 'user',
+            actorName: 'Desktop User',
+            summary: "Alur kerja '{$workflow->title}' dijeda.",
+            severity: 'warning'
+        );
+
         return $workflow;
     }
 
@@ -122,6 +186,15 @@ class WorkflowStateMachine
 
         $workflow->status = 'active';
         $workflow->save();
+
+        $this->getLogger()?->logWorkflow(
+            type: 'workflow_resumed',
+            workflow: $workflow,
+            actorType: 'user',
+            actorName: 'Desktop User',
+            summary: "Alur kerja '{$workflow->title}' dilanjutkan kembali.",
+            severity: 'info'
+        );
 
         return $workflow;
     }

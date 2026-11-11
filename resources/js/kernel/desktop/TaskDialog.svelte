@@ -4,6 +4,7 @@
     import { taskState, filteredTasks } from './taskStore.js';
     import { agentState } from '../p2p/agentStore.js';
     import { workflowState } from './workflowStore.js';
+    import { activityState } from './activityStore.js';
     import WorkflowDialog from './WorkflowDialog.svelte';
 
     export let onClose = () => {};
@@ -159,6 +160,14 @@
                     on:click={() => workflowState.openWorkflow(null)}
                 >
                     ⚡ Alur Agen
+                </button>
+                <button
+                    type="button"
+                    class="btn-audit-trigger"
+                    title="Buka riwayat jejak audit aktivitas"
+                    on:click={() => activityState.openModal({ entity_type: 'task' })}
+                >
+                    ⏱️ Audit
                 </button>
                 <Button variant="ghost" size="sm" on:click={onClose}>✕</Button>
             </div>
@@ -768,6 +777,25 @@
         display: flex;
         align-items: center;
         gap: 0.25rem;
+    }
+    .btn-audit-trigger {
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 0.25rem 0.5rem;
+        border-radius: var(--dlabsos-radius-sm, 4px);
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--dlabsos-text-muted, #94a3b8);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        transition: all 0.15s ease;
+    }
+    .btn-audit-trigger:hover {
+        background: rgba(56, 189, 248, 0.15);
+        color: #38bdf8;
+        border-color: rgba(56, 189, 248, 0.4);
     }
     .workflow-badge {
         font-size: 0.65rem;

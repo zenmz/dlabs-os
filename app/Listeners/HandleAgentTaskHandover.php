@@ -7,6 +7,7 @@ use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
 use App\Models\WorkspaceWorkflowArtifact;
 use App\Services\P2pService;
+use App\Services\Workspace\WorkspaceActivityLogger;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -94,6 +95,17 @@ class HandleAgentTaskHandover
         $artifactsData = (array) ($data['artifacts'] ?? []);
         if (! empty($artifactsData)) {
             $this->syncInboundArtifacts($sender, $task, $artifactsData, $workflowMeta, $agentName);
+        }
+
+        if (app()->bound(WorkspaceActivityLogger::class)) {
+            app(WorkspaceActivityLogger::class)->logP2pHandover(
+                action: 'received',
+                handoverId: $handoverId,
+                sender: $sender,
+                receiver: 'local',
+                summary: "Tugas '{$task->title}' diterima dari {$agentName} via P2P.",
+                details: ['task_id' => $task->id, 'sender_role' => $agentRole]
+            );
         }
 
         $this->sendAck($sender, $handoverId, $task->id);

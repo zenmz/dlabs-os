@@ -1,8 +1,10 @@
 <script>
     import { onMount } from 'svelte';
     import { workflowState } from './workflowStore.js';
+    import { activityState } from './activityStore.js';
     import WorkflowStepper from './WorkflowStepper.svelte';
     import ArtifactPreviewModal from './ArtifactPreviewModal.svelte';
+    import ActivityTimelineModal from './ActivityTimelineModal.svelte';
 
     let activeTab = 'detail'; // 'detail' | 'list' | 'create'
     let advanceSummary = '';
@@ -89,7 +91,12 @@
                     <span class="wf-icon">⚡</span>
                     <h3>Alur Kerja Multi-Agen (P2P Pipeline)</h3>
                 </div>
-                <button class="btn-close" on:click={() => workflowState.closeDialog()}>✕</button>
+                <div class="header-actions-top">
+                    <button class="btn-audit" on:click={() => activityState.openModal({ entity_type: 'workflow', entity_uuid: activeWf?.uuid })}>
+                        ⏱️ Audit Trail
+                    </button>
+                    <button class="btn-close" on:click={() => workflowState.closeDialog()}>✕</button>
+                </div>
             </div>
 
             <div class="wf-tabs">
@@ -266,6 +273,8 @@
     <ArtifactPreviewModal preview={$workflowState.activePreview} />
 {/if}
 
+<ActivityTimelineModal />
+
 <style>
     .wf-backdrop {
         position: fixed;
@@ -309,6 +318,29 @@
         margin: 0;
         font-size: 0.9375rem;
         font-weight: 600;
+    }
+
+    .header-actions-top {
+        display: flex;
+        align-items: center;
+        gap: 0.625rem;
+    }
+
+    .btn-audit {
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        color: #94a3b8;
+        padding: 0.25rem 0.5rem;
+        border-radius: 6px;
+        font-size: 0.75rem;
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+
+    .btn-audit:hover {
+        background: rgba(56, 189, 248, 0.15);
+        border-color: rgba(56, 189, 248, 0.4);
+        color: #38bdf8;
     }
 
     .btn-close {

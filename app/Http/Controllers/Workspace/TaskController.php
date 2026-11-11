@@ -5,12 +5,29 @@ namespace App\Http\Controllers\Workspace;
 use App\Http\Controllers\Controller;
 use App\Models\WorkspaceTask;
 use App\Services\P2pTaskHandoverService;
+use App\Services\Workspace\WorkspaceActivityLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 
 class TaskController extends Controller
 {
+    public function __construct(
+        private ?WorkspaceActivityLogger $logger = null,
+    ) {}
+
+    private function getLogger(): ?WorkspaceActivityLogger
+    {
+        if ($this->logger === null) {
+            try {
+                $this->logger = app(WorkspaceActivityLogger::class);
+            } catch (\Throwable) {
+                // Abaikan jika kontainer belum siap
+            }
+        }
+
+        return $this->logger;
+    }
     public function index(Request $request): JsonResponse
     {
         $query = WorkspaceTask::query();
@@ -69,6 +86,15 @@ class TaskController extends Controller
 
         $task = WorkspaceTask::create($data);
 
+        $this->getLogger()?->logTask(
+            type: 'task_created',
+            task: $task,
+            actorType: 'user',
+            actorName: 'Desktop User',
+            summary: "Tugas '{$task->title}' dibuat.",
+            details: ['status' => $task->status, 'priority' => $task->priority]
+        );
+
         return response()->json($task, 201);
     }
 
@@ -98,24 +124,56 @@ class TaskController extends Controller
             }
         }
 
+        $oldStatus = $task->status;
         $task->update($data);
+
+        if (isset($data['status']) && $data['status'] !== $oldStatus) {
+            $this->getLogger()?->logTask(
+                type: 'task_status_changed',
+                task: $task,
+                actorType: 'user',
+                actorName: 'Desktop User',
+                summary: "Status tugas '{$task->title}' diubah dari {$oldStatus} ke {$task->status}.",
+                details: ['old_status' => $oldStatus, 'new_status' => $task->status]
+            );
+        }
 
         return response()->json($task);
     }
 
     public function toggle(WorkspaceTask $task): JsonResponse
     {
+        $oldStatus = $task->status;
         $newStatus = $task->status === 'done' ? 'todo' : 'done';
         $task->update([
             'status' => $newStatus,
             'completed_at' => $newStatus === 'done' ? Carbon::now() : null,
         ]);
 
+        $this->getLogger()?->logTask(
+            type: 'task_status_changed',
+            task: $task,
+            actorType: 'user',
+            actorName: 'Desktop User',
+            summary: "Status tugas '{$task->title}' dialihkan ke {$newStatus}.",
+            details: ['old_status' => $oldStatus, 'new_status' => $newStatus],
+            severity: $newStatus === 'done' ? 'success' : 'info'
+        );
+
         return response()->json($task);
     }
 
     public function destroy(WorkspaceTask $task): JsonResponse
     {
+        $this->getLogger()?->logTask(
+            type: 'task_deleted',
+            task: $task,
+            actorType: 'user',
+            actorName: 'Desktop User',
+            summary: "Tugas '{$task->title}' dihapus.",
+            severity: 'warning'
+        );
+
         $task->delete();
 
         return response()->json(['message' => 'Tugas berhasil dihapus.']);

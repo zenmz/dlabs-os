@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
 use App\Models\WorkspaceWorkflowArtifact;
+use App\Services\Workspace\WorkspaceActivityLogger;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -118,6 +119,18 @@ class P2pTaskHandoverService
         $task->metadata = $meta;
         $task->save();
 
+        if (app()->bound(WorkspaceActivityLogger::class)) {
+            $recipName = $resolved['name'] ?? $resolved['local_name'] ?? substr($recipientId, 0, 12);
+            app(WorkspaceActivityLogger::class)->logP2pHandover(
+                action: 'dispatched',
+                handoverId: $handoverId,
+                sender: $self,
+                receiver: $recipientId,
+                summary: "Tugas '{$task->title}' didelegasikan ke {$recipName} via P2P.",
+                details: ['task_id' => $task->id, 'instructions' => $instructions]
+            );
+        }
+
         return [
             'ok' => true,
             'handover_id' => $handoverId,
@@ -204,6 +217,18 @@ class P2pTaskHandoverService
         $meta['p2p_provenance']['step_completed_notified_at'] = now()->toISOString();
         $task->metadata = $meta;
         $task->save();
+
+        if (app()->bound(WorkspaceActivityLogger::class)) {
+            $recipName = $resolved['name'] ?? $resolved['local_name'] ?? substr($recipientId, 0, 12);
+            app(WorkspaceActivityLogger::class)->logP2pHandover(
+                action: 'dispatched',
+                handoverId: $handoverId,
+                sender: $self,
+                receiver: $recipientId,
+                summary: "Tugas '{$task->title}' didelegasikan ke {$recipName} via P2P.",
+                details: ['task_id' => $task->id, 'instructions' => $instructions]
+            );
+        }
 
         return [
             'ok' => true,
