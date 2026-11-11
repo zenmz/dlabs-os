@@ -123,6 +123,22 @@ class P2pService
             ->throw();
     }
 
+    /** Cek apakah suatu endpoint_id terdaftar dalam direktori kontak daemon. */
+    public function isKnownContact(string $endpointId): bool
+    {
+        if ($endpointId === '') {
+            return false;
+        }
+
+        try {
+            $contacts = $this->listContacts(includeStale: true);
+        } catch (Throwable) {
+            return false;
+        }
+
+        return in_array($endpointId, array_column($contacts, 'endpoint_id'), true);
+    }
+
     /** Daftar endpoint_id kontak "auto-connect" — preferensi LOKAL daemon, BUKAN CRDT
      * (lihat daemons/p2p/src/pins.rs), tak disync ke peer manapun. */
     public function listPins(): array

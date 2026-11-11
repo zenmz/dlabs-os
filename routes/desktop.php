@@ -115,6 +115,9 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::get('/ca/trust', [P2pController::class, 'caTrustList'])->name('ca.trust.index');
         Route::post('/ca/trust', [P2pController::class, 'caTrustAdd'])->name('ca.trust.store');
         Route::delete('/ca/trust/{ca_pubkey}', [P2pController::class, 'caTrustRemove'])->name('ca.trust.destroy');
+        Route::get('/agent-profile', [P2pController::class, 'agentProfile'])->name('agent-profile.show');
+        Route::put('/agent-profile', [P2pController::class, 'updateAgentProfile'])->name('agent-profile.update');
+        Route::get('/peer-agents', [P2pController::class, 'peerAgents'])->name('peer-agents.index');
     });
 
     // License Forest (app/Licensing/Store) — read-only introspeksi/debug Fase 2.
@@ -135,6 +138,7 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::get('/{task}', [TaskController::class, 'show'])->name('show');
         Route::put('/{task}', [TaskController::class, 'update'])->name('update');
         Route::post('/{task}/toggle', [TaskController::class, 'toggle'])->name('toggle');
+        Route::post('/{task}/delegate', [TaskController::class, 'delegate'])->name('delegate');
         Route::delete('/{task}', [TaskController::class, 'destroy'])->name('destroy');
     });
 });

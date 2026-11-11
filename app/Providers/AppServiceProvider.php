@@ -10,13 +10,17 @@ use App\Licensing\License\PayloadVault;
 use App\Licensing\Store\RootPolicyResolver;
 use App\Licensing\Store\RootPolicyStore;
 use App\Listeners\CaptureAgentReply;
+use App\Listeners\HandleAgentTaskAck;
+use App\Listeners\HandleAgentTaskHandover;
 use App\Listeners\LicenseFeedIngestListener;
 use App\Listeners\MailboxMessageFoldListener;
 use App\Mcp\Tools\DesktopGetPreferencesTool;
 use App\Mcp\Tools\DesktopListPackagesTool;
 use App\Mcp\Tools\DesktopSetBackgroundTool;
 use App\Mcp\Tools\DesktopSetThemeTool;
+use App\Mcp\Tools\P2pListPeerAgentsTool;
 use App\Mcp\Tools\TaskCreateTool;
+use App\Mcp\Tools\TaskDelegateTool;
 use App\Mcp\Tools\TaskListTool;
 use App\Mcp\Tools\TaskUpdateTool;
 use App\Mcp\Tools\WidgetSetPositionTool;
@@ -104,6 +108,8 @@ class AppServiceProvider extends ServiceProvider
             TaskListTool::class,
             TaskCreateTool::class,
             TaskUpdateTool::class,
+            TaskDelegateTool::class,
+            P2pListPeerAgentsTool::class,
         ]);
 
         // Jalur AI↔AI (lihat AskPeerAgentTool widget AiChat) — sisi PENANYA: tangkap
@@ -111,6 +117,8 @@ class AppServiceProvider extends ServiceProvider
         // depend ke P2pAgentService, bukan widget), makanya di sini bukan di
         // AiChatServiceProvider (yang punya sisi PENJAWAB, HandleAgentQuery).
         Event::listen(P2pInboundEvent::class, CaptureAgentReply::class);
+        Event::listen(P2pInboundEvent::class, HandleAgentTaskHandover::class);
+        Event::listen(P2pInboundEvent::class, HandleAgentTaskAck::class);
 
         // Ingest LicenseChain forest (Fase 2) — filter sendiri type=feed + topic
         // LicenseTopic di dalam listener (lihat App\Listeners\LicenseFeedIngestListener).

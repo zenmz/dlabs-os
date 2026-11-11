@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Workspace;
 
 use App\Http\Controllers\Controller;
+use App\Services\P2pAgentService;
 use App\Services\P2pService;
 use App\Support\ApiMessage;
 use App\Widgets\AiChat\Services\DelegateService;
@@ -249,5 +250,28 @@ class P2pController extends Controller
         $this->p2p->removeTrustedCaPubkey($ca_pubkey);
 
         return response()->json(['ok' => true]);
+    }
+
+    public function agentProfile(P2pAgentService $agent)
+    {
+        return response()->json($agent->getLocalProfile());
+    }
+
+    public function updateAgentProfile(Request $request, P2pAgentService $agent)
+    {
+        $data = $request->validate([
+            'name' => ['nullable', 'string', 'max:100'],
+            'role' => ['nullable', 'string', 'max:50'],
+            'capabilities' => ['nullable', 'array'],
+            'capabilities.*' => ['string', 'max:50'],
+            'bio' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        return response()->json($agent->updateLocalProfile($data));
+    }
+
+    public function peerAgents(P2pAgentService $agent)
+    {
+        return response()->json($agent->listPeerAgents());
     }
 }

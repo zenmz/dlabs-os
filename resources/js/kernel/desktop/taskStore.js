@@ -149,6 +149,31 @@ export const taskState = {
         }
     },
 
+    async delegate(id, peer, instructions = '') {
+        try {
+            const res = await fetch(`/api/tasks/${id}/delegate`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                },
+                body: JSON.stringify({ peer, instructions }),
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const result = await res.json();
+            if (result.task) {
+                store.update((s) => ({
+                    ...s,
+                    tasks: s.tasks.map((t) => (t.id === id ? result.task : t)),
+                }));
+            }
+            return result;
+        } catch (e) {
+            store.update((s) => ({ ...s, error: e.message }));
+            throw e;
+        }
+    },
+
     setFilter(filter) {
         store.update((s) => ({ ...s, filter }));
     },

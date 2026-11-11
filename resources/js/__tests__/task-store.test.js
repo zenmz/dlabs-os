@@ -38,3 +38,37 @@ test('filteredTasks menyaring berdasarkan status dan teks pencarian', () => {
     const initial = get(filteredTasks);
     assert.ok(Array.isArray(initial));
 });
+
+test('taskStore delegate memanggil endpoint delegasi dan mengupdate task', async () => {
+    const originalFetch = global.fetch;
+    const mockTask = {
+        id: 42,
+        title: 'Task Handover',
+        status: 'todo',
+        metadata: {
+            p2p_delegated: {
+                recipient_endpoint_id: 'bb000000000000000000000000000000000000000000000000000000000000bb',
+                status: 'dispatched',
+            },
+        },
+    };
+
+    global.fetch = async (url, opts) => {
+        if (url === '/api/tasks/42/delegate') {
+            assert.equal(opts.method, 'POST');
+            return {
+                ok: true,
+                json: async () => ({ ok: true, task: mockTask }),
+            };
+        }
+        return { ok: false, status: 404 };
+    };
+
+    try {
+        const res = await taskState.delegate(42, 'bb000000000000000000000000000000000000000000000000000000000000bb', 'test');
+        assert.equal(res.ok, true);
+        assert.equal(res.task.id, 42);
+    } finally {
+        global.fetch = originalFetch;
+    }
+});

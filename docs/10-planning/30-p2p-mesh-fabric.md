@@ -57,7 +57,9 @@ itu. Chat/handover antar-asisten = antar-node. **Tidak ada** "bot mandiri" yang 
 lepas (mis. QA-bot always-on terpisah) — satu node = satu manusia + satu agent-nya.
 
 Metadata directory lokal untuk ini sudah ada (`kind` `"human"|"agent"` + `role` per kontak di
-`ContactStore`). Yang **belum**: agent benar-benar bergabung ke mesh sebagai peer.
+`ContactStore`). Diimplementasikan (Fase 6): agent bergabung ke mesh sebagai peer melalui
+`P2pAgentService`, identitas profil agen lokal (`/api/p2p/agent-profile`), query agen peer
+(`/api/p2p/peer-agents`), serta MCP tools `task.delegate_to_peer` dan `p2p.list_peer_agents`.
 
 ## 4. Trust & provenance
 
@@ -79,17 +81,16 @@ masuk room.
   sebagai risiko**, diputuskan saat DCode/AI-team benar-benar mulai — tidak menghambat
   pembangunan fabric generik.
 
-### 4.3 Provenance — belum ada
+### 4.3 Provenance (Diimplementasikan di Fase 6)
 
-Begitu banyak peer (manusia + agent) menulis ke satu dokumen (task, handover), kernel harus
-tahu **siapa mengubah apa**. Automerge punya actor-id, tapi belum ada pemetaan actor →
-identitas manusia/agent + audit. Untuk kolaborasi tim ini **bukan opsional** — ia bagian dari
-lapisan identity (§3), dan baru genuinely dibutuhkan saat satu dokumen ditulis banyak peer.
+Saat peer (manusia + agent) mendelegasikan tugas atau handover ke node lain, payload mailbox
+menyertakan `handover_id` unik dan metadata provenance (`origin_endpoint_id`, `origin_agent_name`,
+`origin_agent_role`, `instructions`, `delegated_at`). Penerima menyimpannya di `metadata.p2p_provenance`
+pada `WorkspaceTask` lokal dan membalas `task_handover_ack` ke pengirim.
 
 ## 5. Yang belum dikerjakan
 
-1. **Identity/directory penuh** — provenance (§4.3) + agent bergabung ke mesh sebagai peer.
-2. **DCode / team-working AI sebagai konsumen kedua** — di sinilah open-question izin
+1. **DCode / team-working AI sebagai konsumen kedua** — di sinilah open-question izin
    per-peran (§4.2) harus diputuskan.
 
 > Saat salah satu langkah mulai serius dikerjakan, pecah jadi file plan sendiri di folder ini

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Workspace;
 
 use App\Http\Controllers\Controller;
 use App\Models\WorkspaceTask;
+use App\Services\P2pTaskHandoverService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -118,5 +119,17 @@ class TaskController extends Controller
         $task->delete();
 
         return response()->json(['message' => 'Tugas berhasil dihapus.']);
+    }
+
+    public function delegate(Request $request, WorkspaceTask $task, P2pTaskHandoverService $handover): JsonResponse
+    {
+        $data = $request->validate([
+            'peer' => ['required', 'string'],
+            'instructions' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $result = $handover->delegateTask($task->id, $data['peer'], $data['instructions'] ?? null);
+
+        return response()->json($result);
     }
 }

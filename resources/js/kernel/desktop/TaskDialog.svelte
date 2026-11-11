@@ -2,12 +2,41 @@
     import { onMount } from 'svelte';
     import { Modal, Button, Badge, Kanban, Calendar } from '@dlabsos/ui';
     import { taskState, filteredTasks } from './taskStore.js';
+    import { agentState } from '../p2p/agentStore.js';
 
     export let onClose = () => {};
 
     let newTitle = '';
     let newPriority = 'medium';
     let newDueDate = '';
+
+    let delegatingTask = null;
+    let selectedPeer = '';
+    let instructions = '';
+    let delegating = false;
+
+    function openDelegate(task) {
+        delegatingTask = task;
+        selectedPeer = '';
+        instructions = '';
+        agentState.loadPeerAgents();
+    }
+
+    function closeDelegate() {
+        delegatingTask = null;
+        delegating = false;
+    }
+
+    async function submitDelegate() {
+        if (!delegatingTask || !selectedPeer || delegating) return;
+        delegating = true;
+        try {
+            await taskState.delegate(delegatingTask.id, selectedPeer, instructions);
+            closeDelegate();
+        } catch {
+            delegating = false;
+        }
+    }
 
     onMount(() => {
         taskState.load();
@@ -213,16 +242,36 @@
                                         {#if task.metadata?.created_via === 'mcp_agent'}
                                             <span class="ai-badge">🤖 AI</span>
                                         {/if}
+                                        {#if task.metadata?.p2p_provenance}
+                                            <span class="p2p-badge p2p-provenance" title={`Origin: ${task.metadata.p2p_provenance.origin_agent_name}`}>
+                                                🌐 {task.metadata.p2p_provenance.origin_agent_name}
+                                            </span>
+                                        {/if}
+                                        {#if task.metadata?.p2p_delegated}
+                                            <span class="p2p-badge p2p-delegated" title={`Status: ${task.metadata.p2p_delegated.status}`}>
+                                                📤 {task.metadata.p2p_delegated.recipient_name}
+                                            </span>
+                                        {/if}
                                     </div>
                                 </div>
-                                <button
-                                    type="button"
-                                    class="task-del-btn"
-                                    aria-label="Hapus tugas"
-                                    on:click={() => taskState.remove(task.id)}
-                                >
-                                    ✕
-                                </button>
+                                <div class="task-row-actions">
+                                    <button
+                                        type="button"
+                                        class="task-delegate-btn"
+                                        title="Delegasikan ke Peer P2P"
+                                        on:click={() => openDelegate(task)}
+                                    >
+                                        🌐
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="task-del-btn"
+                                        aria-label="Hapus tugas"
+                                        on:click={() => taskState.remove(task.id)}
+                                    >
+                                        ✕
+                                    </button>
+                                </div>
                             </div>
                         {/each}
                     {/if}
@@ -239,6 +288,12 @@
                                 {#if item.due_date}
                                     <span class="due-text">{item.due_date.slice(5, 10)}</span>
                                 {/if}
+                                {#if item.metadata?.p2p_provenance}
+                                    <span class="p2p-badge-mini" title={`From: ${item.metadata.p2p_provenance.origin_agent_name}`}>🌐 In</span>
+                                {/if}
+                                {#if item.metadata?.p2p_delegated}
+                                    <span class="p2p-badge-mini" title={`To: ${item.metadata.p2p_delegated.recipient_name}`}>📤 Out</span>
+                                {/if}
                             </div>
                         </div>
                     </Kanban>
@@ -249,6 +304,59 @@
                 </div>
             {/if}
         </div>
+
+        {#if delegatingTask}
+            <div class="delegate-backdrop" on:click={closeDelegate}>
+                <div class="delegate-dialog" on:click|stopPropagation>
+                    <div class="delegate-header">
+                        <h3>Delegasi P2P</h3>
+                        <button type="button" class="delegate-close" on:click={closeDelegate}>✕</button>
+                    </div>
+                    <p class="delegate-task-title">Tugas: <strong>{delegatingTask.title}</strong></p>
+
+                    <div class="delegate-field">
+                        <label for="peer-select" class="delegate-label">Pilih Rekan / Agen Peer:</label>
+                        {#if $agentState.loading}
+                            <div class="delegate-hint">Memuat daftar kontak peer...</div>
+                        {:else if !$agentState.peerAgents.length}
+                            <div class="delegate-hint delegate-warn">Belum ada kontak peer P2P yang terdaftar di jaringan.</div>
+                        {:else}
+                            <select id="peer-select" bind:value={selectedPeer} class="delegate-select">
+                                <option value="">-- Pilih Rekan Peer --</option>
+                                {#each $agentState.peerAgents as agent}
+                                    <option value={agent.endpoint_id}>
+                                        {agent.peer_name} ({agent.role || 'agent'}) {agent.online ? '🟢' : '⚪'}
+                                    </option>
+                                {/each}
+                            </select>
+                        {/if}
+                    </div>
+
+                    <div class="delegate-field">
+                        <label for="delegate-instr" class="delegate-label">Instruksi Handover (Opsional):</label>
+                        <textarea
+                            id="delegate-instr"
+                            bind:value={instructions}
+                            placeholder="Konteks atau instruksi pengerjaan untuk agen di node penerima..."
+                            rows="3"
+                            class="delegate-textarea"
+                        ></textarea>
+                    </div>
+
+                    <div class="delegate-actions">
+                        <Button variant="neutral" size="sm" on:click={closeDelegate}>Batal</Button>
+                        <Button
+                            variant="primary"
+                            size="sm"
+                            disabled={!selectedPeer || delegating}
+                            on:click={submitDelegate}
+                        >
+                            {delegating ? 'Mengirim...' : 'Kirim Handover'}
+                        </Button>
+                    </div>
+                </div>
+            </div>
+        {/if}
     </div>
 </Modal>
 
@@ -454,6 +562,34 @@
         padding: 0.1rem 0.3rem;
         border-radius: 4px;
     }
+    .p2p-badge {
+        font-size: 0.62rem;
+        font-weight: 500;
+        padding: 0.1rem 0.35rem;
+        border-radius: 4px;
+    }
+    .p2p-provenance {
+        color: #0284c7;
+        background: rgba(2, 132, 199, 0.1);
+    }
+    .p2p-delegated {
+        color: #8b5cf6;
+        background: rgba(139, 92, 246, 0.1);
+    }
+    .p2p-badge-mini {
+        font-size: 0.58rem;
+        font-weight: 600;
+        padding: 0.05rem 0.25rem;
+        border-radius: 3px;
+        color: #0284c7;
+        background: rgba(2, 132, 199, 0.12);
+    }
+    .task-row-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.2rem;
+    }
+    .task-delegate-btn,
     .task-del-btn {
         background: transparent;
         border: none;
@@ -462,10 +598,94 @@
         font-size: 0.75rem;
         padding: 0.1rem 0.3rem;
         border-radius: 4px;
+        transition: all 0.15s ease;
+    }
+    .task-delegate-btn:hover {
+        color: #0284c7;
+        background: rgba(2, 132, 199, 0.1);
     }
     .task-del-btn:hover {
         color: var(--dlabsos-danger, #ef4444);
         background: rgba(239, 68, 68, 0.08);
+    }
+    .delegate-backdrop {
+        position: absolute;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.45);
+        backdrop-filter: blur(2px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: var(--dlabsos-radius-xl, 14px);
+        z-index: 50;
+    }
+    .delegate-dialog {
+        width: min(24rem, 90%);
+        background: var(--dlabsos-surface, #ffffff);
+        border: 1px solid var(--dlabsos-border, rgba(0, 0, 0, 0.1));
+        border-radius: var(--dlabsos-radius-lg, 10px);
+        box-shadow: 0 16px 32px rgba(0, 0, 0, 0.2);
+        padding: 1rem 1.1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+    .delegate-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .delegate-header h3 {
+        margin: 0;
+        font-size: 0.9rem;
+        font-weight: 600;
+        color: var(--dlabsos-text, #0f172a);
+    }
+    .delegate-close {
+        background: transparent;
+        border: none;
+        color: var(--dlabsos-text-muted, #94a3b8);
+        cursor: pointer;
+        font-size: 0.85rem;
+    }
+    .delegate-task-title {
+        font-size: 0.75rem;
+        color: var(--dlabsos-text-muted, #64748b);
+        margin: 0;
+    }
+    .delegate-field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.3rem;
+    }
+    .delegate-label {
+        font-size: 0.7rem;
+        font-weight: 500;
+        color: var(--dlabsos-text, #0f172a);
+    }
+    .delegate-hint {
+        font-size: 0.7rem;
+        color: var(--dlabsos-text-muted, #64748b);
+    }
+    .delegate-warn {
+        color: #d97706;
+    }
+    .delegate-select,
+    .delegate-textarea {
+        width: 100%;
+        font-size: 0.75rem;
+        border: 1px solid var(--dlabsos-border, #cbd5e1);
+        border-radius: var(--dlabsos-radius-sm, 4px);
+        background: var(--dlabsos-surface, #ffffff);
+        color: var(--dlabsos-text, #0f172a);
+        padding: 0.35rem 0.5rem;
+        box-sizing: border-box;
+    }
+    .delegate-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.5rem;
+        margin-top: 0.25rem;
     }
     .kanban-wrapper,
     .calendar-wrapper {
