@@ -3,6 +3,8 @@ import { writable } from 'svelte/store';
 const initialState = {
     workflows: [],
     activeWorkflow: null,
+    artifacts: [],
+    activePreview: null,
     summary: { total: 0, active: 0, completed: 0 },
     loading: false,
     error: '',
@@ -47,9 +49,74 @@ export const workflowState = {
                 loading: false,
                 isDialogOpen: true,
             }));
+            await this.fetchArtifacts(uuid);
         } catch (e) {
             store.update((s) => ({ ...s, loading: false, error: e.message }));
         }
+    },
+
+    async fetchArtifacts(uuid) {
+        try {
+            const res = await fetch(`/api/workspace/workflows/${uuid}/artifacts`, {
+                headers: { Accept: 'application/json' },
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            store.update((s) => ({
+                ...s,
+                artifacts: data.artifacts || [],
+            }));
+        } catch (e) {
+            console.warn('Gagal memuat artefak alur kerja:', e);
+        }
+    },
+
+    async attachArtifact(uuid, payload) {
+        store.update((s) => ({ ...s, loading: true, error: '' }));
+        try {
+            const isFormData = payload instanceof FormData;
+            const headers = { Accept: 'application/json' };
+            if (!isFormData) {
+                headers['Content-Type'] = 'application/json';
+            }
+
+            const res = await fetch(`/api/workspace/workflows/${uuid}/artifacts`, {
+                method: 'POST',
+                headers,
+                body: isFormData ? payload : JSON.stringify(payload),
+            });
+
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            await this.fetchArtifacts(uuid);
+            store.update((s) => ({ ...s, loading: false }));
+            return data.artifact;
+        } catch (e) {
+            store.update((s) => ({ ...s, loading: false, error: e.message }));
+            throw e;
+        }
+    },
+
+    async openPreview(artifact) {
+        store.update((s) => ({ ...s, loading: true }));
+        try {
+            const res = await fetch(`/api/workspace/artifacts/${artifact.uuid}/preview`, {
+                headers: { Accept: 'application/json' },
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            store.update((s) => ({
+                ...s,
+                activePreview: data.preview,
+                loading: false,
+            }));
+        } catch (e) {
+            store.update((s) => ({ ...s, loading: false, error: e.message }));
+        }
+    },
+
+    closePreview() {
+        store.update((s) => ({ ...s, activePreview: null }));
     },
 
     closeDialog() {

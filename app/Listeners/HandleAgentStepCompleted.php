@@ -5,9 +5,12 @@ namespace App\Listeners;
 use App\Events\P2pInboundEvent;
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
+use App\Models\WorkspaceWorkflowArtifact;
 use App\Services\P2pAgentService;
+use App\Services\P2pService;
 use App\Services\P2pTaskHandoverService;
 use App\Services\Workflow\WorkflowStateMachine;
+use Illuminate\Support\Str;
 use Throwable;
 
 class HandleAgentStepCompleted
@@ -16,6 +19,7 @@ class HandleAgentStepCompleted
         private WorkflowStateMachine $stateMachine,
         private P2pAgentService $agentService,
         private P2pTaskHandoverService $handoverService,
+        private P2pService $p2p,
     ) {}
 
     public function handle(P2pInboundEvent $event): void
@@ -57,6 +61,48 @@ class HandleAgentStepCompleted
                 $parentTask->status = 'done';
                 $parentTask->completed_at = now();
                 $parentTask->save();
+            }
+        }
+
+        // Sinkronisasi artefak yang dilampirkan pada hasil penyelesaian langkah
+        $sender = (string) ($payload['sender'] ?? '');
+        $artifacts = (array) ($result['artifacts'] ?? []);
+        if (! empty($artifacts) && $sender !== '') {
+            $curStep = $workflow->currentStep();
+            $stepId = $curStep['step_id'] ?? null;
+            $stepRole = $curStep['role'] ?? 'Agent';
+
+            foreach ($artifacts as $art) {
+                if (! is_array($art)) {
+                    continue;
+                }
+                $hash = (string) ($art['hash'] ?? '');
+                if (! preg_match('/^[0-9a-f]{64}$/', $hash)) {
+                    continue;
+                }
+
+                if (! $this->p2p->blobHas($hash)) {
+                    try {
+                        $this->p2p->blobPull($sender, $hash);
+                    } catch (Throwable) {
+                        // Lanjutkan jika penarikan gagal
+                    }
+                }
+
+                $this->p2p->blobPin($hash, true);
+                WorkspaceWorkflowArtifact::firstOrCreate(
+                    ['uuid' => $art['uuid'] ?? (string) Str::uuid()],
+                    [
+                        'workflow_id' => $workflow->id,
+                        'workflow_step_id' => $stepId,
+                        'name' => (string) ($art['name'] ?? 'step-artifact'),
+                        'hash' => $hash,
+                        'mime_type' => (string) ($art['mime_type'] ?? 'application/octet-stream'),
+                        'size_bytes' => (int) ($art['size_bytes'] ?? 0),
+                        'creator_type' => 'agent',
+                        'creator_name' => (string) ($art['creator_name'] ?? $stepRole),
+                    ]
+                );
             }
         }
 

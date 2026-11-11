@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
+use App\Models\WorkspaceWorkflowArtifact;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -51,6 +52,26 @@ class P2pTaskHandoverService
             }
         }
 
+        $artifacts = WorkspaceWorkflowArtifact::query()
+            ->where(function ($q) use ($task) {
+                $q->where('task_id', $task->id);
+                if ($task->workflow_id) {
+                    $q->orWhere('workflow_id', $task->workflow_id);
+                }
+            })
+            ->get();
+
+        $artifactsPayload = $artifacts->map(fn ($a) => [
+            'uuid' => $a->uuid,
+            'name' => $a->name,
+            'hash' => $a->hash,
+            'mime_type' => $a->mime_type,
+            'size_bytes' => $a->size_bytes,
+            'workflow_step_id' => $a->workflow_step_id,
+            'creator_type' => $a->creator_type,
+            'creator_name' => $a->creator_name,
+        ])->values()->all();
+
         $payload = [
             'handover_id' => $handoverId,
             'title' => $task->title,
@@ -60,6 +81,7 @@ class P2pTaskHandoverService
             'tags' => $task->tags,
             'instructions' => $instructions,
             'workflow' => $workflowPayload,
+            'artifacts' => $artifactsPayload,
             'origin' => [
                 'endpoint_id' => $self,
                 'agent_name' => $localProfile['name'] ?? 'DLabs AI Assistant',
@@ -67,6 +89,18 @@ class P2pTaskHandoverService
                 'timestamp' => now()->toISOString(),
             ],
         ];
+
+        // Kirim berkas blob ke peer secara proaktif jika ada berkas lokal
+        foreach ($artifacts as $art) {
+            $blobPath = $this->p2p->blobPath($art->hash);
+            if (is_file($blobPath)) {
+                try {
+                    $this->p2p->blobSend($recipientId, $blobPath, $art->name, $art->mime_type);
+                } catch (\Throwable) {
+                    // Best-effort proaktif; peer akan menarik via blobPull jika belum terkirim.
+                }
+            }
+        }
 
         // Semantik dagent:task_handover memanfaatkan transport generic mailbox kernel.
         $this->p2p->mailboxSend($recipientId, 'dagent', 'task_handover', 'handover:'.$handoverId, $payload);

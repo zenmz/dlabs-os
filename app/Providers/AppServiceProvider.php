@@ -26,7 +26,10 @@ use App\Mcp\Tools\TaskUpdateTool;
 use App\Mcp\Tools\WidgetSetPositionTool;
 use App\Mcp\Tools\WidgetSetSizeTool;
 use App\Mcp\Tools\WorkflowAdvanceTool;
+use App\Mcp\Tools\WorkflowAttachArtifactTool;
 use App\Mcp\Tools\WorkflowCreateTool;
+use App\Mcp\Tools\WorkflowGetArtifactTool;
+use App\Mcp\Tools\WorkflowListArtifactsTool;
 use App\Mcp\Tools\WorkflowListTool;
 use App\Mcp\Tools\WorkflowStatusTool;
 use App\Support\CodeRootRegistry;
@@ -120,6 +123,9 @@ class AppServiceProvider extends ServiceProvider
             WorkflowStatusTool::class,
             WorkflowAdvanceTool::class,
             WorkflowListTool::class,
+            WorkflowAttachArtifactTool::class,
+            WorkflowGetArtifactTool::class,
+            WorkflowListArtifactsTool::class,
         ]);
 
         // Jalur AI↔AI (lihat AskPeerAgentTool widget AiChat) — sisi PENANYA: tangkap

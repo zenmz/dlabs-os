@@ -2,12 +2,19 @@
     import { onMount } from 'svelte';
     import { workflowState } from './workflowStore.js';
     import WorkflowStepper from './WorkflowStepper.svelte';
+    import ArtifactPreviewModal from './ArtifactPreviewModal.svelte';
 
     let activeTab = 'detail'; // 'detail' | 'list' | 'create'
     let advanceSummary = '';
     let advanceArtifact = '';
     let newTitle = '';
     let newDesc = '';
+
+    let showAttachModal = false;
+    let attachName = '';
+    let attachContent = '';
+    let attachFiles = null;
+    let isUploading = false;
 
     onMount(() => {
         workflowState.load();
@@ -24,6 +31,41 @@
         });
         advanceSummary = '';
         advanceArtifact = '';
+    }
+
+    async function handleUploadArtifact() {
+        if (!activeWf) return;
+        isUploading = true;
+        try {
+            if (attachFiles && attachFiles.length > 0) {
+                const fd = new FormData();
+                fd.append('file', attachFiles[0]);
+                fd.append('creator_name', 'Desktop User');
+                await workflowState.attachArtifact(activeWf.uuid, fd);
+            } else if (attachName.trim() && attachContent.trim()) {
+                await workflowState.attachArtifact(activeWf.uuid, {
+                    name: attachName.trim(),
+                    content: attachContent.trim(),
+                    creator_name: 'Desktop User',
+                });
+            }
+            attachName = '';
+            attachContent = '';
+            attachFiles = null;
+            showAttachModal = false;
+        } catch (e) {
+            alert('Gagal melampirkan artefak: ' + e.message);
+        } finally {
+            isUploading = false;
+        }
+    }
+
+    function getArtifactIcon(art) {
+        if (art.is_image) return '🖼️';
+        if (art.is_diff) return '🔀';
+        if (art.is_markdown) return '📄';
+        if (art.is_json) return '⚡';
+        return '📜';
     }
 
     async function handleCreate() {
@@ -84,6 +126,74 @@
                         </div>
 
                         <WorkflowStepper workflow={activeWf} />
+
+                        <div class="artifacts-box">
+                            <div class="artifacts-head">
+                                <h5>📦 Berkas & Artefak Serah Terima ({$workflowState.artifacts.length})</h5>
+                                <button class="btn-toggle-attach" on:click={() => showAttachModal = !showAttachModal}>
+                                    {showAttachModal ? 'Batal' : '+ Lampirkan Berkas'}
+                                </button>
+                            </div>
+
+                            {#if showAttachModal}
+                                <div class="attach-form">
+                                    <div class="attach-mode-field">
+                                        <label>Unggah Berkas (Maks 64MB):</label>
+                                        <input type="file" bind:files={attachFiles} class="wf-file-input" />
+                                    </div>
+                                    <div class="attach-or-divider">── ATAU TULIS / PASTE LANGSUNG ──</div>
+                                    <input
+                                        type="text"
+                                        placeholder="Nama berkas (misal: openapi.json, spec.md, patch.diff)..."
+                                        bind:value={attachName}
+                                        class="wf-input"
+                                    />
+                                    <textarea
+                                        rows="3"
+                                        placeholder="Konten teks, skema JSON, markdown, atau git diff..."
+                                        bind:value={attachContent}
+                                        class="wf-textarea"
+                                    ></textarea>
+                                    <button class="btn-primary" on:click={handleUploadArtifact} disabled={isUploading}>
+                                        {isUploading ? 'Menyimpan...' : 'Simpan & Sematkan ke Alur'}
+                                    </button>
+                                </div>
+                            {/if}
+
+                            {#if $workflowState.artifacts.length > 0}
+                                <div class="artifacts-grid">
+                                    {#each $workflowState.artifacts as art}
+                                        <div class="artifact-card">
+                                            <div class="art-left">
+                                                <span class="art-icon">{getArtifactIcon(art)}</span>
+                                                <div class="art-info">
+                                                    <span class="art-name" title={art.name}>{art.name}</span>
+                                                    <div class="art-sub">
+                                                        <span>{art.formatted_size}</span>
+                                                        <span>•</span>
+                                                        <span>{art.creator_name}</span>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="art-actions">
+                                                <button class="btn-art-action" on:click={() => workflowState.openPreview(art)}>
+                                                    👁️ Preview
+                                                </button>
+                                                <a
+                                                    href="/api/workspace/artifacts/{art.uuid}/download"
+                                                    class="btn-art-action btn-art-dl"
+                                                    download={art.name}
+                                                >
+                                                    ⬇️ Unduh
+                                                </a>
+                                            </div>
+                                        </div>
+                                    {/each}
+                                </div>
+                            {:else}
+                                <div class="empty-artifacts">Belum ada berkas artefak yang dilampirkan pada alur kerja ini.</div>
+                            {/if}
+                        </div>
 
                         {#if activeWf.status === 'active'}
                             <div class="advance-box">
@@ -150,6 +260,10 @@
             </div>
         </div>
     </div>
+{/if}
+
+{#if $workflowState.activePreview}
+    <ArtifactPreviewModal preview={$workflowState.activePreview} />
 {/if}
 
 <style>
@@ -409,5 +523,153 @@
         color: rgba(255, 255, 255, 0.4);
         padding: 2rem 0;
         font-size: 0.875rem;
+    }
+
+    .artifacts-box {
+        background: rgba(255, 255, 255, 0.02);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 8px;
+        padding: 0.875rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+    }
+
+    .artifacts-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .artifacts-head h5 {
+        margin: 0;
+        font-size: 0.75rem;
+        color: rgba(255, 255, 255, 0.6);
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+    }
+
+    .btn-toggle-attach {
+        background: rgba(56, 189, 248, 0.12);
+        border: 1px solid rgba(56, 189, 248, 0.3);
+        color: #38bdf8;
+        padding: 0.25rem 0.5rem;
+        border-radius: 4px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .attach-form {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        background: rgba(0, 0, 0, 0.3);
+        padding: 0.75rem;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .attach-mode-field label {
+        display: block;
+        font-size: 0.75rem;
+        color: rgba(255, 255, 255, 0.6);
+        margin-bottom: 0.25rem;
+    }
+
+    .wf-file-input {
+        font-size: 0.75rem;
+        color: #94a3b8;
+    }
+
+    .attach-or-divider {
+        text-align: center;
+        font-size: 0.6875rem;
+        color: rgba(255, 255, 255, 0.3);
+        margin: 0.25rem 0;
+    }
+
+    .artifacts-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 0.375rem;
+    }
+
+    .artifact-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        border-radius: 6px;
+        padding: 0.5rem 0.75rem;
+        gap: 0.5rem;
+    }
+
+    .art-left {
+        display: flex;
+        align-items: center;
+        gap: 0.625rem;
+        overflow: hidden;
+    }
+
+    .art-icon {
+        font-size: 1.125rem;
+        flex-shrink: 0;
+    }
+
+    .art-info {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    .art-name {
+        font-size: 0.8125rem;
+        font-weight: 500;
+        color: #e2e8f0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .art-sub {
+        display: flex;
+        gap: 0.375rem;
+        font-size: 0.6875rem;
+        color: #94a3b8;
+    }
+
+    .art-actions {
+        display: flex;
+        gap: 0.375rem;
+        flex-shrink: 0;
+    }
+
+    .btn-art-action {
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        color: #cbd5e1;
+        padding: 0.25rem 0.5rem;
+        border-radius: 4px;
+        font-size: 0.6875rem;
+        cursor: pointer;
+        text-decoration: none;
+    }
+
+    .btn-art-action:hover {
+        background: rgba(255, 255, 255, 0.15);
+    }
+
+    .btn-art-dl {
+        color: #38bdf8;
+        border-color: rgba(56, 189, 248, 0.3);
+    }
+
+    .empty-artifacts {
+        font-size: 0.75rem;
+        color: rgba(255, 255, 255, 0.4);
+        padding: 0.5rem 0;
+        font-style: italic;
     }
 </style>

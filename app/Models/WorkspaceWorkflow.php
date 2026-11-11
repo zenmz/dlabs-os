@@ -36,6 +36,11 @@ class WorkspaceWorkflow extends Model
         return $this->hasMany(WorkspaceTask::class, 'workflow_id');
     }
 
+    public function artifacts(): HasMany
+    {
+        return $this->hasMany(WorkspaceWorkflowArtifact::class, 'workflow_id');
+    }
+
     public function currentStep(): ?array
     {
         $steps = $this->steps ?? [];

@@ -15,6 +15,7 @@ use App\Http\Controllers\Workspace\ThemeController;
 use App\Http\Controllers\Workspace\UnsplashController;
 use App\Http\Controllers\Workspace\WidgetLayoutController;
 use App\Http\Controllers\Workspace\WindowLayoutController;
+use App\Http\Controllers\Workspace\WorkflowArtifactController;
 use App\Http\Controllers\Workspace\WorkflowController;
 use Illuminate\Support\Facades\Route;
 
@@ -154,5 +155,13 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::post('/{uuid}/advance', [WorkflowController::class, 'advance'])->name('advance');
         Route::post('/{uuid}/pause', [WorkflowController::class, 'pause'])->name('pause');
         Route::post('/{uuid}/resume', [WorkflowController::class, 'resume'])->name('resume');
+        Route::get('/{uuid}/artifacts', [WorkflowArtifactController::class, 'index'])->name('artifacts.index');
+        Route::post('/{uuid}/artifacts', [WorkflowArtifactController::class, 'store'])->name('artifacts.store');
+    });
+
+    // Workspace Artifacts Direct Access (Download & Preview)
+    Route::prefix('workspace/artifacts')->name('workspace.artifacts.')->group(function () {
+        Route::get('/{uuid}/download', [WorkflowArtifactController::class, 'download'])->name('download');
+        Route::get('/{uuid}/preview', [WorkflowArtifactController::class, 'preview'])->name('preview');
     });
 });
