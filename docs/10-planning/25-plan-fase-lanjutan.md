@@ -46,9 +46,9 @@ Prinsip arsitektur di dokumen kontrak plugin menetapkan bahwa **rute GET wajib b
 * **Kondisi:** Repository masih menyimpan kode Cloudflare Worker presence, sementara jalur produksi riil dialihkan ke endpoint Redis KV self-hosted di `dietnyaman.co.id:8084` karena limit quota free-tier Worker.
 * **Tindakan:** Memutuskan apakah Cloudflare Worker dihapus sepenuhnya dari repo atau diformalkan sebagai driver opsional/fallback, lalu memperbarui ADR-902 dari status "ketegangan" menjadi keputusan tetap.
 
-#### C. Penegasan Ketegangan ADR-904 (`licensing.core_gate`)
-* **Kondisi:** Nilai bawaan konfigurasi `licensing.core_gate` masih `false` (fail-open) dengan catatan "menunggu bukti masa coba bekerja di instalasi nyata".
-* **Tindakan:** Menguji transisi trial di node simulasi untuk memastikan jam mundur dan lisensi tidak mengunci instalasi sah, kemudian menentukan tonggak versi kapan gate ini diaktifkan (`true`).
+#### C. Penegasan Ketegangan ADR-904 (`licensing.core_gate`) (Terverifikasi & Selesai)
+* **Kondisi:** Simulasi masa coba 30 hari, penegakan gerbang restricted shell, dan mitigasi clock rollback telah diuji tuntas di `CoreGateEnforcementSimulationTest`. Perintah diagnostik `php artisan license:gate-check` siap digunakan untuk memantau kesiapan pengarmiran.
+* **Status:** Terverifikasi aman; `licensing.core_gate` tetap default `false` untuk developer/personal workspace, dan siap disetel `true` via `.env` (`LICENSING_CORE_GATE=true`) untuk distribusi rilis bernomor.
 
 ---
 
@@ -85,4 +85,5 @@ Prinsip arsitektur di dokumen kontrak plugin menetapkan bahwa **rute GET wajib b
 - [x] Refactor `LicensingController::status`: jadikan GET murni read-only (snapshot harian via `POST /api/licenses/snapshot` dan server-side boot `DesktopController::index`).
 - [x] Review branch `origin/fix/windows-claude-code-integration` (terkonfirmasi commit `d3b5bfe5` sudah terintegrasi penuh di `main`).
 - [x] Formalkan keputusan ADR-902 (Presence KV) di `docs/ADR.md` (menjadi ADR-218; status `daemons/p2p/presence-worker/` diklarifikasi sebagai opsi alternatif).
+- [x] Validasi dan simulasi ketahanan masa coba serta restricted shell `licensing.core_gate` (`CoreGateEnforcementSimulationTest` & `php artisan license:gate-check`).
 - [ ] Validasi live rilis native `core:bundle --target=windows-amd64` di mesin Windows fisik/VM.
