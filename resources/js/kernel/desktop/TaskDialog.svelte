@@ -119,6 +119,9 @@
                     <span class="stat-pill">Total: {$taskState.summary.total}</span>
                     <span class="stat-pill stat-todo">Todo: {$taskState.summary.todo}</span>
                     <span class="stat-pill stat-done">Selesai: {$taskState.summary.done}</span>
+                    <span class="stat-pill stat-p2p" title="Sinkronisasi P2P CRDT aktif">
+                        🌐 Sync: {$taskState.activeBoardTopic}
+                    </span>
                 </div>
             </div>
 
@@ -448,6 +451,11 @@
     }
     .stat-done {
         color: #16a34a;
+    }
+    .stat-p2p {
+        color: #0284c7;
+        background: rgba(56, 189, 248, 0.12);
+        border: 1px solid rgba(56, 189, 248, 0.25);
     }
     .tasks-header-right {
         display: flex;

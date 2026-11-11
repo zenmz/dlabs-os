@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Str;
 
 class WorkspaceTask extends Model
 {
@@ -13,6 +14,7 @@ class WorkspaceTask extends Model
     protected $table = 'workspace_tasks';
 
     protected $fillable = [
+        'uuid',
         'workflow_id',
         'workflow_step_id',
         'title',
@@ -32,6 +34,15 @@ class WorkspaceTask extends Model
         'metadata' => 'array',
         'completed_at' => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (WorkspaceTask $task) {
+            if (empty($task->uuid)) {
+                $task->uuid = (string) Str::uuid();
+            }
+        });
+    }
 
     public function workflow(): BelongsTo
     {

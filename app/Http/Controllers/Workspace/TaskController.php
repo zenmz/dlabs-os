@@ -132,4 +132,47 @@ class TaskController extends Controller
 
         return response()->json($result);
     }
+
+    public function syncRemote(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'uuid' => ['required', 'string', 'max:64'],
+            'title' => ['required', 'string', 'max:255'],
+            'description' => ['nullable', 'string'],
+            'status' => ['nullable', 'string', 'in:todo,in_progress,done,archived'],
+            'priority' => ['nullable', 'string', 'in:low,medium,high,urgent'],
+            'due_date' => ['nullable', 'date'],
+            'tags' => ['nullable', 'array'],
+            'metadata' => ['nullable', 'array'],
+            'updated_at' => ['nullable', 'date'],
+        ]);
+
+        $task = WorkspaceTask::where('uuid', $data['uuid'])->first();
+        if ($task && ! empty($data['updated_at'])) {
+            $remoteTime = Carbon::parse($data['updated_at']);
+            if ($task->updated_at && $task->updated_at->isAfter($remoteTime)) {
+                return response()->json(['ok' => true, 'task' => $task, 'applied' => false]);
+            }
+        }
+
+        $fields = [
+            'title' => $data['title'],
+            'description' => $data['description'] ?? null,
+            'status' => $data['status'] ?? 'todo',
+            'priority' => $data['priority'] ?? 'medium',
+            'due_date' => $data['due_date'] ?? null,
+            'tags' => $data['tags'] ?? null,
+            'metadata' => $data['metadata'] ?? null,
+        ];
+
+        if ($fields['status'] === 'done') {
+            $fields['completed_at'] = Carbon::now();
+        } else {
+            $fields['completed_at'] = null;
+        }
+
+        $task = WorkspaceTask::updateOrCreate(['uuid' => $data['uuid']], $fields);
+
+        return response()->json(['ok' => true, 'task' => $task, 'applied' => true]);
+    }
 }

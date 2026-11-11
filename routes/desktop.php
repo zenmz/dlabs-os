@@ -142,6 +142,7 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::put('/{task}', [TaskController::class, 'update'])->name('update');
         Route::post('/{task}/toggle', [TaskController::class, 'toggle'])->name('toggle');
         Route::post('/{task}/delegate', [TaskController::class, 'delegate'])->name('delegate');
+        Route::post('/sync-remote', [TaskController::class, 'syncRemote'])->name('sync-remote');
         Route::delete('/{task}', [TaskController::class, 'destroy'])->name('destroy');
     });
 

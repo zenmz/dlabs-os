@@ -1,4 +1,5 @@
 import { writable, derived } from 'svelte/store';
+import { taskCrdtBridge } from './taskCrdtBridge.js';
 
 const initialState = {
     tasks: [],
@@ -8,6 +9,9 @@ const initialState = {
     filter: 'all', // 'all' | 'todo' | 'in_progress' | 'done'
     search: '',
     activeView: 'list', // 'list' | 'kanban' | 'calendar'
+    p2pSyncEnabled: true,
+    activeBoardTopic: 'tasks:shared',
+    crdtReady: false,
 };
 
 const store = writable(initialState);
@@ -29,9 +33,89 @@ export const taskState = {
                 summary: data.summary || s.summary,
                 loading: false,
             }));
+
+            // Inisialisasi jembatan CRDT setelah data awal termuat
+            this.initCrdt();
         } catch (e) {
             store.update((s) => ({ ...s, loading: false, error: e.message }));
         }
+    },
+
+    async initCrdt(topic = 'tasks:shared') {
+        store.update((s) => ({ ...s, activeBoardTopic: topic }));
+        await taskCrdtBridge.init(
+            topic,
+            (remoteTask) => this.applyRemoteChange(remoteTask),
+            (uuid) => this.applyRemoteDelete(uuid)
+        );
+        store.update((s) => ({ ...s, crdtReady: taskCrdtBridge.isReady }));
+    },
+
+    async applyRemoteChange(remoteTask) {
+        if (!remoteTask || !remoteTask.uuid) return;
+
+        store.update((s) => {
+            const existingIdx = s.tasks.findIndex((t) => t.uuid === remoteTask.uuid);
+            let updatedList;
+
+            if (existingIdx >= 0) {
+                updatedList = s.tasks.map((t, idx) => {
+                    if (idx === existingIdx) {
+                        return { ...t, ...remoteTask };
+                    }
+                    return t;
+                });
+            } else {
+                updatedList = [remoteTask, ...s.tasks];
+            }
+
+            const doneCount = updatedList.filter((t) => t.status === 'done').length;
+            const inProgressCount = updatedList.filter((t) => t.status === 'in_progress').length;
+            const todoCount = updatedList.filter((t) => t.status === 'todo').length;
+
+            return {
+                ...s,
+                tasks: updatedList,
+                summary: {
+                    total: updatedList.length,
+                    todo: todoCount,
+                    in_progress: inProgressCount,
+                    done: doneCount,
+                },
+            };
+        });
+
+        // Rekonsiliasi background ke SQLite lokal
+        try {
+            await fetch('/api/tasks/sync-remote', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                },
+                body: JSON.stringify(remoteTask),
+            });
+        } catch {
+            // Rekonsiliasi disk gagal non-fatal
+        }
+    },
+
+    applyRemoteDelete(uuid) {
+        if (!uuid) return;
+
+        store.update((s) => {
+            const tasks = s.tasks.filter((t) => t.uuid !== uuid);
+            return {
+                ...s,
+                tasks,
+                summary: {
+                    total: tasks.length,
+                    todo: tasks.filter((t) => t.status === 'todo').length,
+                    in_progress: tasks.filter((t) => t.status === 'in_progress').length,
+                    done: tasks.filter((t) => t.status === 'done').length,
+                },
+            };
+        });
     },
 
     async create(payload) {
@@ -55,6 +139,10 @@ export const taskState = {
                     todo: s.summary.todo + 1,
                 },
             }));
+
+            // Siarkan perubahan ke Automerge doc
+            taskCrdtBridge.broadcastTask(newTask);
+
             return newTask;
         } catch (e) {
             store.update((s) => ({ ...s, error: e.message }));
@@ -86,6 +174,9 @@ export const taskState = {
                     },
                 };
             });
+
+            // Siarkan ke CRDT
+            taskCrdtBridge.broadcastTask(updated);
         } catch (e) {
             store.update((s) => ({ ...s, error: e.message }));
         }
@@ -119,12 +210,22 @@ export const taskState = {
                     },
                 };
             });
+
+            // Siarkan pergerakan kolom ke CRDT
+            taskCrdtBridge.broadcastTask(updated);
         } catch (e) {
             store.update((s) => ({ ...s, error: e.message }));
         }
     },
 
     async remove(id) {
+        const currentTasks = store;
+        let targetUuid = null;
+        store.subscribe((s) => {
+            const found = s.tasks.find((t) => t.id === id);
+            if (found) targetUuid = found.uuid;
+        })();
+
         try {
             const res = await fetch(`/api/tasks/${id}`, {
                 method: 'DELETE',
@@ -144,6 +245,11 @@ export const taskState = {
                     },
                 };
             });
+
+            // Siarkan penghapusan ke CRDT
+            if (targetUuid) {
+                taskCrdtBridge.broadcastDelete(targetUuid);
+            }
         } catch (e) {
             store.update((s) => ({ ...s, error: e.message }));
         }
@@ -166,6 +272,7 @@ export const taskState = {
                     ...s,
                     tasks: s.tasks.map((t) => (t.id === id ? result.task : t)),
                 }));
+                taskCrdtBridge.broadcastTask(result.task);
             }
             return result;
         } catch (e) {
