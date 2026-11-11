@@ -53,6 +53,14 @@ class HandleAgentTaskHandover
             : 'medium';
 
         $tags = array_values(array_unique(array_merge((array) ($data['tags'] ?? []), ['p2p', 'handover'])));
+        $workflowMeta = isset($data['workflow']) && is_array($data['workflow']) ? $data['workflow'] : null;
+        if ($workflowMeta) {
+            $tags[] = 'workflow';
+            if (! empty($workflowMeta['role'])) {
+                $tags[] = (string) $workflowMeta['role'];
+            }
+        }
+        $tags = array_values(array_unique($tags));
 
         $provenance = [
             'handover_id' => $handoverId,
@@ -61,10 +69,15 @@ class HandleAgentTaskHandover
             'origin_agent_role' => $agentRole,
             'delegated_at' => $origin['timestamp'] ?? now()->toISOString(),
             'instructions' => (string) ($data['instructions'] ?? ''),
+            'workflow' => $workflowMeta,
         ];
 
+        $titlePrefix = $workflowMeta && ! empty($workflowMeta['role'])
+            ? "[Handover: {$workflowMeta['role']}] "
+            : '[Handover] ';
+
         $task = WorkspaceTask::create([
-            'title' => '[Handover] '.trim((string) ($data['title'] ?? 'Untitled Task')),
+            'title' => $titlePrefix.trim((string) ($data['title'] ?? 'Untitled Task')),
             'description' => $data['description'] ?? null,
             'status' => 'todo',
             'priority' => $priority,

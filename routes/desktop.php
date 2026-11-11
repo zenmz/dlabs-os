@@ -15,6 +15,7 @@ use App\Http\Controllers\Workspace\ThemeController;
 use App\Http\Controllers\Workspace\UnsplashController;
 use App\Http\Controllers\Workspace\WidgetLayoutController;
 use App\Http\Controllers\Workspace\WindowLayoutController;
+use App\Http\Controllers\Workspace\WorkflowController;
 use Illuminate\Support\Facades\Route;
 
 // Personal workspace desktop (Svelte island). Shell di-render DesktopController,
@@ -142,5 +143,15 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::post('/{task}/toggle', [TaskController::class, 'toggle'])->name('toggle');
         Route::post('/{task}/delegate', [TaskController::class, 'delegate'])->name('delegate');
         Route::delete('/{task}', [TaskController::class, 'destroy'])->name('destroy');
+    });
+
+    // Workspace Multi-Agent Workflows
+    Route::prefix('workspace/workflows')->name('workspace.workflows.')->group(function () {
+        Route::get('/', [WorkflowController::class, 'index'])->name('index');
+        Route::post('/', [WorkflowController::class, 'store'])->name('store');
+        Route::get('/{uuid}', [WorkflowController::class, 'show'])->name('show');
+        Route::post('/{uuid}/advance', [WorkflowController::class, 'advance'])->name('advance');
+        Route::post('/{uuid}/pause', [WorkflowController::class, 'pause'])->name('pause');
+        Route::post('/{uuid}/resume', [WorkflowController::class, 'resume'])->name('resume');
     });
 });

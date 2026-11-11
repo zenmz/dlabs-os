@@ -3,6 +3,8 @@
     import { Modal, Button, Badge, Kanban, Calendar } from '@dlabsos/ui';
     import { taskState, filteredTasks } from './taskStore.js';
     import { agentState } from '../p2p/agentStore.js';
+    import { workflowState } from './workflowStore.js';
+    import WorkflowDialog from './WorkflowDialog.svelte';
 
     export let onClose = () => {};
 
@@ -147,6 +149,14 @@
                         Kalender
                     </button>
                 </div>
+                <button
+                    type="button"
+                    class="btn-workflow-trigger"
+                    title="Buka panel alur kerja multi-agen"
+                    on:click={() => workflowState.openWorkflow(null)}
+                >
+                    ⚡ Alur Agen
+                </button>
                 <Button variant="ghost" size="sm" on:click={onClose}>✕</Button>
             </div>
         </header>
@@ -252,6 +262,19 @@
                                                 📤 {task.metadata.p2p_delegated.recipient_name}
                                             </span>
                                         {/if}
+                                        {#if task.workflow_id || task.metadata?.p2p_provenance?.workflow || task.metadata?.p2p_delegated?.workflow}
+                                            <span
+                                                class="workflow-badge"
+                                                title="Terhubung alur kerja multi-agen"
+                                                on:click|stopPropagation={() => {
+                                                    const wfUuid = task.metadata?.p2p_provenance?.workflow?.workflow_uuid
+                                                        || task.metadata?.p2p_delegated?.workflow?.workflow_uuid;
+                                                    workflowState.openWorkflow(wfUuid);
+                                                }}
+                                            >
+                                                ⚡ Pipeline
+                                            </span>
+                                        {/if}
                                     </div>
                                 </div>
                                 <div class="task-row-actions">
@@ -293,6 +316,19 @@
                                 {/if}
                                 {#if item.metadata?.p2p_delegated}
                                     <span class="p2p-badge-mini" title={`To: ${item.metadata.p2p_delegated.recipient_name}`}>📤 Out</span>
+                                {/if}
+                                {#if item.workflow_id || item.metadata?.p2p_provenance?.workflow || item.metadata?.p2p_delegated?.workflow}
+                                    <span
+                                        class="workflow-badge-mini"
+                                        title="Buka alur kerja multi-agen"
+                                        on:click|stopPropagation={() => {
+                                            const wfUuid = item.metadata?.p2p_provenance?.workflow?.workflow_uuid
+                                                || item.metadata?.p2p_delegated?.workflow?.workflow_uuid;
+                                            workflowState.openWorkflow(wfUuid);
+                                        }}
+                                    >
+                                        ⚡ Flow
+                                    </span>
                                 {/if}
                             </div>
                         </div>
@@ -359,6 +395,8 @@
         {/if}
     </div>
 </Modal>
+
+<WorkflowDialog />
 
 <style>
     .tasks-panel {
@@ -709,5 +747,37 @@
     .due-text {
         font-size: 0.6rem;
         color: var(--dlabsos-text-muted, #64748b);
+    }
+    .btn-workflow-trigger {
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 0.25rem 0.5rem;
+        border-radius: var(--dlabsos-radius-sm, 4px);
+        background: rgba(56, 189, 248, 0.15);
+        color: #0284c7;
+        border: 1px solid rgba(56, 189, 248, 0.4);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+    }
+    .workflow-badge {
+        font-size: 0.65rem;
+        padding: 0.1rem 0.35rem;
+        border-radius: 9999px;
+        background: rgba(56, 189, 248, 0.12);
+        color: #0284c7;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .workflow-badge-mini {
+        font-size: 0.58rem;
+        padding: 0.05rem 0.3rem;
+        border-radius: 3px;
+        background: rgba(56, 189, 248, 0.15);
+        color: #0284c7;
+        font-weight: 600;
+        cursor: pointer;
     }
 </style>

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class WorkspaceTask extends Model
 {
@@ -12,6 +13,8 @@ class WorkspaceTask extends Model
     protected $table = 'workspace_tasks';
 
     protected $fillable = [
+        'workflow_id',
+        'workflow_step_id',
         'title',
         'description',
         'status',
@@ -23,9 +26,15 @@ class WorkspaceTask extends Model
     ];
 
     protected $casts = [
+        'workflow_id' => 'integer',
         'due_date' => 'date',
         'tags' => 'array',
         'metadata' => 'array',
         'completed_at' => 'datetime',
     ];
+
+    public function workflow(): BelongsTo
+    {
+        return $this->belongsTo(WorkspaceWorkflow::class, 'workflow_id');
+    }
 }

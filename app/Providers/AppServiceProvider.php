@@ -10,8 +10,6 @@ use App\Licensing\License\PayloadVault;
 use App\Licensing\Store\RootPolicyResolver;
 use App\Licensing\Store\RootPolicyStore;
 use App\Listeners\CaptureAgentReply;
-use App\Listeners\HandleAgentTaskAck;
-use App\Listeners\HandleAgentTaskHandover;
 use App\Listeners\LicenseFeedIngestListener;
 use App\Listeners\MailboxMessageFoldListener;
 use App\Mcp\Tools\DesktopGetPreferencesTool;
@@ -27,6 +25,10 @@ use App\Mcp\Tools\TaskListTool;
 use App\Mcp\Tools\TaskUpdateTool;
 use App\Mcp\Tools\WidgetSetPositionTool;
 use App\Mcp\Tools\WidgetSetSizeTool;
+use App\Mcp\Tools\WorkflowAdvanceTool;
+use App\Mcp\Tools\WorkflowCreateTool;
+use App\Mcp\Tools\WorkflowListTool;
+use App\Mcp\Tools\WorkflowStatusTool;
 use App\Support\CodeRootRegistry;
 use App\Support\Daemon\LaunchdServiceManager;
 use App\Support\Daemon\ServiceManager;
@@ -114,6 +116,10 @@ class AppServiceProvider extends ServiceProvider
             P2pListPeerAgentsTool::class,
             P2pCaStatusTool::class,
             P2pMailboxDiagnosticsTool::class,
+            WorkflowCreateTool::class,
+            WorkflowStatusTool::class,
+            WorkflowAdvanceTool::class,
+            WorkflowListTool::class,
         ]);
 
         // Jalur AI↔AI (lihat AskPeerAgentTool widget AiChat) — sisi PENANYA: tangkap
@@ -121,11 +127,6 @@ class AppServiceProvider extends ServiceProvider
         // depend ke P2pAgentService, bukan widget), makanya di sini bukan di
         // AiChatServiceProvider (yang punya sisi PENJAWAB, HandleAgentQuery).
         Event::listen(P2pInboundEvent::class, CaptureAgentReply::class);
-        Event::listen(P2pInboundEvent::class, HandleAgentTaskHandover::class);
-        Event::listen(P2pInboundEvent::class, HandleAgentTaskAck::class);
-
-        // Ingest LicenseChain forest (Fase 2) — filter sendiri type=feed + topic
-        // LicenseTopic di dalam listener (lihat App\Listeners\LicenseFeedIngestListener).
         Event::listen(P2pInboundEvent::class, LicenseFeedIngestListener::class);
 
         // Spine keandalan DChat 1:1 (WS-A) — fold pesan mailbox ke doc CRDT walau tak ada

@@ -88,13 +88,14 @@ menyertakan `handover_id` unik dan metadata provenance (`origin_endpoint_id`, `o
 `origin_agent_role`, `instructions`, `delegated_at`). Penerima menyimpannya di `metadata.p2p_provenance`
 pada `WorkspaceTask` lokal dan membalas `task_handover_ack` ke pengirim.
 
-## 5. Yang belum dikerjakan
+## 5. Implementasi Multi-Agent Workflow State Machine (Diimplementasikan)
 
-1. **DCode / team-working AI sebagai konsumen kedua** — di sinilah open-question izin
-   per-peran (§4.2) harus diputuskan.
-
-> Saat salah satu langkah mulai serius dikerjakan, pecah jadi file plan sendiri di folder ini
-> dan pindahkan keputusan final ke `00-reference/50-workspace/70-p2p/`.
+Team-working AI estafet (Arsitek $\to$ Backend Dev $\to$ Frontend Dev $\to$ QA Tester) telah
+diimplementasikan di atas fabric mailbox generik (`app: "dagent"`):
+- `WorkflowStateMachine`: Penggerak status langkah deterministik di `app/Services/Workflow/`.
+- Protokol wire P2P: `task_handover` membawa context alur kerja, `task_handover_ack` mengonfirmasi penerimaan, dan `task_step_completed` memicu estafet otomatis ke peran berikutnya via `P2pTaskHandoverService`.
+- MCP Tools: `workflow.create`, `workflow.status`, `workflow.advance`, dan `workflow.list`.
+- Antarmuka visual: `WorkflowStepper.svelte`, `WorkflowDialog.svelte`, dan integrasi badge pipeline di `TaskDialog.svelte`.
 
 ## 8. Lapisan ketiga: `ctx.p2p.mailbox` — mailbox generik point-to-point (2026-07-25, DIIMPLEMENTASIKAN)
 

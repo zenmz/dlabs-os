@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\WorkspaceTask;
+use App\Models\WorkspaceWorkflow;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -13,8 +14,12 @@ class P2pTaskHandoverService
         private P2pAgentService $agent,
     ) {}
 
-    public function delegateTask(int $taskId, string $peerEndpointIdOrName, ?string $instructions = null): array
-    {
+    public function delegateTask(
+        int $taskId,
+        string $peerEndpointIdOrName,
+        ?string $instructions = null,
+        ?array $workflowMeta = null
+    ): array {
         $task = WorkspaceTask::findOrFail($taskId);
         $resolved = $this->agent->resolveContact($peerEndpointIdOrName);
         $recipientId = $resolved['endpoint_id'] ?? $peerEndpointIdOrName;
@@ -31,6 +36,21 @@ class P2pTaskHandoverService
         $handoverId = (string) Str::uuid();
         $localProfile = $this->agent->getLocalProfile();
 
+        $workflowPayload = $workflowMeta;
+        if ($workflowPayload === null && $task->workflow_id) {
+            $wf = $task->workflow;
+            if ($wf) {
+                $curStep = $wf->currentStep() ?? [];
+                $workflowPayload = [
+                    'workflow_uuid' => $wf->uuid,
+                    'step_id' => $task->workflow_step_id ?? ($curStep['step_id'] ?? null),
+                    'step_index' => $wf->current_step_index,
+                    'total_steps' => $wf->totalSteps(),
+                    'role' => $curStep['role'] ?? 'developer',
+                ];
+            }
+        }
+
         $payload = [
             'handover_id' => $handoverId,
             'title' => $task->title,
@@ -39,6 +59,7 @@ class P2pTaskHandoverService
             'due_date' => $task->due_date?->toDateString(),
             'tags' => $task->tags,
             'instructions' => $instructions,
+            'workflow' => $workflowPayload,
             'origin' => [
                 'endpoint_id' => $self,
                 'agent_name' => $localProfile['name'] ?? 'DLabs AI Assistant',
@@ -56,6 +77,7 @@ class P2pTaskHandoverService
             'recipient_endpoint_id' => $recipientId,
             'recipient_name' => $resolved['name'] ?? $resolved['local_name'] ?? $resolved['nickname'] ?? substr($recipientId, 0, 12),
             'instructions' => $instructions,
+            'workflow' => $workflowPayload,
             'delegated_at' => now()->toISOString(),
             'status' => 'dispatched',
         ];
@@ -67,6 +89,92 @@ class P2pTaskHandoverService
             'handover_id' => $handoverId,
             'recipient_endpoint_id' => $recipientId,
             'task' => $task,
+        ];
+    }
+
+    public function delegateWorkflowStep(
+        WorkspaceWorkflow $workflow,
+        string $peerEndpointIdOrName,
+        ?string $instructions = null
+    ): array {
+        $curStep = $workflow->currentStep();
+        if (! $curStep) {
+            throw new InvalidArgumentException('Workflow tidak memiliki langkah aktif untuk didelegasikan.');
+        }
+
+        $resolved = $this->agent->resolveContact($peerEndpointIdOrName);
+        $recipientId = $resolved['endpoint_id'] ?? $peerEndpointIdOrName;
+
+        // Buat task lokal penampung status workflow sebelum delegasi
+        $task = WorkspaceTask::create([
+            'workflow_id' => $workflow->id,
+            'workflow_step_id' => $curStep['step_id'],
+            'title' => "[Step {$workflow->current_step_index}/{$workflow->totalSteps()}: {$curStep['role']}] {$curStep['title']}",
+            'description' => $curStep['instructions'] ?? $workflow->description,
+            'status' => 'in_progress',
+            'priority' => 'high',
+            'tags' => ['workflow', $curStep['role']],
+        ]);
+
+        $workflowMeta = [
+            'workflow_uuid' => $workflow->uuid,
+            'step_id' => $curStep['step_id'],
+            'step_index' => $workflow->current_step_index,
+            'total_steps' => $workflow->totalSteps(),
+            'role' => $curStep['role'],
+        ];
+
+        $delegation = $this->delegateTask($task->id, $recipientId, $instructions ?? $curStep['instructions'], $workflowMeta);
+
+        // Update step pada workflow dengan assignee
+        $steps = $workflow->steps ?? [];
+        if (isset($steps[$workflow->current_step_index])) {
+            $steps[$workflow->current_step_index]['assignee_peer_id'] = $recipientId;
+            $steps[$workflow->current_step_index]['task_id'] = $task->id;
+            $workflow->steps = $steps;
+            $workflow->save();
+        }
+
+        return $delegation;
+    }
+
+    public function notifyStepCompleted(int $taskId, array $result = []): ?array
+    {
+        $task = WorkspaceTask::findOrFail($taskId);
+        $provenance = $task->metadata['p2p_provenance'] ?? null;
+        if (! is_array($provenance)) {
+            return null;
+        }
+
+        $sender = $provenance['origin_endpoint_id'] ?? null;
+        $handoverId = $provenance['handover_id'] ?? null;
+        $workflow = $provenance['workflow'] ?? null;
+
+        if (! $sender || ! $handoverId || ! is_array($workflow)) {
+            return null;
+        }
+
+        $payload = [
+            'handover_id' => $handoverId,
+            'workflow_uuid' => $workflow['workflow_uuid'] ?? '',
+            'step_id' => $workflow['step_id'] ?? '',
+            'step_index' => $workflow['step_index'] ?? 0,
+            'role' => $workflow['role'] ?? 'unknown',
+            'result' => $result,
+            'completed_at' => now()->toISOString(),
+        ];
+
+        $this->p2p->mailboxSend($sender, 'dagent', 'task_step_completed', 'step_done:'.$handoverId, $payload);
+
+        $meta = $task->metadata ?? [];
+        $meta['p2p_provenance']['step_completed_notified_at'] = now()->toISOString();
+        $task->metadata = $meta;
+        $task->save();
+
+        return [
+            'ok' => true,
+            'notified_endpoint' => $sender,
+            'payload' => $payload,
         ];
     }
 }

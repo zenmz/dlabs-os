@@ -40,6 +40,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'api/greeting/*',
             'api/p2p/*',
             'api/tasks*',
+            'api/workspace/workflows*',
             // POST /api/licenses/decision/{id}/require — gerbang lisensi yang
             // dipanggil kernel lewat fetch saat mount window. Route plugin lain
             // memang di luar grup `web` (jadi tak pernah kena CSRF); yang ini
