@@ -11,6 +11,7 @@ use App\Http\Controllers\Workspace\OnboardingController;
 use App\Http\Controllers\Workspace\P2pController;
 use App\Http\Controllers\Workspace\PluginController;
 use App\Http\Controllers\Workspace\SidebarWidthController;
+use App\Http\Controllers\Workspace\SystemHealthController;
 use App\Http\Controllers\Workspace\TaskController;
 use App\Http\Controllers\Workspace\ThemeController;
 use App\Http\Controllers\Workspace\UnsplashController;
@@ -170,5 +171,14 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
     Route::prefix('workspace/activities')->name('workspace.activities.')->group(function () {
         Route::get('/', [ActivityController::class, 'index'])->name('index');
         Route::get('/{uuid}', [ActivityController::class, 'show'])->name('show');
+    });
+
+    // System Health & Daemon Monitoring (Fase 15)
+    Route::prefix('workspace/system')->name('workspace.system.')->group(function () {
+        Route::get('/daemons', [SystemHealthController::class, 'daemons'])->name('daemons.index');
+        Route::get('/daemons/{slug}', [SystemHealthController::class, 'daemon'])->name('daemons.show');
+        Route::get('/daemons/{slug}/logs', [SystemHealthController::class, 'logs'])->name('daemons.logs');
+        Route::post('/daemons/{slug}/action', [SystemHealthController::class, 'action'])->name('daemons.action');
+        Route::get('/metrics', [SystemHealthController::class, 'metrics'])->name('metrics');
     });
 });

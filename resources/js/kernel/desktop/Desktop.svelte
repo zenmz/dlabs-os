@@ -14,6 +14,8 @@
     import ThemeDialog from './ThemeDialog.svelte';
     import TaskDialog from './TaskDialog.svelte';
     import P2pCaDialog from './P2pCaDialog.svelte';
+    import DaemonHealthDialog from './DaemonHealthDialog.svelte';
+    import { systemHealthStore } from './systemHealthStore.js';
     import DialogHost from './DialogHost.svelte';
     import ToastHost from './ToastHost.svelte';
     import PipHost from './PipHost.svelte';
@@ -352,6 +354,10 @@
         p2pCaDialogOpen = false;
     }
 
+    function openSystemHealthDialog() {
+        systemHealthStore.openModal();
+    }
+
     function openLockSettings() {
         lockSettingsOpen = true;
     }
@@ -571,6 +577,7 @@
             onOpenLaunchpad={openLaunchpad}
             onOpenTasks={openTaskDialog}
             onOpenP2pCa={openP2pCaDialog}
+            onOpenSystemHealth={openSystemHealthDialog}
             onChangeBackground={openBackgroundPicker}
             onChangeTheme={openThemeDialog}
             onLock={$pinEnabled ? lock : null}
@@ -598,6 +605,8 @@
     {#if p2pCaDialogOpen}
         <P2pCaDialog onClose={closeP2pCaDialog} />
     {/if}
+
+    <DaemonHealthDialog />
 
     <DialogHost />
     <ToastHost />

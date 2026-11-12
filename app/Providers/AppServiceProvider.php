@@ -19,6 +19,8 @@ use App\Mcp\Tools\DesktopSetThemeTool;
 use App\Mcp\Tools\P2pCaStatusTool;
 use App\Mcp\Tools\P2pListPeerAgentsTool;
 use App\Mcp\Tools\P2pMailboxDiagnosticsTool;
+use App\Mcp\Tools\SystemHealthCheckTool;
+use App\Mcp\Tools\SystemRestartDaemonTool;
 use App\Mcp\Tools\TaskCreateTool;
 use App\Mcp\Tools\TaskDelegateTool;
 use App\Mcp\Tools\TaskListTool;
@@ -33,6 +35,7 @@ use App\Mcp\Tools\WorkflowListArtifactsTool;
 use App\Mcp\Tools\WorkflowListTool;
 use App\Mcp\Tools\WorkflowStatusTool;
 use App\Mcp\Tools\WorkspaceAuditLogTool;
+use App\Services\System\DaemonHealthService;
 use App\Services\Workspace\WorkspaceActivityLogger;
 use App\Support\CodeRootRegistry;
 use App\Support\Daemon\LaunchdServiceManager;
@@ -59,6 +62,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(PinnedBlobRegistry::class);
         $this->app->singleton(CodeRootRegistry::class);
         $this->app->singleton(WorkspaceActivityLogger::class);
+        $this->app->singleton(DaemonHealthService::class);
 
         // Node tanpa App Store tak menyimpan payload privat apa pun; paket itu
         // yang menimpanya dengan vault sungguhan.
@@ -130,6 +134,8 @@ class AppServiceProvider extends ServiceProvider
             WorkflowGetArtifactTool::class,
             WorkflowListArtifactsTool::class,
             WorkspaceAuditLogTool::class,
+            SystemHealthCheckTool::class,
+            SystemRestartDaemonTool::class,
         ]);
 
         // Jalur AI↔AI (lihat AskPeerAgentTool widget AiChat) — sisi PENANYA: tangkap

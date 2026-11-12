@@ -83,3 +83,5 @@ export const activityState = {
         store.update((s) => ({ ...s, isModalOpen: false }));
     },
 };
+
+export const activityStore = activityState;

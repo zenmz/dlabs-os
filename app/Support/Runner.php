@@ -96,4 +96,153 @@ class Runner
 
         return $peta;
     }
+
+    /**
+     * Ambil seluruh unit daemon yang terdaftar di drunnerd beserta status live-nya.
+     *
+     * @return array<int, array<string, mixed>>
+     *
+     * @throws RuntimeException kalau runner terpasang tapi tak menjawab
+     */
+    public static function units(): array
+    {
+        try {
+            $res = Http::withHeaders(['X-Drunner-Token' => (string) self::token()])
+                ->timeout((int) config('services.drunner.timeout', 5))
+                ->get(self::base().'/units');
+        } catch (\Throwable $e) {
+            throw new RuntimeException('drunnerd tak menjawab di '.self::base().': '.$e->getMessage());
+        }
+
+        if (! $res->successful()) {
+            throw new RuntimeException('drunnerd menjawab '.$res->status().' untuk /units');
+        }
+
+        return (array) $res->json('unit', []);
+    }
+
+    /**
+     * Ambil detail ringkasan satu unit daemon berdasarkan slug-nya.
+     *
+     * @return array<string, mixed>|null
+     *
+     * @throws RuntimeException kalau runner tak menjawab selain 404
+     */
+    public static function unit(string $slug): ?array
+    {
+        try {
+            $res = Http::withHeaders(['X-Drunner-Token' => (string) self::token()])
+                ->timeout((int) config('services.drunner.timeout', 5))
+                ->get(self::base().'/units/'.rawurlencode($slug));
+        } catch (\Throwable $e) {
+            throw new RuntimeException('drunnerd tak menjawab di '.self::base().': '.$e->getMessage());
+        }
+
+        if ($res->status() === 404) {
+            return null;
+        }
+
+        if (! $res->successful()) {
+            throw new RuntimeException('drunnerd menjawab '.$res->status().' untuk /units/'.$slug);
+        }
+
+        return (array) $res->json();
+    }
+
+    /**
+     * Kirim aksi kendali ('start', 'stop', 'restart', 'run') ke unit daemon.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws RuntimeException kalau perintah ditolak atau runner tak menjawab
+     */
+    public static function action(string $slug, string $action): array
+    {
+        try {
+            $res = Http::withHeaders(['X-Drunner-Token' => (string) self::token()])
+                ->timeout((int) config('services.drunner.timeout', 10))
+                ->post(self::base().'/units/'.rawurlencode($slug).'/'.rawurlencode($action));
+        } catch (\Throwable $e) {
+            throw new RuntimeException('drunnerd tak menjawab di '.self::base().': '.$e->getMessage());
+        }
+
+        if (! $res->successful()) {
+            throw new RuntimeException('drunnerd gagal mengeksekusi aksi '.$action.' pada unit '.$slug.': '.$res->body());
+        }
+
+        return (array) $res->json();
+    }
+
+    /**
+     * Ambil ekor baris log dari satu unit daemon.
+     *
+     * @return array<int, string>
+     *
+     * @throws RuntimeException kalau unit tak ditemukan atau runner tak menjawab
+     */
+    public static function logs(string $slug, int $tail = 200): array
+    {
+        try {
+            $res = Http::withHeaders(['X-Drunner-Token' => (string) self::token()])
+                ->timeout((int) config('services.drunner.timeout', 5))
+                ->get(self::base().'/units/'.rawurlencode($slug).'/logs', ['tail' => $tail]);
+        } catch (\Throwable $e) {
+            throw new RuntimeException('drunnerd tak menjawab di '.self::base().': '.$e->getMessage());
+        }
+
+        if (! $res->successful()) {
+            throw new RuntimeException('drunnerd menjawab '.$res->status().' untuk logs '.$slug);
+        }
+
+        return (array) $res->json('baris', []);
+    }
+
+    /**
+     * Ambil riwayat crash / eksekusi dari satu unit daemon.
+     *
+     * @return array<int, array<string, mixed>>
+     *
+     * @throws RuntimeException kalau unit tak ditemukan atau runner tak menjawab
+     */
+    public static function history(string $slug, int $limit = 20): array
+    {
+        try {
+            $res = Http::withHeaders(['X-Drunner-Token' => (string) self::token()])
+                ->timeout((int) config('services.drunner.timeout', 5))
+                ->get(self::base().'/units/'.rawurlencode($slug).'/riwayat', ['n' => $limit]);
+        } catch (\Throwable $e) {
+            throw new RuntimeException('drunnerd tak menjawab di '.self::base().': '.$e->getMessage());
+        }
+
+        if (! $res->successful()) {
+            throw new RuntimeException('drunnerd menjawab '.$res->status().' untuk riwayat '.$slug);
+        }
+
+        return (array) $res->json('riwayat', []);
+    }
+
+    /**
+     * Probe cepat status hidup drunnerd tanpa autentikasi token.
+     *
+     * @return array<string, mixed>
+     */
+    public static function healthz(): array
+    {
+        try {
+            $res = Http::timeout((int) config('services.drunner.timeout', 3))
+                ->get(self::base().'/healthz');
+
+            return [
+                'ok' => $res->successful(),
+                'status' => $res->status(),
+                'data' => $res->json() ?: [],
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'ok' => false,
+                'status' => 0,
+                'error' => $e->getMessage(),
+            ];
+        }
+    }
 }
