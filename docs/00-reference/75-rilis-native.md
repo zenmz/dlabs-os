@@ -293,9 +293,11 @@ Dua hal berbeda, dan artefak ini memisahkannya:
 | | Membuktikan | Dijalankan | Menuntut |
 |---|---|---|---|
 | `runtime/periksa-keutuhan.php` | engine & tiap binary daemon cocok dengan sha256 di `MANIFEST.json` — **bukan seluruh pohon**; MANIFEST memang hanya menyidik keduanya | `install.sh`/`install.ps1`, sebelum apa pun disentuh | tak ada — PHP-nya dibawa artefak |
+| `core:bundle-inspect <artefak>` | kelengkapan berkas wajib, magic bytes binary engine (PE Windows, ELF, Mach-O), sintaks skrip (`install.ps1`, `install.sh`, `%~dp0`), dan ketiadaan sisa build (`target/`, `.venv/`, `tests/`) | sebelum tanda tangan / CI release gate | PHP CLI / artisan mesin pengembang |
 | `core:bundle-verify <artefak>` | artefak ini benar terbit dari pemegang cert release-signer | tangan | mesin yang sudah memegang RootPolicy |
 
 ```bash
+php artisan core:bundle-inspect storage/app/bundles/dlabsos-core-v1-windows-amd64.zip
 php artisan core:bundle-sign storage/app/bundles/dlabsos-core-v1-linux-amd64.tar.gz --cert-id=…
 php artisan core:bundle-verify storage/app/bundles/dlabsos-core-v1-linux-amd64.tar.gz
 ```
