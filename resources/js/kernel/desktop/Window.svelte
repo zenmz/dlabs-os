@@ -52,11 +52,17 @@
     // jadi pindah space = animasi slide ala macOS (desktop di atas, app di bawah).
     $: fsIds = $windows
         .filter((w) => w.mode === 'fullscreen' && !w.minimized)
-        .sort((a, b) => a.id - b.id)
         .map((w) => w.id);
     $: activeIndex = Math.max(0, [null, ...fsIds].indexOf($activeSpaceId));
     // Window normal/zoom = halaman 0 (desktop). Window full-screen = halaman 1..N.
-    $: myIndex = isFullscreen ? fsIds.indexOf(win.id) + 1 : 0;
+    // Bila window ini punya parentWindowId dan parent-nya sedang mode full-screen,
+    // window ini ikut halaman space parent-nya agar tampil langsung di atas parent.
+    $: parentWin = win.parentWindowId ? $windows.find((w) => w.id === win.parentWindowId) : null;
+    $: myIndex = isFullscreen
+        ? fsIds.indexOf(win.id) + 1
+        : parentWin && parentWin.mode === 'fullscreen'
+            ? fsIds.indexOf(parentWin.id) + 1
+            : 0;
     $: spaceShift = (myIndex - activeIndex) * 100; // satuan vh
     // Off-screen (bukan halaman aktif & bukan sebelah) → matikan interaksi.
     $: spaceInert = spaceShift !== 0;
@@ -245,7 +251,8 @@
                 args: win.args ?? null,
                 // Plugin boleh membuka window plugin lain (mis. DWebEnv → DCode
                 // terminal di cwd project).
-                openWindow,
+                windowId: win.id,
+                openWindow: (opts) => openWindow({ parentWindowId: win.id, ...opts }),
                 // Nilai resolved saat mount ('light'/'dark', bukan 'auto'). Untuk
                 // reaktif ikut perubahan tema live, plugin sebaiknya import
                 // `resolvedTheme` store langsung dari '../../kernel/desktop/themeStore.js'

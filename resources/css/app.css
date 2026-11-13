@@ -73,7 +73,7 @@
 
     body.desktop-body {
         background: none;
-        overflow: hidden;
+        overflow: clip;
     }
 
     /* Token design system: di body polos = baseline global (tak tergantung shell).

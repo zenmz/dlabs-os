@@ -100,10 +100,12 @@
     // (kalau backdrop diam, app full-screen terlihat seperti overlay di atas desktop statis).
     $: fsIds = $windows
         .filter((w) => w.mode === 'fullscreen' && !w.minimized)
-        .sort((a, b) => a.id - b.id)
         .map((w) => w.id);
     $: activeIndex = Math.max(0, [null, ...fsIds].indexOf($activeSpaceId));
     $: desktopShift = -activeIndex * 100; // vh
+    $: if ($activeSpaceId !== undefined && typeof window !== 'undefined') {
+        window.scrollTo(0, 0);
+    }
     // Dock auto-hide saat di full-screen; muncul lagi (peek) saat pointer nempel
     // tepi kiri layar — feel macOS full-screen ("dock di luar desktop").
     let dockPeek = false;
@@ -750,6 +752,7 @@
     .desktop {
         position: fixed;
         inset: 0;
+        overflow: clip;
     }
 
     /* Backdrop desktop (wallpaper + widget) sebagai halaman-0 sistem Spaces.
@@ -767,7 +770,7 @@
         inset: 0;
         /* Window "space" yang tidak aktif digeser keluar viewport (translateY
            ±100vh) untuk transisi slide — clip di sini supaya tak bikin scroll. */
-        overflow: hidden;
+        overflow: clip;
         /* Di atas desktop-widgets-rail — window.svelte sendiri mengatur urutan
            antar-window lewat z-index inline per win.zIndex, tapi itu di-scope
            di dalam stacking context layer ini. Layer ini sendiri full-viewport

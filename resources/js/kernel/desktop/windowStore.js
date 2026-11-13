@@ -153,7 +153,12 @@ function normalizeChrome(chrome) {
 
 // Layout tersimpan bisa saja dibuat di layar lebih besar / posisi lain — clamp
 // ulang saat load supaya tak ada window yang restore ke luar layar.
-const initial = loadPersisted().map(fitToViewport).map((w) => ({ ...w, args: restoredWindowArgs(w.args), chrome: normalizeChrome(w.chrome) }));
+const initial = loadPersisted().map(fitToViewport).map((w) => ({
+    ...w,
+    parentWindowId: w.parentWindowId ?? null,
+    args: restoredWindowArgs(w.args),
+    chrome: normalizeChrome(w.chrome),
+}));
 
 let nextZ = 0;
 
@@ -207,6 +212,7 @@ export function applyServerState(data) {
         pluginSlug: w.pluginSlug,
         title: w.title ?? '',
         instanceKey: w.instanceKey ?? null,
+        parentWindowId: w.parentWindowId ?? null,
         args: restoredWindowArgs(w.args),
         x: w.x,
         y: w.y,
@@ -276,6 +282,7 @@ export function buildWindowLayoutPayload() {
             windowUid: w.id,
             pluginSlug: w.pluginSlug,
             instanceKey: w.instanceKey,
+            parentWindowId: w.parentWindowId ?? null,
             title: w.title,
             x: w.x,
             y: w.y,
@@ -351,7 +358,7 @@ export function setWindowArgs(id, rawArgs) {
     return true;
 }
 
-export function openWindow({ pluginSlug, title, width = 480, height = 360, args: rawArgs, instanceKey }) {
+export function openWindow({ pluginSlug, title, width = 480, height = 360, args: rawArgs, instanceKey, parentWindowId = null }) {
     const args = cloneWindowArgs(rawArgs);
     // Dedup: default satu window per plugin/widget (klik ulang = fokus/restore).
     // Kalau `instanceKey` diberikan, dedup pakai pluginSlug+instanceKey → plugin
@@ -372,9 +379,16 @@ export function openWindow({ pluginSlug, title, width = 480, height = 360, args:
         return existing.id;
     }
 
-    // Window baru selalu lahir "normal" di desktop biasa — kalau lagi di sebuah
-    // full-screen space, balik dulu ke desktop supaya window baru terlihat.
-    activeSpaceId.set(null);
+    const parent = parentWindowId ? get(windows).find((w) => w.id === parentWindowId) : null;
+    if (parent && parent.mode === 'fullscreen') {
+        // Tetap di space parent agar child window langsung terlihat di atas app full-screen
+        activeSpaceId.set(parent.id);
+    } else {
+        // Window baru selalu lahir "normal" di desktop biasa — kalau lagi di sebuah
+        // full-screen space, balik dulu ke desktop supaya window baru terlihat.
+        activeSpaceId.set(null);
+    }
+
     // UUID stabil sepanjang hidup window — TIDAK PERNAH di-reassign (beda dari
     // skema id-by-index lama yang bisa membuat Svelte keyed-each salah reuse
     // instance Window saat urutan array berubah antara render dari cache vs
@@ -382,11 +396,34 @@ export function openWindow({ pluginSlug, title, width = 480, height = 360, args:
     const id = randomId();
     const z = nextZ++;
     windows.update((list) => {
-        const cascade = (list.length % 6) * 24;
-        // Ukuran manifest bisa lebih besar dari layar → fitToViewport yang
-        // menentukan ukuran & posisi final yang benar-benar muat.
-        const fitted = fitToViewport({ x: 80 + cascade, y: 60 + cascade, width, height });
-        return [...list, { id, pluginSlug, title, instanceKey: instanceKey ?? null, args: args ?? null, ...fitted, zIndex: z, minimized: false, mode: 'normal', restore: null, chrome: normalizeChrome(null) }];
+        let fitted;
+        if (parent) {
+            const initialX = Math.round(parent.x + (parent.width - width) / 2);
+            const initialY = Math.round(parent.y + (parent.height - height) / 2);
+            fitted = fitToViewport({ x: initialX, y: initialY, width, height });
+        } else {
+            const cascade = (list.length % 6) * 24;
+            // Ukuran manifest bisa lebih besar dari layar → fitToViewport yang
+            // menentukan ukuran & posisi final yang benar-benar muat.
+            fitted = fitToViewport({ x: 80 + cascade, y: 60 + cascade, width, height });
+        }
+        return [
+            ...list,
+            {
+                id,
+                pluginSlug,
+                title,
+                instanceKey: instanceKey ?? null,
+                parentWindowId: parent ? parent.id : null,
+                args: args ?? null,
+                ...fitted,
+                zIndex: z,
+                minimized: false,
+                mode: 'normal',
+                restore: null,
+                chrome: normalizeChrome(null),
+            },
+        ];
     });
     saveWindowLayout();
     return id;
@@ -425,16 +462,48 @@ export function setInspectorChrome(id, changes, opts = {}) {
 }
 
 export function closeWindow(id) {
-    // Kalau yang ditutup sedang jadi space aktif, balik ke desktop biasa.
-    if (get(activeSpaceId) === id) activeSpaceId.set(null);
-    windows.update((list) => list.filter((w) => w.id !== id));
+    const list = get(windows);
+    const targetWin = list.find((w) => w.id === id);
+    const parentId = targetWin?.parentWindowId ?? null;
+    const parent = parentId ? list.find((w) => w.id === parentId) : null;
+
+    // Kalau yang ditutup sedang jadi space aktif:
+    // jika punya parent yang fullscreen, balik ke space parent; jika tidak, balik ke desktop biasa.
+    if (get(activeSpaceId) === id) {
+        if (parent && parent.mode === 'fullscreen') {
+            activeSpaceId.set(parent.id);
+        } else {
+            activeSpaceId.set(null);
+        }
+    }
+
+    windows.update((l) => l.filter((w) => w.id !== id));
     windowArgs.clear(id);
     saveWindowLayout();
+
+    // Refokus parent window bila ada & tidak diminimize
+    if (parentId && parent && !parent.minimized) {
+        focusWindow(parentId);
+        if (parent.mode === 'fullscreen') {
+            activeSpaceId.set(parent.id);
+        }
+    }
 }
 
 export function focusWindow(id) {
     const z = nextZ++;
-    windows.update((list) => list.map((w) => (w.id === id ? { ...w, zIndex: z } : w)));
+    windows.update((list) => {
+        const target = list.find((w) => w.id === id);
+        if (!target) return list;
+        const children = list.filter((w) => w.parentWindowId === id && !w.minimized);
+        let currentZ = z;
+        return list.map((w) => {
+            if (w.id === id) return { ...w, zIndex: currentZ };
+            const isChild = children.some((c) => c.id === w.id);
+            if (isChild) return { ...w, zIndex: ++currentZ };
+            return w;
+        });
+    });
     saveWindowLayout();
 }
 
