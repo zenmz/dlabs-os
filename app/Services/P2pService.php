@@ -869,6 +869,15 @@ class P2pService
             ->json();
     }
 
+    /** Ambil daftar tetangga jaringan lokal dari penemuan mDNS daemon (GET /lan/neighbors). */
+    public function lanNeighbors(): array
+    {
+        return Http::acceptJson()
+            ->get($this->daemonBase().'/lan/neighbors')
+            ->throw()
+            ->json('neighbors', []);
+    }
+
     /** Simpan membership cert milik sendiri (dari founder, kanal lain) — proxy
      * `POST /ca/import-cert`. */
     public function caImportCert(array $cert): void

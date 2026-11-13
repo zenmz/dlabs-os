@@ -17,6 +17,8 @@ use App\Mcp\Tools\DesktopListPackagesTool;
 use App\Mcp\Tools\DesktopSetBackgroundTool;
 use App\Mcp\Tools\DesktopSetThemeTool;
 use App\Mcp\Tools\P2pCaStatusTool;
+use App\Mcp\Tools\P2pConnectPairingTool;
+use App\Mcp\Tools\P2pCreatePairingCodeTool;
 use App\Mcp\Tools\P2pListPeerAgentsTool;
 use App\Mcp\Tools\P2pMailboxDiagnosticsTool;
 use App\Mcp\Tools\SystemHealthCheckTool;
@@ -126,6 +128,8 @@ class AppServiceProvider extends ServiceProvider
             P2pListPeerAgentsTool::class,
             P2pCaStatusTool::class,
             P2pMailboxDiagnosticsTool::class,
+            P2pCreatePairingCodeTool::class,
+            P2pConnectPairingTool::class,
             WorkflowCreateTool::class,
             WorkflowStatusTool::class,
             WorkflowAdvanceTool::class,

@@ -143,4 +143,27 @@ class WorkspaceActivityLogger
             actorEndpointId: $sender
         );
     }
+
+    /** Catat aktivitas ephemeral pairing & trust exchange P2P ke jejak audit workspace. */
+    public function logP2pPairing(
+        string $action,
+        string $token,
+        string $summary,
+        array $details = [],
+        string $severity = 'info',
+        ?string $peerEndpointId = null
+    ): WorkspaceActivity {
+        return $this->log(
+            activityType: 'p2p_pairing_'.$action,
+            entityType: 'p2p_pairing',
+            entityId: null,
+            entityUuid: $token,
+            actorType: 'user',
+            actorName: 'workspace_user',
+            summary: $summary,
+            details: array_merge(['token' => $token], $details),
+            severity: $severity,
+            actorEndpointId: $peerEndpointId
+        );
+    }
 }

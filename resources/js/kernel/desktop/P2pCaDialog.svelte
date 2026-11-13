@@ -1,11 +1,12 @@
 <script>
-    import { onMount } from 'svelte';
+    import { onMount, onDestroy } from 'svelte';
     import { Modal, Button, Badge } from '@dlabsos/ui';
     import { caState } from '../p2p/caStore.js';
+    import { pairingState } from '../p2p/pairingStore.js';
 
     export let onClose = () => {};
 
-    let activeTab = 'status'; // 'status' | 'issue' | 'trusted' | 'mailbox'
+    let activeTab = 'status'; // 'status' | 'pairing' | 'issue' | 'trusted' | 'mailbox'
     let newCaPubkey = '';
     let memberEndpointId = '';
     let issuedCertJson = '';
@@ -15,15 +16,112 @@
     let formSuccess = '';
     let compacting = false;
 
+    // Live Pairing state
+    let pairingSubMode = 'host'; // 'host' | 'join' | 'lan'
+    let inputPairingPin = '';
+    let inputDeviceName = '';
+
     onMount(() => {
         caState.loadStatus().catch(() => {});
         caState.loadDiagnostics().catch(() => {});
+    });
+
+    onDestroy(() => {
+        pairingState.stopPolling();
     });
 
     function resetNotices() {
         formError = '';
         formSuccess = '';
         copyNotice = '';
+        pairingState.resetError();
+    }
+
+    async function handleCreatePairingSession() {
+        resetNotices();
+        try {
+            await pairingState.createSession();
+            formSuccess = 'Sesi pairing dibuat. PIN aktif selama 5 menit.';
+        } catch (e) {
+            formError = e.message || 'Gagal membuat sesi pairing.';
+        }
+    }
+
+    async function handleJoinPairing() {
+        resetNotices();
+        const pinOrToken = inputPairingPin.trim();
+        if (!pinOrToken) {
+            formError = 'PIN 6-digit atau token sesi wajib diisi.';
+            return;
+        }
+
+        const endpointId = $caState.status?.member_endpoint_id || '';
+        if (!endpointId) {
+            formError = 'Identitas endpoint lokal belum siap. Tunggu beberapa saat.';
+            return;
+        }
+
+        try {
+            await pairingState.joinSession(pinOrToken, {
+                endpoint_id: endpointId,
+                name: inputDeviceName.trim() || 'Perangkat Workspace',
+                ca_pubkey: $caState.status?.ca_pubkey || null,
+            });
+            formSuccess = 'Permintaan pairing berhasil dikirim ke host! Menunggu persetujuan...';
+            inputPairingPin = '';
+        } catch (e) {
+            formError = e.message || 'Gagal menghubungkan pairing.';
+        }
+    }
+
+    async function handleConfirmPairing(approve) {
+        resetNotices();
+        const session = $pairingState.activeSession;
+        if (!session?.token) return;
+
+        try {
+            await pairingState.confirmSession(session.token, approve);
+            if (approve) {
+                formSuccess = 'Pairing disetujui! Perangkat kini terhubung sebagai trusted contact.';
+                caState.loadStatus().catch(() => {});
+            } else {
+                formSuccess = 'Permintaan pairing ditolak.';
+            }
+        } catch (e) {
+            formError = e.message || 'Gagal memproses konfirmasi.';
+        }
+    }
+
+    async function handleCancelPairing() {
+        resetNotices();
+        const session = $pairingState.activeSession;
+        if (session?.token) {
+            await pairingState.cancelSession(session.token);
+            formSuccess = 'Sesi pairing dibatalkan.';
+        }
+    }
+
+    async function handleQuickPairLan(neighbor) {
+        resetNotices();
+        if (neighbor.is_trusted) {
+            formSuccess = 'Perangkat ini sudah menjadi trusted peer.';
+            return;
+        }
+
+        const endpointId = $caState.status?.member_endpoint_id || '';
+        if (!endpointId) {
+            formError = 'Identitas endpoint lokal belum siap.';
+            return;
+        }
+
+        try {
+            formSuccess = `Memulai permintaan pairing ke ${neighbor.name || neighbor.endpoint_id.slice(0, 12)}...`;
+            // Host creates session and auto-shares
+            const session = await pairingState.createSession(`Pairing LAN: ${neighbor.name || 'Neighbor'}`);
+            pairingSubMode = 'host';
+        } catch (e) {
+            formError = e.message || 'Gagal memulai pairing LAN.';
+        }
     }
 
     async function handleAddTrustedCa() {
@@ -134,6 +232,21 @@
             <button
                 type="button"
                 class="tab-btn"
+                class:is-active={activeTab === 'pairing'}
+                on:click={() => {
+                    activeTab = 'pairing';
+                    resetNotices();
+                    if (!$pairingState.activeSession) {
+                        pairingState.createSession().catch(() => {});
+                    }
+                    pairingState.fetchLanNeighbors().catch(() => {});
+                }}
+            >
+                Live Pairing & QR
+            </button>
+            <button
+                type="button"
+                class="tab-btn"
                 class:is-active={activeTab === 'issue'}
                 on:click={() => { activeTab = 'issue'; resetNotices(); }}
             >
@@ -218,6 +331,210 @@
                             </Button>
                         </div>
                     </div>
+                </div>
+            {:else if activeTab === 'pairing'}
+                <div class="tab-pane">
+                    <div class="pairing-mode-tabs">
+                        <button
+                            type="button"
+                            class="subtab-btn"
+                            class:is-active={pairingSubMode === 'host'}
+                            on:click={() => { pairingSubMode = 'host'; resetNotices(); }}
+                        >
+                            Tampilkan PIN & QR
+                        </button>
+                        <button
+                            type="button"
+                            class="subtab-btn"
+                            class:is-active={pairingSubMode === 'join'}
+                            on:click={() => { pairingSubMode = 'join'; resetNotices(); }}
+                        >
+                            Hubungkan via PIN
+                        </button>
+                        <button
+                            type="button"
+                            class="subtab-btn"
+                            class:is-active={pairingSubMode === 'lan'}
+                            on:click={() => {
+                                pairingSubMode = 'lan';
+                                resetNotices();
+                                pairingState.fetchLanNeighbors().catch(() => {});
+                            }}
+                        >
+                            Tetangga LAN ({$pairingState.lanNeighbors.length})
+                        </button>
+                    </div>
+
+                    {#if pairingSubMode === 'host'}
+                        {#if $pairingState.activeSession}
+                            {#if $pairingState.activeSession.status === 'requested' && $pairingState.activeSession.client}
+                                <div class="pairing-consent-box">
+                                    <div class="consent-header">
+                                        <Badge size="sm" variant="warning">Permintaan Masuk</Badge>
+                                        <h4>Konfirmasi Perangkat Baru</h4>
+                                    </div>
+                                    <p class="consent-msg">
+                                        Perangkat <strong>{$pairingState.activeSession.client.name}</strong> 
+                                        (<span class="monospace">{$pairingState.activeSession.client.endpoint_id.slice(0, 16)}...</span>)
+                                        ingin terhubung dan bertukar kepercayaan mutual.
+                                    </p>
+                                    <div class="consent-actions">
+                                        <Button size="sm" variant="success" on:click={() => handleConfirmPairing(true)}>
+                                            Izinkan & Percayai
+                                        </Button>
+                                        <Button size="sm" variant="secondary" on:click={() => handleConfirmPairing(false)}>
+                                            Tolak
+                                        </Button>
+                                    </div>
+                                </div>
+                            {:else if $pairingState.activeSession.status === 'approved'}
+                                <div class="pairing-success-box">
+                                    <Badge size="sm" variant="success">Berhasil Terhubung</Badge>
+                                    <h4>Pairing Selesai!</h4>
+                                    <p>Perangkat sekarang telah menjadi <strong>Trusted Peer</strong>.</p>
+                                    <Button size="sm" variant="primary" on:click={handleCreatePairingSession}>
+                                        Buat Sesi Baru
+                                    </Button>
+                                </div>
+                            {:else}
+                                <div class="pairing-host-card">
+                                    <div class="pairing-qr-wrapper">
+                                        {#if $pairingState.activeSession.qr_image_url}
+                                            <img
+                                                src={$pairingState.activeSession.qr_image_url}
+                                                alt="QR Code Pairing"
+                                                class="qr-code-img"
+                                            />
+                                        {:else}
+                                            <div class="qr-placeholder">Membuat QR...</div>
+                                        {/if}
+                                    </div>
+                                    <div class="pairing-details">
+                                        <span class="pairing-label">PIN Pairing 6-Digit (Berlaku 5 Menit):</span>
+                                        <div class="pin-display">
+                                            <span class="pin-digits">{$pairingState.activeSession.pin}</span>
+                                            <button
+                                                type="button"
+                                                class="copy-pin-btn"
+                                                title="Salin PIN"
+                                                on:click={() => copyToClipboard($pairingState.activeSession.pin)}
+                                            >
+                                                Salin
+                                            </button>
+                                        </div>
+                                        <p class="pairing-hint">
+                                            Buka DLabsOS di laptop atau perangkat lain, pilih tab <em>Hubungkan via PIN</em> atau scan QR di atas.
+                                        </p>
+                                        <div class="host-actions">
+                                            <Button size="sm" variant="secondary" on:click={handleCreatePairingSession}>
+                                                Segarkan PIN
+                                            </Button>
+                                            <Button size="sm" variant="secondary" on:click={handleCancelPairing}>
+                                                Batal
+                                            </Button>
+                                        </div>
+                                    </div>
+                                </div>
+                            {/if}
+                        {:else}
+                            <div class="empty-state">
+                                <p>Belum ada sesi pairing aktif.</p>
+                                <Button size="sm" variant="primary" on:click={handleCreatePairingSession}>
+                                    Buat Sesi Pairing
+                                </Button>
+                            </div>
+                        {/if}
+                    {:else if pairingSubMode === 'join'}
+                        <div class="join-pane">
+                            <div class="form-group">
+                                <label for="pairing-pin-input">PIN 6-Digit dari Host</label>
+                                <input
+                                    id="pairing-pin-input"
+                                    type="text"
+                                    class="code-input pin-input-field"
+                                    placeholder="Contoh: 748291"
+                                    maxlength="64"
+                                    bind:value={inputPairingPin}
+                                />
+                                <span class="input-hint">Masukkan 6 digit angka yang muncul di layar host atau tempelkan token sesi.</span>
+                            </div>
+                            <div class="form-group">
+                                <label for="pairing-device-name">Nama Perangkat Ini</label>
+                                <input
+                                    id="pairing-device-name"
+                                    type="text"
+                                    class="code-input"
+                                    placeholder="Contoh: MacBook Air Pribadi"
+                                    maxlength="60"
+                                    bind:value={inputDeviceName}
+                                />
+                            </div>
+                            <div class="action-row">
+                                <Button
+                                    size="sm"
+                                    variant="primary"
+                                    disabled={$pairingState.loading}
+                                    on:click={handleJoinPairing}
+                                >
+                                    {$pairingState.loading ? 'Menghubungkan...' : 'Minta Izin Pairing'}
+                                </Button>
+                            </div>
+                        </div>
+                    {:else if pairingSubMode === 'lan'}
+                        <div class="lan-pane">
+                            <div class="lan-header-row">
+                                <span class="lan-desc">Perangkat tetangga yang terdeteksi via mDNS di jaringan lokal:</span>
+                                <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={$pairingState.lanLoading}
+                                    on:click={() => pairingState.fetchLanNeighbors()}
+                                >
+                                    {$pairingState.lanLoading ? 'Memindai...' : 'Pindai Ulang'}
+                                </Button>
+                            </div>
+                            <div class="lan-list">
+                                {#if $pairingState.lanNeighbors.length === 0}
+                                    <div class="empty-lan">
+                                        <p>Tidak ada tetangga lokal ditemukan di subnet ini.</p>
+                                    </div>
+                                {:else}
+                                    {#each $pairingState.lanNeighbors as neighbor}
+                                        <div class="lan-item">
+                                            <div class="lan-item-info">
+                                                <div class="lan-title-row">
+                                                    <strong>{neighbor.name || 'Perangkat Tanpa Nama'}</strong>
+                                                    {#if neighbor.is_trusted}
+                                                        <Badge size="sm" variant="success">Trusted</Badge>
+                                                    {:else if neighbor.is_contact}
+                                                        <Badge size="sm" variant="info">Kontak</Badge>
+                                                    {:else}
+                                                        <Badge size="sm" variant="secondary">Tetangga LAN</Badge>
+                                                    {/if}
+                                                </div>
+                                                <span class="monospace lan-endpoint" title={neighbor.endpoint_id}>
+                                                    {neighbor.endpoint_id.slice(0, 20)}...{neighbor.endpoint_id.slice(-8)}
+                                                </span>
+                                            </div>
+                                            <div class="lan-action">
+                                                {#if neighbor.is_trusted}
+                                                    <span class="text-muted text-xs">Sudah Terpercaya</span>
+                                                {:else}
+                                                    <Button
+                                                        size="sm"
+                                                        variant="primary"
+                                                        on:click={() => handleQuickPairLan(neighbor)}
+                                                    >
+                                                        Pair Cepat
+                                                    </Button>
+                                                {/if}
+                                            </div>
+                                        </div>
+                                    {/each}
+                                {/if}
+                            </div>
+                        </div>
+                    {/if}
                 </div>
             {:else if activeTab === 'issue'}
                 <div class="tab-pane">
@@ -749,5 +1066,227 @@
         font-size: 0.68rem;
         color: var(--dlabsos-text-muted, #64748b);
         margin: 0.15rem 0 0;
+    }
+
+    /* Live Pairing & LAN Discovery Styles */
+    .pairing-mode-tabs {
+        display: flex;
+        gap: 0.35rem;
+        margin-bottom: 0.75rem;
+    }
+    .subtab-btn {
+        background: transparent;
+        border: 1px solid var(--dlabsos-border, rgba(0, 0, 0, 0.1));
+        border-radius: 6px;
+        padding: 0.25rem 0.6rem;
+        font-size: 0.72rem;
+        color: var(--dlabsos-text-muted, #64748b);
+        cursor: pointer;
+        transition: all 0.15s ease;
+    }
+    .subtab-btn:hover {
+        background: rgba(0, 0, 0, 0.03);
+        color: var(--dlabsos-text, #0f172a);
+    }
+    .subtab-btn.is-active {
+        background: var(--dlabsos-primary, #3b82f6);
+        color: #ffffff;
+        border-color: var(--dlabsos-primary, #3b82f6);
+        font-weight: 600;
+    }
+    .pairing-host-card {
+        display: flex;
+        align-items: center;
+        gap: 1.1rem;
+        background: var(--dlabsos-bg, rgba(0, 0, 0, 0.02));
+        border: 1px solid var(--dlabsos-border, rgba(0, 0, 0, 0.08));
+        border-radius: 10px;
+        padding: 0.9rem;
+    }
+    .pairing-qr-wrapper {
+        width: 136px;
+        height: 136px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #ffffff;
+        border-radius: 8px;
+        border: 1px solid rgba(0, 0, 0, 0.1);
+        padding: 4px;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+    }
+    .qr-code-img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+    }
+    .qr-placeholder {
+        font-size: 0.68rem;
+        color: #94a3b8;
+    }
+    .pairing-details {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 0.35rem;
+    }
+    .pairing-label {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--dlabsos-text, #0f172a);
+    }
+    .pin-display {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+    }
+    .pin-digits {
+        font-size: 1.6rem;
+        font-weight: 800;
+        letter-spacing: 0.25rem;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: var(--dlabsos-primary, #2563eb);
+    }
+    .copy-pin-btn {
+        background: rgba(0, 0, 0, 0.05);
+        border: 1px solid var(--dlabsos-border, rgba(0, 0, 0, 0.1));
+        border-radius: 4px;
+        padding: 0.2rem 0.5rem;
+        font-size: 0.68rem;
+        cursor: pointer;
+        color: var(--dlabsos-text, #0f172a);
+    }
+    .copy-pin-btn:hover {
+        background: rgba(0, 0, 0, 0.1);
+    }
+    .pairing-hint {
+        font-size: 0.68rem;
+        color: var(--dlabsos-text-muted, #64748b);
+        margin: 0;
+    }
+    .host-actions {
+        display: flex;
+        gap: 0.4rem;
+        margin-top: 0.3rem;
+    }
+    .pairing-consent-box {
+        background: rgba(245, 158, 11, 0.08);
+        border: 1px solid rgba(245, 158, 11, 0.3);
+        border-radius: 8px;
+        padding: 0.85rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+    }
+    .consent-header {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+    .consent-header h4 {
+        margin: 0;
+        font-size: 0.85rem;
+        font-weight: 600;
+        color: var(--dlabsos-text, #0f172a);
+    }
+    .consent-msg {
+        font-size: 0.72rem;
+        color: var(--dlabsos-text, #0f172a);
+        margin: 0;
+    }
+    .consent-actions {
+        display: flex;
+        gap: 0.5rem;
+        margin-top: 0.25rem;
+    }
+    .pairing-success-box {
+        background: rgba(16, 185, 129, 0.08);
+        border: 1px solid rgba(16, 185, 129, 0.3);
+        border-radius: 8px;
+        padding: 1rem;
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.4rem;
+    }
+    .pairing-success-box h4 {
+        margin: 0;
+        font-size: 0.9rem;
+        color: var(--dlabsos-text, #0f172a);
+    }
+    .pairing-success-box p {
+        margin: 0 0 0.5rem;
+        font-size: 0.72rem;
+        color: var(--dlabsos-text-muted, #64748b);
+    }
+    .join-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 0.7rem;
+    }
+    .pin-input-field {
+        font-size: 1.1rem;
+        letter-spacing: 0.15rem;
+        font-weight: 700;
+        text-align: center;
+    }
+    .lan-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6rem;
+    }
+    .lan-header-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+    .lan-desc {
+        font-size: 0.72rem;
+        color: var(--dlabsos-text-muted, #64748b);
+    }
+    .lan-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        max-height: 240px;
+        overflow-y: auto;
+    }
+    .empty-lan {
+        padding: 1.25rem;
+        text-align: center;
+        font-size: 0.72rem;
+        color: var(--dlabsos-text-muted, #94a3b8);
+        border: 1px dashed var(--dlabsos-border, rgba(0, 0, 0, 0.1));
+        border-radius: 6px;
+    }
+    .lan-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.5rem 0.7rem;
+        background: var(--dlabsos-bg, rgba(0, 0, 0, 0.02));
+        border: 1px solid var(--dlabsos-border, rgba(0, 0, 0, 0.07));
+        border-radius: 6px;
+    }
+    .lan-item-info {
+        display: flex;
+        flex-direction: column;
+        gap: 0.15rem;
+    }
+    .lan-title-row {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        font-size: 0.75rem;
+        color: var(--dlabsos-text, #0f172a);
+    }
+    .lan-endpoint {
+        font-size: 0.65rem;
+        color: var(--dlabsos-text-muted, #94a3b8);
+    }
+    .text-xs {
+        font-size: 0.68rem;
     }
 </style>

@@ -9,6 +9,7 @@ use App\Http\Controllers\Workspace\LicensingController;
 use App\Http\Controllers\Workspace\LockController;
 use App\Http\Controllers\Workspace\OnboardingController;
 use App\Http\Controllers\Workspace\P2pController;
+use App\Http\Controllers\Workspace\P2pPairingController;
 use App\Http\Controllers\Workspace\PluginController;
 use App\Http\Controllers\Workspace\SidebarWidthController;
 use App\Http\Controllers\Workspace\SystemHealthController;
@@ -124,6 +125,16 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::get('/peer-agents', [P2pController::class, 'peerAgents'])->name('peer-agents.index');
         Route::get('/mailbox/diagnostics', [P2pController::class, 'mailboxDiagnostics'])->name('mailbox.diagnostics');
         Route::post('/mailbox/compact', [P2pController::class, 'mailboxCompact'])->name('mailbox.compact');
+
+        // Ephemeral Live Pairing & LAN Discovery (Fase 16)
+        Route::prefix('pairing')->name('pairing.')->group(function () {
+            Route::post('/create', [P2pPairingController::class, 'create'])->name('create');
+            Route::get('/session/{token}', [P2pPairingController::class, 'show'])->name('session');
+            Route::post('/join', [P2pPairingController::class, 'join'])->name('join');
+            Route::post('/confirm', [P2pPairingController::class, 'confirm'])->name('confirm');
+            Route::post('/cancel', [P2pPairingController::class, 'cancel'])->name('cancel');
+            Route::get('/lan-neighbors', [P2pPairingController::class, 'lanNeighbors'])->name('lan-neighbors');
+        });
     });
 
     // License Forest (app/Licensing/Store) — read-only introspeksi/debug Fase 2.
