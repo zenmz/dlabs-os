@@ -50,6 +50,7 @@
         "codemirror": "^6.0.2",
         "d3-force": "^3.0.0",
         "docx": "^9.14.0",
+        "docx-preview": "^0.4.1",
         "dompurify": "^3.4.17",
         "embla-carousel-svelte": "^8.6.0",
         "gsap": "^3.15.0",
@@ -58,10 +59,13 @@
         "marked": "^18.0.6",
         "mermaid": "^12.2.0",
         "pixi.js": "^8.19.0",
+        "plyr": "^3.8.5",
         "pusher-js": "^8.6.0",
         "qrcode": "^1.5.4",
         "simple-icons": "^16.26.0",
         "svelte-dnd-action": "^0.9.74",
-        "svelte-sonner": "^1.1.1"
+        "svelte-sonner": "^1.1.1",
+        "viewerjs": "^1.15.2",
+        "xlsx": "^0.18.5"
     }
 }
