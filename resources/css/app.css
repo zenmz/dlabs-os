@@ -781,6 +781,11 @@
         color: var(--dlabsos-warn);
     }
 
+    .dlabsos-badge-danger {
+        background: rgb(var(--dlabsos-danger-rgb) / 0.14);
+        color: var(--dlabsos-danger);
+    }
+
     .dlabsos-badge-neutral {
         background: var(--dlabsos-panel-bg-muted);
         color: var(--dlabsos-text);

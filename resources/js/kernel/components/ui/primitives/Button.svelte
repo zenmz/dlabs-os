@@ -4,7 +4,10 @@
   (primary/secondary/ghost/danger/danger-outline/warn/dashed), `size='sm'`
   mengecilkan, `iconOnly` membuat tombol ikon persegi, `icon` (komponen Lucide
   atau string key) dirender di depan label, `loading` menampilkan spinner &
-  men-disable, `wrap` mengizinkan teks multiline (default false / inline nowrap).
+  men-disable, `wrap` mengizinkan teks multiline (default false / inline nowrap),
+  `pressed` (true/false) menjadikannya tombol toggle ber-`aria-pressed`, dan
+  `as='span'` wajib dipakai di slot `trigger` DropdownMenu/Popover (pemicu bits-ui
+  sudah berupa <button>; tombol di dalam tombol tidak sah).
   Atribut lain (title/aria-label/…) diteruskan via $$restProps;
   klik di-forward (on:click). Bagian dari @dlabsos/ui.
 
@@ -24,6 +27,8 @@
     export let disabled = false;
     export let loading = false;
     export let wrap = false; // default false (inline/nowrap); set true atau class .wrap / .whitespace-normal untuk multiline
+    export let pressed = undefined; // undefined | true | false
+    export let as = 'button'; // 'button' | 'span'
 
     // Passthrough class untuk layout dari pemanggil (mis. margin/width). Digabung,
     // BUKAN menimpa .dlabsos-btn. Karena tombol dirender di komponen ini, aturan
@@ -34,36 +39,64 @@
     $: IconCmp = typeof icon === 'string' ? resolveIcon(icon) : icon;
 </script>
 
-<button
-    class="dlabsos-btn {klass}"
-    class:primary={variant === 'primary'}
-    class:secondary={variant === 'secondary'}
-    class:ghost={variant === 'ghost'}
-    class:danger={variant === 'danger'}
-    class:danger-outline={variant === 'danger-outline'}
-    class:warn={variant === 'warn'}
-    class:dashed={variant === 'dashed'}
-    class:icon-only={iconOnly}
-    class:sm={size === 'sm'}
-    class:wrap={wrap}
-    {type}
-    disabled={disabled || loading}
-    {...$$restProps}
-    on:click
-    on:mousedown
-    on:dblclick
-    on:mouseenter
-    on:mouseleave
-    on:focus
-    on:blur
->
-    {#if loading}
-        <Spinner size={size === 'sm' ? 12 : 14} />
-    {:else if IconCmp}
-        <svelte:component this={IconCmp} size={size === 'sm' ? 13 : 15} strokeWidth={1.8} />
-    {/if}
-    <slot />
-</button>
+{#if as === 'span'}
+    <span
+        class="dlabsos-btn {klass}"
+        class:primary={variant === 'primary'}
+        class:secondary={variant === 'secondary'}
+        class:ghost={variant === 'ghost'}
+        class:danger={variant === 'danger'}
+        class:danger-outline={variant === 'danger-outline'}
+        class:warn={variant === 'warn'}
+        class:dashed={variant === 'dashed'}
+        class:icon-only={iconOnly}
+        class:sm={size === 'sm'}
+        class:wrap={wrap}
+        class:is-pressed={pressed === true}
+        class:is-disabled={disabled || loading}
+        {...$$restProps}
+    >
+        {#if loading}
+            <Spinner size={size === 'sm' ? 12 : 14} />
+        {:else if IconCmp}
+            <svelte:component this={IconCmp} size={size === 'sm' ? 13 : 15} strokeWidth={1.8} />
+        {/if}
+        <slot />
+    </span>
+{:else}
+    <button
+        class="dlabsos-btn {klass}"
+        class:primary={variant === 'primary'}
+        class:secondary={variant === 'secondary'}
+        class:ghost={variant === 'ghost'}
+        class:danger={variant === 'danger'}
+        class:danger-outline={variant === 'danger-outline'}
+        class:warn={variant === 'warn'}
+        class:dashed={variant === 'dashed'}
+        class:icon-only={iconOnly}
+        class:sm={size === 'sm'}
+        class:wrap={wrap}
+        class:is-pressed={pressed === true}
+        {type}
+        disabled={disabled || loading}
+        aria-pressed={pressed === undefined ? undefined : !!pressed}
+        {...$$restProps}
+        on:click
+        on:mousedown
+        on:dblclick
+        on:mouseenter
+        on:mouseleave
+        on:focus
+        on:blur
+    >
+        {#if loading}
+            <Spinner size={size === 'sm' ? 12 : 14} />
+        {:else if IconCmp}
+            <svelte:component this={IconCmp} size={size === 'sm' ? 13 : 15} strokeWidth={1.8} />
+        {/if}
+        <slot />
+    </button>
+{/if}
 
 <style>
     @layer dlabsos.components {
@@ -88,9 +121,15 @@
         white-space: normal;
     }
 
-    .dlabsos-btn:disabled {
+    .dlabsos-btn:disabled,
+    .dlabsos-btn.is-disabled {
         opacity: 0.5;
         cursor: not-allowed;
+    }
+
+    .is-pressed {
+        background: rgb(var(--dlabsos-blue-rgb) / 0.14);
+        color: var(--dlabsos-blue);
     }
 
     .primary {

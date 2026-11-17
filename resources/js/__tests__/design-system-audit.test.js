@@ -98,4 +98,16 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(content, /<StatusDot/);
         assert.doesNotMatch(content, /class="dnetadmin-dot"/);
     });
+    it('Button, Input, SegmentedControl, Badge, dan Meter punya prop tambalan', () => {
+        const read = (rel) => fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui', rel), 'utf8');
+        const button = read('primitives/Button.svelte');
+        assert.match(button, /export let pressed = undefined/);
+        assert.match(button, /aria-pressed=/);
+        assert.match(button, /export let as = 'button'/);
+        assert.match(read('primitives/Input.svelte'), /export let variant = 'default'; \/\/ default \| bare/);
+        assert.match(read('primitives/SegmentedControl.svelte'), /iconOnly: !!o\.iconOnly/);
+        assert.match(read('feedback/Badge.svelte'), /dlabsos-badge-danger/);
+        assert.match(fs.readFileSync(path.join(rootDir, 'resources/css/app.css'), 'utf8'), /\.dlabsos-badge-danger \{/);
+        assert.match(read('feedback/Meter.svelte'), /export let segments = null/);
+    });
 });
