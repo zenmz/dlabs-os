@@ -51,6 +51,8 @@ export { default as WindowChrome } from './layout/WindowChrome.svelte';
 
 // --- Primitives / form controls ---
 export { default as Button } from './primitives/Button.svelte';
+export { default as ButtonGroup } from './primitives/ButtonGroup.svelte';
+export { default as PickerButton } from './primitives/PickerButton.svelte';
 export { default as Input } from './primitives/Input.svelte';
 export { default as PinInput } from './primitives/PinInput.svelte';
 export { default as Textarea } from './primitives/Textarea.svelte';
@@ -94,6 +96,7 @@ export { default as Meter } from './feedback/Meter.svelte';
 export { default as CodeBlock } from './feedback/CodeBlock.svelte';
 export { default as CommandPalette } from './feedback/CommandPalette.svelte';
 export { default as ContextMenu } from './feedback/ContextMenu.svelte';
+export { default as DropdownMenu } from './feedback/DropdownMenu.svelte';
 export { default as Timeline } from './feedback/Timeline.svelte';
 export { default as Toaster } from './feedback/Toaster.svelte';
 export { default as DiagramView } from './feedback/DiagramView.svelte';
