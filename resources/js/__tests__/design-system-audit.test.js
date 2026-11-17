@@ -76,15 +76,16 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.doesNotMatch(content, /class="device-dropdown-menu"/);
     });
 
-    it('DSpec ChartsEditorDialog dan TemplateCatalogDialog menggunakan ButtonGroup dan Card', () => {
+    it('DSpec ChartsEditorDialog dan TemplateCatalogDialog menggunakan Tabs, Button standar, dan Card', () => {
         const chartsPath = path.join(rootDir, 'plugins/DSpec/frontend/components/ChartsEditorDialog.svelte');
         const templatePath = path.join(rootDir, 'plugins/DSpec/frontend/components/TemplateCatalogDialog.svelte');
 
         const chartsContent = fs.readFileSync(chartsPath, 'utf8');
         const templateContent = fs.readFileSync(templatePath, 'utf8');
 
-        assert.match(chartsContent, /<ButtonGroup size="sm">/);
-        assert.doesNotMatch(chartsContent, /<button type="button" class="cs-tool-btn"/);
+        assert.match(chartsContent, /<Tabs variant="pills"/);
+        assert.doesNotMatch(chartsContent, /<button\b/);
+        assert.doesNotMatch(chartsContent, /role="button"/);
 
         assert.match(templateContent, /<Card[^>]*clickable/);
         assert.doesNotMatch(templateContent, /<button type="button" class="dspec-tpl-card"/);
