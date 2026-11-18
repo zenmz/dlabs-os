@@ -136,7 +136,11 @@ impl Args {
 #[derive(serde::Deserialize, Default)]
 struct Config {
     #[serde(default)]
+    relay_mode: Option<String>,
+    #[serde(default)]
     relay_url: Option<String>,
+    #[serde(default)]
+    direct_addrs: std::collections::HashMap<String, Vec<String>>,
 }
 
 fn muat_identity(path: &Path) -> Result<SecretKey> {
@@ -188,10 +192,19 @@ async fn main() -> Result<()> {
         .unwrap_or_default();
 
     let mut builder = Endpoint::builder(iroh::endpoint::presets::N0).secret_key(secret);
-    // Jaringan sumber yang memblokir relay n0 membuat hole-punch gagal, dan gejalanya
-    // berbunyi "peer tak terjangkau" — bukan "relay diblokir". Relay self-host harus bisa
-    // disebut tanpa mengganti biner.
-    if let Some(url) = cfg.relay_url.as_deref().filter(|s| !s.is_empty()) {
+    let relay_disabled = cfg
+        .relay_mode
+        .as_deref()
+        .is_some_and(|m| m.eq_ignore_ascii_case("disabled"))
+        || cfg
+            .relay_url
+            .as_deref()
+            .is_some_and(|u| u.eq_ignore_ascii_case("disabled") || u.eq_ignore_ascii_case("none"));
+
+    if relay_disabled {
+        builder = builder.relay_mode(iroh::RelayMode::Disabled);
+        info!("terowongand: relay dinonaktifkan (direct-only mode)");
+    } else if let Some(url) = cfg.relay_url.as_deref().filter(|s| !s.is_empty()) {
         match url.parse::<iroh::RelayUrl>() {
             Ok(ru) => {
                 builder = builder.relay_mode(iroh::RelayMode::Custom(iroh::RelayMap::from(ru)));
@@ -199,6 +212,21 @@ async fn main() -> Result<()> {
             }
             Err(e) => warn!(relay = url, error = %e, "relay_url invalid, fallback relay default"),
         }
+    }
+    if !cfg.direct_addrs.is_empty() {
+        let lookup = iroh::address_lookup::MemoryLookup::new();
+        for (id_str, addrs) in &cfg.direct_addrs {
+            if let Ok(eid) = id_str.parse::<iroh::EndpointId>() {
+                let parsed: Vec<SocketAddr> = addrs.iter().filter_map(|s| s.parse().ok()).collect();
+                if !parsed.is_empty() {
+                    lookup.add_endpoint_info(iroh::EndpointAddr::from_parts(
+                        eid,
+                        parsed.into_iter().map(iroh::TransportAddr::Ip),
+                    ));
+                }
+            }
+        }
+        builder = builder.address_lookup(lookup);
     }
     if args.p2p_port != 0 {
         builder = builder

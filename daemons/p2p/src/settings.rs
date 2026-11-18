@@ -10,7 +10,11 @@ use crate::util::atomic_write;
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub(crate) struct Settings {
     #[serde(default)]
+    pub(crate) relay_mode: Option<String>,
+    #[serde(default)]
     pub(crate) relay_url: Option<String>,
+    #[serde(default)]
+    pub(crate) direct_addrs: std::collections::HashMap<String, Vec<String>>,
     #[serde(default)]
     pub(crate) presence_url: Option<String>,
     #[serde(default)]
