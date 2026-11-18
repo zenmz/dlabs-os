@@ -82,3 +82,8 @@ frankenphp-worker.php
 !/plugins/DChat
 !/plugins/DMarket
 !/plugins/DSystem
+
+# Binary dan config RoadRunner lokal untuk Octane.
+/rr
+/rr.exe
+/.rr.yaml
