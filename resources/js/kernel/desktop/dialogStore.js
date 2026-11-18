@@ -57,8 +57,8 @@ export function confirmFor(windowId) {
  * (default `undefined` kalau ditutup lewat backdrop/window closed).
  */
 export function openDialogFor(windowId) {
-    return ({ title = null, component, props = {}, actions = null, width, wide = false, chrome = true, dismissible = true }) =>
-        push({ windowId, kind: 'custom', title, component, props, actions, width, wide, chrome, dismissible });
+    return ({ title = null, component, props = {}, actions = null, width, size = null, wide = false, chrome = true, dismissible = true }) =>
+        push({ windowId, kind: 'custom', title, component, props, actions, width, size, wide, chrome, dismissible });
 }
 
 /** Dipanggil Window.svelte di onDestroy — bersihkan dialog "hantu" milik window yang ditutup. */

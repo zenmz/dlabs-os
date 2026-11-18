@@ -54,7 +54,7 @@
         width: 0.9rem;
         height: 0.9rem;
         border-radius: var(--dlabsos-radius-full);
-        background: #fff;
+        background: var(--dlabsos-text-on-accent);
         transition: transform 0.15s;
     }
     .dlabsos-toggle-track.is-on .dlabsos-toggle-knob { transform: translateX(1rem); }

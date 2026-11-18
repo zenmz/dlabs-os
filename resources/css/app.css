@@ -88,6 +88,10 @@
         --dlabsos-green-rgb: 88 208 16;
         --dlabsos-warn: #f59e0b;
         --dlabsos-warn-rgb: 245 158 11;
+        --dlabsos-purple: #8b5cf6;
+        --dlabsos-purple-rgb: 139 92 246;
+        --dlabsos-orange: #f97316;
+        --dlabsos-orange-rgb: 249 115 22;
         --dlabsos-status-muted: #64748b;
 
         --dlabsos-surface: rgb(255 255 255 / 0.62);
@@ -97,9 +101,11 @@
            (dulu 0.16 — nyaris tembus, teks jadi tidak terbaca di light mode). */
         --dlabsos-surface-soft: rgb(255 255 255 / 0.6);
         --dlabsos-surface-hover: rgb(var(--dlabsos-blue-rgb) / 0.12);
+        --dlabsos-hover-bg: rgb(var(--dlabsos-blue-rgb) / 0.08);
         --dlabsos-surface-border: rgb(255 255 255 / 0.65);
         --dlabsos-divider: rgb(255 255 255 / 0.5);
         --dlabsos-input-bg: rgb(255 255 255 / 0.8);
+        --dlabsos-input-bg-solid: rgb(255 255 255 / 0.8);
 
         --dlabsos-text: #1e293b;
         /* Slate-500 (#64748b) cuma dapat kontras ~4.76:1 vs putih — pas di
@@ -107,14 +113,17 @@
            pandang, bukan putih solid) kerasa terlalu pucat buat dibaca.
            Slate-600 kasih ~7.58:1, jauh lebih legible. */
         --dlabsos-text-muted: #475569;
+        --dlabsos-text-dim: #64748b;
+        --dlabsos-text-on-accent: #ffffff;
 
-        /* Permukaan SOLID (bukan glass tipis) buat konten plugin — tabel, card,
-           modal, dsb. butuh kontras pasti terlepas dari foto background di
-           belakangnya, beda kebutuhan dari chrome desktop yang sengaja tembus
-           pandang (window/dock/widget pakai --dlabsos-surface*, bukan ini). */
+        /* Permukaan konten (tabel, card, code) — opak; di-override semi-transparan di window
+           tak fokus (WindowChrome). Varian *-solid tak pernah di-override: untuk elemen mengambang. */
         --dlabsos-panel-bg: #ffffff;
         --dlabsos-panel-bg-muted: #f8fafc;
+        --dlabsos-panel-bg-solid: #ffffff;
+        --dlabsos-panel-bg-muted-solid: #f8fafc;
         --dlabsos-panel-border: rgb(226 232 240 / 1);
+        --dlabsos-panel-border-strong: rgb(203 213 225 / 1);
         /* Alias --dlabsos-panel-border: garis di ATAS PERMUKAAN SOLID (tabel,
            DataGrid) butuh warna opak berkontras, BUKAN putih-transparan
            --dlabsos-divider (yang didesain utk chrome/glass — di atas panel
@@ -142,6 +151,14 @@
         --dlabsos-space-4: 0.75rem;
         --dlabsos-space-5: 1rem;
         --dlabsos-space-6: 1.5rem;
+
+        /* Skala tinggi kontrol form standar (Input, Button, Select, PickerButton, dll)
+           agar sejajar presisi saat diletakkan berdampingan di toolbar/form. */
+        --dlabsos-control-h-sm: 1.65rem;
+        --dlabsos-control-h-md: 2rem;
+        --dlabsos-control-h-lg: 2.4rem;
+        /* Affordance internal komponen padat (aksi baris, ×, chevron) — bukan kontrol toolbar/form. */
+        --dlabsos-affordance-size: 1.25rem;
 
         --dlabsos-radius-sm: 0.3rem;
         --dlabsos-radius-md: 0.5rem;
@@ -191,6 +208,10 @@
         --dlabsos-blue-light: #6dbce8;
         --dlabsos-warn: #fbbf24;
         --dlabsos-warn-rgb: 251 191 36;
+        --dlabsos-purple: #a78bfa;
+        --dlabsos-purple-rgb: 167 139 250;
+        --dlabsos-orange: #fb923c;
+        --dlabsos-orange-rgb: 251 146 60;
         --dlabsos-status-muted: #99a7b8;
 
         /* Base warna dinaikkan opacity-nya (bukan cuma diganti gelap) —
@@ -207,19 +228,26 @@
         --dlabsos-surface-strong: rgb(18 24 33 / 1);
         --dlabsos-surface-soft: rgb(16 22 30 / 0.6);
         --dlabsos-surface-hover: rgb(var(--dlabsos-blue-rgb) / 0.22);
+        --dlabsos-hover-bg: rgb(var(--dlabsos-blue-rgb) / 0.16);
         --dlabsos-surface-border: rgb(255 255 255 / 0.18);
         --dlabsos-divider: rgb(255 255 255 / 0.14);
         --dlabsos-input-bg: rgb(10 15 21 / 0.8);
+        --dlabsos-input-bg-solid: rgb(10 15 21 / 0.8);
 
         --dlabsos-text: #e7edf3;
         --dlabsos-text-muted: #99a7b8;
+        --dlabsos-text-dim: #7c8b9e;
+        --dlabsos-text-on-accent: #ffffff;
 
         --dlabsos-panel-bg: #141a22;
         --dlabsos-panel-bg-muted: #1a212b;
+        --dlabsos-panel-bg-solid: #141a22;
+        --dlabsos-panel-bg-muted-solid: #1a212b;
         /* Lebih tinggi dari --dlabsos-surface-border (0.18) — panel-bg SOLID
            (bukan glass), jadi butuh border lebih tegas biar kepisah jelas
            dari backdrop di belakangnya, bukan cuma garis nyaris tak kelihatan. */
         --dlabsos-panel-border: rgb(255 255 255 / 0.28);
+        --dlabsos-panel-border-strong: rgb(255 255 255 / 0.42);
         --dlabsos-divider-solid: var(--dlabsos-panel-border);
 
         --dlabsos-overlay-backdrop: rgb(15 23 42 / 0.35);
@@ -384,6 +412,12 @@
         font-family: inherit;
     }
 
+    :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']), select) {
+        height: var(--dlabsos-control-h-md);
+        line-height: 1.25;
+        padding-block: 0;
+    }
+
     textarea {
         resize: vertical;
         min-height: 4rem;
@@ -496,6 +530,16 @@
     :where(tbody tr:hover) { background: var(--dlabsos-surface-hover); }
     :where(tr:last-child td) { border-bottom: none; }
 
+    /* Sorotan baris untuk rowClass Table/DataGrid; pada td supaya tampil di atas hover tr. */
+    :where(tr.is-selected) > td { background: rgb(var(--dlabsos-blue-rgb) / 0.10); }
+    :where(tr.is-active) > td { background: rgb(var(--dlabsos-blue-rgb) / 0.08); }
+    :where(tr.is-muted) { color: var(--dlabsos-text-muted); }
+    :where(tr[tabindex]) { cursor: pointer; }
+    :where(tr[tabindex]:focus-visible) {
+        outline: 2px solid rgb(var(--dlabsos-blue-rgb) / 0.6);
+        outline-offset: -2px;
+    }
+
     /* <table> tak meng-clip anaknya (sengaja tanpa overflow:hidden — overflow
        pada display:table tak konsisten lintas engine). Jadi background sel
        sudut (row hover di baris terakhir, thead ber-background di komponen)
@@ -514,10 +558,14 @@
 
     /* code/kbd inline (font-family sudah diset di atas) — beri bg/padding halus. */
     :where(code) {
-        background: var(--dlabsos-input-bg);
+        background: var(--dlabsos-panel-bg-muted);
         border-radius: var(--dlabsos-radius-sm);
         padding: 0.05rem 0.3rem;
         font-size: 0.9em;
+    }
+    :where(.dlabsos-tag, .dlabsos-badge, .dlabsos-chip) :where(code) {
+        background: none;
+        padding: 0;
     }
     :where(kbd) {
         display: inline-flex;
@@ -599,6 +647,7 @@
         min-width: 0;
         min-height: 0;
         overflow-y: auto;
+        overscroll-behavior: contain;
         padding: 0.75rem;
     }
 
@@ -609,6 +658,7 @@
         width: 12rem;
         flex-shrink: 0;
         overflow-y: auto;
+        overscroll-behavior: contain;
         padding: 0.6rem;
         /* Solid, bukan putih-transparan: begitu tepi ini bisa diseret ia jadi
            afordans, dan garis putih 40% praktis tak terlihat di atas panel
@@ -792,19 +842,49 @@
         border: 1px solid var(--dlabsos-panel-border);
     }
 
+    .dlabsos-badge-count {
+        display: inline-grid;
+        place-items: center;
+        box-sizing: border-box;
+        min-width: 0.875rem;
+        height: 0.875rem;
+        padding: 0 0.2rem;
+        font-size: var(--dlabsos-fs-xs);
+        font-weight: var(--dlabsos-fw-semibold);
+        letter-spacing: 0;
+        text-transform: none;
+        line-height: 1;
+        border-radius: var(--dlabsos-radius-full);
+        background: var(--dlabsos-blue);
+        color: var(--dlabsos-text-on-accent);
+    }
+
     /* Wrapper "input berikon" (search pill dkk) — ring fokus pindah ke wrapper
        via :focus-within, input di dalamnya telanjang (lihat Input.svelte).
        Menyatukan pola yang sebelumnya ditulis ulang per plugin (search box,
        compose dialog, git graph). */
     .dlabsos-input-icon {
+        box-sizing: border-box;
         display: flex;
         align-items: center;
         gap: var(--dlabsos-space-2);
-        padding: var(--dlabsos-space-2) var(--dlabsos-space-3);
+        height: var(--dlabsos-control-h-md);
+        padding: 0 var(--dlabsos-space-3);
         background: var(--dlabsos-input-bg);
         border: 1px solid var(--dlabsos-panel-border);
-        border-radius: var(--dlabsos-radius-sm);
+        border-radius: var(--dlabsos-radius-md);
+        font-size: var(--dlabsos-fs-md);
         color: var(--dlabsos-text-muted);
+    }
+    .dlabsos-input-icon.sm {
+        height: var(--dlabsos-control-h-sm);
+        padding: 0 var(--dlabsos-space-2);
+        font-size: var(--dlabsos-fs-sm);
+    }
+    .dlabsos-input-icon.lg {
+        height: var(--dlabsos-control-h-lg);
+        padding: 0 var(--dlabsos-space-4);
+        font-size: var(--dlabsos-fs-lg);
     }
     .dlabsos-input-icon:focus-within {
         border-color: rgb(var(--dlabsos-blue-rgb) / 0.55);
@@ -813,9 +893,13 @@
     .dlabsos-input-icon input {
         flex: 1;
         min-width: 0;
+        height: auto;
+        min-height: 0;
         border: none;
         background: transparent;
         color: var(--dlabsos-text);
+        font-size: inherit;
+        line-height: 1.25;
         outline: none;
         padding: 0;
         width: auto;
@@ -1005,6 +1089,13 @@
 
     /* Table — .dlabsos-table DISERAP ke baseline native :where(table/th/td)
        (termasuk header uppercase + row hover). */
+
+    /* Elemen mengambang selalu opak: set ulang token supaya turunannya tak ikut kaca window tak fokus. */
+    :where(.dlabsos-menu, .dlabsos-modal, .dlabsos-dialog-frame, .dlabsos-cmdk, .dlabsos-floating, .dlabsos-popover-content, .dlabsos-tooltip-content) {
+        --dlabsos-panel-bg: var(--dlabsos-panel-bg-solid);
+        --dlabsos-panel-bg-muted: var(--dlabsos-panel-bg-muted-solid);
+        --dlabsos-input-bg: var(--dlabsos-input-bg-solid);
+    }
 
     /* Menu / dropdown — daftar aksi mengambang. */
     .dlabsos-menu {

@@ -15,7 +15,7 @@
     export let status = null; // null | 'running' | 'success' | 'warn' | 'danger' | 'stopped' | 'neutral'
     export let chevron = true;
     export let open = false;
-    export let size = 'sm'; // 'sm' | null
+    export let size = 'md'; // 'sm' | 'md' | 'lg'
     export let disabled = false;
 
     let klass = '';
@@ -28,6 +28,7 @@
     type="button"
     class="dlabsos-picker-btn {klass}"
     class:sm={size === 'sm'}
+    class:lg={size === 'lg'}
     class:is-open={open}
     {disabled}
     aria-haspopup="menu"
@@ -44,7 +45,7 @@
 
     {#if IconCmp}
         <span class="dlabsos-picker-icon">
-            <svelte:component this={IconCmp} size={size === 'sm' ? 14 : 16} strokeWidth={1.8} />
+            <svelte:component this={IconCmp} size={size === 'sm' ? 13 : size === 'lg' ? 17 : 15} strokeWidth={1.8} />
         </span>
     {/if}
 
@@ -56,7 +57,7 @@
 
     {#if chevron}
         <span class="dlabsos-picker-chevron" class:rotate={open}>
-            <ChevronDown size={size === 'sm' ? 13 : 15} strokeWidth={2} />
+            <ChevronDown size={size === 'sm' ? 12 : size === 'lg' ? 16 : 14} strokeWidth={2} />
         </span>
     {/if}
 </button>
@@ -64,16 +65,19 @@
 <style>
     @layer dlabsos.components {
         .dlabsos-picker-btn {
+            box-sizing: border-box;
             display: inline-flex;
             align-items: center;
-            gap: 0.4rem;
-            padding: 0.3rem 0.6rem;
+            gap: var(--dlabsos-space-2);
+            height: var(--dlabsos-control-h-md);
+            padding: 0 var(--dlabsos-space-3);
             border-radius: var(--dlabsos-radius-md);
             border: 1px solid var(--dlabsos-panel-border);
             background: var(--dlabsos-panel-bg);
             color: var(--dlabsos-text);
             cursor: pointer;
-            font-size: var(--dlabsos-fs-sm);
+            font-size: var(--dlabsos-fs-md);
+            line-height: 1.25;
             font-family: inherit;
             white-space: nowrap;
             transition: all 0.15s ease;
@@ -118,8 +122,8 @@
         }
 
         .dlabsos-picker-badge {
-            font-size: 0.65rem;
-            font-weight: 500;
+            font-size: var(--dlabsos-fs-xs);
+            font-weight: var(--dlabsos-fw-medium);
             padding: 0.1rem 0.35rem;
             border-radius: var(--dlabsos-radius-sm);
             background: var(--dlabsos-panel-bg-muted);
@@ -142,11 +146,18 @@
             transform: rotate(180deg);
         }
 
-        /* Size: sm */
+        /* Size: sm & lg */
         .dlabsos-picker-btn.sm {
-            padding: 0.22rem 0.5rem;
-            font-size: 0.75rem;
-            gap: 0.35rem;
+            height: var(--dlabsos-control-h-sm);
+            padding: 0 var(--dlabsos-space-2);
+            font-size: var(--dlabsos-fs-sm);
+            gap: var(--dlabsos-space-1);
+        }
+        .dlabsos-picker-btn.lg {
+            height: var(--dlabsos-control-h-lg);
+            padding: 0 var(--dlabsos-space-4);
+            font-size: var(--dlabsos-fs-lg);
+            gap: var(--dlabsos-space-2);
         }
     }
 </style>

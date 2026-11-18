@@ -99,7 +99,7 @@
         }
 
         :global(.dlabsos-dropdown-item-sublabel) {
-            font-size: 0.68rem;
+            font-size: var(--dlabsos-fs-xs);
             color: var(--dlabsos-text-dim);
             font-family: monospace;
             margin-left: 0.5rem;

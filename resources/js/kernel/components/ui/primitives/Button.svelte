@@ -20,7 +20,7 @@
     import Spinner from '../feedback/Spinner.svelte';
 
     export let variant = 'default'; // default|primary|secondary|ghost|danger|danger-outline|warn|dashed
-    export let size = null; // null | 'sm'
+    export let size = 'md'; // 'sm' | 'md' | 'lg' (null diperlakukan sebagai 'md')
     export let icon = null;
     export let iconOnly = false;
     export let type = 'button';
@@ -51,15 +51,16 @@
         class:dashed={variant === 'dashed'}
         class:icon-only={iconOnly}
         class:sm={size === 'sm'}
+        class:lg={size === 'lg'}
         class:wrap={wrap}
         class:is-pressed={pressed === true}
         class:is-disabled={disabled || loading}
         {...$$restProps}
     >
         {#if loading}
-            <Spinner size={size === 'sm' ? 12 : 14} />
+            <Spinner size={size === 'sm' ? 12 : size === 'lg' ? 16 : 14} />
         {:else if IconCmp}
-            <svelte:component this={IconCmp} size={size === 'sm' ? 13 : 15} strokeWidth={1.8} />
+            <svelte:component this={IconCmp} size={size === 'sm' ? 13 : size === 'lg' ? 17 : 15} strokeWidth={1.8} />
         {/if}
         <slot />
     </span>
@@ -75,6 +76,7 @@
         class:dashed={variant === 'dashed'}
         class:icon-only={iconOnly}
         class:sm={size === 'sm'}
+        class:lg={size === 'lg'}
         class:wrap={wrap}
         class:is-pressed={pressed === true}
         {type}
@@ -90,9 +92,9 @@
         on:blur
     >
         {#if loading}
-            <Spinner size={size === 'sm' ? 12 : 14} />
+            <Spinner size={size === 'sm' ? 12 : size === 'lg' ? 16 : 14} />
         {:else if IconCmp}
-            <svelte:component this={IconCmp} size={size === 'sm' ? 13 : 15} strokeWidth={1.8} />
+            <svelte:component this={IconCmp} size={size === 'sm' ? 13 : size === 'lg' ? 17 : 15} strokeWidth={1.8} />
         {/if}
         <slot />
     </button>
@@ -101,19 +103,22 @@
 <style>
     @layer dlabsos.components {
     .dlabsos-btn {
+        box-sizing: border-box;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 0.35rem;
+        gap: var(--dlabsos-space-2);
+        height: var(--dlabsos-control-h-md);
         white-space: nowrap;
         flex-shrink: 0;
         border: 1px solid var(--dlabsos-panel-border);
         background: var(--dlabsos-panel-bg);
         color: var(--dlabsos-text);
         border-radius: var(--dlabsos-radius-md);
-        padding: 0.3rem 0.7rem;
+        padding: 0 var(--dlabsos-space-3);
         cursor: pointer;
-        font-size: 0.75rem;
+        font-size: var(--dlabsos-fs-md);
+        line-height: 1.25;
         font-family: inherit;
     }
 
@@ -135,7 +140,7 @@
     .primary {
         border-color: rgb(var(--dlabsos-blue-rgb) / 0.4);
         background: var(--dlabsos-blue);
-        color: #fff;
+        color: var(--dlabsos-text-on-accent);
     }
 
     .secondary {
@@ -153,7 +158,7 @@
     .danger {
         border-color: rgb(var(--dlabsos-danger-rgb) / 0.4);
         background: var(--dlabsos-danger);
-        color: #fff;
+        color: var(--dlabsos-text-on-accent);
     }
 
     /* Danger versi outline (transparan) — beda dari .danger yang solid. */
@@ -166,7 +171,7 @@
     .warn {
         border-color: rgb(var(--dlabsos-warn-rgb) / 0.4);
         background: var(--dlabsos-warn);
-        color: #fff;
+        color: var(--dlabsos-text-on-accent);
     }
 
     /* Tombol "tambah" bergaris putus-putus. */
@@ -177,19 +182,33 @@
         color: var(--dlabsos-text-muted);
     }
 
-    /* Tombol ikon persegi (padding 0, ukuran tetap). */
+    /* Tombol ikon persegi (padding 0, ukuran ikut skala kontrol). */
     .icon-only {
         padding: 0;
-        width: 1.9rem;
-        height: 1.9rem;
+        width: var(--dlabsos-control-h-md);
+        height: var(--dlabsos-control-h-md);
     }
 
     .sm {
-        padding: 0.2rem 0.5rem;
-        font-size: 0.7rem;
+        height: var(--dlabsos-control-h-sm);
+        padding: 0 var(--dlabsos-space-2);
+        font-size: var(--dlabsos-fs-sm);
     }
     .sm.icon-only {
         padding: 0;
+        width: var(--dlabsos-control-h-sm);
+        height: var(--dlabsos-control-h-sm);
+    }
+
+    .lg {
+        height: var(--dlabsos-control-h-lg);
+        padding: 0 var(--dlabsos-space-4);
+        font-size: var(--dlabsos-fs-lg);
+    }
+    .lg.icon-only {
+        padding: 0;
+        width: var(--dlabsos-control-h-lg);
+        height: var(--dlabsos-control-h-lg);
     }
     }
 </style>

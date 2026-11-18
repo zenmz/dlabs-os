@@ -39,6 +39,26 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(content, /dlabsos-tab-badge/);
     });
 
+    it('Tabs.svelte mendukung variant document dengan close, reorder, dan slot tab', () => {
+        const content = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/layout/Tabs.svelte'), 'utf8');
+
+        assert.match(content, /'document'/);
+        assert.match(content, /export let reorderable = false/);
+        assert.match(content, /dispatch\('close'/);
+        assert.match(content, /dispatch\('reorder'/);
+        assert.match(content, /<slot name="tabActions"/);
+    });
+
+    it('barrel mengekspor ListBox dan ListItem, dan keduanya ada di katalog DKit', () => {
+        const barrel = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/index.js'), 'utf8');
+        const layoutCat = fs.readFileSync(path.join(rootDir, 'plugins/DKit/frontend/catalog/layout.js'), 'utf8');
+
+        assert.match(barrel, /export \{ default as ListBox \} from '\.\/layout\/ListBox\.svelte'/);
+        assert.match(barrel, /export \{ default as ListItem \} from '\.\/layout\/ListItem\.svelte'/);
+        assert.match(layoutCat, /id: 'listbox'/);
+        assert.match(layoutCat, /id: 'listitem'/);
+    });
+
     it('Card.svelte mendukung clickable dan selected states dengan hover effect', () => {
         const cardPath = path.join(rootDir, 'resources/js/kernel/components/ui/layout/Card.svelte');
         const content = fs.readFileSync(cardPath, 'utf8');
@@ -58,6 +78,21 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(formsCat, /id: 'pickerbutton'/);
         assert.match(feedbackCat, /id: 'dropdownmenu'/);
         assert.match(previewPanel, /Standar Spasi, Tombol &amp; Kontrol Plugin/);
+    });
+
+    it('Seluruh entri katalog DKit memiliki id yang unik lintas kategori (mencegah each_key_duplicate)', () => {
+        const catDir = path.join(rootDir, 'plugins/DKit/frontend/catalog');
+        const catFiles = ['overview.js', 'forms.js', 'layout.js', 'feedback.js', 'brand.js', 'kernel.js', 'roadmap.js'];
+        const ids = [];
+        for (const f of catFiles) {
+            const src = fs.readFileSync(path.join(catDir, f), 'utf8');
+            for (const m of src.matchAll(/^\s{8}id:\s*'([^']+)'/gm)) {
+                ids.push(`${f}:${m[1]}`);
+            }
+        }
+        const rawIds = ids.map((x) => x.split(':')[1]);
+        const dupes = rawIds.filter((id, idx) => rawIds.indexOf(id) !== idx);
+        assert.deepEqual(dupes, [], `Ditemukan duplikat id katalog DKit: ${dupes.join(', ')}`);
     });
 
     it('DAndroid telah terintegrasi dengan Toolbar, Tabs, PickerButton, dan DropdownMenu standar', () => {
@@ -110,5 +145,24 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(read('feedback/Badge.svelte'), /dlabsos-badge-danger/);
         assert.match(fs.readFileSync(path.join(rootDir, 'resources/css/app.css'), 'utf8'), /\.dlabsos-badge-danger \{/);
         assert.match(read('feedback/Meter.svelte'), /export let segments = null/);
+    });
+
+    it('Token kontrol, tema, dan ukuran Modal terstandarisasi', () => {
+        const appCss = fs.readFileSync(path.join(rootDir, 'resources/css/app.css'), 'utf8');
+        assert.match(appCss, /--dlabsos-control-h-sm:/);
+        assert.match(appCss, /--dlabsos-control-h-md:\s*2rem;/);
+        assert.match(appCss, /--dlabsos-control-h-lg:/);
+        assert.match(appCss, /--dlabsos-hover-bg:/);
+        assert.match(appCss, /--dlabsos-panel-border-strong:/);
+        assert.match(appCss, /--dlabsos-text-dim:/);
+        assert.match(appCss, /--dlabsos-text-on-accent:/);
+
+        const read = (rel) => fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui', rel), 'utf8');
+        assert.match(read('primitives/PickerButton.svelte'), /export let size = 'md'/);
+        assert.match(read('primitives/Button.svelte'), /export let size = 'md'/);
+        assert.match(read('primitives/Input.svelte'), /export let size = 'md'/);
+        assert.match(read('primitives/Select.svelte'), /export let size = 'md'/);
+        assert.match(read('layout/Modal.svelte'), /export let size = null/);
+        assert.match(read('layout/Modal.svelte'), /\.dlabsos-modal-xl/);
     });
 });

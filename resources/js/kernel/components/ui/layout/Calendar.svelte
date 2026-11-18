@@ -120,7 +120,7 @@
         .dlabsos-calendar-cell.is-other .dlabsos-calendar-daynum { color: var(--dlabsos-text-muted); opacity: 0.5; }
         .dlabsos-calendar-cell.is-today .dlabsos-calendar-daynum {
             background: var(--dlabsos-blue);
-            color: #fff;
+            color: var(--dlabsos-text-on-accent);
             border-radius: var(--dlabsos-radius-full);
             width: 1.3rem;
             height: 1.3rem;
@@ -129,7 +129,7 @@
             justify-content: center;
         }
         .dlabsos-calendar-event {
-            font-size: 0.6rem;
+            font-size: var(--dlabsos-fs-xs);
             padding: 0.05rem 0.25rem;
             border-radius: var(--dlabsos-radius-sm);
             background: rgb(var(--dlabsos-blue-rgb) / 0.15);

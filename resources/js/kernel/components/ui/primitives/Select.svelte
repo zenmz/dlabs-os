@@ -13,7 +13,7 @@
     export let placeholder = '';
     export let disabled = false;
     export let invalid = false;
-    export let size = null; // null | 'sm'
+    export let size = 'md'; // 'sm' | 'md' | 'lg'
     export let id = undefined;
 
     $: normalized = options.map((o) =>
@@ -25,6 +25,7 @@
     {id}
     {disabled}
     class:sm={size === 'sm'}
+    class:lg={size === 'lg'}
     class:invalid
     {...$$restProps}
     bind:value
@@ -46,8 +47,18 @@
         box-sizing: border-box;
     }
     select.sm {
-        padding: var(--dlabsos-space-1) var(--dlabsos-space-2);
+        height: var(--dlabsos-control-h-sm);
+        padding-block: 0;
+        padding-inline-start: var(--dlabsos-space-2);
+        padding-inline-end: 1.75rem;
         font-size: var(--dlabsos-fs-sm);
+    }
+    select.lg {
+        height: var(--dlabsos-control-h-lg);
+        padding-block: 0;
+        padding-inline-start: var(--dlabsos-space-4);
+        padding-inline-end: 2rem;
+        font-size: var(--dlabsos-fs-lg);
     }
     select.invalid {
         border-color: rgb(var(--dlabsos-danger-rgb) / 0.6);

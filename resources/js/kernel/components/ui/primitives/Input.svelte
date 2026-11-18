@@ -13,7 +13,9 @@
   sebelumnya (tak ada wrapper) — nol regresi untuk konsumen lama.
 
   `variant='bare'` — tanpa border/latar, font mewarisi induk (judul dokumen yang
-  disunting di tempat); fokus tetap terlihat lewat latar redup + outline. @dlabsos/ui.
+  disunting di tempat); fokus tetap terlihat lewat latar redup + outline.
+
+  `bind:el` — elemen <input> itu sendiri (mis. jadi `keyTarget` ListBox). @dlabsos/ui.
 -->
 <script>
     import { resolveIcon } from '../../icons.js';
@@ -23,27 +25,30 @@
     export let placeholder = '';
     export let disabled = false;
     export let invalid = false;
-    export let size = null; // null | 'sm'
+    export let size = 'md'; // 'sm' | 'md' | 'lg'
     export let id = undefined;
     export let icon = null; // string key atau komponen Lucide
     export let variant = 'default'; // default | bare
+    export let el = null;
 
     $: IconCmp = typeof icon === 'string' ? resolveIcon(icon) : icon;
 </script>
 
 {#if IconCmp}
-    <div class="dlabsos-input-icon">
-        <svelte:component this={IconCmp} size={14} strokeWidth={1.8} />
+    <div class="dlabsos-input-icon" class:sm={size === 'sm'} class:lg={size === 'lg'}>
+        <svelte:component this={IconCmp} size={size === 'sm' ? 13 : size === 'lg' ? 16 : 14} strokeWidth={1.8} />
         <input
             {id}
             {type}
             {placeholder}
             {disabled}
             class:sm={size === 'sm'}
+            class:lg={size === 'lg'}
             class:bare={variant === 'bare'}
             class:invalid
             {...$$restProps}
             bind:value
+            bind:this={el}
             on:input
             on:change
             on:keydown
@@ -58,10 +63,12 @@
         {placeholder}
         {disabled}
         class:sm={size === 'sm'}
+        class:lg={size === 'lg'}
         class:bare={variant === 'bare'}
         class:invalid
         {...$$restProps}
         bind:value
+        bind:this={el}
         on:input
         on:change
         on:keydown
@@ -77,8 +84,14 @@
         box-sizing: border-box;
     }
     input.sm {
-        padding: var(--dlabsos-space-1) var(--dlabsos-space-2);
+        height: var(--dlabsos-control-h-sm);
+        padding: 0 var(--dlabsos-space-2);
         font-size: var(--dlabsos-fs-sm);
+    }
+    input.lg {
+        height: var(--dlabsos-control-h-lg);
+        padding: 0 var(--dlabsos-space-4);
+        font-size: var(--dlabsos-fs-lg);
     }
     input.bare {
         border-color: transparent;

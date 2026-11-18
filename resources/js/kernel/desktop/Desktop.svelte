@@ -550,7 +550,11 @@
          bareng window normal saat pindah ke full-screen, jadi transisinya benar-benar
          "pindah space" (bukan overlay di atas desktop diam). transform di sini juga
          jadi containing block untuk Background/WidgetHost yang position:fixed. -->
-    <div class="desktop-backdrop" style:--space-shift="{desktopShift}vh">
+    <div
+        class="desktop-backdrop"
+        style:--space-shift="{desktopShift}vh"
+        style:transform={desktopShift !== 0 ? `translateY(${desktopShift}vh)` : null}
+    >
         <Background />
 
         <!-- Pintasan app di area desktop. Di DALAM backdrop supaya ikut meluncur
@@ -761,7 +765,7 @@
     .desktop-backdrop {
         position: absolute;
         inset: 0;
-        transform: translateY(var(--space-shift, 0));
+        transform: none;
         transition: transform 600ms cubic-bezier(0.33, 0, 0.2, 1);
     }
 
@@ -892,8 +896,6 @@
         border-radius: var(--dlabsos-radius-full);
         border: 1px solid var(--dlabsos-surface-border);
         background: var(--dlabsos-surface-soft);
-        -webkit-backdrop-filter: blur(4px) saturate(180%);
-        backdrop-filter: blur(4px) saturate(180%);
         color: var(--dlabsos-text-muted);
         font-size: var(--dlabsos-fs-xs);
         cursor: pointer;

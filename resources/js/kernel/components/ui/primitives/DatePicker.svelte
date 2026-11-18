@@ -10,6 +10,7 @@
     export let max = undefined;
     export let disabled = false;
     export let invalid = false;
+    export let size = 'md'; // 'sm' | 'md' | 'lg'
     export let id = undefined;
 </script>
 
@@ -20,7 +21,24 @@
     {max}
     {disabled}
     class="w-full"
+    class:sm={size === 'sm'}
+    class:lg={size === 'lg'}
     class:is-invalid={invalid}
     bind:value
     on:change
 />
+
+<style>
+    @layer dlabsos.components {
+    input.sm {
+        height: var(--dlabsos-control-h-sm);
+        padding: 0 var(--dlabsos-space-2);
+        font-size: var(--dlabsos-fs-sm);
+    }
+    input.lg {
+        height: var(--dlabsos-control-h-lg);
+        padding: 0 var(--dlabsos-space-4);
+        font-size: var(--dlabsos-fs-lg);
+    }
+    }
+</style>

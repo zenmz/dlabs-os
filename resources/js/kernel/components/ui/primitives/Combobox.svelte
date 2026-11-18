@@ -11,6 +11,7 @@
     export let options = [];
     export let value = '';
     export let placeholder = 'Cari / pilih…';
+    export let size = 'md'; // 'sm' | 'md' | 'lg'
 
     const dispatch = createEventDispatcher();
     let search = '';
@@ -22,10 +23,10 @@
 </script>
 
 <Combobox.Root type="single" bind:value items={normalized} onValueChange={(v) => dispatch('change', v)}>
-    <div class="dlabsos-combobox">
+    <div class="dlabsos-combobox" class:sm={size === 'sm'} class:lg={size === 'lg'}>
         <Combobox.Input class="dlabsos-combobox-input w-full" {placeholder} oninput={(e) => (search = e.currentTarget.value)} />
         <Combobox.Trigger class="dlabsos-combobox-trigger" aria-label="Buka daftar">
-            <ChevronsUpDown size={14} strokeWidth={1.8} />
+            <ChevronsUpDown size={size === 'sm' ? 12 : size === 'lg' ? 16 : 14} strokeWidth={1.8} />
         </Combobox.Trigger>
     </div>
     <Combobox.Portal>
@@ -48,6 +49,16 @@
     /* Input, trigger, dan content dirender oleh komponen bits-ui (bukan elemen di
        template ini; content bahkan via Portal) → :global agar tidak dipangkas. */
     :global(.dlabsos-combobox-input) { padding-right: 1.9rem; }
+    .dlabsos-combobox.sm :global(.dlabsos-combobox-input) {
+        height: var(--dlabsos-control-h-sm);
+        padding-inline-start: var(--dlabsos-space-2);
+        font-size: var(--dlabsos-fs-sm);
+    }
+    .dlabsos-combobox.lg :global(.dlabsos-combobox-input) {
+        height: var(--dlabsos-control-h-lg);
+        padding-inline-start: var(--dlabsos-space-4);
+        font-size: var(--dlabsos-fs-lg);
+    }
     :global(.dlabsos-combobox-trigger) {
         position: absolute;
         right: 0.15rem;

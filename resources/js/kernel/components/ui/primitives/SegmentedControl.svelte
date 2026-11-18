@@ -12,6 +12,7 @@
 
     export let options = [];
     export let value = undefined;
+    export let size = 'md'; // 'sm' | 'md' | 'lg'
 
     const dispatch = createEventDispatcher();
 
@@ -29,7 +30,7 @@
     }
 </script>
 
-<div class="dlabsos-segmented" role="radiogroup" {...$$restProps}>
+<div class="dlabsos-segmented" class:sm={size === 'sm'} class:lg={size === 'lg'} role="radiogroup" {...$$restProps}>
     {#each normalized as o}
         <button
             class="dlabsos-segment"
@@ -52,25 +53,42 @@
     @layer dlabsos.components {
     /* SegmentedControl — pemilih bergaya iOS/macOS/Xcode (radio visual). */
     .dlabsos-segmented {
+        box-sizing: border-box;
         display: inline-flex;
+        align-items: stretch;
+        height: var(--dlabsos-control-h-md);
         padding: 0.15rem;
         gap: 0.15rem;
         background: var(--dlabsos-panel-bg-muted);
         border: 1px solid var(--dlabsos-panel-border);
         border-radius: var(--dlabsos-radius-md);
     }
+    .dlabsos-segmented.sm {
+        height: var(--dlabsos-control-h-sm);
+    }
+    .dlabsos-segmented.lg {
+        height: var(--dlabsos-control-h-lg);
+    }
     .dlabsos-segment {
-        padding: var(--dlabsos-space-1) var(--dlabsos-space-3);
+        padding: 0 var(--dlabsos-space-3);
         border: none;
         background: transparent;
         color: var(--dlabsos-text-muted);
         border-radius: calc(var(--dlabsos-radius-md) - 0.15rem);
         cursor: pointer;
         font-size: var(--dlabsos-fs-sm);
-        font-weight: 500;
+        font-weight: var(--dlabsos-fw-medium);
         display: inline-flex;
         align-items: center;
         gap: var(--dlabsos-space-1);
+    }
+    .dlabsos-segmented.sm .dlabsos-segment {
+        padding: 0 var(--dlabsos-space-2);
+        font-size: var(--dlabsos-fs-xs);
+    }
+    .dlabsos-segmented.lg .dlabsos-segment {
+        padding: 0 var(--dlabsos-space-4);
+        font-size: var(--dlabsos-fs-md);
     }
     .dlabsos-segment.icon-only {
         padding: var(--dlabsos-space-1) var(--dlabsos-space-2);
