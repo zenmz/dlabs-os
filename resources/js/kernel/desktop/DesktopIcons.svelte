@@ -12,6 +12,7 @@
 -->
 <script>
     import { ContextMenu } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
     import DesktopIcon from './DesktopIcon.svelte';
     import { cellToRect, cellsInRect, gridMetrics, moveSelection, pointToCell } from '../lib/desktopIcons.js';
     import {
@@ -160,13 +161,13 @@
 
         return [
             { label: app.name, header: true },
-            { label: 'Buka', onSelect: () => onLaunch(app) },
+            { label: $t('launchpad.menu.open'), onSelect: () => onLaunch(app) },
             { separator: true },
             {
-                label: inDock.has(item.slug) ? 'Cabut dari Dock' : 'Pasang di Dock',
+                label: inDock.has(item.slug) ? $t('launchpad.menu.unpinDock') : $t('launchpad.menu.pinDock'),
                 onSelect: () => onToggleDock(app),
             },
-            { label: 'Hapus dari Desktop', danger: true, onSelect: () => removeIcon(item.slug) },
+            { label: $t('desktopIcons.remove'), danger: true, onSelect: () => removeIcon(item.slug) },
         ];
     }
 

@@ -7,10 +7,11 @@
     import { Combobox } from 'bits-ui';
     import { createEventDispatcher } from 'svelte';
     import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
+    import { t } from '../../../lib/i18n/index.js';
 
     export let options = [];
     export let value = '';
-    export let placeholder = 'Cari / pilih…';
+    export let placeholder = null;
     export let size = 'md'; // 'sm' | 'md' | 'lg'
 
     const dispatch = createEventDispatcher();
@@ -24,8 +25,8 @@
 
 <Combobox.Root type="single" bind:value items={normalized} onValueChange={(v) => dispatch('change', v)}>
     <div class="dlabsos-combobox" class:sm={size === 'sm'} class:lg={size === 'lg'}>
-        <Combobox.Input class="dlabsos-combobox-input w-full" {placeholder} oninput={(e) => (search = e.currentTarget.value)} />
-        <Combobox.Trigger class="dlabsos-combobox-trigger" aria-label="Buka daftar">
+        <Combobox.Input class="dlabsos-combobox-input w-full" placeholder={placeholder ?? $t('ui.combobox.placeholder')} oninput={(e) => (search = e.currentTarget.value)} />
+        <Combobox.Trigger class="dlabsos-combobox-trigger" aria-label={$t('ui.combobox.open')}>
             <ChevronsUpDown size={size === 'sm' ? 12 : size === 'lg' ? 16 : 14} strokeWidth={1.8} />
         </Combobox.Trigger>
     </div>

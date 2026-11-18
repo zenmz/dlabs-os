@@ -1,5 +1,6 @@
 <script>
     import { onMount, tick } from 'svelte';
+    import { t } from '@dlabsos/i18n';
     import { flip } from 'svelte/animate';
     import { windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace } from './windowStore.js';
     import { dockHidden, dockOrder, loadDock, saveDockHidden, saveDockOrder, orderApps } from './dockStore.js';
@@ -640,7 +641,7 @@
         class="desktop-hotcorner"
         class:is-near={hotCornerNear && !launchpadOpen && !inSpace}
         type="button"
-        aria-label="Buka Applications"
+        aria-label={$t('desktop.openLaunchpad')}
         on:click={openLaunchpad}
     >Applications</button>
 
@@ -724,7 +725,7 @@
         {/each}
 
         {#if dockApps.length === 0}
-            <span class="desktop-dock-empty">Dock kosong</span>
+            <span class="desktop-dock-empty">{$t('dock.empty')}</span>
         {/if}
 
         <!-- Kelompok sistem: layar penuh + pengaturan berbagi SATU divider —
@@ -735,7 +736,7 @@
                 {#if displayFullscreenSupported}
                     <DockIcon
                         icon={$displayFullscreen ? 'minimize' : 'maximize'}
-                        name={$displayFullscreen ? 'Keluar layar penuh' : 'Layar penuh'}
+                        name={$displayFullscreen ? $t('desktop.exitFullscreen') : $t('desktop.fullscreen')}
                         slug="fullscreen"
                         glyphSize={dockGlyphSize}
                         onClick={toggleDisplayFullscreen}

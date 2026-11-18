@@ -17,6 +17,7 @@
 
     let el;
     let chart;
+    let ready = false;
     let observer;
 
     const cssVar = (name, fallback) => getComputedStyle(document.body).getPropertyValue(name).trim() || fallback;
@@ -38,7 +39,7 @@
         return {
             chart: { type, height, toolbar: { show: false }, fontFamily: 'inherit', background: 'transparent' },
             series,
-            labels: type === 'donut' ? labels : undefined,
+            labels: type === 'donut' ? labels : [],
             colors: palette,
             stroke: { curve: 'smooth', width: type === 'bar' ? 0 : 2 },
             fill: type === 'area' ? { type: 'gradient', gradient: { opacityFrom: 0.35, opacityTo: 0.05 } } : {},
@@ -56,6 +57,7 @@
         const mod = await import('apexcharts');
         chart = new mod.default(el, build());
         await chart.render();
+        ready = true;
         observer = new MutationObserver(() => chart?.updateOptions(build(), false, true));
         observer.observe(document.body, { attributes: true, attributeFilter: ['data-theme'] });
     });
@@ -68,7 +70,7 @@
     // WAJIB — Svelte hanya melacak identifier yang tertulis langsung di statement
     // reaktif, bukan yang dipakai di dalam body build(), jadi tanpa baris ini
     // perubahan `series` (mis. live update per-tick) tidak pernah memicu re-render.
-    $: if (chart) { series; categories; labels; type; height; options; chart.updateOptions(build(), false, true); }
+    $: if (chart && ready) { series; categories; labels; type; height; options; chart.updateOptions(build(), false, true); }
 </script>
 
 <div class="dlabsos-chart" bind:this={el}></div>

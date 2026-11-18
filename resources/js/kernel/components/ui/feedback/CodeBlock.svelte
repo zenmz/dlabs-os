@@ -7,6 +7,7 @@
     import Copy from '@lucide/svelte/icons/copy';
     import Check from '@lucide/svelte/icons/check';
     import Button from '../primitives/Button.svelte';
+    import { t } from '../../../lib/i18n/index.js';
 
     export let code = '';
     export let language = '';
@@ -26,7 +27,7 @@
 <div class="dlabsos-codeblock">
     <div class="dlabsos-codeblock-bar">
         <span>{language || 'teks'}</span>
-        <Button variant="ghost" iconOnly size="sm" type="button" aria-label="Salin" on:click={copy}>
+        <Button variant="ghost" iconOnly size="sm" type="button" aria-label={$t('ui.codeBlock.copy')} on:click={copy}>
             {#if copied}<Check size={13} strokeWidth={2} />{:else}<Copy size={13} strokeWidth={2} />{/if}
         </Button>
     </div>

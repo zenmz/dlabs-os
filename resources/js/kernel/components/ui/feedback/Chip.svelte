@@ -5,6 +5,7 @@
 <script>
     import { createEventDispatcher } from 'svelte';
     import X from '@lucide/svelte/icons/x';
+    import { t } from '../../../lib/i18n/index.js';
 
     export let label = '';
     export let removable = false;
@@ -15,7 +16,7 @@
 <span class="dlabsos-chip" class:is-static={!removable}>
     {#if label}{label}{:else}<slot />{/if}
     {#if removable}
-        <button class="dlabsos-chip-x" type="button" aria-label="Hapus" on:click={() => dispatch('remove')}>
+        <button class="dlabsos-chip-x" type="button" aria-label={$t('ui.chip.remove')} on:click={() => dispatch('remove')}>
             <X size={12} strokeWidth={2} />
         </button>
     {/if}

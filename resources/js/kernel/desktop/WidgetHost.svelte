@@ -16,7 +16,7 @@
     import GripVertical from '@lucide/svelte/icons/grip-vertical';
     import { listWidgetSurfaces, loadWidget } from './widgetLoader.js';
     import { buildWidgetCtx } from './widgetContext.js';
-    import { locale, ensureCatalog } from '@dlabsos/i18n';
+    import { locale, ensureCatalog, t } from '@dlabsos/i18n';
     import { get } from 'svelte/store';
     import { license } from '../license/client.js';
     import { CORE_PRODUCT_ID, surfacesBlockedByCoreGate } from '../license/restrictedShell.js';
@@ -328,8 +328,8 @@
                 <button
                     type="button"
                     class="grid-slot-handle"
-                    aria-label="Pindahkan {s.widgetName}"
-                    title="Seret untuk memindahkan"
+                    aria-label={$t('widgetHost.move', { name: s.widgetName })}
+                    title={$t('widgetHost.drag')}
                     on:pointerdown={(e) => startDrag(e, s)}
                 >
                     <GripVertical size={14} strokeWidth={2} aria-hidden="true" />

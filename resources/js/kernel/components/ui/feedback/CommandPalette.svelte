@@ -8,10 +8,11 @@
 <script>
     import { createEventDispatcher, tick } from 'svelte';
     import { resolveIcon } from '../../icons.js';
+    import { t } from '../../../lib/i18n/index.js';
 
     export let commands = [];
     export let open = false;
-    export let placeholder = 'Ketik perintah…';
+    export let placeholder = null;
 
     const dispatch = createEventDispatcher();
     let query = '';
@@ -48,7 +49,7 @@
             bind:this={inputEl}
             class="dlabsos-cmdk-input"
             type="text"
-            {placeholder}
+            placeholder={placeholder ?? $t('ui.commandPalette.placeholder')}
             bind:value={query}
             on:keydown={onKey}
         />

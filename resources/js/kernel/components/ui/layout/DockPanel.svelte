@@ -7,6 +7,7 @@
 <script>
     import ChevronDown from '@lucide/svelte/icons/chevron-down';
     import ChevronRight from '@lucide/svelte/icons/chevron-right';
+    import { t as tr } from '../../../lib/i18n/index.js';
 
     export let tabs = [];
     export let active = undefined;
@@ -31,7 +32,7 @@
             </button>
         {/each}
         <span class="dlabsos-dockpanel-spacer"></span>
-        <button class="dlabsos-dockpanel-collapse" type="button" aria-label={open ? 'Lipat' : 'Buka'} on:click={() => (open = !open)}>
+        <button class="dlabsos-dockpanel-collapse" type="button" aria-label={open ? $tr('ui.dockPanel.collapse') : $tr('ui.dockPanel.expand')} on:click={() => (open = !open)}>
             {#if open}<ChevronDown size={15} strokeWidth={2} />{:else}<ChevronRight size={15} strokeWidth={2} />{/if}
         </button>
     </div>

@@ -1,5 +1,6 @@
 <script>
     import { Modal, Button, Input } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
     import { dialogs } from './dialogStore.js';
 
     const typedByDialog = {};
@@ -49,7 +50,7 @@
         {#if entry.kind === 'confirm'}
             <p class="dlabsos-modal-body-text">{entry.message}</p>
             {#if entry.confirmWord}
-                <p class="dlabsos-hint">Ketik <strong>{entry.confirmWord}</strong> untuk konfirmasi:</p>
+                <p class="dlabsos-hint">{$t('dialog.typeToConfirmBefore')} <strong>{entry.confirmWord}</strong> {$t('dialog.typeToConfirmAfter')}</p>
                 <Input
                     value={typedByDialog[entry.id] ?? ''}
                     data-autofocus
@@ -57,7 +58,7 @@
                 />
             {/if}
             <div class="dlabsos-modal-actions">
-                <Button on:click={() => settle(entry, false)}>Batal</Button>
+                <Button on:click={() => settle(entry, false)}>{$t('dialog.cancel')}</Button>
                 <!-- type="submit" → Enter di kolom kata konfirmasi langsung
                      mengonfirmasi, dan tetap terblokir selagi tombolnya disabled. -->
                 <Button
@@ -66,7 +67,7 @@
                     disabled={confirmDisabled(entry)}
                     on:click={() => settle(entry, true)}
                 >
-                    {entry.confirmLabel}
+                    {entry.confirmLabel ?? $t('dialog.confirm')}
                 </Button>
             </div>
         {:else if entry.chrome}

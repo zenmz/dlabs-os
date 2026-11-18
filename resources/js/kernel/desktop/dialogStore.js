@@ -26,7 +26,7 @@ function push(entry) {
  * Resolve `true` kalau user konfirmasi, `false` kalau batal/backdrop/window ditutup.
  */
 export function confirmFor(windowId) {
-    return ({ message, confirmWord = null, confirmLabel = 'Konfirmasi', dismissible = true }) =>
+    return ({ message, confirmWord = null, confirmLabel = null, dismissible = true }) =>
         push({ windowId, kind: 'confirm', message, confirmWord, confirmLabel, dismissible });
 }
 

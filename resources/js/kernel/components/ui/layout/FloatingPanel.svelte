@@ -7,6 +7,7 @@
 -->
 <script>
     import { clampToBounds } from '../../../lib/placement.js';
+    import { t } from '../../../lib/i18n/index.js';
 
     export let title = '';
     export let open = true;
@@ -60,7 +61,7 @@
     <div class="dlabsos-floating" bind:this={panelEl} style="left:{x}px; top:{y}px; width:{width}px; height:{height}px">
         <div class="dlabsos-floating-head" on:pointerdown={startDrag}>
             <span>{title}</span>
-            <button class="dlabsos-floating-close" type="button" aria-label="Tutup" on:click={() => (open = false)}>✕</button>
+            <button class="dlabsos-floating-close" type="button" aria-label={$t('dialog.close')} on:click={() => (open = false)}>✕</button>
         </div>
         <div class="dlabsos-floating-body"><slot /></div>
         <div class="dlabsos-floating-resize" on:pointerdown={startResize}></div>

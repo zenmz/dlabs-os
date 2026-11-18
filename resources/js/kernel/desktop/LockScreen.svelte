@@ -10,6 +10,7 @@
 -->
 <script>
     import { onMount, onDestroy, tick } from 'svelte';
+    import { t } from '@dlabsos/i18n';
     import { PinInput, Avatar } from '@dlabsos/ui';
     import { background, DEFAULT_PHOTO_URL } from './backgroundStore.js';
     import { pinLength, displayName, unlock, verifyPin } from './lockStore.js';
@@ -47,10 +48,10 @@
         }
 
         error = throttled
-            ? 'Terlalu banyak percobaan. Tunggu sebentar.'
+            ? $t('lock.error.throttled')
             : offline
-                ? 'Tidak bisa menghubungi server. Coba lagi.'
-                : 'PIN salah.';
+                ? $t('lock.error.offline')
+                : $t('lock.error.wrongPin');
         pin = '';
         if (authEl) shake(authEl);
         // Kembalikan fokus ke kotak pertama supaya user bisa langsung ketik ulang
@@ -99,7 +100,7 @@
         {#if error}
             <div class="lock-error" role="alert">{error}</div>
         {:else}
-            <div class="lock-hint">Masukkan PIN untuk membuka</div>
+            <div class="lock-hint">{$t('lock.hint')}</div>
         {/if}
     </div>
 </div>

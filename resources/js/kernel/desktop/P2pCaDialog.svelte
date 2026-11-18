@@ -1,6 +1,7 @@
 <script>
     import { onMount, onDestroy } from 'svelte';
     import { Modal, Button, Badge } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
     import { caState } from '../p2p/caStore.js';
     import { pairingState } from '../p2p/pairingStore.js';
 
@@ -210,14 +211,14 @@
     }
 </script>
 
-<Modal bare shadow={false} draggable={false} label="Kepercayaan P2P & CA Komunitas" on:backdrop={onClose}>
+<Modal bare shadow={false} draggable={false} label={$t('p2pCa.title')} on:backdrop={onClose}>
     <div class="ca-dialog">
         <header class="ca-dialog-header">
             <div class="header-left">
-                <h2>Kepercayaan P2P & CA Komunitas</h2>
-                <span class="header-desc">Kelola identitas terverifikasi dan batasan komunitas mesh P2P</span>
+                <h2>{$t('p2pCa.title')}</h2>
+                <span class="header-desc">{$t('p2pCa.subtitle')}</span>
             </div>
-            <button type="button" class="close-btn" aria-label="Tutup" on:click={onClose}>✕</button>
+            <button type="button" class="close-btn" aria-label={$t('dialog.close')} on:click={onClose}>✕</button>
         </header>
 
         <div class="ca-nav-tabs">

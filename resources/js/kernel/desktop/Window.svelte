@@ -16,7 +16,7 @@
     import { chromeFor, clearChromeForWindow, closeInspectorByUser, windowChromes } from './windowChromeStore.js';
     import { p2p } from '../p2p/client.js';
     import { WindowChrome } from '@dlabsos/ui';
-    import { locale, availableLocales, scopedT, ensureCatalog } from '@dlabsos/i18n';
+    import { locale, availableLocales, scopedT, ensureCatalog, tSync } from '@dlabsos/i18n';
     // setLocale PERSIST (bukan runtime-only dari '@dlabsos/i18n') — ctx.i18n.setLocale
     // yang dipanggil plugin harus ikut ter-simpan ke Setting server-side, sejajar
     // pemilih tema/bahasa kernel sendiri. Lihat localeStore.js.
@@ -286,7 +286,7 @@
             // jadi yang sampai ke sini adalah kegagalan muat yang sungguhan. `bodyEl`
             // tetap diperiksa: kalau ia hilang padahal komponennya hidup, sebab aslinya
             // harus tetap muncul dan tidak boleh ditelan jadi window blank.
-            if (bodyEl) bodyEl.textContent = `Gagal memuat: ${err.message}`;
+            if (bodyEl) bodyEl.textContent = tSync('window.loadFailed', { message: err.message });
             else console.error(`[window ${win.pluginSlug}] gagal memuat:`, err);
         }
     });
