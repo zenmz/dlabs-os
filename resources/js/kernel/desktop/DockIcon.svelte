@@ -119,7 +119,7 @@
         border-radius: var(--dlabsos-radius-lg);
         border: 1px solid var(--dlabsos-surface-border);
         background: var(--dlabsos-surface-soft);
-        backdrop-filter: blur(4px) saturate(180%);
+        /* tanpa backdrop-filter: puluhan blur kecil di atas background parallax membuat raster scroll window telat */
         box-shadow: 0 8px 20px -8px rgb(30 41 59 / 0.35);
         color: var(--dlabsos-text);
         cursor: pointer;

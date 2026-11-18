@@ -104,5 +104,12 @@
     "diagram.shownAs": "shown as {name}",
     "diagram.error.externalImage": "Image nodes (@{ img: … }) are not allowed because they load files from outside the workspace",
 
-    "codeEditor.label": "Code editor"
+    "tree.loading": "Loading…",
+    "tree.empty": "Empty",
+
+    "listbox.truncated": "showing the top {count}",
+    "listbox.empty": "Nothing to show",
+
+    "codeEditor.label": "Code editor",
+    "tabs.close": "Close {label}"
 }

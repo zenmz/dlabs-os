@@ -38,7 +38,7 @@
     /* CodeBlock. */
     .dlabsos-codeblock {
         position: relative;
-        background: var(--dlabsos-input-bg);
+        background: var(--dlabsos-panel-bg-muted);
         border: 1px solid var(--dlabsos-panel-border);
         border-radius: var(--dlabsos-radius-md);
         overflow: hidden;
@@ -50,7 +50,7 @@
         align-items: center;
         justify-content: space-between;
         padding: var(--dlabsos-space-1) var(--dlabsos-space-3);
-        background: var(--dlabsos-panel-bg-muted);
+        background: var(--dlabsos-panel-bg);
         border-bottom: 1px solid var(--dlabsos-divider);
         color: var(--dlabsos-text-muted);
     }

@@ -67,8 +67,6 @@
         border-radius: var(--dlabsos-radius-lg);
         border: 1px solid var(--dlabsos-surface-border);
         background: var(--dlabsos-surface-soft);
-        -webkit-backdrop-filter: blur(4px) saturate(180%);
-        backdrop-filter: blur(4px) saturate(180%);
         box-shadow: 0 8px 20px -8px rgb(30 41 59 / 0.35);
         color: var(--dlabsos-text);
         flex-shrink: 0;

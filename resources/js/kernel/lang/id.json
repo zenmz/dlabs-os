@@ -104,5 +104,12 @@
     "diagram.shownAs": "tampil sebagai {name}",
     "diagram.error.externalImage": "Node gambar (@{ img: … }) tidak diizinkan karena memuat berkas dari luar workspace",
 
-    "codeEditor.label": "Editor kode"
+    "tree.loading": "Memuat…",
+    "tree.empty": "Kosong",
+
+    "listbox.truncated": "menampilkan {count} teratas",
+    "listbox.empty": "Tidak ada yang ditampilkan",
+
+    "codeEditor.label": "Editor kode",
+    "tabs.close": "Tutup {label}"
 }

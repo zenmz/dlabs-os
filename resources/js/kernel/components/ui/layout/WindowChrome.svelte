@@ -260,6 +260,19 @@
         box-shadow: var(--dlabsos-window-shadow-focused);
     }
 
+    /* Card, code, dan kontrol ikut kaca di window tak fokus; fokus & fullscreen tetap opak. Elemen mengambang memakai token *-solid. */
+    :global(.desktop-window:not(.is-fullscreen)) .dlabsos-window:not(.is-focused) {
+        --dlabsos-panel-bg: rgb(255 255 255 / 0.55);
+        --dlabsos-panel-bg-muted: rgb(248 250 252 / 0.45);
+        --dlabsos-input-bg: rgb(255 255 255 / 0.5);
+    }
+
+    :global(body[data-theme='dark'] .desktop-window:not(.is-fullscreen)) .dlabsos-window:not(.is-focused) {
+        --dlabsos-panel-bg: rgb(20 26 34 / 0.55);
+        --dlabsos-panel-bg-muted: rgb(26 33 43 / 0.45);
+        --dlabsos-input-bg: rgb(10 15 21 / 0.5);
+    }
+
     .dlabsos-window-titlebar {
         display: flex;
         align-items: center;
