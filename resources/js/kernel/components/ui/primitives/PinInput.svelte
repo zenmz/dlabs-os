@@ -10,6 +10,7 @@
   saat semua kotak terisi. @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import { createEventDispatcher, tick } from 'svelte';
     import { isComposing } from '../../../lib/formKeys.js';
 
@@ -96,7 +97,7 @@
     }
 </script>
 
-<div class="dlabsos-pin" class:is-sm={size === 'sm'} class:is-disabled={disabled} role="group" aria-label="Kode PIN">
+<div class="dlabsos-pin" class:is-sm={size === 'sm'} class:is-disabled={disabled} role="group" aria-label={$tr('ui.pin.label')}>
     {#each digits as digit, i}
         <input
             bind:this={inputs[i]}

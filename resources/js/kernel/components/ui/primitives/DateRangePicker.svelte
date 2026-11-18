@@ -4,6 +4,7 @@
   Saling membatasi: `to` tak boleh sebelum `from`. bind:from / bind:to. @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import { createEventDispatcher } from 'svelte';
 
     export let from = '';
@@ -16,9 +17,9 @@
 </script>
 
 <div class="dlabsos-daterange" class:sm={size === 'sm'} class:lg={size === 'lg'}>
-    <input type="date" bind:value={from} max={to || undefined} {disabled} on:change={emit} aria-label="Dari" />
+    <input type="date" bind:value={from} max={to || undefined} {disabled} on:change={emit} aria-label={$tr('ui.dateRange.from')} />
     <span class="dlabsos-daterange-sep">→</span>
-    <input type="date" bind:value={to} min={from || undefined} {disabled} on:change={emit} aria-label="Sampai" />
+    <input type="date" bind:value={to} min={from || undefined} {disabled} on:change={emit} aria-label={$tr('ui.dateRange.to')} />
 </div>
 
 <style>

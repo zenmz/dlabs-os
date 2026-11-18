@@ -14,6 +14,7 @@ function createSystemHealthStore() {
         selectedSlug: null,
         logs: [],
         logsLoading: false,
+        logsError: null,
     });
 
     let pollInterval = null;
@@ -25,7 +26,7 @@ function createSystemHealthStore() {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
             });
             if (!res.ok) {
-                throw new Error(`HTTP ${res.status}: Gagal memuat status daemon`);
+                throw new Error(`HTTP ${res.status}: daemon status request failed`);
             }
             const data = await res.json();
             update((s) => ({
@@ -45,13 +46,13 @@ function createSystemHealthStore() {
     }
 
     async function fetchLogs(slug, tail = 200) {
-        update((s) => ({ ...s, selectedSlug: slug, logsLoading: true, logs: [] }));
+        update((s) => ({ ...s, selectedSlug: slug, logsLoading: true, logs: [], logsError: null }));
         try {
             const res = await fetch(`/api/workspace/system/daemons/${encodeURIComponent(slug)}/logs?tail=${tail}`, {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' },
             });
             if (!res.ok) {
-                throw new Error(`HTTP ${res.status}: Gagal memuat log daemon`);
+                throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
             }
             const data = await res.json();
             update((s) => ({
@@ -62,7 +63,7 @@ function createSystemHealthStore() {
         } catch (err) {
             update((s) => ({
                 ...s,
-                logs: [`[Error] ${err.message}`],
+                logsError: { status: err.status ?? null, message: err.message },
                 logsLoading: false,
             }));
         }
@@ -80,12 +81,12 @@ function createSystemHealthStore() {
             });
             const data = await res.json();
             if (!res.ok || !data.ok) {
-                throw new Error(data.error || 'Gagal merestart daemon');
+                throw new Error(data.error || '');
             }
             await fetchStatus();
             return { ok: true, data };
         } catch (err) {
-            return { ok: false, error: err.message };
+            return { ok: false, error: err.message || null };
         }
     }
 

@@ -3,6 +3,7 @@
   atom .dlabsos-colorpicker*. bind:value (hex, mis. '#2088c3'). @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     export let value = '#2088c3';
     export let disabled = false;
     export let size = 'md'; // 'sm' | 'md' | 'lg'
@@ -16,7 +17,7 @@
 
 <div class="dlabsos-colorpicker" class:sm={size === 'sm'} class:lg={size === 'lg'}>
     <input class="dlabsos-colorpicker-swatch" type="color" {disabled} bind:value on:input on:change />
-    <input class="dlabsos-colorpicker-hex" type="text" {disabled} value={value} on:change={onHex} aria-label="Kode hex" />
+    <input class="dlabsos-colorpicker-hex" type="text" {disabled} value={value} on:change={onHex} aria-label={$tr('ui.colorPicker.hex')} />
 </div>
 
 <style>

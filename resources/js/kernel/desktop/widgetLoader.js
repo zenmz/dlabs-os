@@ -5,7 +5,7 @@
 //   untuk menata rail/overlay TANPA harus mengeksekusi bundle widget dulu.
 // - main.js di-glob LAZY: baru di-fetch saat surface benar-benar di-mount
 //   (rail/overlay saat load desktop; window saat openWindow).
-import { registerCatalogLoader } from '@dlabsos/i18n';
+import { registerCatalogLoader, tSync } from '@dlabsos/i18n';
 
 const manifestModules = import.meta.glob('../../../../widgets/*/manifest.json', { eager: true });
 const bundleModules = import.meta.glob('../../../../widgets/*/frontend/main.js');
@@ -94,7 +94,7 @@ export function loadWidget(slug) {
     const importer = bundleBySlug.get(slug);
 
     if (!importer) {
-        throw new Error(`Widget "${slug}" tidak ditemukan di widgets/`);
+        throw new Error(tSync('desktop.widgetNotFound', { slug }));
     }
 
     return importer();

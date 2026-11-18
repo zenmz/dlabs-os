@@ -1,5 +1,6 @@
 <script>
     import { onDestroy } from 'svelte';
+    import { t } from '@dlabsos/i18n';
     import { systemHealthStore } from './systemHealthStore.js';
     import { activityState } from './activityStore.js';
 
@@ -27,7 +28,8 @@
     }
 
     async function handleRestart(slug) {
-        if (!confirm(`Apakah Anda yakin ingin me-restart daemon '${slug}'?`)) {
+        // dialogStore.confirmFor butuh windowId; modal ini fixed overlay tanpa window.
+        if (!confirm($t('daemonHealth.confirmRestart', { slug }))) {
             return;
         }
 
@@ -39,10 +41,10 @@
         restartPending = null;
 
         if (res.ok) {
-            restartSuccessMsg = `Daemon '${slug}' berhasil direstart.`;
+            restartSuccessMsg = $t('daemonHealth.restartOk', { slug });
             setTimeout(() => { restartSuccessMsg = null; }, 4000);
         } else {
-            restartErrMsg = res.error || 'Gagal merestart daemon.';
+            restartErrMsg = res.error || $t('daemonHealth.restartFailed');
             setTimeout(() => { restartErrMsg = null; }, 5000);
         }
     }
@@ -69,13 +71,13 @@
                     </div>
                     <div>
                         <div class="flex items-center gap-2">
-                            <h2 class="text-base font-semibold text-slate-100">Kesehatan Sistem & Daemon</h2>
+                            <h2 class="text-base font-semibold text-slate-100">{$t('daemonHealth.title')}</h2>
                             <span class="inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium rounded-full {isOnline ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'}">
                                 <span class="w-1.5 h-1.5 rounded-full {isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}"></span>
-                                {isOnline ? 'Runner Online' : 'Runner Offline'}
+                                {isOnline ? $t('daemonHealth.runnerOnline') : $t('daemonHealth.runnerOffline')}
                             </span>
                         </div>
-                        <p class="text-xs text-slate-400">Pengawasan proses latar belakang drunnerd dan metrik host</p>
+                        <p class="text-xs text-slate-400">{$t('daemonHealth.subtitle')}</p>
                     </div>
                 </div>
 
@@ -84,15 +86,15 @@
                         type="button"
                         class="px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition"
                         on:click={openAuditTrail}
-                        title="Lihat riwayat audit aktivitas"
+                        title={$t('daemonHealth.auditTrailTitle')}
                     >
-                        ⏱️ Audit Trail
+                        ⏱️ {$t('daemonHealth.auditTrail')}
                     </button>
                     <button
                         type="button"
                         class="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition"
                         on:click={() => systemHealthStore.fetchStatus()}
-                        title="Segarkan data"
+                        title={$t('daemonHealth.refresh')}
                     >
                         <svg class="w-4 h-4 {state.loading ? 'animate-spin text-indigo-400' : ''}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -102,6 +104,7 @@
                         type="button"
                         class="p-2 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition"
                         on:click={() => systemHealthStore.closeModal()}
+                        aria-label={$t('daemonHealth.close')}
                     >
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -129,21 +132,21 @@
                     class="px-4 py-2 text-xs font-medium border-b-2 transition {activeTab === 'daemons' ? 'border-indigo-500 text-indigo-400 font-semibold' : 'border-transparent text-slate-400 hover:text-slate-200'}"
                     on:click={() => handleTabChange('daemons')}
                 >
-                    Layanan Daemon ({summary.total})
+                    {$t('daemonHealth.tabDaemons', { count: summary.total })}
                 </button>
                 <button
                     type="button"
                     class="px-4 py-2 text-xs font-medium border-b-2 transition {activeTab === 'logs' ? 'border-indigo-500 text-indigo-400 font-semibold' : 'border-transparent text-slate-400 hover:text-slate-200'}"
                     on:click={() => handleTabChange('logs')}
                 >
-                    Log Viewer {state.selectedSlug ? `(${state.selectedSlug})` : ''}
+                    {$t('daemonHealth.tabLogs')} {state.selectedSlug ? `(${state.selectedSlug})` : ''}
                 </button>
                 <button
                     type="button"
                     class="px-4 py-2 text-xs font-medium border-b-2 transition {activeTab === 'metrics' ? 'border-indigo-500 text-indigo-400 font-semibold' : 'border-transparent text-slate-400 hover:text-slate-200'}"
                     on:click={() => handleTabChange('metrics')}
                 >
-                    Metrik Host
+                    {$t('daemonHealth.tabMetrics')}
                 </button>
             </div>
 
@@ -153,19 +156,19 @@
                     <!-- Summary Stats Bar -->
                     <div class="grid grid-cols-4 gap-3">
                         <div class="p-3 bg-slate-800/50 border border-slate-700/50 rounded-xl">
-                            <span class="text-xs text-slate-400">Total Unit</span>
+                            <span class="text-xs text-slate-400">{$t('daemonHealth.totalUnits')}</span>
                             <div class="text-lg font-bold text-slate-200">{summary.total}</div>
                         </div>
                         <div class="p-3 bg-slate-800/50 border border-slate-700/50 rounded-xl">
-                            <span class="text-xs text-emerald-400">Sedang Berjalan</span>
+                            <span class="text-xs text-emerald-400">{$t('daemonHealth.running')}</span>
                             <div class="text-lg font-bold text-emerald-400">{summary.running}</div>
                         </div>
                         <div class="p-3 bg-slate-800/50 border border-slate-700/50 rounded-xl">
-                            <span class="text-xs text-rose-400">Gagal / Error</span>
+                            <span class="text-xs text-rose-400">{$t('daemonHealth.failed')}</span>
                             <div class="text-lg font-bold text-rose-400">{summary.failed}</div>
                         </div>
                         <div class="p-3 bg-slate-800/50 border border-slate-700/50 rounded-xl">
-                            <span class="text-xs text-amber-400">Dihentikan / Terjadwal</span>
+                            <span class="text-xs text-amber-400">{$t('daemonHealth.stopped')}</span>
                             <div class="text-lg font-bold text-amber-400">{summary.stopped}</div>
                         </div>
                     </div>
@@ -175,11 +178,11 @@
                         <div class="text-center py-12 text-slate-400 text-sm">
                             {#if !isOnline}
                                 <div class="max-w-md mx-auto space-y-2">
-                                    <p class="font-medium text-slate-300">drunnerd tidak terdeteksi pada host ini.</p>
-                                    <p class="text-xs text-slate-500">Jalankan <code>php artisan runner:install</code> atau mulai runner via CLI untuk mengaktifkan orchestrator proses.</p>
+                                    <p class="font-medium text-slate-300">{$t('daemonHealth.runnerMissing')}</p>
+                                    <p class="text-xs text-slate-500">{$t('daemonHealth.runnerMissingHint', { command: 'php artisan runner:install' })}</p>
                                 </div>
                             {:else}
-                                Belum ada unit daemon yang terdaftar.
+                                {$t('daemonHealth.noDaemons')}
                             {/if}
                         </div>
                     {:else}
@@ -218,7 +221,7 @@
                                             class="px-2.5 py-1 text-xs text-slate-300 hover:text-white bg-slate-700/60 hover:bg-slate-700 rounded-md transition"
                                             on:click={() => handleSelectDaemonForLogs(d.slug)}
                                         >
-                                            Lihat Log
+                                            {$t('daemonHealth.viewLog')}
                                         </button>
                                         <button
                                             type="button"
@@ -229,7 +232,7 @@
                                             {#if restartPending === d.slug}
                                                 <span class="w-3 h-3 border-2 border-amber-300 border-t-transparent rounded-full animate-spin"></span>
                                             {/if}
-                                            Restart
+                                            {$t('daemonHealth.restart')}
                                         </button>
                                     </div>
                                 </div>
@@ -242,7 +245,7 @@
                     <div class="space-y-3">
                         <div class="flex items-center justify-between">
                             <div class="flex items-center gap-2">
-                                <label for="daemon-select" class="text-xs text-slate-400">Pilih Unit:</label>
+                                <label for="daemon-select" class="text-xs text-slate-400">{$t('daemonHealth.selectUnit')}</label>
                                 <select
                                     id="daemon-select"
                                     class="bg-slate-800 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:ring-1 focus:ring-indigo-500"
@@ -259,16 +262,18 @@
                                 class="px-2.5 py-1 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 rounded border border-slate-700 transition"
                                 on:click={() => state.selectedSlug && systemHealthStore.fetchLogs(state.selectedSlug)}
                             >
-                                Segarkan Log
+                                {$t('daemonHealth.refreshLogs')}
                             </button>
                         </div>
 
                         <!-- Terminal Screen -->
                         <div class="bg-black/80 border border-slate-800 rounded-xl p-4 font-mono text-xs text-emerald-400 h-96 overflow-y-auto space-y-1 select-text">
                             {#if state.logsLoading}
-                                <div class="text-slate-500 italic">Memuat baris log...</div>
+                                <div class="text-slate-500 italic">{$t('daemonHealth.logsLoading')}</div>
+                            {:else if state.logsError}
+                                <div class="whitespace-pre-wrap break-all px-1">[Error] {state.logsError.status ? $t('daemonHealth.logsFailed', { status: state.logsError.status }) : state.logsError.message}</div>
                             {:else if state.logs.length === 0}
-                                <div class="text-slate-500 italic">Belum ada baris log yang tercatat untuk unit ini.</div>
+                                <div class="text-slate-500 italic">{$t('daemonHealth.logsEmpty')}</div>
                             {:else}
                                 {#each state.logs as line}
                                     <div class="whitespace-pre-wrap break-all hover:bg-white/5 px-1 rounded">{line}</div>
@@ -284,60 +289,60 @@
                             <!-- Memory Card -->
                             <div class="p-4 bg-slate-800/40 border border-slate-700/60 rounded-xl space-y-2">
                                 <div class="flex justify-between items-center text-sm">
-                                    <span class="font-medium text-slate-200">Memori PHP Server</span>
-                                    <span class="text-xs text-slate-400">Batas: {system.memory.limit}</span>
+                                    <span class="font-medium text-slate-200">{$t('daemonHealth.memory')}</span>
+                                    <span class="text-xs text-slate-400">{$t('daemonHealth.memoryLimit', { limit: system.memory.limit })}</span>
                                 </div>
                                 <div class="text-2xl font-bold text-indigo-400 font-mono">
                                     {system.memory.current_formatted}
                                 </div>
                                 <div class="text-xs text-slate-400">
-                                    Puncak Penggunaan: <span class="text-slate-300 font-mono">{system.memory.peak_formatted}</span>
+                                    {$t('daemonHealth.memoryPeak')}: <span class="text-slate-300 font-mono">{system.memory.peak_formatted}</span>
                                 </div>
                             </div>
 
                             <!-- Disk Card -->
                             <div class="p-4 bg-slate-800/40 border border-slate-700/60 rounded-xl space-y-2">
                                 <div class="flex justify-between items-center text-sm">
-                                    <span class="font-medium text-slate-200">Penyimpanan Disk ({system.disk.used_percent}%)</span>
-                                    <span class="text-xs text-slate-400">{system.disk.free_formatted} Tersisa</span>
+                                    <span class="font-medium text-slate-200">{$t('daemonHealth.disk', { percent: system.disk.used_percent })}</span>
+                                    <span class="text-xs text-slate-400">{$t('daemonHealth.diskFree', { free: system.disk.free_formatted })}</span>
                                 </div>
                                 <div class="w-full h-2.5 bg-slate-700 rounded-full overflow-hidden">
                                     <div class="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-500" style="width: {system.disk.used_percent}%"></div>
                                 </div>
                                 <div class="text-xs text-slate-400 flex justify-between font-mono">
-                                    <span>Terpakai: {system.disk.used_formatted}</span>
-                                    <span>Total: {system.disk.total_formatted}</span>
+                                    <span>{$t('daemonHealth.diskUsed', { value: system.disk.used_formatted })}</span>
+                                    <span>{$t('daemonHealth.diskTotal', { value: system.disk.total_formatted })}</span>
                                 </div>
                             </div>
 
                             <!-- Platform & Load Card -->
                             <div class="p-4 bg-slate-800/40 border border-slate-700/60 rounded-xl grid grid-cols-2 gap-4 text-xs">
                                 <div>
-                                    <span class="text-slate-400 block mb-1">Sistem Operasi</span>
+                                    <span class="text-slate-400 block mb-1">{$t('daemonHealth.os')}</span>
                                     <span class="text-slate-200 font-mono">{system.os_description}</span>
                                 </div>
                                 <div>
-                                    <span class="text-slate-400 block mb-1">Versi PHP</span>
+                                    <span class="text-slate-400 block mb-1">{$t('daemonHealth.phpVersion')}</span>
                                     <span class="text-slate-200 font-mono">{system.php_version}</span>
                                 </div>
                                 {#if system.load_average}
                                     <div class="col-span-2">
-                                        <span class="text-slate-400 block mb-1">Load Average (1m, 5m, 15m)</span>
+                                        <span class="text-slate-400 block mb-1">{$t('daemonHealth.loadAverage')}</span>
                                         <span class="text-slate-200 font-mono">{system.load_average.join(' · ')}</span>
                                     </div>
                                 {/if}
                             </div>
                         </div>
                     {:else}
-                        <div class="text-center py-8 text-slate-400 text-sm">Memuat metrik sistem...</div>
+                        <div class="text-center py-8 text-slate-400 text-sm">{$t('daemonHealth.metricsLoading')}</div>
                     {/if}
                 {/if}
             </div>
 
             <!-- Modal Footer -->
             <div class="flex items-center justify-between px-6 py-3 border-t border-slate-800 bg-slate-900/90 text-xs text-slate-400">
-                <span class="font-mono">Runner URL: {state.runnerUrl || 'http://127.0.0.1:3034'}</span>
-                <span>Pembaruan otomatis tiap 4 detik</span>
+                <span class="font-mono">{$t('daemonHealth.runnerUrl')}: {state.runnerUrl || 'http://127.0.0.1:3034'}</span>
+                <span>{$t('daemonHealth.autoRefresh', { seconds: 4 })}</span>
             </div>
         </div>
     </div>

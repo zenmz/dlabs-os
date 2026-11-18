@@ -54,9 +54,9 @@
                         href="/api/workspace/artifacts/{preview.uuid}/download"
                         class="btn-download"
                         download={preview.name}
-                        title="Unduh Berkas"
+                        title={$t('desktop.artifact.downloadTitle')}
                     >
-                        ⬇️ Unduh
+                        ⬇️ {$t('desktop.artifact.download')}
                     </a>
                     <button class="btn-close" on:click={handleClose}>✕</button>
                 </div>

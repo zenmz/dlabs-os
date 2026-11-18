@@ -50,7 +50,7 @@ export async function enterDisplayFullscreen() {
     try {
         await request({ navigationUI: 'hide' });
     } catch {
-        toast({ message: 'Browser menolak masuk layar penuh.', variant: 'warn' });
+        toast({ message: tSync('desktop.fullscreenDenied'), variant: 'warn' });
     }
 }
 

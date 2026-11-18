@@ -257,7 +257,7 @@
                                     {/if}
                                     <div class="task-badges">
                                         <Badge size="xs" variant={priorityVariant(task.priority)}>
-                                            {task.priority}
+                                            {$t(`tasks.priority.${task.priority}`)}
                                         </Badge>
                                         {#if task.due_date}
                                             <span class="due-badge">📅 {task.due_date.slice(0, 10)}</span>
@@ -319,7 +319,7 @@
                             <span class="kanban-title">{item.title}</span>
                             <div class="kanban-meta">
                                 <Badge size="xs" variant={priorityVariant(item.priority)}>
-                                    {item.priority}
+                                    {$t(`tasks.priority.${item.priority}`)}
                                 </Badge>
                                 {#if item.due_date}
                                     <span class="due-text">{item.due_date.slice(5, 10)}</span>

@@ -5,6 +5,7 @@
   diklik. @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import { createEventDispatcher } from 'svelte';
     import ChevronLeft from '@lucide/svelte/icons/chevron-left';
     import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -45,8 +46,8 @@
     <div class="dlabsos-calendar-head">
         <span>{MONTHS[month]} {year}</span>
         <span class="dlabsos-calendar-nav">
-            <Button iconOnly size="sm" type="button" aria-label="Bulan sebelumnya" on:click={prev}><ChevronLeft size={14} strokeWidth={2} /></Button>
-            <Button iconOnly size="sm" type="button" aria-label="Bulan berikutnya" on:click={next}><ChevronRight size={14} strokeWidth={2} /></Button>
+            <Button iconOnly size="sm" type="button" aria-label={$tr('ui.calendar.prevMonth')} on:click={prev}><ChevronLeft size={14} strokeWidth={2} /></Button>
+            <Button iconOnly size="sm" type="button" aria-label={$tr('ui.calendar.nextMonth')} on:click={next}><ChevronRight size={14} strokeWidth={2} /></Button>
         </span>
     </div>
     <div class="dlabsos-calendar-grid">

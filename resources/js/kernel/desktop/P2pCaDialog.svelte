@@ -31,6 +31,11 @@
         pairingState.stopPolling();
     });
 
+    function errorText(e, fallbackKey) {
+        if (e.key) return $t(e.key, { status: e.status });
+        return e.message || $t(fallbackKey);
+    }
+
     function resetNotices() {
         formError = '';
         formSuccess = '';
@@ -42,9 +47,9 @@
         resetNotices();
         try {
             await pairingState.createSession();
-            formSuccess = 'Sesi pairing dibuat. PIN aktif selama 5 menit.';
+            formSuccess = $t('p2pCa.msg.sessionCreated');
         } catch (e) {
-            formError = e.message || 'Gagal membuat sesi pairing.';
+            formError = errorText(e, 'p2pCa.error.createSession');
         }
     }
 
@@ -52,26 +57,26 @@
         resetNotices();
         const pinOrToken = inputPairingPin.trim();
         if (!pinOrToken) {
-            formError = 'PIN 6-digit atau token sesi wajib diisi.';
+            formError = $t('p2pCa.msg.pinRequired');
             return;
         }
 
         const endpointId = $caState.status?.member_endpoint_id || '';
         if (!endpointId) {
-            formError = 'Identitas endpoint lokal belum siap. Tunggu beberapa saat.';
+            formError = $t('p2pCa.msg.endpointNotReadyWait');
             return;
         }
 
         try {
             await pairingState.joinSession(pinOrToken, {
                 endpoint_id: endpointId,
-                name: inputDeviceName.trim() || 'Perangkat Workspace',
+                name: inputDeviceName.trim() || $t('p2pCa.msg.defaultDeviceName'),
                 ca_pubkey: $caState.status?.ca_pubkey || null,
             });
-            formSuccess = 'Permintaan pairing berhasil dikirim ke host! Menunggu persetujuan...';
+            formSuccess = $t('p2pCa.msg.joinSent');
             inputPairingPin = '';
         } catch (e) {
-            formError = e.message || 'Gagal menghubungkan pairing.';
+            formError = errorText(e, 'p2pCa.error.join');
         }
     }
 
@@ -83,13 +88,13 @@
         try {
             await pairingState.confirmSession(session.token, approve);
             if (approve) {
-                formSuccess = 'Pairing disetujui! Perangkat kini terhubung sebagai trusted contact.';
+                formSuccess = $t('p2pCa.msg.approved');
                 caState.loadStatus().catch(() => {});
             } else {
-                formSuccess = 'Permintaan pairing ditolak.';
+                formSuccess = $t('p2pCa.msg.rejected');
             }
         } catch (e) {
-            formError = e.message || 'Gagal memproses konfirmasi.';
+            formError = errorText(e, 'p2pCa.error.confirm');
         }
     }
 
@@ -98,30 +103,30 @@
         const session = $pairingState.activeSession;
         if (session?.token) {
             await pairingState.cancelSession(session.token);
-            formSuccess = 'Sesi pairing dibatalkan.';
+            formSuccess = $t('p2pCa.msg.cancelled');
         }
     }
 
     async function handleQuickPairLan(neighbor) {
         resetNotices();
         if (neighbor.is_trusted) {
-            formSuccess = 'Perangkat ini sudah menjadi trusted peer.';
+            formSuccess = $t('p2pCa.msg.alreadyTrusted');
             return;
         }
 
         const endpointId = $caState.status?.member_endpoint_id || '';
         if (!endpointId) {
-            formError = 'Identitas endpoint lokal belum siap.';
+            formError = $t('p2pCa.msg.endpointNotReady');
             return;
         }
 
         try {
-            formSuccess = `Memulai permintaan pairing ke ${neighbor.name || neighbor.endpoint_id.slice(0, 12)}...`;
+            formSuccess = $t('p2pCa.msg.startingPairing', { name: neighbor.name || neighbor.endpoint_id.slice(0, 12) });
             // Host creates session and auto-shares
-            const session = await pairingState.createSession(`Pairing LAN: ${neighbor.name || 'Neighbor'}`);
+            const session = await pairingState.createSession($t('p2pCa.msg.lanLabel', { name: neighbor.name || $t('p2pCa.msg.neighborFallback') }));
             pairingSubMode = 'host';
         } catch (e) {
-            formError = e.message || 'Gagal memulai pairing LAN.';
+            formError = errorText(e, 'p2pCa.error.lan');
         }
     }
 
@@ -129,15 +134,15 @@
         resetNotices();
         const key = newCaPubkey.trim();
         if (!key || key.length !== 64 || !/^[0-9a-f]{64}$/i.test(key)) {
-            formError = 'Public key CA wajib 64 karakter heksadesimal.';
+            formError = $t('p2pCa.msg.caKeyFormat');
             return;
         }
         try {
             await caState.addTrustedCa(key);
             newCaPubkey = '';
-            formSuccess = 'CA pubkey berhasil ditambahkan ke daftar tepercaya.';
+            formSuccess = $t('p2pCa.msg.caAdded');
         } catch (e) {
-            formError = e.message || 'Gagal menambahkan CA tepercaya.';
+            formError = errorText(e, 'p2pCa.error.addCa');
         }
     }
 
@@ -145,9 +150,9 @@
         resetNotices();
         try {
             await caState.removeTrustedCa(key);
-            formSuccess = 'CA pubkey berhasil dicabut dari daftar tepercaya.';
+            formSuccess = $t('p2pCa.msg.caRemoved');
         } catch (e) {
-            formError = e.message || 'Gagal mencabut CA tepercaya.';
+            formError = errorText(e, 'p2pCa.error.removeCa');
         }
     }
 
@@ -155,45 +160,45 @@
         resetNotices();
         const id = memberEndpointId.trim();
         if (!id || id.length !== 64 || !/^[0-9a-f]{64}$/i.test(id)) {
-            formError = 'Endpoint ID anggota wajib 64 karakter heksadesimal.';
+            formError = $t('p2pCa.msg.memberIdFormat');
             return;
         }
         try {
             const cert = await caState.issueCert(id);
             issuedCertJson = JSON.stringify(cert, null, 2);
-            formSuccess = 'Sertifikat keanggotaan berhasil diterbitkan.';
+            formSuccess = $t('p2pCa.msg.certIssued');
         } catch (e) {
-            formError = e.message || 'Gagal menerbitkan sertifikat.';
+            formError = errorText(e, 'p2pCa.error.issue');
         }
     }
 
     async function handleImportCert() {
         resetNotices();
         if (!importCertJson.trim()) {
-            formError = 'Payload JSON sertifikat tidak boleh kosong.';
+            formError = $t('p2pCa.msg.certEmpty');
             return;
         }
         try {
             const cert = JSON.parse(importCertJson.trim());
             if (!cert.payload || !cert.signature || !cert.ca_pubkey) {
-                formError = 'Format sertifikat tidak valid (membutuhkan payload, signature, ca_pubkey).';
+                formError = $t('p2pCa.msg.certInvalid');
                 return;
             }
             await caState.importCert(cert);
             importCertJson = '';
-            formSuccess = 'Sertifikat keanggotaan berhasil diimpor ke node.';
+            formSuccess = $t('p2pCa.msg.certImported');
         } catch (e) {
-            formError = e.message || 'Gagal mengimpor sertifikat.';
+            formError = errorText(e, 'p2pCa.error.import');
         }
     }
 
     async function copyToClipboard(text) {
         try {
             await navigator.clipboard.writeText(text);
-            copyNotice = 'Tersalin ke clipboard!';
+            copyNotice = $t('p2pCa.msg.copied');
             setTimeout(() => { copyNotice = ''; }, 2500);
         } catch {
-            copyNotice = 'Gagal menyalin.';
+            copyNotice = $t('p2pCa.msg.copyFailed');
         }
     }
 
@@ -202,9 +207,9 @@
         compacting = true;
         try {
             const res = await caState.compactMailbox({ dry_run: false });
-            formSuccess = `Kompaksi selesai: ${res.files_removed} berkas dibersihkan (${res.bytes_freed_formatted} dibebaskan).`;
+            formSuccess = $t('p2pCa.msg.compacted', { files: res.files_removed, size: res.bytes_freed_formatted });
         } catch (e) {
-            formError = e.message || 'Gagal menjalankan kompaksi.';
+            formError = errorText(e, 'p2pCa.error.compact');
         } finally {
             compacting = false;
         }
@@ -228,7 +233,7 @@
                 class:is-active={activeTab === 'status'}
                 on:click={() => { activeTab = 'status'; resetNotices(); }}
             >
-                Sertifikat Node
+                {$t('p2pCa.tab.status')}
             </button>
             <button
                 type="button"
@@ -243,7 +248,7 @@
                     pairingState.fetchLanNeighbors().catch(() => {});
                 }}
             >
-                Live Pairing & QR
+                {$t('p2pCa.tab.pairing')}
             </button>
             <button
                 type="button"
@@ -251,7 +256,7 @@
                 class:is-active={activeTab === 'issue'}
                 on:click={() => { activeTab = 'issue'; resetNotices(); }}
             >
-                Terbitkan Sertifikat
+                {$t('p2pCa.tab.issue')}
             </button>
             <button
                 type="button"
@@ -259,7 +264,7 @@
                 class:is-active={activeTab === 'trusted'}
                 on:click={() => { activeTab = 'trusted'; resetNotices(); }}
             >
-                Root CA Tepercaya
+                {$t('p2pCa.tab.trusted')}
             </button>
             <button
                 type="button"
@@ -267,7 +272,7 @@
                 class:is-active={activeTab === 'mailbox'}
                 on:click={() => { activeTab = 'mailbox'; resetNotices(); caState.loadDiagnostics().catch(() => {}); }}
             >
-                Antrean & Mailbox
+                {$t('p2pCa.tab.mailbox')}
             </button>
         </div>
 
@@ -283,28 +288,28 @@
                 <div class="tab-pane">
                     <div class="status-cards">
                         <div class="status-card">
-                            <span class="card-label">Peran Komunitas Node</span>
+                            <span class="card-label">{$t('p2pCa.role.label')}</span>
                             <div class="card-value">
                                 {#if $caState.status.is_founder}
-                                    <Badge size="sm" variant="primary">CA Founder</Badge>
+                                    <Badge size="sm" variant="primary">{$t('p2pCa.role.founder')}</Badge>
                                 {:else}
-                                    <Badge size="sm" variant="neutral">Node Anggota Biasa</Badge>
+                                    <Badge size="sm" variant="neutral">{$t('p2pCa.role.member')}</Badge>
                                 {/if}
                             </div>
                             <p class="card-hint">
                                 {$caState.status.is_founder
-                                    ? 'Node ini memegang kunci CA lokal dan dapat menandatangani sertifikat keanggotaan.'
-                                    : 'Node ini bukan founder. Sertifikat keanggotaan diperoleh dari founder komunitas.'}
+                                    ? $t('p2pCa.role.founderHint')
+                                    : $t('p2pCa.role.memberHint')}
                             </p>
                         </div>
 
                         <div class="status-card">
-                            <span class="card-label">Status Keanggotaan</span>
+                            <span class="card-label">{$t('p2pCa.membership.label')}</span>
                             <div class="card-value">
                                 {#if $caState.status.has_member_cert}
-                                    <Badge size="sm" variant="success">Sertifikat Aktif</Badge>
+                                    <Badge size="sm" variant="success">{$t('p2pCa.membership.active')}</Badge>
                                 {:else}
-                                    <Badge size="sm" variant="warning">Belum Memiliki Sertifikat</Badge>
+                                    <Badge size="sm" variant="warning">{$t('p2pCa.membership.none')}</Badge>
                                 {/if}
                             </div>
                             {#if $caState.status.has_member_cert && $caState.status.member_endpoint_id}
@@ -316,19 +321,19 @@
                     </div>
 
                     <div class="import-section">
-                        <h3>Impor Sertifikat Komunitas</h3>
+                        <h3>{$t('p2pCa.import.title')}</h3>
                         <p class="section-hint">
-                            Tempelkan payload JSON sertifikat yang diberikan oleh Founder komunitas untuk mengaktifkan keanggotaan node ini.
+                            {$t('p2pCa.import.hint')}
                         </p>
                         <textarea
                             bind:value={importCertJson}
                             class="code-textarea"
                             rows="4"
-                            placeholder="Tempel JSON sertifikat (payload, signature, ca_pubkey)..."
+                            placeholder={$t('p2pCa.import.placeholder')}
                         ></textarea>
                         <div class="action-row">
                             <Button size="sm" variant="primary" on:click={handleImportCert}>
-                                Pasang Sertifikat
+                                {$t('p2pCa.import.button')}
                             </Button>
                         </div>
                     </div>
@@ -342,7 +347,7 @@
                             class:is-active={pairingSubMode === 'host'}
                             on:click={() => { pairingSubMode = 'host'; resetNotices(); }}
                         >
-                            Tampilkan PIN & QR
+                            {$t('p2pCa.sub.host')}
                         </button>
                         <button
                             type="button"
@@ -350,7 +355,7 @@
                             class:is-active={pairingSubMode === 'join'}
                             on:click={() => { pairingSubMode = 'join'; resetNotices(); }}
                         >
-                            Hubungkan via PIN
+                            {$t('p2pCa.sub.join')}
                         </button>
                         <button
                             type="button"
@@ -362,7 +367,7 @@
                                 pairingState.fetchLanNeighbors().catch(() => {});
                             }}
                         >
-                            Tetangga LAN ({$pairingState.lanNeighbors.length})
+                            {$t('p2pCa.sub.lan', { count: $pairingState.lanNeighbors.length })}
                         </button>
                     </div>
 
@@ -371,30 +376,30 @@
                             {#if $pairingState.activeSession.status === 'requested' && $pairingState.activeSession.client}
                                 <div class="pairing-consent-box">
                                     <div class="consent-header">
-                                        <Badge size="sm" variant="warning">Permintaan Masuk</Badge>
-                                        <h4>Konfirmasi Perangkat Baru</h4>
+                                        <Badge size="sm" variant="warning">{$t('p2pCa.consent.badge')}</Badge>
+                                        <h4>{$t('p2pCa.consent.title')}</h4>
                                     </div>
                                     <p class="consent-msg">
-                                        Perangkat <strong>{$pairingState.activeSession.client.name}</strong> 
+                                        {$t('p2pCa.consent.device')} <strong>{$pairingState.activeSession.client.name}</strong> 
                                         (<span class="monospace">{$pairingState.activeSession.client.endpoint_id.slice(0, 16)}...</span>)
-                                        ingin terhubung dan bertukar kepercayaan mutual.
+                                        {$t('p2pCa.consent.wants')}
                                     </p>
                                     <div class="consent-actions">
                                         <Button size="sm" variant="success" on:click={() => handleConfirmPairing(true)}>
-                                            Izinkan & Percayai
+                                            {$t('p2pCa.consent.allow')}
                                         </Button>
                                         <Button size="sm" variant="secondary" on:click={() => handleConfirmPairing(false)}>
-                                            Tolak
+                                            {$t('p2pCa.consent.reject')}
                                         </Button>
                                     </div>
                                 </div>
                             {:else if $pairingState.activeSession.status === 'approved'}
                                 <div class="pairing-success-box">
-                                    <Badge size="sm" variant="success">Berhasil Terhubung</Badge>
-                                    <h4>Pairing Selesai!</h4>
-                                    <p>Perangkat sekarang telah menjadi <strong>Trusted Peer</strong>.</p>
+                                    <Badge size="sm" variant="success">{$t('p2pCa.done.badge')}</Badge>
+                                    <h4>{$t('p2pCa.done.title')}</h4>
+                                    <p>{$t('p2pCa.done.before')} <strong>{$t('p2pCa.done.peer')}</strong>.</p>
                                     <Button size="sm" variant="primary" on:click={handleCreatePairingSession}>
-                                        Buat Sesi Baru
+                                        {$t('p2pCa.done.newSession')}
                                     </Button>
                                 </div>
                             {:else}
@@ -403,35 +408,35 @@
                                         {#if $pairingState.activeSession.qr_image_url}
                                             <img
                                                 src={$pairingState.activeSession.qr_image_url}
-                                                alt="QR Code Pairing"
+                                                alt={$t('p2pCa.qr.alt')}
                                                 class="qr-code-img"
                                             />
                                         {:else}
-                                            <div class="qr-placeholder">Membuat QR...</div>
+                                            <div class="qr-placeholder">{$t('p2pCa.qr.loading')}</div>
                                         {/if}
                                     </div>
                                     <div class="pairing-details">
-                                        <span class="pairing-label">PIN Pairing 6-Digit (Berlaku 5 Menit):</span>
+                                        <span class="pairing-label">{$t('p2pCa.pin.label')}</span>
                                         <div class="pin-display">
                                             <span class="pin-digits">{$pairingState.activeSession.pin}</span>
                                             <button
                                                 type="button"
                                                 class="copy-pin-btn"
-                                                title="Salin PIN"
+                                                title={$t('p2pCa.pin.copyTitle')}
                                                 on:click={() => copyToClipboard($pairingState.activeSession.pin)}
                                             >
-                                                Salin
+                                                {$t('p2pCa.copy')}
                                             </button>
                                         </div>
                                         <p class="pairing-hint">
-                                            Buka DLabsOS di laptop atau perangkat lain, pilih tab <em>Hubungkan via PIN</em> atau scan QR di atas.
+                                            {$t('p2pCa.pin.hintBefore')} <em>{$t('p2pCa.sub.join')}</em> {$t('p2pCa.pin.hintAfter')}
                                         </p>
                                         <div class="host-actions">
                                             <Button size="sm" variant="secondary" on:click={handleCreatePairingSession}>
-                                                Segarkan PIN
+                                                {$t('p2pCa.pin.refresh')}
                                             </Button>
                                             <Button size="sm" variant="secondary" on:click={handleCancelPairing}>
-                                                Batal
+                                                {$t('dialog.cancel')}
                                             </Button>
                                         </div>
                                     </div>
@@ -439,33 +444,33 @@
                             {/if}
                         {:else}
                             <div class="empty-state">
-                                <p>Belum ada sesi pairing aktif.</p>
+                                <p>{$t('p2pCa.empty.noSession')}</p>
                                 <Button size="sm" variant="primary" on:click={handleCreatePairingSession}>
-                                    Buat Sesi Pairing
+                                    {$t('p2pCa.empty.create')}
                                 </Button>
                             </div>
                         {/if}
                     {:else if pairingSubMode === 'join'}
                         <div class="join-pane">
                             <div class="form-group">
-                                <label for="pairing-pin-input">PIN 6-Digit dari Host</label>
+                                <label for="pairing-pin-input">{$t('p2pCa.join.pinLabel')}</label>
                                 <input
                                     id="pairing-pin-input"
                                     type="text"
                                     class="code-input pin-input-field"
-                                    placeholder="Contoh: 748291"
+                                    placeholder={$t('p2pCa.join.pinPlaceholder')}
                                     maxlength="64"
                                     bind:value={inputPairingPin}
                                 />
-                                <span class="input-hint">Masukkan 6 digit angka yang muncul di layar host atau tempelkan token sesi.</span>
+                                <span class="input-hint">{$t('p2pCa.join.pinHint')}</span>
                             </div>
                             <div class="form-group">
-                                <label for="pairing-device-name">Nama Perangkat Ini</label>
+                                <label for="pairing-device-name">{$t('p2pCa.join.nameLabel')}</label>
                                 <input
                                     id="pairing-device-name"
                                     type="text"
                                     class="code-input"
-                                    placeholder="Contoh: MacBook Air Pribadi"
+                                    placeholder={$t('p2pCa.join.namePlaceholder')}
                                     maxlength="60"
                                     bind:value={inputDeviceName}
                                 />
@@ -477,40 +482,40 @@
                                     disabled={$pairingState.loading}
                                     on:click={handleJoinPairing}
                                 >
-                                    {$pairingState.loading ? 'Menghubungkan...' : 'Minta Izin Pairing'}
+                                    {$pairingState.loading ? $t('p2pCa.join.connecting') : $t('p2pCa.join.request')}
                                 </Button>
                             </div>
                         </div>
                     {:else if pairingSubMode === 'lan'}
                         <div class="lan-pane">
                             <div class="lan-header-row">
-                                <span class="lan-desc">Perangkat tetangga yang terdeteksi via mDNS di jaringan lokal:</span>
+                                <span class="lan-desc">{$t('p2pCa.lan.desc')}</span>
                                 <Button
                                     size="sm"
                                     variant="secondary"
                                     disabled={$pairingState.lanLoading}
                                     on:click={() => pairingState.fetchLanNeighbors()}
                                 >
-                                    {$pairingState.lanLoading ? 'Memindai...' : 'Pindai Ulang'}
+                                    {$pairingState.lanLoading ? $t('p2pCa.lan.scanning') : $t('p2pCa.lan.rescan')}
                                 </Button>
                             </div>
                             <div class="lan-list">
                                 {#if $pairingState.lanNeighbors.length === 0}
                                     <div class="empty-lan">
-                                        <p>Tidak ada tetangga lokal ditemukan di subnet ini.</p>
+                                        <p>{$t('p2pCa.lan.none')}</p>
                                     </div>
                                 {:else}
                                     {#each $pairingState.lanNeighbors as neighbor}
                                         <div class="lan-item">
                                             <div class="lan-item-info">
                                                 <div class="lan-title-row">
-                                                    <strong>{neighbor.name || 'Perangkat Tanpa Nama'}</strong>
+                                                    <strong>{neighbor.name || $t('p2pCa.lan.unnamed')}</strong>
                                                     {#if neighbor.is_trusted}
-                                                        <Badge size="sm" variant="success">Trusted</Badge>
+                                                        <Badge size="sm" variant="success">{$t('p2pCa.lan.trusted')}</Badge>
                                                     {:else if neighbor.is_contact}
-                                                        <Badge size="sm" variant="info">Kontak</Badge>
+                                                        <Badge size="sm" variant="info">{$t('p2pCa.lan.contact')}</Badge>
                                                     {:else}
-                                                        <Badge size="sm" variant="secondary">Tetangga LAN</Badge>
+                                                        <Badge size="sm" variant="secondary">{$t('p2pCa.lan.neighbor')}</Badge>
                                                     {/if}
                                                 </div>
                                                 <span class="monospace lan-endpoint" title={neighbor.endpoint_id}>
@@ -519,14 +524,14 @@
                                             </div>
                                             <div class="lan-action">
                                                 {#if neighbor.is_trusted}
-                                                    <span class="text-muted text-xs">Sudah Terpercaya</span>
+                                                    <span class="text-muted text-xs">{$t('p2pCa.lan.alreadyTrusted')}</span>
                                                 {:else}
                                                     <Button
                                                         size="sm"
                                                         variant="primary"
                                                         on:click={() => handleQuickPairLan(neighbor)}
                                                     >
-                                                        Pair Cepat
+                                                        {$t('p2pCa.lan.quickPair')}
                                                     </Button>
                                                 {/if}
                                             </div>
@@ -540,15 +545,15 @@
             {:else if activeTab === 'issue'}
                 <div class="tab-pane">
                     <div class="info-banner">
-                        <strong>Penerbitan Sertifikat Keanggotaan Komunitas</strong>
+                        <strong>{$t('p2pCa.issue.title')}</strong>
                         <p>
-                            Menerbitkan sertifikat keanggotaan bertanda tangan Ed25519 untuk rekan tim. Panggilan pertama otomatis menjadikan node ini sebagai <strong>Founder Komunitas</strong>.
+                            {$t('p2pCa.issue.descBefore')} <strong>{$t('p2pCa.issue.founder')}</strong>.
                         </p>
                     </div>
 
                     {#if $caState.status.ca_pubkey}
                         <div class="field-group">
-                            <span class="field-label">Public Key CA Node Ini:</span>
+                            <span class="field-label">{$t('p2pCa.issue.ownKey')}</span>
                             <div class="hex-box">
                                 <code>{$caState.status.ca_pubkey}</code>
                                 <button
@@ -556,39 +561,39 @@
                                     class="copy-btn"
                                     on:click={() => copyToClipboard($caState.status.ca_pubkey)}
                                 >
-                                    Salin
+                                    {$t('p2pCa.copy')}
                                 </button>
                             </div>
                         </div>
                     {/if}
 
                     <div class="field-group">
-                        <label for="member-endpoint-input" class="field-label">Endpoint ID Anggota (64-char Hex):</label>
+                        <label for="member-endpoint-input" class="field-label">{$t('p2pCa.issue.memberLabel')}</label>
                         <input
                             id="member-endpoint-input"
                             type="text"
                             bind:value={memberEndpointId}
                             class="text-input"
-                            placeholder="Contoh: a1b2c3d4... (64 hex characters)"
+                            placeholder={$t('p2pCa.issue.memberPlaceholder')}
                         />
                     </div>
 
                     <div class="action-row">
                         <Button size="sm" variant="primary" on:click={handleIssueCert}>
-                            Terbitkan Sertifikat
+                            {$t('p2pCa.issue.button')}
                         </Button>
                     </div>
 
                     {#if issuedCertJson}
                         <div class="result-box">
                             <div class="result-header">
-                                <span>Sertifikat Terbit (JSON):</span>
+                                <span>{$t('p2pCa.issue.result')}</span>
                                 <button
                                     type="button"
                                     class="copy-btn"
                                     on:click={() => copyToClipboard(issuedCertJson)}
                                 >
-                                    {copyNotice || 'Salin JSON'}
+                                    {copyNotice || $t('p2pCa.issue.copyJson')}
                                 </button>
                             </div>
                             <pre class="json-output"><code>{issuedCertJson}</code></pre>
@@ -598,9 +603,9 @@
             {:else if activeTab === 'trusted'}
                 <div class="tab-pane">
                     <div class="info-banner">
-                        <strong>Daftar Root CA Tepercaya (`trusted_ca_pubkeys`)</strong>
+                        <strong>{$t('p2pCa.trusted.title')}</strong>
                         <p>
-                            Hanya peer yang membawa sertifikat terverifikasi oleh salah satu CA dalam daftar ini yang diakui sebagai anggota komunitas sah.
+                            {$t('p2pCa.trusted.desc')}
                         </p>
                     </div>
 
@@ -609,17 +614,17 @@
                             type="text"
                             bind:value={newCaPubkey}
                             class="text-input"
-                            placeholder="Masukkan CA Pubkey baru (64 hex characters)..."
+                            placeholder={$t('p2pCa.trusted.placeholder')}
                         />
                         <Button size="sm" variant="primary" on:click={handleAddTrustedCa}>
-                            Tambah CA
+                            {$t('p2pCa.trusted.add')}
                         </Button>
                     </div>
 
                     <div class="trusted-list">
                         {#if !$caState.status.trusted_ca_pubkeys || !$caState.status.trusted_ca_pubkeys.length}
                             <div class="empty-state">
-                                Belum ada CA pubkey yang didaftarkan. Komunitas dalam status terbuka/tanpa filter CA.
+                                {$t('p2pCa.trusted.empty')}
                             </div>
                         {:else}
                             {#each $caState.status.trusted_ca_pubkeys as key (key)}
@@ -631,10 +636,10 @@
                                     <button
                                         type="button"
                                         class="remove-btn"
-                                        title="Cabut kepercayaan CA ini"
+                                        title={$t('p2pCa.trusted.revokeTitle')}
                                         on:click={() => handleRemoveTrustedCa(key)}
                                     >
-                                        Cabut
+                                        {$t('p2pCa.trusted.revoke')}
                                     </button>
                                 </div>
                             {/each}
@@ -644,55 +649,55 @@
             {:else if activeTab === 'mailbox'}
                 <div class="tab-pane">
                     <div class="info-banner">
-                        <strong>Pemantauan Antrean Store-and-Forward Mailbox</strong>
+                        <strong>{$t('p2pCa.mailbox.title')}</strong>
                         <p>
-                            Pesan antar-node disimpan secara terenkripsi di disk lokal sampai peer tujuan tersambung dan mengonfirmasi penerimaan.
+                            {$t('p2pCa.mailbox.desc')}
                         </p>
                     </div>
 
                     {#if $caState.diagnostics}
                         <div class="status-cards">
                             <div class="status-card">
-                                <span class="card-label">Pesan Keluar (Outbox)</span>
+                                <span class="card-label">{$t('p2pCa.mailbox.outbox')}</span>
                                 <div class="card-value">
                                     <span class="metric-num">{$caState.diagnostics.outbox_count}</span>
-                                    <span class="metric-unit">tertunda</span>
+                                    <span class="metric-unit">{$t('p2pCa.mailbox.pending')}</span>
                                 </div>
-                                <p class="card-hint">Pesan yang sedang menunggu penerima online.</p>
+                                <p class="card-hint">{$t('p2pCa.mailbox.outboxHint')}</p>
                             </div>
                             <div class="status-card">
-                                <span class="card-label">Pesan Masuk (Inbox)</span>
+                                <span class="card-label">{$t('p2pCa.mailbox.inbox')}</span>
                                 <div class="card-value">
                                     <span class="metric-num">{$caState.diagnostics.inbox_pending}</span>
-                                    <span class="metric-unit">antrean</span>
+                                    <span class="metric-unit">{$t('p2pCa.mailbox.queued')}</span>
                                 </div>
-                                <p class="card-hint">Pesan masuk yang siap dikuras oleh aplikasi.</p>
+                                <p class="card-hint">{$t('p2pCa.mailbox.inboxHint')}</p>
                             </div>
                             <div class="status-card">
-                                <span class="card-label">Kapasitas Disk Terpakai</span>
+                                <span class="card-label">{$t('p2pCa.mailbox.disk')}</span>
                                 <div class="card-value">
                                     <span class="metric-num">{$caState.diagnostics.disk_formatted}</span>
                                 </div>
-                                <p class="card-hint">Total ukuran file antrean lokal di disk.</p>
+                                <p class="card-hint">{$t('p2pCa.mailbox.diskHint')}</p>
                             </div>
                             <div class="status-card">
-                                <span class="card-label">Status Kesehatan</span>
+                                <span class="card-label">{$t('p2pCa.mailbox.health')}</span>
                                 <div class="card-value">
                                     {#if $caState.diagnostics.health === 'healthy'}
-                                        <Badge size="sm" variant="success">Normal (Healthy)</Badge>
+                                        <Badge size="sm" variant="success">{$t('p2pCa.mailbox.healthy')}</Badge>
                                     {:else if $caState.diagnostics.health === 'warning'}
-                                        <Badge size="sm" variant="warning">Antrean Tinggi</Badge>
+                                        <Badge size="sm" variant="warning">{$t('p2pCa.mailbox.warning')}</Badge>
                                     {:else}
-                                        <Badge size="sm" variant="danger">Kritis</Badge>
+                                        <Badge size="sm" variant="danger">{$t('p2pCa.mailbox.critical')}</Badge>
                                     {/if}
                                 </div>
-                                <p class="card-hint">Indikator penumpukan pesan di antrean.</p>
+                                <p class="card-hint">{$t('p2pCa.mailbox.healthHint')}</p>
                             </div>
                         </div>
 
                         {#if $caState.diagnostics.app_distribution && Object.keys($caState.diagnostics.app_distribution).length > 0}
                             <div class="field-group">
-                                <span class="field-label">Distribusi Pesan per Aplikasi:</span>
+                                <span class="field-label">{$t('p2pCa.mailbox.dist')}</span>
                                 <div class="dist-tags">
                                     {#each Object.entries($caState.diagnostics.app_distribution) as [appName, count]}
                                         <span class="dist-tag">
@@ -703,13 +708,13 @@
                             </div>
                         {/if}
                     {:else}
-                        <div class="empty-state">Memuat data diagnostik mailbox...</div>
+                        <div class="empty-state">{$t('p2pCa.mailbox.loading')}</div>
                     {/if}
 
                     <div class="compact-box">
                         <div class="compact-desc">
-                            <strong>Kompaksi & Pembersihan Antrean Usang</strong>
-                            <p>Bersihkan berkas pesan kadaluarsa dan bebaskan kapasitas disk secara instan.</p>
+                            <strong>{$t('p2pCa.compact.title')}</strong>
+                            <p>{$t('p2pCa.compact.desc')}</p>
                         </div>
                         <Button
                             size="sm"
@@ -717,7 +722,7 @@
                             disabled={compacting}
                             on:click={handleCompactMailbox}
                         >
-                            {compacting ? 'Memproses...' : 'Kompaksi Sekarang'}
+                            {compacting ? $t('p2pCa.compact.processing') : $t('p2pCa.compact.button')}
                         </Button>
                     </div>
                 </div>

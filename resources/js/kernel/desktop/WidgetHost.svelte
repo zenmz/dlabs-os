@@ -16,7 +16,7 @@
     import GripVertical from '@lucide/svelte/icons/grip-vertical';
     import { listWidgetSurfaces, loadWidget } from './widgetLoader.js';
     import { buildWidgetCtx } from './widgetContext.js';
-    import { locale, ensureCatalog, t } from '@dlabsos/i18n';
+    import { locale, ensureCatalog, t, tSync } from '@dlabsos/i18n';
     import { get } from 'svelte/store';
     import { license } from '../license/client.js';
     import { CORE_PRODUCT_ID, surfacesBlockedByCoreGate } from '../license/restrictedShell.js';
@@ -303,7 +303,7 @@
                 await ensureCatalog(s.slug, get(locale));
                 bundle.mountSurface(s.id, node, ctx);
             } catch (err) {
-                node.textContent = `Widget gagal dimuat: ${err.message}`;
+                node.textContent = tSync('desktop.widgetLoadFailed', { message: err.message });
             }
         })();
 

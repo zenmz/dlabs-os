@@ -68,7 +68,7 @@
                     {#if cmd.hint}<span class="dlabsos-muted">{cmd.hint}</span>{/if}
                 </button>
             {:else}
-                <div class="dlabsos-empty">Tak ada perintah cocok.</div>
+                <div class="dlabsos-empty">{$t('ui.commandPalette.empty')}</div>
             {/each}
         </div>
     </div>

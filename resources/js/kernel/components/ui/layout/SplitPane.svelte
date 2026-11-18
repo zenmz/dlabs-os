@@ -5,6 +5,7 @@
   pertama, 10–90). @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import { createEventDispatcher } from 'svelte';
 
     export let vertical = false;
@@ -45,7 +46,7 @@
 
 <div class="dlabsos-splitpane" class:is-vertical={vertical} bind:this={container}>
     <div class="dlabsos-splitpane-pane" style={vertical ? `height:${size}%` : `width:${size}%`}>
-        <slot name="start"><div style="padding:0.75rem; color:var(--dlabsos-text-muted); font-size:0.75rem">Pane awal</div></slot>
+        <slot name="start"><div style="padding:0.75rem; color:var(--dlabsos-text-muted); font-size:0.75rem">{$tr('ui.split.start')}</div></slot>
     </div>
     <div
         class="dlabsos-splitpane-divider"
@@ -54,7 +55,7 @@
         on:pointerdown={onDown}
     ></div>
     <div class="dlabsos-splitpane-pane" style={vertical ? `height:${100 - size}%` : `width:${100 - size}%`}>
-        <slot name="end"><div style="padding:0.75rem; color:var(--dlabsos-text-muted); font-size:0.75rem">Pane akhir — seret garis di tengah</div></slot>
+        <slot name="end"><div style="padding:0.75rem; color:var(--dlabsos-text-muted); font-size:0.75rem">{$tr('ui.split.end')}</div></slot>
     </div>
 </div>
 

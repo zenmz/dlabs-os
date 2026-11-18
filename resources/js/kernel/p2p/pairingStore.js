@@ -12,6 +12,11 @@ const initialState = {
 const store = writable(initialState);
 let pollTimer = null;
 
+function httpError(err, status, key) {
+    if (err.error) return new Error(err.error);
+    return Object.assign(new Error(key), { key, status });
+}
+
 export const pairingState = {
     subscribe: store.subscribe,
 
@@ -30,7 +35,7 @@ export const pairingState = {
 
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
-                throw new Error(err.error || `HTTP ${res.status}: Gagal membuat sesi pairing.`);
+                throw httpError(err, res.status, 'p2pCa.error.httpCreate');
             }
 
             const data = await res.json();
@@ -139,7 +144,7 @@ export const pairingState = {
 
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
-                throw new Error(err.error || `HTTP ${res.status}: Gagal menyambung pairing.`);
+                throw httpError(err, res.status, 'p2pCa.error.httpJoin');
             }
 
             const data = await res.json();
@@ -166,7 +171,7 @@ export const pairingState = {
 
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
-                throw new Error(err.error || `HTTP ${res.status}: Gagal mengonfirmasi pairing.`);
+                throw httpError(err, res.status, 'p2pCa.error.httpConfirm');
             }
 
             const data = await res.json();

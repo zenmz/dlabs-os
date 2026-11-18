@@ -6,6 +6,7 @@
   emit 'change'. Konten panel via slot default (let:panel). @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import { dndzone } from 'svelte-dnd-action';
     import { createEventDispatcher } from 'svelte';
 
@@ -53,7 +54,7 @@
                         {/if}
                     {/each}
                 {:else}
-                    <div class="dlabsos-docklayout-empty">Seret tab ke sini</div>
+                    <div class="dlabsos-docklayout-empty">{$tr('ui.dock.empty')}</div>
                 {/if}
             </div>
         </div>

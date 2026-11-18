@@ -10,7 +10,7 @@
 -->
 <script>
     import { onMount, onDestroy, tick } from 'svelte';
-    import { t } from '@dlabsos/i18n';
+    import { t, fmt } from '@dlabsos/i18n';
     import { PinInput, Avatar } from '@dlabsos/ui';
     import { background, DEFAULT_PHOTO_URL } from './backgroundStore.js';
     import { pinLength, displayName, unlock, verifyPin } from './lockStore.js';
@@ -29,8 +29,8 @@
     // Jam — diperbarui tiap 30 dtk (cukup untuk tampilan menit).
     let now = new Date();
     let clockTimer;
-    $: timeStr = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
-    $: dateStr = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long' }).format(now);
+    $: timeStr = $fmt.time(now, { timeStyle: undefined, hour: '2-digit', minute: '2-digit', hour12: false });
+    $: dateStr = $fmt.date(now, { weekday: 'long', day: 'numeric', month: 'long' });
 
     async function attempt(value) {
         if (verifying || unlocking) return;

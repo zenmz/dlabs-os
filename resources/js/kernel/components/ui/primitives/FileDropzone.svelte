@@ -4,12 +4,13 @@
   `multiple` diteruskan ke input. @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import { createEventDispatcher } from 'svelte';
     import Upload from '@lucide/svelte/icons/upload';
 
     export let accept = undefined;
     export let multiple = false;
-    export let label = 'Seret berkas ke sini atau klik untuk memilih';
+    export let label = null;
 
     const dispatch = createEventDispatcher();
     let dragging = false;
@@ -35,7 +36,7 @@
     on:drop={onDrop}
 >
     <Upload size={26} strokeWidth={1.5} />
-    <span>{label}</span>
+    <span>{label ?? $tr('ui.dropzone.label')}</span>
     <input
         bind:this={input}
         type="file"

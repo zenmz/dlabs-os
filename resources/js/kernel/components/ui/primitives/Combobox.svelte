@@ -37,7 +37,7 @@
                     {opt.label}
                 </Combobox.Item>
             {:else}
-                <div class="dlabsos-empty">Tak ada hasil.</div>
+                <div class="dlabsos-empty">{$t('ui.combobox.empty')}</div>
             {/each}
         </Combobox.Content>
     </Combobox.Portal>

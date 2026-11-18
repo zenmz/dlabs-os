@@ -5,7 +5,9 @@
   lanjutan (mention, slash-command) masih roadmap. @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import { onMount, onDestroy, createEventDispatcher } from 'svelte';
+    import { get } from 'svelte/store';
     import BoldIcon from '@lucide/svelte/icons/bold';
     import ItalicIcon from '@lucide/svelte/icons/italic';
     import Strikethrough from '@lucide/svelte/icons/strikethrough';
@@ -127,13 +129,13 @@
 
     const run = (fn) => () => fn(editor.chain().focus()).run();
     function setLink() {
-        const url = window.prompt('URL tautan:', active.link ? editor.getAttributes('link').href : 'https://');
+        const url = window.prompt(get(tr)('ui.richText.linkPrompt'), active.link ? editor.getAttributes('link').href : 'https://');
         if (url === null) return;
         if (url === '') editor.chain().focus().unsetLink().run();
         else editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
     }
     function addImage() {
-        const url = window.prompt('URL gambar:', 'https://');
+        const url = window.prompt(get(tr)('ui.richText.imagePrompt'), 'https://');
         if (url) editor.chain().focus().setImage({ src: url }).run();
     }
     const addTable = run((c) => c.insertTable({ rows: 3, cols: 3, withHeaderRow: true }));
@@ -141,16 +143,16 @@
 
 <div class="dlabsos-richtext">
     <div class="dlabsos-richtext-toolbar">
-        <button class="dlabsos-richtext-tbtn" class:is-active={active.bold} type="button" aria-label="Tebal" on:click={run((c) => c.toggleBold())}><BoldIcon size={14} strokeWidth={2.2} /></button>
-        <button class="dlabsos-richtext-tbtn" class:is-active={active.italic} type="button" aria-label="Miring" on:click={run((c) => c.toggleItalic())}><ItalicIcon size={14} strokeWidth={2.2} /></button>
-        <button class="dlabsos-richtext-tbtn" class:is-active={active.strike} type="button" aria-label="Coret" on:click={run((c) => c.toggleStrike())}><Strikethrough size={14} strokeWidth={2.2} /></button>
-        <button class="dlabsos-richtext-tbtn" class:is-active={active.h2} type="button" aria-label="Judul" on:click={run((c) => c.toggleHeading({ level: 2 }))}>H2</button>
-        <button class="dlabsos-richtext-tbtn" class:is-active={active.bullet} type="button" aria-label="Daftar" on:click={run((c) => c.toggleBulletList())}><ListIcon size={14} strokeWidth={2} /></button>
-        <button class="dlabsos-richtext-tbtn" class:is-active={active.ordered} type="button" aria-label="Daftar bernomor" on:click={run((c) => c.toggleOrderedList())}><ListOrdered size={14} strokeWidth={2} /></button>
-        <button class="dlabsos-richtext-tbtn" class:is-active={active.quote} type="button" aria-label="Kutipan" on:click={run((c) => c.toggleBlockquote())}><Quote size={14} strokeWidth={2} /></button>
-        <button class="dlabsos-richtext-tbtn" class:is-active={active.link} type="button" aria-label="Tautan" on:click={setLink}><LinkIcon size={14} strokeWidth={2} /></button>
-        <button class="dlabsos-richtext-tbtn" type="button" aria-label="Gambar" on:click={addImage}><ImageIcon size={14} strokeWidth={2} /></button>
-        <button class="dlabsos-richtext-tbtn" type="button" aria-label="Tabel" on:click={addTable}><TableIcon size={14} strokeWidth={2} /></button>
+        <button class="dlabsos-richtext-tbtn" class:is-active={active.bold} type="button" aria-label={$tr('ui.richText.bold')} on:click={run((c) => c.toggleBold())}><BoldIcon size={14} strokeWidth={2.2} /></button>
+        <button class="dlabsos-richtext-tbtn" class:is-active={active.italic} type="button" aria-label={$tr('ui.richText.italic')} on:click={run((c) => c.toggleItalic())}><ItalicIcon size={14} strokeWidth={2.2} /></button>
+        <button class="dlabsos-richtext-tbtn" class:is-active={active.strike} type="button" aria-label={$tr('ui.richText.strike')} on:click={run((c) => c.toggleStrike())}><Strikethrough size={14} strokeWidth={2.2} /></button>
+        <button class="dlabsos-richtext-tbtn" class:is-active={active.h2} type="button" aria-label={$tr('ui.richText.heading')} on:click={run((c) => c.toggleHeading({ level: 2 }))}>H2</button>
+        <button class="dlabsos-richtext-tbtn" class:is-active={active.bullet} type="button" aria-label={$tr('ui.richText.bullet')} on:click={run((c) => c.toggleBulletList())}><ListIcon size={14} strokeWidth={2} /></button>
+        <button class="dlabsos-richtext-tbtn" class:is-active={active.ordered} type="button" aria-label={$tr('ui.richText.ordered')} on:click={run((c) => c.toggleOrderedList())}><ListOrdered size={14} strokeWidth={2} /></button>
+        <button class="dlabsos-richtext-tbtn" class:is-active={active.quote} type="button" aria-label={$tr('ui.richText.quote')} on:click={run((c) => c.toggleBlockquote())}><Quote size={14} strokeWidth={2} /></button>
+        <button class="dlabsos-richtext-tbtn" class:is-active={active.link} type="button" aria-label={$tr('ui.richText.link')} on:click={setLink}><LinkIcon size={14} strokeWidth={2} /></button>
+        <button class="dlabsos-richtext-tbtn" type="button" aria-label={$tr('ui.richText.image')} on:click={addImage}><ImageIcon size={14} strokeWidth={2} /></button>
+        <button class="dlabsos-richtext-tbtn" type="button" aria-label={$tr('ui.richText.table')} on:click={addTable}><TableIcon size={14} strokeWidth={2} /></button>
     </div>
     <div bind:this={el}></div>
 </div>

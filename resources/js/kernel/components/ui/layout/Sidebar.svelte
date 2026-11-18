@@ -14,6 +14,7 @@
   ditaruh di dalam <aside> yang `overflow-y: auto`, ia ikut menggulung bersama isi.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import { onMount } from 'svelte';
     import { getSidebarWidth, loadSidebarWidths, resetSidebarWidth, saveSidebarWidth } from '../../../lib/sidebarWidth.js';
 
@@ -69,7 +70,7 @@
         class="dlabsos-sidebar-resizer"
         role="separator"
         aria-orientation="vertical"
-        aria-label="Ubah lebar sidebar"
+        aria-label={$tr('ui.sidebar.resize')}
         on:pointerdown={onDown}
         on:dblclick={onReset}
     ></div>

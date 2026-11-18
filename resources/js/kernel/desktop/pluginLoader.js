@@ -4,7 +4,7 @@
 // slug→bundle dibangun dari manifest (di-glob EAGER; manifest kecil dan
 // dibutuhkan sebelum bundle mana pun boleh di-fetch). main.js tetap LAZY:
 // baru benar-benar diambil saat window plugin dibuka.
-import { registerCatalogLoader } from '@dlabsos/i18n';
+import { registerCatalogLoader, tSync } from '@dlabsos/i18n';
 
 const manifestModules = import.meta.glob('../../../../plugins/*/manifest.json', { eager: true });
 const bundleModules = import.meta.glob('../../../../plugins/*/frontend/main.js');
@@ -59,7 +59,7 @@ export function pluginSlugs() {
 export function loadPlugin(slug) {
     const importer = bySlug.get(slug);
     if (!importer) {
-        throw new Error(`Plugin "${slug}" tidak ditemukan di plugins/`);
+        throw new Error(tSync('desktop.pluginNotFound', { slug }));
     }
     return importer();
 }

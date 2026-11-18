@@ -3,6 +3,7 @@
   .dlabsos-stepper (app.css). `bind:value` di-clamp ke [min,max]. @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import Minus from '@lucide/svelte/icons/minus';
     import Plus from '@lucide/svelte/icons/plus';
     import Button from './Button.svelte';
@@ -25,11 +26,11 @@
 </script>
 
 <div class="dlabsos-stepper" class:sm={size === 'sm'} class:lg={size === 'lg'}>
-    <Button iconOnly {size} type="button" {disabled} on:click={() => bump(-1)} aria-label="Kurangi">
+    <Button iconOnly {size} type="button" {disabled} on:click={() => bump(-1)} aria-label={$tr('ui.stepper.decrease')}>
         <Minus size={size === 'sm' ? 12 : size === 'lg' ? 15 : 13} strokeWidth={2} />
     </Button>
     <input type="number" {min} {max} {step} {disabled} value={value} on:input={onInput} />
-    <Button iconOnly {size} type="button" {disabled} on:click={() => bump(1)} aria-label="Tambah">
+    <Button iconOnly {size} type="button" {disabled} on:click={() => bump(1)} aria-label={$tr('ui.stepper.increase')}>
         <Plus size={size === 'sm' ? 12 : size === 'lg' ? 15 : 13} strokeWidth={2} />
     </Button>
 </div>

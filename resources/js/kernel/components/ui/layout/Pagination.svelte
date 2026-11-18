@@ -4,6 +4,7 @@
   'change' dengan nomor halaman baru. @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import { createEventDispatcher } from 'svelte';
     import ChevronLeft from '@lucide/svelte/icons/chevron-left';
     import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -23,11 +24,11 @@
 </script>
 
 <div class="dlabsos-pagination">
-    <Button iconOnly size="sm" type="button" disabled={page <= 1} aria-label="Sebelumnya" on:click={() => go(page - 1)}>
+    <Button iconOnly size="sm" type="button" disabled={page <= 1} aria-label={$tr('ui.pagination.prev')} on:click={() => go(page - 1)}>
         <ChevronLeft size={14} strokeWidth={2} />
     </Button>
     <span class="dlabsos-pagination-info">{page} / {total}</span>
-    <Button iconOnly size="sm" type="button" disabled={page >= total} aria-label="Berikutnya" on:click={() => go(page + 1)}>
+    <Button iconOnly size="sm" type="button" disabled={page >= total} aria-label={$tr('ui.pagination.next')} on:click={() => go(page + 1)}>
         <ChevronRight size={14} strokeWidth={2} />
     </Button>
 </div>

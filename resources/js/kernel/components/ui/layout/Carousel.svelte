@@ -4,6 +4,7 @@
   `slide` (let:slide let:index). Tombol prev/next + dots. @dlabsos/ui.
 -->
 <script>
+    import { t as tr } from '../../../lib/i18n/index.js';
     import emblaCarouselSvelte from 'embla-carousel-svelte';
     import ChevronLeft from '@lucide/svelte/icons/chevron-left';
     import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -46,10 +47,10 @@
         </div>
     </div>
 
-    <button class="dlabsos-carousel-btn is-prev" type="button" aria-label="Sebelumnya" disabled={!canPrev} on:click={() => api?.scrollPrev()}>
+    <button class="dlabsos-carousel-btn is-prev" type="button" aria-label={$tr('ui.carousel.prev')} disabled={!canPrev} on:click={() => api?.scrollPrev()}>
         <ChevronLeft size={16} strokeWidth={2} />
     </button>
-    <button class="dlabsos-carousel-btn is-next" type="button" aria-label="Berikutnya" disabled={!canNext} on:click={() => api?.scrollNext()}>
+    <button class="dlabsos-carousel-btn is-next" type="button" aria-label={$tr('ui.carousel.next')} disabled={!canNext} on:click={() => api?.scrollNext()}>
         <ChevronRight size={16} strokeWidth={2} />
     </button>
 
