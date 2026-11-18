@@ -1,6 +1,7 @@
 <script>
     import { onMount } from 'svelte';
     import { Modal, Button, Badge, Kanban, Calendar } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
     import { taskState, filteredTasks } from './taskStore.js';
     import { agentState } from '../p2p/agentStore.js';
     import { workflowState } from './workflowStore.js';
@@ -69,17 +70,17 @@
     $: kanbanColumns = [
         {
             id: 'todo',
-            title: 'To Do',
+            title: $t('tasks.status.todo'),
             items: ($taskState.tasks || []).filter((t) => t.status === 'todo'),
         },
         {
             id: 'in_progress',
-            title: 'Sedang Dikerjakan',
+            title: $t('tasks.status.inProgress'),
             items: ($taskState.tasks || []).filter((t) => t.status === 'in_progress'),
         },
         {
             id: 'done',
-            title: 'Selesai',
+            title: $t('tasks.status.done'),
             items: ($taskState.tasks || []).filter((t) => t.status === 'done'),
         },
     ];
@@ -111,17 +112,17 @@
     }
 </script>
 
-<Modal bare shadow={false} draggable={false} label="Pengelola Tugas & Agenda" on:backdrop={onClose}>
+<Modal bare shadow={false} draggable={false} label={$t('tasks.modalLabel')} on:backdrop={onClose}>
     <div class="tasks-panel">
         <header class="tasks-header">
             <div class="tasks-header-left">
-                <h2>Tugas & Agenda</h2>
+                <h2>{$t('tasks.title')}</h2>
                 <div class="tasks-stats">
-                    <span class="stat-pill">Total: {$taskState.summary.total}</span>
-                    <span class="stat-pill stat-todo">Todo: {$taskState.summary.todo}</span>
-                    <span class="stat-pill stat-done">Selesai: {$taskState.summary.done}</span>
-                    <span class="stat-pill stat-p2p" title="Sinkronisasi P2P CRDT aktif">
-                        🌐 Sync: {$taskState.activeBoardTopic}
+                    <span class="stat-pill">{$t('tasks.stat.total', { count: $taskState.summary.total })}</span>
+                    <span class="stat-pill stat-todo">{$t('tasks.stat.todo', { count: $taskState.summary.todo })}</span>
+                    <span class="stat-pill stat-done">{$t('tasks.stat.done', { count: $taskState.summary.done })}</span>
+                    <span class="stat-pill stat-p2p" title={$t('tasks.stat.syncTitle')}>
+                        🌐 {$t('tasks.stat.sync', { topic: $taskState.activeBoardTopic })}
                     </span>
                 </div>
             </div>
@@ -134,7 +135,7 @@
                         class:is-active={$taskState.activeView === 'list'}
                         on:click={() => taskState.setView('list')}
                     >
-                        Daftar
+                        {$t('tasks.view.list')}
                     </button>
                     <button
                         type="button"
@@ -142,7 +143,7 @@
                         class:is-active={$taskState.activeView === 'kanban'}
                         on:click={() => taskState.setView('kanban')}
                     >
-                        Kanban
+                        {$t('tasks.view.kanban')}
                     </button>
                     <button
                         type="button"
@@ -150,24 +151,24 @@
                         class:is-active={$taskState.activeView === 'calendar'}
                         on:click={() => taskState.setView('calendar')}
                     >
-                        Kalender
+                        {$t('tasks.view.calendar')}
                     </button>
                 </div>
                 <button
                     type="button"
                     class="btn-workflow-trigger"
-                    title="Buka panel alur kerja multi-agen"
+                    title={$t('tasks.workflowOpen')}
                     on:click={() => workflowState.openWorkflow(null)}
                 >
-                    ⚡ Alur Agen
+                    ⚡ {$t('tasks.workflowButton')}
                 </button>
                 <button
                     type="button"
                     class="btn-audit-trigger"
-                    title="Buka riwayat jejak audit aktivitas"
+                    title={$t('tasks.auditOpen')}
                     on:click={() => activityState.openModal({ entity_type: 'task' })}
                 >
-                    ⏱️ Audit
+                    ⏱️ {$t('tasks.auditButton')}
                 </button>
                 <Button variant="ghost" size="sm" on:click={onClose}>✕</Button>
             </div>
@@ -178,18 +179,18 @@
             <input
                 type="text"
                 class="quick-input"
-                placeholder="Tambah tugas baru (tekan Enter)..."
+                placeholder={$t('tasks.quickAdd.placeholder')}
                 bind:value={newTitle}
                 on:keydown={handleKeyDown}
             />
             <select class="quick-select" bind:value={newPriority}>
-                <option value="low">Rendah</option>
-                <option value="medium">Sedang</option>
-                <option value="high">Tinggi</option>
-                <option value="urgent">Mendesak</option>
+                <option value="low">{$t('tasks.priority.low')}</option>
+                <option value="medium">{$t('tasks.priority.medium')}</option>
+                <option value="high">{$t('tasks.priority.high')}</option>
+                <option value="urgent">{$t('tasks.priority.urgent')}</option>
             </select>
             <input type="date" class="quick-date" bind:value={newDueDate} />
-            <Button size="sm" variant="primary" on:click={handleAdd}>+ Tambah</Button>
+            <Button size="sm" variant="primary" on:click={handleAdd}>{$t('tasks.quickAdd.add')}</Button>
         </div>
 
         {#if $taskState.error}
@@ -206,7 +207,7 @@
                             class:is-active={$taskState.filter === 'all'}
                             on:click={() => taskState.setFilter('all')}
                         >
-                            Semua
+                            {$t('tasks.filter.all')}
                         </button>
                         <button
                             type="button"
@@ -214,7 +215,7 @@
                             class:is-active={$taskState.filter === 'todo'}
                             on:click={() => taskState.setFilter('todo')}
                         >
-                            To Do
+                            {$t('tasks.status.todo')}
                         </button>
                         <button
                             type="button"
@@ -222,7 +223,7 @@
                             class:is-active={$taskState.filter === 'in_progress'}
                             on:click={() => taskState.setFilter('in_progress')}
                         >
-                            Sedang Dikerjakan
+                            {$t('tasks.status.inProgress')}
                         </button>
                         <button
                             type="button"
@@ -230,7 +231,7 @@
                             class:is-active={$taskState.filter === 'done'}
                             on:click={() => taskState.setFilter('done')}
                         >
-                            Selesai
+                            {$t('tasks.status.done')}
                         </button>
                     </div>
                 </div>
@@ -238,7 +239,7 @@
                 <div class="tasks-list">
                     {#if !$filteredTasks.length}
                         <div class="tasks-empty">
-                            {$taskState.loading ? 'Memuat daftar tugas...' : 'Tidak ada tugas pada filter ini.'}
+                            {$taskState.loading ? $t('tasks.loading') : $t('tasks.empty')}
                         </div>
                     {:else}
                         {#each $filteredTasks as task (task.id)}
@@ -265,19 +266,19 @@
                                             <span class="ai-badge">🤖 AI</span>
                                         {/if}
                                         {#if task.metadata?.p2p_provenance}
-                                            <span class="p2p-badge p2p-provenance" title={`Origin: ${task.metadata.p2p_provenance.origin_agent_name}`}>
+                                            <span class="p2p-badge p2p-provenance" title={$t('tasks.origin', { name: task.metadata.p2p_provenance.origin_agent_name })}>
                                                 🌐 {task.metadata.p2p_provenance.origin_agent_name}
                                             </span>
                                         {/if}
                                         {#if task.metadata?.p2p_delegated}
-                                            <span class="p2p-badge p2p-delegated" title={`Status: ${task.metadata.p2p_delegated.status}`}>
+                                            <span class="p2p-badge p2p-delegated" title={$t('tasks.delegatedStatus', { status: task.metadata.p2p_delegated.status })}>
                                                 📤 {task.metadata.p2p_delegated.recipient_name}
                                             </span>
                                         {/if}
                                         {#if task.workflow_id || task.metadata?.p2p_provenance?.workflow || task.metadata?.p2p_delegated?.workflow}
                                             <span
                                                 class="workflow-badge"
-                                                title="Terhubung alur kerja multi-agen"
+                                                title={$t('tasks.workflowLinked')}
                                                 on:click|stopPropagation={() => {
                                                     const wfUuid = task.metadata?.p2p_provenance?.workflow?.workflow_uuid
                                                         || task.metadata?.p2p_delegated?.workflow?.workflow_uuid;
@@ -293,7 +294,7 @@
                                     <button
                                         type="button"
                                         class="task-delegate-btn"
-                                        title="Delegasikan ke Peer P2P"
+                                        title={$t('tasks.delegateToPeer')}
                                         on:click={() => openDelegate(task)}
                                     >
                                         🌐
@@ -301,7 +302,7 @@
                                     <button
                                         type="button"
                                         class="task-del-btn"
-                                        aria-label="Hapus tugas"
+                                        aria-label={$t('tasks.delete')}
                                         on:click={() => taskState.remove(task.id)}
                                     >
                                         ✕
@@ -324,15 +325,15 @@
                                     <span class="due-text">{item.due_date.slice(5, 10)}</span>
                                 {/if}
                                 {#if item.metadata?.p2p_provenance}
-                                    <span class="p2p-badge-mini" title={`From: ${item.metadata.p2p_provenance.origin_agent_name}`}>🌐 In</span>
+                                    <span class="p2p-badge-mini" title={$t('tasks.from', { name: item.metadata.p2p_provenance.origin_agent_name })}>🌐 {$t('tasks.in')}</span>
                                 {/if}
                                 {#if item.metadata?.p2p_delegated}
-                                    <span class="p2p-badge-mini" title={`To: ${item.metadata.p2p_delegated.recipient_name}`}>📤 Out</span>
+                                    <span class="p2p-badge-mini" title={$t('tasks.to', { name: item.metadata.p2p_delegated.recipient_name })}>📤 {$t('tasks.out')}</span>
                                 {/if}
                                 {#if item.workflow_id || item.metadata?.p2p_provenance?.workflow || item.metadata?.p2p_delegated?.workflow}
                                     <span
                                         class="workflow-badge-mini"
-                                        title="Buka alur kerja multi-agen"
+                                        title={$t('tasks.workflowOpenOne')}
                                         on:click|stopPropagation={() => {
                                             const wfUuid = item.metadata?.p2p_provenance?.workflow?.workflow_uuid
                                                 || item.metadata?.p2p_delegated?.workflow?.workflow_uuid;
@@ -357,23 +358,23 @@
             <div class="delegate-backdrop" on:click={closeDelegate}>
                 <div class="delegate-dialog" on:click|stopPropagation>
                     <div class="delegate-header">
-                        <h3>Delegasi P2P</h3>
+                        <h3>{$t('tasks.delegate.title')}</h3>
                         <button type="button" class="delegate-close" on:click={closeDelegate}>✕</button>
                     </div>
-                    <p class="delegate-task-title">Tugas: <strong>{delegatingTask.title}</strong></p>
+                    <p class="delegate-task-title">{$t('tasks.delegate.taskLabel')} <strong>{delegatingTask.title}</strong></p>
 
                     <div class="delegate-field">
-                        <label for="peer-select" class="delegate-label">Pilih Rekan / Agen Peer:</label>
+                        <label for="peer-select" class="delegate-label">{$t('tasks.delegate.peerLabel')}</label>
                         {#if $agentState.loading}
-                            <div class="delegate-hint">Memuat daftar kontak peer...</div>
+                            <div class="delegate-hint">{$t('tasks.delegate.loadingPeers')}</div>
                         {:else if !$agentState.peerAgents.length}
-                            <div class="delegate-hint delegate-warn">Belum ada kontak peer P2P yang terdaftar di jaringan.</div>
+                            <div class="delegate-hint delegate-warn">{$t('tasks.delegate.noPeers')}</div>
                         {:else}
                             <select id="peer-select" bind:value={selectedPeer} class="delegate-select">
-                                <option value="">-- Pilih Rekan Peer --</option>
+                                <option value="">{$t('tasks.delegate.peerPlaceholder')}</option>
                                 {#each $agentState.peerAgents as agent}
                                     <option value={agent.endpoint_id}>
-                                        {agent.peer_name} ({agent.role || 'agent'}) {agent.online ? '🟢' : '⚪'}
+                                        {agent.peer_name} ({agent.role || $t('tasks.delegate.defaultRole')}) {agent.online ? '🟢' : '⚪'}
                                     </option>
                                 {/each}
                             </select>
@@ -381,25 +382,25 @@
                     </div>
 
                     <div class="delegate-field">
-                        <label for="delegate-instr" class="delegate-label">Instruksi Handover (Opsional):</label>
+                        <label for="delegate-instr" class="delegate-label">{$t('tasks.delegate.instructionsLabel')}</label>
                         <textarea
                             id="delegate-instr"
                             bind:value={instructions}
-                            placeholder="Konteks atau instruksi pengerjaan untuk agen di node penerima..."
+                            placeholder={$t('tasks.delegate.instructionsPlaceholder')}
                             rows="3"
                             class="delegate-textarea"
                         ></textarea>
                     </div>
 
                     <div class="delegate-actions">
-                        <Button variant="neutral" size="sm" on:click={closeDelegate}>Batal</Button>
+                        <Button variant="neutral" size="sm" on:click={closeDelegate}>{$t('dialog.cancel')}</Button>
                         <Button
                             variant="primary"
                             size="sm"
                             disabled={!selectedPeer || delegating}
                             on:click={submitDelegate}
                         >
-                            {delegating ? 'Mengirim...' : 'Kirim Handover'}
+                            {delegating ? $t('tasks.delegate.sending') : $t('tasks.delegate.send')}
                         </Button>
                     </div>
                 </div>

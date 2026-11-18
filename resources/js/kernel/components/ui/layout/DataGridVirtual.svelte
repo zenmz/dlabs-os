@@ -3,46 +3,54 @@
   baris tanpa lag. Komposisi header sortable + body @tanstack/svelte-virtual (div-
   grid, bukan <table>, supaya baris bisa diposisikan absolut). columns = { key,
   label, sortable?, align?, width? (CSS track) }; rows = objek. Slot `cell`
-  (let:row let:column). Untuk data kecil pakai <DataGrid> (Table). @dlabsos/ui.
+  (let:row let:column); `rowKey` (string | fn), `rowClass(row, i)`. Untuk data kecil pakai <DataGrid> (Table). @dlabsos/ui.
 -->
 <script>
     import { createVirtualizer } from '@tanstack/svelte-virtual';
+    import { trackedClass } from '../../../lib/trackedClass.svelte.js';
     import ChevronUp from '@lucide/svelte/icons/chevron-up';
     import ChevronDown from '@lucide/svelte/icons/chevron-down';
+    import { sortRows } from '../../../lib/sortRows.js';
 
     export let columns = [];
     export let rows = [];
     export let rowHeight = 34; // px
     export let height = '20rem';
 
+    export let rowKey = null;
+    export let rowClass = null;
+
     let sortKey = null;
-    let sortDir = 1;
+    let sortDir = null;
     let viewport;
 
     function toggleSort(c) {
         if (!c.sortable) return;
         if (sortKey === c.key) {
-            if (sortDir === 1) sortDir = -1;
-            else sortKey = null;
+            if (sortDir === 'asc') sortDir = 'desc';
+            else { sortKey = null; sortDir = null; }
         } else {
             sortKey = c.key;
-            sortDir = 1;
+            sortDir = 'asc';
         }
     }
 
     $: sorted = sortKey
-        ? [...rows].sort((a, b) => {
-              const av = a[sortKey], bv = b[sortKey];
-              if (av === bv) return 0;
-              return (av > bv ? 1 : -1) * sortDir;
-          })
+        ? sortRows(rows, { key: sortKey, dir: sortDir, column: columns.find((c) => c.key === sortKey) })
         : rows;
+
+    $: keyOf = (row, i) => {
+        if (rowKey == null) return i;
+        return typeof rowKey === 'function' ? rowKey(row, i) : row[rowKey];
+    };
+
 
     $: template = columns.map((c) => c.width ?? '1fr').join(' ');
     $: virtualizer = createVirtualizer({
         count: sorted.length,
         getScrollElement: () => viewport,
         estimateSize: () => rowHeight,
+        getItemKey: (i) => keyOf(sorted[i], i),
         overscan: 8,
     });
 </script>
@@ -53,7 +61,7 @@
             <button class="dlabsos-dgv-th" class:is-sortable={col.sortable} style={col.align === 'right' ? 'justify-content:flex-end' : ''} on:click={() => toggleSort(col)}>
                 {col.label ?? col.key}
                 {#if col.sortable && sortKey === col.key}
-                    {#if sortDir === 1}<ChevronUp size={12} strokeWidth={2.2} />{:else}<ChevronDown size={12} strokeWidth={2.2} />{/if}
+                    {#if sortDir === 'asc'}<ChevronUp size={12} strokeWidth={2.2} />{:else}<ChevronDown size={12} strokeWidth={2.2} />{/if}
                 {/if}
             </button>
         {/each}
@@ -61,7 +69,7 @@
     <div class="dlabsos-vlist" bind:this={viewport} style="height:{height}; border:none; border-radius:0">
         <div class="dlabsos-vlist-inner" style="height:{$virtualizer.getTotalSize()}px">
             {#each $virtualizer.getVirtualItems() as vr (vr.key)}
-                <div class="dlabsos-vlist-row dlabsos-dgv-row" style="transform:translateY({vr.start}px); height:{vr.size}px; grid-template-columns:{template}">
+                <div class="dlabsos-vlist-row dlabsos-dgv-row" use:trackedClass={{ fn: rowClass, args: [sorted[vr.index], vr.index] }} style="transform:translateY({vr.start}px); height:{vr.size}px; grid-template-columns:{template}">
                     {#each columns as col}
                         <div class="dlabsos-dgv-cell" style={col.align ? `text-align:${col.align}` : ''}>
                             <slot name="cell" row={sorted[vr.index]} column={col}>{sorted[vr.index][col.key]}</slot>

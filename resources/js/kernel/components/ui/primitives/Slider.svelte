@@ -24,6 +24,7 @@
 />
 
 <style>
+    @layer dlabsos.components {
     /* accent-color brand & cursor sudah dari baseline native :where(input[type=range]);
        komponen hanya menambah lebar penuh. */
     input {
@@ -32,5 +33,6 @@
     input:disabled {
         opacity: 0.5;
         cursor: not-allowed;
+    }
     }
 </style>

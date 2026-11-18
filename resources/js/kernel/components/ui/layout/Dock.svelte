@@ -15,6 +15,7 @@
 <script>
     import { createEventDispatcher } from 'svelte';
     import X from '@lucide/svelte/icons/x';
+    import { t } from '../../../lib/i18n/index.js';
 
     export let items = [];
     export let active = null;
@@ -39,7 +40,7 @@
                 <button
                     class="dlabsos-dock-x"
                     type="button"
-                    aria-label="Hapus {item.label}"
+                    aria-label={$t('ui.dock.remove', { label: item.label })}
                     on:click={() => dispatch('remove', item.key)}
                 >
                     <X size={11} strokeWidth={2.2} />

@@ -1,13 +1,15 @@
 <script>
+    import { t } from '@dlabsos/i18n';
+
     export let workflow = null;
 
-    function roleLabel(role) {
+    function roleLabel(role, tr) {
         switch (role) {
-            case 'architect': return 'Arsitek Sistem';
-            case 'backend': return 'Backend Dev';
-            case 'frontend': return 'Frontend Dev';
-            case 'qa': return 'QA & Pengujian';
-            default: return role || 'Pelaksana';
+            case 'architect': return tr('workflow.role.architect');
+            case 'backend': return tr('workflow.role.backend');
+            case 'frontend': return tr('workflow.role.frontend');
+            case 'qa': return tr('workflow.role.qa');
+            default: return role || tr('workflow.role.default');
         }
     }
 
@@ -41,11 +43,11 @@
 
                     <div class="step-meta">
                         <span class="role-pill {roleBadgeColor(step.role)}">
-                            {roleLabel(step.role)}
+                            {roleLabel(step.role, $t)}
                         </span>
                         <span class="step-title" title={step.title}>{step.title}</span>
                         <span class="step-status">
-                            {step.status === 'completed' ? 'Selesai' : (idx === workflow.current_step_index ? 'Sedang Dikerjakan' : 'Menunggu')}
+                            {step.status === 'completed' ? $t('tasks.status.done') : (idx === workflow.current_step_index ? $t('tasks.status.inProgress') : $t('workflow.step.waiting'))}
                         </span>
                     </div>
 
@@ -59,10 +61,10 @@
         {#if workflow.current_step}
             <div class="active-step-card">
                 <div class="card-header">
-                    <span class="active-label">Langkah Aktif:</span>
+                    <span class="active-label">{$t('workflow.step.active')}</span>
                     <strong>{workflow.current_step.title}</strong>
                     <span class="role-badge {roleBadgeColor(workflow.current_step.role)}">
-                        {roleLabel(workflow.current_step.role)}
+                        {roleLabel(workflow.current_step.role, $t)}
                     </span>
                 </div>
                 {#if workflow.current_step.instructions}
@@ -70,7 +72,7 @@
                 {/if}
                 {#if workflow.current_step.assignee_peer_id}
                     <div class="assignee-info">
-                        <span class="label">Assignee Peer:</span>
+                        <span class="label">{$t('workflow.step.assignee')}</span>
                         <code>{workflow.current_step.assignee_peer_id.slice(0, 16)}...</code>
                     </div>
                 {/if}
@@ -79,12 +81,12 @@
 
         {#if workflow.context && workflow.context.step_outputs && Object.keys(workflow.context.step_outputs).length > 0}
             <div class="context-outputs">
-                <h4 class="context-title">Riwayat Output Langkah:</h4>
+                <h4 class="context-title">{$t('workflow.step.outputs')}</h4>
                 <div class="output-list">
                     {#each Object.entries(workflow.context.step_outputs) as [stepId, output]}
                         <div class="output-item">
                             <div class="output-head">
-                                <span class="role-tag {roleBadgeColor(output.role)}">{roleLabel(output.role)}</span>
+                                <span class="role-tag {roleBadgeColor(output.role)}">{roleLabel(output.role, $t)}</span>
                                 <span class="output-title">{output.title}</span>
                             </div>
                             {#if output.result && output.result.summary}
@@ -92,7 +94,7 @@
                             {/if}
                             {#if output.result && output.result.artifacts && output.result.artifacts.length > 0}
                                 <div class="output-artifacts">
-                                    <span class="art-label">Artefak:</span>
+                                    <span class="art-label">{$t('workflow.step.artifacts')}</span>
                                     {#each output.result.artifacts as art}
                                         <code class="art-badge">{art}</code>
                                     {/each}

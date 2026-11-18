@@ -26,7 +26,7 @@ function push(entry) {
  * Resolve `true` kalau user konfirmasi, `false` kalau batal/backdrop/window ditutup.
  */
 export function confirmFor(windowId) {
-    return ({ message, confirmWord = null, confirmLabel = 'Konfirmasi', dismissible = true }) =>
+    return ({ message, confirmWord = null, confirmLabel = null, dismissible = true }) =>
         push({ windowId, kind: 'confirm', message, confirmWord, confirmLabel, dismissible });
 }
 
@@ -57,8 +57,8 @@ export function confirmFor(windowId) {
  * (default `undefined` kalau ditutup lewat backdrop/window closed).
  */
 export function openDialogFor(windowId) {
-    return ({ title = null, component, props = {}, actions = null, width, wide = false, chrome = true, dismissible = true }) =>
-        push({ windowId, kind: 'custom', title, component, props, actions, width, wide, chrome, dismissible });
+    return ({ title = null, component, props = {}, actions = null, width, size = null, wide = false, chrome = true, dismissible = true }) =>
+        push({ windowId, kind: 'custom', title, component, props, actions, width, size, wide, chrome, dismissible });
 }
 
 /** Dipanggil Window.svelte di onDestroy — bersihkan dialog "hantu" milik window yang ditutup. */

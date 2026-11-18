@@ -1,5 +1,6 @@
 <script>
     import { Menu } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
     import { placeAtPoint } from '../lib/placement.js';
 
     export let x = 0;
@@ -19,15 +20,15 @@
 
     // Backdrop menangkap klik-luar → tutup; onSelect tiap item jalankan aksi lalu tutup.
     $: items = [
-        { label: 'Applications…', onSelect: () => { onOpenLaunchpad(); onClose(); } },
-        { label: 'Tugas & Agenda…', onSelect: () => { onOpenTasks(); onClose(); } },
-        { label: 'Kepercayaan P2P & CA…', onSelect: () => { onOpenP2pCa(); onClose(); } },
-        { label: 'Status Sistem & Daemon…', onSelect: () => { onOpenSystemHealth(); onClose(); } },
-        { label: 'Ubah Background…', onSelect: () => { onChangeBackground(); onClose(); } },
-        { label: 'Ubah Tema…', onSelect: () => { onChangeTheme(); onClose(); } },
-        { label: 'Rapikan Ikon', onSelect: () => { onArrangeIcons(); onClose(); } },
-        ...(onLock ? [{ label: 'Kunci', onSelect: () => { onLock(); onClose(); } }] : []),
-        { label: 'Pengaturan PIN…', onSelect: () => { onLockSettings(); onClose(); } },
+        { label: $t('desktopMenu.applications'), onSelect: () => { onOpenLaunchpad(); onClose(); } },
+        { label: $t('desktopMenu.tasks'), onSelect: () => { onOpenTasks(); onClose(); } },
+        { label: $t('desktopMenu.p2pCa'), onSelect: () => { onOpenP2pCa(); onClose(); } },
+        { label: $t('desktopMenu.systemHealth'), onSelect: () => { onOpenSystemHealth(); onClose(); } },
+        { label: $t('desktopMenu.background'), onSelect: () => { onChangeBackground(); onClose(); } },
+        { label: $t('desktopMenu.theme'), onSelect: () => { onChangeTheme(); onClose(); } },
+        { label: $t('desktopMenu.arrangeIcons'), onSelect: () => { onArrangeIcons(); onClose(); } },
+        ...(onLock ? [{ label: $t('desktopMenu.lock'), onSelect: () => { onLock(); onClose(); } }] : []),
+        { label: $t('desktopMenu.pinSettings'), onSelect: () => { onLockSettings(); onClose(); } },
     ];
 
     // Penempatan tepi layar. Menu dirender dulu di titik klik untuk DIUKUR

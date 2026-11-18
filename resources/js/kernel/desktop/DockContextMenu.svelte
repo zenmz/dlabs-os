@@ -11,6 +11,7 @@
 -->
 <script>
     import { ContextMenu } from 'bits-ui';
+    import { t } from '@dlabsos/i18n';
     import Check from '@lucide/svelte/icons/check';
     import SquarePlus from '@lucide/svelte/icons/square-plus';
     import MonitorDown from '@lucide/svelte/icons/monitor-down';
@@ -102,17 +103,17 @@
                     <ContextMenu.Separator class="dockmenu-sep" />
                     <ContextMenu.Item class="dockmenu-item" onSelect={openNewInstance}>
                         <SquarePlus size={14} strokeWidth={1.8} />
-                        <span>Buka Jendela Baru</span>
+                        <span>{$t('dockMenu.newWindow')}</span>
                     </ContextMenu.Item>
                     <ContextMenu.Separator class="dockmenu-sep" />
                     <ContextMenu.Item class="dockmenu-item" onSelect={() => focusAllWindowsForApp(app.slug)}>
-                        Tampilkan Semua Jendela
+                        {$t('dockMenu.showAll')}
                     </ContextMenu.Item>
                     <ContextMenu.Item class="dockmenu-item" onSelect={() => hideAllWindowsForApp(app.slug)}>
-                        Sembunyikan
+                        {$t('dockMenu.hide')}
                     </ContextMenu.Item>
                     <ContextMenu.Item class="dockmenu-item is-danger" onSelect={() => closeAllWindowsForApp(app.slug)}>
-                        Keluar
+                        {$t('dockMenu.quit')}
                     </ContextMenu.Item>
                     {#if onAddToDesktop || onRemoveFromDock}
                         <ContextMenu.Separator class="dockmenu-sep" />
@@ -120,13 +121,13 @@
                     {#if onAddToDesktop}
                         <ContextMenu.Item class="dockmenu-item" onSelect={() => onAddToDesktop(app)}>
                             <MonitorDown size={14} strokeWidth={1.8} />
-                            <span>Buat Pintasan di Desktop</span>
+                            <span>{$t('launchpad.menu.addToDesktop')}</span>
                         </ContextMenu.Item>
                     {/if}
                     {#if onRemoveFromDock}
                         <ContextMenu.Item class="dockmenu-item" onSelect={() => onRemoveFromDock(app)}>
                             <PinOff size={14} strokeWidth={1.8} />
-                            <span>Cabut dari Dock</span>
+                            <span>{$t('launchpad.menu.unpinDock')}</span>
                         </ContextMenu.Item>
                     {/if}
                 </div>

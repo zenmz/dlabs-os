@@ -1,39 +1,73 @@
 <!--
   DataGrid — Table tingkat lanjut: header sortable + sticky + kolom resizable.
   Membungkus atom .dlabsos-datagrid*. columns = { key, label, sortable?, align?,
-  width? }. rows = objek. Slot `cell` (let:row let:column) untuk render kustom.
-  Sort di-handle internal (klik header → asc/desc/none). Untuk data besar,
-  virtualisasi masih di roadmap. @dlabsos/ui.
+  width?, title?, cellClass?(row), sortValue?(row), compare?(a, b) }. rows = objek.
+  Slot `cell` (let:row let:column) untuk render kustom; slot `empty` (baris colspan) &
+  `row` (let:row let:index, ganti seluruh <tr>). Sort internal (klik/Enter di header →
+  asc/desc/none), bisa di-bind lewat `sortKey`/`sortDir` ('asc'|'desc'|null) + event `sortchange`;
+  `nullsLast` menaruh kosong di bawah, `tieBreak(a, b)` memutus nilai sama. Props baris & event
+  rowclick/rowdblclick sama dengan Table. Untuk data besar pakai DataGridVirtual. @dlabsos/ui.
 -->
 <script>
+    import { createEventDispatcher } from 'svelte';
+    import { trackedClass } from '../../../lib/trackedClass.svelte.js';
     import ChevronUp from '@lucide/svelte/icons/chevron-up';
     import ChevronDown from '@lucide/svelte/icons/chevron-down';
+    import { sortRows } from '../../../lib/sortRows.js';
+    import { fromControl, columnStyle } from '../../../lib/rowInteraction.js';
 
     export let columns = [];
     export let rows = [];
+    export let sortKey = null;
+    export let sortDir = null;
+    export let nullsLast = true;
+    export let tieBreak = null;
+    export let rowKey = null;
+    export let rowClass = null;
+    export let interactiveRows = false;
 
-    let sortKey = null;
-    let sortDir = 1; // 1 asc, -1 desc
+    const dispatch = createEventDispatcher();
     let widths = {};
 
     function toggleSort(col) {
         if (!col.sortable) return;
         if (sortKey === col.key) {
-            if (sortDir === 1) sortDir = -1;
-            else { sortKey = null; } // siklus: asc → desc → none
+            if (sortDir === 'asc') sortDir = 'desc';
+            else { sortKey = null; sortDir = null; } // siklus: asc → desc → none
         } else {
             sortKey = col.key;
-            sortDir = 1;
+            sortDir = 'asc';
         }
+        dispatch('sortchange', { key: sortKey, dir: sortDir });
+    }
+
+    // sortKey/sortDir lewat argumen: panggilan fungsi di template legacy tidak melacak variabel yang dibaca di dalamnya.
+    function ariaSort(col, key, dir) {
+        if (!col.sortable) return null;
+        if (key !== col.key || !dir) return 'none';
+        return dir === 'asc' ? 'ascending' : 'descending';
     }
 
     $: sorted = sortKey
-        ? [...rows].sort((a, b) => {
-              const av = a[sortKey], bv = b[sortKey];
-              if (av === bv) return 0;
-              return (av > bv ? 1 : -1) * sortDir;
-          })
+        ? sortRows(rows, { key: sortKey, dir: sortDir, column: columns.find((c) => c.key === sortKey), nullsLast, tieBreak })
         : rows;
+
+    $: keyOf = (row, i) => {
+        if (rowKey == null) return i;
+        return typeof rowKey === 'function' ? rowKey(row, i) : row[rowKey];
+    };
+
+    function emit(name, e, row, index) {
+        if (fromControl(e, e.currentTarget)) return;
+        dispatch(name, { row, index, event: e });
+    }
+
+    function onKeydown(e, row, index) {
+        if (!interactiveRows || e.target !== e.currentTarget) return;
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        dispatch('rowclick', { row, index, event: e });
+    }
 
     function startResize(e, key) {
         e.stopPropagation();
@@ -60,32 +94,58 @@
                 {#each columns as col}
                     <th
                         class:is-sortable={col.sortable}
-                        style={widths[col.key] ? `width:${widths[col.key]}px` : ''}
+                        style={columnStyle({ width: col.width }, widths[col.key])}
+                        title={col.title ?? null}
+                        aria-sort={ariaSort(col, sortKey, sortDir)}
                         on:click={() => toggleSort(col)}
                     >
                         <span class="dlabsos-datagrid-th" style={col.align ? `text-align:${col.align}` : ''}>
-                            {col.label ?? col.key}
-                            {#if col.sortable && sortKey === col.key}
+                            {#if col.sortable}
+                                <button type="button" class="dlabsos-datagrid-sortbtn">{col.label ?? col.key}</button>
+                            {:else}
+                                {col.label ?? col.key}
+                            {/if}
+                            {#if col.sortable && sortKey === col.key && sortDir}
                                 <span class="dlabsos-datagrid-sort">
-                                    {#if sortDir === 1}<ChevronUp size={12} strokeWidth={2.2} />{:else}<ChevronDown size={12} strokeWidth={2.2} />{/if}
+                                    {#if sortDir === 'asc'}<ChevronUp size={12} strokeWidth={2.2} />{:else}<ChevronDown size={12} strokeWidth={2.2} />{/if}
                                 </span>
                             {/if}
-                            <span class="dlabsos-datagrid-resizer" on:pointerdown={(e) => startResize(e, col.key)}></span>
+                            <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-noninteractive-element-interactions -->
+                            <span
+                                class="dlabsos-datagrid-resizer"
+                                role="separator"
+                                aria-orientation="vertical"
+                                on:pointerdown={(e) => startResize(e, col.key)}
+                                on:click|stopPropagation
+                            ></span>
                         </span>
                     </th>
                 {/each}
             </tr>
         </thead>
         <tbody>
-            {#each sorted as row}
-                <tr>
-                    {#each columns as col}
-                        <td style={col.align ? `text-align:${col.align}` : ''}>
-                            <slot name="cell" {row} column={col}>{row[col.key]}</slot>
-                        </td>
-                    {/each}
-                </tr>
+            {#each sorted as row, index (keyOf(row, index))}
+                {#if $$slots.row}
+                    <slot name="row" {row} {index} />
+                {:else}
+                    <tr
+                        use:trackedClass={{ fn: rowClass, args: [row, index] }}
+                        tabindex={interactiveRows ? 0 : null}
+                        on:click={(e) => emit('rowclick', e, row, index)}
+                        on:dblclick={(e) => emit('rowdblclick', e, row, index)}
+                        on:keydown={(e) => onKeydown(e, row, index)}
+                    >
+                        {#each columns as col}
+                            <td use:trackedClass={{ fn: col.cellClass, args: [row] }} style={col.align ? `text-align:${col.align}` : ''}>
+                                <slot name="cell" {row} column={col}>{row[col.key]}</slot>
+                            </td>
+                        {/each}
+                    </tr>
+                {/if}
             {/each}
+            {#if !sorted.length && $$slots.empty}
+                <tr><td colspan={columns.length}><slot name="empty" /></td></tr>
+            {/if}
         </tbody>
     </table>
 </div>
@@ -129,6 +189,12 @@
         }
         .dlabsos-datagrid th.is-sortable { cursor: pointer; }
         .dlabsos-datagrid th.is-sortable:hover { color: var(--dlabsos-text); }
+        .dlabsos-datagrid-sortbtn {
+            all: unset;
+            cursor: pointer;
+            border-radius: var(--dlabsos-radius-sm);
+        }
+        .dlabsos-datagrid-sortbtn:focus-visible { outline: 2px solid rgb(var(--dlabsos-blue-rgb) / 0.6); outline-offset: 2px; }
         .dlabsos-datagrid-sort { display: inline-flex; vertical-align: middle; margin-left: 0.2rem; opacity: 0.7; }
         .dlabsos-datagrid td {
             padding: var(--dlabsos-space-2) var(--dlabsos-space-3);

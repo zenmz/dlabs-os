@@ -4,10 +4,11 @@
 -->
 <script>
     import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+    import { t } from '../../../lib/i18n/index.js';
 
     export let size = 14;
 </script>
 
-<span class="dlabsos-spin" role="status" aria-label="Memuat">
+<span class="dlabsos-spin" role="status" aria-label={$t('ui.spinner.loading')}>
     <LoaderCircle {size} strokeWidth={2} />
 </span>

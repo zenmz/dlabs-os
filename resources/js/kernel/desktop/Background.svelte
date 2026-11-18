@@ -19,12 +19,23 @@
         const relY = event.clientY / window.innerHeight - 0.5;
         targetX = relX;
         targetY = relY;
+        if (!rafId && !reduceMotion) {
+            rafId = requestAnimationFrame(tick);
+        }
     }
 
     function tick() {
+        const dx = targetX - offsetX;
+        const dy = targetY - offsetY;
+        if (Math.abs(dx) < 0.001 && Math.abs(dy) < 0.001) {
+            offsetX = targetX;
+            offsetY = targetY;
+            rafId = null;
+            return;
+        }
         // Ease toward target so movement feels fluid, not jumpy.
-        offsetX += (targetX - offsetX) * 0.06;
-        offsetY += (targetY - offsetY) * 0.06;
+        offsetX += dx * 0.06;
+        offsetY += dy * 0.06;
         rafId = requestAnimationFrame(tick);
     }
 
@@ -33,7 +44,6 @@
 
         if (!reduceMotion) {
             window.addEventListener('pointermove', handlePointerMove, { passive: true });
-            rafId = requestAnimationFrame(tick);
         }
     });
 
@@ -45,13 +55,14 @@
 
 <div class="desktop-background" class:is-static={reduceMotion} aria-hidden="true">
     <div
-        class="desktop-photo"
-        style="
-            background-image: url('{photoUrl}');
-            --parallax-x: {offsetX * 8}px;
-            --parallax-y: {offsetY * 8}px;
-        "
-    ></div>
+        class="desktop-parallax"
+        style:transform={reduceMotion ? null : `translate3d(${(offsetX * 8).toFixed(2)}px, ${(offsetY * 8).toFixed(2)}px, 0)`}
+    >
+        <div
+            class="desktop-photo"
+            style:background-image="url('{photoUrl}')"
+        ></div>
+    </div>
 </div>
 
 {#if credit?.photographer}
@@ -82,14 +93,17 @@
         background: linear-gradient(180deg, #0f1720 0%, #0a0e14 100%);
     }
 
+    .desktop-parallax {
+        position: absolute;
+        inset: 0;
+    }
+
     .desktop-photo {
         position: absolute;
         inset: -3%;
         background-size: cover;
         background-position: center;
-        transform: translate3d(var(--parallax-x, 0), var(--parallax-y, 0), 0) scale(1.06);
-        will-change: transform;
-        animation: ken-burns 50s ease-in-out infinite alternate;
+        transform: scale(1.06);
     }
 
     .desktop-photo-credit {
@@ -102,7 +116,6 @@
         background: rgb(255 255 255 / 0.5);
         padding: 0.15rem 0.5rem;
         border-radius: var(--dlabsos-radius-full);
-        backdrop-filter: blur(8px);
         text-decoration: none;
     }
 
@@ -119,16 +132,8 @@
         color: rgb(231 237 243 / 1);
     }
 
-    .desktop-background.is-static .desktop-photo {
-        animation: none;
-    }
-
-    @keyframes ken-burns {
-        0%   { transform: translate3d(var(--parallax-x, 0), var(--parallax-y, 0), 0) scale(1.06); }
-        100% { transform: translate3d(var(--parallax-x, 0), var(--parallax-y, 0), 0) scale(1.14) translate(-1.5%, 1%); }
-    }
-
     @media (prefers-reduced-motion: reduce) {
+        .desktop-parallax,
         .desktop-photo {
             animation: none !important;
             transform: none !important;

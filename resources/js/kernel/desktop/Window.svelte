@@ -16,7 +16,7 @@
     import { chromeFor, clearChromeForWindow, closeInspectorByUser, windowChromes } from './windowChromeStore.js';
     import { p2p } from '../p2p/client.js';
     import { WindowChrome } from '@dlabsos/ui';
-    import { locale, availableLocales, scopedT, ensureCatalog } from '@dlabsos/i18n';
+    import { locale, availableLocales, scopedT, ensureCatalog, tSync } from '@dlabsos/i18n';
     // setLocale PERSIST (bukan runtime-only dari '@dlabsos/i18n') — ctx.i18n.setLocale
     // yang dipanggil plugin harus ikut ter-simpan ke Setting server-side, sejajar
     // pemilih tema/bahasa kernel sendiri. Lihat localeStore.js.
@@ -181,9 +181,10 @@
                     mountLicenseGate(winSurface.license.product_id, gateDecision);
                     return;
                 }
-                const bundle = await loadWidget(winSurface.slug);
-                if (dibatalkan()) return;
-                await ensureCatalog(winSurface.slug, get(locale));
+                const [bundle] = await Promise.all([
+                    loadWidget(winSurface.slug),
+                    ensureCatalog(winSurface.slug, get(locale)),
+                ]);
                 if (dibatalkan()) return;
                 widgetBundle = bundle;
                 widgetSurfaceId = winSurface.id;
@@ -230,12 +231,12 @@
             // Modul disimpan ke `pluginModule` HANYA setelah gerbang terakhir: onDestroy
             // memanggil pluginModule.unmount(), dan modul yang tak pernah di-mount tak
             // punya instance untuk dibongkar.
-            const modul = await loadPlugin(win.pluginSlug);
-            if (dibatalkan()) return;
-            // Dipanggil SEBELUM mount() supaya frame pertama plugin tak menampilkan
-            // key mentah — katalog paket lazy (registerCatalogLoader di pluginLoader.js),
-            // no-op kalau paket itu tak punya blok manifest.i18n.
-            await ensureCatalog(win.pluginSlug, get(locale));
+            // Dipanggil paralel dengan ensureCatalog() supaya frame pertama plugin tak
+            // menampilkan key mentah tanpa harus menunggu serial setelah bundle selesai.
+            const [modul] = await Promise.all([
+                loadPlugin(win.pluginSlug),
+                ensureCatalog(win.pluginSlug, get(locale)),
+            ]);
             if (dibatalkan()) return;
             pluginModule = modul;
             pluginContainer = bodyEl;
@@ -285,7 +286,7 @@
             // jadi yang sampai ke sini adalah kegagalan muat yang sungguhan. `bodyEl`
             // tetap diperiksa: kalau ia hilang padahal komponennya hidup, sebab aslinya
             // harus tetap muncul dan tidak boleh ditelan jadi window blank.
-            if (bodyEl) bodyEl.textContent = `Gagal memuat: ${err.message}`;
+            if (bodyEl) bodyEl.textContent = tSync('window.loadFailed', { message: err.message });
             else console.error(`[window ${win.pluginSlug}] gagal memuat:`, err);
         }
     });
@@ -403,8 +404,13 @@
 >
     <!-- Lapisan "slide" sistem Spaces — dipisah dari transform genie/minimize di
          .desktop-window supaya durasi geser antar-space bisa lebih pelan tanpa ikut
-         memperlambat animasi minimize. --space-shift di-set inline per window. -->
-    <div class="desktop-window-slide" style:--space-shift="{spaceShift}vh">
+         memperlambat animasi minimize. Hanya pasang transform saat spaceShift !== 0
+         agar window di space aktif bebas dari ekstra layer transform. -->
+    <div
+        class="desktop-window-slide"
+        style:--space-shift="{spaceShift}vh"
+        style:transform={spaceShift !== 0 ? `translateY(${spaceShift}vh)` : null}
+    >
         <WindowChrome
             title={win.title}
             focused={isFocused}
@@ -444,7 +450,7 @@
            kosongnya tidak memblokir widget di belakang — window ini sendiri yang
            perlu menangkap klik/drag, jadi di-aktifkan lagi di sini. */
         pointer-events: auto;
-        transform: scale(1) skewY(0deg);
+        transform: none;
         opacity: 1;
         /* Easing dengan sedikit overshoot (angka > 1 di titik ketiga) biar berasa
            "jelly"/lentur ala genie effect macOS, bukan sekadar scale linear. */
@@ -452,11 +458,12 @@
     }
 
     /* Lapisan slide antar-space (vertikal). Durasi lebih pelan dari genie biar
-       perpindahan space terasa kalem/mewah ala macOS. */
+       perpindahan space terasa kalem/mewah ala macOS. transform:none saat di
+       space aktif supaya kontainer scroll di dalam window mendapat fast-path GPU. */
     .desktop-window-slide {
         position: absolute;
         inset: 0;
-        transform: translateY(var(--space-shift, 0));
+        transform: none;
         transition: transform 600ms cubic-bezier(0.33, 0, 0.2, 1);
     }
 
@@ -506,6 +513,24 @@
            flex ROW), tanpa ini body menolak menyusut di bawah lebar isinya dan
            panel kanan akan terdorong keluar window. */
         min-width: 0;
+        position: relative;
+    }
+
+    /* Indikator muat ringan saat bundle plugin masih di-fetch di onMount — otomatis
+       hilang begitu komponen ter-mount ke bodyEl (tidak lagi :empty), mencegah
+       kesan window nge-blank putih sesaat. */
+    .desktop-window-body:empty::after {
+        content: '';
+        position: absolute;
+        top: calc(50% - 0.65rem);
+        left: calc(50% - 0.65rem);
+        width: 1.3rem;
+        height: 1.3rem;
+        border-radius: 50%;
+        border: 2px solid var(--dlabsos-panel-border);
+        border-top-color: var(--dlabsos-blue);
+        animation: dlabsos-rot 0.8s linear infinite;
+        pointer-events: none;
     }
 
     /* Handle tipis di sepanjang tiap sisi (bukan cuma pojok kanan-bawah), plus

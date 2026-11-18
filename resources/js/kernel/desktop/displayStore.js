@@ -4,6 +4,7 @@
 // fullscreen tanpa gestur user, jadi state tersimpan pasti berbohong saat boot.
 import { writable } from 'svelte/store';
 import { toast } from './toastStore.js';
+import { tSync } from '../lib/i18n/index.js';
 
 const doc = typeof document === 'undefined' ? null : document;
 
@@ -60,7 +61,7 @@ export async function exitDisplayFullscreen() {
     try {
         await exit();
     } catch {
-        toast({ message: 'Gagal keluar dari layar penuh.', variant: 'warn' });
+        toast({ message: tSync('desktop.exitFullscreenFailed'), variant: 'warn' });
     }
 }
 

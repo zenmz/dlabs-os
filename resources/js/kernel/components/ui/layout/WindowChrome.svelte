@@ -26,6 +26,7 @@
 -->
 <script>
     import { createEventDispatcher, onDestroy } from 'svelte';
+    import { t } from '../../../lib/i18n/index.js';
     import ChevronLeft from '@lucide/svelte/icons/chevron-left';
     import ChevronRight from '@lucide/svelte/icons/chevron-right';
     import X from '@lucide/svelte/icons/x';
@@ -162,17 +163,17 @@
         on:dblclick={(e) => { if (!e.target.closest('.dlabsos-window-dot')) dispatch('zoom'); }}
     >
         <div class="dlabsos-window-dots">
-            <button class="dlabsos-window-dot dot-close" on:click={() => dispatch('close')} aria-label="Tutup">
+            <button class="dlabsos-window-dot dot-close" on:click={() => dispatch('close')} aria-label={$t('window.close')}>
                 <svg class="dot-icon" viewBox="0 0 8 8" aria-hidden="true">
                     <path d="M1.5 1.5L6.5 6.5M6.5 1.5L1.5 6.5" stroke="rgb(77 13 4 / 0.7)" stroke-width="1.2" stroke-linecap="round" />
                 </svg>
             </button>
-            <button class="dlabsos-window-dot dot-min" on:click={() => dispatch('minimize')} aria-label="Minimize">
+            <button class="dlabsos-window-dot dot-min" on:click={() => dispatch('minimize')} aria-label={$t('window.minimize')}>
                 <svg class="dot-icon" viewBox="0 0 8 8" aria-hidden="true">
                     <path d="M1.5 4H6.5" stroke="rgb(90 59 3 / 0.7)" stroke-width="1.2" stroke-linecap="round" />
                 </svg>
             </button>
-            <button class="dlabsos-window-dot dot-max" on:click={() => dispatch('fullscreen')} aria-label="Full-screen">
+            <button class="dlabsos-window-dot dot-max" on:click={() => dispatch('fullscreen')} aria-label={$t('window.fullscreen')}>
                 <svg class="dot-icon" viewBox="0 0 8 8" aria-hidden="true">
                     <path d="M4 1.5V6.5M1.5 4H6.5" stroke="rgb(6 66 6 / 0.7)" stroke-width="1.2" stroke-linecap="round" />
                 </svg>
@@ -203,14 +204,14 @@
                         <button
                             class="dlabsos-window-inspector-btn"
                             on:click={() => dispatch('inspectorcollapse', true)}
-                            aria-label="Lipat panel"
-                            title="Lipat panel"
+                            aria-label={$t('window.collapsePanel')}
+                            title={$t('window.collapsePanel')}
                         ><ChevronRight size={13} strokeWidth={1.8} /></button>
                         <button
                             class="dlabsos-window-inspector-btn"
                             on:click={() => dispatch('inspectorclose')}
-                            aria-label="Tutup panel"
-                            title="Tutup panel"
+                            aria-label={$t('window.closePanel')}
+                            title={$t('window.closePanel')}
                         ><X size={13} strokeWidth={1.8} /></button>
                     </header>
                     <div class="dlabsos-window-inspector-body" use:graft={inspector.el}></div>
@@ -221,8 +222,8 @@
                 <button
                     class="dlabsos-window-inspector-tab"
                     on:click={() => dispatch('inspectorcollapse', false)}
-                    aria-label="Buka panel"
-                    title={inspector.title || 'Buka panel'}
+                    aria-label={$t('window.openPanel')}
+                    title={inspector.title || $t('window.openPanel')}
                 ><ChevronLeft size={13} strokeWidth={1.8} /></button>
             {/if}
         {/if}
@@ -258,6 +259,19 @@
         background: var(--dlabsos-surface-strong);
         backdrop-filter: none;
         box-shadow: var(--dlabsos-window-shadow-focused);
+    }
+
+    /* Card, code, dan kontrol ikut kaca di window tak fokus; fokus & fullscreen tetap opak. Elemen mengambang memakai token *-solid. */
+    :global(.desktop-window:not(.is-fullscreen)) .dlabsos-window:not(.is-focused) {
+        --dlabsos-panel-bg: rgb(255 255 255 / 0.55);
+        --dlabsos-panel-bg-muted: rgb(248 250 252 / 0.45);
+        --dlabsos-input-bg: rgb(255 255 255 / 0.5);
+    }
+
+    :global(body[data-theme='dark'] .desktop-window:not(.is-fullscreen)) .dlabsos-window:not(.is-focused) {
+        --dlabsos-panel-bg: rgb(20 26 34 / 0.55);
+        --dlabsos-panel-bg-muted: rgb(26 33 43 / 0.45);
+        --dlabsos-input-bg: rgb(10 15 21 / 0.5);
     }
 
     .dlabsos-window-titlebar {

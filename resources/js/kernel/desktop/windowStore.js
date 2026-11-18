@@ -4,16 +4,13 @@ import { cloneWindowArgs, createWindowArgsChannel, restoredWindowArgs } from '..
 // Inisialisasi window.Echo (broadcaster Reverb) — modul ini side-effect-only,
 // dipakai di bawah untuk sinkronisasi realtime antar tab/desktop.
 import '../../echo.js';
+import { VIEWPORT_MARGIN, clampInside as clampInsideAt, clampPosition as clampPositionAt } from './windowGeometry.js';
 
 const STORAGE_KEY = 'workspace.windows.v1';
 const STORAGE_SPACE_KEY = 'workspace.activeSpace.v1';
 const API_URL = '/api/window-layout';
 const MIN_WIDTH = 260;
 const MIN_HEIGHT = 180;
-// Jarak clamp dari tepi layar. 0 = window boleh ditarik/dipindah mepet tepi
-// (drag & resize manual bisa menyentuh tepi, sesuai keinginan "maksimal"). Kalau
-// mau selalu ada jarak dari tepi, naikkan nilai ini.
-const VIEWPORT_MARGIN = 0;
 // Jarak window "zoom" (double-click titlebar) dari tepi. Dempet: hanya sisakan
 // gap kecil dari dock di kiri; sisi atas/kanan/bawah mepet tepi layar.
 const ZOOM_GAP = 8;
@@ -40,25 +37,24 @@ function viewportSize() {
     return { w: window.innerWidth, h: window.innerHeight };
 }
 
-// Clamp POSISI saja (ukuran tetap) supaya window utuh di dalam viewport — dipakai
-// saat drag. Kalau window kebetulan lebih besar dari viewport, minimal pojok
-// kiri-atas (titlebar) tetap kelihatan (batas atas dari Math.max).
-function clampPosition(win) {
-    const { w: vw, h: vh } = viewportSize();
-    const x = Math.min(Math.max(win.x, VIEWPORT_MARGIN), Math.max(VIEWPORT_MARGIN, vw - win.width - VIEWPORT_MARGIN));
-    const y = Math.min(Math.max(win.y, VIEWPORT_MARGIN), Math.max(VIEWPORT_MARGIN, vh - win.height - VIEWPORT_MARGIN));
-    return { ...win, x, y };
+// Window baru lahir utuh di dalam layar.
+function clampInside(win) {
+    const { w, h } = viewportSize();
+    return clampInsideAt(win, w, h);
 }
 
-// Sesuaikan UKURAN + posisi supaya muat & tampil penuh di viewport. Dipakai saat
-// membuka window, memuat layout tersimpan, dan saat jendela browser di-resize —
-// jadi window sebesar 1100px tak pernah "nyembul" di layar sempit (mis. 822px).
-//
+// Window boleh keluar sebagian dari layar selama titlebar tetap teraih.
+function clampPosition(win) {
+    const { w, h } = viewportSize();
+    return clampPositionAt(win, w, h);
+}
+
+// Ukuran dikecilkan ke viewport supaya window 1100px tetap terpakai di layar sempit; posisi lewat `clamp`.
 // reqWidth/reqHeight = ukuran yang DIMINTA user (boleh > viewport); width/height =
 // versi ter-render yang di-clamp. Menyimpan req bikin clamp-viewport TIDAK lossy:
 // saat browser dilebarkan lagi, window pulih ke ukuran semula (bukan kekunci di
 // ukuran menyusut). Window lama tanpa req → req diambil dari ukuran saat ini.
-function fitToViewport(win) {
+function fitToViewport(win, clamp = clampPosition) {
     // Window yang sedang zoom/full-screen selalu mengisi ulang mengikuti viewport
     // (bukan sekadar di-clamp) — jadi tetap pas saat browser diperbesar/diperkecil.
     if (win.mode === 'fullscreen') {
@@ -76,7 +72,7 @@ function fitToViewport(win) {
     const reqHeight = win.reqHeight ?? win.height;
     const width = Math.min(reqWidth, maxW);
     const height = Math.min(reqHeight, maxH);
-    return clampPosition({ ...win, reqWidth, reqHeight, width, height });
+    return clamp({ ...win, reqWidth, reqHeight, width, height });
 }
 
 // Rect "zoom" (double-click titlebar): isi area desktop TAPI sisakan dock kiri
@@ -153,7 +149,7 @@ function normalizeChrome(chrome) {
 
 // Layout tersimpan bisa saja dibuat di layar lebih besar / posisi lain — clamp
 // ulang saat load supaya tak ada window yang restore ke luar layar.
-const initial = loadPersisted().map(fitToViewport).map((w) => ({
+const initial = loadPersisted().map((w) => fitToViewport(w)).map((w) => ({
     ...w,
     parentWindowId: w.parentWindowId ?? null,
     args: restoredWindowArgs(w.args),
@@ -400,12 +396,12 @@ export function openWindow({ pluginSlug, title, width = 480, height = 360, args:
         if (parent) {
             const initialX = Math.round(parent.x + (parent.width - width) / 2);
             const initialY = Math.round(parent.y + (parent.height - height) / 2);
-            fitted = fitToViewport({ x: initialX, y: initialY, width, height });
+            fitted = fitToViewport({ x: initialX, y: initialY, width, height }, clampInside);
         } else {
             const cascade = (list.length % 6) * 24;
             // Ukuran manifest bisa lebih besar dari layar → fitToViewport yang
             // menentukan ukuran & posisi final yang benar-benar muat.
-            fitted = fitToViewport({ x: 80 + cascade, y: 60 + cascade, width, height });
+            fitted = fitToViewport({ x: 80 + cascade, y: 60 + cascade, width, height }, clampInside);
         }
         return [
             ...list,
@@ -564,16 +560,9 @@ export function resizeWindowFromEdge(id, dir, rect) {
         list.map((w) => {
             if (w.id !== id) return w;
             let { x, y, width, height } = rect;
-            const { w: vw, h: vh } = viewportSize();
-
-            // Clamp tiap tepi ke dalam viewport dengan tepi SEBERANG sebagai jangkar:
-            // kurangi ukuran, jangan geser tepi yang tidak sedang di-drag. (Pola lama
-            // — clampPosition di akhir — cuma menggeser x/y tanpa mengecilkan width,
-            // jadi menarik sisi kiri melewati tepi malah menggeser sisi kanan.)
-            if (x < VIEWPORT_MARGIN) { width -= VIEWPORT_MARGIN - x; x = VIEWPORT_MARGIN; }
-            if (y < VIEWPORT_MARGIN) { height -= VIEWPORT_MARGIN - y; y = VIEWPORT_MARGIN; }
-            if (x + width > vw - VIEWPORT_MARGIN) width = vw - VIEWPORT_MARGIN - x;
-            if (y + height > vh - VIEWPORT_MARGIN) height = vh - VIEWPORT_MARGIN - y;
+            // Hanya tepi atas dibatasi (titlebar tak boleh lewat atas layar), dengan tepi
+            // bawah sebagai jangkar; tepi lain boleh melewati viewport.
+            if (y < 0) { height += y; y = 0; }
 
             // Ukuran minimum terakhir — geser jangkar sesuai sisi yang di-drag.
             if (width < MIN_WIDTH) {
@@ -584,10 +573,8 @@ export function resizeWindowFromEdge(id, dir, rect) {
                 if (dir.includes('n')) y -= MIN_HEIGHT - height;
                 height = MIN_HEIGHT;
             }
-            // Ukuran hasil drag = ukuran yang diminta user (edge-drag inheren tak
-            // bisa minta > viewport, jadi req == rendered di sini). Resize manual
-            // juga melepas mode zoom → jadi window "normal" di ukuran itu.
-            return { ...w, x, y, width, height, reqWidth: width, reqHeight: height, mode: 'normal', restore: null };
+            // Ukuran hasil drag = ukuran yang diminta user; resize manual juga melepas mode zoom.
+            return clampPosition({ ...w, x, y, width, height, reqWidth: width, reqHeight: height, mode: 'normal', restore: null });
         }),
     );
 }
@@ -712,7 +699,7 @@ export function closeAllWindowsForApp(pluginSlug) {
 // tanpa ini, window besar bisa "tertinggal" di luar layar setelah viewport
 // menyempit. Di-debounce via rAF supaya tak update store tiap frame resize.
 export function clampWindowsToViewport() {
-    windows.update((list) => list.map(fitToViewport));
+    windows.update((list) => list.map((w) => fitToViewport(w)));
 }
 
 if (typeof window !== 'undefined') {

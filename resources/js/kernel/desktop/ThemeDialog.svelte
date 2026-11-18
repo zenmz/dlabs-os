@@ -1,5 +1,6 @@
 <script>
     import { Modal, Button } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
     import { theme, setTheme } from './themeStore.js';
 
     export let onClose = () => {};
@@ -7,20 +8,20 @@
     // Bukan <select> — kartu preview visual ala macOS System Settings ▸
     // Appearance, klik = langsung apply (tidak ada tombol "Terapkan" terpisah).
     const OPTIONS = [
-        { value: 'light', label: 'Light' },
-        { value: 'dark', label: 'Dark' },
-        { value: 'auto', label: 'Auto' },
+        { value: 'light', key: 'welcomeWizard.theme.light' },
+        { value: 'dark', key: 'welcomeWizard.theme.dark' },
+        { value: 'auto', key: 'welcomeWizard.theme.auto' },
     ];
 </script>
 
-<Modal bare shadow={false} draggable={false} label="Ubah tampilan" on:backdrop={onClose}>
+<Modal bare shadow={false} draggable={false} label={$t('themeDialog.modalLabel')} on:backdrop={onClose}>
     <div class="theme-picker">
         <div class="theme-picker-header">
-            <h2>Tampilan</h2>
+            <h2>{$t('themeDialog.title')}</h2>
             <Button variant="ghost" size="sm" on:click={onClose}>✕</Button>
         </div>
 
-        <p class="theme-picker-hint">Pilih tampilan terang, gelap, atau ikuti pengaturan sistem.</p>
+        <p class="theme-picker-hint">{$t('themeDialog.hint')}</p>
 
         <div class="theme-picker-options">
             {#each OPTIONS as opt (opt.value)}
@@ -41,7 +42,7 @@
                             <span class="theme-option-check" aria-hidden="true">✓</span>
                         {/if}
                     </span>
-                    <span class="theme-option-label">{opt.label}</span>
+                    <span class="theme-option-label">{$t(opt.key)}</span>
                 </button>
             {/each}
         </div>

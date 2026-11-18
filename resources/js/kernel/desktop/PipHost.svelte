@@ -6,6 +6,7 @@
     // bukan mengakhiri apa pun yang dikandungnya (mis. call TETAP jalan); aksi
     // "benar-benar mengakhiri" (mis. hang-up) hidup di dalam komponen milik plugin.
     import { Icon } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
     import { pips, pipFor } from './pipStore.js';
     import { clampToBounds } from '../lib/placement.js';
 
@@ -90,8 +91,8 @@
             <button
                 class="dlabsos-pip-close"
                 type="button"
-                title="Sembunyikan"
-                aria-label="Sembunyikan"
+                title={$t('dockMenu.hide')}
+                aria-label={$t('dockMenu.hide')}
                 on:click={() => pipFor(entry.windowId).hide()}
             >
                 <Icon name="x" size={12} />

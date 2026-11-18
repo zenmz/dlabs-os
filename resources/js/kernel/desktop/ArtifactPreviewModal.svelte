@@ -1,4 +1,5 @@
 <script>
+    import { t } from '@dlabsos/i18n';
     import { workflowState } from './workflowStore.js';
 
     export let preview;
@@ -82,13 +83,13 @@
 
                 {#if preview.truncated}
                     <div class="truncated-banner">
-                        ⚠️ Konten terlalu panjang untuk pratinjau penuh ({preview.total_chars} karakter). Silakan unduh berkas untuk melihat seluruhnya.
+                        ⚠️ {$t('workflow.preview.truncated', { count: preview.total_chars })}
                     </div>
                 {/if}
             </div>
 
             <div class="preview-footer">
-                <button class="btn-secondary" on:click={handleClose}>Tutup Pratinjau</button>
+                <button class="btn-secondary" on:click={handleClose}>{$t('workflow.preview.close')}</button>
             </div>
         </div>
     </div>

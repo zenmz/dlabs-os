@@ -1,5 +1,6 @@
 <script>
     import { onMount } from 'svelte';
+    import { t } from '@dlabsos/i18n';
     import { activityState } from './activityStore.js';
     import { Timeline } from '../components/ui/index.js';
 
@@ -37,9 +38,9 @@
                 <div class="header-left">
                     <span class="header-icon">⏱️</span>
                     <div>
-                        <h3>Riwayat & Jejak Audit (Audit Trail)</h3>
+                        <h3>{$t('activity.title')}</h3>
                         <p class="header-desc">
-                            Total {$activityState.summary.total} kejadian dicatat (Agen: {$activityState.summary.by_actor.agent}, User: {$activityState.summary.by_actor.user})
+                            {$t('activity.summary', { count: Number($activityState.summary.total), agent: $activityState.summary.by_actor.agent, user: $activityState.summary.by_actor.user })}
                         </p>
                     </div>
                 </div>
@@ -49,25 +50,25 @@
             <!-- Filter Bar -->
             <div class="act-filter-bar">
                 <div class="filter-group">
-                    <span class="filter-label">Entitas:</span>
-                    <button class="pill-btn" class:is-active={!$activityState.filter.entity_type} on:click={() => handleFilterEntity('')}>Semua</button>
-                    <button class="pill-btn" class:is-active={$activityState.filter.entity_type === 'workflow'} on:click={() => handleFilterEntity('workflow')}>⚡ Workflow</button>
-                    <button class="pill-btn" class:is-active={$activityState.filter.entity_type === 'task'} on:click={() => handleFilterEntity('task')}>📋 Task</button>
-                    <button class="pill-btn" class:is-active={$activityState.filter.entity_type === 'artifact'} on:click={() => handleFilterEntity('artifact')}>📦 Artefak</button>
+                    <span class="filter-label">{$t('activity.filter.entity')}</span>
+                    <button class="pill-btn" class:is-active={!$activityState.filter.entity_type} on:click={() => handleFilterEntity('')}>{$t('activity.filter.all')}</button>
+                    <button class="pill-btn" class:is-active={$activityState.filter.entity_type === 'workflow'} on:click={() => handleFilterEntity('workflow')}>⚡ {$t('activity.entity.workflow')}</button>
+                    <button class="pill-btn" class:is-active={$activityState.filter.entity_type === 'task'} on:click={() => handleFilterEntity('task')}>📋 {$t('activity.entity.task')}</button>
+                    <button class="pill-btn" class:is-active={$activityState.filter.entity_type === 'artifact'} on:click={() => handleFilterEntity('artifact')}>📦 {$t('activity.entity.artifact')}</button>
                     <button class="pill-btn" class:is-active={$activityState.filter.entity_type === 'p2p'} on:click={() => handleFilterEntity('p2p')}>🌐 P2P</button>
                 </div>
 
                 <div class="filter-group">
-                    <span class="filter-label">Aktor:</span>
-                    <button class="pill-btn" class:is-active={!$activityState.filter.actor_type} on:click={() => handleFilterActor('')}>Semua</button>
-                    <button class="pill-btn" class:is-active={$activityState.filter.actor_type === 'agent'} on:click={() => handleFilterActor('agent')}>🤖 Agen AI</button>
-                    <button class="pill-btn" class:is-active={$activityState.filter.actor_type === 'user'} on:click={() => handleFilterActor('user')}>👤 Pengguna</button>
+                    <span class="filter-label">{$t('activity.filter.actor')}</span>
+                    <button class="pill-btn" class:is-active={!$activityState.filter.actor_type} on:click={() => handleFilterActor('')}>{$t('activity.filter.all')}</button>
+                    <button class="pill-btn" class:is-active={$activityState.filter.actor_type === 'agent'} on:click={() => handleFilterActor('agent')}>🤖 {$t('activity.actor.agent')}</button>
+                    <button class="pill-btn" class:is-active={$activityState.filter.actor_type === 'user'} on:click={() => handleFilterActor('user')}>👤 {$t('activity.actor.user')}</button>
                 </div>
             </div>
 
             <div class="act-body">
                 {#if $activityState.loading}
-                    <div class="act-loading">Memuat jejak audit...</div>
+                    <div class="act-loading">{$t('activity.loading')}</div>
                 {:else if timelineItems.length > 0}
                     <Timeline items={timelineItems} let:item>
                         <div class="act-item-card">
@@ -83,7 +84,7 @@
                             {#if item.raw.details && Object.keys(item.raw.details).length > 0}
                                 <div class="details-section">
                                     <button class="btn-toggle-details" on:click={() => toggleExpand(item.id)}>
-                                        {expandedUuids[item.id] ? '▲ Sembunyikan Rincian' : '▼ Rincian Metadata'}
+                                        {expandedUuids[item.id] ? $t('activity.details.hide') : $t('activity.details.show')}
                                     </button>
                                     {#if expandedUuids[item.id]}
                                         <pre class="details-pre">{JSON.stringify(item.raw.details, null, 2)}</pre>
@@ -94,14 +95,14 @@
                     </Timeline>
                 {:else}
                     <div class="empty-state">
-                        <p>Tidak ada rekaman aktivitas yang cocok dengan filter.</p>
+                        <p>{$t('activity.empty')}</p>
                     </div>
                 {/if}
             </div>
 
             <div class="act-footer">
-                <button class="btn-refresh" on:click={() => activityState.load()}>🔄 Segarkan</button>
-                <button class="btn-secondary" on:click={() => activityState.closeModal()}>Tutup</button>
+                <button class="btn-refresh" on:click={() => activityState.load()}>🔄 {$t('activity.refresh')}</button>
+                <button class="btn-secondary" on:click={() => activityState.closeModal()}>{$t('dialog.close')}</button>
             </div>
         </div>
     </div>

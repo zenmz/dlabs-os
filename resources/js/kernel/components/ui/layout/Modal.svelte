@@ -29,6 +29,7 @@
     import { isCommandEnter, isEnterSubmit, isMultilineTarget } from '../../../lib/formKeys.js';
 
     export let width = undefined;
+    export let size = null; // null | 'sm' | 'md' | 'lg' | 'xl' | 'full'
     export let wide = false;
     export let bare = false;
     export let zIndex = 2000;
@@ -298,9 +299,14 @@
         this={asForm ? 'form' : 'div'}
         bind:this={panel}
         class="dlabsos-modal"
+        class:dlabsos-modal-sm={size === 'sm'}
+        class:dlabsos-modal-md={size === 'md'}
+        class:dlabsos-modal-lg={size === 'lg'}
+        class:dlabsos-modal-xl={size === 'xl'}
+        class:dlabsos-modal-full={size === 'full'}
         class:dlabsos-modal-wide={wide}
         class:dlabsos-modal-bare={bare}
-        style:--dlabsos-width={width}
+        style:width={width ?? null}
         style:box-shadow={shadow ? null : 'none'}
         use:drag={draggable}
         role="dialog"
@@ -325,9 +331,13 @@
         }
 
         .dlabsos-modal {
-            width: var(--dlabsos-width, 24rem);
+            width: 26rem;
             max-width: calc(100vw - 2rem);
             max-height: 85vh;
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            overflow-x: hidden;
             overflow-y: auto;
             box-sizing: border-box;
             /* Panel bisa berupa <form>; sebagian UA stylesheet memberi form
@@ -348,8 +358,27 @@
             outline: none;
         }
 
+        .dlabsos-modal-sm {
+            width: 22rem;
+        }
+
+        .dlabsos-modal-md {
+            width: 26rem;
+        }
+
+        .dlabsos-modal-lg,
         .dlabsos-modal-wide {
-            width: 34rem;
+            width: min(52rem, calc(100vw - 3rem));
+        }
+
+        .dlabsos-modal-xl {
+            width: min(68rem, calc(100vw - 3rem));
+        }
+
+        .dlabsos-modal-full {
+            width: calc(100vw - 3rem);
+            height: calc(100vh - 3rem);
+            max-height: calc(100vh - 3rem);
         }
 
         /* Dialog yang render chrome-nya sendiri (chrome:false, mis. RawConfigEditorDialog,

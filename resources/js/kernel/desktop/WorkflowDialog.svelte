@@ -1,5 +1,6 @@
 <script>
     import { onMount } from 'svelte';
+    import { t } from '@dlabsos/i18n';
     import { workflowState } from './workflowStore.js';
     import { activityState } from './activityStore.js';
     import WorkflowStepper from './WorkflowStepper.svelte';
@@ -56,7 +57,7 @@
             attachFiles = null;
             showAttachModal = false;
         } catch (e) {
-            alert('Gagal melampirkan artefak: ' + e.message);
+            alert($t('workflow.attach.failed', { message: e.message }));
         } finally {
             isUploading = false;
         }
@@ -89,11 +90,11 @@
             <div class="wf-header">
                 <div class="header-title">
                     <span class="wf-icon">⚡</span>
-                    <h3>Alur Kerja Multi-Agen (P2P Pipeline)</h3>
+                    <h3>{$t('workflow.title')}</h3>
                 </div>
                 <div class="header-actions-top">
                     <button class="btn-audit" on:click={() => activityState.openModal({ entity_type: 'workflow', entity_uuid: activeWf?.uuid })}>
-                        ⏱️ Audit Trail
+                        ⏱️ {$t('workflow.auditTrail')}
                     </button>
                     <button class="btn-close" on:click={() => workflowState.closeDialog()}>✕</button>
                 </div>
@@ -101,13 +102,13 @@
 
             <div class="wf-tabs">
                 <button class="tab-btn" class:is-active={activeTab === 'detail'} on:click={() => activeTab = 'detail'}>
-                    Detail Alur {activeWf ? `(${activeWf.title})` : ''}
+                    {$t('workflow.tab.detail')} {activeWf ? `(${activeWf.title})` : ''}
                 </button>
                 <button class="tab-btn" class:is-active={activeTab === 'list'} on:click={() => activeTab = 'list'}>
-                    Semua Alur ({$workflowState.workflows.length})
+                    {$t('workflow.tab.list')} ({$workflowState.workflows.length})
                 </button>
                 <button class="tab-btn" class:is-active={activeTab === 'create'} on:click={() => activeTab = 'create'}>
-                    + Buat Baru
+                    {$t('workflow.tab.create')}
                 </button>
             </div>
 
@@ -127,7 +128,7 @@
                                     class="btn-control"
                                     on:click={() => workflowState.togglePause(activeWf.uuid, activeWf.status === 'paused')}
                                 >
-                                    {activeWf.status === 'paused' ? '▶ Lanjutkan Alur' : '⏸ Jeda (Pause)'}
+                                    {activeWf.status === 'paused' ? $t('workflow.resume') : $t('workflow.pause')}
                                 </button>
                             </div>
                         </div>
@@ -136,33 +137,33 @@
 
                         <div class="artifacts-box">
                             <div class="artifacts-head">
-                                <h5>📦 Berkas & Artefak Serah Terima ({$workflowState.artifacts.length})</h5>
+                                <h5>📦 {$t('workflow.artifacts.title', { count: $workflowState.artifacts.length })}</h5>
                                 <button class="btn-toggle-attach" on:click={() => showAttachModal = !showAttachModal}>
-                                    {showAttachModal ? 'Batal' : '+ Lampirkan Berkas'}
+                                    {showAttachModal ? $t('dialog.cancel') : $t('workflow.attach.toggle')}
                                 </button>
                             </div>
 
                             {#if showAttachModal}
                                 <div class="attach-form">
                                     <div class="attach-mode-field">
-                                        <label>Unggah Berkas (Maks 64MB):</label>
+                                        <label>{$t('workflow.attach.upload')}</label>
                                         <input type="file" bind:files={attachFiles} class="wf-file-input" />
                                     </div>
-                                    <div class="attach-or-divider">── ATAU TULIS / PASTE LANGSUNG ──</div>
+                                    <div class="attach-or-divider">{$t('workflow.attach.or')}</div>
                                     <input
                                         type="text"
-                                        placeholder="Nama berkas (misal: openapi.json, spec.md, patch.diff)..."
+                                        placeholder={$t('workflow.attach.namePlaceholder')}
                                         bind:value={attachName}
                                         class="wf-input"
                                     />
                                     <textarea
                                         rows="3"
-                                        placeholder="Konten teks, skema JSON, markdown, atau git diff..."
+                                        placeholder={$t('workflow.attach.contentPlaceholder')}
                                         bind:value={attachContent}
                                         class="wf-textarea"
                                     ></textarea>
                                     <button class="btn-primary" on:click={handleUploadArtifact} disabled={isUploading}>
-                                        {isUploading ? 'Menyimpan...' : 'Simpan & Sematkan ke Alur'}
+                                        {isUploading ? $t('workflow.attach.saving') : $t('workflow.attach.save')}
                                     </button>
                                 </div>
                             {/if}
@@ -184,50 +185,50 @@
                                             </div>
                                             <div class="art-actions">
                                                 <button class="btn-art-action" on:click={() => workflowState.openPreview(art)}>
-                                                    👁️ Preview
+                                                    👁️ {$t('workflow.artifacts.preview')}
                                                 </button>
                                                 <a
                                                     href="/api/workspace/artifacts/{art.uuid}/download"
                                                     class="btn-art-action btn-art-dl"
                                                     download={art.name}
                                                 >
-                                                    ⬇️ Unduh
+                                                    ⬇️ {$t('workflow.artifacts.download')}
                                                 </a>
                                             </div>
                                         </div>
                                     {/each}
                                 </div>
                             {:else}
-                                <div class="empty-artifacts">Belum ada berkas artefak yang dilampirkan pada alur kerja ini.</div>
+                                <div class="empty-artifacts">{$t('workflow.artifacts.empty')}</div>
                             {/if}
                         </div>
 
                         {#if activeWf.status === 'active'}
                             <div class="advance-box">
-                                <h5>Selesaikan Langkah Ini Secara Manual:</h5>
+                                <h5>{$t('workflow.advance.title')}</h5>
                                 <div class="advance-form">
                                     <input
                                         type="text"
-                                        placeholder="Ringkasan hasil kerja tahapan ini..."
+                                        placeholder={$t('workflow.advance.summaryPlaceholder')}
                                         bind:value={advanceSummary}
                                         class="wf-input"
                                     />
                                     <input
                                         type="text"
-                                        placeholder="Tautan artefak/dokumen (opsional)..."
+                                        placeholder={$t('workflow.advance.artifactPlaceholder')}
                                         bind:value={advanceArtifact}
                                         class="wf-input"
                                     />
                                     <button class="btn-advance" on:click={handleAdvance}>
-                                        Selesaikan & Majukan Alur ➜
+                                        {$t('workflow.advance.submit')} ➜
                                     </button>
                                 </div>
                             </div>
                         {/if}
                     {:else}
                         <div class="empty-state">
-                            <p>Belum ada alur kerja aktif yang dipilih.</p>
-                            <button class="btn-primary" on:click={() => activeTab = 'list'}>Pilih dari Daftar</button>
+                            <p>{$t('workflow.noneSelected')}</p>
+                            <button class="btn-primary" on:click={() => activeTab = 'list'}>{$t('workflow.pickFromList')}</button>
                         </div>
                     {/if}
 
@@ -240,28 +241,28 @@
                                     <span class="status-pill status-{wf.status}">{wf.status}</span>
                                 </div>
                                 <div class="card-sub">
-                                    <span>Langkah: {wf.current_step_index + 1} / {wf.total_steps}</span>
-                                    <span>Peran Aktif: {wf.current_step_role || '-'}</span>
+                                    <span>{$t('workflow.card.step', { current: wf.current_step_index + 1, total: wf.total_steps })}</span>
+                                    <span>{$t('workflow.card.role', { role: wf.current_step_role || '-' })}</span>
                                 </div>
                             </div>
                         {:else}
-                            <div class="empty-state">Belum ada alur kerja yang terdaftar.</div>
+                            <div class="empty-state">{$t('workflow.empty')}</div>
                         {/each}
                     </div>
 
                 {:else if activeTab === 'create'}
                     <div class="create-form">
-                        <h4>Mulai Pipeline Alur Kerja Multi-Agen</h4>
-                        <p class="form-desc">Alur kerja default menggunakan urutan estafet: Arsitek Sistem ➜ Backend Dev ➜ Frontend Dev ➜ QA Tester.</p>
+                        <h4>{$t('workflow.create.title')}</h4>
+                        <p class="form-desc">{$t('workflow.create.desc')}</p>
                         <div class="form-group">
-                            <label>Judul Alur Kerja / Fitur:</label>
-                            <input type="text" placeholder="Misal: Modul Pembayaran P2P" bind:value={newTitle} class="wf-input" />
+                            <label>{$t('workflow.create.titleLabel')}</label>
+                            <input type="text" placeholder={$t('workflow.create.titlePlaceholder')} bind:value={newTitle} class="wf-input" />
                         </div>
                         <div class="form-group">
-                            <label>Deskripsi & Tujuan:</label>
-                            <textarea rows="3" placeholder="Rincian tujuan dan batasan..." bind:value={newDesc} class="wf-textarea"></textarea>
+                            <label>{$t('workflow.create.descLabel')}</label>
+                            <textarea rows="3" placeholder={$t('workflow.create.descPlaceholder')} bind:value={newDesc} class="wf-textarea"></textarea>
                         </div>
-                        <button class="btn-create" on:click={handleCreate}>Mulai Alur Kerja</button>
+                        <button class="btn-create" on:click={handleCreate}>{$t('workflow.create.submit')}</button>
                     </div>
                 {/if}
             </div>
