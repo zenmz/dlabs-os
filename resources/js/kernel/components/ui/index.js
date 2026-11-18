@@ -75,6 +75,7 @@ export { default as Rating } from './primitives/Rating.svelte';
 export { default as RichTextEditor } from './primitives/RichTextEditor.svelte';
 export { default as Combobox } from './primitives/Combobox.svelte';
 export { default as DateRangePicker } from './primitives/DateRangePicker.svelte';
+export { default as MediaPlayer } from './primitives/MediaPlayer.svelte';
 
 // --- Feedback / indicators ---
 export { default as Badge } from './feedback/Badge.svelte';
@@ -102,6 +103,11 @@ export { default as DropdownMenu } from './feedback/DropdownMenu.svelte';
 export { default as Timeline } from './feedback/Timeline.svelte';
 export { default as Toaster } from './feedback/Toaster.svelte';
 export { default as DiagramView } from './feedback/DiagramView.svelte';
+export { default as Thumbnail } from './feedback/Thumbnail.svelte';
+export { default as MediaViewer } from './feedback/MediaViewer.svelte';
+export { default as MessageBubble } from './feedback/MessageBubble.svelte';
+export { default as DateSeparator } from './feedback/DateSeparator.svelte';
+export { default as DocumentPreview } from './feedback/DocumentPreview.svelte';
 export { hydrateDiagrams } from './feedback/hydrateDiagrams.js';
 
 // --- Brand (komponen identitas DLabsOS, dari kernel/components) ---

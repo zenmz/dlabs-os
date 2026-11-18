@@ -1363,9 +1363,11 @@
     /* VirtualList (tanstack) — viewport scroll + spacer tinggi total. */
     .dlabsos-vlist {
         overflow-y: auto;
+        overscroll-behavior: contain;
         border: 1px solid var(--dlabsos-panel-border);
         border-radius: var(--dlabsos-radius-md);
     }
+    .dlabsos-vlist.is-bare { border: none; border-radius: 0; }
     .dlabsos-vlist-inner { position: relative; width: 100%; }
     .dlabsos-vlist-row { position: absolute; top: 0; left: 0; width: 100%; }
 

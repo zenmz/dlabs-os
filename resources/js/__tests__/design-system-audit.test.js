@@ -111,6 +111,21 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.doesNotMatch(content, /class="device-dropdown-menu"/);
     });
 
+    it('DAndroid memakai primitive @dlabsos/ui: tanpa kontrol mentah, hex, size sm, {@html}, atau dialog native', () => {
+        const dir = path.join(rootDir, 'plugins/DAndroid/frontend');
+        const files = ['App.svelte', ...fs.readdirSync(path.join(dir, 'components')).filter((f) => f.endsWith('.svelte')).map((f) => `components/${f}`)];
+        for (const rel of files) {
+            const content = fs.readFileSync(path.join(dir, rel), 'utf8');
+            const style = content.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+            assert.doesNotMatch(content, /<(button|select|table|input)\b/, `${rel}: kontrol mentah`);
+            assert.doesNotMatch(style, /#[0-9a-fA-F]{3,8}\b/, `${rel}: hex di <style>`);
+            assert.doesNotMatch(style, /:global\(\.spin\)/, `${rel}: kelas global bocor`);
+            assert.doesNotMatch(content, /size="(sm|xs)"/, `${rel}: size sm (ADR-127)`);
+            assert.doesNotMatch(content, /\{@html/, `${rel}: {@html}`);
+            assert.doesNotMatch(content, /(^|[^.\w])(alert|confirm)\(/m, `${rel}: alert/confirm native`);
+        }
+    });
+
     it('DSpec ChartsEditorDialog dan TemplateCatalogDialog menggunakan Tabs, Button standar, dan Card', () => {
         const chartsPath = path.join(rootDir, 'plugins/DSpec/frontend/components/ChartsEditorDialog.svelte');
         const templatePath = path.join(rootDir, 'plugins/DSpec/frontend/components/TemplateCatalogDialog.svelte');
@@ -145,6 +160,52 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(read('feedback/Badge.svelte'), /dlabsos-badge-danger/);
         assert.match(fs.readFileSync(path.join(rootDir, 'resources/css/app.css'), 'utf8'), /\.dlabsos-badge-danger \{/);
         assert.match(read('feedback/Meter.svelte'), /export let segments = null/);
+    });
+
+    it('komponen media & transkrip ter-export dan ada di katalog DKit', () => {
+        const barrel = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/index.js'), 'utf8');
+        const catalog = ['forms.js', 'feedback.js']
+            .map((f) => fs.readFileSync(path.join(rootDir, 'plugins/DKit/frontend/catalog', f), 'utf8'))
+            .join('\n');
+        const components = {
+            MediaPlayer: 'primitives',
+            Thumbnail: 'feedback',
+            MediaViewer: 'feedback',
+            MessageBubble: 'feedback',
+            DateSeparator: 'feedback',
+            DocumentPreview: 'feedback',
+        };
+        for (const [name, dir] of Object.entries(components)) {
+            assert.match(barrel, new RegExp(`export \\{ default as ${name} \\} from '\\./${dir}/${name}\\.svelte'`));
+            assert.match(catalog, new RegExp(`id: '${name.toLowerCase()}'`));
+        }
+    });
+
+    it('library media berat hanya dimuat lazy, tidak diimpor statis', () => {
+        const files = [
+            'resources/js/kernel/components/ui/primitives/MediaPlayer.svelte',
+            'resources/js/kernel/components/ui/feedback/MediaViewer.svelte',
+            'resources/js/kernel/components/ui/feedback/DocumentPreview.svelte',
+            'plugins/DAndroid/frontend/components/FilePreviewModal.svelte',
+        ];
+        for (const rel of files) {
+            const content = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+            assert.doesNotMatch(content, /^\s*import\s+[^;]*from\s+'(plyr|viewerjs|docx-preview|xlsx|dompurify)'/m, rel);
+        }
+        const player = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/primitives/MediaPlayer.svelte'), 'utf8');
+        assert.match(player, /iconUrl: plyrSprite/, 'sprite plyr harus dari bundle, bukan cdn.plyr.io');
+    });
+
+    it('VirtualList mendukung dynamic, anchor end, lanes, dan event reach', () => {
+        const content = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/layout/VirtualList.svelte'), 'utf8');
+        assert.match(content, /export let dynamic = false/);
+        assert.match(content, /export let getKey = null/);
+        assert.match(content, /export let anchor = 'start'/);
+        assert.match(content, /export let lanes = 1/);
+        assert.match(content, /anchorTo: anchor/);
+        assert.match(content, /dispatch\('reachstart'\)/);
+        assert.match(content, /dispatch\('reachend'\)/);
+        assert.match(content, /export (async )?function scrollToEnd/);
     });
 
     it('Token kontrol, tema, dan ukuran Modal terstandarisasi', () => {

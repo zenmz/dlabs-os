@@ -1,7 +1,8 @@
 <!--
   Toggle — switch on/off + label opsional. Membungkus atom .dlabsos-toggle
   (app.css). `bind:checked`. Input checkbox asli disembunyikan (visually hidden)
-  demi aksesibilitas; track/knob visual mengikuti state. @dlabsos/ui.
+  demi aksesibilitas; track/knob visual mengikuti state. Atribut lain (mis.
+  `aria-label` saat tanpa label teks, `name`) diteruskan ke input. @dlabsos/ui.
 -->
 <script>
     export let checked = false;
@@ -11,7 +12,7 @@
 </script>
 
 <label class="dlabsos-toggle" class:is-disabled={disabled}>
-    <input {id} type="checkbox" {disabled} bind:checked on:change />
+    <input {id} type="checkbox" {disabled} bind:checked on:change {...$$restProps} />
     <span class="dlabsos-toggle-track" class:is-on={checked}>
         <span class="dlabsos-toggle-knob"></span>
     </span>

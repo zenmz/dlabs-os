@@ -108,6 +108,9 @@
     "tree.loading": "Memuat…",
     "tree.empty": "Kosong",
 
+    "media.loading": "Memuat…",
+    "media.loadFailed": "Gagal memuat pratinjau",
+
     "listbox.truncated": "menampilkan {count} teratas",
     "listbox.empty": "Tidak ada yang ditampilkan",
 

@@ -108,6 +108,9 @@
     "tree.loading": "Loading…",
     "tree.empty": "Empty",
 
+    "media.loading": "Loading…",
+    "media.loadFailed": "Failed to load preview",
+
     "listbox.truncated": "showing the top {count}",
     "listbox.empty": "Nothing to show",
 
