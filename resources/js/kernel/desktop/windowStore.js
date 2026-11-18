@@ -1,6 +1,7 @@
 import { derived, get, writable } from 'svelte/store';
 import { swallow, warn } from '../lib/log.js';
 import { cloneWindowArgs, createWindowArgsChannel, restoredWindowArgs } from '../lib/windowArgs.js';
+import { createSerialSaver } from '../lib/serialSave.js';
 // Inisialisasi window.Echo (broadcaster Reverb) — modul ini side-effect-only,
 // dipakai di bawah untuk sinkronisasi realtime antar tab/desktop.
 import '../../echo.js';
@@ -299,7 +300,7 @@ export function buildWindowLayoutPayload() {
     };
 }
 
-export async function saveWindowLayout() {
+export const saveWindowLayout = createSerialSaver(async () => {
     try {
         await fetch(API_URL, {
             method: 'PUT',
@@ -310,7 +311,7 @@ export async function saveWindowLayout() {
         // Gagal simpan — state lokal tetap kepakai di sesi ini, cuma tak ter-persist ke server.
         warn('windowStore', 'gagal menyimpan window-layout', e);
     }
-}
+});
 
 // Flush terakhir saat tab ditutup/reload — `saveWindowLayout()` biasa pakai
 // `fetch` tanpa `keepalive`, bisa terputus kalau browser keburu unload di

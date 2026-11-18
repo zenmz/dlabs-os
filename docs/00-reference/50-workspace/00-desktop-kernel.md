@@ -175,6 +175,8 @@ Catatan penting:
 
 Lebar & status lipat inspector disimpan **per window** (bukan per plugin — dua window dari plugin yang sama boleh berbeda) di field `chrome` pada record window `windowStore.js`, ikut jalur `saveWindowLayout()` yang sudah ada (localStorage + `Setting window_layout` + sinkron realtime antar-tab). Karena itu `WindowLayoutController` **wajib** mendaftarkan rule `windows.*.chrome` — `validate()` cuma mengembalikan key yang dideklarasikan, jadi field tak terdaftar dibuang diam-diam dan state-nya hilang tiap reload tanpa satu pun error.
 
+`saveWindowLayout()` bersifat **berurutan** (`kernel/lib/serialSave.js`): paling banyak satu PUT sedang berjalan, dan panggilan selama PUT berjalan dilebur menjadi satu PUT susulan yang membawa state terbaru. PUT paralel bisa di-commit server dalam urutan acak. Klik tombol tutup di titlebar memicu commit `pointerup` (payload masih berisi window) tepat sebelum PUT dari `close`; kalau yang pertama tiba belakangan, window yang sudah ditutup hidup lagi setelah reload.
+
 Lebar di-clamp 240–640 px; dobel-klik pegangan = balik ke lebar default. Argumen `width` di `open()` cuma **usulan**: ia diabaikan kalau window itu sudah punya lebar hasil seretan user.
 
 Widget surface `kind:'window'` mendapat `ctx.window` yang sama lewat `buildWidgetCtx({ windowId })`; surface rail/overlay mendapat `null` (tak punya chrome window untuk diisi).
