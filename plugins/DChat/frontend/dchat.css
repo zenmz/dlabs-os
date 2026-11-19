@@ -244,6 +244,9 @@ body[data-theme='dark'] .dcv {
 .dcv-file { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.4rem 0.6rem; border: 1px solid var(--dlabsos-panel-border); background: var(--dlabsos-panel-bg); border-radius: var(--dlabsos-radius-md); max-width: 100%; }
 .dcv-file-link { color: var(--dcv-blue); text-decoration: none; font-weight: var(--dlabsos-fw-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dcv-file-link:hover { text-decoration: underline; }
+.dcv-file-open { background: none; border: none; padding: 0; cursor: pointer; font: inherit; font-weight: var(--dlabsos-fw-medium); }
+.dcv-file-dl { display: grid; place-items: center; color: var(--dlabsos-text-muted); flex-shrink: 0; }
+.dcv-file-dl:hover { color: var(--dcv-blue); }
 .dcv-file-size { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); opacity: 0.6; flex-shrink: 0; }
 .dcv-file-retry { font-size: var(--dlabsos-fs-xs); opacity: 0.75; cursor: pointer; background: none; border: none; padding: 0; color: var(--dcv-idle); text-decoration: underline; }
 .dcv-file-retry:hover { opacity: 1; }

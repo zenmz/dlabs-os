@@ -1,25 +1,43 @@
 <script>
     // Kontainer thread: pemisah hari + daftar MessageBubble + drop-hint file. Pegang scrollEl
     // (daftar ke view store) + auto-scroll cerdas (hanya turun kalau user di bawah).
-    import { onMount, afterUpdate } from 'svelte';
+    import { onMount, untrack } from 'svelte';
     import { Muted } from '@dlabsos/ui';
     import MessageBubble from './MessageBubble.svelte';
     import { useDchat } from '../context.js';
 
     const { chat, view } = useDchat();
-    let el;
+    let el = $state();
     onMount(() => view.setScrollEl(el));
-    afterUpdate(() => { if (view.atBottom) view.scrollToBottom(); });
+
+    // Runes mode: a legacy afterUpdate never fires for messages arriving from the runes store.
+    $effect(() => {
+        chat.messages.length;
+        chat.messages.at(-1)?.id;
+        untrack(() => { if (view.atBottom) view.scrollToBottom(); });
+    });
+
+    // Lazy media grows the thread after the initial scroll; load events don't bubble, hence capture.
+    function onMediaLoaded() {
+        if (view.atBottom) view.scrollToBottom();
+    }
+
+    function onDragOver(e) {
+        e.preventDefault();
+        view.dragOver = chat.selected.kind === 'direct';
+    }
 </script>
 
 <div
     class="dcv-thread"
     class:drag={view.dragOver}
     bind:this={el}
-    on:scroll={view.onThreadScroll}
-    on:dragover|preventDefault={() => (view.dragOver = chat.selected.kind === 'direct')}
-    on:dragleave={() => (view.dragOver = false)}
-    on:drop={view.onDrop}
+    onscroll={view.onThreadScroll}
+    onloadcapture={onMediaLoaded}
+    onloadedmetadatacapture={onMediaLoaded}
+    ondragover={onDragOver}
+    ondragleave={() => (view.dragOver = false)}
+    ondrop={view.onDrop}
     role="log"
     aria-live="polite"
     aria-label="Percakapan"
@@ -33,7 +51,7 @@
         {:else}
             {#if t.hasOlder}
                 <div class="dcv-older">
-                    <button type="button" on:click={view.loadOlder}>
+                    <button type="button" onclick={view.loadOlder}>
                         Muat {t.hiddenCount} pesan lebih lama
                     </button>
                 </div>

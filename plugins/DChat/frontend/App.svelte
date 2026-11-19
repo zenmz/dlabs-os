@@ -12,6 +12,7 @@
     import ComposeDialog from './components/ComposeDialog.svelte';
     import SettingsDialog from './components/SettingsDialog.svelte';
     import RenameContactDialog from './components/RenameContactDialog.svelte';
+    import DocumentDialog from './components/DocumentDialog.svelte';
     import ShareView from './components/ShareView.svelte';
     import { createDchatService } from './service.js';
     import { createFocusStore } from './stores/focus.svelte.js';
@@ -30,7 +31,7 @@
     const svc = p2p ? createDchatService(p2p) : null;
     const focus = createFocusStore(ctx?.windowId);
     const engine = svc
-        ? createStores({ svc, focus, ctx, dialogs: { ComposeDialog, SettingsDialog, RenameContactDialog } })
+        ? createStores({ svc, focus, ctx, dialogs: { ComposeDialog, SettingsDialog, RenameContactDialog, DocumentDialog } })
         : null;
     const hub = engine?.hub ?? null;
     const view = hub?.view ?? null;

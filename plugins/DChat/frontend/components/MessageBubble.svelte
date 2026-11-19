@@ -13,7 +13,7 @@
     import { isPackageOffer } from '../lib/card.js';
     import { fmtTime } from '../lib/time.js';
     import { shortId } from '../lib/format.js';
-    import { fmtSize, isEmojiOnly } from '../lib/media.js';
+    import { docPreviewKind, fmtSize, isEmojiOnly } from '../lib/media.js';
     import { useDchat } from '../context.js';
 
     // RUNES mode (bukan `export let`/`$:`) — WAJIB di komponen ini. Sebagai komponen legacy,
@@ -22,7 +22,8 @@
     // "menunggu pengirim" tak pernah muncul dan cache-bust `?v=r` tak pernah terpasang.
     let { row, mine = false } = $props(); // row: { type:'msg', id, m, groupStart }
 
-    const { chat, view } = useDchat();
+    const { ctx, chat, view } = useDchat();
+    const t = ctx.t;
     const m = $derived(row.m);
     // undefined | 'pending' (sedang ditarik) | 'ready' | 'missing' (pengirim tak terjangkau).
     // 'pending' bisa berlangsung sampai belasan detik (batas dial daemon), jadi ia PERLU
@@ -121,7 +122,10 @@
         {:else if m.file}
             <span class="dcv-file" class:menunggu-byte={bytePending}>
                 <Icon name="file" size={15} />
-                {#if m.file.id && !bytePending && !byteMissing}
+                {#if docPreviewKind(m.file.name) && (m.file.localUrl || (m.file.id && !bytePending && !byteMissing))}
+                    <button type="button" class="dcv-file-link dcv-file-open" on:click={() => view.openDocument(m)} title={$t('doc.open')}>{m.file.name}</button>
+                    <a href={chat.mediaSrc(m.file)} download={m.file.name} class="dcv-file-dl" title={$t('doc.download')} aria-label={$t('doc.download')}><Icon name="download" size={14} /></a>
+                {:else if m.file.id && !bytePending && !byteMissing}
                     <a href={chat.mediaSrc(m.file)} download={m.file.name} class="dcv-file-link">{m.file.name}</a>
                 {:else if bytePending}
                     <!-- Jangan tawarkan unduhan yang pasti 404 selagi byte-nya masih ditarik. -->

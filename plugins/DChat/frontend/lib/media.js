@@ -18,6 +18,21 @@ export function mediaKind(name, mime = '') {
     return null;
 }
 
+const DOC_KINDS = {
+    pdf: 'pdf',
+    docx: 'docx',
+    xlsx: 'spreadsheet', xls: 'spreadsheet', csv: 'spreadsheet', ods: 'spreadsheet',
+    txt: 'text', md: 'text', log: 'text', json: 'text', xml: 'text', yml: 'text', yaml: 'text',
+    sql: 'text', ini: 'text', conf: 'text',
+};
+
+/** Jenis preview dokumen dari ekstensi nama file; null = tak bisa di-preview, tetap unduh. */
+export function docPreviewKind(name) {
+    const parts = (name || '').split('.');
+    if (parts.length < 2) return null;
+    return DOC_KINDS[parts.pop().toLowerCase()] ?? null;
+}
+
 /** Ukuran byte manusiawi: B / KB / MB (1 desimal). */
 export function fmtSize(n) {
     if (n == null) return '';

@@ -3,19 +3,19 @@
 // props-drilling. Batas: view = draft/reply/edit/mention/rekam/scroll/call/viewer/search +
 // jahitan UI ke domain (hub.*) & side-channel (svc.signal, ctx.ui.*).
 //
-// deps: { hub, svc, ctx, focus, ComposeDialog, SettingsDialog, RenameContactDialog }.
+// deps: { hub, svc, ctx, focus, ComposeDialog, SettingsDialog, RenameContactDialog, DocumentDialog }.
 
 import { tick } from 'svelte';
 import { MENTION_RE, encodeMentions as _encodeMentions, decodeMentions as _decodeMentions, renderMentionParts as _renderMentionParts } from '../lib/mentions.js';
 import PipCall from '../components/PipCall.svelte';
 import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
-import { recordSupportReason } from '../lib/media.js';
+import { docPreviewKind, recordSupportReason } from '../lib/media.js';
 import { WINDOW_STEP } from '../lib/window.js';
 
 export const QUICK_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '🙏'];
 const SLUG = 'dchat';
 
-export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsDialog, RenameContactDialog }) {
+export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsDialog, RenameContactDialog, DocumentDialog }) {
     const toast = (m) => ctx?.ui?.toast?.(m);
     const contacts = () => hub.contacts;
     const conv = () => hub.conversations;
@@ -401,6 +401,12 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
     function openPeerMap() {
         ctx?.openWindow?.({ pluginSlug: SLUG, instanceKey: 'peer-map', args: { view: 'peer-map' }, title: 'Peer Map' });
     }
+    function openDocument(m) {
+        const kind = docPreviewKind(m?.file?.name);
+        const src = conv().mediaSrc(m?.file);
+        if (!kind || !src) return;
+        ctx?.ui?.dialog?.({ component: DocumentDialog, chrome: false, width: '60rem', props: { t: ctx.t, src, kind, name: m.file.name, size: m.file.size } });
+    }
     function openRenameContactDialog(c) {
         if (!c || c.kind !== 'direct') return;
         ctx?.ui?.dialog?.({ component: RenameContactDialog, chrome: false, width: '22rem', props: { contacts: hub.contacts, presence: hub.presence, conv: c } });
@@ -542,7 +548,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         addEmoji, onComposerInput, pickMention, onComposerKey, toggleChatSearch,
         addContact, toggleMute,
         loadNearby, addFromNearby, addFromQr, searchHandle, addFromSearch, searchDirectory, addFromDirectory,
-        openSettingsDialog, openComposeDialog, openPeerMap, openRenameContactDialog,
+        openSettingsDialog, openComposeDialog, openPeerMap, openRenameContactDialog, openDocument,
         createGroup, inviteToGroup, acceptInvite, removeGroupMember, removeConv, copyId,
         destroy,
     };

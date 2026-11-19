@@ -60,5 +60,10 @@
     "share.closeHint": "Jendela ini boleh ditutup.",
     "share.invalid": "Permintaan bagikan ini tidak valid.",
     "share.unavailable": "percakapan ini belum siap",
-    "share.failed": "Kartu gagal dikirim: {error}"
+    "share.failed": "Kartu gagal dikirim: {error}",
+
+    "doc.open": "Lihat dokumen",
+    "doc.download": "Unduh",
+    "doc.close": "Tutup",
+    "doc.failed": "Dokumen gagal dibuka: {error}"
 }

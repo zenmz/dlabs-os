@@ -1,7 +1,23 @@
 // Unit test lib/media.js — deteksi voice/gambar/video + format ukuran + emoji-jumbo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVoiceName, mediaKind, fmtSize, isEmojiOnly, recordSupportReason } from '../media.js';
+import { parseVoiceName, mediaKind, docPreviewKind, fmtSize, isEmojiOnly, recordSupportReason } from '../media.js';
+
+test('docPreviewKind: dokumen yang bisa di-preview', () => {
+    assert.equal(docPreviewKind('Laporan.PDF'), 'pdf');
+    assert.equal(docPreviewKind('surat.docx'), 'docx');
+    assert.equal(docPreviewKind('rekap.xlsx'), 'spreadsheet');
+    assert.equal(docPreviewKind('data.csv'), 'spreadsheet');
+    assert.equal(docPreviewKind('catatan.txt'), 'text');
+});
+
+test('docPreviewKind: format lain tetap unduh', () => {
+    assert.equal(docPreviewKind('slide.pptx'), null);
+    assert.equal(docPreviewKind('arsip.zip'), null);
+    assert.equal(docPreviewKind('halaman.html'), null);
+    assert.equal(docPreviewKind('tanpa-ekstensi'), null);
+    assert.equal(docPreviewKind(''), null);
+});
 
 test('parseVoiceName: nama voice DChat → {voice, durationMs}', () => {
     assert.deepEqual(parseVoiceName('dchat-voice-4200.webm'), { voice: true, durationMs: 4200 });

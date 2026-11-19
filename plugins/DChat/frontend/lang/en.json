@@ -60,5 +60,10 @@
     "share.closeHint": "You can close this window.",
     "share.invalid": "This share request is malformed.",
     "share.unavailable": "this conversation is not ready yet",
-    "share.failed": "Could not send the card: {error}"
+    "share.failed": "Could not send the card: {error}",
+
+    "doc.open": "View document",
+    "doc.download": "Download",
+    "doc.close": "Close",
+    "doc.failed": "Could not open the document: {error}"
 }
