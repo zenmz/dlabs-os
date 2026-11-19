@@ -171,8 +171,9 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 
 	// --- the token-substituted fields (five, exactly as in PHP) ---
 
+	tokBuild := BuildToken(tok, DaemonSource(akar, pathManifest, slug))
 	for _, c := range textList(b["build"]) {
-		u.Build = append(u.Build, substitute(c, tok))
+		u.Build = append(u.Build, substitute(c, tokBuild))
 	}
 	if s := textFrom(b["ready"]); s != "" {
 		u.Ready = substitute(s, tok)

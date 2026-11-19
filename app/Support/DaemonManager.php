@@ -360,6 +360,7 @@ class DaemonManager
         $config ??= $this->discover()[$slug] ?? throw new RuntimeException("Daemon \"{$slug}\" tak dideklarasikan di manifest widget mana pun.");
         $sasaran ??= BuildTarget::host();
         $tokens = $this->tokens($slug, $config, $sasaran);
+        $tokensBuild = $this->buildTokens($slug, $config, $sasaran);
         $source = $this->sourceDir($slug);
         $runtime = storage_path("daemons/{$slug}");
         $commands = $this->buildCommandsFor($config);
@@ -397,7 +398,7 @@ class DaemonManager
             $result = Process::path($source)
                 ->env(['PATH' => $this->buildPath()] + $sasaran->env() + $this->envWheelPython($config))
                 ->timeout(self::BUILD_TIMEOUT_SECONDS)
-                ->run(strtr($cmd, $tokens));
+                ->run(strtr($cmd, $tokensBuild));
 
             if (! $result->successful()) {
                 throw new RuntimeException("Build daemon \"{$slug}\" gagal pada `{$cmd}`:\n".trim($result->errorOutput() ?: $result->output()));
@@ -405,6 +406,51 @@ class DaemonManager
         }
 
         return true;
+    }
+
+    /**
+     * Token untuk perintah build: path dibuat relatif dari folder source, yang selalu jadi cwd build.
+     *
+     * Perintah build lewat shell, jadi path absolut berspasi memotong perintahnya. Path relatif
+     * hanya berisi `..` dan nama folder tetap. Pasangannya di Go: unit.BuildToken().
+     *
+     * @return array<string, string>
+     */
+    public function buildTokens(string $slug, ?array $config = null, ?BuildTarget $sasaran = null): array
+    {
+        $tokens = $this->tokens($slug, $config, $sasaran);
+        $source = $this->sourceDir($slug);
+
+        foreach (['{ROOT}', '{SOURCE}', '{RUNTIME}'] as $kunci) {
+            $tokens[$kunci] = self::relativePath($source, $tokens[$kunci]);
+        }
+
+        return $tokens;
+    }
+
+    /**
+     * Path $ke dilihat dari folder $dari, atau $ke apa adanya kalau beda drive.
+     */
+    public static function relativePath(string $dari, string $ke): string
+    {
+        $windows = PHP_OS_FAMILY === 'Windows';
+        $pecah = fn (string $p) => array_values(array_filter(explode('/', str_replace('\\', '/', $p)), fn ($s) => $s !== '' && $s !== '.'));
+        $a = $pecah($dari);
+        $b = $pecah($ke);
+        $sama = fn (string $x, string $y) => $windows ? strcasecmp($x, $y) === 0 : $x === $y;
+
+        $i = 0;
+        while ($i < count($a) && $i < count($b) && $sama($a[$i], $b[$i])) {
+            $i++;
+        }
+
+        if ($i === 0 && ($windows || ! str_starts_with($ke, '/'))) {
+            return $ke;
+        }
+
+        $bagian = array_merge(array_fill(0, count($a) - $i, '..'), array_slice($b, $i));
+
+        return $bagian === [] ? '.' : implode(DIRECTORY_SEPARATOR, $bagian);
     }
 
     /**

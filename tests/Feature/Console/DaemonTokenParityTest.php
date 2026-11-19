@@ -53,4 +53,16 @@ class DaemonTokenParityTest extends TestCase
         $this->assertSame(PHP_OS_FAMILY === 'Windows' ? '.exe' : '', $token['{EXE}']);
         $this->assertSame('target/release', $token['{CARGO_OUT}'], 'Sasaran native harus memakai target/release — sama dengan yang dipakai drunnerd.');
     }
+
+    public function test_token_yang_dibuat_relatif_untuk_build_sama_di_php_dan_go(): void
+    {
+        preg_match('/func BuildToken\([^)]*\)[^{]*\{(.*?)\n\}/s', (string) file_get_contents(base_path('daemons/drunner/unit/token.go')), $m);
+        $this->assertNotEmpty($m[1] ?? '', 'Blok func BuildToken() tak terbaca — kalau bentuknya berubah, perbarui penjaga ini.');
+        preg_match_all('/"(\{[A-Z_]+\})"/', $m[1], $go);
+
+        $manajer = app(DaemonManager::class);
+        $php = array_keys(array_diff_assoc($manajer->buildTokens('p2p'), $manajer->tokens('p2p')));
+
+        $this->assertEqualsCanonicalizing($go[1], $php);
+    }
 }

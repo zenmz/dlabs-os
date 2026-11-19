@@ -66,6 +66,11 @@ Blok `"daemon"` (tunggal) dan `"daemons"` (array) keduanya berlaku. Token:
 `{ROOT} {SOURCE} {RUNTIME} {HOME} {UID}`, ditambah `{PORT}` dan `{SOCKET}` yang
 diambil dari `port`/`socket` blok itu sendiri.
 
+Di perintah `build`, `{ROOT}`, `{SOURCE}`, dan `{RUNTIME}` diisi path relatif dari folder
+source, karena build selalu jalan dengan cwd folder source dan lewat shell. Jadi path project
+yang berspasi tidak memotong perintahnya. Di `program`, `ready`, `cwd`, dan `env` ketiganya
+tetap absolut. Pasangannya di PHP: `DaemonManager::buildTokens()`.
+
 `{SOURCE}` ditentukan **letak manifest**, bukan slug: manifest paket (sumber 1–2)
 menunjuk `{paket}/daemon/{slug}`, manifest core (sumber 3) menunjuk folder manifest
 itu sendiri, dan dropin `units.d` (sumber 4–5) tetap `daemons/{slug}`. Ketiganya

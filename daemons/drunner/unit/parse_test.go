@@ -113,7 +113,7 @@ func TestTokensSubstitutedInFivePlacesOnly(t *testing.T) {
 	if u.Ready != mau+"/m" {
 		t.Fatalf("ready = %q", u.Ready)
 	}
-	if u.Build[0] != "go build -o "+mau+"/m ." {
+	if u.Build[0] != "go build -o "+filepath.Join("..", "..", "storage", "daemons", "m")+"/m ." {
 		t.Fatalf("build = %q", u.Build[0])
 	}
 	if u.Cwd != filepath.Join(testRoot, "daemons/sample") {
@@ -121,6 +121,31 @@ func TestTokensSubstitutedInFivePlacesOnly(t *testing.T) {
 	}
 	if u.Env["AKAR"] != testRoot {
 		t.Fatalf("env value = %q", u.Env["AKAR"])
+	}
+}
+
+func TestBuildTokensRelativeToSourceSoSpacesCannotSplitTheShellCommand(t *testing.T) {
+	akar := filepath.Join(string(filepath.Separator), "proyek saya", "core")
+	manifest := filepath.Join(akar, "plugins", "Paket", "manifest.json")
+	us := FromManifest(akar, manifest, AsalPlugin, []byte(`{"slug":"x","daemon":{
+		"program":["{RUNTIME}/xd"],
+		"ready":"{RUNTIME}/xd",
+		"build":["go build -o {RUNTIME}/xd {SOURCE} {ROOT}"]}}`))
+	if len(us) != 1 {
+		t.Fatalf("mau tepat 1 unit, dapat %d", len(us))
+	}
+	u := us[0]
+
+	mauBuild := "go build -o " + filepath.Join("..", "..", "..", "..", "storage", "daemons", "x") + "/xd . " +
+		filepath.Join("..", "..", "..", "..")
+	if u.Build[0] != mauBuild {
+		t.Fatalf("build = %q, mau %q", u.Build[0], mauBuild)
+	}
+
+	// Control: outside the shell the same token stays absolute, spaces included.
+	runtimeAbs := filepath.Join(akar, "storage", "daemons", "x")
+	if u.Program[0] != runtimeAbs+"/xd" || u.Ready != runtimeAbs+"/xd" {
+		t.Fatalf("program/ready harus tetap absolut: %v / %q", u.Program, u.Ready)
 	}
 }
 

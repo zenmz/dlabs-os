@@ -29,6 +29,22 @@ func Token(akar, pathManifest, slug string) map[string]string {
 	}
 }
 
+// BuildToken is the token set for build commands: path tokens become relative to the source
+// folder, which is always the build cwd, so a path with spaces cannot split the shell command.
+// Counterpart in PHP: DaemonManager::buildTokens().
+func BuildToken(tok map[string]string, source string) map[string]string {
+	hasil := make(map[string]string, len(tok))
+	for k, v := range tok {
+		hasil[k] = v
+	}
+	for _, k := range []string{"{ROOT}", "{SOURCE}", "{RUNTIME}"} {
+		if rel, err := filepath.Rel(source, tok[k]); err == nil {
+			hasil[k] = rel
+		}
+	}
+	return hasil
+}
+
 // exeToken is the executable suffix on THIS machine. Counterpart: BuildTarget::exe().
 func exeToken() string {
 	if runtime.GOOS == "windows" {
