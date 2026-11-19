@@ -40,6 +40,8 @@
     let qualTimer = null;
     const pendingIce = [];
     let remoteReady = false;
+    let descSent = false;
+    const ICE_GATHER_TIMEOUT_MS = 3000;
 
     $: initial = (peerName || '?').trim().charAt(0).toUpperCase() || '?';
     $: showStage = phase !== 'active' || kind === 'voice';
@@ -65,9 +67,11 @@
     }
 
     function setupPc() {
+        descSent = false;
         pc = new RTCPeerConnection({ iceServers: p2p.iceServers?.() ?? [] });
         pc.onicecandidate = (e) => {
-            if (e.candidate) p2p.signal(peer, { t: 'ice', candidate: e.candidate }).catch(() => {});
+            // Candidates gathered before the offer/answer goes out already ride inside its SDP.
+            if (e.candidate && descSent) p2p.signal(peer, { t: 'ice', candidate: e.candidate }).catch(() => {});
         };
         pc.ontrack = (e) => {
             if (remoteVideo) remoteVideo.srcObject = e.streams[0];
@@ -125,7 +129,10 @@
             await attachLocal();
             const desc = await pc.createOffer();
             await pc.setLocalDescription(desc);
+            await waitIceGathering();
+            if (!pc) return;
             await p2p.signal(peer, { t: 'offer', sdp: pc.localDescription, kind });
+            descSent = true;
             ringTimer = setTimeout(() => { if (phase === 'ringing') fail('Tak dijawab'); }, RING_TIMEOUT_MS);
         } catch (e) {
             fail(mediaErr(e));
@@ -143,11 +150,30 @@
             await flushIce();
             const desc = await pc.createAnswer();
             await pc.setLocalDescription(desc);
+            await waitIceGathering();
+            if (!pc) return;
             await p2p.signal(peer, { t: 'answer', sdp: pc.localDescription });
+            descSent = true;
             armConnectTimer();
         } catch (e) {
             fail(mediaErr(e));
         }
+    }
+
+    // Bundling candidates into the SDP keeps the call alive even when separate ICE signals are lost.
+    function waitIceGathering() {
+        const target = pc;
+        if (!target || target.iceGatheringState === 'complete') return Promise.resolve();
+        return new Promise((resolve) => {
+            const done = () => {
+                clearTimeout(timer);
+                target.removeEventListener('icegatheringstatechange', check);
+                resolve();
+            };
+            const check = () => { if (target.iceGatheringState === 'complete') done(); };
+            const timer = setTimeout(done, ICE_GATHER_TIMEOUT_MS);
+            target.addEventListener('icegatheringstatechange', check);
+        });
     }
 
     function armConnectTimer() {

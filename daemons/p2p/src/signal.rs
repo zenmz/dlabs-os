@@ -12,6 +12,7 @@ use crate::state::Node;
 use crate::util::{bad_request, emit};
 
 pub(crate) const SIGNAL_ALPN: &[u8] = b"dlabsos/p2p/signal/0";
+const SIGNAL_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Terima sinyal WebRTC dari peer → emit {type:'signal', from, data} ke SSE.
 #[derive(Clone)]
@@ -79,12 +80,16 @@ pub(crate) async fn send_signal(
                 .into_response()
         }
     };
+    let mut acked = false;
     if let Ok((mut send, _recv)) = conn.open_bi().await {
         let payload = serde_json::to_vec(&req.data).unwrap_or_default();
         let _ = send.write_all(&payload).await;
         let _ = send.finish();
-        // Beri waktu stream ter-flush sebelum koneksi drop.
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        // Jeda tetap kalah dari latensi jalur relay; tunggu penerima mengakui byte-nya sebelum koneksi drop.
+        acked = matches!(
+            tokio::time::timeout(SIGNAL_ACK_TIMEOUT, send.stopped()).await,
+            Ok(Ok(None))
+        );
     }
-    Json(json!({ "ok": true })).into_response()
+    Json(json!({ "ok": true, "acked": acked })).into_response()
 }

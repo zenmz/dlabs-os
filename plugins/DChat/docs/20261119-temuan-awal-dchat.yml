@@ -61,6 +61,16 @@ bugs:
       DLabsOS belum dicatat.
     severity: high
     status: open
+    fix: >-
+      Dua perbaikan, belum diuji dengan panggilan sungguhan. (1) CallPanel.svelte menunggu
+      pengumpulan kandidat ICE selesai (maks. 3 detik) sebelum mengirim offer/answer, jadi
+      kandidatnya ikut di dalam SDP; kandidat yang terkumpul sesudahnya tetap dikirim terpisah.
+      (2) send_signal di daemon menunggu penerima mengakui byte-nya (`SendStream::stopped()`,
+      batas 5 detik) sebagai ganti jeda tetap 150 ms; response-nya menambah `acked`. Wire tidak
+      berubah, jadi tetap cocok dengan peer versi lama. p2pd di mesin lokal sudah diganti
+      binary baru 19-11-2026; binary lama disimpan sebagai `p2pd.old.exe`. Efek penuh butuh
+      versi baru di kedua sisi. Kalau call masih gagal sesudah ini, sebabnya hampir pasti
+      `tanpa-turn`.
     catatan: >-
       README DChat menandai call sebagai beta dan belum ada catatan uji hidup call di folder
       ini. Arah perbaikan: pasang coturn + isi P2P_TURN_URLS (perlu keputusan server),
