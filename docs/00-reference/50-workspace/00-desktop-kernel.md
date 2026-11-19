@@ -213,6 +213,18 @@ ctx.window.setArgs?.(args);   // ganti args tersimpan window ini; `false` bila a
 - `Window.svelte` memanggil `pluginModule.unmount(container)` dengan elemen yang sama yang diserahkan ke `mount(container, ctx)`. Paket yang bisa membuka beberapa window sekaligus (lewat `instanceKey`) wajib menyimpan instancenya per container; menyimpan satu variabel modul membuat penutupan satu window membongkar instance window lain.
 - Dijaga `resources/js/__tests__/window-lifecycle.test.js` (dibaca dari AST, karena modul window tak bisa di-import di luar Vite).
 
+### Judul window (`ctx.window.setTitle`)
+
+Sejak kernel 1.6.0:
+
+```js
+ctx.window.setTitle?.(project.name);   // `?.`: kernel < 1.6.0 tak punya; judul tetap yang diberikan saat dibuka
+```
+
+- Judul diambil dari `openWindow({ title })` saat window lahir, dan membuka ulang window yang sudah ada **tidak** menggantinya. `setTitle` adalah satu-satunya jalan bila dokumen yang dibuka di-rename.
+- Mengganti `title` record window lalu menyimpan layout, jadi titlebar, taskbar, tab lain (sinkron `window_layout`), dan muat ulang ikut. Tanpa fokus/restore.
+- Judul dirapikan `kernel/lib/windowTitle.js` (`cleanWindowTitle`): spasi beruntun jadi satu, dipotong 200 karakter. Kosong atau bukan string ditolak: kembalian `false`, judul lama tetap. Judul yang sama tak memicu simpan.
+
 ## Registry kartu chat (`frontend/cards.js`)
 
 Paket menyumbang jenis kartu yang bisa dikirim dan dirender di chat tanpa paket perender (DChat) mengenalnya (ADR-123). `kernel/lib/cardRegistry.js` meng-glob **lazy** `plugins/*/frontend/cards.js` dan memuat semuanya sekali pada `ready()`, masing-masing di bawah `try/catch` sendiri: `cards.js` yang melempar saat di-import atau dibaca hanya kehilangan kartunya sendiri. Modul registry tidak dimuat kernel saat boot; ia ikut chunk paket yang meng-import-nya (DChat), dan tiap `cards.js` jadi chunk kecil sendiri. Isinya tetap hanya peta deskriptor, tanpa efek samping top-level dan tanpa import statis komponen.

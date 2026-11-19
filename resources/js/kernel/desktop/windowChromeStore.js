@@ -14,7 +14,7 @@
 // - DI windowStore.js (persisten, ikut `Setting window_layout`): lebar inspector &
 //   status terlipat — geometri window, bukan isi.
 import { get, writable } from 'svelte/store';
-import { setInspectorChrome, onWindowArgs, clearWindowArgListeners, closeWindow, setWindowArgs } from './windowStore.js';
+import { setInspectorChrome, onWindowArgs, clearWindowArgListeners, closeWindow, setWindowArgs, setWindowTitle } from './windowStore.js';
 
 // [{ windowId, status, inspector }]
 //   status    = null | { state, left: item[], right: item[] }
@@ -164,6 +164,11 @@ export function chromeFor(windowId) {
         /** Ganti args tersimpan window ini (ikut persist) tanpa fokus dan tanpa `onArgs`; untuk membuang permintaan sekali pakai sesudah ditangani. */
         setArgs(args) {
             return setWindowArgs(windowId, args);
+        },
+
+        /** Ganti judul window ini (titlebar & taskbar, ikut persist), mis. saat dokumen yang dibuka di-rename. */
+        setTitle(title) {
+            return setWindowTitle(windowId, title);
         },
 
         /** Tutup window ini sendiri, sama seperti tombol tutup; untuk window sekali pakai yang args-nya tak boleh hidup lagi sesudah muat ulang. */

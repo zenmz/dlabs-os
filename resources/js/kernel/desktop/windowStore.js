@@ -2,6 +2,7 @@ import { derived, get, writable } from 'svelte/store';
 import { swallow, warn } from '../lib/log.js';
 import { cloneWindowArgs, createWindowArgsChannel, restoredWindowArgs } from '../lib/windowArgs.js';
 import { createSerialSaver } from '../lib/serialSave.js';
+import { cleanWindowTitle } from '../lib/windowTitle.js';
 // Inisialisasi window.Echo (broadcaster Reverb) — modul ini side-effect-only,
 // dipakai di bawah untuk sinkronisasi realtime antar tab/desktop.
 import '../../echo.js';
@@ -351,6 +352,17 @@ export function setWindowArgs(id, rawArgs) {
     const args = cloneWindowArgs(rawArgs);
     if (args === undefined) return false;
     windows.update((list) => list.map((w) => (w.id === id ? { ...w, args } : w)));
+    saveWindowLayout();
+    return true;
+}
+
+/** Ganti judul window `id` (chrome & taskbar, ikut persist); `false` bila window tak ada atau judulnya ditolak `cleanWindowTitle`. */
+export function setWindowTitle(id, rawTitle) {
+    const title = cleanWindowTitle(rawTitle);
+    const current = get(windows).find((w) => w.id === id);
+    if (!current || title === null) return false;
+    if (current.title === title) return true;
+    windows.update((list) => list.map((w) => (w.id === id ? { ...w, title } : w)));
     saveWindowLayout();
     return true;
 }

@@ -21,6 +21,7 @@ return [
     // Kernel di bawah 1.3.0 tak mengenal alias `browser.origin` (ADR-125), jadi paket yang memakainya gagal dimuat di sana.
     // Kernel di bawah 1.4.0 tak punya `ctx.window.onArgs` (ADR-126); paket yang tak mendeteksinya gagal di sana.
     // Kernel di bawah 1.5.0 tak punya registry kartu (ADR-123), `ctx.window.close` dan `unmount(container)` (ADR-124).
-    'kernel_version' => env('KERNEL_VERSION', '1.5.0'),
+    // Kernel di bawah 1.6.0 tak punya `ctx.window.setTitle`.
+    'kernel_version' => env('KERNEL_VERSION', '1.6.0'),
 
 ];
