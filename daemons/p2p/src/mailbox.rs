@@ -245,11 +245,19 @@ impl MailboxOutboxStore {
         Ok(Self { dir })
     }
 
+    // Hashed like the inbox: msg_id carries ':' and Windows rejects it in a file name.
     fn path_for(&self, msg_id: &str) -> Option<PathBuf> {
-        if msg_id.is_empty() || msg_id.contains('/') || msg_id.contains("..") {
+        if msg_id.is_empty() {
             return None;
         }
-        Some(self.dir.join(format!("{msg_id}.json")))
+        Some(self.dir.join(format!("{}.json", to_hex(&Sha256::digest(msg_id.as_bytes())))))
+    }
+
+    fn legacy_path_for(&self, msg_id: &str) -> Option<PathBuf> {
+        let aman = !msg_id.is_empty()
+            && !msg_id.contains("..")
+            && !msg_id.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
+        aman.then(|| self.dir.join(format!("{msg_id}.json")))
     }
 
     fn insert(&self, env: &MailboxEntry) -> Result<()> {
@@ -260,6 +268,10 @@ impl MailboxOutboxStore {
 
     fn remove(&self, msg_id: &str) {
         if let Some(path) = self.path_for(msg_id) {
+            let _ = std::fs::remove_file(path);
+        }
+        // Entries written before hashing keep their raw name until delivered or expired.
+        if let Some(path) = self.legacy_path_for(msg_id) {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -1182,6 +1194,58 @@ mod tests {
             .unwrap();
         assert_eq!(store.list_pending_for_recipient(&wire.recipient).len(), 1);
         assert_eq!(store.sweep_expired(now + 120_000), 1);
+        assert_eq!(store.list_pending_for_recipient(&wire.recipient).len(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn outbox_wire(msg_id: &str) -> MailboxWire {
+        MailboxWire {
+            recipient: "b".repeat(64),
+            msg_id: msg_id.into(),
+            sender: "s1".into(),
+            sender_enc_pubkey: "deadbeef".into(),
+            ciphertext: vec![1, 2, 3],
+            c64: None,
+            nonce: vec![4, 5, 6],
+            signature: "sig".into(),
+            ttl_secs: 60,
+        }
+    }
+
+    #[test]
+    fn outbox_menerima_msg_id_berisi_titik_dua_dan_backslash() {
+        let dir = tmp_dir("outbox-nama");
+        std::fs::remove_dir_all(&dir).ok();
+        let store = MailboxOutboxStore::new(dir.clone()).unwrap();
+        let now = now_ms();
+
+        for id in ["0982709420d30f88:1795055955812", "a\\..\\b:c"] {
+            let wire = outbox_wire(id);
+            store
+                .insert(&MailboxEntry { wire: wire.clone(), received_at: now, expires_at: now + 60_000 })
+                .unwrap();
+            assert_eq!(store.list_pending_for_recipient(&wire.recipient).len(), 1, "id {id:?}");
+            store.remove(id);
+            assert_eq!(store.list_pending_for_recipient(&wire.recipient).len(), 0, "id {id:?}");
+        }
+
+        // Every file stays inside the store folder, whatever the id carries.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn outbox_entri_bernama_lama_tetap_terbaca_dan_terhapus() {
+        let dir = tmp_dir("outbox-lama");
+        std::fs::remove_dir_all(&dir).ok();
+        let store = MailboxOutboxStore::new(dir.clone()).unwrap();
+        let now = now_ms();
+        let wire = outbox_wire("s1-app-id1");
+        let entry = MailboxEntry { wire: wire.clone(), received_at: now, expires_at: now + 60_000 };
+        std::fs::write(dir.join("s1-app-id1.json"), serde_json::to_vec(&entry).unwrap()).unwrap();
+
+        assert_eq!(store.list_pending_for_recipient(&wire.recipient).len(), 1);
+        store.remove("s1-app-id1");
         assert_eq!(store.list_pending_for_recipient(&wire.recipient).len(), 0);
         std::fs::remove_dir_all(&dir).ok();
     }
