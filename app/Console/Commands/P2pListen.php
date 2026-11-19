@@ -161,7 +161,8 @@ class P2pListen extends Command
     /** Buka stream SSE, parse framing `data: {...}\n\n`, dispatch tiap baris data sbg event. */
     private function listenOnce(string $base, P2pService $p2p): void
     {
-        $response = Http::withOptions(['stream' => true, 'read_timeout' => 0])
+        // read_timeout 0 makes every idle fread fail on Windows; p2pd sends an SSE keep-alive every 15s.
+        $response = Http::withOptions(['stream' => true, 'read_timeout' => 60])
             ->connectTimeout(10)
             ->timeout(0)
             ->get("{$base}/events");

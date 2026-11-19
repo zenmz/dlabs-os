@@ -127,16 +127,41 @@ Kalau `nul.go` hilang dari index, `git status` di Windows salah menampilkannya s
 
 ### Cara menyalakan semuanya
 
-Runner belum dipasang sebagai autostart, karena Task Scheduler ONLOGON butuh admin. Tiga proses
-ini dinyalakan manual dari folder `core`:
+Runner belum dipasang sebagai autostart, karena Task Scheduler ONLOGON butuh admin. Proses ini
+dinyalakan manual dari folder `core`:
 
 ```powershell
 php artisan serve --port=5758
 php artisan reverb:start
 .\storage\daemons\drunner\drunnerd.exe serve --root "D:\Joko\Project\Dlabs Projects\core" --addr 127.0.0.1:3034
+php artisan p2p:listen
+php artisan queue:work
 ```
 
 Runner lalu menyalakan AI Chat, Metrics, dan P2P sendiri.
+
+`p2p:listen` dan `queue:work` **tidak** dijalankan runner. Di macOS keduanya punya plist launchd
+sendiri (`deploy/launchd/`), dan Windows tidak punya padanannya. Tambahan 19-11-2026:
+
+- Tanpa `p2p:listen`, pesan mailbox yang masuk menumpuk di inbox daemon dan tidak diproses.
+  Akibatnya pesan DChat tidak tersimpan ke riwayat kalau window DChat tertutup, asisten AI tidak
+  menjawab kontak, dan handover tugas antar-node tidak masuk. Saat pertama dinyalakan
+  19-11-2026, inbox berisi 31 pesan DChat yang tertahan.
+- `p2p:listen` sempat putus-sambung terus di Windows: koneksi ke `/events` daemon putus sesudah
+  frame `identity` pertama ("Unable to read from stream"). Penyebabnya `read_timeout => 0` di
+  `app/Console/Commands/P2pListen.php`. Guzzle meneruskannya ke `stream_set_timeout(…, 0, 0)`,
+  dan di Windows setiap `fread` saat stream sedang diam langsung gagal. Sudah diganti 60 detik.
+  Ini aman karena daemon mengirim keep-alive SSE tiap 15 detik. Diuji 19-11-2026: koneksi
+  bertahan tanpa putus.
+- Ada dua job `RebuildAssetsJob` dari 13-09-2026 di antrean. Begitu `queue:work` dinyalakan,
+  keduanya ikut jalan. Putuskan dulu apakah dua job itu dijalankan atau dibuang.
+- Supaya proses tetap jalan walau terminal ditutup, nyalakan di latar belakang dan simpan
+  output-nya ke `storage/logs/`:
+
+  ```powershell
+  $core = "D:\Joko\Project\Dlabs Projects\core"
+  Start-Process php -ArgumentList '"artisan"','p2p:listen' -WorkingDirectory $core -WindowStyle Hidden -RedirectStandardOutput "$core\storage\logs\p2p-listen.out.log" -RedirectStandardError "$core\storage\logs\p2p-listen.err.log"
+  ```
 
 ## Risiko
 
