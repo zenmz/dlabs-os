@@ -2,7 +2,8 @@
   Kanban — papan kolom drag-and-drop (task board), di atas svelte-dnd-action. Kartu
   bisa diseret dalam & antar kolom. Membungkus atom .dlabsos-kanban*. columns =
   [{ id, title, items: [{ id, ... }] }] (item WAJIB punya id unik). bind:columns,
-  emit 'change' saat drop. Render kartu via slot `card` (let:item). @dlabsos/ui.
+  emit 'change' saat drop. Render kartu via slot `card` (let:item); slot opsional `footer`
+  (let:column) di kaki tiap kolom, mis. tambah-cepat. @dlabsos/ui.
 -->
 <script>
     import { dndzone } from 'svelte-dnd-action';
@@ -46,6 +47,9 @@
                     </div>
                 {/each}
             </div>
+            {#if $$slots.footer}
+                <div class="dlabsos-kanban-foot"><slot name="footer" column={col} /></div>
+            {/if}
         </div>
     {/each}
 </div>
@@ -80,6 +84,9 @@
             padding: var(--dlabsos-space-2);
             min-height: 3rem;
             overflow-y: auto;
+        }
+        .dlabsos-kanban-foot {
+            padding: 0 var(--dlabsos-space-2) var(--dlabsos-space-2);
         }
         .dlabsos-kanban-card {
             background: var(--dlabsos-panel-bg);

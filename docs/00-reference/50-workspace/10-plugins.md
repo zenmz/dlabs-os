@@ -119,7 +119,8 @@ lewat registry menyatakan `compat.min_kernel: "1.5.0"`. Lihat
 dan [Registry kartu chat](00-desktop-kernel.md#registry-kartu-chat-frontendcardsjs).
 
 Kernel 1.6.0 menambah `ctx.window.setTitle(title)`: window mengganti judulnya sendiri (mis.
-dokumen yang dibuka di-rename). Panggil dengan `ctx.window.setTitle?.(…)`; tanpanya judul cuma
+dokumen yang dibuka di-rename). Di versi yang sama `<Kanban>` mendapat slot opsional `footer`
+(`let:column`) di kaki tiap kolom; di kernel lebih lama slot itu tak dirender. Panggil dengan `ctx.window.setTitle?.(…)`; tanpanya judul cuma
 basi, jadi `min_kernel` tak perlu naik. Lihat
 [Judul window](00-desktop-kernel.md#judul-window-ctxwindowsettitle).
 
