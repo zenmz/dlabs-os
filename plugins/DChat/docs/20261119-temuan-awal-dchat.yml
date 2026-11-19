@@ -62,9 +62,15 @@ bugs:
     severity: high
     status: open
     fix: >-
-      Dua perbaikan, belum diuji dengan panggilan sungguhan. (1) CallPanel.svelte menunggu
-      pengumpulan kandidat ICE selesai (maks. 3 detik) sebelum mengirim offer/answer, jadi
-      kandidatnya ikut di dalam SDP; kandidat yang terkumpul sesudahnya tetap dikirim terpisah.
+      Dua perbaikan. (1) CallPanel.svelte menunggu pengumpulan kandidat ICE selesai (maks.
+      3 detik) sebelum mengirim offer/answer, jadi kandidatnya ikut di dalam SDP. Kandidat yang
+      muncul sebelum offer/answer terkirim ditahan, lalu dikirim terpisah sesudahnya — gathering
+      bisa melewati batas 3 detik (Mac dengan banyak antarmuka: utun VPN, bridge Docker), dan
+      kandidat yang lahir sesudah SDP dibaca tidak ikut di dalamnya. Kandidat yang dibuang itu
+      dugaan sebab call Mac → Windows diangkat tapi tak tersambung, sementara arah sebaliknya
+      tersambung; belum terbukti sampai uji dua arah lulus.
+      Saat call gagal, panel menulis `[dchat-call]` ke console: tipe kandidat lokal/remote dan
+      state candidate-pair, untuk membedakan kandidat yang tak sampai dari NAT yang butuh TURN.
       (2) send_signal di daemon menunggu penerima mengakui byte-nya (`SendStream::stopped()`,
       batas 5 detik) sebagai ganti jeda tetap 150 ms; response-nya menambah `acked`. Wire tidak
       berubah, jadi tetap cocok dengan peer versi lama. p2pd di mesin lokal sudah diganti

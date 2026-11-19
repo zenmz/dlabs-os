@@ -41,6 +41,7 @@
     const pendingIce = [];
     let remoteReady = false;
     let descSent = false;
+    const heldIce = [];
     const ICE_GATHER_TIMEOUT_MS = 3000;
 
     $: initial = (peerName || '?').trim().charAt(0).toUpperCase() || '?';
@@ -68,10 +69,12 @@
 
     function setupPc() {
         descSent = false;
+        heldIce.length = 0;
         pc = new RTCPeerConnection({ iceServers: p2p.iceServers?.() ?? [] });
         pc.onicecandidate = (e) => {
-            // Candidates gathered before the offer/answer goes out already ride inside its SDP.
-            if (e.candidate && descSent) p2p.signal(peer, { t: 'ice', candidate: e.candidate }).catch(() => {});
+            if (!e.candidate) return;
+            if (descSent) p2p.signal(peer, { t: 'ice', candidate: e.candidate }).catch(() => {});
+            else heldIce.push(e.candidate);
         };
         pc.ontrack = (e) => {
             if (remoteVideo) remoteVideo.srcObject = e.streams[0];
@@ -132,7 +135,7 @@
             await waitIceGathering();
             if (!pc) return;
             await p2p.signal(peer, { t: 'offer', sdp: pc.localDescription, kind });
-            descSent = true;
+            releaseHeldIce();
             ringTimer = setTimeout(() => { if (phase === 'ringing') fail('Tak dijawab'); }, RING_TIMEOUT_MS);
         } catch (e) {
             fail(mediaErr(e));
@@ -153,7 +156,7 @@
             await waitIceGathering();
             if (!pc) return;
             await p2p.signal(peer, { t: 'answer', sdp: pc.localDescription });
-            descSent = true;
+            releaseHeldIce();
             armConnectTimer();
         } catch (e) {
             fail(mediaErr(e));
@@ -174,6 +177,36 @@
             const timer = setTimeout(done, ICE_GATHER_TIMEOUT_MS);
             target.addEventListener('icegatheringstatechange', check);
         });
+    }
+
+    // Gathering can outlive its timeout, so the sent SDP may miss candidates; duplicates are harmless.
+    function releaseHeldIce() {
+        descSent = true;
+        for (const candidate of heldIce.splice(0)) {
+            p2p.signal(peer, { t: 'ice', candidate }).catch(() => {});
+        }
+    }
+
+    function logIceStats(target) {
+        return target.getStats().then((report) => {
+            const count = (type) => {
+                const byType = {};
+                report.forEach((s) => {
+                    if (s.type === type) byType[s.candidateType] = (byType[s.candidateType] || 0) + 1;
+                });
+                return byType;
+            };
+            const pairs = [];
+            report.forEach((s) => { if (s.type === 'candidate-pair') pairs.push(s.state); });
+            console.warn('[dchat-call]', {
+                mode,
+                iceConnectionState: target.iceConnectionState,
+                iceGatheringState: target.iceGatheringState,
+                local: count('local-candidate'),
+                remote: count('remote-candidate'),
+                pairs,
+            });
+        }).catch(() => {});
     }
 
     function armConnectTimer() {
@@ -201,8 +234,9 @@
         statusText = 'Gagal';
         phase = 'failed';
         clearAllTimers();
+        const dead = pc;
         try { localStream?.getTracks().forEach((t) => t.stop()); } catch (_) {}
-        try { pc?.close(); } catch (_) {}
+        if (dead) logIceStats(dead).finally(() => { try { dead.close(); } catch (_) {} });
         pc = null;
         localStream = null;
         hasRemote = false;
