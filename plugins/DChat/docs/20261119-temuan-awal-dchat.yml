@@ -1,0 +1,127 @@
+# Temuan awal DChat — call, scroll otomatis, preview dokumen.
+# Sesi 2026-11-19. Konvensi skema: lihat README.md di folder ini.
+#
+# Latar: tiga temuan dilaporkan pemilik workspace dari pemakaian, lalu dicek ke kode.
+# Belum ada uji ulang di browser dan belum ada kode yang diubah — penyebab di bawah adalah
+# hasil baca kode. Temuan "ganti foto profil" sengaja ditunda (fitur baru, menyentuh
+# direktori kontak di kernel).
+#
+# Analisa fitur P2P yang lebih luas (Human↔Agent, Agent↔Agent, posisi DChat):
+# core/docs/20-research/20261119-analisa-komunikasi-p2p-agen-dan-dchat.md
+
+bugs:
+  - id: call-tidak-tersambung
+    judul: "Telepon dan video call tidak bisa"
+    deskripsi: >-
+      Dilaporkan: telepon suara dan video call tidak bisa dipakai. Gejala persisnya (tombol
+      mati, penerima tidak berdering, atau berdering tapi gagal tersambung) belum diketahui.
+      Call memakai WebRTC: signaling lewat P2P core (`svc.signal`), media langsung
+      browser↔browser (`components/CallPanel.svelte`).
+    kandidat_penyebab:
+      - id: tanpa-turn
+        uraian: >-
+          `P2P_TURN_URLS` dan secret TURN tidak diset di `.env`, jadi browser hanya punya STUN
+          publik (`config/p2p.php`). STUN cukup untuk satu LAN atau NAT biasa, tapi gagal di
+          CGNAT/symmetric NAT yang umum di ISP rumahan dan jaringan seluler. Gejalanya:
+          berdering, diangkat, "Menghubungkan…", lalu "Gagal menghubungkan" setelah 45 detik.
+      - id: konteks-tidak-aman
+        uraian: >-
+          Kamera/mikrofon hanya tersedia di HTTPS atau localhost/127.0.0.1. Peer yang dibuka
+          lewat `http://IP:port` mendapat tombol call nonaktif dengan pesan "Panggilan butuh
+          koneksi aman — buka lewat https:// atau http://localhost." dan tidak bisa mengangkat.
+      - id: tab-dlabsos-penerima-tertutup
+        uraian: >-
+          Kalau window DChat tertutup, kernel (`resources/js/kernel/desktop/p2pCallNotify.js`)
+          menangkap offer, menampilkan notifikasi browser atau langsung membuka DChat, lalu
+          menyerahkan offer itu lewat `takePendingCallOffer()`. Jadi offer hanya hilang kalau
+          tab DLabsOS di browser penerima tertutup sama sekali: penelepon berdering 30 detik
+          lalu "Tak dijawab". Catatan tambahan: kernel hanya menyimpan offer, bukan kandidat
+          ICE yang menyusul sesudahnya, jadi kandidat dari penelepon yang tiba sebelum DChat
+          selesai dibuka ikut hilang.
+      - id: sinyal-diputus-150ms
+        uraian: >-
+          `send_signal` di `daemons/p2p/src/signal.rs` membuka koneksi, menulis satu sinyal,
+          lalu menunggu tetap 150 ms sebelum koneksinya dilepas — tidak menunggu konfirmasi
+          dari penerima. Di jalur lewat relay (status pin `path: mixed`) latensinya bisa lebih
+          dari itu, jadi offer/answer/ICE berisiko tidak sampai tanpa error di sisi pengirim.
+          Masih dugaan; perlu dibuktikan dari log daemon kedua sisi saat uji call.
+    langkah_reproduksi:
+      - "Dua peer saling kontak, keduanya membuka DChat."
+      - "Peer A membuka percakapan 1:1 dengan B, klik tombol telepon atau video."
+      - "Catat apa yang terlihat di A dan B (tombol, dering, status, pesan galat)."
+    gejala: >-
+      Dilaporkan 19-11-2026: penerima bisa mengangkat, lalu tertahan di "Menghubungkan…" tanpa
+      pernah tersambung; penelepon melihat "Koneksi terputus". Artinya offer dan answer sampai
+      (signaling jalan), tapi ICE gagal menemukan jalur media. Kandidat yang tersisa:
+      `tanpa-turn` dan kandidat ICE yang hilang di jalan (`sinyal-diputus-150ms`, plus
+      kandidat ICE terpisah yang dikirim satu per satu).
+    environment: >-
+      Peer lokal di Windows (127.0.0.1:5758). Lawan bicara di jaringan lain; koneksi P2P ke
+      kontak online berstatus `path: mixed` (sebagian lewat relay). Cara lawan membuka
+      DLabsOS belum dicatat.
+    severity: high
+    status: open
+    catatan: >-
+      README DChat menandai call sebagai beta dan belum ada catatan uji hidup call di folder
+      ini. Arah perbaikan: pasang coturn + isi P2P_TURN_URLS (perlu keputusan server),
+      notifikasi panggilan masuk di tingkat desktop walau window DChat tertutup, dan pesan
+      gagal yang menyebut sebabnya (mis. tidak ada jalur langsung, butuh TURN).
+
+  - id: chat-baru-tidak-scroll-ke-bawah
+    judul: "Percakapan terbuka, pesan baru masuk, tampilan tidak turun ke bawah"
+    deskripsi: >-
+      `components/MessageList.svelte` masih mode legacy Svelte dan menggulir lewat
+      `afterUpdate(() => { if (view.atBottom) view.scrollToBottom(); })`. Di Svelte 5,
+      `afterUpdate` komponen legacy hanya terpanggil kalau props/state lokal komponen itu
+      berubah. Pesan baru datang dari store runes (`chat.messages`): gelembungnya ter-render,
+      tapi `afterUpdate` tidak terpanggil, jadi scroll diam. Pola yang sama dengan
+      `blobstate-tak-memicu-render-messagebubble` (20260807-dchat-blobstate-tak-sampai-ke-layar.yml).
+      Diperparah media: gambar/video `loading="lazy"` tanpa tinggi tetap, jadi sesudah
+      `scrollToBottom()` saat percakapan dibuka, media selesai dimuat dan mendorong isi ke
+      atas — posisi berhenti di tengah.
+    langkah_reproduksi:
+      - "Peer B membuka percakapan dengan A dan berada di pesan paling bawah."
+      - "Peer A mengirim pesan baru."
+      - "Di B, pesan muncul di bawah layar tapi tampilan tidak ikut turun."
+    environment: "Belum diuji ulang di browser; penyebab dari baca kode."
+    severity: medium
+    status: open
+    catatan: >-
+      Arah perbaikan: pindahkan MessageList ke mode runes, ganti afterUpdate dengan $effect
+      yang membaca jumlah pesan, dan sesuaikan scroll saat media selesai dimuat selama user
+      masih di bawah. Perilaku "tidak menarik ke bawah kalau user sedang membaca pesan lama"
+      dan tombol panah ke bawah tetap dipertahankan.
+    fix: >-
+      MessageList.svelte dipindah ke runes mode: $effect yang dipicu jumlah pesan dan id
+      pesan terakhir menggulir ke bawah kalau user ada di bawah, plus listener capture
+      load/loadedmetadata untuk media yang dimuat belakangan. Build bersih. Belum diuji
+      dengan pesan masuk dari peer lain — status tetap open sampai uji itu dijalankan.
+
+  - id: dokumen-tanpa-preview
+    judul: "Dokumen yang dikirim langsung terunduh, tidak ada popup preview seperti gambar"
+    deskripsi: >-
+      `components/MessageBubble.svelte` membagi file jadi tiga: voice → player, gambar/video →
+      thumbnail yang membuka MediaViewer, sisanya → link `download`. PDF, Word, Excel, dan teks
+      masuk kelompok terakhir. Bahannya sudah ada di UI kit kernel: `DocumentPreview`
+      (`@dlabsos/ui`) menampilkan .docx, spreadsheet (.xlsx/.xls/.csv/.ods), dan teks/kode.
+      PDF belum ditangani komponen itu, tapi bisa memakai viewer bawaan browser di iframe.
+    langkah_reproduksi:
+      - "Kirim file .pdf atau .docx di percakapan 1:1."
+      - "Klik nama file di gelembung pesan."
+      - "File langsung terunduh; tidak ada popup preview."
+    environment: "Semua environment — perilaku dari kode."
+    severity: medium
+    status: open
+    catatan: >-
+      Ini fitur yang belum ada, bukan regresi. Arah: klik dokumen yang didukung membuka popup
+      preview dengan tombol unduh tetap tersedia; format yang tidak didukung (.pptx, .zip,
+      dll.) tetap langsung unduh. Perlu dicek tipe MIME yang dikirim endpoint blob untuk PDF
+      supaya browser mau menampilkannya inline.
+    fix: >-
+      Dokumen .pdf, .docx, .xlsx/.xls/.csv/.ods, dan teks (.txt/.md/.json/dll.) sekarang
+      membuka popup DocumentDialog lewat ctx.ui.dialog, dengan ikon unduh di samping nama
+      file. Daemon menyajikan blob dengan MIME pilihan pengirim, jadi PDF diambil sebagai
+      byte lalu dibungkus Blob bertipe application/pdf sebelum masuk iframe — file HTML
+      yang menyamar sebagai .pdf tidak bisa menjalankan script. Format lain tetap unduh.
+      Fungsi docPreviewKind() ditutup unit test. Build bersih. Belum diuji di browser
+      dengan dokumen sungguhan — status tetap open sampai uji itu dijalankan.
