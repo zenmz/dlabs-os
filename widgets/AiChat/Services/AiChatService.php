@@ -2,6 +2,7 @@
 
 namespace App\Widgets\AiChat\Services;
 
+use App\AgentMesh\Policy\AnswererUnavailable;
 use App\Models\Project;
 use App\Models\Setting;
 use App\Services\AiConfigService;
@@ -170,6 +171,33 @@ class AiChatService
         ], contact: true);
     }
 
+    /**
+     * Agent-mesh answer for a peer, from an isolated session keyed by core (`p2p-agent:` + key): contact persona plus
+     * the capability scope, and only the scoped MCP server when the capability has tools. Cost goes to the contact cap.
+     *
+     * @param  array{scope?: string, capability?: string, mcp?: array{url: string, token: string}}  $context
+     * @return array{text: string, cost: float}
+     *
+     * @throws AnswererUnavailable when the daemon cannot be reached or fails on its side
+     */
+    public function answerAgent(string $sessionKey, string $question, array $context): array
+    {
+        $question = trim($question);
+        if ($question === '' || mb_strlen($question) > self::CONTACT_QUESTION_MAX) {
+            throw new RuntimeException('The question is empty or too long.');
+        }
+
+        $scope = trim((string) ($context['scope'] ?? ''));
+        $fields = ['append_prompt' => $this->contactPersona().($scope !== '' ? "\n\n## Scope of this answer\n".$scope : '')];
+        if (isset($context['mcp']['url'], $context['mcp']['token'])) {
+            $fields['scoped_mcp'] = ['url' => (string) $context['mcp']['url'], 'token' => (string) $context['mcp']['token']];
+        }
+
+        $out = $this->runTurn($this->config->get(), 'p2p-agent:'.$sessionKey, self::wrapContactQuestion($question), 'isolated-messages', $fields, contact: true, mesh: true);
+
+        return ['text' => $out['reply'], 'cost' => (float) $out['cost_usd']];
+    }
+
     /** First char is never `/`, stray `@` is neutralized, and a random per-message marker stops the contact closing the data block. */
     public static function wrapContactQuestion(string $question): string
     {
@@ -221,8 +249,11 @@ class AiChatService
      * @param  array<string, mixed>  $fields
      * @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}}
      */
-    private function runTurn(array $config, string $sessionId, string $text, string $route, array $fields, bool $contact): array
+    private function runTurn(array $config, string $sessionId, string $text, string $route, array $fields, bool $contact, bool $mesh = false): array
     {
+        if ($mesh && ! ($config['enabled'] ?? false)) {
+            throw new RuntimeException('AI is not enabled on this node.');
+        }
         if (! ($config['enabled'] ?? false)) {
             throw ValidationException::withMessages([
                 'ai' => 'AI is not enabled. Enable it from the AI Config page.',
@@ -248,9 +279,19 @@ class AiChatService
                     'started' => (bool) $session->started,
                 ] + $fields);
         } catch (ConnectionException) {
+            if ($mesh) {
+                throw new AnswererUnavailable('aichatd is unreachable.');
+            }
             throw ValidationException::withMessages([
                 'ai' => 'aichatd is unreachable — make sure the daemon is running (see daemons/ai-chat/README.md).',
             ]);
+        }
+
+        if ($mesh && (in_array($response->status(), [404, 405, 409], true) || $response->serverError())) {
+            throw new AnswererUnavailable('aichatd cannot answer now (HTTP '.$response->status().').');
+        }
+        if ($mesh && $response->failed()) {
+            throw new RuntimeException(self::describeDaemonError((string) $response->json('error')));
         }
 
         if ($contact && in_array($response->status(), [404, 405], true)) {

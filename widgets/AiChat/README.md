@@ -54,6 +54,30 @@ Sessions answering P2P contacts run in an isolated session container: no filesys
 - Guard refusals (`Exceptions/ContactAnswerRefused`) are relayed to the contact without logging; AI disabled / daemon unreachable / daemon error → `Log::warning`; other errors → `report()`. For the last two, a `dagent/query` asker only receives "Asisten tak bisa menjawab saat ini."; DChat proxy stays silent.
 - Contact turns are not written to `ai_chat_messages`; `recall` drops `p2p-*` sessions, and route `api/ai-chat/{session}/message` rejects `p2p-*` ids (422).
 
+## Agent-mesh answers for peers
+
+The widget binds core's `IsolatedAnswerer` (`Services/AgentAnswerer`) and `ContactBudget` (`Services/AgentContactBudget`). A `model: true` capability answers a peer through core `ModelAnswers::answer()`, which reaches `AiChatService::answerAgent()`:
+
+- Session id `p2p-agent:` + the core session key (one per sender, project, and thread or capability), so the `p2p-*` exclusions above apply (not recalled, not reachable from `api/ai-chat/{session}/message`).
+- Route `isolated-messages` with the contact persona plus the capability scope, the question wrapped by `wrapContactQuestion()`, and, when the capability has scoped tools, `scoped_mcp` pointing at core's `/mcp/agent` with a per-session token. Nothing else (no `dlabs` MCP, memory, or tools).
+- Cost goes to the contact daily cap; `AgentContactBudget::exhausted()` is that cap (≤ 0 closes it). Rate limits for peers are core's (`AgentPolicy`).
+- Daemon unreachable, `404`/`405`/`409`, or `5xx` → `AnswererUnavailable`, so core keeps the request queued; a CLI error (`422`) or AI disabled → a plain failure, which core retries and finally answers `unavailable`.
+
+## Owner assistant on the agent mesh
+
+With `AGENT_MESH_ENABLED` the owner session gets these `dlabs` MCP tools (`Mcp/Tools/Agent/`) instead of the legacy `ask_peer_agent`:
+
+| Tool | Does |
+|---|---|
+| `agent_list` | local capabilities, and per shared project its members with the capabilities of their last `agent.card` |
+| `agent_invoke` | local capability as owner; a `read` runs, an `action` is only proposed |
+| `agent_ask_peer` | `agent.ask` to a member resolved by name through the core roster (`membersOf`); never guesses, sends nothing without a matching card; returns `pending` + `corr_id` at once. Presence (`core.presence`) and availability (`dcalendar.availability`) are reached only this way |
+| `agent_request_action` | proposes a peer action |
+| `agent_results` | status and answers by `corr_id` or `confirmation_id` |
+| `agent_thread` | open (skips participants without that agent's card, reported `unavailable`), ask a turn, read, stop |
+
+Every text that came from a peer (answers, data, artifacts, thread turns) is returned wrapped by core `UntrustedText::wrap()` between random markers. Actions never run from the model: they become rows in `ai_chat_agent_confirmations` (`Services/AgentConfirmations`, 24-hour expiry), listed at `GET api/ai-chat/agent/confirmations` and run once by `POST …/{id}/approve` (or dropped by `…/reject`) from the panel; the routes answer `404` while the mesh is disabled.
+
 ## History search (`recall`)
 
 `recall` uses LIKE, not FTS5 (at hundreds of messages LIKE is instant; FTS5 adds a virtual table, sync triggers, and a `widget:uninstall --purge` path). Quality rules:

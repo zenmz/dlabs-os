@@ -4,6 +4,7 @@ namespace App\AgentMesh\Registry;
 
 use Closure;
 use InvalidArgumentException;
+use Laravel\Mcp\Server\Tool;
 
 /** One capability on an agent card; `handler` runs it on this node and never leaves it. */
 final readonly class Capability
@@ -13,6 +14,7 @@ final readonly class Capability
     /**
      * @param  array<string, mixed>  $inputSchema
      * @param  Closure(AgentCall): (AgentResult|array|string)  $handler
+     * @param  list<class-string<Tool>>  $tools  scoped read tools a model answer may use; served only through the per-call agent MCP server
      */
     public function __construct(
         public string $id,
@@ -21,6 +23,7 @@ final readonly class Capability
         public string $description,
         public array $inputSchema,
         public Closure $handler,
+        public array $tools = [],
     ) {
         if (! preg_match('/^[a-z0-9][a-z0-9_-]*\.[a-z0-9_]+$/', $id)) {
             throw new InvalidArgumentException("Capability id must be {agent}.{name}: {$id}");

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from urllib.parse import urlparse
 
 from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ResultMessage
 
@@ -17,6 +18,19 @@ ISOLATED_ENV = {
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1",
 }
+
+
+SCOPED_SERVER = "scope"
+
+
+def scoped_mcp_server(url: str, token: str) -> dict:
+    """The only MCP server an isolated session may get: Laravel's per-call agent scope server, on loopback only."""
+    parsed = urlparse(url)
+    if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost", "::1") or not parsed.path.endswith("/mcp/agent"):
+        raise ValueError("scoped_mcp.url must be the loopback /mcp/agent endpoint.")
+    if not token:
+        raise ValueError("scoped_mcp.token is required.")
+    return {SCOPED_SERVER: {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}}
 
 
 def contact_dir() -> Path:
@@ -49,7 +63,8 @@ def build_options(
     if isolated:
         cwd = str(contact_dir())
         tools = []
-        mcp_servers = None
+        # only the scoped agent server survives; anything else a caller passes is dropped
+        mcp_servers = {SCOPED_SERVER: mcp_servers[SCOPED_SERVER]} if mcp_servers and SCOPED_SERVER in mcp_servers and len(mcp_servers) == 1 else None
         model = config.ISOLATED_MODEL
         effort = None
     kwargs: dict = {
@@ -88,6 +103,9 @@ def build_options(
         kwargs["permission_mode"] = "default"
         kwargs["extra_args"] = {"restricted": None}
         kwargs["max_budget_usd"] = config.ISOLATED_MAX_BUDGET_USD
+        if mcp_servers:
+            # permission_mode default would prompt for MCP tools; allow exactly the scoped server
+            kwargs["allowed_tools"] = [f"mcp__{SCOPED_SERVER}"]
 
     # started=True: the session ran before (any aichatd process), so resume the CLI transcript; otherwise assign the id so it can be resumed later
     if started:

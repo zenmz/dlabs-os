@@ -25,6 +25,8 @@ class SessionEntry:
     effort: str | None = None
     cwd: str | None = None
     tools: tuple[str, ...] | None = None
+    # isolated sessions: the scoped MCP server they were built with; a new token forces a reconnect
+    mcp_key: str | None = None
     isolated: bool = False
     # distinguishes a reconnect (must resume) from a brand-new session (new session_id)
     ever_connected: bool = False
@@ -50,6 +52,7 @@ class SessionManager:
         isolated: bool = False,
     ) -> SessionEntry:
         tools_key = tuple(tools) if tools is not None else None
+        mcp_key = repr(sorted((mcp_servers or {}).items())) if isolated else None
         to_disconnect: list = []
         async with self._map_lock:
             entry = self._sessions.get(claude_session_id)
@@ -76,6 +79,7 @@ class SessionManager:
                 or effort != entry.effort
                 or cwd != entry.cwd
                 or tools_key != entry.tools
+                or (isolated and mcp_key != entry.mcp_key)
             ):
                 stale_client = entry.client
                 entry.client = None
@@ -99,6 +103,7 @@ class SessionManager:
                     tools_key=tools_key,
                     isolated=isolated,
                 )
+                entry.mcp_key = mcp_key
             entry.last_used = time.monotonic()
 
         return entry

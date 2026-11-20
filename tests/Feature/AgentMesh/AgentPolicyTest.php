@@ -38,6 +38,8 @@ const AGENT_MESH_POL_REPO = 'git@example.test:team/app.git';
 
 beforeEach(function () {
     app()->register(AgentMeshServiceProvider::class);
+    app()->offsetUnset(IsolatedAnswerer::class);
+    app()->offsetUnset(ContactBudget::class);
     config(['p2p.daemon_base' => 'http://p2pd.test']);
     (new ReflectionProperty(P2pService::class, 'endpointIdCache'))->setValue(null, null);
     Http::preventStrayRequests();
@@ -321,7 +323,7 @@ it('lists, confirms, and unbinds repo bindings through the owner API', function 
 });
 
 it('answers unavailable for a capability this node does not have', function () {
-    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'dcalendar.availability');
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'absent.capability');
 
     expect(agentMeshPolReplied(AGENT_MESH_POL_MEMBER, 'agent.answer', 'unavailable'))->toBeTrue();
 });

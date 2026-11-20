@@ -42,12 +42,21 @@ class MessageRequest(BaseModel):
     tools: list[str] | None = None
 
 
+class ScopedMcp(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # the per-call agent MCP server Laravel serves on loopback; its token reaches only one capability's scoped tools
+    url: str
+    token: str
+
+
 class IsolatedMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: str
     started: bool = False
     append_prompt: str | None = None
+    scoped_mcp: ScopedMcp | None = None
 
 
 @app.exception_handler(HTTPException)
@@ -86,6 +95,12 @@ async def send_message(claude_session_id: str, body: MessageRequest) -> dict:
 @app.post("/v1/sessions/{claude_session_id}/isolated-messages")
 async def send_isolated_message(claude_session_id: str, body: IsolatedMessageRequest) -> dict:
     """P2P contact answerer; what is disabled is detailed in claude_client.build_options."""
+    scoped = None
+    if body.scoped_mcp is not None:
+        try:
+            scoped = claude_client.scoped_mcp_server(body.scoped_mcp.url, body.scoped_mcp.token)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     return await _run(
         claude_session_id,
         body.text,
@@ -94,7 +109,7 @@ async def send_isolated_message(claude_session_id: str, body: IsolatedMessageReq
         model=None,
         effort=None,
         append_prompt=body.append_prompt,
-        mcp_servers=None,
+        mcp_servers=scoped,
         cwd=None,
         tools=None,
     )
