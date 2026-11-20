@@ -2,7 +2,9 @@
 
 namespace App\AgentMesh\Registry;
 
+use App\AgentMesh\Events\AgentResultReceived;
 use App\AgentMesh\Policy\AnswererUnavailable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
@@ -54,6 +56,42 @@ class AgentRegistry
     }
 
     /**
+     * Finishes an owner-side `invoke()` that returned `pending`: emits `AgentResultReceived` exactly once.
+     * Packages call this when their job ends and never dispatch the event themselves; false when the
+     * `corr_id` is not an open local call.
+     */
+    public function complete(string $corrId, AgentResult $result): bool
+    {
+        if (! $result->isFinal()) {
+            return false;
+        }
+        $claimed = DB::table('agent_local_calls')->where('corr_id', $corrId)->whereNull('completed_at')
+            ->update(['completed_at' => now(), 'updated_at' => now()]);
+        if ($claimed !== 1) {
+            return false;
+        }
+
+        try {
+            AgentResultReceived::dispatch($corrId, $result->status, $result->reason?->value, $result->result ?? [], 'local');
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        return true;
+    }
+
+    /** Fails owner-side calls still pending after `$minutes`; called by the sweeper. */
+    public function expireLocal(int $minutes): int
+    {
+        $count = 0;
+        foreach (DB::table('agent_local_calls')->whereNull('completed_at')->where('created_at', '<', now()->subMinutes($minutes))->pluck('corr_id') as $corrId) {
+            $count += $this->complete($corrId, new AgentResult('failed', $corrId, ['summary' => 'The action timed out.'])) ? 1 : 0;
+        }
+
+        return $count;
+    }
+
+    /**
      * Runs a capability on this node. The peer path calls this only after AgentPolicy allowed the request.
      * `AnswererUnavailable` propagates so the caller keeps the request queued instead of reporting it failed.
      *
@@ -78,6 +116,13 @@ class AgentRegistry
         }
 
         if ($out instanceof AgentResult) {
+            $out = $out->corrId === $corrId ? $out : new AgentResult($out->status, $corrId, $out->result, $out->reason);
+            if ($out->status === 'pending' && $caller->isOwner()) {
+                DB::table('agent_local_calls')->insertOrIgnore([
+                    'corr_id' => $corrId, 'capability' => $capabilityId, 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+
             return $out;
         }
         $done = $capability->mode === 'action' ? 'done' : 'answered';

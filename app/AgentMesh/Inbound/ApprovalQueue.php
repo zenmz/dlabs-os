@@ -14,6 +14,7 @@ use App\AgentMesh\Policy\PolicyRequest;
 use App\AgentMesh\Policy\RepoBindings;
 use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentRegistry;
+use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Roster\ProjectRoster;
 use App\AgentMesh\Threads\AgentThreads;
 use Illuminate\Database\Eloquent\Collection;
@@ -92,6 +93,36 @@ class ApprovalQueue
         return $this->run($row);
     }
 
+    /**
+     * Finishes an approved action whose handler returned `pending` (a long-running job): sends `agent.action_result`
+     * once and audits it. False when the action is not running asynchronously.
+     */
+    public function complete(string $sender, string $corrId, AgentResult $result): bool
+    {
+        $claimed = DB::table('agent_inbound')->where('sender', $sender)->where('corr_id', $corrId)
+            ->where('state', 'running_async')->update(['state' => 'deciding', 'updated_at' => now()]);
+        if ($claimed !== 1) {
+            return false;
+        }
+        $row = AgentInbound::query()->where('sender', $sender)->where('corr_id', $corrId)->first();
+        $status = in_array($result->status, ['done', 'failed', 'unavailable', 'rejected'], true) ? $result->status : 'failed';
+        $this->finish($row, $status, $result->reason, null, $result->result ?? []);
+
+        return true;
+    }
+
+    /** Fails asynchronous actions running longer than `$minutes`; called by the sweeper. */
+    public function expireAsync(int $minutes): int
+    {
+        $count = 0;
+        $rows = AgentInbound::query()->where('state', 'running_async')->where('updated_at', '<', now()->subMinutes($minutes))->get();
+        foreach ($rows as $row) {
+            $count += $this->complete($row->sender, $row->corr_id, new AgentResult('failed', $row->corr_id, ['summary' => 'The action timed out.'])) ? 1 : 0;
+        }
+
+        return $count;
+    }
+
     /** Approved actions whose handler had no model daemon run again here; called by the sweeper. */
     public function retryApproved(int $limit = 20): int
     {
@@ -120,6 +151,12 @@ class ApprovalQueue
             $row->update(['state' => 'approved_waiting', 'attempts' => $row->attempts + 1]);
 
             return ['status' => 'approved_waiting'];
+        }
+        if ($result->status === 'pending') {
+            $row->update(['state' => 'running_async']);
+            $this->audit->complete($row->sender, $row->corr_id, ['owner_decision' => 'approved', 'result' => 'running']);
+
+            return ['status' => 'running'];
         }
         $status = in_array($result->status, ['done', 'failed', 'unavailable', 'rejected'], true) ? $result->status : 'failed';
 
