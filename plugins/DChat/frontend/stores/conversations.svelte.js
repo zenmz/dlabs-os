@@ -20,6 +20,7 @@ import { mediaKind } from '../lib/media.js';
 import { createBlobTracker } from '../lib/blobs.js';
 import { isLockedValue } from '../lib/crypto.js';
 import { windowMessages } from '../lib/window.js';
+import { msgKey, insertSorted, indexList, findOwnEcho, orderTs } from '../lib/thread.js';
 
 // Urutan status tak boleh mundur: 'read' > 'delivered' > 'sent'/'queued' > 'sending'.
 // 'failed' dikunci (biarkan user retry).
@@ -41,6 +42,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
 
     // Non-reaktif.
     const byTopic = new Map();
+    const idxByTopic = new Map();     // topic → Map(`author:server_ts` → message)
     // Tarik/tandai byte berkas — logikanya di lib/blobs.js (murni, bisa di-test node --test).
     // Peta status DIGANTI (bukan dimutasi) supaya MessageBubble (legacy-mode) ikut render
     // ulang saat byte mendarat/gagal — sama idiomnya dengan convMeta/convFlags di atas.
@@ -139,29 +141,66 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     function senderName(id) { return hub.contacts.senderName(id); }
 
     // — mutasi thread —
+    function setList(topic, list) {
+        byTopic.set(topic, list);
+        idxByTopic.set(topic, indexList(list));
+    }
+    function indexOf(topic) {
+        let idx = idxByTopic.get(topic);
+        if (!idx) { idx = indexList(byTopic.get(topic) ?? []); idxByTopic.set(topic, idx); }
+        return idx;
+    }
+    function track(topic, m) {
+        if (m.server_ts != null) indexOf(topic).set(msgKey(m.author, m.server_ts), m);
+    }
+    function findMsg(topic, author, ts) { return indexOf(topic).get(msgKey(author, ts)); }
+
+    // A catch-up sync fires hundreds of events in one tick; copying the thread and convMeta once per tick keeps it linear.
+    let flushQueued = false;
+    let threadDirty = false;
+    let metaDraft = null;
+    function scheduleFlush() {
+        if (flushQueued) return;
+        flushQueued = true;
+        queueMicrotask(flush);
+    }
+    function flush() {
+        flushQueued = false;
+        if (threadDirty) {
+            threadDirty = false;
+            messages = [...(byTopic.get(currentTopic) ?? [])];
+        }
+        if (metaDraft) {
+            convMeta = metaDraft;
+            metaDraft = null;
+        }
+    }
+    function metaNow() { return metaDraft ?? convMeta; }
+    function writeMeta(topic, value) {
+        if (!metaDraft) { metaDraft = { ...convMeta }; scheduleFlush(); }
+        metaDraft[topic] = value;
+    }
+
     function bump(topic, list) {
         byTopic.set(topic, list);
-        if (topic === currentTopic) messages = [...list];
+        if (topic === currentTopic) { threadDirty = true; scheduleFlush(); }
     }
     function touchMeta(topic, m, incUnread = false, mentioned = false) {
-        const prev = convMeta[topic] || { unread: 0 };
-        convMeta = {
-            ...convMeta,
-            [topic]: {
-                text: m.card ? '📦 ' + cardPreview(m.card, { labelFor, ownerOf, t: (key, params) => tSync(key, params, 'dchat') })
-                    : m.invite ? '📨 Undangan grup: ' + m.invite.title
-                    : m.file
-                    ? (m.file.voice ? '🎙 Pesan suara'
-                        : m.file.media === 'image' ? '🖼 Foto'
-                        : m.file.media === 'video' ? '🎬 Video'
-                        : '📎 ' + (m.file.name || 'Berkas'))
-                    : m.text,
-                ts: m.sent_at,
-                author: m.author,
-                unread: incUnread ? (prev.unread || 0) + 1 : prev.unread || 0,
-                mentioned: (prev.mentioned || false) || (incUnread && mentioned),
-            },
-        };
+        const prev = metaNow()[topic] || { unread: 0 };
+        writeMeta(topic, {
+            text: m.card ? '📦 ' + cardPreview(m.card, { labelFor, ownerOf, t: (key, params) => tSync(key, params, 'dchat') })
+                : m.invite ? '📨 Undangan grup: ' + m.invite.title
+                : m.file
+                ? (m.file.voice ? '🎙 Pesan suara'
+                    : m.file.media === 'image' ? '🖼 Foto'
+                    : m.file.media === 'video' ? '🎬 Video'
+                    : '📎 ' + (m.file.name || 'Berkas'))
+                : m.text,
+            ts: m.sent_at,
+            author: m.author,
+            unread: incUnread ? (prev.unread || 0) + 1 : prev.unread || 0,
+            mentioned: (prev.mentioned || false) || (incUnread && mentioned),
+        });
     }
     // Card labels come from owner catalogs that load after boot; re-derive previews whose last message is a card.
     function refreshCardPreviews() {
@@ -171,9 +210,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         }
     }
     function clearUnread(topic) {
-        if (convMeta[topic]?.unread || convMeta[topic]?.mentioned) {
-            convMeta = { ...convMeta, [topic]: { ...convMeta[topic], unread: 0, mentioned: false } };
-        }
+        const cur = metaNow()[topic];
+        if (cur?.unread || cur?.mentioned) writeMeta(topic, { ...cur, unread: 0, mentioned: false });
     }
 
     // Record hasil fold doc CRDT (svc.crdtHistory) → bentuk pesan UI.
@@ -196,14 +234,19 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     // — receipt (delivered/read, event nyata daemon) —
     function advanceStatus(evt, newStatus) {
         const list = byTopic.get(evt.topic) ?? [];
+        const behind = (m) => m.author === myId() && m.status !== 'failed' && (STATUS_RANK[m.status] ?? 0) < STATUS_RANK[newStatus];
+        if (newStatus !== 'read') {
+            const m = findMsg(evt.topic, myId(), evt.ts);
+            if (m && behind(m)) { m.status = newStatus; bump(evt.topic, list); }
+            return;
+        }
         let changed = false;
         for (const m of list) {
-            if (m.author !== myId() || m.status === 'failed' || (STATUS_RANK[m.status] ?? 0) >= STATUS_RANK[newStatus]) continue;
-            // 'read' kumulatif; 'delivered' per-pesan persis. Fallback ke sent_at HANYA utk pesan
-            // yang sudah ter-broadcast (rank ≥ 'sent') tapi server_ts belum ter-set.
+            if (!behind(m)) continue;
+            // 'read' kumulatif. Fallback ke sent_at HANYA utk pesan yang sudah ter-broadcast
+            // (rank ≥ 'sent') tapi server_ts belum ter-set.
             const mts = m.server_ts ?? (broadcastReady(m) ? m.sent_at : undefined);
-            const matches = newStatus === 'read' ? (mts != null && mts <= evt.ts) : m.server_ts === evt.ts;
-            if (matches) { m.status = newStatus; changed = true; }
+            if (mts != null && mts <= evt.ts) { m.status = newStatus; changed = true; }
         }
         if (changed) bump(evt.topic, list);
     }
@@ -292,19 +335,20 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             return;
         }
         const list = byTopic.get(topic) ?? [];
-        // Rekonsiliasi optimistik milik sendiri (belum punya server_ts) → cocokkan by teks.
-        if (author === myId()) {
-            const pending = list.find((m) => m._pending && !m._echoed && m.author === myId() && m.text === val.text);
+        // Pesan sudah ada (edit LWW / duplikat sync) → update in-place.
+        const existing = findMsg(topic, author, ts);
+        const awaitingEcho = existing?._pending && !existing._echoed;
+        if (author === myId() && (!existing || awaitingEcho)) {
+            const pending = awaitingEcho ? existing : findOwnEcho(list, myId(), ts, val.text);
             if (pending) {
                 pending._echoed = true; pending.server_ts = ts; pending.sent_at = ts;
                 pending.edited = !!val.edited;
                 if (val.replyTo) pending.replyTo = val.replyTo;
+                track(topic, pending);
                 bump(topic, list);
                 return;
             }
         }
-        // Pesan sudah ada (edit LWW / duplikat sync) → update in-place.
-        const existing = list.find((m) => m.author === author && m.server_ts === ts);
         if (existing) {
             existing.text = val.text;
             existing.edited = !!val.edited;
@@ -324,8 +368,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             invite: val.text ? parseInvite(val.text) : null,
             card: val.text ? parseCard(val.text) : null,
         };
-        list.push(msg);
-        list.sort((a, b) => (a.server_ts ?? a.sent_at) - (b.server_ts ?? b.sent_at));
+        insertSorted(list, msg);
+        track(topic, msg);
         bump(topic, list);
         // JUJUR: "dilihat" hanya kalau window aktif DAN topic terbuka.
         const seen = author === myId() || focus.isViewing(topic, currentTopic);
@@ -340,7 +384,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
 
     function applyReaction(topic, msgAuthor, msgTs, reactor, emoji) {
         const list = byTopic.get(topic) ?? [];
-        const target = list.find((m) => m.author === msgAuthor && m.server_ts === msgTs);
+        const target = findMsg(topic, msgAuthor, msgTs);
         if (!target) return;
         if (!target.reactions) target.reactions = {};
         if (emoji == null) delete target.reactions[reactor];
@@ -366,10 +410,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         const author = m[1];
         const ts = Number(m[2]);
         if (author !== myId()) return;
-        for (const [topic, list] of byTopic.entries()) {
-            if (list.some((x) => x.author === myId() && x.server_ts === ts)) {
-                advanceStatus({ topic, ts }, 'sent');
-            }
+        for (const topic of byTopic.keys()) {
+            if (findMsg(topic, myId(), ts)) advanceStatus({ topic, ts }, 'sent');
         }
     }
     // Peer balik online → resolve pesan queued jadi sent (status ANTARA cepat; ACK nyata nyusul)
@@ -408,12 +450,13 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             const list = byTopic.get(topic) ?? [];
             let changed = false;
             for (const m of hist) {
-                const ts = Number(m.ts);
-                if (list.some((x) => x.server_ts === ts && x.author === m.author)) continue;
-                list.push(fromCrdt(m)); changed = true;
+                if (findMsg(topic, m.author, Number(m.ts))) continue;
+                const msg = fromCrdt(m);
+                insertSorted(list, msg);
+                track(topic, msg);
+                changed = true;
             }
             if (changed) {
-                list.sort((a, b) => (a.server_ts ?? a.sent_at) - (b.server_ts ?? b.sent_at));
                 bump(topic, list);
                 const last = list[list.length - 1];
                 if (last) touchMeta(topic, last);
@@ -438,7 +481,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         const isDirect = selected && selected.kind === 'direct';
         try {
             const res = await svc.send(topic, text, msg.replyTo, isDirect ? selected.peer : null);
-            if (res?.ts) msg.server_ts = res.ts;
+            if (res?.ts && msg.server_ts == null) { msg.server_ts = res.ts; track(topic, msg); }
             // Status JUJUR: 1:1 mulai 'queued', naik 'sent' HANYA saat event 'delivered' mailbox
             // (ACK transport nyata). Grup tak punya mailbox/ACK → heuristik konektivitas lama.
             msg.status = isDirect ? 'queued' : (peerOnline ? 'sent' : 'queued');
@@ -579,8 +622,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
                 }
                 pesan.push(fromCrdt(m));
             }
-            byTopic.set(conv.topic, pesan);
-        } catch (_) { if (!byTopic.has(conv.topic)) byTopic.set(conv.topic, []); }
+            setList(conv.topic, pesan);
+        } catch (_) { if (!byTopic.has(conv.topic)) setList(conv.topic, []); }
     }
     // Join topic mentah (dipakai groups.inviteToGroup utk topic 1:1 pengundang↔peserta).
     function ensureJoinedTopic(topic, members) {
@@ -634,7 +677,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             try {
                 const hist = (await svc.crdtHistory(conv.topic)).map(fromCrdt);
                 const pending = cur.filter((m) => m._pending && !m._echoed);
-                byTopic.set(conv.topic, [...hist, ...pending].sort((a, b) => (a.server_ts ?? a.sent_at) - (b.server_ts ?? b.sent_at)));
+                setList(conv.topic, [...hist, ...pending].sort((a, b) => orderTs(a) - orderTs(b)));
             } catch (_) { /* pakai byTopic yang ada */ }
         }
         const list = byTopic.get(conv.topic) ?? [];
@@ -646,7 +689,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     }
 
     function afterRemove(conv) {
-        if (byTopic.has(conv.topic)) byTopic.delete(conv.topic);
+        byTopic.delete(conv.topic);
+        idxByTopic.delete(conv.topic);
         // `joined` WAJIB ikut dibersihkan sejak riwayatnya benar-benar dihapus (svc.forgetDoc
         // mencabut langganan gossip di daemon). Kalau tidak, `ensureJoined` akan pulang
         // seketika saat kontak yang sama menyapa lagi — FE mengira masih tergabung, daemon
