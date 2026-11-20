@@ -119,11 +119,30 @@ def build_options(
     return ClaudeAgentOptions(**kwargs)
 
 
-async def new_client(**options_kwargs) -> ClaudeSDKClient:
-    options = build_options(**options_kwargs)
-    client = ClaudeSDKClient(options=options)
-    await client.connect()
+MISSING_TRANSCRIPT_MARKER = "No conversation found with session ID"
+
+
+async def _connect(options_kwargs: dict) -> ClaudeSDKClient:
+    client = ClaudeSDKClient(options=build_options(**options_kwargs))
+    try:
+        await client.connect()
+    except Exception:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+        raise
     return client
+
+
+async def new_client(**options_kwargs) -> ClaudeSDKClient:
+    try:
+        return await _connect(options_kwargs)
+    except Exception as exc:
+        # Transcript bisa hilang (dibersihkan CLI atau sesi dibuat di mesin lain); mulai sesi baru dengan id yang sama.
+        if not options_kwargs.get("started") or MISSING_TRANSCRIPT_MARKER not in str(exc):
+            raise
+    return await _connect({**options_kwargs, "started": False})
 
 
 async def run_turn(client: ClaudeSDKClient, text: str) -> tuple[str, float, dict]:

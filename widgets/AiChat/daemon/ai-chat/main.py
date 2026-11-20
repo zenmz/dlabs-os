@@ -119,6 +119,8 @@ async def _run(claude_session_id: str, text: str, *, isolated: bool, **opts) -> 
         entry = await sessions.get_or_create(claude_session_id, started=started, isolated=isolated, **opts)
     except SessionModeConflict as exc:
         raise HTTPException(status_code=409, detail="Sesi ini hidup dalam mode lain (isolated vs biasa).") from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"aichatd gagal menyambung ke Claude CLI: {exc}") from exc
 
     async with entry.lock:
         if entry.isolated != isolated:
