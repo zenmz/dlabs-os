@@ -78,7 +78,15 @@
             if (seq === loadSeq) loading = false;
         }
     }
-    const reload = () => dates.length && load(dates);
+    // The Today card and its reminder loop live in another package and listen for this window event.
+    function reload() {
+        window.dispatchEvent(new CustomEvent('dcalendar:changed'));
+        if (dates.length) load(dates);
+    }
+    // Asked on the save click itself: browsers only allow the prompt during a user gesture.
+    function askNotificationPermission(f) {
+        if (f.reminders.length && typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission();
+    }
 
     // The month grid has its own arrows (bound year/month), so the anchor follows it when leaving month view.
     function navigate(next) {
@@ -177,6 +185,7 @@
             props: {
                 t, form, isNew: !occ, projects, zones, weekdays: weekdayNames,
                 onSubmit: async (f) => {
+                    askNotificationPermission(f);
                     const payload = payloadFromForm(f);
                     if (occ) {
                         if (!(await saveOccurrence(occ, payload))) return false;

@@ -26,6 +26,15 @@ test('working hours that end before they start are rejected', function () {
     $this->putJson('/api/plugins/dcalendar/preferences', ['timezone' => 'Mars/Olympus'])->assertUnprocessable();
 });
 
-test('DCalendar is a protected built-in package', function () {
-    expect(ProtectedPackage::fromManifestPath(base_path('plugins/DCalendar/manifest.json')))->toBeTrue();
+test('the DCalendar plugin and its Today widget are protected, so the release bundle ships both', function () {
+    expect(ProtectedPackage::fromManifestPath(base_path('plugins/DCalendar/manifest.json')))->toBeTrue()
+        ->and(ProtectedPackage::fromManifestPath(base_path('widgets/DCalendar/manifest.json')))->toBeTrue();
+});
+
+test('uninstalling either part is refused', function () {
+    $this->artisan('plugin:uninstall', ['slug' => 'dcalendar', '--force' => true])->assertFailed();
+    $this->artisan('widget:uninstall', ['slug' => 'dcalendar-today', '--force' => true])->assertFailed();
+
+    expect(is_file(base_path('plugins/DCalendar/manifest.json')))->toBeTrue()
+        ->and(is_file(base_path('widgets/DCalendar/manifest.json')))->toBeTrue();
 });

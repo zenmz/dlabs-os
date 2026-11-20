@@ -1,0 +1,12 @@
+{
+    "retry": "Retry",
+    "allDay": "All day",
+    "empty": "Nothing scheduled today",
+    "next.in": "Starts in {time}",
+    "next.now": "Now · ends in {time}",
+    "duration.minutes": "{n} min",
+    "duration.hours": "{h} h {m} min",
+    "missed.title": "Missed reminders",
+    "missed.ok": "OK",
+    "reminder.bodyWithLocation": "{time} · {location}"
+}

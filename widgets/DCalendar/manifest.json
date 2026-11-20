@@ -1,0 +1,26 @@
+{
+    "slug": "dcalendar-today",
+    "name": "DCalendar Today",
+    "version": "1.0.0",
+    "compat": {
+        "min_kernel": "1.6.0"
+    },
+    "description": "Today card for DCalendar: today's events, the next event, and calendar reminders as desktop notifications.",
+    "apiBase": "/api/plugins/dcalendar",
+    "surfaces": [
+        {
+            "id": "today",
+            "kind": "rail",
+            "order": 0,
+            "grid": {
+                "colSpan": 6,
+                "rowSpan": 4
+            }
+        }
+    ],
+    "protected": true,
+    "i18n": {
+        "default": "en",
+        "available": ["en", "id"]
+    }
+}

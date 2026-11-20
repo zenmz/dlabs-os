@@ -1,0 +1,230 @@
+<!-- Rail card: today's date, the next or current event, today's list; also hosts the reminder loop because it is always mounted. -->
+<script>
+    import { onDestroy, onMount } from 'svelte';
+    import { Card, Row, Badge, EmptyState, Alert, Button, Muted } from '@dlabsos/ui';
+    import { locale } from '@dlabsos/i18n';
+    import { translateApiError } from '@dlabsos/kernel/lib/apiError.js';
+    import { CHANGED_EVENT, startReminderLoop } from './lib/reminderLoop.js';
+    import MissedDialog from './MissedDialog.svelte';
+
+    export let ctx;
+
+    const t = ctx.t;
+    const TICK_MS = 30000;
+
+    let prefs = null;
+    let occurrences = [];
+    let error = '';
+    let loaded = false;
+    let nowTick = Date.now();
+    let tick;
+    let stopLoop;
+    let loadSeq = 0;
+
+    $: tz = prefs?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    $: todayIso = dateIn(nowTick, tz);
+    $: dateTitle = new Intl.DateTimeFormat($locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone: tz }).format(nowTick);
+    $: timeFmt = new Intl.DateTimeFormat($locale, { hour: '2-digit', minute: '2-digit', timeZone: tz });
+    $: allDay = occurrences.filter((o) => o.all_day && o.start_date <= todayIso && o.end_date > todayIso);
+    $: timed = occurrences.filter((o) => !o.all_day && dateIn(Date.parse(o.end) - 1, tz) >= todayIso && dateIn(Date.parse(o.start), tz) <= todayIso);
+    $: current = timed.find((o) => Date.parse(o.start) <= nowTick && Date.parse(o.end) > nowTick) ?? null;
+    $: next = timed.find((o) => Date.parse(o.start) > nowTick) ?? null;
+    $: if (prefs && todayIso) load(todayIso);
+
+    function dateIn(instant, zone) {
+        return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(instant);
+    }
+
+    function duration(ms) {
+        const minutes = Math.max(1, Math.round(ms / 60000));
+        if (minutes < 60) return $t('duration.minutes', { n: minutes });
+        return $t('duration.hours', { h: Math.floor(minutes / 60), m: minutes % 60 });
+    }
+
+    async function request(path, options = {}) {
+        const res = await fetch(`${ctx.apiBase}${path}`, {
+            ...options,
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(translateApiError(data));
+        return data;
+    }
+
+    async function load(day) {
+        const seq = ++loadSeq;
+        const from = new Date(Date.parse(`${day}T00:00:00Z`) - 86400000).toISOString();
+        const to = new Date(Date.parse(`${day}T00:00:00Z`) + 2 * 86400000).toISOString();
+        try {
+            const { occurrences: list } = await request(`/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+            if (seq !== loadSeq) return;
+            occurrences = list;
+            error = '';
+        } catch (e) {
+            if (seq === loadSeq) error = e.message;
+        } finally {
+            if (seq === loadSeq) loaded = true;
+        }
+    }
+
+    async function init() {
+        error = '';
+        try {
+            ({ preferences: prefs } = await request('/preferences'));
+        } catch (e) {
+            error = e.message;
+            loaded = true;
+        }
+    }
+
+    function openCalendar(date, occ = null) {
+        ctx.openWindow({ pluginSlug: 'dcalendar', title: 'DCalendar', width: 1100, height: 720, args: { date, view: 'day', occurrence: occ?.id ?? null } });
+    }
+
+    function reminderBody(r) {
+        const when = r.all_day ? $t('allDay') : timeFmt.format(Date.parse(r.start));
+        return r.location ? $t('reminder.bodyWithLocation', { time: when, location: r.location }) : when;
+    }
+
+    function notify(r) {
+        const body = reminderBody(r);
+        const date = r.all_day ? r.start_date : dateIn(Date.parse(r.start), tz);
+        // optional Web API: without permission the core toast is the fallback
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            const n = new Notification(r.title, { body, tag: `dcalendar-${r.event_id}-${r.occurrence_start}-${r.offset_minutes}` });
+            n.onclick = () => {
+                window.focus();
+                openCalendar(date);
+                n.close();
+            };
+            return;
+        }
+        ctx.ui.toast({ title: r.title, message: body, duration: 0 });
+    }
+
+    const reload = () => prefs && load(todayIso);
+
+    onMount(() => {
+        init();
+        tick = setInterval(() => (nowTick = Date.now()), TICK_MS);
+        window.addEventListener(CHANGED_EVENT, reload);
+        stopLoop = startReminderLoop({
+            request,
+            notify,
+            onMissed: (reminders) => ctx.ui.dialog({ title: $t('missed.title'), component: MissedDialog, props: { t, reminders, describe: reminderBody } }),
+        });
+    });
+
+    onDestroy(() => {
+        clearInterval(tick);
+        window.removeEventListener(CHANGED_EVENT, reload);
+        stopLoop?.();
+    });
+</script>
+
+<div class="dcalendar-today">
+    <Card flush>
+        <div class="dcalendar-today-body">
+            <button type="button" class="dcalendar-today-date" on:click={() => openCalendar(todayIso)}>{dateTitle}</button>
+
+            {#if error}
+                <Alert variant="danger">{error}</Alert>
+                <Button on:click={init}>{$t('retry')}</Button>
+            {:else if loaded}
+                {#if current}
+                    <button type="button" class="dcalendar-today-next is-now" on:click={() => openCalendar(todayIso, current)}>
+                        <span class="dcalendar-today-next-title">{current.title}</span>
+                        <Muted text={$t('next.now', { time: duration(Date.parse(current.end) - nowTick) })} />
+                    </button>
+                {:else if next}
+                    <button type="button" class="dcalendar-today-next" on:click={() => openCalendar(todayIso, next)}>
+                        <span class="dcalendar-today-next-title">{next.title}</span>
+                        <Muted text={$t('next.in', { time: duration(Date.parse(next.start) - nowTick) })} />
+                    </button>
+                {/if}
+
+                {#if allDay.length || timed.length}
+                    <div class="dcalendar-today-list">
+                        {#each allDay as occ (occ.id)}
+                            <Row title={occ.title}>
+                                <svelte:fragment slot="badges"><Badge variant="neutral">{$t('allDay')}</Badge></svelte:fragment>
+                            </Row>
+                        {/each}
+                        {#each timed as occ (occ.id)}
+                            <Row title={occ.title} description={`${timeFmt.format(Date.parse(occ.start))}–${timeFmt.format(Date.parse(occ.end))}`} />
+                        {/each}
+                    </div>
+                {:else}
+                    <EmptyState compact>{$t('empty')}</EmptyState>
+                {/if}
+            {/if}
+        </div>
+    </Card>
+</div>
+
+<style>
+    .dcalendar-today {
+        width: 100%;
+        height: 100%;
+        container-type: size;
+    }
+    .dcalendar-today :global(.dlabsos-card) {
+        height: 100%;
+    }
+    .dcalendar-today-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--dlabsos-space-2);
+        padding: var(--dlabsos-space-3);
+        height: 100%;
+        min-height: 0;
+        box-sizing: border-box;
+    }
+    .dcalendar-today-date,
+    .dcalendar-today-next {
+        border: none;
+        background: transparent;
+        padding: 0;
+        text-align: left;
+        color: inherit;
+        cursor: pointer;
+    }
+    .dcalendar-today-date {
+        font-size: var(--dlabsos-fs-md);
+        font-weight: var(--dlabsos-fw-semibold);
+    }
+    .dcalendar-today-next {
+        display: flex;
+        flex-direction: column;
+        gap: var(--dlabsos-space-1);
+        padding: var(--dlabsos-space-2);
+        border-radius: var(--dlabsos-radius-md);
+        background: var(--dlabsos-panel-bg-muted);
+    }
+    .dcalendar-today-next.is-now {
+        border-left: 3px solid var(--dlabsos-blue);
+    }
+    .dcalendar-today-next-title {
+        font-weight: var(--dlabsos-fw-medium);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .dcalendar-today-date:focus-visible,
+    .dcalendar-today-next:focus-visible {
+        outline: 2px solid var(--dlabsos-blue);
+        outline-offset: 2px;
+    }
+    .dcalendar-today-list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+    }
+    /* a short card keeps only the date and the next event */
+    @container (max-height: 9rem) {
+        .dcalendar-today-list,
+        .dcalendar-today :global(.dlabsos-empty) {
+            display: none;
+        }
+    }
+</style>

@@ -1,0 +1,12 @@
+{
+    "retry": "Coba lagi",
+    "allDay": "Sepanjang hari",
+    "empty": "Tidak ada jadwal hari ini",
+    "next.in": "Mulai dalam {time}",
+    "next.now": "Sedang berlangsung · selesai dalam {time}",
+    "duration.minutes": "{n} menit",
+    "duration.hours": "{h} jam {m} menit",
+    "missed.title": "Pengingat terlewat",
+    "missed.ok": "OK",
+    "reminder.bodyWithLocation": "{time} · {location}"
+}
