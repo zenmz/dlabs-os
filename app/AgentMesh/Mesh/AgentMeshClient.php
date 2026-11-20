@@ -10,6 +10,7 @@ use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Registry\Capability;
 use App\Services\P2pService;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
@@ -113,17 +114,21 @@ class AgentMeshClient
             return AgentResult::unavailable($corrId);
         }
 
-        AgentOutbound::create([
-            'corr_id' => $corrId,
-            'recipient' => $peer,
-            'kind' => $kind,
-            'capability' => $capability,
-            'project_key' => $project->key(),
-            'project_ref' => $project->toArray(),
-            'thread_id' => $threadId,
-            'turn' => $turn,
-            'status' => 'pending',
-        ]);
+        try {
+            AgentOutbound::create([
+                'corr_id' => $corrId,
+                'recipient' => $peer,
+                'kind' => $kind,
+                'capability' => $capability,
+                'project_key' => $project->key(),
+                'project_ref' => $project->toArray(),
+                'thread_id' => $threadId,
+                'turn' => $turn,
+                'status' => 'pending',
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            throw new InvalidArgumentException('That corr_id was already used.');
+        }
 
         $payload = array_filter(['corr_id' => $corrId] + $payload, fn ($v) => $v !== null);
         $type = $kind === 'ask' ? AgentMessages::ASK : AgentMessages::ACTION_REQUEST;

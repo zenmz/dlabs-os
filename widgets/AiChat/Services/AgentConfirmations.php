@@ -11,6 +11,7 @@ use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Registry\Caller;
 use App\AgentMesh\Roster\ProjectRoster;
 use App\AgentMesh\Threads\AgentThreads;
+use App\Services\AiConfigService;
 use App\Widgets\AiChat\Models\AgentConfirmation;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -25,6 +26,12 @@ class AgentConfirmations
     public const TTL_HOURS = 24;
 
     public const ARGS_MAX_BYTES = 16384;
+
+    /** A `running` row older than one model turn can take (plus margin) was left by a crash. */
+    public static function runningStaleSeconds(): int
+    {
+        return max(15 * 60, (int) (app(AiConfigService::class)->get()['timeout'] ?? 600) + 300);
+    }
 
     /** `action`; `read_question` (a read toward a peer, or a local read with arguments) and `thread_ask` once peer data entered the turn. */
     public const KINDS = ['action', 'read_question', 'thread_ask'];
@@ -129,7 +136,7 @@ class AgentConfirmations
     {
         DB::table('ai_chat_agent_confirmations')->where('status', 'pending')->where('created_at', '<', now()->subHours(self::TTL_HOURS))
             ->update(['status' => 'expired', 'updated_at' => now()]);
-        DB::table('ai_chat_agent_confirmations')->where('status', 'running')->where('updated_at', '<', now()->subMinutes(10))
+        DB::table('ai_chat_agent_confirmations')->where('status', 'running')->where('updated_at', '<', now()->subSeconds(self::runningStaleSeconds()))
             ->update(['status' => 'failed', 'updated_at' => now()]);
     }
 

@@ -15,6 +15,7 @@ use App\AgentMesh\Roster\ProjectRoster;
 use App\Events\P2pInboundEvent;
 use App\Services\P2pService;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 
@@ -339,3 +340,14 @@ it('sends an action request under a caller-supplied corr_id and refuses a malfor
         ->and(fn () => $client->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), [], null, 'bad id!'))->toThrow(InvalidArgumentException::class)
         ->and(AgentOutbound::count())->toBe(1);
 });
+
+it('turns a corr_id taken between the check and the insert into InvalidArgumentException', function () {
+    agentMeshMsgShare();
+    agentMeshMsgCard();
+    AgentOutbound::creating(function (AgentOutbound $row) {
+        DB::table('agent_outbound')->insert(['corr_id' => $row->corr_id, 'recipient' => $row->recipient, 'kind' => 'action', 'capability' => $row->capability,
+            'project_key' => $row->project_key, 'project_ref' => json_encode($row->project_ref), 'status' => 'pending', 'created_at' => now(), 'updated_at' => now()]);
+    });
+
+    app(AgentMeshClient::class)->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), [], null, 'pkg-race-0000001');
+})->throws(InvalidArgumentException::class);

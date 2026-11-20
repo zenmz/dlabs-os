@@ -66,7 +66,7 @@ it('charges a failed turn to the contact cap and makes a per-turn budget overrun
         expect($e->reason)->toBeNull()->and($e->cost)->toBe(0.05);
     }
     expect((float) Cache::get(AiChatService::contactDailyCostCacheKey()))->toBe(0.05)
-        ->and((float) Cache::get(AiChatService::contactReservedCacheKey(), 0))->toBe(0.0);
+        ->and(AiChatService::reservedNow())->toBe(0.0);
 });
 
 it('reserves one turn of budget before calling the daemon and refuses with budget when it would overrun the cap', function () {
@@ -94,7 +94,7 @@ it('counts an in-flight answer against the cap while it runs', function () {
     }]);
 
     expect(mb_strlen(aiChatAgentAsk()['text']))->toBe(AiChatService::AGENT_ANSWER_MAX)
-        ->and((float) Cache::get(AiChatService::contactReservedCacheKey()))->toBe(0.0);
+        ->and(AiChatService::reservedNow())->toBe(0.0);
 });
 
 it('reports the contact budget as exhausted once the daily contact cost reaches the cap', function () {
@@ -114,4 +114,24 @@ it('gives the owner session dlabs MCP server its session header and starts a tur
     expect($sent['mcp_servers']['dlabs']['headers'][AgentTurnTaint::HEADER])->toBe('owner-chat-1');
     request()->headers->set(AgentTurnTaint::HEADER, 'owner-chat-1');
     expect(app(AgentTurnTaint::class)->tainted())->toBeFalse();
+});
+
+it('returns a paid answer even when releasing its reservation fails, and the reservation ages out', function () {
+    Http::fake(['aichatd.test/*' => function () {
+        Cache::lock('ai-chat:contact-budget', 30)->get();
+
+        return Http::response(['reply' => 'paid answer', 'cost_usd' => 0.01]);
+    }]);
+
+    expect(aiChatAgentAsk()['text'])->toBe('paid answer')
+        ->and(AiChatService::reservedNow())->toBe(AiChatService::agentTurnReserve());
+
+    $this->travel(700 + 121)->seconds();
+    expect(AiChatService::reservedNow())->toBe(0.0);
+});
+
+it('counts only reservations that have not expired', function () {
+    Cache::put(AiChatService::contactReservedCacheKey(), ['old' => [0.05, now()->getTimestamp() - 1], 'live' => [0.05, now()->getTimestamp() + 60]], now()->addDay());
+
+    expect(AiChatService::reservedNow())->toBe(0.05);
 });
