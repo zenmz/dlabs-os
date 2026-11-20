@@ -11,15 +11,7 @@ use App\Plugins\DMarket\Package\PackageStore;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/**
- * `ArtifactVerifier` — lapisan yang memutuskan apakah BYTE yang mendarat benar-benar
- * byte yang dijanjikan `PackageRelease` (gate G7b: "modified ZIP/manifest/hash/
- * signature/platform/compat mismatch ditolak").
- *
- * Zip fixture dibuat di dalam test, bukan disimpan sebagai artefak biner di repo —
- * hash-nya harus dihitung dari byte yang benar-benar ada, dan artefak biner yang
- * di-commit cepat basi tanpa ada yang menyadari.
- */
+/** `ArtifactVerifier`: decides whether landed bytes are what the `PackageRelease` promised; zip fixtures are built in-test so hashes match real bytes. */
 class ArtifactVerifierTest extends TestCase
 {
     use RefreshDatabase;
@@ -48,7 +40,7 @@ class ArtifactVerifierTest extends TestCase
         parent::tearDown();
     }
 
-    /** @param array<string, string> $extra file tambahan di dalam zip */
+    /** @param array<string, string> $extra extra files inside the zip */
     private function makeZip(string $name, array $manifest, array $extra = []): string
     {
         $path = $this->dir.'/'.$name;
@@ -90,19 +82,19 @@ class ArtifactVerifierTest extends TestCase
         return $this->verifier->verify($release, $zipPath, PackagePlatform::current(), $kernel ?? '1.0.0');
     }
 
-    public function test_byte_yang_cocok_diterima(): void
+    public function test_matching_bytes_are_accepted(): void
     {
         $zip = $this->makeZip('ok.zip', ['slug' => 'foo', 'name' => 'Foo']);
 
         $this->assertTrue($this->verify($this->releaseFor($zip), $zip)->valid);
     }
 
-    public function test_byte_diubah_satu_bit_ditolak(): void
+    public function test_bytes_changed_by_one_bit_are_rejected(): void
     {
         $zip = $this->makeZip('tamper.zip', ['slug' => 'foo']);
         $release = $this->releaseFor($zip);
 
-        // Ganti isi zip SETELAH release ditandatangani — persis skenario mirror nakal.
+        // Swap the zip contents AFTER the release is signed: a rogue mirror.
         $tampered = $this->makeZip('tamper.zip', ['slug' => 'foo'], ['extra.txt' => 'payload tambahan']);
 
         $result = $this->verify($release, $tampered);
@@ -111,10 +103,10 @@ class ArtifactVerifierTest extends TestCase
         $this->assertStringContainsString('sha256', $result->reason);
     }
 
-    public function test_manifest_ditukar_ditolak_walau_hash_zip_diklaim_cocok(): void
+    public function test_swapped_manifest_is_rejected_even_if_zip_hash_claims_match(): void
     {
         $zip = $this->makeZip('manifest-swap.zip', ['slug' => 'foo']);
-        // artifact_hash sengaja dibuat cocok dgn byte, tapi manifest_hash dari paket lain.
+        // artifact_hash deliberately matches the bytes, but manifest_hash is from another package.
         $release = $this->releaseFor($zip, ['manifest_hash' => str_repeat('cd', 32)]);
 
         $result = $this->verify($release, $zip);
@@ -123,7 +115,7 @@ class ArtifactVerifierTest extends TestCase
         $this->assertStringContainsString('manifest_hash', $result->reason);
     }
 
-    public function test_product_id_manifest_tak_cocok_release_ditolak(): void
+    public function test_manifest_product_id_not_matching_release_is_rejected(): void
     {
         $zip = $this->makeZip('wrong-product.zip', ['slug' => 'bar']);
         $release = $this->releaseFor($zip, ['product_id' => 'plugin:foo']);
@@ -134,15 +126,15 @@ class ArtifactVerifierTest extends TestCase
         $this->assertStringContainsString('product_id', $result->reason);
     }
 
-    public function test_ukuran_tak_cocok_ditolak(): void
+    public function test_size_mismatch_is_rejected(): void
     {
         $zip = $this->makeZip('size.zip', ['slug' => 'foo']);
         $release = $this->releaseFor($zip, ['artifact_size' => 999999]);
 
-        $this->assertStringContainsString('Ukuran', (string) $this->verify($release, $zip)->reason);
+        $this->assertStringContainsString('size', (string) $this->verify($release, $zip)->reason);
     }
 
-    public function test_platform_lain_ditolak(): void
+    public function test_other_platform_is_rejected(): void
     {
         $zip = $this->makeZip('platform.zip', ['slug' => 'foo']);
         $other = PackagePlatform::current() === PackagePlatform::LINUX ? PackagePlatform::WINDOWS : PackagePlatform::LINUX;
@@ -151,7 +143,7 @@ class ArtifactVerifierTest extends TestCase
         $this->assertStringContainsString('platform', (string) $this->verify($release, $zip)->reason);
     }
 
-    public function test_kernel_di_luar_rentang_ditolak_dua_arah(): void
+    public function test_kernel_outside_range_is_rejected_both_ways(): void
     {
         $zip = $this->makeZip('kernel.zip', ['slug' => 'foo']);
 
@@ -162,7 +154,7 @@ class ArtifactVerifierTest extends TestCase
         $this->assertStringContainsString('<= 0.9.0', (string) $tooNew->reason);
     }
 
-    public function test_release_yang_ditarik_diblokir(): void
+    public function test_withdrawn_release_is_blocked(): void
     {
         $zip = $this->makeZip('withdrawn.zip', ['slug' => 'foo']);
         $release = $this->releaseFor($zip, ['release_id' => 'rel-withdrawn']);
@@ -183,10 +175,10 @@ class ArtifactVerifierTest extends TestCase
         $result = $this->verify($release, $zip);
 
         $this->assertFalse($result->valid);
-        $this->assertStringContainsString('ditarik', $result->reason);
+        $this->assertStringContainsString('withdrawn', $result->reason);
     }
 
-    public function test_file_yang_bukan_paket_dlabsos_ditolak_bukan_meledak(): void
+    public function test_non_dlabsos_package_file_is_rejected_not_crash(): void
     {
         $zip = $this->makeZip('no-manifest.zip', ['slug' => 'foo']);
         $release = $this->releaseFor($zip);
@@ -197,6 +189,6 @@ class ArtifactVerifierTest extends TestCase
         $result = $this->verify($release, $bogus);
 
         $this->assertFalse($result->valid);
-        $this->assertStringContainsString('tak terbaca', $result->reason);
+        $this->assertStringContainsString('unreadable', $result->reason);
     }
 }

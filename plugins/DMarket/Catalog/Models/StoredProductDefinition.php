@@ -5,16 +5,7 @@ namespace App\Plugins\DMarket\Catalog\Models;
 use App\Plugins\DMarket\Catalog\ProductDefinition;
 use Illuminate\Database\Eloquent\Model;
 
-/**
- * Baris = satu `ProductDefinition` (App\Plugins\DMarket\Catalog\ProductDefinition)
- * tervalidasi atau quarantined — content-addressed via `content_hash`
- * (`contentHash()`), append-only per `catalog_version` (paralel StoredIssuerEvent).
- *
- * CATATAN: kolom `status` = business status SIGNED (active|retired, bagian
- * payload ProductDefinition), TERPISAH dari `verify_status` = status
- * verifikasi lokal (valid|quarantined, sama makna STATUS_VALID/QUARANTINED
- * StoredAuthorityEvent) — jangan disatukan, dua sumbu berbeda.
- */
+/** `status` is the signed business status (active|retired); `verify_status` is the local verification state. */
 class StoredProductDefinition extends Model
 {
     public const string VERIFY_VALID = 'valid';

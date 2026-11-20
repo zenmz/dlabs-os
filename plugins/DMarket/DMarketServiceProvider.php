@@ -26,18 +26,12 @@ use App\Support\PinnedBlobRegistry;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
-/**
- * App Store DLabsOS — tempat lisensi dibeli, diaktifkan, dan paketnya dipasang.
- *
- * Dikirim bersama core dan `protected` karena ia jalur pemulihan: saat lisensi
- * bermasalah, di sinilah ia dibeli ulang.
- */
+/** DLabsOS App Store; `protected` because it is the recovery path for re-buying a broken license. */
 class DMarketServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        // Di sinilah lisensi yang dibeli benar-benar disimpan, jadi di sini pula
-        // vault payload privat node ini hidup — core cuma punya kontraknya.
+        // purchased licenses are stored here, so this node's private payload vault lives here too (core only owns the contract)
         $this->app->bind(PayloadVault::class, VaultPayloads::class);
     }
 
@@ -46,22 +40,16 @@ class DMarketServiceProvider extends ServiceProvider
         $this->loadRoutesFrom(__DIR__.'/routes.php');
         $this->loadMigrationsFrom(__DIR__.'/database/migrations');
 
-        // Katalog & rilis datang lewat feed gossip; order lisensi dan bundle
-        // lewat mailbox. Vertikal barang berbagi app mailbox order yang sama
-        // tapi punya listener sendiri di paket DMarketGoods.
+        // catalog and releases arrive via gossip feed, orders and bundles via mailbox; the goods vertical has its own listener in DMarketGoods
         Event::listen(P2pInboundEvent::class, CatalogFeedIngestListener::class);
         Event::listen(P2pInboundEvent::class, LicenseOrderMailboxListener::class);
         Event::listen(P2pInboundEvent::class, LicenseBundleMailboxListener::class);
 
-        // Cert dicabut ⇒ artefak katalog/paket dari cert itu ikut lenyap; cert
-        // yang baru tiba ⇒ artefak yang menunggunya keluar dari quarantine.
-        // Keduanya lewat event core: `Licensing\Store` tak boleh tahu lapisan
-        // katalog ada, apalagi sejak lapisan itu tinggal di paket ini.
+        // core events keep `Licensing\Store` unaware of the catalog layer: revoked cert purges its artifacts, new cert releases quarantined ones
         Event::listen(CertRevoked::class, PurgeRevokedCertArtifacts::class);
         Event::listen(AuthorityEventStored::class, ReleaseQuarantinedArtifacts::class);
 
-        // Byte artifact rilis yang sudah terverifikasi wajib tetap dipin di
-        // daemon; core mengagregasi lewat registry tanpa tahu paket ini ada.
+        // verified release artifact bytes must stay pinned in the daemon; core aggregates via registry
         $this->app->make(PinnedBlobRegistry::class)->register(
             'rilis terverifikasi DMarket',
             fn () => array_map(

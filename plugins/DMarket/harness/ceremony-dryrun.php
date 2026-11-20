@@ -1,14 +1,6 @@
 <?php
 
-/**
- * Dry-run root ceremony DMarket — end-to-end pakai kode produksi ASLI
- * (RootShareEnvelope, RootCeremonyDraft, RootCeremonyAggregator,
- * RootCeremonyPublisher), key material sekali-pakai yang lahir & mati
- * bersama container ini (`docker run --rm`). BUKAN ceremony produksi —
- * tak pernah menyentuh config/licensing.php host maupun database.sqlite host.
- * P2P broadcast di-stub in-process (lihat P2pService override di bawah) karena
- * image ini murni PHP CLI, tanpa daemon p2pd sungguhan.
- */
+// Throwaway root-ceremony dry-run through production classes; P2P broadcast is stubbed (no p2pd in this image).
 
 require __DIR__.'/../../vendor/autoload.php';
 
@@ -65,7 +57,7 @@ foreach ($holders as $h) {
     ok("holder {$h} -> pubkey ".substr($pubkeys[$h], 0, 16).'…');
 }
 
-step('2/6 Susun RootPolicy dry-run (runtime saja — TIDAK menulis config/licensing.php)');
+step('2/6 Build dry-run RootPolicy (runtime only — does NOT write config/licensing.php)');
 $rootKeys = [];
 foreach ($pubkeys as $h => $pubkey) {
     $rootKeys[] = ['key_id' => $h, 'pubkey' => $pubkey];
@@ -97,7 +89,7 @@ $entry = $app->make(RootCeremonyDraft::class)->draft(
 );
 ok("request_id={$entry->request_id} event_hash={$entry->event_hash}");
 
-step('4/6 Tandatangani via 2 holder independen (A, B) — simulasi tiap holder offline');
+step('4/6 Sign via 2 independent holders (A, B) — each holder simulated offline');
 $unsigned = AuthorityEventBuilder::fromUnsignedPayload($entry->unsigned_payload['event']);
 $signingBytes = $unsigned->signingBytes();
 $signatures = [];
@@ -109,18 +101,18 @@ foreach (['A', 'B'] as $h) {
 step('5/6 Aggregate + verify signature (RootCeremonyAggregator::aggregate)');
 $aggregated = RootCeremonyAggregator::aggregate($signatures, $policy->rootKeys, $signingBytes);
 if (count($aggregated) < $policy->threshold) {
-    fail('signature valid ('.count($aggregated).') < threshold ('.$policy->threshold.') — cek crypto/policy.');
+    fail('signature valid ('.count($aggregated).') < threshold ('.$policy->threshold.') — check crypto/policy.');
 }
 ok(count($aggregated)." signature valid & unik (threshold {$policy->threshold})");
 
-step('6/6 Publish — ingest lokal (AuthorityIngestPipeline) + broadcast p2p [stub]');
+step('6/6 Publish — local ingest (AuthorityIngestPipeline) + broadcast p2p [stub]');
 $event = $app->make(RootCeremonyPublisher::class)->publish($requestId, $aggregated, $policy);
 ok("published — event_id={$event->eventId} event_hash={$event->eventHash()}");
 
 $stored = StoredAuthorityEvent::query()->find($event->eventHash());
 if ($stored === null || $stored->status !== StoredAuthorityEvent::STATUS_VALID) {
-    fail('event tak ditemukan/status bukan valid di store lokal setelah publish.');
+    fail('event not found or status not valid in local store after publish.');
 }
 ok('StoredAuthorityEvent status = '.$stored->status);
 
-fwrite(STDOUT, "\n=== DRY RUN SUKSES — generate share -> draft -> sign x2 -> aggregate -> publish -> ingest lokal, penuh via kode produksi asli, key material sekali-pakai musnah bareng container ini. ===\n");
+fwrite(STDOUT, "\n=== DRY RUN OK — generate share -> draft -> sign x2 -> aggregate -> publish -> local ingest, all via production code; throwaway key material dies with this container. ===\n");

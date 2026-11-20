@@ -4,7 +4,7 @@ namespace App\Plugins\DMarket\Catalog;
 
 use App\Licensing\Canonical;
 
-/** Topic well-known MarketStore forest (32-market-catalog-and-discovery.md) — TERPISAH dari LicenseTopic (forest lisensi/governance). */
+/** Well-known MarketStore feed topic, separate from `LicenseTopic`. */
 final class CatalogTopic
 {
     public const string APP = 'dmarket-catalog';

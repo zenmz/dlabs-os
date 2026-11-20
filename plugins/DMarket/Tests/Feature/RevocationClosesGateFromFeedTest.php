@@ -20,11 +20,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * Gerbang pembeli setelah `license:revoke` — TANPA penjual mengirim ulang
- * `LicenseBundle`. Sebelum perbaikan ini, entitlement tetap `active` selamanya
- * karena cache cuma dihitung ulang saat bundle tiba lewat mailbox.
- */
+/** Buyer gate after `license:revoke` WITHOUT the seller resending the `LicenseBundle`: the entitlement cache must recompute from the public feed. */
 class RevocationClosesGateFromFeedTest extends TestCase
 {
     use BuildsLicenseFixtures;
@@ -55,7 +51,7 @@ class RevocationClosesGateFromFeedTest extends TestCase
         ]));
     }
 
-    /** Pembeli memegang payload issue-nya sendiri — itulah satu-satunya payload yang pernah ia terima. */
+    /** The buyer holds its own issue payload, the only payload it ever received. */
     private function holdPayload(LicensePayload $payload): void
     {
         LicenseBundleVaultRecord::query()->create([
@@ -65,7 +61,7 @@ class RevocationClosesGateFromFeedTest extends TestCase
         ]);
     }
 
-    public function test_revoke_dari_feed_menutup_gerbang_tanpa_bundle_dikirim_ulang(): void
+    public function test_revoke_from_feed_closes_gate_without_bundle_resend(): void
     {
         $this->bootstrapReseller();
 
@@ -78,8 +74,7 @@ class RevocationClosesGateFromFeedTest extends TestCase
 
         $this->assertTrue(app(LicenseService::class)->status('plugin:foo')->allowed);
 
-        // Penjual mencabut. Yang menyeberang HANYA event publiknya — payload
-        // revoke-nya tak pernah dikirim ke pembeli.
+        // The seller revokes; only the public event crosses, never the revoke payload.
         $revoke = $this->licensePayload(LicensePayload::TYPE_REVOKE, 'lic-1', replaces: $issue->commitment(), salt: 'bb');
         $this->deliver($this->issuerEvent(
             10, 'reseller-1', 2, $issueEvent->eventHash(), IssuerEvent::ACTION_REVOKE, 1, $revoke,
@@ -93,12 +88,8 @@ class RevocationClosesGateFromFeedTest extends TestCase
         $this->assertSame(Entitlement::REASON_REVOKED_FEED_ONLY, EntitlementCacheRecord::find('lic-1')->reason_code);
     }
 
-    /**
-     * Pencabutan yang nyangkut quarantine tetap menutup gerbang begitu
-     * parent-nya menyusul — sekaligus jalur "revoke di belakang renew yang
-     * payload-nya tak pernah tiba", yang cuma bisa ditaut lewat rantai publik.
-     */
-    public function test_revoke_yang_lepas_dari_quarantine_ikut_menutup_gerbang(): void
+    // A revoke stuck in quarantine still closes the gate once its parent arrives (also the "revoke behind a renew whose payload never arrived" path).
+    public function test_revoke_released_from_quarantine_also_closes_gate(): void
     {
         $this->bootstrapReseller();
 
@@ -123,22 +114,17 @@ class RevocationClosesGateFromFeedTest extends TestCase
             replaces: $renew->commitment(),
         );
 
-        // Revoke mendahului parent-nya -> quarantine; gerbang masih terbuka.
+        // The revoke precedes its parent -> quarantine; the gate is still open.
         $this->deliver($revokeEvent);
         $this->assertTrue(app(LicenseService::class)->status('plugin:foo')->allowed);
 
-        // Renew menyusul -> revoke lepas dari quarantine -> gerbang tertutup.
+        // The renew follows -> the revoke leaves quarantine -> the gate closes.
         $this->deliver($renewEvent);
         $this->assertFalse(app(LicenseService::class)->status('plugin:foo')->allowed);
     }
 
-    /**
-     * Revoke yang tiba SENDIRIAN, dengan renew di antaranya sudah tersimpan
-     * dari sesi sebelumnya. Tak ada event lain di batch yang sama yang bisa
-     * menautkannya ke lisensi ini — penautannya harus lewat penyusuran mundur
-     * lebih dari satu langkah.
-     */
-    public function test_revoke_sendirian_di_belakang_renew_lama_tetap_menutup_gerbang(): void
+    // A revoke arriving ALONE with an intermediate renew already stored: linking needs a multi-step backward walk.
+    public function test_lone_revoke_behind_an_old_renew_still_closes_gate(): void
     {
         $this->bootstrapReseller();
 
@@ -155,7 +141,7 @@ class RevocationClosesGateFromFeedTest extends TestCase
             replaces: $issue->commitment(),
         );
 
-        // Sesi sebelumnya: renew sudah masuk store, payload-nya tak pernah tiba.
+        // Earlier session: the renew is already in the store, its payload never arrived.
         $this->deliver($renewEvent);
         $this->assertTrue(app(LicenseService::class)->status('plugin:foo')->allowed);
 
@@ -168,8 +154,8 @@ class RevocationClosesGateFromFeedTest extends TestCase
         $this->assertFalse(app(LicenseService::class)->status('plugin:foo')->allowed);
     }
 
-    /** Pencabutan lisensi ORANG LAIN di feed yang sama tak boleh menyentuh lisensi node ini. */
-    public function test_revoke_lisensi_lain_tak_menutup_gerbang_sendiri(): void
+    /** Revoking SOMEONE ELSE'S license on the same feed must not touch this node's license. */
+    public function test_revoking_another_license_does_not_close_own_gate(): void
     {
         $this->bootstrapReseller();
 

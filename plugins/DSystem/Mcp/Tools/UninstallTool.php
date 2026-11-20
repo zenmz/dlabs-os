@@ -12,12 +12,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 use Throwable;
 
-/**
- * AKSI DESTRUKTIF, wajib confirm:true. Copot widget/plugin (hapus file; purge=true sekalian
- * rollback migrasi/drop tabel). Replikasi logic DSystemController::uninstall persis (guard
- * item ada + removable, migrate:reset kalau purge, packager->remove(), lalu antre rebuild
- * asset — RebuildAssetsJob sudah async, dipoll via dsystem.rebuild_status).
- */
+/** DESTRUCTIVE, requires confirm:true. Mirrors DSystemController::uninstall; the asset rebuild is async, poll dsystem.rebuild_status. */
 class UninstallTool extends Tool
 {
     protected string $name = 'dsystem.uninstall';
@@ -27,10 +22,10 @@ class UninstallTool extends Tool
     public function schema(JsonSchema $schema): array
     {
         return [
-            'type' => $schema->string()->description('widget atau plugin.')->required(),
-            'slug' => $schema->string()->description('Slug widget/plugin yang mau dicopot.')->required(),
-            'purge' => $schema->boolean()->description('Default false. Kalau true, migrasi di-rollback (tabel di-drop) sebelum file dihapus.'),
-            'confirm' => $schema->boolean()->description('Wajib true untuk konfirmasi aksi destruktif ini.')->required(),
+            'type' => $schema->string()->description('widget or plugin.')->required(),
+            'slug' => $schema->string()->description('Slug of the widget/plugin to uninstall.')->required(),
+            'purge' => $schema->boolean()->description('Default false. If true, migrations are rolled back (tables dropped) before files are removed.'),
+            'confirm' => $schema->boolean()->description('Must be true to confirm this destructive action.')->required(),
         ];
     }
 
@@ -41,20 +36,20 @@ class UninstallTool extends Tool
         $purge = (bool) $request->get('purge');
 
         if (! in_array($type, ['widget', 'plugin'], true)) {
-            return Response::error("Type tidak valid: '{$type}'. Pakai widget atau plugin.");
+            return Response::error("Invalid type: '{$type}'. Use widget or plugin.");
         }
 
         $item = $inventory->find($type, $slug);
         if ($item === null) {
-            return Response::error("{$type} '{$slug}' tidak terpasang.");
+            return Response::error("{$type} '{$slug}' is not installed.");
         }
 
         if (! $item['removable']) {
-            return Response::error('DSystem tidak bisa mencopot dirinya sendiri.');
+            return Response::error('DSystem cannot uninstall itself.');
         }
 
         if (! $request->get('confirm')) {
-            return Response::error('Aksi ini destruktif. Set confirm:true untuk konfirmasi eksekusi.');
+            return Response::error('This action is destructive. Set confirm:true to confirm execution.');
         }
 
         $packageDir = $this->packageDir($item);
@@ -81,7 +76,7 @@ class UninstallTool extends Tool
         ]);
     }
 
-    /** Folder paket terpasang: satu direktori yang memuat backend, frontend, dan daemon. */
+    /** Installed package folder: one directory holding backend, frontend and daemon. */
     private function packageDir(array $item): string
     {
         $root = $item['type'] === 'widget' ? 'widgets' : 'plugins';

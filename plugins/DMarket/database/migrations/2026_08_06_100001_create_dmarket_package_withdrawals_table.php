@@ -8,9 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Penarikan release (App\Plugins\DMarket\Package\PackageWithdrawal) — event terpisah,
-        // TIDAK menghapus baris release. Install baru diblokir dgn menanyakan tabel ini
-        // (PackageStore::isWithdrawn()), release lama tetap dapat diverifikasi.
+        // Separate withdrawal event; does not delete the release row (PackageStore::isWithdrawn() blocks new installs).
         Schema::create('dmarket_package_withdrawals', function (Blueprint $table) {
             $table->string('content_hash', 64)->primary();
             $table->unsignedTinyInteger('schema_version');

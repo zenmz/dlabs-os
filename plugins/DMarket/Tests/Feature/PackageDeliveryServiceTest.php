@@ -18,14 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
-/**
- * Jalur otomatis "order approved → byte artifact menyusul".
- *
- * Yang dikunci di sini bukan pengambilan byte-nya (itu `ArtifactFetcherTest`),
- * melainkan keputusan di atasnya: release MANA yang dipilih, dari peer mana, dan
- * apa yang tercatat di order — termasuk saat gagal, karena catatan kegagalanlah
- * yang membuat tombol "coba lagi" di UI punya isi.
- */
+/** Automatic "order approved -> artifact bytes follow" path: which release is chosen, from which peer, and what is recorded on the order (failures too, so the UI retry button has content). */
 class PackageDeliveryServiceTest extends TestCase
 {
     use RefreshDatabase;
@@ -119,18 +112,18 @@ class PackageDeliveryServiceTest extends TestCase
         ]);
     }
 
-    public function test_release_terbaru_ditarik_dari_endpoint_penjual_dan_dicatat_di_order(): void
+    public function test_latest_release_is_pulled_from_seller_endpoint_and_recorded_on_order(): void
     {
         $lama = $this->makeZip('lama.zip');
         $baru = $this->makeZip('baru.zip');
-        file_put_contents($baru, file_get_contents($baru).'x'); // byte beda → hash beda
+        file_put_contents($baru, file_get_contents($baru).'x'); // different bytes -> different hash
 
         $this->storeRelease($lama, 'rel-lama', '1.0.0', 1000);
         $releaseBaru = $this->storeRelease($baru, 'rel-baru', '1.1.0', 2000);
 
         Http::fake(function ($request) use ($baru, $releaseBaru) {
             if (str_contains($request->url(), '/blobs/pull')) {
-                // Kernel yang menaruh byte saat pull sukses — ditiru di sini.
+                // The kernel puts bytes down on a successful pull; mimicked here.
                 $this->assertStringContainsString('peer=peer-penjual', urldecode($request->url()));
                 copy($baru, $this->blobDir.'/'.$releaseBaru->artifactHash);
 
@@ -144,7 +137,7 @@ class PackageDeliveryServiceTest extends TestCase
         $result = $this->service()->deliverForOrder($record);
 
         $this->assertSame(PackageDelivery::STATE_VERIFIED, $result->state);
-        $this->assertSame('rel-baru', $result->releaseId, 'release terbaru yang dipilih, bukan yang pertama tersimpan');
+        $this->assertSame('rel-baru', $result->releaseId, 'the newest release is chosen, not the first stored');
 
         $stored = PackageDelivery::of($record->refresh());
         $this->assertSame(PackageDelivery::STATE_VERIFIED, $stored->state);
@@ -152,9 +145,9 @@ class PackageDeliveryServiceTest extends TestCase
         $this->assertSame('1.1.0', $stored->version);
     }
 
-    public function test_release_yang_ditarik_penerbit_tidak_pernah_dipilih(): void
+    public function test_release_withdrawn_by_publisher_is_never_chosen(): void
     {
-        Http::fake(); // tak boleh ada panggilan jaringan sama sekali
+        Http::fake(); // no network call allowed at all
         $zip = $this->makeZip('withdrawn.zip');
         $release = $this->storeRelease($zip, 'rel-withdrawn', '1.0.0', 1000);
 
@@ -174,26 +167,24 @@ class PackageDeliveryServiceTest extends TestCase
         $result = $this->service()->deliverForOrder($this->order());
 
         $this->assertSame(PackageDelivery::STATE_PENDING, $result->state);
-        $this->assertStringContainsString('Belum ada release terverifikasi', (string) $result->reason);
+        $this->assertStringContainsString('No verified release', (string) $result->reason);
         Http::assertNothingSent();
     }
 
-    public function test_belum_ada_release_dicatat_pending_bukan_gagal(): void
+    public function test_no_release_yet_is_recorded_pending_not_failed(): void
     {
         Http::fake();
 
         $record = $this->order();
         $result = $this->service()->deliverForOrder($record);
 
-        // `pending` PENTING: metadata release menumpang feed katalog dan bisa
-        // menyusul kapan saja — memberi vonis `failed` di sini akan membuat UI
-        // menampilkan merah untuk keadaan yang sepenuhnya normal.
+        // `pending`, not `failed`: release metadata rides the catalog feed and may arrive any time.
         $this->assertSame(PackageDelivery::STATE_PENDING, $result->state);
         $this->assertSame(PackageDelivery::STATE_PENDING, PackageDelivery::of($record->refresh())->state);
         Http::assertNothingSent();
     }
 
-    public function test_kegagalan_menarik_dicatat_lengkap_dengan_daftar_sumber_yang_dicoba(): void
+    public function test_pull_failure_is_recorded_with_the_list_of_tried_sources(): void
     {
         $zip = $this->makeZip('offline.zip');
         $this->storeRelease($zip, 'rel-1', '1.0.0', 1000);
@@ -213,10 +204,10 @@ class PackageDeliveryServiceTest extends TestCase
 
         $stored = PackageDelivery::of($record->refresh());
         $this->assertSame(PackageDelivery::STATE_FAILED, $stored->state);
-        $this->assertStringContainsString('tak terjangkau', implode("\n", $stored->attempts));
+        $this->assertStringContainsString('unreachable', implode("\n", $stored->attempts));
     }
 
-    public function test_pengambilan_ulang_tak_menghapus_jejak_asal_usul_byte(): void
+    public function test_refetch_does_not_erase_the_byte_provenance_trail(): void
     {
         $zip = $this->makeZip('ulang.zip');
         $release = $this->storeRelease($zip, 'rel-1', '1.0.0', 1000);
@@ -237,16 +228,14 @@ class PackageDeliveryServiceTest extends TestCase
         $pertama = $service->deliverForOrder($record);
         $this->assertSame('peer-penjual', $pertama->source);
 
-        // Frame `order-approved` ganda (mailbox at-least-once) → job kedua. Byte
-        // sudah ada, jadi hasilnya "lokal" — tapi catatan asal-usul yang benar
-        // TIDAK boleh tertimpa olehnya.
+        // A duplicate `order-approved` frame (at-least-once mailbox) runs a second job; bytes exist so it reports "local", but the real provenance must not be overwritten.
         $kedua = $service->deliverForOrder($record->refresh());
 
         $this->assertSame('peer-penjual', $kedua->source);
         $this->assertSame('peer-penjual', PackageDelivery::of($record->refresh())->source);
     }
 
-    public function test_kegagalan_tak_boleh_menurunkan_catatan_yang_sudah_berhasil(): void
+    public function test_failure_must_not_downgrade_an_already_successful_record(): void
     {
         $zip = $this->makeZip('turun.zip');
         $release = $this->storeRelease($zip, 'rel-1', '1.0.0', 1000);
@@ -255,13 +244,12 @@ class PackageDeliveryServiceTest extends TestCase
         $record = $this->order();
         $service = $this->service();
 
-        // Tombol "Tarik byte" berhasil duluan.
+        // The "pull bytes" button succeeds first.
         Http::fake(fn () => Http::response(['endpoint_id' => 'self-node'], 200));
         $sukses = $service->deliver($release, peers: ['peer-penjual'], record: $record);
         $this->assertSame(PackageDelivery::STATE_VERIFIED, $sukses->state);
 
-        // Job yang start lebih dulu baru selesai SESUDAHNYA, dan gagal. Byte-nya
-        // masih ada di disk — layar tak boleh berbalik jadi "byte belum didapat".
+        // An earlier-started job finishes AFTER it and fails; the bytes are still on disk, so the screen must not flip back.
         $record->refresh();
         $gagal = new PackageDelivery(
             state: PackageDelivery::STATE_FAILED,
@@ -271,25 +259,24 @@ class PackageDeliveryServiceTest extends TestCase
             updatedAt: time(),
         );
         $gagal->writeTo($record);
-        // ^ menulis langsung = keadaan SEBELUM aturan ini ada; sekarang lewat service:
+        // Writing directly simulates the state before this rule existed; now it goes through the service.
         $service->deliver($release, peers: [], record: $record->refresh());
 
         $this->assertSame(PackageDelivery::STATE_VERIFIED, PackageDelivery::of($record->refresh())->state);
     }
 
-    public function test_release_yang_belum_mendarat_ditandai_layak_diulang(): void
+    public function test_release_not_yet_landed_is_marked_retryable(): void
     {
         Http::fake();
 
         $pending = $this->service()->deliverForOrder($this->order());
 
         $this->assertSame(PackageDelivery::STATE_PENDING, $pending->state);
-        // Tanpa tanda ini job berhenti pada percobaan pertama, dan byte tak pernah
-        // menyusul walau metadata release-nya mendarat semenit kemudian.
+        // Without this flag the job stops after the first attempt and bytes never follow.
         $this->assertTrue($pending->retryable);
     }
 
-    public function test_sumber_tak_terjangkau_ditandai_layak_diulang(): void
+    public function test_unreachable_source_is_marked_retryable(): void
     {
         $zip = $this->makeZip('takterjangkau.zip');
         $this->storeRelease($zip, 'rel-1', '1.0.0', 1000);
@@ -305,17 +292,17 @@ class PackageDeliveryServiceTest extends TestCase
         $gagal = $this->service()->deliverForOrder($this->order());
 
         $this->assertSame(PackageDelivery::STATE_FAILED, $gagal->state);
-        $this->assertTrue($gagal->retryable, 'peer tak terjangkau itu transien, bukan vonis');
+        $this->assertTrue($gagal->retryable, 'an unreachable peer is transient, not a verdict');
     }
 
-    public function test_byte_yang_ditolak_verifikasi_tidak_ditandai_layak_diulang(): void
+    public function test_bytes_rejected_by_verification_are_not_marked_retryable(): void
     {
         $zip = $this->makeZip('palsu.zip');
         $release = $this->storeRelease($zip, 'rel-1', '1.0.0', 1000);
 
         Http::fake(function ($request) use ($release) {
             if (str_contains($request->url(), '/blobs/pull')) {
-                // Peer menjawab, tapi byte-nya bukan yang dijanjikan release.
+                // The peer answers, but the bytes are not what the release promised.
                 file_put_contents($this->blobDir.'/'.$release->artifactHash, 'bukan zip yang benar');
 
                 return Http::response(['ok' => true], 200);
@@ -327,11 +314,11 @@ class PackageDeliveryServiceTest extends TestCase
         $gagal = $this->service()->deliverForOrder($this->order());
 
         $this->assertSame(PackageDelivery::STATE_FAILED, $gagal->state);
-        // Mengulanginya percuma: sumbernya menjawab, byte-nya memang salah.
+        // Retrying is pointless: the source answered and the bytes are wrong.
         $this->assertFalse($gagal->retryable);
     }
 
-    public function test_catatan_pengiriman_tidak_menimpa_isi_fulfillment_lain(): void
+    public function test_delivery_record_does_not_overwrite_other_fulfillment_content(): void
     {
         Http::fake();
 
@@ -341,24 +328,19 @@ class PackageDeliveryServiceTest extends TestCase
         $this->service()->deliverForOrder($record);
 
         $fulfillment = (array) $record->refresh()->fulfillment_json;
-        $this->assertSame(['resi' => 'ABC'], $fulfillment['shipping'], 'isi milik pihak lain di kolom yang sama harus utuh');
+        $this->assertSame(['resi' => 'ABC'], $fulfillment['shipping'], 'content owned by others in the same column must stay intact');
         $this->assertArrayHasKey(PackageDelivery::KEY, $fulfillment);
     }
 
-    /**
-     * Tarikan bisa hidup bermenit-menit. Kalau prosesnya mati di tengah jalan,
-     * tanpa catatan awal ini order tak meninggalkan jejak APA PUN — layar bilang
-     * byte belum pernah diminta, padahal percobaannya sudah terjadi dan gagal.
-     */
-    public function test_pending_dicatat_sebelum_tarikan_dimulai(): void
+    // A pull can last minutes; without this initial record a crashed process leaves no trace on the order.
+    public function test_pending_is_recorded_before_the_pull_starts(): void
     {
         $zip = $this->makeZip('a.zip');
         $release = $this->storeRelease($zip, 'rel-1', '1.0.0', 1000);
         $record = $this->order();
         $tercatat = null;
 
-        // Diintip DARI DALAM tarikan: begitu permintaan pull berjalan, catatannya
-        // harus sudah ada di DB.
+        // Peeked from INSIDE the pull: once the pull request runs, the record must already be in the DB.
         Http::fake(function ($request) use ($record, &$tercatat) {
             $tercatat ??= PackageDelivery::of($record->fresh());
 
@@ -367,7 +349,7 @@ class PackageDeliveryServiceTest extends TestCase
 
         $this->service()->deliverForOrder($record);
 
-        $this->assertNotNull($tercatat, 'tarikan tak pernah dijalankan — testnya tak menguji apa pun');
+        $this->assertNotNull($tercatat, 'the pull never ran — the test checks nothing');
         $this->assertSame(PackageDelivery::STATE_PENDING, $tercatat->state);
         $this->assertSame($release->artifactHash, $tercatat->artifactHash);
     }

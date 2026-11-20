@@ -8,9 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // MarketStore forest — PackageRelease publisher-signed (App\Plugins\DMarket\Package\PackageRelease).
-        // Content-addressed via contentHash(). Append-only: versi baru = baris baru,
-        // penarikan = baris di dmarket_package_withdrawals (bukan update/delete di sini).
+        // MarketStore forest: publisher-signed PackageRelease, append-only; withdrawals go to dmarket_package_withdrawals.
         Schema::create('dmarket_package_releases', function (Blueprint $table) {
             $table->string('content_hash', 64)->primary();
             $table->unsignedTinyInteger('schema_version');

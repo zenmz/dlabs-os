@@ -11,7 +11,7 @@ Route::prefix('api/plugins/dsystem')->name('api.plugins.dsystem.')->middleware('
     Route::get('/updates', [DSystemController::class, 'updates'])->name('updates.index');
     Route::put('/updates/settings', [DSystemController::class, 'updatesSettings'])->name('updates.settings');
     Route::post('/updates/apply', [DSystemController::class, 'updatesApply'])->name('updates.apply');
-    // Nama repo memuat titik dua (`plugin:DProject`), jadi polanya dilonggarkan dari bawaan.
+    // repo names contain a colon (`plugin:DProject`), so the pattern is looser than the default
     Route::post('/updates/{name}/check', [DSystemController::class, 'updatesRepo'])
         ->where('name', '[A-Za-z0-9:._-]+')->name('updates.check');
     Route::get('/updates/{name}', [DSystemController::class, 'updatesRepo'])

@@ -1,24 +1,17 @@
-<!--
-  ProductDetail — detail satu produk + daftar offer yang bisa dipesan. Tombol
-  "Ajukan Order" per offer dispatch event `order` (offer) ke App.svelte, yang
-  membuka dialog passphrase key buyer lalu memanggil store.submitOrder()
-  (POST app/Plugins/DMarket → OrderService::submit, MENGGANTIKAN mock lama).
--->
+<!-- One product with its orderable offers; the per-offer button dispatches `order` to App.svelte, which asks for the passphrase and calls store.submitOrder(). -->
 <script>
     import { createEventDispatcher } from 'svelte';
     import { Breadcrumb, Badge, Muted, Avatar, Button, EmptyState, resolveIcon } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
     import { formatOfferPrice, offerPriceType } from '../../lib/format.js';
 
-    // RUNES: sebagai komponen legacy, `{#each store.offersFor(…) …}` di-untrack compiler (store dari
-    // context, bukan prop) → daftar offer beku pada keadaan saat detail dibuka, padahal offer
-    // dimuat/di-refresh async setelahnya.
-    //
-    // `offersFor(product.id)` dan bukan `store.offers`: sejak katalog jamak, offer
-    // yang tampil harus milik produk yang sedang dibuka — bukan offer aktivasi OS.
+    // runes: as a legacy component the compiler would not track `store.offersFor(...)` (store comes from context, not a prop), freezing the offer list
+    // offersFor(product.id), not store.offers: the offers shown must belong to the opened product
     let { product, backLabel = 'Katalog' } = $props();
 
     const { store } = useDmarket();
+    const t = scopedT('dmarket');
 
     const dispatch = createEventDispatcher();
 
@@ -60,18 +53,18 @@
     <p class="dm-detail-desc">{product.description}</p>
 
     <div class="dm-detail-offers">
-        <h2 class="dm-detail-offers-title">Pilihan Beli</h2>
+        <h2 class="dm-detail-offers-title">{$t('detail.buyOptions')}</h2>
         {#if store.offersFor(product.id).length === 0}
-            <EmptyState icon="tag" title="Belum ada offer" description="Belum ada penjual menerbitkan offer untuk produk ini." />
+            <EmptyState icon="tag" title={$t('detail.noOffersTitle')} description={$t('detail.noOffersDesc')} />
         {:else}
             {#each store.offersFor(product.id) as offer (offer.offer_id)}
                 <div class="dm-offer-row">
                     <div class="dm-offer-info">
                         <span class="dm-offer-price">{formatOfferPrice(offer)}</span>
-                        <Muted text={offerPriceType(offer) === 'subscription' ? `Langganan ${offer.term_days ?? '?'} hari` : 'Lifetime'} />
+                        <Muted text={offerPriceType(offer) === 'subscription' ? $t('detail.subscription', { days: offer.term_days ?? '?' }) : 'Lifetime'} />
                         {#if offer.note}<Muted as="p" text={offer.note} />{/if}
                     </div>
-                    <Button variant="primary" on:click={() => order(offer)}>Ajukan Order</Button>
+                    <Button variant="primary" on:click={() => order(offer)}>{$t('detail.submitOrder')}</Button>
                 </div>
             {/each}
         {/if}

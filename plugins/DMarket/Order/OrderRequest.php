@@ -6,14 +6,7 @@ use App\Commerce\Order\BuyerReplyAddress;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Wire object #1 order protocol (35-order-protocol.md) — buyer meminta
- * offer/produk, ditandatangani role KeyVault `buyer` (BUKAN identitas
- * transport P2P — lihat catatan koreksi dokumen). `offer_hash`/
- * `accepted_terms_hash`/`requested_product_id` diisi `OrderService::submit()`
- * dari `VendorOffer`/`ProductDefinition` TERVERIFIKASI (MarketStore, slice 6A)
- * — bukan input buyer mentah lagi.
- */
+/** Wire object #1: buyer requests an offer, signed by the KeyVault `buyer` role (not the P2P transport identity). */
 final readonly class OrderRequest extends SignedStruct
 {
     public function __construct(

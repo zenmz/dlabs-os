@@ -20,12 +20,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * `PackageIngestPipeline` + `PackageVerifier` (40-package-delivery.md) —
- * release publisher-signed hanya sah dari `ReleaseSignerCert`, di-quarantine
- * (bukan ditolak) selama cert/produk rujukan belum tiba, dan penarikan
- * berjalan append-only tanpa mengubah baris release.
- */
+/** `PackageIngestPipeline` + `PackageVerifier`: releases are valid only from a `ReleaseSignerCert`, quarantined while the cert/product is missing, and withdrawals are append-only. */
 class PackageIngestPipelineTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -65,8 +60,7 @@ class PackageIngestPipelineTest extends TestCase
             default => $this->operationalCert($certId, $holderSeed, [Capability::CatalogPublish->value], self::ROOT_EPOCH, self::ROOT_SEEDS),
         };
 
-        // Tiap cert-issue dibuat sebagai genesis (sequence 1, prev null) — pola
-        // sama CatalogIngestPipelineTest; test ini tidak menguji kontinuitas chain.
+        // Each cert-issue is a genesis (sequence 1, prev null); chain continuity is not tested here.
         $event = $this->certIssueEvent('ae-cert-'.$certId, 1, null, $cert, $certType, self::ROOT_EPOCH, self::ROOT_SEEDS);
         $result = $this->authority->ingest($event);
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
@@ -79,7 +73,7 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertSame(IngestOutcome::Valid, $product->outcome, $product->reason ?? '');
     }
 
-    public function test_release_valid_tersimpan_dan_terbaca_store(): void
+    public function test_valid_release_is_stored_and_readable_from_store(): void
     {
         $this->ingestProduct();
         $this->ingestCert('rsc-1', 30, CertResolver::TYPE_RELEASE_SIGNER);
@@ -93,7 +87,7 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertCount(1, $this->store->installableReleases('plugin:foo', 'darwin-arm64'));
     }
 
-    public function test_release_tanpa_cert_di_quarantine_lalu_sembuh_saat_cert_tiba(): void
+    public function test_release_without_cert_is_quarantined_then_heals_when_cert_arrives(): void
     {
         $this->ingestProduct();
 
@@ -109,7 +103,7 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertNotNull($this->store->verifiedReleaseById('rel-2'));
     }
 
-    public function test_release_tanpa_produk_katalog_di_quarantine(): void
+    public function test_release_without_catalog_product_is_quarantined(): void
     {
         $this->ingestCert('rsc-3', 32, CertResolver::TYPE_RELEASE_SIGNER);
 
@@ -119,11 +113,11 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertStringContainsString('product:plugin:belum-ada', $result->reason);
     }
 
-    public function test_release_ditandatangani_cert_operational_ditolak(): void
+    public function test_release_signed_by_operational_cert_is_rejected(): void
     {
         $this->ingestProduct();
 
-        // Cert operational (punya catalog.publish) — TIDAK boleh bisa menandatangani release.
+        // An operational cert (has catalog.publish) must NOT be able to sign releases.
         $release = $this->packageRelease('rel-4', 'plugin:foo', 'publisher-1', 10);
         $result = $this->packages->ingestRelease($release, now: 1500);
 
@@ -131,12 +125,12 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertStringContainsString('cert:publisher-1', $result->reason);
     }
 
-    public function test_release_signature_palsu_ditolak_permanen(): void
+    public function test_release_with_forged_signature_is_permanently_rejected(): void
     {
         $this->ingestProduct();
         $this->ingestCert('rsc-5', 33, CertResolver::TYPE_RELEASE_SIGNER);
 
-        // Ditandatangani seed lain (bukan holder cert).
+        // Signed by another seed (not the cert holder).
         $release = $this->packageRelease('rel-5', 'plugin:foo', 'rsc-5', 99);
         $result = $this->packages->ingestRelease($release, now: 1500);
 
@@ -144,7 +138,7 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertSame(0, StoredPackageRelease::query()->count());
     }
 
-    public function test_release_di_luar_product_scope_cert_ditolak(): void
+    public function test_release_outside_cert_product_scope_is_rejected(): void
     {
         $this->ingestProduct('plugin:foo');
         $this->ingestCert('rsc-6', 34, CertResolver::TYPE_RELEASE_SIGNER, ['plugin:lain']);
@@ -155,7 +149,7 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertStringContainsString('product_scope', $result->reason);
     }
 
-    public function test_cert_revoked_membuat_release_baru_ditolak(): void
+    public function test_revoked_cert_makes_new_releases_rejected(): void
     {
         $this->ingestProduct();
         $this->ingestCert('rsc-7', 35, CertResolver::TYPE_RELEASE_SIGNER);
@@ -169,7 +163,7 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertStringContainsString('revoked', $result->reason);
     }
 
-    public function test_withdrawal_memblok_install_tanpa_menghapus_release(): void
+    public function test_withdrawal_blocks_install_without_deleting_release(): void
     {
         $this->ingestProduct();
         $this->ingestCert('rsc-8', 36, CertResolver::TYPE_RELEASE_SIGNER);
@@ -180,18 +174,18 @@ class PackageIngestPipelineTest extends TestCase
 
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
         $this->assertTrue($this->store->isWithdrawn('rel-8'));
-        // Release-nya sendiri TIDAK dihapus/diubah — cuma install baru yang diblok.
+        // The release itself is not deleted or changed; only new installs are blocked.
         $this->assertNotNull($this->store->verifiedReleaseById('rel-8'));
         $this->assertSame([], $this->store->installableReleases('plugin:foo', 'any'));
     }
 
-    public function test_withdrawal_dari_cert_produk_lain_ditolak(): void
+    public function test_withdrawal_from_other_product_cert_is_rejected(): void
     {
         $this->ingestProduct('plugin:foo');
         $this->ingestCert('rsc-9', 37, CertResolver::TYPE_RELEASE_SIGNER);
         $this->packages->ingestRelease($this->packageRelease('rel-9', 'plugin:foo', 'rsc-9', 37), now: 1500);
 
-        // Cert lain yang scope-nya TIDAK mencakup plugin:foo tak boleh menarik release itu.
+        // Another cert whose scope does NOT cover plugin:foo must not withdraw that release.
         $this->ingestCert('rsc-10', 38, CertResolver::TYPE_RELEASE_SIGNER, ['plugin:lain']);
         $result = $this->packages->ingestWithdrawal($this->packageWithdrawal('wd-2', 'rel-9', 'rsc-10', 38), now: 1600);
 
@@ -199,7 +193,7 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertFalse($this->store->isWithdrawn('rel-9'));
     }
 
-    public function test_release_platform_tak_cocok_tak_masuk_installable(): void
+    public function test_release_with_mismatched_platform_is_not_installable(): void
     {
         $this->ingestProduct();
         $this->ingestCert('rsc-11', 39, CertResolver::TYPE_RELEASE_SIGNER);
@@ -212,7 +206,7 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertCount(1, $this->store->installableReleases('plugin:foo', 'linux-x64'));
     }
 
-    public function test_release_duplikat_terdeteksi_idempoten(): void
+    public function test_duplicate_release_is_detected_idempotently(): void
     {
         $this->ingestProduct();
         $this->ingestCert('rsc-12', 40, CertResolver::TYPE_RELEASE_SIGNER);
@@ -225,7 +219,7 @@ class PackageIngestPipelineTest extends TestCase
         $this->assertSame(1, StoredPackageRelease::query()->count());
     }
 
-    public function test_artifact_format_tak_dikenal_ditolak(): void
+    public function test_unknown_artifact_format_is_rejected(): void
     {
         $this->ingestProduct();
         $this->ingestCert('rsc-13', 41, CertResolver::TYPE_RELEASE_SIGNER);

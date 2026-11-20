@@ -10,7 +10,7 @@ use App\Plugins\DMarket\Order\OrderRequest;
 use App\Plugins\DMarket\Order\PaymentReported;
 use Tests\TestCase;
 
-/** Round-trip signing + toArray()/fromArray() tiap wire object order protocol (Fase 6B). */
+/** Round-trip signing + toArray()/fromArray() for each order-protocol wire object. */
 class OrderWireObjectsTest extends TestCase
 {
     private function seedHex(int $n): string
@@ -49,7 +49,7 @@ class OrderWireObjectsTest extends TestCase
         $this->assertTrue($roundTrip->signatureValidFor($roundTrip->signature, $keypair['public_hex']));
     }
 
-    public function test_order_request_tolak_signature_dipalsukan(): void
+    public function test_order_request_rejects_forged_signature(): void
     {
         $keypair = Canonical::keypairFromSeed($this->seedHex(1));
         $otherKeypair = Canonical::keypairFromSeed($this->seedHex(2));

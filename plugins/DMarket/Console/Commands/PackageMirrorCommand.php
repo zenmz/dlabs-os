@@ -7,21 +7,13 @@ use App\Plugins\DMarket\Package\PackageStore;
 use App\Services\P2pService;
 use Illuminate\Console\Command;
 
-/**
- * Nyalakan/matikan peran mirror node ini + umumkan ulang artifact yang benar-benar
- * dimiliki (40-package-delivery.md §"Mirror dan availability").
- *
- * Mirror itu sukarela dan tidak memberi kewenangan apa pun: yang diiklankan hanya
- * `(artifact_hash, size)`, dan penerima tetap memverifikasi byte terhadap
- * `PackageRelease` penerbit. Peer yang berbohong paling banter membuang satu
- * percobaan tarik.
- */
+/** Toggle this node's mirror role and re-announce artifacts it really holds; mirrors grant no authority, receivers verify bytes. */
 class PackageMirrorCommand extends Command
 {
     protected $signature = 'package:mirror
-        {state? : on|off — kosong = tampilkan status saja}';
+        {state? : on|off — empty = show status only}';
 
-    protected $description = 'Kelola peran mirror artifact node ini';
+    protected $description = 'Manage the artifact mirror role of this node';
 
     public function handle(MirrorDirectory $mirrors, PackageStore $packages, P2pService $p2p): int
     {
@@ -29,7 +21,7 @@ class PackageMirrorCommand extends Command
 
         if ($state !== null) {
             if (! in_array($state, ['on', 'off'], true)) {
-                $this->error('state harus `on` atau `off`.');
+                $this->error('state must be `on` or `off`.');
 
                 return self::FAILURE;
             }
@@ -38,13 +30,12 @@ class PackageMirrorCommand extends Command
         }
 
         if (! $mirrors->isEnabled()) {
-            $this->info('Mirror: MATI — node ini tak mengiklankan artifact apa pun.');
+            $this->info('Mirror: OFF — this node advertises no artifacts.');
 
             return self::SUCCESS;
         }
 
-        // Umumkan ulang yang benar-benar ada byte-nya. Iklan tanpa byte = peer lain
-        // membuang waktu menarik ke sini, jadi kepemilikan diperiksa, bukan diasumsikan.
+        // Ownership is checked: advertising without bytes wastes peers' pulls.
         $announced = 0;
         foreach ($packages->allVerifiedReleases() as $release) {
             if ($p2p->blobHas($release->artifactHash)) {
@@ -53,7 +44,7 @@ class PackageMirrorCommand extends Command
             }
         }
 
-        $this->info("Mirror: HIDUP — {$announced} artifact diumumkan.");
+        $this->info("Mirror: ON — {$announced} artifacts announced.");
 
         return self::SUCCESS;
     }

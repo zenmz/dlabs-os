@@ -8,20 +8,7 @@ use App\Models\Setting;
 use App\Services\P2pService;
 use Throwable;
 
-/**
- * Iklan ketersediaan byte artifact antar peer (40-package-delivery.md §"Mirror dan
- * availability"). Isinya SENGAJA cuma `(artifact_hash, size)` — bukan siapa membeli
- * apa, bukan produk apa yang dipasang seseorang.
- *
- * Memakai doc CRDT generik (`docPut`/`docEntries`), BUKAN feed tervalidasi seperti
- * katalog/lisensi. Larangan "raw DocStore untuk data authoritative"
- * (05-design-invariants.md §3) tidak berlaku di sini justru karena ketersediaan byte
- * bukan data otoritatif: peer boleh berbohong mengaku punya, dan paling buruk yang
- * terjadi adalah satu percobaan tarik yang gagal. Byte tetap untrusted sampai
- * `ArtifactVerifier` lolos, jadi mirror tak pernah berada di trust boundary.
- *
- * Opt-in: node hanya mengiklankan artifact yang benar-benar ia simpan.
- */
+/** Opt-in availability adverts `(artifact_hash, size)` on a generic CRDT doc; bytes stay untrusted until `ArtifactVerifier` passes. */
 final class MirrorDirectory
 {
     private const SETTING_KEY = 'dmarket_mirror_enabled';
@@ -43,11 +30,7 @@ final class MirrorDirectory
         Setting::updateOrCreate(['key' => self::SETTING_KEY], ['value' => ['enabled' => $enabled]]);
     }
 
-    /**
-     * Umumkan bahwa node ini punya byte `$artifactHash`. Best-effort: kegagalan
-     * daemon tak boleh menggagalkan alur pemanggil (mengiklankan mirror itu
-     * layanan sukarela, bukan bagian dari kebenaran apa pun).
-     */
+    /** Best-effort: daemon failures must not fail the caller. */
     public function advertise(string $artifactHash, int $size): void
     {
         if (! $this->isEnabled()) {
@@ -60,23 +43,17 @@ final class MirrorDirectory
                 return;
             }
 
-            // Mengiklankan = berjanji ke peer lain bahwa kita melayani byte ini. Janji tanpa
-            // kekebalan sapu berarti peer yang menariknya nanti mendarat di 404 — jadi pin
-            // dulu, baru umumkan. (Menutupi `package:mirror` sekalian, yang cuma memanggil
-            // ini berulang untuk seluruh release ber-byte.)
+            // pin before advertising, otherwise pullers land on a 404 after a sweep
             $this->p2p->blobPin($artifactHash);
 
-            // Kunci WAJIB memuat endpoint penulis. Doc kernel itu LWW map datar
-            // (daemons/p2p/src/doc.rs) — kunci yang sama dari dua peer akan saling
-            // menimpa, jadi `artifact:{hash}` polos justru menghapus mirror lain
-            // alih-alih menambah satu.
+            // the key carries the writer endpoint: the doc is a flat LWW map, so a bare key would overwrite other mirrors
             $this->p2p->docPut(self::topic(), self::keyFor($artifactHash, $peer), [
                 'artifact_hash' => $artifactHash,
                 'size' => $size,
                 'peer' => $peer,
             ]);
         } catch (Throwable) {
-            // diam — mirror tak wajib; ketersediaan bukan jaminan.
+            // mirroring is optional
         }
     }
 
@@ -95,10 +72,7 @@ final class MirrorDirectory
     }
 
     /**
-     * Endpoint peer yang mengaku punya byte `$artifactHash`.
-     *
-     * @return string[] endpoint_id, urutan tak berarti (tak ada peringkat kepercayaan
-     *                  di sini — semua kandidat sama-sama untrusted)
+     * @return string[] endpoint_id of peers claiming the bytes; unordered, all untrusted
      */
     public function peersFor(string $artifactHash): array
     {
@@ -117,9 +91,7 @@ final class MirrorDirectory
                 continue;
             }
 
-            // Endpoint diambil dari KUNCI, bukan dari isi value — value ditulis peer
-            // itu sendiri dan boleh berbohong; kunci yang menentukan ke siapa kita
-            // menarik. (Salah alamat pun tak berbahaya: byte diverifikasi hash.)
+            // taken from the key, not the self-written value, which may lie
             $peer = substr((string) $key, strlen($prefix));
 
             if ($peer !== '' && $peer !== $self) {

@@ -14,13 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * Pemisahan jalur cert (40-package-delivery.md "key separation"):
- * `ReleaseSignerCert` diterbitkan & di-resolve, dan cert release
- * hidup di governance forest yang SAMA dengan cert operational/reseller —
- * test ini mengunci bahwa keberadaannya di forest itu TIDAK memberi hak apa
- * pun di jalur lisensi/katalog.
- */
+/** Cert key separation: a `ReleaseSignerCert` living in the shared governance forest must grant no rights on the license/catalog paths. */
 class ReleaseSignerSeparationTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -50,12 +44,12 @@ class ReleaseSignerSeparationTest extends TestCase
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
     }
 
-    public function test_resolve_umum_tak_pernah_mengembalikan_release_signer(): void
+    public function test_generic_resolve_never_returns_a_release_signer(): void
     {
         $this->assertNull($this->certResolver->resolve('rsc-1'));
     }
 
-    public function test_resolve_release_signer_mengembalikan_cert_utuh(): void
+    public function test_resolve_release_signer_returns_the_full_cert(): void
     {
         $cert = $this->certResolver->resolveReleaseSigner('rsc-1');
 
@@ -64,20 +58,19 @@ class ReleaseSignerSeparationTest extends TestCase
         $this->assertSame([Capability::PackageRelease->value], $cert->payload()['capabilities']);
     }
 
-    public function test_release_signer_tak_bisa_jadi_publisher_produk_katalog(): void
+    public function test_release_signer_cannot_be_catalog_product_publisher(): void
     {
         $product = $this->productDefinition('plugin:foo', 'rsc-1', 30);
 
         $result = $this->catalogVerifier->verifyProduct($product, now: 1500);
 
         $this->assertFalse($result->valid);
-        // Cert-nya ADA di forest, tapi tak terlihat dari jalur katalog — jadi
-        // hasilnya "menunggu cert" (quarantine), bukan diterima.
+        // The cert EXISTS in the forest but is invisible to the catalog path, so the result is "awaiting cert" (quarantine).
         $this->assertTrue($result->isMissing());
         $this->assertSame(['cert:rsc-1'], $result->missingRefs);
     }
 
-    public function test_release_signer_tak_bisa_jadi_seller_offer(): void
+    public function test_release_signer_cannot_be_offer_seller(): void
     {
         $binding = $this->signerEndpointBinding('bind-1', 'rsc-1', 30, 'endpoint-a', str_repeat('ef', 32));
         $offer = $this->vendorOffer('offer-1', 'rsc-1', 30, $binding, 'plugin:foo');

@@ -1,19 +1,9 @@
-// Peta status seluruh domain klaster DMarket → { state (utk
-// <StatusText>/<StatusDot>), label (teks badge) }. Satu sumber kebenaran
-// dikumpulkan dari salinan lib/status.js tiap plugin dmarket-* (order-approval,
-// catalog, release-publishing, reseller-admin, governance, reseller) — dipisah
-// per domain (key STATE/LABEL) persis pola aslinya, jadi tak ada tabrakan;
-// domain `order` sendiri gabungan 2 sumber (order-approval sisi
-// approved/cancelled, reseller sisi delivered/rejected) yang overlap di
-// beberapa key dgn nilai identik, jadi aman disatukan.
-//
-// Plugin lama tak diubah di sini (lihat batch UI lanjutan) — tinggal ganti
-// import lib/status.js lokal jadi file ini + domain yg relevan.
+import { tSync } from '@dlabsos/i18n';
+
+const T = (key) => tSync(key, undefined, 'dmarket');
 
 const STATE = {
-    // Key snake_case = nilai WIRE sebenarnya (App\Commerce\Order\OrderStatus). Varian camelCase dipertahankan untuk pemanggil lama; tanpa
-    // key snake_case, `payment_reported` jatuh ke fallback dan labelnya bocor
-    // mentah ke layar (terjadi di plugin buyer & order-approval).
+    // snake_case keys are the real wire values (App\Commerce\Order\OrderStatus); camelCase kept for older callers
     order: {
         submitted: 'neutral',
         accepted: 'warn',
@@ -27,20 +17,14 @@ const STATE = {
         expired: 'stopped',
         cancelled: 'stopped',
     },
-    // `product` = business status SIGNED (active|retired); key `active` (BUKAN
-    // `verified`) supaya cocok backend ProductDefinition::STATUS_*. `productVerify`
-    // = sumbu verify_status LOKAL terpisah (valid|quarantined).
+    // `product` = signed business status (matches ProductDefinition::STATUS_*); `productVerify` = separate local verify_status axis
     product: { draft: 'neutral', active: 'success', retired: 'stopped' },
     productVerify: { valid: 'success', quarantined: 'warn' },
-    // `release`: verified/quarantined = sumbu verifikasi kriptografis lokal,
-    // withdrawn = penarikan signed (PackageWithdrawal) yang menimpa keduanya.
+    // `release`: verified/quarantined = local cryptographic axis; withdrawn (signed PackageWithdrawal) overrides both
     release: { draft: 'neutral', verified: 'success', quarantined: 'warn', withdrawn: 'danger' },
     reseller: { active: 'success', expired: 'stopped', revoked: 'danger' },
     proposal: { draft: 'neutral', collecting: 'warn', thresholdReached: 'success', applied: 'success' },
-    // Seluruh nilai `LicenseDecision.status` yang mungkin. Sebelumnya `absent`,
-    // `quarantined` dan keadaan trial tak ada di peta ini, jadi diam-diam jatuh
-    // ke fallback 'neutral' — sebuah lisensi yang DIKARANTINA tampil sama
-    // tenangnya dengan yang baik-baik saja.
+    // every possible `LicenseDecision.status`; a missing key falls back to 'neutral' and would make quarantined look healthy
     license: {
         active: 'success',
         trial: 'warn',
@@ -75,20 +59,20 @@ const LABEL = {
     reseller: { active: '● Active', expired: '○ Expired', revoked: '⊘ Revoked' },
     proposal: {
         draft: '◇ Draft proposal',
-        collecting: '◔ Mengumpulkan',
-        thresholdReached: '◔ Threshold tercapai',
+        get collecting() { return T('status.proposal.collecting'); },
+        get thresholdReached() { return T('status.proposal.thresholdReached'); },
         applied: '✓ Applied',
     },
     license: {
-        active: '● Aktif',
-        trial: '◐ Masa coba',
-        expired: '○ Kedaluwarsa',
-        revoked: '⊘ Dicabut',
-        absent: '○ Belum ada',
-        quarantined: '⚠ Dikarantina',
-        'trial-expired': '○ Masa coba habis',
-        'trial-tampered': '⚠ Catatan masa coba tak cocok',
-        'trial-tak-terverifikasi': '⚠ Identitas mesin tak terbaca',
+        get active() { return T('status.license.active'); },
+        get trial() { return T('status.license.trial'); },
+        get expired() { return T('status.license.expired'); },
+        get revoked() { return T('status.license.revoked'); },
+        get absent() { return T('status.license.absent'); },
+        get quarantined() { return T('status.license.quarantined'); },
+        get 'trial-expired'() { return T('status.license.trialExpired'); },
+        get 'trial-tampered'() { return T('status.license.trialTampered'); },
+        get 'trial-tak-terverifikasi'() { return T('status.license.trialUnverified'); },
     },
     topup: { pending: '◔ Pending', applied: '● Applied', void: '○ Void' },
 };

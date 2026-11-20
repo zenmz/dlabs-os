@@ -4,7 +4,7 @@ namespace App\Plugins\DMarket\Order\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
-/** LicensePayload privat (App\Licensing\License\LicensePayload::toArray()) milik node ini sendiri. */
+/** This node's own private LicensePayload (`LicensePayload::toArray()`). */
 class LicenseBundleVaultRecord extends Model
 {
     protected $table = 'license_bundle_vault';

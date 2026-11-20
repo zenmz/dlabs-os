@@ -5,14 +5,7 @@ namespace App\Plugins\DMarket\Package\Models;
 use App\Plugins\DMarket\Package\PackageRelease;
 use Illuminate\Database\Eloquent\Model;
 
-/**
- * Baris = satu `PackageRelease` tervalidasi atau quarantined —
- * content-addressed via `content_hash`. Pola sama `StoredVendorOffer`.
- *
- * `verify_status` (valid|quarantined) adalah status KRIPTOGRAFIS, bukan status
- * bisnis: release yang ditarik TIDAK diubah statusnya di sini, penarikan
- * hidup sebagai baris `StoredPackageWithdrawal` sendiri (append-only).
- */
+/** `verify_status` (valid|quarantined) is cryptographic only; withdrawals live in `StoredPackageWithdrawal`. */
 class StoredPackageRelease extends Model
 {
     public const string VERIFY_VALID = 'valid';

@@ -8,10 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // MarketStore forest — VendorOffer tervalidasi (App\Plugins\DMarket\Catalog\VendorOffer).
-        // Content-addressed via offerHash(). signer_endpoint_binding_json menyimpan
-        // SignerEndpointBinding LENGKAP (dua signature) yang menempel pada offer ini —
-        // lihat catatan desain di CatalogIngestPipeline soal kenapa bukan tabel terpisah.
+        // MarketStore forest: validated VendorOffer, content-addressed via offerHash(); signer_endpoint_binding_json holds the full two-signature binding.
         Schema::create('dmarket_catalog_offers', function (Blueprint $table) {
             $table->string('content_hash', 64)->primary();
             $table->unsignedTinyInteger('schema_version');

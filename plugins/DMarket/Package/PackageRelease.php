@@ -5,21 +5,7 @@ namespace App\Plugins\DMarket\Package;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Release package ditandatangani ReleaseSignerCert (key TERPISAH dari
- * license issuer) — reseller/mirror hanya mendistribusikan artifact
- * publisher-signed, tak bisa menyisipkan bytes berbeda.
- * 40-package-delivery.md.
- *
- * Content-addressed via `contentHash()` (pola sama ProductDefinition/
- * VendorOffer). Release TIDAK PERNAH dihapus/di-update in-place: versi baru
- * = objek signed baru, penarikan = `PackageWithdrawal` terpisah.
- *
- * `artifact_hash` mengikat BYTES zip final (hasil `plugin:pack`/`widget:pack`),
- * `manifest_hash` mengikat manifest.json DI DALAM zip itu — dua-duanya ikut
- * ditandatangani supaya mirror tak bisa menukar isi manifest tanpa merusak
- * signature (05-design-invariants.md).
- */
+/** Content-addressed release signed by a ReleaseSignerCert; `artifact_hash` binds the zip bytes, `manifest_hash` the manifest inside. */
 final readonly class PackageRelease extends SignedStruct
 {
     public const string FORMAT_PLUGIN_ZIP = 'dlabsos-plugin-zip';
@@ -115,7 +101,7 @@ final readonly class PackageRelease extends SignedStruct
         );
     }
 
-    /** Platform host ini kompatibel? `any` cocok di mana pun. */
+    /** `any` matches every platform. */
     public function runsOn(string $platform): bool
     {
         return $this->platform === self::PLATFORM_ANY || $this->platform === $platform;

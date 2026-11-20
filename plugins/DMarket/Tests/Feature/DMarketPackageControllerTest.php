@@ -15,13 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
-/**
- * Layar "Paket & Instalasi" buyer + pemicunya.
- *
- * Yang dijaga di sini adalah gerbang-gerbangnya: paket yang byte-nya belum ada
- * atau yang sudah ditarik penerbitnya TIDAK boleh bisa dipasang lewat HTTP,
- * berapa pun kali tombolnya ditekan.
- */
+/** Buyer "Packages & Install" screen: packages with missing bytes or withdrawn by the publisher must not be installable over HTTP. */
 class DMarketPackageControllerTest extends TestCase
 {
     use RefreshDatabase;
@@ -81,7 +75,7 @@ class DMarketPackageControllerTest extends TestCase
         return $release;
     }
 
-    public function test_daftar_paket_berangkat_dari_entitlement_aktif(): void
+    public function test_package_list_starts_from_active_entitlements(): void
     {
         $this->storeRelease();
         EntitlementCacheRecord::create([
@@ -102,25 +96,24 @@ class DMarketPackageControllerTest extends TestCase
         $response = $this->getJson('/api/plugins/dmarket/packages')->assertOk();
 
         $products = array_column($response->json('packages'), 'product_id');
-        $this->assertSame(['plugin:foo'], $products, 'lisensi non-aktif tak memberi hak atas paket');
+        $this->assertSame(['plugin:foo'], $products, 'an inactive license grants no right to packages');
         $this->assertFalse($response->json('packages.0.byte_ready'));
     }
 
-    public function test_install_ditolak_saat_byte_belum_ada(): void
+    public function test_install_is_rejected_when_bytes_are_missing(): void
     {
         $release = $this->storeRelease();
 
         $this->postJson("/api/plugins/dmarket/packages/{$release->releaseId}/install")
             ->assertStatus(409)
-            ->assertJsonPath('message', 'Byte artifact belum ada di node ini — tarik dulu.');
+            ->assertJsonPath('message', 'Artifact bytes are not on this node yet — fetch them first.');
     }
 
-    public function test_install_ditolak_saat_release_sudah_ditarik_penerbit(): void
+    public function test_install_is_rejected_when_release_is_withdrawn_by_publisher(): void
     {
         $release = $this->storeRelease();
 
-        // Byte-nya SENGAJA disiapkan: yang menolak harus penarikannya, bukan
-        // kebetulan byte-nya belum ada.
+        // Bytes are prepared on purpose so the withdrawal, not missing bytes, causes the rejection.
         copy($this->dir.'/paket.zip', $this->dir.'/blobs/'.$release->artifactHash);
 
         StoredPackageWithdrawal::query()->create([
@@ -138,17 +131,17 @@ class DMarketPackageControllerTest extends TestCase
 
         $this->postJson("/api/plugins/dmarket/packages/{$release->releaseId}/install")
             ->assertStatus(422)
-            ->assertJsonPath('message', 'Release ini sudah ditarik penerbitnya — pemasangan baru diblokir.');
+            ->assertJsonPath('message', 'This release was withdrawn by its publisher — new installs are blocked.');
     }
 
-    public function test_release_tak_dikenal_menghasilkan_404_bukan_500(): void
+    public function test_unknown_release_returns_404_not_500(): void
     {
         $this->getJson('/api/plugins/dmarket/packages/tak-ada')->assertStatus(404);
         $this->postJson('/api/plugins/dmarket/packages/tak-ada/fetch')->assertStatus(404);
         $this->postJson('/api/plugins/dmarket/packages/tak-ada/install')->assertStatus(404);
     }
 
-    public function test_order_approved_mengantrekan_penarikan_byte(): void
+    public function test_order_approved_queues_byte_pull(): void
     {
         Queue::fake();
 

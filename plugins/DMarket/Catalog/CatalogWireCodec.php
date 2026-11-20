@@ -4,17 +4,7 @@ namespace App\Plugins\DMarket\Catalog;
 
 use App\Licensing\Cert\SignerEndpointBinding;
 
-/**
- * Envelope wire dikirim lewat `feed()` topic MarketStore (payload opaque
- * bytes kernel), pola sama `App\Licensing\Store\WireCodec` tapi domain
- * katalog. Offer envelope MEMBUNGKUS `SignerEndpointBinding` LENGKAP
- * langsung di sampingnya — bukan menunjuk hash lalu resolve terpisah —
- * karena binding belum punya forest replikasi sendiri di slice 6A ini
- * (lihat catatan desain di `CatalogIngestPipeline`).
- * `signer_endpoint_binding_hash` di payload offer tetap dipakai sebagai
- * bukti tamper-evident: verifier mencocokkan hash itu terhadap
- * `contentHash()` binding terlampir.
- */
+/** Offer envelopes embed the full `SignerEndpointBinding`; the verifier checks `signer_endpoint_binding_hash` against it. */
 final class CatalogWireCodec
 {
     public const string KIND_PRODUCT = 'product-definition';

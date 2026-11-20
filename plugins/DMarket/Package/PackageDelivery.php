@@ -4,19 +4,7 @@ namespace App\Plugins\DMarket\Package;
 
 use App\Commerce\Order\Models\OrderRecord;
 
-/**
- * Catatan pengiriman BYTE artifact untuk satu order, disimpan di kolom
- * `fulfillment_json` milik order (pola patch-bag yang sudah dipakai vertikal
- * barang, lihat `MarketplaceOrderService::patchFulfillment()`).
- *
- * SENGAJA bukan status order baru. `40-package-delivery.md` §"Failure/idempotency"
- * sempat menyebut status `license_delivered`/`package_pending`, tapi string itu tak
- * pernah ada di mesin status mana pun — dan menambah status ke state machine order
- * hanya untuk menandai "byte-nya sudah sampai atau belum" mencampur dua hal yang
- * berbeda: order SELESAI begitu lisensi terkirim (itu yang dibayar), sedangkan byte
- * artifact adalah kenyamanan yang boleh menyusul kapan saja tanpa mengubah keabsahan
- * transaksi. Order yang byte-nya gagal ditarik tetap order yang lunas dan berlisensi.
- */
+/** Artifact byte delivery record kept in the order's `fulfillment_json`, deliberately not an order status. */
 final readonly class PackageDelivery
 {
     public const KEY = 'package';
@@ -30,7 +18,7 @@ final readonly class PackageDelivery
     /** @param string[] $attempts */
     public function __construct(
         public string $state,
-        /** Kegagalannya layak dicoba lagi nanti (sumber tak terjangkau), bukan vonis. */
+        /** Failure worth retrying later (source unreachable), not a verdict. */
         public bool $retryable = false,
         public ?string $releaseId = null,
         public ?string $artifactHash = null,
@@ -75,17 +63,13 @@ final readonly class PackageDelivery
         );
     }
 
-    /** Baca catatan pengiriman dari sebuah order (null kalau belum pernah dicoba). */
+    /** Null when no delivery was ever attempted. */
     public static function of(OrderRecord $record): ?self
     {
         return self::fromArray(((array) ($record->fulfillment_json ?? []))[self::KEY] ?? null);
     }
 
-    /**
-     * Tulis catatan ke order tanpa menghapus isi `fulfillment_json` yang lain —
-     * satu kolom ini dipakai bersama oleh hal-hal lain di masa depan, jadi
-     * menimpanya bulat-bulat akan membuang data milik pihak lain.
-     */
+    // merges into `fulfillment_json`, which other writers share
     public function writeTo(OrderRecord $record): void
     {
         $record->update([

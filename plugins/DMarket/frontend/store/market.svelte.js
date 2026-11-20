@@ -1,7 +1,7 @@
-// store/market.svelte.js — DOMAIN MODEL DMarket Buyer (Svelte 5 runes).
-// Tersambung ke DMarketBuyerController nyata (MarketStore/OrderService via
-// app/Plugins/DMarket) — bukan lagi data mock. Scope pembelian TERKUNCI ke
-// aktivasi OS `dlabsos-core` (satu produk), sesuai app/Plugins/DMarket.
+// DMarket buyer domain model (Svelte 5 runes), backed by DMarketBuyerController.
+import { tSync } from '@dlabsos/i18n';
+
+const t = (key, params) => tSync(key, params, 'dmarket');
 
 export function createBuyerStore({ toast, apiBase } = {}) {
     const emitToast = (message, variant = 'info') => toast?.({ message, variant });
@@ -13,22 +13,18 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         });
         const body = res.status === 204 ? null : await res.json().catch(() => null);
         if (!res.ok) {
-            throw new Error(body?.message ?? `Request gagal (${res.status}).`);
+            throw new Error(body?.message ?? t('store.requestFailed', { status: res.status }));
         }
         return body;
     }
 
     let product = $state(null);
     let offers = $state([]);
-    // Katalog jamak (gate G7b): storefront tak lagi cuma aktivasi OS. `product`/
-    // `offers` di atas TETAP menunjuk `dlabsos-core` supaya layar aktivasi tak
-    // ikut berubah — dua-duanya berasal dari respons yang sama.
+    // `product`/`offers` above still point at `dlabsos-core` so the activation screen keeps its shape; both come from the same response
     let products = $state([]);
     let catalogSettling = $state(false);
     let orders = $state([]);
     let licenses = $state([]);
-    // Masa coba berjalan (tak punya baris entitlement sama sekali) & kesegaran
-    // forest — dua keadaan yang sebelumnya tak punya tempat di UI mana pun.
     let trials = $state([]);
     let gateReadiness = $state(null);
     let freshness = $state(null);
@@ -64,8 +60,7 @@ export function createBuyerStore({ toast, apiBase } = {}) {
     async function loadLicenses() {
         try {
             const data = await apiFetch('/licenses');
-            // Termasuk yang TIDAK aktif — lisensi dicabut/kedaluwarsa yang hilang
-            // dari layar tak menjelaskan apa-apa ke pemiliknya.
+            // includes inactive licenses: a revoked/expired one vanishing explains nothing to its owner
             licenses = data.licenses ?? [];
             trials = data.trials ?? [];
             freshness = data.freshness ?? null;
@@ -82,7 +77,7 @@ export function createBuyerStore({ toast, apiBase } = {}) {
                 body: JSON.stringify({ offer_id: offerId, requested_term_days: requestedTermDays ?? null, buyer_note: buyerNote ?? null, passphrase }),
             });
             orders = [created, ...orders];
-            emitToast(`Order diajukan: ${created.order_id}.`, 'success');
+            emitToast(t('store.orderSubmitted', { orderId: created.order_id }), 'success');
             return created;
         } catch (e) {
             emitToast(e.message, 'danger');
@@ -103,7 +98,7 @@ export function createBuyerStore({ toast, apiBase } = {}) {
                 }),
             });
             orders = orders.map((o) => (o.order_id === orderId ? updated : o));
-            emitToast('Pembayaran dilaporkan ke penjual.', 'success');
+            emitToast(t('store.paymentReported'), 'success');
             return updated;
         } catch (e) {
             emitToast(e.message, 'danger');
@@ -118,7 +113,7 @@ export function createBuyerStore({ toast, apiBase } = {}) {
                 body: JSON.stringify({ reason_code: reasonCode }),
             });
             orders = orders.map((o) => (o.order_id === orderId ? updated : o));
-            emitToast(`Order ${orderId} dibatalkan.`, 'info');
+            emitToast(t('store.orderCancelled', { orderId }), 'info');
             return updated;
         } catch (e) {
             emitToast(e.message, 'danger');
@@ -126,14 +121,11 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         }
     }
 
-    // --- Paket & instalasi (byte artifact) ---------------------------------
-    // Lisensi = hak pakai, paket = byte-nya. Dua keadaan yang bisa berbeda:
-    // lisensi aktif sementara byte belum sampai itu normal, jadi statusnya
-    // dilacak terpisah dan bukan turunan dari status order.
+    // packages: license state and byte state are tracked separately (an active license with bytes not yet arrived is normal)
     let packages = $state([]);
     let packagePlatform = $state('');
     let packageDetail = $state(null);
-    let packageBusy = $state(''); // release_id yang sedang ditarik/dipasang
+    let packageBusy = $state(''); // release_id being fetched/installed
     let rebuild = $state(null);
 
     async function loadPackages() {
@@ -146,7 +138,7 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         }
     }
 
-    /** Detail = satu-satunya tempat byte benar-benar diverifikasi (sha256 s/d 64 MB). */
+    /** Detail is the only place bytes are actually verified (sha256 up to 64 MB). */
     async function loadPackageDetail(releaseId) {
         packageDetail = null;
         try {
@@ -161,12 +153,11 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         packageBusy = releaseId;
         try {
             const result = await apiFetch(`/packages/${encodeURIComponent(releaseId)}/fetch`, { method: 'POST' });
-            emitToast('Byte artifact diterima dan lolos verifikasi.', 'success');
+            emitToast(t('store.bytesVerified'), 'success');
             await Promise.all([loadPackages(), loadPackageDetail(releaseId)]);
             return result;
         } catch (e) {
-            // Gagal menarik BUKAN kesalahan yang perlu dibungkam: daftar sumber
-            // yang sudah dicoba ada di `delivery.attempts`, ditampilkan apa adanya.
+            // the sources already tried are in `delivery.attempts` and shown as-is
             emitToast(e.message, 'danger');
             await loadPackages();
             return null;
@@ -179,7 +170,7 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         packageBusy = releaseId;
         try {
             const result = await apiFetch(`/packages/${encodeURIComponent(releaseId)}/install`, { method: 'POST' });
-            emitToast(`${result.name ?? result.slug} terpasang — menerapkan perubahan…`, 'success');
+            emitToast(t('store.installed', { name: result.name ?? result.slug }), 'success');
             await loadRebuild();
             return result;
         } catch (e) {
@@ -199,18 +190,14 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         return rebuild;
     }
 
-    // Sinkronisasi realtime — objek order/lisensi tiba lewat mailbox P2P tanpa
-    // ada satu pun klik di layar ini, jadi sebelumnya daftar cuma segar kalau
-    // user kebetulan menekan refresh. Pola & toleransi Echo-absen menyalin
-    // windowStore.js: tanpa `reverb:start`, semuanya tetap jalan, cuma manual.
+    // realtime sync: order/license objects arrive via P2P mailbox with no click here; works without Echo (manual refresh only)
     let unsubscribeRealtime = () => {};
     if (typeof window !== 'undefined' && typeof window.Echo !== 'undefined') {
         const orderChannel = window.Echo.channel('dmarket-orders');
         const licenseChannel = window.Echo.channel('licenses');
 
         orderChannel.listen('.dmarket.order-inbox-changed', () => loadOrders());
-        // Lisensi berubah = order-nya besar kemungkinan ikut berpindah keadaan
-        // (approved → delivered), jadi dua-duanya dimuat ulang.
+        // a license change likely moves its order too (approved -> delivered), so reload both
         licenseChannel.listen('.license.entitlement-changed', () => {
             loadLicenses();
             loadOrders();
@@ -223,12 +210,12 @@ export function createBuyerStore({ toast, apiBase } = {}) {
     }
 
     return {
-        /** Dipanggil saat plugin unmount — tanpa ini listener menumpuk tiap kali window dibuka ulang. */
+        /** Called on plugin unmount so Echo listeners do not pile up. */
         destroy() { unsubscribeRealtime(); },
         get product() { return product; },
         get offers() { return offers; },
         get products() { return products; },
-        /** Offer milik satu produk — dipakai layar detail supaya tak selalu menampilkan offer aktivasi OS. */
+        /** Offers of one product, so the detail screen does not always show the OS activation offer. */
         offersFor(productId) {
             return products.find((e) => e.product?.product_id === productId)?.offers ?? [];
         },

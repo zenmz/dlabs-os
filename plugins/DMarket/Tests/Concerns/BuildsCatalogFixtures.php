@@ -9,17 +9,7 @@ use App\Plugins\DMarket\Catalog\VendorOffer;
 use App\Plugins\DMarket\Package\PackageRelease;
 use App\Plugins\DMarket\Package\PackageWithdrawal;
 
-/**
- * Bahan uji katalog & rilis — milik paket ini, bukan core.
- *
- * Dipecah dari `Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures` saat
- * katalog/paket pindah ke sini: helper core tak boleh merakit objek milik paket
- * yang bisa saja tak terpasang.
- *
- * WAJIB dipakai BERSAMA `BuildsLicenseFixtures` — builder di sini memanggil
- * `seedHex()`/`keypair()` dari sana, dan cert penandatangannya juga dirakit di
- * sana.
- */
+/** Catalog and release fixtures; must be used together with `BuildsLicenseFixtures` (seedHex/keypair and signer certs live there). */
 trait BuildsCatalogFixtures
 {
     protected function packageRelease(

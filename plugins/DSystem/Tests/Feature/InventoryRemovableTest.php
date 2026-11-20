@@ -5,48 +5,40 @@ namespace App\Plugins\DSystem\Tests\Feature;
 use App\Plugins\DSystem\Support\DSystemInventory;
 use Tests\TestCase;
 
-/**
- * `removable` di inventory diturunkan dari flag manifest `"protected": true`, bukan dari
- * cek slug hardcoded. Penjaga sisi core-nya (perintah `plugin:uninstall` benar-benar menolak)
- * ada di `tests/Feature/Plugins/ProtectedPackageTest.php`.
- */
 class InventoryRemovableTest extends TestCase
 {
-    public function test_inventory_dsystem_menurunkan_removable_dari_flag(): void
+    public function test_inventory_derives_removable_from_manifest_flag(): void
     {
-        // Paket kontrol dibuat sendiri, bukan dipinjam dari yang kebetulan terpasang:
-        // instalasi core murni hanya memuat paket bawaan, dan di sana "ada satu yang
-        // bisa dicopot" tak akan pernah benar lewat paket ambient.
-        $kontrol = base_path('plugins/ZzUjiTakDilindungi');
+        // control package is created here since a pure core install only has protected bundled packages
+        $control = base_path('plugins/ZzUnprotected');
 
         try {
-            mkdir($kontrol.'/frontend', 0755, true);
-            file_put_contents($kontrol.'/manifest.json', json_encode([
-                'slug' => 'zz-uji-tak-dilindungi',
-                'name' => 'Zz Uji Tak Dilindungi',
-                'backend' => 'ZzUjiTakDilindungi',
-                'description' => 'Paket kontrol milik ProtectedPackageTest.',
+            mkdir($control.'/frontend', 0755, true);
+            file_put_contents($control.'/manifest.json', json_encode([
+                'slug' => 'zz-unprotected',
+                'name' => 'Zz Unprotected',
+                'backend' => 'ZzUnprotected',
+                'description' => 'Control package owned by ProtectedPackageTest.',
             ]));
-            file_put_contents($kontrol.'/README.md', "# Paket kontrol uji\n");
-            file_put_contents($kontrol.'/frontend/main.js', '// kontrol');
+            file_put_contents($control.'/README.md', "# Test control package\n");
+            file_put_contents($control.'/frontend/main.js', '// control');
 
             $plugins = collect($this->app->make(DSystemInventory::class)->all()['plugins'])->keyBy('slug');
 
-            $this->assertFalse($plugins['dmarket']['removable'], 'DMarket dilindungi — storefront adalah jalur pemulihan lisensi.');
-            $this->assertFalse($plugins['dsystem']['removable'], 'DSystem dilindungi lewat manifest, bukan lagi lewat cek slug hardcoded.');
+            $this->assertFalse($plugins['dmarket']['removable'], 'DMarket is protected — the storefront is the license recovery path.');
+            $this->assertFalse($plugins['dsystem']['removable'], 'DSystem is protected via its manifest, not a hardcoded slug check.');
 
-            // Kalau yang ini pun terbaca terkunci, gerbangnya menolak semua orang dan
-            // dua assertion di atas tak membuktikan apa pun.
+            // if this reads as locked too, the gate rejects everyone and the assertions above prove nothing
             $this->assertTrue(
-                $plugins['zz-uji-tak-dilindungi']['removable'],
-                'Manifest tanpa flag protected harus terbaca bisa dicopot.'
+                $plugins['zz-unprotected']['removable'],
+                'A manifest without the protected flag must read as removable.'
             );
         } finally {
-            @unlink($kontrol.'/frontend/main.js');
-            @rmdir($kontrol.'/frontend');
-            @unlink($kontrol.'/manifest.json');
-            @unlink($kontrol.'/README.md');
-            @rmdir($kontrol);
+            @unlink($control.'/frontend/main.js');
+            @rmdir($control.'/frontend');
+            @unlink($control.'/manifest.json');
+            @unlink($control.'/README.md');
+            @rmdir($control);
         }
     }
 }

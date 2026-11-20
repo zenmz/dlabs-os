@@ -5,7 +5,7 @@ namespace App\Plugins\DMarket\Order;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/** Wire object #3 order protocol — buyer melaporkan transfer manual sudah dilakukan. `proof_blob_id` opsional (retensi lokal, tak wajib). */
+/** Wire object #3: buyer reports a manual transfer; `proof_blob_id` is optional. */
 final readonly class PaymentReported extends SignedStruct
 {
     public function __construct(

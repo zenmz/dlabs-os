@@ -5,40 +5,28 @@ namespace App\Plugins\DMarket\Package;
 use RuntimeException;
 use ZipArchive;
 
-/**
- * Pembacaan fakta dari BYTE artifact (zip) — sha256, ukuran, dan `manifest.json`
- * di dalamnya beserta hash-nya.
- *
- * Ini CORE dan sengaja dipakai bersama dua sisi: penerbit menghitung
- * `artifact_hash`/`manifest_hash` yang ditandatangani (`ArtifactStore` di
- * paket DMarketIssuance), penerima menghitung ulang angka yang sama untuk
- * dibandingkan (`ArtifactVerifier`). Kalau dua sisi punya implementasi sendiri,
- * beda cara baca sekecil apa pun akan tampak sebagai "signature tidak cocok"
- * yang tak mungkin ditelusuri.
- *
- * Murni pembacaan: TIDAK memutuskan apa pun sah/tidak — itu `ArtifactVerifier`.
- */
+/** Shared by issuer (`ArtifactStore`) and receiver (`ArtifactVerifier`) so both compute identical hashes. */
 final class ArtifactInspector
 {
     /**
      * @return array{artifact_hash: string, artifact_size: int, manifest_hash: string, manifest: array}
      *
-     * @throws RuntimeException kalau file tak terbaca / bukan zip / tanpa manifest valid
+     * @throws RuntimeException if the file is unreadable, not a zip, or lacks a valid manifest
      */
     public function inspect(string $zipPath): array
     {
         if (! is_file($zipPath)) {
-            throw new RuntimeException("Artifact tidak ditemukan: {$zipPath}");
+            throw new RuntimeException("Artifact not found: {$zipPath}");
         }
 
         $hash = hash_file('sha256', $zipPath);
         if ($hash === false) {
-            throw new RuntimeException('Gagal menghitung sha256 artifact.');
+            throw new RuntimeException('Failed to compute artifact sha256.');
         }
 
         $size = filesize($zipPath);
         if ($size === false || $size <= 0) {
-            throw new RuntimeException('Artifact kosong atau ukurannya tak terbaca.');
+            throw new RuntimeException('Artifact is empty or its size is unreadable.');
         }
 
         $manifest = $this->readManifest($zipPath);
@@ -52,8 +40,7 @@ final class ArtifactInspector
     }
 
     /**
-     * Baca `manifest.json` di root zip — sekaligus validasi bahwa ini memang paket
-     * DLabsOS (paritas `PluginPackager::import()`).
+     * Reads `manifest.json` at the zip root (parity with `PluginPackager::import()`).
      *
      * @return array{raw: string, parsed: array}
      */
@@ -61,19 +48,19 @@ final class ArtifactInspector
     {
         $zip = new ZipArchive;
         if ($zip->open($zipPath) !== true) {
-            throw new RuntimeException('Artifact bukan file zip yang bisa dibuka.');
+            throw new RuntimeException('Artifact is not a readable zip file.');
         }
 
         $raw = $zip->getFromName('manifest.json');
         $zip->close();
 
         if ($raw === false) {
-            throw new RuntimeException('manifest.json tidak ditemukan di dalam zip — bukan paket plugin/widget DLabsOS yang valid.');
+            throw new RuntimeException('manifest.json not found in the zip — not a valid DLabsOS plugin/widget package.');
         }
 
         $parsed = json_decode($raw, true);
         if (! is_array($parsed) || ! isset($parsed['slug'])) {
-            throw new RuntimeException('manifest.json tidak valid (field "slug" tidak ada).');
+            throw new RuntimeException('manifest.json is invalid (missing "slug" field).');
         }
 
         return ['raw' => $raw, 'parsed' => $parsed];

@@ -19,12 +19,7 @@ use App\Services\P2pService;
 use Mockery;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 
-/**
- * Fixture order yang dipakai bersama test protokol bersama (`OrderServiceTest` di paket DMarket)
- * dan test vertikal lisensi (`App\Plugins\DMarketIssuance\Tests\Feature`) — dipisah saat
- * `OrderServiceTest` dipecah (M0), supaya pemecahan itu tidak menduplikasi ~90 baris
- * penyiapan root policy/cert/katalog di dua berkas.
- */
+/** Order fixtures shared by the DMarket order protocol tests and the license-vertical tests. */
 trait BuildsOrderFixtures
 {
     use BuildsCatalogFixtures;
@@ -68,7 +63,7 @@ trait BuildsOrderFixtures
         $this->app->instance(P2pService::class, $p2p);
     }
 
-    /** Cert `seller-1` dipakai UTUH sbg publisher katalog (catalog.publish) & signer license (license.*) — satu operational admin, pola MVP dlabsos-core. */
+    /** Cert `seller-1` serves as both catalog publisher (catalog.publish) and license signer (license.*). */
     protected function ensureSellerCertReady(): void
     {
         if ($this->sellerCertReady) {
@@ -88,12 +83,7 @@ trait BuildsOrderFixtures
         $this->sellerCertReady = true;
     }
 
-    /**
-     * Terbitkan ProductDefinition+VendorOffer TERVERIFIKASI langsung ke MarketStore
-     * lokal (bypass P2pService::feedAppend, cukup dogfood ingest pipeline) —
-     * `OrderService::submit()` (slice 6A) me-resolve offer_id ke sini, BUKAN
-     * lagi menerima offer_hash/product_id/dll mentah dari caller.
-     */
+    /** Publish a verified ProductDefinition+VendorOffer straight into the local MarketStore (bypasses P2pService::feedAppend). */
     protected function publishOffer(string $offerId = 'offer-1', string $productId = 'plugin:foo', string $endpointId = self::SELLER_ENDPOINT): VendorOffer
     {
         $this->ensureSellerCertReady();

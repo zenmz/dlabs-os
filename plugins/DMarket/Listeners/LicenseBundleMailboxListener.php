@@ -10,14 +10,7 @@ use App\Plugins\DMarket\Order\LicenseOrderInbox;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
-/**
- * Sisi terima `LicenseBundle` via mailbox generik kernel (Fase 4) — tangkap
- * SSE `type=mailbox` dari daemon (via `p2p:listen`, jembatan sama
- * `LicenseFeedIngestListener`/`CaptureAgentReply`), filter app+msg_type
- * cocok, decode payload, verifikasi+ingest 100% OFFLINE lewat
- * `LicenseBundleImporter` (Fase 3, TIDAK diubah — tak pernah sentuh
- * `P2pService`, reuse pipeline ingest core apa adanya).
- */
+/** Receives `LicenseBundle` via the kernel mailbox and imports it offline through `LicenseBundleImporter`. */
 class LicenseBundleMailboxListener
 {
     public function __construct(
@@ -48,18 +41,13 @@ class LicenseBundleMailboxListener
             $bundle = LicenseBundle::fromArray($decoded);
             $this->importer->import($bundle, time());
 
-            // Fase 6B: kalau bundle ini hasil order protocol (orderRefHash diisi
-            // LicenseOrderInbox::approve() sbg order_id), tandai order lokal 'delivered'.
-            // Tak melempar keluar kalau order-nya tak ada/bukan alur order (mis.
-            // bundle dikirim manual via license:bundle:send Fase 4 tanpa order).
+            // bundle from an order: mark the local order 'delivered'; ignore when there is no such order (manual bundle send)
             if ($bundle->payload->orderRefHash !== null) {
                 $this->orders->markDelivered($bundle->payload->orderRefHash);
             }
         } catch (Throwable $e) {
-            // Bundle invalid/self-contained tak lengkap/malformed TIDAK boleh menjatuhkan
-            // koneksi SSE p2p:listen (mailbox at-least-once — peer lain bisa kirim ulang
-            // valid) — log & lanjut, sama disiplin fail-closed-tapi-tak-fatal LicenseFeedIngestListener.
-            Log::warning('LicenseBundleMailboxListener: gagal import bundle mailbox', [
+            // a bad bundle must not drop the p2p:listen SSE connection (mailbox is at-least-once); log and continue
+            Log::warning('LicenseBundleMailboxListener: failed to import mailbox bundle', [
                 'id' => $frame['id'] ?? null,
                 'error' => $e->getMessage(),
             ]);

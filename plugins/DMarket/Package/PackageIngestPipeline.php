@@ -9,16 +9,7 @@ use App\Plugins\DMarket\Catalog\Models\StoredProductDefinition;
 use App\Plugins\DMarket\Package\Models\StoredPackageRelease;
 use App\Plugins\DMarket\Package\Models\StoredPackageWithdrawal;
 
-/**
- * Ingest release package (40-package-delivery.md) — mirror
- * `Catalog\CatalogIngestPipeline`: verifikasi SEBELUM persist; cert/produk
- * rujukan belum tiba → QUARANTINE (bisa sembuh lewat catch-up);
- * signature/scope/kosakata invalid → DITOLAK PERMANEN, tidak dipersist.
- *
- * Withdrawal yang tiba SEBELUM release-nya juga di-quarantine (bukan ditolak)
- * — urutan kedatangan di gossip feed tidak dijamin, dan menolaknya permanen
- * akan membuat penarikan keamanan hilang begitu saja.
- */
+/** Mirrors `Catalog\CatalogIngestPipeline`: verify before persist; missing refs quarantine, invalid is rejected for good. */
 final class PackageIngestPipeline
 {
     public function __construct(private readonly PackageVerifier $verifier) {}
@@ -26,10 +17,10 @@ final class PackageIngestPipeline
     public function ingestRelease(PackageRelease $release, int $now): IngestResult
     {
         if ($release->networkId !== DomainSeparation::NETWORK_ID) {
-            return IngestResult::invalid('network_id tidak dikenal');
+            return IngestResult::invalid('unknown network_id');
         }
         if ($release->schemaVersion !== DomainSeparation::SCHEMA_VERSION) {
-            return IngestResult::invalid('schema_version tidak dikenal');
+            return IngestResult::invalid('unknown schema_version');
         }
 
         $contentHash = $release->contentHash();
@@ -59,7 +50,7 @@ final class PackageIngestPipeline
         }
 
         if (! $result->valid) {
-            return IngestResult::invalid($result->reason ?? 'PackageRelease ditolak verifier.');
+            return IngestResult::invalid($result->reason ?? 'PackageRelease rejected by verifier.');
         }
 
         StoredPackageRelease::fromPackageRelease($release, StoredPackageRelease::VERIFY_VALID)->save();
@@ -70,10 +61,10 @@ final class PackageIngestPipeline
     public function ingestWithdrawal(PackageWithdrawal $withdrawal, int $now): IngestResult
     {
         if ($withdrawal->networkId !== DomainSeparation::NETWORK_ID) {
-            return IngestResult::invalid('network_id tidak dikenal');
+            return IngestResult::invalid('unknown network_id');
         }
         if ($withdrawal->schemaVersion !== DomainSeparation::SCHEMA_VERSION) {
-            return IngestResult::invalid('schema_version tidak dikenal');
+            return IngestResult::invalid('unknown schema_version');
         }
 
         $contentHash = $withdrawal->contentHash();
@@ -102,7 +93,7 @@ final class PackageIngestPipeline
         }
 
         if (! $result->valid) {
-            return IngestResult::invalid($result->reason ?? 'PackageWithdrawal ditolak verifier.');
+            return IngestResult::invalid($result->reason ?? 'PackageWithdrawal rejected by verifier.');
         }
 
         StoredPackageWithdrawal::fromPackageWithdrawal($withdrawal, StoredPackageWithdrawal::VERIFY_VALID)->save();
@@ -111,12 +102,7 @@ final class PackageIngestPipeline
     }
 
     /**
-     * Reprocess baris quarantined (cert/produk/release yang dinanti sudah tiba) —
-     * ULANGI sampai tak ada progres lagi, pola sama `CatalogIngestPipeline`.
-     *
-     * Baris yang ternyata INVALID saat diproses ulang di-restore apa adanya
-     * (tetap quarantined) alih-alih hilang — beda dari pipeline katalog yang
-     * menghapus dulu lalu membuang hasil invalid.
+     * Repeats until no progress; rows that turn invalid are restored as quarantined instead of dropped.
      *
      * @return IngestResult[]
      */
@@ -154,19 +140,9 @@ final class PackageIngestPipeline
     }
 
     /**
-     * Sapu release milik cert release-signer yang baru dicabut — mirror
-     * `CatalogIngestPipeline::purgeRevokedCert()`, dipanggil dari
-     * `App\Plugins\DMarket\Listeners\PurgeRevokedCertArtifacts`.
+     * Withdrawals are deliberately not purged: they need not share the release's cert, so deleting one could revive a withdrawn release.
      *
-     * WITHDRAWAL SENGAJA TIDAK IKUT DISAPU. `PackageVerifier::verifyWithdrawal()`
-     * tidak mengharuskan withdrawal ditandatangani cert yang sama dengan
-     * release-nya, jadi menghapus withdrawal milik cert yang dicabut bisa
-     * MENGHIDUPKAN KEMBALI release (dari cert lain yang masih hidup) yang sudah
-     * ditarik — fail-open, persis kebalikan dari tujuan gerbang ini. Penarikan
-     * adalah aksi keamanan yang sudah terjadi; mencabut cert penandatangannya
-     * belakangan tidak membatalkannya.
-     *
-     * @return int jumlah release terhapus
+     * @return int number of releases deleted
      */
     public function purgeRevokedCert(string $certId): int
     {

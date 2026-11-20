@@ -18,14 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * Mirror `Catalog\CatalogRevocationSweepTest` untuk jalur paket rilis: cert
- * release-signer yang dicabut BELAKANGAN harus menutup release yang sudah
- * terlanjur valid, di sisi sapu maupun sisi baca.
- *
- * Bagian terpenting di sini justru yang TIDAK ikut disapu: withdrawal. Lihat
- * `test_withdrawal_tidak_ikut_tersapu_saat_cert_penandatangannya_dicabut`.
- */
+/** Package-path mirror of `Catalog\CatalogRevocationSweepTest`: a later-revoked release-signer cert closes already-valid releases (sweep and read side), but withdrawals are NOT swept. */
 class PackageRevocationSweepTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -82,7 +75,7 @@ class PackageRevocationSweepTest extends TestCase
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
     }
 
-    public function test_revoke_cert_release_signer_menghapus_release_yang_sudah_valid(): void
+    public function test_revoking_release_signer_cert_removes_already_valid_release(): void
     {
         $this->seedProduct();
         $this->ingestCert('rsc-1', 30, CertResolver::TYPE_RELEASE_SIGNER);
@@ -101,20 +94,14 @@ class PackageRevocationSweepTest extends TestCase
         $this->assertSame(0, $this->store->statusSummary()['releases_valid']);
     }
 
-    /**
-     * Penarikan yang sah TETAP mengikat walau cert penandatangannya dicabut
-     * belakangan. Menyapunya akan membuka kembali release yang sudah ditarik —
-     * `PackageVerifier::verifyWithdrawal()` tidak mengharuskan withdrawal
-     * ditandatangani cert yang sama dengan release-nya, jadi ini bukan kasus
-     * teoretis.
-     */
-    public function test_withdrawal_tidak_ikut_tersapu_saat_cert_penandatangannya_dicabut(): void
+    // A legitimate withdrawal stays binding after its signer cert is revoked; sweeping it would reopen the withdrawn release.
+    public function test_withdrawal_is_not_swept_when_its_signer_cert_is_revoked(): void
     {
         $this->seedProduct();
         $this->ingestCert('rsc-1', 30, CertResolver::TYPE_RELEASE_SIGNER);
         $this->ingestCert('rsc-2', 31, CertResolver::TYPE_RELEASE_SIGNER);
 
-        // Release ditandatangani rsc-1, penarikannya oleh rsc-2 (signer keamanan lain).
+        // The release is signed by rsc-1, the withdrawal by rsc-2 (another security signer).
         $release = $this->packageRelease('rel-1', 'plugin:foo', 'rsc-1', 30);
         $this->assertSame(IngestOutcome::Valid, $this->packages->ingestRelease($release, now: 1500)->outcome);
         $withdrawal = $this->packageWithdrawal('wd-1', 'rel-1', 'rsc-2', 31);
@@ -123,13 +110,13 @@ class PackageRevocationSweepTest extends TestCase
 
         $this->revoke('rsc-2');
 
-        $this->assertNotNull(StoredPackageWithdrawal::find($withdrawal->contentHash()), 'penarikan tidak boleh hilang saat cert penandatangannya dicabut');
+        $this->assertNotNull(StoredPackageWithdrawal::find($withdrawal->contentHash()), 'the withdrawal must not vanish when its signer cert is revoked');
         $this->assertTrue($this->store->isWithdrawn('rel-1'));
-        $this->assertSame([], $this->store->installableReleases('plugin:foo', 'darwin-arm64'), 'release yang sudah ditarik tak boleh hidup lagi');
+        $this->assertSame([], $this->store->installableReleases('plugin:foo', 'darwin-arm64'), 'a withdrawn release must not come back to life');
     }
 
-    /** Lapis kedua: baris valid yang luput dari sapu tetap tak keluar dari `verified*()`. */
-    public function test_gerbang_baca_menyaring_release_dari_cert_revoked(): void
+    /** Second layer: a valid row that escaped the sweep still does not leave `verified*()`. */
+    public function test_read_gate_filters_releases_of_revoked_cert(): void
     {
         $this->seedProduct();
         $this->ingestCert('rsc-1', 30, CertResolver::TYPE_RELEASE_SIGNER);

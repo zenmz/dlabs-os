@@ -12,7 +12,7 @@ use App\Plugins\DMarket\Order\OrderRequest;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/** Pola persis LicenseBundleMailboxTest (Fase 4) — frame P2pInboundEvent sintetis, tanpa daemon nyata. */
+/** Synthetic P2pInboundEvent frames, no real daemon (same pattern as LicenseBundleMailboxTest). */
 class LicenseOrderMailboxListenerTest extends TestCase
 {
     use RefreshDatabase;
@@ -28,7 +28,7 @@ class LicenseOrderMailboxListenerTest extends TestCase
         return $request->withSignature('deadbeef')->toArray();
     }
 
-    public function test_listener_ingest_order_request_bikin_record_seller(): void
+    public function test_listener_ingests_order_request_and_creates_seller_record(): void
     {
         $frame = [
             'type' => 'mailbox', 'app' => OrderTopic::APP, 'msg_type' => OrderTopic::MSG_ORDER_REQUEST,
@@ -43,7 +43,7 @@ class LicenseOrderMailboxListenerTest extends TestCase
         $this->assertSame(OrderStatus::Submitted->value, $record->status);
     }
 
-    public function test_listener_abaikan_frame_type_bukan_mailbox(): void
+    public function test_listener_ignores_non_mailbox_frame_type(): void
     {
         $listener = $this->app->make(LicenseOrderMailboxListener::class);
         $listener->handle(new P2pInboundEvent(['type' => 'feed', 'app' => OrderTopic::APP]));
@@ -51,7 +51,7 @@ class LicenseOrderMailboxListenerTest extends TestCase
         $this->assertSame(0, OrderRecord::query()->count());
     }
 
-    public function test_listener_abaikan_frame_app_lain(): void
+    public function test_listener_ignores_other_app_frames(): void
     {
         $listener = $this->app->make(LicenseOrderMailboxListener::class);
         $listener->handle(new P2pInboundEvent([
@@ -61,7 +61,7 @@ class LicenseOrderMailboxListenerTest extends TestCase
         $this->assertSame(0, OrderRecord::query()->count());
     }
 
-    public function test_listener_msg_type_tak_dikenal_tak_lempar_exception(): void
+    public function test_listener_unknown_msg_type_does_not_throw(): void
     {
         $frame = [
             'type' => 'mailbox', 'app' => OrderTopic::APP, 'msg_type' => 'unknown-type',
@@ -74,7 +74,7 @@ class LicenseOrderMailboxListenerTest extends TestCase
         $this->assertSame(0, OrderRecord::query()->count());
     }
 
-    public function test_listener_payload_rusak_tak_lempar_exception_keluar(): void
+    public function test_listener_corrupt_payload_does_not_throw_out(): void
     {
         $frame = [
             'type' => 'mailbox', 'app' => OrderTopic::APP, 'msg_type' => OrderTopic::MSG_ORDER_REQUEST,
@@ -87,7 +87,7 @@ class LicenseOrderMailboxListenerTest extends TestCase
         $this->assertSame(0, OrderRecord::query()->count());
     }
 
-    public function test_listener_ingest_order_request_duplikat_dedupe_diam_diam(): void
+    public function test_listener_dedupes_duplicate_order_request_silently(): void
     {
         $frame = [
             'type' => 'mailbox', 'app' => OrderTopic::APP, 'msg_type' => OrderTopic::MSG_ORDER_REQUEST,

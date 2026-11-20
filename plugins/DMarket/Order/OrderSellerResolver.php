@@ -7,19 +7,7 @@ use App\Commerce\Order\OrderVertical;
 use App\Plugins\DMarket\Catalog\Models\StoredVendorOffer;
 use Illuminate\Database\Eloquent\Builder;
 
-/**
- * Menjawab satu pertanyaan: order ini ditujukan ke cert penjual yang mana?
- *
- * Jawabannya SELALU diturunkan lokal — dari kolom `seller_cert_id` yang diisi
- * saat order masuk, atau (untuk baris lama/hasil restore) dari `offer_hash` di
- * `request_json` yang ditelusuri ke katalog terverifikasi. Tak pernah dari
- * field yang dikirim lawan bicara: pengirim tak boleh bisa mengklaim dirinya
- * cert lain.
- *
- * Dipakai dua arah: memfilter inbox tiap panel penjual, dan menggerbangi
- * `LicenseOrderApproval::approve()` supaya lisensi tak pernah terbit atas nama
- * cert yang bukan pemilik offer.
- */
+/** Resolves an order's seller cert locally, never from a counterparty-sent field. */
 final class OrderSellerResolver
 {
     public function sellerCertIdOf(OrderRecord $record): ?string
@@ -42,11 +30,7 @@ final class OrderSellerResolver
     }
 
     /**
-     * Inbox order lisensi milik cert-cert ini.
-     *
-     * Satu subquery, bukan lookup per baris — dan `whereNull` di cabang kedua
-     * memastikan JSON-path hanya menyentuh baris lama yang kolomnya belum
-     * terisi.
+     * One subquery rather than per-row lookups; `whereNull` keeps the JSON path to legacy rows only.
      *
      * @param  string[]  $certIds
      */
@@ -65,14 +49,7 @@ final class OrderSellerResolver
             ->latest();
     }
 
-    /**
-     * Order lisensi yang penjualnya TAK BISA ditentukan di mesin ini — kolomnya
-     * kosong dan offer-nya tak ada di katalog lokal.
-     *
-     * Ditampilkan terpisah, bukan disembunyikan: bug yang sedang ditutup ini
-     * justru bug visibilitas, dan menggantinya dengan kelas order yang lenyap
-     * diam-diam adalah tukar-guling yang buruk.
-     */
+    // License orders whose seller cannot be resolved here; surfaced separately instead of silently hidden
     public static function licenseInboxUnknown(): Builder
     {
         return OrderRecord::query()

@@ -25,11 +25,7 @@ use Mockery;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * DMarketBuyerController — HTTP glue Buyer → MarketStore/OrderService (WS2).
- * Scope tak lagi terkunci `dlabsos-core` sejak gate G7b: katalog & lisensi
- * menampilkan semua produk yang lolos verifikasi, termasuk `plugin:{slug}` premium.
- */
+/** DMarketBuyerController HTTP glue; the catalog lists every verified product, including premium `plugin:{slug}`. */
 class DMarketBuyerControllerTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -98,8 +94,7 @@ class DMarketBuyerControllerTest extends TestCase
         ], self::ROOT_EPOCH, self::ROOT_SEEDS);
         $event = $this->certIssueEvent('ae-cert-'.self::SELLER_CERT_ID, 1, null, $cert, CertResolver::TYPE_OPERATIONAL_SIGNER, self::ROOT_EPOCH, self::ROOT_SEEDS);
 
-        // Duplicate diterima: helper ini boleh dipanggil beberapa kali dalam satu test
-        // (mis. mempublikasikan dua produk), dan cert yang sama memang cuma sekali masuk.
+        // Duplicate accepted: this helper may run several times per test and the same cert only enters once.
         $result = $this->app->make(AuthorityIngestPipeline::class)->ingest($event);
         $this->assertContains($result->outcome, [IngestOutcome::Valid, IngestOutcome::Duplicate], $result->reason ?? '');
     }
@@ -114,8 +109,7 @@ class DMarketBuyerControllerTest extends TestCase
         $this->assertContains($productResult->outcome, [IngestOutcome::Valid, IngestOutcome::Duplicate], $productResult->reason ?? '');
 
         $binding = $this->signerEndpointBinding("binding-{$offerId}", self::SELLER_CERT_ID, self::SELLER_HOLDER_SEED, self::SELLER_ENDPOINT_HOLDER_SEED, str_repeat('ee', 32));
-        // validUntil WAJIB jauh di depan waktu NYATA (controller pakai time() asli,
-        // bukan `now` fixture 1000 di atas) -- offersForProduct() re-cek jendela valid_from/valid_until.
+        // validUntil must be far past the REAL time (the controller uses time()); offersForProduct() rechecks the valid window.
         $offer = $this->vendorOffer($offerId, self::SELLER_CERT_ID, self::SELLER_HOLDER_SEED, $binding, $productId, validUntil: 9999999999);
         $offerResult = $pipeline->ingestOffer($offer, $binding, now: 1000);
         $this->assertSame(IngestOutcome::Valid, $offerResult->outcome, $offerResult->reason ?? '');
@@ -123,7 +117,7 @@ class DMarketBuyerControllerTest extends TestCase
         return $offer;
     }
 
-    public function test_catalog_menampilkan_produk_dan_offer_terverifikasi(): void
+    public function test_catalog_shows_verified_products_and_offers(): void
     {
         $offer = $this->publishOffer();
 
@@ -135,7 +129,7 @@ class DMarketBuyerControllerTest extends TestCase
         $this->assertSame($offer->offerHash(), $res['offers'][0]['offer_hash']);
     }
 
-    public function test_catalog_menampilkan_produk_premium_selain_aktivasi_os(): void
+    public function test_catalog_shows_premium_products_besides_os_activation(): void
     {
         $core = $this->publishOffer('offer-core-http');
         $premium = $this->publishOffer('offer-premium-http', 'plugin:dhalo');
@@ -146,13 +140,12 @@ class DMarketBuyerControllerTest extends TestCase
         $this->assertCount(2, $byProduct);
         $this->assertSame($premium->offerHash(), $byProduct['plugin:dhalo']['offers'][0]['offer_hash']);
 
-        // Bentuk lama (`product`/`offers` tunggal) tetap menunjuk aktivasi OS supaya
-        // layar yang sudah ada tak ikut berubah saat katalog jadi jamak.
+        // The singular `product`/`offers` shape keeps pointing at OS activation so existing screens do not change.
         $this->assertSame('dlabsos-core', $res['product']['product_id']);
         $this->assertSame($core->offerHash(), $res['offers'][0]['offer_hash']);
     }
 
-    public function test_catalog_kosong_kalau_belum_ada_produk_terverifikasi(): void
+    public function test_catalog_is_empty_when_no_verified_product_exists(): void
     {
         $res = $this->getJson('/api/plugins/dmarket/catalog')->assertOk()->json();
 
@@ -161,7 +154,7 @@ class DMarketBuyerControllerTest extends TestCase
         $this->assertSame([], $res['offers']);
     }
 
-    public function test_store_order_resolve_offer_dari_market_store_bukan_input_manual(): void
+    public function test_store_order_resolves_offer_from_market_store_not_manual_input(): void
     {
         $offer = $this->publishOffer();
 
@@ -177,7 +170,7 @@ class DMarketBuyerControllerTest extends TestCase
         $this->assertDatabaseHas('dmarket_orders', ['order_id' => $res['order_id'], 'role' => 'buyer']);
     }
 
-    public function test_store_order_passphrase_salah_ditolak_422(): void
+    public function test_store_order_wrong_passphrase_is_rejected_422(): void
     {
         $offer = $this->publishOffer();
 
@@ -187,12 +180,8 @@ class DMarketBuyerControllerTest extends TestCase
         ])->assertStatus(422);
     }
 
-    /**
-     * Dua klik pada tombol yang sama dulu melahirkan DUA order sah, dan penjual
-     * menerima dua permintaan yang tak bisa ia bedakan dari dua niat beli
-     * sungguhan.
-     */
-    public function test_submit_dua_kali_beruntun_tak_melahirkan_order_kedua(): void
+    // Two clicks on the same button must not produce two valid orders.
+    public function test_submitting_twice_in_a_row_does_not_create_a_second_order(): void
     {
         $offer = $this->publishOffer();
 
@@ -210,7 +199,7 @@ class DMarketBuyerControllerTest extends TestCase
         $this->assertSame(1, OrderRecord::query()->where('role', 'buyer')->count());
     }
 
-    public function test_store_order_offer_id_tak_dikenal_ditolak_422(): void
+    public function test_store_order_unknown_offer_id_is_rejected_422(): void
     {
         $this->postJson('/api/plugins/dmarket/orders', [
             'offer_id' => 'offer-tak-pernah-dipublish',
@@ -218,7 +207,7 @@ class DMarketBuyerControllerTest extends TestCase
         ])->assertStatus(422);
     }
 
-    public function test_orders_index_dan_cancel(): void
+    public function test_orders_index_and_cancel(): void
     {
         $offer = $this->publishOffer();
         $created = $this->postJson('/api/plugins/dmarket/orders', [
@@ -234,13 +223,8 @@ class DMarketBuyerControllerTest extends TestCase
             ->assertJsonFragment(['status' => 'cancelled']);
     }
 
-    /**
-     * License Center: daftar ini SENGAJA tak lagi menyaring `state = active`.
-     * Lisensi yang dicabut/kedaluwarsa dulu lenyap dari layar tanpa jejak —
-     * padahal justru itu keadaan yang paling perlu dijelaskan ke pemiliknya,
-     * lengkap dengan `reason_code`-nya.
-     */
-    public function test_licenses_index_menampilkan_semua_termasuk_yang_dicabut(): void
+    // The list deliberately does not filter `state = active`: revoked/expired licenses must stay visible with their reason_code.
+    public function test_licenses_index_shows_all_including_revoked(): void
     {
         EntitlementCacheRecord::query()->create([
             'license_id' => 'lic-1', 'product_id' => 'dlabsos-core', 'node_pubkey' => 'node-x',
@@ -250,7 +234,7 @@ class DMarketBuyerControllerTest extends TestCase
             'license_id' => 'lic-2', 'product_id' => 'dlabsos-core', 'node_pubkey' => 'node-y',
             'kind' => 'lifetime', 'state' => 'revoked', 'effective_expiry' => null, 'reason_code' => 'x',
         ]);
-        // Lisensi plugin premium — sebelumnya tak pernah tampil karena difilter ke `dlabsos-core`.
+        // Premium plugin license.
         EntitlementCacheRecord::query()->create([
             'license_id' => 'lic-3', 'product_id' => 'plugin:dhalo', 'node_pubkey' => 'node-x',
             'kind' => 'lifetime', 'state' => 'active', 'effective_expiry' => null, 'reason_code' => null,
@@ -263,18 +247,13 @@ class DMarketBuyerControllerTest extends TestCase
             collect($body['licenses'])->pluck('license_id')->sort()->values()->all()
         );
         $this->assertSame('x', collect($body['licenses'])->firstWhere('license_id', 'lic-2')['reason_code']);
-        // Node yang belum pernah menerima apa pun harus dilaporkan basi, bukan segar.
+        // A node that never received anything must be reported stale, not fresh.
         $this->assertTrue($body['freshness']['stale']);
         $this->assertSame([], $body['trials']);
     }
 
-    /**
-     * License Center ikut memuat kesiapan gerbang core (mode observasi).
-     * Yang paling penting di sini: `armed` harus FALSE — kalau layar ini
-     * pernah melaporkan gerbang menyala padahal config-nya mati, keputusan
-     * mengarmir nanti diambil di atas angka yang salah.
-     */
-    public function test_licenses_index_memuat_kesiapan_gerbang_core(): void
+    // `armed` must be FALSE: reporting the gate on while the config is off would corrupt the arming decision.
+    public function test_licenses_index_includes_core_gate_readiness(): void
     {
         $body = $this->getJson('/api/plugins/dmarket/licenses')->assertOk()->json();
 
@@ -282,7 +261,7 @@ class DMarketBuyerControllerTest extends TestCase
         $this->assertSame(1, $body['gate_readiness']['observed_days']);
         $this->assertArrayHasKey('plugins', $body['gate_readiness']['would_block']);
         $this->assertArrayHasKey('widgets', $body['gate_readiness']['would_block']);
-        // Permukaan pemulihan tak boleh ikut terhitung tertutup — itu jalan keluarnya.
+        // The recovery surface must not count as closed; it is the way out.
         $this->assertNotContains('dmarket', $body['gate_readiness']['would_block']['slugs']);
     }
 }

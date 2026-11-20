@@ -1,22 +1,18 @@
-<!--
-  Catalog — daftar produk storefront. Sejak gate G7b scope tak lagi terkunci ke
-  aktivasi OS: semua produk yang katalognya lolos verifikasi tampil di sini,
-  termasuk plugin/widget premium. Yang tak muncul tetap tak muncul — produk tanpa
-  rantai cert sah tak pernah keluar dari `MarketStore`.
--->
+<!-- Storefront product list: every product whose catalog passed verification, including premium plugins/widgets. -->
 <script>
     import { createEventDispatcher } from 'svelte';
     import { Grid, EmptyState } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
     import { toStorefrontCard } from '../../lib/format.js';
     import ProductCard from './ProductCard.svelte';
 
     const { store } = useDmarket();
+    const t = scopedT('dmarket');
 
     const dispatch = createEventDispatcher();
 
-    // Runes $derived: getter store.products ($state) supaya kartu ter-render
-    // setelah loadCatalog() (memory feedback_svelte5-legacy-mode-reactivity).
+    // $derived so cards re-render after loadCatalog(); legacy `$:` does not track the store's rune getters
     const cards = $derived(
         store.products
             .map((entry) => toStorefrontCard(entry.product, entry.offers))
@@ -38,10 +34,10 @@
     {:else}
         <EmptyState
             icon="package-search"
-            title="Katalog kosong"
+            title={$t('catalog.emptyTitle')}
             description={store.catalogSettling
-                ? 'Ada objek katalog sedang menunggu verifikasi — coba lagi sesaat.'
-                : 'Belum ada produk terverifikasi di katalog ini.'}
+                ? $t('catalog.settling')
+                : $t('catalog.none')}
         />
     {/if}
 </div>

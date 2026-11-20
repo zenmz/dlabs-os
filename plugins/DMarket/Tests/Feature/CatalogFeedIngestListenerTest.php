@@ -21,11 +21,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * Sisi ingest SSE MarketStore forest (bug WS4 #2 — sebelumnya tak ada
- * listener sama sekali, katalog cuma tersimpan lokal di publisher). Mirror
- * persis `LicenseFeedIngestListenerTest` — beda topic & wire codec.
- */
+/** SSE ingest side of the MarketStore forest; mirrors `LicenseFeedIngestListenerTest` with another topic and wire codec. */
 class CatalogFeedIngestListenerTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -45,12 +41,7 @@ class CatalogFeedIngestListenerTest extends TestCase
         $this->app->singleton(RootPolicyResolver::class, fn () => new StaticRootPolicyResolver([self::ROOT_EPOCH => $policy]));
     }
 
-    /**
-     * BEDA dari `BuildsLicenseFixtures::operationalCert()` (not_after hardcode
-     * 999999999 = tahun 2001) — listener ini pakai `time()` NYATA (`CatalogVerifier`
-     * cek `cert->isValidAt($now)`), jadi cert WAJIB valid jauh melampaui waktu
-     * sungguhan saat test jalan (pola sama `DMarketCatalogControllerTest`).
-     */
+    // Unlike BuildsLicenseFixtures::operationalCert() (expired 2001), the listener uses the real time(), so the cert must stay valid far ahead.
     private function ingestSellerCert(string $certId = 'seller-1', int $holderSeed = 20): void
     {
         $capabilities = [Capability::CatalogPublish->value];
@@ -80,7 +71,7 @@ class CatalogFeedIngestListenerTest extends TestCase
         ];
     }
 
-    public function test_listener_mengabaikan_event_type_selain_feed(): void
+    public function test_listener_ignores_event_types_other_than_feed(): void
     {
         $listener = app(CatalogFeedIngestListener::class);
         $listener->handle(new P2pInboundEvent(['type' => 'message', 'app' => CatalogTopic::APP]));
@@ -88,7 +79,7 @@ class CatalogFeedIngestListenerTest extends TestCase
         $this->assertSame(0, StoredProductDefinition::query()->count());
     }
 
-    public function test_listener_mengabaikan_app_atau_feed_id_tak_cocok(): void
+    public function test_listener_ignores_mismatched_app_or_feed_id(): void
     {
         $listener = app(CatalogFeedIngestListener::class);
         $listener->handle(new P2pInboundEvent(['type' => 'feed', 'app' => 'bukan-dmarket-catalog', 'feed_id' => 'x', 'payload' => '']));
@@ -96,7 +87,7 @@ class CatalogFeedIngestListenerTest extends TestCase
         $this->assertSame(0, StoredProductDefinition::query()->count());
     }
 
-    public function test_listener_ingest_product_valid_dari_frame_feed(): void
+    public function test_listener_ingests_valid_product_from_feed_frame(): void
     {
         $this->ingestSellerCert('publisher-1', 10);
         $product = $this->productDefinition('dlabsos-core', 'publisher-1', 10);
@@ -107,21 +98,21 @@ class CatalogFeedIngestListenerTest extends TestCase
         $this->assertSame(StoredProductDefinition::VERIFY_VALID, StoredProductDefinition::find($product->contentHash())->verify_status);
     }
 
-    public function test_listener_reprocess_quarantine_setelah_product_tiba_belakangan(): void
+    public function test_listener_reprocesses_quarantine_after_product_arrives_late(): void
     {
         $this->ingestSellerCert('seller-1', 20);
         $product = $this->productDefinition('dlabsos-core', 'seller-1', 20);
-        // notAfter/validUntil jauh di depan -- listener pakai time() nyata (lihat docblock ingestSellerCert()).
+        // notAfter/validUntil far ahead: the listener uses the real time().
         $binding = $this->signerEndpointBinding('binding-1', 'seller-1', 20, 'endpoint-opaque', str_repeat('ee', 32), notAfter: 99999999999);
         $offer = $this->vendorOffer('offer-1', 'seller-1', 20, $binding, 'dlabsos-core', validUntil: 99999999999);
 
         $listener = app(CatalogFeedIngestListener::class);
 
-        // Offer tiba duluan via feed -- product belum ada -> quarantine.
+        // Offer arrives first via the feed; no product yet -> quarantine.
         $listener->handle(new P2pInboundEvent($this->feedFrame(CatalogWireCodec::encodeOffer($offer, $binding))));
         $this->assertSame(StoredVendorOffer::VERIFY_QUARANTINED, StoredVendorOffer::find($offer->offerHash())->verify_status);
 
-        // Product menyusul via feed -> listener otomatis reprocess quarantine di akhir handle().
+        // Product follows via the feed -> the listener reprocesses quarantine at the end of handle().
         $listener->handle(new P2pInboundEvent($this->feedFrame(CatalogWireCodec::encodeProduct($product))));
 
         $this->assertSame(StoredProductDefinition::VERIFY_VALID, StoredProductDefinition::find($product->contentHash())->verify_status);

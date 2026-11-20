@@ -4,20 +4,10 @@ namespace App\Plugins\DSystem\Support;
 
 use App\Support\ProtectedPackage;
 
-/**
- * Sumber kebenaran daftar widget & plugin terpasang untuk DSystem.
- *
- * Keduanya satu folder per paket: plugins/{Nama}/manifest.json dan
- * widgets/{Nama}/manifest.json. Inti tak punya listing widget sendiri
- * (WidgetManager cuma register provider), jadi DSystem scan manifestnya langsung.
- *
- * `removable` diturunkan dari flag manifest `"protected": true` (lihat
- * `App\Support\ProtectedPackage`), bukan dari daftar slug hardcoded — DSystem
- * sendiri membawa flag itu di manifestnya, sama seperti DMarket dkk.
- */
+/** Source of truth for installed widgets/plugins: scans each package manifest; `removable` derives from the manifest `"protected": true` flag. */
 class DSystemInventory
 {
-    /** Dipakai frontend untuk mengenali kartu "dirinya sendiri", bukan lagi sebagai aturan proteksi. */
+    /** Lets the frontend recognise its own card; not a protection rule. */
     public const SELF_SLUG = 'dsystem';
 
     /** @return array{widgets: array, plugins: array, self: string} */
@@ -30,7 +20,7 @@ class DSystemInventory
         ];
     }
 
-    /** Cari satu item berdasarkan tipe + slug, atau null kalau tak ada. */
+    /** Find one item by type + slug, or null. */
     public function find(string $type, string $slug): ?array
     {
         $list = $type === 'widget' ? $this->widgets() : $this->plugins();
@@ -56,7 +46,7 @@ class DSystemInventory
                 continue;
             }
 
-            $packageDir = dirname($manifestPath);        // plugins/{Nama}
+            $packageDir = dirname($manifestPath);
             $backendName = basename($packageDir);
 
             $out[] = [
@@ -65,7 +55,7 @@ class DSystemInventory
                 'name' => $manifest['name'] ?? $manifest['slug'],
                 'description' => $manifest['description'] ?? '',
                 'icon' => $manifest['icon'] ?? null,
-                'backend' => $backendName,               // plugin selalu punya backend
+                'backend' => $backendName,
                 'hasMigrations' => is_dir($packageDir.'/database/migrations'),
                 'removable' => ! ProtectedPackage::fromManifest($manifest),
             ];

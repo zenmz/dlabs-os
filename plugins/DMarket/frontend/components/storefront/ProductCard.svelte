@@ -1,13 +1,12 @@
-<!--
-  ProductCard — kartu produk dipakai di Discover & Catalog. Dibungkus <button>
-  (bukan on:click di <Card> — Card tak forward event DOM click), supaya
-  keyboard-accessible. Kartu "Coming Soon" (mis. DWallet) non-klik.
--->
+<!-- Product card for Discover & Catalog, wrapped in a <button> (Card does not forward DOM click) for keyboard access; coming-soon cards are not clickable. -->
 <script>
     import { createEventDispatcher } from 'svelte';
     import { Card, Badge, Tag, Muted, Avatar, resolveIcon } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
 
     export let product;
+
+    const t = scopedT('dmarket');
 
     const dispatch = createEventDispatcher();
 
@@ -44,7 +43,7 @@
                         {#if product.vendorVerified}<Badge variant="accent" text="Verified" />{/if}
                     </span>
                     {#if product.comingSoon}
-                        <Muted text="Segera hadir" />
+                        <Muted text={$t('card.comingSoon')} />
                     {:else}
                         <span class="dm-card-price">{product.price}</span>
                     {/if}

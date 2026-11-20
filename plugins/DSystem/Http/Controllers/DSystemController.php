@@ -27,10 +27,7 @@ class DSystemController extends Controller
         return response()->json($inventory->all());
     }
 
-    /**
-     * Install widget/plugin dari .zip yang di-upload. Tipe di-auto-deteksi dari manifest
-     * di dalam zip (punya `surfaces[]` → widget; selain itu → plugin).
-     */
+    /** Install a widget/plugin from an uploaded .zip; type is detected from the manifest (`surfaces[]` means widget). */
     public function install(Request $request, PluginPackager $packager): JsonResponse
     {
         $request->validate([
@@ -63,10 +60,7 @@ class DSystemController extends Controller
         ]);
     }
 
-    /**
-     * Copot widget/plugin. Default hapus-file-saja (aman); `purge=true` sekalian
-     * rollback migrasi (drop tabel) SEBELUM file dihapus (butuh file down()).
-     */
+    /** Uninstall; `purge=true` rolls back migrations before files are removed (needs down()). */
     public function uninstall(Request $request, DSystemInventory $inventory, PluginPackager $packager): JsonResponse
     {
         $data = $request->validate([
@@ -87,7 +81,7 @@ class DSystemController extends Controller
 
         $packageDir = $this->packageDir($item);
 
-        // Rollback migrasi HARUS sebelum remove() — file down() ikut terhapus.
+        // rollback must precede remove(), which deletes the down() files
         if (($data['purge'] ?? false) && $item['hasMigrations']) {
             $rel = str_replace(base_path().DIRECTORY_SEPARATOR, '', $packageDir.'/database/migrations');
 
@@ -110,15 +104,7 @@ class DSystemController extends Controller
         return response()->json(Cache::get(RebuildAssetsJob::CACHE_KEY, ['state' => 'idle']));
     }
 
-    /**
-     * Keadaan pembaruan node. Logikanya milik core (`App\Support\Updater`) — DSystem cuma
-     * permukaannya, jadi mencopot paket ini menghilangkan layarnya, bukan pembaruannya.
-     */
-    /**
-     * Kerangka layar: daftar repo, saklar, dan hasil jalan terakhir. TANPA menyentuh git
-     * sama sekali, supaya barisnya bisa digambar sebelum satu pun keadaan diketahui —
-     * tiap baris menanyakan keadaannya sendiri lewat `updatesRepo()`.
-     */
+    /** Update screen skeleton; touches no git so rows render first and each fetches its own state via `updatesRepo()`. Logic lives in core `Updater`. */
     public function updates(Updater $updater, UpdatePolicy $policy): JsonResponse
     {
         return response()->json([
@@ -128,19 +114,19 @@ class DSystemController extends Controller
         ]);
     }
 
-    /** Keadaan SATU repo, berikut fetch-nya. Satu baris layar = satu permintaan. */
+    /** State of ONE repo including its fetch; one screen row = one request. */
     public function updatesRepo(string $name, Updater $updater): JsonResponse
     {
         $status = $updater->checkOne($name);
 
         if ($status === null) {
-            return response()->json(['message' => "Repo \"{$name}\" tak ada di instalasi ini."], 404);
+            return response()->json(['message' => "Repo \"{$name}\" is not in this installation."], 404);
         }
 
         return response()->json($status);
     }
 
-    /** Saklar pembaruan otomatis. Penerapan manual sengaja TIDAK ikut digerbang. */
+    /** Auto-update toggle; manual apply is deliberately not gated. */
     public function updatesSettings(Request $request, UpdatePolicy $policy): JsonResponse
     {
         $data = $request->validate(['auto' => ['required', 'boolean']]);
@@ -149,12 +135,7 @@ class DSystemController extends Controller
         return response()->json(['auto' => $policy->autoEnabled()]);
     }
 
-    /**
-     * Terapkan sekarang, tanpa menunggu unit terjadwal. Dijalankan sebagai proses terpisah
-     * dengan alasan yang sama dengan `update:apply` memanggil `update:rebuild` terpisah:
-     * pohon kode yang barusan bergerak tak boleh dilanjutkan proses yang memuatnya sebelum
-     * bergerak — di sini proses itu adalah worker Octane yang melayani permintaan ini.
-     */
+    /** Apply now as a separate process, since the code tree just moved and the Octane worker serving this request must not continue. */
     public function updatesApply(): JsonResponse
     {
         $result = Process::path(base_path())
@@ -238,7 +219,7 @@ class DSystemController extends Controller
         return $this->mcpTools(app(McpToolRegistry::class), $toggles);
     }
 
-    /** Kelompok tampilan berdasarkan segmen namespace kelas tool (App\Plugins\{X}\..., App\Widgets\{X}\...). */
+    /** Display group by namespace segment of the tool class (App\Plugins\{X}\..., App\Widgets\{X}\...). */
     private function groupFor(string $class): string
     {
         if (preg_match('/^App\\\\(?:Plugins|Widgets)\\\\(\w+)\\\\/', $class, $m)) {
@@ -248,7 +229,7 @@ class DSystemController extends Controller
         return 'core';
     }
 
-    /** Folder paket terpasang: satu direktori yang memuat backend, frontend, dan daemon. */
+    /** Installed package folder: one directory holding backend, frontend and daemon. */
     private function packageDir(array $item): string
     {
         $root = $item['type'] === 'widget' ? 'widgets' : 'plugins';
@@ -256,7 +237,7 @@ class DSystemController extends Controller
         return base_path("{$root}/{$item['backend']}");
     }
 
-    /** Baca manifest.json dari dalam zip untuk menentukan widget vs plugin. */
+    /** Read manifest.json inside the zip to decide widget vs plugin. */
     private function detectType(string $zipPath): string
     {
         $zip = new ZipArchive;
@@ -278,7 +259,7 @@ class DSystemController extends Controller
             throw new RuntimeException('dsystem::errors.manifest_invalid');
         }
 
-        // Widget punya daftar surface; plugin tidak.
+        // widgets have a surface list; plugins do not
         return ! empty($manifest['surfaces']) ? 'widget' : 'plugin';
     }
 

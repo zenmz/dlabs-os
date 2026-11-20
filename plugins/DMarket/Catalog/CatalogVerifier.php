@@ -11,25 +11,7 @@ use App\Licensing\Store\CertResolver;
 use App\Licensing\Store\RootPolicyResolver;
 use App\Licensing\Verifier\ChainVerifier;
 
-/**
- * Verifikasi katalog signed (32-market-catalog-and-discovery.md): resolve
- * cert publisher/seller via `CertResolver` → cek cert BELUM di-revoke
- * (`CertResolver::isRevoked()`, sumber sama `LicenseIngestPipeline`) →
- * root-signed threshold via `ChainVerifier::verifyRootSigned()` →
- * capability/scope/kind/term →
- * signature objek itu sendiri → (offer only) `SignerEndpointBinding` cocok
- * (satu signature signer-key, lihat opsi (a) di docblock
- * `SignerEndpointBinding`) → belum expired → cocok `ProductDefinition` yang
- * sudah terverifikasi. Setiap method pure & fail-closed (kembalikan
- * `CatalogVerifyResult`, TIDAK throw) — pola sama `ChainVerifier`/
- * `LicenseIngestPipeline`.
- *
- * `ProductDefinition` HANYA sah dari `OperationalSignerCert` (produk
- * authoritative, bukan hak reseller). `VendorOffer` sah dari KEDUA jenis
- * cert — operational admin (MVP `dlabsos-core`) ATAU reseller (hak jual
- * melekat pada keberadaan `ResellerCert` itu sendiri dalam scope-nya, pola
- * identik `ChainVerifier::verifyIssuerAuthorizedForAction()` utk reseller).
- */
+/** Pure, fail-closed catalog verification (returns `CatalogVerifyResult`, never throws); products need an operational cert, offers either operational or reseller. */
 final class CatalogVerifier
 {
     public function __construct(
@@ -40,45 +22,45 @@ final class CatalogVerifier
     public function verifyProduct(ProductDefinition $product, int $now): CatalogVerifyResult
     {
         if ($product->networkId !== DomainSeparation::NETWORK_ID) {
-            return CatalogVerifyResult::invalid('network_id tidak dikenal.');
+            return CatalogVerifyResult::invalid('unknown network_id.');
         }
 
         $cert = $this->certResolver->resolve($product->publisherCertId);
         if ($cert === null) {
-            return CatalogVerifyResult::missing(['cert:'.$product->publisherCertId], 'Publisher cert belum tiba — menunggu catch-up governance forest.');
+            return CatalogVerifyResult::missing(['cert:'.$product->publisherCertId], 'Publisher cert has not arrived — waiting for governance forest catch-up.');
         }
 
         if (! $cert instanceof OperationalSignerCert) {
-            return CatalogVerifyResult::invalid('ProductDefinition hanya sah diterbitkan operational admin signer (bukan reseller).');
+            return CatalogVerifyResult::invalid('ProductDefinition is only valid when published by an operational admin signer (not a reseller).');
         }
 
         if ($this->certResolver->isRevoked($product->publisherCertId)) {
-            return CatalogVerifyResult::invalid('Cert publisher sudah revoked — ProductDefinition-nya tidak lagi terverifikasi.');
+            return CatalogVerifyResult::invalid('Publisher cert is revoked — its ProductDefinition is no longer verified.');
         }
 
         $policy = $this->rootPolicies->forEpoch($cert->rootEpoch);
         if ($policy === null) {
-            return CatalogVerifyResult::invalid("RootPolicy epoch {$cert->rootEpoch} tidak dikenal.");
+            return CatalogVerifyResult::invalid("Unknown RootPolicy epoch {$cert->rootEpoch}.");
         }
 
         if (! ChainVerifier::verifyRootSigned($policy, $cert, $cert->rootEpoch, $cert->rootSignatures)) {
-            return CatalogVerifyResult::invalid('Cert publisher tidak root-signed valid pada epoch klaimnya.');
+            return CatalogVerifyResult::invalid('Publisher cert is not validly root-signed at its claimed epoch.');
         }
 
         if (! $cert->isValidAt($now)) {
-            return CatalogVerifyResult::invalid('Cert publisher sudah tidak berlaku pada waktu ini (kadaluarsa/belum aktif).');
+            return CatalogVerifyResult::invalid('Publisher cert is not valid at this time (expired or not yet active).');
         }
 
         if (! $cert->hasCapability(Capability::CatalogPublish)) {
-            return CatalogVerifyResult::invalid('Cert publisher tidak punya capability catalog.publish.');
+            return CatalogVerifyResult::invalid('Publisher cert lacks the catalog.publish capability.');
         }
 
         if (! $cert->allowsProduct($product->productId)) {
-            return CatalogVerifyResult::invalid('product_scope cert publisher tidak mencakup product_id ini.');
+            return CatalogVerifyResult::invalid('Publisher cert product_scope does not cover this product_id.');
         }
 
         if (! $product->signatureValidFor($product->signature, $cert->holderPubkey)) {
-            return CatalogVerifyResult::invalid('Signature ProductDefinition tidak valid terhadap holder_pubkey cert publisher.');
+            return CatalogVerifyResult::invalid('ProductDefinition signature is invalid for the publisher cert holder_pubkey.');
         }
 
         return CatalogVerifyResult::ok();
@@ -87,98 +69,98 @@ final class CatalogVerifier
     public function verifyOffer(VendorOffer $offer, SignerEndpointBinding $binding, ProductDefinition $product, int $now): CatalogVerifyResult
     {
         if ($offer->networkId !== DomainSeparation::NETWORK_ID) {
-            return CatalogVerifyResult::invalid('network_id tidak dikenal.');
+            return CatalogVerifyResult::invalid('unknown network_id.');
         }
 
         $cert = $this->certResolver->resolve($offer->sellerCertId);
         if ($cert === null) {
-            return CatalogVerifyResult::missing(['cert:'.$offer->sellerCertId], 'Seller cert belum tiba — menunggu catch-up governance forest.');
+            return CatalogVerifyResult::missing(['cert:'.$offer->sellerCertId], 'Seller cert has not arrived — waiting for governance forest catch-up.');
         }
 
         if ($this->certResolver->isRevoked($offer->sellerCertId)) {
-            return CatalogVerifyResult::invalid('Cert seller sudah revoked — VendorOffer-nya tidak lagi terverifikasi.');
+            return CatalogVerifyResult::invalid('Seller cert is revoked — its VendorOffer is no longer verified.');
         }
 
         $policy = $this->rootPolicies->forEpoch($cert->rootEpoch);
         if ($policy === null) {
-            return CatalogVerifyResult::invalid("RootPolicy epoch {$cert->rootEpoch} tidak dikenal.");
+            return CatalogVerifyResult::invalid("Unknown RootPolicy epoch {$cert->rootEpoch}.");
         }
 
         if (! ChainVerifier::verifyRootSigned($policy, $cert, $cert->rootEpoch, $cert->rootSignatures)) {
-            return CatalogVerifyResult::invalid('Cert seller tidak root-signed valid pada epoch klaimnya.');
+            return CatalogVerifyResult::invalid('Seller cert is not validly root-signed at its claimed epoch.');
         }
 
         if (! $cert->isValidAt($now)) {
-            return CatalogVerifyResult::invalid('Cert seller sudah tidak berlaku pada waktu ini (kadaluarsa/belum aktif).');
+            return CatalogVerifyResult::invalid('Seller cert is not valid at this time (expired or not yet active).');
         }
 
         if ($cert instanceof OperationalSignerCert && ! $cert->hasCapability(Capability::CatalogPublish)) {
-            return CatalogVerifyResult::invalid('Cert seller (operational admin) tidak punya capability catalog.publish.');
+            return CatalogVerifyResult::invalid('Seller cert (operational admin) lacks the catalog.publish capability.');
         }
 
         if (! $cert->allowsProduct($offer->productId)) {
-            return CatalogVerifyResult::invalid('product_scope cert seller tidak mencakup product_id offer ini.');
+            return CatalogVerifyResult::invalid('Seller cert product_scope does not cover the offer product_id.');
         }
 
         if ($cert instanceof ResellerCert) {
             if (! $cert->allowsKind($offer->kind)) {
-                return CatalogVerifyResult::invalid('kind offer di luar allowed_kinds cert reseller.');
+                return CatalogVerifyResult::invalid('Offer kind is outside the reseller cert allowed_kinds.');
             }
             if ($offer->termDays !== null && $cert->maxSubscriptionDays !== null && $offer->termDays > $cert->maxSubscriptionDays) {
-                return CatalogVerifyResult::invalid('term_days offer melebihi max_subscription_days cert reseller.');
+                return CatalogVerifyResult::invalid('Offer term_days exceeds the reseller cert max_subscription_days.');
             }
         }
 
         if ($this->certResolver->holderPubkey($cert) !== $offer->sellerSignerPubkey) {
-            return CatalogVerifyResult::invalid('seller_signer_pubkey offer tidak cocok holder_pubkey cert seller.');
+            return CatalogVerifyResult::invalid('Offer seller_signer_pubkey does not match the seller cert holder_pubkey.');
         }
 
         if (! $offer->signatureValidFor($offer->signature, $offer->sellerSignerPubkey)) {
-            return CatalogVerifyResult::invalid('Signature VendorOffer tidak valid terhadap seller_signer_pubkey.');
+            return CatalogVerifyResult::invalid('VendorOffer signature is invalid for seller_signer_pubkey.');
         }
 
         if (! $offer->isValidAt($now)) {
-            return CatalogVerifyResult::invalid('Offer sudah tidak berlaku (expired atau belum mulai).');
+            return CatalogVerifyResult::invalid('Offer is not valid now (expired or not yet started).');
         }
 
         if (! $binding->isFullyValid()) {
-            return CatalogVerifyResult::invalid('SignerEndpointBinding tidak valid (signature_by_signer_key gagal).');
+            return CatalogVerifyResult::invalid('SignerEndpointBinding is invalid (signature_by_signer_key failed).');
         }
 
         if ($binding->signerPubkey !== $offer->sellerSignerPubkey) {
-            return CatalogVerifyResult::invalid('SignerEndpointBinding signer_pubkey tidak cocok seller_signer_pubkey offer.');
+            return CatalogVerifyResult::invalid('SignerEndpointBinding signer_pubkey does not match the offer seller_signer_pubkey.');
         }
 
         if ($binding->endpointId !== $offer->sellerEndpointId) {
-            return CatalogVerifyResult::invalid('SignerEndpointBinding endpoint_id tidak cocok seller_endpoint_id offer.');
+            return CatalogVerifyResult::invalid('SignerEndpointBinding endpoint_id does not match the offer seller_endpoint_id.');
         }
 
         if ($binding->encryptionPubkey !== $offer->sellerEncryptionPubkey) {
-            return CatalogVerifyResult::invalid('SignerEndpointBinding encryption_pubkey tidak cocok seller_encryption_pubkey offer.');
+            return CatalogVerifyResult::invalid('SignerEndpointBinding encryption_pubkey does not match the offer seller_encryption_pubkey.');
         }
 
         if ($binding->contentHash() !== $offer->signerEndpointBindingHash) {
-            return CatalogVerifyResult::invalid('signer_endpoint_binding_hash offer tidak cocok binding yang terlampir.');
+            return CatalogVerifyResult::invalid('Offer signer_endpoint_binding_hash does not match the attached binding.');
         }
 
         if (! $binding->isValidAt($now)) {
-            return CatalogVerifyResult::invalid('SignerEndpointBinding sudah tidak berlaku pada waktu ini.');
+            return CatalogVerifyResult::invalid('SignerEndpointBinding is not valid at this time.');
         }
 
         if ($offer->productId !== $product->productId) {
-            return CatalogVerifyResult::invalid('product_id offer tidak cocok ProductDefinition yang di-resolve.');
+            return CatalogVerifyResult::invalid('Offer product_id does not match the resolved ProductDefinition.');
         }
 
         if (! $product->isActive()) {
-            return CatalogVerifyResult::invalid('ProductDefinition sudah retired — tidak boleh ada offer baru terverifikasi.');
+            return CatalogVerifyResult::invalid('ProductDefinition is retired — no new offers may be verified.');
         }
 
         if (! $product->allowsKind($offer->kind)) {
-            return CatalogVerifyResult::invalid('kind offer tidak termasuk available_kinds ProductDefinition.');
+            return CatalogVerifyResult::invalid('Offer kind is not in the ProductDefinition available_kinds.');
         }
 
         if (! $product->allowsTermDays($offer->termDays)) {
-            return CatalogVerifyResult::invalid('term_days offer tidak termasuk allowed_terms_days ProductDefinition.');
+            return CatalogVerifyResult::invalid('Offer term_days is not in the ProductDefinition allowed_terms_days.');
         }
 
         return CatalogVerifyResult::ok();

@@ -18,15 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use RuntimeException;
 use Tests\TestCase;
 
-/**
- * Protokol order BERSAMA — tiga langkah pertama yang dipakai kedua vertikal.
- * Ujung transaksi lisensi diuji terpisah di
- * `App\Plugins\DMarketIssuance\Tests\Feature\LicenseOrderApprovalTest`.
- *
- * Simulasi 2 pihak (buyer & seller) di SATU DB test (bukan 2 proses/mesin terpisah
- * seperti smoke test nyata Fase 3/4) — tiap aksi party sendiri diikuti `ingest*()`
- * party lawan, persis peran `LicenseOrderMailboxListener` di produksi.
- */
+/** Shared order protocol (first three steps); buyer and seller are simulated in ONE test DB, each action followed by the other party's `ingest*()` like `LicenseOrderMailboxListener` in production. */
 class OrderServiceTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -39,7 +31,7 @@ class OrderServiceTest extends TestCase
         $this->bootOrderFixtures();
     }
 
-    /** submit() untuk offer yang SUDAH diterbitkan — beda dari submitOrder() yang menerbitkan offer baru tiap panggilan. */
+    /** submit() for an ALREADY published offer, unlike submitOrder() which publishes a new offer per call. */
     private function submitOfferId(OrderService $orders, string $offerId): OrderRecord
     {
         return $orders->submit(
@@ -52,7 +44,7 @@ class OrderServiceTest extends TestCase
         );
     }
 
-    /** Order yang sudah sampai `accepted` di sisi SELLER, dengan tenggat bayar yang ditentukan test. */
+    /** An order that reached `accepted` on the SELLER side, with a test-chosen payment deadline. */
     private function acceptedSellerRecord(OrderService $orders, string $offerId, int $deadline): OrderRecord
     {
         $buyerRecord = $this->submitOrder($orders, $offerId);
@@ -61,7 +53,7 @@ class OrderServiceTest extends TestCase
         return $orders->accept($buyerRecord->order_id, 10000, 'idr', $deadline, 'transfer ke bank X', $this->sellerKey(), 1100);
     }
 
-    public function test_alur_bersama_submit_accept_report_payment(): void
+    public function test_shared_flow_submit_accept_report_payment(): void
     {
         $orders = $this->app->make(OrderService::class);
 
@@ -83,7 +75,7 @@ class OrderServiceTest extends TestCase
         $this->assertSame(OrderStatus::PaymentReported->value, $sellerRecord->fresh()->status);
     }
 
-    public function test_reject_transisi_lokal_tanpa_wire_object_signed(): void
+    public function test_reject_is_a_local_transition_without_signed_wire_object(): void
     {
         $orders = $this->app->make(OrderService::class);
         $buyerRecord = $this->submitOrder($orders);
@@ -95,7 +87,7 @@ class OrderServiceTest extends TestCase
         $this->assertSame('produk-habis', $rejected->reason_code);
     }
 
-    public function test_cancel_transisi_lokal(): void
+    public function test_cancel_is_a_local_transition(): void
     {
         $orders = $this->app->make(OrderService::class);
         $record = $this->submitOrder($orders);
@@ -104,10 +96,10 @@ class OrderServiceTest extends TestCase
         $this->assertSame(OrderStatus::Cancelled->value, $cancelled->status);
     }
 
-    public function test_submit_ditolak_kalau_recipient_bukan_kontak_dikenal(): void
+    public function test_submit_is_rejected_when_recipient_is_not_a_known_contact(): void
     {
         $orders = $this->app->make(OrderService::class);
-        // endpoint_id offer ini SENGAJA beda dari yang dimock listContacts() — seller belum jadi kontak.
+        // The offer endpoint_id deliberately differs from the mocked listContacts(); the seller is not a contact yet.
         $offer = $this->publishOffer('offer-endpoint-asing', endpointId: 'endpoint-asing');
 
         $this->expectException(RuntimeException::class);
@@ -121,9 +113,7 @@ class OrderServiceTest extends TestCase
         );
     }
 
-    // --- Anti-sintetis (slice 6A): offer_hash/product_id/accepted_terms_hash SELALU dari MarketStore ---
-
-    public function test_submit_mengisi_field_dari_offer_dan_product_terverifikasi_bukan_input_manual(): void
+    public function test_submit_fills_fields_from_verified_offer_and_product_not_manual_input(): void
     {
         $orders = $this->app->make(OrderService::class);
         $offer = $this->publishOffer('offer-anti-sintetis');
@@ -145,12 +135,12 @@ class OrderServiceTest extends TestCase
         $this->assertSame($product->termsHash, $record->request_json['accepted_terms_hash']);
     }
 
-    public function test_submit_offer_id_tak_dikenal_ditolak(): void
+    public function test_submit_unknown_offer_id_is_rejected(): void
     {
         $orders = $this->app->make(OrderService::class);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/tidak ditemukan atau belum terverifikasi/');
+        $this->expectExceptionMessageMatches('/not found or not yet verified/');
         $orders->submit(
             offerId: 'offer-tak-pernah-dipublish',
             requestedTermDays: null,
@@ -161,17 +151,13 @@ class OrderServiceTest extends TestCase
         );
     }
 
-    /**
-     * Cert seller dicabut SESUDAH offer-nya terlanjur valid — gerbang beli harus
-     * ikut tertutup. Revocation cuma berlaku saat ingest akan membiarkan offer
-     * yang sudah `valid` tetap bisa dipesan selamanya.
-     */
-    public function test_submit_offer_dari_cert_yang_dicabut_belakangan_ditolak(): void
+    // Seller cert revoked AFTER its offer became valid: the buy gate must close too.
+    public function test_submit_offer_from_later_revoked_cert_is_rejected(): void
     {
         $orders = $this->app->make(OrderService::class);
         $this->publishOffer('offer-seller-dicabut');
 
-        // Kontrol positif: sebelum revoke, offer memang bisa di-resolve.
+        // Positive control: the offer resolves before revoke.
         $this->assertNotNull($this->app->make(MarketStore::class)->verifiedOfferById('offer-seller-dicabut'));
 
         $revoke = $this->certRevokeEvent('ae-revoke-seller', self::SELLER_CERT_ID, 1, null, self::ROOT_EPOCH, self::ROOT_SEEDS);
@@ -179,7 +165,7 @@ class OrderServiceTest extends TestCase
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/tidak ditemukan atau belum terverifikasi/');
+        $this->expectExceptionMessageMatches('/not found or not yet verified/');
         $orders->submit(
             offerId: 'offer-seller-dicabut',
             requestedTermDays: null,
@@ -190,9 +176,7 @@ class OrderServiceTest extends TestCase
         );
     }
 
-    // --- Penjaga kirim-ganda (OrderService::DOUBLE_SUBMIT_WINDOW_SECONDS) ---
-
-    public function test_dua_submit_beruntun_utk_offer_sama_mengembalikan_order_yang_sama(): void
+    public function test_two_consecutive_submits_for_same_offer_return_the_same_order(): void
     {
         $orders = $this->app->make(OrderService::class);
         $this->publishOffer('offer-klik-ganda');
@@ -204,14 +188,14 @@ class OrderServiceTest extends TestCase
         $this->assertSame(1, OrderRecord::query()->where('role', 'buyer')->count());
     }
 
-    /** Memesan offer yang sama dua kali itu sah — yang dijaga cuma dua klik dalam hitungan detik. */
-    public function test_submit_lagi_di_luar_jendela_menghasilkan_order_baru(): void
+    /** Ordering the same offer twice is legitimate; only two clicks within seconds are guarded. */
+    public function test_submit_again_outside_the_window_creates_a_new_order(): void
     {
         $orders = $this->app->make(OrderService::class);
         $this->publishOffer('offer-beli-lagi');
 
         $pertama = $this->submitOfferId($orders, 'offer-beli-lagi');
-        // Geser mundur ke luar jendela penjaga, seolah order pertama dibuat semenit lalu.
+        // Shift back outside the guard window, as if the first order was made a minute ago.
         $pertama->forceFill(['created_at' => now()->subSeconds(120)])->save();
 
         $kedua = $this->submitOfferId($orders, 'offer-beli-lagi');
@@ -220,9 +204,7 @@ class OrderServiceTest extends TestCase
         $this->assertSame(2, OrderRecord::query()->where('role', 'buyer')->count());
     }
 
-    // --- Hangus (jalan keluar penjual dari order accepted yang menggantung) ---
-
-    public function test_expire_sesudah_tenggat_menutup_order_dan_memberi_tahu_buyer(): void
+    public function test_expire_after_deadline_closes_order_and_notifies_buyer(): void
     {
         $orders = $this->app->make(OrderService::class);
         $sellerRecord = $this->acceptedSellerRecord($orders, 'offer-hangus', deadline: 2000);
@@ -233,50 +215,41 @@ class OrderServiceTest extends TestCase
         $this->assertSame('payment-deadline-passed', $expired->reason_code);
     }
 
-    /** Tenggat itu janji penjual sendiri — kalau boleh dibatalkan kapan saja, angkanya tak bermakna. */
-    public function test_expire_sebelum_tenggat_ditolak(): void
+    /** The deadline is the seller's own promise; if cancellable anytime it would be meaningless. */
+    public function test_expire_before_deadline_is_rejected(): void
     {
         $orders = $this->app->make(OrderService::class);
         $sellerRecord = $this->acceptedSellerRecord($orders, 'offer-belum-tenggat', deadline: 9000);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/[Tt]enggat/');
+        $this->expectExceptionMessageMatches('/deadline/i');
         $orders->expire($sellerRecord->order_id, 'payment-deadline-passed', now: 2000);
     }
 
-    public function test_expire_dari_status_selain_accepted_ditolak_state_machine(): void
+    public function test_expire_from_status_other_than_accepted_is_rejected_by_state_machine(): void
     {
         $orders = $this->app->make(OrderService::class);
         $buyerRecord = $this->submitOrder($orders, 'offer-hangus-terlalu-dini');
         $orders->ingestIncomingRequest($buyerRecord->request_json);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/tak legal/');
+        $this->expectExceptionMessageMatches('/Illegal order transition/');
         $orders->expire($buyerRecord->order_id, 'payment-deadline-passed', now: 9999);
     }
 
-    /** Buyer tak punya baris role=seller — menghanguskan order orang lain mustahil. */
-    public function test_expire_butuh_baris_seller(): void
+    /** The buyer has no role=seller row, so expiring someone else's order is impossible. */
+    public function test_expire_needs_seller_row(): void
     {
         $orders = $this->app->make(OrderService::class);
         $buyerRecord = $this->submitOrder($orders, 'offer-hangus-tanpa-seller');
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/tak ditemukan di record lokal/');
+        $this->expectExceptionMessageMatches('/not found in local records/');
         $orders->expire($buyerRecord->order_id, 'payment-deadline-passed', now: 9999);
     }
 
-    // -----------------------------------------------------------------
-    // M0 — protokol bersama harus jalan TANPA mesin penerbitan lisensi
-    // -----------------------------------------------------------------
-
-    /**
-     * Inti pemisahan M0: `OrderService` dibangun LANGSUNG (bukan lewat container,
-     * yang bisa menyembunyikan dependensi tersembunyi) dengan hanya dua kolaborator.
-     * Kalau suatu saat penerbitan lisensi merembes balik ke protokol bersama, test
-     * ini yang gagal duluan — bukan review manusia.
-     */
-    public function test_order_barang_fisik_berjalan_tanpa_satu_pun_objek_penerbitan_lisensi(): void
+    // OrderService is built DIRECTLY (not via the container) with two collaborators, so license issuance cannot leak back in unnoticed.
+    public function test_physical_goods_order_runs_without_any_license_issuance_object(): void
     {
         $orders = new OrderService(
             new OrderMessenger($this->app->make(P2pService::class)),
@@ -295,11 +268,11 @@ class OrderServiceTest extends TestCase
         $buyerRecord = $orders->reportPayment($buyerRecord->order_id, 'trx-fisik', 1150, 25000, null, $this->buyerKey(), 1200);
 
         $this->assertSame(OrderStatus::PaymentReported->value, $buyerRecord->status);
-        // Tak ada lisensi yang lahir di sepanjang alur ini.
+        // No license is born anywhere in this flow.
         $this->assertSame(0, StoredIssuerEvent::query()->count());
     }
 
-    public function test_order_barang_fisik_tak_bisa_naik_ke_approved(): void
+    public function test_physical_goods_order_cannot_reach_approved(): void
     {
         $orders = $this->app->make(OrderService::class);
 
@@ -310,7 +283,7 @@ class OrderServiceTest extends TestCase
         $buyerRecord = $orders->reportPayment($buyerRecord->order_id, 'trx-2', 1150, 25000, null, $this->buyerKey(), 1200);
         $orders->ingestPaymentReported($buyerRecord->payment_reported_json);
 
-        // Notice `order-status` dari luar pun tak bisa mendorongnya ke approved.
+        // Even an outside `order-status` notice cannot push it to approved.
         $orders->ingestStatusNotice([
             'order_id' => $buyerRecord->order_id,
             'status' => OrderStatus::Approved->value,
@@ -320,12 +293,12 @@ class OrderServiceTest extends TestCase
         $this->assertSame(OrderStatus::PaymentReported->value, $buyerRecord->fresh()->status);
     }
 
-    public function test_order_lama_tanpa_kolom_vertical_dibaca_sebagai_lisensi(): void
+    public function test_old_order_without_vertical_column_reads_as_license(): void
     {
         $orders = $this->app->make(OrderService::class);
         $record = $this->submitOrder($orders, 'offer-lama');
 
-        // Baris peninggalan sebelum kolom `vertical` ada.
+        // Legacy row from before the `vertical` column existed.
         OrderRecord::query()->where('order_id', $record->order_id)->update(['vertical' => '']);
 
         $orders->ingestIncomingRequest($record->request_json);

@@ -1,13 +1,13 @@
-<!--
-  ReportPaymentDialog — dialog body (ctx.ui.dialog) buyer melapor transfer manual
-  sudah dilakukan (POST app/Plugins/DMarket .../report-payment → OrderService::reportPayment).
--->
+<!-- Dialog body where the buyer reports a manual transfer (POST .../report-payment -> OrderService::reportPayment). -->
 <script>
     import { Button, Input, Field } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
 
     export let order;
     export let store;
     export let close;
+
+    const t = scopedT('dmarket');
 
     let transferReference = '';
     let amountClaimed = order?.accepted_json?.amount_minor ?? '';
@@ -28,24 +28,24 @@
 </script>
 
 <div class="dm-pay">
-    <p class="dm-pay-title">Lapor Pembayaran — {order.order_id}</p>
+    <p class="dm-pay-title">{$t('pay.title', { orderId: order.order_id })}</p>
 
-    <Field label="Referensi transfer" hint="nomor referensi/keterangan transfer bank" forId="dm-pay-ref">
+    <Field label={$t('pay.refLabel')} hint={$t('pay.refHint')} forId="dm-pay-ref">
         <Input id="dm-pay-ref" bind:value={transferReference} placeholder="TRX-2026-0001" />
     </Field>
 
-    <Field label="Jumlah ditransfer" forId="dm-pay-amount">
+    <Field label={$t('pay.amountLabel')} forId="dm-pay-amount">
         <Input id="dm-pay-amount" type="number" bind:value={amountClaimed} />
     </Field>
 
-    <Field label="Passphrase key buyer" hint="min. 14 karakter / 5 kata diceware" forId="dm-pay-passphrase">
+    <Field label={$t('pay.passphraseLabel')} hint={$t('pay.passphraseHint')} forId="dm-pay-passphrase">
         <Input id="dm-pay-passphrase" type="password" bind:value={passphrase} placeholder="••••••••••••••" />
     </Field>
 
     <div class="dm-pay-actions">
-        <Button type="button" on:click={() => close(false)}>Batal</Button>
+        <Button type="button" on:click={() => close(false)}>{$t('pay.cancel')}</Button>
         <Button type="submit" variant="primary" loading={submitting} disabled={!transferReference.trim() || !amountClaimed || !passphrase.trim()} on:click={submit}>
-            Lapor
+            {$t('pay.submit')}
         </Button>
     </div>
 </div>

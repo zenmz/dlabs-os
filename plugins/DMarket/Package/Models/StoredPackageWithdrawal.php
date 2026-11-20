@@ -5,7 +5,6 @@ namespace App\Plugins\DMarket\Package\Models;
 use App\Plugins\DMarket\Package\PackageWithdrawal;
 use Illuminate\Database\Eloquent\Model;
 
-/** Baris = satu `PackageWithdrawal` tervalidasi/quarantined, content-addressed. */
 class StoredPackageWithdrawal extends Model
 {
     public const string VERIFY_VALID = 'valid';

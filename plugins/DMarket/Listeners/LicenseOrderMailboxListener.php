@@ -11,18 +11,7 @@ use App\Plugins\DMarket\Order\OrderService;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
-/**
- * Sisi terima order LISENSI via mailbox: filter SSE `type=mailbox &&
- * app=dmarket-order`, decode payload, dispatch ke `ingest*()` berdasar
- * `msg_type`. Payload rusak/order tak dikenal di-log & lanjut (TIDAK melempar
- * keluar) — satu frame rusak tak boleh menjatuhkan koneksi SSE `p2p:listen`
- * (mailbox at-least-once, peer bisa kirim ulang).
- *
- * `order-approved` ditangani `LicenseOrderInbox` karena isinya
- * `license_id`/`license_event_hash` — hanya bermakna di vertikal lisensi.
- * Vertikal barang berbagi app mailbox yang sama tapi punya listener sendiri di
- * paket `DMarketGoods`.
- */
+/** Receives license-order mailbox frames (app=dmarket-order) and dispatches by msg_type; a bad frame is logged, never thrown. */
 class LicenseOrderMailboxListener
 {
     public function __construct(
@@ -48,9 +37,7 @@ class LicenseOrderMailboxListener
 
         $handler = $this->handlers()[$frame['msg_type'] ?? ''] ?? null;
 
-        // Frame vertikal barang berbagi app mailbox ini dan ditangani paket
-        // DMarketGoods. Berhenti di sini — kalau ikut dikabarkan, satu pesan
-        // barang membuat layar disegarkan dua kali.
+        // goods-vertical frames share this mailbox app and are handled by DMarketGoods; stopping here avoids a double screen refresh
         if ($handler === null) {
             return;
         }
@@ -58,11 +45,10 @@ class LicenseOrderMailboxListener
         try {
             $handler($decoded);
 
-            // Sesudah frame benar-benar terproses (bukan sebelum, bukan saat
-            // gagal): kabari layar bahwa daftarnya kemungkinan sudah basi.
+            // after the frame is processed: tell the screen its list may be stale
             OrderInboxChanged::dispatch((string) $frame['msg_type']);
         } catch (Throwable $e) {
-            Log::warning('LicenseOrderMailboxListener: gagal proses frame order lisensi', [
+            Log::warning('LicenseOrderMailboxListener: failed to process license order frame', [
                 'msg_type' => $frame['msg_type'] ?? null,
                 'id' => $frame['id'] ?? null,
                 'error' => $e->getMessage(),
@@ -82,19 +68,7 @@ class LicenseOrderMailboxListener
         ];
     }
 
-    /**
-     * Order approved: lisensinya diproses seperti biasa, lalu byte artifact-nya
-     * DIANTREKAN untuk ditarik.
-     *
-     * Byte sengaja tidak ditarik di sini: listener ini hidup di dalam koneksi SSE
-     * `p2p:listen`, dan satu tarikan blob bisa menahan seluruh aliran mailbox
-     * selama puluhan detik. Pola metadata-dulu-byte-menyusul ini persis
-     * `MailboxMessageFoldListener`.
-     *
-     * Kalau lisensinya sendiri gagal diproses, tak ada yang diantrekan — tanpa
-     * order approved yang tercatat, job hanya akan menemukan record yang statusnya
-     * belum berubah dan berakhir sia-sia.
-     */
+    /** Order approved: process the license, then QUEUE the artifact fetch since a blob pull could stall the SSE stream for tens of seconds. */
     private function onApproved(array $decoded): void
     {
         $this->licenseOrders->ingestApproved($decoded);

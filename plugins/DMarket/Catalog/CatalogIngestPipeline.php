@@ -10,25 +10,8 @@ use App\Plugins\DMarket\Catalog\Models\StoredProductDefinition;
 use App\Plugins\DMarket\Catalog\Models\StoredVendorOffer;
 
 /**
- * Ingest MarketStore (32-market-catalog-and-discovery.md) — verifikasi via
- * `CatalogVerifier` SEBELUM persist, pola sama `AuthorityIngestPipeline`.
- * Cert/root-policy belum tiba → QUARANTINE ("belum terverifikasi", bukan
- * ditolak — buyer bisa catch-up nanti). Signature/scope/expired invalid →
- * DITOLAK PERMANEN, tidak dipersist sama sekali (pola `LicenseIngestPipeline`
- * utk kondisi yang tak akan pernah "sembuh" oleh catch-up).
- *
- * CATATAN DESAIN (keputusan sesi ini, bukan literal dari plan):
- * `SignerEndpointBinding` di slice 6A ini TIDAK punya forest replikasi
- * sendiri (beda dari cert/governance event yang lewat AuthorityIngestPipeline)
- * — offer envelope (`CatalogWireCodec::encodeOffer()`) membungkus binding
- * LENGKAP menempel pada offer saat publish, dan `ingestOffer()` menerima
- * binding sebagai parameter alih-alih resolve dari store terpisah. Alasan:
- * plan literal cuma menyebut 2 model baru (StoredProductDefinition +
- * StoredVendorOffer) — menambah forest ketiga utk binding akan melanggar
- * itu tanpa manfaat jelas di MVP (satu seller = operational admin, satu
- * binding per offer). Upgrade ke replikasi independen (§22) tetap mungkin
- * nanti tanpa mengubah kontrak publik verifier (ia cuma butuh objek binding
- * yang VALID, tak peduli dari mana asalnya).
+ * Verifies via `CatalogVerifier` before persisting: missing certs/root policy quarantine, invalid objects are rejected for good.
+ * The offer envelope carries the full `SignerEndpointBinding` (no replication forest of its own), so `ingestOffer()` takes it as a parameter.
  */
 final class CatalogIngestPipeline
 {
@@ -37,10 +20,10 @@ final class CatalogIngestPipeline
     public function ingestProduct(ProductDefinition $product, int $now): IngestResult
     {
         if ($product->networkId !== DomainSeparation::NETWORK_ID) {
-            return IngestResult::invalid('network_id tidak dikenal');
+            return IngestResult::invalid('unknown network_id');
         }
         if ($product->schemaVersion !== DomainSeparation::SCHEMA_VERSION) {
-            return IngestResult::invalid('schema_version tidak dikenal');
+            return IngestResult::invalid('unknown schema_version');
         }
 
         $contentHash = $product->contentHash();
@@ -57,7 +40,7 @@ final class CatalogIngestPipeline
         }
 
         if (! $result->valid) {
-            return IngestResult::invalid($result->reason ?? 'ProductDefinition ditolak verifier.');
+            return IngestResult::invalid($result->reason ?? 'ProductDefinition rejected by verifier.');
         }
 
         StoredProductDefinition::fromProductDefinition($product, StoredProductDefinition::VERIFY_VALID)->save();
@@ -68,10 +51,10 @@ final class CatalogIngestPipeline
     public function ingestOffer(VendorOffer $offer, SignerEndpointBinding $binding, int $now): IngestResult
     {
         if ($offer->networkId !== DomainSeparation::NETWORK_ID) {
-            return IngestResult::invalid('network_id tidak dikenal');
+            return IngestResult::invalid('unknown network_id');
         }
         if ($offer->schemaVersion !== DomainSeparation::SCHEMA_VERSION) {
-            return IngestResult::invalid('schema_version tidak dikenal');
+            return IngestResult::invalid('unknown schema_version');
         }
 
         $contentHash = $offer->offerHash();
@@ -101,7 +84,7 @@ final class CatalogIngestPipeline
         }
 
         if (! $result->valid) {
-            return IngestResult::invalid($result->reason ?? 'VendorOffer ditolak verifier.');
+            return IngestResult::invalid($result->reason ?? 'VendorOffer rejected by verifier.');
         }
 
         StoredVendorOffer::fromVendorOffer($offer, $binding, StoredVendorOffer::VERIFY_VALID)->save();
@@ -110,8 +93,7 @@ final class CatalogIngestPipeline
     }
 
     /**
-     * Reprocess baris quarantined (cert/root-policy/product yang dinanti sudah tiba) —
-     * ULANGI sampai tak ada progres lagi, pola sama `LicenseStore::reprocessQuarantine()`.
+     * Repeats until no progress.
      *
      * @return IngestResult[]
      */
@@ -144,15 +126,9 @@ final class CatalogIngestPipeline
     }
 
     /**
-     * Sapu artefak katalog milik cert yang baru dicabut — dipanggil
-     * `App\Plugins\DMarket\Listeners\PurgeRevokedCertArtifacts` saat AuthorityEvent
-     * `cert-revoke` tersimpan valid.
+     * Regardless of `verify_status`: quarantined rows of a revoked cert never heal.
      *
-     * Tanpa memandang `verify_status`: baris quarantined dari cert itu pun
-     * tak akan pernah "sembuh" (verifier menolak cert revoked secara permanen),
-     * jadi menyisakannya cuma menumpuk sampah yang direprocess selamanya.
-     *
-     * @return int jumlah baris terhapus (produk + offer)
+     * @return int rows deleted (products + offers)
      */
     public function purgeRevokedCert(string $certId): int
     {

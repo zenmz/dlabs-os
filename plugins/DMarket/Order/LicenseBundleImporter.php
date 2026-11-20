@@ -15,13 +15,7 @@ use App\Licensing\Store\Models\EntitlementCacheRecord;
 use App\Plugins\DMarket\Order\Models\LicenseBundleVaultRecord;
 use RuntimeException;
 
-/**
- * Verifikasi `LicenseBundle` 100% OFFLINE (TANPA `P2pService` sama sekali —
- * constructor ini SENGAJA tak inject-nya) — reuse `LicenseIngestPipeline`/
- * `AuthorityIngestPipeline` (core) lokal per event berurut, BUKAN
- * reimplementasi verifikasi manual, supaya konsisten dgn prinsip "semua
- * node verifikasi identik" (G4).
- */
+/** Verifies a `LicenseBundle` fully offline (no `P2pService`) by replaying events through the core ingest pipelines. */
 final class LicenseBundleImporter
 {
     public function __construct(
@@ -32,8 +26,7 @@ final class LicenseBundleImporter
 
     public function import(LicenseBundle $bundle, int $now): Entitlement
     {
-        // Governance dulu (cert-issue dkk) — CertResolver lokal butuh ini SEBELUM
-        // bisa memverifikasi IssuerEvent apa pun di bundle.
+        // governance first: the local CertResolver needs it before any IssuerEvent can verify
         foreach ($bundle->relevantGovernanceEvents as $event) {
             $this->ingestAuthority($event);
         }
@@ -47,10 +40,10 @@ final class LicenseBundleImporter
         foreach ($events as $event) {
             $result = $this->issuerPipeline->ingest($event);
             if ($result->outcome === IngestOutcome::Invalid) {
-                throw new RuntimeException("LicenseBundle import gagal: IssuerEvent {$event->eventHash()} invalid — {$result->reason}");
+                throw new RuntimeException("LicenseBundle import failed: IssuerEvent {$event->eventHash()} invalid — {$result->reason}");
             }
             if ($result->outcome === IngestOutcome::Quarantined) {
-                throw new RuntimeException("LicenseBundle import gagal: IssuerEvent {$event->eventHash()} quarantined (bundle tak self-contained) — {$result->reason}");
+                throw new RuntimeException("LicenseBundle import failed: IssuerEvent {$event->eventHash()} quarantined (bundle is not self-contained) — {$result->reason}");
             }
         }
 
@@ -73,10 +66,10 @@ final class LicenseBundleImporter
     {
         $result = $this->authorityPipeline->ingest($event);
         if ($result->outcome === IngestOutcome::Invalid) {
-            throw new RuntimeException("LicenseBundle import gagal: AuthorityEvent {$event->eventHash()} invalid — {$result->reason}");
+            throw new RuntimeException("LicenseBundle import failed: AuthorityEvent {$event->eventHash()} invalid — {$result->reason}");
         }
         if ($result->outcome === IngestOutcome::Quarantined) {
-            throw new RuntimeException("LicenseBundle import gagal: AuthorityEvent {$event->eventHash()} quarantined — {$result->reason}");
+            throw new RuntimeException("LicenseBundle import failed: AuthorityEvent {$event->eventHash()} quarantined — {$result->reason}");
         }
     }
 

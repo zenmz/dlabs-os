@@ -1,55 +1,50 @@
-<!--
-  MyOrders — order pembelian dlabsos-core milik buyer ini. State machine
-  penuh dari OrderService (35-order-protocol.md): submitted → accepted →
-  (report-payment) → payment_reported → approved/delivered, atau
-  rejected/cancelled/expired.
--->
+<!-- Buyer's orders with the full OrderService state machine: submitted -> accepted -> payment_reported -> approved/delivered, or rejected/cancelled/expired. -->
 <script>
     import { Toolbar, Select, Button, DataGrid, StatusText, EmptyState } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
     import { statusState, statusLabel } from '../../lib/status.js';
     import ReportPaymentDialog from './ReportPaymentDialog.svelte';
 
     const { ctx, store } = useDmarket();
+    const t = scopedT('dmarket');
 
     let statusFilter = $state('all');
 
-    // Runes $derived: baca getter store.orders ($state) supaya update setelah
-    // loadOrders() ikut render (legacy $: tak melacak getter runes store — lihat
-    // memory feedback_svelte5-legacy-mode-reactivity).
+    // $derived so updates after loadOrders() render; legacy `$:` does not track the store's rune getters
     const list = $derived(statusFilter === 'all' ? store.orders : store.orders.filter((o) => o.status === statusFilter));
 
-    const COLUMNS = [
-        { key: 'order_id', label: 'ORDER' },
-        { key: 'status', label: 'STATUS', sortable: true },
+    const COLUMNS = $derived([
+        { key: 'order_id', label: $t('orders.colOrder') },
+        { key: 'status', label: $t('orders.colStatus'), sortable: true },
         { key: 'action', label: '' },
-    ];
+    ]);
 
     function refresh() {
         store.loadOrders();
     }
 
     function openReportPayment(order) {
-        ctx.ui.dialog({ title: 'Lapor Pembayaran', component: ReportPaymentDialog, props: { order, store } });
+        ctx.ui.dialog({ title: $t('orders.reportPaymentTitle'), component: ReportPaymentDialog, props: { order, store } });
     }
 
     async function cancel(order) {
         const ok = await ctx.ui.confirm({
-            message: `Batalkan order ${order.order_id}?`,
-            confirmLabel: 'Batalkan',
+            message: $t('orders.cancelConfirm', { orderId: order.order_id }),
+            confirmLabel: $t('orders.cancelLabel'),
         });
         if (ok) store.cancelOrder(order.order_id);
     }
 </script>
 
 <div class="dm-orders-page">
-    <h2 class="dm-orders-title">✉ Pesanan Saya</h2>
+    <h2 class="dm-orders-title">{$t('orders.title')}</h2>
 
     <Toolbar>
         <Select
             bind:value={statusFilter}
             options={[
-                { value: 'all', label: 'Semua' },
+                { value: 'all', label: $t('orders.all') },
                 { value: 'submitted', label: 'Submitted' },
                 { value: 'accepted', label: 'Accepted' },
                 { value: 'payment_reported', label: 'PaymentReported' },
@@ -63,7 +58,7 @@
     </Toolbar>
 
     {#if list.length === 0}
-        <EmptyState icon="mailbox" title="Belum ada order" description="Order yang kamu ajukan dari halaman produk muncul di sini." />
+        <EmptyState icon="mailbox" title={$t('orders.emptyTitle')} description={$t('orders.emptyDesc')} />
     {:else}
         <div class="dm-orders-grid-wrap">
             <DataGrid columns={COLUMNS} rows={list}>
@@ -72,9 +67,9 @@
                         <StatusText state={statusState('order', row.status)} text={statusLabel('order', row.status)} />
                     {:else if column.key === 'action'}
                         {#if row.status === 'accepted'}
-                            <Button variant="secondary" size="sm" on:click={() => openReportPayment(row)}>Lapor Bayar</Button>
+                            <Button variant="secondary" size="sm" on:click={() => openReportPayment(row)}>{$t('orders.reportPay')}</Button>
                         {:else if row.status === 'submitted'}
-                            <Button variant="ghost" size="sm" on:click={() => cancel(row)}>Batalkan</Button>
+                            <Button variant="ghost" size="sm" on:click={() => cancel(row)}>{$t('orders.cancelLabel')}</Button>
                         {/if}
                     {:else}
                         {row[column.key]}

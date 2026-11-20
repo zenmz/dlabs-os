@@ -17,16 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * Revocation berlaku SESUDAH artefak terlanjur valid, bukan cuma saat ingest.
- *
- * `CatalogVerifier` menolak cert ter-revoke saat verifikasi, tapi baris yang
- * sudah `verify_status=valid` tak otomatis dinilai ulang — tanpa lapis
- * tambahan, offer dari cert yang dicabut BELAKANGAN tetap tampil di
- * storefront dan tetap bisa dipesan. Dua lapis yang diuji di sini:
- *   1. sapu-bersih saat `cert-revoke` tersimpan (CertRevoked → PurgeRevokedCertArtifacts)
- *   2. gerbang baca di `MarketStore` (jaga-jaga kalau ada jalur revoke yang luput dari sapu)
- */
+/** Revocation must apply after an artifact is already valid: a sweep on `cert-revoke` plus a read gate in `MarketStore`. */
 class CatalogRevocationSweepTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -70,7 +61,7 @@ class CatalogRevocationSweepTest extends TestCase
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
     }
 
-    /** Product + offer valid dari `publisher-1`/`seller-1`; kembalikan [product, offer]. */
+    /** Valid product + offer from `publisher-1`/`seller-1`; returns [product, offer]. */
     private function seedKatalogValid(): array
     {
         $this->ingestCert('publisher-1', 10);
@@ -84,30 +75,30 @@ class CatalogRevocationSweepTest extends TestCase
         $result = $this->pipeline->ingestOffer($offer, $binding, now: 1500);
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
 
-        // Kontrol positif: sebelum revoke, offer & product memang terlihat.
+        // Positive control: before revoke, offer & product are visible.
         $this->assertNotNull($this->store->verifiedOfferById('offer-1'));
         $this->assertCount(1, $this->store->verifiedProducts());
 
         return [$product, $offer];
     }
 
-    public function test_revoke_cert_seller_menghapus_offer_yang_sudah_valid(): void
+    public function test_revoking_seller_cert_removes_already_valid_offer(): void
     {
         [, $offer] = $this->seedKatalogValid();
 
         $this->revoke('seller-1');
 
-        $this->assertNull(StoredVendorOffer::find($offer->offerHash()), 'baris offer harus tersapu, bukan sekadar tersembunyi');
+        $this->assertNull(StoredVendorOffer::find($offer->offerHash()), 'the offer row must be swept, not merely hidden');
         $this->assertNull($this->store->verifiedOfferById('offer-1'));
         $this->assertNull($this->store->verifiedOfferByHash($offer->offerHash()));
         $this->assertSame([], $this->store->offersForProduct('dlabsos-core', now: 1500));
         $this->assertSame(0, $this->store->statusSummary()['offers_valid']);
 
-        // Produk publisher lain tak ikut terseret.
+        // Another publisher's product is unaffected.
         $this->assertCount(1, $this->store->verifiedProducts());
     }
 
-    public function test_revoke_cert_publisher_menghapus_product_yang_sudah_valid(): void
+    public function test_revoking_publisher_cert_removes_already_valid_product(): void
     {
         [$product] = $this->seedKatalogValid();
 
@@ -119,12 +110,12 @@ class CatalogRevocationSweepTest extends TestCase
         $this->assertSame(0, $this->store->statusSummary()['products_valid']);
     }
 
-    /** Baris quarantined dari cert yang dicabut ikut disapu — ia tak akan pernah sembuh. */
-    public function test_revoke_menyapu_juga_baris_quarantined_dari_cert_itu(): void
+    /** Quarantined rows of a revoked cert are swept too; they can never heal. */
+    public function test_revoke_also_sweeps_quarantined_rows_of_that_cert(): void
     {
         $this->ingestCert('seller-1', 20);
 
-        // Offer tiba sebelum product-nya ada → quarantined.
+        // Offer arrives before its product -> quarantined.
         $binding = $this->signerEndpointBinding('binding-1', 'seller-1', 20, 21, str_repeat('ee', 32));
         $offer = $this->vendorOffer('offer-1', 'seller-1', 20, $binding, 'dlabsos-core');
         $this->assertSame(IngestOutcome::Quarantined, $this->pipeline->ingestOffer($offer, $binding, now: 1500)->outcome);
@@ -134,11 +125,8 @@ class CatalogRevocationSweepTest extends TestCase
         $this->assertNull(StoredVendorOffer::find($offer->offerHash()));
     }
 
-    /**
-     * Lapis kedua: baris valid yang muncul TANPA lewat sapu (mensimulasikan jalur
-     * revoke yang belum terpikir) tetap tak boleh keluar dari `verified*()`.
-     */
-    public function test_gerbang_baca_menyaring_cert_revoked_walau_baris_lolos_sapu(): void
+    /** Second layer: a valid row that bypassed the sweep must still not leave `verified*()`. */
+    public function test_read_gate_filters_revoked_cert_even_if_row_escaped_sweep(): void
     {
         [$product, $offer] = $this->seedKatalogValid();
         $productRow = StoredProductDefinition::find($product->contentHash())->toArray();
@@ -147,7 +135,7 @@ class CatalogRevocationSweepTest extends TestCase
         $this->revoke('seller-1');
         $this->revoke('publisher-1');
 
-        // Sisipkan ulang baris valid persis seperti sebelum sapu.
+        // Reinsert the valid row exactly as before the sweep.
         StoredProductDefinition::query()->create($productRow);
         StoredVendorOffer::query()->create($offerRow);
         $this->assertSame(StoredVendorOffer::VERIFY_VALID, StoredVendorOffer::find($offer->offerHash())->verify_status);
@@ -161,8 +149,8 @@ class CatalogRevocationSweepTest extends TestCase
         $this->assertSame(0, $this->store->statusSummary()['products_valid']);
     }
 
-    /** Cert lain tak boleh ikut kena — sapu harus per-cert_id, bukan borongan. */
-    public function test_cert_lain_tidak_ikut_tersapu(): void
+    /** Other certs must not be hit: the sweep is per cert_id. */
+    public function test_other_certs_are_not_swept(): void
     {
         $this->seedKatalogValid();
         $this->ingestCert('seller-2', 30);

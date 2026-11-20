@@ -6,18 +6,7 @@ use App\Licensing\Cert\SignerEndpointBinding;
 use App\Plugins\DMarket\Catalog\VendorOffer;
 use Illuminate\Database\Eloquent\Model;
 
-/**
- * Baris = satu `VendorOffer` (App\Plugins\DMarket\Catalog\VendorOffer) tervalidasi
- * atau quarantined — content-addressed via `content_hash` (`offerHash()`).
- * `signer_endpoint_binding_json` menyimpan `SignerEndpointBinding` LENGKAP
- * yang datang MENEMPEL pada offer ini (lihat catatan desain
- * di `CatalogIngestPipeline` — binding belum punya forest replikasi sendiri
- * di slice 6A, jadi disimpan bersama offer alih-alih tabel terpisah).
- *
- * `verify_status` (valid|quarantined) TERPISAH dari kolom `status` sinyal
- * bisnis ProductDefinition — offer sendiri tak punya status bisnis, cuma
- * valid-window (`valid_from`/`valid_until`).
- */
+/** Embeds the full `SignerEndpointBinding` that arrived with the offer; `verify_status` is separate from the business status. */
 class StoredVendorOffer extends Model
 {
     public const string VERIFY_VALID = 'valid';

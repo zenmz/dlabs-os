@@ -17,7 +17,7 @@ export function createApi(apiBase) {
         install: async (file) => {
             const formData = new FormData();
             formData.append('package', file);
-            // Jangan set Content-Type — biar browser isi boundary multipart.
+            // no Content-Type: the browser fills in the multipart boundary
             const res = await fetch(`${apiBase}/install`, { method: 'POST', headers: { Accept: 'application/json' }, body: formData });
             const data = await res.json().catch(() => null);
             if (!res.ok) {

@@ -5,12 +5,12 @@ namespace App\Plugins\DMarket\Console\Commands;
 use App\Commerce\Order\Models\OrderRecord;
 use Illuminate\Console\Command;
 
-/** `order:status` — baca record order lokal (buyer ATAU seller, tergantung dipanggil di mesin mana). */
+/** `order:status` — read the local order record (buyer or seller, depending on the machine). */
 class OrderStatusCommand extends Command
 {
-    protected $signature = 'order:status {order-id} {--role= : buyer|seller, kosongkan utk ambil row mana pun cocok}';
+    protected $signature = 'order:status {order-id} {--role= : buyer|seller, leave empty to take any matching row}';
 
-    protected $description = 'Baca status order lokal';
+    protected $description = 'Read local order status';
 
     public function handle(): int
     {
@@ -21,7 +21,7 @@ class OrderStatusCommand extends Command
         $record = $query->first();
 
         if ($record === null) {
-            $this->error("Order {$this->argument('order-id')} tak ditemukan di record lokal.");
+            $this->error("Order {$this->argument('order-id')} not found in local records.");
 
             return self::FAILURE;
         }

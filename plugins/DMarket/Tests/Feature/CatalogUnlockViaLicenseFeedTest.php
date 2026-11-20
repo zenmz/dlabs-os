@@ -21,18 +21,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * offer/product katalog yang di-QUARANTINE karena
- * cert seller/publisher-nya belum tiba HANYA ter-unlock kalau event KATALOG
- * lain kebetulan tiba (memicu `CatalogFeedIngestListener`) atau operator
- * `catalog:catch-up` manual. Kalau cert governance tiba lewat feed LISENSI
- * live (`LicenseFeedIngestListener`, topic terpisah), quarantine katalog tak
- * pernah di-reprocess → offer nyangkut selamanya.
- *
- * Test ini LEWAT `LicenseFeedIngestListener` (bukan `CatalogIngestPipeline`
- * langsung seperti `CatalogIngestPipelineTest`) — membuktikan lintas-feed
- * unlock yang jadi inti bug.
- */
+/** A cert arriving on the live LICENSE feed must reprocess the catalog quarantine; goes through `LicenseFeedIngestListener`, not the pipeline directly. */
 class CatalogUnlockViaLicenseFeedTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -43,7 +32,7 @@ class CatalogUnlockViaLicenseFeedTest extends TestCase
 
     private const array ROOT_SEEDS = [1, 2, 3];
 
-    /** Jauh melampaui `time()` nyata — listener reprocess pakai `time()` (cert/offer wajib masih berlaku). */
+    // Far beyond the real time(): the reprocess listener uses time().
     private const int FAR_FUTURE = 99999999999;
 
     protected function setUp(): void
@@ -55,7 +44,7 @@ class CatalogUnlockViaLicenseFeedTest extends TestCase
         $this->app->singleton(RootPolicyResolver::class, fn () => new StaticRootPolicyResolver([self::ROOT_EPOCH => $policy]));
     }
 
-    /** cert-issue AuthorityEvent utk cert dgn not_after jauh di depan (belum di-ingest — dikirim lewat feed). */
+    /** cert-issue AuthorityEvent for a cert with far-future not_after (not yet ingested; sent via the feed). */
     private function certIssueFeedEvent(string $certId, int $holderSeed): AuthorityEvent
     {
         $capabilities = [Capability::CatalogPublish->value];
@@ -84,11 +73,11 @@ class CatalogUnlockViaLicenseFeedTest extends TestCase
         ];
     }
 
-    public function test_cert_via_feed_lisensi_membuka_quarantine_katalog(): void
+    public function test_cert_via_license_feed_unlocks_catalog_quarantine(): void
     {
         $now = time();
 
-        // Product + offer masuk MarketStore saat cert seller BELUM ada -> QUARANTINE.
+        // Product + offer enter the MarketStore before the seller cert exists -> QUARANTINE.
         $binding = $this->signerEndpointBinding('binding-1', 'seller-1', 20, 'endpoint-opaque', str_repeat('ee', 32), notAfter: self::FAR_FUTURE);
         $product = $this->productDefinition('dlabsos-core', 'seller-1', 20);
         $offer = $this->vendorOffer('offer-1', 'seller-1', 20, $binding, 'dlabsos-core', validUntil: self::FAR_FUTURE);
@@ -100,13 +89,13 @@ class CatalogUnlockViaLicenseFeedTest extends TestCase
         $this->assertSame(StoredProductDefinition::VERIFY_QUARANTINED, StoredProductDefinition::find($product->contentHash())->verify_status);
         $this->assertSame(StoredVendorOffer::VERIFY_QUARANTINED, StoredVendorOffer::find($offer->offerHash())->verify_status);
 
-        // Cert seller tiba lewat feed LISENSI (bukan feed katalog) -> LicenseFeedIngestListener.
+        // The seller cert arrives on the LICENSE feed (not catalog) -> LicenseFeedIngestListener.
         $certEvent = $this->certIssueFeedEvent('seller-1', 20);
         $frame = $this->licenseFeedFrame(WireCodec::encodeAuthorityEvent($certEvent));
 
         $this->app->make(LicenseFeedIngestListener::class)->handle(new P2pInboundEvent($frame));
 
-        // Quarantine katalog ikut ter-reprocess -> product & offer jadi valid.
+        // The catalog quarantine is reprocessed -> product & offer become valid.
         $this->assertSame(StoredProductDefinition::VERIFY_VALID, StoredProductDefinition::find($product->contentHash())->verify_status);
         $this->assertSame(StoredVendorOffer::VERIFY_VALID, StoredVendorOffer::find($offer->offerHash())->verify_status);
     }

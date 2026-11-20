@@ -5,7 +5,7 @@ namespace App\Plugins\DMarket\Order;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/** Wire object #4 order protocol — seller menyatakan order disetujui + link ke IssuerEvent yang sudah diterbitkan. LicenseBundle dikirim TERPISAH (pesan berikutnya, reuse LicenseBundleMailboxSender Fase 4). */
+/** Wire object #4: seller approves and links the issued IssuerEvent; the LicenseBundle is sent as a separate message. */
 final readonly class OrderApproved extends SignedStruct
 {
     public function __construct(

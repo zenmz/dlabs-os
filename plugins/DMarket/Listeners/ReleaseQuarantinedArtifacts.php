@@ -6,15 +6,7 @@ use App\Events\AuthorityEventStored;
 use App\Plugins\DMarket\Catalog\CatalogIngestPipeline;
 use App\Plugins\DMarket\Package\PackageIngestPipeline;
 
-/**
- * Cert governance yang baru tiba bisa MEMBUKA gembok offer/product katalog dan
- * release package yang sedang menunggu `cert:...`.
- *
- * Feed katalog dan feed lisensi jalan di topic terpisah, jadi cert yang datang
- * lewat feed LISENSI tidak pernah menyentuh `CatalogFeedIngestListener` — tanpa
- * jembatan ini, offer bisa nyangkut quarantine sampai ada event katalog lain
- * tiba atau catch-up dijalankan manual.
- */
+/** A cert arriving via the license feed never touches CatalogFeedIngestListener, so this bridge releases quarantined offers/releases waiting on it. */
 class ReleaseQuarantinedArtifacts
 {
     public function __construct(

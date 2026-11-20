@@ -27,11 +27,7 @@ use Mockery;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * `catalog:catch-up` (bug WS4 #2 — mirror `LicenseCatchUpCommand`, sebelumnya
- * tak ada sama sekali) — subscribe topic gossip lalu tarik inventory feed
- * kernel, ingest lewat pipeline yang sama dgn `CatalogFeedIngestListener`.
- */
+/** `catalog:catch-up`: subscribe the gossip topic, pull the kernel feed inventory, ingest through the same pipeline as `CatalogFeedIngestListener`. */
 class CatalogCatchUpCommandTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -51,7 +47,7 @@ class CatalogCatchUpCommandTest extends TestCase
         $this->app->singleton(RootPolicyResolver::class, fn () => new StaticRootPolicyResolver([self::ROOT_EPOCH => $policy]));
     }
 
-    /** notAfter jauh di depan -- CatalogVerifier cek cert->isValidAt(time() nyata), pola sama CatalogFeedIngestListenerTest. */
+    // notAfter far ahead: CatalogVerifier checks cert->isValidAt() against the real time().
     private function ingestSellerCert(string $certId, int $holderSeed): void
     {
         $capabilities = [Capability::CatalogPublish->value];
@@ -68,11 +64,7 @@ class CatalogCatchUpCommandTest extends TestCase
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
     }
 
-    /**
-     * notAfter jauh di depan — command memakai `time()` NYATA, sementara fixture
-     * bersama `releaseSignerCert()` berhenti berlaku 2001 (dipakai test yang
-     * menyuntik `$now` sendiri). Pola sama `ingestSellerCert()` di atas.
-     */
+    // notAfter far ahead: the command uses the real time(), unlike the shared releaseSignerCert() (expired 2001).
     private function ingestReleaseSignerCert(string $certId, int $holderSeed): void
     {
         $holderPubkey = $this->keypair($holderSeed)['public_hex'];
@@ -88,7 +80,7 @@ class CatalogCatchUpCommandTest extends TestCase
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
     }
 
-    public function test_catch_up_subscribe_dgn_members_dari_kontak_dikenal_lalu_ingest_product_dan_offer(): void
+    public function test_catch_up_subscribes_with_members_from_known_contacts_then_ingests_product_and_offer(): void
     {
         $this->ingestSellerCert('seller-1', 20);
         $product = $this->productDefinition('dlabsos-core', 'seller-1', 20);
@@ -102,9 +94,7 @@ class CatalogCatchUpCommandTest extends TestCase
             ['endpoint_id' => 'kontak-a', 'nickname' => 'A'],
             ['endpoint_id' => 'kontak-b', 'nickname' => 'B'],
         ]);
-        // Bug WS4: subscribe TANPA members bikin node jadi "pulau" permanen (topic
-        // sudah di-subscribe = bootstrap panggilan berikutnya diabaikan daemon) —
-        // members WAJIB diisi dari kontak dikenal kalau --peer tak diisi.
+        // Subscribing without members leaves the node an island (daemon ignores later bootstraps), so members come from known contacts.
         $p2p->shouldReceive('feedSubscribe')->once()->with($feedId, ['kontak-a', 'kontak-b'])->andReturn(['ok' => true]);
         $p2p->shouldReceive('feedInventory')->once()->with($feedId)->andReturn([
             ['event_id' => 'evt-product'],
@@ -120,12 +110,12 @@ class CatalogCatchUpCommandTest extends TestCase
         $this->assertSame(StoredVendorOffer::VERIFY_VALID, StoredVendorOffer::find($offer->offerHash())->verify_status);
     }
 
-    public function test_catch_up_peer_eksplisit_menang_atas_kontak_dikenal(): void
+    public function test_catch_up_explicit_peer_wins_over_known_contacts(): void
     {
         $feedId = CatalogTopic::feedId(DomainSeparation::NETWORK_ID);
 
         $p2p = Mockery::mock(P2pService::class);
-        $p2p->shouldReceive('listContacts')->never(); // --peer diisi -> tak perlu resolve kontak sama sekali.
+        $p2p->shouldReceive('listContacts')->never(); // --peer given -> no need to resolve contacts at all.
         $p2p->shouldReceive('feedSubscribe')->once()->with($feedId, ['endpoint-eksplisit-1', 'endpoint-eksplisit-2'])->andReturn(['ok' => true]);
         $p2p->shouldReceive('feedInventory')->once()->with($feedId)->andReturn([]);
         $this->app->instance(P2pService::class, $p2p);
@@ -134,7 +124,7 @@ class CatalogCatchUpCommandTest extends TestCase
             ->assertSuccessful();
     }
 
-    public function test_catch_up_tanpa_kontak_dan_tanpa_peer_tetap_subscribe_dgn_members_kosong(): void
+    public function test_catch_up_without_contacts_or_peer_still_subscribes_with_empty_members(): void
     {
         $feedId = CatalogTopic::feedId(DomainSeparation::NETWORK_ID);
 
@@ -144,22 +134,16 @@ class CatalogCatchUpCommandTest extends TestCase
         $p2p->shouldReceive('feedInventory')->once()->with($feedId)->andReturn([]);
         $this->app->instance(P2pService::class, $p2p);
 
-        // Tetap sukses (fallback, bukan gagal keras) -- operator diberi tahu via warning di output.
+        // Still succeeds (fallback); the operator is warned in the output.
         $this->artisan(CatalogCatchUpCommand::class)
-            ->expectsOutputToContain('Tak ada kontak dikenal')
+            ->expectsOutputToContain('No known contacts')
             ->assertSuccessful();
     }
 
-    /**
-     * Amplop PackageRelease/PackageWithdrawal lewat di feed KATALOG yang sama.
-     * Kalau command ini membuangnya diam-diam, node yang mati saat
-     * sebuah release/withdrawal diterbitkan tak punya cara menyusulnya — dan release
-     * yang sudah ditarik penerbit tetap terlihat installable di situ.
-     */
-    public function test_catch_up_ikut_ingest_release_dan_penarikan_paket(): void
+    // PackageRelease/PackageWithdrawal envelopes share the catalog feed; dropping them would leave withdrawn releases installable.
+    public function test_catch_up_also_ingests_package_release_and_withdrawal(): void
     {
-        // Produk harus sudah dikenal: release yang produknya belum ada di-quarantine
-        // (aturan PackageIngestPipeline), dan itu bukan yang sedang diuji di sini.
+        // Product must be known first: a release whose product is missing is quarantined, which is not under test here.
         $this->ingestSellerCert('seller-1', 20);
         $this->app->make(CatalogIngestPipeline::class)
             ->ingestProduct($this->productDefinition('plugin:dhalo', 'seller-1', 20), now: 1500);
@@ -183,11 +167,11 @@ class CatalogCatchUpCommandTest extends TestCase
         $this->artisan(CatalogCatchUpCommand::class, ['--peer' => ['bootstrap-seller']])->assertSuccessful();
         $this->assertSame(StoredPackageRelease::VERIFY_VALID, StoredPackageRelease::find($release->contentHash())->verify_status);
 
-        // Yang paling penting: penarikan ikut tiba, jadi release itu berhenti installable.
+        // The withdrawal arrives too, so the release stops being installable.
         $this->assertTrue($this->app->make(PackageStore::class)->isWithdrawn('rel-1'));
     }
 
-    public function test_catch_up_offer_sebelum_product_di_inventory_jadi_quarantine_lalu_valid_sesudah_reprocess(): void
+    public function test_catch_up_offer_before_product_in_inventory_is_quarantined_then_valid_after_reprocess(): void
     {
         $this->ingestSellerCert('seller-1', 20);
         $product = $this->productDefinition('dlabsos-core', 'seller-1', 20);
@@ -198,7 +182,7 @@ class CatalogCatchUpCommandTest extends TestCase
 
         $p2p = Mockery::mock(P2pService::class);
         $p2p->shouldReceive('feedSubscribe')->once()->with($feedId, ['bootstrap-seller'])->andReturn(['ok' => true]);
-        // Urutan inventory TERBALIK -- offer duluan, product belakangan.
+        // Inventory order is REVERSED: offer first, product last.
         $p2p->shouldReceive('feedInventory')->once()->andReturn([
             ['event_id' => 'evt-offer'],
             ['event_id' => 'evt-product'],
@@ -207,8 +191,7 @@ class CatalogCatchUpCommandTest extends TestCase
         $p2p->shouldReceive('feedGet')->with($feedId, 'evt-product')->andReturn(['payload' => CatalogWireCodec::encodeProduct($product)]);
         $this->app->instance(P2pService::class, $p2p);
 
-        // Command sendiri yang memanggil reprocessQuarantine() di akhir -> harus tetap VALID walau
-        // offer diproses SEBELUM product dalam satu batch inventory yang sama.
+        // The command calls reprocessQuarantine() at the end, so the offer ends VALID though processed before the product.
         $this->artisan(CatalogCatchUpCommand::class, ['--peer' => ['bootstrap-seller']])->assertSuccessful();
 
         $this->assertSame(StoredProductDefinition::VERIFY_VALID, StoredProductDefinition::find($product->contentHash())->verify_status);

@@ -80,7 +80,7 @@
                 if (copiedKey === key) copiedKey = '';
             }, 2000);
         } catch {
-            // Abaikan kegagalan clipboard izin browser
+            // ignore clipboard permission failure
         }
     }
 

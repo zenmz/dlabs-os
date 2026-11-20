@@ -9,19 +9,7 @@ use App\Licensing\Verifier\ChainVerifier;
 use App\Plugins\DMarket\Catalog\CatalogVerifyResult;
 use App\Plugins\DMarket\Catalog\ProductDefinition;
 
-/**
- * Verifikasi release package signed (40-package-delivery.md) — pola identik
- * `Catalog\CatalogVerifier`: resolve cert → cek revocation → root-signed
- * threshold → validity window → product_scope → signature objek → cocok
- * `ProductDefinition` terverifikasi. Pure & fail-closed (kembalikan
- * `CatalogVerifyResult`, TIDAK throw).
- *
- * Cert release DI-RESOLVE lewat `CertResolver::resolveReleaseSigner()`, BUKAN
- * `resolve()` — jalur sengaja dipisah supaya cert operational/reseller tak
- * pernah bisa menandatangani release dan sebaliknya (key separation,
- * 40-package-delivery.md). Capability `package.release` melekat implisit pada
- * tipe cert-nya, jadi tak ada pengecekan capability string terpisah di sini.
- */
+/** Mirrors `Catalog\CatalogVerifier`; pure and fail-closed (returns `CatalogVerifyResult`, never throws). */
 final class PackageVerifier
 {
     private const array KNOWN_FORMATS = [
@@ -42,19 +30,19 @@ final class PackageVerifier
     public function verifyRelease(PackageRelease $release, ProductDefinition $product, int $now): CatalogVerifyResult
     {
         if ($release->networkId !== DomainSeparation::NETWORK_ID) {
-            return CatalogVerifyResult::invalid('network_id tidak dikenal.');
+            return CatalogVerifyResult::invalid('unknown network_id.');
         }
 
         if (! in_array($release->artifactFormat, self::KNOWN_FORMATS, true)) {
-            return CatalogVerifyResult::invalid('artifact_format tidak dikenal: '.$release->artifactFormat);
+            return CatalogVerifyResult::invalid('unknown artifact_format: '.$release->artifactFormat);
         }
 
         if (! in_array($release->sourceProtection, self::KNOWN_SOURCE_PROTECTION, true)) {
-            return CatalogVerifyResult::invalid('source_protection tidak dikenal: '.$release->sourceProtection);
+            return CatalogVerifyResult::invalid('unknown source_protection: '.$release->sourceProtection);
         }
 
         if ($release->artifactSize <= 0) {
-            return CatalogVerifyResult::invalid('artifact_size wajib > 0.');
+            return CatalogVerifyResult::invalid('artifact_size must be > 0.');
         }
 
         $certResult = $this->verifySigner($release->releaseSignerCertId, $release->productId, $release, $now);
@@ -63,65 +51,59 @@ final class PackageVerifier
         }
 
         if ($release->productId !== $product->productId) {
-            return CatalogVerifyResult::invalid('product_id release tidak cocok ProductDefinition yang di-resolve.');
+            return CatalogVerifyResult::invalid('release product_id does not match the resolved ProductDefinition.');
         }
 
         return CatalogVerifyResult::ok();
     }
 
-    /**
-     * Withdrawal diverifikasi terhadap release yang ditariknya — cert penarik
-     * WAJIB punya scope atas product_id release itu (kalau tidak, pemegang cert
-     * produk lain bisa menarik release milik orang lain).
-     */
+    // the withdrawing cert must scope the release's product_id, else another product's holder could withdraw it
     public function verifyWithdrawal(PackageWithdrawal $withdrawal, PackageRelease $release, int $now): CatalogVerifyResult
     {
         if ($withdrawal->networkId !== DomainSeparation::NETWORK_ID) {
-            return CatalogVerifyResult::invalid('network_id tidak dikenal.');
+            return CatalogVerifyResult::invalid('unknown network_id.');
         }
 
         if ($withdrawal->releaseId !== $release->releaseId) {
-            return CatalogVerifyResult::invalid('release_id withdrawal tidak cocok release yang di-resolve.');
+            return CatalogVerifyResult::invalid('withdrawal release_id does not match the resolved release.');
         }
 
         return $this->verifySigner($withdrawal->releaseSignerCertId, $release->productId, $withdrawal, $now);
     }
 
     /**
-     * Langkah cert bersama release & withdrawal.
-     *
-     * @param  PackageRelease|PackageWithdrawal  $struct  objek yang signature-nya dicek
+     * @param  PackageRelease|PackageWithdrawal  $struct  object whose signature is checked
      */
     private function verifySigner(string $certId, string $productId, PackageRelease|PackageWithdrawal $struct, int $now): CatalogVerifyResult
     {
         $cert = $this->certResolver->resolveReleaseSigner($certId);
         if ($cert === null) {
-            return CatalogVerifyResult::missing(['cert:'.$certId], 'Release signer cert belum tiba — menunggu catch-up governance forest.');
+            return CatalogVerifyResult::missing(['cert:'.$certId], 'Release signer cert has not arrived — waiting for governance forest catch-up.');
         }
 
         if ($this->certResolver->isRevoked($certId)) {
-            return CatalogVerifyResult::invalid('Cert release signer sudah revoked.');
+            return CatalogVerifyResult::invalid('Release signer cert is revoked.');
         }
 
         $policy = $this->rootPolicies->forEpoch($cert->rootEpoch);
         if ($policy === null) {
-            return CatalogVerifyResult::invalid("RootPolicy epoch {$cert->rootEpoch} tidak dikenal.");
+            return CatalogVerifyResult::invalid("Unknown RootPolicy epoch {$cert->rootEpoch}.");
         }
 
         if (! ChainVerifier::verifyRootSigned($policy, $cert, $cert->rootEpoch, $cert->rootSignatures)) {
-            return CatalogVerifyResult::invalid('Cert release signer tidak root-signed valid pada epoch klaimnya.');
+            return CatalogVerifyResult::invalid('Release signer cert is not validly root-signed at its claimed epoch.');
         }
 
         if (! $cert->isValidAt($now)) {
-            return CatalogVerifyResult::invalid('Cert release signer sudah tidak berlaku pada waktu ini (kadaluarsa/belum aktif).');
+            return CatalogVerifyResult::invalid('Release signer cert is not valid at this time (expired or not yet active).');
         }
 
         if (! $cert->allowsProduct($productId)) {
-            return CatalogVerifyResult::invalid('product_scope cert release signer tidak mencakup product_id ini.');
+            return CatalogVerifyResult::invalid('Release signer cert product_scope does not cover this product_id.');
         }
 
         if (! $struct->signatureValidFor($struct->signature, $cert->holderPubkey)) {
-            return CatalogVerifyResult::invalid('Signature objek tidak valid terhadap holder_pubkey cert release signer.');
+            return CatalogVerifyResult::invalid('Object signature is invalid for the release signer cert holder_pubkey.');
         }
 
         return CatalogVerifyResult::ok();

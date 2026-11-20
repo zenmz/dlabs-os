@@ -9,7 +9,7 @@ use App\Plugins\DMarket\Catalog\VendorOffer;
 use App\Plugins\DMarket\Tests\Concerns\BuildsCatalogFixtures;
 use Tests\TestCase;
 
-/** Round-trip signing + toArray()/fromArray() struct katalog signed (32-market-catalog-and-discovery.md), pola OrderWireObjectsTest. */
+/** Round-trip signing + toArray()/fromArray() for signed catalog structs. */
 class CatalogStructTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -53,7 +53,7 @@ class CatalogStructTest extends TestCase
         $this->assertTrue($roundTrip->signatureValidFor($roundTrip->signature, $keypair['public_hex']));
     }
 
-    public function test_product_definition_tolak_signature_dipalsukan(): void
+    public function test_product_definition_rejects_forged_signature(): void
     {
         $otherKeypair = Canonical::keypairFromSeed($this->seedHex(2));
         $unsigned = $this->productDefinition();
@@ -62,13 +62,12 @@ class CatalogStructTest extends TestCase
         $this->assertFalse($signed->signatureValidFor($signed->signature, $otherKeypair['public_hex']));
     }
 
-    public function test_content_hash_kanonik_dan_stabil_tanpa_signature(): void
+    public function test_content_hash_is_canonical_and_stable_without_signature(): void
     {
         $unsigned = $this->productDefinition();
         $signed = $unsigned->withSignature(Canonical::sign($unsigned->signingBytes(), $this->seedHex(1)));
 
-        // contentHash() hanya menghitung payload() (TANPA signature) — sign ulang atau
-        // objek unsigned harus punya hash sama, dan hash stabil dipanggil berkali-kali.
+        // contentHash() covers payload() only, so re-signing or unsigned objects hash the same.
         $this->assertSame($unsigned->contentHash(), $signed->contentHash());
         $this->assertSame($signed->contentHash(), $signed->contentHash());
     }
@@ -141,7 +140,7 @@ class CatalogStructTest extends TestCase
         $this->assertTrue($roundTrip->signatureValidFor($roundTrip->signature, $keypair['public_hex']));
     }
 
-    public function test_vendor_offer_is_valid_at_menghormati_window(): void
+    public function test_vendor_offer_is_valid_at_respects_window(): void
     {
         $binding = $this->offerBinding();
         $offer = new VendorOffer(

@@ -17,15 +17,7 @@ use Illuminate\Support\Facades\Http;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * Byte artifact rilis wajib tetap dipin di daemon, dan sejak katalog/paket pindah
- * ke paket ini core tak lagi memanggil `PackageStore` langsung — ia mengumpulkan
- * lewat `PinnedBlobRegistry` yang diisi provider paket ini.
- *
- * Kelas cacatnya senyap: kalau pendaftaran itu hilang, `p2p:blob-pins:sync` tetap
- * sukses dan tetap melaporkan angka, cuma angkanya nol — dan byte rilis diam-diam
- * habis dimakan kuota/TTL kernel berminggu-minggu kemudian.
- */
+/** Release artifact bytes must stay pinned in the daemon via `PinnedBlobRegistry`; a missing registration would silently report zero pins. */
 class PinnedReleaseArtifactTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -57,17 +49,17 @@ class PinnedReleaseArtifactTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_paket_ini_mendaftarkan_sumber_blob_ke_registry_core(): void
+    public function test_this_package_registers_its_blob_source_with_the_core_registry(): void
     {
         $labels = array_keys($this->app->make(PinnedBlobRegistry::class)->sources());
 
         $this->assertNotEmpty(
             $labels,
-            'Provider DMarket tak mendaftarkan sumber blob apa pun — artifact rilis akan berhenti dipin tanpa satu pun error.'
+            'The DMarket provider registered no blob source — release artifacts would stop being pinned without any error.'
         );
     }
 
-    public function test_artifact_rilis_terverifikasi_ikut_disematkan(): void
+    public function test_verified_release_artifact_is_pinned_too(): void
     {
         $artifactHash = $this->seedVerifiedRelease();
 
@@ -81,7 +73,7 @@ class PinnedReleaseArtifactTest extends TestCase
         Http::assertSent(fn ($r) => str_contains($r->url(), "/blobs/{$artifactHash}/pin") && $r->method() === 'PUT');
     }
 
-    /** @return string hash artifact yang byte-nya benar-benar ada di direktori blob */
+    /** @return string artifact hash whose bytes really exist in the blob dir */
     private function seedVerifiedRelease(): string
     {
         $policy = $this->rootPolicy(self::ROOT_EPOCH, self::ROOT_SEEDS, threshold: 2);
@@ -107,8 +99,7 @@ class PinnedReleaseArtifactTest extends TestCase
         $result = $packages->ingestRelease($release, now: 1500);
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
 
-        // Command hanya menyematkan byte yang BENAR-BENAR ada di daemon; tanpa file
-        // ini ia menyaringnya keluar dan uji lulus palsu.
+        // The command only pins bytes that REALLY exist in the daemon; without this file it filters them out and the test passes falsely.
         file_put_contents($this->blobDir.'/'.$release->artifactHash, 'artifact');
 
         return $release->artifactHash;

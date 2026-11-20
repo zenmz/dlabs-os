@@ -21,24 +21,12 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
-/**
- * HTTP glue Buyer → service existing (`MarketStore`/`OrderService`,
- * 32-market-catalog-and-discovery.md + 35-order-protocol.md). Tak ada
- * logic order/lisensi baru di sini — cuma resolve identitas P2P device
- * lokal + unlock key buyer via passphrase (`HotKeyVault`, pola persis
- * `DMarketOpsController`), lalu panggil service.
- *
- * Storefront menampilkan **semua** produk yang katalognya lolos verifikasi,
- * termasuk `plugin:{slug}`/`widget:{slug}` premium — bukan cuma aktivasi OS
- * `dlabsos-core`. Produk tanpa rantai cert sah tetap tak muncul — `MarketStore`
- * cuma mengembalikan yang `valid`, jadi cakupan katalog yang luas bukan berarti
- * gerbang verifikasi longgar.
- */
+/** Buyer HTTP glue over `MarketStore`/`OrderService`; shows every verified product, not just OS activation. */
 class DMarketBuyerController extends Controller
 {
     use UnlocksRoleKey;
 
-    /** Aktivasi OS — bukan lagi batas scope, cuma produk yang punya layar sendiri. */
+    /** OS activation is no longer a scope limit, only a product with its own screen. */
     private const string CORE_PRODUCT_ID = 'dlabsos-core';
 
     public function __construct(
@@ -50,7 +38,7 @@ class DMarketBuyerController extends Controller
         private readonly LicenseFreshness $freshness,
     ) {}
 
-    /** Katalog storefront — semua produk terverifikasi. Offer/produk quarantined TIDAK ikut (MarketStore cuma balikin yang valid). */
+    /** Storefront catalog: verified products only (MarketStore returns only `valid`, so quarantined ones are absent). */
     public function catalog(): JsonResponse
     {
         $now = time();
@@ -65,8 +53,7 @@ class DMarketBuyerController extends Controller
             ),
         ], $products);
 
-        // `product`/`offers` tunggal dipertahankan supaya layar aktivasi OS yang
-        // sudah ada tak perlu ikut berubah bentuk saat katalog jadi jamak.
+        // single `product`/`offers` kept so the existing OS activation screen keeps its shape
         $core = array_values(array_filter($entries, fn (array $e) => $e['product']['product_id'] === self::CORE_PRODUCT_ID));
 
         return response()->json([
@@ -74,7 +61,7 @@ class DMarketBuyerController extends Controller
             'product' => $core[0]['product'] ?? null,
             'product_verified' => $core !== [],
             'offers' => $core[0]['offers'] ?? [],
-            // Ada objek belum lolos verifikasi (cert/binding belum catch-up) — dipakai UI utk badge "belum terverifikasi"/hint reprocess.
+            // unverified objects exist (cert/binding not caught up yet); the UI uses this for the badge/reprocess hint
             'catalog_settling' => $summary['products_quarantined'] > 0 || $summary['offers_quarantined'] > 0,
         ]);
     }
@@ -86,18 +73,7 @@ class DMarketBuyerController extends Controller
         ]);
     }
 
-    /**
-     * License Center — SELURUH entitlement, bukan cuma yang aktif.
-     *
-     * Menyaring ke `state = active` akan membuat lisensi yang kedaluwarsa/
-     * dicabut/dikarantina lenyap begitu saja dari layar. Justru itulah keadaan
-     * yang paling perlu dilihat orang: hilangnya baris tak menjelaskan apa-apa,
-     * sedangkan barisnya beserta `reason_code` menjelaskan kenapa sesuatu
-     * berhenti bisa dibuka.
-     *
-     * Ikut dikirim: masa coba yang sedang berjalan (tak punya baris entitlement
-     * sama sekali) dan kesegaran forest, supaya keduanya juga punya tempat di UI.
-     */
+    /** License Center: ALL entitlements, since hiding expired/revoked ones would hide why something stopped unlocking. */
     public function licenses(): JsonResponse
     {
         $records = EntitlementCacheRecord::query()->orderBy('product_id')->get();
@@ -113,8 +89,7 @@ class DMarketBuyerController extends Controller
             'licenses' => $records,
             'trials' => $trials,
             'freshness' => $this->freshness->summary(),
-            // Mode observasi gerbang core: keadaan hari ini + rangkaian hari
-            // sehat + dampak kalau diarmir. Gerbangnya sendiri masih mati.
+            // core gate observation mode: today's state, healthy streak, impact if armed; the gate itself is still off
             'gate_readiness' => $this->gate->summary(),
         ]);
     }
@@ -130,12 +105,12 @@ class DMarketBuyerController extends Controller
 
         $key = $this->unlockBuyerKey($data['passphrase']);
         if ($key === null) {
-            return response()->json(['message' => 'Key buyer belum siap atau passphrase salah.'], 422);
+            return response()->json(['message' => 'Buyer key is not ready or the passphrase is wrong.'], 422);
         }
 
         $replyAddress = $this->resolveBuyerReplyAddress();
         if ($replyAddress === null) {
-            return response()->json(['message' => 'Identitas P2P device ini belum siap (daemon belum assert enc_pubkey) — coba lagi sesaat.'], 409);
+            return response()->json(['message' => 'This device\'s P2P identity is not ready (the daemon has not asserted enc_pubkey yet) — try again shortly.'], 409);
         }
 
         try {
@@ -166,7 +141,7 @@ class DMarketBuyerController extends Controller
 
         $key = $this->unlockBuyerKey($data['passphrase']);
         if ($key === null) {
-            return response()->json(['message' => 'Key buyer belum siap atau passphrase salah.'], 422);
+            return response()->json(['message' => 'Buyer key is not ready or the passphrase is wrong.'], 422);
         }
 
         $now = time();
@@ -188,7 +163,7 @@ class DMarketBuyerController extends Controller
         return response()->json($record);
     }
 
-    /** Cancel = transisi lokal, tanpa signature buyer baru (lihat OrderService::cancel) — tak butuh passphrase. */
+    /** Cancel is a local transition with no new buyer signature (see OrderService::cancel), so no passphrase. */
     public function cancel(Request $request, string $orderId): JsonResponse
     {
         $data = $request->validate(['reason_code' => 'nullable|string|max:255']);
@@ -207,13 +182,7 @@ class DMarketBuyerController extends Controller
         return $this->unlockRoleKey(KeyEnvelope::ROLE_BUYER, $passphrase);
     }
 
-    /**
-     * Identitas P2P device buyer ini sendiri: `endpoint_id` via `GET {daemon}/identity`,
-     * `encryption_pubkey` (X25519 mailbox) via entri diri di `/crdt/contacts` (daemon
-     * meng-assert enc_pubkey diri ke store CRDT yang sama saat boot — lihat
-     * daemons/p2p/src/boot.rs). Sama pola manual yang dipakai `order:submit` CLI,
-     * cuma di sini di-resolve server-side, bukan diketik operator.
-     */
+    /** This device's own P2P identity: `endpoint_id` from the daemon `/identity`, `encryption_pubkey` from its own `/crdt/contacts` entry. */
     private function resolveBuyerReplyAddress(): ?BuyerReplyAddress
     {
         try {

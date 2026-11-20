@@ -1,66 +1,49 @@
-<!--
-  MyLicenses — License Center. Bukan sekadar tabel entitlement aktif:
-
-  (1) lisensi TIDAK aktif — dicabut/kedaluwarsa/dikarantina — tetap ditampilkan
-      beserta alasannya, supaya lisensi yang berhenti berlaku tidak "hilang"
-      tanpa penjelasan;
-  (2) masa coba yang sedang berjalan (belum punya baris entitlement sama sekali);
-  (3) kesegaran forest — kapan terakhir kali data lisensi bergerak, dan apakah
-      ada percabangan (fork) yang menuntut audit.
-
-  Kartu "Kesiapan gerbang core" menjawab tanpa harus mencoba menyalakan gerbangnya:
-  kalau `licensing.core_gate` dinyalakan hari ini, apa yang tertutup, dan sudah
-  berapa hari keadaan lisensi tercatat sehat. Gerbangnya sendiri masih mati —
-  kartu ini pengamatan, bukan peringatan.
-
-  Kesegaran di sini INDIKATOR, bukan gerbang: lisensi yang pernah terverifikasi
-  tetap jalan offline (docs .../50-runtime-enforcement.md §"Cache dan offline").
-  Ditulis runes karena seluruh isinya keadaan yang berubah async.
--->
+<!-- License Center: all entitlements (inactive ones with reasons), running trials, forest freshness and core gate readiness (observation only); runes because the state changes async. -->
 <script>
     import { Button, DataGrid, StatusText, EmptyState } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
     import { statusState, statusLabel } from '../../lib/status.js';
 
     const { store } = useDmarket();
+    const t = scopedT('dmarket');
 
-    const COLUMNS = [
-        { key: 'license_id', label: 'LISENSI' },
-        { key: 'product_id', label: 'PRODUK' },
-        { key: 'kind', label: 'KIND' },
-        { key: 'state', label: 'STATUS' },
-        { key: 'reason_code', label: 'ALASAN' },
-    ];
+    const COLUMNS = $derived([
+        { key: 'license_id', label: $t('lic.colLicense') },
+        { key: 'product_id', label: $t('lic.colProduct') },
+        { key: 'kind', label: $t('lic.colKind') },
+        { key: 'state', label: $t('lic.colStatus') },
+        { key: 'reason_code', label: $t('lic.colReason') },
+    ]);
 
-    // Sentinel dari LicenseFold: pencabutan yang dikenali dari event publik,
-    // alasan aslinya ada di payload privat yang belum tiba.
-    const REASON_LABELS = {
-        'revoked-feed-only': 'dicabut penerbit (alasan menyusul)',
+    // LicenseFold sentinel: revocation known from the public event, real reason is in a private payload not yet arrived
+    const REASON_KEYS = {
+        'revoked-feed-only': 'lic.revokedFeedOnly',
     };
 
-    const TRIAL_COLUMNS = [
-        { key: 'product_id', label: 'PRODUK' },
-        { key: 'state', label: 'STATUS' },
-        { key: 'days_left', label: 'SISA' },
-    ];
+    const TRIAL_COLUMNS = $derived([
+        { key: 'product_id', label: $t('lic.colProduct') },
+        { key: 'state', label: $t('lic.colStatus') },
+        { key: 'days_left', label: $t('lic.colLeft') },
+    ]);
 
     const freshness = $derived(store.freshness);
     const gate = $derived(store.gateReadiness);
     const trials = $derived(store.trials ?? []);
-    const kosong = $derived(store.licenses.length === 0 && trials.length === 0);
+    const empty = $derived(store.licenses.length === 0 && trials.length === 0);
 
-    function umur(detik) {
-        if (detik === null || detik === undefined) return 'belum pernah';
-        if (detik < 3600) return `${Math.max(1, Math.round(detik / 60))} menit lalu`;
-        if (detik < 86400) return `${Math.round(detik / 3600)} jam lalu`;
-        return `${Math.round(detik / 86400)} hari lalu`;
+    function age(seconds) {
+        if (seconds === null || seconds === undefined) return $t('lic.ageNever');
+        if (seconds < 3600) return $t('lic.ageMinutes', { n: Math.max(1, Math.round(seconds / 60)) });
+        if (seconds < 86400) return $t('lic.ageHours', { n: Math.round(seconds / 3600) });
+        return $t('lic.ageDays', { n: Math.round(seconds / 86400) });
     }
 
-    function dampakLabel(g) {
+    function impactLabel(g) {
         const p = g.would_block?.plugins?.length ?? 0;
         const w = g.would_block?.widgets?.length ?? 0;
 
-        return `${p} plugin + ${w} widget`;
+        return $t('lic.impact', { plugins: p, widgets: w });
     }
 
     function refresh() {
@@ -70,23 +53,21 @@
 
 <div class="dm-licenses-page">
     <div class="dm-licenses-header">
-        <h2 class="dm-licenses-title">⛨ Lisensi Saya</h2>
+        <h2 class="dm-licenses-title">{$t('lic.title')}</h2>
         <Button variant="ghost" size="sm" icon="rotate-cw" iconOnly title="Refresh" on:click={refresh} />
     </div>
 
     {#if freshness}
         <div class="dm-freshness" class:dm-freshness-warn={freshness.stale || freshness.forked}>
-            <span>Sinkronisasi mesh terakhir: <strong>{umur(freshness.age_seconds)}</strong></span>
+            <span>{$t('lic.lastSync', { age: '' })}<strong>{age(freshness.age_seconds)}</strong></span>
             {#if freshness.stale}
                 <span class="dm-freshness-note">
-                    Data lisensi belum diperbarui — lisensi yang sudah aktif tetap berlaku, tapi pencabutan
-                    yang terjadi di luar sana mungkin belum sampai ke sini.
+                    {$t('lic.stale')}
                 </span>
             {/if}
             {#if freshness.forked}
                 <span class="dm-freshness-note">
-                    ⚠ Percabangan riwayat terdeteksi ({freshness.forked_issuers.length} issuer,
-                    {freshness.forked_authorities.length} authority) — butuh audit, bukan sekadar refresh.
+                    {$t('lic.forked', { issuers: freshness.forked_issuers.length, authorities: freshness.forked_authorities.length })}
                 </span>
             {/if}
         </div>
@@ -95,35 +76,32 @@
     {#if gate}
         <details class="dm-gate">
             <summary class="dm-gate-summary">
-                <span>Kesiapan gerbang core: <strong>{gate.armed ? 'AKTIF' : 'belum dinyalakan'}</strong></span>
+                <span>{$t('lic.gateReadiness')} <strong>{gate.armed ? $t('lic.gateArmed') : $t('lic.gateNotArmed')}</strong></span>
                 <span class="dm-gate-note">
-                    {gate.healthy_streak_days} hari berturut tercatat sehat dari {gate.observed_days} hari diamati
+                    {$t('lic.gateStreak', { streak: gate.healthy_streak_days, observed: gate.observed_days })}
                 </span>
             </summary>
             <div class="dm-gate-body">
                 <p class="dm-gate-note">
-                    Kalau dinyalakan hari ini: <strong>{dampakLabel(gate)}</strong> tertutup sampai ada
-                    entitlement <code>dlabsos-core</code>. Permukaan pemulihan (DMarket, DSystem, DChat, …)
-                    tetap terbuka — itu jalan keluarnya.
+                    {$t('lic.gateImpact', { impact: impactLabel(gate), product: 'dlabsos-core' })}
                 </p>
                 {#if gate.would_block?.widgets?.length > 0}
                     <p class="dm-gate-note">
-                        Widget yang tertutup: {gate.would_block.widgets.join(', ')} — seluruh rail berubah jadi
-                        gerbang, bukan cuma window.
+                        {$t('lic.gateWidgets', { widgets: gate.would_block.widgets.join(', ') })}
                     </p>
                 {/if}
                 {#if gate.clock_suspicious}
-                    <p class="dm-gate-note">⚠ Jam mesin pernah terlihat mundur — masa coba memakai jam tertinggi yang pernah dilihat.</p>
+                    <p class="dm-gate-note">{$t('lic.clock')}</p>
                 {/if}
                 {#if gate.stale || gate.forked}
-                    <p class="dm-gate-note">⚠ Forest belum segar/ada percabangan — selesaikan itu dulu sebelum mengarmir.</p>
+                    <p class="dm-gate-note">{$t('lic.notFresh')}</p>
                 {/if}
             </div>
         </details>
     {/if}
 
-    {#if kosong}
-        <EmptyState icon="shield-check" title="Belum ada lisensi" description="Lisensi di device ini muncul di sini setelah order disetujui penjual. Masa coba yang sedang berjalan juga tampil di sini." />
+    {#if empty}
+        <EmptyState icon="shield-check" title={$t('lic.emptyTitle')} description={$t('lic.emptyDesc')} />
     {:else}
         {#if store.licenses.length > 0}
             <div class="dm-licenses-grid-wrap">
@@ -132,7 +110,7 @@
                         {#if column.key === 'state'}
                             <StatusText state={statusState('license', row.state)} text={statusLabel('license', row.state)} />
                         {:else if column.key === 'reason_code'}
-                            {REASON_LABELS[row.reason_code] ?? row.reason_code ?? '—'}
+                            {REASON_KEYS[row.reason_code] ? $t(REASON_KEYS[row.reason_code]) : (row.reason_code ?? '—')}
                         {:else}
                             {row[column.key]}
                         {/if}
@@ -142,14 +120,14 @@
         {/if}
 
         {#if trials.length > 0}
-            <h3 class="dm-licenses-subtitle">Masa coba</h3>
+            <h3 class="dm-licenses-subtitle">{$t('lic.trial')}</h3>
             <div class="dm-licenses-grid-wrap">
                 <DataGrid columns={TRIAL_COLUMNS} rows={trials}>
                     <svelte:fragment slot="cell" let:row let:column>
                         {#if column.key === 'state'}
                             <StatusText state={statusState('license', row.state)} text={statusLabel('license', row.state)} />
                         {:else if column.key === 'days_left'}
-                            {row.days_left === null ? '—' : `${row.days_left} hari`}
+                            {row.days_left === null ? '—' : $t('lic.daysLeft', { n: row.days_left })}
                         {:else}
                             {row[column.key]}
                         {/if}

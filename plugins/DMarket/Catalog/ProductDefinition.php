@@ -5,15 +5,7 @@ namespace App\Plugins\DMarket\Catalog;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Katalog produk authoritative (32-market-catalog-and-discovery.md) —
- * diterbitkan operational admin signer (capability `catalog.publish`),
- * TIDAK PERNAH reseller (reseller cuma jual offer di atas produk yang
- * sudah ada). Content-addressed via `contentHash()`; retire/perubahan
- * apa pun WAJIB objek signed baru dengan `catalog_version` naik, bukan
- * update in-place (lihat MarketStore — produk lama tetap dapat diverifikasi
- * demi lisensi lifetime yang sudah terbit).
- */
+/** Authoritative product catalog entry, published only by an operational admin signer; changes are new signed objects with a higher `catalog_version`. */
 final readonly class ProductDefinition extends SignedStruct
 {
     public const string STATUS_ACTIVE = 'active';
@@ -21,8 +13,8 @@ final readonly class ProductDefinition extends SignedStruct
     public const string STATUS_RETIRED = 'retired';
 
     /**
-     * @param  string[]  $availableKinds  nilai App\Licensing\License\LicensePayload::KIND_*
-     * @param  int[]|null  $allowedTermsDays  wajib terisi kalau availableKinds memuat "subscription"; null berarti produk lifetime-only
+     * @param  string[]  $availableKinds  App\Licensing\License\LicensePayload::KIND_* values
+     * @param  int[]|null  $allowedTermsDays  required when availableKinds contains "subscription"; null means lifetime-only
      */
     public function __construct(
         public string $networkId,
@@ -48,7 +40,7 @@ final readonly class ProductDefinition extends SignedStruct
         return DomainSeparation::OBJECT_PRODUCT_DEFINITION;
     }
 
-    /** @return array<string, mixed> field yang di-hash/ditandatangani (TANPA signature). */
+    /** @return array<string, mixed> hashed/signed fields (without signature). */
     public function payload(): array
     {
         return [
@@ -118,7 +110,7 @@ final readonly class ProductDefinition extends SignedStruct
         return in_array($kind, $this->availableKinds, true);
     }
 
-    /** null berarti lifetime (tanpa term); allowed_terms_days null berarti produk tak menjual subscription sama sekali. */
+    // null term means lifetime; null allowed_terms_days means the product sells no subscriptions
     public function allowsTermDays(?int $termDays): bool
     {
         if ($termDays === null) {

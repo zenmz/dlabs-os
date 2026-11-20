@@ -11,20 +11,7 @@ use App\Plugins\DMarket\Package\PackageIngestPipeline;
 use App\Plugins\DMarket\Package\PackageRelease;
 use App\Plugins\DMarket\Package\PackageWireCodec;
 
-/**
- * Sisi ingest MarketStore forest: tangkap SSE `type=feed` dari daemon (via
- * `p2p:listen`, sama jembatan yg dipakai `LicenseFeedIngestListener`), filter
- * app+feed_id cocok `CatalogTopic`, decode `CatalogWireCodec`, jalankan lewat
- * `CatalogIngestPipeline`, lalu reprocess quarantine (unlock berantai kalau
- * event ini kebetulan jadi product/cert yang dinanti offer lain). Mirror
- * persis `LicenseFeedIngestListener` — beda cuma topic & wire codec.
- *
- * Listener ini JUGA menangani `PackageRelease`/`PackageWithdrawal`
- * (`PackageWireCodec`) karena release memakai feed topic yang sama — lihat
- * docblock `PackageWireCodec`. Reprocess quarantine
- * dijalankan untuk KEDUA pipeline supaya release yang menanti produk/cert
- * ikut ter-unlock saat objek yang dinanti tiba.
- */
+/** Ingests catalog and package-release feed events from the daemon SSE, then reprocesses quarantine for both pipelines. */
 class CatalogFeedIngestListener
 {
     public function __construct(

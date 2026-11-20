@@ -6,19 +6,7 @@ use App\Events\CertRevoked;
 use App\Plugins\DMarket\Catalog\CatalogIngestPipeline;
 use App\Plugins\DMarket\Package\PackageIngestPipeline;
 
-/**
- * Cert dicabut ⇒ artefak yang lahir dari cert itu ikut lenyap.
- *
- * Sebelum ini revocation hanya berlaku SAAT INGEST: `CatalogVerifier` menolak
- * offer/produk dari cert ter-revoke, tapi baris yang terlanjur `valid` tak
- * pernah dinilai ulang (`reprocessQuarantine()` cuma menyapu yang quarantined).
- * Cert yang dicabut BELAKANGAN karenanya tak menutup apa pun: offer-nya tetap
- * tampil di storefront dan tetap bisa dipesan.
- *
- * Disapu, bukan ditandai — supaya state akhirnya identik dengan kalau revoke
- * datang lebih dulu (ingest memang tak pernah mempersist baris invalid). Kalau
- * byte-nya datang lagi lewat feed, verifier menolaknya lagi.
- */
+/** Revoked cert purges its already-valid artifacts (ingest-time revocation never re-evaluates stored rows); purged rather than flagged to match revoke-first state. */
 class PurgeRevokedCertArtifacts
 {
     public function __construct(

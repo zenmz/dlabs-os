@@ -1,13 +1,7 @@
-<!--
-  DMarket — App Store DLabsOS, mode Buyer. Split > Sidebar > Content, routing
-  internal via state lokal `active`.
-
-  Vertikal barang fisik TIDAK ada di sini: ia paket & window sendiri
-  (DMarketGoods), karena jaminannya berbeda tajam dan satu window untuk dua-duanya
-  membuat pemakai mengira jaminannya sama.
--->
+<!-- DMarket buyer app: Split > Sidebar > Content, routed by local `active` state; physical goods live in DMarketGoods, not here. -->
 <script>
     import { onMount } from 'svelte';
+    import { scopedT } from '@dlabsos/i18n';
     import { Split, Sidebar, NavItem, Content, Badge, SectionTitle } from '@dlabsos/ui';
     import { createBuyerStore } from './store/market.svelte.js';
     import { provideDmarket } from './context.js';
@@ -21,6 +15,8 @@
 
     export let ctx;
 
+    const t = scopedT('dmarket');
+
     const store = createBuyerStore({ toast: (m) => ctx?.ui?.toast?.(m), apiBase: ctx.apiBase });
     provideDmarket({ ctx, store });
 
@@ -29,21 +25,20 @@
         store.loadOrders();
         store.loadLicenses();
 
-        // Lepas langganan realtime saat window ditutup — tanpa ini listener
-        // Echo menumpuk tiap kali window DMarket dibuka ulang.
+        // drop the realtime subscription on close, or Echo listeners pile up on every reopen
         return () => store.destroy();
     });
 
     const NAV_SHOP = [
-        { key: 'discover', label: 'Discover', icon: 'compass' },
-        { key: 'catalog', label: 'Kategori', icon: 'layout-grid' },
+        { key: 'discover', label: 'nav.discover', icon: 'compass' },
+        { key: 'catalog', label: 'nav.catalog', icon: 'layout-grid' },
     ];
     const NAV_MINE = [
-        { key: 'orders', label: 'Pesanan Saya', icon: 'mailbox' },
-        { key: 'licenses', label: 'Lisensi Saya', icon: 'shield-check' },
-        { key: 'packages', label: 'Paket', icon: 'package' },
+        { key: 'orders', label: 'nav.orders', icon: 'mailbox' },
+        { key: 'licenses', label: 'nav.licenses', icon: 'shield-check' },
+        { key: 'packages', label: 'nav.packages', icon: 'package' },
     ];
-    const TAB_LABEL = { discover: 'Discover', catalog: 'Katalog' };
+    const TAB_LABEL = { discover: 'nav.discover', catalog: 'tab.catalog' };
 
     let active = 'discover';
     let returnTab = 'discover';
@@ -65,19 +60,18 @@
         selectedProduct = null;
     }
 
-    // Offer dipilih di ProductDetail -> minta passphrase key buyer (reuse dialog
-    // shared kernel, bukan bikin dialog sendiri) -> submitOrder ke OrderService.
+    // offer chosen in ProductDetail -> buyer key passphrase (shared kernel dialog) -> submitOrder
     function handleOrder(event) {
         const offer = event.detail;
         const signer = { unlocked: false, unlocking: false };
 
         ctx.ui.dialog({
-            title: 'Ajukan Order',
+            title: $t('order.dialogTitle'),
             component: UnlockSignerDialog,
             props: {
                 signer,
-                description: `Key buyer dipakai menandatangani order ${offer.offer_id}.`,
-                checkboxLabel: 'Ingat sampai idle 15 menit',
+                description: $t('order.signerDescription', { offerId: offer.offer_id }),
+                checkboxLabel: $t('order.rememberIdle'),
                 onUnlock: async (passphrase) => {
                     signer.unlocking = true;
                     await store.submitOrder({ offerId: offer.offer_id, passphrase });
@@ -94,21 +88,21 @@
             <Badge variant="accent" text="Buyer" />
         </div>
 
-        <SectionTitle text="Belanja" />
+        <SectionTitle text={$t('section.shop')} />
         {#each NAV_SHOP as item (item.key)}
             <NavItem
                 icon={item.icon}
-                label={item.label}
+                label={$t(item.label)}
                 active={active === item.key}
                 on:click={() => selectTab(item.key)}
             />
         {/each}
 
-        <SectionTitle text="Milik Saya" />
+        <SectionTitle text={$t('section.mine')} />
         {#each NAV_MINE as item (item.key)}
             <NavItem
                 icon={item.icon}
-                label={item.label}
+                label={$t(item.label)}
                 active={active === item.key}
                 on:click={() => selectTab(item.key)}
             />
@@ -123,7 +117,7 @@
         {:else if active === 'product' && selectedProduct}
             <ProductDetail
                 product={selectedProduct}
-                backLabel={TAB_LABEL[returnTab] ?? 'Katalog'}
+                backLabel={$t(TAB_LABEL[returnTab] ?? 'tab.catalog')}
                 on:back={backFromProduct}
                 on:order={handleOrder}
             />

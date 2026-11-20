@@ -8,15 +8,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
-/**
- * READ. Status rebuild asset setelah install/uninstall widget/plugin (state:
- * queued|running|done|failed), dipoll setelah dsystem.uninstall dipanggil.
- */
+/** READ. Frontend asset rebuild state (queued|running|done|failed) after an uninstall. */
 class RebuildStatusTool extends Tool
 {
     protected string $name = 'dsystem.rebuild_status';
 
-    protected string $description = 'Status rebuild asset frontend setelah install/uninstall widget/plugin (state: queued, running, done, atau failed). Pakai setelah memanggil dsystem.uninstall untuk memantau progresnya.';
+    protected string $description = 'Frontend asset rebuild status after a widget/plugin install/uninstall (state: queued, running, done, or failed). Use after calling dsystem.uninstall to track progress.';
 
     public function handle(Request $request): Response
     {

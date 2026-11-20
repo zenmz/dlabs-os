@@ -19,21 +19,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Cache;
 use Throwable;
 
-/**
- * Layar "Paket & Instalasi" milik buyer — menerima byte artifact yang sudah
- * dibeli, memverifikasinya, lalu memasangnya.
- *
- * Terpisah dari `DMarketBuyerController` karena urusannya beda: yang itu katalog,
- * order, dan lisensi (hak pakai); yang ini bytes dan filesystem. Sama sekali tak
- * ada logic verifikasi baru di sini — semuanya memanggil kelas yang sudah dipakai
- * jalur CLI `package:fetch`/`package:install`, jadi keputusan untuk bytes yang
- * sama selalu identik lewat jalur mana pun (gate G7b).
- *
- * Daftarnya berangkat dari ENTITLEMENT, bukan dari order: paket yang berhak
- * dipasang adalah yang lisensinya aktif, dan lisensi bisa saja sampai lewat jalur
- * selain order di node ini. Order hanya dipakai untuk dua hal: endpoint penjual
- * (kandidat sumber byte) dan tempat mencatat riwayat percobaan.
- */
+/** Buyer "Packages & Installation" screen; verification is delegated to the same classes as the `package:fetch`/`package:install` CLI. */
 class DMarketPackageController extends Controller
 {
     public function __construct(
@@ -44,11 +30,7 @@ class DMarketPackageController extends Controller
         private readonly P2pService $p2p,
     ) {}
 
-    /**
-     * Ringkasan per produk yang lisensinya aktif. SENGAJA tak menjalankan
-     * verifikasi byte di sini: itu sha256 atas berkas sampai 64 MB per baris,
-     * terlalu mahal untuk daftar yang di-poll. Verifikasi penuh ada di `show()`.
-     */
+    /** Per-product summary for active licenses; no byte verification here (sha256 over up to 64 MB per row is too costly for a polled list). */
     public function index(): JsonResponse
     {
         $platform = PackagePlatform::current();
@@ -83,13 +65,13 @@ class DMarketPackageController extends Controller
         ]);
     }
 
-    /** Panel verifikasi satu release — di sinilah bytes benar-benar diperiksa. */
+    /** Verification panel for one release; the only place bytes are actually checked. */
     public function show(string $releaseId): JsonResponse
     {
         $release = $this->packages->verifiedReleaseById($releaseId);
 
         if ($release === null) {
-            return response()->json(['message' => 'Release tak dikenal atau belum lolos verifikasi metadata.'], 404);
+            return response()->json(['message' => 'Unknown release or metadata not yet verified.'], 404);
         }
 
         $hasBytes = $this->p2p->blobHas($release->artifactHash);
@@ -113,23 +95,18 @@ class DMarketPackageController extends Controller
         ]);
     }
 
-    /**
-     * Tarik byte sekarang (tombol coba lagi). Dijalankan sinkron — user yang
-     * menekannya memang sedang menunggu jawabannya, beda dari jalur otomatis
-     * sesudah order approved yang harus lewat antrean supaya tak memblok SSE.
-     */
+    /** Fetch bytes now (retry button); synchronous because the user is waiting, unlike the queued post-approval path. */
     public function fetch(string $releaseId): JsonResponse
     {
         $release = $this->packages->verifiedReleaseById($releaseId);
 
         if ($release === null) {
-            return response()->json(['message' => 'Release tak dikenal atau belum lolos verifikasi metadata.'], 404);
+            return response()->json(['message' => 'Unknown release or metadata not yet verified.'], 404);
         }
 
-        // Paritas dengan `package:fetch`: percuma menarik sampai 64 MB untuk paket
-        // yang toh akan ditolak `ArtifactVerifier` karena sudah ditarik penerbitnya.
+        // parity with `package:fetch`: a withdrawn release would be rejected by ArtifactVerifier anyway
         if ($this->packages->isWithdrawn($release->releaseId)) {
-            return response()->json(['message' => 'Release ini sudah ditarik penerbitnya — byte-nya tak perlu ditarik lagi.'], 422);
+            return response()->json(['message' => 'This release was withdrawn by its publisher — no need to fetch its bytes.'], 422);
         }
 
         $order = $this->latestOrderFor($release->productId);
@@ -148,24 +125,21 @@ class DMarketPackageController extends Controller
         return response()->json($result->toArray(), $result->state === PackageDelivery::STATE_VERIFIED ? 200 : 409);
     }
 
-    /**
-     * Pasang paket. `PackageInstaller` memverifikasi ulang tepat sebelum menyentuh
-     * filesystem, jadi tak ada jendela antara "terverifikasi" dan "dipasang".
-     */
+    /** Install; `PackageInstaller` re-verifies right before touching the filesystem. */
     public function install(string $releaseId): JsonResponse
     {
         $release = $this->packages->verifiedReleaseById($releaseId);
 
         if ($release === null) {
-            return response()->json(['message' => 'Release tak dikenal atau belum lolos verifikasi metadata.'], 404);
+            return response()->json(['message' => 'Unknown release or metadata not yet verified.'], 404);
         }
 
         if ($this->packages->isWithdrawn($release->releaseId)) {
-            return response()->json(['message' => 'Release ini sudah ditarik penerbitnya — pemasangan baru diblokir.'], 422);
+            return response()->json(['message' => 'This release was withdrawn by its publisher — new installs are blocked.'], 422);
         }
 
         if (! $this->p2p->blobHas($release->artifactHash)) {
-            return response()->json(['message' => 'Byte artifact belum ada di node ini — tarik dulu.'], 409);
+            return response()->json(['message' => 'Artifact bytes are not on this node yet — fetch them first.'], 409);
         }
 
         try {
@@ -174,30 +148,19 @@ class DMarketPackageController extends Controller
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
-        // Beda dari CLI `package:install` yang cuma mencetak hint: dari UI, paket
-        // yang baru masuk harus benar-benar hidup tanpa user disuruh mengetik
-        // `npm run build` sendiri.
+        // unlike the CLI hint, the UI must leave the new package live without the user running `npm run build`
         RebuildAssetsJob::enqueue("install {$installed['type']}:{$installed['slug']}");
 
         return response()->json(['ok' => true, ...$installed]);
     }
 
-    /** Status rebuild sesudah install — kunci cache yang sama dengan DSystem. */
+    /** Rebuild status after install; same cache key as DSystem. */
     public function rebuildStatus(): JsonResponse
     {
         return response()->json(Cache::get(RebuildAssetsJob::CACHE_KEY, ['state' => 'idle']));
     }
 
-    /**
-     * Order buyer terakhir untuk produk ini — sumber endpoint penjual sekaligus
-     * tempat mencatat riwayat. Null itu sah (lisensi bisa datang tanpa order).
-     *
-     * Order yang BERAKHIR TANPA HAK dikecualikan. Kalau tidak, order yang dibatalkan
-     * atau ditolak bisa terpilih sebagai "yang terakhir", lalu byte ditarik dari
-     * penjual transaksi batal itu dan catatan pengiriman ditulis ke sana — dua-duanya
-     * salah alamat, dan pada produk yang pernah dibeli dari lebih dari satu penjual
-     * ia bahkan menunjuk pihak yang keliru.
-     */
+    /** Latest buyer order for the product (seller endpoint source and attempt history); orders that ended without entitlement are excluded. Null is valid. */
     private function latestOrderFor(string $productId): ?OrderRecord
     {
         return OrderRecord::query()

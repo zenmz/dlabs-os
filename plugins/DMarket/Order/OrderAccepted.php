@@ -5,7 +5,7 @@ namespace App\Plugins\DMarket\Order;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/** Wire object #2 order protocol — seller (operational-admin/reseller) menerima order + kirim instruksi pembayaran (opaque, dalam mailbox terenkripsi). */
+/** Wire object #2: seller accepts the order and sends payment instructions (opaque, inside the encrypted mailbox). */
 final readonly class OrderAccepted extends SignedStruct
 {
     public function __construct(

@@ -36,8 +36,7 @@
         { key: 'about', labelKey: 'nav.about', icon: Info },
     ];
 
-    // "Default" = tanpa skin (base + mode light/dark saja); tema terpasang menyusul
-    // dari /api/themes. `$skin` = skin aktif (store kernel, sumbu terpisah dari mode).
+    // "Default" = no skin (base + light/dark mode only); installed themes follow from /api/themes
     $: DEFAULT_SKIN = { slug: 'default', name: 'Default', description: $t('theme.defaultDescription'), swatch: [] };
 
     function localeName(code) {
@@ -59,8 +58,7 @@
 
     let rebuild = { state: 'idle' };
 
-    // Footer hanya muncul saat ada yang sedang/baru saja diterapkan. clearStatus()
-    // bikin footer benar-benar hilang (bukan bar kosong), jadi body kembali penuh.
+    // footer shows only while something is being or was just applied; clearStatus() removes it entirely
     $: if (!rebuild.state || rebuild.state === 'idle') {
         ctx.window.clearStatus();
     } else {
@@ -107,15 +105,14 @@
         }
     }
 
-    // Tema = sumbu kernel (core /api/themes), bukan milik DSystem — jadi fetch
-    // langsung, bukan lewat api.js (ctx.apiBase = /api/plugins/dsystem).
+    // themes are a kernel axis (core /api/themes), so fetch directly instead of via api.js
     async function loadThemes() {
         try {
             const res = await fetch('/api/themes', { headers: { Accept: 'application/json' } });
             const data = await res.json();
             themes = data.themes ?? [];
         } catch {
-            /* biarkan cuma Default */
+            /* keep Default only */
         }
     }
 
@@ -125,7 +122,7 @@
             try {
                 rebuild = await api.rebuildStatus();
             } catch {
-                /* biarkan status terakhir */
+                /* keep the last status */
             }
             if (rebuild.state === 'done' || rebuild.state === 'failed') {
                 clearInterval(pollTimer);
@@ -322,8 +319,7 @@
 </Split>
 
 <style>
-    /* Hanya gaya spesifik DSystem yang belum jadi primitive design system.
-       Sidebar/nav/list/row/badge/statusbar/empty/code sudah dari @dlabsos/ui. */
+    /* DSystem-specific styles not yet covered by design system primitives. */
     .dsys-header {
         display: flex;
         align-items: center;
@@ -387,8 +383,7 @@
         margin-top: 0.7rem;
     }
 
-    /* Pemilih tema (skin) — kartu klik dgn swatch + indikator aktif. Reuse token
-       inti supaya ikut bergaya di tema mana pun. */
+    /* Skin picker: clickable cards with swatch + active indicator, reusing core tokens. */
     .dsys-skins {
         display: flex;
         flex-direction: column;

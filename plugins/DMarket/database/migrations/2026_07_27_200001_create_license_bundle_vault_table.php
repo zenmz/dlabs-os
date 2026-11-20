@@ -8,9 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // LicensePayload PRIVAT milik license yang diterbitkan/diimpor node ini sendiri
-        // (App\Licensing\License\LicensePayload::toArray()) — tak pernah beredar lewat
-        // feed() publik, cuma lewat LicenseBundle file-based (export/import).
+        // Private LicensePayload of licenses this node issued/imported; never on the public feed(), only via file-based LicenseBundle.
         Schema::create('license_bundle_vault', function (Blueprint $table) {
             $table->string('license_commitment', 64)->primary();
             $table->string('license_id')->index();

@@ -1,35 +1,21 @@
 <!--
-  PackagesPage — "Paket & Instalasi".
-
-  Lisensi memberi HAK PAKAI; halaman ini soal BYTE-nya. Dua keadaan itu sengaja
-  dipisah di layar: lisensi aktif sementara byte belum sampai adalah hal normal
-  (penjual sedang offline), bukan kesalahan yang perlu ditampilkan merah.
-
-  RUNES, bukan legacy: seluruh isi halaman ini adalah nilai yang berubah async
-  (byte menyusul lewat antrean, rebuild berjalan di worker). Komponen legacy yang
-  membaca store akan membeku di keadaan awal — lihat
-  docs/00-reference/50-workspace/80-svelte-legacy-reactivity.md.
-
-  TIDAK ada tombol Jeda/Batal dan progress persen seperti di mockup: kernel blob
-  tak punya resume, dan `POST /blobs/pull` satu panggilan blocking tanpa progress
-  per-permintaan. Tombol jeda yang tak benar-benar menjeda lebih menyesatkan
-  daripada tak ada tombol.
+  Packages & Installation: the license grants usage, this page is about the bytes (an active license with bytes not yet arrived is normal, not an error).
+  Runes because everything changes async. No pause/cancel button: the blob kernel has no resume and `POST /blobs/pull` is one blocking call.
 -->
 <script>
     import { onMount } from 'svelte';
     import { Button, Card, EmptyState, Muted, StatusText } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
 
     const { ctx, store } = useDmarket();
+    const t = scopedT('dmarket');
 
-    // Yang disimpan cuma PENUNJUK (product_id), bukan salinan barisnya. Menyimpan
-    // objek barisnya membuat panel membeku di data lama begitu daftar dimuat ulang:
-    // sesudah "Tarik byte" berhasil, `byte_ready` dan daftar `attempts` di panel
-    // masih menunjukkan keadaan sebelum penarikan sampai baris itu diklik lagi.
+    // store only the pointer (product_id), not a row copy, or the panel freezes on stale data after a reload
     let selectedId = $state(null);
 
-    /** release_id yang detail-nya BENAR-BENAR sedang tersimpan di store. */
-    let detailUntuk = $state(null);
+    /** release_id whose detail is actually held in the store. */
+    let detailFor = $state(null);
 
     const rows = $derived(
         store.packages.map((p) => ({
@@ -42,8 +28,8 @@
 
     const selected = $derived(rows.find((r) => r.product_id === selectedId) ?? null);
 
-    // Detail hanya dipakai kalau ia memang milik baris yang sedang terpilih.
-    const detail = $derived(detailUntuk && detailUntuk === selected?.release_id ? store.packageDetail : null);
+    // detail is used only when it belongs to the selected row
+    const detail = $derived(detailFor && detailFor === selected?.release_id ? store.packageDetail : null);
     const busy = $derived(store.packageBusy);
     const rebuild = $derived(store.rebuild);
 
@@ -53,33 +39,27 @@
         return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
     }
 
-    /**
-     * Status baris — urutannya menentukan mana yang menang: penarikan penerbit
-     * mengalahkan apa pun, lalu ketiadaan release, baru keadaan byte.
-     */
+    /** Row status; order matters: publisher withdrawal wins, then missing release, then byte state. */
     function rowStatus(p) {
-        if (p.withdrawn) return { state: 'danger', text: 'ditarik penerbit' };
-        if (!p.has_release) return { state: 'neutral', text: 'belum ada release' };
-        if (p.byte_ready) return { state: 'success', text: 'byte siap' };
-        if (p.delivery?.state === 'failed') return { state: 'warn', text: 'byte belum didapat' };
-        return { state: 'neutral', text: 'menunggu byte' };
+        if (p.withdrawn) return { state: 'danger', text: $t('pkg.statusWithdrawn') };
+        if (!p.has_release) return { state: 'neutral', text: $t('pkg.statusNoRelease') };
+        if (p.byte_ready) return { state: 'success', text: $t('pkg.statusReady') };
+        if (p.delivery?.state === 'failed') return { state: 'warn', text: $t('pkg.statusNotObtained') };
+        return { state: 'neutral', text: $t('pkg.statusWaiting') };
     }
 
-    // Penjaga urutan: klik cepat A lalu B bisa membuat respons A mendarat SESUDAH B,
-    // sehingga panel verifikasi menampilkan A sementara tombol Install mengirim B —
-    // user memasang paket yang panel verifikasinya belum pernah ia lihat. Respons yang
-    // bukan milik permintaan terakhir dibuang.
-    let permintaanTerakhir = 0;
+    // ordering guard: a fast A-then-B click can land A's response after B's, so responses not from the latest request are dropped
+    let lastRequest = 0;
 
     async function select(row) {
         selectedId = row.product_id;
         if (!row.release_id) return;
 
-        const nomor = ++permintaanTerakhir;
-        const hasil = await store.loadPackageDetail(row.release_id);
-        if (nomor !== permintaanTerakhir) return;
+        const seq = ++lastRequest;
+        const result = await store.loadPackageDetail(row.release_id);
+        if (seq !== lastRequest) return;
 
-        detailUntuk = hasil ? row.release_id : null;
+        detailFor = result ? row.release_id : null;
     }
 
     function refresh() {
@@ -97,10 +77,8 @@
         if (!selected?.release_id) return;
 
         const ok = await ctx.ui.confirm({
-            message:
-                `Pasang ${selected.product_id} ${selected.version}? Signature & hash sudah terverifikasi. ` +
-                'Paket dipasang lewat transaksi installer (staging + rename atomik), lalu asset di-build ulang.',
-            confirmLabel: 'Install',
+            message: $t('pkg.installConfirm', { product: selected.product_id, version: selected.version }),
+            confirmLabel: $t('pkg.installLabel'),
         });
         if (!ok) return;
 
@@ -112,42 +90,38 @@
         store.loadPackages();
         store.loadRebuild();
 
-        // Status rebuild ditulis job di worker, jadi satu kali baca tak cukup: tanpa
-        // ini kartunya berhenti di "Menunggu worker…" selamanya (status `queued`
-        // ditulis SEBELUM dispatch), dan rebuild yang dipicu dari DSystem tak terlihat
-        // sama sekali kalau halaman ini baru dibuka.
-        const jam = setInterval(() => {
+        // rebuild status is written by a worker job, so poll while queued/running
+        const timer = setInterval(() => {
             if (['queued', 'running'].includes(store.rebuild?.state)) store.loadRebuild();
         }, 2000);
 
-        return () => clearInterval(jam);
+        return () => clearInterval(timer);
     });
 </script>
 
 <div class="dm-pkg-page">
     <div class="dm-pkg-head">
-        <h2 class="dm-pkg-title">⬒ Paket &amp; Instalasi</h2>
-        <Button variant="ghost" size="sm" icon="rotate-cw" iconOnly title="Muat ulang" on:click={refresh} />
+        <h2 class="dm-pkg-title">{$t('pkg.title')}</h2>
+        <Button variant="ghost" size="sm" icon="rotate-cw" iconOnly title={$t('pkg.reload')} on:click={refresh} />
     </div>
 
     {#if rebuild && ['queued', 'running'].includes(rebuild.state)}
-        <Card title="Menerapkan perubahan">
-            <Muted text={`${rebuild.step ?? 'Menunggu worker…'} (${rebuild.index ?? 0}/${rebuild.total ?? 0})`} />
+        <Card title={$t('pkg.applying')}>
+            <Muted text={`${rebuild.step ?? $t('pkg.waitingWorker')} (${rebuild.index ?? 0}/${rebuild.total ?? 0})`} />
         </Card>
     {/if}
 
     {#if rows.length === 0}
         <EmptyState
             icon="package"
-            title="Belum ada paket"
-            description="Paket muncul di sini untuk tiap produk yang lisensinya aktif di device ini."
+            title={$t('pkg.emptyTitle')}
+            description={$t('pkg.emptyDesc')}
         />
     {:else}
-        <!-- Daftar tombol, bukan <DataGrid>: barisnya harus bisa diklik untuk
-             membuka panel verifikasi, dan DataGrid tak punya event baris. -->
+        <!-- button list instead of <DataGrid>: rows must be clickable and DataGrid has no row event -->
         <div class="dm-pkg-list">
             <div class="dm-pkg-row dm-pkg-head-row">
-                <span>PRODUK</span><span>VERSI</span><span>UKURAN</span><span>STATUS</span>
+                <span>{$t('pkg.colProduct')}</span><span>{$t('pkg.colVersion')}</span><span>{$t('pkg.colSize')}</span><span>{$t('pkg.colStatus')}</span>
             </div>
             {#each rows as row (row.product_id)}
                 <button
@@ -170,7 +144,7 @@
             {#if !selected.has_release}
                 <Muted
                     as="p"
-                    text="Belum ada release terverifikasi untuk produk ini yang cocok platform node ini. Metadata release menumpang feed katalog — mungkin belum mendarat."
+                    text={$t('pkg.noRelease')}
                 />
             {:else}
                 <dl class="dm-pkg-facts">
@@ -183,13 +157,13 @@
                 </dl>
 
                 {#if selected.withdrawn}
-                    <p class="dm-pkg-warn">⚠ Release ini sudah ditarik penerbitnya — pemasangan baru diblokir.</p>
+                    <p class="dm-pkg-warn">{$t('pkg.withdrawn')}</p>
                 {:else if detail?.verified}
-                    <p class="dm-pkg-ok">✓ Byte terverifikasi: sha256, signature ReleaseSignerCert, manifest, dan kompatibilitas cocok.</p>
+                    <p class="dm-pkg-ok">{$t('pkg.verified')}</p>
                 {:else if detail && !detail.byte_ready}
-                    <p class="dm-pkg-wait">◔ Byte belum ada di node ini.</p>
+                    <p class="dm-pkg-wait">{$t('pkg.noBytes')}</p>
                 {:else if detail}
-                    <p class="dm-pkg-warn">⚠ Byte ada tapi DITOLAK verifikasi: {detail.verify_reason}</p>
+                    <p class="dm-pkg-warn">{$t('pkg.rejected', { reason: detail.verify_reason })}</p>
                 {/if}
 
                 {#if selected.delivery?.attempts?.length}
@@ -202,7 +176,7 @@
 
                 <div class="dm-pkg-actions">
                     <Button size="sm" disabled={!!busy} on:click={fetchBytes}>
-                        {busy === selected.release_id ? 'Menarik…' : 'Tarik byte'}
+                        {busy === selected.release_id ? $t('pkg.fetching') : $t('pkg.fetch')}
                     </Button>
                     <Button size="sm" variant="primary" disabled={!detail?.installable || !!busy} on:click={install}>
                         Install

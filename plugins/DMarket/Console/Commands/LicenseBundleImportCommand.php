@@ -6,29 +6,25 @@ use App\Licensing\License\LicenseBundle;
 use App\Plugins\DMarket\Order\LicenseBundleImporter;
 use Illuminate\Console\Command;
 
-/**
- * `license:bundle:import {file}` — verifikasi+ingest LicenseBundle 100%
- * OFFLINE (lihat `LicenseBundleImporter`, TANPA `P2pService`). Satu-satunya
- * command yang device buyer (bukan operator) boleh jalankan (00-overview.md).
- */
+/** `license:bundle:import {file}` — fully offline LicenseBundle verify+ingest; the only command a buyer device may run. */
 class LicenseBundleImportCommand extends Command
 {
     protected $signature = 'license:bundle:import {file}';
 
-    protected $description = 'Import+verifikasi LicenseBundle dari file JSON (offline, tanpa P2pService)';
+    protected $description = 'Import and verify a LicenseBundle from a JSON file (offline, no P2pService)';
 
     public function handle(LicenseBundleImporter $importer): int
     {
         $file = $this->argument('file');
         if (! is_file($file)) {
-            $this->error("File tidak ditemukan: {$file}");
+            $this->error("File not found: {$file}");
 
             return self::FAILURE;
         }
 
         $data = json_decode((string) file_get_contents($file), true);
         if (! is_array($data)) {
-            $this->error("File bukan JSON valid: {$file}");
+            $this->error("File is not valid JSON: {$file}");
 
             return self::FAILURE;
         }
@@ -38,12 +34,12 @@ class LicenseBundleImportCommand extends Command
         try {
             $entitlement = $importer->import($bundle, time());
         } catch (\Throwable $e) {
-            $this->error("Gagal import bundle: {$e->getMessage()}");
+            $this->error("Bundle import failed: {$e->getMessage()}");
 
             return self::FAILURE;
         }
 
-        $this->info("Bundle diimport. Entitlement: state={$entitlement->state->value} license_id={$entitlement->licenseId} product_id={$entitlement->productId}");
+        $this->info("Bundle imported. Entitlement: state={$entitlement->state->value} license_id={$entitlement->licenseId} product_id={$entitlement->productId}");
 
         return self::SUCCESS;
     }

@@ -8,8 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // MarketStore forest — ProductDefinition tervalidasi (App\Plugins\DMarket\Catalog\ProductDefinition).
-        // Content-addressed, append-only per catalog_version (paralel license_issuer_events).
+        // MarketStore forest: validated ProductDefinition; content-addressed, append-only per catalog_version.
         Schema::create('dmarket_catalog_products', function (Blueprint $table) {
             $table->string('content_hash', 64)->primary();
             $table->unsignedTinyInteger('schema_version');
@@ -23,7 +22,7 @@ return new class extends Migration
             $table->string('max_kernel')->nullable();
             $table->string('terms_version');
             $table->string('terms_hash', 64);
-            $table->string('status'); // active|retired — bagian payload SIGNED, beda sumbu dari verify_status
+            $table->string('status'); // active|retired — signed payload, separate axis from verify_status
             $table->unsignedInteger('catalog_version');
             $table->unsignedBigInteger('published_at');
             $table->string('publisher_cert_id');

@@ -16,12 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * Verifikasi `App\Plugins\DMarket\Catalog\CatalogVerifier` (32-market-catalog-and-discovery.md)
- * — pola sama `TrustChainTest`/`LicenseIngestPipelineTest`: root policy + cert
- * di governance forest nyata (via AuthorityIngestPipeline), lalu verifier
- * dipanggil langsung dgn objek ProductDefinition/VendorOffer/SignerEndpointBinding.
- */
+/** `CatalogVerifier` against a real root policy + certs in the governance forest (via AuthorityIngestPipeline). */
 class CatalogVerifierTest extends TestCase
 {
     use BuildsCatalogFixtures;
@@ -67,8 +62,6 @@ class CatalogVerifierTest extends TestCase
         $this->assertSame(IngestOutcome::Valid, $result->outcome, $result->reason ?? '');
     }
 
-    // --- verifyProduct ------------------------------------------------
-
     public function test_verify_product_valid(): void
     {
         $this->ingestCert('publisher-1', 10, [Capability::CatalogPublish->value]);
@@ -79,7 +72,7 @@ class CatalogVerifierTest extends TestCase
         $this->assertTrue($result->valid, $result->reason ?? '');
     }
 
-    public function test_verify_product_cert_belum_tiba_jadi_missing(): void
+    public function test_verify_product_cert_not_arrived_is_missing(): void
     {
         $product = $this->productDefinition('dlabsos-core', 'cert-belum-ada', 10);
 
@@ -89,7 +82,7 @@ class CatalogVerifierTest extends TestCase
         $this->assertTrue($result->isMissing());
     }
 
-    public function test_verify_product_cert_tanpa_capability_catalog_publish_ditolak(): void
+    public function test_verify_product_cert_without_catalog_publish_capability_is_rejected(): void
     {
         $this->ingestCert('publisher-2', 11, [Capability::LicenseIssue->value]);
         $product = $this->productDefinition('dlabsos-core', 'publisher-2', 11);
@@ -101,26 +94,26 @@ class CatalogVerifierTest extends TestCase
         $this->assertStringContainsString('catalog.publish', $result->reason);
     }
 
-    public function test_verify_product_cert_revoked_ditolak(): void
+    public function test_verify_product_revoked_cert_is_rejected(): void
     {
         $this->ingestCert('publisher-revoked', 13, [Capability::CatalogPublish->value]);
         $product = $this->productDefinition('dlabsos-core', 'publisher-revoked', 13);
 
-        // Kontrol positif: sebelum revoke, product valid.
+        // Positive control: product is valid before revoke.
         $this->assertTrue($this->verifier->verifyProduct($product, now: 1500)->valid);
 
-        // Root revoke cert publisher.
+        // Root revokes the publisher cert.
         $revoke = $this->certRevokeEvent('ae-revoke-pub', 'publisher-revoked', 1, null, self::ROOT_EPOCH, self::ROOT_SEEDS);
         $this->assertSame(IngestOutcome::Valid, $this->authorityPipeline->ingest($revoke)->outcome);
 
         $result = $this->verifier->verifyProduct($product, now: 1500);
 
         $this->assertFalse($result->valid);
-        $this->assertFalse($result->isMissing(), 'cert revoked = ditolak permanen, BUKAN quarantine (missing)');
+        $this->assertFalse($result->isMissing(), 'revoked cert = permanently rejected, NOT quarantine (missing)');
         $this->assertStringContainsString('revoked', $result->reason);
     }
 
-    public function test_verify_product_signature_dipalsukan_ditolak(): void
+    public function test_verify_product_forged_signature_is_rejected(): void
     {
         $this->ingestCert('publisher-3', 12, [Capability::CatalogPublish->value]);
         $product = $this->productDefinition('dlabsos-core', 'publisher-3', 12);
@@ -129,10 +122,8 @@ class CatalogVerifierTest extends TestCase
         $result = $this->verifier->verifyProduct($tampered, now: 1500);
 
         $this->assertFalse($result->valid);
-        $this->assertStringContainsString('Signature', $result->reason);
+        $this->assertStringContainsString('signature', $result->reason);
     }
-
-    // --- verifyOffer ----------------------------------------------------
 
     private function baseOfferFixtures(array $productScope = ['*'], ?array $rootSignatures = null): array
     {
@@ -153,13 +144,8 @@ class CatalogVerifierTest extends TestCase
         $this->assertTrue($result->valid, $result->reason ?? '');
     }
 
-    /**
-     * KEPUTUSAN (user, opsi (a)) — `SignerEndpointBinding` cuma
-     * butuh signature signer key. `signatureByEndpointKey` absen (null) sama
-     * sekali TIDAK menggagalkan `isFullyValid()` ataupun `verifyOffer()` —
-     * endpoint key hidup di daemon Rust, tak ada jalur PHP menghasilkannya.
-     */
-    public function test_verify_offer_valid_walau_binding_tanpa_signature_endpoint_key(): void
+    // A null signatureByEndpointKey must not fail isFullyValid()/verifyOffer(): the endpoint key lives in the Rust daemon.
+    public function test_verify_offer_valid_even_if_binding_has_no_endpoint_key_signature(): void
     {
         [$product, $binding] = $this->baseOfferFixtures();
         $this->assertNull($binding->signatureByEndpointKey);
@@ -171,26 +157,26 @@ class CatalogVerifierTest extends TestCase
         $this->assertTrue($result->valid, $result->reason ?? '');
     }
 
-    public function test_verify_offer_cert_revoked_ditolak(): void
+    public function test_verify_offer_revoked_cert_is_rejected(): void
     {
         [$product, $binding] = $this->baseOfferFixtures();
         $offer = $this->vendorOffer('offer-revoked', 'seller-1', 20, $binding, 'dlabsos-core', kind: 'lifetime');
 
-        // Kontrol positif: sebelum revoke, offer valid.
+        // Positive control: offer is valid before revoke.
         $this->assertTrue($this->verifier->verifyOffer($offer, $binding, $product, now: 1500)->valid);
 
-        // Root revoke cert seller.
+        // Root revokes the seller cert.
         $revoke = $this->certRevokeEvent('ae-revoke-seller', 'seller-1', 1, null, self::ROOT_EPOCH, self::ROOT_SEEDS);
         $this->assertSame(IngestOutcome::Valid, $this->authorityPipeline->ingest($revoke)->outcome);
 
         $result = $this->verifier->verifyOffer($offer, $binding, $product, now: 1500);
 
         $this->assertFalse($result->valid);
-        $this->assertFalse($result->isMissing(), 'cert revoked = ditolak permanen, BUKAN quarantine (missing)');
+        $this->assertFalse($result->isMissing(), 'revoked cert = permanently rejected, NOT quarantine (missing)');
         $this->assertStringContainsString('revoked', $result->reason);
     }
 
-    public function test_verify_offer_cert_tidak_root_signed_valid_ditolak(): void
+    public function test_verify_offer_cert_not_validly_root_signed_is_rejected(): void
     {
         $bogusRootSignatures = [['key_id' => 'r1', 'signature' => str_repeat('00', 64)]];
         [$product, $binding] = $this->baseOfferFixtures(rootSignatures: $bogusRootSignatures);
@@ -202,7 +188,7 @@ class CatalogVerifierTest extends TestCase
         $this->assertStringContainsString('root-signed', $result->reason);
     }
 
-    public function test_verify_offer_scope_cert_tidak_mencakup_product_ditolak(): void
+    public function test_verify_offer_cert_scope_not_covering_product_is_rejected(): void
     {
         [$product, $binding] = $this->baseOfferFixtures(productScope: ['produk-lain']);
         $offer = $this->vendorOffer('offer-1', 'seller-1', 20, $binding, 'dlabsos-core');
@@ -213,10 +199,10 @@ class CatalogVerifierTest extends TestCase
         $this->assertStringContainsString('product_scope', $result->reason);
     }
 
-    public function test_verify_offer_kind_tak_termasuk_available_kinds_ditolak(): void
+    public function test_verify_offer_kind_not_in_available_kinds_is_rejected(): void
     {
         [$product, $binding] = $this->baseOfferFixtures();
-        // Produk hanya menjual lifetime+subscription -- coba offer "trial" (tak dikenal produk ini).
+        // The product sells only lifetime+subscription; try a "trial" offer (unknown to it).
         $offerLifetimeOnlyProduct = $this->productDefinition('produk-lifetime-saja', 'seller-1', 20, availableKinds: ['lifetime']);
         $offer = $this->vendorOffer('offer-2', 'seller-1', 20, $binding, 'produk-lifetime-saja', kind: 'subscription', termDays: 30);
 
@@ -226,7 +212,7 @@ class CatalogVerifierTest extends TestCase
         $this->assertStringContainsString('available_kinds', $result->reason);
     }
 
-    public function test_verify_offer_term_days_tak_termasuk_allowed_terms_days_ditolak(): void
+    public function test_verify_offer_term_days_not_in_allowed_terms_days_is_rejected(): void
     {
         [$product, $binding] = $this->baseOfferFixtures();
         $offer = $this->vendorOffer('offer-3', 'seller-1', 20, $binding, 'dlabsos-core', kind: 'subscription', termDays: 999);
@@ -237,7 +223,7 @@ class CatalogVerifierTest extends TestCase
         $this->assertStringContainsString('allowed_terms_days', $result->reason);
     }
 
-    public function test_verify_offer_expired_ditolak(): void
+    public function test_verify_offer_expired_is_rejected(): void
     {
         [$product, $binding] = $this->baseOfferFixtures();
         $offer = $this->vendorOffer('offer-4', 'seller-1', 20, $binding, 'dlabsos-core', validFrom: 1000, validUntil: 2000);
@@ -245,15 +231,15 @@ class CatalogVerifierTest extends TestCase
         $result = $this->verifier->verifyOffer($offer, $binding, $product, now: 5000);
 
         $this->assertFalse($result->valid);
-        $this->assertStringContainsString('tidak berlaku', $result->reason);
+        $this->assertStringContainsString('not valid', $result->reason);
     }
 
-    public function test_verify_offer_product_id_tidak_cocok_product_definition_ditolak(): void
+    public function test_verify_offer_product_id_not_matching_product_definition_is_rejected(): void
     {
         [$product, $binding] = $this->baseOfferFixtures();
         $offer = $this->vendorOffer('offer-5', 'seller-1', 20, $binding, 'dlabsos-core');
 
-        // Product yang dioper ke verifyOffer BEDA product_id dari yang diklaim offer.
+        // The product passed to verifyOffer has a different product_id than the offer claims.
         $otherProduct = $this->productDefinition('produk-lain', 'seller-1', 20);
 
         $result = $this->verifier->verifyOffer($offer, $binding, $otherProduct, now: 1500);
@@ -262,7 +248,7 @@ class CatalogVerifierTest extends TestCase
         $this->assertStringContainsString('product_id', $result->reason);
     }
 
-    public function test_verify_offer_binding_tidak_fully_valid_ditolak(): void
+    public function test_verify_offer_binding_not_fully_valid_is_rejected(): void
     {
         [$product, $binding] = $this->baseOfferFixtures();
         $tamperedBinding = new SignerEndpointBinding(

@@ -1,5 +1,4 @@
-// Format tampilan storefront — offer/produk asli dari MarketStore (product_id,
-// display_name, available_kinds, amount_minor, dst), BUKAN lagi shape mock.
+import { tSync } from '@dlabsos/i18n';
 
 export function formatOfferPrice(offer) {
     const amount = (offer.amount_minor ?? 0).toLocaleString('id-ID');
@@ -11,7 +10,7 @@ export function offerPriceType(offer) {
     return offer.kind === 'subscription' ? 'subscription' : 'lifetime';
 }
 
-/** Kartu storefront dari ProductDefinition + offer termurah/pertama (dlabsos-core cuma 1 produk). */
+/** Storefront card from a ProductDefinition + its first offer. */
 export function toStorefrontCard(product, offers) {
     if (!product) return null;
     const offer = offers[0] ?? null;
@@ -22,7 +21,7 @@ export function toStorefrontCard(product, offers) {
         tagline: product.description,
         description: product.description,
         icon: 'app-window',
-        badge: offer ? (offerPriceType(offer) === 'subscription' ? 'Langganan' : 'Lifetime') : null,
+        badge: offer ? (offerPriceType(offer) === 'subscription' ? tSync('badge.subscription', undefined, 'dmarket') : 'Lifetime') : null,
         vendor: 'DLabs',
         vendorVerified: true,
         price: offer ? formatOfferPrice(offer) : null,

@@ -7,20 +7,7 @@ use App\Licensing\Store\IngestResult;
 use App\Plugins\DMarket\Catalog\Models\StoredProductDefinition;
 use App\Plugins\DMarket\Catalog\Models\StoredVendorOffer;
 
-/**
- * Facade query MarketStore — paralel `App\Licensing\Store\LicenseStore`.
- * Semua method publik hanya mengembalikan objek yang SUDAH terverifikasi
- * (`verify_status=valid`); quarantined tak pernah keluar dari sini (dipakai
- * buyer/OrderService utk resolve offer_id → objek terverifikasi, mengganti
- * input sintetis 35-order-protocol.md Fase 6B — lihat OrderService::submit()).
- *
- * FAIL-CLOSED SAAT BACA. Selain `verify_status`, semua query di
- * sini juga membuang baris yang cert-nya sudah dicabut. Sapu-bersih saat
- * `cert-revoke` tiba (`App\Plugins\DMarket\Listeners\PurgeRevokedCertArtifacts`) sudah menghapus
- * barisnya, jadi filter ini lapis kedua: kalau ada jalur revoke yang belum
- * terpikir dan luput dari sapu, gerbang beli/tampil tetap tertutup — bukan
- * terbuka sampai seseorang menyadarinya.
- */
+/** Query facade returning only verified objects from non-revoked certs; the revoked filter backs up the purge listener. */
 final class MarketStore
 {
     public function __construct(
@@ -28,7 +15,7 @@ final class MarketStore
         private readonly CertResolver $certResolver,
     ) {}
 
-    /** Versi terbaru ProductDefinition tervalidasi untuk product_id ini, kalau ada. */
+    /** Latest verified ProductDefinition for this product_id. */
     public function verifiedProduct(string $productId): ?ProductDefinition
     {
         $row = StoredProductDefinition::query()
@@ -42,11 +29,7 @@ final class MarketStore
     }
 
     /**
-     * @return ProductDefinition[] versi tertinggi tiap product_id yang tervalidasi.
-     *
-     * Storefront awalnya terkunci ke satu produk (`dlabsos-core`) sehingga
-     * `verifiedProduct()` cukup; begitu plugin/widget premium ikut dijual, katalog
-     * butuh daftar. Gerbangnya tetap sama: quarantined tak pernah keluar dari sini.
+     * @return ProductDefinition[] highest verified version of each product_id.
      */
     public function verifiedProducts(): array
     {
@@ -73,7 +56,7 @@ final class MarketStore
         return $row?->toVendorOffer();
     }
 
-    /** offer_id = human identifier dipilih buyer di UI/CLI (`order:submit`), BEDA dari offer_hash content-addressed. */
+    /** offer_id is the human identifier the buyer picks, distinct from the content-addressed offer_hash. */
     public function verifiedOfferById(string $offerId): ?VendorOffer
     {
         $row = StoredVendorOffer::query()
@@ -85,7 +68,7 @@ final class MarketStore
         return $row?->toVendorOffer();
     }
 
-    /** @return VendorOffer[] semua offer tervalidasi masih dalam valid_from..valid_until untuk satu product_id. */
+    /** @return VendorOffer[] verified offers of one product_id within valid_from..valid_until. */
     public function offersForProduct(string $productId, int $now): array
     {
         return StoredVendorOffer::query()
@@ -105,7 +88,7 @@ final class MarketStore
         return $this->pipeline->reprocessQuarantine($now);
     }
 
-    /** Angka di sini memakai gerbang yang SAMA dengan `verified*()` supaya ringkasan tak pernah mengklaim lebih banyak dari yang bisa dibeli. */
+    // uses the same gate as `verified*()` so the summary never overstates what is buyable
     public function statusSummary(): array
     {
         $revoked = $this->certResolver->revokedCertIds();

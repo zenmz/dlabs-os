@@ -8,19 +8,15 @@ use App\Plugins\DMarket\Package\PackageStore;
 use Illuminate\Console\Command;
 use Throwable;
 
-/**
- * Pasang release yang metadatanya sudah terverifikasi. Byte diambil dulu kalau
- * belum ada (jalur `package:fetch` yang sama), lalu dipasang lewat
- * `PluginPackager::import()` — install transaksional dengan rollback.
- */
+/** Install a release with verified metadata; fetches bytes first if missing, then transactional install with rollback. */
 class PackageInstallCommand extends Command
 {
     protected $signature = 'package:install
-        {release-id : release_id yang mau dipasang}
-        {--from=* : endpoint_id peer sumber byte kalau belum ada lokal}
-        {--file= : pasang dari file lokal (tetap diverifikasi terhadap release)}';
+        {release-id : release_id to install}
+        {--from=* : source peer endpoint_id if bytes are not local yet}
+        {--file= : install from a local file (still verified against the release)}';
 
-    protected $description = 'Verifikasi + pasang artifact sebuah PackageRelease';
+    protected $description = 'Verify and install the artifact of a PackageRelease';
 
     public function handle(PackageStore $packages, ArtifactFetcher $fetcher, PackageInstaller $installer): int
     {
@@ -28,7 +24,7 @@ class PackageInstallCommand extends Command
         $release = $packages->verifiedReleaseById($releaseId);
 
         if ($release === null) {
-            $this->error("Release {$releaseId} tak dikenal atau metadatanya belum terverifikasi di node ini.");
+            $this->error("Release {$releaseId} is unknown or its metadata is not yet verified on this node.");
 
             return self::FAILURE;
         }
@@ -53,13 +49,13 @@ class PackageInstallCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info("Terpasang: {$installed['type']} {$installed['slug']} ({$installed['name']})");
+        $this->info("Installed: {$installed['type']} {$installed['slug']} ({$installed['name']})");
 
         if ($installed['daemon']) {
-            $this->line("Paket ini membawa daemon — jalankan: php artisan daemon:sync --slug={$installed['slug']}");
+            $this->line("This package ships a daemon — run: php artisan daemon:sync --slug={$installed['slug']}");
         }
 
-        $this->line('Jalankan `npm run build` supaya aset frontend paket ini ikut ter-build.');
+        $this->line('Run `npm run build` so the frontend assets of this package get built.');
 
         return self::SUCCESS;
     }

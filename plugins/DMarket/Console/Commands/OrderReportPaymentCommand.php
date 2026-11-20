@@ -8,7 +8,7 @@ use Illuminate\Console\Command;
 use RuntimeException;
 use Throwable;
 
-/** `order:report-payment` — buyer melaporkan transfer manual sudah dilakukan. */
+/** `order:report-payment` — buyer reports the manual transfer is done. */
 class OrderReportPaymentCommand extends Command
 {
     use UnlocksKey;
@@ -17,11 +17,11 @@ class OrderReportPaymentCommand extends Command
         {order-id}
         {transfer-reference}
         {amount-claimed}
-        {--transfer-time= : unix timestamp, default sekarang}
+        {--transfer-time= : unix timestamp, default now}
         {--proof-blob-id=}
-        {--role=buyer : role key yang di-unlock}';
+        {--role=buyer : role of the unlocked key}';
 
-    protected $description = 'Buyer: laporkan transfer manual sudah dilakukan';
+    protected $description = 'Buyer: report manual transfer done';
 
     public function handle(OrderService $orders): int
     {
@@ -44,7 +44,7 @@ class OrderReportPaymentCommand extends Command
                 now: $now,
             );
         } catch (Throwable $e) {
-            $this->error("Gagal lapor pembayaran: {$e->getMessage()}");
+            $this->error("Report payment failed: {$e->getMessage()}");
 
             return self::FAILURE;
         }

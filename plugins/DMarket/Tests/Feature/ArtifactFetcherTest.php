@@ -13,11 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
-/**
- * `ArtifactFetcher` — sumber byte boleh apa saja, keputusannya harus sama
- * (gate G7b: "P2P/HTTPS/manual mirror menghasilkan decision identik untuk bytes
- * sama"). Daemon di-fake; yang diuji orkestrasinya, bukan kernel-nya.
- */
+/** `ArtifactFetcher`: any byte source must yield the same decision (P2P/HTTPS/manual); the daemon is faked, only orchestration is tested. */
 class ArtifactFetcherTest extends TestCase
 {
     use RefreshDatabase;
@@ -92,9 +88,9 @@ class ArtifactFetcherTest extends TestCase
         );
     }
 
-    public function test_byte_yang_sudah_ada_lokal_dipakai_tanpa_menyentuh_jaringan(): void
+    public function test_local_bytes_are_used_without_touching_the_network(): void
     {
-        Http::fake(); // panggilan apa pun ke daemon = kegagalan test ini
+        Http::fake(); // any call to the daemon fails this test
         $zip = $this->makeZip('local.zip');
         $release = $this->releaseFor($zip);
         copy($zip, $this->blobDir.'/'.$release->artifactHash);
@@ -106,12 +102,12 @@ class ArtifactFetcherTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_menarik_dari_peer_lalu_memverifikasi(): void
+    public function test_pulls_from_peer_then_verifies(): void
     {
         $zip = $this->makeZip('pull.zip');
         $release = $this->releaseFor($zip);
 
-        // Kernel yang menaruh byte di blob store saat pull berhasil — ditiru di sini.
+        // The kernel puts bytes in the blob store on a successful pull; mimicked here.
         Http::fake(function ($request) use ($zip, $release) {
             if (str_contains($request->url(), '/blobs/pull')) {
                 copy($zip, $this->blobDir.'/'.$release->artifactHash);
@@ -128,7 +124,7 @@ class ArtifactFetcherTest extends TestCase
         $this->assertSame('peer-penjual', $result->source);
     }
 
-    public function test_peer_tak_punya_byte_dilanjutkan_ke_kandidat_berikutnya(): void
+    public function test_peer_without_bytes_moves_on_to_next_candidate(): void
     {
         $zip = $this->makeZip('fallback.zip');
         $release = $this->releaseFor($zip);
@@ -150,10 +146,10 @@ class ArtifactFetcherTest extends TestCase
 
         $this->assertTrue($result->ok, (string) $result->reason);
         $this->assertSame('peer-punya', $result->source);
-        $this->assertStringContainsString('tak punya byte', implode("\n", $result->attempts));
+        $this->assertStringContainsString('does not have these bytes', implode("\n", $result->attempts));
     }
 
-    public function test_peer_tak_terjangkau_dicatat_beda_dari_tak_punya_byte(): void
+    public function test_unreachable_peer_is_recorded_differently_from_no_bytes(): void
     {
         $zip = $this->makeZip('offline.zip');
         $release = $this->releaseFor($zip);
@@ -169,29 +165,29 @@ class ArtifactFetcherTest extends TestCase
         $result = $this->fetcher()->fetch($release, ['peer-offline']);
 
         $this->assertFalse($result->ok);
-        $this->assertStringContainsString('tak terjangkau', implode("\n", $result->attempts));
+        $this->assertStringContainsString('unreachable', implode("\n", $result->attempts));
     }
 
-    public function test_file_manual_diverifikasi_dan_kegagalannya_tidak_disembunyikan(): void
+    public function test_manual_file_is_verified_and_its_failure_is_not_hidden(): void
     {
         Http::fake();
         $zip = $this->makeZip('manual.zip');
         $release = $this->releaseFor($zip);
 
-        // Sumber manual yang benar → diterima, hasilnya identik dgn jalur P2P.
+        // A correct manual source is accepted, identical to the P2P path.
         $this->assertTrue($this->fetcher()->fetch($release, [], $zip)->ok);
 
-        // Sumber manual yang salah → BERHENTI, bukan diam-diam beralih ke jaringan.
+        // A wrong manual source STOPS, instead of silently falling back to the network.
         $lain = $this->dir.'/lain.zip';
         file_put_contents($lain, 'bukan artifact yang dimaksud');
         $result = $this->fetcher()->fetch($release, ['peer-punya'], $lain);
 
         $this->assertFalse($result->ok);
-        $this->assertStringContainsString('File yang diberikan', $result->reason);
+        $this->assertStringContainsString('The provided file', $result->reason);
         Http::assertNothingSent();
     }
 
-    public function test_tanpa_sumber_sama_sekali_gagal_dengan_pesan_yang_menjelaskan(): void
+    public function test_no_source_at_all_fails_with_an_explanatory_message(): void
     {
         Http::fake(fn () => Http::response(['entries' => []], 200));
         $release = $this->releaseFor($this->makeZip('kosong.zip'));
@@ -199,6 +195,6 @@ class ArtifactFetcherTest extends TestCase
         $result = $this->fetcher()->fetch($release);
 
         $this->assertFalse($result->ok);
-        $this->assertStringContainsString('Tak ada sumber', $result->reason);
+        $this->assertStringContainsString('No source to try', $result->reason);
     }
 }

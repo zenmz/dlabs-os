@@ -19,7 +19,7 @@
         loading = true;
         error = '';
         try {
-            // Endpoint core, bukan milik DSystem — jadi path absolut, bukan lewat apiBase.
+            // core endpoint, not DSystem's: absolute path instead of apiBase
             const res = await fetch('/api/licenses/status', { headers: { Accept: 'application/json' } });
             if (!res.ok) throw new Error(`${res.status}`);
             status = await res.json();

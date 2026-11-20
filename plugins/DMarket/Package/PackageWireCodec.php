@@ -2,14 +2,7 @@
 
 namespace App\Plugins\DMarket\Package;
 
-/**
- * Envelope wire release package — dikirim lewat feed topic yang SAMA dengan
- * katalog (`Catalog\CatalogTopic`), karena release adalah metadata MarketStore
- * (40-package-delivery.md "Metadata masuk MarketStore content-addressed"):
- * peer yang sudah subscribe katalog otomatis ikut menerima release tanpa
- * topic/subscription kedua. `kind` di sini SENGAJA tidak bertabrakan dengan
- * `CatalogWireCodec::KIND_*`, jadi kedua codec bisa hidup di satu feed.
- */
+/** Shares the catalog feed topic (`Catalog\CatalogTopic`); `kind` values must not collide with `CatalogWireCodec::KIND_*`. */
 final class PackageWireCodec
 {
     public const string KIND_RELEASE = 'package-release';

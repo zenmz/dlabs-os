@@ -13,36 +13,15 @@ use App\Plugins\DMarket\Package\PackageWireCodec;
 use App\Services\P2pService;
 use Illuminate\Console\Command;
 
-/**
- * Catch-up MarketStore forest (32-market-catalog-and-discovery.md) — mirror
- * persis `LicenseCatchUpCommand` tapi utk topic katalog. `feedSubscribe()`
- * WAJIB dipanggil dulu (bukan cuma di sisi publisher) — node buyer yang
- * belum pernah publish/append ke topic ini juga tak akan menerima
- * gossip apa pun sampai secara eksplisit subscribe (lihat docblock
- * `P2pService::feedSubscribe()`). Bukan jalur ingest terpisah, cuma pemicu
- * KEDUA ke pipeline yang sama dgn `CatalogFeedIngestListener` (dedupe
- * by-hash sudah ditangani ingest() masing-masing, aman dipanggil berulang/
- * tumpang tindih dgn SSE live).
- *
- * `members` bootstrap WAJIB diisi (kontak dikenal, atau `--peer` eksplisit) —
- * subscribe pertama dgn bootstrap kosong bikin node jadi "pulau" permanen di
- * topic ini (lihat docblock `ResolvesFeedBootstrapMembers`).
- *
- * **Ikut me-ingest PackageRelease/PackageWithdrawal.** Command ini WAJIB mengenali
- * amplop paket, bukan cuma amplop katalog, di feed yang sama — kalau tidak, node
- * yang sedang mati saat sebuah release diterbitkan tak punya cara apa pun
- * menyusulnya, dan yang lebih berbahaya: ia bisa melewatkan `PackageWithdrawal`,
- * sehingga release yang sudah ditarik penerbit tetap terlihat installable di situ.
- * Routing-nya sama persis dgn `CatalogFeedIngestListener`.
- */
+/** Bootstrap members are required (known contacts or --peer): subscribing with none leaves the node an island; also ingests package envelopes on the same feed. */
 class CatalogCatchUpCommand extends Command
 {
     use ResolvesFeedBootstrapMembers;
 
     protected $signature = 'catalog:catch-up
-        {--peer=* : endpoint_id peer bootstrap eksplisit (boleh diulang) — default: semua kontak dikenal}';
+        {--peer=* : explicit bootstrap peer endpoint_id (repeatable) — default: all known contacts}';
 
-    protected $description = 'Subscribe + tarik event MarketStore forest yang belum ada di store lokal via inventory kernel feed()';
+    protected $description = 'Subscribe and pull MarketStore forest events missing from the local store via the kernel feed() inventory';
 
     public function handle(P2pService $p2p, CatalogIngestPipeline $pipeline, PackageIngestPipeline $packages): int
     {
@@ -70,9 +49,7 @@ class CatalogCatchUpCommand extends Command
                     ? $pipeline->ingestOffer($decoded['offer'], $decoded['binding'], $now)
                     : $pipeline->ingestProduct($decoded, $now);
             } else {
-                // Amplop paket lewat di feed katalog yang sama (PackageWireCodec
-                // sengaja tak bikin topic kedua). Dulu jatuh ke `continue` — lihat
-                // docblock kelas.
+                // Package envelopes share the catalog feed (no second topic).
                 $package = PackageWireCodec::decodeEnvelope($frame);
 
                 if ($package === null) {

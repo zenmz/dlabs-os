@@ -5,15 +5,7 @@ namespace App\Plugins\DMarket\Catalog;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Penawaran jual atas satu `ProductDefinition` (32-market-catalog-and-discovery.md)
- * — diterbitkan operational admin ATAU reseller (verifier generik, lihat
- * CatalogVerifier::verifyOffer). `offer_hash` dipakai order protocol adalah
- * `contentHash()`, BUKAN field tersendiri. Harga BUKAN bagian LicenseCert —
- * cuma offer_hash yang masuk OrderRequest sebagai bukti apa yang dipilih buyer.
- * Payment instruction (rekening/QR) sengaja TIDAK di sini — itu privat, lewat
- * `OrderAccepted` (lihat Order/OrderAccepted.php).
- */
+/** Sale offer on a `ProductDefinition`; payment instructions are private and travel in `OrderAccepted`. */
 final readonly class VendorOffer extends SignedStruct
 {
     public function __construct(
@@ -41,7 +33,7 @@ final readonly class VendorOffer extends SignedStruct
         return DomainSeparation::OBJECT_VENDOR_OFFER;
     }
 
-    /** @return array<string, mixed> field yang di-hash/ditandatangani (TANPA signature). */
+    /** @return array<string, mixed> hashed/signed fields (without signature). */
     public function payload(): array
     {
         return [
@@ -64,7 +56,6 @@ final readonly class VendorOffer extends SignedStruct
         ];
     }
 
-    /** offer_hash dipakai `OrderRequest::offerHash` — alias baca lebih jelas dari `contentHash()`. */
     public function offerHash(): string
     {
         return $this->contentHash();

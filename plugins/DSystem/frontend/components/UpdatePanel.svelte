@@ -1,16 +1,4 @@
-<!--
-  Keadaan pembaruan node. Satu baris = satu clone git (repo core, plus paket yang punya
-  repo sendiri).
-
-  Barisnya digambar DULU dari daftar repo — yang tak menyentuh git sama sekali — lalu tiap
-  baris menanyakan keadaannya sendiri dan memutar ikonnya sampai jawabannya datang. Satu
-  permintaan untuk semuanya berarti layar kosong selama `git fetch` dua puluhan repo, dan
-  itu puluhan detik memandangi satu spinner tanpa tahu sudah sampai mana.
-
-  Yang DILEWATI disebutkan berikut alasannya, bukan disembunyikan: alasan paling sering —
-  "ada perubahan yang belum di-commit" — justru keadaan normal di mesin tempat orang
-  bekerja, dan menyembunyikannya membuat orang menyimpulkan updater-nya mati.
--->
+<!-- Node update state; one row per git clone, drawn first from the repo list and then each row fetches its own state. -->
 <script>
     import { onMount } from 'svelte';
     import { scopedT } from '@dlabsos/i18n';
@@ -55,11 +43,7 @@
         checkAll();
     }
 
-    /**
-     * Semua baris dilepas sekaligus; yang menahan hanya jumlah worker, dan tiap jawaban
-     * mendarat di barisnya sendiri begitu datang. Satu baris gagal = satu baris bertanda
-     * gagal, bukan seluruh layar.
-     */
+    // all rows are released at once (only the worker count throttles); one failed row marks only itself
     function checkAll() {
         repos = repos.map((r) => ({ ...r, status: null, error: '' }));
         for (const repo of repos) {
@@ -93,7 +77,7 @@
             auto = res.auto;
         } catch (e) {
             error = e.message;
-            auto = !next; // saklar di layar tak boleh menunjukkan keadaan yang gagal disimpan
+            auto = !next;
         }
     }
 

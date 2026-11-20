@@ -5,11 +5,7 @@ namespace App\Plugins\DMarket\Package;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Penarikan release (mis. ditemukan bug kritis/keamanan) — event baru,
- * TIDAK menghapus PackageRelease lama (append-only, sama seperti event
- * lisensi). 40-package-delivery.md.
- */
+/** Append-only withdrawal of a release; the original `PackageRelease` stays. */
 final readonly class PackageWithdrawal extends SignedStruct
 {
     public function __construct(

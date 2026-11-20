@@ -1,21 +1,17 @@
-<!--
-  Discover — halaman utama storefront. Scope pembelian TERKUNCI ke aktivasi OS
-  `dlabsos-core` (app/Plugins/DMarket) — satu hero card, bukan lagi carousel/rail
-  multi-produk (belum ada produk lain dijual lewat storefront ini).
--->
+<!-- Storefront landing: a single hero card for the `dlabsos-core` OS activation. -->
 <script>
     import { createEventDispatcher } from 'svelte';
     import { Badge, Muted, EmptyState, resolveIcon } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
     import { toStorefrontCard } from '../../lib/format.js';
 
     const { store } = useDmarket();
+    const t = scopedT('dmarket');
 
     const dispatch = createEventDispatcher();
 
-    // Runes $derived: getter store.product/store.offers ($state) supaya kartu
-    // ter-render setelah loadCatalog() (legacy $: tak melacak getter runes store —
-    // memory feedback_svelte5-legacy-mode-reactivity).
+    // $derived so the card re-renders after loadCatalog(); legacy `$:` does not track the store's rune getters
     const card = $derived(toStorefrontCard(store.product, store.offers));
     const IconCmp = $derived(card ? resolveIcon(card.icon) : null);
 
@@ -26,14 +22,14 @@
 
 <div class="dm-discover">
     {#if store.loadingCatalog}
-        <EmptyState icon="loader" title="Memuat katalog…" description="Mengambil produk dari MarketStore." />
+        <EmptyState icon="loader" title={$t('discover.loadingTitle')} description={$t('discover.loadingDesc')} />
     {:else if !card}
         <EmptyState
             icon="package-search"
-            title="Belum ada produk terverifikasi"
+            title={$t('discover.emptyTitle')}
             description={store.catalogSettling
-                ? 'Ada objek katalog sedang menunggu verifikasi (cert/binding belum catch-up) — coba lagi sesaat.'
-                : 'Operational admin belum menerbitkan aktivasi dlabsos-core ke katalog ini.'}
+                ? $t('discover.settling')
+                : $t('discover.noCore')}
         />
     {:else}
         <button type="button" class="dm-hero" on:click={select}>

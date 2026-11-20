@@ -6,20 +6,15 @@ use App\Plugins\DMarket\Package\ArtifactFetcher;
 use App\Plugins\DMarket\Package\PackageStore;
 use Illuminate\Console\Command;
 
-/**
- * Tarik byte artifact sebuah release lalu verifikasi
- * (40-package-delivery.md). Berhenti di "terverifikasi + tersimpan" — pemasangan
- * adalah langkah terpisah (`package:install`), supaya operator bisa memastikan
- * byte-nya sah tanpa mengubah apa pun di instalasi.
- */
+/** Fetch and verify artifact bytes; stops before install (`package:install`) so the operator can check bytes first. */
 class PackageFetchCommand extends Command
 {
     protected $signature = 'package:fetch
-        {release-id : release_id yang byte-nya mau diambil}
-        {--from=* : endpoint_id peer yang diyakini punya byte (mis. penjual); boleh berulang}
-        {--file= : ambil dari file lokal (unduhan HTTPS/flashdisk) alih-alih jaringan}';
+        {release-id : release_id whose bytes to fetch}
+        {--from=* : peer endpoint_id believed to hold the bytes (e.g. the seller); repeatable}
+        {--file= : read from a local file (HTTPS download/USB stick) instead of the network}';
 
-    protected $description = 'Tarik + verifikasi byte artifact sebuah PackageRelease';
+    protected $description = 'Fetch and verify artifact bytes of a PackageRelease';
 
     public function handle(PackageStore $packages, ArtifactFetcher $fetcher): int
     {
@@ -27,20 +22,20 @@ class PackageFetchCommand extends Command
         $release = $packages->verifiedReleaseById($releaseId);
 
         if ($release === null) {
-            $this->error("Release {$releaseId} tak dikenal atau metadatanya belum terverifikasi di node ini.");
-            $this->line('Jalankan `php artisan catalog:catch-up` dulu supaya metadata release + cert penerbitnya tiba.');
+            $this->error("Release {$releaseId} is unknown or its metadata is not yet verified on this node.");
+            $this->line('Run `php artisan catalog:catch-up` first so the release metadata and issuer cert arrive.');
 
             return self::FAILURE;
         }
 
         if ($packages->isWithdrawn($releaseId)) {
-            $this->error("Release {$releaseId} sudah DITARIK penerbit — install baru diblokir.");
+            $this->error("Release {$releaseId} was WITHDRAWN by the publisher — new installs are blocked.");
 
             return self::FAILURE;
         }
 
-        $this->line("Produk   : {$release->productId} {$release->version}");
-        $this->line("Artifact : {$release->artifactHash} ({$release->artifactSize} byte)");
+        $this->line("Product  : {$release->productId} {$release->version}");
+        $this->line("Artifact : {$release->artifactHash} ({$release->artifactSize} bytes)");
 
         $result = $fetcher->fetch($release, (array) $this->option('from'), $this->option('file'));
 
@@ -54,9 +49,9 @@ class PackageFetchCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info("Terverifikasi dari {$result->source}");
+        $this->info("Verified from {$result->source}");
         $this->line($result->path);
-        $this->line("Pasang dengan: php artisan package:install {$releaseId}");
+        $this->line("Install with: php artisan package:install {$releaseId}");
 
         return self::SUCCESS;
     }
