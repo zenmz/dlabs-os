@@ -26,3 +26,9 @@ YAML artifacts of manual browser testing (not Pest results). Read to reuse the s
       catatan: "optional"
   ```
 - To schedule a bug as work, move its summary to `.dlabs/handovers/pending-work.yml`; these files are notes, not a tracker.
+
+## Analysis and design documents
+
+- [`20261120-dchat-optimization-and-features.md`](20261120-dchat-optimization-and-features.md) — DChat optimizations and features in general, including the owner's notes N1–N6.
+- [`20261120-analisa-chat-grup-dchat.md`](20261120-analisa-chat-grup-dchat.md) — group chat analysis and the WhatsApp-style status model.
+- [`20261120-rancangan-grup-tahap-3-4.md`](20261120-rancangan-grup-tahap-3-4.md) — design for groups on the node, admins, group mailbox, leaving, name and photo; §8 lists what was built and the combined test steps.

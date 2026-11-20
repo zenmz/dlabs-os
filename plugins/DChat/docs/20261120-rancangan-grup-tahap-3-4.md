@@ -1,7 +1,8 @@
 # Rancangan chat grup tahap 3–4 — penyimpanan di node, admin, mailbox, keluar, nama dan foto
 
-Tanggal: 20-11-2026. Status: nomor 1–4 dikerjakan, lihat §8. Belum di-commit dan belum diuji di
-browser; uji menunggu semua node terpasang versi baru. Rancangan masih menunggu review Boss DLabs.
+Tanggal: 20-11-2026. Status: nomor 1–4 dikerjakan dan ter-push ke `main` di `0b1457f`, lihat §8.
+Belum diuji di browser; uji menunggu semua node terpasang versi baru. Rancangan masih menunggu
+review Boss DLabs.
 
 Lanjutan dari `20261120-analisa-chat-grup-dchat.md`. Dokumen itu mencatat risikonya (R1, R2, R3)
 dan fiturnya (G-F3, G-F5, G-F6). Dokumen ini berisi rancangannya. Nomor di bawah mengikuti urutan
@@ -301,7 +302,7 @@ skenario mailbox dan admin hanya bisa diuji sebagian.
 
 ### Nomor 1 — grup disimpan di node
 
-Belum di-commit dan belum diuji di browser.
+Ter-push di `0b1457f`, belum diuji di browser.
 
 - Backend: migration `dchat_groups`, model `ChatGroup` (kunci dengan cast `encrypted:array`),
   `GroupController` (`GET /groups`, `PUT /groups/{topic}`, `DELETE /groups/{topic}`), dan pesan
@@ -331,7 +332,7 @@ Cara uji:
 
 ### Nomor 2 — admin grup
 
-Belum di-commit dan belum diuji di browser.
+Ter-push di `0b1457f`, belum diuji di browser.
 
 - `lib/groupsys.js`: jenis pesan sistem `create`, `promote`, `demote`, dan `foldMembership`
   (hitung ulang anggota dan admin dari log, termasuk pengalihan admin ke anggota terlama).

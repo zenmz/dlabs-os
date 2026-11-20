@@ -1,6 +1,6 @@
 # Analisa chat grup DChat — optimasi dan fitur
 
-Tanggal: 20-11-2026. Status: tahap 1–2 dikerjakan (lihat §6). R1–R3, G-F3, G-F5, dan G-F6 dikerjakan menurut `20261120-rancangan-grup-tahap-3-4.md` (§8 di sana), belum di-commit dan belum diuji. G-F8 menunggu keputusan TURN.
+Tanggal: 20-11-2026. Status: tahap 1–2 (lihat §6) serta R1–R3, G-F3, G-F5, dan G-F6 (menurut `20261120-rancangan-grup-tahap-3-4.md` §8) dikerjakan dan ter-push ke `main` di `0b1457f`. Belum diuji di browser. G-F8 menunggu keputusan TURN.
 
 Sumber: baca kode `frontend/stores/groups.svelte.js`, `frontend/lib/groups.js`,
 `frontend/stores/conversations.svelte.js`, `frontend/stores/view.svelte.js`,
@@ -117,7 +117,7 @@ informasi "terkirim ke siapa", sama seperti di WhatsApp.
 
 ## 6. Yang sudah dikerjakan (20-11-2026)
 
-Belum di-commit. Build bersih, seluruh unit test JS lulus. Uji di browser belum dijalankan.
+Ter-push di `0b1457f`. Build bersih, seluruh unit test JS lulus. Uji di browser belum dijalankan.
 README DChat sudah dimutakhirkan (kontrak pesan sistem, status ala WhatsApp, file di grup).
 
 | # | Hasil |
