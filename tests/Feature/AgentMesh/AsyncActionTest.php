@@ -10,6 +10,7 @@ use App\AgentMesh\Mesh\PeerCards;
 use App\AgentMesh\Models\AgentAuditEntry;
 use App\AgentMesh\Models\AgentInbound;
 use App\AgentMesh\Models\AgentOutbound;
+use App\AgentMesh\Policy\ContactOverrides;
 use App\AgentMesh\ProjectRef;
 use App\AgentMesh\Registry\AgentCard;
 use App\AgentMesh\Registry\AgentRegistry;
@@ -359,4 +360,11 @@ it('answers rejected / expired to a request whose deadline already passed, witho
 
     expect(AgentInbound::count())->toBe(0)
         ->and(agentMeshAsyResults()[0])->toMatchArray(['status' => 'rejected', 'reason' => 'expired']);
+});
+
+it('refuses a blocked sender before saying its request expired', function () {
+    app(ContactOverrides::class)->deny(AGENT_MESH_ASY_PEER);
+    agentMeshAsyRequestWithDeadline(fn () => now()->subHour()->timestamp);
+
+    expect(agentMeshAsyResults()[0])->toMatchArray(['status' => 'rejected', 'reason' => 'blocked']);
 });

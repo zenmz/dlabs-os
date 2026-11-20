@@ -10,6 +10,7 @@ use App\AgentMesh\ProjectRef;
 use App\AgentMesh\Sweeper\AgentMeshSweeper;
 use App\Services\P2pService;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 const AGENT_MESH_SWP_PEER = 'b6000000000000000000000000000000000000000000000000000000000000b6';
@@ -89,4 +90,14 @@ it('keeps audit entries that carry an owner decision when pruning', function () 
     $this->travel(200)->days();
 
     expect($log->prune())->toBe(0)->and(AgentAuditEntry::count())->toBe(1);
+});
+
+it('prunes dead letters older than 30 days', function () {
+    foreach ([31, 29] as $days) {
+        DB::table('p2p_mailbox_dead_letters')->insert(['app' => 'dagent', 'item_id' => "i-{$days}", 'error' => 'x', 'failures' => 5,
+            'first_failed_at' => now()->subDays($days + 1), 'parked_at' => now()->subDays($days)]);
+    }
+
+    expect(app(AgentMeshSweeper::class)->tick()['dead_letters_pruned'])->toBe(1)
+        ->and(DB::table('p2p_mailbox_dead_letters')->pluck('item_id')->all())->toBe(['i-29']);
 });

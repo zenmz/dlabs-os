@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\AgentMesh\Policy\Defaults;
+use App\AgentMesh\Policy\PeerSendRefused;
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
 use App\Models\WorkspaceWorkflowArtifact;
@@ -16,12 +18,26 @@ class P2pTaskHandoverService
         private P2pAgentService $agent,
     ) {}
 
+    /**
+     * Every handover send carries text the assistant may have written from member data, so an MCP call from a
+     * marked conversation (or one without a known session) is refused here, whichever tool led to it.
+     *
+     * @throws PeerSendRefused
+     */
+    public static function refuseFromMarkedAssistant(): void
+    {
+        if (app()->bound('request') && request()->is('mcp/*') && Defaults::taint()->tainted()) {
+            throw new PeerSendRefused('This chat already contains data from other people, so it cannot send work to peers. The owner can delegate from the task list, or start a new chat.');
+        }
+    }
+
     public function delegateTask(
         int $taskId,
         string $peerEndpointIdOrName,
         ?string $instructions = null,
         ?array $workflowMeta = null
     ): array {
+        self::refuseFromMarkedAssistant();
         $task = WorkspaceTask::findOrFail($taskId);
         $resolved = $this->agent->resolveContact($peerEndpointIdOrName);
         $recipientId = $resolved['endpoint_id'] ?? $peerEndpointIdOrName;
@@ -144,6 +160,7 @@ class P2pTaskHandoverService
         string $peerEndpointIdOrName,
         ?string $instructions = null
     ): array {
+        self::refuseFromMarkedAssistant();
         $curStep = $workflow->currentStep();
         if (! $curStep) {
             throw new InvalidArgumentException('Workflow has no active step to delegate.');
@@ -187,6 +204,7 @@ class P2pTaskHandoverService
 
     public function notifyStepCompleted(int $taskId, array $result = []): ?array
     {
+        self::refuseFromMarkedAssistant();
         $task = WorkspaceTask::findOrFail($taskId);
         $provenance = $task->metadata['p2p_provenance'] ?? null;
         if (! is_array($provenance)) {

@@ -15,10 +15,11 @@ return new class extends Migration
             $table->string('msg_type', 64)->nullable();
             $table->string('sender', 64)->nullable();
             $table->longText('payload')->nullable();
+            $table->boolean('payload_truncated')->default(false);
             $table->text('error');
             $table->unsignedInteger('failures');
             $table->timestamp('first_failed_at');
-            $table->timestamp('parked_at');
+            $table->timestamp('parked_at')->index();
             $table->index(['app', 'item_id']);
         });
     }

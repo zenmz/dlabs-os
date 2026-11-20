@@ -31,6 +31,8 @@ class P2pListen extends Command
 
     public const PARK_AFTER_MINUTES = 60;
 
+    public const DEAD_LETTER_PAYLOAD_MAX = 65536;
+
     public function handle(P2pService $p2p): int
     {
         // Seed the daemon config.json once at boot; this process starts alongside p2pd everywhere and needs no UI.
@@ -121,10 +123,13 @@ class P2pListen extends Command
      */
     private function parkAfterRepeatedFailure(array $item, string $app, string $id, Throwable $e): bool
     {
-        if ($e instanceof QueryException || $e instanceof PDOException || $e instanceof ConnectionException) {
-            return false;
+        // a listener may wrap the real cause, so the whole chain is checked
+        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof QueryException || $cause instanceof PDOException || $cause instanceof ConnectionException) {
+                return false;
+            }
         }
-        $key = 'p2p:listen:failures:'.hash('sha256', $app.'/'.$id);
+        $key = 'p2p:listen:failures:'.hash('sha256', (string) json_encode([$app, $id]));
         $seen = (array) Cache::get($key, []);
         $failures = (int) ($seen['failures'] ?? 0) + 1;
         $first = (int) ($seen['first'] ?? now()->getTimestamp());
@@ -139,7 +144,8 @@ class P2pListen extends Command
                 'item_id' => $id,
                 'msg_type' => isset($item['msg_type']) ? mb_substr((string) $item['msg_type'], 0, 64) : null,
                 'sender' => isset($item['sender']) ? mb_substr((string) $item['sender'], 0, 64) : null,
-                'payload' => isset($item['payload']) ? (string) $item['payload'] : null,
+                'payload' => isset($item['payload']) ? mb_strcut((string) $item['payload'], 0, self::DEAD_LETTER_PAYLOAD_MAX, 'UTF-8') : null,
+                'payload_truncated' => isset($item['payload']) && strlen((string) $item['payload']) > self::DEAD_LETTER_PAYLOAD_MAX,
                 'error' => mb_substr($e::class.': '.$e->getMessage(), 0, 2000),
                 'failures' => $failures,
                 'first_failed_at' => Carbon::createFromTimestamp($first),

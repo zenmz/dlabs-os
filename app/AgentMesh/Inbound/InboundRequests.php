@@ -86,18 +86,6 @@ class InboundRequests
             return;
         }
 
-        // the asker has already given up: say so instead of dropping, so it is not left guessing
-        if ($request['expired']) {
-            $this->policy->auditRefusal([
-                'sender' => $sender, 'kind' => $kind, 'project' => $request['project'], 'thread_id' => $request['thread_id'],
-                'corr_id' => $request['corr_id'], 'message_id' => $messageId, 'capability' => $request['capability'],
-                'decision' => 'rejected', 'reason' => RefusalReason::Expired,
-            ]);
-            $this->replies->sendWithoutRow($sender, AgentMessages::ACTION_RESULT, $request['corr_id'], ['status' => 'rejected', 'reason' => RefusalReason::Expired->value, 'summary' => '']);
-
-            return;
-        }
-
         $early = $this->policy->preflight($sender);
         if ($early !== null) {
             $this->policy->auditRefusal([
@@ -107,6 +95,18 @@ class InboundRequests
             ]);
             $this->replies->sendWithoutRow($sender, $kind === 'ask' ? AgentMessages::ANSWER : AgentMessages::ACTION_RESULT, $request['corr_id'],
                 $kind === 'ask' ? ['status' => 'denied', 'reason' => $early->value, 'text' => ''] : ['status' => 'rejected', 'reason' => $early->value, 'summary' => '']);
+
+            return;
+        }
+
+        // the asker has already given up: say so instead of dropping, after the block and rate checks so it is no free reply channel
+        if ($request['expired']) {
+            $this->policy->auditRefusal([
+                'sender' => $sender, 'kind' => $kind, 'project' => $request['project'], 'thread_id' => $request['thread_id'],
+                'corr_id' => $request['corr_id'], 'message_id' => $messageId, 'capability' => $request['capability'],
+                'decision' => 'rejected', 'reason' => RefusalReason::Expired,
+            ]);
+            $this->replies->sendWithoutRow($sender, AgentMessages::ACTION_RESULT, $request['corr_id'], ['status' => 'rejected', 'reason' => RefusalReason::Expired->value, 'summary' => '']);
 
             return;
         }

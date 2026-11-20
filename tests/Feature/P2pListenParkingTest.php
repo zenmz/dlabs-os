@@ -64,3 +64,34 @@ it('never parks an item that fails on a database or connection error', function 
 
     expect(p2pListenAcks())->toBe(0)->and(DB::table('p2p_mailbox_dead_letters')->count())->toBe(0);
 });
+
+it('never parks when the database error is wrapped by the listener', function () {
+    Event::listen(P2pInboundEvent::class, fn () => throw new RuntimeException('handler failed', 0, new QueryException('sqlite', 'select 1', [], new PDOException('locked'))));
+    $drain = p2pListenDrain();
+    foreach (range(1, P2pListen::MAX_ITEM_FAILURES) as $ignored) {
+        $drain();
+    }
+    $this->travel(2)->hours();
+    $drain();
+
+    expect(p2pListenAcks())->toBe(0);
+});
+
+it('caps a dead letter payload at 64 KB and marks it truncated', function () {
+    $big = str_repeat('é', 40000);
+    Http::fake(['p2pd2.test/mailbox/inbox*' => Http::response(['items' => [['app' => 'dagent', 'id' => 'big-1', 'msg_type' => 'x', 'payload' => $big, 'sender' => 'peer']]]),
+        'p2pd2.test/mailbox/ack' => Http::response(['ok' => true])]);
+    config(['p2p.daemon_base' => 'http://p2pd2.test']);
+    Event::listen(P2pInboundEvent::class, fn () => throw new RuntimeException('always fails'));
+    $drain = p2pListenDrain();
+    foreach (range(1, P2pListen::MAX_ITEM_FAILURES) as $ignored) {
+        $drain();
+    }
+    $this->travel(P2pListen::PARK_AFTER_MINUTES + 1)->minutes();
+    $drain();
+
+    $letter = DB::table('p2p_mailbox_dead_letters')->first();
+    expect(strlen($letter->payload))->toBeLessThanOrEqual(P2pListen::DEAD_LETTER_PAYLOAD_MAX)
+        ->and(mb_check_encoding($letter->payload, 'UTF-8'))->toBeTrue()
+        ->and((bool) $letter->payload_truncated)->toBeTrue();
+});
