@@ -440,11 +440,13 @@ class InboundRequests
             'tools' => ResultFields::strings($result->result, 'tools'),
             'cost' => ResultFields::cost($result->result),
         ]);
+        $modelFree = $this->registry->capability($row->capability)?->model === false;
         $this->replies->send($row, AgentMessages::ANSWER, array_filter([
             'status' => $status,
             'reason' => $result->reason?->value,
             'text' => $text,
             'sources' => ResultFields::strings($result->result, 'sources'),
+            'data' => $modelFree && $status === 'answered' ? ResultFields::data($result->result) : null,
         ], fn ($v) => $v !== null));
         if ($row->thread_id !== null && $row->turn !== null && ($thread = $this->threads->forSender($row->thread_id, $row->sender)) !== null) {
             $this->threads->turnAnswered($thread, $row->turn, $row->sender, $row->capability, $status, $text);

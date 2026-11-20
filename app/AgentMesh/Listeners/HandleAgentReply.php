@@ -4,6 +4,7 @@ namespace App\AgentMesh\Listeners;
 
 use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Events\AgentResultReceived;
+use App\AgentMesh\Inbound\ResultFields;
 use App\AgentMesh\Mesh\AgentMessages;
 use App\AgentMesh\Models\AgentOutbound;
 use App\AgentMesh\Policy\MeshRateLimits;
@@ -133,9 +134,16 @@ class HandleAgentReply
                 }
             }
 
+            $structured = $data['data'] ?? null;
+            if ($structured !== null && (! is_array($structured) || ($structured !== [] && array_is_list($structured))
+                || strlen((string) json_encode($structured)) > ResultFields::DATA_MAX_BYTES)) {
+                return null;
+            }
+
             return [
                 'text' => mb_substr($text, 0, AgentMessages::TEXT_MAX),
                 'sources' => $sources,
+                'data' => $structured,
                 'thread_id' => is_string($data['thread_id'] ?? null) ? $data['thread_id'] : null,
                 'turn' => is_int($data['turn'] ?? null) ? $data['turn'] : null,
             ];

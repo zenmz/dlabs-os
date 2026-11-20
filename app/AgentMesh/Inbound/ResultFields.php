@@ -38,6 +38,25 @@ final class ResultFields
         return is_int($cost) || is_float($cost) ? max(0.0, (float) $cost) : 0.0;
     }
 
+    public const DATA_MAX_BYTES = 64_000;
+
+    /**
+     * Structured `data` for an `agent.answer`: a JSON object of at most 64 KB, or null. Only model-free
+     * capabilities may send it; the caller decides that.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function data(?array $result): ?array
+    {
+        $data = $result['data'] ?? null;
+        if (! is_array($data) || ($data !== [] && array_is_list($data))) {
+            return null;
+        }
+        $encoded = json_encode($data, JSON_PRESERVE_ZERO_FRACTION);
+
+        return $encoded !== false && strlen($encoded) <= self::DATA_MAX_BYTES ? $data : null;
+    }
+
     /** @return array<string, mixed> */
     public static function artifacts(?array $result): array
     {

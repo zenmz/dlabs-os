@@ -544,3 +544,21 @@ it('answers focus-exempt reads that a package declared, and no others', function
     expect(agentMeshPolRan('tracker.member_activity'))->toBe(1)
         ->and(agentMeshPolReplied(AGENT_MESH_POL_MEMBER, 'agent.answer', 'denied', 'focus'))->toBeTrue();
 });
+
+it('carries structured data only for model-free capabilities', function () {
+    app()->instance(IsolatedAnswerer::class, Mockery::mock(IsolatedAnswerer::class));
+    app(AgentRegistry::class)->register(new AgentCard('tracker', 'Tracker', [
+        new Capability('tracker.member_activity', 'read', false, 'x', [], fn () => ['text' => 'two tasks', 'data' => ['tasks' => [['id' => 1], ['id' => 2]]]]),
+        new Capability('tracker.summary', 'read', true, 'x', [], fn () => ['text' => 'sum', 'data' => ['leak' => true]]),
+        new Capability('tracker.listy', 'read', false, 'x', [], fn () => ['text' => 'list', 'data' => [1, 2, 3]]),
+    ]));
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'tracker.member_activity', 'corr-data-1');
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'tracker.summary', 'corr-data-2');
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'tracker.listy', 'corr-data-3');
+
+    $answers = Http::recorded(fn (Request $r) => str_contains($r->url(), '/mailbox/send') && $r['type'] === 'agent.answer')
+        ->mapWithKeys(fn ($pair) => [json_decode($pair[0]['payload'], true)['corr_id'] => json_decode($pair[0]['payload'], true)]);
+    expect($answers['corr-data-1']['data'])->toBe(['tasks' => [['id' => 1], ['id' => 2]]])
+        ->and($answers['corr-data-2'])->not->toHaveKey('data')
+        ->and($answers['corr-data-3'])->not->toHaveKey('data');
+});

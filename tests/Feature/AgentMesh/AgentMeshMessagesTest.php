@@ -264,3 +264,22 @@ it('forgets the cards of a peer that no longer shares any project', function () 
     $roster(2, [AGENT_MESH_MSG_SELF]);
     expect(app(PeerCards::class)->of(AGENT_MESH_MSG_PEER))->toBe([]);
 });
+
+it('stores answer data on the outbound row and exposes it in AgentResultReceived, dropping a list or oversized data', function () {
+    Event::fake([AgentResultReceived::class]);
+    agentMeshMsgShare();
+    agentMeshMsgCard();
+    $client = app(AgentMeshClient::class);
+    $ok = $client->ask(AGENT_MESH_MSG_PEER, 'tracker.member_activity', agentMeshMsgProject(), 'q');
+    $list = $client->ask(AGENT_MESH_MSG_PEER, 'tracker.member_activity', agentMeshMsgProject(), 'q');
+    $big = $client->ask(AGENT_MESH_MSG_PEER, 'tracker.member_activity', agentMeshMsgProject(), 'q');
+
+    agentMeshMsgFrame('agent.answer', AGENT_MESH_MSG_PEER, ['corr_id' => $ok->corrId, 'status' => 'answered', 'text' => 'x', 'data' => ['blocks' => [['start' => 'a']]]], 'd-1');
+    agentMeshMsgFrame('agent.answer', AGENT_MESH_MSG_PEER, ['corr_id' => $list->corrId, 'status' => 'answered', 'text' => 'x', 'data' => [1, 2]], 'd-2');
+    agentMeshMsgFrame('agent.answer', AGENT_MESH_MSG_PEER, ['corr_id' => $big->corrId, 'status' => 'answered', 'text' => 'x', 'data' => ['b' => str_repeat('x', 70000)]], 'd-3');
+
+    expect(AgentOutbound::find($ok->corrId)->result['data'])->toBe(['blocks' => [['start' => 'a']]])
+        ->and(AgentOutbound::find($list->corrId)->status)->toBe('pending')
+        ->and(AgentOutbound::find($big->corrId)->status)->toBe('pending');
+    Event::assertDispatched(AgentResultReceived::class, fn ($e) => $e->corrId === $ok->corrId && $e->result['data'] === ['blocks' => [['start' => 'a']]]);
+});
