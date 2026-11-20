@@ -15,6 +15,7 @@ use App\AgentMesh\Policy\RepoBindings;
 use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
+use App\AgentMesh\Registry\Capability;
 use App\AgentMesh\Roster\ProjectRoster;
 use App\AgentMesh\Threads\AgentThreads;
 use Illuminate\Database\Eloquent\Collection;
@@ -112,13 +113,17 @@ class ApprovalQueue
         return true;
     }
 
-    /** Fails asynchronous actions running longer than `$minutes`; called by the sweeper. */
-    public function expireAsync(int $minutes): int
+    /** Ends asynchronous actions running past their capability's async limit as `failed` / `expired`; called by the sweeper. */
+    public function expireAsync(): int
     {
         $count = 0;
-        $rows = AgentInbound::query()->where('state', 'running_async')->where('updated_at', '<', now()->subMinutes($minutes))->get();
+        $rows = AgentInbound::query()->where('state', 'running_async')->where('updated_at', '<', now()->subMinute())->get();
         foreach ($rows as $row) {
-            $count += $this->complete($row->sender, $row->corr_id, $row->capability, new AgentResult('failed', $row->corr_id, ['summary' => 'The action timed out.'])) ? 1 : 0;
+            $minutes = $this->registry->capability($row->capability)?->asyncMinutes() ?? Capability::defaultAsyncMinutes();
+            if ($row->updated_at->gte(now()->subMinutes($minutes))) {
+                continue;
+            }
+            $count += $this->complete($row->sender, $row->corr_id, $row->capability, new AgentResult('failed', $row->corr_id, ['summary' => 'The action expired.'], RefusalReason::Expired)) ? 1 : 0;
         }
 
         return $count;
