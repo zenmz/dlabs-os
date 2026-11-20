@@ -1,4 +1,4 @@
-// Unit test lib/topic.js — derivasi topic 1:1 WAJIB deterministik + simetris (interop wire).
+// Unit test for lib/topic.js: 1:1 topic derivation MUST be deterministic + symmetric (wire interop).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { topicFor } from '../topic.js';
@@ -12,16 +12,16 @@ test('topicFor: 64-hex', async () => {
     assert.match(t, /^[0-9a-f]{64}$/);
 });
 
-test('topicFor: simetris (urutan argumen tak berpengaruh)', async () => {
+test('topicFor: symmetric (argument order does not matter)', async () => {
     assert.equal(await topicFor(A, B), await topicFor(B, A));
 });
 
-test('topicFor: = sha256(pasangan terurut join ":")', async () => {
+test('topicFor: = sha256(sorted pair joined with ":")', async () => {
     const expected = sha256Fallback(new TextEncoder().encode([A, B].sort().join(':')));
     assert.equal(await topicFor(A, B), expected);
 });
 
-test('topicFor: pasangan beda → topic beda', async () => {
+test('topicFor: different pair → different topic', async () => {
     const C = 'c'.repeat(64);
     assert.notEqual(await topicFor(A, B), await topicFor(A, C));
 });

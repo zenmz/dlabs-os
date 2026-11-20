@@ -1,14 +1,10 @@
-// Urutan daftar kontak DChat (stores/contacts.svelte.js).
+// Contact list order of DChat (stores/contacts.svelte.js).
 //
-// Diuji sungguhan karena urutannya tak pernah kelihatan salah di kode: daftar dari
-// `/contacts` memang datang terurut nama, jadi bug-nya cuma muncul pada dua hal yang
-// tak lewat jalur itu — placeholder pesan-masuk yang ditempelkan di ekor, dan jalur
-// pencarian daemon yang mengurut by endpoint_id.
+// Order bugs never look wrong in code: `/contacts` arrives name-sorted, so they only show on two paths
+// that skip it: the incoming-message placeholder appended at the tail, and the daemon search sorted by endpoint_id.
 //
-// Store-nya file runes (.svelte.js), jadi dikompilasi dulu dengan compileModule lalu
-// diimpor lewat data: URL — pola sama dengan plugins/DProject/frontend/lib/__tests__/tabsStore.test.js.
-// Specifier relatifnya ikut ditukar jadi URL absolut: modul data: tak punya basis untuk
-// me-resolve '../lib/format.js'.
+// The store is a runes file (.svelte.js): compiled with compileModule and imported via a data: URL
+// (same pattern as DProject tabsStore.test.js); relative specifiers are rewritten to absolute URLs.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,7 +43,7 @@ function store(list) {
     });
 }
 
-/** localStorage tak ada di node:test — store memakainya saat boot. */
+/** node:test has no localStorage; the store uses it at boot. */
 function localStorage_shim() {
     if (globalThis.localStorage) return;
     const map = new Map();
@@ -58,7 +54,7 @@ function localStorage_shim() {
     };
 }
 
-test('kontak disajikan terurut nama walau sumbernya tidak', async () => {
+test('contacts are listed name-sorted even when the source is not', async () => {
     const s = store([
         { endpoint_id: ID('c'), nickname: 'citra' },
         { endpoint_id: ID('a'), nickname: 'Ani' },

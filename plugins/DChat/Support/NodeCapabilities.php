@@ -5,11 +5,7 @@ namespace App\Plugins\DChat\Support;
 use App\Support\PluginLifecycle;
 use App\Support\Runner;
 
-/**
- * Apa yang mesin INI sanggup lakukan terhadap paket yang dikirimkan kepadanya.
- * Dilaporkan ke calon pengelola saat adopsi supaya sisi pengirim bisa menolak
- * kiriman yang pasti gagal di sini — bukan menawarkannya lalu gagal di ujung.
- */
+/** What THIS machine can do with a package sent to it; reported at adoption so senders can refuse certain failures. */
 final class NodeCapabilities
 {
     /** @return array{kernel_version: string, frontend_build: bool, daemon_runner: bool, os: string} */
@@ -23,33 +19,21 @@ final class NodeCapabilities
         ];
     }
 
-    /**
-     * Daemon paket cuma benar-benar menyala kalau ada yang menjalankannya: drunnerd,
-     * atau launchd lewat plist. Di image Docker tak ada keduanya — daemon di sana
-     * dijalankan Supervisor dari konfigurasi yang ikut image, dan `daemon:sync` tak
-     * punya jalan masuk ke situ.
-     */
+    /** Package daemons only run if drunnerd or launchd runs them; Docker images have neither (Supervisor runs daemons there). */
     private static function daemonRunnerAvailable(): bool
     {
-        return Runner::terpasang() || self::hasExecutable('launchctl');
+        return Runner::installed() || self::hasExecutable('launchctl');
     }
 
     /**
-     * Cari `$binary` di PATH yang sama dengan yang dipakai `PluginLifecycle::rebuild()`.
+     * Search `$binary` on the same PATH as `PluginLifecycle::rebuild()`.
      *
-     * Ditelusuri sendiri, BUKAN lewat `command -v`: `command` adalah builtin shell, dan
-     * `Process::run([...])` berjalan tanpa shell — macOS kebetulan punya `/usr/bin/command`
-     * sebagai executable sungguhan sehingga lolos di sana, Debian tidak punya sama sekali
-     * sehingga jawabannya SELALU `false` di Linux. Node core (Debian) karena itu
-     * mengiklankan dirinya tak bisa membangun frontend padahal npm ada di dalamnya.
-     *
-     * PATH-nya sendiri wajib milik `PluginLifecycle`, bukan PATH proses: worker
-     * Octane/queue di macOS lahir dari launchd, yang PATH-nya tak memuat nvm.
+     * Not `command -v`: `command` is a shell builtin and `Process::run([...])` uses no shell, so Debian
+     * would always answer false. The PATH must be PluginLifecycle's, since launchd workers lack nvm.
      */
     private static function hasExecutable(string $binary): bool
     {
-        // Nama yang mengandung pemisah path bukan "binary di PATH" — menolaknya di sini
-        // menutup pencarian di luar direktori PATH.
+        // A name containing a path separator is not "a binary on PATH"; rejecting it prevents searching outside PATH dirs.
         if ($binary === '' || str_contains($binary, '/')) {
             return false;
         }

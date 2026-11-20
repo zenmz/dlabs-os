@@ -13,14 +13,9 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Pendengar sisi-server paket ini — WAJIB ada, bukan pilihan (ADR-205):
- * `php artisan p2p:listen` menguras dan meng-ACK inbox daemon untuk SEMUA `app`, jadi
- * pendengar yang cuma hidup di browser kehilangan kirimannya secara permanen begitu
- * tab ditutup. Tawaran paket justru paling sering mendarat saat tak ada tab terbuka.
- *
- * Tak satu pun frame di sini bisa MEMBERI izin. Yang paling jauh dilakukan
- * `install-request` adalah melahirkan baris `offered`; yang menggerakkannya cuma
- * keputusan yang diambil di layar mesin ini.
+ * Server-side listener, required: `p2p:listen` drains and ACKs the daemon inbox for ALL apps, so a
+ * browser-only listener loses transfers once the tab closes. No frame here can GRANT permission;
+ * `install-request` only creates an `offered` row.
  */
 class PackageTransferListener
 {
@@ -64,9 +59,8 @@ class PackageTransferListener
                 default => null,
             };
         } catch (Throwable $e) {
-            // Satu frame rusak tak boleh menjatuhkan koneksi SSE — pola sama dengan
-            // listener ingest lisensi/katalog.
-            Log::warning('kiriman paket mailbox gagal diproses', [
+            // One bad frame must not drop the SSE connection.
+            Log::warning('package mailbox frame failed to process', [
                 'msg_type' => $msgType,
                 'sender' => $sender,
                 'error' => $e->getMessage(),
@@ -74,7 +68,7 @@ class PackageTransferListener
         }
     }
 
-    /** Sisi PENGIRIM: tawaran diterima → byte baru didorong sekarang. */
+    /** SENDER side: offer accepted, so push the bytes now. */
     private function onAccept(string $sender, array $body): void
     {
         $job = $this->outbound($sender, $body);
@@ -88,7 +82,7 @@ class PackageTransferListener
         $this->push->deliver($job);
     }
 
-    /** Sisi PENGIRIM: ditolak (oleh orang, atau karena tawaran menganggur penuh). */
+    /** SENDER side: declined (by a person, or because idle offers are full). */
     private function onDecline(string $sender, array $body): void
     {
         $job = $this->outbound($sender, $body);
@@ -100,7 +94,7 @@ class PackageTransferListener
         $this->push->settle($job, PackageJob::STATE_DECLINED, isset($body['reason']) ? (string) $body['reason'] : null);
     }
 
-    /** Sisi PENERIMA: byte sudah ada di pengirim & terdorong → pasang. */
+    /** RECEIVER side: bytes are pushed and ready, so install. */
     private function onReady(string $sender, array $body): void
     {
         $job = PackageJob::firstWhere('job_id', (string) ($body['job_id'] ?? ''));
@@ -109,8 +103,7 @@ class PackageTransferListener
             return;
         }
 
-        // Hanya tawaran yang SUDAH diterima di mesin ini yang boleh berlanjut. Tanpa
-        // baris ini `install-ready` jadi jalan pintas melewati keputusannya.
+        // Only offers already accepted on this machine may proceed; otherwise `install-ready` bypasses the decision.
         if ($job->state !== PackageJob::STATE_ACCEPTED) {
             return;
         }
@@ -138,8 +131,7 @@ class PackageTransferListener
             'version' => isset($body['version']) ? (string) $body['version'] : $job->version,
         ])->save();
 
-        // Byte tak lagi diandalkan begitu kiriman berhenti bergerak — lepas pin supaya
-        // ia kembali jadi kandidat sapu kernel. Melepas pin TIDAK menghapus byte-nya.
+        // Release the pin so the kernel sweeper may reclaim the bytes; unpinning does NOT delete them.
         if ($job->isSettled()) {
             $this->p2p->blobPin($job->artifact_sha256, false);
             $this->push->settle($job, $state, $job->reason);
@@ -157,11 +149,7 @@ class PackageTransferListener
         return $job;
     }
 
-    /**
-     * Peer versi lama menaruh kirimannya di app `dnode` yang sudah tak ada. Dibalas
-     * penolakan eksplisit di app yang SAMA dengan yang ia pakai — yang diam membuatnya
-     * menggantung di `offered` selamanya, menunggu jawaban yang tak akan pernah datang.
-     */
+    /** Old-version peers use the removed `dnode` app; reply with an explicit decline in that same app, or they hang in `offered` forever. */
     private function rejectLegacy(string $sender, string $msgType, array $body): void
     {
         [$type, $id, $reason] = $msgType === 'adopt-request'
@@ -179,7 +167,7 @@ class PackageTransferListener
                 'reason' => $reason,
             ]);
         } catch (Throwable) {
-            // Pengirim tak terjangkau bukan alasan menahan apa pun di sisi ini.
+            // An unreachable sender is no reason to hold anything here.
         }
     }
 

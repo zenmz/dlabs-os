@@ -1,26 +1,16 @@
-// Jendela riwayat percakapan — berapa banyak pesan TERAKHIR yang boleh masuk DOM.
-//
-// Kenapa ada: kalau riwayat panjang dirender seluruhnya, ribuan gelembung masuk DOM sekaligus
-// dan scrollHeight membengkak jauh melebihi viewport — layout/paint jadi berat meski query DOM
-// biasa tetap cepat (yang mahal daftarnya, bukan datanya). Riwayat penuh TETAP di memori (array
-// objek JS murah); yang dibatasi HANYA yang dirender.
-//
-// Fungsi MURNI, tanpa runes — bisa diuji `node --test` (lib/__tests__/window.test.js), sama
-// idiomnya dengan lib/blobs.js dan lib/mentions.js.
+// History window: how many LAST messages may enter the DOM. Rendering a long history whole puts thousands of bubbles in the DOM and scrollHeight balloons; layout/paint gets heavy (the list is expensive, not the data). Full history STAYS in memory; only what is rendered is limited.
+// Pure functions without runes, testable with `node --test` (lib/__tests__/window.test.js).
 
-/** Ukuran jendela awal, dan besar tiap penambahan saat user scroll ke atas. */
+/** Initial window size, and the size of each step when the user scrolls up. */
 export const WINDOW_STEP = 60;
 
 /**
- * Ambil `shown` pesan TERAKHIR dari `list`.
+ * Take the LAST `shown` messages of `list`.
  *
- * Perhatikan penanganan `shown` yang tak masuk akal (0, negatif, NaN, undefined): ia JATUH KE
- * `WINDOW_STEP`, **bukan** ke "tampilkan semuanya". Ini disengaja. Kalau suatu saat pemanggil
- * lupa mengoper `shown` atau me-resetnya ke 0, jatuh-ke-semua akan mengembalikan persis cacat
- * yang fungsi ini ada untuk mencegahnya — dan tanpa error apa pun, cuma tab yang berat lagi.
+ * A nonsensical `shown` (0, negative, NaN, undefined) FALLS BACK to `WINDOW_STEP`, **not** to "show everything": a caller that forgets or resets `shown` would otherwise bring back the exact defect this exists to prevent, with no error, just a heavy tab again.
  *
- * @param {Array<object>} list daftar pesan urut lama→baru
- * @param {number} shown berapa yang boleh dirender
+ * @param {Array<object>} list messages ordered old→new
+ * @param {number} shown how many may be rendered
  * @returns {{ list: Array<object>, hiddenCount: number, hasOlder: boolean }}
  */
 export function windowMessages(list, shown) {

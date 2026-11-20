@@ -10,20 +10,15 @@ use Illuminate\Support\Str;
 use Throwable;
 
 /**
- * Tawarkan paket terpasang ke node lain, lalu — kalau tawarannya diterima — dorong
- * byte-nya lewat blob store kernel.
+ * Offer an installed package to another node, then push its bytes through the kernel blob store once accepted.
  *
- * Dua fase, dan urutannya yang penting. `POST /blobs` di daemon menulis salinan lokal
- * LALU streaming ke peer, jadi mendorong byte bersamaan dengan tawaran berarti 64 MB
- * mendarat sebelum ada keputusan apa pun — dan blob yang dipin kebal TTL maupun LRU.
- * Karena itu zip menunggu di disk sendiri (`storage/app/dchat/offers/`) sampai penerima
- * menekan Pasang.
- *
- * Byte tak pernah lewat mailbox: amplopnya berplafon 2 MiB, blob kernel 64 MB.
+ * Two phases: `POST /blobs` writes locally then streams to the peer, and pinned blobs are immune to TTL/LRU,
+ * so the zip waits on disk (`storage/app/dchat/offers/`) until the receiver presses Install.
+ * Bytes never go through the mailbox: its envelope is capped at 2 MiB, the kernel blob at 64 MB.
  */
 final class PackagePush
 {
-    /** Plafon kernel (`MAX_BLOB`, daemons/p2p/src/blob.rs), tanpa resume. */
+    /** Kernel ceiling (`MAX_BLOB`, daemons/p2p/src/blob.rs), no resume. */
     public const MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
 
     public function __construct(
@@ -32,7 +27,7 @@ final class PackagePush
         private readonly PackageCatalog $catalog,
     ) {}
 
-    /** Fase 1: bungkus, simpan di disk sendiri, tawarkan metadata-nya. */
+    /** Phase 1: package, store on own disk, offer the metadata. */
     public function offer(string $endpointId, string $type, string $slug): PackageJob
     {
         $item = $this->catalog->find($type, $slug);
@@ -100,11 +95,7 @@ final class PackagePush
         return $job;
     }
 
-    /**
-     * Fase 2: penerima sudah menekan Pasang — dorong byte, lalu kabari bahwa ia boleh
-     * ditarik. Pin dipasang di sini, bukan saat menawarkan: sebelum ada keputusan tak
-     * ada byte yang perlu dilindungi dari penyapu.
-     */
+    /** Phase 2: receiver pressed Install; push the bytes, then signal they may be pulled. Pin here, not at offer time. */
     public function deliver(PackageJob $job): void
     {
         $path = (string) $job->artifact_path;
@@ -144,7 +135,7 @@ final class PackagePush
         );
     }
 
-    /** Tawaran yang tak jadi: artefaknya dibuang, tak menunggu penyapu mana pun. */
+    /** Offer that fell through: artifact is deleted now, not left to a sweeper. */
     public function settle(PackageJob $job, string $state, ?string $reason = null): void
     {
         if ($job->artifact_path && is_file($job->artifact_path)) {
@@ -164,16 +155,10 @@ final class PackagePush
         $this->settle($job, PackageJob::STATE_FAILED, $reason);
     }
 
-    /**
-     * Bungkus lewat `PluginPackager::export()` — jalur yang sama dengan
-     * `plugin:pack`/`widget:pack`, supaya isi `.zip` kiriman identik dengan yang
-     * dipasang tangan.
-     */
+    /** Package via `PluginPackager::export()`, the same path as `plugin:pack`/`widget:pack`. */
     private function export(array $item): string
     {
-        // Lewat config supaya test tak pernah menulis — apalagi menyapu — direktori
-        // tawaran yang sungguhan; `glob()+unlink` di tearDown pernah menghapus artefak
-        // tawaran hidup milik pemakai.
+        // Via config so tests never write to, or sweep, the real offers directory.
         $dir = (string) config('dchat.offers_dir', storage_path('app/dchat/offers'));
 
         if (! is_dir($dir) && ! @mkdir($dir, 0775, true) && ! is_dir($dir)) {

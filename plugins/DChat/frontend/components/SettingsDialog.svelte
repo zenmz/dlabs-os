@@ -1,12 +1,12 @@
 <script>
-    // SettingsDialog (v2, RAMPING) — shell 2 kolom. Hanya kategori yang benar-benar didukung
-    // model P2P: Profil, Akun, Privasi, Notifikasi, Tentang. Fitur Favorit/Pesan Tersimpan/
-    // Ekspor/Arsip/Tampilan/Penyimpanan legacy DIBUANG. chrome:false, portal (props, bukan context).
+    // SettingsDialog (v2, lean): 2-column shell with only categories the P2P model supports: Profile, Account, Privacy, Notifications, About.
     import { Button, Icon, Muted, Input, Toggle } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
     import QRCode from 'qrcode';
     import { onMount } from 'svelte';
     import { shortId } from '../lib/format.js';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     export let chat;           // facade (myId, convList)
     export let identity;       // store identity (nickname, delegate, QR nonce)
@@ -14,12 +14,12 @@
     export let view;           // copyId
     export let close = () => {};
 
-    const NAV = [
-        { key: 'profile', label: 'Profil', icon: 'user' },
-        { key: 'account', label: 'Akun', icon: 'key-round' },
-        { key: 'privacy', label: 'Privasi', icon: 'shield-check' },
-        { key: 'notifications', label: 'Notifikasi', icon: 'bell-ring' },
-        { key: 'about', label: 'Tentang', icon: 'circle-help' },
+    $: NAV = [
+        { key: 'profile', label: $t('ui.settings.profile'), icon: 'user' },
+        { key: 'account', label: $t('ui.settings.account'), icon: 'key-round' },
+        { key: 'privacy', label: $t('ui.settings.privacy'), icon: 'shield-check' },
+        { key: 'notifications', label: $t('ui.settings.notifications'), icon: 'bell-ring' },
+        { key: 'about', label: $t('ui.settings.about'), icon: 'circle-help' },
     ];
 
     let section = 'profile';
@@ -38,8 +38,7 @@
 
     onMount(() => { if (chat.myId) generateQr(chat.myId); });
     $: if (chat.myId && !qrSvg) generateQr(chat.myId);
-    // QR encode {endpoint_id, nonce} — nonce singkat-umur (2 menit) dari daemon, diverifikasi
-    // P2P real-time oleh sisi yang scan. Bikin QR bukti "baru saja lihat layar orang ini".
+    // QR encodes {endpoint_id, nonce}: a short-lived (2 min) daemon nonce verified in real time by the scanning side, proving "just saw this screen".
     async function generateQr(id) {
         try {
             const { nonce } = await identity.issueQrNonce();
@@ -59,15 +58,15 @@
 <div class="dlabsos-dialog-frame sd-frame">
     <nav class="sd-nav">
         <div class="sd-nav-head">
-            <span class="sd-nav-title">Pengaturan</span>
-            <button class="sd-icon-btn" type="button" aria-label="Tutup" on:click={() => close()}>
+            <span class="sd-nav-title">{$t('ui.settings.title')}</span>
+            <button class="sd-icon-btn" type="button" aria-label={$t('ui.settings.close')} on:click={() => close()}>
                 <Icon name="x" size={16} />
             </button>
         </div>
         <button class="sd-identity" type="button" on:click={() => (section = 'profile')}>
             <PeerSigil id={chat.myId ?? ''} variant="self" size={32} />
             <span class="sd-identity-body">
-                <span class="sd-identity-name">{identity.nickname || 'Kamu'}</span>
+                <span class="sd-identity-name">{identity.nickname || $t('ui.settings.you')}</span>
             </span>
         </button>
         <div class="sd-nav-list">
@@ -82,86 +81,72 @@
 
     <div class="sd-content">
         {#if section === 'profile'}
-            <h3 class="sd-title">Profil</h3>
+            <h3 class="sd-title">{$t('ui.settings.profile')}</h3>
             <div class="sd-profile">
                 <PeerSigil id={chat.myId ?? ''} variant="self" size={72} />
                 <span class="sd-profile-nickname">{identity.nickname || '—'}</span>
                 {#if qrSvg}
                     <div class="sd-qr">{@html qrSvg}</div>
-                    <Muted>QR berlaku 2 menit sejak dibuat — refresh kalau kedaluwarsa.</Muted>
+                    <Muted>{$t('ui.settings.qrValid')}</Muted>
                     <Button size="sm" variant="ghost" on:click={() => generateQr(chat.myId)}>
-                        <Icon name="rotate-cw" size={14} /> Refresh QR
+                        <Icon name="rotate-cw" size={14} /> {$t('ui.settings.qrRefresh')}
                     </Button>
                 {/if}
                 <div class="sd-block">
                     <span class="sd-label">Endpoint ID</span>
                     <div class="sd-id-row">
                         <code class="sd-ticket" title={chat.myId}>{shortId(chat.myId)}</code>
-                        <Button size="sm" variant="ghost" on:click={view.copyId}><Icon name="copy" size={14} /> Salin</Button>
+                        <Button size="sm" variant="ghost" on:click={view.copyId}><Icon name="copy" size={14} /> {$t('ui.settings.copy')}</Button>
                     </div>
-                    <Muted>Bagikan ID ini agar orang lain bisa menambahmu.</Muted>
+                    <Muted>{$t('ui.settings.shareId')}</Muted>
                 </div>
             </div>
 
         {:else if section === 'account'}
-            <h3 class="sd-title">Akun</h3>
+            <h3 class="sd-title">{$t('ui.settings.account')}</h3>
             <div class="sd-block">
                 <span class="sd-label">Nickname</span>
-                <!-- Dialog ini chrome:false (bare, tanpa formShell Modal core) — form
-                     dibuat sendiri di sini biar Enter di field nickname langsung Simpan. -->
+                <!-- chrome:false (bare, no core Modal formShell): the form is built here so Enter in the nickname field saves. -->
                 <form class="sd-id-row" on:submit|preventDefault={saveNickname}>
                     <Input bind:value={nicknameInput} on:input={() => (nicknameEdited = true)} maxlength={60} placeholder="Nickname" data-autofocus />
                     <Button type="submit" size="sm" variant="primary" disabled={savingNickname || !nicknameInput.trim() || nicknameInput.trim() === identity.nickname}>
-                        {savingNickname ? 'Menyimpan…' : 'Simpan'}
+                        {savingNickname ? $t('ui.settings.saving') : $t('ui.settings.save')}
                     </Button>
                 </form>
-                <Muted>Nickname inilah yang dilihat kontak baru & terdaftar di direktori presence — sengaja terpisah dari nama tampilan desktop (yang tetap lokal, tak pernah dikirim ke jaringan).</Muted>
+                <Muted>{$t('ui.settings.nicknameNote')}</Muted>
             </div>
             <div class="sd-block">
-                <span class="sd-label">Endpoint ID (penuh)</span>
+                <span class="sd-label">{$t('ui.settings.idFull')}</span>
                 <div class="sd-id-row">
                     <code class="sd-ticket sd-ticket-full" title={chat.myId}>{chat.myId}</code>
-                    <Button size="sm" variant="ghost" on:click={view.copyId}><Icon name="copy" size={14} /> Salin</Button>
+                    <Button size="sm" variant="ghost" on:click={view.copyId}><Icon name="copy" size={14} /> {$t('ui.settings.copy')}</Button>
                 </div>
             </div>
-            <Muted>Identitas ini adalah keypair kriptografi lokal — tak ada akun/nomor telepon di P2P DChat.</Muted>
+            <Muted>{$t('ui.settings.identityNote')}</Muted>
 
         {:else if section === 'privacy'}
-            <h3 class="sd-title">Privasi</h3>
-            <Muted>
-                Koneksi antar peer langsung (P2P) lewat iroh, terenkripsi transport (QUIC/TLS),
-                tanpa server pusat yang menyimpan pesanmu. Saat lawan bicara tak terhubung, pesan
-                dititip sementara ke relay komunitas dalam bentuk terenkripsi ECDH X25519 — hanya
-                penerima yang bisa membukanya.
-            </Muted>
+            <h3 class="sd-title">{$t('ui.settings.privacy')}</h3>
+            <Muted>{$t('ui.settings.privacyBody')}</Muted>
             <div class="sd-block">
                 <Toggle
                     checked={identity.delegateEnabled}
-                    label="Biarkan asistenku membalas saat aku tak ada"
+                    label={$t('ui.settings.delegate')}
                     on:change={(e) => identity.updateDelegateEnabled(e.target.checked)}
                 />
-                <Muted>
-                    Kalau aktif dan layarmu terkunci/lama tak dipakai, asisten AI-mu boleh membalas
-                    pesan DChat masuk atas namamu di percakapan yang sama — balasannya ditandai jelas
-                    ke lawan bicara sebagai balasan otomatis, bukan dari kamu langsung.
-                </Muted>
+                <Muted>{$t('ui.settings.delegateNote')}</Muted>
             </div>
 
         {:else if section === 'notifications'}
-            <h3 class="sd-title">Notifikasi</h3>
-            <Muted>{chat.convList.filter((c) => c.muted).length} dari {chat.convList.length} percakapan sedang dibisukan.</Muted>
+            <h3 class="sd-title">{$t('ui.settings.notifications')}</h3>
+            <Muted>{$t('ui.settings.mutedCount', { muted: chat.convList.filter((c) => c.muted).length, total: chat.convList.length })}</Muted>
             <div class="sd-actions-row">
-                <Button size="sm" variant="ghost" on:click={muteAll}><Icon name="bell-off" size={14} /> Bisukan semua</Button>
-                <Button size="sm" variant="ghost" on:click={unmuteAll}><Icon name="bell-ring" size={14} /> Bunyikan semua</Button>
+                <Button size="sm" variant="ghost" on:click={muteAll}><Icon name="bell-off" size={14} /> {$t('ui.settings.muteAll')}</Button>
+                <Button size="sm" variant="ghost" on:click={unmuteAll}><Icon name="bell-ring" size={14} /> {$t('ui.settings.unmuteAll')}</Button>
             </div>
 
         {:else}
-            <h3 class="sd-title">Tentang</h3>
-            <Muted>
-                DChat adalah chat P2P DLabsOS — tanpa server pusat, langsung peer-ke-peer lewat iroh.
-                Tambah kontak lewat ikon pensil di sidebar (ID/nearby LAN/cari handle), atau bagikan
-                Endpoint ID/kode QR dari menu Profil supaya orang lain bisa menambahkanmu.
-            </Muted>
+            <h3 class="sd-title">{$t('ui.settings.about')}</h3>
+            <Muted>{$t('ui.settings.aboutBody')}</Muted>
         {/if}
     </div>
 </div>
@@ -205,7 +190,7 @@
         .sd-title { margin: 0; font-size: 1.1rem; font-weight: 700; }
         .sd-profile { display: flex; flex-direction: column; align-items: center; gap: var(--dlabsos-space-2); text-align: center; }
         .sd-profile-nickname { font-size: 1.05rem; font-weight: 700; }
-        /* #fff = latar QR wajib putih agar terbaca scanner (bukan theme-aware) — disengaja. */
+        /* #fff: QR background must be white for scanners (not theme-aware). */
         .sd-qr { padding: var(--dlabsos-space-2); background: #fff; border-radius: var(--dlabsos-radius-md); }
         .sd-block { display: flex; flex-direction: column; align-items: flex-start; gap: var(--dlabsos-space-1); width: 100%; }
         .sd-label { font-size: 0.75rem; font-weight: 700; color: var(--dlabsos-text-muted); text-transform: uppercase; }

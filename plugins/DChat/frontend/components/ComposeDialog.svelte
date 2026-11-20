@@ -1,11 +1,12 @@
 <script>
-    // ComposeDialog — alur "Obrolan baru": pilih kontak (chat langsung), buat grup (2 langkah:
-    // anggota → nama), atau tambah kontak baru. Dirender via ctx.ui.dialog({ chrome:false }) —
-    // frame+header diatur sendiri. Dapat store lewat props (context useDchat tak sampai ke portal).
+    // "New chat" flow: pick a contact, create a group (members → name), or add a contact. Rendered via ctx.ui.dialog({ chrome:false });
+    // stores arrive via props (useDchat context does not reach the portal).
     import { Button, Input, Icon, Muted, List, Row } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
     import jsQR from 'jsqr';
     import { shortId } from '../lib/format.js';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     export let chat;        // facade (read: contacts, convList)
     export let contacts;    // store contacts (startDirect)
@@ -39,7 +40,7 @@
 
     function goGroupMembers() {
         if (chat.contacts.length === 0) {
-            toast({ message: 'Tambah kontak dulu sebelum bikin grup', variant: 'warn' });
+            toast({ message: $t('ui.compose.needContact'), variant: 'warn' });
             return;
         }
         picked = new Set();
@@ -84,18 +85,18 @@
             ctx.drawImage(bitmap, 0, 0);
             const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
             const code = jsQR(imgData.data, imgData.width, imgData.height);
-            if (!code) { qrError = 'QR tak terbaca dari gambar.'; return; }
+            if (!code) { qrError = $t('ui.compose.qrUnreadable'); return; }
             let payload;
             try { payload = JSON.parse(code.data); } catch (_) { payload = null; }
             if (!payload?.endpoint_id || !payload?.nonce) {
-                qrError = 'Bukan QR kontak DLabsOS (atau QR lama, generate ulang di sisi pengirim).';
+                qrError = $t('ui.compose.qrNotContact');
                 return;
             }
             const ok = await view.addFromQr(payload);
             if (ok) close();
-            else qrError = view.addError || 'Gagal menambah kontak dari QR.';
+            else qrError = view.addError || $t('ui.compose.qrAddFailed');
         }
-        catch (_) { qrError = 'Gagal membaca gambar.'; }
+        catch (_) { qrError = $t('ui.compose.imgFailed'); }
         finally { qrDecoding = false; }
     }
     function onQrFile(e) {
@@ -116,42 +117,42 @@
 <div class="dlabsos-dialog-frame cd-frame">
     <div class="cd-header">
         {#if step !== 'root'}
-            <button class="cd-icon-btn" type="button" aria-label="Kembali" on:click={back}>
+            <button class="cd-icon-btn" type="button" aria-label={$t('ui.compose.back')} on:click={back}>
                 <Icon name="chevron-left" size={18} />
             </button>
         {/if}
         <span class="cd-title">
-            {#if step === 'root'}Obrolan baru
-            {:else if step === 'addContact'}Tambah kontak
-            {:else if step === 'group-members'}Anggota grup ({picked.size})
-            {:else}Grup baru{/if}
+            {#if step === 'root'}{$t('ui.compose.titleRoot')}
+            {:else if step === 'addContact'}{$t('ui.compose.titleAdd')}
+            {:else if step === 'group-members'}{$t('ui.compose.titleMembers', { n: picked.size })}
+            {:else}{$t('ui.compose.titleGroup')}{/if}
         </span>
         {#if step === 'group-members'}
-            <Button size="sm" variant="primary" disabled={picked.size === 0} on:click={goGroupName}>Lanjut</Button>
+            <Button size="sm" variant="primary" disabled={picked.size === 0} on:click={goGroupName}>{$t('ui.compose.next')}</Button>
         {:else}
-            <button class="cd-icon-btn" type="button" aria-label="Tutup" on:click={() => close()}>
+            <button class="cd-icon-btn" type="button" aria-label={$t('ui.compose.close')} on:click={() => close()}>
                 <Icon name="x" size={16} />
             </button>
         {/if}
     </div>
 
     {#if step === 'root'}
-        <Input bind:value={query} placeholder="Cari kontak…" autocomplete="off" />
+        <Input bind:value={query} placeholder={$t('ui.compose.searchContacts')} autocomplete="off" />
         <div class="cd-actions">
             <button class="cd-action-row" type="button" on:click={goGroupMembers}>
                 <span class="cd-action-icon"><Icon name="users" size={16} /></span>
-                Grup baru
+                {$t('ui.compose.titleGroup')}
             </button>
             <button class="cd-action-row" type="button" on:click={goAddContact}>
                 <span class="cd-action-icon"><Icon name="user-plus" size={16} /></span>
-                Tambah kontak
+                {$t('ui.compose.titleAdd')}
             </button>
         </div>
         <div class="cd-list">
             {#if chat.contacts.length === 0}
-                <Muted>Belum ada kontak. Tambah kontak dulu.</Muted>
+                <Muted>{$t('ui.compose.noContacts')}</Muted>
             {:else if filteredContacts.length === 0}
-                <Muted>Tidak ada yang cocok.</Muted>
+                <Muted>{$t('ui.compose.noMatch')}</Muted>
             {:else}
                 {#each filteredContacts as c (c.endpoint_id)}
                     <button class="cd-contact" type="button" on:click={() => openContact(c)}>
@@ -166,42 +167,39 @@
         </div>
     {:else if step === 'addContact'}
         <div class="cd-add">
-            <!-- Langkah ini punya 3 aksi mandiri (ID/handle/direktori) — tiap pasangan
-                 field+tombol dibungkus <form> SENDIRI (sibling, bukan nested) supaya Enter
-                 di satu field cuma memicu aksinya sendiri, bukan aksi lain di layar yang
-                 sama. cd-passthrough = display:contents biar layout .cd-add tak berubah. -->
+            <!-- Each of the 3 actions (ID/handle/directory) wraps its field+button in its OWN <form> (siblings, not nested) so Enter only triggers its own action; cd-passthrough = display:contents keeps .cd-add layout. -->
             <form class="cd-passthrough" on:submit|preventDefault={submitAddContact}>
                 <Input bind:value={view.newId} placeholder="Endpoint ID (64 hex)" autocomplete="off" data-autofocus />
                 {#if view.addError}<Muted>{view.addError}</Muted>{/if}
-                <Button type="submit" size="sm" variant="primary">Tambah</Button>
+                <Button type="submit" size="sm" variant="primary">{$t('ui.compose.add')}</Button>
             </form>
 
             {#if view.nearbyLoading}
-                <Muted>Mencari perangkat di jaringan lokal…</Muted>
+                <Muted>{$t('ui.compose.scanning')}</Muted>
             {:else if view.nearby.length}
-                <Muted>Ditemukan di jaringan lokal</Muted>
+                <Muted>{$t('ui.compose.nearby')}</Muted>
                 <List>
                     {#each view.nearby as n (n.endpoint_id)}
                         <Row icon="wifi" title={n.name || shortId(n.endpoint_id)}>
                             <svelte:fragment slot="trailing">
-                                <Button size="sm" variant="ghost" on:click={() => view.addFromNearby(n)}>Tambah</Button>
+                                <Button size="sm" variant="ghost" on:click={() => view.addFromNearby(n)}>{$t('ui.compose.add')}</Button>
                             </svelte:fragment>
                         </Row>
                     {/each}
                 </List>
             {/if}
 
-            <Muted>Scan QR kontak (paste screenshot yang sudah di-crop, atau upload file)</Muted>
+            <Muted>{$t('ui.compose.qrHint')}</Muted>
             <div class="cd-qr-scan" role="button" tabindex="0" on:paste={onQrPaste}>
                 <Icon name="qr-code" size={20} />
-                <span>Klik di sini lalu tempel (Ctrl+V) screenshot QR</span>
-                <Button size="sm" variant="ghost" on:click={() => qrFileInput.click()}>Atau pilih file…</Button>
+                <span>{$t('ui.compose.qrPaste')}</span>
+                <Button size="sm" variant="ghost" on:click={() => qrFileInput.click()}>{$t('ui.compose.pickFile')}</Button>
                 <input bind:this={qrFileInput} type="file" accept="image/*" on:change={onQrFile} hidden />
             </div>
-            {#if qrDecoding}<Muted>Membaca QR…</Muted>{/if}
+            {#if qrDecoding}<Muted>{$t('ui.compose.qrReading')}</Muted>{/if}
             {#if qrError}<Muted>{qrError}</Muted>{/if}
 
-            <Muted>Cari handle online</Muted>
+            <Muted>{$t('ui.compose.findHandle')}</Muted>
             <form class="cd-presence-search" on:submit|preventDefault={view.searchHandle}>
                 <Input bind:value={view.searchQuery} placeholder="Handle…" autocomplete="off" />
                 <Button type="submit" size="sm" variant="ghost"><Icon name="search" /></Button>
@@ -211,29 +209,28 @@
                 <List>
                     <Row icon="wifi" title={view.searchResult.handle || shortId(view.searchResult.endpoint_id)}>
                         <svelte:fragment slot="trailing">
-                            <Button size="sm" variant="ghost" on:click={view.addFromSearch}>Tambah</Button>
+                            <Button size="sm" variant="ghost" on:click={view.addFromSearch}>{$t('ui.compose.add')}</Button>
                         </svelte:fragment>
                     </Row>
                 </List>
             {/if}
 
-            <Muted>Cari di direktori global</Muted>
-            <!-- Enter dulu ad-hoc on:keydown, sekarang implicit submission <form> —
-                 satu mekanisme yg sama dengan 2 pasangan field+tombol di atas. -->
+            <Muted>{$t('ui.compose.findDirectory')}</Muted>
+            <!-- Enter submits via the <form>, same mechanism as the two field+button pairs above. -->
             <form class="cd-presence-search" on:submit|preventDefault={view.searchDirectory}>
-                <Input bind:value={view.dirQuery} placeholder="Nama / handle / endpoint ID…" autocomplete="off" />
+                <Input bind:value={view.dirQuery} placeholder={$t('ui.compose.dirPlaceholder')} autocomplete="off" />
                 <Button type="submit" size="sm" variant="ghost"><Icon name="search" /></Button>
             </form>
             {#if view.dirLoading}
-                <Muted>Mencari…</Muted>
+                <Muted>{$t('ui.compose.searching')}</Muted>
             {:else if view.dirSearched && !view.dirResults.length}
-                <Muted>Tak ada yang cocok di direktori global.</Muted>
+                <Muted>{$t('ui.compose.dirNone')}</Muted>
             {:else if view.dirResults.length}
                 <List>
                     {#each view.dirResults as d (d.endpoint_id)}
                         <Row icon="globe" title={d.nickname || shortId(d.endpoint_id)}>
                             <svelte:fragment slot="trailing">
-                                <Button size="sm" variant="ghost" on:click={() => view.addFromDirectory(d)}>Tambah</Button>
+                                <Button size="sm" variant="ghost" on:click={() => view.addFromDirectory(d)}>{$t('ui.compose.add')}</Button>
                             </svelte:fragment>
                         </Row>
                     {/each}
@@ -241,7 +238,7 @@
             {/if}
         </div>
     {:else if step === 'group-members'}
-        <Input bind:value={query} placeholder="Cari kontak…" autocomplete="off" />
+        <Input bind:value={query} placeholder={$t('ui.compose.searchContacts')} autocomplete="off" />
         <div class="cd-list">
             {#each filteredContacts as c (c.endpoint_id)}
                 <label class="cd-member-row" class:on={picked.has(c.endpoint_id)}>
@@ -256,8 +253,8 @@
         </div>
     {:else}
         <form class="cd-group-name" on:submit|preventDefault={submitGroup}>
-            <Input bind:value={groupTitle} placeholder="Nama grup" autocomplete="off" data-autofocus />
-            <Button type="submit" variant="primary" disabled={!groupTitle.trim()}>Buat grup</Button>
+            <Input bind:value={groupTitle} placeholder={$t('ui.compose.groupName')} autocomplete="off" data-autofocus />
+            <Button type="submit" variant="primary" disabled={!groupTitle.trim()}>{$t('ui.compose.createGroup')}</Button>
         </form>
     {/if}
 </div>
@@ -293,9 +290,7 @@
         .cd-contact-name { font-weight: 600; }
         .cd-member-row.on { background: rgb(var(--dlabsos-blue-rgb) / 0.1); }
         .cd-add { display: flex; flex-direction: column; align-items: stretch; gap: var(--dlabsos-space-2); overflow-y: auto; }
-        /* Form pembungkus pasangan field+tombol "Endpoint ID / Tambah" — display:contents
-           bikin <form> boxless, anaknya jadi flex item LANGSUNG di .cd-add (layout persis
-           sebelum ada <form>), tanpa perlu duplikasi style flex-column & gap. */
+        /* display:contents makes the <form> boxless so its children stay direct flex items of .cd-add. */
         .cd-passthrough { display: contents; }
         .cd-presence-search { margin: 0; display: flex; gap: var(--dlabsos-space-2); align-items: stretch; }
         .cd-presence-search :global(input) { flex: 1; }

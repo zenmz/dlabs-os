@@ -5,11 +5,7 @@ namespace App\Plugins\DChat\Console;
 use App\Plugins\DChat\Models\AutoSender;
 use Illuminate\Console\Command;
 
-/**
- * Jalur bootstrap untuk node yang benar-benar tanpa layar. Keputusan per-kiriman diambil
- * di kartu percakapan, tapi node yang belum pernah dipakai orang tak punya kartu untuk
- * diklik — dan node yang terkunci justru yang paling butuh dikirimi paket perbaikan.
- */
+/** Bootstrap path for headless nodes, which have no card to click on. */
 class AutoAcceptCommand extends Command
 {
     protected $signature = 'dchat:auto-accept {endpoint? : endpoint_id 64-hex} {--remove} {--list}';
@@ -22,7 +18,7 @@ class AutoAcceptCommand extends Command
             $rows = AutoSender::query()->orderBy('id')->get(['endpoint_id', 'label', 'enabled_at']);
 
             if ($rows->isEmpty()) {
-                $this->info('Tak ada pengirim tepercaya — semua kiriman menunggu keputusan.');
+                $this->info('No trusted senders — every transfer waits for a decision.');
 
                 return self::SUCCESS;
             }
@@ -37,20 +33,20 @@ class AutoAcceptCommand extends Command
         $endpoint = (string) $this->argument('endpoint');
 
         if (! preg_match('/^[0-9a-f]{64}$/', $endpoint)) {
-            $this->error('endpoint_id harus 64 karakter heksadesimal.');
+            $this->error('endpoint_id must be 64 hex characters.');
 
             return self::FAILURE;
         }
 
         if ($this->option('remove')) {
             AutoSender::where('endpoint_id', $endpoint)->delete();
-            $this->info('Dicabut. Kiriman dari endpoint itu kembali menunggu keputusan.');
+            $this->info('Revoked. Transfers from that endpoint wait for a decision again.');
 
             return self::SUCCESS;
         }
 
         AutoSender::updateOrCreate(['endpoint_id' => $endpoint], ['enabled_at' => now()]);
-        $this->warn('Kiriman dari endpoint itu kini dipasang TANPA ditanya, termasuk yang menimpa paket terpasang.');
+        $this->warn('Transfers from that endpoint are now installed WITHOUT asking, including ones that overwrite an installed package.');
 
         return self::SUCCESS;
     }

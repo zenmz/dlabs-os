@@ -1,8 +1,9 @@
 <script>
-    // Lightbox media fullscreen: gambar/video terkirim, swipe/panah antar item dalam
-    // percakapan. items = [{ src, kind:'image'|'video', name }].
+    // Fullscreen media lightbox: sent images/videos, swipe/arrows between items in the conversation. items = [{ src, kind:'image'|'video', name }].
     import { onMount, onDestroy } from 'svelte';
     import { Icon } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     export let items = [];
     export let index = 0;
@@ -44,14 +45,14 @@
         {#if hasNav}<span class="mv-count">{index + 1}/{items.length}</span>{/if}
         <span class="mv-spacer"></span>
         {#if cur?.src}
-            <a class="mv-btn" href={cur.src} download={cur.name} title="Unduh" aria-label="Unduh"><Icon name="file" size={18} /></a>
+            <a class="mv-btn" href={cur.src} download={cur.name} title={$t('ui.viewer.download')} aria-label={$t('ui.viewer.download')}><Icon name="file" size={18} /></a>
         {/if}
-        <button class="mv-btn" on:click={onClose} title="Tutup" aria-label="Tutup"><Icon name="x" size={20} /></button>
+        <button class="mv-btn" on:click={onClose} title={$t('ui.viewer.close')} aria-label={$t('ui.viewer.close')}><Icon name="x" size={20} /></button>
     </div>
 
     <div class="mv-stage" on:pointerdown={down} on:pointerup={up} on:click|self={onClose}>
         {#if hasNav && index > 0}
-            <button class="mv-arrow left" on:click|stopPropagation={prev} aria-label="Sebelumnya"><Icon name="chevron-left" size={26} /></button>
+            <button class="mv-arrow left" on:click|stopPropagation={prev} aria-label={$t('ui.viewer.prev')}><Icon name="chevron-left" size={26} /></button>
         {/if}
 
         {#if cur?.kind === 'video'}
@@ -64,14 +65,14 @@
         {/if}
 
         {#if hasNav && index < items.length - 1}
-            <button class="mv-arrow right" on:click|stopPropagation={next} aria-label="Berikutnya"><Icon name="chevron-right" size={26} /></button>
+            <button class="mv-arrow right" on:click|stopPropagation={next} aria-label={$t('ui.viewer.next')}><Icon name="chevron-right" size={26} /></button>
         {/if}
     </div>
 </div>
 
 <style>
     @layer dlabsos.components {
-        /* Lightbox = warna tetap gelap (bukan theme-aware) — overlay media, disengaja. */
+        /* Fixed dark lightbox (not theme-aware): media overlay. */
         .mv { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; background: rgba(0, 0, 0, 0.92); }
         .mv-head { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0.75rem; color: #fff; font-size: 0.85rem; }
         .mv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }

@@ -1,5 +1,5 @@
-// Entry point plugin DChat — kontrak mount/unmount standar workspace DLabsOS.
-// Kernel memanggil mount(container, ctx); ctx = objek yang dirakit Window.svelte.
+// DChat plugin entry: standard DLabsOS workspace mount/unmount contract.
+// The kernel calls mount(container, ctx); ctx is assembled by Window.svelte.
 import { mount, unmount } from 'svelte';
 import App from './App.svelte';
 import { createInstanceMap } from './lib/instances.js';

@@ -1,4 +1,4 @@
-// `ctx.args.share = {kind, ref, nonce}`: another package asks DChat to send one card (README "Bagikan kartu dari paket lain").
+// `ctx.args.share = {kind, ref, nonce}`: another package asks DChat to send one card (see plugins/DChat/30-cards.md, "Sharing").
 import { isCardKind, isCardRef } from './card.js';
 
 const NONCE = /^[0-9a-f]{16,64}$/i;

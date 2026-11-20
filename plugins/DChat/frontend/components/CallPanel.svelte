@@ -1,11 +1,10 @@
 <script>
-    // Panel call/screen-share WebRTC (BETA). Byte media mengalir langsung browser↔browser via
-    // RTCPeerConnection; signaling SDP/ICE dititip lewat core P2P (svc.signal / on('signal')).
-    // Self-contained: hanya butuh `p2p` (= svc) sebagai prop, tak sentuh context/store.
+    // WebRTC call/screen-share panel (BETA). Media flows browser↔browser over RTCPeerConnection; SDP/ICE signaling rides core P2P (svc.signal / on('signal')).
     import { onMount, onDestroy } from 'svelte';
     import { Button, Icon } from '@dlabsos/ui';
     import * as ringtone from '../lib/ringtone.js';
 
+    export let t;
     export let p2p;
     export let peer;
     export let peerName = '';
@@ -23,7 +22,7 @@
     let localStream = null;
     let localVideo, remoteVideo;
     let phase = mode === 'callee' ? 'incoming' : 'ringing';
-    let statusText = mode === 'callee' ? 'Panggilan masuk' : 'Memanggil…';
+    let statusText = mode === 'callee' ? $t('ui.call.incoming') : $t('ui.call.calling');
     let errorMsg = '';
     let reconnecting = false;
     let hasRemote = false;
@@ -90,16 +89,16 @@
                 clearTimeout(reconnectTimer);
                 reconnecting = false;
                 if (phase !== 'active') { phase = 'active'; startTimers(); }
-                statusText = 'Tersambung';
+                statusText = $t('ui.call.connected');
             } else if (s === 'disconnected') {
                 reconnecting = true;
-                statusText = 'Menyambung ulang…';
+                statusText = $t('ui.call.reconnecting');
                 clearTimeout(reconnectTimer);
                 reconnectTimer = setTimeout(() => {
-                    if (pc && pc.connectionState !== 'connected') fail('Koneksi terputus');
+                    if (pc && pc.connectionState !== 'connected') fail($t('ui.call.connectionLost'));
                 }, RECONNECT_TIMEOUT_MS);
             } else if (s === 'failed') {
-                fail('Koneksi terputus');
+                fail($t('ui.call.connectionLost'));
             }
         };
     }
@@ -107,13 +106,13 @@
     function mediaErr(e) {
         const name = e?.name || '';
         if (name === 'InsecureContextError' || (name === 'TypeError' && !navigator.mediaDevices)) {
-            return 'Panggilan butuh koneksi aman — buka DLabsOS lewat https:// atau http://localhost.';
+            return $t('ui.call.needSecure');
         }
         if (name === 'NotAllowedError' || name === 'SecurityError') {
-            return kind === 'screen' ? 'Izin berbagi layar ditolak.' : 'Akses kamera/mikrofon diblokir — izinkan di pengaturan browser.';
+            return kind === 'screen' ? $t('ui.call.screenDenied') : $t('ui.call.mediaBlocked');
         }
-        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return 'Kamera/mikrofon tak ditemukan.';
-        return e?.message || 'Gagal mengakses media.';
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return $t('ui.call.mediaNotFound');
+        return e?.message || $t('ui.call.mediaFailed');
     }
 
     async function attachLocal() {
@@ -126,7 +125,7 @@
 
     async function startCaller() {
         phase = 'ringing';
-        statusText = 'Memanggil…';
+        statusText = $t('ui.call.calling');
         try {
             setupPc();
             await attachLocal();
@@ -136,7 +135,7 @@
             if (!pc) return;
             await p2p.signal(peer, { t: 'offer', sdp: pc.localDescription, kind });
             releaseHeldIce();
-            ringTimer = setTimeout(() => { if (phase === 'ringing') fail('Tak dijawab'); }, RING_TIMEOUT_MS);
+            ringTimer = setTimeout(() => { if (phase === 'ringing') fail($t('ui.call.noAnswer')); }, RING_TIMEOUT_MS);
         } catch (e) {
             fail(mediaErr(e));
         }
@@ -144,7 +143,7 @@
 
     async function accept() {
         phase = 'connecting';
-        statusText = 'Menghubungkan…';
+        statusText = $t('ui.call.connecting');
         try {
             setupPc();
             if (kind !== 'screen') await attachLocal();
@@ -211,7 +210,7 @@
 
     function armConnectTimer() {
         clearTimeout(connectTimer);
-        connectTimer = setTimeout(() => { if (phase !== 'active') fail('Gagal menghubungkan'); }, CONNECT_TIMEOUT_MS);
+        connectTimer = setTimeout(() => { if (phase !== 'active') fail($t('ui.call.connectFailed')); }, CONNECT_TIMEOUT_MS);
     }
 
     function reject() {
@@ -231,7 +230,7 @@
 
     function fail(msg) {
         errorMsg = msg;
-        statusText = 'Gagal';
+        statusText = $t('ui.call.failed');
         phase = 'failed';
         clearAllTimers();
         const dead = pc;
@@ -253,14 +252,14 @@
         if (evt.from !== peer) return;
         const d = evt.data || {};
         if (d.t === 'reject') {
-            statusText = 'Panggilan ditolak';
+            statusText = $t('ui.call.rejected');
             phase = 'ended';
             clearAllTimers();
             endTimer = setTimeout(() => { cleanup(); onClose(); }, 1500);
             return;
         }
         if (d.t === 'bye') {
-            statusText = 'Panggilan berakhir';
+            statusText = $t('ui.call.ended');
             phase = 'ended';
             clearAllTimers();
             endTimer = setTimeout(() => { cleanup(); onClose(); }, 1200);
@@ -273,7 +272,7 @@
                 remoteReady = true;
                 await flushIce();
                 clearTimeout(ringTimer);
-                if (phase === 'ringing') { phase = 'connecting'; statusText = 'Menghubungkan…'; }
+                if (phase === 'ringing') { phase = 'connecting'; statusText = $t('ui.call.connecting'); }
                 armConnectTimer();
             } else if (d.t === 'ice') {
                 if (remoteReady && pc) await pc.addIceCandidate(d.candidate);
@@ -359,15 +358,15 @@
 <div class="call">
     <div class="call-head">
         <span class="call-badge">Beta</span>
-        <span class="call-title">{kind === 'screen' ? 'Berbagi layar' : kind === 'voice' ? 'Panggilan suara' : 'Panggilan'}{peerName ? ' · ' + peerName : ''}</span>
+        <span class="call-title">{kind === 'screen' ? $t('ui.call.titleScreen') : kind === 'voice' ? $t('ui.call.titleVoice') : $t('ui.call.title')}{peerName ? ' · ' + peerName : ''}</span>
         <span class="call-spacer"></span>
         {#if phase === 'active'}
             {#if quality}
-                <span class="call-quality" title={quality === 'direct' ? 'Terhubung langsung' : 'Lewat relay (mungkin lebih lambat)'}>
+                <span class="call-quality" title={quality === 'direct' ? $t('ui.call.qualityDirect') : $t('ui.call.qualityRelay')}>
                     {quality === 'direct' ? '🔒 direct' : '🛰 relay'}
                 </span>
             {/if}
-            <span class="call-dur" aria-label="Durasi panggilan">{durLabel}</span>
+            <span class="call-dur" aria-label={$t('ui.call.duration')}>{durLabel}</span>
         {/if}
     </div>
 
@@ -383,21 +382,21 @@
         ></video>
 
         {#if reconnecting && phase === 'active'}
-            <div class="call-banner">Menyambung ulang…</div>
+            <div class="call-banner">{$t('ui.call.reconnecting')}</div>
         {/if}
 
         {#if showStage}
             <div class="call-stage">
                 <div class="call-avatar" class:pulse={phase === 'ringing' || phase === 'incoming'}>{initial}</div>
-                <div class="call-name">{peerName || 'Peer'}</div>
+                <div class="call-name">{peerName || $t('ui.call.peer')}</div>
                 <div class="call-status" aria-live="polite">
                     {#if phase === 'failed'}⚠ {errorMsg}{:else}{statusText}{/if}
                 </div>
                 {#if phase === 'incoming'}
                     <div class="call-hint">
-                        {#if kind === 'screen'}Menerima akan menampilkan layar yang dibagikan.
-                        {:else if kind === 'voice'}Menerima akan meminta akses mikrofon.
-                        {:else}Menerima akan meminta akses kamera &amp; mikrofon.{/if}
+                        {#if kind === 'screen'}{$t('ui.call.hintScreen')}
+                        {:else if kind === 'voice'}{$t('ui.call.hintVoice')}
+                        {:else}{$t('ui.call.hintCamera')}{/if}
                     </div>
                 {/if}
             </div>
@@ -406,34 +405,34 @@
 
     <div class="call-actions">
         {#if phase === 'incoming'}
-            <Button variant="danger" on:click={reject}><Icon name="phone-off" /> Tolak</Button>
-            <Button variant="primary" on:click={accept}><Icon name="phone" /> Terima</Button>
+            <Button variant="danger" on:click={reject}><Icon name="phone-off" /> {$t('ui.call.reject')}</Button>
+            <Button variant="primary" on:click={accept}><Icon name="phone" /> {$t('ui.call.accept')}</Button>
         {:else if phase === 'failed'}
             {#if mode === 'caller'}
-                <Button variant="ghost" on:click={retry}><Icon name="rotate-cw" /> Coba lagi</Button>
+                <Button variant="ghost" on:click={retry}><Icon name="rotate-cw" /> {$t('ui.call.retry')}</Button>
             {/if}
-            <Button variant="danger" on:click={() => { cleanup(); onClose(); }}><Icon name="phone-off" /> Tutup</Button>
+            <Button variant="danger" on:click={() => { cleanup(); onClose(); }}><Icon name="phone-off" /> {$t('ui.call.close')}</Button>
         {:else if phase === 'ended'}
-            <Button variant="danger" on:click={() => { cleanup(); onClose(); }}><Icon name="phone-off" /> Tutup</Button>
+            <Button variant="danger" on:click={() => { cleanup(); onClose(); }}><Icon name="phone-off" /> {$t('ui.call.close')}</Button>
         {:else}
             {#if kind !== 'screen'}
-                <button class="call-ctl" class:muted={!micOn} aria-pressed={!micOn} title={micOn ? 'Bisukan mikrofon' : 'Bunyikan mikrofon'} on:click={toggleMic}>
+                <button class="call-ctl" class:muted={!micOn} aria-pressed={!micOn} title={micOn ? $t('ui.call.mute') : $t('ui.call.unmute')} on:click={toggleMic}>
                     <Icon name={micOn ? 'mic' : 'mic-off'} />
                 </button>
             {/if}
             {#if kind === 'camera'}
-                <button class="call-ctl" class:muted={!camOn} aria-pressed={!camOn} title={camOn ? 'Matikan kamera' : 'Nyalakan kamera'} on:click={toggleCam}>
+                <button class="call-ctl" class:muted={!camOn} aria-pressed={!camOn} title={camOn ? $t('ui.call.camOff') : $t('ui.call.camOn')} on:click={toggleCam}>
                     <Icon name={camOn ? 'video' : 'video-off'} />
                 </button>
             {/if}
-            <Button variant="danger" on:click={hangup}><Icon name="phone-off" /> {phase === 'ringing' ? 'Batal' : 'Tutup'}</Button>
+            <Button variant="danger" on:click={hangup}><Icon name="phone-off" /> {phase === 'ringing' ? $t('ui.call.cancel') : $t('ui.call.close')}</Button>
         {/if}
     </div>
 </div>
 
 <style>
     @layer dlabsos.components {
-        /* Panggung call = warna tetap gelap (bukan theme-aware) — video overlay, disengaja. */
+        /* Fixed dark stage (not theme-aware): video overlay. */
         .call { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; background: #000; }
         .call-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; color: #fff; font-size: 0.85rem; background: rgba(0,0,0,0.6); }
         .call-badge { background: var(--dlabsos-blue); color: #fff; font-size: 0.65rem; padding: 0.05rem 0.4rem; border-radius: var(--dlabsos-radius-sm); }

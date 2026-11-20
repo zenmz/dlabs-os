@@ -1,9 +1,4 @@
-// stores/view.svelte.js — STATE UI-EPHEMERAL + ORKESTRASI interaksi DChat (runes). Dipisah
-// dari mesin percakapan supaya komponen berbagi state view lewat context (useDchat) tanpa
-// props-drilling. Batas: view = draft/reply/edit/mention/rekam/scroll/call/viewer/search +
-// jahitan UI ke domain (hub.*) & side-channel (svc.signal, ctx.ui.*).
-//
-// deps: { hub, svc, ctx, focus, ComposeDialog, SettingsDialog, RenameContactDialog, DocumentDialog }.
+// Ephemeral UI state + interaction orchestration, kept apart from the conversation engine so components share view state via context (useDchat) without prop drilling.
 
 import { tick } from 'svelte';
 import { MENTION_RE, encodeMentions as _encodeMentions, decodeMentions as _decodeMentions, renderMentionParts as _renderMentionParts } from '../lib/mentions.js';
@@ -15,26 +10,25 @@ import { WINDOW_STEP } from '../lib/window.js';
 export const QUICK_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '🙏'];
 const SLUG = 'dchat';
 
+import { tSync } from '@dlabsos/i18n';
+
+const tr = (key, params) => tSync(key, params, 'dchat');
+
 export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsDialog, RenameContactDialog, DocumentDialog }) {
     const toast = (m) => ctx?.ui?.toast?.(m);
     const contacts = () => hub.contacts;
     const conv = () => hub.conversations;
     const myId = () => hub.identity.myId;
 
-    // — state UI —
     let draft = $state('');
     let newId = $state(''), addError = $state('');
     let nearby = $state([]), nearbyLoading = $state(false);
     let searchQuery = $state(''), searchResult = $state(null), searchError = $state('');
     let dirQuery = $state(''), dirResults = $state([]), dirLoading = $state(false);
     let dirSearched = $state(false);
-    // `dirSearched` memisahkan "belum pernah mencari" dari "sudah mencari, nol hasil". Tanpa
-    // pembeda itu, pencarian direktori global yang tak menemukan apa pun tak menampilkan APA PUN
-    // — tak ada hasil, tak ada pesan — dan user tak bisa membedakannya dari pencarian yang belum
-    // jalan atau masih berjalan. Field handle tepat di atasnya sudah punya `searchError`; yang
-    // ini diam.
+    // `dirSearched` separates "never searched" from "searched, zero results"; without it an empty global directory search shows nothing at all.
     let search = $state('');
-    let filterTab = $state('all'); // 'all' | 'unread' | 'groups' (favorit/arsip dibuang)
+    let filterTab = $state('all'); // 'all' | 'unread' | 'groups'
     let replyingTo = $state(null);
     let editingMsg = $state(null);
     let reactBarFor = $state(null);
@@ -49,38 +43,28 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
     let dragOver = $state(false), emojiOpen = $state(false);
     let chatSearchOpen = $state(false), chatQuery = $state('');
     let recording = $state(false), recSeconds = $state(0);
-    // Berapa pesan TERAKHIR yang boleh masuk DOM. Riwayat penuh tetap di memori; ini murni
-    // pagar render (lihat lib/window.js untuk angka yang mendasarinya).
+    // How many LAST messages may enter the DOM; full history stays in memory (see lib/window.js).
     let shownCount = $state(WINDOW_STEP);
-    let loadingOlder = false;   // penjaga re-entrancy: event scroll berdentum saat `tick` ditunggu
+    let loadingOlder = false; // re-entrancy guard: scroll events fire repeatedly while `tick` is awaited
 
     let scrollEl = null, composerEl = null;
     let recTimer = null, mediaRecorder = null, recChunks = [], recStream = null, recStartMs = 0;
 
-    // — mention wrapper (suntik state view/roster ke fungsi murni lib) —
     const encodeMentions = (text) => _encodeMentions(text, draftMentions);
     const decodeMentions = (text) => _decodeMentions(text, contacts().senderName);
     const renderMentionParts = (text) => _renderMentionParts(text, myId());
 
-    // — scroll —
     function scrollToBottom() { if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight; }
     function onThreadScroll() {
         if (!scrollEl) return;
         atBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 120;
-        // `!atBottom` BUKAN hiasan. Kalau jendela awal kebetulan muat seluruhnya di viewport,
-        // scrollTop selamanya 0 — tanpa syarat ini muat-lama akan memicu dirinya sendiri
-        // berulang sampai SELURUH riwayat masuk DOM, persis cacat yang mau dicegah. Untuk
-        // percakapan sependek itu tombol "Muat … pesan lebih lama" yang jadi jalannya.
+        // `!atBottom` is load-bearing: if the initial window fits the viewport, scrollTop stays 0 and loading older messages would trigger itself until the WHOLE history is in the DOM. Short conversations use the "load older" button instead.
         if (!atBottom && scrollEl.scrollTop < 240) loadOlder();
     }
     function jumpToBottom() { atBottom = true; scrollToBottom(); }
-    /** Ganti percakapan / buka-tutup pencarian → jendela mulai dari nol lagi. */
+    /** Switching conversation or toggling search resets the window. */
     function resetWindow() { shownCount = WINDOW_STEP; loadingOlder = false; }
-    /**
-     * Perbesar jendela satu langkah ke arah masa lalu, DENGAN menjaga pesan yang sedang dibaca
-     * tetap di tempatnya. Tanpa penjangkaran ini daftar bertambah tinggi di ATAS titik baca dan
-     * layar melompat — fiturnya terasa rusak walau datanya benar.
-     */
+    /** Grow the window one step into the past while anchoring the message being read; otherwise the list grows above the reading point and the screen jumps. */
     async function loadOlder() {
         if (loadingOlder || !scrollEl) return;
         if (!conv().threadRows(chatSearchOpen, chatQuery, shownCount).hasOlder) return;
@@ -93,7 +77,6 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         loadingOlder = false;
     }
 
-    // — panggilan (WebRTC) —
     function onCallSignal(evt) {
         const d = evt?.data || {};
         if (d.t !== 'offer') return;
@@ -101,13 +84,13 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         const kind = d.kind === 'screen' ? 'screen' : d.kind === 'voice' ? 'voice' : 'camera';
         call = { peer: evt.from, mode: 'callee', offer: d, kind };
         if (!focus?.windowActive) {
-            const label = kind === 'screen' ? 'membagikan layar' : kind === 'voice' ? 'menelepon (suara)' : 'menelepon (video)';
+            const label = kind === 'screen' ? tr('store.callScreen') : kind === 'voice' ? tr('store.callVoice') : tr('store.callVideo');
             dismissIncomingToast = ctx?.ui?.toast?.({
-                title: 'Panggilan masuk',
+                title: tr('store.callIncoming'),
                 message: `${contacts().senderName(evt.from)} ${label}`,
                 variant: 'info',
                 duration: 30000,
-                action: { label: 'Buka', onClick: () => ctx?.openWindow?.({ pluginSlug: SLUG }) },
+                action: { label: tr('store.open'), onClick: () => ctx?.openWindow?.({ pluginSlug: SLUG }) },
             });
         }
     }
@@ -125,7 +108,6 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
     }
     function closeViewer() { viewer = null; }
 
-    // — PiP mengambang —
     function setRemoteStream(stream) {
         remoteStream = stream;
         if (stream) {
@@ -147,7 +129,6 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         dismissIncomingToast?.(); dismissIncomingToast = null;
     }
 
-    // — buka percakapan (reset UI + domain open) —
     async function selectConversation(c) {
         replyingTo = null; editingMsg = null; reactBarFor = null; readersFor = null;
         mentionOpen = false; draftMentions = []; draft = '';
@@ -159,7 +140,6 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         scrollToBottom();
     }
 
-    // — kirim / edit —
     async function sendMsg() {
         const raw = draft.trim();
         if (!raw || !conv().currentTopic) return;
@@ -196,7 +176,6 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
     function reactAndClose(m, emoji) { conv().toggleReaction(m, emoji); reactBarFor = null; }
     function toggleReaders(id) { readersFor = readersFor === id ? null : id; }
 
-    // — file / voice —
     async function doSendFile(file) {
         if (!file) return;
         uploading = true;
@@ -219,19 +198,15 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         viewer = { items, index };
     }
 
-    // — rekam pesan suara (MediaRecorder) —
     async function startRecording() {
         if (recording || conv().selected?.kind !== 'direct') return;
-        // Konteks tak aman diperiksa SEBELUM memanggil, supaya alasannya benar. Tanpa ini
-        // `navigator.mediaDevices` yang undefined melempar TypeError ke catch di bawah dan
-        // user diberi tahu mikrofonnya "diblokir" — diagnosis yang mengirimnya mencari izin
-        // yang tak pernah ditolak siapa pun.
-        const alasan = recordSupportReason();
+        // Check the insecure context BEFORE calling, so the reason is accurate: an undefined `navigator.mediaDevices` throws a TypeError into the catch below and would be reported as a blocked microphone.
+        const alasan = recordSupportReason(tr);
         if (alasan) { toast({ message: alasan, variant: 'danger' }); return; }
         try {
             recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch (_) {
-            toast({ message: 'Akses mikrofon diblokir — izinkan di pengaturan browser', variant: 'danger' });
+            toast({ message: tr('store.micBlocked'), variant: 'danger' });
             return;
         }
         recChunks = [];
@@ -241,7 +216,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
             mediaRecorder.start();
         } catch (_) {
             stopRecTracks(); mediaRecorder = null;
-            toast({ message: 'Perekaman tak didukung di browser ini', variant: 'danger' });
+            toast({ message: tr('store.recordUnsupported'), variant: 'danger' });
             return;
         }
         recording = true; recSeconds = 0; recStartMs = Date.now();
@@ -259,7 +234,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
             const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
             recChunks = [];
             if (blob.size > 0 && durationMs >= 500) doSendVoice(blob, durationMs);
-            else toast({ message: 'Rekaman terlalu pendek', variant: 'warn' });
+            else toast({ message: tr('store.recordTooShort'), variant: 'warn' });
         };
         try { mediaRecorder.stop(); } catch (_) {}
         recording = false; stopRecTracks();
@@ -271,7 +246,6 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         recording = false; stopRecTracks();
     }
 
-    // — emoji / mention menu —
     function addEmoji(detail) { draft = (draft || '') + detail; }
     function onComposerInput(e) { composerEl = e.target; updateMentionState(e.target); }
     function updateMentionState(el) {
@@ -294,9 +268,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         const caret = (before + token + ' ').length;
         if (composerEl) { composerEl.focus(); composerEl.setSelectionRange(caret, caret); }
     }
-    // Menu mention (@nama) didahulukan lewat `before` composerKeydown — Arrow/Enter/Tab/
-    // Escape dipakai memilih kandidat, bukan mengirim. Kirim (Enter/Cmd-Ctrl+Enter, aman
-    // dari IME) baru ditangani composerKeydown sendiri kalau menu tak menyerap event-nya.
+    // The mention menu goes first via `before` of composerKeydown: Arrow/Enter/Tab/Escape select a candidate instead of sending. Sending (Enter/Cmd-Ctrl+Enter, IME-safe) is handled by composerKeydown when the menu does not absorb the event.
     function mentionMenuKeydown(e) {
         const cands = conv().mentionCandidatesFor(mentionQuery);
         if (!mentionOpen || !cands.length) return false;
@@ -313,22 +285,20 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         resetWindow();
     }
 
-    // — kontak (validasi UI; domain di store) —
     async function addContact() {
         addError = '';
         const id = newId.trim().toLowerCase();
-        if (!/^[0-9a-f]{64}$/.test(id)) { addError = 'Endpoint ID harus 64 karakter hex.'; return false; }
-        if (id === myId()) { addError = 'Itu ID kamu sendiri.'; return false; }
+        if (!/^[0-9a-f]{64}$/.test(id)) { addError = tr('store.addHex'); return false; }
+        if (id === myId()) { addError = tr('store.addSelf'); return false; }
         try {
             await contacts().addContact(id);
             newId = '';
             return true;
         }
-        catch (_) { addError = 'Gagal menambah kontak.'; return false; }
+        catch (_) { addError = tr('store.addFailed'); return false; }
     }
     function toggleMute(c, e) { e?.stopPropagation(); conv().toggleMute(c); }
 
-    // — nearby LAN (mDNS) & cari handle (presence cache) —
     async function loadNearby() {
         if (!svc.lan) return;
         nearbyLoading = true;
@@ -344,14 +314,14 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
             await contacts().addContact(entry.endpoint_id, true); // mDNS = trusted
             nearby = nearby.filter((n) => n.endpoint_id !== entry.endpoint_id);
         }
-        catch (_) { addError = 'Gagal menambah kontak.'; }
+        catch (_) { addError = tr('store.addFailed'); }
     }
     async function addFromQr({ endpoint_id, nonce }) {
         try {
             await contacts().addContact(endpoint_id, true, nonce);
             return true;
         }
-        catch (_) { addError = 'QR tak valid / sudah kedaluwarsa.'; return false; }
+        catch (_) { addError = tr('store.qrInvalid'); return false; }
     }
     async function searchHandle() {
         searchError = ''; searchResult = null;
@@ -360,7 +330,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         try {
             searchResult = await svc.presence.search(q);
         }
-        catch (_) { searchError = 'Tidak ditemukan / presence tak dikonfigurasi.'; }
+        catch (_) { searchError = tr('store.searchNone'); }
     }
     async function addFromSearch() {
         if (!searchResult) return;
@@ -368,7 +338,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
             await contacts().addContact(searchResult.endpoint_id);
             searchResult = null; searchQuery = '';
         }
-        catch (_) { addError = 'Gagal menambah kontak.'; }
+        catch (_) { addError = tr('store.addFailed'); }
     }
     async function searchDirectory() {
         const q = dirQuery.trim();
@@ -385,17 +355,16 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         try {
             await contacts().addContact(entry.endpoint_id);
             dirResults = dirResults.filter((d) => d.endpoint_id !== entry.endpoint_id);
-            if (!dirResults.length) dirSearched = false;  // daftar habis karena DITAMBAHKAN, bukan karena nol hasil
+            if (!dirResults.length) dirSearched = false; // list emptied because entries were ADDED, not because the search had zero results
         }
-        catch (_) { addError = 'Gagal menambah kontak.'; }
+        catch (_) { addError = tr('store.addFailed'); }
     }
 
-    // — dialog (shell core ctx.ui.dialog; komponen render title/footer sendiri via chrome:false) —
     function openSettingsDialog() {
         ctx?.ui?.dialog?.({ component: SettingsDialog, chrome: false, width: '34rem', props: { chat: hub.chat, identity: hub.identity, conversations: hub.conversations, view: api } });
     }
     function openComposeDialog() {
-        contacts().refreshContacts?.(); // fresh snapshot dari daemon
+        contacts().refreshContacts?.(); // fresh snapshot from the daemon
         ctx?.ui?.dialog?.({ component: ComposeDialog, chrome: false, width: '22rem', props: { chat: hub.chat, contacts: hub.contacts, view: api, toast } });
     }
     function openPeerMap() {
@@ -412,10 +381,9 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         ctx?.ui?.dialog?.({ component: RenameContactDialog, chrome: false, width: '22rem', props: { contacts: hub.contacts, presence: hub.presence, conv: c } });
     }
 
-    // — grup / undangan —
     async function createGroup({ title, members }) {
         const g = hub.groups.createGroup({ title, members });
-        toast({ message: `Grup "${g.title}" dibuat`, variant: 'success' });
+        toast({ message: tr('store.groupCreated', { title: g.title }), variant: 'success' });
         await tick();
         const c = conv().convList.find((x) => x.topic === g.topic);
         if (c) await selectConversation(c);
@@ -424,30 +392,26 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
     async function inviteToGroup(group) {
         const sent = await hub.groups.inviteToGroup(group);
         toast(sent
-            ? { message: `Undangan grup terkirim ke ${sent} anggota`, variant: 'success' }
-            : { message: 'Gagal mengirim undangan (anggota tak terhubung?)', variant: 'warn' });
+            ? { message: tr('store.inviteSent', { count: sent }), variant: 'success' }
+            : { message: tr('store.inviteFailed'), variant: 'warn' });
     }
-    /**
-     * Keluarkan anggota grup. Konfirmasinya menyebut akibat yang TAK bisa dibatalkan (riwayat
-     * yang sudah ada di perangkat orang itu tetap miliknya) supaya user tak mengira ini
-     * menghapus jejak — yang dibeli rotasi cuma pesan SESUDAH ini.
-     */
+    /** Remove a group member. The confirmation states the irreversible part (history already on their device stays theirs); rotation only protects messages AFTER this. */
     async function removeGroupMember(group, memberId) {
         if (!group || !memberId) return;
         const nama = hub.contacts.senderName(memberId);
         const ok = await ctx?.ui?.confirm?.({
-            message: `Keluarkan ${nama} dari grup "${group.title}"? Kunci grup diganti, jadi ia tak bisa membaca pesan berikutnya — tapi pesan yang sudah ia terima tetap ada padanya.`,
-            confirmLabel: 'Keluarkan',
+            message: tr('store.removeMemberConfirm', { name: nama, title: group.title }),
+            confirmLabel: tr('store.remove'),
         });
         if (!ok) return;
         const res = await hub.groups.removeMember(group, memberId);
         if (!res?.rotated) {
-            toast({ message: 'Gagal mengeluarkan anggota', variant: 'warn' });
+            toast({ message: tr('store.removeMemberFailed'), variant: 'warn' });
             return;
         }
         toast(res.sent
-            ? { message: `${nama} dikeluarkan, kunci baru terkirim ke ${res.sent} anggota`, variant: 'success' }
-            : { message: `${nama} dikeluarkan. Kunci baru belum sampai ke siapa pun (anggota lain offline) — menyusul lewat mailbox`, variant: 'warn' });
+            ? { message: tr('store.memberRemoved', { name: nama, count: res.sent }), variant: 'success' }
+            : { message: tr('store.memberRemovedPending', { name: nama }), variant: 'warn' });
     }
 
     async function acceptInvite(inv) {
@@ -456,30 +420,26 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         await tick();
         const c = conv().convList.find((x) => x.topic === inv.topic);
         if (c) selectConversation(c);
-        toast({ message: `Bergabung ke grup "${inv.title}"`, variant: 'success' });
+        toast({ message: tr('store.groupJoined', { title: inv.title }), variant: 'success' });
     }
     async function removeConv(c, e) {
         e?.stopPropagation();
         if (c.kind === 'group') {
-            const ok = await ctx?.ui?.confirm?.({ message: `Keluar & hapus grup "${c.title}"? Riwayat lokal ikut terhapus dan tak bisa dibatalkan.`, confirmLabel: 'Hapus' });
+            const ok = await ctx?.ui?.confirm?.({ message: tr('store.leaveGroupConfirm', { title: c.title }), confirmLabel: tr('store.delete') });
             if (!ok) return;
             await hub.groups.removeGroupLocal(c);
             conv().closeIfActive(c);
         } else {
-            // Teks konfirmasi ini TIDAK boleh menjanjikan lebih dari yang benar-benar terjadi.
-            // Penghapusan lewat `POST /docs/forget` bersifat LOKAL, sedangkan docnya CRDT:
-            // lawan bicara masih memegang salinannya, jadi begitu percakapan itu di-join lagi
-            // (mis. ia menyapa duluan → ensureJoined → catch-up), riwayat lama ikut mengalir
-            // kembali. Jangan tulis "tak bisa dibatalkan" — itu tidak benar untuk kasus ini.
-            const ok = await ctx?.ui?.confirm?.({ message: `Hapus ${c.title} beserta riwayat chatnya dari perangkat ini? Salinan di perangkat lawan bicara tak ikut terhapus — kalau kalian mengobrol lagi, riwayat lama bisa ikut kembali.`, confirmLabel: 'Hapus' });
+            // The confirmation must not promise more than happens: `POST /docs/forget` is LOCAL and the doc is a CRDT, so the peer still holds a copy and old history flows back when the conversation is joined again (e.g. they message first → ensureJoined → catch-up).
+            const ok = await ctx?.ui?.confirm?.({ message: tr('store.deleteContactConfirm', { title: c.title }), confirmLabel: tr('store.delete') });
             if (!ok) return;
             try { await contacts().removeContact(c); conv().closeIfActive(c); }
-            catch (_) { toast({ message: 'Gagal menghapus kontak', variant: 'danger' }); }
+            catch (_) { toast({ message: tr('store.deleteContactFailed'), variant: 'danger' }); }
         }
     }
     async function copyId() {
         const id = myId();
-        if (!id) { toast({ message: 'Identitas belum siap (daemon P2P mati?)', variant: 'warn' }); return; }
+        if (!id) { toast({ message: tr('store.idNotReady'), variant: 'warn' }); return; }
         let ok = false;
         try {
             if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(id); ok = true; }
@@ -493,16 +453,14 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
                 ok = document.execCommand('copy'); document.body.removeChild(ta);
             } catch (_) {}
         }
-        toast({ message: ok ? 'ID disalin ke clipboard' : 'Gagal menyalin ID', variant: ok ? 'success' : 'danger' });
+        toast({ message: ok ? tr('store.idCopied') : tr('store.idCopyFailed'), variant: ok ? 'success' : 'danger' });
     }
 
     function destroy() { if (recording) cancelRecording(); }
 
     const api = {
-        // getter state UI
         get draft() { return draft; }, set draft(v) { draft = v; },
-        // Mengetik ulang = user sedang memperbaiki input; pesan error lama yang masih
-        // terpampang di bawah field jadi menuduh nilai yang sudah tak ada lagi.
+        // Retyping means the user is fixing the input; a stale error under the field would accuse a value that no longer exists.
         get newId() { return newId; }, set newId(v) { newId = v; addError = ''; },
         get addError() { return addError; },
         get nearby() { return nearby; },

@@ -13,7 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
-/** Sisi PENGIRIM: byte tak boleh bergerak sebelum tawarannya diterima. */
+/** SENDER side: bytes must not move before the offer is accepted. */
 class PackageOfferTest extends TestCase
 {
     use RefreshDatabase;
@@ -30,17 +30,13 @@ class PackageOfferTest extends TestCase
 
         Http::preventStrayRequests();
 
-        // Direktori sendiri: tanpa ini tearDown menyapu artefak tawaran SUNGGUHAN.
+        // Own directory: otherwise tearDown sweeps REAL offer artifacts.
         $this->offersDir = sys_get_temp_dir().'/dchat-offers-'.uniqid();
         mkdir($this->offersDir, 0755, true);
         config(['dchat.offers_dir' => $this->offersDir]);
     }
 
-    /**
-     * Stub HTTP daemon. Dipasang di TIAP test, bukan sekali di setUp: stub yang terdaftar
-     * lebih dulu yang menang, jadi fake kedua di tengah test tak pernah menimpanya — dan
-     * test yang mengandalkan itu lulus karena alasan yang salah.
-     */
+    /** HTTP daemon stub. Installed in EACH test, not once in setUp: the first registered fake wins, so a later one is ignored. */
     private function fakeDaemon(?string $blobId = null): void
     {
         Http::fake([
@@ -64,7 +60,7 @@ class PackageOfferTest extends TestCase
         return app(PackagePush::class);
     }
 
-    /** Paket nyata yang pasti ada di repo ini dan tidak protected. */
+    /** A real package that exists in this repo and is not protected. */
     private function slugYangBisaDikirim(): array
     {
         foreach (app(PackageCatalog::class)->all() as $item) {
@@ -76,7 +72,7 @@ class PackageOfferTest extends TestCase
         $this->markTestSkipped('tak ada paket non-protected terpasang');
     }
 
-    public function test_menawarkan_tidak_mengirim_byte(): void
+    public function test_offering_does_not_send_bytes(): void
     {
         $this->fakeDaemon();
 
@@ -87,13 +83,13 @@ class PackageOfferTest extends TestCase
         $this->assertSame(PackageJob::STATE_OFFERED, $job->state);
         $this->assertFileExists($job->artifact_path);
 
-        // Zip menunggu di disk sendiri; daemon belum diminta mengunggah apa pun.
+        // Zip waits on its own disk; the daemon has not been asked to upload anything.
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/blobs?'));
         Http::assertSent(fn ($request) => str_contains((string) $request->body(), DChatMailbox::TYPE_INSTALL_REQUEST));
     }
 
-    /** Tawaran yang belum diputuskan tak punya byte di blob store — jadi tak boleh dipin. */
-    public function test_tawaran_belum_diputuskan_tidak_dipin(): void
+    /** An undecided offer has no bytes in the blob store, so it must not be pinned. */
+    public function test_undecided_offer_is_not_pinned(): void
     {
         $this->fakeDaemon();
 
@@ -103,7 +99,7 @@ class PackageOfferTest extends TestCase
         $this->assertNotContains($job->artifact_sha256, PushedBlobs::inFlight());
     }
 
-    public function test_paket_protected_tak_bisa_ditawarkan(): void
+    public function test_protected_package_cannot_be_offered(): void
     {
         $this->fakeDaemon();
 
@@ -115,7 +111,7 @@ class PackageOfferTest extends TestCase
         }
     }
 
-    public function test_paket_yang_tak_terpasang_ditolak(): void
+    public function test_uninstalled_package_is_rejected(): void
     {
         $this->fakeDaemon();
 
@@ -127,7 +123,7 @@ class PackageOfferTest extends TestCase
         }
     }
 
-    public function test_penerimaan_mendorong_byte_lalu_mengabari_siap(): void
+    public function test_acceptance_pushes_bytes_then_signals_ready(): void
     {
         $this->fakeDaemon();
 
@@ -143,8 +139,8 @@ class PackageOfferTest extends TestCase
         $this->assertContains($job->artifact_sha256, PushedBlobs::inFlight());
     }
 
-    /** Kernel yang menyimpan blob dengan id lain berarti byte-nya bukan yang ditawarkan. */
-    public function test_id_blob_yang_tak_cocok_sha256_menggagalkan_kiriman(): void
+    /** A kernel storing the blob under another id means the bytes are not what was offered. */
+    public function test_blob_id_not_matching_sha256_fails_transfer(): void
     {
         $this->fakeDaemon(str_repeat('ff', 32));
 
@@ -160,8 +156,8 @@ class PackageOfferTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains((string) $request->body(), DChatMailbox::TYPE_INSTALL_READY));
     }
 
-    /** Penerimaan dari endpoint lain tak boleh menarik byte kiriman milik peer lain. */
-    public function test_penerimaan_dari_endpoint_lain_diabaikan(): void
+    /** Acceptance from another endpoint must not pull a different peer's transfer bytes. */
+    public function test_acceptance_from_other_endpoint_is_ignored(): void
     {
         $this->fakeDaemon();
 
@@ -174,7 +170,7 @@ class PackageOfferTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains($request->url(), '/blobs?'));
     }
 
-    public function test_penolakan_membuang_artefak_dari_disk(): void
+    public function test_decline_removes_artifact_from_disk(): void
     {
         $this->fakeDaemon();
 

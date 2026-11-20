@@ -1,8 +1,9 @@
 <script>
-    // RenameContactDialog — override nama lokal (local_name) utk 1 kontak. Hanya berlaku di
-    // sisi kita, tak memengaruhi apa yang di-broadcast kontak itu. chrome:false, portal.
+    // Local name override (local_name) for one contact. Only applies on our side; does not affect what the contact broadcasts. chrome:false, portal.
     import { Button, Icon, Input, Muted, Toggle } from '@dlabsos/ui';
     import { shortId } from '../lib/format.js';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     export let contacts;   // store contacts (renameContact)
     export let presence;   // store presence (isAutoConnected/toggleAutoConnect)
@@ -24,26 +25,24 @@
     }
 </script>
 
-<!-- chrome:false (bare) — form dibuat sendiri biar Enter di field rename langsung Simpan. -->
+<!-- chrome:false (bare): the form is built here so Enter in the rename field saves. -->
 <form class="dlabsos-dialog-frame rc-frame" on:submit|preventDefault={() => save(value)}>
     <div class="rc-head">
-        <span class="rc-title">Ganti nama kontak</span>
-        <button class="rc-icon-btn" type="button" aria-label="Tutup" on:click={() => close()}>
+        <span class="rc-title">{$t('ui.rename.title')}</span>
+        <button class="rc-icon-btn" type="button" aria-label={$t('ui.rename.close')} on:click={() => close()}>
             <Icon name="x" size={16} />
         </button>
     </div>
-    <Muted>Nama ini hanya terlihat olehmu — tak dikirim ke {conv.title}, dan tak memengaruhi nama yang mereka broadcast.</Muted>
-    <!-- data-autofocus="select" — satu mekanisme fokus dgn Modal core (rename = seleksi
-         seluruh isi ala rename native), gantikan `autofocus` HTML lama yg terpisah. -->
+    <Muted>{$t('ui.rename.localOnly', { name: conv.title })}</Muted>
+    <!-- data-autofocus="select": same focus mechanism as core Modal (select-all like a native rename). -->
     <Input bind:value placeholder={conv.title || shortId(conv.cid)} data-autofocus="select" />
     <Toggle checked={autoConnect} label="Auto-connect" on:change={toggleAutoConnect} />
-    <Muted>Kontak ini selalu dicoba disambungkan tiap 60 detik, apa pun ukuran direktori — cocok utk kontak yang sering dipakai.</Muted>
+    <Muted>{$t('ui.rename.autoConnect')}</Muted>
     <div class="rc-actions">
-        <!-- Hapus override & Simpan itu 2 aksi mandiri dlm 1 form — cuma Simpan (aksi
-             utama) yang jadi submit; Hapus override tetap klik-saja (type="button"). -->
-        <Button type="button" size="sm" variant="ghost" disabled={saving} on:click={() => save(null)}>Hapus override</Button>
+        <!-- Only Save is the submit; "Remove override" stays click-only (type="button"). -->
+        <Button type="button" size="sm" variant="ghost" disabled={saving} on:click={() => save(null)}>{$t('ui.rename.removeOverride')}</Button>
         <Button type="submit" size="sm" variant="primary" disabled={saving || !value.trim()}>
-            {saving ? 'Menyimpan…' : 'Simpan'}
+            {saving ? $t('ui.rename.saving') : $t('ui.rename.save')}
         </Button>
     </div>
 </form>
@@ -51,7 +50,7 @@
 <style>
     @layer dlabsos.components {
         .rc-frame {
-            /* .rc-frame kini <form> — nol-kan margin bawaan UA (sama pola dgn Modal core). */
+            /* .rc-frame is a <form>: zero the UA default margin (same pattern as core Modal). */
             margin: 0;
             width: 22rem; display: flex; flex-direction: column; gap: var(--dlabsos-space-2); padding: var(--dlabsos-space-4);
             background: var(--dlabsos-panel-bg); border: 1px solid var(--dlabsos-panel-border);

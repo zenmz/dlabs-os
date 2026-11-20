@@ -4,17 +4,14 @@ use App\Plugins\DChat\Http\Controllers\NodeController;
 use App\Plugins\DChat\Http\Controllers\PackageTransferController;
 use Illuminate\Support\Facades\Route;
 
-// Tak ada route-model binding di sini (kiriman dialamati `job_id` ULID dan node
-// `endpoint_id` 64-hex, bukan id lokal), jadi SubstituteBindings tak diperlukan —
-// beda dari DWebEnv/DCode.
+// No route-model binding here (transfers use ULID `job_id`, nodes use 64-hex `endpoint_id`), so SubstituteBindings is unneeded.
 Route::prefix('api/plugins/dchat')->name('api.plugins.dchat.')
     ->middleware('browser.origin')
     ->group(function () {
-        // Identitas mesin ini.
+        // This machine's identity.
         Route::get('/self', [NodeController::class, 'self'])->name('self.show');
 
-        // Pengirim yang kirimannya dipasang tanpa ditanya. Mati secara bawaan; hanya
-        // bisa dinyalakan dari mesin ini sendiri.
+        // Senders whose transfers install without asking; off by default, enableable only from this machine.
         Route::get('/auto-senders', [NodeController::class, 'autoSenders'])->name('auto.index');
         Route::post('/auto-senders', [NodeController::class, 'allowAutoSender'])->name('auto.store');
         Route::delete('/auto-senders/{endpointId}', [NodeController::class, 'revokeAutoSender'])

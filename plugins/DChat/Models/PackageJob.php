@@ -12,13 +12,13 @@ class PackageJob extends Model
 
     public const DIRECTION_INBOUND = 'inbound';
 
-    /** Tawaran yang menunggu keputusan orang di node penerima. */
+    /** Offer awaiting a human decision on the receiving node. */
     public const STATE_OFFERED = 'offered';
 
-    /** Penerima sudah menekan Pasang; pengirim belum mendorong byte. */
+    /** Receiver pressed Install; sender has not pushed bytes yet. */
     public const STATE_ACCEPTED = 'accepted';
 
-    /** Byte sudah didorong pengirim; penerima boleh memasang. */
+    /** Sender pushed the bytes; receiver may install. */
     public const STATE_SENT = 'sent';
 
     public const STATE_INSTALLING = 'installing';
@@ -31,7 +31,7 @@ class PackageJob extends Model
 
     public const STATE_EXPIRED = 'expired';
 
-    /** Tawaran yang tak diputuskan selama ini melepas artefaknya. */
+    /** Offers left undecided for this long release their artifact. */
     public const OFFER_TTL_DAYS = 7;
 
     protected $fillable = [
@@ -59,7 +59,7 @@ class PackageJob extends Model
         ];
     }
 
-    /** Keadaan yang tak akan bergerak lagi — dipakai memutuskan byte mana masih perlu dipin. */
+    /** States that will not move again; used to decide which bytes still need pinning. */
     public function isSettled(): bool
     {
         return in_array($this->state, [

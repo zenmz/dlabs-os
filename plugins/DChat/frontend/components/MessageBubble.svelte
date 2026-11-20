@@ -1,8 +1,6 @@
 <script>
-    // Satu baris pesan EDITORIAL (bukan bubble): gutter sigil (identitas mesh) + body dengan spine.
-    // "Kamu vs dia" = sisi gutter + spine aurora, BUKAN warna gelembung kiri-kanan. Semua cabang
-    // dipertahankan: head identitas, badge ai_proxy, kutipan, undangan, voice, media, file,
-    // teks+mention, meta+status, popover pembaca, chip reaksi. Domain via chat.*, interaksi via view.*.
+    // One EDITORIAL message row (no bubble): identity sigil gutter + body with spine. "You vs them" = gutter side + aurora spine.
+    // Domain via chat.*, interaction via view.*.
     import { untrack } from 'svelte';
     import { Icon } from '@dlabsos/ui';
     import MessageStatus from './MessageStatus.svelte';
@@ -12,29 +10,24 @@
     import RegisteredCard from './RegisteredCard.svelte';
     import { isPackageOffer } from '../lib/card.js';
     import { fmtTime } from '../lib/time.js';
+    import { locale } from '@dlabsos/i18n';
     import { shortId } from '../lib/format.js';
     import { docPreviewKind, fmtSize, isEmojiOnly } from '../lib/media.js';
     import { useDchat } from '../context.js';
 
-    // RUNES mode (bukan `export let`/`$:`) — WAJIB di komponen ini. Sebagai komponen legacy,
-    // template-nya tak ikut melacak `chat.blobStatus()`/`chat.mediaSrc()`: status byte yang
-    // berubah (pending → ready/missing) tak pernah sampai ke layar, jadi placeholder
-    // "menunggu pengirim" tak pernah muncul dan cache-bust `?v=r` tak pernah terpasang.
+    // RUNES mode is REQUIRED here: as a legacy component the template would not track `chat.blobStatus()`/`chat.mediaSrc()`,
+    // so pending → ready/missing never reaches the screen and the cache-bust `?v=r` is never applied.
     let { row, mine = false } = $props(); // row: { type:'msg', id, m, groupStart }
 
     const { ctx, chat, view } = useDchat();
     const t = ctx.t;
     const m = $derived(row.m);
-    // undefined | 'pending' (sedang ditarik) | 'ready' | 'missing' (pengirim tak terjangkau).
-    // 'pending' bisa berlangsung sampai belasan detik (batas dial daemon), jadi ia PERLU
-    // tampilannya sendiri — sebelum ini pending dirender sama seperti ready: gambar rusak,
-    // voice memutar 404, tautan unduh yang pasti gagal.
+    // undefined | 'pending' (being pulled) | 'ready' | 'missing' (sender unreachable). 'pending' can last up to ~15s (daemon dial limit), so it needs its own look.
     const blobSt = $derived(chat.blobStatus(m?.file));
     const bytePending = $derived(!!m?.file?.id && !m.file.localUrl && blobSt === 'pending');
     const byteMissing = $derived(!!m?.file?.id && !m.file.localUrl && blobSt === 'missing');
-    // Byte file datang belakangan kalau penerima offline saat kirim → pastikan byte ditarik.
-    // `untrack` WAJIB: ensureBlob membaca DAN menulis peta status blob, jadi tanpa ini efek
-    // ini melacak tulisannya sendiri → tarik-ulang tanpa henti. Pemicunya cukup `m` berubah.
+    // File bytes arrive later if the receiver was offline at send time → ensure they are pulled.
+    // `untrack` is REQUIRED: ensureBlob reads AND writes the blob status map, so tracking would retrigger the effect forever; `m` changing is enough.
     $effect(() => {
         const f = m?.file;
         if (!f?.id || f.localUrl) return;
@@ -58,14 +51,14 @@
     <div class="dcv-msg-body">
         {#if row.groupStart}
             <div class="dcv-msg-head">
-                <span class="dcv-msg-name">{mine ? 'Kamu' : chat.senderName(m.author)}</span>
+                <span class="dcv-msg-name">{mine ? $t('ui.bubble.you') : chat.senderName(m.author)}</span>
                 <span class="dcv-msg-hex">{shortId(m.author)}</span>
             </div>
         {/if}
 
         {#if m.origin === 'ai_proxy'}
-            <span class="dcv-ai-proxy-badge" title="Dibalas otomatis oleh asisten AI, bukan diketik langsung">
-                <Icon name="bot" size={11} /> dibalas asisten
+            <span class="dcv-ai-proxy-badge" title={$t('ui.bubble.aiProxyTitle')}>
+                <Icon name="bot" size={11} /> {$t('ui.bubble.aiProxy')}
             </span>
         {/if}
 
@@ -73,7 +66,7 @@
             {@const quote = chat.resolveQuote(m.replyTo, view.decodeMentions)}
             <div class="dcv-quote">
                 <span class="dcv-quote-name">{quote.name}</span>
-                <span class="dcv-quote-text">{quote.text ?? 'pesan tak ditemukan'}</span>
+                <span class="dcv-quote-text">{quote.text ?? $t('ui.bubble.quoteMissing')}</span>
             </div>
         {/if}
 
@@ -83,28 +76,26 @@
             <RegisteredCard card={m.card} peer={m.author} />
         {:else if m.invite}
             <div class="dcv-invite">
-                <div class="dcv-invite-head"><Icon name="users" size={13} /> Undangan grup</div>
+                <div class="dcv-invite-head"><Icon name="users" size={13} /> {$t('ui.bubble.inviteHead')}</div>
                 <div class="dcv-invite-title">{m.invite.title}</div>
-                <div class="dcv-invite-sub">{m.invite.members.length} node</div>
+                <div class="dcv-invite-sub">{$t('ui.bubble.nodes', { n: m.invite.members.length })}</div>
                 {#if chat.groups.some((g) => g.topic === m.invite.topic)}
-                    <div class="dcv-invite-joined">✓ Sudah bergabung</div>
+                    <div class="dcv-invite-joined">{$t('ui.bubble.joined')}</div>
                 {:else if mine}
-                    <div class="dcv-invite-sub">Undangan terkirim</div>
+                    <div class="dcv-invite-sub">{$t('ui.bubble.inviteSent')}</div>
                 {:else}
-                    <button class="dcv-invite-btn" on:click={() => view.acceptInvite(m.invite)}>Gabung</button>
+                    <button class="dcv-invite-btn" on:click={() => view.acceptInvite(m.invite)}>{$t('ui.bubble.join')}</button>
                 {/if}
             </div>
         {:else if (bytePending || byteMissing) && (m.file.voice || m.file.media)}
-            <!-- Byte belum sampai: media/voice tanpa src cuma jadi kotak rusak diam-diam —
-                 tampilkan keadaan sebenarnya. Saat masih DITARIK jangan tawarkan "coba lagi"
-                 (sudah jalan); saat pengirim tak terjangkau barulah beri jalan keluar. -->
+            <!-- Bytes not arrived: media/voice without src is a silently broken box, so show the real state. Do not offer "retry" while pulling; only when the sender is unreachable. -->
             <span class="dcv-file" class:menunggu-byte={bytePending}>
                 <Icon name={m.file.voice ? 'mic' : m.file.media === 'video' ? 'video' : 'file'} size={15} />
-                <span class="dcv-file-link" title={bytePending ? 'Byte sedang ditarik dari pengirim' : 'Byte belum sampai — pengirim mungkin sedang offline'}>{m.file.voice ? 'Pesan suara' : m.file.name}</span>
+                <span class="dcv-file-link" title={bytePending ? $t('ui.bubble.pulling') : $t('ui.bubble.notArrived')}>{m.file.voice ? $t('ui.bubble.voice') : m.file.name}</span>
                 {#if bytePending}
-                    <span class="dcv-file-wait">menarik berkas…</span>
+                    <span class="dcv-file-wait">{$t('ui.bubble.pullingFile')}</span>
                 {:else}
-                    <button type="button" class="dcv-file-retry" on:click={() => chat.retryBlob(m)} title="Coba tarik ulang dari pengirim">menunggu pengirim · coba lagi</button>
+                    <button type="button" class="dcv-file-retry" on:click={() => chat.retryBlob(m)} title={$t('ui.bubble.retryTitle')}>{$t('ui.bubble.retry')}</button>
                 {/if}
             </span>
         {:else if m.file && m.file.voice}
@@ -128,33 +119,31 @@
                 {:else if m.file.id && !bytePending && !byteMissing}
                     <a href={chat.mediaSrc(m.file)} download={m.file.name} class="dcv-file-link">{m.file.name}</a>
                 {:else if bytePending}
-                    <!-- Jangan tawarkan unduhan yang pasti 404 selagi byte-nya masih ditarik. -->
-                    <span class="dcv-file-link" title="Byte sedang ditarik dari pengirim">{m.file.name}</span>
-                    <span class="dcv-file-wait">menarik berkas…</span>
+                    <!-- Do not offer a download that is sure to 404 while bytes are still being pulled. -->
+                    <span class="dcv-file-link" title={$t('ui.bubble.pulling')}>{m.file.name}</span>
+                    <span class="dcv-file-wait">{$t('ui.bubble.pullingFile')}</span>
                 {:else if m.file.id}
-                    <span class="dcv-file-link" title="Byte belum sampai — pengirim mungkin sedang offline">{m.file.name}</span>
-                    <button type="button" class="dcv-file-retry" on:click={() => chat.retryBlob(m)} title="Coba tarik ulang dari pengirim">menunggu pengirim · coba lagi</button>
+                    <span class="dcv-file-link" title={$t('ui.bubble.notArrived')}>{m.file.name}</span>
+                    <button type="button" class="dcv-file-retry" on:click={() => chat.retryBlob(m)} title={$t('ui.bubble.retryTitle')}>{$t('ui.bubble.retry')}</button>
                 {:else}
                     <span>{m.file.name}</span>
                 {/if}
                 <span class="dcv-file-size">{fmtSize(m.file.size)}</span>
             </span>
         {:else if m.locked}
-            <!-- Tak ada kunci yang membuka pesan ini — lazimnya karena kita sudah dikeluarkan
-                 dari grup lalu kuncinya dirotasi. Dulu barisnya tampil KOSONG (isi ciphertext
-                 tak punya field `text`), jadi pembaca melihat pesan hampa tanpa sebab. -->
+            <!-- No key opens this message, usually because we were removed from the group and the key rotated; ciphertext has no `text` field, so the row would render empty. -->
             <span class="dcv-text dcv-terkunci" dir="auto">
-                <Icon name="lock" size={13} /> Pesan ini tak bisa dibaca — kuncinya bukan milikmu.
+                <Icon name="lock" size={13} /> {$t('ui.bubble.locked')}
             </span>
         {:else}
             <span class="dcv-text" class:jumbo={isEmojiOnly(m.text)} dir="auto">{#each view.renderMentionParts(m.text) as p}{#if p.t === 'mention'}<span class="dcv-mention" class:me={p.me}>@{chat.senderName(p.id)}</span>{:else}{p.v}{/if}{/each}</span>
         {/if}
 
         <span class="dcv-meta">
-            {#if m.edited}<span class="dcv-edited">diedit</span>{/if}
-            <span class="dcv-time">{fmtTime(m.sent_at)}</span>
+            {#if m.edited}<span class="dcv-edited">{$t('ui.bubble.edited')}</span>{/if}
+            <span class="dcv-time">{fmtTime(m.sent_at, $locale)}</span>
             {#if chat.selected.kind === 'group' && mine && m.server_ts && m.readBy?.size}
-                <button class="dcv-readratio" on:click|stopPropagation={() => view.toggleReaders(m.id)} title="Siapa yang sudah baca">
+                <button class="dcv-readratio" on:click|stopPropagation={() => view.toggleReaders(m.id)} title={$t('ui.bubble.whoRead')}>
                     {m.readBy.size}/{chat.selected.members.length - 1} baca
                 </button>
             {/if}
@@ -177,7 +166,7 @@
         {#if chat.reactionChips(m).length}
             <div class="dcv-reactions">
                 {#each chat.reactionChips(m) as chip (chip.emoji)}
-                    <button class="dcv-react-chip" class:mine={chip.byMe} on:click={() => chat.toggleReaction(m, chip.emoji)} title={chip.byMe ? 'Reaksimu — klik untuk cabut' : 'Reaksi'}>
+                    <button class="dcv-react-chip" class:mine={chip.byMe} on:click={() => chat.toggleReaction(m, chip.emoji)} title={chip.byMe ? $t('ui.bubble.reactMine') : $t('ui.bubble.reaction')}>
                         <span class="dcv-react-emoji">{chip.emoji}</span><span class="dcv-react-count">{chip.count}</span>
                     </button>
                 {/each}
@@ -187,23 +176,23 @@
         {#if view.reactBarFor === m.id}
             <div class="dcv-react-bar">
                 {#each view.QUICK_REACTIONS as emoji}
-                    <button class="dcv-react-pick" on:click={() => view.reactAndClose(m, emoji)} aria-label={'Reaksi ' + emoji}>{emoji}</button>
+                    <button class="dcv-react-pick" on:click={() => view.reactAndClose(m, emoji)} aria-label={$t('ui.bubble.reactWith', { emoji })}>{emoji}</button>
                 {/each}
             </div>
         {/if}
     </div>
 
     <div class="dcv-row-hover">
-        <button class="dcv-msg-act" title="Reaksi" aria-label="Reaksi" on:click={() => view.toggleReactBar(m.id)}>
+        <button class="dcv-msg-act" title={$t('ui.bubble.reaction')} aria-label={$t('ui.bubble.reaction')} on:click={() => view.toggleReactBar(m.id)}>
             <Icon name="smile" size={13} />
         </button>
         {#if !m.file && !m.invite && !m.card}
-            <button class="dcv-msg-act" title="Balas" aria-label="Balas" on:click={() => view.startReply(m)}>
+            <button class="dcv-msg-act" title={$t('ui.bubble.reply')} aria-label={$t('ui.bubble.reply')} on:click={() => view.startReply(m)}>
                 <Icon name="chevron-left" size={13} />
             </button>
         {/if}
         {#if mine && !m.file && !m.invite && !m.card}
-            <button class="dcv-msg-act" title="Edit" aria-label="Edit" on:click={() => view.startEdit(m)}>
+            <button class="dcv-msg-act" title={$t('ui.bubble.edit')} aria-label={$t('ui.bubble.edit')} on:click={() => view.startEdit(m)}>
                 <Icon name="pencil" size={13} />
             </button>
         {/if}

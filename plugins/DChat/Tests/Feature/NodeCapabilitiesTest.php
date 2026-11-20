@@ -11,7 +11,7 @@ class NodeCapabilitiesTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_melaporkan_seluruh_kunci_yang_dijanjikan(): void
+    public function test_reports_every_promised_key(): void
     {
         $caps = NodeCapabilities::current();
 
@@ -22,15 +22,10 @@ class NodeCapabilitiesTest extends TestCase
     }
 
     /**
-     * `sh` ADA di tiap sistem POSIX dan selalu berada di dalam buildPath (yang
-     * mengakhiri daftarnya dengan /usr/bin:/bin). Test ini yang menangkap kelas bug
-     * sesungguhnya: implementasi lama memakai `command -v`, padahal `command` adalah
-     * builtin shell sementara Process::run([...]) berjalan TANPA shell — macOS
-     * kebetulan punya /usr/bin/command sebagai executable sungguhan, Debian tidak,
-     * jadi jawabannya SELALU false di Linux dan node core mengiklankan dirinya tak
-     * bisa membangun frontend padahal npm ada di dalamnya.
+     * `sh` exists on every POSIX system and is always inside buildPath. Catches the old `command -v`
+     * bug: `command` is a shell builtin and Process::run([...]) uses no shell, so Debian always got false.
      */
-    public function test_menemukan_binary_yang_pasti_ada_dan_menolak_yang_tak_ada(): void
+    public function test_finds_a_binary_that_exists_and_rejects_one_that_does_not(): void
     {
         $temu = new \ReflectionMethod(NodeCapabilities::class, 'hasExecutable');
 
@@ -38,8 +33,8 @@ class NodeCapabilitiesTest extends TestCase
         $this->assertFalse($temu->invoke(null, 'binary-yang-pasti-tak-ada-'.uniqid()));
     }
 
-    /** Nama ber-slash bukan "binary di PATH" — menolaknya menutup pencarian di luar PATH. */
-    public function test_nama_ber_slash_ditolak(): void
+    /** A slashed name is not "a binary on PATH"; rejecting it closes search outside PATH. */
+    public function test_slashed_name_is_rejected(): void
     {
         $temu = new \ReflectionMethod(NodeCapabilities::class, 'hasExecutable');
 
@@ -47,16 +42,8 @@ class NodeCapabilitiesTest extends TestCase
         $this->assertFalse($temu->invoke(null, '../bin/sh'));
     }
 
-    /**
-     * Deteksi toolchain TIDAK boleh bergantung pada PATH proses.
-     *
-     * Worker Octane/queue di macOS lahir dari launchd, yang PATH-nya tak memuat nvm.
-     * Kalau deteksi ikut PATH itu, mesin yang sanggup membangun frontend mengiklankan
-     * dirinya tak sanggup — dan node lain menolak mengirimi paket berjendela yang
-     * sebenarnya bisa ia pasang. Terbukti nyata sekali: host melaporkan
-     * `frontend_build: false` padahal npm terpasang.
-     */
-    public function test_deteksi_toolchain_tak_bergantung_pada_path_proses(): void
+    /** Toolchain detection must not depend on the process PATH (launchd workers lack nvm). */
+    public function test_toolchain_detection_does_not_depend_on_process_path(): void
     {
         $adaNpm = str_contains(
             (string) shell_exec('PATH='.escapeshellarg(app(PluginLifecycle::class)->buildPath()).' command -v npm 2>/dev/null'),

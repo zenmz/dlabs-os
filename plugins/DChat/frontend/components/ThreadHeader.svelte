@@ -1,45 +1,40 @@
 <script>
-    // Header percakapan: sigil + nama + STRIP LINK-STATE (kamu ⇢ peer · reachability · 🔒) dalam
-    // mono — koneksi jadi elemen struktural, bukan titik hijau kecil. Wire "menggambar" saat thread
-    // dibuka (di-key per peer). Aksi cari/panggil/undang kalem.
+    // Conversation header: sigil + name + LINK-STATE strip (you ⇢ peer · reachability · 🔒) in mono; the wire "draws" when a thread opens (keyed per peer).
     import { Button, Icon } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
     import SendPackageButton from './SendPackageButton.svelte';
     import { shortId } from '../lib/format.js';
     import { useDchat } from '../context.js';
     import { callSupportReason } from '../lib/media.js';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     const { chat, view } = useDchat();
 
-    // Alasan (kalau ada) kenapa call tak bisa di env ini — non-kosong = disable + tooltip.
-    const voiceReason = callSupportReason('voice');
-    const cameraReason = callSupportReason('camera');
-    const screenReason = callSupportReason('screen');
+    // Reason (if any) why a call is impossible in this env; non-empty = disable + tooltip.
+    const voiceReason = callSupportReason('voice', $t);
+    const cameraReason = callSupportReason('camera', $t);
+    const screenReason = callSupportReason('screen', $t);
 
-    // Daftar anggota grup — tertutup by default: header ini sempit, dan daftarnya cuma
-    // dibutuhkan saat mau mengeluarkan/memeriksa siapa yang ikut.
+    // Group member list is closed by default: the header is narrow and the list is only needed to remove/inspect members.
     let membersOpen = false;
 
-    // Anggota SELAIN diri sendiri; mengeluarkan diri sendiri bukan operasi ini (itu
-    // "keluar & hapus grup" di daftar percakapan).
+    // Members OTHER than self; leaving yourself is not this operation (that is "leave & delete group" in the conversation list).
     const otherMembers = (sel) => (sel.members || []).filter((id) => id !== chat.myId);
 
-    // Reachability → { cls, label } untuk strip link-state.
+    // Reachability → { cls, label } for the link-state strip.
     function linkState(sel) {
-        if (sel.kind === 'group') return { cls: 'live', label: `${sel.members.length} node`, peer: 'grup mesh', lock: false };
+        if (sel.kind === 'group') return { cls: 'live', label: $t('ui.thread.nodes', { n: sel.members.length }), peer: $t('ui.thread.meshGroup'), lock: false };
         const st = chat.contactStatus(sel.peer);
-        // Label sengaja tak lebih kuat dari buktinya. `auto_live` bersandar pada pong
-        // keepalive nyata → boleh bilang "tersambung". `connected` cuma turunan
-        // NeighborUp/Down yang terbukti bisa basi → "terlihat daring", bukan janji.
-        // `no_key` = kirim mustahil (enc_pubkey lawan belum sinkron) — dan gemboknya
-        // DICABUT, karena enkripsi ujung-ke-ujung yang diklaimnya justru belum bisa
-        // terbentuk. Lihat temuan host-relay-blocked-by-fortiguard-dns.
+        // The label is never stronger than its evidence. `auto_live` rests on a real keepalive pong → "connected";
+        // `connected` only derives from NeighborUp/Down, which can go stale → "seen online", not a promise.
+        // `no_key` = sending impossible (peer enc_pubkey not synced) and the padlock is REMOVED: the end-to-end encryption it claims cannot form yet.
         const map = {
-            no_key: { cls: 'off', label: 'belum bisa kirim · kunci peer belum sinkron', lock: false },
-            auto_live: { cls: 'live', label: 'tersambung · auto', lock: true },
-            connected: { cls: 'live', label: 'terlihat daring', lock: true },
-            auto_idle: { cls: 'idle', label: 'menyambung', lock: true },
-            offline: { cls: 'off', label: 'luring', lock: true },
+            no_key: { cls: 'off', label: $t('ui.thread.noKey'), lock: false },
+            auto_live: { cls: 'live', label: $t('ui.thread.autoLive'), lock: true },
+            connected: { cls: 'live', label: $t('ui.thread.seen'), lock: true },
+            auto_idle: { cls: 'idle', label: $t('ui.thread.connecting'), lock: true },
+            offline: { cls: 'off', label: $t('ui.thread.offline'), lock: true },
         };
         return { ...(map[st] || map.offline), peer: shortId(sel.peer) };
     }
@@ -57,38 +52,38 @@
             {@const ls = linkState(chat.selected)}
             <div class="dcv-head-link {ls.cls}">
                 <span class="dcv-wire"></span>
-                <span>kamu</span>
+                <span>{$t('ui.thread.you')}</span>
                 <Icon name="chevron-right" size={11} />
                 <span class="dcv-head-peer">{ls.peer}</span>
                 <span class="sep">·</span>
                 <span class="dcv-link-label">{ls.label}</span>
                 {#if ls.lock}
                     <span class="sep">·</span>
-                    <span class="dcv-lock" title="Terenkripsi ujung-ke-ujung (X25519)"><Icon name="lock" size={11} /></span>
+                    <span class="dcv-lock" title={$t('ui.thread.e2e')}><Icon name="lock" size={11} /></span>
                 {/if}
             </div>
         {/key}
     </div>
     <div class="dcv-head-actions">
-        <Button size="sm" variant="ghost" title="Cari di percakapan" on:click={view.toggleChatSearch}>
+        <Button size="sm" variant="ghost" title={$t('ui.thread.search')} on:click={view.toggleChatSearch}>
             <Icon name={view.chatSearchOpen ? 'x' : 'search'} />
         </Button>
         {#if chat.selected.kind === 'direct'}
-            <Button size="sm" variant="ghost" title={voiceReason || 'Panggilan suara'} on:click={() => view.startCall('voice')} disabled={!!view.call || !!voiceReason}>
+            <Button size="sm" variant="ghost" title={voiceReason || $t('ui.thread.voice')} on:click={() => view.startCall('voice')} disabled={!!view.call || !!voiceReason}>
                 <Icon name="phone" />
             </Button>
-            <Button size="sm" variant="ghost" title={cameraReason || 'Panggilan video (beta)'} on:click={() => view.startCall('camera')} disabled={!!view.call || !!cameraReason}>
+            <Button size="sm" variant="ghost" title={cameraReason || $t('ui.thread.video')} on:click={() => view.startCall('camera')} disabled={!!view.call || !!cameraReason}>
                 <Icon name="video" />
             </Button>
-            <Button size="sm" variant="ghost" title={screenReason || 'Bagikan layar (beta)'} on:click={() => view.startCall('screen')} disabled={!!view.call || !!screenReason}>
+            <Button size="sm" variant="ghost" title={screenReason || $t('ui.thread.screen')} on:click={() => view.startCall('screen')} disabled={!!view.call || !!screenReason}>
                 <Icon name="monitor-up" />
             </Button>
             <SendPackageButton peerEndpointId={chat.selected.peer} />
         {:else if chat.selected.kind === 'group'}
-            <Button size="sm" variant="ghost" title={membersOpen ? 'Tutup daftar anggota' : 'Anggota grup'} on:click={() => (membersOpen = !membersOpen)}>
+            <Button size="sm" variant="ghost" title={membersOpen ? $t('ui.thread.closeMembers') : $t('ui.thread.members')} on:click={() => (membersOpen = !membersOpen)}>
                 <Icon name="users" />
             </Button>
-            <Button size="sm" variant="ghost" title="Undang ulang anggota" on:click={() => view.inviteToGroup(chat.selected.group)}>
+            <Button size="sm" variant="ghost" title={$t('ui.thread.reinvite')} on:click={() => view.inviteToGroup(chat.selected.group)}>
                 <Icon name="user-plus" />
             </Button>
         {/if}
@@ -102,13 +97,13 @@
                 <PeerSigil {id} variant="peer" size={22} />
                 <span class="dcv-member-name">{chat.senderName(id)}</span>
                 <span class="dcv-member-id">{shortId(id)}</span>
-                <Button size="sm" variant="ghost" title="Keluarkan dari grup"
+                <Button size="sm" variant="ghost" title={$t('ui.thread.remove')}
                     on:click={() => view.removeGroupMember(chat.selected.group, id)}>
                     <Icon name="user-minus" />
                 </Button>
             </div>
         {:else}
-            <div class="dcv-member dcv-member-empty">Belum ada anggota lain di grup ini.</div>
+            <div class="dcv-member dcv-member-empty">{$t('ui.thread.noOthers')}</div>
         {/each}
     </div>
 {/if}

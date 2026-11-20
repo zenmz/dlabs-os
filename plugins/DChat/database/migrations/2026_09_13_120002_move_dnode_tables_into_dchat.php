@@ -4,13 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Isi tabel DNode dipindah, bukan dibuang: `dchat_package_jobs` juga catatan idempotensi
- * penerima, jadi riwayat yang hilang membuat kiriman lama bisa terpasang dua kali.
- *
- * Bersyarat karena instalasi baru dan suite test (`migrate:fresh`) tak pernah punya
- * tabel lamanya.
- */
+/** DNode table contents are moved, not dropped: `dchat_package_jobs` is the receiver's idempotency record. Conditional because fresh installs lack the old tables. */
 return new class extends Migration
 {
     public function up(): void
@@ -38,7 +32,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        // Tabel asalnya milik paket yang sudah tak ada di pohon ini; membangunnya ulang
-        // di sini berarti menyalin skema paket yang dicabut.
+        // The source tables belonged to a package no longer in the tree; rebuilding them here would copy a removed package's schema.
     }
 };

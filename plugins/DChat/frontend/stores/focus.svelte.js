@@ -1,16 +1,10 @@
-// stores/focus.svelte.js — Fokus window JUJUR untuk read-receipt.
-//
-// "Dibaca" hanya saat user BENAR-BENAR melihat percakapan = (1) window DChat paling atas &
-// terlihat (windowFocused kernel — perhitungkan sistem space) DAN (2) tab/OS browser fokus
-// (visibilityState + document.hasFocus). windowActive = keduanya.
-//
-// onActive dipanggil saat blur→fokus (flushRead). onInactive (opsional) saat fokus→blur
-// (dipakai PiP call). Dikonsumsi imperatif (getter di event handler), bukan di template.
+// Honest window focus for read receipts: "read" only when the user REALLY sees the conversation = (1) the DChat window is topmost and visible (kernel windowFocused, space-aware) AND (2) the browser tab/OS has focus (visibilityState + document.hasFocus). windowActive = both.
+// onActive fires on blur→focus (flushRead); optional onInactive on focus→blur (used by the PiP call). Consumed imperatively (getters in event handlers), not in templates.
 
 import { windowFocused } from '@dlabsos/kernel/desktop/windowStore.js';
 
 export function createFocusStore(windowId) {
-    // Default JUJUR: anggap TIDAK fokus sampai kernel konfirmasi (under-report drpd bocor receipt).
+    // Honest default: assume NOT focused until the kernel confirms (under-report rather than leak a receipt).
     let kernelFocused = $state(false);
     let browserFocused = $state(true);
 
@@ -34,7 +28,7 @@ export function createFocusStore(windowId) {
         get browserFocused() { return browserFocused; },
         get windowActive() { return active(); },
 
-        /** Percakapan benar-benar "dilihat" = window aktif DAN topic itu yang terbuka. */
+        /** A conversation is "seen" = window active AND that topic is open. */
         isViewing(topic, currentTopic) {
             return active() && topic === currentTopic;
         },

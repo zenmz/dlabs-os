@@ -1,12 +1,13 @@
 <script>
-    // Peer Map — visualisasi node-edge peer P2P. Scope MVP: star topology dari sudut pandang
-    // node lokal ("aku" di tengah + kontak di sekeliling). Data 100% reuse dari chat.contacts/
-    // chat.onlinePeers (sudah reaktif, live-update via presence event) — tak ada subscribe P2P baru.
+    // Peer Map: P2P peer node-edge visualization. MVP scope: star topology from the local node ("me" in the center + contacts around).
+    // Data is reused from chat.contacts/chat.onlinePeers (already reactive via presence events); no new P2P subscription.
     import { SvelteFlow, Background, Controls } from '@xyflow/svelte';
     import '@xyflow/svelte/dist/style.css';
     import PeerNode from './PeerNode.svelte';
     import { computeLayout } from '../lib/peerLayout.js';
     import { useDchat } from '../context.js';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     const { chat } = useDchat();
     const nodeTypes = { peer: PeerNode };
@@ -35,7 +36,7 @@
                 id: 'self',
                 type: 'peer',
                 position: positions.get('self') ?? { x: 400, y: 300 },
-                data: { id: chat.myId ?? 'self', name: chat.nickname || 'Aku', self: true, connected: true },
+                data: { id: chat.myId ?? 'self', name: chat.nickname || $t('ui.peermap.me'), self: true, connected: true },
             },
             ...contacts.map((c) => ({
                 id: c.endpoint_id,

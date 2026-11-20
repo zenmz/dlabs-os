@@ -18,8 +18,8 @@
     let busy = false;
     let timer;
 
-    // Kartu dan tawaran datang lewat dua frame mailbox terpisah — urutannya tak dijamin.
-    // Kartu yang mendahului tawarannya menampilkan "menunggu rincian", bukan galat.
+    // The card and the offer arrive via two separate mailbox frames, order not guaranteed;
+    // a card ahead of its offer shows "waiting for details", not an error.
     async function refresh() {
         try {
             job = (await api.job(jobId)).job;
@@ -43,11 +43,8 @@
 
     onDestroy(() => clearInterval(timer));
 
-    // Hanya bermakna di sisi PENERIMA: `installed_version` dibaca dari mesin yang
-    // menampilkan kartu, jadi di sisi pengirim ia selalu terisi dan tak menyatakan apa pun.
-    // Hanya bermakna di sisi PENERIMA dan hanya SELAGI menunggu keputusan:
-    // `installed_version` dibaca dari mesin yang menampilkan kartu, jadi di sisi pengirim
-    // ia selalu terisi, dan sesudah terpasang ia menyebut paket yang baru saja mendarat.
+    // Only meaningful on the RECEIVER side and only WHILE awaiting a decision: `installed_version` is read from the machine
+    // showing the card, so on the sender it is always set, and after install it names the package that just landed.
     $: menimpa = job?.direction === 'inbound'
         && job?.state === 'offered'
         && job?.installed_version != null;
@@ -64,8 +61,7 @@
                 })
                 : $t('offer.installConfirm', { name: job.name ?? job.slug, version: job.version ?? '?' });
 
-            // Menimpa menuntut slug-nya diketik: satu klik terlalu tipis untuk operasi
-            // yang mengganti paket yang mesin ini sudah percayai.
+            // Replacing requires typing the slug: one click is too thin for an operation that replaces a package this machine already trusts.
             const ok = await ctx.ui.confirm({
                 message: pesan,
                 confirmWord: menimpa ? job.slug : null,
@@ -123,8 +119,7 @@
         </div>
 
         {#if menimpa}
-            <!-- Menimpa paket terpasang adalah operasi yang berbeda dari memasang baru;
-                 tanpa angkanya, keduanya terlihat sama persis. -->
+            <!-- Replacing an installed package differs from a fresh install; without the numbers they look identical. -->
             <div class="dcp-replace">
                 {$t('offer.replaces', { installed: job.installed_version, incoming: job.version ?? '?' })}
             </div>

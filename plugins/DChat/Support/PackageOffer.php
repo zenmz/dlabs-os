@@ -8,18 +8,12 @@ use App\Services\P2pService;
 use Illuminate\Support\Carbon;
 
 /**
- * Sisi yang MENERIMA tawaran paket.
- *
- * Tak ada izin tahan lama lagi: tiap tawaran diputuskan sendiri-sendiri, dan yang
- * menggerakkannya cuma `accept()`/`decline()` yang dipanggil dari layar mesin ini.
- * Frame yang masuk paling jauh melahirkan baris `offered`.
- *
- * Pengecualiannya satu dan harus dinyalakan dari sini juga: {@see AutoSender}, untuk
- * node tanpa layar yang tak punya siapa pun untuk mengklik.
+ * RECEIVING side of package offers. Each offer is decided individually via `accept()`/`decline()`
+ * from this machine's screen; incoming frames only create `offered` rows. The one exception is {@see AutoSender}.
  */
 final class PackageOffer
 {
-    /** Tawaran menganggur per pengirim. Plafonnya rendah: satu kiriman satu keputusan. */
+    /** Idle offers per sender; low ceiling: one transfer, one decision. */
     public const MAX_PENDING_PER_SENDER = 3;
 
     public const MAX_PENDING_TOTAL = 20;
@@ -27,11 +21,9 @@ final class PackageOffer
     public function __construct(private readonly P2pService $p2p) {}
 
     /**
-     * Catat tawaran masuk. `$sender` datang dari amplop mailbox yang tanda tangannya
-     * sudah diverifikasi kernel (ADR-026) — nilai di dalam payload tak pernah dipercaya
-     * untuk menentukan siapa yang menawarkan.
+     * Record an incoming offer. `$sender` comes from the kernel-verified mailbox envelope; payload values are never trusted for identity.
      *
-     * @return PackageJob|null null = ditolak di muka; alasannya sudah dibalas ke pengirim.
+     * @return PackageJob|null null = rejected up front; the reason was already replied to the sender.
      */
     public function record(string $sender, array $body): ?PackageJob
     {
@@ -113,7 +105,7 @@ final class PackageOffer
         );
     }
 
-    /** Tawaran lewat umur dilepas, bukan dibiarkan menggantung sebagai baris hidup. */
+    /** Expired offers are released instead of lingering as live rows. */
     public function expireStale(): void
     {
         PackageJob::query()
@@ -136,11 +128,7 @@ final class PackageOffer
         }
     }
 
-    /**
-     * Penolakan karena penuh DIBALAS, bukan dibuang diam-diam: pengirim yang tak
-     * dikabari akan menggantung di `offered` selamanya, dan Anda menemukan riwayat
-     * yang hilang tanpa jejak.
-     */
+    /** A "full" rejection is REPLIED, not dropped, or the sender hangs in `offered` forever. */
     private function capacityRefusal(string $sender): ?string
     {
         $pending = PackageJob::query()

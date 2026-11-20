@@ -1,8 +1,7 @@
-// Ringtone call via WebAudio — TANPA aset biner (disintesis oscillator). Dua pola:
-//   ringback  → sisi PEMANGGIL selagi menunggu dijawab (`phase==='ringing'`)
-//   incoming  → sisi PENERIMA saat panggilan masuk (`phase==='incoming'`)
-// Best-effort: kalau AudioContext diblokir autoplay policy, degrade SENYAP. Singleton
-// level-modul: satu ringtone aktif dalam satu waktu (start memanggil stop dulu).
+// Call ringtone via WebAudio, no binary assets (synthesized by oscillators). Two patterns:
+//   ringback → CALLER side while waiting to be answered (`phase==='ringing'`)
+//   incoming → RECEIVER side on an incoming call (`phase==='incoming'`)
+// Best-effort: if the autoplay policy blocks AudioContext it degrades SILENTLY. Module-level singleton: one ringtone at a time (start calls stop first).
 
 let ctx = null;
 let loopTimer = null;
@@ -27,7 +26,7 @@ function killNodes() {
     liveNodes = [];
 }
 
-// Satu "burst" nada telepon (dua sinus) selama `dur` detik dgn envelope halus (cegah klik).
+// One phone-tone "burst" (two sines) for `dur` seconds with a smooth envelope (prevents clicks).
 function burst(freqs, dur, gainVal = 0.05) {
     const c = audioCtx();
     if (!c) return;
@@ -55,7 +54,7 @@ function resume() {
     if (c && c.state === 'suspended') c.resume().catch(() => {});
 }
 
-/** Nada tunggu pemanggil: 1 dtk bunyi tiap 4 dtk (pola ringback klasik 440+480 Hz). */
+/** Caller wait tone: 1 s of sound every 4 s (classic 440+480 Hz ringback). */
 export function startRingback() {
     stop();
     resume();
@@ -64,7 +63,7 @@ export function startRingback() {
     loopTimer = setInterval(cycle, 4000);
 }
 
-/** Nada panggilan masuk: dua dering pendek beruntun tiap 3 dtk. */
+/** Incoming call tone: two short rings in a row every 3 s. */
 export function startIncoming() {
     stop();
     resume();
@@ -76,7 +75,7 @@ export function startIncoming() {
     loopTimer = setInterval(cycle, 3000);
 }
 
-/** Hentikan ringtone apa pun yang sedang berbunyi (idempoten). */
+/** Stop any ringtone currently sounding (idempotent). */
 export function stop() {
     if (loopTimer) { clearInterval(loopTimer); loopTimer = null; }
     killNodes();

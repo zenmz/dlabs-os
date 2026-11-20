@@ -11,10 +11,8 @@ use RuntimeException;
 use Tests\TestCase;
 
 /**
- * Pesan file yang tiba lewat mailbox membawa METADATA-nya saja; byte-nya masih di pengirim.
- * Listener yang sama (residen lewat `p2p:listen`) yang menariknya, supaya berkas ikut mendarat
- * tanpa perlu ada tab browser terbuka. Frame P2pInboundEvent sintetis, tanpa daemon nyata —
- * pola sama LicenseOrderMailboxListenerTest.
+ * A file message arriving via mailbox carries METADATA only; the resident `p2p:listen` listener pulls the bytes.
+ * Synthetic P2pInboundEvent frames, no real daemon.
  */
 class DChatFileBytePullTest extends TestCase
 {
@@ -41,7 +39,7 @@ class DChatFileBytePullTest extends TestCase
         ];
     }
 
-    public function test_byte_file_ditarik_dari_pengirim_saat_belum_ada_lokal(): void
+    public function test_file_bytes_are_pulled_from_sender_when_not_local(): void
     {
         $pulled = [];
         $folded = null;
@@ -66,7 +64,7 @@ class DChatFileBytePullTest extends TestCase
         $this->assertSame(self::BLOB, $folded[1]['file']['id'], 'metadata file ikut tersimpan ke riwayat');
     }
 
-    public function test_byte_yang_sudah_ada_lokal_tak_ditarik_ulang(): void
+    public function test_bytes_already_local_are_not_pulled_again(): void
     {
         $this->mock(P2pService::class, function (MockInterface $m) {
             $m->shouldReceive('setDocKey')->once();
@@ -77,10 +75,10 @@ class DChatFileBytePullTest extends TestCase
 
         $this->app->make(MailboxMessageFoldListener::class)->handle($this->frame($this->filePayload()));
 
-        $this->addToAssertionCount(1); // ekspektasi mock (blobPull->never) yang jadi assertion-nya
+        $this->addToAssertionCount(1); // the mock expectation (blobPull->never) is the assertion
     }
 
-    public function test_pesan_teks_biasa_tak_menyentuh_blob(): void
+    public function test_plain_text_message_does_not_touch_blobs(): void
     {
         $this->mock(P2pService::class, function (MockInterface $m) {
             $m->shouldReceive('setDocKey')->once();
@@ -96,19 +94,19 @@ class DChatFileBytePullTest extends TestCase
         $this->addToAssertionCount(1);
     }
 
-    /** Pengirim offline saat byte ditarik itu WAJAR — pesannya sudah masuk riwayat, jangan ikut gagal. */
-    public function test_pengirim_tak_terjangkau_tidak_menggagalkan_penerimaan_pesan(): void
+    /** An offline sender at pull time is normal: the message is already in history, so do not fail. */
+    public function test_unreachable_sender_does_not_fail_message_receipt(): void
     {
         $this->mock(P2pService::class, function (MockInterface $m) {
             $m->shouldReceive('setDocKey')->once();
-            $m->shouldReceive('docPut')->once(); // fold TETAP terjadi…
+            $m->shouldReceive('docPut')->once(); // fold STILL happens…
             $m->shouldReceive('blobHas')->once()->andReturnFalse();
-            $m->shouldReceive('blobPull')->once()->andThrow(new RuntimeException('peer tak terjangkau'));
+            $m->shouldReceive('blobPull')->once()->andThrow(new RuntimeException('peer unreachable'));
         });
 
         $this->app->make(MailboxMessageFoldListener::class)->handle($this->frame($this->filePayload()));
 
-        // …dan listener tidak melempar keluar (kalau melempar, p2p:listen ikut jatuh).
+        // …and the listener does not throw (otherwise p2p:listen goes down).
         $this->assertTrue(true);
     }
 

@@ -1,17 +1,14 @@
-// Runner: `node --test` (bawaan, nol dependency).
+// Runner: `node --test` (built in, zero dependencies).
 //
-// Yang dikunci di sini adalah perilaku yang di uji live SELALU tertutup balapan: byte
-// nyaris selalu keburu mendarat, jadi status 'missing' (pemicu placeholder "menunggu
-// pengirim" di MessageBubble) dan tarik-ulang saat peer online tak pernah teruji sendiri
-// lewat pemakaian normal. Termasuk syarat mudah terlewat: peta status harus DIGANTI
-// objeknya tiap perubahan, karena MessageBubble legacy-mode tak ikut render kalau
-// petanya cuma dimutasi.
+// Covers behavior live tests always miss due to a race: bytes almost always land first, so 'missing'
+// (the "waiting for sender" placeholder in MessageBubble) and re-pull on peer online are never exercised.
+// The status map must also be REPLACED on every change, or legacy-mode MessageBubble does not re-render.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBlobTracker } from '../blobs.js';
 
-/** Tracker + mock svc. `pulls` merekam pullFile; `identitas` merekam tiap objek peta baru. */
+/** Tracker + mock svc. `pulls` records pullFile; `identitas` records each new map object. */
 function mk({ state = {}, messages = [], pull } = {}) {
     const pulls = [];
     let cur = state;
@@ -35,21 +32,21 @@ function mk({ state = {}, messages = [], pull } = {}) {
 const msg = (author, id, extra = {}) => ({ author, file: { id, name: 'foto.png', ...extra } });
 const tunggu = () => new Promise((r) => setImmediate(r));
 
-test('ensureBlob menarik sekali lalu menandai ready', async () => {
+test('ensureBlob pulls once then marks ready', async () => {
     const h = mk();
     await h.tracker.ensureBlob(msg('peer-a', 'id1'));
     assert.deepEqual(h.pulls, [{ peer: 'peer-a', id: 'id1' }]);
     assert.equal(h.state.id1, 'ready');
 });
 
-test('tiap perubahan status memasang peta BARU (syarat render ulang legacy-mode)', async () => {
+test('every status change installs a NEW map (needed for legacy-mode re-render)', async () => {
     const h = mk();
-    await h.tracker.ensureBlob(msg('peer-a', 'id1')); // pending → ready = 2 peta baru
-    assert.equal(h.identitas.size, 3); // awal + pending + ready
+    await h.tracker.ensureBlob(msg('peer-a', 'id1')); // pending → ready = 2 new maps
+    assert.equal(h.identitas.size, 3); // initial + pending + ready
     for (const peta of h.identitas) assert.equal(typeof peta, 'object');
 });
 
-test('pull gagal → missing (bukan lempar), baik {ok:false} maupun exception', async () => {
+test('pull failure → missing (does not throw), for both {ok:false} and exception', async () => {
     const a = mk({ pull: () => ({ ok: false, reason: 'unreachable' }) });
     await a.tracker.ensureBlob(msg('peer-a', 'id1'));
     assert.equal(a.state.id1, 'missing');
@@ -59,8 +56,8 @@ test('pull gagal → missing (bukan lempar), baik {ok:false} maupun exception', 
     assert.equal(b.state.id2, 'missing');
 });
 
-test('ensureBlob tak menarik untuk localUrl, tanpa id, pending, atau ready', async () => {
-    // localUrl = byte kiriman kita sendiri, sudah ada di memori browser.
+test('ensureBlob does not pull for localUrl, no id, pending, or ready', async () => {
+    // localUrl = bytes we sent ourselves, already in browser memory.
     const a = mk();
     await a.tracker.ensureBlob(msg('me', 'id1', { localUrl: 'blob:xyz' }));
     assert.deepEqual(a.pulls, []);
@@ -80,20 +77,19 @@ test('ensureBlob tak menarik untuk localUrl, tanpa id, pending, atau ready', asy
     assert.deepEqual(d.pulls, []);
 });
 
-test('mediaSrc: missing → kosong, ready → cache-bust, localUrl menang', () => {
+test('mediaSrc: missing → empty, ready → cache-bust, localUrl wins', () => {
     const h = mk({ state: { id1: 'missing', id2: 'ready', id4: 'pending' } });
     assert.equal(h.tracker.mediaSrc({ id: 'id1' }), '');
     assert.equal(h.tracker.mediaSrc({ id: 'id2' }), '/api/p2p/blobs/id2?v=r');
-    assert.equal(h.tracker.mediaSrc({ id: 'id3' }), '/api/p2p/blobs/id3'); // belum ditarik
-    // 'pending' TANPA `?v=r`: cache-bust cuma untuk byte yang baru mendarat. UI tak merender
-    // elemen media selagi pending (MessageBubble), jadi URL ini memang tak dipakai saat itu.
+    assert.equal(h.tracker.mediaSrc({ id: 'id3' }), '/api/p2p/blobs/id3'); // not pulled yet
+    // 'pending' WITHOUT `?v=r`: cache-bust is only for freshly landed bytes; the UI renders no media element while pending.
     assert.equal(h.tracker.mediaSrc({ id: 'id4' }), '/api/p2p/blobs/id4');
     assert.equal(h.tracker.mediaSrc({ id: 'id1', localUrl: 'blob:xyz' }), 'blob:xyz');
     assert.equal(h.tracker.mediaSrc({ name: 'x.png' }), '');
     assert.equal(h.tracker.mediaSrc(null), '');
 });
 
-test('blobStatus hanya untuk file ber-id', () => {
+test('blobStatus only for files with an id', () => {
     const h = mk({ state: { id1: 'missing' } });
     assert.equal(h.tracker.blobStatus({ id: 'id1' }), 'missing');
     assert.equal(h.tracker.blobStatus({ id: 'id9' }), undefined);
@@ -101,7 +97,7 @@ test('blobStatus hanya untuk file ber-id', () => {
     assert.equal(h.tracker.blobStatus(null), undefined);
 });
 
-test('retryBlob membuka gerbang walau status missing', async () => {
+test('retryBlob opens the gate even when status is missing', async () => {
     const h = mk({ state: { id1: 'missing' } });
     h.tracker.retryBlob(msg('peer-a', 'id1'));
     await tunggu();
@@ -109,22 +105,22 @@ test('retryBlob membuka gerbang walau status missing', async () => {
     assert.equal(h.state.id1, 'ready');
 });
 
-test('markReady menandai byte yang mendarat lewat event daemon', () => {
+test('markReady marks bytes that landed via a daemon event', () => {
     const h = mk();
     h.tracker.markReady('id1');
     assert.equal(h.state.id1, 'ready');
     const sebelum = h.state;
     h.tracker.markReady(undefined);
-    assert.equal(h.state, sebelum); // tanpa id: jangan bikin peta baru
+    assert.equal(h.state, sebelum); // no id: do not create a new map
 });
 
-test('retryMissingBlobsFrom hanya menarik file missing milik peer itu, lintas topic', async () => {
+test('retryMissingBlobsFrom only pulls missing files of that peer, across topics', async () => {
     const state = {
-        a1: 'missing',   // peer-a, topic 1 → ditarik
-        a2: 'ready',     // peer-a tapi sudah ada → jangan diganggu
-        a3: 'missing',   // peer-a, topic 2 → ditarik (bukti lintas topic)
-        b1: 'missing',   // peer LAIN → byte-nya tak terbantu peer-a online
-        a4: 'missing',   // peer-a tapi punya localUrl → tak perlu ditarik
+        a1: 'missing',   // peer-a, topic 1 → pulled
+        a2: 'ready',     // peer-a but already present → leave alone
+        a3: 'missing',   // peer-a, topic 2 → pulled (proves cross-topic)
+        b1: 'missing',   // OTHER peer → peer-a coming online does not help
+        a4: 'missing',   // peer-a but has localUrl → no pull needed
     };
     const messages = [
         [msg('peer-a', 'a1'), msg('peer-a', 'a2'), msg('peer-b', 'b1'), { author: 'peer-a', text: 'halo' }],
@@ -143,11 +139,11 @@ test('retryMissingBlobsFrom hanya menarik file missing milik peer itu, lintas to
     assert.equal(h.state.a4, 'missing');
 });
 
-test('retryMissingBlobsFrom menarik tepat sekali per id walau dipanggil beruntun', async () => {
+test('retryMissingBlobsFrom pulls exactly once per id even when called repeatedly', async () => {
     const m = msg('peer-a', 'a1');
-    const h = mk({ state: { a1: 'missing' }, messages: [[m, m]] }); // id sama muncul 2x
+    const h = mk({ state: { a1: 'missing' }, messages: [[m, m]] }); // same id appears twice
     h.tracker.retryMissingBlobsFrom('peer-a');
-    h.tracker.retryMissingBlobsFrom('peer-a'); // presence ganda (flap) tak boleh menggandakan
+    h.tracker.retryMissingBlobsFrom('peer-a'); // duplicate presence (flap) must not double pulls
     await tunggu();
     assert.equal(h.pulls.length, 1);
 });

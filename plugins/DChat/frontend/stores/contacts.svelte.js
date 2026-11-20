@@ -1,19 +1,11 @@
-// stores/contacts.svelte.js — direktori kontak + kontak "aktif" (known) + derivasi topic 1:1.
-//   contacts        : seluruh ContactStore daemon (bisa besar; sidebar cuma render yg known)
-//   knownContactIds : kontak yang pernah diajak chat (localStorage per-identitas)
-//   topicByContact  : endpoint_id → topic 1:1 (sha256 pasangan terurut)
-// deps: { svc, toast, hub } — hub.identity.myId, hub.presence.pinContact/unpin,
-//       hub.conversations.joinAllKnown (late-bound).
-//
-// Namespace localStorage `dchatv2.*` — DIPERTAHANKAN apa adanya walau plugin lama sudah
-// dihapus dan slug kini `dchat`: key `dchat.*` masih menyimpan state plugin lama dengan
-// bentuk berbeda (arsip/favorit/starred), jadi mengganti nama namespace = risiko merusak
-// state kontak yang sedang dipakai tanpa manfaat yang terlihat user. Key `dchat.*` kini
-// read-only peninggalan: dibaca sekali sebagai SEED saat `dchatv2.*` belum ada.
+// Contact directory + "active" (known) contacts + 1:1 topic derivation.
+//   contacts        : the daemon's whole ContactStore (can be large; the sidebar renders only known)
+//   knownContactIds : contacts ever chatted with (localStorage per identity)
+//   topicByContact  : endpoint_id → 1:1 topic (sha256 of the sorted pair)
 
 import { shortId } from '../lib/format.js';
 
-export function createContactsStore({ svc, toast, hub }) {
+export function createContactsStore({ svc, toast, hub, t: tr = (key) => key }) {
     const emitToast = (m) => toast?.(m);
     const myId = () => hub.identity.myId;
 
@@ -21,28 +13,25 @@ export function createContactsStore({ svc, toast, hub }) {
     let knownContactIds = $state(new Set());
     let topicByContact = $state({});
 
-    // endpoint_id yang muncul via pesan MASUK tapi belum ada di direktori daemon (kontak-sync
-    // belum tiba). refreshContacts mempertahankan placeholder ini agar conv yang baru ter-surface
-    // tak berkedip hilang. Non-reaktif.
+    // Endpoint ids that arrived via an INCOMING message but are not yet in the daemon directory (contact-sync pending); refreshContacts keeps these placeholders so a freshly surfaced conversation does not flicker away. Non-reactive.
     const inboundPlaceholders = new Set();
 
-    // — persistensi known (namespace `dchatv2.*`, seed sekali dari key `dchat.*` lama) —
     function loadKnownFromStorage({ persist = true } = {}) {
         const id = myId();
         const raw = localStorage.getItem('dchatv2.known.' + id);
         if (raw != null) {
             try { return new Set(JSON.parse(raw) || []); } catch (_) { return new Set(); }
         }
-        // Seed sekali dari key `dchat.known.*` lama — dibaca saja, tak pernah menulis balik.
+        // Seed once from the old `dchat.known.*` key; read only, never written back.
         const legacy = localStorage.getItem('dchat.known.' + id);
         if (legacy != null) {
             try { const s = new Set(JSON.parse(legacy) || []); if (persist) saveKnown(s); return s; } catch (_) {}
         }
-        return null; // belum pernah disimpan sama sekali.
+        return null; // never saved before
     }
     function saveKnown(set = knownContactIds) {
         const id = myId();
-        if (!id) return; // myId null (daemon belum terjangkau) → jangan persist ke key '…null'.
+        if (!id) return; // myId null (daemon unreachable) → do not persist under key '…null'
         try { localStorage.setItem('dchatv2.known.' + id, JSON.stringify([...set])); } catch (_) {}
     }
     function markKnown(endpointId) {
@@ -55,12 +44,10 @@ export function createContactsStore({ svc, toast, hub }) {
         try { localStorage.removeItem('dchatv2.known.null'); } catch (_) {}
         await refreshContacts();
         const known = loadKnownFromStorage();
-        // TIDAK di-seed dari `contacts` (ContactStore) — itu direktori yang ditemukan, bukan
-        // riwayat percakapan. Fresh → mulai kosong; percakapan 1:1 yang sudah ada ter-surface
-        // lewat surfaceOfflineDocs (conversations engine).
+        // NOT seeded from `contacts` (ContactStore): that is a discovered directory, not conversation history. Fresh starts empty; existing 1:1 conversations surface via surfaceOfflineDocs.
         knownContactIds = known ?? new Set();
         if (known == null) saveKnown();
-        hub.presence.ensureKnownPinned(knownContactIds); // background
+        hub.presence.ensureKnownPinned(knownContactIds);
     }
     // Share window: read the directory and known list only; storage and pins stay the main window's.
     async function bootReadOnly() {
@@ -71,11 +58,11 @@ export function createContactsStore({ svc, toast, hub }) {
     async function refreshContacts() {
         let list = [];
         try { list = await svc.contacts.list(); } catch (_) { list = []; }
-        // Resolusi nama tampilan: override lokal menang, lalu nickname broadcast, lalu endpoint_id.
+        // Display name: local override wins, then broadcast nickname, then endpoint_id.
         list = list.map((c) => ({ ...c, name: c.local_name || c.nickname || shortId(c.endpoint_id) }));
-        // ContactStore selalu punya record diri sendiri — jangan tampilkan diri sendiri.
+        // The ContactStore always has a record for self; do not show it.
         contacts = list.filter((c) => c.endpoint_id !== myId());
-        // Pertahankan placeholder pesan-masuk yang belum ada di direktori.
+        // Keep incoming-message placeholders missing from the directory.
         for (const id of inboundPlaceholders) {
             if (id === myId() || contacts.some((c) => c.endpoint_id === id)) {
                 inboundPlaceholders.delete(id);
@@ -94,9 +81,7 @@ export function createContactsStore({ svc, toast, hub }) {
         }
     }
 
-    // Diurut di sini, bukan dipasrahkan ke sumbernya: `/contacts` mengurut by nama tapi
-    // `/contacts/search` mengurut by endpoint_id, dan placeholder pesan-masuk ditempelkan
-    // di ekor apa pun urutan aslinya.
+    // Sorted here rather than trusting the source: `/contacts` sorts by name, `/contacts/search` by endpoint_id, and placeholders are appended at the tail.
     function byName(list) {
         return [...list].sort((a, b) =>
             (a.name || a.endpoint_id).localeCompare(b.name || b.endpoint_id, undefined, { sensitivity: 'base' }),
@@ -104,18 +89,18 @@ export function createContactsStore({ svc, toast, hub }) {
     }
 
     async function addContact(id, trusted, qrNonce) {
-        await svc.contacts.add(id, trusted, qrNonce); // lempar → dialog tampilkan error
+        await svc.contacts.add(id, trusted, qrNonce); // throws → dialog shows the error
         await refreshContacts();
-        markKnown(id); // aksi eksplisit user → langsung muncul di sidebar
-        hub.conversations.joinAllKnown(); // subscribe topic-nya sekarang
-        hub.presence.pinContact(id); // sidebar = auto-connect (background)
+        markKnown(id); // explicit user action → appears in the sidebar at once
+        hub.conversations.joinAllKnown(); // subscribe to its topic now
+        hub.presence.pinContact(id); // sidebar = auto-connect
     }
 
-    // Buka/mulai percakapan 1:1 dgn kontak yang SUDAH ada di direktori tapi belum diajak chat.
+    // Open/start a 1:1 conversation with a contact already in the directory but never chatted with.
     async function startDirect(endpointId) {
         if (!endpointId || endpointId === myId()) return null;
         if (!myId()) {
-            emitToast({ message: 'Identitas P2P belum siap (daemon belum terjangkau) — coba lagi sebentar.', variant: 'danger' });
+            emitToast({ message: tr('store.identityNotReady'), variant: 'danger' });
             return null;
         }
         markKnown(endpointId);
@@ -127,14 +112,12 @@ export function createContactsStore({ svc, toast, hub }) {
         return hub.conversations.convList.find((c) => c.cid === endpointId) || null;
     }
 
-    // Pastikan percakapan 1:1 ter-surface saat lawan chat kita duluan. Idempoten. Verifikasi
-    // POSITIF: `topic` HARUS topic 1:1 dgn `author` (topicFor pasangan terurut, simetris) —
-    // bukan topic grup. Async karena topicFor async saat pengirim belum di direktori.
+    // Ensure the 1:1 conversation is surfaced when the peer messages first (idempotent). Positive check: `topic` MUST be the 1:1 topic with `author` (symmetric sorted-pair topicFor), not a group topic. Async because topicFor is async when the sender is not in the directory.
     async function ensureInboundSurfaced(topic, author) {
         if (!author || author === myId() || !myId() || knownContactIds.has(author)) return;
         const expected = topicByContact[author] || (await svc.topicFor(myId(), author));
-        if (topic !== expected) return; // bukan topic 1:1 dgn author → jangan surface
-        if (knownContactIds.has(author)) return; // bisa berubah selama await
+        if (topic !== expected) return; // not the 1:1 topic with author → do not surface
+        if (knownContactIds.has(author)) return; // may change during the await
         markKnown(author);
         if (!topicByContact[author]) topicByContact = { ...topicByContact, [author]: expected };
         if (!contacts.some((c) => c.endpoint_id === author)) {
@@ -142,49 +125,42 @@ export function createContactsStore({ svc, toast, hub }) {
             contacts = byName([...contacts, { endpoint_id: author, name: shortId(author) }]);
             refreshContacts();
         }
-        hub.presence.pinContact(author); // konsisten dgn startDirect/addContact
+        hub.presence.pinContact(author); // consistent with startDirect/addContact
     }
 
-    // Override nama lokal utk 1 kontak (local_name) — hanya di sisi kita. Kosong → hapus.
+    // Local name override (local_name) for one contact, on our side only; empty → remove.
     async function renameContact(endpointId, localName) {
         try {
             await svc.contacts.setLocalName(endpointId, (localName || '').trim() || null);
             await refreshContacts();
         } catch (_) {
-            emitToast({ message: 'Gagal mengubah nama kontak', variant: 'danger' });
+            emitToast({ message: tr('store.renameContactFailed'), variant: 'danger' });
         }
     }
 
     async function removeContact(conv) {
-        await svc.contacts.remove(conv.cid); // lempar → toast di pemanggil
+        await svc.contacts.remove(conv.cid); // throws → toast in the caller
         hub.presence.unpin(conv.cid);
         const t = topicByContact[conv.cid];
-        // Riwayatnya ikut, dan ini urutan yang penting: doc dilupakan SEBELUM topicByContact
-        // dibuang, selagi topicnya masih diketahui. Tanpa langkah ini kontaknya hilang dari
-        // sidebar tapi docnya tinggal, dan reload berikutnya membangun percakapannya kembali
-        // dari daftar doc — kali ini tanpa alias, cuma endpoint_id hex mentah.
-        // Kegagalannya sengaja TIDAK melempar: kontaknya sudah benar-benar terhapus di baris
-        // pertama, jadi menggagalkan seluruh operasi hanya akan meninggalkan keadaan separuh
-        // yang lebih membingungkan daripada riwayat yang tertinggal. Tapi ia juga tak boleh
-        // DITELAN — dialognya baru saja menjanjikan riwayatnya ikut terhapus, jadi kalau itu
-        // gagal user harus tahu.
+        // Order matters: forget the doc BEFORE dropping topicByContact, while the topic is still known; otherwise the contact vanishes from the sidebar but the doc stays and the next reload rebuilds the conversation from the doc list as a bare endpoint_id hex.
+        // Failure deliberately does NOT throw (the contact is already deleted, so aborting would leave a confusing half state) but must not be swallowed either: the dialog promised the history goes too, so the user must know.
         if (t) {
             try { await svc.forgetDoc(t); }
             catch (_) {
-                emitToast({ message: 'Kontak terhapus, tapi riwayat chatnya gagal dihapus', variant: 'warn' });
+                emitToast({ message: tr('store.contactRemovedHistoryFailed'), variant: 'warn' });
             }
         }
         if (t) { const nx = { ...topicByContact }; delete nx[conv.cid]; topicByContact = nx; }
-        // hapus dari known juga (percakapan hilang dari sidebar)
+        // Also remove from known (conversation leaves the sidebar).
         if (knownContactIds.has(conv.cid)) {
             const nk = new Set(knownContactIds); nk.delete(conv.cid); knownContactIds = nk; saveKnown();
         }
         await refreshContacts();
     }
 
-    // Resolusi nama pengirim (dipakai lintas store/komponen).
+    // Sender name resolution (shared across stores/components).
     function senderName(id) {
-        if (id === myId()) return 'Kamu';
+        if (id === myId()) return tr('store.you');
         const c = contacts.find((x) => x.endpoint_id === id);
         return c?.name || shortId(id);
     }

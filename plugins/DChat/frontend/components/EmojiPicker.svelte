@@ -1,7 +1,9 @@
 <script>
-    // Emoji picker ringan (tanpa dependensi) — kategori + cari. Emit 'pick'.
+    // Lightweight emoji picker (no dependencies): categories + search. Emits 'pick'.
     import { createEventDispatcher } from 'svelte';
     import { Icon } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
     const dispatch = createEventDispatcher();
 
     const CATS = [
@@ -21,7 +23,7 @@
 </script>
 
 <div class="ep">
-    <div class="ep-search"><Icon name="search" size={12} /><input placeholder="Cari emoji…" bind:value={q} /></div>
+    <div class="ep-search"><Icon name="search" size={12} /><input placeholder={$t('ui.emoji.search')} bind:value={q} /></div>
     <div class="ep-grid">
         {#each emojis as e}
             <button class="ep-e" on:click={() => dispatch('pick', e)} title={e}>{e}</button>

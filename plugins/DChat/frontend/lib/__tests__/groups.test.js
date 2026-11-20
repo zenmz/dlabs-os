@@ -1,8 +1,4 @@
-// Unit test lib/groups.js — riwayat kunci grup & rotasi saat anggota dikeluarkan.
-//
-// Inti yang dijaga: kunci LAMA tak boleh hilang saat rotasi (kalau hilang, seluruh percakapan
-// sebelum rotasi berubah jadi `dlenc1:` di layar semua orang yang tersisa), dan kunci yang
-// datang telat tak boleh menurunkan grup ke epoch lama.
+// Unit test for lib/groups.js: group key history and rotation when a member is removed.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +15,7 @@ const TOPIC = '4'.repeat(64);
 const KEY_LAMA = '5'.repeat(64);
 const KEY_BARU = '6'.repeat(64);
 
-// localStorage + crypto.getRandomValues ala browser; lib-nya diuji apa adanya.
+// browser-like localStorage + crypto.getRandomValues; the lib is tested as-is
 function resetStorage() {
     const bak = new Map();
     globalThis.localStorage = {
@@ -34,7 +30,7 @@ globalThis.crypto.getRandomValues ||= (arr) => {
     return arr;
 };
 
-test('grup baru punya satu kunci di epoch 0', () => {
+test('new group has one key at epoch 0', () => {
     resetStorage();
     const g = addGroup(ME, { title: 'Tim', members: [A, B] });
     assert.equal(groupKeys(g).length, 1);
@@ -42,7 +38,7 @@ test('grup baru punya satu kunci di epoch 0', () => {
     assert.match(g.keyHex, /^[0-9a-f]{64}$/);
 });
 
-test('mengeluarkan anggota merotasi kunci TANPA membuang kunci lama', () => {
+test('removing a member rotates the key WITHOUT dropping the old key', () => {
     resetStorage();
     const g = addGroup(ME, { title: 'Tim', members: [A, B] });
     const kunciAwal = g.keyHex;
@@ -60,7 +56,7 @@ test('mengeluarkan anggota merotasi kunci TANPA membuang kunci lama', () => {
     assert.equal(after.keyHex, res.keyHex, 'keyHex = cermin kunci terbaru');
 });
 
-test('kunci dgn epoch lebih tinggi diterima; epoch mundur/sama ditolak', () => {
+test('key with higher epoch is accepted; older/equal epoch is rejected', () => {
     resetStorage();
     const g = addGroup(ME, { title: 'Tim', members: [A] });
 
@@ -72,12 +68,8 @@ test('kunci dgn epoch lebih tinggi diterima; epoch mundur/sama ditolak', () => {
     assert.equal(loadGroups(ME)[0].keyHex, KEY_BARU, 'kunci berlaku tak boleh turun');
 });
 
-/**
- * Regresi bug lama: `upsertGroupByTopic` cuma mengisi kunci kalau grup BELUM punya
- * (`if (validKey && !existing.keyHex)`), sehingga rotasi apa pun yang dibawa undangan
- * ditelan diam-diam dan penerima tetap memakai kunci usang.
- */
-test('undangan ulang membawa kunci baru: digabung, bukan diabaikan', () => {
+/** Regression: `upsertGroupByTopic` only set the key when the group had none, so any rotation carried by an invite was swallowed. */
+test('re-invite carrying a new key is merged, not ignored', () => {
     resetStorage();
     upsertGroupByTopic(ME, { title: 'Tim', members: [A], topic: TOPIC, keyHex: KEY_LAMA });
     upsertGroupByTopic(ME, {
@@ -91,7 +83,7 @@ test('undangan ulang membawa kunci baru: digabung, bukan diabaikan', () => {
     assert.ok(groupKeys(g).some((k) => k.hex === KEY_LAMA), 'kunci lama tetap tersimpan');
 });
 
-test('undangan dari peer versi lama (hanya keyHex) tetap sah sbg epoch 0', () => {
+test('invite from an old-version peer (keyHex only) is valid as epoch 0', () => {
     resetStorage();
     upsertGroupByTopic(ME, { title: 'Tim', members: [A], topic: TOPIC, keyHex: KEY_LAMA });
     const g = loadGroups(ME)[0];
@@ -99,14 +91,8 @@ test('undangan dari peer versi lama (hanya keyHex) tetap sah sbg epoch 0', () =>
     assert.equal(groupKeys(g)[0].hex, KEY_LAMA);
 });
 
-/**
- * Batas riwayat kunci di sini dan di kernel harus SAMA. Kalau frontend menyimpan lebih banyak
- * dari yang bisa dipegang kernel, kunci kelebihannya tetap ada di localStorage tapi tak pernah
- * bisa membuka apa pun — riwayat mati diam-diam (rotasi berikutnya mengunci pesan-pesan lama
- * yang kuncinya sudah dibuang kernel duluan). Test ini membaca konstanta Rust-nya langsung
- * supaya salah satu sisi tak bisa digeser sendirian.
- */
-test('batas riwayat kunci FE == MAX_TOPIC_KEYS kernel', () => {
+/** The key-history cap here and in the kernel must match; the test reads the Rust constant so neither side can drift alone. */
+test('FE key-history cap == kernel MAX_TOPIC_KEYS', () => {
     const fe = readFileSync(new URL('../groups.js', import.meta.url), 'utf8')
         .match(/const MAX_KEYS = (\d+);/);
     const rust = readFileSync(
@@ -116,8 +102,8 @@ test('batas riwayat kunci FE == MAX_TOPIC_KEYS kernel', () => {
     assert.equal(fe[1], rust[1], 'FE dan kernel harus menyimpan jumlah kunci yang sama');
 });
 
-/** Rotasi beruntun sampai melewati batas: yang terbuang wajib yang PALING LAMA, bukan acak. */
-test('riwayat kunci dipotong dari yang paling lama saat melewati batas', () => {
+/** Successive rotations past the cap: the OLDEST keys must be dropped, not random ones. */
+test('key history is trimmed from the oldest when over the cap', () => {
     resetStorage();
     const g = addGroup(ME, { title: 'Tim', members: [A] });
     const hex = (n) => String(n).padStart(2, '0').repeat(32).slice(0, 64);

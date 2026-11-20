@@ -1,18 +1,19 @@
 <script>
-    // Ikon + warna status pesan keluar — SATU sumber kebenaran. Kejujuran P2P: 'queued'
-    // (peer tak terhubung) ≠ 'sent'; 'failed' tidak ditelan diam → bisa diklik kirim ulang.
+    // Icon + color of outgoing message status: ONE source of truth. 'queued' (peer not connected) ≠ 'sent'; 'failed' is clickable to resend.
     import { Icon } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     export let status = 'sent'; // sending|sent|delivered|read|queued|failed
     export let onRetry = null;
 
-    const MAP = {
-        sending: { icon: 'loader', label: 'Mengirim' },
-        sent: { icon: 'check', label: 'Terkirim' },
-        delivered: { icon: 'check-check', label: 'Sampai' },
-        read: { icon: 'check-check', label: 'Dibaca' },
-        queued: { icon: 'clock', label: 'Menunggu peer terhubung' },
-        failed: { icon: 'circle-alert', label: 'Gagal — kirim ulang' },
+    $: MAP = {
+        sending: { icon: 'loader', label: $t('ui.status.sending') },
+        sent: { icon: 'check', label: $t('ui.status.sent') },
+        delivered: { icon: 'check-check', label: $t('ui.status.delivered') },
+        read: { icon: 'check-check', label: $t('ui.status.read') },
+        queued: { icon: 'clock', label: $t('ui.status.queued') },
+        failed: { icon: 'circle-alert', label: $t('ui.status.failed') },
     };
     $: meta = MAP[status] || MAP.sent;
 </script>

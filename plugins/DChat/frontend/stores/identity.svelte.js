@@ -1,9 +1,12 @@
-// stores/identity.svelte.js — identitas & preferensi diri (runes).
-//   myId            : endpoint_id P2P kita (64-hex)
-//   nickname        : handle broadcast presence/mDNS (P2pService::presenceNickname)
-//   delegateEnabled : toggle proxy AI HUMAN→AI ("balas saat aku away")
-// Sengaja dipisah dari mesin percakapan — nol kopling ke thread/receipt.
-// deps: { svc, toast }.
+// Own identity and preferences (runes).
+//   myId            : our P2P endpoint_id (64-hex)
+//   nickname        : presence/mDNS broadcast handle (P2pService::presenceNickname)
+//   delegateEnabled : HUMAN→AI proxy toggle ("reply while I am away")
+// Kept apart from the conversation engine: zero coupling to threads/receipts.
+
+import { tSync } from '@dlabsos/i18n';
+
+const tr = (key, params) => tSync(key, params, 'dchat');
 
 export function createIdentityStore({ svc, toast }) {
     const emitToast = (m) => toast?.(m);
@@ -14,8 +17,7 @@ export function createIdentityStore({ svc, toast }) {
 
     let statusUnsub = null;
 
-    // Boot: resolve identity + config. status.subscribe menjaga myId ter-update kalau daemon
-    // reconnect (endpointId bisa telat muncul saat identity() pertama gagal).
+    // Boot: resolve identity + config. status.subscribe keeps myId current when the daemon reconnects (endpointId can appear late when the first identity() fails).
     async function boot() {
         statusUnsub = svc.status.subscribe((s) => { if (s.endpointId) myId = s.endpointId; });
         myId = await svc.identity();
@@ -31,21 +33,21 @@ export function createIdentityStore({ svc, toast }) {
         try {
             await svc.setNickname(trimmed);
             nickname = trimmed;
-            emitToast({ message: 'Nickname diperbarui' });
+            emitToast({ message: tr('store.nicknameUpdated') });
         } catch (_) {
-            emitToast({ message: 'Gagal memperbarui nickname', variant: 'danger' });
+            emitToast({ message: tr('store.nicknameFailed'), variant: 'danger' });
         }
     }
     async function updateDelegateEnabled(enabled) {
         try {
             await svc.setDelegateEnabled(enabled);
             delegateEnabled = enabled;
-            emitToast({ message: enabled ? 'Proxy asisten diaktifkan' : 'Proxy asisten dimatikan' });
+            emitToast({ message: tr(enabled ? 'store.assistantProxyOn' : 'store.assistantProxyOff') });
         } catch (_) {
-            emitToast({ message: 'Gagal mengubah pengaturan proxy asisten', variant: 'danger' });
+            emitToast({ message: tr('store.assistantProxyFailed'), variant: 'danger' });
         }
     }
-    // Nonce QR trust-binding — dipanggil SettingsDialog tiap buka/refresh QR sendiri.
+    // QR trust-binding nonce; called by SettingsDialog on every open/refresh of its own QR.
     function issueQrNonce() { return svc.trust.issueQrNonce(); }
 
     return {

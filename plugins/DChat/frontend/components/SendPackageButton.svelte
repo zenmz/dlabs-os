@@ -28,8 +28,7 @@
                 slug: pilihan.slug,
             });
 
-            // Kartunya berjalan lewat jalur pesan biasa: yang menyeberang cuma pointer,
-            // rinciannya dibaca dari API di mesin masing-masing.
+            // The card travels the normal message path: only a pointer crosses, details are read from each machine's API.
             await chat.sendCard(peerEndpointId, { kind: PACKAGE_OFFER, ref: jobId });
             ctx.ui.toast($t('send.offered', { name: pilihan.name }));
         } catch (e) {

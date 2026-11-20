@@ -8,9 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Satu baris per kiriman paket, DI KEDUA SISI: pengirim memakainya sebagai
-        // pelacak, penerima sebagai catatan idempotensi (`job_id` unique menutup
-        // mailbox at-least-once tanpa tabel dedupe kedua).
+        // One row per transfer on BOTH sides: sender tracker, receiver idempotency record (unique `job_id` covers at-least-once mailbox).
         Schema::create('dchat_package_jobs', function (Blueprint $table) {
             $table->id();
             $table->string('job_id', 64)->unique();
@@ -21,8 +19,7 @@ return new class extends Migration
             $table->string('name')->nullable();
             $table->string('version')->nullable();
             $table->string('artifact_sha256', 64);
-            // Sisi pengirim: zip menunggu di disk sendiri sampai tawaran diterima —
-            // byte baru berpindah sesudah ada keputusan.
+            // Sender side: the zip waits on its own disk until the offer is accepted.
             $table->string('artifact_path')->nullable();
             $table->unsignedBigInteger('size');
             $table->string('state', 16);              // offered|accepted|sent|installing|done|failed|declined|expired

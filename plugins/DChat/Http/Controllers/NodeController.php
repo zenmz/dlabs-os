@@ -12,7 +12,7 @@ use Throwable;
 
 class NodeController extends Controller
 {
-    /** Identitas mesin ini — dibacakan supaya node lain tahu ke mana menawarkan. */
+    /** This machine's identity, so other nodes know where to send offers. */
     public function self(P2pService $p2p): JsonResponse
     {
         return response()->json([
@@ -32,10 +32,7 @@ class NodeController extends Controller
         ]);
     }
 
-    /**
-     * Nyalakan "terima tanpa tanya" untuk satu endpoint. Hanya dari mesin ini — tak ada
-     * frame mailbox mana pun yang bisa sampai ke sini.
-     */
+    /** Enable "accept without asking" for one endpoint; local machine only, never reachable from a mailbox frame. */
     public function allowAutoSender(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -58,7 +55,7 @@ class NodeController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    /** Daemon mati bukan alasan permukaan ini gagal — endpoint-diri cuma ditampilkan. */
+    /** A dead daemon must not fail this surface; the self endpoint is display-only. */
     private function selfEndpointId(P2pService $p2p): ?string
     {
         try {

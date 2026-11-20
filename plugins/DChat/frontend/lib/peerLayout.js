@@ -1,6 +1,4 @@
-// peerLayout.js — bungkus d3-force jadi satu fungsi murni: hitung posisi node sekali (bukan
-// animasi frame-by-frame) untuk graph "Peer Map". Dipisah dari PeerMap.svelte supaya gampang
-// dites lepas dari Svelte/xyflow.
+// Wraps d3-force into one pure function: computes node positions once (not frame-by-frame animation) for the "Peer Map" graph. Kept apart from PeerMap.svelte so it is testable without Svelte/xyflow.
 
 import { forceSimulation, forceManyBody, forceLink, forceCenter, forceCollide } from 'd3-force';
 
@@ -10,9 +8,9 @@ const CENTER_Y = 300;
 const NODE_SPACING = 90;
 
 /**
- * @param {{id:string}[]} nodeIds — daftar id node (mis. endpoint_id + 'self').
- * @param {{source:string, target:string}[]} edgeRefs — pasangan id yang tertaut.
- * @returns {Map<string,{x:number,y:number}>} posisi per id, siap dipetakan ke node xyflow.
+ * @param {{id:string}[]} nodeIds node ids (e.g. endpoint_id + 'self').
+ * @param {{source:string, target:string}[]} edgeRefs linked id pairs.
+ * @returns {Map<string,{x:number,y:number}>} position per id, ready to map onto xyflow nodes.
  */
 export function computeLayout(nodeIds, edgeRefs) {
     const sim = forceSimulation(nodeIds)

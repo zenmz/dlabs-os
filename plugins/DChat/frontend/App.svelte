@@ -1,8 +1,5 @@
 <script>
-    // Shell DChat: buat seam p2p (service) + focus store + hub store terdekomposisi
-    // (stores/index.js), sediakan context, wire event daemon, render Sidebar + ChatMain.
-    // Domain = stores/* (identity/contacts/presence/groups/conversations), UI-ephemeral =
-    // stores/view.svelte.js, p2p = service.js. Facade `chat` = delegasi tipis utk komponen.
+    // Shell: builds the p2p seam, focus store and hub store, provides context, wires daemon events, renders Sidebar + ChatMain.
     import { onMount, onDestroy } from 'svelte';
     import { get } from 'svelte/store';
     import { EmptyState } from '@dlabsos/ui';
@@ -88,13 +85,12 @@
         if (shareMode) return;
         teardown = engine.wireEvents();
         if (role === 'main') {
-            unsubSignal = svc.on('signal', view.onCallSignal); // signal (call) = UI, wire terpisah
-            // Window baru dibuka dari notifikasi panggilan (kernel p2pCallNotify)? Sambungkan offer
-            // yang tertunda — listener di atas belum aktif saat offer itu tiba.
+            unsubSignal = svc.on('signal', view.onCallSignal); // call signal = UI, separate wire
+            // A window opened from a call notification (kernel p2pCallNotify) must connect the pending offer;
+            // the listener above was not yet active when it arrived.
             const pendingOffer = takePendingCallOffer();
             if (pendingOffer) view.onCallSignal(pendingOffer);
-            // onActive (blur→fokus): tandai dibaca + tutup PiP. onInactive (fokus→blur): tampilkan
-            // PiP kalau call video sedang aktif (lihat view.svelte.js).
+            // onActive (blur→focus): mark read + close PiP. onInactive (focus→blur): show PiP if a video call is active.
             focus.start(
                 () => { hub.conversations.flushRead(); view.onWindowFocused(); },
                 view.onWindowBlurred,

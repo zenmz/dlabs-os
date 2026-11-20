@@ -38,7 +38,7 @@ class InstallPushedPackageJobTest extends TestCase
         parent::tearDown();
     }
 
-    /** Bungkus paket nyata, lalu arahkan `blobPath()` ke berkas itu. */
+    /** Package a real package, then point `blobPath()` at that file. */
     private function stageArtifact(string $packageDir): PackageJob
     {
         $this->zipPath = tempnam(sys_get_temp_dir(), 'dchat-uji-').'.zip';
@@ -63,11 +63,8 @@ class InstallPushedPackageJobTest extends TestCase
         ]);
     }
 
-    /**
-     * Paket bawaan OS tak boleh ditimpa lewat kiriman antar-node: DChat sendiri
-     * gerbangnya, jadi menerima timpaan berarti menyerahkan gerbangnya sendiri.
-     */
-    public function test_paket_protected_ditolak_dan_job_ditandai_gagal(): void
+    /** OS built-in packages must not be overwritten via node-to-node transfer. */
+    public function test_protected_package_is_rejected_and_job_marked_failed(): void
     {
         $job = $this->stageArtifact('plugins/DSystem');
 
@@ -82,16 +79,12 @@ class InstallPushedPackageJobTest extends TestCase
         $this->assertSame('failed', $job->state);
         $this->assertSame(__('dchat::errors.protected_package'), (string) $job->reason);
 
-        // Tetap terpasang & tak tersentuh.
+        // Still installed and untouched.
         $this->assertFileExists(base_path('plugins/DSystem/manifest.json'));
     }
 
-    /**
-     * Flag `protected` di dalam zip dikuasai pengirim. Yang menentukan harus manifest
-     * yang SUDAH terpasang di mesin ini, kalau tidak kiriman ber-slug `dchat` tanpa
-     * flag itu menimpa DChat.
-     */
-    public function test_kiriman_yang_menyamar_jadi_paket_protected_ditolak(): void
+    /** The zip's `protected` flag is sender-controlled; the installed manifest decides. */
+    public function test_transfer_disguised_as_protected_package_is_rejected(): void
     {
         $this->zipPath = tempnam(sys_get_temp_dir(), 'dchat-samar-').'.zip';
 
@@ -130,7 +123,7 @@ class InstallPushedPackageJobTest extends TestCase
         @unlink($dir.'/'.$sha);
     }
 
-    public function test_sha256_yang_tak_cocok_menggagalkan_sebelum_zip_dibuka(): void
+    public function test_sha256_mismatch_fails_before_zip_is_opened(): void
     {
         $job = $this->stageArtifact('plugins/DSystem');
 
@@ -150,7 +143,7 @@ class InstallPushedPackageJobTest extends TestCase
         @unlink(config('p2p.blob_dir').'/'.$palsu);
     }
 
-    public function test_job_yang_sudah_tuntas_tidak_dikerjakan_ulang(): void
+    public function test_finished_job_is_not_run_again(): void
     {
         $job = $this->stageArtifact('plugins/DSystem');
         $job->forceFill(['state' => 'done'])->save();

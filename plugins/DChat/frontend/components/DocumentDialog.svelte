@@ -1,6 +1,5 @@
 <script>
-    // DocumentDialog — popup preview dokumen di percakapan (PDF, Word, spreadsheet, teks).
-    // Dirender via ctx.ui.dialog({ chrome:false }); tombol unduh tetap tersedia.
+    // Document preview popup in a conversation (PDF, Word, spreadsheet, text). Rendered via ctx.ui.dialog({ chrome:false }); download stays available.
     import { onDestroy } from 'svelte';
     import { Alert, DocumentPreview, Icon, Spinner } from '@dlabsos/ui';
     import { fmtSize } from '../lib/media.js';

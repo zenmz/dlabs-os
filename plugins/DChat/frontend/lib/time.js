@@ -1,11 +1,9 @@
-// Helper waktu manusiawi untuk DChat (id-ID). Semua via Intl, zona lokal.
+// Human-friendly time helpers for DChat; `t` and `locale` are passed in by the caller, all dates via Intl in the local timezone.
 
-const HARI = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-
-/** Jam:menit, mis. "19:56". */
-export function fmtTime(ts) {
+/** Hour:minute, e.g. "19:56". */
+export function fmtTime(ts, locale) {
     try {
-        return new Date(ts).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+        return new Date(ts).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
     } catch (_) {
         return '';
     }
@@ -17,23 +15,23 @@ function startOfDay(d) {
     return x;
 }
 
-/** Beda hari kalender antara ts dan sekarang (0 = hari ini, 1 = kemarin, …). */
+/** Calendar-day difference between ts and now (0 = today, 1 = yesterday, …). */
 function dayDiff(ts, now = Date.now()) {
     return Math.round((startOfDay(now) - startOfDay(ts)) / 86400000);
 }
 
-/** True kalau dua ts di hari kalender yang sama. */
+/** True when two timestamps fall on the same calendar day. */
 export function sameDay(a, b) {
     return startOfDay(a).getTime() === startOfDay(b).getTime();
 }
 
-/** Label pemisah hari di thread: "Hari ini" / "Kemarin" / "Senin, 12 Jul". */
-export function fmtDayLabel(ts) {
+/** Day separator label in the thread: "Today" / "Yesterday" / "Monday, Jul 12". */
+export function fmtDayLabel(ts, t, locale) {
     const d = dayDiff(ts);
-    if (d <= 0) return 'Hari ini';
-    if (d === 1) return 'Kemarin';
+    if (d <= 0) return t('time.today');
+    if (d === 1) return t('time.yesterday');
     try {
-        return new Date(ts).toLocaleDateString('id-ID', {
+        return new Date(ts).toLocaleDateString(locale, {
             weekday: 'long', day: 'numeric', month: 'short',
             ...(dayDiff(ts) > 365 ? { year: 'numeric' } : {}),
         });
@@ -42,15 +40,15 @@ export function fmtDayLabel(ts) {
     }
 }
 
-/** Waktu relatif ringkas untuk daftar percakapan: "19:56" / "kemarin" / "Sen" / "12 Jul". */
-export function fmtRelative(ts) {
+/** Compact relative time for the conversation list: "19:56" / "yesterday" / "Mon" / "Jul 12". */
+export function fmtRelative(ts, t, locale) {
     if (!ts) return '';
     const d = dayDiff(ts);
-    if (d <= 0) return fmtTime(ts);
-    if (d === 1) return 'kemarin';
-    if (d < 7) return HARI[new Date(ts).getDay()].slice(0, 3);
+    if (d <= 0) return fmtTime(ts, locale);
+    if (d === 1) return t('time.yesterdayShort');
+    if (d < 7) return new Date(ts).toLocaleDateString(locale, { weekday: 'short' });
     try {
-        return new Date(ts).toLocaleDateString('id-ID', {
+        return new Date(ts).toLocaleDateString(locale, {
             day: 'numeric', month: 'short',
             ...(d > 365 ? { year: 'numeric' } : {}),
         });
@@ -59,14 +57,14 @@ export function fmtRelative(ts) {
     }
 }
 
-/** "terakhir dilihat" untuk presence offline. */
-export function fmtLastSeen(ts) {
-    if (!ts) return 'offline';
+/** Last-seen label for offline presence. */
+export function fmtLastSeen(ts, t, locale) {
+    if (!ts) return t('time.offline');
     const mins = Math.floor((Date.now() - ts) / 60000);
-    if (mins < 1) return 'terakhir dilihat baru saja';
-    if (mins < 60) return `terakhir dilihat ${mins} mnt lalu`;
+    if (mins < 1) return t('time.lastSeenNow');
+    if (mins < 60) return t('time.lastSeenMin', { n: mins });
     const d = dayDiff(ts);
-    if (d <= 0) return `terakhir dilihat ${fmtTime(ts)}`;
-    if (d === 1) return 'terakhir dilihat kemarin';
-    return `terakhir dilihat ${fmtRelative(ts)}`;
+    if (d <= 0) return t('time.lastSeenAt', { when: fmtTime(ts, locale) });
+    if (d === 1) return t('time.lastSeenAt', { when: t('time.yesterdayShort') });
+    return t('time.lastSeenAt', { when: fmtRelative(ts, t, locale) });
 }

@@ -1,12 +1,13 @@
-// stores/presence.svelte.js — konektivitas & auto-connect (runes). Mirror store kernel
-// (svc.connectedPeers / svc.pinnedLinks) + preferensi pin lokal daemon.
-//   onlinePeers        : Set<endpoint_id> gossip-neighbor aktif (connected)
-//   pinLinks           : Map<endpoint_id,{connected,path}> status keep-alive auto-connect
-//   onlinePeersByTopic : Map<topic, Set<endpoint_id>> reachability topic-spesifik
-//   autoConnectIds     : Set<endpoint_id> ditandai auto-connect (pin) — preferensi LOKAL daemon
-// CATATAN: "auto-connect pin" (keep-alive kernel, dipertahankan) BEDA dari "favorit" legacy
-// (flag urutan percakapan lokal, DIBUANG di v2).
-// deps: { svc, toast, hub } — hub.identity.myId dipakai guard self-pin.
+// Connectivity and auto-connect (runes). Mirrors the kernel stores (svc.connectedPeers / svc.pinnedLinks) + the daemon's local pin preference.
+//   onlinePeers        : Set<endpoint_id> active gossip neighbors (connected)
+//   pinLinks           : Map<endpoint_id,{connected,path}> auto-connect keep-alive status
+//   onlinePeersByTopic : Map<topic, Set<endpoint_id>> topic-specific reachability
+//   autoConnectIds     : Set<endpoint_id> marked auto-connect (pin), a LOCAL daemon preference
+// "auto-connect pin" (kernel keep-alive) is distinct from the legacy "favorite" (local conversation-order flag, removed in v2).
+
+import { tSync } from '@dlabsos/i18n';
+
+const tr = (key, params) => tSync(key, params, 'dchat');
 
 export function createPresenceStore({ svc, toast, hub }) {
     const emitToast = (m) => toast?.(m);
@@ -29,7 +30,7 @@ export function createPresenceStore({ svc, toast, hub }) {
         if (pinLinksUnsub) pinLinksUnsub();
     }
 
-    // Event 'presence' topic-spesifik → update reachability per-topic (dipakai status pesan grup).
+    // Topic-specific 'presence' event → per-topic reachability (used for group message status).
     function onPresence(evt) {
         if (evt.topic) {
             const perTopic = new Set(onlinePeersByTopic.get(evt.topic) || []);
@@ -39,32 +40,25 @@ export function createPresenceStore({ svc, toast, hub }) {
             onlinePeersByTopic = next;
         }
     }
-    // Reachability topic-spesifik — fallback ke onlinePeers flat kalau topic ini belum pernah
-    // muncul di event 'presence' sama sekali (mis. baru boot).
+    // Topic-specific reachability; falls back to flat onlinePeers when this topic has never appeared in a 'presence' event (e.g. just booted).
     function isPeerConnectedInTopic(topic, peer) {
         const perTopic = onlinePeersByTopic.get(topic);
         return perTopic ? perTopic.has(peer) : onlinePeers.has(peer);
     }
 
-    // Prasyarat KIRIM, bukan prasyarat koneksi: daemon menolak `send_mailbox` ke penerima
-    // yang `enc_pubkey`-nya belum ada di direktori (mailbox.rs — ECDH butuh kunci lawan).
-    // Selama itu belum ter-sync, pesan pasti tertahan APA PUN kata angka presence.
+    // A SEND precondition, not a connection one: the daemon rejects `send_mailbox` to a recipient whose `enc_pubkey` is not in the directory yet (mailbox.rs: ECDH needs the peer key), so the message is held no matter what presence says.
     function hasSendKey(id) {
         const c = hub.contacts?.contacts?.find((x) => x.endpoint_id === id);
-        // Kontak belum ada di direktori sama sekali (placeholder pesan-masuk) → jangan
-        // menuduh; hanya entri direktori nyata tanpa enc_pubkey yang dinyatakan belum siap.
+        // Contact absent from the directory (incoming-message placeholder) → do not accuse; only real directory entries without enc_pubkey count as not ready.
         return !c || !!c.enc_pubkey;
     }
 
-    // Status kontak utk UI — dibaca reaktif di template. Urutan sengaja: prasyarat kirim
-    // diperiksa DULUAN, karena "tersambung tapi tak bisa kirim" adalah keadaan yang paling
-    // sering bikin user salah paham (pesan diam di 'queued' sementara header bilang aman).
-    //  'no_key'    → identitas kunci peer belum sinkron → KIRIM MUSTAHIL, seberapa pun "online"
-    //  'auto_live' → auto-connect & koneksi keep-alive HIDUP (bukti pong nyata)
-    //  'connected' → terlihat sbg gossip-neighbor (TURUNAN NeighborUp/Down — bisa basi/bohong
-    //                dua arah, jadi klaimnya sengaja lebih lemah dari auto_live)
-    //  'auto_idle' → ditandai auto-connect tapi koneksi belum hidup ("menyambung…")
-    //  'offline'   → tak ada sinyal koneksi
+    // Contact status for the UI, read reactively in the template. The send precondition is checked FIRST because "connected but cannot send" confuses users most (message sits 'queued' while the header says all is well).
+    // 'no_key'    → peer key identity not synced → SENDING IS IMPOSSIBLE however "online"
+    // 'auto_live' → auto-connect and the keep-alive connection is ALIVE (real pong proof)
+    // 'connected' → seen as gossip neighbor (derived from NeighborUp/Down, can be stale either way, so a weaker claim than auto_live)
+    // 'auto_idle' → marked auto-connect but the connection is not alive yet ("connecting…")
+    // 'offline'   → no connection signal
     function contactStatus(id) {
         if (!hasSendKey(id)) return 'no_key';
         if (pinLinks.get(id)?.connected) return 'auto_live';
@@ -77,21 +71,20 @@ export function createPresenceStore({ svc, toast, hub }) {
         try {
             const { pinned } = await svc.pins.list();
             autoConnectIds = new Set(pinned);
-        } catch (_) { /* daemon belum siap — dicoba lagi lain kesempatan */ }
+        } catch (_) { /* daemon not ready, retried later */ }
     }
     function isAutoConnected(id) { return autoConnectIds.has(id); }
-    // "Sidebar = auto-connect": tahan koneksi kontak known hidup (daemon spawn_pin_keepalive).
-    // Best-effort & idempoten — skip kalau sudah pinned.
+    // "Sidebar = auto-connect": keep known contacts' connections alive (daemon spawn_pin_keepalive). Best-effort and idempotent; skipped when already pinned.
     async function pinContact(id) {
         if (!id || id === myId() || autoConnectIds.has(id)) return;
-        try { await svc.pins.set(id, true); await refreshPins(); } catch (_) { /* daemon belum siap */ }
+        try { await svc.pins.set(id, true); await refreshPins(); } catch (_) { /* daemon not ready */ }
     }
-    // Rekonsiliasi boot: pin semua kontak known yang belum ter-pin. Background.
+    // Boot reconciliation: pin every known contact not yet pinned.
     async function ensureKnownPinned(knownIds) {
         await refreshPins();
         for (const id of knownIds) {
             if (id && id !== myId() && !autoConnectIds.has(id)) {
-                try { await svc.pins.set(id, true); } catch (_) { /* lanjut sisanya */ }
+                try { await svc.pins.set(id, true); } catch (_) { /* continue with the rest */ }
             }
         }
         await refreshPins();
@@ -101,11 +94,11 @@ export function createPresenceStore({ svc, toast, hub }) {
             await svc.pins.set(id, !isAutoConnected(id));
             await refreshPins();
         } catch (_) {
-            emitToast({ message: 'Gagal mengubah auto-connect', variant: 'danger' });
+            emitToast({ message: tr('store.autoConnectFailed'), variant: 'danger' });
         }
     }
     async function unpin(id) {
-        try { await svc.pins.set(id, false); await refreshPins(); } catch (_) { /* jgn biarkan nyangkut */ }
+        try { await svc.pins.set(id, false); await refreshPins(); } catch (_) { /* do not leave it stuck */ }
     }
 
     return {

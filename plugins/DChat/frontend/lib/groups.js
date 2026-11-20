@@ -1,24 +1,18 @@
-// Penyimpanan grup lokal (per identitas). Grup = percakapan banyak-anggota di satu topic
-// gossip acak. UI-first: daftar grup di localStorage; daemon hanya perlu join(topic, members)
-// + send(topic). Undang lintas-perangkat dikirim sbg pesan 1:1 ber-sentinel dchat:invite.
-// Format keyHex/topic WAJIB dipertahankan (kontrak wire `dchat` — dipakai peer lain).
+// Local group storage (per identity). A group is a multi-member conversation on one random gossip topic; the group list lives in localStorage and the daemon only needs join(topic, members) + send(topic). Cross-device invites are 1:1 messages with the dchat:invite sentinel.
+// The keyHex/topic formats are part of the `dchat` wire contract shared with other peers; do not change them.
 
 function key(myId) {
     return `dchatv2.groups.${myId || 'anon'}`;
 }
 
-/** Topic grup = 32 byte acak hex (unik, tak bisa ditebak dari anggota). */
+/** Group topic = 32 random bytes hex (unique, not guessable from members). */
 export function genGroupTopic() {
     const b = new Uint8Array(32);
     crypto.getRandomValues(b);
     return [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
 
-/**
- * Kunci enkripsi grup = 32 byte acak hex (simetris). Berbeda dari topic: topic itu ID gossip
- * publik, keyHex itu RAHASIA yang cuma disebar ke anggota lewat undangan (pesan 1:1 terenkripsi
- * ECDH). Daemon pakai keyHex ini di setKey({keyHex}) → enkripsi value-level pesan grup.
- */
+/** Group encryption key = 32 random bytes hex (symmetric). Unlike the topic (a public gossip id), keyHex is SECRET and only reaches members via the invite (ECDH-encrypted 1:1 message). */
 export function genGroupKey() {
     const b = new Uint8Array(32);
     crypto.getRandomValues(b);
@@ -39,23 +33,13 @@ export function saveGroups(myId, groups) {
     try {
         localStorage.setItem(key(myId), JSON.stringify(groups));
     } catch (_) {
-        /* storage penuh / diblokir — abaikan, grup tetap ada di memori sesi ini */
+        /* storage full or blocked: ignore, the group stays in memory for this session */
     }
 }
 
 const HEX32 = /^[0-9a-f]{64}$/;
 
-/**
- * Riwayat kunci grup, TERBARU DI DEPAN: `[{hex, epoch}]`.
- *
- * Kenapa riwayat dan bukan satu kunci: mengeluarkan anggota berarti merotasi kunci, sementara
- * doc CRDT grup menyimpan pesan lama apa adanya — selamanya terenkripsi dengan kunci saat itu.
- * Tanpa menyimpan kunci lama, satu kali mengeluarkan orang membuat seluruh percakapan
- * sebelumnya tak terbaca oleh semua yang tersisa.
- *
- * Grup lama (cuma punya `keyHex`) dinormalkan ke epoch 0 — tak ada migrasi yang perlu ditulis
- * ke disk, cukup dibaca begini di mana-mana.
- */
+/** Group key history, NEWEST FIRST: `[{hex, epoch}]`. A history rather than one key because removing a member rotates the key while the CRDT doc keeps old messages encrypted under the key of the time; without old keys one removal makes all earlier conversation unreadable. Legacy groups (only `keyHex`) normalize to epoch 0, so no on-disk migration is needed. */
 export function groupKeys(g) {
     const out = [];
     const seen = new Set();
@@ -71,20 +55,15 @@ export function groupKeys(g) {
     return out.sort((a, b) => b.epoch - a.epoch);
 }
 
-/** Epoch kunci yang sedang berlaku (0 untuk grup lama yang belum pernah dirotasi). */
+/** Current key epoch (0 for legacy groups never rotated). */
 export function currentEpoch(g) {
     return groupKeys(g)[0]?.epoch ?? 0;
 }
 
-/**
- * Berapa kunci lama yang ikut disimpan. WAJIB sama dengan `MAX_TOPIC_KEYS` di
- * `daemons/p2p/src/state.rs` — kernel memegang kunci di memori dan memotong kelebihannya, jadi
- * kunci yang disimpan di sini melebihi batas kernel tak akan pernah bisa membuka apa pun
- * (tersimpan di localStorage, hilang diam-diam saat dipakai).
- */
+/** How many old keys are kept; MUST equal `MAX_TOPIC_KEYS` in `daemons/p2p/src/state.rs` — the kernel truncates extras, so keys beyond its limit could never open anything. */
 const MAX_KEYS = 64;
 
-/** Tulis balik riwayat kunci ke bentuk tersimpan; `keyHex`/`epoch` = cermin kunci terbaru. */
+/** Write the key history back to its stored shape; `keyHex`/`epoch` mirror the newest key. */
 function setKeys(g, keys) {
     const sorted = [...keys].sort((a, b) => b.epoch - a.epoch).slice(0, MAX_KEYS);
     g.keys = sorted;
@@ -92,11 +71,11 @@ function setKeys(g, keys) {
     g.epoch = sorted[0]?.epoch ?? 0;
 }
 
-export function addGroup(myId, { title, members }) {
+export function addGroup(myId, { title, members, t }) {
     const groups = loadGroups(myId);
     const g = {
         id: 'g-' + genGroupTopic().slice(0, 12),
-        title: title.trim() || 'Grup tanpa nama',
+        title: title.trim() || t?.('group.untitled') || '',
         members: members.filter(Boolean),
         topic: genGroupTopic(),
         keyHex: genGroupKey(),
@@ -108,13 +87,9 @@ export function addGroup(myId, { title, members }) {
     return g;
 }
 
-/**
- * Buang satu anggota LALU rotasi kunci — dua hal ini sengaja satu operasi. Memisahkannya
- * membuka jendela di mana anggota sudah "keluar" di layar tapi kunci yang ia pegang masih
- * membuka pesan berikutnya, dan jendela itu tak punya batas waktu yang jelas.
- *
- * Mengembalikan `{ group, keyHex, epoch, remaining }` (null kalau grup/anggota tak ada) —
- * pemanggil yang mengirimkan kunci baru ke `remaining`.
+/*
+ * Remove a member THEN rotate the key, deliberately one operation: separating them opens a window where the member is gone on screen but their key still opens later messages.
+ * Returns `{ group, keyHex, epoch, remaining }` (null when group/member is missing); the caller sends the new key to `remaining`.
  */
 export function removeMemberAndRotate(myId, topic, memberId) {
     const groups = loadGroups(myId);
@@ -130,14 +105,7 @@ export function removeMemberAndRotate(myId, topic, memberId) {
     return { group: g, keyHex: hex, epoch, remaining: [...g.members] };
 }
 
-/**
- * Terima kunci grup dari peer (rotasi). Diterima HANYA kalau epoch-nya lebih tinggi dari yang
- * dipegang — kunci lama yang datang telat (mailbox menyusul, undangan lama dibuka ulang) tak
- * boleh menurunkan grup ke epoch sebelumnya dan membuat pesan terbaru tak terbaca.
- *
- * Verifikasi bahwa PENGIRIMNYA memang anggota grup dilakukan pemanggil (store), karena di sini
- * tak ada akses ke identitas pengirim pesan.
- */
+/** Accept a group key from a peer (rotation) ONLY when its epoch is higher than the held one, so a late old key (catching-up mailbox, reopened old invite) cannot downgrade the group and make new messages unreadable. Verifying that the SENDER is a group member is the caller's (store) job: no sender identity here. */
 export function mergeGroupKey(myId, { topic, keyHex, epoch }) {
     if (!HEX32.test(topic || '') || !HEX32.test(keyHex || '')) return null;
     const ep = Number.isFinite(epoch) ? epoch : null;
@@ -159,16 +127,11 @@ export function removeGroup(myId, id) {
     return groups;
 }
 
-/**
- * Simpan/segarkan grup dari UNDANGAN (topic dari pengundang, bukan acak) — dedup by topic.
- * `members` = daftar peserta LAIN (tanpa diri sendiri). Idempoten (undangan bisa datang ulang).
- */
-export function upsertGroupByTopic(myId, { title, members, topic, keyHex, keys }) {
+/** Save/refresh a group from an INVITE (topic from the inviter, not random); dedup by topic. `members` = the OTHER participants (without self). Idempotent: invites can arrive again. */
+export function upsertGroupByTopic(myId, { title, members, topic, keyHex, keys, t }) {
     if (!HEX32.test(topic || '')) return null;
     const validKey = HEX32.test(keyHex || '') ? keyHex : null;
-    // Undangan versi baru membawa SELURUH riwayat kunci supaya penerima bisa membaca percakapan
-    // sebelum ia bergabung. Undangan dari peer lama cuma membawa `keyHex` — itu tetap sah,
-    // diperlakukan sebagai epoch 0.
+    // A new-version invite carries the WHOLE key history so the receiver can read the conversation from before joining; an old-peer invite carries only `keyHex`, still valid, treated as epoch 0.
     const fromInvite = groupKeys({ keys, keyHex: validKey });
     const groups = loadGroups(myId);
     const clean = (members || []).filter(Boolean);
@@ -176,10 +139,7 @@ export function upsertGroupByTopic(myId, { title, members, topic, keyHex, keys }
     if (existing) {
         if (title && title.trim()) existing.title = title.trim();
         existing.members = Array.from(new Set([...(existing.members || []), ...clean]));
-        // Gabungkan kunci yang belum dikenal. Dulu di sini `if (validKey && !existing.keyHex)` —
-        // kunci baru DIABAIKAN diam-diam kalau grup sudah punya satu, jadi rotasi apa pun tak
-        // akan pernah sampai ke penerima. Sekarang riwayat digabung dan epoch tertinggi yang
-        // menang; kunci lama tetap disimpan supaya pesan lama tak jadi sampah di layar.
+        // Merge unknown keys; the highest epoch wins and old keys stay so old messages do not turn into garbage.
         const gabungan = groupKeys(existing);
         for (const k of fromInvite) {
             if (!gabungan.some((x) => x.hex === k.hex)) gabungan.push(k);
@@ -190,7 +150,7 @@ export function upsertGroupByTopic(myId, { title, members, topic, keyHex, keys }
     }
     const g = {
         id: 'g-' + topic.slice(0, 12),
-        title: (title || '').trim() || 'Grup tanpa nama',
+        title: (title || '').trim() || t?.('group.untitled') || '',
         members: clean,
         topic,
         keyHex: validKey || undefined,

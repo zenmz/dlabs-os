@@ -1,9 +1,9 @@
-// Unit test lib/media.js — deteksi voice/gambar/video + format ukuran + emoji-jumbo.
+// Unit test for lib/media.js: voice/image/video detection, size format, emoji-jumbo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseVoiceName, mediaKind, docPreviewKind, fmtSize, isEmojiOnly, recordSupportReason } from '../media.js';
 
-test('docPreviewKind: dokumen yang bisa di-preview', () => {
+test('docPreviewKind: previewable documents', () => {
     assert.equal(docPreviewKind('Laporan.PDF'), 'pdf');
     assert.equal(docPreviewKind('surat.docx'), 'docx');
     assert.equal(docPreviewKind('rekap.xlsx'), 'spreadsheet');
@@ -11,7 +11,7 @@ test('docPreviewKind: dokumen yang bisa di-preview', () => {
     assert.equal(docPreviewKind('catatan.txt'), 'text');
 });
 
-test('docPreviewKind: format lain tetap unduh', () => {
+test('docPreviewKind: other formats still download', () => {
     assert.equal(docPreviewKind('slide.pptx'), null);
     assert.equal(docPreviewKind('arsip.zip'), null);
     assert.equal(docPreviewKind('halaman.html'), null);
@@ -19,17 +19,17 @@ test('docPreviewKind: format lain tetap unduh', () => {
     assert.equal(docPreviewKind(''), null);
 });
 
-test('parseVoiceName: nama voice DChat → {voice, durationMs}', () => {
+test('parseVoiceName: DChat voice name → {voice, durationMs}', () => {
     assert.deepEqual(parseVoiceName('dchat-voice-4200.webm'), { voice: true, durationMs: 4200 });
     assert.deepEqual(parseVoiceName('foto.png'), { voice: false, durationMs: 0 });
 });
 
-test('mediaKind: image dari ekstensi & mime', () => {
+test('mediaKind: image from extension & mime', () => {
     assert.equal(mediaKind('a.png'), 'image');
     assert.equal(mediaKind('a.unknown', 'image/webp'), 'image');
 });
 
-test('mediaKind: video dari ekstensi & mime', () => {
+test('mediaKind: video from extension & mime', () => {
     assert.equal(mediaKind('a.mp4'), 'video');
     assert.equal(mediaKind('a.bin', 'video/mp4'), 'video');
 });
@@ -45,7 +45,7 @@ test('fmtSize: B/KB/MB', () => {
     assert.equal(fmtSize(null), '');
 });
 
-test('isEmojiOnly: emoji murni vs teks', () => {
+test('isEmojiOnly: pure emoji vs text', () => {
     assert.equal(isEmojiOnly('😀'), true);
     assert.equal(isEmojiOnly('😀👍'), true);
     assert.equal(isEmojiOnly('halo'), false);
@@ -53,7 +53,7 @@ test('isEmojiOnly: emoji murni vs teks', () => {
     assert.equal(isEmojiOnly(''), false);
 });
 
-/** Pasang window/navigator palsu; kembalikan fungsi pemulih. */
+/** Install a fake window/navigator; return the restore function. */
 function pasangLingkungan(win, nav) {
     const dW = Object.getOwnPropertyDescriptor(globalThis, 'window');
     const dN = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -65,24 +65,19 @@ function pasangLingkungan(win, nav) {
     };
 }
 
-// recordSupportReason — dipisah dari callSupportReason karena tombol mic TIDAK digerbang
-// seperti tombol call. Kalau konteks tak aman malah menghasilkan pesan "Akses mikrofon
-// diblokir — izinkan di pengaturan browser", itu diagnosis salah yang mengirim user mencari
-// izin yang tak pernah ditolak siapa pun. Uji ini menjaga alasannya menunjuk sebab yang benar.
-test('recordSupportReason: konteks tak aman → alasan menyebut https/localhost, bukan izin', () => {
-    // `globalThis.navigator` di Node 22 punya getter saja — assign biasa melempar TypeError.
+// recordSupportReason is separate from callSupportReason because the mic button is NOT gated like the call
+// button; blaming browser permission in an insecure context sends users hunting for a denial nobody made.
+test('recordSupportReason: insecure context → secure-context reason, not a permission one', () => {
+    // `globalThis.navigator` in Node 22 is getter-only; plain assignment throws TypeError.
     const asal = pasangLingkungan({ isSecureContext: false }, {});
     try {
-        const r = recordSupportReason();
-        assert.match(r, /koneksi aman/);
-        assert.match(r, /https:\/\/|localhost/);
-        assert.equal(/diblokir|izin/i.test(r), false, 'jangan menuduh izin browser');
+        assert.equal(recordSupportReason((k) => k), 'media.recordInsecure');
     } finally { asal(); }
 });
 
-test('recordSupportReason: konteks aman + getUserMedia ada → tak ada alasan', () => {
+test('recordSupportReason: secure context + getUserMedia present → no reason', () => {
     const asal = pasangLingkungan({ isSecureContext: true }, { mediaDevices: { getUserMedia() {}, getDisplayMedia() {} } });
     try {
-        assert.equal(recordSupportReason(), '');
+        assert.equal(recordSupportReason((k) => k), '');
     } finally { asal(); }
 });

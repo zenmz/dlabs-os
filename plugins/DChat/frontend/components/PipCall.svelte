@@ -1,8 +1,9 @@
 <script>
-    // Konten PiP video call (dilempar ke ctx.ui.pip.show — chrome/posisi/drag milik PipHost
-    // kernel). Video jalan dari MediaStream yang sama dgn CallPanel. Tombol hang-up di sini
-    // BENERAN mengakhiri call. Video di-mute SENGAJA (audio tetap dari CallPanel yang mounted).
+    // PiP video call content (passed to ctx.ui.pip.show; chrome/position/drag belong to the kernel PipHost). Video plays the same MediaStream as CallPanel.
+    // The hang-up button really ends the call. Video is muted ON PURPOSE (audio stays with the mounted CallPanel).
     import { Icon } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     export let stream = null;
     export let peerName = '';
@@ -22,7 +23,7 @@
     {/if}
     <div class="dcv-pip-meta">
         <span class="dcv-pip-name">{peerName}</span>
-        <button class="dcv-pip-hangup" type="button" title="Tutup panggilan" aria-label="Tutup panggilan" on:click={onHangup}>
+        <button class="dcv-pip-hangup" type="button" title={$t('ui.pip.hangup')} aria-label={$t('ui.pip.hangup')} on:click={onHangup}>
             <Icon name="phone-off" size={14} />
         </button>
     </div>
@@ -30,7 +31,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* Panggung media = warna tetap gelap (bukan theme-aware) — video overlay, disengaja. */
+        /* Fixed dark stage (not theme-aware): video overlay. */
         .dcv-pip { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #000; }
         .dcv-pip video { width: 100%; height: 100%; object-fit: cover; display: block; }
         .dcv-pip-voice { width: 100%; height: 100%; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, #1a1a1a, #000); }

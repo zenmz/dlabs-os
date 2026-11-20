@@ -4,12 +4,7 @@ namespace App\Plugins\DChat\Support;
 
 use App\Support\ProtectedPackage;
 
-/**
- * Paket terpasang di mesin ini, apa adanya dari manifest di filesystem.
- *
- * Manifest di-scan sendiri alih-alih meminjam `DSystemInventory`: paket sengaja tak
- * saling meng-import supaya tetap bisa di-pack/uninstall sendiri-sendiri.
- */
+/** Packages installed on this machine, read from filesystem manifests (not `DSystemInventory`, so packages stay independently pack/uninstallable). */
 final class PackageCatalog
 {
     /** @return array<int, array{type: string, slug: string, name: string, version: ?string, dir: string, protected: bool, has_daemon: bool}> */

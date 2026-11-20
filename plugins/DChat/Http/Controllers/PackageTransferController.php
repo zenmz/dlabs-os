@@ -25,14 +25,13 @@ class PackageTransferController extends Controller
                 'version' => $item['version'],
                 'has_daemon' => $item['has_daemon'],
                 'has_frontend' => is_dir($item['dir'].'/frontend'),
-                // Paket bawaan OS tak bisa dikirim: penerima menolaknya, jadi
-                // menawarkannya di UI cuma menjanjikan yang pasti gagal.
+                // Built-in OS packages are rejected by the receiver, so offering them would promise a certain failure.
                 'sendable' => ! $item['protected'],
             ], $catalog->all()),
         ]);
     }
 
-    /** Tawarkan paket — belum mengirim byte apa pun. */
+    /** Offer a package; sends no bytes yet. */
     public function offer(Request $request, PackagePush $push): JsonResponse
     {
         $data = $request->validate([
@@ -52,7 +51,7 @@ class PackageTransferController extends Controller
         return response()->json(['ok' => true, 'job_id' => $job->job_id]);
     }
 
-    /** Satu kiriman — sumber isi kartu di percakapan. */
+    /** One transfer: the source of the card content in the conversation. */
     public function job(string $jobId, PackageCatalog $catalog, PackageOffer $offers): JsonResponse
     {
         $offers->expireStale();
@@ -112,9 +111,7 @@ class PackageTransferController extends Controller
     }
 
     /**
-     * Yang ditampilkan kartu. `installed` disertakan karena menimpa paket terpasang
-     * adalah operasi yang berbeda dari memasang paket baru — tanpa angkanya, keduanya
-     * terlihat sama persis di layar.
+     * `installed` is included because overwriting differs from a fresh install.
      *
      * @return array<string, mixed>
      */

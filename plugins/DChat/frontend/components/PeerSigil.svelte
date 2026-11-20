@@ -1,31 +1,30 @@
 <script>
-    // PeerSigil — sidik identitas MESH GENERATIF dari endpoint_id. Deterministik: id yang sama
-    // selalu menghasilkan glyph yang sama → berfungsi sebagai fingerprint kunci visual (mirip
-    // SSH randomart / Signal safety number): kalau kunci di-spoof, sigil-nya kelihatan beda.
-    // Hue dibatasi ke ARC AURORA (biru DLabs · lembayung ungu · oranye Repsol) supaya kohesif —
-    // tak ada hijau/pink liar. Murni presentational: tanpa state, tanpa p2p. Pengganti Avatar.
+    // Generative MESH identity sigil from endpoint_id. Deterministic: same id → same glyph, acting as a visual key fingerprint
+    // (like SSH randomart / Signal safety number). Hues are limited to the AURORA arc. Purely presentational: no state, no p2p.
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
+
     export let id = '';
     export let size = 40;
     export let variant = 'peer'; // 'peer' | 'self' | 'group'
 
     // Anchor hue aurora.
-    const AURORA = [202, 262, 24]; // biru · ungu · oranye
+    const AURORA = [202, 262, 24]; // blue · violet · orange
 
-    // FNV-1a → seed 32-bit stabil dari string.
+    // FNV-1a → stable 32-bit seed from a string.
     function seedOf(str) {
         let h = 2166136261 >>> 0;
         const s = str || 'anon';
         for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
         return h >>> 0;
     }
-    // PRNG xorshift32 dari seed (deterministik).
+    // xorshift32 PRNG from the seed (deterministic).
     function rng(seed) {
         let x = seed || 0x9e3779b9;
         return () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; };
     }
 
-    // uid gradient stabil per (id,variant,size) — cukup membedakan <defs> antar sigil berbeda;
-    // dua sigil identik yang berbagi uid tak masalah (stops-nya sama persis, deterministik).
+    // Stable gradient uid per (id,variant,size); identical sigils sharing a uid is fine (same stops).
     const uid = 'sg' + seedOf(id + ':' + variant + ':' + size).toString(36);
 
     $: model = build(id, variant);
@@ -37,7 +36,7 @@
         const hueB = (AURORA[(seed >> 3) % AURORA.length] + (r() * 20 - 10) + 360) % 360;
 
         if (v === 'group') {
-            // Grup = tiga hub tri-warna aurora dalam formasi segitiga + link (bukan satu identitas).
+            // Group = three aurora tri-color hubs in a triangle + links (not a single identity).
             const rot = r() * Math.PI * 2;
             const hubs = [0, 1, 2].map((i) => {
                 const ang = rot + (i / 3) * Math.PI * 2;
@@ -51,7 +50,7 @@
             return { hueA, hueB, group: true, hubs, links, nodes: [] };
         }
 
-        const n = 3 + Math.floor(r() * 3); // 3..5 node luar
+        const n = 3 + Math.floor(r() * 3); // 3..5 outer nodes
         const base = r() * Math.PI * 2;
         const nodes = [];
         for (let i = 0; i < n; i++) {
@@ -75,7 +74,7 @@
     width={size}
     height={size}
     role="img"
-    aria-label={variant === 'self' ? 'Sidik identitas kamu' : variant === 'group' ? 'Sidik identitas grup' : 'Sidik identitas peer'}
+    aria-label={variant === 'self' ? $t('ui.sigil.self') : variant === 'group' ? $t('ui.sigil.group') : $t('ui.sigil.peer')}
 >
     <defs>
         <linearGradient id="{uid}" x1="0" y1="0" x2="1" y2="1">
@@ -90,10 +89,10 @@
         </linearGradient>
     </defs>
 
-    <!-- field (tint identitas samar, jadi bentuk chip avatar) -->
+    <!-- field (faint identity tint, chip-avatar shape) -->
     <circle cx="50" cy="50" r="49" fill="hsl({model.hueA} 66% 54% / 0.12)" />
 
-    <!-- link mesh -->
+    <!-- mesh link -->
     {#each model.links as l}
         <line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke="url(#{uid})" stroke-width="1.7" stroke-linecap="round" opacity="0.5" />
     {/each}

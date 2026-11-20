@@ -1,10 +1,11 @@
 <script>
-    // Kontainer thread: pemisah hari + daftar MessageBubble + drop-hint file. Pegang scrollEl
-    // (daftar ke view store) + auto-scroll cerdas (hanya turun kalau user di bawah).
+    // Thread container: day dividers + MessageBubble list + file drop hint. Holds scrollEl (registered in the view store) + smart auto-scroll (only when the user is at the bottom).
     import { onMount, untrack } from 'svelte';
     import { Muted } from '@dlabsos/ui';
     import MessageBubble from './MessageBubble.svelte';
     import { useDchat } from '../context.js';
+    import { scopedT } from '@dlabsos/i18n';
+    const tt = scopedT('dchat');
 
     const { chat, view } = useDchat();
     let el = $state();
@@ -40,19 +41,19 @@
     ondrop={view.onDrop}
     role="log"
     aria-live="polite"
-    aria-label="Percakapan"
+    aria-label={$tt('ui.list.label')}
 >
     {#if chat.messages.length === 0}
-        <div class="dcv-thread-empty"><Muted>Belum ada pesan. Sapa duluan 👋{chat.selected.kind === 'direct' ? ' — atau seret file ke sini.' : ''}</Muted></div>
+        <div class="dcv-thread-empty"><Muted>{$tt('ui.list.empty')}{chat.selected.kind === 'direct' ? $tt('ui.list.emptyDrop') : ''}</Muted></div>
     {:else}
         {@const t = chat.threadRows(view.chatSearchOpen, view.chatQuery, view.shownCount)}
         {#if t.rows.length === 0}
-            <div class="dcv-thread-empty"><Muted>Tak ada pesan yang cocok “{view.chatQuery.trim()}”.</Muted></div>
+            <div class="dcv-thread-empty"><Muted>{$tt('ui.list.noMatch', { query: view.chatQuery.trim() })}</Muted></div>
         {:else}
             {#if t.hasOlder}
                 <div class="dcv-older">
                     <button type="button" onclick={view.loadOlder}>
-                        Muat {t.hiddenCount} pesan lebih lama
+                        {$tt('ui.list.older', { n: t.hiddenCount })}
                     </button>
                 </div>
             {/if}
@@ -66,5 +67,5 @@
             {/each}
         {/if}
     {/if}
-    {#if view.dragOver}<div class="dcv-drop-hint">Lepas untuk mengirim file</div>{/if}
+    {#if view.dragOver}<div class="dcv-drop-hint">{$tt('ui.list.drop')}</div>{/if}
 </div>

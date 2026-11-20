@@ -1,21 +1,14 @@
-// stores/facade.js — FACADE domain tipis `chat` di atas store terdekomposisi. NOL logika:
-// hanya delegasi getter/method reaktif ke identity/contacts/presence/groups/conversations.
-// Tujuan: komponen cukup tahu satu antarmuka domain stabil (`chat.*`), tak peduli batas
-// internal store. Getter memakai accessor supaya reaktivitas runes mengalir ke template.
+// Thin `chat` domain facade over the decomposed stores, with ZERO logic: it only delegates reactive getters/methods so components know one stable domain interface. Getters use accessors so rune reactivity flows into templates.
 
 export function createChatFacade(hub) {
     return {
-        // — identitas —
         get myId() { return hub.identity.myId; },
         get nickname() { return hub.identity.nickname; },
-        // — kontak / nama / presence —
         get contacts() { return hub.contacts.contacts; },
         get onlinePeers() { return hub.presence.onlinePeers; },
         senderName: (id) => hub.contacts.senderName(id),
         contactStatus: (id) => hub.presence.contactStatus(id),
-        // — grup —
         get groups() { return hub.groups.groups; },
-        // — daftar & thread —
         get convMeta() { return hub.conversations.convMeta; },
         get convFlags() { return hub.conversations.convFlags; },
         get convList() { return hub.conversations.convList; },
@@ -35,7 +28,7 @@ export function createChatFacade(hub) {
         retryBlob: (m) => hub.conversations.retryBlob(m),
         toggleReaction: (m, e) => hub.conversations.toggleReaction(m, e),
         retry: (m) => hub.conversations.retry(m),
-        // Kartu tawaran paket menyeberang lewat jalur pesan biasa (lib/card.js).
+        // Package offer cards cross over the ordinary message path (lib/card.js).
         sendCard: (peer, card) => hub.conversations.sendCard(peer, card),
     };
 }

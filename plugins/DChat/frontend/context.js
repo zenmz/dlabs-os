@@ -1,10 +1,7 @@
 import { getContext, setContext } from 'svelte';
 
-// Konteks bersama DChat — hentikan props-drilling store/svc/ctx lewat tiap level komponen.
-// App.svelte menyediakannya sekali (provideDchat); komponen di dalam tree ambil lewat useDchat().
-//
-// CATATAN: komponen DIALOG (ctx.ui.dialog) di-mount di portal DI LUAR tree ini — getContext tak
-// menjangkaunya. Dialog TETAP terima data lewat props (lihat komponen *Dialog.svelte).
+// Shared DChat context: avoids prop-drilling store/svc/ctx through every component level.
+// DIALOG components (ctx.ui.dialog) mount in a portal OUTSIDE this tree, so they receive data via props.
 const KEY = Symbol('dchat');
 
 export function provideDchat(value) {

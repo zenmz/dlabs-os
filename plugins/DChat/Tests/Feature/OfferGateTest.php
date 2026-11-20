@@ -14,11 +14,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
-/**
- * Gerbang pemasangan sesudah izin tahan lama dicabut: tak satu pun frame mailbox boleh
- * memasang apa pun. Yang paling jauh dilakukan `install-request` adalah melahirkan baris
- * `offered`; byte baru bergerak sesudah keputusan, dan pemasangan sesudah byte tiba.
- */
+/** After durable permissions were revoked, no mailbox frame may install anything; `install-request` only creates an `offered` row. */
 class OfferGateTest extends TestCase
 {
     use RefreshDatabase;
@@ -78,7 +74,7 @@ class OfferGateTest extends TestCase
         event($this->frame($sender, DChatMailbox::TYPE_INSTALL_REQUEST, $this->body($jobId)));
     }
 
-    public function test_tawaran_masuk_tidak_memasang_apa_pun(): void
+    public function test_incoming_offer_installs_nothing(): void
     {
         $this->offer();
 
@@ -90,8 +86,8 @@ class OfferGateTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    /** Pengirim yang tak dikenal pun cuma bisa menawarkan — yang menahan adalah keputusannya. */
-    public function test_pengirim_asing_tetap_hanya_bisa_menawarkan(): void
+    /** Even an unknown sender can only offer; the decision is what gates. */
+    public function test_unknown_sender_can_still_only_offer(): void
     {
         event($this->frame(self::ASING, DChatMailbox::TYPE_INSTALL_REQUEST, $this->body('JOB-ASING')));
 
@@ -99,8 +95,8 @@ class OfferGateTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    /** `install-ready` tanpa keputusan di mesin ini adalah jalan pintas — harus buntu. */
-    public function test_install_ready_tanpa_keputusan_tidak_memasang(): void
+    /** `install-ready` without a decision on this machine is a shortcut; it must dead-end. */
+    public function test_install_ready_without_decision_does_not_install(): void
     {
         $this->offer();
 
@@ -110,7 +106,7 @@ class OfferGateTest extends TestCase
         $this->assertSame(PackageJob::STATE_OFFERED, PackageJob::firstWhere('job_id', 'JOB-1')->state);
     }
 
-    public function test_terima_lalu_install_ready_baru_mengantrekan_pemasangan(): void
+    public function test_accept_then_install_ready_queues_install(): void
     {
         $this->offer();
 
@@ -123,8 +119,8 @@ class OfferGateTest extends TestCase
         Queue::assertPushed(InstallPushedPackageJob::class);
     }
 
-    /** `install-ready` dari endpoint lain tak boleh menggerakkan kiriman milik peer lain. */
-    public function test_install_ready_dari_endpoint_lain_diabaikan(): void
+    /** `install-ready` from another endpoint must not move a different peer's transfer. */
+    public function test_install_ready_from_other_endpoint_is_ignored(): void
     {
         $this->offer();
         $this->postJson('/api/plugins/dchat/jobs/JOB-1/accept')->assertOk();
@@ -134,7 +130,7 @@ class OfferGateTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    public function test_tolak_menandai_ditolak_dan_tak_bisa_diputuskan_lagi(): void
+    public function test_decline_marks_declined_and_cannot_be_decided_again(): void
     {
         $this->offer();
 
@@ -148,7 +144,7 @@ class OfferGateTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    public function test_tawaran_kedaluwarsa_tak_bisa_diterima(): void
+    public function test_expired_offer_cannot_be_accepted(): void
     {
         $this->offer();
 
@@ -162,25 +158,24 @@ class OfferGateTest extends TestCase
         $this->assertSame(PackageJob::STATE_EXPIRED, PackageJob::firstWhere('job_id', 'JOB-1')->state);
     }
 
-    public function test_plafon_tawaran_per_pengirim_ditolak_dengan_alasan(): void
+    public function test_per_sender_offer_cap_rejects_with_reason(): void
     {
         for ($i = 0; $i <= PackageOffer::MAX_PENDING_PER_SENDER; $i++) {
             $this->offer(jobId: 'JOB-'.$i);
         }
 
-        // Yang ke-(n+1) tak pernah jadi baris.
+        // The (n+1)th never becomes a row.
         $this->assertSame(
             PackageOffer::MAX_PENDING_PER_SENDER,
             PackageJob::where('state', PackageJob::STATE_OFFERED)->count(),
         );
 
-        // Dan DIBALAS penolakan, bukan dibuang diam-diam: pengirim yang tak dikabari
-        // akan menggantung di `offered` selamanya.
+        // And REPLIED with a decline, not dropped: an unnotified sender hangs in `offered` forever.
         Http::assertSent(fn ($request) => str_contains((string) $request->body(), 'install-decline'));
     }
 
-    /** Pengirim tepercaya = satu-satunya jalan tanpa klik, dan hanya dari mesin ini. */
-    public function test_pengirim_tepercaya_langsung_diterima(): void
+    /** Trusted sender = the only no-click path, and only from this machine. */
+    public function test_trusted_sender_is_accepted_immediately(): void
     {
         AutoSender::create(['endpoint_id' => self::PEER, 'enabled_at' => now()]);
 
@@ -189,18 +184,15 @@ class OfferGateTest extends TestCase
         $this->assertSame(PackageJob::STATE_ACCEPTED, PackageJob::firstWhere('job_id', 'JOB-1')->state);
     }
 
-    public function test_frame_adopsi_lama_dibalas_penolakan_bukan_didiamkan(): void
+    public function test_old_adoption_frame_is_declined_not_ignored(): void
     {
         event($this->legacyFrame(self::PEER, 'adopt-request', []));
 
         Http::assertSent(fn ($request) => str_contains((string) $request->body(), 'adopt-response'));
     }
 
-    /**
-     * Peer yang belum diperbarui masih menaruh tawarannya di app lama. Ia harus DIBALAS
-     * penolakan — dan tak boleh melahirkan baris, karena protokolnya tak lagi dilayani.
-     */
-    public function test_tawaran_di_app_lama_dibalas_penolakan_dan_tak_dicatat(): void
+    /** A peer not yet updated still uses the old app; it must get a decline and no row, since that protocol is no longer served. */
+    public function test_offer_on_old_app_is_declined_and_not_recorded(): void
     {
         event($this->legacyFrame(self::PEER, DChatMailbox::TYPE_INSTALL_REQUEST, $this->body()));
 
@@ -208,7 +200,7 @@ class OfferGateTest extends TestCase
         Http::assertSent(fn ($request) => str_contains((string) $request->body(), 'install-decline'));
     }
 
-    public function test_sha256_yang_bukan_hex_ditolak_sebelum_apa_pun_dicatat(): void
+    public function test_non_hex_sha256_is_rejected_before_anything_is_recorded(): void
     {
         event($this->frame(self::PEER, DChatMailbox::TYPE_INSTALL_REQUEST, [
             ...$this->body(),
@@ -218,7 +210,7 @@ class OfferGateTest extends TestCase
         $this->assertSame(0, PackageJob::count());
     }
 
-    public function test_frame_app_lain_dilewatkan(): void
+    public function test_other_app_frame_is_passed_through(): void
     {
         event(new P2pInboundEvent([
             'type' => 'mailbox',

@@ -1,18 +1,18 @@
-// Helper format & identitas murni (tanpa state / p2p) — dipakai lintas komponen DChat.
+// Pure format and identity helpers (no state / p2p), shared across DChat components.
 
-/** Endpoint ID panjang → tampil ringkas `655b991c…8cfa`. */
+/** Long endpoint ID → compact `655b991c…8cfa`. */
 export function shortId(id) {
     return id ? id.slice(0, 8) + '…' + id.slice(-4) : '';
 }
 
-/** Warna stabil per pengirim (grup): hash endpoint_id → hue 0..359. */
+/** Stable per-sender color (groups): hash of endpoint_id → hue 0..359. */
 export function senderHue(id) {
     let h = 0;
     for (let i = 0; i < (id || '').length; i++) h = (h * 31 + id.charCodeAt(i)) % 360;
     return h;
 }
 
-/** ID pesan lokal (client-uuid) — fallback kalau crypto.randomUUID tak tersedia. */
+/** Local message id (client uuid); fallback when crypto.randomUUID is unavailable. */
 export function uuid() {
     return globalThis.crypto?.randomUUID
         ? crypto.randomUUID()
@@ -26,7 +26,7 @@ export function formatBytes(bytes) {
     return `${(n / 1048576).toFixed(1)} MB`;
 }
 
-/** Keadaan kiriman paket → varian Badge. */
+/** Package delivery state → Badge variant. */
 export function stateVariant(state) {
     if (state === 'done') return 'success';
     if (state === 'failed' || state === 'declined' || state === 'expired') return 'danger';

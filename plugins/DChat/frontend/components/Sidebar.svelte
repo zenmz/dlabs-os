@@ -1,29 +1,28 @@
 <script>
-    // Rail: header NODE-DIRI (sigil-diri + nickname + endpoint id + peers live) → identitas kita
-    // sebagai node di mesh, bukan judul "Percakapan" ala WA. Lalu cari + filter segmented + daftar
-    // thread editorial (sigil + node-dot reachability). convRow = snippet reaktif (baca chat.* saat
-    // render). Fitur arsip/favorit DIBUANG di v2.
+    // Rail: OWN-NODE header (own sigil + nickname + endpoint id + live peers), then search + segmented filter + editorial thread list (sigil + reachability node-dot).
+    // convRow = reactive snippet (reads chat.* at render).
     import { Button, Input, Icon, Muted } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
     import { fmtRelative } from '../lib/time.js';
     import { shortId } from '../lib/format.js';
     import { useDchat } from '../context.js';
+    import { scopedT, locale } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     const { chat, view } = useDchat();
 
-    // Reachability → kelas node-dot aurora. `no_key` sengaja jatuh ke 'off': kirim mustahil
-    // sampai enc_pubkey peer ter-sync, jadi titik hijau di situ akan berbohong.
+    // Reachability → aurora node-dot class. `no_key` falls to 'off' on purpose: sending is impossible until the peer's enc_pubkey syncs, so a green dot would lie.
     function nodeState(st) {
         if (st === 'auto_live' || st === 'connected') return 'live';
         if (st === 'auto_idle') return 'idle';
         return 'off';
     }
-    const NODE_TITLE = {
-        no_key: 'Belum bisa kirim — kunci peer belum sinkron',
-        auto_live: 'Auto-connect · live',
-        connected: 'Terlihat daring',
-        auto_idle: 'Menyambung…',
-        offline: 'Luring',
+    $: NODE_TITLE = {
+        no_key: $t('ui.side.noKey'),
+        auto_live: $t('ui.side.autoLive'),
+        connected: $t('ui.side.connected'),
+        auto_idle: $t('ui.side.connecting'),
+        offline: $t('ui.side.offline'),
     };
 </script>
 
@@ -31,23 +30,23 @@
     <header class="dcv-self">
         <PeerSigil id={chat.myId ?? ''} variant="self" size={38} />
         <div class="dcv-self-id">
-            <button class="dcv-self-name" on:click={view.copyId} title="Salin endpoint ID kamu">
-                <span>{chat.nickname || 'Node kamu'}</span>
+            <button class="dcv-self-name" on:click={view.copyId} title={$t('ui.side.copyId')}>
+                <span>{chat.nickname || $t('ui.side.yourNode')}</span>
                 <Icon name="copy" size={13} />
             </button>
             <div class="dcv-self-sub">
                 <span class="dcv-self-hex" title={chat.myId ?? ''}>{shortId(chat.myId) || '········'}</span>
-                <span class="dcv-self-live" title="Peer terhubung sekarang">{chat.onlinePeers.size} live</span>
+                <span class="dcv-self-live" title={$t('ui.side.live')}>{chat.onlinePeers.size} live</span>
             </div>
         </div>
         <div class="dcv-self-actions">
             <Button size="sm" variant="ghost" on:click={view.openPeerMap} title="Peer Map">
                 <Icon name="share-2" size={16} />
             </Button>
-            <Button size="sm" variant="ghost" on:click={view.openComposeDialog} title="Obrolan baru">
+            <Button size="sm" variant="ghost" on:click={view.openComposeDialog} title={$t('ui.side.newChat')}>
                 <Icon name="square-pen" size={16} />
             </Button>
-            <Button size="sm" variant="ghost" on:click={view.openSettingsDialog} title="Pengaturan">
+            <Button size="sm" variant="ghost" on:click={view.openSettingsDialog} title={$t('ui.side.settings')}>
                 <Icon name="settings" size={16} />
             </Button>
         </div>
@@ -56,14 +55,14 @@
     {#if chat.convList.length > 0}
         {@const counts = chat.tabCounts()}
         <div class="dcv-railtools">
-            <Input bind:value={view.search} placeholder="Cari peer atau percakapan…" />
+            <Input bind:value={view.search} placeholder={$t('ui.side.search')} />
             <div class="dcv-seg" role="tablist">
-                <button class="dcv-seg-btn" class:active={view.filterTab === 'all'} role="tab" aria-selected={view.filterTab === 'all'} on:click={() => (view.filterTab = 'all')}>Semua</button>
+                <button class="dcv-seg-btn" class:active={view.filterTab === 'all'} role="tab" aria-selected={view.filterTab === 'all'} on:click={() => (view.filterTab = 'all')}>{$t('ui.side.all')}</button>
                 <button class="dcv-seg-btn" class:active={view.filterTab === 'unread'} role="tab" aria-selected={view.filterTab === 'unread'} on:click={() => (view.filterTab = 'unread')}>
-                    Belum{#if counts.unread}<span class="dcv-seg-count">{counts.unread}</span>{/if}
+                    {$t('ui.side.unread')}{#if counts.unread}<span class="dcv-seg-count">{counts.unread}</span>{/if}
                 </button>
                 <button class="dcv-seg-btn" class:active={view.filterTab === 'groups'} role="tab" aria-selected={view.filterTab === 'groups'} on:click={() => (view.filterTab = 'groups')}>
-                    Grup{#if counts.groups}<span class="dcv-seg-count">{counts.groups}</span>{/if}
+                    {$t('ui.side.groups')}{#if counts.groups}<span class="dcv-seg-count">{counts.groups}</span>{/if}
                 </button>
             </div>
         </div>
@@ -90,7 +89,7 @@
                     <span class="dcv-row-name" class:unread={meta?.unread}>{conv.title}</span>
                     <span class="dcv-row-time">
                         {#if f.muted}<Icon name="bell-off" size={11} />{/if}
-                        {#if meta?.ts}{fmtRelative(meta.ts)}{/if}
+                        {#if meta?.ts}{fmtRelative(meta.ts, $t, $locale)}{/if}
                     </span>
                 </div>
                 <div class="dcv-row-sub">
@@ -104,21 +103,21 @@
                         </span>
                     </span>
                     <span class="dcv-row-badges">
-                        {#if meta?.mentioned && !f.muted}<span class="dcv-mention-badge" title="Kamu disebut">@</span>{/if}
+                        {#if meta?.mentioned && !f.muted}<span class="dcv-mention-badge" title={$t('ui.side.mentioned')}>@</span>{/if}
                         {#if meta?.unread && !f.muted}<span class="dcv-unread">{meta.unread > 99 ? '99+' : meta.unread}</span>{/if}
                     </span>
                 </div>
             </div>
             <div class="dcv-row-actions">
                 {#if conv.kind === 'direct'}
-                    <button class="dcv-row-act" title="Ganti nama kontak" aria-label="Ganti nama kontak" on:click={(e) => { e.stopPropagation(); view.openRenameContactDialog(conv); }}>
+                    <button class="dcv-row-act" title={$t('ui.side.rename')} aria-label={$t('ui.side.rename')} on:click={(e) => { e.stopPropagation(); view.openRenameContactDialog(conv); }}>
                         <Icon name="pencil" size={13} />
                     </button>
                 {/if}
-                <button class="dcv-row-act" title={f.muted ? 'Bunyikan' : 'Bisukan'} aria-label="Bisukan" on:click={(e) => view.toggleMute(conv, e)}>
+                <button class="dcv-row-act" title={f.muted ? $t('ui.side.unmute') : $t('ui.side.mute')} aria-label={$t('ui.side.mute')} on:click={(e) => view.toggleMute(conv, e)}>
                     <Icon name="bell-off" size={13} />
                 </button>
-                <button class="dcv-row-act danger" title={conv.kind === 'group' ? 'Hapus grup' : 'Hapus kontak'} aria-label="Hapus" on:click={(e) => view.removeConv(conv, e)}>
+                <button class="dcv-row-act danger" title={conv.kind === 'group' ? $t('ui.side.deleteGroup') : $t('ui.side.deleteContact')} aria-label={$t('ui.side.delete')} on:click={(e) => view.removeConv(conv, e)}>
                     <Icon name="x" size={13} />
                 </button>
             </div>
@@ -127,11 +126,11 @@
 
     <div class="dcv-threads">
         {#if chat.convList.length === 0}
-            <div class="dcv-threads-empty"><Muted>Belum ada percakapan. Tambah kontak atau buat grup.</Muted></div>
+            <div class="dcv-threads-empty"><Muted>{$t('ui.side.empty')}</Muted></div>
         {:else}
             {@const list = chat.filterConversations(view.search, view.filterTab)}
             {#if list.length === 0}
-                <div class="dcv-threads-empty"><Muted>Tidak ada yang cocok.</Muted></div>
+                <div class="dcv-threads-empty"><Muted>{$t('ui.side.noMatch')}</Muted></div>
             {:else}
                 {#each list as conv (conv.id)}
                     {@render convRow(conv)}

@@ -1,30 +1,14 @@
-// crypto.js — SHA-256 (fungsi murni, unit-testable). Diekstrak dari service.js legacy
-// supaya jadi util bersama + bisa dites lepas dari p2p.
-//
-// Kenapa ada fallback murni-JS: `crypto.subtle` hanya tersedia di secure context
-// (HTTPS/localhost). Workspace produksi diakses via `http://server.test` (hostname kustom,
-// BUKAN secure context di Chrome meski resolve ke loopback) → `crypto.subtle` undefined,
-// jadi harus ada implementasi SHA-256 mandiri.
+// SHA-256 (pure functions, unit-testable), a shared util testable apart from p2p.
 
-// Penanda value doc yang MASIH terenkripsi — sama persis dengan `ENC_PREFIX` di
-// `daemons/p2p/src/doc.rs`, termasuk byte kontrol \x01 di depannya. Kernel mengembalikan
-// value apa adanya kalau tak ada satu pun kunci yang cocok, jadi inilah yang sampai ke
-// frontend saat kita TIDAK berhak membaca (mis. baru dikeluarkan dari grup lalu kunci
-// dirotasi). Jangan tulis 'dlenc1:' polos — tanpa \x01 pencocokannya tak pernah benar.
+// Marker of a doc value that is STILL encrypted; identical to `ENC_PREFIX` in `daemons/p2p/src/doc.rs`, including the leading \x01 control byte. The kernel returns the value as is when no key matches, so this is what reaches the frontend when we are NOT entitled to read (e.g. just removed from a group and the key rotated). Do not write a plain 'dlenc1:': without \x01 the match is never right.
 const ENC_PREFIX = 'dlenc1:';
 
-/**
- * Value doc ini masih ciphertext (tak ada kunci yang membukanya)?
- *
- * Nilai yang terbuka selalu objek hasil JSON.parse; yang gagal dibuka tetap string
- * bertanda. Tanpa pemeriksaan ini `val.text` cuma undefined dan pesannya tampil sebagai
- * gelembung KOSONG — hilang tanpa sebab di mata pembaca.
- */
+/** Is this doc value still ciphertext (no key opens it)? An opened value is always a JSON.parse'd object; a failed one stays a marked string. Without this check `val.text` is just undefined and the message shows as an EMPTY bubble, vanishing for no visible reason. */
 export function isLockedValue(val) {
     return typeof val === 'string' && val.startsWith(ENC_PREFIX);
 }
 
-/** SHA-256 → hex string. Pakai Web Crypto kalau secure context, else fallback murni-JS. */
+/** SHA-256 → hex string. Web Crypto only exists in a secure context (the production hostname is not one), hence the pure-JS fallback. */
 export async function sha256Hex(bytes) {
     if (typeof window !== 'undefined' && window.isSecureContext && globalThis.crypto?.subtle) {
         const buf = await crypto.subtle.digest('SHA-256', bytes);
@@ -33,7 +17,7 @@ export async function sha256Hex(bytes) {
     return sha256Fallback(bytes);
 }
 
-/** SHA-256 murni-JS (tanpa Web Crypto). Deterministik — dipakai juga langsung di unit test. */
+/** Pure-JS SHA-256 (no Web Crypto). Deterministic; also used directly in unit tests. */
 export function sha256Fallback(bytes) {
     const K = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

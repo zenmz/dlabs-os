@@ -24,9 +24,7 @@ class DChatServiceProvider extends ServiceProvider
             $this->commands([AutoAcceptCommand::class]);
         }
 
-        // Byte artefak yang kirimannya belum tuntas WAJIB dinyatakan, kalau tidak
-        // housekeeping kernel (kuota + TTL + LRU direktori `incoming/`) menyapunya
-        // di tengah jalan dan penerima menarik blob yang sudah tak ada di mana pun.
+        // Unfinished artifact bytes must be declared, or kernel housekeeping sweeps `incoming/` mid-transfer.
         $this->app->make(PinnedBlobRegistry::class)->register(
             'artefak kiriman paket DChat',
             fn () => PushedBlobs::inFlight(),

@@ -1,41 +1,31 @@
-// State-machine byte berkas (blob) DChat: siapa yang sudah ditarik, siapa yang gagal, dan
-// kapan boleh ditarik ulang. Byte file/foto/voice TIDAK ikut pesan — pesan cuma bawa
-// `file.id` (sha256), byte-nya ditarik terpisah dari daemon PENGIRIM lewat `svc.pullFile`.
-// Konsekuensinya byte hanya bisa datang saat pengirim online, jadi status 'missing' itu
-// keadaan normal (peer offline), bukan error — bukan alasan menyembunyikan pesannya.
-//
-// Peta status di-GANTI (objek baru), bukan dimutasi in-place. Pemiliknya `$state` yang
-// dibaca komponen legacy-mode (MessageBubble): menambah key ke objek yang sama TIDAK
-// menggugah render, jadi status baru tak pernah sampai ke layar — itu yang bikin
-// placeholder "menunggu pengirim" & cache-bust `?v=r` tak pernah muncul. Idiom yang sama
-// dipakai `convMeta`/`convFlags` di store. Sengaja modul murni tanpa runes supaya bisa
-// diuji `node --test`.
+// File blob byte state machine: which are pulled, which failed, when a re-pull is allowed. File/photo/voice bytes do NOT travel with the message; it carries only `file.id` (sha256) and the bytes are pulled from the SENDER's daemon via `svc.pullFile`. So bytes only arrive while the sender is online and 'missing' is a normal state (peer offline), not an error.
+// The state map is REPLACED (new object), not mutated: its owner is a `$state` read by legacy-mode components (MessageBubble), and adding a key to the same object does not trigger a render. A pure module without runes so it is testable with `node --test`.
 
 /**
  * @param {object} deps
  * @param {{ pullFile:(peer:string,id:string)=>Promise<any>, fileUrl:(id:string)=>string }} deps.svc
- * @param {() => Record<string, undefined|'pending'|'ready'|'missing'>} deps.getState peta blob-id → status
- * @param {(next:Record<string,string|undefined>) => void} deps.setState pasang peta BARU
- * @param {() => Iterable<Array<object>>} deps.messages daftar-daftar pesan (per topic)
+ * @param {() => Record<string, undefined|'pending'|'ready'|'missing'>} deps.getState blob id → status map
+ * @param {(next:Record<string,string|undefined>) => void} deps.setState install the NEW map
+ * @param {() => Iterable<Array<object>>} deps.messages message lists (per topic)
  */
 export function createBlobTracker({ svc, getState, setState, messages }) {
     const statusOf = (id) => getState()[id];
     const mark = (id, status) => setState({ ...getState(), [id]: status });
 
-    /** URL untuk <img>/<video>/<audio>; '' = jangan render media (byte belum ada). */
+    /** URL for <img>/<video>/<audio>; '' = do not render media (bytes missing). */
     function mediaSrc(f) {
         if (f?.localUrl) return f.localUrl;
         if (!f?.id) return '';
         const st = statusOf(f.id);
         if (st === 'missing') return '';
         const url = svc.fileUrl(f.id);
-        // Cache-bust HANYA saat byte baru mendarat — src sebelumnya sudah di-cache sbg 404.
+        // Cache-bust ONLY when new bytes land; the previous src was cached as a 404.
         return st === 'ready' ? `${url}?v=r` : url;
     }
 
     function blobStatus(f) { return f?.id ? statusOf(f.id) : undefined; }
 
-    /** Tarik byte sekali saja per id; 'pending'/'ready' = jangan ganggu. */
+    /** Pull bytes once per id; 'pending'/'ready' = leave alone. */
     async function ensureBlob(m) {
         const f = m?.file;
         if (!f?.id || f.localUrl) return;
@@ -51,25 +41,19 @@ export function createBlobTracker({ svc, getState, setState, messages }) {
         }
     }
 
-    /** Tombol "coba lagi" — buka gerbang lalu tarik. */
+    /** "Retry" button: open the gate then pull. */
     function retryBlob(m) { if (m?.file?.id) { mark(m.file.id, undefined); ensureBlob(m); } }
 
-    /** Event 'file' dari daemon: byte mendarat tanpa kita minta. */
+    /** Daemon 'file' event: bytes landed without us asking. */
     function markReady(id) { if (id) mark(id, 'ready'); }
 
-    /**
-     * Peer balik online → tarik ulang byte yang tadinya gagal. Hanya file KIRIMAN peer itu:
-     * pull selalu ditujukan ke author, jadi peer lain yang online tak membantu file ini.
-     * Catatan: dengan custody (kernel `custody.rs`) author bukan lagi satu-satunya sumber —
-     * penitip bisa MENDORONG byte-nya kapan saja, dan itu masuk lewat event 'file' →
-     * `markReady`, bukan lewat fungsi ini.
-     */
+    /** Peer back online → re-pull bytes that failed earlier, only files SENT by that peer: pulls always target the author, so other online peers do not help. With custody (kernel `custody.rs`) the author is no longer the only source; a custodian can PUSH the bytes any time, arriving via the 'file' event → `markReady`, not via this function. */
     function retryMissingBlobsFrom(peer) {
         for (const list of messages()) {
             for (const m of list) {
                 if (m.author !== peer || !m.file?.id || m.file.localUrl) continue;
                 if (statusOf(m.file.id) !== 'missing') continue;
-                mark(m.file.id, undefined); // buka gerbang ensureBlob (skip 'ready'/'pending')
+                mark(m.file.id, undefined); // open the ensureBlob gate (skips 'ready'/'pending')
                 ensureBlob(m);
             }
         }

@@ -1,9 +1,10 @@
 <script>
-    // Player pesan suara: tombol putar/jeda + waveform + durasi. Waveform nyata di-decode dari
-    // audio (AudioContext) jadi ~32 bar; kalau decode gagal, jatuh ke bar rata. `durationMs`
-    // dari nama file dipakai sbg durasi awal (webm/opus MediaRecorder sering tak bawa durasi).
+    // Voice message player: play/pause + waveform + duration. The real waveform is decoded from the audio (AudioContext) into ~32 bars; on decode failure it falls back to flat bars.
+    // `durationMs` from the file name is the initial duration (webm/opus MediaRecorder often carries none).
     import { onMount, onDestroy } from 'svelte';
     import { Icon } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     export let src;
     export let durationMs = 0;
@@ -50,7 +51,7 @@
             peaks = out.map((p) => (max > 0 ? Math.max(0.12, p / max) : 0.35));
             if (isFinite(audioBuf.duration) && audioBuf.duration > 0) total = audioBuf.duration;
         } catch (_) {
-            /* pakai bar rata (fallback) — player tetap jalan */
+            /* flat-bar fallback: player keeps working */
         } finally {
             try { actx?.close?.(); } catch (_) {}
         }
@@ -79,11 +80,11 @@
 </script>
 
 <div class="vn" class:mine>
-    <button class="vn-play" on:click={toggle} aria-label={playing ? 'Jeda' : 'Putar'}>
+    <button class="vn-play" on:click={toggle} aria-label={playing ? $t('ui.voice.pause') : $t('ui.voice.play')}>
         <Icon name={playing ? 'pause' : 'play'} size={15} />
     </button>
     <div class="vn-wave" bind:this={waveEl} on:click={seek} role="slider"
-         aria-label="Geser posisi putar" aria-valuemin="0" aria-valuemax={Math.round(total)} aria-valuenow={Math.round(cur)} tabindex="0">
+         aria-label={$t('ui.voice.seek')} aria-valuemin="0" aria-valuemax={Math.round(total)} aria-valuenow={Math.round(cur)} tabindex="0">
         {#each peaks as p, i}
             <span class="vn-bar" class:played={i / peaks.length < progress} style="height: {Math.round(p * 100)}%"></span>
         {/each}

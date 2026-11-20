@@ -1,14 +1,8 @@
-// Mention @ di grup — konvensi teks: di kabel `@[<endpoint_id>]`, di composer `@Nama`.
-// Fungsi MURNI; dependensi (daftar mention terpilih, resolver nama, myId) diinjeksi via
-// argumen. Konvensi WAJIB identik legacy (interop wire `dchat`).
+// @ mentions in groups, a text convention: `@[<endpoint_id>]` on the wire, `@Name` in the composer. Pure functions; dependencies (selected mentions, name resolver, myId) are injected as arguments. The convention MUST stay identical to legacy (`dchat` wire interop).
 
 export const MENTION_RE = /@\[([0-9a-f]{64})\]/g;
 
-/**
- * `@Nama` (dipilih dari menu) → `@[id]` utk dikirim. `mentions` = [{id,name}] yg BENAR dipilih
- * user; nama terpanjang dulu supaya "@Budi" tak menimpa "@Budi Santoso". Ketikan @sembarang
- * tanpa pilih = teks biasa (jujur, bukan mention palsu).
- */
+/** `@Name` (picked from the menu) → `@[id]` for sending. `mentions` = [{id,name}] the user REALLY picked; longest name first so "@Budi" does not overwrite "@Budi Santoso". A typed @anything without picking stays plain text (honest, no fake mention). */
 export function encodeMentions(text, mentions = []) {
     let out = text;
     const sorted = [...mentions].sort((a, b) => b.name.length - a.name.length);
@@ -16,13 +10,13 @@ export function encodeMentions(text, mentions = []) {
     return out;
 }
 
-/** `@[id]` → `@Nama` datar (preview daftar). `resolveName(id)` → nama tampilan. */
+/** `@[id]` → flat `@Name` (list preview). `resolveName(id)` → display name. */
 export function decodeMentions(text, resolveName) {
     if (!text) return text;
     return text.replace(MENTION_RE, (_, id) => '@' + resolveName(id));
 }
 
-/** Pecah teks jadi segmen {t:'text'|'mention', ...} utk render bubble ter-highlight. */
+/** Split text into {t:'text'|'mention', ...} segments for highlighted bubble rendering. */
 export function renderMentionParts(text, myId) {
     const parts = [];
     let last = 0, m;
@@ -36,7 +30,7 @@ export function renderMentionParts(text, myId) {
     return parts;
 }
 
-/** True kalau teks menyebut DIRI KITA (badge @ + highlight daftar). */
+/** True when the text mentions US (@ badge + list highlight). */
 export function mentionsMe(text, myId) {
     return typeof text === 'string' && text.includes('@[' + myId + ']');
 }

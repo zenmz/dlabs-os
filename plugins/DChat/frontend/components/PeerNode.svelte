@@ -1,6 +1,5 @@
 <script>
-    // Node custom xyflow untuk Peer Map. Status cuma connected/disconnected (koneksi P2P nyata
-    // via chat.onlinePeers) — BUKAN online/offline presence CF KV.
+    // Custom xyflow node for Peer Map. Status is only connected/disconnected (real P2P connection via chat.onlinePeers), NOT presence online/offline.
     import { Handle, Position } from '@xyflow/svelte';
     import { StatusDot } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';

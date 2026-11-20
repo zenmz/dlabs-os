@@ -7,8 +7,7 @@ async function request(apiBase, path, options = {}) {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
-        // Kontrak {message,key,params} (ADR-029): key+params diterjemahkan ulang di sini
-        // supaya locale klien menang atas locale server saat request diproses.
+        // {message,key,params} contract: key+params are translated again here so the client locale wins over the server locale when the request is handled.
         throw new Error(translateApiError(data));
     }
     return data;

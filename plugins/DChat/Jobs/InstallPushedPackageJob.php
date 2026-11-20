@@ -21,30 +21,22 @@ use Throwable;
 use ZipArchive;
 
 /**
- * Pasang paket yang dikirim node pengelola.
- *
- * WAJIB antrean, bukan inline di listener: pemanggilnya berjalan di dalam koneksi SSE
- * `p2p:listen`, dan satu tarikan blob bisa memakan 30 detik per operasi baca untuk
- * berkas sampai 64 MB. Menahan listener berarti menunda SEMUA frame mailbox lain —
- * termasuk pesan chat dan order milik paket lain (pola sama `FetchPurchasedArtifactJob`).
+ * Queued, not inline in the listener: it runs inside the `p2p:listen` SSE connection, and a blob pull
+ * can take 30s per read, which would stall every other mailbox frame.
  */
 class InstallPushedPackageJob implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    /** Cukup untuk 64 MB lewat jalur lambat + `npm run build` di ujungnya. */
+    /** Enough for 64 MB over the slow path plus the trailing `npm run build`. */
     public int $timeout = 1200;
 
     public int $tries = 3;
 
-    /** Pengirim bisa saja mati persis sesudah mengabari — mundur agak jauh, bukan menyerah. */
+    /** The sender may die right after notifying; back off rather than give up. */
     public array $backoff = [60, 300];
 
-    /**
-     * Harus melebihi umur terburuk job ini (3 × 1200 + 60 + 300), kalau tidak kuncinya
-     * habis selagi job masih hidup dan `install-request` yang datang dua kali
-     * (mailbox at-least-once) mengantrekan pemasangan kedua di tengah yang pertama.
-     */
+    /** Must exceed the worst-case job lifetime (3 × 1200 + 60 + 300), or a duplicate `install-request` queues a second install mid-run. */
     public int $uniqueFor = 4000;
 
     public function __construct(public string $jobId) {}
@@ -76,9 +68,7 @@ class InstallPushedPackageJob implements ShouldBeUnique, ShouldQueue
 
             $this->report($p2p, $job);
 
-            // Rebuild SESUDAH job ditandai selesai dan hasilnya dilaporkan: rebuild
-            // memanggil `octane:reload`, dan proses yang melaporkan hasilnya bisa ikut
-            // terpotong di situ.
+            // Rebuild runs AFTER the job is marked done and reported: it calls `octane:reload`, which can cut off this process.
             RebuildAssetsJob::enqueue("install {$job->type}:{$job->slug} (dari node lain)");
         } catch (Throwable $e) {
             $job->forceFill(['state' => 'failed', 'reason' => $e->getMessage()])->save();
@@ -88,7 +78,7 @@ class InstallPushedPackageJob implements ShouldBeUnique, ShouldQueue
         }
     }
 
-    /** Pastikan byte artefak ada lokal, lalu buktikan hash-nya sebelum apa pun dibuka. */
+    /** Ensure the artifact bytes exist locally, then verify the hash before opening anything. */
     private function materialize(P2pService $p2p, PackageJob $job): string
     {
         if (! $p2p->blobHas($job->artifact_sha256)) {
@@ -101,9 +91,7 @@ class InstallPushedPackageJob implements ShouldBeUnique, ShouldQueue
 
         $path = $p2p->blobPath($job->artifact_sha256);
 
-        // Kernel sudah memverifikasi sha256 saat menyimpan, dan kita memeriksanya lagi
-        // di sini: jeda antara "tersimpan" dan "dibuka" adalah jendela di mana berkas
-        // bisa berubah, dan biayanya cuma satu hash.
+        // The kernel already verified sha256 on store; re-check because the file can change between "stored" and "opened".
         $actual = hash_file('sha256', $path);
 
         if (! is_string($actual) || ! hash_equals($job->artifact_sha256, $actual)) {
@@ -122,20 +110,15 @@ class InstallPushedPackageJob implements ShouldBeUnique, ShouldQueue
             throw new DChatException('dchat::errors.slug_mismatch');
         }
 
-        // Paket protected adalah bagian OS-nya sendiri; menimpanya dari jauh berarti
-        // memberi node lain jalan mengganti DSystem/DChat — DChat sendiri gerbangnya.
-        //
-        // Yang dibaca manifest TERPASANG, bukan manifest di dalam zip: flag di zip
-        // dikuasai pengirim, jadi kiriman ber-slug `dchat` tanpa `"protected": true`
-        // akan lolos cek yang membaca dirinya sendiri.
+        // Read the INSTALLED manifest, not the one inside the zip: the sender controls the zip's
+        // `protected` flag, so a `dchat`-slug package without it would pass a self-reading check.
         $terpasang = (new PackageCatalog)->find($job->type, $job->slug);
 
         if ($terpasang !== null && $terpasang['protected']) {
             throw new DChatException('dchat::errors.protected_package');
         }
 
-        // Paket yang BELUM terpasang tetap tak boleh menyatakan diri protected: ia akan
-        // jadi paket yang tak bisa dicopot lagi lewat jalur normal.
+        // An uninstalled package must not declare itself protected either: it could never be removed normally.
         if ($terpasang === null && ProtectedPackage::fromManifest($manifest)) {
             throw new DChatException('dchat::errors.protected_package');
         }
@@ -147,10 +130,7 @@ class InstallPushedPackageJob implements ShouldBeUnique, ShouldQueue
             throw new DChatException('dchat::errors.daemon_no_runner_here');
         }
 
-        // Dulu diperiksa di sisi pengirim lewat cache kapabilitas node yang dikelola.
-        // Cache itu ikut hilang bersama adopsi, dan mesin ini memang satu-satunya yang
-        // tahu pasti: paket ber-frontend yang dipasang tanpa `npm` tak akan pernah punya
-        // bundle, jadi window-nya terbuka kosong tanpa satu pun galat.
+        // Checked here, not by the sender: this machine is the only one that knows for sure. A frontend package installed without `npm` has no bundle and opens an empty window.
         if (($kapabilitas['frontend_build'] ?? false) !== true && $this->zipHasFrontend($zipPath)) {
             throw new DChatException('dchat::errors.frontend_no_npm_here');
         }
@@ -231,8 +211,7 @@ class InstallPushedPackageJob implements ShouldBeUnique, ShouldQueue
                 ],
             );
         } catch (Throwable) {
-            // Laporan gagal terkirim tak boleh membatalkan pemasangan yang sudah terjadi;
-            // keadaan sebenarnya tetap ada di `dchat_package_jobs` mesin ini.
+            // A failed report must not undo an install that already happened; the real state stays in `dchat_package_jobs`.
         }
     }
 }

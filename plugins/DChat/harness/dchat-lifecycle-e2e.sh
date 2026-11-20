@@ -1,79 +1,61 @@
 #!/bin/bash
-# Regresi LIFECYCLE DChat — kategori B/C/D/E/G/H di plugins/DChat/docs/skenario-uji-dchat.yml.
-# Saudara dari dchat-transport-e2e.sh: skrip itu menjawab "apakah byte-nya menyeberang", skrip
-# ini menjawab "apakah percakapannya SELAMAT" ketika ada yang mati, putus, restart, atau
-# mengirim dua kali lewat dua jalur.
+# DChat lifecycle regression: categories B/C/D/E/G/H in plugins/DChat/docs/skenario-uji-dchat.yml.
+# Sibling of dchat-transport-e2e.sh: that one asks "do the bytes cross", this one asks "does the
+# conversation SURVIVE" when something dies, drops, restarts or sends twice over two paths.
 #
-# APA YANG SKRIP INI TIDAK UJI — sama tegasnya dengan yang diuji:
-#   · UI DChat sama sekali tak disentuh. Tak ada Svelte, tak ada browser, tak ada render.
-#     Yang dibuktikan di sini lantai tempat UI berdiri. Kalau bagian ini hijau tapi user
-#     tetap melihat pesan dobel, cacatnya di fold/render — bukan di sini.
-#   · Urutan TAMPILAN. Kernel tak punya opini soal urutan: `msg:{author}:{ts}` adalah kunci
-#     buram baginya, dan ts berasal dari jam PENULIS. Yang bisa dibuktikan di sini cuma
-#     "ts-nya sampai apa adanya, tak dipelintir". Pengurutannya milik `crdtHistory()` di
-#     resources/js/plugins/dchat/service.js, dijaga `npm run test:js` — lihat bagian `skew`.
-#   · Enkripsi. Value ditulis polos supaya asersinya bisa membaca isinya. Jalur terenkripsi
-#     punya penjaganya sendiri (groupkeys.test.js + dchat-group-rotation-*.sh).
+# NOT tested here:
+#   - The DChat UI (no Svelte, no browser). If a section is green but users still see doubled
+#     messages, the defect is in fold/render.
+#   - DISPLAY order. The kernel has no opinion: `msg:{author}:{ts}` is an opaque key and ts comes
+#     from the WRITER clock; only "ts arrives as-is" is provable here (ordering is `crdtHistory()`
+#     in resources/js/plugins/dchat/service.js, guarded by `npm run test:js`, see section `skew`).
+#   - Encryption: values are written plain so assertions can read them (groupkeys.test.js +
+#     dchat-group-rotation-*.sh guard that path).
 #
-# Pakai:
-#   bash plugins/DChat/harness/dchat-lifecycle-e2e.sh                 # semua bagian (~25 menit)
+# Usage:
+#   bash plugins/DChat/harness/dchat-lifecycle-e2e.sh                 # all sections (~25 minutes)
 #   bash plugins/DChat/harness/dchat-lifecycle-e2e.sh --only=urutan
-#     bagian: urutan | serempak | keduanya-mati | boot-tertunda | tutup-cepat
+#     sections: urutan | serempak | keduanya-mati | boot-tertunda | tutup-cepat
 #             | flap | pulih | skew | dual-carry | dedupe | reaksi-cabut
 #             | putmany | lupakan-topic
 #
-# MEMBUKTIKAN UJINYA MENGUJI SESUATU — wajib, bukan opsional:
-#   Uji yang tak pernah bisa merah cuma menghasilkan rasa aman. Tiap bagian punya sabotase
-#   yang mematikan PERSIS mekanisme yang sedang diuji:
-#     PALSU=urutan        bash ... --only=urutan        → harus MERAH (10 pesan tak dikirim)
-#     PALSU=serempak      bash ... --only=serempak      → harus MERAH (B tak menulis)
-#     PALSU=keduanya-mati bash ... --only=keduanya-mati → harus MERAH (docs dihapus saat mati)
-#     PALSU=boot-tertunda bash ... --only=boot-tertunda → harus MERAH (titipan tak dikirim)
-#     PALSU=tutup-cepat   bash ... --only=tutup-cepat   → harus MERAH (outbox dihapus saat mati)
-#   Khusus `tutup-cepat` ada bukti merah yang lebih baik dari sabotase, karena cacatnya NYATA
-#   dan pernah hidup di kernel: jalankan dgn image sebelum perbaikan durabilitas outbox —
-#     IMG=p2pd:outbox-lama bash ... --only=tutup-cepat  → MERAH (titipan hilang permanen)
-#     IMG=p2pd:lv          bash ... --only=tutup-cepat  → HIJAU
-#     PALSU=flap          bash ... --only=flap          → harus MERAH (tak pernah disambung lagi)
-#     PALSU=pulih         bash ... --only=pulih         → sda
-#     PALSU=skew          bash ... --only=skew          → harus MERAH (ts dipelintir saat tulis)
-#     PALSU=dual-carry    bash ... --only=dual-carry    → harus MERAH (ts jalur kedua digeser,
-#                                                        jadi idempotensinya patah → 2 kunci)
-#     PALSU=dedupe        bash ... --only=dedupe        → harus MERAH (id dibedakan tiap kirim)
-#     PALSU=reaksi-cabut  bash ... --only=reaksi-cabut  → harus MERAH (cabutan tak dikirim)
-#     PALSU=putmany       bash ... --only=putmany       → harus MERAH (entries dikosongkan)
-#     PALSU=lupakan-topic bash ... --only=lupakan-topic → harus MERAH (forget tak dipanggil)
-#   TIDAK ADA bagian untuk balapan `forget` × `join` (R3-1, 2026-08-20), dan itu keputusan
-#   sadar, bukan kelalaian — alasannya ditulis di sini supaya tak ada yang menambahkannya lagi
-#   tanpa membaca. Bagian seperti itu SUDAH DICOBA dan DICABUT karena TAK BISA MEMBEDAKAN:
-#   dijalankan pada kernel SEBELUM perbaikan ia LULUS 2/2, pada kernel SESUDAH perbaikan ia
-#   GAGAL 1/2 — kebalikan dari yang seharusnya.
-#   Sebabnya struktural. Cacatnya menuntut `forget` mendarat di jendela sempit antara
-#   pencabutan gerbang dan penyisipan entri `topics` oleh `ensure_subscribed`. Kalau ia
-#   mendarat SESUDAH penyisipan itu — yang jauh lebih mungkin, karena `catch_up_with` menahan
-#   await paling lama — langganannya dicabut dan readernya dibatalkan, sehingga BAIK versi lama
-#   MAUPUN versi baru sama-sama tak menerima pesan sampai tick resubscribe 5 menit. Dari luar,
-#   "tergerbang" dan "tak tersubscribe" terlihat identik: pesan tak mendarat. Membedakannya
-#   butuh kait uji di dalam kernel, bukan permintaan HTTP.
-#   Jadi R3-1 bersandar pada review kode + penalaran, dan itu dinyatakan apa adanya di
-#   sini alih-alih dibungkus jadi bagian uji hijau. Meninggalkan
-#   bagian hijau yang tak membedakan apa pun jauh lebih buruk daripada tak punya bagian sama
-#   sekali.
-#   Dua bagian terakhir menguji endpoint yang BARU ada 2026-08-20, jadi bukti merah terbaiknya
-#   bukan sabotase melainkan kernel sebelum endpointnya ada — keduanya menjawab 404:
-#     IMG=p2pd:lama bash ... --only=putmany        → MERAH
-#     IMG=p2pd:lama bash ... --only=lupakan-topic  → MERAH
-#   Sabotase SELALU dicetak di kepala bagian, supaya keluaran merah tak pernah salah dibaca
-#   sebagai regresi produk.
+# PROVING THE TESTS TEST SOMETHING (required): each section has a sabotage that breaks exactly
+# the mechanism under test and must go RED:
+#     PALSU=urutan        bash ... --only=urutan        (10 messages not sent)
+#     PALSU=serempak      bash ... --only=serempak      (B does not write)
+#     PALSU=keduanya-mati bash ... --only=keduanya-mati (docs deleted while down)
+#     PALSU=boot-tertunda bash ... --only=boot-tertunda (deposit not sent)
+#     PALSU=tutup-cepat   bash ... --only=tutup-cepat   (outbox deleted while down)
+#   `tutup-cepat` has a better red proof than sabotage, because the defect was REAL: run with the
+#   image from before the outbox durability fix:
+#     IMG=p2pd:outbox-lama bash ... --only=tutup-cepat  → RED (deposit lost permanently)
+#     IMG=p2pd:lv          bash ... --only=tutup-cepat  → GREEN
+#     PALSU=flap          bash ... --only=flap          (never reconnected)
+#     PALSU=pulih         bash ... --only=pulih         (same)
+#     PALSU=skew          bash ... --only=skew          (ts distorted on write)
+#     PALSU=dual-carry    bash ... --only=dual-carry    (second-path ts shifted, idempotency breaks → 2 keys)
+#     PALSU=dedupe        bash ... --only=dedupe        (id differs per send)
+#     PALSU=reaksi-cabut  bash ... --only=reaksi-cabut  (revoke not sent)
+#     PALSU=putmany       bash ... --only=putmany       (entries emptied)
+#     PALSU=lupakan-topic bash ... --only=lupakan-topic (forget not called)
+#   There is deliberately NO section for the `forget` x `join` race: it was tried and removed because
+#   it cannot discriminate (it passed 2/2 on the kernel before the fix and failed 1/2 after). The
+#   defect needs `forget` to land in the narrow window between gate removal and the `topics`
+#   insert in `ensure_subscribed`; landing after the insert is far likelier and then BOTH old and
+#   new kernels miss messages until the 5-minute resubscribe tick, which looks identical from
+#   outside. Telling them apart needs a test hook inside the kernel, not an HTTP request.
+#   The last two sections test endpoints that are NEW, so their best red proof is a kernel without
+#   the endpoint (both answer 404):
+#     IMG=p2pd:lama bash ... --only=putmany        → RED
+#     IMG=p2pd:lama bash ... --only=lupakan-topic  → RED
+#   The sabotage is always printed at the head of the section so red output is never read as a product regression.
 #
-# Prasyarat (sekali):
+# Prerequisites (once):
 #   docker --context kemenpora-dev build -t p2pd:lv -f daemons/p2p/Dockerfile daemons/p2p
-# Skrip ini menyalakan/mematikan containernya sendiri + membuka tunnel SSH-nya sendiri.
-# Port & nama container SENGAJA berbeda dari dchat-transport-e2e.sh (13151+ vs 13141+,
-# lcpeer-* vs lvpeer-*) supaya keduanya bisa jalan berbarengan tanpa saling membunuh.
+# The script starts/stops its own containers and opens its own SSH tunnel. Ports and container
+# names differ from dchat-transport-e2e.sh (13151+ vs 13141+, lcpeer-* vs lvpeer-*) so both can run together.
 #
-# CATATAN --allow-origin: JANGAN isi '*' — tower-http panic saat boot dan daemon mati
-# sebelum melayani apa pun (pelajaran 2026-08-15).
+# --allow-origin must not be '*': tower-http panics at boot and the daemon dies before serving.
 set -uo pipefail
 
 DK="docker --context kemenpora-dev"
@@ -90,13 +72,11 @@ LULUS=0; GAGAL=0
 ok()  { echo "  ✓ $1"; LULUS=$((LULUS+1)); }
 bad() { echo "  ✗ $1"; GAGAL=$((GAGAL+1)); }
 run() { case "$ONLY" in semua|"$1") return 0;; *) return 1;; esac; }
-# Sabotase aktif untuk bagian ini? Dipakai sbg `sabot && <langkah-yang-dirusak>`.
+# Is sabotage active for this section? Used as `sabot && <broken step>`.
 sabot() { [ "$PALSU" = "$1" ]; }
-lapor_sabot() { sabot "$1" && echo "  ⚠ SABOTASE AKTIF (PALSU=$1) — bagian ini HARUS merah"; return 0; }
+lapor_sabot() { sabot "$1" && echo "  ⚠ SABOTAGE ACTIVE (PALSU=$1) — this section MUST go red"; return 0; }
 
-# Helper JSON sebagai file .py terpisah, BUKAN `python3 -c` ber-f-string di dalam string bash:
-# kutipan yang ter-escape gagal diam-diam, keluarannya string kosong, dan asersinya melaporkan
-# GAGAL untuk produk yang benar (pelajaran mahal 2026-08-15).
+# JSON helper as a separate .py file, not `python3 -c` with f-strings inside bash strings: escaped quotes fail silently and assertions report FAILED for a correct product.
 PYQ=$(mktemp); cat > "$PYQ" <<'PY'
 import sys, json
 expr = sys.argv[1]
@@ -111,43 +91,32 @@ q() { python3 "$PYQ" "$1"; }
 cleanup() { rm -f "$PYQ" "$PYPUT" /tmp/dlc_*; }
 trap cleanup EXIT
 
-# GOTCHA yang menggigit saat skrip ini pertama ditulis: field `value` di /docs/put bertipe
-# STRING, bukan objek. Mengirim `"value":{"text":"halo"}` dijawab 400 "invalid type: map,
-# expected a string" — dan karena keluaran curl-nya dibuang ke /dev/null, kegagalannya SENYAP:
-# yang terlihat cuma "B punya 0 dari 60 pesan", seolah gossip yang rusak. Body-nya kini
-# disusun python (nol quoting bash) dan galatnya tak pernah tertelan lagi.
+# `value` in /docs/put is a STRING, not an object: `"value":{...}` gets a 400 that curl output to /dev/null would swallow silently, so the body is built by python.
 PYPUT=$(mktemp); cat > "$PYPUT" <<'PYP'
 import sys, json
 topic, key, value = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.stdout.write(json.dumps({"topic": topic, "key": key, "value": value}))
 PYP
-put() {  # $1=url $2=topic $3=key $4=value (teks polos; di-JSON-kan di sini)
+put() {  # $1=url $2=topic $3=key $4=value (plain text; JSON-encoded here)
   local r
-  # Berkas body WAJIB unik per pemanggil: bagian `serempak` menjalankan dua penulis di
-  # subshell paralel, dan versi pertama memakai satu nama tetap — keduanya menimpa berkas
-  # yang sama, curl membaca file separuh, dan daemon menjawab "EOF while parsing". Yang
-  # terlihat di keluaran: "tak konvergen 36 vs 80", seolah CRDT-nya yang kehilangan tulisan.
-  # $BASHPID TAK ADA di bash 3.2 (bawaan macOS) — dengan `set -u` ia bukan cuma kosong,
-  # melainkan membunuh fungsinya, jadi SETIAP put gagal dan keluarannya berbunyi
-  # "tak konvergen A=0 B=0" seolah gossip yang mati total. mktemp aman di kedua versi.
+  # The body file must be unique per caller (`serempak` runs two parallel writers); $BASHPID does not exist in bash 3.2 (macOS), mktemp works on both.
   local bd; bd=$(mktemp "/tmp/dlc_put.XXXXXX")
   python3 "$PYPUT" "$2" "$3" "$4" > "$bd"
   r=$(curl -s -XPOST "$1/docs/put" -H 'content-type: application/json' --data-binary @"$bd"); rm -f "$bd"
-  case "$r" in *'"ok":true'*) return 0;; *) echo "  ! put gagal: $r" >&2; return 1;; esac
+  case "$r" in *'"ok":true'*) return 0;; *) echo "  ! put failed: $r" >&2; return 1;; esac
 }
-kunci_n() {  # $1=url $2=topic $3=prefix → berapa kunci berprefix itu
+kunci_n() {  # $1=url $2=topic $3=prefix → number of keys with that prefix
   curl -s "$1/docs/entries?topic=$2" | q 'sum(1 for k in d.get("entries",{}) if k.startswith("'$3'"))'
 }
-kunci_set() {  # $1=url $2=topic $3=prefix → daftar kunci terurut, satu per baris
+kunci_set() {  # $1=url $2=topic $3=prefix → sorted key list, one per line
   curl -s "$1/docs/entries?topic=$2" | q '"\n".join(sorted(k for k in d.get("entries",{}) if k.startswith("'$3'")))'
 }
 sehat() { [ "$(curl -s --max-time 10 "$1/healthz")" = "ok" ]; }
 tunggu_sehat() { local i; for i in $(seq 1 "${2:-60}"); do sehat "$1" && return 0; sleep 1; done; return 1; }
-# Identitas WAJIB dicek ulang sesudah tiap mati-hidup: kalau endpoint_id berubah, container
-# yang hidup bukan container yang tadi diuji dan seluruh asersi sesudahnya tak sah.
+# Re-check identity after every stop/start: if endpoint_id changed, the live container is not the one tested.
 sama_id() { [ "$(curl -s "$1/identity" | q 'd["endpoint_id"]')" = "$2" ]; }
 
-echo "== Siapkan 2 peer di VPS (image $IMG) =="
+echo "== Prepare 2 peers on the VPS (image $IMG) =="
 $DK network create $NET >/dev/null 2>&1
 $DK rm -f $CA $CB >/dev/null 2>&1
 i=0
@@ -159,24 +128,17 @@ for c in $CA $CB; do
     --allow-origin http://localhost:5758 >/dev/null
   i=$((i + 1))
 done
-# Tunnel lama wajib mati dulu — kalau tidak, ssh gagal bind dan seluruh skrip mati di sini.
+# The old tunnel must die first, otherwise ssh fails to bind.
 pkill -f "13151:127.0.0.1:13151" 2>/dev/null; sleep 1
 ssh -f -N -o ExitOnForwardFailure=yes -L 13151:127.0.0.1:13151 -L 13152:127.0.0.1:13152 $HOST || exit 1
 sleep 8
 
 AID=$(curl -s $A/identity | q 'd["endpoint_id"]')
 BID=$(curl -s $B/identity | q 'd["endpoint_id"]')
-[ -n "$AID" ] && [ -n "$BID" ] || { echo "daemon tak menjawab lewat tunnel"; exit 1; }
+[ -n "$AID" ] && [ -n "$BID" ] || { echo "daemon not responding through the tunnel"; exit 1; }
 echo "  A=${AID:0:12}…  B=${BID:0:12}…"
 
-# Topic 1:1 ala DChat = sha256 pasangan endpoint_id TERURUT, DIGABUNG DENGAN ':' — persis
-# `topicFor()` di resources/js/plugins/dchat/lib/topic.js.
-# Pemisah ':' itu bukan detail kosmetik: versi pertama skrip ini (dan dchat-transport-e2e.sh
-# yang ia tiru) menggabung tanpa pemisah sambil MENGAKU memakai derivasi DChat. Hasilnya tetap
-# topic yang sah dan ujinya tetap hijau — kedua sisi memakai rumus yang sama — tapi ia menguji
-# topic yang TAK PERNAH dipakai DChat, jadi klaim "persis dipakai DChat" itu bohong. Ketahuan
-# 2026-08-20 saat membaca doc percakapan browser sungguhan lewat topic hasil rumus ini:
-# 0 entri, padahal layarnya memuat lima pesan.
+# DChat 1:1 topic = sha256 of the SORTED endpoint_id pair joined with ':' (same as `topicFor()` in resources/js/plugins/dchat/lib/topic.js); without the separator the test would use a topic DChat never uses.
 TOPIC=$(python3 -c "
 import hashlib; ids=sorted(['$AID','$BID'])
 print(hashlib.sha256(':'.join(ids).encode()).hexdigest())")
@@ -184,72 +146,58 @@ gabung() {
   curl -s -XPOST $A/docs -H 'content-type: application/json' -d "{\"topic\":\"$1\",\"members\":[\"$BID\"]}" >/dev/null
   curl -s -XPOST $B/docs -H 'content-type: application/json' -d "{\"topic\":\"$1\",\"members\":[\"$AID\"]}" >/dev/null
 }
-# Tiap bagian memakai topic SENDIRI (turunan nama bagian). Kalau semua menumpang satu topic,
-# entri bagian sebelumnya ikut terhitung dan asersi "tepat N kunci" jadi bohong — dan lebih
-# buruk: snapshot Automerge-nya membesar terus, jadi bagian belakang diuji pada kondisi yang
-# tak sama dengan bagian depan.
+# Each section uses its OWN topic: sharing one would count earlier entries and grow the Automerge snapshot.
 topic_bagian() { python3 -c "
 import hashlib; print(hashlib.sha256(('$TOPIC-'+'$1').encode()).hexdigest())"; }
 
 # ---------------------------------------------------------------- urutan
 if run urutan; then
 echo
-echo "== URUTAN: kirim beruntun cepat → tak ada yang hilang, tak ada yang dobel =="
+echo "== ORDER: rapid consecutive sends → none lost, none doubled =="
 lapor_sabot urutan
-# Skenario `online-kirim-cepat-berurutan`. Yang diburu bukan "sampai atau tidak" (catch-up
-# selalu menambal) melainkan KEHILANGAN DI TENGAH: tiap put menyiarkan snapshot Automerge
-# PENUH, jadi kiriman beruntun saling menimpa di kabel. Kalau merge-nya keliru, yang hilang
-# justru pesan tengah — dan tak ada satu pun error yang muncul.
+# Scenario `online-kirim-cepat-berurutan`. Each put broadcasts the FULL Automerge snapshot, so consecutive sends overwrite each other on the wire; a faulty merge loses messages in the MIDDLE with no error.
 N="${N_BURST:-200}"
 TU=$(topic_bagian urutan); gabung "$TU"; sleep 10
 BASE=$(date +%s000)
 LEBAR=$(( N / 10 )); [ "$LEBAR" -lt 1 ] && LEBAR=1
 LUBANG=$(( N / 2 ))
-sabot urutan && echo "  · lubang sabotase: pesan $LUBANG..$((LUBANG + LEBAR - 1)) dari $N tak dikirim"
+sabot urutan && echo "  · sabotage hole: messages $LUBANG..$((LUBANG + LEBAR - 1)) of $N not sent"
 KIRIM=0
 for n in $(seq 1 "$N"); do
-  # Sabotase: sepuluh pesan di TENGAH tak pernah dikirim. Bukan sepuluh terakhir — kehilangan
-  # di ekor bisa tertutup "belum sempat sampai", kehilangan di tengah tak punya alasan itu.
-  # Rentangnya RELATIF terhadap N. Versi pertama mematok 90..99 dan diam-diam tak menyentuh
-  # apa pun saat N_BURST=60 — sabotasenya sendiri lolos hijau, persis cacat yang bagian ini
-  # ada untuk menangkap.
+  # Sabotage skips messages in the MIDDLE (a loss at the tail could pass as "not arrived yet"); the range is relative to N so a small N_BURST is still hit.
   if sabot urutan && [ "$n" -ge "$LUBANG" ] && [ "$n" -lt "$((LUBANG + LEBAR))" ]; then continue; fi
   put $A "$TU" "msg:$AID:$((BASE + n))" "{\"text\":\"b$n\"}"
   KIRIM=$((KIRIM + 1))
 done
-echo "  · $KIRIM pesan terkirim tanpa jeda; menunggu konvergensi"
+echo "  · $KIRIM messages sent without pause; waiting for convergence"
 GOT=0
 for i in $(seq 1 60); do
   GOT=$(kunci_n $B "$TU" "msg:")
   [ "${GOT:-0}" -ge "$N" ] 2>/dev/null && break
   sleep 2
 done
-[ "$GOT" = "$N" ] && ok "B punya tepat $N pesan (nol hilang, nol dobel)" \
-  || bad "B punya $GOT dari $N pesan"
-# Asersi kedua yang tak bisa dipalsukan hitungan: himpunan KUNCI-nya harus identik, bukan
-# cuma jumlahnya. Jumlah sama dengan isi berbeda adalah mode gagal yang paling mungkin lolos.
+[ "$GOT" = "$N" ] && ok "B has exactly $N messages (zero lost, zero doubled)" \
+  || bad "B has $GOT of $N messages"
+# The KEY sets must be identical, not just the counts: equal counts with different content is the likeliest silent failure.
 kunci_set $A "$TU" "msg:" > /tmp/dlc_a.log
 kunci_set $B "$TU" "msg:" > /tmp/dlc_b.log
-# "Dua himpunan kosong itu identik" — dan pada percobaan pertama skrip ini asersi tsb LULUS
-# untuk nol pesan yang benar-benar terkirim. Kekosongan wajib divonis gagal lebih dulu.
+# Empty sets are trivially identical, so emptiness must fail first.
 NKA=$(grep -c . /tmp/dlc_a.log)
 if [ "$NKA" = "0" ]; then
-  bad "A sendiri tak punya satu pun kunci — perbandingan himpunan tak menguji apa pun"
+  bad "A itself has no keys — the set comparison tests nothing"
 elif diff -q /tmp/dlc_a.log /tmp/dlc_b.log >/dev/null; then
-  ok "himpunan kunci A dan B identik & tak kosong ($NKA kunci)"
+  ok "key sets of A and B identical and non-empty ($NKA keys)"
 else
-  bad "kunci A dan B berbeda: $(diff /tmp/dlc_a.log /tmp/dlc_b.log | head -3 | tr '\n' ' ')"
+  bad "keys of A and B differ: $(diff /tmp/dlc_a.log /tmp/dlc_b.log | head -3 | tr '\n' ' ')"
 fi
 fi
 
 # ---------------------------------------------------------------- serempak
 if run serempak; then
 echo
-echo "== SEREMPAK: dua penulis bersamaan → konvergen, tak ada yang menang-menghapus =="
+echo "== CONCURRENT: two simultaneous writers → converge, no overwriting winner =="
 lapor_sabot serempak
-# Skenario `online-dua-arah-serempak`. Bahaya khasnya: snapshot penuh yang saling menimpa.
-# Kalau merge-nya sebenarnya "yang terakhir menang", tulisan salah satu pihak lenyap total —
-# dan karena kedua pihak melihat tulisannya SENDIRI, tak ada yang merasa kehilangan.
+# Scenario `online-dua-arah-serempak`. Danger: full snapshots overwriting each other; with "last wins" one side writes vanish and neither side notices.
 M="${N_SEREMPAK:-100}"
 TS=$(topic_bagian serempak); gabung "$TS"; sleep 10
 BASE=$(date +%s000)
@@ -258,31 +206,29 @@ PA=$!
 ( sabot serempak || for n in $(seq 1 "$M"); do put $B "$TS" "msg:$BID:$((BASE + n))" "{\"text\":\"b$n\"}"; done ) &
 PB=$!
 wait $PA $PB
-echo "  · kedua sisi selesai menulis; menunggu konvergensi"
+echo "  · both sides finished writing; waiting for convergence"
 for i in $(seq 1 60); do
   NA=$(kunci_n $A "$TS" "msg:"); NB=$(kunci_n $B "$TS" "msg:")
   [ "${NA:-0}" = "$((M * 2))" ] && [ "${NB:-0}" = "$((M * 2))" ] && break
   sleep 2
 done
 [ "${NA:-0}" = "$((M * 2))" ] && [ "${NB:-0}" = "$((M * 2))" ] \
-  && ok "kedua sisi punya $((M * 2)) pesan (nol tulisan yang tertimpa)" \
-  || bad "tak konvergen (A=$NA B=$NB, seharusnya $((M * 2)))"
+  && ok "both sides have $((M * 2)) messages (zero overwritten writes)" \
+  || bad "did not converge (A=$NA B=$NB, expected $((M * 2)))"
 kunci_set $A "$TS" "msg:" > /tmp/dlc_a.log
 kunci_set $B "$TS" "msg:" > /tmp/dlc_b.log
 NKA=$(grep -c . /tmp/dlc_a.log)
 [ "$NKA" != "0" ] && diff -q /tmp/dlc_a.log /tmp/dlc_b.log >/dev/null \
-  && ok "himpunan kunci kedua sisi identik & tak kosong ($NKA kunci)" \
-  || bad "himpunan kunci berbeda/kosong ($(grep -c . /tmp/dlc_a.log) vs $(grep -c . /tmp/dlc_b.log))"
+  && ok "key sets of both sides identical and non-empty ($NKA keys)" \
+  || bad "key sets differ/empty ($(grep -c . /tmp/dlc_a.log) vs $(grep -c . /tmp/dlc_b.log))"
 fi
 
 # ---------------------------------------------------------------- keduanya-mati
 if run keduanya-mati; then
 echo
-echo "== KEDUANYA MATI: dua peer mati lalu keduanya kembali → konvergen tanpa kehilangan =="
+echo "== BOTH DOWN: two peers die then both return → converge without loss =="
 lapor_sabot keduanya-mati
-# Skenario `offline-keduanya-mati`. Yang diuji: riwayat itu DISK, bukan memori, dan langganan
-# topic ter-establish ulang sendiri sesudah boot. Kalau salah satunya cuma di memori, gejalanya
-# baru muncul setelah restart — jauh dari sebabnya.
+# Scenario `offline-keduanya-mati`. History must live on DISK, and the topic subscription must re-establish itself after boot.
 TM=$(topic_bagian mati); gabung "$TM"; sleep 10
 BASE=$(date +%s000)
 for n in 1 2 3; do put $A "$TM" "msg:$AID:$((BASE + n))" "{\"text\":\"pra$n\"}"; done
@@ -293,10 +239,10 @@ $DK stop $CA $CB >/dev/null 2>&1
 sabot keduanya-mati && { $DK start $CA >/dev/null 2>&1; sleep 5; $DK exec $CA sh -c 'rm -rf /data/docs' >/dev/null 2>&1; $DK stop $CA >/dev/null 2>&1; }
 sleep 5
 $DK start $CA $CB >/dev/null 2>&1
-tunggu_sehat $A 90 && tunggu_sehat $B 90 || bad "salah satu peer tak pernah sehat lagi sesudah boot"
+tunggu_sehat $A 90 && tunggu_sehat $B 90 || bad "a peer never became healthy again after boot"
 sama_id $A "$AID" && sama_id $B "$BID" \
-  && ok "identitas kedua peer bertahan lintas restart (identity.key persist)" \
-  || bad "endpoint_id berubah sesudah restart — asersi berikutnya tak sah"
+  && ok "identity of both peers survives restart (identity.key persists)" \
+  || bad "endpoint_id changed after restart — later assertions invalid"
 SESUDAH=0
 for i in $(seq 1 45); do
   SESUDAH=$(kunci_n $A "$TM" "msg:")
@@ -304,10 +250,9 @@ for i in $(seq 1 45); do
   sleep 2
 done
 [ "${SESUDAH:-0}" = "${SEBELUM:-0}" ] && [ "${SEBELUM:-0}" = "6" ] \
-  && ok "riwayat 6 pesan utuh sesudah kedua peer mati-hidup" \
-  || bad "riwayat berubah (sebelum=$SEBELUM sesudah=$SESUDAH, seharusnya 6)"
-# Dan yang lebih penting dari riwayat lama: apakah kanalnya HIDUP lagi, atau cuma datanya
-# yang selamat sementara langganan topic-nya tak pernah tersambung ulang.
+  && ok "history of 6 messages intact after both peers restart" \
+  || bad "history changed (before=$SEBELUM after=$SESUDAH, expected 6)"
+# More important than old history: is the channel ALIVE again, or did only the data survive while the topic subscription never reconnected.
 BASE2=$(date +%s000)
 put $A "$TM" "msg:$AID:$BASE2" "{\"text\":\"pasca\"}"
 PASCA=0
@@ -315,19 +260,16 @@ for i in $(seq 1 45); do
   PASCA=$(curl -s "$B/docs/entries?topic=$TM" | q 'int("msg:'$AID':'$BASE2'" in d.get("entries",{}))')
   [ "$PASCA" = "1" ] && break; sleep 2
 done
-[ "$PASCA" = "1" ] && ok "pesan BARU sesudah boot menyeberang (langganan ter-establish ulang)" \
-  || bad "pesan baru tak menyeberang sesudah boot — data selamat tapi kanal mati"
+[ "$PASCA" = "1" ] && ok "NEW message after boot crosses (subscription re-established)" \
+  || bad "new message did not cross after boot — data survived but channel dead"
 fi
 
 # ---------------------------------------------------------------- boot-tertunda
 if run boot-tertunda; then
 echo
-echo "== BOOT TERTUNDA: penerima mati TOTAL saat dikirimi → mendarat saat ia boot =="
+echo "== DELAYED BOOT: receiver fully DOWN when sent to → lands when it boots =="
 lapor_sabot boot-tertunda
-# Skenario `tutup-daemon-mati-total-lalu-boot`. Beda dari bagian `mailbox` di
-# dchat-transport-e2e.sh: di sana penerima cuma di-`stop` sebentar dgn outbox pengirim sudah
-# hangat. Di sini penerima mati SEBELUM kontak pernah dibangun, jadi yang diuji juga apakah
-# pengirim tetap menyimpan titipan untuk peer yang belum pernah ia sapa sejak boot.
+# Scenario `tutup-daemon-mati-total-lalu-boot`. Unlike `mailbox` in dchat-transport-e2e.sh (receiver only briefly stopped, sender outbox warm), the receiver dies BEFORE the contact was ever built, so this also tests that the sender keeps the deposit for a peer it has not met since boot.
 curl -s -XPOST $A/crdt/contacts -H 'content-type: application/json' -d "{\"endpoint_id\":\"$BID\"}" >/dev/null
 curl -s -XPOST $B/crdt/contacts -H 'content-type: application/json' -d "{\"endpoint_id\":\"$AID\"}" >/dev/null
 K=""
@@ -335,102 +277,93 @@ for i in $(seq 1 15); do
   K=$(curl -s "$A/crdt/contacts?include_stale=1" | q 'next((c["enc_pubkey"] for c in d["contacts"] if c["endpoint_id"]=="'$BID'"), "")')
   [ -n "$K" ] && [ "$K" != "None" ] && break; sleep 4
 done
-[ -n "$K" ] && [ "$K" != "None" ] && ok "enc_pubkey B resolve di A (prasyarat kirim)" \
-  || bad "enc_pubkey B tak pernah resolve — titipan di bawah tak sah diuji"
+[ -n "$K" ] && [ "$K" != "None" ] && ok "enc_pubkey of B resolves at A (send prerequisite)" \
+  || bad "enc_pubkey of B never resolved — the deposit below is invalid to test"
 $DK stop $CB >/dev/null 2>&1; sleep 3
 OID="boot-$(date +%s)"
 sabot boot-tertunda || curl -s -XPOST $A/mailbox/send -H 'content-type: application/json' \
   -d "{\"recipient\":\"$BID\",\"app\":\"dchat\",\"type\":\"msg\",\"id\":\"$OID\",\"payload\":\"{}\"}" >/dev/null
 sleep 5
 $DK start $CB >/dev/null 2>&1
-tunggu_sehat $B 90 || bad "B tak pernah sehat lagi"
+tunggu_sehat $B 90 || bad "B never became healthy again"
 IB=False
 for i in $(seq 1 60); do
   IB=$(curl -s "$B/mailbox/inbox?app=dchat" | q 'any(i["id"]=="'$OID'" for i in d.get("items",[]))')
   [ "$IB" = "True" ] && break; sleep 2
 done
-[ "$IB" = "True" ] && ok "titipan mendarat durable di inbox B sesudah ia boot" \
-  || bad "titipan tak pernah mendarat sesudah boot (=$IB)"
+[ "$IB" = "True" ] && ok "deposit lands durably in B inbox after it boots" \
+  || bad "deposit never landed after boot (=$IB)"
 fi
 
 # ---------------------------------------------------------------- tutup-cepat
 if run tutup-cepat; then
 echo
-echo "== TUTUP CEPAT: pengirim DIBUNUH tepat sesudah kirim → titipan tetap menyusul =="
+echo "== QUICK CLOSE: sender KILLED right after sending → deposit still follows =="
 lapor_sabot tutup-cepat
-# Skenario `tutup-pengirim-langsung-tutup`. `docker kill` (SIGKILL), bukan `stop`: stop memberi
-# kesempatan flush, dan justru jalur flush itu yang tak pernah dijalani saat app benar-benar
-# ditutup mendadak. Kalau outbox cuma di memori, pesan hilang tanpa jejak — pengirim melihat
-# centangnya sudah terlanjur muncul.
+# Scenario `tutup-pengirim-langsung-tutup`. `docker kill` (SIGKILL), not `stop`: stop allows a flush, and the flush path is exactly what an abrupt app close never takes. An in-memory outbox loses the message without trace.
 $DK stop $CB >/dev/null 2>&1; sleep 2
 OID="kill-$(date +%s)"
 curl -s -XPOST $A/mailbox/send -H 'content-type: application/json' \
   -d "{\"recipient\":\"$BID\",\"app\":\"dchat\",\"type\":\"msg\",\"id\":\"$OID\",\"payload\":\"{}\"}" >/dev/null
 $DK kill $CA >/dev/null 2>&1
 sabot tutup-cepat && { $DK start $CA >/dev/null 2>&1; tunggu_sehat $A 90; $DK exec $CA sh -c 'rm -rf /data/outbox /data/mailbox' >/dev/null 2>&1; $DK kill $CA >/dev/null 2>&1; }
-echo "  · A dibunuh SIGKILL tanpa kesempatan flush"
+echo "  · A killed with SIGKILL, no chance to flush"
 $DK start $CA >/dev/null 2>&1; $DK start $CB >/dev/null 2>&1
-tunggu_sehat $A 90 && tunggu_sehat $B 90 || bad "peer tak pernah sehat lagi sesudah SIGKILL"
-sama_id $A "$AID" && ok "A selamat dari SIGKILL dgn identitas sama (state tak korup)" \
-  || bad "A tak kembali dgn identitas sama sesudah SIGKILL"
-# 90 x 2 detik: retry-nya bersandar pada tick maintenance (60 detik), jadi jendela di bawah
-# dua tick akan memerahkan produk yang sebenarnya benar — cuma lambat.
+tunggu_sehat $A 90 && tunggu_sehat $B 90 || bad "peers never became healthy again after SIGKILL"
+sama_id $A "$AID" && ok "A survives SIGKILL with the same identity (state not corrupt)" \
+  || bad "A did not return with the same identity after SIGKILL"
+# 90 x 2 seconds: retry relies on the maintenance tick (60s), so a window under two ticks would redden a correct but slow product.
 IB=False
 for i in $(seq 1 90); do
   IB=$(curl -s "$B/mailbox/inbox?app=dchat" | q 'any(i["id"]=="'$OID'" for i in d.get("items",[]))')
   [ "$IB" = "True" ] && break; sleep 2
 done
-[ "$IB" = "True" ] && ok "titipan selamat dari SIGKILL pengirim & tetap mendarat" \
-  || bad "titipan hilang saat pengirim dibunuh (=$IB) — outbox tak durable"
+[ "$IB" = "True" ] && ok "deposit survives sender SIGKILL and still lands" \
+  || bad "deposit lost when the sender was killed (=$IB) — outbox not durable"
 fi
 
 # ---------------------------------------------------------------- flap
 if run flap; then
 echo
-echo "== FLAP: jaringan putus-sambung berulang saat menulis → konvergen akhirnya =="
+echo "== FLAP: repeated network drop/reconnect while writing → eventually converge =="
 lapor_sabot flap
-# Skenario `relay-flap-intermittent`. `network disconnect` memutus di lapisan yang benar:
-# containernya tetap hidup dan tetap menulis, yang hilang cuma jalurnya — persis relay yang
-# hidup-mati. Yang dicari bukan "tiba di jendela mana" melainkan apakah ada pesan yang
-# ditulis SELAMA putus lalu tak pernah menyusul.
+# Scenario `relay-flap-intermittent`. `network disconnect` cuts at the right layer: the container keeps running and writing, only the path is lost. Looking for messages written WHILE disconnected that never catch up.
 TF=$(topic_bagian flap); gabung "$TF"; sleep 10
 BASE=$(date +%s000); TOT=0
 for putaran in 1 2 3; do
   $DK network disconnect $NET $CB >/dev/null 2>&1
-  for n in 1 2 3; do put $A "$TF" "msg:$AID:$((BASE + putaran * 100 + n))" "{\"text\":\"putus$putaran-$n\"}"; TOT=$((TOT + 1)); done
+  for n in 1 2 3; do put $A "$TF" "msg:$AID:$((BASE + putaran * 100 + n))" "{\"text\":\"down$putaran-$n\"}"; TOT=$((TOT + 1)); done
   sleep 4
   sabot flap || $DK network connect $NET $CB >/dev/null 2>&1
-  for n in 4 5; do put $A "$TF" "msg:$AID:$((BASE + putaran * 100 + n))" "{\"text\":\"sambung$putaran-$n\"}"; TOT=$((TOT + 1)); done
+  for n in 4 5; do put $A "$TF" "msg:$AID:$((BASE + putaran * 100 + n))" "{\"text\":\"up$putaran-$n\"}"; TOT=$((TOT + 1)); done
   sleep 6
 done
 sabot flap || $DK network connect $NET $CB >/dev/null 2>&1
-echo "  · $TOT pesan ditulis melintasi 3 putaran putus-sambung; menunggu konvergensi"
+echo "  · $TOT messages written across 3 drop/reconnect rounds; waiting for convergence"
 GOT=0
 for i in $(seq 1 90); do
   GOT=$(kunci_n $B "$TF" "msg:")
   [ "${GOT:-0}" -ge "$TOT" ] 2>/dev/null && break
   sleep 2
 done
-[ "$GOT" = "$TOT" ] && ok "$TOT pesan lengkap di B — termasuk yang ditulis saat jalur putus" \
-  || bad "B cuma punya $GOT dari $TOT — ada yang ditulis saat putus lalu tak pernah menyusul"
+[ "$GOT" = "$TOT" ] && ok "$TOT messages complete at B — including those written while the path was down" \
+  || bad "B has only $GOT of $TOT — some written while down never caught up"
 fi
 
 # ---------------------------------------------------------------- pulih
 if run pulih; then
 echo
-echo "== PULIH: putus lama lalu tersambung → antrean flush & kontak resolve lagi =="
+echo "== RECOVER: long drop then reconnect → queue flushes & contact resolves again =="
 lapor_sabot pulih
-# Skenario `relay-pulih-flush`. Bedanya dari `flap`: putusnya CUKUP LAMA untuk melewati ambang
-# liveness (TTL 60s), jadi B sempat divonis stale di A. Yang diuji: vonis itu bisa dicabut, dan
-# pesan yang menumpuk selama putus tidak menunggu aksi manusia untuk mengalir.
+# Scenario `relay-pulih-flush`. Unlike `flap`, the drop is LONG enough to pass the liveness threshold (TTL 60s), so B was judged stale at A. Tests that the verdict is revoked and queued messages flow without human action.
 TP=$(topic_bagian pulih); gabung "$TP"; sleep 10
 $DK network disconnect $NET $CB >/dev/null 2>&1
 BASE=$(date +%s000)
-for n in $(seq 1 10); do put $A "$TP" "msg:$AID:$((BASE + n))" "{\"text\":\"antre$n\"}"; done
-echo "  · 10 pesan ditulis saat B terputus; menahan putus 75 detik (melewati TTL liveness 60s)"
+for n in $(seq 1 10); do put $A "$TP" "msg:$AID:$((BASE + n))" "{\"text\":\"queued$n\"}"; done
+echo "  · 10 messages written while B disconnected; holding the drop 75 seconds (past the liveness TTL of 60s)"
 sleep 75
 STALE=$(curl -s "$A/crdt/contacts?include_stale=1" | q 'next((str(c.get("stale", c.get("fail_streak"))) for c in d["contacts"] if c["endpoint_id"]=="'$BID'"), "?")')
-echo "  · vonis A atas B selama putus: $STALE"
+echo "  · A verdict on B during the drop: $STALE"
 sabot pulih || $DK network connect $NET $CB >/dev/null 2>&1
 GOT=0
 for i in $(seq 1 90); do
@@ -438,80 +371,67 @@ for i in $(seq 1 90); do
   [ "${GOT:-0}" -ge 10 ] 2>/dev/null && break
   sleep 2
 done
-[ "${GOT:-0}" = "10" ] && ok "10 pesan yang menumpuk mengalir sendiri saat jalur pulih" \
-  || bad "cuma $GOT dari 10 yang menyusul sesudah pulih"
-# Pemulihan yang tak menyentuh direktori kontak = nickname tetap hex mentah di UI walau
-# pesannya jalan. Itu persis gejala yang dulu dilaporkan user sebagai "kok jadi angka semua".
+[ "${GOT:-0}" = "10" ] && ok "10 queued messages flow by themselves when the path recovers" \
+  || bad "only $GOT of 10 caught up after recovery"
+# Recovery that skips the contact directory leaves the nickname as raw hex in the UI even though messages flow.
 HIDUP=?
 for i in $(seq 1 30); do
   HIDUP=$(curl -s "$A/crdt/contacts" | q 'int(any(c["endpoint_id"]=="'$BID'" for c in d.get("contacts",[])))')
   [ "$HIDUP" = "1" ] && break; sleep 3
 done
-[ "$HIDUP" = "1" ] && ok "B kembali ke daftar kontak hidup A (vonis stale dicabut)" \
-  || bad "B tetap dianggap mati sesudah jalur pulih (=$HIDUP)"
+[ "$HIDUP" = "1" ] && ok "B back in the live contact list of A (stale verdict revoked)" \
+  || bad "B still considered dead after the path recovered (=$HIDUP)"
 fi
 
 # ---------------------------------------------------------------- skew
 if run skew; then
 echo
-echo "== SKEW: ts penulis diteruskan APA ADANYA, kernel tak memelintirnya =="
+echo "== SKEW: writer ts forwarded AS IS, the kernel does not distort it =="
 lapor_sabot skew
-# Skenario `edge-clock-skew-urutan`, dan bagian ini sengaja MENYEMPITKAN klaimnya. Urutan yang
-# dilihat user ditentukan `crdtHistory()` yang mengurutkan `Number(key.split(':')[2])` —
-# itu kode frontend, dijaga `npm run test:js`. Yang cuma bisa dibuktikan di sini: kernel tidak
-# menyentuh ts sama sekali, termasuk ts yang MUNDUR jauh atau melompat ke depan. Kalau kernel
-# diam-diam menormalkan atau menolaknya, pengurutan frontend yang benar pun tak menyelamatkan.
+# Scenario `edge-clock-skew-urutan`, deliberately narrowed: displayed order comes from frontend `crdtHistory()` (guarded by `npm run test:js`); only provable here is that the kernel does not touch ts, including ts far in the past or future.
 TK=$(topic_bagian skew); gabung "$TK"; sleep 10
 NOW=$(date +%s000)
-MUNDUR=$((NOW - 86400000))   # sehari ke belakang
-MAJU=$((NOW + 86400000))     # sehari ke depan
+MUNDUR=$((NOW - 86400000))   # a day back
+MAJU=$((NOW + 86400000))     # a day ahead
 GESER=0; sabot skew && GESER=7777
-put $A "$TK" "msg:$AID:$((MUNDUR + GESER))" '{"text":"jam-mundur"}' 
-put $A "$TK" "msg:$AID:$NOW" '{"text":"sekarang"}'
-put $A "$TK" "msg:$AID:$((MAJU + GESER))" '{"text":"jam-maju"}'
+put $A "$TK" "msg:$AID:$((MUNDUR + GESER))" '{"text":"clock-back"}'
+put $A "$TK" "msg:$AID:$NOW" '{"text":"now"}'
+put $A "$TK" "msg:$AID:$((MAJU + GESER))" '{"text":"clock-ahead"}'
 sleep 12
-for t in "$MUNDUR:jam mundur sehari" "$NOW:sekarang" "$MAJU:jam maju sehari"; do
+for t in "$MUNDUR:clock back a day" "$NOW:now" "$MAJU:clock ahead a day"; do
   ts="${t%%:*}"; label="${t##*:}"
   ADA=$(curl -s "$B/docs/entries?topic=$TK" | q 'int("msg:'$AID':'$ts'" in d.get("entries",{}))')
-  [ "$ADA" = "1" ] && ok "ts $label sampai persis apa adanya di B" \
-    || bad "ts $label tak sampai / diubah kernel (=$ADA)"
+  [ "$ADA" = "1" ] && ok "ts $label arrives exactly as-is at B" \
+    || bad "ts $label did not arrive / changed by the kernel (=$ADA)"
 done
-echo "  · pengurutan tampilannya diuji terpisah: npm run test:js → service.crdtHistory"
+echo "  · display ordering is tested separately: npm run test:js → service.crdtHistory"
 fi
 
 # ---------------------------------------------------------------- dual-carry
 if run dual-carry; then
 echo
-echo "== DUAL-CARRY: satu pesan lewat DUA jalur (doc + mailbox) = SATU pesan =="
+echo "== DUAL-CARRY: one message over TWO paths (doc + mailbox) = ONE message =="
 lapor_sabot dual-carry
-# Skenario `fitur-dual-carry-idempoten`. DChat 1:1 sengaja mengirim dua kali lewat jalur
-# berbeda supaya tahan salah satunya mati (service.js §DUAL-CARRY). Harganya: kalau kunci
-# fold-nya tidak persis sama, user melihat SETIAP pesan dua kali. Yang membuat ini idempoten
-# semata-mata `msg:{author}:{ts}` yang identik — jadi itu yang diuji, termasuk versi rusaknya.
+# Scenario `fitur-dual-carry-idempoten`. DChat 1:1 sends twice over different paths to survive one dying (service.js DUAL-CARRY); idempotency rests solely on the identical `msg:{author}:{ts}` key, so that key is what is tested, including its broken version.
 TD=$(topic_bagian dual); gabung "$TD"; sleep 10
 TSM=$(date +%s000)
 TS2=$TSM; sabot dual-carry && TS2=$((TSM + 3))
-put $A "$TD" "msg:$AID:$TSM" '{"text":"halo dua jalur"}'
+put $A "$TD" "msg:$AID:$TSM" '{"text":"hello two paths"}'
 sleep 3
-# Jalur kedua: di produksi ini datang lewat mailbox lalu di-fold dgn kunci yang sama.
-# Di sini jalur keduanya ditulis langsung ke doc — yang diuji memang KUNCI-nya, bukan
-# angkutannya (angkutan mailbox sudah punya bagiannya sendiri di `boot-tertunda`).
-put $A "$TD" "msg:$AID:$TS2" '{"text":"halo dua jalur"}'
+# Second path: in production it arrives via mailbox and is folded with the same key; here it is written straight to the doc because the KEY is under test (mailbox transport has `boot-tertunda`).
+put $A "$TD" "msg:$AID:$TS2" '{"text":"hello two paths"}'
 sleep 12
 N1=$(kunci_n $B "$TD" "msg:")
-[ "$N1" = "1" ] && ok "dua jalur → tepat 1 kunci pesan di penerima (idempoten)" \
-  || bad "$N1 kunci pesan untuk satu pesan — user akan melihatnya dobel"
+[ "$N1" = "1" ] && ok "two paths → exactly 1 message key at the receiver (idempotent)" \
+  || bad "$N1 message keys for one message — the user would see it doubled"
 fi
 
 # ---------------------------------------------------------------- dedupe
 if run dedupe; then
 echo
-echo "== DEDUPE: titipan yang diantar berulang tetap SATU di inbox =="
+echo "== DEDUPE: a repeatedly delivered deposit stays ONE in the inbox =="
 lapor_sabot dedupe
-# Skenario `edge-dedupe-pesan-ganda`. Pengantaran ulang itu normal (reconnect, retry, tick
-# maintenance). Yang tak boleh: tiap pengantaran menambah baris baru. Dedupe-nya bersandar
-# pada `id` titipan, jadi versi rusaknya = id yang berbeda tiap kirim, persis yang terjadi
-# kalau suatu saat ada yang menambahkan timestamp ke dalamnya.
+# Scenario `edge-dedupe-pesan-ganda`. Redelivery is normal (reconnect, retry, maintenance tick); each delivery must not add a row. Dedupe relies on the deposit `id`, so the broken version is a different id per send.
 OID="dup-$(date +%s)"
 for n in 1 2 3; do
   ID="$OID"; sabot dedupe && ID="$OID-$n"
@@ -521,75 +441,64 @@ for n in 1 2 3; do
 done
 sleep 15
 CNT=$(curl -s "$B/mailbox/inbox?app=dchat" | q 'sum(1 for i in d.get("items",[]) if i["id"].startswith("'$OID'"))')
-[ "$CNT" = "1" ] && ok "3x antar id sama → 1 item inbox" \
-  || bad "$CNT item untuk satu titipan (seharusnya 1)"
-# Lalu putus-sambung, yang memicu pengantaran ulang dari outbox. Ini jalur yang berbeda dari
-# tiga kirim beruntun di atas: di sini yang mengulang bukan pemanggil, melainkan mesin retry.
+[ "$CNT" = "1" ] && ok "3x delivery of the same id → 1 inbox item" \
+  || bad "$CNT items for one deposit (expected 1)"
+# Then a drop/reconnect, which triggers redelivery from the outbox: here the retry machine repeats, not the caller.
 $DK network disconnect $NET $CB >/dev/null 2>&1; sleep 5
 $DK network connect $NET $CB >/dev/null 2>&1; sleep 25
 CNT2=$(curl -s "$B/mailbox/inbox?app=dchat" | q 'sum(1 for i in d.get("items",[]) if i["id"].startswith("'$OID'"))')
-[ "$CNT2" = "$CNT" ] && ok "reconnect tak menambah salinan (tetap $CNT2)" \
-  || bad "reconnect menggandakan titipan ($CNT → $CNT2)"
+[ "$CNT2" = "$CNT" ] && ok "reconnect adds no copy (still $CNT2)" \
+  || bad "reconnect duplicated the deposit ($CNT → $CNT2)"
 fi
 
 # ---------------------------------------------------------------- reaksi-cabut
 if run reaksi-cabut; then
 echo
-echo "== REAKSI CABUT: cabutan menyeberang, dan menyusul kalau lawan sedang mati =="
+echo "== REACTION REVOKE: the revoke crosses, and catches up if the peer is down =="
 lapor_sabot reaksi-cabut
-# Sisa yang masih terbuka: react-ulang yang MENIMPA sudah terbukti, tapi CABUT (hapus kunci)
-# dan backfill-nya saat penerima offline belum. Penghapusan adalah jenis perubahan yang paling mudah hilang di CRDT — ketiadaan
-# tak punya bentuk di kabel, jadi "tak berubah" dan "dihapus" gampang tertukar.
+# Overwriting re-react is proven; REVOKE (key delete) and its backfill while the receiver is offline are not. Deletion is the easiest CRDT change to lose: absence has no wire form, so "unchanged" and "deleted" are easily confused.
 TR=$(topic_bagian reaksi); gabung "$TR"; sleep 10
 TSM=$(date +%s000)
-put $A "$TR" "msg:$AID:$TSM" '{"text":"yang direaksi"}'
+put $A "$TR" "msg:$AID:$TSM" '{"text":"reacted to"}'
 put $B "$TR" "react:$AID:$TSM:$BID" "👍" ; sleep 10
 R1=$(curl -s "$A/docs/entries?topic=$TR" | q 'd.get("entries",{}).get("react:'$AID':'$TSM':'$BID'","")')
-[ "$R1" = "👍" ] && ok "reaksi sampai di A" || bad "reaksi tak sampai (=$R1)"
-# Cabut saat A HIDUP.
+[ "$R1" = "👍" ] && ok "reaction arrives at A" || bad "reaction did not arrive (=$R1)"
+# Revoke while A is UP.
 sabot reaksi-cabut || curl -s -XPOST $B/docs/delete -H 'content-type: application/json' \
   -d "{\"topic\":\"$TR\",\"key\":\"react:$AID:$TSM:$BID\"}" >/dev/null
 sleep 12
 R2=$(kunci_n $A "$TR" "react:")
-[ "${R2:-1}" = "0" ] && ok "cabutan reaksi menyeberang (kunci benar-benar hilang di A)" \
-  || bad "reaksi masih ada di A sesudah dicabut (=$R2) — cabutan tak terkirim"
-# Cabut saat A MATI → harus menyusul sendiri saat A hidup, bukan menunggu reaksi berikutnya.
+[ "${R2:-1}" = "0" ] && ok "reaction revoke crosses (key really gone at A)" \
+  || bad "reaction still at A after revoke (=$R2) — revoke not sent"
+# Revoke while A is DOWN → must catch up by itself when A returns, not wait for the next reaction.
 put $B "$TR" "react:$AID:$TSM:$BID" "🎉" ; sleep 10
 $DK stop $CA >/dev/null 2>&1; sleep 3
 sabot reaksi-cabut || curl -s -XPOST $B/docs/delete -H 'content-type: application/json' \
   -d "{\"topic\":\"$TR\",\"key\":\"react:$AID:$TSM:$BID\"}" >/dev/null
 $DK start $CA >/dev/null 2>&1
-tunggu_sehat $A 90 || bad "A tak pernah sehat lagi"
+tunggu_sehat $A 90 || bad "A never became healthy again"
 R3=1
 for i in $(seq 1 45); do
   R3=$(kunci_n $A "$TR" "react:")
   [ "${R3:-1}" = "0" ] && break; sleep 2
 done
-[ "${R3:-1}" = "0" ] && ok "cabutan saat A mati tetap menyusul saat A hidup (backfill)" \
-  || bad "reaksi hidup kembali sesudah A boot (=$R3) — penghapusan hilang di backfill"
+[ "${R3:-1}" = "0" ] && ok "revoke while A down still catches up when A returns (backfill)" \
+  || bad "reaction came back after A booted (=$R3) — deletion lost in backfill"
 fi
 
 # ---------------------------------------------------------------- putmany
 if run putmany; then
 echo
-echo "== PUTMANY: banyak kunci, SATU simpan + SATU broadcast =="
+echo "== PUTMANY: many keys, ONE save + ONE broadcast =="
 lapor_sabot putmany
-# Kenapa ada: wire doc adalah snapshot Automerge PENUH per tulis, jadi menulis N kunci lewat
-# N panggilan /docs/put berarti N serialisasi dokumen yang tiap kali makin besar — kuadratik
-# terhadap N. Terukur 2026-08-20 di VPS: peer penuh menyentuh 116% CPU sementara container
-# p2pd polos di host yang sama tinggal 0,1-0,3%.
-#
-# BATAS JUJUR: bagian ini TIDAK bisa membuktikan "cuma satu serialisasi" dari luar — daemon
-# tak melaporkan jumlah serialisasi. Yang dibuktikan: (1) hasilnya identik dengan menulis satu
-# per satu, (2) menyeberang ke peer, (3) waktu temboknya JAUH lebih kecil. Angka (3) dicetak
-# apa adanya, bukan diasersikan pada ambang tetap — VPS ini dipakai bersama beban lain.
+# Why: the doc wire is a FULL Automerge snapshot per write, so N keys via N /docs/put calls means N ever-larger serializations (quadratic); measured on the VPS a full peer hit 116% CPU against 0.1-0.3% for a plain p2pd.
+# Honest limit: "only one serialization" cannot be proven from outside. Proven: (1) result identical to one-by-one, (2) crosses to the peer, (3) wall time far smaller; (3) is printed, not asserted, since the VPS is shared.
 TPM=$(topic_bagian putmany); gabung "$TPM"; sleep 10
-# 100 = MAX_PUT_MANY di kernel. Angka itu ditentukan kapasitas bus event (512), bukan biaya
-# menulis — lihat docblock `MAX_PUT_MANY` di daemons/p2p/src/doc.rs.
+# 100 = MAX_PUT_MANY in the kernel, set by event bus capacity (512), not write cost (see daemons/p2p/src/doc.rs).
 NPM="${N_PUTMANY:-100}"
 BASEPM=$(date +%s000)
 
-# Jalur lama: satu per satu, diukur.
+# Old path: one by one, timed.
 T0=$(date +%s)
 for n in $(seq 1 "$NPM"); do
   put $A "$TPM" "satu:$AID:$((BASEPM + n))" "{\"text\":\"satuan $n\"}" >/dev/null || true
@@ -597,7 +506,7 @@ done
 T1=$(date +%s)
 SATUAN=$((T1 - T0))
 
-# Jalur batch: seluruhnya dalam satu permintaan.
+# Batch path: everything in one request.
 BDPM=$(mktemp "/tmp/dlc_pm.XXXXXX")
 python3 - "$TPM" "$AID" "$BASEPM" "$NPM" > "$BDPM" <<'PYPM'
 import sys, json
@@ -606,114 +515,97 @@ entries = [{"key": f"batch:{aid}:{base + i}", "value": json.dumps({"text": f"bat
            for i in range(1, n + 1)]
 sys.stdout.write(json.dumps({"topic": topic, "entries": entries}))
 PYPM
-# Sabotase: kirim entries KOSONG. Daemon menolak, dan tiap asersi di bawah harus merah —
-# kalau ada yang tetap hijau, asersi itu tak benar-benar membaca hasil batchnya.
+# Sabotage: send EMPTY entries; the daemon rejects it and every assertion below must go red.
 sabot putmany && echo '{"topic":"'"$TPM"'","entries":[]}' > "$BDPM"
 T2=$(date +%s)
 RPM=$(curl -s -XPOST $A/docs/put_many -H 'content-type: application/json' --data-binary @"$BDPM")
 T3=$(date +%s)
 BATCH=$((T3 - T2)); rm -f "$BDPM"
 
-echo "  · waktu tembok: $NPM satuan = ${SATUAN}s, $NPM batch = ${BATCH}s"
+echo "  · wall time: $NPM single = ${SATUAN}s, $NPM batch = ${BATCH}s"
 NB=$(echo "$RPM" | q 'd.get("written",0)')
-[ "${NB:-0}" = "$NPM" ] && ok "put_many melaporkan $NPM kunci tertulis" \
-  || bad "put_many melaporkan written=$NB (harusnya $NPM) — jawaban: $RPM"
+[ "${NB:-0}" = "$NPM" ] && ok "put_many reports $NPM keys written" \
+  || bad "put_many reports written=$NB (expected $NPM) — answer: $RPM"
 KA=$(kunci_n $A "$TPM" "batch:")
-[ "${KA:-0}" = "$NPM" ] && ok "A benar-benar menyimpan $NPM kunci batch" \
-  || bad "A cuma punya ${KA:-0} dari $NPM kunci batch"
-# Menyeberang ke B — batch tak boleh jadi jalur yang lupa menyiarkan.
+[ "${KA:-0}" = "$NPM" ] && ok "A really stores $NPM batch keys" \
+  || bad "A has only ${KA:-0} of $NPM batch keys"
+# Crossing to B: batch must not be a path that forgets to broadcast.
 KB=0
 for i in $(seq 1 45); do
   KB=$(kunci_n $B "$TPM" "batch:")
   [ "${KB:-0}" = "$NPM" ] && break; sleep 2
 done
-[ "${KB:-0}" = "$NPM" ] && ok "B menerima $NPM kunci batch lewat gossip" \
-  || bad "B cuma punya ${KB:-0} dari $NPM kunci batch — batch tak disiarkan"
-# Isi kunci pertama harus utuh, bukan cuma jumlahnya yang cocok.
+[ "${KB:-0}" = "$NPM" ] && ok "B receives $NPM batch keys via gossip" \
+  || bad "B has only ${KB:-0} of $NPM batch keys — batch not broadcast"
+# The first key content must be intact, not just the count matching.
 V1=$(curl -s "$A/docs/entries?topic=$TPM" | q 'json.loads(d["entries"]["batch:'$AID':'$((BASEPM + 1))'"])["text"]')
-[ "$V1" = "batch 1" ] && ok "isi kunci batch utuh (bukan cuma jumlahnya yang cocok)" \
-  || bad "isi kunci batch pertama = '$V1' (harusnya 'batch 1')"
+[ "$V1" = "batch 1" ] && ok "batch key content intact (not just the count matching)" \
+  || bad "first batch key content = '$V1' (expected 'batch 1')"
 fi
 
 # ---------------------------------------------------------------- lupakan-topic
 if run lupakan-topic; then
 echo
-echo "== LUPAKAN-TOPIC: hapus doc per-topic, dan ia TIDAK boleh lahir kembali =="
+echo "== FORGET-TOPIC: delete the per-topic doc, and it must NOT come back =="
 lapor_sabot lupakan-topic
-# Skenario `kontak-rename-remove-pin` + `grup-hapus-lokal-tak-resurrect`. Cacat aslinya
-# (terbukti di browser 2026-08-20): hapus kontak membuang kontaknya tapi meninggalkan doc
-# percakapannya, jadi reload berikutnya membangun barisnya kembali dari daftar doc — kali ini
-# dengan endpoint_id hex mentah karena aliasnya ikut terhapus.
-#
-# Yang diuji di sini justru tiga hal yang paling mungkin salah, dan semuanya senyap:
-#   1. berkasnya benar-benar hilang (bukan cuma peta memori yang dibersihkan),
-#   2. ia tetap hilang SESUDAH restart (langganan-dari-disk tak menghidupkannya lagi),
-#   3. tetangga yang masih memegang salinannya tak mengisinya kembali.
+# Scenarios `kontak-rename-remove-pin` + `grup-hapus-lokal-tak-resurrect`. The real defect: deleting a contact dropped the contact but left the conversation doc, so the next reload rebuilt the row from the doc list with a raw hex endpoint_id.
+# Three silent failure points tested: (1) the file is really gone, (2) it stays gone AFTER restart (subscribe-from-disk does not revive it), (3) a neighbour still holding a copy does not refill it.
 TLU=$(topic_bagian lupakan); gabung "$TLU"; sleep 10
 BASELU=$(date +%s000)
 for n in 1 2 3 4 5; do put $A "$TLU" "msg:$AID:$((BASELU + n))" "{\"text\":\"riwayat $n\"}"; done
 sleep 12
-# B WAJIB ikut memegangnya — kalau tidak, uji "tetangga tak menghidupkannya lagi" tak menguji
-# apa pun: tak ada yang bisa menghidupkan.
+# B must hold it too, otherwise "neighbour does not revive it" tests nothing.
 SEB=$(kunci_n $B "$TLU" "msg:")
-[ "${SEB:-0}" = "5" ] && ok "prasyarat: B memegang 5 pesan (ada yang bisa menghidupkan lagi)" \
-  || bad "prasyarat gagal — B cuma punya ${SEB:-0}/5, uji kebangkitan jadi hampa"
+[ "${SEB:-0}" = "5" ] && ok "precondition: B holds 5 messages (something can revive it)" \
+  || bad "precondition failed — B has only ${SEB:-0}/5, the revival test is hollow"
 SEA=$(kunci_n $A "$TLU" "msg:")
-[ "${SEA:-0}" = "5" ] || bad "prasyarat gagal — A cuma punya ${SEA:-0}/5 sebelum dilupakan"
+[ "${SEA:-0}" = "5" ] || bad "precondition failed — A has only ${SEA:-0}/5 before forgetting"
 
 sabot lupakan-topic || curl -s -XPOST $A/docs/forget -H 'content-type: application/json' \
   -d "{\"topic\":\"$TLU\"}" >/dev/null
 sleep 3
 SSD=$(curl -s "$A/docs" | q 'sum(1 for x in d.get("docs",[]) if x.get("topic")=="'$TLU'")')
-[ "${SSD:-1}" = "0" ] && ok "topic hilang dari GET /docs sesudah forget" \
-  || bad "topic masih terdaftar di GET /docs (=$SSD) — sidebar akan membangunnya kembali"
+[ "${SSD:-1}" = "0" ] && ok "topic gone from GET /docs after forget" \
+  || bad "topic still listed in GET /docs (=$SSD) — the sidebar would rebuild it"
 SKA=$(kunci_n $A "$TLU" "msg:")
-[ "${SKA:-1}" = "0" ] && ok "riwayatnya kosong di A" || bad "A masih memegang ${SKA} pesan"
+[ "${SKA:-1}" = "0" ] && ok "history empty at A" || bad "A still holds ${SKA} messages"
 
-# Diamkan: kalau langganannya tak benar-benar dicabut, B akan mengisinya kembali dalam jendela ini.
+# Wait: if the subscription was not really removed, B refills it within this window.
 sleep 25
 SKA2=$(kunci_n $A "$TLU" "msg:")
-[ "${SKA2:-1}" = "0" ] && ok "tetangga yang masih memegang salinan TIDAK menghidupkannya kembali" \
-  || bad "riwayat terisi lagi dari B (=$SKA2) — langganan gossipnya tak tercabut"
+[ "${SKA2:-1}" = "0" ] && ok "neighbour still holding a copy does NOT revive it" \
+  || bad "history refilled from B (=$SKA2) — its gossip subscription was not removed"
 
-# Restart: yang paling mungkin membangkitkannya adalah langganan-dari-disk saat boot.
+# Restart: the likeliest reviver is subscribe-from-disk at boot.
 $DK restart $CA >/dev/null 2>&1
-tunggu_sehat $A 90 || bad "A tak pernah sehat lagi sesudah restart"
-sama_id $A "$AID" && ok "identitas A tetap sesudah restart (asersi di bawah sah)" \
-  || bad "endpoint_id A berubah — container ini bukan yang tadi diuji"
+tunggu_sehat $A 90 || bad "A never became healthy again after restart"
+sama_id $A "$AID" && ok "A identity unchanged after restart (assertions below valid)" \
+  || bad "A endpoint_id changed — this container is not the one tested"
 sleep 20
 SKA3=$(kunci_n $A "$TLU" "msg:")
-[ "${SKA3:-1}" = "0" ] && ok "tetap hilang sesudah restart daemon" \
-  || bad "riwayat kembali sesudah restart (=$SKA3) — resubscribe-dari-disk menghidupkannya"
+[ "${SKA3:-1}" = "0" ] && ok "still gone after daemon restart" \
+  || bad "history came back after restart (=$SKA3) — resubscribe-from-disk revived it"
 
-# Pesan BARU harus membangun percakapannya lagi. Ini bukan regresi — menghapus riwayat itu
-# lokal, bukan memblokir orangnya.
-#
-# DAN DI SINILAH BATAS FITURNYA, dipakukan dengan sengaja. Docnya CRDT dan lawan bicara masih
-# memegang salinan lengkapnya, jadi begitu topicnya di-join lagi, catch-up menariknya kembali:
-# A berakhir dengan 5 pesan LAMA + 1 pesan baru, bukan 1. Penghapusannya benar-benar terjadi
-# (dibuktikan tiga asersi di atas, termasuk lintas restart) tapi ia TIDAK tahan terhadap
-# percakapan yang dilanjutkan. Angka 6 di bawah karena itu bukan "kebetulan lolos" melainkan
-# kontrak yang ditulis apa adanya — dan kalau suatu saat tombstone persisten dibuat, asersi ini
-# yang akan MERAH lebih dulu dan memaksa catatan ini ditinjau ulang.
+# A NEW message must rebuild the conversation (deleting history is local, not blocking the person).
+# Pinned limit: the doc is a CRDT and the peer holds the full copy, so once the topic is joined again catch-up pulls it back: A ends with the 5 OLD messages + 1 new, not 1. Deletion is real (three assertions above, across restart) but does NOT survive a resumed conversation. If a persistent tombstone is ever added, this assertion goes RED first.
 gabung "$TLU"; sleep 8
 BARU=$(date +%s000)
-put $B "$TLU" "msg:$BID:$BARU" '{"text":"halo lagi"}'
+put $B "$TLU" "msg:$BID:$BARU" '{"text":"hello again"}'
 SKA4=0
 for i in $(seq 1 45); do
   SKA4=$(kunci_n $A "$TLU" "msg:")
   [ "${SKA4:-0}" != "0" ] && break; sleep 2
 done
 BARU_ADA=$(curl -s "$A/docs/entries?topic=$TLU" | q 'int("msg:'$BID':'$BARU'" in d.get("entries",{}))')
-[ "${BARU_ADA:-0}" = "1" ] && ok "pesan BARU mendarat — percakapan yang dihapus bisa dimulai lagi" \
-  || bad "pesan baru dari B tak pernah sampai di A sesudah forget — percakapannya mati permanen"
-[ "${SKA4:-0}" = "6" ] && ok "BATAS TERPAKU: riwayat lama (5) ikut kembali dari salinan B + 1 pesan baru = 6 — penghapusan bertahan restart, TIDAK bertahan percakapan yang dilanjutkan" \
-  || bad "jumlah pesan sesudah disapa lagi = ${SKA4} (kontrak saat ini: 6) — perilaku penghapusan berubah, tinjau ulang teks dialog hapus kontak"
+[ "${BARU_ADA:-0}" = "1" ] && ok "NEW message lands — a deleted conversation can start again" \
+  || bad "new message from B never reached A after forget — the conversation is permanently dead"
+[ "${SKA4:-0}" = "6" ] && ok "PINNED LIMIT: old history (5) comes back from the copy at B + 1 new message = 6 — deletion survives restart, NOT a resumed conversation" \
+  || bad "message count after being greeted again = ${SKA4} (current contract: 6) — deletion behaviour changed, review the delete-contact dialog text"
 fi
 
 echo
-echo "== RINGKAS: $LULUS lulus, $GAGAL gagal =="
-[ -n "$PALSU" ] && echo "   (PALSU=$PALSU aktif — hasil MERAH di atas adalah yang diharapkan)"
-[ "$LULUS" = "0" ] && [ "$GAGAL" = "0" ] && { echo "   NOL asersi dijalankan — itu KEGAGALAN, bukan kelulusan"; exit 1; }
-echo "Bersih-bersih: $DK rm -f $CA $CB && $DK network rm $NET"
+echo "== SUMMARY: $LULUS passed, $GAGAL failed =="
+[ -n "$PALSU" ] && echo "   (PALSU=$PALSU active — the RED results above are expected)"
+[ "$LULUS" = "0" ] && [ "$GAGAL" = "0" ] && { echo "   ZERO assertions ran — that is a FAILURE, not a pass"; exit 1; }
+echo "Cleanup: $DK rm -f $CA $CB && $DK network rm $NET"
 exit $([ $GAGAL -eq 0 ] && echo 0 || echo 1)
