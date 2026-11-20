@@ -16,6 +16,10 @@
 
     const projectLabel = (ref) => (ref ? `${ref.provider}/${ref.uid}` : '—');
     const argsCode = (args) => JSON.stringify(args ?? {}, null, 2);
+    const participantLabel = (p) => {
+        const [agent, endpoint] = String(p).split('@');
+        return `${agent}@${personLabel(names, endpoint)}`;
+    };
     const queueKey = (item) => `q:${item.sender}:${item.corr_id}`;
     const proposalKey = (item) => `p:${item.id}`;
 
@@ -69,7 +73,7 @@
                 {/if}
                 {#if item.kind === 'thread_open'}
                     <PropertyGrid items={[
-                        { key: $t('agents.threads.participants'), value: (item.args?.participants ?? []).join(', ') },
+                        { key: $t('agents.threads.participants'), value: (item.args?.participants ?? []).map(participantLabel).join(', ') },
                         { key: $t('agents.approvals.maxTurns'), value: String(item.args?.caps?.max_turns ?? '') },
                     ]} />
                 {:else if item.kind === 'action' || Object.keys(item.args ?? {}).length}

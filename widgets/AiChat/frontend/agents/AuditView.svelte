@@ -27,7 +27,7 @@
     let sortKey = 'at';
     let sortDir = 'desc';
 
-    $: peerOptions = [...seenPeers].map((id) => ({ value: id, label: `${personLabel(names, id)} (${shortId(id)})` }));
+    $: peerOptions = [...seenPeers].map((id) => ({ value: id, label: names[id] ? `${names[id]} (${shortId(id)})` : shortId(id) }));
     $: capabilityOptions = [...seenCapabilities];
     $: decisionOptions = [...seenDecisions];
     $: q = search.trim().toLowerCase();
