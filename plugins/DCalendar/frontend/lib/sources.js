@@ -44,13 +44,15 @@ export function openTarget(occ) {
     return { pluginSlug: intent.plugin ?? intent.slug ?? occ.source.split('.')[0], args: intent.args ?? {} };
 }
 
-// Core task deadlines have no window yet (the kernel's Tasks & Agenda dialog is not routable), so callers say where to find them.
+// Core task deadlines open only through the kernel's intent routing; without it callers say where to find them.
 export const CORE_TASKS = 'core.tasks';
 
 let manifests = null;
 
 // openWindow needs the target's title and size, which only its manifest knows; one fetch per page.
 export async function openSourceItem(ctx, occ) {
+    // the kernel routes intents (core.tasks to the task dialog, plugin slugs to windows); older kernels fall through
+    if (ctx.openIntent?.(occ.item?.open_intent ?? {}) === true) return true;
     const target = openTarget(occ);
     if (target.pluginSlug === CORE_TASKS) return CORE_TASKS;
     manifests ??= fetch('/api/plugins', { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : [])).catch(() => []);

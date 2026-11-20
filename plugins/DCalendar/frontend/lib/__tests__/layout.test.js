@@ -97,3 +97,13 @@ test('openTarget takes only wrapped args; anything else opens the package with n
     assert.deepEqual(openTarget(bare), { pluginSlug: 'dproject', args: {} });
     assert.deepEqual(openTarget(empty), { pluginSlug: 'dcode', args: {} });
 });
+
+test('the kernel intent router is used first, the manifest opener only as a fallback', async () => {
+    const { openSourceItem, toOccurrence, CORE_TASKS } = await import('../sources.js');
+    const task = toOccurrence('core.tasks', { ref: 'workspace-task:7', title: 'Rent', all_day: true, due_date: '2026-11-24', open_intent: { slug: 'core.tasks', args: { task: 7 } } });
+    const seen = [];
+    assert.equal(await openSourceItem({ openIntent: (i) => (seen.push(i), true) }, task), true);
+    assert.deepEqual(seen, [{ slug: 'core.tasks', args: { task: 7 } }]);
+    assert.equal(await openSourceItem({ openIntent: () => false }, task), CORE_TASKS);
+    assert.equal(await openSourceItem({}, task), CORE_TASKS);
+});
