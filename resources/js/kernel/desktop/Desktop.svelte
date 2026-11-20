@@ -14,6 +14,7 @@
     import BackgroundPickerDialog from './BackgroundPickerDialog.svelte';
     import ThemeDialog from './ThemeDialog.svelte';
     import TaskDialog from './TaskDialog.svelte';
+    import { taskDialogRequest } from './intentStore.js';
     import P2pCaDialog from './P2pCaDialog.svelte';
     import DaemonHealthDialog from './DaemonHealthDialog.svelte';
     import { systemHealthStore } from './systemHealthStore.js';
@@ -297,7 +298,10 @@
 
     function closeTaskDialog() {
         taskDialogOpen = false;
+        taskDialogRequest.set(null);
     }
+
+    $: if ($taskDialogRequest) taskDialogOpen = true;
 
     function openP2pCaDialog() {
         p2pCaDialogOpen = true;
@@ -527,7 +531,7 @@
     {/if}
 
     {#if taskDialogOpen}
-        <TaskDialog onClose={closeTaskDialog} />
+        <TaskDialog onClose={closeTaskDialog} focusTaskId={$taskDialogRequest?.taskId ?? null} focusAt={$taskDialogRequest?.at ?? 0} />
     {/if}
 
     {#if p2pCaDialogOpen}

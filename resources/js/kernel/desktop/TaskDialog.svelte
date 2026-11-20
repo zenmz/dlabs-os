@@ -1,5 +1,5 @@
 <script>
-    import { onMount } from 'svelte';
+    import { onMount, tick } from 'svelte';
     import { Modal, Button, Badge, Kanban, Calendar } from '@dlabsos/ui';
     import { t } from '@dlabsos/i18n';
     import { taskState, filteredTasks } from './taskStore.js';
@@ -7,8 +7,38 @@
     import { workflowState } from './workflowStore.js';
     import { activityState } from './activityStore.js';
     import WorkflowDialog from './WorkflowDialog.svelte';
+    import { toast } from './toastStore.js';
 
     export let onClose = () => {};
+    // From an `open_intent` with slug `core.tasks`; `focusAt` changes on every request so the same task can be shown again.
+    export let focusTaskId = null;
+    export let focusAt = 0;
+
+    let focusedId = null;
+    let handledAt = 0;
+    let loaded = false;
+    let listEl;
+
+    $: if (loaded && focusAt !== handledAt && focusTaskId !== null) showTask(focusAt, focusTaskId);
+
+    const hasTask = (id) => ($taskState.tasks || []).some((task) => task.id === id);
+
+    async function showTask(at, id) {
+        handledAt = at;
+        if (!hasTask(id)) {
+            await taskState.load();
+        }
+        if (!hasTask(id)) {
+            toast({ message: $t('tasks.focusMissing'), variant: 'warning' });
+            return;
+        }
+        taskState.setView('list');
+        taskState.setFilter('all');
+        taskState.setSearch('');
+        focusedId = id;
+        await tick();
+        listEl?.querySelector(`[data-task-id="${id}"]`)?.scrollIntoView({ block: 'center' });
+    }
 
     let newTitle = '';
     let newPriority = 'medium';
@@ -43,7 +73,7 @@
     }
 
     onMount(() => {
-        taskState.load();
+        taskState.load().finally(() => (loaded = true));
     });
 
     async function handleAdd() {
@@ -236,14 +266,14 @@
                     </div>
                 </div>
 
-                <div class="tasks-list">
+                <div class="tasks-list" bind:this={listEl}>
                     {#if !$filteredTasks.length}
                         <div class="tasks-empty">
                             {$taskState.loading ? $t('tasks.loading') : $t('tasks.empty')}
                         </div>
                     {:else}
                         {#each $filteredTasks as task (task.id)}
-                            <div class="task-row" class:is-done={task.status === 'done'}>
+                            <div class="task-row" class:is-done={task.status === 'done'} class:is-focused={task.id === focusedId} data-task-id={task.id}>
                                 <input
                                     type="checkbox"
                                     class="task-check"
@@ -576,6 +606,10 @@
         border: 1px solid var(--dlabsos-border, rgba(0, 0, 0, 0.06));
         border-radius: var(--dlabsos-radius-md, 6px);
         transition: background 0.15s ease;
+    }
+    .task-row.is-focused {
+        border-color: var(--dlabsos-primary, #2563eb);
+        box-shadow: 0 0 0 1px var(--dlabsos-primary, #2563eb);
     }
     .task-row:hover {
         background: var(--dlabsos-bg, rgba(0, 0, 0, 0.02));

@@ -1,8 +1,4 @@
-<!--
-  CodeBlock — blok kode monospace dengan label bahasa + tombol salin. Membungkus
-  atom .dlabsos-codeblock*. Tanpa syntax-highlight (hindari dependency berat) —
-  fokus keterbacaan + copy. `code` teks; `language` label. @dlabsos/ui.
--->
+<!-- No syntax highlighting on purpose: it would pull a heavy dependency into @dlabsos/ui. -->
 <script>
     import Copy from '@lucide/svelte/icons/copy';
     import Check from '@lucide/svelte/icons/check';
@@ -26,7 +22,7 @@
 
 <div class="dlabsos-codeblock">
     <div class="dlabsos-codeblock-bar">
-        <span>{language || 'teks'}</span>
+        <span>{language || $t('ui.codeBlock.plainText')}</span>
         <Button variant="ghost" iconOnly size="sm" type="button" aria-label={$t('ui.codeBlock.copy')} on:click={copy}>
             {#if copied}<Check size={13} strokeWidth={2} />{:else}<Copy size={13} strokeWidth={2} />{/if}
         </Button>
