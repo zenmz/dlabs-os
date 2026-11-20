@@ -118,7 +118,7 @@ async def new_client(**options_kwargs) -> ClaudeSDKClient:
     try:
         return await _connect(options_kwargs)
     except Exception as exc:
-        # Transcript bisa hilang (dibersihkan CLI atau sesi dibuat di mesin lain); mulai sesi baru dengan id yang sama.
+        # The transcript can be gone (CLI cleanup, or session created on another machine); start fresh under the same id.
         if not options_kwargs.get("started") or MISSING_TRANSCRIPT_MARKER not in str(exc):
             raise
     return await _connect({**options_kwargs, "started": False})

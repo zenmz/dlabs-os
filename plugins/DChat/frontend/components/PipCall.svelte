@@ -23,7 +23,7 @@
         <video bind:this={videoEl} autoplay playsinline muted></video>
     {/if}
     {#if onExpand}
-        <button class="dcv-pip-expand" type="button" title="Perbesar panggilan" aria-label="Perbesar panggilan" on:click={onExpand}></button>
+        <button class="dcv-pip-expand" type="button" title={$t('ui.call.expand')} aria-label={$t('ui.call.expand')} on:click={onExpand}></button>
     {/if}
     <div class="dcv-pip-meta">
         <span class="dcv-pip-name">{peerName}</span>

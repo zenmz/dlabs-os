@@ -1,4 +1,4 @@
-"""Resume sesi yang transcript-nya hilang: jalan dengan pytest maupun `python tests/test_resume_fallback.py`."""
+"""Resume of a session whose transcript is gone; runs under pytest or `python tests/test_resume_fallback.py`."""
 from __future__ import annotations
 
 import asyncio
@@ -33,7 +33,7 @@ def test_missing_transcript_starts_new_session_with_same_id():
         calls.append(kwargs)
         if kwargs["started"]:
             raise RuntimeError(f"{claude_client.MISSING_TRANSCRIPT_MARKER}: {SESSION_ID}")
-        return "client-baru"
+        return "new-client"
 
     saved = _with_fake_connect(fake_connect)
     try:
@@ -41,7 +41,7 @@ def test_missing_transcript_starts_new_session_with_same_id():
     finally:
         claude_client._connect = saved
 
-    assert client == "client-baru"
+    assert client == "new-client"
     assert [c["started"] for c in calls] == [True, False]
     assert calls[-1]["claude_session_id"] == SESSION_ID
 
@@ -57,7 +57,7 @@ def test_other_connect_errors_are_not_swallowed():
     try:
         try:
             asyncio.run(claude_client.new_client(started=True, claude_session_id=SESSION_ID))
-            raise AssertionError("error harus diteruskan")
+            raise AssertionError("error must propagate")
         except RuntimeError as exc:
             assert "exit code 1" in str(exc)
     finally:
@@ -72,18 +72,18 @@ def test_connect_failure_returns_error_key_to_laravel():
     import main
 
     async def failing_new_client(**kwargs):
-        raise RuntimeError("CLI tidak bisa start")
+        raise RuntimeError("CLI cannot start")
 
     saved = (main.config.CLAUDE_CLI_PATH, main.claude_client.new_client)
     main.config.CLAUDE_CLI_PATH = "claude"
     main.claude_client.new_client = failing_new_client
     try:
-        response = TestClient(main.app).post("/v1/sessions/s-gagal/messages", json={"text": "x"})
+        response = TestClient(main.app).post("/v1/sessions/s-failed/messages", json={"text": "x"})
     finally:
         main.config.CLAUDE_CLI_PATH, main.claude_client.new_client = saved
 
     assert response.status_code == 500
-    assert "CLI tidak bisa start" in response.json()["error"]
+    assert "CLI cannot start" in response.json()["error"]
 
 
 if __name__ == "__main__":

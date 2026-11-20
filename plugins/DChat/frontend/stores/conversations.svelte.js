@@ -304,9 +304,9 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
 
     function applyMsg(topic, author, ts, val) {
         // Group key rotation rides a 1:1 message (sentinel `dchat:groupkey:`); it is consumed here and never reaches the message list because it carries a raw key. Sender verification lives in `groups.acceptGroupKey`.
-        const rotasi = val?.text ? parseGroupKey(val.text) : null;
-        if (rotasi) {
-            if (author !== myId()) hub.groups.acceptGroupKey(rotasi, author);
+        const rotation = val?.text ? parseGroupKey(val.text) : null;
+        if (rotation) {
+            if (author !== myId()) hub.groups.acceptGroupKey(rotation, author);
             return;
         }
         const list = byTopic.get(topic) ?? [];
@@ -567,16 +567,16 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         try {
             const hist = await svc.crdtHistory(conv.topic);
             // A rotation that arrived while the browser was closed is folded into the doc by the headless listener; consume it here, otherwise the newest group messages show as `dlenc1:` until the next rotation. It is also filtered out of the message list.
-            const pesan = [];
+            const loaded = [];
             for (const m of hist) {
-                const rotasi = m?.text ? parseGroupKey(m.text) : null;
-                if (rotasi) {
-                    if (m.author !== myId()) hub.groups.acceptGroupKey(rotasi, m.author);
+                const rotation = m?.text ? parseGroupKey(m.text) : null;
+                if (rotation) {
+                    if (m.author !== myId()) hub.groups.acceptGroupKey(rotation, m.author);
                     continue;
                 }
-                pesan.push(fromCrdt(m));
+                loaded.push(fromCrdt(m));
             }
-            setList(conv.topic, pesan);
+            setList(conv.topic, loaded);
         } catch (_) { if (!byTopic.has(conv.topic)) setList(conv.topic, []); }
     }
     // Join a raw topic (used by groups.inviteToGroup for the inviter↔invitee 1:1 topic).
