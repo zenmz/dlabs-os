@@ -8,6 +8,7 @@
     export let peerName = '';
     export let voice = false;
     export let onHangup = () => {};
+    export let onExpand = null;
 
     let videoEl;
     $: if (videoEl) videoEl.srcObject = stream;
@@ -19,6 +20,9 @@
         <div class="dcv-pip-voice"><span class="dcv-pip-avatar">{initial}</span></div>
     {:else}
         <video bind:this={videoEl} autoplay playsinline muted></video>
+    {/if}
+    {#if onExpand}
+        <button class="dcv-pip-expand" type="button" title="Perbesar panggilan" aria-label="Perbesar panggilan" on:click={onExpand}></button>
     {/if}
     <div class="dcv-pip-meta">
         <span class="dcv-pip-name">{peerName}</span>
@@ -48,5 +52,6 @@
             border-radius: var(--dlabsos-radius-full); border: none; background: var(--dlabsos-danger); color: #fff; cursor: pointer; flex-shrink: 0;
         }
         .dcv-pip-hangup:hover { filter: brightness(1.1); }
+        .dcv-pip-expand { position: absolute; inset: 0 0 2.5rem 0; border: none; background: transparent; cursor: pointer; }
     }
 </style>

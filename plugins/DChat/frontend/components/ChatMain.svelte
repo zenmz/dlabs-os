@@ -48,7 +48,7 @@
     {/if}
 
     {#if view.call}
-        <CallPanel p2p={svc} peer={view.call.peer} peerName={chat.senderName(view.call.peer)} mode={view.call.mode} offer={view.call.offer} kind={view.call.kind} onClose={view.endCall} onRemoteStream={view.setRemoteStream} />
+        <CallPanel p2p={svc} peer={view.call.peer} peerName={chat.senderName(view.call.peer)} mode={view.call.mode} offer={view.call.offer} kind={view.call.kind} onClose={view.endCall} onRemoteStream={view.setRemoteStream} minimized={view.callMinimized} onMinimize={view.minimizeCall} onExpand={view.expandCall} />
     {/if}
 
     {#if view.viewer}

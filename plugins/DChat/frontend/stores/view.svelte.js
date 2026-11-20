@@ -11,6 +11,7 @@ import PipCall from '../components/PipCall.svelte';
 import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
 import { docPreviewKind, recordSupportReason } from '../lib/media.js';
 import { WINDOW_STEP } from '../lib/window.js';
+import { draftKey, readDrafts, withDraft } from '../lib/drafts.js';
 
 export const QUICK_REACTIONS = ['❤️', '👍', '😂', '😮', '😢', '🙏'];
 const SLUG = 'dchat';
@@ -44,6 +45,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
     let atBottom = $state(true);
     let call = $state(null), viewer = $state(null), uploading = $state(false);
     let remoteStream = $state(null);
+    let callMinimized = $state(false);
     let windowInactive = false;
     let dismissIncomingToast = null;
     let dragOver = $state(false), emojiOpen = $state(false);
@@ -55,6 +57,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
     let loadingOlder = false;   // penjaga re-entrancy: event scroll berdentum saat `tick` ditunggu
 
     let scrollEl = null, composerEl = null;
+    let drafts = null, draftsOwner = null, draftSaveTimer = null;
     let recTimer = null, mediaRecorder = null, recChunks = [], recStream = null, recStartMs = 0;
 
     // — mention wrapper (suntik state view/roster ke fungsi murni lib) —
@@ -119,6 +122,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
     function endCall() {
         call = null;
         remoteStream = null;
+        callMinimized = false;
         hidePip();
         dismissIncomingToast?.();
         dismissIncomingToast = null;
@@ -130,27 +134,64 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         remoteStream = stream;
         if (stream) {
             dismissIncomingToast?.(); dismissIncomingToast = null;
-            maybeShowPip();
-        } else {
-            hidePip();
         }
+        syncPip();
     }
-    function maybeShowPip() {
-        if (!call || !remoteStream || !windowInactive) return;
-        ctx?.ui?.pip?.show(PipCall, { stream: remoteStream, peerName: contacts().senderName(call.peer), voice: call.kind === 'voice', onHangup: endCall });
+    // A minimized voice call already shows its strip in the window, so the floating PiP is only for video then.
+    function wantPip() {
+        if (!call || !remoteStream) return false;
+        return windowInactive || (callMinimized && call.kind !== 'voice');
+    }
+    function syncPip() {
+        if (!wantPip()) { hidePip(); return; }
+        ctx?.ui?.pip?.show(PipCall, {
+            stream: remoteStream, peerName: contacts().senderName(call.peer), voice: call.kind === 'voice',
+            onHangup: endCall, onExpand: expandCall,
+        });
     }
     function hidePip() { ctx?.ui?.pip?.hide(); }
-    function onWindowBlurred() { windowInactive = true; maybeShowPip(); }
+    function minimizeCall() { if (call) { callMinimized = true; syncPip(); } }
+    function expandCall() { callMinimized = false; syncPip(); }
+    function onWindowBlurred() { windowInactive = true; syncPip(); }
     function onWindowFocused() {
         windowInactive = false;
-        hidePip();
+        syncPip();
         dismissIncomingToast?.(); dismissIncomingToast = null;
+    }
+
+    // — draft per percakapan —
+    function allDrafts() {
+        if (!drafts || draftsOwner !== myId()) {
+            draftsOwner = myId();
+            drafts = readDrafts(globalThis.localStorage, draftKey(draftsOwner));
+        }
+        return drafts;
+    }
+    function persistDrafts() {
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = null;
+        if (!drafts || !draftsOwner) return;
+        try { localStorage.setItem(draftKey(draftsOwner), JSON.stringify(drafts)); } catch (_) {}
+    }
+    // Edit mode borrows the composer, so its text must not overwrite the conversation's real draft.
+    function rememberDraft() {
+        const id = conv().selectedId;
+        if (!id || editingMsg || !myId()) return;
+        drafts = withDraft(allDrafts(), id, draft, draftMentions);
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = setTimeout(persistDrafts, 400);
+    }
+    function restoreDraft(id) {
+        const saved = id && myId() ? allDrafts()[id] : null;
+        draft = saved?.text || '';
+        draftMentions = saved?.mentions || [];
     }
 
     // — buka percakapan (reset UI + domain open) —
     async function selectConversation(c) {
         replyingTo = null; editingMsg = null; reactBarFor = null; readersFor = null;
-        mentionOpen = false; draftMentions = []; draft = '';
+        mentionOpen = false;
+        restoreDraft(c.id);
         if (recording) cancelRecording();
         atBottom = true;
         resetWindow();
@@ -166,11 +207,13 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         const text = encodeMentions(raw);
         if (editingMsg) {
             const m = editingMsg;
-            editingMsg = null; draft = ''; mentionOpen = false; draftMentions = [];
+            editingMsg = null; mentionOpen = false;
+            restoreDraft(conv().selectedId);
             await conv().editMessage(m, text);
             return;
         }
         draft = ''; emojiOpen = false; mentionOpen = false; draftMentions = [];
+        rememberDraft();
         const replyTo = replyingTo ? { author: replyingTo.author, ts: replyingTo.server_ts } : null;
         replyingTo = null;
         atBottom = true;
@@ -190,7 +233,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         }
         draft = decodeMentions(m.text);
     }
-    function cancelEdit() { editingMsg = null; draft = ''; }
+    function cancelEdit() { editingMsg = null; restoreDraft(conv().selectedId); }
 
     function toggleReactBar(id) { reactBarFor = reactBarFor === id ? null : id; }
     function reactAndClose(m, emoji) { conv().toggleReaction(m, emoji); reactBarFor = null; }
@@ -272,7 +315,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
     }
 
     // — emoji / mention menu —
-    function addEmoji(detail) { draft = (draft || '') + detail; }
+    function addEmoji(detail) { draft = (draft || '') + detail; rememberDraft(); }
     function onComposerInput(e) { composerEl = e.target; updateMentionState(e.target); }
     function updateMentionState(el) {
         if (conv().selected?.kind !== 'group' || !el) { mentionOpen = false; return; }
@@ -289,6 +332,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         const token = '@' + c.name;
         draft = before + token + ' ' + after;
         if (!draftMentions.some((x) => x.id === c.id)) draftMentions = [...draftMentions, { id: c.id, name: c.name }];
+        rememberDraft();
         mentionOpen = false;
         await tick();
         const caret = (before + token + ' ').length;
@@ -496,11 +540,14 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         toast({ message: ok ? 'ID disalin ke clipboard' : 'Gagal menyalin ID', variant: ok ? 'success' : 'danger' });
     }
 
-    function destroy() { if (recording) cancelRecording(); }
+    function destroy() {
+        if (recording) cancelRecording();
+        if (draftSaveTimer) persistDrafts();
+    }
 
     const api = {
         // getter state UI
-        get draft() { return draft; }, set draft(v) { draft = v; },
+        get draft() { return draft; }, set draft(v) { draft = v; rememberDraft(); },
         // Mengetik ulang = user sedang memperbaiki input; pesan error lama yang masih
         // terpampang di bawah field jadi menuduh nilai yang sudah tak ada lagi.
         get newId() { return newId; }, set newId(v) { newId = v; addError = ''; },
@@ -525,6 +572,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         get mentionIndex() { return mentionIndex; }, set mentionIndex(v) { mentionIndex = v; },
         get atBottom() { return atBottom; },
         get call() { return call; },
+        get callMinimized() { return callMinimized; },
         get viewer() { return viewer; },
         get uploading() { return uploading; },
         get dragOver() { return dragOver; }, set dragOver(v) { dragOver = v; },
@@ -539,7 +587,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         scrollToBottom, onThreadScroll, jumpToBottom,
         get shownCount() { return shownCount; },
         loadOlder, resetWindow,
-        onCallSignal, startCall, endCall, closeViewer,
+        onCallSignal, startCall, endCall, minimizeCall, expandCall, closeViewer,
         setRemoteStream, onWindowBlurred, onWindowFocused,
         selectConversation, sendMsg, startReply, cancelReply, startEdit, cancelEdit,
         toggleReactBar, reactAndClose, toggleReaders,
