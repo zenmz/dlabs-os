@@ -95,12 +95,13 @@ class ApprovalQueue
 
     /**
      * Finishes an approved action whose handler returned `pending` (a long-running job): sends `agent.action_result`
-     * once and audits it. False when the action is not running asynchronously.
+     * once and audits it. False when the action is not running asynchronously or is another capability's.
      */
-    public function complete(string $sender, string $corrId, AgentResult $result): bool
+    public function complete(string $sender, string $corrId, string $capability, AgentResult $result): bool
     {
         $claimed = DB::table('agent_inbound')->where('sender', $sender)->where('corr_id', $corrId)
-            ->where('state', 'running_async')->update(['state' => 'deciding', 'updated_at' => now()]);
+            ->where('capability', $capability)->where('state', 'running_async')
+            ->update(['state' => 'completing', 'updated_at' => now()]);
         if ($claimed !== 1) {
             return false;
         }
@@ -117,7 +118,7 @@ class ApprovalQueue
         $count = 0;
         $rows = AgentInbound::query()->where('state', 'running_async')->where('updated_at', '<', now()->subMinutes($minutes))->get();
         foreach ($rows as $row) {
-            $count += $this->complete($row->sender, $row->corr_id, new AgentResult('failed', $row->corr_id, ['summary' => 'The action timed out.'])) ? 1 : 0;
+            $count += $this->complete($row->sender, $row->corr_id, $row->capability, new AgentResult('failed', $row->corr_id, ['summary' => 'The action timed out.'])) ? 1 : 0;
         }
 
         return $count;
@@ -184,7 +185,8 @@ class ApprovalQueue
 
     /**
      * After a crash: a decision not yet taken (`deciding`) goes back to the owner, a read being answered (`answering`)
-     * back to the model queue, and an action that may have started (`running`) ends as `failed`, never run twice.
+     * back to the model queue, and an action that may have started or finished (`running`, `completing`) ends as
+     * `failed`, never run twice.
      */
     public function recoverStuck(int $minutes = 10): int
     {
@@ -193,7 +195,7 @@ class ApprovalQueue
             ->update(['state' => 'pending_approval', 'updated_at' => now()]);
         $count += DB::table('agent_inbound')->where('state', 'answering')->where('updated_at', '<', $before)
             ->update(['state' => 'queued_model', 'updated_at' => now()]);
-        foreach (AgentInbound::query()->where('state', 'running')->where('updated_at', '<', $before)->get() as $row) {
+        foreach (AgentInbound::query()->whereIn('state', ['running', 'completing'])->where('updated_at', '<', $before)->get() as $row) {
             $this->finish($row, 'failed', null, 'approved', ['summary' => 'The action was interrupted.']);
             $count++;
         }

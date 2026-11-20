@@ -30,6 +30,23 @@ class AgentMeshClient
         ], $threadId, $turn);
     }
 
+    /**
+     * A participant asks the thread's opener back with `thread.ask`, which is on no card, so no card check.
+     *
+     * @param  array<string, mixed>  $args
+     */
+    public function askThreadOpener(string $opener, ProjectRef $project, string $question, array $args, string $threadId, int $turn): AgentResult
+    {
+        return $this->send('ask', $opener, 'thread.ask', $project, [
+            'thread_id' => $threadId,
+            'turn' => $turn,
+            'capability' => 'thread.ask',
+            'project_ref' => $project->toArray(),
+            'question' => mb_substr($question, 0, AgentMessages::TEXT_MAX),
+            'args' => (object) $args,
+        ], $threadId, $turn, checkCard: false);
+    }
+
     /** @param  array<string, mixed>  $args */
     public function requestAction(string $peer, string $capability, ProjectRef $project, array $args = [], ?string $threadId = null): AgentResult
     {
@@ -41,12 +58,12 @@ class AgentMeshClient
         ], $threadId, null);
     }
 
-    private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn): AgentResult
+    private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn, bool $checkCard = true): AgentResult
     {
         $corrId = (string) Str::uuid();
-        $card = $this->cards->find($peer, $capability);
+        $card = $checkCard ? $this->cards->find($peer, $capability) : null;
         $mode = $kind === 'ask' ? 'read' : 'action';
-        if ($card === null || $card['mode'] !== $mode) {
+        if ($checkCard && ($card === null || $card['mode'] !== $mode)) {
             return AgentResult::unavailable($corrId);
         }
 

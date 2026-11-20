@@ -60,12 +60,12 @@ class AgentRegistry
      * Packages call this when their job ends and never dispatch the event themselves; false when the
      * `corr_id` is not an open local call.
      */
-    public function complete(string $corrId, AgentResult $result): bool
+    public function complete(string $corrId, string $capability, AgentResult $result): bool
     {
         if (! $result->isFinal()) {
             return false;
         }
-        $claimed = DB::table('agent_local_calls')->where('corr_id', $corrId)->whereNull('completed_at')
+        $claimed = DB::table('agent_local_calls')->where('corr_id', $corrId)->where('capability', $capability)->whereNull('completed_at')
             ->update(['completed_at' => now(), 'updated_at' => now()]);
         if ($claimed !== 1) {
             return false;
@@ -84,8 +84,8 @@ class AgentRegistry
     public function expireLocal(int $minutes): int
     {
         $count = 0;
-        foreach (DB::table('agent_local_calls')->whereNull('completed_at')->where('created_at', '<', now()->subMinutes($minutes))->pluck('corr_id') as $corrId) {
-            $count += $this->complete($corrId, new AgentResult('failed', $corrId, ['summary' => 'The action timed out.'])) ? 1 : 0;
+        foreach (DB::table('agent_local_calls')->whereNull('completed_at')->where('created_at', '<', now()->subMinutes($minutes))->get(['corr_id', 'capability']) as $call) {
+            $count += $this->complete($call->corr_id, $call->capability, new AgentResult('failed', $call->corr_id, ['summary' => 'The action timed out.'])) ? 1 : 0;
         }
 
         return $count;
@@ -99,6 +99,9 @@ class AgentRegistry
      */
     public function invoke(string $capabilityId, array $args, Caller $caller, ?string $corrId = null, ?string $question = null): AgentResult
     {
+        if ($corrId !== null && $caller->isOwner() && DB::table('agent_local_calls')->where('corr_id', $corrId)->exists()) {
+            throw new InvalidArgumentException('That corr_id was already used for a local call.');
+        }
         $corrId ??= (string) Str::uuid();
         $capability = $this->capability($capabilityId);
         if ($capability === null) {
@@ -117,6 +120,9 @@ class AgentRegistry
 
         if ($out instanceof AgentResult) {
             $out = $out->corrId === $corrId ? $out : new AgentResult($out->status, $corrId, $out->result, $out->reason);
+            if ($out->status === 'pending' && $capability->mode === 'read') {
+                return new AgentResult('failed', $corrId, ['summary' => 'A read capability cannot answer later.']);
+            }
             if ($out->status === 'pending' && $caller->isOwner()) {
                 DB::table('agent_local_calls')->insertOrIgnore([
                     'corr_id' => $corrId, 'capability' => $capabilityId, 'created_at' => now(), 'updated_at' => now(),

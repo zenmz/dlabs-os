@@ -6,6 +6,7 @@ use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Inbound\ApprovalQueue;
 use App\AgentMesh\Inbound\InboundRequests;
 use App\AgentMesh\Inbound\ReplySender;
+use App\AgentMesh\Mesh\AgentCardAnnouncer;
 use App\AgentMesh\Models\AgentInbound;
 use App\AgentMesh\Policy\ApprovalTokens;
 use App\AgentMesh\Registry\AgentRegistry;
@@ -25,6 +26,7 @@ class AgentMeshSweeper
         private TaskInbox $tasks,
         private AgentAuditLog $audit,
         private AgentRegistry $registry,
+        private AgentCardAnnouncer $announcer,
     ) {}
 
     /** @return array<string, int> */
@@ -42,6 +44,7 @@ class AgentMeshSweeper
             'threads_closed' => fn () => $this->threads->closeExpired(),
             'held_turns' => fn () => $this->inbound->sweepHeld(),
             'handovers_expired' => fn () => $this->tasks->expireHandovers(),
+            'cards_announced' => fn () => (int) $this->announcer->announceIfChanged(),
             'tokens_pruned' => fn () => $this->tokens->prune(),
             'audit_pruned' => fn () => $this->audit->prune(),
         ] as $name => $step) {

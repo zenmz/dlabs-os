@@ -19,39 +19,57 @@ class AgentCardAnnouncer
         private P2pService $p2p,
     ) {}
 
-    /** Announces to everyone when the registered cards differ from the last full announcement. */
+    public const RETRY_MINUTES = 10;
+
+    /**
+     * Announces to everyone when the registered cards changed; otherwise retries only the peers a previous
+     * announcement could not reach, at most every 10 minutes.
+     */
     public function announceIfChanged(): bool
     {
-        if (($this->state()['fingerprint'] ?? null) === $this->registry->fingerprint()) {
+        $state = $this->state();
+        if (($state['fingerprint'] ?? null) !== $this->registry->fingerprint()) {
+            $this->announceAll();
+
+            return true;
+        }
+        $pending = (array) ($state['pending'] ?? []);
+        if ($pending === [] || now()->timestamp < (int) ($state['retry_after'] ?? 0)) {
             return false;
         }
-
-        $this->announceAll();
+        $this->record(array_values(array_intersect($pending, $this->allPeers())) === [] ? [] : $this->announceTo(array_values(array_intersect($pending, $this->allPeers()))));
 
         return true;
     }
 
     /**
-     * Announces to every peer; only a full announcement that reached everyone records the new state,
-     * so tombstones for removed agents keep going out until then.
+     * Announces to every peer and records the new fingerprint with the peers it did not reach; tombstones for
+     * removed agents keep going out until every peer received them.
      *
      * @return list<string> recipients whose send failed
      */
     public function announceAll(): array
     {
+        $state = $this->state();
+        $current = array_keys($this->registry->cards());
+        $tombstones = array_values(array_unique(array_diff(
+            array_merge((array) ($state['tombstones'] ?? []), (array) ($state['agents'] ?? [])),
+            $current,
+        )));
+        Setting::updateOrCreate(['key' => self::STATE_KEY], ['value' => array_merge($state, [
+            'fingerprint' => $this->registry->fingerprint(),
+            'agents' => $current,
+            'tombstones' => $tombstones,
+        ])]);
+
         $failed = $this->announceTo($this->allPeers());
-        if ($failed === []) {
-            Setting::updateOrCreate(['key' => self::STATE_KEY], ['value' => [
-                'fingerprint' => $this->registry->fingerprint(),
-                'agents' => array_keys($this->registry->cards()),
-            ]]);
-        }
+        $this->record($failed);
 
         return $failed;
     }
 
     /**
-     * Sends the current cards, plus an empty card for each agent of the last full announcement that is gone.
+     * Sends the current cards, plus an empty card for each removed agent not yet delivered everywhere.
      *
      * @param  list<string>  $recipients
      * @return list<string> recipients whose send failed
@@ -60,8 +78,10 @@ class AgentCardAnnouncer
     {
         $self = $this->selfId();
         $cards = array_map(fn ($card) => $card->announced(), array_values($this->registry->cards()));
-        foreach (array_diff((array) ($this->state()['agents'] ?? []), array_column($cards, 'agent')) as $gone) {
-            $cards[] = ['agent' => $gone, 'capabilities' => []];
+        $state = $this->state();
+        $gone = array_merge((array) ($state['tombstones'] ?? []), array_diff((array) ($state['agents'] ?? []), array_column($cards, 'agent')));
+        foreach (array_values(array_unique(array_diff($gone, array_column($cards, 'agent')))) as $agent) {
+            $cards[] = ['agent' => $agent, 'capabilities' => []];
         }
 
         $failed = [];
@@ -80,6 +100,17 @@ class AgentCardAnnouncer
         }
 
         return array_values(array_unique($failed));
+    }
+
+    /** @param  list<string>  $failed */
+    private function record(array $failed): void
+    {
+        $state = $this->state();
+        Setting::updateOrCreate(['key' => self::STATE_KEY], ['value' => array_merge($state, [
+            'pending' => $failed,
+            'retry_after' => $failed === [] ? 0 : now()->addMinutes(self::RETRY_MINUTES)->timestamp,
+            'tombstones' => $failed === [] ? [] : (array) ($state['tombstones'] ?? []),
+        ])]);
     }
 
     /** @return list<string> */

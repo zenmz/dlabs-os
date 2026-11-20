@@ -1,6 +1,7 @@
 <?php
 
 use App\AgentMesh\Http\AgentMeshController;
+use App\AgentMesh\Http\PresenceController;
 use App\AgentMesh\Http\TaskInboxController;
 use App\AgentMesh\Http\ThreadController;
 use Illuminate\Support\Facades\Route;
@@ -15,6 +16,10 @@ Route::prefix('api/agent-mesh')->name('api.agent-mesh.')->middleware('browser.or
     Route::get('/repo-bindings', [AgentMeshController::class, 'repoBindings'])->name('repo-bindings');
     Route::put('/repo-bindings', [AgentMeshController::class, 'confirmRepo'])->name('repo-bindings.confirm');
     Route::delete('/repo-bindings', [AgentMeshController::class, 'unbindRepo'])->name('repo-bindings.unbind');
+    Route::get('/presence', [PresenceController::class, 'show'])->name('presence');
+    Route::put('/presence', [PresenceController::class, 'update'])->name('presence.update');
+    Route::get('/schedule/sources', [PresenceController::class, 'sources'])->name('schedule.sources');
+    Route::get('/schedule/sources/{id}', [PresenceController::class, 'sourceItems'])->name('schedule.items');
     Route::get('/tasks', [TaskInboxController::class, 'index'])->name('tasks');
     Route::get('/tasks/outbox', [TaskInboxController::class, 'outbox'])->name('tasks.outbox');
     Route::post('/tasks/{id}/accept', [TaskInboxController::class, 'accept'])->whereNumber('id')->name('tasks.accept');

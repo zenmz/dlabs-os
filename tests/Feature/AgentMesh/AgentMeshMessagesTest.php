@@ -85,7 +85,7 @@ it('answers unavailable locally and sends nothing when the peer card lacks the c
     $result = app(AgentMeshClient::class)->ask(AGENT_MESH_MSG_PEER, 'code.activity', agentMeshMsgProject(), 'Commits?');
 
     expect($result->status)->toBe('unavailable');
-    Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/mailbox/send'));
+    Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/mailbox/send') && $r['type'] !== 'agent.card');
 });
 
 it('treats an action requested through ask as unavailable', function () {
@@ -282,4 +282,34 @@ it('stores answer data on the outbound row and exposes it in AgentResultReceived
         ->and(AgentOutbound::find($list->corrId)->status)->toBe('pending')
         ->and(AgentOutbound::find($big->corrId)->status)->toBe('pending');
     Event::assertDispatched(AgentResultReceived::class, fn ($e) => $e->corrId === $ok->corrId && $e->result['data'] === ['blocks' => [['start' => 'a']]]);
+});
+
+it('retries only the peers a previous announcement missed, at most every 10 minutes', function () {
+    $other = str_repeat('e', 64);
+    config(['p2p.daemon_base' => 'http://p2pd2.test']);
+    $GLOBALS['agentMeshMsgDown'] = $other;
+    Http::fake(['p2pd2.test/*' => function (Request $r) {
+        if (str_contains($r->url(), '/identity')) {
+            return Http::response(['endpoint_id' => AGENT_MESH_MSG_SELF]);
+        }
+
+        return $r['recipient'] === $GLOBALS['agentMeshMsgDown'] ? Http::response([], 500) : Http::response(['ok' => true]);
+    }]);
+    app(ProjectRoster::class)->receive(AGENT_MESH_MSG_PEER, [
+        'project_ref' => agentMeshMsgProject()->toArray(), 'version' => 1, 'title' => 'P', 'repo_hint' => null,
+        'members' => [['endpoint_id' => AGENT_MESH_MSG_SELF], ['endpoint_id' => AGENT_MESH_MSG_PEER], ['endpoint_id' => $other]],
+    ]);
+    app(AgentRegistry::class)->register(new AgentCard('code', 'Code', [new Capability('code.activity', 'read', true, 'x', [], fn () => [])]));
+    $announcer = app(AgentCardAnnouncer::class);
+    expect($announcer->announceAll())->toBe([$other]);
+
+    $count = fn (string $to) => Http::recorded(fn (Request $r) => str_contains($r->url(), '/mailbox/send') && $r['type'] === 'agent.card' && $r['recipient'] === $to)->count();
+    $peerBefore = $count(AGENT_MESH_MSG_PEER);
+    expect($announcer->announceIfChanged())->toBeFalse();
+
+    $this->travel(11)->minutes();
+    $GLOBALS['agentMeshMsgDown'] = null;
+    expect($announcer->announceIfChanged())->toBeTrue()
+        ->and($count(AGENT_MESH_MSG_PEER))->toBe($peerBefore)
+        ->and($announcer->announceIfChanged())->toBeFalse();
 });

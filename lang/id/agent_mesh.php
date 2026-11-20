@@ -7,4 +7,6 @@ return [
     'thread_not_found' => 'Thread itu tidak ada di node ini.',
     'thread_not_live' => 'Thread itu sudah ditutup.',
     'invalid_path' => 'Path itu bukan direktori di mesin ini.',
+    'invalid_presence' => 'Itu bukan status kehadiran.',
+    'invalid_time' => 'Itu bukan waktu yang sah.',
 ];

@@ -177,7 +177,7 @@ it('drops a malformed request without throwing or replying', function () {
 
     expect(AgentInbound::count())->toBe(0)
         ->and(AgentAuditEntry::where('summary', 'malformed')->count())->toBe(1);
-    Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/mailbox/send'));
+    Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/mailbox/send') && $r['type'] !== 'agent.card');
 });
 
 it('queues the same action only once and resends the stored reply', function () {

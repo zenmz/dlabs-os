@@ -22,6 +22,7 @@ use App\AgentMesh\Threads\ThreadMaterials;
 use App\Events\P2pInboundEvent;
 use App\Services\P2pService;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 const AGENT_MESH_THR_SELF = 'a5000000000000000000000000000000000000000000000000000000000000a5';
@@ -475,4 +476,42 @@ it('releases one held turn per approval and leaves the rest to the sweeper', fun
 
     app(InboundRequests::class)->sweepHeld();
     expect(AgentInbound::where('state', 'held')->count())->toBe(0);
+});
+
+it('lets a participant ask the opener back with thread.ask and records the answer', function () {
+    agentMeshThrOpen();
+    $thread = agentMeshThrRow('thread-0001');
+    $threads = app(AgentThreads::class);
+    $first = $threads->askOpener($thread->id, 'Which acceptance criteria apply?');
+    $second = $threads->askOpener($thread->id, 'And the edge cases?');
+
+    expect($first->status)->toBe('pending')
+        ->and(agentMeshThrSent('agent.ask', fn ($p, $to) => $to === AGENT_MESH_THR_OPENER && $p['capability'] === 'thread.ask'
+            && $p['thread_id'] === 'thread-0001' && $p['turn'] === 1))->toBeTrue()
+        ->and(agentMeshThrSent('agent.ask', fn ($p) => $p['corr_id'] === $second->corrId && $p['turn'] === 2))->toBeTrue();
+
+    agentMeshThrFrame(AGENT_MESH_THR_OPENER, 'agent.answer', [
+        'corr_id' => $first->corrId, 'thread_id' => 'thread-0001', 'turn' => 1, 'status' => 'answered', 'text' => 'AC-1 and AC-2',
+    ]);
+    expect(DB::table('agent_thread_turns')->where('agent_thread_id', $thread->id)->where('direction', 'in')->value('text'))->toBe('AC-1 and AC-2');
+
+    $threads->stop($thread->id);
+    expect($threads->askOpener($thread->id, 'more?')->status)->toBe('closed');
+});
+
+it('answers a participant thread.ask from the opener materials end to end', function () {
+    app(ThreadMaterials::class)->register('spec', fn (AgentThread $t, string $q) => ['text' => "spec says: {$q}"], model: false);
+    $opener = new ProjectRef('tracker', 'p-own', AGENT_MESH_THR_SELF);
+    app(ProjectRoster::class)->publish($opener, 'Own', null, [['endpoint_id' => AGENT_MESH_THR_OTHER]]);
+    $thread = app(AgentThreads::class)->open($opener, ['code@'.AGENT_MESH_THR_OTHER], 'Audit', ['max_turns' => 4, 'max_wall_s' => 600], 'spec:m');
+    $sent = Http::recorded(fn (Request $r) => str_contains($r->url(), '/mailbox/send') && $r['type'] === 'agent.thread_open')->first()[0];
+    $open = json_decode($sent['payload'], true);
+
+    $ask = ['corr_id' => 'corr-participant-ask', 'thread_id' => $open['thread_id'], 'turn' => 1, 'capability' => 'thread.ask',
+        'project_ref' => $open['project_ref'], 'question' => 'AC?', 'args' => (object) []];
+    agentMeshThrFrame(AGENT_MESH_THR_OTHER, 'agent.ask', $ask);
+
+    expect(agentMeshThrSent('agent.answer', fn ($p, $to) => $to === AGENT_MESH_THR_OTHER && $p['corr_id'] === 'corr-participant-ask'
+        && $p['text'] === 'spec says: AC?'))->toBeTrue()
+        ->and($thread->refresh()->state)->toBe('live');
 });

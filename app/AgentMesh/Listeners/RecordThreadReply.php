@@ -7,7 +7,7 @@ use App\AgentMesh\Inbound\ResultFields;
 use App\AgentMesh\Models\AgentOutbound;
 use App\AgentMesh\Threads\AgentThreads;
 
-/** On the opener's node, keeps each thread turn's answer for the thread monitor. */
+/** Keeps each answered thread turn for the thread monitor, on the opener's node and on a participant that asked back. */
 class RecordThreadReply
 {
     public function __construct(private AgentThreads $threads) {}
@@ -15,7 +15,7 @@ class RecordThreadReply
     public function handle(AgentResultReceived $event): void
     {
         $row = AgentOutbound::query()->find($event->corrId);
-        $thread = $row?->thread_id !== null ? $this->threads->opened($row->thread_id) : null;
+        $thread = $row?->thread_id !== null ? $this->threads->forSender($row->thread_id, $event->from) : null;
         if ($thread === null || $row->turn === null) {
             return;
         }

@@ -5,6 +5,7 @@ namespace App\AgentMesh;
 use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Console\AgentAnnounceCommand;
 use App\AgentMesh\Console\AgentSweepCommand;
+use App\AgentMesh\Contracts\FocusState;
 use App\AgentMesh\Events\AgentResultReceived;
 use App\AgentMesh\Events\RosterChanged;
 use App\AgentMesh\Events\ThreadClosed;
@@ -31,8 +32,14 @@ use App\AgentMesh\Policy\MeshRateLimits;
 use App\AgentMesh\Policy\PolicyGates;
 use App\AgentMesh\Policy\PrivateProjects;
 use App\AgentMesh\Policy\RepoBindings;
+use App\AgentMesh\Presence\PeerPresence;
+use App\AgentMesh\Presence\PresenceFocus;
+use App\AgentMesh\Presence\PresenceService;
+use App\AgentMesh\Registry\AgentCard;
 use App\AgentMesh\Registry\AgentRegistry;
+use App\AgentMesh\Registry\Capability;
 use App\AgentMesh\Roster\ProjectRoster;
+use App\AgentMesh\Schedule\ScheduleSources;
 use App\AgentMesh\Sweeper\AgentMeshSweeper;
 use App\AgentMesh\Tasks\TaskInbox;
 use App\AgentMesh\Threads\AgentThreads;
@@ -66,11 +73,38 @@ class AgentMeshServiceProvider extends ServiceProvider
         $this->app->singleton(RepoBindings::class);
         $this->app->singleton(AgentMeshSweeper::class);
         $this->app->singleton(TaskInbox::class);
+        $this->app->singleton(PresenceService::class);
+        $this->app->singleton(PeerPresence::class);
+        $this->app->singleton(ScheduleSources::class);
+        if (! $this->app->bound(FocusState::class)) {
+            $this->app->singleton(FocusState::class, PresenceFocus::class);
+        }
         $this->app->singleton(ThreadMaterials::class);
     }
 
     public function boot(): void
     {
+        $this->app->make(ScheduleSources::class)->register('core.tasks', 'Tasks', fn (string $from, string $to) => WorkspaceTask::query()
+            ->whereNotNull('due_date')
+            ->whereBetween('due_date', [substr($from, 0, 10), substr($to, 0, 10)])
+            ->orderBy('due_date')->limit(ScheduleSources::ITEMS_MAX)->get()
+            ->map(fn (WorkspaceTask $task) => [
+                'ref' => 'workspace-task:'.$task->id,
+                'title' => (string) $task->title,
+                'all_day' => true,
+                'due_date' => $task->due_date->toDateString(),
+                'status' => (string) $task->status,
+                'open_intent' => ['slug' => 'core.tasks', 'args' => ['task' => $task->id]],
+            ]));
+
+        $this->app->make(AgentRegistry::class)->register(new AgentCard('core', 'Core', [
+            new Capability('core.presence', 'read', false, 'Presence of this node owner: online, away, busy, or focus.', [], function () {
+                $state = app(PresenceService::class)->current();
+
+                return ['text' => $state, 'data' => ['presence' => $state]];
+            }),
+        ]));
+
         Event::listen(P2pInboundEvent::class, HandleRosterMessage::class);
         Event::listen(P2pInboundEvent::class, HandleAgentCard::class);
         Event::listen(P2pInboundEvent::class, HandleAgentReply::class);
