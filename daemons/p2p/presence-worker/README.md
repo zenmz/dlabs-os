@@ -1,54 +1,40 @@
-# Presence Worker (Cloudflare) — cache rotate, bukan direktori permanen
+# Presence Worker (Cloudflare)
 
-> **Catatan Arsitektur (ADR-218):**
-> Sejak berlakunya ADR-218, transport presence bawaan produksi DLabsOS menggunakan endpoint Redis/Valkey KV mandiri (`dietnyaman.co.id:8084`) untuk menghindari limitasi kuota harian Workers KV.
-> Direktori ini dipertahankan sebagai **referensi implementasi serverless alternatif** bagi pengembang yang ingin men-deploy infrastruktur presence mandiri di akun Cloudflare Workers pribadi.
+Optional serverless reference implementation of the presence service: a small Cloudflare Worker that holds `{endpoint_id, handle}` heartbeats from the `p2pd` daemon with a 120 s TTL (Workers KV `expirationTtl`). Used by "find online handle" in the DChat Add Contact dialog. Read only if you want to self-deploy presence on your own Cloudflare account.
 
-Cloudflare Worker kecil yang menampung heartbeat `{endpoint_id, handle}` dari daemon
-`p2pd` dengan TTL 120 detik (Workers KV `expirationTtl`) — dipakai fitur "cari handle
-online" di dialog Tambah Kontak DChat. Bukan bagian dari binary Rust, deploy-nya
-terpisah dan **manual** (butuh akun Cloudflare kamu sendiri).
+The production default is a standalone Redis/Valkey KV endpoint (`dietnyaman.co.id:8084`), chosen to avoid the Workers KV daily quota. This directory is not part of the Rust binary; deploy is separate and **manual** (needs your own Cloudflare account).
 
-## Deploy (manual, sekali di awal)
+## Deploy (manual, once)
 
-Butuh [Node.js](https://nodejs.org) + `npx` (tak perlu install `wrangler` global).
+Needs [Node.js](https://nodejs.org) + `npx` (no global `wrangler`).
 
 ```bash
 cd daemons/p2p/presence-worker
-npx wrangler login                              # buka browser, otorisasi akun Cloudflare
-npx wrangler kv namespace create PRESENCE       # catat "id" yang dicetak
+npx wrangler login                              # opens browser, authorizes Cloudflare account
+npx wrangler kv namespace create PRESENCE       # note the printed "id"
 ```
 
-Isi `id` hasil perintah di atas ke `wrangler.toml` (ganti `REPLACE_WITH_KV_NAMESPACE_ID`), lalu:
+Put that `id` into `wrangler.toml` (replace `REPLACE_WITH_KV_NAMESPACE_ID`), then:
 
 ```bash
 npx wrangler deploy
 ```
 
-Catat URL yang dicetak di akhir (`https://dlabsos-p2p-presence.<subdomain>.workers.dev`) —
-itu yang diisi ke field **Presence URL** di pengaturan P2P (`PUT /api/p2p/config`,
-lihat `app/Services/P2pService.php::setPresence()`).
+Note the printed URL (`https://dlabsos-p2p-presence.<subdomain>.workers.dev`); enter it in the **Presence URL** field of P2P settings (`PUT /api/p2p/config`, see `app/Services/P2pService.php::setPresence()`).
 
-## Endpoint
+## Endpoints
 
-- `POST /heartbeat` `{endpoint_id, handle}` — upsert, TTL 120 detik, auto-expire kalau
-  daemon berhenti heartbeat.
-- `GET /presence?handle=X` — resolve handle → `{endpoint_id, handle, last_seen}`,
-  404 kalau tak ada/sudah expired.
+- `POST /heartbeat` `{endpoint_id, handle}`: upsert, TTL 120 s, auto-expires when the daemon stops heartbeating.
+- `GET /presence?handle=X`: resolves handle → `{endpoint_id, handle, last_seen}`; 404 if absent/expired.
 
 ## Trust model
 
-Siapa saja boleh heartbeat (tak ada kontrol akses — keputusan desain eksplisit).
-Satu-satunya guard: key KV utama = `endpoint_id`, jadi orang cuma bisa menimpa
-entrinya sendiri. Identitas sesungguhnya tetap diverifikasi lewat handshake
-kriptografis iroh saat connect — Worker ini cuma bantu MENEMUKAN kandidat
-endpoint_id, bukan sumber kebenaran identitas.
+Anyone may heartbeat (no access control, by design). The only guard: the KV key is `endpoint_id`, so one can only overwrite one's own entry. Real identity is verified by the iroh cryptographic handshake on connect; the Worker only helps FIND candidate endpoint_ids and is not an identity source.
 
-## Uji lokal (tanpa deploy)
+## Local test (no deploy)
 
 ```bash
 npx wrangler dev
 ```
 
-Lalu isi `presence_url` daemon-mu ke `http://127.0.0.1:8787` (port default `wrangler dev`)
-untuk uji coba tanpa deploy publik.
+Set the daemon's `presence_url` to `http://127.0.0.1:8787` (default `wrangler dev` port).

@@ -1,24 +1,12 @@
 #!/usr/bin/env bash
-# Pembuktian pipa `stream` (terowongan byte berpagar) — tiga p2pd polos di satu mesin.
+# Proof of the `stream` pipe (gated byte tunnel): three plain p2pd on one machine.
 #
-# Yang dijaga di sini BUKAN "curl lewat terowongan menjawab 200". Terowongan yang salah
-# pagarnya juga menjawab 200 — untuk semua orang. Karena itu tiap bagian yang menuntut
-# PENOLAKAN berpasangan dengan bagian yang menuntut KEBERHASILAN lewat daemon yang sama:
-# tanpa pasangan itu, "ditolak" tak bisa dibedakan dari "terowongannya memang tak jalan".
-#
-# Batas yang dinyatakan, supaya tak ada yang bersandar pada jaminan yang tak diuji:
-#   - Ketiga daemon di SATU mesin. Yang terbukti mekanismenya (gerbang, dua arah, byte
-#     utuh), BUKAN perilakunya di jaringan sungguhan — NAT, relay, dan hole-punch tak
-#     tersentuh sama sekali.
-#   - Gerbang KONTAK tidak diuji, dan tak bisa diuji di sini: jembatan mDNS menjadikan
-#     tetangga LAN kontak dikenal dengan sendirinya. Yang diuji daftar `peers`, dan itu
-#     memang lapisan yang menahan beban.
-#
-# Cara membuktikan skrip ini bisa MERAH (wajib dilakukan setiap kali gerbangnya disentuh):
-#   di src/stream.rs, longgarkan satu gerbang — mis. ubah pemeriksaan daftar peers jadi
-#   selalu lolos — lalu jalankan ulang. Bagian 4 & 6 HARUS gagal. Kalau tetap hijau,
-#   yang dijalankan binary lama: build di bawah memeriksa exit code justru karena
-#   kesalahan itu pernah terjadi di repo ini.
+# Every part demanding a REFUSAL is paired with one demanding SUCCESS through the same daemon,
+# otherwise "refused" is indistinguishable from "the tunnel is simply broken".
+# Limits: all three daemons share one machine (no NAT/relay/hole-punch), and the contact gate is
+# untestable here because the mDNS bridge makes LAN neighbours known contacts.
+# To prove this script can go RED, loosen a gate in src/stream.rs (e.g. let every peer through):
+# parts 4 and 6 must fail.
 set -uo pipefail
 
 AKAR="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -26,17 +14,17 @@ KERJA="${KERJA:-/tmp/p2p-stream-proof}"
 BIN="$AKAR/daemons/p2p/target/debug/p2pd"
 ASAL_PY="$AKAR/daemons/p2p/fixture/asal.py"
 
-PORT_ASAL=3149        # server asal, hanya loopback mesin "tujuan"
+PORT_ASAL=3149        # origin server, loopback of the "destination" machine
 HTTP_A=3141; HTTP_B=3142; HTTP_C=3143
-T_PANEL=3151          # A → B, nama `panel`   (sah)
-T_CURI=3152           # A → B, nama `curi`    (nama tak di-expose)
-T_C_PANEL=3153        # C → B, nama `panel`   (C tak ada di daftar peers)
-T_C_KHUSUS=3154       # C → B, nama `khusus-c` (sah)
+T_PANEL=3151          # A → B, nama `panel`   (valid)
+T_CURI=3152           # A → B, nama `curi`    (name not exposed)
+T_C_PANEL=3153        # C → B, nama `panel`   (C not in the peers list)
+T_C_KHUSUS=3154       # C → B, nama `khusus-c` (valid)
 
 GAGAL=0
 ok()    { echo "   ok    $1"; }
-gagal() { echo "   GAGAL $1"; GAGAL=$((GAGAL + 1)); }
-cek()   { if [ "$2" = "$3" ]; then ok "$1 = $2"; else gagal "$1 = $2 (seharusnya $3)"; fi; }
+gagal() { echo "   FAIL  $1"; GAGAL=$((GAGAL + 1)); }
+cek()   { if [ "$2" = "$3" ]; then ok "$1 = $2"; else gagal "$1 = $2 (expected $3)"; fi; }
 
 bersih() {
   for p in "${PID[@]:-}"; do [ -n "$p" ] && kill "$p" 2>/dev/null; done
@@ -45,27 +33,27 @@ bersih() {
 trap bersih EXIT
 PID=()
 
-# ── build (exit code DIPERIKSA: build gagal meninggalkan binary lama yang lulus) ────────
+# build: check the exit code, a failed build would leave a stale passing binary
 echo "== build p2pd"
 if ! (cd "$AKAR/daemons/p2p" && cargo build 2>&1 | tail -3); then
-  echo "   build GAGAL — berhenti (menjalankan binary lama = pembuktian palsu)"; exit 1
+  echo "   build FAILED — stopping (running a stale binary is a false proof)"; exit 1
 fi
-[ -x "$BIN" ] || { echo "   $BIN tak ada"; exit 1; }
+[ -x "$BIN" ] || { echo "   $BIN missing"; exit 1; }
 
 rm -rf "$KERJA"; mkdir -p "$KERJA"/{a,b,c}
 for d in a b c; do echo '{}' > "$KERJA/$d/config.json"; echo '{}' > "$KERJA/$d/streams.json"; done
 
-nyalakan() { # $1=huruf $2=port http
+nyalakan() { # $1=letter $2=http port
   "$BIN" --addr "127.0.0.1:$2" --identity "$KERJA/$1/identity.key" \
     --config "$KERJA/$1/config.json" > "$KERJA/$1/log" 2>&1 &
   PID+=("$!")
 }
-matikan() { # $1=port http — cari pid yang mendengar di sana
+matikan() { # $1=http port — find the pid listening there
   local pid; pid=$(lsof -ti tcp:"$1" -s tcp:LISTEN 2>/dev/null | head -1)
   if [ -n "$pid" ]; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi
   while lsof -ti tcp:"$1" -s tcp:LISTEN >/dev/null 2>&1; do sleep 0.2; done
 }
-tunggu_http() { # $1=url $2=detik
+tunggu_http() { # $1=url $2=seconds
   local n=0
   while [ $n -lt "${2:-20}" ]; do
     curl -sf --max-time 2 "$1" >/dev/null 2>&1 && return 0
@@ -74,20 +62,20 @@ tunggu_http() { # $1=url $2=detik
   return 1
 }
 
-echo "== nyalakan server asal + tiga p2pd (putaran identitas)"
+echo "== start origin server + three p2pd (identity round)"
 python3 "$ASAL_PY" "$PORT_ASAL" & PID+=("$!")
-tunggu_http "http://127.0.0.1:$PORT_ASAL/halo" 10 || { echo "server asal tak menyala"; exit 1; }
+tunggu_http "http://127.0.0.1:$PORT_ASAL/halo" 10 || { echo "origin server did not start"; exit 1; }
 
 nyalakan a "$HTTP_A"; nyalakan b "$HTTP_B"; nyalakan c "$HTTP_C"
 for p in "$HTTP_A" "$HTTP_B" "$HTTP_C"; do
-  tunggu_http "http://127.0.0.1:$p/healthz" 30 || { echo "p2pd :$p tak menyala"; exit 1; }
+  tunggu_http "http://127.0.0.1:$p/healthz" 30 || { echo "p2pd :$p did not start"; exit 1; }
 done
 ID_A=$(curl -s "http://127.0.0.1:$HTTP_A/identity" | python3 -c 'import sys,json;print(json.load(sys.stdin)["endpoint_id"])')
 ID_B=$(curl -s "http://127.0.0.1:$HTTP_B/identity" | python3 -c 'import sys,json;print(json.load(sys.stdin)["endpoint_id"])')
 ID_C=$(curl -s "http://127.0.0.1:$HTTP_C/identity" | python3 -c 'import sys,json;print(json.load(sys.stdin)["endpoint_id"])')
 echo "   A=$ID_A"; echo "   B=$ID_B"; echo "   C=$ID_C"
 
-# Kontak: B harus mengenal A & C (gerbang kontak sisi tujuan).
+# B must know A and C (destination-side contact gate).
 for id in "$ID_A" "$ID_C"; do
   curl -s -X POST "http://127.0.0.1:$HTTP_B/crdt/contacts" \
     -H 'content-type: application/json' -d "{\"endpoint_id\":\"$id\"}" >/dev/null
@@ -97,9 +85,9 @@ curl -s -X POST "http://127.0.0.1:$HTTP_A/crdt/contacts" -H 'content-type: appli
 curl -s -X POST "http://127.0.0.1:$HTTP_C/crdt/contacts" -H 'content-type: application/json' \
   -d "{\"endpoint_id\":\"$ID_B\"}" >/dev/null
 
-echo "== tulis streams.json lalu nyalakan ulang (config dimuat saat boot)"
-# Sisi tujuan: `panel` hanya untuk A, `khusus-c` hanya untuk C. Satu entri sengaja CACAT
-# (alamat non-loopback) untuk membuktikan ia ditolak TANPA menjatuhkan yang sehat.
+echo "== write streams.json then restart (config loads at boot)"
+# `panel` only for A, `khusus-c` only for C; one deliberately BAD entry (non-loopback) must be
+# rejected without dropping the healthy ones.
 cat > "$KERJA/b/streams.json" <<JSON
 {"expose":[
   {"nama":"panel","addr":"127.0.0.1:$PORT_ASAL","peers":["$ID_A"]},
@@ -121,74 +109,73 @@ cat > "$KERJA/c/streams.json" <<JSON
 JSON
 
 for p in "$HTTP_A" "$HTTP_B" "$HTTP_C"; do matikan "$p"; done
-PID=("${PID[0]}")   # sisakan server asal
+PID=("${PID[0]}")   # keep the origin server
 nyalakan a "$HTTP_A"; nyalakan b "$HTTP_B"; nyalakan c "$HTTP_C"
 for p in "$HTTP_A" "$HTTP_B" "$HTTP_C"; do
-  tunggu_http "http://127.0.0.1:$p/healthz" 30 || { echo "p2pd :$p tak menyala ulang"; exit 1; }
+  tunggu_http "http://127.0.0.1:$p/healthz" 30 || { echo "p2pd :$p did not restart"; exit 1; }
 done
 
 echo
-echo "== 1. byte melintas: GET lewat terowongan = GET langsung"
+echo "== 1. bytes cross: GET through the tunnel = direct GET"
 LANGSUNG=$(curl -s "http://127.0.0.1:$PORT_ASAL/halo")
 tunggu_http "http://127.0.0.1:$T_PANEL/halo" 40 >/dev/null
 LEWAT=$(curl -s --max-time 20 "http://127.0.0.1:$T_PANEL/halo")
-cek "isi lewat terowongan" "$LEWAT" "$LANGSUNG"
+cek "body through tunnel" "$LEWAT" "$LANGSUNG"
 
-echo "== 2. arah balik tetap hidup sesudah permintaan habis (jalur SSE)"
+echo "== 2. return path stays open after the request ends (SSE path)"
 MULAI=$(date +%s)
 BARIS=$(curl -s --max-time 30 "http://127.0.0.1:$T_PANEL/aliran" | grep -c '^data:')
 DURASI=$(( $(date +%s) - MULAI ))
-cek "baris aliran diterima" "$BARIS" "10"
-# Kalau penyalinan menutup kedua arah begitu satu arah EOF, jawabannya putus di detik
-# pertama — jumlah barisnya kurang DAN durasinya nyaris nol. Dua-duanya diasersi.
-if [ "$DURASI" -ge 2 ]; then ok "aliran berlangsung ${DURASI}s (≥ 2)"; else gagal "aliran cuma ${DURASI}s — arah balik ikut tertutup?"; fi
+cek "stream lines received" "$BARIS" "10"
+# Closing both directions on first EOF would cut the reply early: assert both line count and duration.
+if [ "$DURASI" -ge 2 ]; then ok "stream lasted ${DURASI}s (>= 2)"; else gagal "stream only ${DURASI}s — did the return path close too?"; fi
 
-echo "== 3. muatan besar utuh"
+echo "== 3. large payload intact"
 MD5_ASAL=$(python3 "$ASAL_PY" --md5-besar)
 MD5_LEWAT=$(curl -s --max-time 60 "http://127.0.0.1:$T_PANEL/besar" | md5 -q 2>/dev/null || \
             curl -s --max-time 60 "http://127.0.0.1:$T_PANEL/besar" | md5sum | cut -d' ' -f1)
 cek "md5 5 MiB" "$MD5_LEWAT" "$MD5_ASAL"
 
-echo '== 4. peer di luar daftar DITOLAK (C minta panel)'
+echo '== 4. peer outside the list is REFUSED (C asks for panel)'
 if curl -sf --max-time 15 "http://127.0.0.1:$T_C_PANEL/halo" >/dev/null 2>&1; then
-  gagal "C menembus entri yang bukan miliknya"
+  gagal "C got through an entry that is not theirs"
 else
-  ok "C ditolak di entri panel"
+  ok "C refused on the panel entry"
 fi
 
-echo "== 5. kontrol pembanding: C SAH lewat entrinya sendiri"
+echo "== 5. control: C succeeds through their own entry"
 tunggu_http "http://127.0.0.1:$T_C_KHUSUS/halo" 40 >/dev/null
 LEWAT_C=$(curl -s --max-time 20 "http://127.0.0.1:$T_C_KHUSUS/halo")
-cek "isi lewat entri milik C" "$LEWAT_C" "$LANGSUNG"
+cek "body through C's entry" "$LEWAT_C" "$LANGSUNG"
 
-echo '== 6. nama yang tak di-expose DITOLAK (A minta curi)'
+echo '== 6. unexposed name is REFUSED (A asks for curi)'
 if curl -sf --max-time 15 "http://127.0.0.1:$T_CURI/halo" >/dev/null 2>&1; then
-  gagal "nama yang tak di-expose ternyata dilayani"
+  gagal "unexposed name was served"
 else
-  ok "nama curi ditolak"
+  ok "name curi refused"
 fi
 
-echo "== 7. /streams melaporkan pagar & cacat config"
+echo "== 7. /streams reports gates and config defects"
 S=$(curl -s "http://127.0.0.1:$HTTP_B/streams")
 CACAT=$(echo "$S" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(len(d["ditolak_saat_muat"]))')
 ALASAN_CACAT=$(echo "$S" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d["ditolak_saat_muat"][0]["alasan"] if d["ditolak_saat_muat"] else "")')
 TOLAKAN=$(echo "$S" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(len(d["tolakan_terakhir"]))')
 ALASAN=$(echo "$S" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(" | ".join(t["alasan"] for t in d["tolakan_terakhir"]))')
 EXPOSE=$(echo "$S" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(len(d["expose"]))')
-cek "entri expose yang berlaku" "$EXPOSE" "2"
-cek "entri config ditolak" "$CACAT" "1"
-case "$ALASAN_CACAT" in *loopback*) ok "alasan cacat menyebut loopback" ;; *) gagal "alasan cacat: $ALASAN_CACAT" ;; esac
-if [ "$TOLAKAN" -ge 2 ]; then ok "tolakan tercatat ($TOLAKAN): $ALASAN"; else gagal "tolakan tercatat $TOLAKAN (seharusnya ≥ 2)"; fi
+cek "effective expose entries" "$EXPOSE" "2"
+cek "rejected config entries" "$CACAT" "1"
+case "$ALASAN_CACAT" in *loopback*) ok "defect reason mentions loopback" ;; *) gagal "defect reason: $ALASAN_CACAT" ;; esac
+if [ "$TOLAKAN" -ge 2 ]; then ok "refusals recorded ($TOLAKAN): $ALASAN"; else gagal "refusals recorded $TOLAKAN (expected >= 2)"; fi
 
-echo "== 8. byte terhitung, bukan diklaim"
+echo "== 8. bytes are counted, not claimed"
 BYTE=$(echo "$S" | python3 -c '
 import sys,json
 d=json.load(sys.stdin)
 p=[e for e in d["expose"] if e["nama"]=="panel"][0]
 print(p["byte_dari_tujuan"])')
-# 5 MiB sudah lewat; angka di bawah itu berarti penghitungnya tak menghitung jalur nyata.
+# 5 MiB went through; a lower count means the counter misses the real path.
 if [ "$BYTE" -gt 5000000 ]; then ok "byte_dari_tujuan = $BYTE (> 5 MB)"; else gagal "byte_dari_tujuan = $BYTE"; fi
 
 echo
-if [ "$GAGAL" -eq 0 ]; then echo "SEMUA HIJAU"; else echo "$GAGAL ASERSI GAGAL"; fi
+if [ "$GAGAL" -eq 0 ]; then echo "ALL GREEN"; else echo "$GAGAL ASSERTIONS FAILED"; fi
 exit "$GAGAL"

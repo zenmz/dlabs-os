@@ -1,27 +1,5 @@
-//! Bukti hidup per-kontak ("liveness") — preferensi/pengamatan LOKAL node ini saja,
-//! TIDAK di-CRDT-sync ke peer manapun (pola persis `pins.rs`/`trust.rs`/`local_names.rs`).
-//!
-//! Kenapa BUKAN CRDT: "aku terakhir berhasil menjangkau X pada t" adalah pengamatan
-//! SEPIHAK node ini terhadap jaringan yang dilihatnya. Kalau disebar lewat merge:
-//! (1) ghost bisa DIBANGKITKAN lagi — satu peer yang punya `last_ok` lama tinggal
-//! merge dan mayat hidup kembali di seluruh mesh; (2) klaim "mati" jadi SPOOFABLE —
-//! peer jahat bisa menaikkan `fail_streak` orang lain untuk menyembunyikannya dari
-//! direktori tetangga. Sama persis alasan `trusted` dipindah keluar dari ContactStore.
-//!
-//! Store ini menjawab cacat `directory-no-liveness-pruning-dead-peers-linger`: filter
-//! lama memakai `updated_at` (waktu perubahan KONTEN nickname/enc_pubkey) sebagai proksi
-//! last-seen — proksi yang salah, karena ghost dari sesi minggu ini selalu "segar".
-//!
-//! DOKTRIN PENTING — sembunyikan karena TERBUKTI MATI, bukan karena TAK ADA BUKTI HIDUP.
-//! Kalau syaratnya sekadar "tak ada bukti hidup", maka tiap kegagalan infrastruktur KITA
-//! sendiri (daemon baru restart, sweep probe belum sampai giliran, jaringan putus sebentar)
-//! akan menyembunyikan kontak HIDUP secara massal — bug yang lebih buruk dari ghost. Karena
-//! itu `fail_streak` (bukti mati positif) adalah konjungsi wajib di `is_stale`: kontak yang
-//! belum sempat diprobe punya `fail_streak == 0` → tak pernah disembunyikan. Sistem
-//! terdegradasi ke perilaku lama (tampilkan semua) saat direktori terlalu besar untuk
-//! dibuktikan — itu arah gagal yang benar.
-//!
-//! Lihat docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §Liveness.
+//! Per-contact liveness evidence: a LOCAL observation of this node only, never CRDT-synced (like `pins.rs`/`trust.rs`/`local_names.rs`).
+//! Hide only what is PROVEN dead (`fail_streak` is a mandatory conjunct in `is_stale`), never what merely lacks proof of life.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -32,29 +10,27 @@ use serde::{Deserialize, Serialize};
 use crate::state::Node;
 use crate::util::{atomic_write, now_ms};
 
-/// Ambang default TTL bukti hidup — 24 jam.
+/// Default liveness TTL — 24 hours.
 const DEFAULT_TTL_MS: i64 = 24 * 60 * 60 * 1000;
-/// Masa tenggang default sejak kontak PERTAMA terlihat, sebelum ia boleh dinilai — 6 jam.
+/// Default grace period since a contact was FIRST seen, before it may be judged — 6 hours.
 const DEFAULT_GRACE_MS: i64 = 6 * 60 * 60 * 1000;
-/// Berapa kali berturut-turut harus gagal dijangkau sebelum dianggap mati.
+/// Consecutive reach failures before a contact is considered dead.
 const DEFAULT_FAIL_STREAK: u32 = 3;
-/// `mark_alive` dari jalur panas (presence/gossip) di-koalesir — tulis paling sering 30 detik
-/// sekali per peer, supaya hook di jalur panas tak berubah jadi badai lock + tulis disk.
+/// `mark_alive` from hot paths is coalesced: at most one write per peer every 30 seconds.
 const COALESCE_MS: i64 = 30_000;
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct LivenessEntry {
-    /// Kapan endpoint_id ini PERTAMA kali kita lihat di direktori (bukan kapan ia dibuat).
+    /// When this endpoint_id was FIRST seen in the directory.
     #[serde(default)]
     pub(crate) first_seen_ms: i64,
-    /// Kapan TERAKHIR kita punya bukti peer ini hidup (0 = belum pernah).
+    /// When we LAST had proof the peer is alive (0 = never).
     #[serde(default)]
     pub(crate) last_ok_ms: i64,
-    /// Kapan TERAKHIR kita mencoba membuktikannya (sukses maupun gagal). Kunci urut sweep
-    /// round-robin — dipisah dari `last_ok_ms` supaya urutannya tak bias ke yang sehat.
+    /// When we LAST tried to prove it (success or failure); the round-robin sweep key.
     #[serde(default)]
     pub(crate) last_probe_ms: i64,
-    /// Kegagalan menjangkau BERTURUT-TURUT. Direset nol oleh bukti hidup apa pun.
+    /// CONSECUTIVE reach failures; reset to zero by any proof of life.
     #[serde(default)]
     pub(crate) fail_streak: u32,
 }
@@ -65,13 +41,13 @@ struct LivenessFile {
     peers: BTreeMap<String, LivenessEntry>,
 }
 
-/// Kebijakan penyembunyian — dibaca SEKALI dari env saat boot, `Copy`, tanpa Mutex.
+/// Hiding policy: read ONCE from env at boot, `Copy`, no Mutex.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LivenessPolicy {
     pub(crate) ttl_ms: i64,
     pub(crate) grace_ms: i64,
     pub(crate) fail_streak_min: u32,
-    /// Kill switch. `false` = tetap kumpulkan bukti, tapi jangan sembunyikan apa pun.
+    /// Kill switch. `false` = keep collecting evidence but hide nothing.
     pub(crate) hide_enabled: bool,
 }
 
@@ -87,11 +63,7 @@ impl Default for LivenessPolicy {
 }
 
 impl LivenessPolicy {
-    /// Ambang dibaca dari ENV, BUKAN `config.json`. Alasannya keras: `writeDaemonConfig()`
-    /// di Laravel (app/Services/P2pService.php) menulis ULANG `config.json` dengan tepat
-    /// empat kunci, jadi field apa pun yang ditambahkan ke `Settings` akan terhapus diam-diam
-    /// tiap boot `p2p:listen`. Jalur env sudah terbukti (supervisord menginterpolasi env
-    /// container ke command line p2pd) dan tak menyentuh Laravel sama sekali.
+    /// Thresholds come from ENV, not `config.json`: Laravel's `writeDaemonConfig()` rewrites that file with exactly four keys.
     pub(crate) fn from_env() -> Self {
         fn env_i64(key: &str, default: i64) -> i64 {
             std::env::var(key)
@@ -114,8 +86,7 @@ impl LivenessPolicy {
     }
 }
 
-/// Predikat inti — FUNGSI MURNI supaya bisa diuji tanpa jaringan/waktu nyata.
-/// Entri absen (`None`) = belum pernah disemai → dianggap masih dalam masa tenggang → TAMPIL.
+/// Core predicate, a PURE function; a missing entry (`None`) is still in grace, so it shows.
 pub(crate) fn is_stale(entry: Option<&LivenessEntry>, now: i64, policy: LivenessPolicy) -> bool {
     let Some(e) = entry else { return false };
     let sudah_lewat_grace =
@@ -145,18 +116,16 @@ impl LivenessStore {
         }
     }
 
-    /// Catat bukti hidup. Di-koalesir `COALESCE_MS` supaya aman dipanggil dari jalur panas.
-    /// Mengembalikan `true` kalau state benar-benar berubah.
+    /// Records proof of life, coalesced by `COALESCE_MS`; returns `true` if state changed.
     pub(crate) fn mark_alive(&mut self, id: &str, now: i64) -> bool {
         let e = self.data.peers.entry(id.to_string()).or_default();
         if e.first_seen_ms == 0 {
             e.first_seen_ms = now;
         }
-        // `last_ok_ms > 0` wajib: entri baru (last_ok 0) tak boleh dianggap "baru saja
-        // dicatat" — tanpa syarat ini, bukti hidup PERTAMA sebuah peer bisa terbuang.
+        // `last_ok_ms > 0` is required: a new entry (last_ok 0) must not count as "just recorded", or a peer's FIRST proof is lost.
         if e.last_ok_ms > 0 && e.fail_streak == 0 && now.saturating_sub(e.last_ok_ms) < COALESCE_MS
         {
-            return false; // baru saja dicatat & tak ada kegagalan yang perlu dihapus
+            return false; // just recorded, no failure to clear
         }
         e.last_ok_ms = now;
         e.last_probe_ms = now;
@@ -165,8 +134,7 @@ impl LivenessStore {
         true
     }
 
-    /// Catat kegagalan menjangkau. `last_ok_ms` TIDAK disentuh — bukti hidup lama tetap
-    /// jadi alasan sah untuk tampil selama masih dalam TTL.
+    /// Records a reach failure; `last_ok_ms` is untouched, so old proof of life still counts within TTL.
     pub(crate) fn mark_fail(&mut self, id: &str, now: i64) {
         let e = self.data.peers.entry(id.to_string()).or_default();
         if e.first_seen_ms == 0 {
@@ -177,10 +145,7 @@ impl LivenessStore {
         self.dirty = true;
     }
 
-    /// Semai `first_seen_ms` untuk kontak yang belum punya entri. HANYA dipanggil dari tick
-    /// maintenance — JANGAN dari handler GET: kalau seed tak dipersist, masa tenggang tak
-    /// pernah kedaluwarsa dan seluruh fix jadi no-op senyap; kalau dipersist, GET jadi
-    /// menulis disk.
+    /// Seeds `first_seen_ms` for contacts without an entry; call ONLY from the maintenance tick, never a GET handler (it would write disk).
     pub(crate) fn seed_known(&mut self, ids: &[String], now: i64) {
         for id in ids {
             if !self.data.peers.contains_key(id) {
@@ -196,7 +161,7 @@ impl LivenessStore {
         }
     }
 
-    /// Buang entri kontak yang sudah tak ada di direktori — jaga file tetap bounded.
+    /// Drops entries for contacts no longer in the directory, keeping the file bounded.
     pub(crate) fn retain_known(&mut self, known: &BTreeSet<String>) {
         let before = self.data.peers.len();
         self.data.peers.retain(|id, _| known.contains(id));
@@ -211,11 +176,7 @@ impl LivenessStore {
         }
     }
 
-    /// Sasaran probe berikutnya: paling lama tak disentuh duluan (round-robin deterministik).
-    /// SENGAJA bukan sampel acak — sampel acak `ANTIENTROPY_SAMPLE_SIZE` per tick butuh
-    /// ≈ `N·ln N / SAMPLE` tick untuk mencakup semua kontak (N=5000 → ~7,4 hari, lebih lama
-    /// dari TTL), jadi kontak hidup bisa kehabisan TTL semata-mata karena tak pernah kebagian
-    /// giliran. Sapuan urut menurunkan cakupan penuh jadi `N/batch` tick.
+    /// Next probe targets, least recently touched first (deterministic round-robin); random sampling would take too many ticks to cover every contact.
     pub(crate) fn probe_targets(&self, candidates: &[String], batch: usize) -> Vec<String> {
         let mut v: Vec<(i64, &String)> = candidates
             .iter()
@@ -234,27 +195,20 @@ impl LivenessStore {
         self.data.peers.clone()
     }
 
-    /// Tulis ke disk kalau ada perubahan. `to_vec` (bukan `to_vec_pretty`) — file ini bisa
-    /// sebesar direktori kontak.
+    /// Writes to disk if changed; compact `to_vec` since the file can be as large as the contact directory.
     pub(crate) fn flush(&mut self) -> Result<()> {
         if !self.dirty {
             return Ok(());
         }
-        atomic_write(&self.path, &serde_json::to_vec(&self.data)?).context("tulis liveness.json")?;
+        atomic_write(&self.path, &serde_json::to_vec(&self.data)?).context("write liveness.json")?;
         self.dirty = false;
         Ok(())
     }
 }
 
-// --- Helper lintas-modul -----------------------------------------------------
-// ATURAN LOCK: `liveness` adalah LEAF. Ambil paling akhir, dan JANGAN memegang lock lain
-// selagi memegangnya. Konkretnya: `mark_alive` harus dipanggil DI LUAR guard `contacts`
-// (di `sync_bounded`, bukan di dalam `sync_contacts_with_peer`) dan di luar guard
-// `online_peers` (hook `presence_up`). Ini `tokio::sync::Mutex` → salah urutan berarti
-// hang senyap, bukan panic.
+// LOCK RULE: `liveness` is a LEAF lock: take it last and hold no other lock; call `mark_alive` outside the `contacts` and `online_peers` guards.
 
-/// Catat bukti hidup untuk `id`. Ambil lock → tandai → lepas. Persist ditunda ke `flush()`
-/// di tick maintenance (jalur panas tak boleh menulis disk).
+/// Records proof of life for `id`: lock, mark, release; persistence is deferred to `flush()` in the maintenance tick.
 pub(crate) async fn mark_alive(node: &Node, id: &str) {
     if id.is_empty() || id == node.self_id {
         return;
@@ -262,7 +216,7 @@ pub(crate) async fn mark_alive(node: &Node, id: &str) {
     node.liveness.lock().await.mark_alive(id, now_ms());
 }
 
-/// Catat kegagalan menjangkau `id`.
+/// Records a reach failure for `id`.
 pub(crate) async fn mark_fail(node: &Node, id: &str) {
     if id.is_empty() || id == node.self_id {
         return;
@@ -296,7 +250,7 @@ mod tests {
             last_probe_ms: 1_500,
             fail_streak: 9,
         };
-        // now - first_seen = 500 <= grace 1000 → masih ditenggang walau jelas tak menjawab.
+        // now - first_seen = 500 <= grace 1000 → still in grace even though clearly unresponsive.
         assert!(!is_stale(Some(&e), 1_500, policy()));
     }
 
@@ -313,7 +267,7 @@ mod tests {
 
     #[test]
     fn tanpa_bukti_mati_positif_tetap_tampil() {
-        // Lewat grace, tak ada bukti hidup — TAPI belum pernah gagal (belum kebagian probe).
+        // Past grace, no proof of life, but never failed (not probed yet).
         let e = LivenessEntry {
             first_seen_ms: 1,
             last_ok_ms: 0,
@@ -321,7 +275,7 @@ mod tests {
             fail_streak: 0,
         };
         assert!(!is_stale(Some(&e), 100_000, policy()));
-        // fail_streak masih di bawah ambang.
+        // fail_streak still below the threshold.
         let e = LivenessEntry { fail_streak: 1, ..e };
         assert!(!is_stale(Some(&e), 100_000, policy()));
     }
@@ -347,7 +301,7 @@ mod tests {
         let e = s.snapshot()["a"];
         assert_eq!(e.fail_streak, 0);
         assert_eq!(e.last_ok_ms, 3_000);
-        assert_eq!(e.first_seen_ms, 1_000, "first_seen tak boleh bergeser");
+        assert_eq!(e.first_seen_ms, 1_000, "first_seen must not shift");
     }
 
     #[test]
@@ -383,7 +337,7 @@ mod tests {
         let mut s = LivenessStore::load_or_create(Path::new("/nonexistent/liveness.json"));
         s.mark_alive("baru", 9_000);
         s.mark_alive("lama", 1_000);
-        // "belum-pernah" tak punya entri → last_probe 0 → paling depan.
+        // "belum-pernah" has no entry → last_probe 0 → first.
         let t = s.probe_targets(
             &["baru".into(), "lama".into(), "belum-pernah".into()],
             2,

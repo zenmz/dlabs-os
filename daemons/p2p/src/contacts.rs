@@ -1,6 +1,5 @@
-//! Directory kontak — CRDT (di atas `DocStore`, key `contact:{id}:{field}`) disync ke
-//! peer manapun via `CONTACT_SYNC_ALPN` (efek swarm). Menyimpan endpoint_id + nama +
-//! enc_pubkey (X25519) tiap peer; `enc_pubkey` dipakai ECDH mailbox. Buta domain.
+//! Contact directory: CRDT over `DocStore` (key `contact:{id}:{field}`) synced to any peer via
+//! `CONTACT_SYNC_ALPN`; holds endpoint_id, name and X25519 `enc_pubkey` per peer. Domain-blind.
 
 use std::path::Path;
 
@@ -18,9 +17,7 @@ use crate::doc::DocStore;
 use crate::state::Node;
 use crate::util::{bad_request, emit, now_ms, verify_ed25519};
 
-// /1 = protokol sync INCREMENTAL Automerge (digest-first delta, multi-ronde length-prefixed).
-// /0 lama = full-snapshot dua arah — wire tak kompatibel, jadi versi dinaikkan supaya peer
-// lama×baru tak saling korupsi (semua peer di-redeploy bareng).
+// /1 = incremental Automerge sync (digest-first delta, length-prefixed rounds); /0 was wire-incompatible full snapshots.
 pub(crate) const CONTACT_SYNC_ALPN: &[u8] = b"dlabsos/p2p/contact-sync/1";
 const MAX_CONTACT_SNAPSHOT: usize = 8 * 1024 * 1024;
 
@@ -29,22 +26,18 @@ pub(crate) struct Contact {
     pub(crate) endpoint_id: String,
     pub(crate) nickname: Option<String>,
     pub(crate) enc_pubkey: Option<String>,
-    /// Tanda tangan ed25519 si pemilik atas `enc_pubkey`-nya sendiri (hex). Mengikat
-    /// enc_pubkey ke identitas endpoint_id supaya peer lain tak bisa memalsukan/menimpa
-    /// kunci enkripsi lewat full-merge `ContactSyncProto` (anti-MITM mailbox).
+    /// Owner's ed25519 signature over their own `enc_pubkey` (hex); binds the key to the endpoint_id against CRDT overwrites.
     pub(crate) enc_pubkey_sig: Option<String>,
     pub(crate) updated_at: i64,
 }
 
-/// Directory kontak di atas `DocStore` flat-scalar (`contact:{id}:{field}` → string).
+/// Contact directory over a flat-scalar `DocStore` (`contact:{id}:{field}` → string).
 pub(crate) struct ContactStore {
     inner: DocStore,
     own: Option<OwnEntry>,
 }
 
-/// Entri diri yang dipegang di memori sejak boot, untuk dipasang lagi bila sync CRDT dari
-/// peer menghapus atau menimpanya: kernel menolak event dari pengirim yang bukan kontak, dan
-/// peer butuh `enc_pubkey` bertanda tangan untuk mailbox E2E, jadi entri diri tak boleh hilang.
+/// Self entry held in memory since boot, re-applied if CRDT sync from a peer deletes or overwrites it.
 struct OwnEntry {
     id: String,
     enc_pubkey: String,
@@ -55,8 +48,7 @@ struct OwnEntry {
 impl ContactStore {
     pub(crate) fn load_or_create(path: &Path) -> Result<Self> {
         let mut inner = DocStore::load_or_create(path)?;
-        // Berkasnya memang ingin ada sejak boot. `DocStore::load_or_create` sengaja tak
-        // menulis sendiri (lihat docblocknya), jadi di sini dipanggil terang-terangan.
+        // The file must exist from boot; `DocStore::load_or_create` writes nothing.
         inner.save()?;
         Ok(Self { inner, own: None })
     }
@@ -68,8 +60,7 @@ impl ContactStore {
         Ok(())
     }
 
-    /// Pastikan entri kontak ada (dipanggil pas nambah kontak) — nama sesungguhnya
-    /// datang belakangan lewat `upsert_nickname` (broadcast si pemilik via sync).
+    /// Ensures the contact entry exists; the real name arrives later via `upsert_nickname`.
     pub(crate) fn upsert(&mut self, id: &str, ts: i64) -> Result<()> {
         self.inner
             .put(&format!("contact:{id}:updated_at"), &ts.to_string())?;
@@ -86,9 +77,7 @@ impl ContactStore {
         self.set(id, "nickname", name, ts)
     }
 
-    /// Tulis enc_pubkey diri + tanda tangannya. `sig` = `identity.sign(pubkey_hex.bytes)`,
-    /// dihitung caller (yang pegang secret_key ed25519). Keduanya menyebar via CRDT, tapi
-    /// hanya pasangan yang sig-nya cocok endpoint_id yang dipercaya `enc_pubkey_of`.
+    /// Writes own enc_pubkey and its signature (`sig` = `identity.sign(pubkey_hex.bytes)`, computed by the caller).
     pub(crate) fn upsert_self_enc_pubkey(
         &mut self,
         id: &str,
@@ -111,9 +100,7 @@ impl ContactStore {
         self.own.as_ref().is_some_and(|o| o.id == id)
     }
 
-    /// Pasang lagi entri diri: `enc_pubkey`/sig ditegakkan persis (deterministik untuk satu
-    /// identitas), nickname dan `updated_at` hanya bila hilang, supaya dua daemon beridentitas
-    /// sama dengan nickname berbeda tetap konvergen lewat LWW. `true` bila ada yang ditulis.
+    /// Re-applies the self entry: `enc_pubkey`/sig always, nickname and `updated_at` only if missing (keeps LWW convergent); `true` if anything was written.
     pub(crate) fn ensure_own(&mut self) -> Result<bool> {
         let Some(own) = self.own.as_ref() else {
             return Ok(false);
@@ -129,7 +116,7 @@ impl ContactStore {
             let key = format!("contact:{id}:{field}");
             match self.inner.get(&key)? {
                 Some(have) if have == value => continue,
-                Some(_) => warn!(field, "entri kontak diri ditimpa peer dengan nilai lain; dipasang lagi"),
+                Some(_) => warn!(field, "self contact entry overwritten by a peer; re-applied"),
                 None => {}
             }
             self.inner.put(&key, &value)?;
@@ -151,7 +138,7 @@ impl ContactStore {
     }
 
     pub(crate) fn remove(&mut self, id: &str) -> Result<()> {
-        anyhow::ensure!(!self.is_own(id), "kontak diri tak bisa dihapus");
+        anyhow::ensure!(!self.is_own(id), "own contact cannot be deleted");
         for field in ["nickname", "enc_pubkey", "enc_pubkey_sig", "updated_at"] {
             let _ = self.inner.delete(&format!("contact:{id}:{field}"));
         }
@@ -188,9 +175,7 @@ impl ContactStore {
             .any(|c| c.endpoint_id == id)
     }
 
-    /// Nickname yang tersimpan untuk `id` (kosong → `None`). Dipakai baca nickname-diri
-    /// yang dilahirkan daemon di `prepare_local` (presence heartbeat, snapshot SSE
-    /// `identity`, `/identity`).
+    /// Stored nickname for `id` (empty → `None`).
     pub(crate) fn nickname_of(&mut self, id: &str) -> Option<String> {
         self.list()
             .unwrap_or_default()
@@ -200,9 +185,7 @@ impl ContactStore {
             .filter(|s| !s.is_empty())
     }
 
-    /// enc_pubkey peer, HANYA bila tanda tangan pemiliknya valid (mengikat kunci ke
-    /// endpoint_id). Kunci tanpa sig / sig palsu → `None` (fail-closed): peer jahat tak
-    /// bisa membajak jalur enkripsi mailbox dgn menimpa `enc_pubkey` lewat sync CRDT.
+    /// Peer enc_pubkey, ONLY if the owner's signature is valid; unsigned or forged keys → `None` (fail-closed).
     pub(crate) fn enc_pubkey_of(&mut self, id: &str) -> Option<String> {
         let c = self
             .list()
@@ -218,7 +201,7 @@ impl ContactStore {
         self.inner.save()
     }
 
-    /// Protokol sync incremental (digest-first) — teruskan ke DocStore. Lihat `doc.rs`.
+    /// Incremental (digest-first) sync, forwarded to DocStore.
     pub(crate) fn sync_generate(&mut self, st: &mut automerge::sync::State) -> Option<Vec<u8>> {
         self.inner.sync_generate(st)
     }
@@ -230,7 +213,7 @@ impl ContactStore {
         reasserted: &mut bool,
     ) -> Result<bool> {
         let applied = self.inner.sync_receive(st, bytes)?;
-        // Sekali per sesi sync: sisa perselisihan entri diri dibereskan tick maintenance, bukan ping-pong 64 ronde.
+        // Once per sync session: leftover self-entry disputes are settled by the maintenance tick, not 64 ping-pong rounds.
         if applied && !*reasserted && self.ensure_own()? {
             *reasserted = true;
         }
@@ -238,15 +221,8 @@ impl ContactStore {
     }
 }
 
-// --- HTTP -------------------------------------------------------------------
 
-/// Konteks visibilitas kontak — dirakit sekali per request, dipakai `list_contacts` DAN
-/// `search_contacts` supaya keduanya tak pernah berbeda pendapat: kalau vonis ghost dihitung
-/// ulang secara terpisah di tiap handler, ghost yang sudah disembunyikan di daftar kontak bisa
-/// tetap muncul lewat jalur pencarian direktori.
-///
-/// Tiap lock diambil → di-clone → DILEPAS. `liveness` adalah lock LEAF: pola ini yang
-/// menegakkannya secara struktural, bukan sekadar janji di komentar.
+/// Contact visibility context built once per request and shared by `list_contacts` and `search_contacts`; each lock is cloned then released (`liveness` is a leaf lock).
 struct Visibility {
     now: i64,
     policy: crate::liveness::LivenessPolicy,
@@ -271,23 +247,8 @@ impl Visibility {
         }
     }
 
-    /// Ghost pruning READ-TIME (non-destruktif): sembunyikan kontak yang TERBUKTI MATI.
-    /// Data TETAP di CRDT — tak dihapus → tak ada ping-pong anti-entropy/presence, dan satu
-    /// bukti hidup dari sumber mana pun langsung memunculkannya kembali.
-    ///
-    /// Escape hatch (selalu tampil): diri sendiri, `trusted` (QR/mDNS), `pinned`
-    /// (auto-connect/"tim saya" — kontak yang pernah diajak chat otomatis masuk sini), dan
-    /// yang sedang online.
-    ///
-    /// Klausa `updated_at <= CONTACT_FRESH_MS` SENGAJA TIDAK dipakai di sini, dan JANGAN
-    /// di-OR-kan dengan predikat lain: `updated_at` adalah waktu perubahan KONTEN
-    /// (nickname/enc_pubkey), bukan last-seen, sehingga ghost dari sesi minggu ini selalu
-    /// "segar" dan lolos. Menambahkannya sebagai OR = membuka lagi celah yang sama.
-    /// `CONTACT_FRESH_MS` tetap dipakai `spawn_maintenance` untuk memilih target sync —
-    /// peran yang memang sah.
-    /// VONIS saja — sengaja tak melihat `hide_enabled`, supaya kill switch tak ikut
-    /// memadamkan field diagnostik `stale` (kalau vonisnya ikut padam, `P2P_LIVENESS_HIDE=0`
-    /// jadi buta: tak ada cara melihat SIAPA yang akan disembunyikan saat dinyalakan lagi).
+    /// Read-time ghost verdict (non-destructive): hides contacts proven dead; self, trusted, pinned and online always show.
+    /// Ignores `hide_enabled` so the kill switch keeps the `stale` diagnostic; do not OR in `updated_at` (content change time, not last-seen).
     fn stale(&self, id: &str, trusted: bool) -> bool {
         if id == self.self_id || trusted || self.pinned.contains(id) || self.online.contains(id) {
             return false;
@@ -295,7 +256,7 @@ impl Visibility {
         crate::liveness::is_stale(self.liveness.get(id), self.now, self.policy)
     }
 
-    /// Vonis DITINDAK — ini yang memfilter. Kill switch bekerja di sini.
+    /// Applies the verdict; the kill switch acts here.
     fn hidden(&self, id: &str, trusted: bool) -> bool {
         self.policy.hide_enabled && self.stale(id, trusted)
     }
@@ -307,8 +268,7 @@ impl Visibility {
 
 #[derive(Deserialize)]
 pub(crate) struct ListContactsQuery {
-    /// `1` → jangan sembunyikan yang stale, cukup tandai `"stale": true`. Dipakai
-    /// diagnosis/uji supaya "tersembunyi" bisa dibedakan dari "terhapus".
+    /// `1` → only flag `"stale": true` instead of hiding; for diagnosis.
     #[serde(default)]
     include_stale: Option<String>,
 }
@@ -344,14 +304,12 @@ pub(crate) async fn list_contacts(
             Some(json!({
                 "endpoint_id": c.endpoint_id,
                 "nickname": c.nickname,
-                // Gabung dari store LOKAL (bukan CRDT) — persis pola `trusted` dari trust.rs.
+                // Merge from the LOCAL store (not CRDT), like `trusted` in trust.rs.
                 "local_name": local_names.get(&c.endpoint_id),
                 "enc_pubkey": c.enc_pubkey,
                 "trusted": trusted,
                 "updated_at": c.updated_at,
-                // Fakta TRANSPORT ("peer menjawab QUIC pada t"), bukan semantik domain — sah
-                // diekspos kernel, dan inilah yang bikin ghost pruning bisa dibuktikan lewat
-                // curl+jq alih-alih menatap UI.
+                // Transport fact ("peer answered QUIC at t"), not domain semantics.
                 "last_ok": lv.last_ok_ms,
                 "first_seen": lv.first_seen_ms,
                 "fail_streak": lv.fail_streak,
@@ -375,8 +333,7 @@ pub(crate) struct SearchContactsQuery {
 const SEARCH_LIMIT_DEFAULT: usize = 20;
 const SEARCH_LIMIT_MAX: usize = 100;
 
-/// Cari di direktori kontak (bisa besar) — server-side supaya browser tak perlu
-/// narik seluruh `ContactStore` tiap dialog "tambah kontak" dibuka.
+/// Searches the (possibly large) contact directory server-side.
 pub(crate) async fn search_contacts(
     State(node): State<Node>,
     axum::extract::Query(params): axum::extract::Query<SearchContactsQuery>,
@@ -409,8 +366,7 @@ pub(crate) async fn search_contacts(
                     .is_some_and(|n| n.to_lowercase().contains(&q))
                 || c.endpoint_id.to_lowercase().contains(&q)
         })
-        // Predikat visibilitas yang SAMA dengan `list_contacts` — kalau jalur ini dilewatkan,
-        // ghost tetap muncul di "Cari di direktori global" dan fix-nya setengah lagi.
+        // Same visibility predicate as `list_contacts`.
         .filter_map(|c| {
             let trusted = trust.is_trusted(&c.endpoint_id);
             let stale = vis.stale(&c.endpoint_id, trusted);
@@ -443,7 +399,7 @@ pub(crate) async fn upsert_contact(
     Json(req): Json<UpsertContactReq>,
 ) -> impl IntoResponse {
     if crate::util::decode_hex32(&req.endpoint_id).is_none() {
-        return bad_request("endpoint_id bukan hex 32-byte valid");
+        return bad_request("endpoint_id is not valid 32-byte hex");
     }
     if req.trusted {
         let via_mdns = node.lan_neighbors.lock().await.contains_key(&req.endpoint_id);
@@ -452,7 +408,7 @@ pub(crate) async fn upsert_contact(
             _ => false,
         };
         if !via_mdns && !via_qr {
-            return bad_request("trusted cuma boleh dari mDNS-neighbor atau QR terverifikasi");
+            return bad_request("trusted may only come from an mDNS neighbor or a verified QR");
         }
     }
     let ts = now_ms();
@@ -467,10 +423,7 @@ pub(crate) async fn upsert_contact(
             return bad_request(&e.to_string());
         }
     }
-    // Kontak baru: picu contact-sync awal (best-effort) supaya enc_pubkey/nickname peer
-    // langsung ke-fetch — tanpa ini kontak baru tak pernah di-sync sampai expired (30 hari)
-    // atau di-pin (lihat spawn_maintenance). Peer offline saat add → gagal diam-diam, lalu
-    // di-retry tick maintenance (yang kini juga menyertakan kontak ber-enc_pubkey null).
+    // New contact: best-effort initial contact-sync so enc_pubkey/nickname are fetched; offline peers are retried by the maintenance tick.
     if let Some(peer) = req
         .endpoint_id
         .parse::<iroh::EndpointId>()
@@ -489,12 +442,7 @@ pub(crate) async fn remove_contact(
     State(node): State<Node>,
     AxPath(endpoint_id): AxPath<String>,
 ) -> impl IntoResponse {
-    // Guard `contacts` DILEPAS sebelum menyentuh store lokal lain. Bukan kosmetik: `liveness`
-    // adalah lock leaf yang diambil tiap pesan gossip masuk & tiap accept ALPN, dan `flush()`
-    // menulis disk secara blocking — memegangnya di bawah guard `contacts` berarti (a) satu
-    // DELETE kontak membekukan jalur panas selama tulis disk, dan (b) sisi `contacts→liveness`
-    // dari calon deadlock ABBA terpasang, siap menggantung siapa pun yang kelak menyentuh
-    // `contacts` dari dalam guard `liveness`.
+    // Release the `contacts` guard before touching other local stores: `liveness` is a hot leaf lock and `flush()` blocks on disk (ABBA deadlock risk).
     let hasil = {
         let mut store = node.contacts.lock().await;
         store.remove(&endpoint_id).and_then(|_| store.save())
@@ -519,10 +467,7 @@ pub(crate) struct SetLocalNameReq {
     local_name: String,
 }
 
-/// Set/hapus override nama lokal. Sekarang menulis ke store LOKAL PRIVAT (local_names.rs),
-/// BUKAN CRDT — tak lagi ter-broadcast ke swarm (fix privasi/spoof, WS-F). Path HTTP tetap
-/// `/crdt/contacts/{id}/local-name` demi kompatibilitas FE (Laravel/client.js tak berubah),
-/// tapi datanya sepihak: string kosong → hapus override.
+/// Sets/clears a local name override in the PRIVATE local store (local_names.rs), not the CRDT; empty string clears it.
 pub(crate) async fn set_local_name(
     State(node): State<Node>,
     AxPath(endpoint_id): AxPath<String>,
@@ -535,18 +480,14 @@ pub(crate) async fn set_local_name(
     }
 }
 
-// --- sync ALPN (protokol sync INCREMENTAL Automerge, digest-first, dua arah) --
 
-/// Jaring anti-loop protokol sync — kalau peer/malformed tak pernah sinyal "done".
+/// Anti-loop cap on sync rounds if a peer never signals "done".
 const SYNC_MAX_ROUNDS: usize = 64;
 
-/// Timeout per-read sisi RESPONDER (initiator sudah dilindungi timeout caller di `sync_bounded`).
-/// Tanpa ini, peer jahat yang jaga koneksi hidup tapi kirim byte lambat/berhenti tanpa `finish`
-/// menggantung task handler tak-terbatas (slow-loris → resource exhaustion).
+/// Responder per-read timeout, against slow-loris peers.
 const SYNC_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// Tulis satu frame length-prefixed (u32 BE + bytes). `data` kosong (len=0) = sinyal
-/// "tak ada lagi yang mau kukirim" (generate → None).
+/// Writes one length-prefixed frame (u32 BE + bytes); empty `data` = "nothing more to send".
 async fn write_sync_frame(send: &mut iroh::endpoint::SendStream, data: &[u8]) -> Result<()> {
     send.write_all(&(data.len() as u32).to_be_bytes()).await?;
     if !data.is_empty() {
@@ -555,31 +496,27 @@ async fn write_sync_frame(send: &mut iroh::endpoint::SendStream, data: &[u8]) ->
     Ok(())
 }
 
-/// Baca satu frame length-prefixed. Kosong = peer "done". Frame > `max` ditolak (anti-abuse memori).
+/// Reads one length-prefixed frame; empty = peer done; frames over `max` are rejected.
 async fn read_sync_frame(recv: &mut iroh::endpoint::RecvStream, max: usize) -> Result<Vec<u8>> {
     let mut len_buf = [0u8; 4];
     recv.read_exact(&mut len_buf)
         .await
-        .context("baca panjang frame sync")?;
+        .context("read sync frame length")?;
     let len = u32::from_be_bytes(len_buf) as usize;
     if len == 0 {
         return Ok(Vec::new());
     }
     if len > max {
-        anyhow::bail!("frame sync kelewat besar: {len}");
+        anyhow::bail!("sync frame too large: {len}");
     }
     let mut buf = vec![0u8; len];
     recv.read_exact(&mut buf)
         .await
-        .context("baca isi frame sync")?;
+        .context("read sync frame body")?;
     Ok(buf)
 }
 
-/// Sync kontak dua arah dengan `peer` via protokol sync incremental Automerge (sisi initiator).
-/// Kirim heads/bloom kecil dulu, lalu HANYA delta yang masing-masing kurang — kalau sudah sama,
-/// cuma beberapa byte lalu selesai (dibanding full-snapshot naif ~14KB tiap kali). Return 1 kalau
-/// ContactStore lokal berubah, 0 kalau tidak (dipakai caller sekadar sinyal). Error koneksi di
-/// tengah = break, perubahan yang keburu ter-apply TETAP disimpan (best-effort).
+/// Two-way contact sync with `peer` via incremental Automerge sync (initiator side); returns 1 if the local store changed, else 0.
 pub(crate) async fn sync_contacts_with_peer(node: &Node, peer: iroh::EndpointId) -> Result<usize> {
     let conn = node
         .endpoint
@@ -594,7 +531,7 @@ pub(crate) async fn sync_contacts_with_peer(node: &Node, peer: iroh::EndpointId)
     let mut reasserted = false;
 
     for _ in 0..SYNC_MAX_ROUNDS {
-        // Lock singkat utk generate — TIDAK melintasi await jaringan.
+        // Short lock for generate; must not span network awaits.
         let msg = { node.contacts.lock().await.sync_generate(&mut st) };
         let local_done = msg.is_none();
         if write_sync_frame(&mut send, &msg.unwrap_or_default())
@@ -628,7 +565,7 @@ pub(crate) async fn sync_contacts_with_peer(node: &Node, peer: iroh::EndpointId)
 
     if changed {
         node.contacts.lock().await.save()?;
-        // FE reaktif: directory berubah dari sisi kita (mis. nickname peer terbaru).
+        // Reactive FE: directory changed on our side.
         emit(&node.events, json!({ "type": "contacts" }));
     }
     Ok(usize::from(changed))
@@ -650,19 +587,15 @@ impl iroh::protocol::ProtocolHandler for ContactSyncProto {
         &self,
         conn: iroh::endpoint::Connection,
     ) -> Result<(), iroh::protocol::AcceptError> {
-        // Bukti hidup INBOUND: kanal QUIC iroh terautentikasi, jadi `remote_id()` = bukti
-        // kriptografis "peer ini hidup dan baru saja bicara ke kita". Inilah yang menutup
-        // kasus peer yang HIDUP tapi tak pernah bisa kita dial (NAT simetris/inbound-only) —
-        // tanpa hook ini, dia akan terus menumpuk fail_streak lalu salah divonis ghost.
+        // Inbound proof of life: the authenticated QUIC channel proves the peer is alive even when we cannot dial it (symmetric NAT).
         crate::liveness::mark_alive(&self.node, &conn.remote_id().to_string()).await;
         while let Ok((mut send, mut recv)) = conn.accept_bi().await {
-            // Sisi responder: BACA dulu lalu balas (mirror initiator supaya tak deadlock —
-            // initiator selalu kirim duluan). Protokol & framing sama.
+            // Responder side: read first, then reply (mirrors the initiator, which always sends first).
             let mut st = automerge::sync::State::new();
             let mut changed = false;
             let mut reasserted = false;
             for _ in 0..SYNC_MAX_ROUNDS {
-                // Timeout per-read (anti slow-loris) — beda dari initiator yang dilindungi caller.
+                // Per-read timeout (slow-loris); the initiator is covered by the caller.
                 let incoming = match tokio::time::timeout(
                     SYNC_READ_TIMEOUT,
                     read_sync_frame(&mut recv, MAX_CONTACT_SNAPSHOT),
@@ -672,12 +605,10 @@ impl iroh::protocol::ProtocolHandler for ContactSyncProto {
                     Ok(Ok(f)) => f,
                     _ => break, // timeout ATAU error baca
                 };
-                // peer_done per-iterasi (responder tak perlu carry lintas ronde: break dicek
-                // di akhir iterasi yang sama dengan bacaannya).
+                // peer_done is per iteration; the break is checked at the end of the same iteration.
                 let peer_done = incoming.is_empty();
                 if !incoming.is_empty() {
-                    // Samakan dgn initiator: error apply = break (jangan telan & spin s/d 64
-                    // ronde dgn `st` inkonsisten pada input korup).
+                    // Same as the initiator: apply error = break, do not spin up to 64 rounds on corrupt input.
                     match {
                         let mut store = self.node.contacts.lock().await;
                         store.sync_receive(&mut st, &incoming, &mut reasserted)
@@ -701,7 +632,7 @@ impl iroh::protocol::ProtocolHandler for ContactSyncProto {
             let _ = send.finish();
             if changed {
                 let _ = self.node.contacts.lock().await.save();
-                // FE reaktif: peer mengirim update directory (mis. nickname baru) & ter-merge.
+                // Reactive FE: a peer's directory update was merged.
                 emit(&self.node.events, json!({ "type": "contacts" }));
             }
         }
@@ -729,24 +660,23 @@ mod tests {
         let enc = "ab".repeat(32); // 64 hex = 32 byte X25519 pubkey (dummy)
         let sig = crate::util::to_hex(&id_key.sign(enc.as_bytes()).to_bytes());
 
-        // Ditandatangani pemilik → diterima.
+        // Signed by the owner → accepted.
         store
             .upsert_self_enc_pubkey(&id, &enc, &sig, now_ms())
             .unwrap();
         assert_eq!(store.enc_pubkey_of(&id), Some(enc.clone()));
 
-        // Poisoning: peer jahat menimpa enc_pubkey lewat merge, tanpa sig valid → ditolak.
+        // Poisoning: a peer overwrites enc_pubkey via merge without a valid sig → rejected.
         store.set(&id, "enc_pubkey", &"cd".repeat(32), now_ms()).unwrap();
         assert_eq!(
             store.enc_pubkey_of(&id),
             None,
-            "enc_pubkey tanpa tanda tangan pemilik yang valid harus ditolak (anti-MITM)"
+            "enc_pubkey without a valid owner signature must be rejected (anti-MITM)"
         );
         std::fs::remove_file(&path).ok();
     }
 
-    /// Driver protokol sync in-memory (tanpa jaringan/framing): tukar pesan generate/receive
-    /// dua arah sampai kedua sisi tak punya lagi yang dikirim (konvergen).
+    /// In-memory sync driver (no network/framing): exchanges messages both ways until converged.
     fn drive_sync(a: &mut ContactStore, b: &mut ContactStore) {
         let mut sa = automerge::sync::State::new();
         let mut sb = automerge::sync::State::new();
@@ -764,7 +694,7 @@ mod tests {
                 a.sync_receive(&mut sa, &m, &mut ra).unwrap();
             }
         }
-        panic!("protokol sync tak konvergen dalam {SYNC_MAX_ROUNDS} ronde");
+        panic!("sync protocol did not converge within {SYNC_MAX_ROUNDS} rounds");
     }
 
     fn nick_map(store: &mut ContactStore) -> std::collections::HashMap<String, Option<String>> {
@@ -782,30 +712,29 @@ mod tests {
         let mut a = ContactStore::load_or_create(&pa).unwrap();
         let mut b = ContactStore::load_or_create(&pb).unwrap();
 
-        // Disjoint: A kenal X, B kenal Y.
+        // Disjoint: A knows X, B knows Y.
         a.upsert_nickname("x_endpoint", "nick-x", 1000).unwrap();
         b.upsert_nickname("y_endpoint", "nick-y", 1000).unwrap();
 
         drive_sync(&mut a, &mut b);
 
-        // Konvergen: kedua store memuat union {X, Y} dengan nickname sama.
+        // Converged: both stores hold the union {X, Y} with the same nicknames.
         for store in [&mut a, &mut b] {
             let m = nick_map(store);
             assert_eq!(m.get("x_endpoint"), Some(&Some("nick-x".to_string())));
             assert_eq!(m.get("y_endpoint"), Some(&Some("nick-y".to_string())));
         }
 
-        // Sync ulang saat SUDAH identik → langsung konvergen (jalur "murah", tak panik).
+        // Re-sync when already identical → converges immediately.
         drive_sync(&mut a, &mut b);
 
-        // Propagasi PERUBAHAN: pemilik X ubah nickname-nya (owner-only, tanpa konflik) → sync →
-        // B melihat nilai baru. Inilah konvergensi perubahan yang jadi tujuan.
+        // Change propagation: owner of X changes the nickname (owner-only, no conflict) → sync → B sees the new value.
         a.upsert_nickname("x_endpoint", "nick-x-baru", 2000).unwrap();
         drive_sync(&mut a, &mut b);
         assert_eq!(
             nick_map(&mut b).get("x_endpoint"),
             Some(&Some("nick-x-baru".to_string())),
-            "update owner harus merambat ke peer lewat protokol sync"
+            "owner update must propagate to the peer via the sync protocol"
         );
 
         std::fs::remove_file(&pa).ok();
@@ -836,7 +765,7 @@ mod tests {
         drive_sync(&mut a, &mut b);
 
         for store in [&mut a, &mut b] {
-            assert!(store.is_known(&id), "entri diri harus kembali di kedua sisi");
+            assert!(store.is_known(&id), "self entry must return on both sides");
             assert_eq!(store.enc_pubkey_of(&id), Some(enc.clone()));
             assert_eq!(store.nickname_of(&id), Some("nick-diri".to_string()));
         }
@@ -869,7 +798,7 @@ mod tests {
         a.upsert("y_endpoint", 1000).unwrap();
         a.remove("y_endpoint").unwrap();
         assert!(!a.is_known("y_endpoint"));
-        assert!(!a.ensure_own().unwrap(), "entri diri utuh tak ditulis ulang");
+        assert!(!a.ensure_own().unwrap(), "intact self entry must not be rewritten");
         std::fs::remove_file(&pa).ok();
     }
 

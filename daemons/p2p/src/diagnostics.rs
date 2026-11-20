@@ -1,4 +1,4 @@
-//! Diagnostik & identitas: `/identity`, `/config`, `/connect`, `/lan/neighbors`,
+//! Diagnostics and identity: `/identity`, `/config`, `/connect`, `/lan/neighbors`,
 //! `/presence/*`, ping/pong ALPN.
 
 use std::time::{Duration, Instant};
@@ -18,13 +18,11 @@ use crate::settings::Settings;
 use crate::state::{NeighborInfo, Node};
 use crate::util::bad_request;
 
-/// ALPN diagnostik ping/pong (dipakai `/connect` mengukur path direct/relay).
+/// Diagnostic ping/pong ALPN used by `/connect` to measure the direct/relay path.
 pub(crate) const PING_ALPN: &[u8] = b"dlabsos/p2p/0";
 
 pub(crate) async fn identity(State(node): State<Node>) -> impl IntoResponse {
-    // `nickname` = handle-diri yang dilahirkan daemon (`prepare_local`). Dipakai Laravel
-    // sbg jaring cold-start: kalau mirror SSE belum sempat sinkron (proses baru banget),
-    // baca sekali dari sini (on-demand, bukan poll).
+    // Cold-start safety net for Laravel when its SSE mirror has not synced yet.
     let nickname = node.contacts.lock().await.nickname_of(&node.self_id);
     Json(json!({
         "endpoint_id": node.self_id,
@@ -55,19 +53,13 @@ pub(crate) async fn set_config(
     }
 }
 
-/// `POST /config/nickname/refresh` — nudge (BUKAN sumber nickname baru): daemon re-baca
-/// nickname dari config.json (sumber kebenaran tetap Settings/config), tulis ke ContactStore
-/// SEKARANG, lalu push segera ke peer terhubung. Dipakai Laravel sesudah `writeDaemonConfig()`
-/// supaya ganti nickname nyebar dalam hitungan detik, tak nunggu heartbeat 1 jam (WS-D).
+/// `POST /config/nickname/refresh` — re-reads the nickname from config.json, stores it and pushes it to peers now.
 pub(crate) async fn refresh_nickname(State(node): State<Node>) -> impl IntoResponse {
-    // Nudge ini dipanggil Laravel PERSIS setelah `writeDaemonConfig()` — jadi ini sinyal
-    // andal "config.json baru ditulis (presence_url tersedia)". Bangunkan `spawn_directory_bootstrap`
-    // yang mungkin sedang menunggu config di fresh boot, SEBELUM early-return nickname-kosong:
-    // event yang dimau = "config berubah", lebih luas dari "nickname ada".
+    // Must fire before the empty-nickname early return: the signal means "config changed", not "nickname set".
     node.config_ready.notify_waiters();
     let cfg = Settings::load(&node.config_path);
     let Some(name) = cfg.presence_name.filter(|s| !s.is_empty()) else {
-        return Json(json!({ "ok": true, "skipped": "nickname kosong" })).into_response();
+        return Json(json!({ "ok": true, "skipped": "empty nickname" })).into_response();
     };
     {
         let mut store = node.contacts.lock().await;
@@ -79,8 +71,6 @@ pub(crate) async fn refresh_nickname(State(node): State<Node>) -> impl IntoRespo
         }
     }
     crate::tasks::push_self_nickname(&node).await;
-    // Sinkronkan cermin Laravel (via `p2p:listen` yang subscribe SSE) saat nickname berubah
-    // dari jalur override — supaya `p2p_effective_nickname` ikut ter-update seketika.
     let nickname = node.contacts.lock().await.nickname_of(&node.self_id);
     crate::util::emit(
         &node.events,
@@ -99,20 +89,7 @@ pub(crate) async fn presence_online(State(node): State<Node>) -> impl IntoRespon
     Json(json!({ "peers": peers }))
 }
 
-/// `GET /gossip/stats` — pembacaan mentah metrik iroh-gossip, dari sisi ACTOR-nya.
-///
-/// Ini sumber yang independen dari pembukuan kita sendiri. `GET /topics` dan
-/// `/presence/online` sama-sama turunan event `NeighborUp`/`NeighborDown` yang sampai ke
-/// `topic_reader`; kalau satu event hilang, keduanya berbohong dengan cara yang sama dan
-/// diagnosis apa pun di atasnya ikut salah (persis peringatan "angka neighbors bisa BASI" di
-/// `plugins/DChat/docs/20260809-02`). Counter di sini dihitung di dalam iroh-gossip, jadi ia
-/// memisahkan tiga dunia yang dari luar kelihatan identik:
-///   - `neighbor_up` tetap 0 + `actor_tick_dialer_failure` naik → koneksi swarm tak pernah jadi;
-///   - `neighbor_up` > 0 tapi `msgs_data_recv` 0 → keanggotaan ada, data broadcast tak mengalir;
-///   - `msgs_data_recv` > 0 tapi reader kita diam → cacatnya di kode kita, bukan di gossip.
-///
-/// Global untuk seluruh proses (iroh-gossip tak memecah metrik per-topic), jadi bacalah
-/// sebagai DELTA antara dua pembacaan, bukan angka mutlak.
+/// `GET /gossip/stats` — raw iroh-gossip actor metrics, independent of our own bookkeeping; process-global, read as deltas.
 pub(crate) async fn gossip_stats(State(node): State<Node>) -> impl IntoResponse {
     let m = node.gossip.metrics();
     Json(json!({
@@ -128,11 +105,7 @@ pub(crate) async fn gossip_stats(State(node): State<Node>) -> impl IntoResponse 
         "actor_tick_dialer_success": m.actor_tick_dialer_success.get(),
         "actor_tick_dialer_failure": m.actor_tick_dialer_failure.get(),
         "actor_tick_main": m.actor_tick_main.get(),
-        // Satu-satunya angka di sini yang BUKAN milik iroh-gossip — sengaja ditempelkan,
-        // karena ia memisahkan dunia keempat yang dari luar identik dengan ketiganya:
-        // `msgs_data_recv` naik + reader kita jalan, tapi pelanggan `/events` yang tertinggal
-        // membuat event tak pernah sampai ke aplikasi. Sebelum ada angka ini, kasus itu tak
-        // meninggalkan jejak apa pun. Seumur proses, baca sebagai delta seperti yang lain.
+        // Not an iroh-gossip metric: counts events lost to lagging `/events` subscribers.
         "events_dropped": node.events_dropped.load(std::sync::atomic::Ordering::Relaxed),
     }))
 }
@@ -142,14 +115,14 @@ pub(crate) struct PresenceSearchQuery {
     handle: String,
 }
 
-/// Proxy `GET {presence_url}/presence?handle=` ke Cloudflare Worker presence cache.
+/// Proxies `GET {presence_url}/presence?handle=` to the Cloudflare Worker presence cache.
 pub(crate) async fn presence_search(
     State(node): State<Node>,
     Query(q): Query<PresenceSearchQuery>,
 ) -> impl IntoResponse {
     let cfg = Settings::load(&node.config_path);
     let Some(url) = cfg.presence_url.filter(|s| !s.is_empty()) else {
-        return bad_request("presence tak dikonfigurasi (presence_url kosong)");
+        return bad_request("presence not configured (presence_url is empty)");
     };
     let client = reqwest::Client::new();
     match client
@@ -171,17 +144,17 @@ pub(crate) async fn presence_search(
             }
         }
         Err(e) => {
-            warn!(error = %e, "presence search gagal menghubungi worker");
+            warn!(error = %e, "presence search failed to reach the worker");
             (
                 StatusCode::BAD_GATEWAY,
-                Json(json!({ "error": "presence worker tak terjangkau" })),
+                Json(json!({ "error": "presence worker unreachable" })),
             )
                 .into_response()
         }
     }
 }
 
-/// Ping/pong ALPN diagnostik.
+/// Diagnostic ping/pong ALPN handler.
 #[derive(Debug, Clone)]
 pub(crate) struct PingPong;
 
@@ -211,7 +184,7 @@ pub(crate) async fn connect(
 ) -> impl IntoResponse {
     let peer: EndpointId = match req.peer.parse() {
         Ok(id) => id,
-        Err(_) => return bad_request("peer bukan endpoint_id hex valid"),
+        Err(_) => return bad_request("peer is not a valid hex endpoint_id"),
     };
     let budget = Duration::from_secs(req.timeout_secs.unwrap_or(10).clamp(2, 30));
     let started = Instant::now();

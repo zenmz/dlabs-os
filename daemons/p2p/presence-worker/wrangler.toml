@@ -9,7 +9,7 @@ routes = [
   { pattern = "presence.dlabs.id", custom_domain = true }
 ]
 
-# Dibuat via dashboard Cloudflare atau `wrangler kv namespace create PRESENCE`.
+# Created via the Cloudflare dashboard or `wrangler kv namespace create PRESENCE`.
 kv_namespaces = [
   { binding = "PRESENCE", id = "ec06a718274e4a62980f974d2769d9af" }
 ]

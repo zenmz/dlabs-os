@@ -1,5 +1,4 @@
-//! Catch-up CRDT-LWW generik (`MERGE_SYNC_ALPN`) — full-snapshot dua arah, buta domain.
-//! Dipakai pipa `doc` saat peer online (`NeighborUp`).
+//! Generic CRDT-LWW catch-up (`MERGE_SYNC_ALPN`): domain-blind two-way full snapshot, run when a peer comes online.
 
 use anyhow::{Context, Result};
 use iroh::EndpointId;
@@ -11,7 +10,7 @@ use crate::state::{Node, TopicMode};
 pub(crate) const MERGE_SYNC_ALPN: &[u8] = b"dlabsos/p2p/merge-sync/0";
 pub(crate) const MAX_SNAPSHOT: usize = 32 * 1024 * 1024;
 
-/// Sisi client: kirim snapshot lokal, terima snapshot peer, merge balik + emit.
+/// Client side: sends the local snapshot, receives the peer's, merges and emits.
 pub(crate) async fn sync_with_peer(node: &Node, topic: &str, peer: EndpointId) -> Result<()> {
     let local = {
         let mut map = node.docs.lock().await;
@@ -32,7 +31,7 @@ pub(crate) async fn sync_with_peer(node: &Node, topic: &str, peer: EndpointId) -
     let reply = recv
         .read_to_end(MAX_SNAPSHOT)
         .await
-        .context("baca balasan merge-sync")?;
+        .context("read merge-sync reply")?;
     if !reply.is_empty() {
         let tk = node.keys_for_topic(topic).await;
         merge_and_emit(node, topic, &reply, &tk).await?;
@@ -40,7 +39,7 @@ pub(crate) async fn sync_with_peer(node: &Node, topic: &str, peer: EndpointId) -
     Ok(())
 }
 
-/// Sisi server: terima `{topic}\n{snapshot}`, merge, balas snapshot lokal terkini.
+/// Server side: receives `{topic}\n{snapshot}`, merges, replies with the latest local snapshot.
 #[derive(Clone)]
 pub(crate) struct MergeSyncProto {
     pub(crate) node: Node,
@@ -68,12 +67,11 @@ impl iroh::protocol::ProtocolHandler for MergeSyncProto {
             let topic = String::from_utf8_lossy(&data[..nl]).to_string();
             let snapshot = &data[nl + 1..];
 
-            // Gating anti-spoof: hanya merge topic yang SEDANG di-subscribe sbg MergeDoc.
+            // Anti-spoof: only merge topics currently subscribed as MergeDoc.
             if !subscribed_as(&self.node, &topic, TopicMode::MergeDoc).await {
                 continue;
             }
-            // Peer ini berkepentingan pada doc ini — catat sbg sasaran dorongan terarah untuk
-            // snapshot yang kelak tak muat di frame gossip (lihat `topic_members`).
+            // Targets for directed pushes of snapshots too large for a gossip frame.
             crate::fabric::remember_topic_members(
                 &self.node,
                 &topic,

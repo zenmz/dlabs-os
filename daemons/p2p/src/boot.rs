@@ -1,6 +1,5 @@
-//! Bootstrap daemon dua fase: `prepare_local()` (identitas + config, sebelum network)
-//! lalu `join_network()` (bind endpoint iroh + mDNS → `Node`). Router HTTP & ALPN dirakit
-//! di `run()`.
+//! Two-phase daemon bootstrap: `prepare_local()` (identity + config, before network), then
+//! `join_network()` (bind iroh endpoint + mDNS → `Node`); the HTTP router and ALPNs are assembled in `run()`.
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -63,9 +62,7 @@ use crate::util::{cors_layer, ensure_dir, load_or_create_identity, now_ms, to_he
 use x25519_dalek::StaticSecret;
 
 pub(crate) fn main() -> Result<()> {
-    // `RUST_LOG` dihormati (default `info`), BUKAN `with_max_level(INFO)` — filter global itu
-    // mengabaikan `RUST_LOG` sepenuhnya, jadi log membership `iroh_gossip` tak pernah bisa
-    // dinyalakan saat menelusuri masalah keanggotaan swarm — mis. `RUST_LOG=info,iroh_gossip=debug`.
+    // Honour `RUST_LOG` (default `info`); a global `with_max_level` would ignore it, e.g. `RUST_LOG=info,iroh_gossip=debug`.
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -116,8 +113,7 @@ async fn prepare_local(args: &Args) -> Result<PreparedLocal> {
         crate::local_names::LocalNameStore::load_or_create(&runtime_dir.join("local_names.json"));
     let liveness =
         crate::liveness::LivenessStore::load_or_create(&runtime_dir.join("liveness.json"));
-    // Di-log supaya "fix tak jalan" bisa dibedakan dari "binary lama masih jalan" — mis. saat
-    // volume storage harness menutupi binary daemon dengan build lama.
+    // Logged so "fix not running" can be told apart from "old binary still running".
     let liveness_policy = crate::liveness::LivenessPolicy::from_env();
     info!(
         ttl_ms = liveness_policy.ttl_ms,
@@ -126,9 +122,7 @@ async fn prepare_local(args: &Args) -> Result<PreparedLocal> {
         hide = liveness_policy.hide_enabled,
         "liveness policy aktif"
     );
-    // Alasan yang sama persis dgn baris di atas: tanpa jejak kebijakan di log, "fix tak jalan"
-    // tak bisa dibedakan dari "binary lama masih jalan" — dan direktori blob adalah tempat
-    // jebakan itu paling mahal (volume harness menutupi binary daemon).
+    // Same reason as above; the blob directory is where a stale binary costs the most.
     info!(
         cap = crate::blob_store::max_incoming_total_bytes(),
         local_cap = crate::blob_store::MAX_LOCAL_INCOMING_BYTES,
@@ -143,13 +137,7 @@ async fn prepare_local(args: &Args) -> Result<PreparedLocal> {
         load_or_create_enc_key(&runtime_dir.join("enc.key")).context("init X25519 enc key")?;
     let self_enc_pubkey = crypto::public_hex(&enc_secret);
 
-    // Nickname diri LAHIR di sini — satu titik dengan address, bukan lazy dari Laravel
-    // (mis. digenerate `P2pService::presenceNickname()` saat FE buka DChat, yang telat &
-    // membuka boot-race). Aturan: `config.presence_name` (override user) menang; kalau kosong &
-    // ContactStore belum punya nickname-diri, semai default acak 6-digit SEKALI. Karena
-    // ContactStore persisten (automerge), boot berikutnya pakai yang sama → stabil, tak
-    // regenerate. Ini jalan SEBELUM router HTTP melayani, jadi `/events`/`/identity` yang
-    // sudah menjawab dijamin nickname-nya ada (race-safe by construction).
+    // Own nickname is born here, before the HTTP router serves: `config.presence_name` wins, else seed a random 6-digit default ONCE (persisted in ContactStore).
     if let Some(name) = settings.presence_name.as_deref().filter(|s| !s.is_empty()) {
         let _ = contacts
             .upsert_nickname(&self_id, name, now_ms())
@@ -161,17 +149,14 @@ async fn prepare_local(args: &Args) -> Result<PreparedLocal> {
             .upsert_nickname(&self_id, &default_name, now_ms())
             .and_then(|_| contacts.save());
     }
-    // enc_pubkey diri WAJIB tersimpan + tertandatangani — kalau gagal, mailbox E2E ke
-    // node ini mati senyap (peer tak bisa derive/verify kunci). Fail-loud, bukan `let _`.
+    // Own enc_pubkey must be stored and signed; fail loudly, otherwise E2E mailbox to this node dies silently.
     let enc_pubkey_sig = to_hex(&secret_key.sign(self_enc_pubkey.as_bytes()).to_bytes());
     contacts
         .upsert_self_enc_pubkey(&self_id, &self_enc_pubkey, &enc_pubkey_sig, now_ms())
         .and_then(|_| contacts.save())
-        .context("assert enc_pubkey diri ke directory")?;
+        .context("assert own enc_pubkey to directory")?;
 
-    // Config terowongan sengaja BUKAN `config.json`: berkas itu ditulis ulang Laravel
-    // dengan daftar kunci tetap, jadi field terowongan di sana lenyap tanpa jejak pada
-    // penulisan berikutnya. Lihat catatan modul `stream`.
+    // Tunnel config is deliberately not `config.json`: Laravel rewrites that file with a fixed key list. See the `stream` module.
     let streams = Arc::new(StreamState::load(&runtime_dir.join("streams.json")));
 
     Ok(PreparedLocal {
@@ -195,7 +180,7 @@ async fn prepare_local(args: &Args) -> Result<PreparedLocal> {
 }
 
 async fn join_network(args: &Args, local: PreparedLocal) -> Result<(Node, Option<MdnsAddressLookup>)> {
-    // preset N0 = discovery pkarr/DNS + relay n0 default (dial-by-key lewat NAT).
+    // N0 preset = pkarr/DNS discovery + default n0 relay (dial-by-key through NAT).
     let mut builder = Endpoint::builder(iroh::endpoint::presets::N0).secret_key(local.secret_key);
 
     let relay_disabled = local
@@ -246,8 +231,7 @@ async fn join_network(args: &Args, local: PreparedLocal) -> Result<(Node, Option
 
     let lan_neighbors: Arc<Mutex<HashMap<String, NeighborInfo>>> =
         Arc::new(Mutex::new(HashMap::new()));
-    // Registrasi mDNS butuh `endpoint.id()` (pra-Node); consumer stream-nya butuh `Node`
-    // (utk jembatan mDNS→ContactStore), jadi dipisah: setup di sini, consumer di `run()`.
+    // mDNS registration needs `endpoint.id()` (pre-Node) while its stream consumer needs `Node`, so setup is here and the consumer in `run()`.
     let mdns = setup_mdns(&endpoint, &local.settings);
 
     let (events_tx, _) = broadcast::channel::<String>(512);
@@ -331,27 +315,22 @@ async fn join_network(args: &Args, local: PreparedLocal) -> Result<(Node, Option
     Ok((node, mdns))
 }
 
-/// Setup LAN neighbor discovery (mDNS) — butuh `endpoint.id()`, jadi di fase network join.
-/// HANYA registrasi (build + daftar ke `address_lookup` + set `UserData` nama); consumer
-/// stream `DiscoveryEvent`-nya dispawn terpisah di `run()` sbg `spawn_mdns_bridge` karena
-/// butuh `Node` (untuk menjembatani neighbor → ContactStore). Mengembalikan handle mdns —
-/// pemanggil WAJIB menjaganya hidup (drop = discovery berhenti); di sini dipindahkan ke
-/// task bridge yang memilikinya. `None` = mDNS gagal disiapkan, lanjut tanpa LAN discovery.
+/// Sets up LAN neighbor discovery (mDNS): registration only; the `DiscoveryEvent` consumer is `spawn_mdns_bridge` in `run()`. The caller must keep the handle alive; `None` = setup failed, continue without LAN discovery.
 fn setup_mdns(endpoint: &Endpoint, settings: &Settings) -> Option<MdnsAddressLookup> {
     let mdns = match MdnsAddressLookup::builder().build(endpoint.id()) {
         Ok(m) => m,
         Err(e) => {
-            warn!(error = %e, "gagal siapkan mdns LAN discovery, lanjut tanpa itu");
+            warn!(error = %e, "failed to set up mdns LAN discovery, continuing without it");
             return None;
         }
     };
     if let Err(e) = endpoint.address_lookup().map(|s| s.add(mdns.clone())) {
-        warn!(error = %e, "gagal daftar mdns ke address_lookup endpoint");
+        warn!(error = %e, "failed to register mdns with the endpoint address_lookup");
     }
     if let Some(name) = settings.presence_name.as_deref().filter(|s| !s.is_empty()) {
         match UserData::try_from(name.to_string()) {
             Ok(ud) => endpoint.set_user_data_for_address_lookup(Some(ud)),
-            Err(e) => warn!(error = %e, "presence_name tak valid sbg UserData mdns"),
+            Err(e) => warn!(error = %e, "presence_name invalid as mdns UserData"),
         }
     }
     Some(mdns)
@@ -361,11 +340,7 @@ async fn run(args: Args) -> Result<()> {
     let local = prepare_local(&args).await?;
     let (node, mdns) = join_network(&args, local).await?;
 
-    // ALPN dulu, BARU task latar. Urutan ini bukan kosmetik: `spawn_resubscribe_known_topics`
-    // langsung men-dial peer untuk gossip/catch-up, dan `spawn_directory_*` ikut membuka
-    // koneksi. Kalau router-nya belum berdiri, ada jendela di mana kita sudah mengetuk pintu
-    // orang sementara pintu kita sendiri belum menerima `GOSSIP_ALPN` (dan sembilan ALPN lain).
-    // Jendelanya pendek, tapi tak ada alasan menyisakannya sama sekali.
+    // ALPN router first, then background tasks: they dial peers immediately, so our own `GOSSIP_ALPN` and others must already accept.
     let _router = Router::builder(node.endpoint.clone())
         .accept(GOSSIP_ALPN, node.gossip.clone())
         .accept(PING_ALPN, PingPong)
@@ -430,8 +405,7 @@ async fn run(args: Args) -> Result<()> {
         .route("/pins/{endpoint_id}", axum::routing::put(set_pin))
         .route("/trust/qr/issue", post(issue_qr_nonce))
         .route("/blobs", post(send_blob))
-        // Segmen statis didahulukan matchit di atas `{id}` — pola yang sudah terbukti oleh
-        // `/blobs/pull` yang hidup berdampingan dgn `/blobs/{id}` sejak awal.
+        // matchit prefers static segments over `{id}`, as `/blobs/pull` already does next to `/blobs/{id}`.
         .route("/blobs/status", get(blob_status))
         .route("/blobs/pins", get(list_blob_pins))
         .route("/blobs/{id}", get(get_blob))

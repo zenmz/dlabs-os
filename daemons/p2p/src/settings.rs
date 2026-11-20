@@ -1,4 +1,4 @@
-//! `config.json` — relay custom, presence cache, trust list CA komunitas. Buta domain.
+//! `config.json`: custom relay, presence cache, community CA trust list.
 
 use std::path::Path;
 
@@ -35,7 +35,7 @@ impl Settings {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).ok();
         }
-        atomic_write(path, &serde_json::to_vec_pretty(self)?).context("tulis config")?;
+        atomic_write(path, &serde_json::to_vec_pretty(self)?).context("write config")?;
         Ok(())
     }
 }

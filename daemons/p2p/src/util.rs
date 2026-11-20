@@ -1,4 +1,4 @@
-//! Helper murni lintas modul: waktu, encoding (hex/base64), file atomik, CORS, identity.
+//! Cross-module helpers: time, encoding (hex/base64), atomic files, CORS, identity.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,7 +26,7 @@ pub(crate) fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Timestamp ms strictly-increasing per proses — identitas event keluar unik.
+/// Millisecond timestamp, strictly increasing per process so outgoing events stay unique.
 pub(crate) fn next_ts() -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static LAST_TS: AtomicU64 = AtomicU64::new(0);
@@ -53,8 +53,6 @@ pub(crate) fn emit(events: &broadcast::Sender<String>, v: Value) {
 pub(crate) fn bad_request(msg: &str) -> axum::response::Response {
     (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response()
 }
-
-// --- encoding ---------------------------------------------------------------
 
 pub(crate) fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -93,25 +91,23 @@ pub(crate) fn parse_topic(hex: &str) -> Option<TopicId> {
     Some(TopicId::from_bytes(decode_hex32(hex)?))
 }
 
-// --- identity ---------------------------------------------------------------
-
 pub(crate) fn load_or_create_identity(path: &Path) -> Result<SecretKey> {
     if path.exists() {
-        let bytes = std::fs::read(path).with_context(|| format!("baca identity {path:?}"))?;
+        let bytes = std::fs::read(path).with_context(|| format!("read identity {path:?}"))?;
         let arr: [u8; 32] = bytes
             .as_slice()
             .try_into()
-            .context("identity harus 32 byte")?;
-        set_permissions_0600(path); // rapikan perms file lama (dulu cuma di-set saat create)
+            .context("identity must be 32 bytes")?;
+        set_permissions_0600(path);
         return Ok(SecretKey::from_bytes(&arr));
     }
     let key = SecretKey::generate();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).ok();
     }
-    atomic_write(path, &key.to_bytes()).with_context(|| format!("tulis identity {path:?}"))?;
+    atomic_write(path, &key.to_bytes()).with_context(|| format!("write identity {path:?}"))?;
     set_permissions_0600(path);
-    info!(path = ?path, "identitas baru dibuat");
+    info!(path = ?path, "new identity created");
     Ok(key)
 }
 
@@ -123,7 +119,7 @@ pub(crate) fn set_permissions_0600(path: &Path) {
 #[cfg(not(unix))]
 pub(crate) fn set_permissions_0600(_p: &Path) {}
 
-/// Verifikasi signature ed25519 (identitas transport iroh) atas `msg`.
+/// Verifies an ed25519 signature (iroh transport identity) over `msg`.
 pub(crate) fn verify_ed25519(signer_hex: &str, signature_hex: &str, msg: &[u8]) -> bool {
     let Some(pk_bytes) = decode_hex32(signer_hex) else {
         return false;
@@ -157,7 +153,6 @@ pub(crate) fn cors_layer(allow_origin: &str) -> CorsLayer {
         .allow_headers([axum::http::header::CONTENT_TYPE])
 }
 
-/// Konversi PathBuf util (dipakai modul lain yang butuh sub-dir runtime).
 pub(crate) fn ensure_dir(path: &Path) -> PathBuf {
     std::fs::create_dir_all(path).ok();
     path.to_path_buf()

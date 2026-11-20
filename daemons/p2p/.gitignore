@@ -1,6 +1,5 @@
-# Artefak build Rust (besar) — binary runtime di-cp ke storage/daemons/p2p/ oleh daemon:sync.
+# Rust build artifacts; runtime binaries are copied to storage/daemons/p2p/ by daemon:sync.
 /target
 
-# Identitas node & kunci (per-mesin, jangan pernah di-commit). Lokasi runtime sebenarnya
-# di storage/daemons/p2p/; ini jaga-jaga kalau ada yang generate di source.
+# Per-machine node identity and keys, never committed.
 *.key

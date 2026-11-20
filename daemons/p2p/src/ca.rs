@@ -1,4 +1,4 @@
-//! CA & membership cert — root of trust komunitas (terpisah dari identitas transport).
+//! CA and membership cert — community root of trust, separate from the transport identity.
 
 use axum::{
     extract::{Path as AxPath, State},
@@ -24,18 +24,17 @@ pub(crate) struct CertPayload {
     pub(crate) expires_at: Option<i64>,
 }
 
-/// `ca_pubkey` dilampirkan agar verifier tahu CA mana yang dicocokkan ke trust list.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct MembershipCert {
     pub(crate) payload: CertPayload,
-    /// hex signature ed25519 (64 byte) CA privkey atas `serde_json::to_vec(&payload)`.
+    /// Hex ed25519 signature by the CA key over `serde_json::to_vec(&payload)`.
     pub(crate) signature: String,
     pub(crate) ca_pubkey: String,
 }
 
 impl MembershipCert {
-    /// Signature valid DAN `ca_pubkey` ada di trust list. Expiry tak di-enforce di sini.
-    #[allow(dead_code)] // dipakai fase mesh/relay yang memverifikasi cert peer lain
+    /// Valid signature AND `ca_pubkey` in the trust list; expiry is not enforced here.
+    #[allow(dead_code)] // reserved for the mesh/relay phase that verifies peer certs
     pub(crate) fn verify(&self, trusted: &[String]) -> bool {
         if !trusted.iter().any(|t| t == &self.ca_pubkey) {
             return false;
@@ -87,14 +86,13 @@ pub(crate) struct IssueReq {
     member_endpoint_id: String,
 }
 
-/// Panggilan PERTAMA di suatu mesin bikin `ca.key` (mesin itu jadi founder). Aksi
-/// administratif founder (dipanggil lokal), BUKAN endpoint yang di-dial P2P.
+/// The first call on a machine creates `ca.key` (that machine becomes founder); local admin action, not dialed over P2P.
 pub(crate) async fn ca_issue(
     State(node): State<Node>,
     Json(req): Json<IssueReq>,
 ) -> impl IntoResponse {
     if decode_hex32(&req.member_endpoint_id).is_none() {
-        return bad_request("member_endpoint_id harus 64-char hex");
+        return bad_request("member_endpoint_id must be 64 hex chars");
     }
     let ca_key = match load_or_create_identity(&node.ca_key_path) {
         Ok(k) => k,
@@ -123,8 +121,7 @@ pub(crate) struct ImportCertReq {
     cert: MembershipCert,
 }
 
-/// Simpan cert milik SENDIRI (dikirim founder lewat kanal lain). Tak diverifikasi ke
-/// trust list di sini — struct well-typed sbg jaring pengaman salah tempel.
+/// Stores this node's own cert (sent by the founder out of band); not checked against the trust list here.
 pub(crate) async fn ca_import_cert(
     State(node): State<Node>,
     Json(req): Json<ImportCertReq>,
@@ -155,7 +152,7 @@ pub(crate) async fn ca_trust_add(
     Json(req): Json<TrustReq>,
 ) -> impl IntoResponse {
     if from_hex(&req.ca_pubkey).map(|b| b.len()) != Some(32) {
-        return bad_request("ca_pubkey harus 64-char hex (32 byte)");
+        return bad_request("ca_pubkey must be 64 hex chars (32 bytes)");
     }
     let mut cfg = Settings::load(&node.config_path);
     if !cfg.trusted_ca_pubkeys.iter().any(|p| p == &req.ca_pubkey) {
@@ -199,7 +196,7 @@ mod tests {
             ca_pubkey: ca.public().to_string(),
         };
         assert!(cert.verify(std::slice::from_ref(&cert.ca_pubkey)));
-        assert!(!cert.verify(&["tak-dipercaya".to_string()]));
+        assert!(!cert.verify(&["untrusted".to_string()]));
     }
 
     #[test]

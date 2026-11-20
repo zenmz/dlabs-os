@@ -1,31 +1,5 @@
-//! Pembukuan & housekeeping direktori blob masuk (`{runtime_dir}/incoming`).
-//!
-//! Sebelum modul ini direktori itu tumbuh SELAMANYA: nol TTL, nol kuota, nol GC — satu-satunya
-//! penghapusan yang pernah menyentuhnya cuma sapuan `*.tmp`. Yang membuatnya tak bisa
-//! diselesaikan dengan "pasang TTL" adalah kenyataan bahwa hampir semua isinya masih dirujuk:
-//! tiap `file.id` di doc CRDT DChat (seumur riwayat), `artifactHash` rilis yang kita iklankan
-//! sbg mirror, `proof_blob_id` order, dan sumber entri custody lokal.
-//!
-//! Dan kernel TIDAK BISA memindai doc untuk menemukan referensi itu: value doc DChat
-//! terenkripsi dan `topic_keys` tak dipersist (`boot.rs`), jadi sesudah restart kernel melihat
-//! NOL referensi. Mark-and-sweep atas doc CRDT karena itu mustahil, bukan cuma mahal.
-//!
-//! Penggantinya tiga lapis kekebalan:
-//!   1. **asal-lokal** — byte yang kita unggah sendiri (`POST /blobs`) tak pernah kena LRU/TTL:
-//!      kita satu-satunya sumber pull bagi penerima yang belum menarik. Setara `entry.local`
-//!      custody, dan seperti di sana ia butuh plafonnya SENDIRI (`MAX_LOCAL_INCOMING_BYTES`)
-//!      supaya tak bikin evict churn.
-//!   2. **pin** — lapisan aplikasi menyematkan id yang ia andalkan (`blob_pins.json`). Sengaja
-//!      domain-netral: kernel cuma tahu "id ini tak boleh disapu", tak tahu artifact/order/chat.
-//!   3. **masa tenggang** — byte yang baru mendarat belum boleh disapu, karena ada jendela
-//!      antara byte mendarat dan doc CRDT/DB merujuknya.
-//!
-//! Pembukuannya SIDECAR JSON per blob (`{id}.meta`), bukan satu file index: direktori ini punya
-//! lima penulis, salah satunya PROSES LAIN (PHP `ArtifactStore::materializeToBlobStore()`).
-//! Index tunggal = lost-update lintas proses, dan satu file korup = seluruh pembukuan hilang
-//! sekaligus. Bukan mtime/atime juga: atime praktis mati (`relatime`/overlayfs), `link()` di
-//! sisi PHP membuat mtime blob artifact = mtime zip sumbernya, dan timestamp tak bisa menyimpan
-//! ASAL sama sekali.
+//! Bookkeeping and housekeeping of the incoming blob directory (`{runtime_dir}/incoming`).
+//! The kernel cannot mark-and-sweep CRDT docs (encrypted, `topic_keys` not persisted), so immunity comes from local origin, app pins (`blob_pins.json`) and a grace period.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -36,40 +10,18 @@ use serde::{Deserialize, Serialize};
 use crate::blob::is_valid_blob_id;
 use crate::custody::InflightSet;
 
-/// Plafon disk direktori blob masuk. 4× plafon custody (2 GiB) dan itu DISENGAJA: custody
-/// menampung byte milik ORANG LAIN (murni beban), `incoming/` menampung data KITA yang
-/// penghapusannya terlihat pemakai. 8 GiB = 128 blob di ukuran maksimum (`MAX_BLOB` 64 MiB)
-/// atau ribuan lampiran chat. Env-nya sepadan `P2P_CUSTODY_MAX_BYTES`; SENGAJA bukan
-/// `config.json` — `P2pService::writeDaemonConfig()` menulis ulang config dgn kunci tetap,
-/// field asing terhapus senyap tiap boot.
+/// Disk cap of the incoming blob directory; 4x the custody cap since this holds our own data. Env override only, since `config.json` is rewritten on every boot.
 pub(crate) const DEFAULT_MAX_INCOMING_TOTAL_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-/// Plafon khusus blob ASAL-LOKAL, 25% dari plafon total — rasio yang sama persis dgn
-/// `MAX_LOCAL_CUSTODY_BYTES` (512 MiB / 2 GiB). Ini bukan hiasan: tanpa plafon terpisah untuk
-/// yang kebal-LRU, direktori yang mayoritas asal-lokal membuat sweeper CHURN — membuang blob
-/// orang tiap tick karena total tak pernah bisa turun di bawah cap. Pelajaran itu sudah dibayar
-/// sekali di custody.
+/// Cap for LOCAL-origin blobs (25% of total, same ratio as `MAX_LOCAL_CUSTODY_BYTES`); without it LRU-immune blobs make the sweeper churn.
 pub(crate) const MAX_LOCAL_INCOMING_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-/// TTL default. Jauh lebih longgar dari mailbox/custody (7 hari) karena KELASNYA beda: di sana
-/// byte sedang TRANSIT, di sini byte sedang DIMILIKI. Penghapusan di sini permanen —
-/// `retryBlob` (dchat `lib/blobs.js`) hanya memulihkan selama pengirim masih punya salinannya.
-/// 180 hari ≈ dua kuartal: melewati semua scroll-back chat yang realistis, tetap jadi batas atas
-/// yang terbukti. `0` = TTL mati (hanya kuota yang menegakkan).
+/// Default TTL; looser than mailbox/custody because bytes here are owned, not in transit. `0` disables TTL.
 pub(crate) const DEFAULT_BLOB_TTL_SECS: u64 = 180 * 24 * 3600;
-/// Jendela antara byte mendarat dan doc CRDT/DB merujuknya. Nyatanya hitungan detik, tapi 24 jam
-/// praktis gratis (blob semuda itu tak pernah jadi kandidat LRU). Bisa di-override HANYA demi
-/// uji e2e — harness tak bisa menunggu 24 jam (alasan sama `P2P_LIVENESS_TTL_MS`).
-///
-/// Ia juga yang menutup jendela sempit di `send_blob`: jalur itu menulis blob → `.mime` →
-/// `stamp()` TANPA memegang `blob_inflight` (beda dari pull & custody), jadi sweep yang kebetulan
-/// jatuh di antaranya melihat blob tanpa meta. Dengan tenggang default 24 jam itu mustahil;
-/// menyetel tenggang ke 0 di luar harness membuka kembali celah itu.
+/// Window between a byte landing and a doc/DB referencing it; overridable only for e2e tests.
+/// `send_blob` writes blob, `.mime` and `stamp()` without `blob_inflight`, so a non-zero grace closes that gap.
 pub(crate) const DEFAULT_BLOB_GRACE_MS: i64 = 24 * 3600 * 1000;
-/// Jendela aman blob WARISAN (sudah di disk sebelum fitur ini, tanpa `.meta` sama sekali).
-/// 14 hari memberi `p2p:blob-pins:sync` — yang jalan tiap boot `p2p:listen` — banyak kesempatan
-/// menyematkan artifact & bukti bayar lama sebelum satu pun jadi kandidat sapu.
+/// Safe window for LEGACY blobs (on disk before this feature, no `.meta`), giving `p2p:blob-pins:sync` time to pin them.
 pub(crate) const DEFAULT_BLOB_ADOPT_GRACE_MS: i64 = 14 * 24 * 3600 * 1000;
-/// Batas entri peta akses in-memory. Tanpa plafon ia tumbuh seumur proses (pelajaran
-/// `MAX_BACKOFF_ENTRIES` di custody.rs).
+/// Cap on in-memory access map entries; it would otherwise grow for the process lifetime.
 pub(crate) const MAX_ATIME_ENTRIES: usize = 4096;
 
 pub(crate) fn max_incoming_total_bytes() -> u64 {
@@ -78,12 +30,12 @@ pub(crate) fn max_incoming_total_bytes() -> u64 {
         .unwrap_or(DEFAULT_MAX_INCOMING_TOTAL_BYTES)
 }
 
-/// `0` VALID di sini (= TTL mati), jadi tak boleh disaring `> 0` seperti plafon byte.
+/// `0` is VALID here (TTL off), so it must not be filtered with `> 0` like the byte caps.
 pub(crate) fn blob_ttl_secs() -> u64 {
     env_u64("P2P_BLOB_TTL_SECS").unwrap_or(DEFAULT_BLOB_TTL_SECS)
 }
 
-/// `0` VALID (= tanpa tenggang), dipakai harness untuk mengisolasi jalur kuota+LRU.
+/// `0` is VALID (no grace); the harness uses it to isolate the quota+LRU path.
 pub(crate) fn blob_grace_ms() -> i64 {
     env_u64("P2P_BLOB_GRACE_MS").map_or(DEFAULT_BLOB_GRACE_MS, |v| v as i64)
 }
@@ -96,20 +48,16 @@ fn env_u64(key: &str) -> Option<u64> {
     std::env::var(key).ok()?.trim().parse::<u64>().ok()
 }
 
-// --- metadata ---------------------------------------------------------------
 
-/// Asal byte. Hanya boleh NAIK ke `Local`, tak pernah turun: mengirim ulang byte yang dulu
-/// kita terima dari orang membuat kita benar-benar jadi sumbernya, sementara menerima kembali
-/// byte yang asalnya dari kita sendiri tak boleh mencabut kekebalannya.
+/// Byte origin. Only ratchets UP to `Local`, never down.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum BlobOrigin {
-    /// Kita yang mengunggahnya (`POST /blobs`) — kita sumber pull bagi penerima.
+    /// We uploaded it (`POST /blobs`): we are the pull source for receivers.
     Local,
-    /// Mendarat dari peer (BLOB_ALPN / pull / custody).
+    /// Landed from a peer (BLOB_ALPN / pull / custody).
     Remote,
-    /// Warisan: sudah di disk sebelum pembukuan ini ada. Diperlakukan `Remote`, tapi dilindungi
-    /// `adopt_grace` sejak distempel.
+    /// Legacy: on disk before bookkeeping existed; treated as `Remote` but protected by `adopt_grace` from the stamp.
     #[default]
     Unknown,
 }
@@ -124,7 +72,7 @@ pub(crate) struct BlobMeta {
     pub(crate) last_access: i64,
     #[serde(default)]
     pub(crate) size: u64,
-    /// Diisi HANYA saat blob warisan diadopsi — penanda "umurnya cuma tebakan dari mtime".
+    /// Set only when a legacy blob is adopted: its age is just a guess from mtime.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) adopted_at: Option<i64>,
 }
@@ -140,17 +88,13 @@ impl BlobMeta {
         }
     }
 
-    /// Kunci LRU: sentuhan terakhir, dengan lantai waktu mendarat. Sentuhan yang hilang karena
-    /// crash cuma membuat blob tampak lebih tua — digenapi masa tenggang, dan eviction toh
-    /// hanya jalan saat melewati kuota.
+    /// LRU key: last touch, floored at landing time.
     pub(crate) fn lru_key(&self) -> i64 {
         self.last_access.max(self.received_at)
     }
 }
 
-/// mtime dalam ms, dgn `now` sebagai fallback. `unwrap_or(0)` seperti `custody::file_age_ms`
-/// TIDAK boleh dipakai di sini: mtime tak terbaca akan berarti "lahir 1970" → umur 56 tahun →
-/// TTL menghapusnya seketika di tick pertama. Ada test regresinya.
+/// mtime in ms with `now` as fallback; `unwrap_or(0)` would make an unreadable mtime mean age 56 years and let TTL delete the blob at once.
 fn mtime_ms(meta: &std::fs::Metadata, now: i64) -> i64 {
     meta.modified()
         .ok()
@@ -160,7 +104,6 @@ fn mtime_ms(meta: &std::fs::Metadata, now: i64) -> i64 {
         .unwrap_or(now)
 }
 
-// --- store ------------------------------------------------------------------
 
 pub(crate) struct BlobStore {
     dir: PathBuf,
@@ -168,7 +111,7 @@ pub(crate) struct BlobStore {
 
 impl BlobStore {
     pub(crate) fn new(dir: PathBuf) -> Result<Self> {
-        std::fs::create_dir_all(&dir).with_context(|| format!("buat dir blob {dir:?}"))?;
+        std::fs::create_dir_all(&dir).with_context(|| format!("create blob dir {dir:?}"))?;
         Ok(Self { dir })
     }
 
@@ -186,16 +129,12 @@ impl BlobStore {
         is_valid_blob_id(id).then(|| self.dir.join(format!("{id}.meta")))
     }
 
-    /// Nama tmp EKSPLISIT, bukan `util::atomic_write`: helper itu memaksa ekstensi `.tmp` lewat
-    /// `with_extension`, jadi `{id}.meta` akan ditulis sbg `{id}.tmp` — bertabrakan dgn tmp
-    /// transfer dan menimpanya. Jebakan yang sama sudah didokumentasikan di
-    /// `CustodyStore::part_path`. Ekstensi akhirnya tetap `tmp` supaya sisa yang gagal ikut
-    /// tersapu `sweep_stale_tmp`.
+    /// Explicit tmp name, not `util::atomic_write`: that helper would write `{id}.meta` as `{id}.tmp` and clobber a transfer tmp. The tmp extension stays so leftovers are swept by `sweep_stale_tmp`.
     fn write_meta(&self, id: &str, meta: &BlobMeta) -> Result<()> {
-        let path = self.meta_path(id).context("blob id tak valid")?;
+        let path = self.meta_path(id).context("invalid blob id")?;
         let tmp = self.dir.join(format!("{id}.meta.tmp"));
-        std::fs::write(&tmp, serde_json::to_vec(meta)?).context("tulis meta blob")?;
-        std::fs::rename(&tmp, &path).context("rename meta blob")?;
+        std::fs::write(&tmp, serde_json::to_vec(meta)?).context("write blob meta")?;
+        std::fs::rename(&tmp, &path).context("rename blob meta")?;
         Ok(())
     }
 
@@ -204,17 +143,15 @@ impl BlobStore {
         serde_json::from_slice(&std::fs::read(path).ok()?).ok()
     }
 
-    /// Stempel sesudah byte mendarat di tempat FINAL — urutannya penting (meta ditulis setelah
-    /// rename, pola `CustodyStore::commit`) supaya entri setengah jadi tak pernah terlihat.
-    /// Idempoten: dipanggil ulang atas blob yang sudah ada cuma menyegarkan sentuhan, dan
-    /// menaikkan `origin` ke `Local` kalau memang layak naik.
+    /// Stamp after the bytes reach their FINAL place (meta written after rename) so half-made entries are never visible.
+    /// Idempotent: re-calling only refreshes the touch and ratchets `origin` up to `Local` when due.
     pub(crate) fn stamp(&self, id: &str, origin: BlobOrigin, now: i64) {
         let Some(blob) = self.blob_path(id) else { return };
         let size = std::fs::metadata(&blob).map(|m| m.len()).unwrap_or(0);
         let meta = match self.get(id) {
             Some(mut prev) => {
                 if origin == BlobOrigin::Local {
-                    prev.origin = BlobOrigin::Local; // ratchet: naik boleh, turun tidak.
+                    prev.origin = BlobOrigin::Local; // ratchet: up only, never down
                 }
                 prev.last_access = now;
                 prev.size = size;
@@ -223,13 +160,11 @@ impl BlobStore {
             None => BlobMeta::fresh(origin, now, size),
         };
         if let Err(e) = self.write_meta(id, &meta) {
-            tracing::warn!(id, error = %e, "gagal tulis meta blob");
+            tracing::warn!(id, error = %e, "failed to write blob meta");
         }
     }
 
-    /// Lipat sentuhan yang terkumpul di memori ke sidecar. Dipanggil dari tick (di dalam
-    /// `spawn_blocking`) — BUKAN dari jalur render: `GET /blobs/{id}` dipanggil tiap kali
-    /// browser menggambar satu foto, dan menulis disk di sana berarti satu tulis per render.
+    /// Fold in-memory touches into the sidecar. Called from the tick (in `spawn_blocking`), not the render path, to avoid one disk write per image render.
     pub(crate) fn fold_access(&self, touched: &HashMap<String, i64>) -> usize {
         let mut n = 0;
         for (id, at) in touched {
@@ -254,9 +189,7 @@ impl BlobStore {
         }
     }
 
-    /// SATU `read_dir` untuk seluruh direktori. Blob tanpa `.meta` (warisan) disintesis di
-    /// memori dari mtime — MURNI BACA, tak menulis apa pun; yang mempersistensinya
-    /// `adopt_legacy`. Pemisahan itu disengaja supaya `GET /blobs/status` tak menulis disk.
+    /// ONE `read_dir` for the whole directory. Legacy blobs without `.meta` are synthesized from mtime; read-only, `adopt_legacy` persists them so `GET /blobs/status` never writes.
     pub(crate) fn all(&self, now: i64) -> Vec<(String, BlobMeta)> {
         let Ok(rd) = std::fs::read_dir(&self.dir) else {
             return Vec::new();
@@ -264,8 +197,7 @@ impl BlobStore {
         let mut out = Vec::new();
         for e in rd.flatten() {
             let path = e.path();
-            // Blob final = nama PERSIS sha256 hex, tanpa ekstensi apa pun. Ini sekaligus
-            // menyaring `.mime`, `.meta`, dan semua ragam `.tmp`.
+            // A final blob is exactly the sha256 hex name with no extension, which also filters `.mime`, `.meta` and every `.tmp`.
             let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
                 continue;
             };
@@ -283,7 +215,7 @@ impl BlobStore {
                     received_at: born,
                     last_access: born,
                     size: fs_meta.len(),
-                    adopted_at: None, // belum diadopsi — `adopt_legacy` yang menstempel.
+                    adopted_at: None, // not adopted yet; `adopt_legacy` stamps it
                 }
             });
             out.push((name.to_string(), meta));
@@ -291,10 +223,7 @@ impl BlobStore {
         out
     }
 
-    /// Persistensikan sidecar untuk blob warisan. `adopted_at = now` adalah penanda "umur blob
-    /// ini cuma tebakan dari mtime", dan itulah yang membuat sweeper menahannya selama
-    /// `adopt_grace` — tanpa penanda ini artifact & bukti bayar yang sudah di disk sebelum
-    /// fitur ini bisa hilang di tick pertama sesudah upgrade.
+    /// Persist the sidecar for legacy blobs; `adopted_at = now` marks the age as a guess so the sweeper holds them for `adopt_grace`.
     pub(crate) fn adopt_legacy(&self, now: i64) -> usize {
         let mut n = 0;
         for (id, mut meta) in self.all(now) {
@@ -309,8 +238,7 @@ impl BlobStore {
         n
     }
 
-    /// Termasuk sidecar & `.tmp` yang sedang ditulis — kuota harus jujur, kalau tidak transfer
-    /// bersamaan bisa melewati plafon (alasan sama `CustodyStore::total_disk_bytes`).
+    /// Includes sidecars and in-flight `.tmp` so the quota stays honest under concurrent transfers.
     pub(crate) fn total_disk_bytes(&self) -> u64 {
         std::fs::read_dir(&self.dir)
             .into_iter()
@@ -320,7 +248,7 @@ impl BlobStore {
             .fold(0u64, |acc, m| acc.saturating_add(m.len()))
     }
 
-    /// `(count, bytes, local_bytes)` — satu scan dipakai bertiga.
+    /// `(count, bytes, local_bytes)` from a single scan.
     pub(crate) fn status(&self, now: i64) -> (usize, u64, u64) {
         let items = self.all(now);
         let local = items
@@ -331,23 +259,20 @@ impl BlobStore {
     }
 }
 
-// --- peta akses in-memory ---------------------------------------------------
 
-/// `blob_id → ms akses terakhir`. Dibaca/ditulis di jalur panas (`GET /blobs/{id}`), jadi
-/// `std::sync::Mutex` — dipegang O(1) dan TAK PERNAH melintasi `await` (pola `blob_inflight`).
+/// `blob_id -> last access ms`; on the hot path (`GET /blobs/{id}`), hence a `std::sync::Mutex`.
 pub(crate) type AtimeMap = std::sync::Arc<std::sync::Mutex<HashMap<String, i64>>>;
 
 fn lock_atime(map: &AtimeMap) -> std::sync::MutexGuard<'_, HashMap<String, i64>> {
-    // Mutex teracuni tak boleh mematikan pembukuan secara senyap (alasan sama `custody::lock_set`).
+    // A poisoned mutex must not silently stop bookkeeping.
     map.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Catat satu akses. Nol I/O — tick sweeper yang melipatnya ke disk.
+/// Record one access with zero I/O; the sweeper tick folds it to disk.
 pub(crate) fn note_access(map: &AtimeMap, id: &str, now: i64) {
     let mut guard = lock_atime(map);
     if guard.len() >= MAX_ATIME_ENTRIES && !guard.contains_key(id) {
-        // Buang sentuhan tertua, bukan menolak yang baru: yang baru justru bukti liveness
-        // paling segar. Hanya jalan di plafon, dan peta ini dikuras tiap tick.
+        // Drop the oldest touch rather than reject the new one: the newest is the freshest liveness proof.
         if let Some(oldest) = guard
             .iter()
             .min_by_key(|(_, at)| **at)
@@ -363,13 +288,9 @@ pub(crate) fn drain_access(map: &AtimeMap) -> HashMap<String, i64> {
     std::mem::take(&mut *lock_atime(map))
 }
 
-// --- kelayakan sapu ---------------------------------------------------------
 
-/// Keputusan "boleh disapu?" — fungsi MURNI supaya keempat kekebalan bisa diuji tanpa disk,
-/// jaringan, atau waktu nyata.
-///
-/// `pinned`/`inflight` diperiksa oleh pemanggil terhadap himpunan HIDUP tepat sebelum tiap
-/// penghapusan, bukan potret awal tick (alasan lengkap di `CustodyStore::sweep_expired`).
+/// "May it be swept?" as a PURE function so the four immunities are testable without disk, network or real time.
+/// `pinned`/`inflight` are checked by the caller against the LIVE sets right before each deletion.
 pub(crate) fn is_evictable(
     meta: &BlobMeta,
     now: i64,
@@ -382,17 +303,17 @@ pub(crate) fn is_evictable(
         return false;
     }
     if meta.origin == BlobOrigin::Local {
-        return false; // kita satu-satunya sumber pull; punya plafonnya sendiri.
+        return false; // we are the only pull source; it has its own cap
     }
     if let Some(adopted) = meta.adopted_at {
         if now < adopted.saturating_add(adopt_grace_ms) {
-            return false; // warisan: umurnya cuma tebakan mtime, jangan buru-buru.
+            return false; // legacy: age is only an mtime guess, do not rush
         }
     }
     now >= meta.lru_key().saturating_add(grace_ms)
 }
 
-/// Sudah lewat TTL? `ttl_secs == 0` mematikan TTL sepenuhnya.
+/// Past TTL? `ttl_secs == 0` disables TTL entirely.
 pub(crate) fn is_expired(meta: &BlobMeta, now: i64, ttl_secs: u64) -> bool {
     if ttl_secs == 0 {
         return false;
@@ -401,8 +322,7 @@ pub(crate) fn is_expired(meta: &BlobMeta, now: i64, ttl_secs: u64) -> bool {
     now >= meta.lru_key().saturating_add(ttl_ms)
 }
 
-/// Sapu `*.tmp` yatim (task mati di tengah transfer) yang lebih tua dari `max_age_ms`. Pindahan
-/// dari `custody.rs`: direktori ini sekarang punya satu pemilik housekeeping.
+/// Sweep orphaned `*.tmp` (task died mid-transfer) older than `max_age_ms`.
 pub(crate) fn sweep_stale_tmp(dir: &Path, now: i64, max_age_ms: i64) -> usize {
     let mut n = 0;
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -411,8 +331,7 @@ pub(crate) fn sweep_stale_tmp(dir: &Path, now: i64, max_age_ms: i64) -> usize {
             continue;
         }
         let Ok(meta) = e.metadata() else { continue };
-        // Di sini `unwrap_or(0)` justru AMAN — mtime tak terbaca berarti tmp itu disapu, dan
-        // membuang tmp yatim tak pernah menghilangkan data. Kebalikan dari `mtime_ms`.
+        // `unwrap_or(0)` is SAFE here: an unreadable mtime means the tmp is swept, and removing an orphan tmp never loses data.
         if crate::custody::file_age_ms(&meta, now) > max_age_ms {
             let _ = std::fs::remove_file(&path);
             n += 1;
@@ -421,8 +340,7 @@ pub(crate) fn sweep_stale_tmp(dir: &Path, now: i64, max_age_ms: i64) -> usize {
     n
 }
 
-/// Sidecar tanpa blob-nya. Yatim seperti ini SUDAH bisa lahir hari ini: `send_blob` menulis
-/// `.mime` tanpa memeriksa tulis blob-nya berhasil.
+/// Sidecars without their blob; `send_blob` writes `.mime` without checking the blob write succeeded.
 pub(crate) fn sweep_orphan_sidecars(dir: &Path) -> usize {
     let mut n = 0;
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -443,7 +361,7 @@ pub(crate) fn sweep_orphan_sidecars(dir: &Path) -> usize {
     n
 }
 
-/// Buang yang melewati TTL. Mengembalikan jumlah yang benar-benar dihapus.
+/// Remove what passed TTL; returns the number actually deleted.
 pub(crate) fn sweep_expired(
     store: &BlobStore,
     pins: &BlobPinSet,
@@ -474,9 +392,7 @@ pub(crate) fn sweep_expired(
     n
 }
 
-/// LRU tertua-dulu sampai total di bawah `cap`. Blob kebal (lokal/pin/in-flight/tenggang)
-/// dilewati, bukan menghentikan loop — kalau tidak, satu blob terpin di posisi tertua akan
-/// membekukan seluruh eviction.
+/// LRU oldest-first until the total is under `cap`; immune blobs (local/pinned/in-flight/grace) are skipped.
 pub(crate) fn evict_lru_until_under(
     store: &BlobStore,
     pins: &BlobPinSet,
@@ -514,10 +430,7 @@ pub(crate) fn evict_lru_until_under(
     n
 }
 
-/// Plafon TERPISAH untuk blob asal-lokal. Tanpa ini kekebalan lokal berubah jadi kebocoran:
-/// direktori yang mayoritas asal-lokal tak pernah bisa turun di bawah cap total, dan sweeper
-/// membuang blob orang tiap tick tanpa hasil. Di sini pin TETAP menang — artifact rilis yang
-/// kita terbitkan sendiri asal-lokal DAN dipin, dan janji mirror lebih berat dari plafon.
+/// SEPARATE cap for local-origin blobs; without it local immunity turns into a leak.
 pub(crate) fn evict_local_until_under(
     store: &BlobStore,
     pins: &BlobPinSet,
@@ -556,15 +469,9 @@ pub(crate) fn evict_local_until_under(
     n
 }
 
-// --- pin --------------------------------------------------------------------
 
-/// Himpunan blob yang lapisan aplikasi nyatakan "jangan disapu". Sengaja file SENDIRI, bukan
-/// field di `.meta`: pin boleh dipasang SEBELUM byte-nya ada (rekonsiliasi tak perlu tahu urutan
-/// tarik), dan harus selamat dari `.meta` yang korup — kalau pin hidup di meta, satu sidecar
-/// rusak membuat artifact rilis kehilangan kekebalannya diam-diam.
-///
-/// Namanya sengaja TIDAK menumpang `pins.rs` — modul itu pin KONTAK (auto-connect), ruang nama
-/// yang sama sekali lain.
+/// Blobs the app layer declared "do not sweep". Its own file, not a `.meta` field: pins may precede the bytes and must survive a corrupt `.meta`.
+/// Not in `pins.rs`, which pins contacts (auto-connect).
 #[derive(Serialize, Deserialize, Default)]
 struct BlobPinFile {
     #[serde(default)]
@@ -576,8 +483,7 @@ pub(crate) struct BlobPinStore {
     pinned: std::collections::BTreeSet<String>,
 }
 
-/// `std::sync::Mutex`, bukan `tokio::sync::Mutex` seperti `node.pins`: sweeper jalan di
-/// `spawn_blocking` dan harus membaca himpunan HIDUP tepat sebelum tiap penghapusan.
+/// `std::sync::Mutex`, not tokio's like `node.pins`, because the sweeper runs in `spawn_blocking`.
 pub(crate) type BlobPinSet = std::sync::Arc<std::sync::Mutex<BlobPinStore>>;
 
 impl BlobPinStore {
@@ -602,7 +508,7 @@ impl BlobPinStore {
         self.pinned.len()
     }
 
-    /// `true` bila himpunannya benar-benar berubah.
+    /// `true` if the set actually changed.
     pub(crate) fn set(&mut self, id: &str, pinned: bool) -> bool {
         if !is_valid_blob_id(id) {
             return false;
@@ -625,10 +531,10 @@ impl BlobPinStore {
         match serde_json::to_vec_pretty(&file) {
             Ok(bytes) => {
                 if let Err(e) = crate::util::atomic_write(&self.path, &bytes) {
-                    tracing::warn!(error = %e, "gagal simpan blob_pins.json");
+                    tracing::warn!(error = %e, "failed to save blob_pins.json");
                 }
             }
-            Err(e) => tracing::warn!(error = %e, "gagal serialisasi blob_pins.json"),
+            Err(e) => tracing::warn!(error = %e, "failed to serialize blob_pins.json"),
         }
     }
 }
@@ -648,16 +554,11 @@ fn is_inflight(inflight: &InflightSet, id: &str) -> bool {
         .contains(id)
 }
 
-// --- tick housekeeping ------------------------------------------------------
 
-/// 300 detik, bukan 90 seperti `CUSTODY_TICK`: tick custody cepat karena ANTARAN-nya peka waktu,
-/// sementara ini GC disk yang tidak — dan tiap tick men-`stat` direktori yang bisa berisi ribuan
-/// berkas. Bukan kelipatan 90 juga, supaya dua scan `spawn_blocking` tak terkunci sefase.
+/// 300s, not 90 like `CUSTODY_TICK`: this disk GC is not time-sensitive, and the offset keeps the two `spawn_blocking` scans out of phase.
 const DEFAULT_BLOB_TICK_SECS: u64 = 300;
 
-/// Bisa dipendekkan lewat `P2P_BLOB_TICK_SECS` HANYA demi uji e2e — asersi "sudah tersapu" tak
-/// bisa menunggu dua tick lima menit di harness yang menyalakan container dari nol tiap kali.
-/// Alasan yang sama dgn `P2P_BLOB_GRACE_MS`.
+/// Shortenable via `P2P_BLOB_TICK_SECS` only for e2e tests.
 pub(crate) fn blob_tick_secs() -> u64 {
     env_u64("P2P_BLOB_TICK_SECS")
         .filter(|v| *v > 0)
@@ -667,17 +568,14 @@ pub(crate) fn blob_tick_secs() -> u64 {
 fn blob_tick() -> std::time::Duration {
     std::time::Duration::from_secs(blob_tick_secs())
 }
-/// `*.tmp` yatim yang lebih tua dari ini disapu — angka yang sama dgn `STALE_PART_MS` custody,
-/// cuma pindah pemilik.
+/// Orphan `*.tmp` older than this are swept; same value as custody `STALE_PART_MS`.
 const STALE_TMP_MS: i64 = 3600 * 1000;
 
 pub(crate) fn spawn_blob_housekeeping(node: crate::state::Node) {
     let tick = blob_tick();
     tokio::spawn(async move {
         loop {
-            // Tidur DULU, kerja kemudian: saat boot direktori baru saja dibuka dan tak ada yang
-            // perlu disapu, sementara `p2p:blob-pins:sync` (sisi Laravel) belum tentu sempat
-            // memasang pin warisannya. Tick pertama yang menunggu adalah tick yang aman.
+            // Sleep first, work later: at boot nothing needs sweeping and `p2p:blob-pins:sync` may not have set pins yet.
             tokio::time::sleep(tick).await;
             blob_housekeeping(&node).await;
         }
@@ -693,8 +591,7 @@ async fn blob_housekeeping(node: &crate::state::Node) {
 
     let _ = tokio::task::spawn_blocking(move || {
         let folded = store.fold_access(&touched);
-        // Adopsi DULU: tanpa `.meta`, blob warisan tak punya `adopted_at` dan tenggangnya tak
-        // bisa dihitung — sweep di bawah akan menilainya dari mtime mentah.
+        // Adopt first: without `.meta` a legacy blob has no `adopted_at` and the sweep would judge it by raw mtime.
         let adopted = store.adopt_legacy(now);
         let tmps = sweep_stale_tmp(store.dir(), now, STALE_TMP_MS);
         let orphans = sweep_orphan_sidecars(store.dir());
@@ -731,7 +628,7 @@ async fn blob_housekeeping(node: &crate::state::Node) {
                 expired,
                 evicted,
                 evicted_local,
-                "blob: housekeeping periodik"
+                "blob: periodic housekeeping"
             );
         }
     })
@@ -757,7 +654,7 @@ mod tests {
         crate::util::to_hex(Sha256::digest(content).as_slice())
     }
 
-    /// Tulis blob nyata (byte + mime) tanpa lewat jalur jaringan.
+    /// Write a real blob (bytes + mime) bypassing the network path.
     fn put(store: &BlobStore, content: &[u8]) -> String {
         let id = id_of(content);
         std::fs::write(store.blob_path(&id).unwrap(), content).unwrap();
@@ -788,11 +685,11 @@ mod tests {
         let id = put(&store, b"halo");
         store.stamp(&id, BlobOrigin::Remote, NOW);
 
-        let got = store.get(&id).expect("meta harus ada");
+        let got = store.get(&id).expect("meta must exist");
         assert_eq!(got.origin, BlobOrigin::Remote);
         assert_eq!(got.received_at, NOW);
         assert_eq!(got.size, 4);
-        // Jebakan `util::atomic_write`: kalau dipakai, ini akan menyisakan/menabrak `{id}.tmp`.
+        // Trap in `util::atomic_write`: it would leave or clobber `{id}.tmp`.
         assert!(!store.dir().join(format!("{id}.tmp")).exists());
         assert!(!store.dir().join(format!("{id}.meta.tmp")).exists());
     }
@@ -806,7 +703,7 @@ mod tests {
         store.stamp(&id, BlobOrigin::Local, NOW + 1);
         assert_eq!(store.get(&id).unwrap().origin, BlobOrigin::Local);
 
-        // Menerima ulang byte yang asalnya dari kita TIDAK boleh mencabut kekebalannya.
+        // Re-receiving bytes that originated from us must not revoke their immunity.
         store.stamp(&id, BlobOrigin::Remote, NOW + 2);
         assert_eq!(store.get(&id).unwrap().origin, BlobOrigin::Local);
     }
@@ -815,17 +712,17 @@ mod tests {
     fn warisan_diadopsi_dgn_mtime_bukan_epoch_nol() {
         let store = BlobStore::new(tmp_dir("warisan")).unwrap();
         let id = put(&store, b"warisan");
-        // Tanpa `.meta` sama sekali — persis keadaan direktori sebelum fitur ini.
+        // No `.meta` at all, exactly the pre-feature directory state.
         assert!(store.get(&id).is_none());
 
         let items = store.all(NOW);
         assert_eq!(items.len(), 1);
         let meta = &items[0].1;
         assert_eq!(meta.origin, BlobOrigin::Unknown);
-        // Kalau mtime jatuh ke 0, umurnya jadi 56 tahun dan TTL 180 hari membunuhnya seketika.
+        // An mtime of 0 would make it 56 years old and TTL would kill it at once.
         assert!(
             !is_expired(meta, NOW, DEFAULT_BLOB_TTL_SECS),
-            "blob warisan tak boleh langsung kedaluwarsa"
+            "legacy blob must not expire immediately"
         );
     }
 
@@ -834,11 +731,11 @@ mod tests {
         let store = BlobStore::new(tmp_dir("adopt")).unwrap();
         let id = put(&store, b"artifact lama");
         assert_eq!(store.adopt_legacy(NOW), 1);
-        assert_eq!(store.adopt_legacy(NOW), 0, "adopsi harus idempoten");
+        assert_eq!(store.adopt_legacy(NOW), 0, "adoption must be idempotent");
 
         let meta = store.get(&id).unwrap();
         assert_eq!(meta.adopted_at, Some(NOW));
-        // Tanpa tenggang adopsi ia sudah layak sapu (grace 0, umurnya 0 → lolos ambang).
+        // With no adopt grace it is already sweepable (grace 0, age 0 passes the threshold).
         assert!(!is_evictable(&meta, NOW, 0, DEFAULT_BLOB_ADOPT_GRACE_MS, false, false));
         assert!(is_evictable(
             &meta,
@@ -867,13 +764,13 @@ mod tests {
 
         let pins = pins_of(&[&terpin]);
         let inflight = inflight_of(&[&sibuk]);
-        // cap 0 = "buang semua yang boleh dibuang" — memaksa keempat kekebalan diuji sekaligus.
+        // cap 0 = remove everything removable, exercising all four immunities at once.
         let n = evict_lru_until_under(&store, &pins, &inflight, NOW, 0, 60_000, 0);
 
-        assert_eq!(n, 1, "hanya blob tua tak-kebal yang boleh hilang");
+        assert_eq!(n, 1, "only the old non-immune blob may be removed");
         assert!(!store.blob_path(&tua).unwrap().exists());
         for id in [&lokal, &terpin, &sibuk, &muda] {
-            assert!(store.blob_path(id).unwrap().exists(), "id {id} harus selamat");
+            assert!(store.blob_path(id).unwrap().exists(), "id {id} must survive");
         }
     }
 
@@ -885,13 +782,12 @@ mod tests {
 
         store.stamp(&lama_tapi_dibuka, BlobOrigin::Remote, NOW - 9_000_000);
         store.stamp(&baru_tapi_didiamkan, BlobOrigin::Remote, NOW - 5_000_000);
-        // Sentuhan menaikkan yang tua ke atas antrean.
+        // A touch moves the old one up the queue.
         store.fold_access(&HashMap::from([(lama_tapi_dibuka.clone(), NOW - 1_000)]));
 
         let pins = pins_of(&[]);
         let inflight = inflight_of(&[]);
-        // Cap sedikit di bawah total → tepat SATU eviction, jadi yang diuji betul-betul
-        // urutannya, bukan "semuanya kena".
+        // A cap just below the total forces exactly ONE eviction, so the order is what gets tested.
         let cap = store.total_disk_bytes() - 1;
         assert_eq!(
             evict_lru_until_under(&store, &pins, &inflight, NOW, cap, 0, 0),
@@ -913,7 +809,7 @@ mod tests {
         let pins = pins_of(&[&basi_terpin]);
         let inflight = inflight_of(&[]);
 
-        // ttl_secs = 0 → TTL mati sepenuhnya, tak ada yang tersapu.
+        // ttl_secs = 0 disables TTL, nothing is swept.
         assert_eq!(sweep_expired(&store, &pins, &inflight, NOW, 0, 0, 0), 0);
         assert!(store.blob_path(&basi).unwrap().exists());
 
@@ -943,8 +839,7 @@ mod tests {
         let store = BlobStore::new(tmp_dir("yatim")).unwrap();
         let hidup = put(&store, b"masih ada byte-nya");
         store.stamp(&hidup, BlobOrigin::Remote, NOW);
-        // Yatim seperti ini sudah bisa lahir hari ini: `send_blob` menulis `.mime` tanpa
-        // memeriksa tulis blob-nya berhasil.
+        // Orphan like this can already occur: `send_blob` writes `.mime` without checking the blob write.
         let yatim = id_of(b"byte yang tak pernah mendarat");
         std::fs::write(store.mime_path(&yatim).unwrap(), b"image/png").unwrap();
 
@@ -969,15 +864,14 @@ mod tests {
         let pins = pins_of(&[]);
         let inflight = inflight_of(&[]);
 
-        // LRU biasa hanya bisa membuang yang asing — total tetap di atas cap. Tanpa plafon
-        // lokal terpisah, inilah keadaan yang membuat sweeper churn tiap tick.
+        // Plain LRU can only evict foreign blobs, leaving the total above cap; without a separate local cap the sweeper churns every tick.
         evict_lru_until_under(&store, &pins, &inflight, NOW, 1024, 0, 0);
         assert!(!store.blob_path(&asing).unwrap().exists());
-        assert_eq!(store.all(NOW).len(), 5, "lima blob lokal masih kebal LRU");
+        assert_eq!(store.all(NOW).len(), 5, "five local blobs are still LRU-immune");
 
-        // Plafon lokal-lah yang menurunkannya, tertua dulu.
+        // The local cap brings it down, oldest first.
         let n = evict_local_until_under(&store, &pins, &inflight, NOW, 8192, 0);
-        assert_eq!(n, 3, "5×4096 harus turun ke ≤8192");
+        assert_eq!(n, 3, "5x4096 must drop to <=8192");
         assert_eq!(store.status(NOW).2, 8192);
     }
 
@@ -991,15 +885,14 @@ mod tests {
         let total = store.total_disk_bytes();
         assert!(
             total > 1500,
-            "kuota harus menghitung sidecar & tmp juga, dapat {total}"
+            "quota must count sidecars and tmp too, got {total}"
         );
-        assert_eq!(store.all(NOW).len(), 1, "tmp bukan blob");
+        assert_eq!(store.all(NOW).len(), 1, "tmp is not a blob");
     }
 
     #[test]
     fn aritmetika_ambang_raksasa_tak_membungkus() {
-        // Profil rilis daemons/p2p TANPA overflow-checks: `lru_key + grace` yang membungkus
-        // akan menghasilkan angka kecil dan meloloskan blob yang seharusnya kebal.
+        // The release profile has no overflow-checks: a wrapping `lru_key + grace` would pass a blob that should be immune.
         let meta = BlobMeta {
             origin: BlobOrigin::Remote,
             received_at: i64::MAX - 10,
@@ -1020,7 +913,7 @@ mod tests {
             std::fs::write(store.dir().join(name), b"sisa").unwrap();
         }
 
-        // `now` jauh di masa depan → semua tmp dianggap basi.
+        // `now` far in the future makes every tmp stale.
         let n = sweep_stale_tmp(store.dir(), NOW * 2, 3_600_000);
         assert_eq!(n, 3);
         assert!(store.blob_path(&id).unwrap().exists());
@@ -1036,7 +929,7 @@ mod tests {
 
         let mut store = BlobPinStore::load_or_create(path.clone());
         assert!(store.set(&id, true));
-        assert!(!store.set(&id, true), "pin ulang bukan perubahan");
+        assert!(!store.set(&id, true), "re-pinning is not a change");
         assert!(store.contains(&id));
 
         let reloaded = BlobPinStore::load_or_create(path.clone());
@@ -1063,9 +956,9 @@ mod tests {
             note_access(&map, &id_of(&i.to_le_bytes()), NOW + i as i64);
         }
         let drained = drain_access(&map);
-        assert_eq!(drained.len(), MAX_ATIME_ENTRIES, "peta tak boleh tumbuh bebas");
-        assert!(drain_access(&map).is_empty(), "kuras harus mengosongkan");
-        // Yang tertua yang dibuang, jadi sentuhan paling segar wajib selamat.
+        assert_eq!(drained.len(), MAX_ATIME_ENTRIES, "map must not grow unbounded");
+        assert!(drain_access(&map).is_empty(), "drain must empty the map");
+        // The oldest is dropped, so the freshest touch must survive.
         let terbaru = id_of(&(MAX_ATIME_ENTRIES + 9).to_le_bytes());
         assert!(drained.contains_key(&terbaru));
     }

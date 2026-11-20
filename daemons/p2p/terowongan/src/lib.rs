@@ -1,51 +1,5 @@
-//! Pipa kelima: terowongan byte-stream berpagar (`STREAM_ALPN`).
-//!
-//! # Kenapa ia crate sendiri
-//!
-//! Runner jauh (`plugins/DMigrasi/docs/19-runner-jauh.md`) menaruh data plane di
-//! mesin lain, dan yang dibutuhkannya dari kernel P2P cuma pipa INI. Membawa `p2pd`
-//! utuh ke sana berarti membawa mailbox, doc, feed, blob, custody, CA, dan kontak ke
-//! mesin yang memegang kredensial database produksi — beserta seluruh permukaan
-//! gagalnya. Karena itu ada biner kedua (`terowongand`) yang cuma memuat crate ini.
-//!
-//! Dua biner, SATU kode. Bukan salinan: yang menyimpang antara dua salinan di sini
-//! adalah PAGARNYA, dan pagar yang berbeda di dua build dengan `/streams` yang terbaca
-//! sama persis adalah bentuk terburuknya.
-//!
-//! Yang membedakan keduanya cuma implementasi [`Inang`], dan perbedaan itu **dilaporkan**
-//! lewat [`Inang::lapisan`] — lihat catatannya di sana.
-//!
-//! Empat pipa lain memindahkan PESAN; pipa ini memindahkan BYTE apa adanya, dua arah,
-//! tanpa menafsirkan satu pun di antaranya. Ia lahir karena panel yang mengawasi daemon
-//! di mesin lain butuh HTTP + SSE/WS per detik, dan tak satu pun pipa lain bisa
-//! membawanya: `topic` menolak muatan di atas batas frame gossip, `mailbox` satu arah
-//! at-least-once tanpa stream, dan CRDT/feed adalah state bersama — bukan sambungan.
-//!
-//! Kernel tetap buta domain: yang diketahuinya cuma "port ini boleh dijangkau peer itu".
-//!
-//! # Kenapa confignya berkas SENDIRI (`streams.json`), bukan `config.json`
-//!
-//! `config.json` ditulis ulang Laravel (`P2pService::writeDaemonConfig()`) dengan daftar
-//! kunci yang tetap tiap kali nickname/relay/CA berubah. Field terowongan yang ditaruh di
-//! sana akan lenyap pada penulisan berikutnya — tanpa galat, tanpa jejak, dan gejalanya
-//! muncul jauh kemudian sebagai "panel tiba-tiba tak bisa menghubungi daemon". Berkas
-//! terpisah juga cocok dengan pemiliknya: terowongan adalah setelan pemasangan mesin,
-//! bukan preferensi pengguna.
-//!
-//! # Yang menjaga ia tak jadi pivot
-//!
-//! Terowongan tanpa pagar mengubah tiap peer jadi jalan masuk ke seluruh LAN mesin
-//! tujuan. Karena itu pagarnya di SISI TUJUAN dan semuanya fail-closed: hanya alamat
-//! loopback yang boleh di-expose, hanya nama yang terdaftar, dan hanya peer yang disebut
-//! satu per satu — daftar kosong berarti NOL peer, bukan semua. Entri config yang tak
-//! lolos pemeriksaan **ditolak dan dilaporkan** di `GET /streams`, bukan dibuang diam-diam:
-//! config yang setengah berlaku terbaca persis seperti config yang berlaku penuh.
-//!
-//! Yang menahan seluruh beban adalah daftar `peers`. Gerbang kontak yang menyertainya
-//! BUKAN lapisan kedua yang berdiri sendiri, dan jangan dibaca begitu: jembatan mDNS
-//! (`tasks::spawn_mdns_bridge`) menjadikan tetangga LAN kontak dikenal dengan sendirinya,
-//! jadi di jaringan yang sama ia nyaris selalu terpenuhi. Gunanya satu dan sempit —
-//! mencabut kontak ikut mencabut terowongan, tanpa perlu menyunting dua tempat.
+//! Fifth pipe: gated byte-stream tunnel (`STREAM_ALPN`), its own crate so `terowongand` ships it without the rest of the kernel.
+//! Config lives in its own `streams.json` (Laravel rewrites `config.json`); every gate is destination-side and fail-closed.
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
@@ -65,11 +19,9 @@ use tracing::{info, warn};
 
 pub const STREAM_ALPN: &[u8] = b"dlabsos/p2p/stream/1";
 
-/// Sejajar `BLOB_DIAL_TIMEOUT`: peer mati harus terasa dalam belasan detik, bukan
-/// menggantung sampai lapisan di atasnya menyerah sendiri.
+/// Matches `BLOB_DIAL_TIMEOUT`.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
-/// Jabat tangan (nama tujuan + jawabannya) tak boleh menggantung: koneksi yang diam
-/// sesudah membuka stream memakan slot plafon tanpa pernah memakainya.
+/// An idle handshake would hold a connection-cap slot without using it.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_NAMA: usize = 64;
 const DEFAULT_MAX_KONEKSI: i64 = 32;
@@ -83,48 +35,29 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-// ── Inang ─────────────────────────────────────────────────────────────────────────────
-
-/// Yang dibutuhkan terowongan dari proses yang memuatnya — dan tak lebih dari itu.
-///
-/// Sengaja sesempit ini: tiap metode yang ditambahkan di sini adalah satu hal lagi yang
-/// harus dipunyai `terowongand`, dan `terowongand` ada justru supaya mesin jauh tak perlu
-/// memilikinya.
+/// What the tunnel needs from its host process; kept narrow so `terowongand` stays minimal.
 pub trait Inang: Clone + Send + Sync + 'static {
     fn endpoint(&self) -> &iroh::Endpoint;
     fn streams(&self) -> &Arc<StreamState>;
 
-    /// Gerbang kontak. `Ok` = lolos, `Err(alasan)` = ditolak, dan alasannya MASUK ke
-    /// `tolakan_terakhir` supaya yang memasang tak menebak.
-    ///
-    /// Ia bukan lapisan kedua yang berdiri sendiri — yang menahan beban adalah daftar
-    /// `peers`. Gunanya satu dan sempit: mencabut kontak ikut mencabut terowongan.
-    /// Karena itu build yang tak punya direktori kontak sah menjawab `Ok` selalu, ASAL
-    /// ia menyatakannya lewat [`Inang::lapisan`].
+    /// Contact gate; an `Err` reason is recorded in `tolakan_terakhir`.
+    /// Not an independent layer (the `peers` list is): revoking a contact revokes its tunnels.
+    /// A build without a contact directory may always return `Ok` if it says so via [`Inang::lapisan`].
     fn gerbang_kontak(&self, from: &str) -> impl Future<Output = Result<(), String>> + Send;
 
-    /// Catat peer sebagai hidup. Pembukuan presence milik kernel; build terowongan-saja
-    /// tak punya siapa pun yang membacanya, jadi di sana ia tak melakukan apa-apa.
+    /// Marks the peer alive; a no-op in tunnel-only builds.
     fn tandai_hidup(&self, from: &str) -> impl Future<Output = ()> + Send;
 
-    /// Lapisan pagar yang BERLAKU di proses ini, dilaporkan apa adanya di `GET /streams`
-    /// dan dicetak saat menyala.
-    ///
-    /// Ia ada karena dua biner memakai kode yang sama dengan pagar yang **tidak** sama:
-    /// `p2pd` punya direktori kontak, `terowongand` tidak. Tanpa field ini, `/streams`
-    /// keduanya terbaca identik — dan "pagar yang hilang" tak bisa dibedakan dari "pagar
-    /// yang lolos".
+    /// Gate layers active in this process, reported in `GET /streams` so builds with different gates are distinguishable.
     fn lapisan(&self) -> &'static [&'static str];
 }
 
-// ── Config ────────────────────────────────────────────────────────────────────────────
-
 #[derive(Deserialize, Serialize, Clone, Default)]
 pub struct StreamConfig {
-    /// Yang BOLEH dijangkau peer di mesin ini.
+    /// What peers may reach on this machine.
     #[serde(default)]
     pub expose: Vec<Expose>,
-    /// Listener lokal yang menyalurkan koneksi ke mesin lain.
+    /// Local listeners that relay connections to another machine.
     #[serde(default)]
     pub forward: Vec<Forward>,
 }
@@ -132,9 +65,9 @@ pub struct StreamConfig {
 #[derive(Deserialize, Serialize, Clone)]
 pub struct Expose {
     pub nama: String,
-    /// Wajib loopback — lihat catatan modul.
+    /// Must be loopback.
     pub addr: String,
-    /// Pubkey peer yang boleh. Kosong = nol peer.
+    /// Allowed peer pubkeys; empty means no peer.
     #[serde(default)]
     pub peers: Vec<String>,
     #[serde(default)]
@@ -145,7 +78,7 @@ pub struct Expose {
 pub struct Forward {
     pub nama: String,
     pub peer: String,
-    /// Wajib loopback: pintu masuk terowongan tak boleh terbuka ke LAN mesin ini.
+    /// Must be loopback so the tunnel entrance never opens to the LAN.
     pub listen: String,
 }
 
@@ -173,20 +106,18 @@ pub struct Stat {
 }
 
 pub struct StreamState {
-    /// Hanya entri yang LOLOS pemeriksaan. Yang gagal ada di `cacat`.
+    /// Only entries that passed validation; failures are in `cacat`.
     pub cfg: StreamConfig,
     pub cacat: Vec<Cacat>,
     pub stat_expose: HashMap<String, Arc<Stat>>,
     pub stat_forward: HashMap<String, Arc<Stat>>,
     pub tolakan: Mutex<VecDeque<Tolakan>>,
-    /// Dilaporkan apa adanya supaya "config tak terbaca" bisa dibedakan dari "config
-    /// kosong" — keduanya menghasilkan nol terowongan dan hanya satu yang salah.
+    /// Reported so an unreadable config is distinguishable from an empty one.
     pub sumber: String,
 }
 
 impl StreamState {
-    /// Muat + saring. Berkas tak ada = terowongan mati, dan itu keadaan normal untuk
-    /// pemasangan satu mesin; yang TIDAK normal adalah berkas ada tapi tak terbaca.
+    /// Loads and filters; a missing file means no tunnels (normal), an unreadable one is reported.
     pub fn load(path: &Path) -> Self {
         let sumber = path.display().to_string();
         let mut cacat = Vec::new();
@@ -197,7 +128,7 @@ impl StreamState {
                     cacat.push(Cacat {
                         sisi: "berkas",
                         nama: sumber.clone(),
-                        alasan: format!("tak terurai: {e}"),
+                        alasan: format!("unparseable: {e}"),
                     });
                     StreamConfig::default()
                 }
@@ -232,13 +163,13 @@ impl StreamState {
             .collect();
 
         for c in &cacat {
-            warn!(sisi = c.sisi, nama = %c.nama, alasan = %c.alasan, "entri terowongan DITOLAK");
+            warn!(sisi = c.sisi, nama = %c.nama, alasan = %c.alasan, "tunnel entry REJECTED");
         }
         info!(
             expose = expose.len(),
             forward = forward.len(),
             ditolak = cacat.len(),
-            "config terowongan dimuat"
+            "tunnel config loaded"
         );
 
         Self {
@@ -252,7 +183,7 @@ impl StreamState {
     }
 
     async fn tolak(&self, peer: &str, nama: &str, alasan: String) {
-        warn!(peer, nama, alasan = %alasan, "terowongan: koneksi ditolak");
+        warn!(peer, nama, alasan = %alasan, "tunnel: connection refused");
         let mut ring = self.tolakan.lock().await;
         if ring.len() == TOLAKAN_DISIMPAN {
             ring.pop_front();
@@ -266,25 +197,24 @@ impl StreamState {
     }
 }
 
-/// Loopback ditegakkan di sini, bukan dipercayakan pada yang menulis config: satu
-/// `0.0.0.0` yang lolos mengubah terowongan jadi jalan masuk ke seluruh LAN mesin tujuan.
+/// Loopback is enforced here: a single `0.0.0.0` would expose the destination's whole LAN.
 fn alamat_loopback(s: &str) -> Result<SocketAddr, String> {
-    let addr: SocketAddr = s.parse().map_err(|_| format!("alamat {s:?} tak terbaca"))?;
+    let addr: SocketAddr = s.parse().map_err(|_| format!("address {s:?} unreadable"))?;
     if !addr.ip().is_loopback() {
-        return Err(format!("alamat {s:?} bukan loopback"));
+        return Err(format!("address {s:?} is not loopback"));
     }
     Ok(addr)
 }
 
 fn periksa_nama(nama: &str) -> Result<(), String> {
     if nama.is_empty() || nama.len() > MAX_NAMA {
-        return Err(format!("nama harus 1..{MAX_NAMA} karakter"));
+        return Err(format!("name must be 1..{MAX_NAMA} characters"));
     }
     if !nama
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     {
-        return Err("nama hanya boleh [A-Za-z0-9_-]".into());
+        return Err("name may only contain [A-Za-z0-9_-]".into());
     }
     Ok(())
 }
@@ -292,15 +222,15 @@ fn periksa_nama(nama: &str) -> Result<(), String> {
 fn periksa_expose(e: &Expose, sudah: &[Expose]) -> Result<(), String> {
     periksa_nama(&e.nama)?;
     if sudah.iter().any(|x| x.nama == e.nama) {
-        return Err("nama kembar".into());
+        return Err("duplicate name".into());
     }
     alamat_loopback(&e.addr)?;
     if e.peers.is_empty() {
-        return Err("daftar peers kosong — tak ada yang boleh menjangkaunya".into());
+        return Err("peers list is empty — nobody may reach it".into());
     }
     for p in &e.peers {
         p.parse::<EndpointId>()
-            .map_err(|_| format!("peer {p:?} bukan endpoint id"))?;
+            .map_err(|_| format!("peer {p:?} is not an endpoint id"))?;
     }
     Ok(())
 }
@@ -315,15 +245,13 @@ fn periksa_forward(f: &Forward, sudah: &[Forward]) -> Result<(), String> {
         .iter()
         .any(|x| x.listen.parse::<SocketAddr>().ok() == Some(listen))
     {
-        return Err("listen dipakai entri lain".into());
+        return Err("listen already used by another entry".into());
     }
     f.peer
         .parse::<EndpointId>()
-        .map_err(|_| format!("peer {:?} bukan endpoint id", f.peer))?;
+        .map_err(|_| format!("peer {:?} is not an endpoint id", f.peer))?;
     Ok(())
 }
-
-// ── Sisi tujuan: menerima koneksi peer ────────────────────────────────────────────────
 
 #[derive(Clone)]
 pub struct StreamProto<H: Inang> {
@@ -345,16 +273,14 @@ impl<H: Inang> iroh::protocol::ProtocolHandler for StreamProto<H> {
         self.inang.tandai_hidup(&from).await;
         let st = self.inang.streams().clone();
 
-        // Satu koneksi QUIC boleh membawa banyak stream — tiap koneksi TCP di sisi panel
-        // jadi satu stream di sini. Gerbangnya diperiksa PER STREAM, bukan sekali per
-        // koneksi: config bisa berubah di antara keduanya, dan plafon dihitung per stream.
+        // Gates are checked per stream, not per connection: config can change in between and the cap is per stream.
         while let Ok((send, recv)) = conn.accept_bi().await {
             let inang = self.inang.clone();
             let st = st.clone();
             let from = from.clone();
             tokio::spawn(async move {
                 if let Err(e) = layani(inang, st, from, send, recv).await {
-                    warn!(error = %e, "terowongan: stream berakhir dengan galat");
+                    warn!(error = %e, "tunnel: stream ended with error");
                 }
             });
         }
@@ -372,21 +298,17 @@ async fn layani<H: Inang>(
     let nama = match tokio::time::timeout(HANDSHAKE_TIMEOUT, baca_nama(&mut recv)).await {
         Ok(Ok(n)) => n,
         Ok(Err(e)) => return Err(e),
-        Err(_) => anyhow::bail!("jabat tangan tak selesai dalam {DIAL_TIMEOUT:?}"),
+        Err(_) => anyhow::bail!("handshake did not finish within {DIAL_TIMEOUT:?}"),
     };
 
     let Some(entri) = st.cfg.expose.iter().find(|e| e.nama == nama).cloned() else {
-        st.tolak(&from, &nama, "nama tak di-expose".into()).await;
+        st.tolak(&from, &nama, "name not exposed".into()).await;
         return tolak(&mut send, "nama tak di-expose").await;
     };
     if !entri.peers.iter().any(|p| *p == from) {
-        st.tolak(&from, &nama, "peer tak ada di daftar".into()).await;
+        st.tolak(&from, &nama, "peer not in list".into()).await;
         return tolak(&mut send, "peer tak ada di daftar").await;
     }
-    // Daftar peers sudah menyebut orangnya satu per satu; gerbang kontak tetap dipasang
-    // supaya mencabut kontak = mencabut terowongan, tanpa perlu menyunting dua tempat.
-    // Build yang tak punya direktori kontak melewatinya — dan MENYATAKANNYA di
-    // `lapisan`, lihat `Inang::gerbang_kontak`.
     if let Err(alasan) = inang.gerbang_kontak(&from).await {
         st.tolak(&from, &nama, alasan.clone()).await;
         return tolak(&mut send, &alasan).await;
@@ -398,11 +320,10 @@ async fn layani<H: Inang>(
         .cloned()
         .unwrap_or_else(|| Arc::new(Stat::default()));
     let plafon = entri.max_koneksi.unwrap_or(DEFAULT_MAX_KONEKSI);
-    // Naikkan DULU baru periksa: membaca lalu menaikkan membuat N stream serentak
-    // sama-sama membaca angka di bawah plafon dan semuanya lolos.
+    // Increment before checking: read-then-increment lets N concurrent streams all pass.
     if stat.hidup.fetch_add(1, Ordering::SeqCst) + 1 > plafon {
         stat.hidup.fetch_sub(1, Ordering::SeqCst);
-        st.tolak(&from, &nama, format!("plafon {plafon} koneksi penuh")).await;
+        st.tolak(&from, &nama, format!("cap of {plafon} connections is full")).await;
         return tolak(&mut send, "plafon koneksi penuh").await;
     }
     let _slot = SlotHidup(stat.clone());
@@ -411,27 +332,25 @@ async fn layani<H: Inang>(
     let tcp = match tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(&addr)).await {
         Ok(Ok(t)) => t,
         Ok(Err(e)) => {
-            st.tolak(&from, &nama, format!("tujuan menolak: {e}")).await;
+            st.tolak(&from, &nama, format!("destination refused: {e}")).await;
             return tolak(&mut send, "tujuan tak bisa dihubungi").await;
         }
         Err(_) => {
-            st.tolak(&from, &nama, "tujuan tak menjawab".into()).await;
+            st.tolak(&from, &nama, "destination did not answer".into()).await;
             return tolak(&mut send, "tujuan tak bisa dihubungi").await;
         }
     };
 
     send.write_all(&[1u8]).await?;
     stat.total.fetch_add(1, Ordering::Relaxed);
-    info!(peer = %from, nama = %nama, addr = %addr, "terowongan: stream dibuka");
+    info!(peer = %from, nama = %nama, addr = %addr, "tunnel: stream opened");
 
     let (tcp_r, tcp_w) = tcp.into_split();
     pipa(recv, tcp_w, tcp_r, send, &stat.byte_ke_tujuan, &stat.byte_dari_tujuan).await;
     Ok(())
 }
 
-/// Penurun penghitung yang tak bisa terlewat — jalur keluar fungsi `layani` ada banyak,
-/// dan satu saja yang lupa menurunkannya membuat plafon merapat sendiri sampai daemon
-/// di-restart, tanpa satu galat pun.
+/// Guard that always decrements the live counter, since `layani` has many exit paths.
 struct SlotHidup(Arc<Stat>);
 impl Drop for SlotHidup {
     fn drop(&mut self) {
@@ -444,16 +363,14 @@ async fn baca_nama(recv: &mut iroh::endpoint::RecvStream) -> anyhow::Result<Stri
     recv.read_exact(&mut len).await?;
     let n = len[0] as usize;
     if n == 0 || n > MAX_NAMA {
-        anyhow::bail!("panjang nama {n} di luar batas");
+        anyhow::bail!("name length {n} out of range");
     }
     let mut buf = vec![0u8; n];
     recv.read_exact(&mut buf).await?;
     Ok(String::from_utf8(buf)?)
 }
 
-/// Penolakan dijawab dengan ALASANNYA, bukan koneksi yang putus begitu saja: gerbang yang
-/// menolak tanpa kata sama persis rasanya dengan jaringan yang mati, dan yang memasang
-/// akan mencari sebabnya di tempat yang salah.
+/// Replies with the refusal reason instead of dropping the connection silently.
 async fn tolak(send: &mut iroh::endpoint::SendStream, alasan: &str) -> anyhow::Result<()> {
     let b = alasan.as_bytes();
     send.write_all(&[0u8, b.len().min(255) as u8]).await?;
@@ -462,8 +379,6 @@ async fn tolak(send: &mut iroh::endpoint::SendStream, alasan: &str) -> anyhow::R
     Ok(())
 }
 
-// ── Sisi panel: listener lokal yang menyalurkan ke peer ───────────────────────────────
-
 pub fn spawn_forwarders<H: Inang>(inang: H) {
     for f in inang.streams().cfg.forward.clone() {
         let inang = inang.clone();
@@ -471,22 +386,19 @@ pub fn spawn_forwarders<H: Inang>(inang: H) {
             let listener = match TcpListener::bind(&f.listen).await {
                 Ok(l) => l,
                 Err(e) => {
-                    // Bukan `warn` lalu diam: listener yang tak berdiri berarti panel
-                    // menyambung ke port yang tak ada, dan pesan galatnya (connection
-                    // refused) sama sekali tak menyebut terowongan.
                     warn!(nama = %f.nama, listen = %f.listen, error = %e,
-                        "terowongan: listener GAGAL berdiri — port ini tak akan menjawab");
+                        "tunnel: listener FAILED to start — this port will not answer");
                     return;
                 }
             };
-            info!(nama = %f.nama, listen = %f.listen, peer = %f.peer, "terowongan: listener siap");
+            info!(nama = %f.nama, listen = %f.listen, peer = %f.peer, "tunnel: listener ready");
             loop {
                 let Ok((tcp, _)) = listener.accept().await else { continue };
                 let inang = inang.clone();
                 let f = f.clone();
                 tokio::spawn(async move {
                     if let Err(e) = teruskan(inang, f.clone(), tcp).await {
-                        warn!(nama = %f.nama, error = %e, "terowongan: penerusan gagal");
+                        warn!(nama = %f.nama, error = %e, "tunnel: forwarding failed");
                     }
                 });
             }
@@ -498,7 +410,7 @@ async fn teruskan<H: Inang>(inang: H, f: Forward, tcp: TcpStream) -> anyhow::Res
     let peer: EndpointId = f.peer.parse().map_err(|_| anyhow::anyhow!("peer invalid"))?;
     let conn = tokio::time::timeout(DIAL_TIMEOUT, inang.endpoint().connect(peer, STREAM_ALPN))
         .await
-        .map_err(|_| anyhow::anyhow!("dial peer lewat {DIAL_TIMEOUT:?}"))??;
+        .map_err(|_| anyhow::anyhow!("dial peer exceeded {DIAL_TIMEOUT:?}"))??;
     let (mut send, mut recv) = conn.open_bi().await?;
 
     let nama = f.nama.as_bytes();
@@ -508,7 +420,7 @@ async fn teruskan<H: Inang>(inang: H, f: Forward, tcp: TcpStream) -> anyhow::Res
     let mut status = [0u8; 1];
     tokio::time::timeout(HANDSHAKE_TIMEOUT, recv.read_exact(&mut status))
         .await
-        .map_err(|_| anyhow::anyhow!("tujuan tak menjawab jabat tangan"))??;
+        .map_err(|_| anyhow::anyhow!("destination did not answer the handshake"))??;
     if status[0] != 1 {
         let mut len = [0u8; 1];
         let alasan = match recv.read_exact(&mut len).await {
@@ -517,9 +429,9 @@ async fn teruskan<H: Inang>(inang: H, f: Forward, tcp: TcpStream) -> anyhow::Res
                 recv.read_exact(&mut buf).await.ok();
                 String::from_utf8_lossy(&buf).to_string()
             }
-            Err(_) => "(tanpa alasan)".into(),
+            Err(_) => "(no reason)".into(),
         };
-        anyhow::bail!("ditolak sisi tujuan: {alasan}");
+        anyhow::bail!("rejected by destination: {alasan}");
     }
 
     let stat = inang
@@ -537,12 +449,7 @@ async fn teruskan<H: Inang>(inang: H, f: Forward, tcp: TcpStream) -> anyhow::Res
     Ok(())
 }
 
-// ── Penyalinan dua arah ───────────────────────────────────────────────────────────────
-
-/// Dua arah berjalan bersamaan, dan **selesainya satu arah tidak menutup arah lain**:
-/// SSE adalah sambungan yang permintaannya sudah habis sementara jawabannya mengalir
-/// berjam-jam. Menutup keduanya begitu satu arah EOF akan memutus tiap stream telemetri
-/// beberapa milidetik setelah dibuka.
+/// Copies both directions concurrently; one side reaching EOF must not close the other (SSE requests end while responses stream for hours).
 async fn pipa<R1, W1, R2, W2>(
     r1: R1,
     w1: W1,
@@ -581,14 +488,7 @@ where
     let _ = dst.shutdown().await;
 }
 
-// ── Diagnostik ────────────────────────────────────────────────────────────────────────
-
-/// Isi `GET /streams` — satu-satunya cara memastikan terowongan benar-benar berdiri, dan
-/// (sama pentingnya) melihat entri config yang DITOLAK beserta alasannya.
-///
-/// Ia mengembalikan JSON telanjang, bukan respons axum: crate ini tak boleh menyeret
-/// kerangka HTTP-nya sendiri ke dalam `terowongand`, dan tiap biner memang sudah punya
-/// router masing-masing.
+/// Body of `GET /streams`, including rejected config entries; plain JSON so each binary keeps its own router.
 pub async fn status<H: Inang>(inang: &H) -> serde_json::Value {
     let st = inang.streams().clone();
     let expose: Vec<_> = st
@@ -629,8 +529,6 @@ pub async fn status<H: Inang>(inang: &H) -> serde_json::Value {
     let tolakan: Vec<_> = st.tolakan.lock().await.iter().cloned().collect();
     json!({
         "sumber": st.sumber,
-        // Pagar mana yang berlaku di BINER INI. Dua build memakai kode terowongan yang
-        // sama dengan pagar yang tidak sama; tanpa baris ini keduanya terbaca identik.
         "lapisan": inang.lapisan(),
         "expose": expose,
         "forward": forward,
@@ -643,10 +541,7 @@ pub async fn status<H: Inang>(inang: &H) -> serde_json::Value {
 mod tests {
     use super::*;
 
-    /// Kunci SUNGGUHAN, bukan 64 nol berpola: `EndpointId` adalah titik kurva, dan hex
-    /// yang panjangnya benar tapi bukan titik yang sah tetap ditolak — persis yang
-    /// diinginkan dari salah ketik pubkey di config, tapi ia juga membuat uji yang
-    /// memakai konstanta karangan gagal karena alasan yang salah.
+    /// A real key: `EndpointId` is a curve point, so made-up hex of the right length is rejected.
     fn peer() -> String {
         iroh::SecretKey::generate().public().to_string()
     }
@@ -661,29 +556,28 @@ mod tests {
     }
 
     #[test]
-    fn addr_non_loopback_ditolak() {
+    fn non_loopback_addr_is_rejected() {
         let p = peer();
         assert!(periksa_expose(&expose("panel", "0.0.0.0:3033", &[&p]), &[]).is_err());
         assert!(periksa_expose(&expose("panel", "192.168.1.10:3033", &[&p]), &[]).is_err());
         assert!(periksa_expose(&expose("panel", "127.0.0.1:3033", &[&p]), &[]).is_ok());
     }
 
-    /// Kontrol pembanding yang menentukan: daftar kosong adalah NOL peer. Kalau kelak ada
-    /// yang menafsirkannya "semua peer" demi kenyamanan, uji ini yang menghentikannya.
+    /// An empty list means zero peers, never all peers.
     #[test]
-    fn peers_kosong_bukan_berarti_semua() {
+    fn empty_peers_does_not_mean_all() {
         let e = expose("panel", "127.0.0.1:3033", &[]);
         assert!(periksa_expose(&e, &[]).is_err());
     }
 
     #[test]
-    fn peer_bukan_endpoint_id_ditolak() {
-        let e = expose("panel", "127.0.0.1:3033", &["bukan-hex"]);
+    fn non_endpoint_id_peer_is_rejected() {
+        let e = expose("panel", "127.0.0.1:3033", &["not-hex"]);
         assert!(periksa_expose(&e, &[]).is_err());
     }
 
     #[test]
-    fn nama_kembar_dan_listen_kembar_ditolak() {
+    fn duplicate_name_and_listen_are_rejected() {
         let p = peer();
         let sudah = vec![expose("panel", "127.0.0.1:3033", &[&p])];
         assert!(periksa_expose(&expose("panel", "127.0.0.1:3034", &[&p]), &sudah).is_err());
@@ -694,10 +588,9 @@ mod tests {
         assert!(periksa_forward(&f2, &[f1]).is_err());
     }
 
-    /// Entri cacat tidak boleh menjatuhkan entri sehat di sebelahnya — dan harus
-    /// TERCATAT, bukan hilang.
+    /// A bad entry must not drop its healthy neighbour, and must be recorded.
     #[test]
-    fn entri_cacat_dilaporkan_dan_yang_sehat_tetap_berdiri() {
+    fn bad_entry_is_reported_and_healthy_one_stays() {
         let dir = std::env::temp_dir().join(format!("p2p-stream-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("streams.json");
@@ -706,8 +599,8 @@ mod tests {
             &path,
             format!(
                 r#"{{"expose":[
-                    {{"nama":"buruk","addr":"0.0.0.0:1","peers":["{p}"]}},
-                    {{"nama":"baik","addr":"127.0.0.1:3033","peers":["{p}"]}}
+                    {{"nama":"bad","addr":"0.0.0.0:1","peers":["{p}"]}},
+                    {{"nama":"good","addr":"127.0.0.1:3033","peers":["{p}"]}}
                 ]}}"#
             ),
         )
@@ -715,25 +608,23 @@ mod tests {
 
         let st = StreamState::load(&path);
         assert_eq!(st.cfg.expose.len(), 1);
-        assert_eq!(st.cfg.expose[0].nama, "baik");
+        assert_eq!(st.cfg.expose[0].nama, "good");
         assert_eq!(st.cacat.len(), 1);
-        assert_eq!(st.cacat[0].nama, "buruk");
+        assert_eq!(st.cacat[0].nama, "bad");
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Berkas rusak ≠ berkas kosong. Keduanya menghasilkan nol terowongan, dan hanya satu
-    /// yang salah — kalau tak dibedakan, salah ketik satu koma terbaca sebagai "memang
-    /// belum dipasang".
+    /// A corrupt file is not an empty file; only the former is an error.
     #[test]
-    fn berkas_rusak_dilaporkan() {
-        let dir = std::env::temp_dir().join(format!("p2p-stream-rusak-{}", std::process::id()));
+    fn corrupt_file_is_reported() {
+        let dir = std::env::temp_dir().join(format!("p2p-stream-corrupt-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("streams.json");
-        std::fs::write(&path, "{ ini bukan json").unwrap();
+        std::fs::write(&path, "{ not json").unwrap();
 
         let st = StreamState::load(&path);
         assert!(st.cfg.expose.is_empty());
-        assert_eq!(st.cacat.len(), 1, "berkas rusak wajib tercatat sebagai cacat");
+        assert_eq!(st.cacat.len(), 1, "a corrupt file must be recorded as a defect");
         assert_eq!(st.cacat[0].sisi, "berkas");
         std::fs::remove_dir_all(&dir).ok();
     }

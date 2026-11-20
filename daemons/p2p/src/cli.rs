@@ -1,4 +1,4 @@
-//! Argumen CLI daemon.
+//! Daemon CLI arguments.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -30,12 +30,12 @@ impl Args {
                 "--allow-origin" => allow_origin = it.next().unwrap_or(allow_origin),
                 "--p2p-port" => p2p_port = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
                 "--config" => config = it.next().unwrap_or(config),
-                other => warn!(flag = other, "argumen tak dikenal, diabaikan"),
+                other => warn!(flag = other, "unknown argument, ignored"),
             }
         }
         Args {
             addr: addr.parse().unwrap_or_else(|_| {
-                error!(addr, "addr invalid, fallback 127.0.0.1:3040");
+                error!(addr, "invalid addr, falling back to 127.0.0.1:3040");
                 "127.0.0.1:3040".parse().unwrap()
             }),
             identity: PathBuf::from(identity),
@@ -45,7 +45,7 @@ impl Args {
         }
     }
 
-    /// Direktori runtime = induk file identity (semua store kernel tinggal di sini).
+    /// Runtime dir is the identity file's parent; all kernel stores live there.
     pub(crate) fn runtime_dir(&self) -> PathBuf {
         self.identity
             .parent()

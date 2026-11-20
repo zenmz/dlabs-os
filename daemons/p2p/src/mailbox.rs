@@ -1,7 +1,5 @@
-//! Pipa `mailbox` — 1:1 opaque terenkripsi (ECDH X25519 + ChaCha20 + sig ed25519),
-//! at-least-once, dedupe `(app,id)`, store-and-forward via swarm. Kernel TAK PERNAH
-//! tahu arti `app`/`msg_type`/`payload` (semua di dalam ciphertext). Konfirmasi kirim
-//! = event SSE `delivered` saat dial langsung sukses.
+//! `mailbox` pipe: 1:1 opaque encrypted messages (X25519 ECDH + ChaCha20 + ed25519 sig), at-least-once,
+//! store-and-forward via swarm. The kernel never interprets `app`/`msg_type`/`payload`.
 
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
@@ -25,9 +23,7 @@ use crate::util::{
 pub(crate) const MAILBOX_ALPN: &[u8] = b"dlabsos/p2p/mailbox/0";
 pub(crate) const MAILBOX_RELAY_ALPN: &[u8] = b"dlabsos/p2p/mailbox-relay/0";
 
-/// Plafon baca amplop. 2 MiB, bukan 512 KB: `MAX_PAYLOAD_BYTES` 400 KB bisa membengkak di
-/// dua tempat sebelum sampai ke kabel — escaping JSON di dalam plaintext, lalu pembungkus
-/// base64 di luar. Plafon lama membuat separuh atas rentang yang diiklankan mustahil dipakai.
+/// 2 MiB: a 400 KB payload grows via JSON escaping and the outer base64 wrapper before reaching the wire.
 const MAX_MAILBOX_ENVELOPE: usize = 2 * 1024 * 1024;
 const MAX_PAYLOAD_BYTES: usize = 400 * 1024;
 const MAX_PER_SENDER_RECIPIENT: usize = 50;
@@ -35,16 +31,12 @@ const MAX_TOTAL_DISK_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_TTL_SECS: u64 = 7 * 24 * 3600;
 const MAX_PROXIES_PER_MESSAGE: usize = 3;
 const MAX_SEEN_ENTRIES: usize = 4096;
-/// Plafon inbox penerima. Titipan yang tak muat DITOLAK (pengirim menahan outbox-nya dan
-/// mencoba lagi), bukan menggusur yang lama — lihat `has_room`.
+/// Inbox cap; messages that do not fit are rejected so the sender keeps them in its outbox (see `has_room`).
 const DEFAULT_MAX_INBOX_DISK_BYTES: u64 = 50 * 1024 * 1024;
-/// Jatah satu pengirim di inbox kita. Tanpa ini satu peer bisa memenuhi seluruh inbox dan
-/// membuat titipan orang lain ditolak; dengan ini paparannya tinggal sepersepuluh.
+/// Per-sender share, so one peer cannot fill the whole inbox.
 const DEFAULT_MAX_INBOX_PER_SENDER_BYTES: u64 = 5 * 1024 * 1024;
 
-/// Kedua plafon bisa diturunkan lewat env — SATU-SATUNYA cara harness bisa menyentuh jalur
-/// penolakan tanpa mengirim puluhan megabyte (dan amplop mailbox sendiri berhenti di 512KB,
-/// jadi "kirim yang besar-besar" bukan tuas yang tersedia). Pola sama `P2P_BLOB_MAX_BYTES`.
+/// Env overrides let a harness hit the rejection path without sending tens of megabytes.
 fn max_inbox_disk_bytes() -> u64 {
     env_u64("P2P_MAILBOX_INBOX_MAX_BYTES")
         .filter(|v| *v > 0)
@@ -62,33 +54,21 @@ fn env_u64(key: &str) -> Option<u64> {
 }
 const DIRECT_DIAL_TIMEOUT: Duration = Duration::from_secs(4);
 
-/// Wire di kabel (direct & relay identik — proxy sekadar meneruskan blob opaque).
+/// Wire envelope (identical for direct and relay; a proxy forwards an opaque blob).
 ///
-/// # Kenapa ciphertext punya DUA bentuk
-///
-/// `Vec<u8>` diserialisasi serde_json jadi ARRAY ANGKA (`[122,122,…]`) — sekitar 4 byte kabel
-/// per byte muatan. Dengan `MAX_MAILBOX_ENVELOPE` lama 512 KB, itu berarti payload di atas
-/// ~120 KB **tak pernah bisa mendarat**: penerima gagal `read_to_end`, koneksi ditutup tanpa
-/// balasan, pengirim menyangka dial gagal lalu menitipkannya ke proxy, dan proxy menolaknya
-/// dengan alasan yang sama. Senyap total — padahal `MAX_PAYLOAD_BYTES` mengiklankan 400 KB,
-/// dan pada muatan seukuran itu kirimannya konsisten NOL mendarat.
-///
-/// Perbaikannya menghindari memutus peer versi lama: muatan kecil TETAP memakai `ciphertext`
-/// (wire lama, apa adanya), dan hanya muatan besar — yang pada peer lama memang sudah pasti
-/// gagal — memakai `c64` (base64, ~1,34× bukan ~4×). Peer lama yang menerima bentuk `c64`
-/// membaca `ciphertext` kosong (`serde(default)`) lalu menolaknya di verifikasi tanda tangan:
-/// gagal bersih, bukan korupsi.
+/// `Vec<u8>` serializes to a JSON number array (~4 wire bytes per byte), so large payloads exceeded the
+/// envelope cap. Small payloads keep `ciphertext` (old wire); large ones use `c64` (base64). An old peer
+/// reads `ciphertext` as empty and rejects at signature verification, failing cleanly.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct MailboxWire {
     pub(crate) recipient: String,
-    /// `{sender}:{app}:{id}` — identitas titipan (nama file outbox).
+    /// `{sender}:{app}:{id}`, the outbox identity.
     pub(crate) msg_id: String,
     pub(crate) sender: String,
     pub(crate) sender_enc_pubkey: String,
     #[serde(default)]
     pub(crate) ciphertext: Vec<u8>,
-    /// Ciphertext base64 — dipakai HANYA untuk muatan besar. Absen pada pesan biasa supaya
-    /// wire-nya identik dengan versi lama.
+    /// Base64 ciphertext, used only for large payloads; absent otherwise so the wire matches old peers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) c64: Option<String>,
     pub(crate) nonce: Vec<u8>,
@@ -96,14 +76,11 @@ pub(crate) struct MailboxWire {
     pub(crate) ttl_secs: u64,
 }
 
-/// Di atas ini, ciphertext dikirim base64. Ambangnya dipilih supaya bentuk lama tetap dipakai
-/// selama ia masih muat di plafon amplop LAMA (512 KB ÷ ~4) — jadi satu-satunya pesan yang
-/// memakai bentuk baru adalah pesan yang pada peer lama toh tak akan pernah mendarat.
+/// Above this size ciphertext goes as base64; below it the old form still fits the old 512 KB envelope cap.
 const CIPHERTEXT_B64_THRESHOLD: usize = 100 * 1024;
 
 impl MailboxWire {
-    /// Ciphertext apa pun bentuknya di kabel. `None` = amplop tak berbentuk (dua-duanya
-    /// kosong, atau base64 rusak).
+    /// Ciphertext in whichever wire form; `None` when both are empty or the base64 is malformed.
     pub(crate) fn ciphertext_bytes(&self) -> Option<Vec<u8>> {
         match &self.c64 {
             Some(s) => b64_decode(s),
@@ -112,7 +89,7 @@ impl MailboxWire {
         }
     }
 
-    /// Pilih bentuk kabel sesuai ukuran. Dipanggil SEKALI saat menyusun amplop.
+    /// Picks the wire form by size; call once when building the envelope.
     fn set_ciphertext(&mut self, bytes: Vec<u8>) {
         if bytes.len() > CIPHERTEXT_B64_THRESHOLD {
             self.c64 = Some(b64_encode(&bytes));
@@ -124,8 +101,7 @@ impl MailboxWire {
     }
 }
 
-/// Plaintext (DI DALAM ciphertext) — `app`/`msg_type`/`id`/`payload` opaque bagi kernel;
-/// proxy relay pun tak tahu app apa yang lewat.
+/// Plaintext inside the ciphertext; opaque to the kernel and to relay proxies.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct MailboxPlaintext {
     app: String,
@@ -134,15 +110,14 @@ struct MailboxPlaintext {
     payload: String,
 }
 
-/// Tanda tangan menutup ciphertext MENTAH, bukan bentuk kabelnya — jadi ia identik untuk
-/// bentuk lama maupun base64, dan mengubah pembungkusnya tak pernah bisa memalsukan apa pun.
+/// The signature covers the raw ciphertext, so it is identical for both wire forms.
 fn signing_bytes(w: &MailboxWire, ciphertext: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(ciphertext.len() + w.nonce.len() + 128);
     v.extend_from_slice(w.recipient.as_bytes());
     v.push(0);
     v.extend_from_slice(w.msg_id.as_bytes());
     v.push(0);
-    // enc_pubkey pengirim ikut ditandatangani → tak bisa ditukar MITM di kabel.
+    // Sender enc_pubkey is signed so a MITM cannot swap it.
     v.extend_from_slice(w.sender_enc_pubkey.as_bytes());
     v.push(0);
     v.extend_from_slice(ciphertext);
@@ -152,8 +127,7 @@ fn signing_bytes(w: &MailboxWire, ciphertext: &[u8]) -> Vec<u8> {
     v
 }
 
-/// `Some(ciphertext)` kalau tanda tangannya sah. Mengembalikan byte-nya sekalian supaya
-/// pemanggil tak perlu men-decode base64 dua kali.
+/// `Some(ciphertext)` when the signature is valid, so callers need not decode base64 twice.
 fn verify_signature(w: &MailboxWire) -> Option<Vec<u8>> {
     let bytes = w.ciphertext_bytes()?;
     verify_ed25519(&w.sender, &w.signature, &signing_bytes(w, &bytes)).then_some(bytes)
@@ -166,19 +140,17 @@ fn accept_ok() -> Vec<u8> {
     serde_json::to_vec(&json!({ "ok": true })).unwrap_or_default()
 }
 
-// --- dedupe (app,id) FIFO in-memory -----------------------------------------
 
 #[derive(Default)]
 pub(crate) struct SeenSet {
     seen: HashSet<(String, String)>,
     order: VecDeque<(String, String)>,
-    /// Path persist (WS-E-P1.3). None = in-memory murni (dipakai test). Dipersist supaya
-    /// dedupe (app,id) TAK reset saat daemon restart → pesan lama tak bisa di-replay.
+    /// Persist path; `None` = in-memory only (tests). Persisted so dedupe survives restarts.
     path: Option<PathBuf>,
 }
 
 impl SeenSet {
-    /// Muat dari disk (kalau ada) + set path persist. FIFO cap tetap `MAX_SEEN_ENTRIES`.
+    /// Loads from disk if present and sets the persist path.
     pub(crate) fn load_or_create(path: PathBuf) -> Self {
         let mut s = SeenSet {
             path: Some(path.clone()),
@@ -219,14 +191,12 @@ impl SeenSet {
         true
     }
 
-    /// Baca tanpa menandai — dipakai `handle_final_delivery` supaya penandaan bisa ditunda
-    /// sampai byte-nya benar-benar mendarat di disk.
+    /// Reads without marking, so `handle_final_delivery` can defer marking until the bytes are on disk.
     fn contains(&self, app: &str, id: &str) -> bool {
         self.seen.contains(&(app.to_string(), id.to_string()))
     }
 }
 
-// --- store-and-forward (LOCAL-ONLY outbox) ----------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct MailboxEntry {
@@ -241,7 +211,7 @@ pub(crate) struct MailboxOutboxStore {
 
 impl MailboxOutboxStore {
     pub(crate) fn new(dir: PathBuf) -> Result<Self> {
-        std::fs::create_dir_all(&dir).with_context(|| format!("buat dir mailbox {dir:?}"))?;
+        std::fs::create_dir_all(&dir).with_context(|| format!("create mailbox dir {dir:?}"))?;
         Ok(Self { dir })
     }
 
@@ -261,8 +231,8 @@ impl MailboxOutboxStore {
     }
 
     fn insert(&self, env: &MailboxEntry) -> Result<()> {
-        let path = self.path_for(&env.wire.msg_id).context("msg_id tak valid")?;
-        atomic_write(&path, &serde_json::to_vec_pretty(env)?).context("tulis mailbox envelope")?;
+        let path = self.path_for(&env.wire.msg_id).context("invalid msg_id")?;
+        atomic_write(&path, &serde_json::to_vec_pretty(env)?).context("write mailbox envelope")?;
         Ok(())
     }
 
@@ -355,18 +325,12 @@ impl MailboxOutboxStore {
     }
 }
 
-// --- inbox durable sisi PENERIMA --------------------------------------------
 
-/// Titipan yang SUDAH didekripsi & menunggu diambil lapisan aplikasi.
+/// Decrypted messages awaiting pickup by the app layer.
 ///
-/// Ada karena SSE `/events` adalah bus broadcast tanpa ingatan: pesan yang mendarat saat
-/// tak ada pelanggan (jendela boot `boot.rs`, atau `p2p:listen` yang memang proses OS
-/// terpisah dan bisa belum tersambung berdetik-detik) dipancarkan ke NOL pendengar, tapi
-/// `SeenSet` terlanjur menandainya terlihat dan pengirim terlanjur diberi `ok:true` —
-/// pengiriman ulang lalu ditolak sebagai duplikat, dan pesannya hilang bagi aplikasi.
-/// Polanya menyalin custody (`custody.rs`): byte mendarat DURABLE dulu, `emit()` cuma
-/// pemberitahuan. Plaintext yang disimpan, bukan wire — pengurasan tak perlu mengulang
-/// derive+decrypt, dan wire-nya toh cuma amplop transport.
+/// SSE `/events` has no memory, so a message landing with no subscriber would be lost while `SeenSet`
+/// already rejects the resend. Bytes land durably first; `emit()` is only a notification (as in custody).
+/// Stores plaintext so draining need not derive+decrypt again.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct MailboxInboxEntry {
     pub(crate) app: String,
@@ -384,17 +348,14 @@ pub(crate) struct MailboxInboxStore {
 
 impl MailboxInboxStore {
     pub(crate) fn new(dir: PathBuf) -> Result<Self> {
-        std::fs::create_dir_all(&dir).with_context(|| format!("buat dir mailbox inbox {dir:?}"))?;
+        std::fs::create_dir_all(&dir).with_context(|| format!("create mailbox inbox dir {dir:?}"))?;
         Ok(Self { dir })
     }
 
-    /// Nama file = `{16 hex pertama sender}-{sha256(app\0id)}.json`.
+    /// File name = `{first 16 hex of sender}-{sha256(app\0id)}.json`.
     ///
-    /// Bagian hash: `app`/`id` datang dari plaintext pengirim, jadi tak boleh menyentuh path
-    /// apa adanya (`../`, `/`, nama sepanjang 400KB) — hash menutup semuanya sekaligus, dan
-    /// identitas aslinya tetap utuh di dalam JSON. Prefiks pengirim ada supaya kuota
-    /// per-pengirim bisa dihitung dari METADATA saja (`read_dir` + `len()`), tanpa membaca
-    /// dan mem-parse seluruh direktori pada tiap titipan masuk.
+    /// The hash keeps sender-supplied `app`/`id` off the path; the sender prefix lets per-sender quota be
+    /// computed from metadata only.
     fn sender_prefix(sender: &str) -> String {
         let bersih: String = sender
             .chars()
@@ -424,8 +385,7 @@ impl MailboxInboxStore {
         ))
     }
 
-    /// Berkas milik `(app,id)` ini, pengirim mana pun. Ack cuma tahu `(app,id)`, dan itu
-    /// memang kuncinya — prefiks pengirim hanya alat pembukuan kuota.
+    /// Files for this `(app,id)` from any sender; ack only knows `(app,id)`.
     fn find_by_key(&self, app: &str, id: &str) -> Option<PathBuf> {
         let suffix = format!("-{}.json", Self::key_hash(app, id));
         std::fs::read_dir(&self.dir)
@@ -439,16 +399,14 @@ impl MailboxInboxStore {
             })
     }
 
-    /// Titipan pertama yang mendarat MENANG — tulisan berikutnya untuk `(app,id)` sama tidak
-    /// menimpanya. `SeenSet` cuma memuat 4096 entri terakhir, jadi sesudah entri itu
-    /// tergulung keluar, pengirim LAIN bisa mengirim `(app,id)` yang sama; tanpa penjagaan
-    /// ini isi titipan sah yang belum diambil bisa diganti diam-diam.
+    /// First arrival wins: `SeenSet` only holds the last 4096 entries, so without this another sender could
+    /// silently replace an unclaimed message.
     pub(crate) fn insert(&self, entry: &MailboxInboxEntry) -> Result<()> {
         if self.find_by_key(&entry.app, &entry.id).is_some() {
             return Ok(());
         }
         let path = self.path_for(&entry.sender, &entry.app, &entry.id);
-        atomic_write(&path, &serde_json::to_vec_pretty(entry)?).context("tulis mailbox inbox")?;
+        atomic_write(&path, &serde_json::to_vec_pretty(entry)?).context("write mailbox inbox")?;
         Ok(())
     }
 
@@ -457,31 +415,27 @@ impl MailboxInboxStore {
             .is_some_and(|p| std::fs::remove_file(p).is_ok())
     }
 
-    /// Byte terpakai — METADATA saja, dan hanya berkas `.json` (sisa `.tmp` dari `atomic_write`
-    /// yang mati di tengah jalan tidak boleh ikut memakan jatah orang).
+    /// Bytes used, metadata only and `.json` only (stray `.tmp` files must not eat quota).
     fn bytes_used(&self, sender_prefix: Option<&str>) -> u64 {
         std::fs::read_dir(&self.dir)
             .into_iter()
             .flatten()
             .flatten()
             .filter(|e| {
-                let Some(nama) = e.file_name().to_str().map(str::to_string) else {
+                let Some(name) = e.file_name().to_str().map(str::to_string) else {
                     return false;
                 };
-                nama.ends_with(".json") && sender_prefix.is_none_or(|p| nama.starts_with(p))
+                name.ends_with(".json") && sender_prefix.is_none_or(|p| name.starts_with(p))
             })
             .filter_map(|e| e.metadata().ok())
             .map(|m| m.len())
             .sum()
     }
 
-    /// `true` kalau titipan sebesar `ukuran` dari `sender` masih muat.
+    /// `true` if a message of `ukuran` from `sender` still fits.
     ///
-    /// Titipan yang tak muat DITOLAK, bukan menggusur yang lama — kalau ia menggusur, siapa
-    /// pun yang bisa menjangkau kita bisa membuang order/bundle lisensi sah yang belum
-    /// diambil hanya dengan mengirim sampah, dan kehilangannya permanen (dedupe menolak
-    /// kiriman ulang yang sah). Ditolak = pengirim menahan outbox-nya dan mencoba lagi.
-    /// Jatah per-pengirim membatasi seberapa besar bagian inbox yang bisa dikuasai satu peer.
+    /// Rejects instead of evicting: eviction would let anyone drop unclaimed orders by sending junk, and
+    /// the loss would be permanent because dedupe refuses the legitimate resend.
     pub(crate) fn has_room(&self, sender: &str, ukuran: u64) -> bool {
         let prefix = Self::sender_prefix(sender);
         self.bytes_used(None) + ukuran <= max_inbox_disk_bytes()
@@ -500,7 +454,7 @@ impl MailboxInboxStore {
             .collect()
     }
 
-    /// Daftar tertunda, TERTUA DULU — lapisan aplikasi memutar ulang dalam urutan datang.
+    /// Pending list, oldest first, so the app layer replays in arrival order.
     pub(crate) fn list(&self, app: Option<&str>, limit: usize) -> Vec<MailboxInboxEntry> {
         let mut items: Vec<MailboxInboxEntry> = self
             .all()
@@ -512,7 +466,7 @@ impl MailboxInboxStore {
         items
     }
 
-    /// Metadata saja — `GET /mailbox/status` tak perlu mem-parse seluruh direktori.
+    /// Metadata only; `GET /mailbox/status` need not parse the directory.
     pub(crate) fn count(&self) -> usize {
         std::fs::read_dir(&self.dir)
             .into_iter()
@@ -526,8 +480,7 @@ impl MailboxInboxStore {
             .count()
     }
 
-    /// Buang yang kedaluwarsa, plus `.tmp` yatim dari `atomic_write` yang mati di tengah
-    /// jalan (tanpa ini sisa itu duduk di direktori selamanya).
+    /// Drops expired entries and orphaned `.tmp` files left by a dead `atomic_write`.
     pub(crate) fn sweep_expired(&self, now: i64) -> usize {
         let mut n = 0;
         for entry in std::fs::read_dir(&self.dir).into_iter().flatten().flatten() {
@@ -557,7 +510,6 @@ impl MailboxInboxStore {
     }
 }
 
-// --- penerimaan akhir (dua ALPN) — TIDAK PERNAH cabang by app ----------------
 
 async fn handle_final_delivery(node: &Node, wire: MailboxWire) -> Vec<u8> {
     let Some(ciphertext) = verify_signature(&wire) else {
@@ -573,10 +525,8 @@ async fn handle_final_delivery(node: &Node, wire: MailboxWire) -> Vec<u8> {
         return reject("payload tak valid setelah dekripsi");
     };
 
-    // URUTANNYA PENTING: baca dedupe (tanpa menandai) → mendarat durable → baru tandai.
-    // Kalau penandaan dipersist lebih dulu lalu proses mati sebelum berkas inbox ditulis,
-    // sesudah restart pesannya tak ada di mana-mana DAN kiriman ulang pengirim dijawab
-    // "duplikat" — persis kehilangan yang inbox ini dibangun untuk menutup.
+    // ORDER MATTERS: check dedupe (no mark) -> land durably -> then mark. Marking first and dying before
+    // the inbox write would lose the message and answer the resend as a duplicate.
     if node.mailbox_seen.lock().await.contains(&plain.app, &plain.id) {
         return accept_ok(); // duplikat (direct+relay dobel) — drop diam, tetap balas ok.
     }
@@ -591,48 +541,39 @@ async fn handle_final_delivery(node: &Node, wire: MailboxWire) -> Vec<u8> {
         received_at: now,
         expires_at: now + (wire.ttl_secs.min(MAX_TTL_SECS) as i64) * 1000,
     };
-    // Ditolak, BUKAN menggusur yang lama: kalau inbox penuh menggusur, siapa pun yang bisa
-    // menjangkau kita bisa membuang titipan sah yang belum diambil hanya dengan mengirim
-    // sampah — dan kehilangannya permanen, karena dedupe menolak kiriman ulang yang sah.
+    // Reject rather than evict: see `has_room`.
     let ukuran = (plain.payload.len() + plain.app.len() + plain.id.len() + 256) as u64;
     if !node.mailbox_inbox.has_room(&wire.sender, ukuran) {
-        warn!(app = %plain.app, sender = %wire.sender, "mailbox: inbox penuh, titipan ditolak (pengirim akan coba lagi)");
+        warn!(app = %plain.app, sender = %wire.sender, "mailbox: inbox full, message rejected (sender will retry)");
         return reject("inbox penerima penuh");
     }
     if let Err(e) = node.mailbox_inbox.insert(&entry) {
-        // Gagal mendarat = jangan mengaku sukses. `SeenSet` belum ditandai, jadi kiriman
-        // ulang pengirim punya jalan masuk tanpa perlu melonggarkan dedupe.
-        warn!(app = %plain.app, id = %plain.id, error = %e, "mailbox: gagal simpan inbox, titipan ditolak");
+        // A failed landing must not report success; `SeenSet` is unmarked so the resend can get in.
+        warn!(app = %plain.app, id = %plain.id, error = %e, "mailbox: failed to store inbox entry, message rejected");
         return reject("gagal simpan titipan di penerima");
     }
-    // Baru sekarang sah menandai: byte-nya sudah ada di disk.
+    // Safe to mark now: the bytes are on disk.
     if !node
         .mailbox_seen
         .lock()
         .await
         .insert_if_new(&plain.app, &plain.id)
     {
-        // Koneksi lain (direct vs relay) menang balapan di jendela antara `contains` dan
-        // sini. Berkasnya satu — `insert` tak menimpa — jadi cukup diam-diam ok, tanpa emit
-        // kedua.
+        // The other connection (direct vs relay) won the race; the file is single (`insert` does not overwrite), so ok without a second emit.
         return accept_ok();
     }
 
-    // `sender` ikut dipancarkan karena ia BUKTI, bukan klaim: `verify_signature` di atas
-    // memverifikasi tanda tangan TERHADAP `wire.sender` sebagai public key, dan jalur
-    // proxy menolak `from != wire.sender`. Tanpa field ini konsumen yang perlu tahu
-    // siapa pengirimnya hanya punya nilai yang ditulis pengirim sendiri di dalam
-    // payload — bisa diisi apa saja oleh kontak dikenal mana pun. Tetap domain-blind:
-    // kernel tak tahu siapa memakainya untuk apa.
+    // `sender` is emitted as proof, not a claim: the signature was verified against `wire.sender` and the
+    // proxy path rejects `from != wire.sender`. Otherwise consumers would only have a self-declared value.
     emit(
         &node.events,
         json!({ "type": "mailbox", "app": plain.app, "msg_type": plain.msg_type, "id": plain.id, "payload": plain.payload, "sender": wire.sender }),
     );
-    info!(app = %plain.app, id = %plain.id, "mailbox: diterima & diteruskan ke plugin");
+    info!(app = %plain.app, id = %plain.id, "mailbox: received and forwarded to plugin");
     accept_ok()
 }
 
-/// Sisi PROXY relay — sender wajib kontak dikenal proxy (gerbang trust generik).
+/// Relay proxy side: sender must be a contact known to the proxy.
 async fn handle_proxy_store(node: &Node, wire: MailboxWire, from: &str) -> Vec<u8> {
     if from != wire.sender {
         return reject("identitas koneksi tak cocok sender");
@@ -665,7 +606,7 @@ async fn handle_proxy_store(node: &Node, wire: MailboxWire, from: &str) -> Vec<u
         return reject(&format!("gagal simpan titipan: {e}"));
     }
     node.mailbox_outbox.evict_lru_until_under(MAX_TOTAL_DISK_BYTES);
-    info!(msg_id, sender, recipient, "mailbox: titipan diterima (proxy)");
+    info!(msg_id, sender, recipient, "mailbox: message accepted (proxy)");
     accept_ok()
 }
 
@@ -708,7 +649,7 @@ impl std::fmt::Debug for MailboxRelayProto {
 impl iroh::protocol::ProtocolHandler for MailboxRelayProto {
     async fn accept(&self, conn: iroh::endpoint::Connection) -> Result<(), iroh::protocol::AcceptError> {
         let from = conn.remote_id().to_string();
-        // Bukti hidup inbound (kanal QUIC terautentikasi) — lihat liveness.rs.
+        // Inbound liveness proof (authenticated QUIC channel); see liveness.rs.
         crate::liveness::mark_alive(&self.node, &from).await;
         while let Ok((mut send, mut recv)) = conn.accept_bi().await {
             let raw = match recv.read_to_end(MAX_MAILBOX_ENVELOPE).await {
@@ -730,7 +671,6 @@ impl iroh::protocol::ProtocolHandler for MailboxRelayProto {
     }
 }
 
-// --- kirim ------------------------------------------------------------------
 
 async fn send_envelope_await_ok(
     endpoint: &iroh::Endpoint,
@@ -793,13 +733,12 @@ async fn store_via_swarm(node: &Node, wire: &MailboxWire) {
         }
     }
     if stored == 0 {
-        warn!(msg_id = %wire.msg_id, "mailbox: tak ada proxy berhasil (semua offline/tolak)");
+        warn!(msg_id = %wire.msg_id, "mailbox: no proxy succeeded (all offline or rejected)");
     }
 }
 
-/// Siapkan titipan 1:1 dan SIMPAN ke outbox sebelum satu byte pun dikirim. Mengembalikan
-/// entri yang sudah durable; pengantarannya urusan `deliver_mailbox`.
-async fn siapkan_titipan(
+/// Prepares a 1:1 message and saves it to the outbox before any byte is sent; delivery is `deliver_mailbox`'s job.
+async fn prepare_message(
     node: &Node,
     recipient: &str,
     app: &str,
@@ -809,10 +748,10 @@ async fn siapkan_titipan(
 ) -> Result<MailboxEntry, String> {
     let recipient_enc_pubkey = node.contacts.lock().await.enc_pubkey_of(recipient);
     let Some(recipient_enc_pubkey) = recipient_enc_pubkey else {
-        return Err("recipient belum dikenal (belum sync sbg kontak / tanpa enc_pubkey)".into());
+        return Err("recipient unknown (not synced as a contact / no enc_pubkey)".into());
     };
     let Some(shared) = derive_shared_key(&node.enc_secret, &recipient_enc_pubkey) else {
-        return Err("recipient enc_pubkey tak valid".into());
+        return Err("invalid recipient enc_pubkey".into());
     };
 
     let plain = MailboxPlaintext {
@@ -824,8 +763,7 @@ async fn siapkan_titipan(
     let plain_bytes = serde_json::to_vec(&plain).map_err(|e| format!("serialize payload: {e}"))?;
     let (ciphertext, nonce) = encrypt(&shared, &plain_bytes);
 
-    // `app` WAJIB di msg_id — dedupe granularitas (app,id); tanpa app dua app beda dgn
-    // id sama saling menimpa file outbox.
+    // `app` must be in msg_id: dedupe is per (app,id); without it two apps with the same id overwrite each other's outbox file.
     let msg_id = format!("{}:{}:{}", node.self_id, app, id);
     let mut wire = MailboxWire {
         recipient: recipient.to_string(),
@@ -838,8 +776,7 @@ async fn siapkan_titipan(
         signature: String::new(),
         ttl_secs: MAX_TTL_SECS,
     };
-    // Bentuk kabelnya dipilih di sini (array apa adanya vs base64), tapi yang ditandatangani
-    // selalu byte MENTAH — jadi tanda tangannya identik untuk kedua bentuk.
+    // The wire form is chosen here, but the signature always covers the raw bytes.
     let sig = node
         .endpoint
         .secret_key()
@@ -847,18 +784,10 @@ async fn siapkan_titipan(
     wire.signature = to_hex(&sig.to_bytes());
     wire.set_ciphertext(ciphertext);
 
-    // DURABEL DULU, BARU CEPAT. Urutan ini bukan detail kosmetik: kalau outbox baru
-    // ditulis SESUDAH dial langsung menyerah (DIRECT_DIAL_TIMEOUT, 4 detik), sementara
-    // `POST /mailbox/send` sudah menjawab `{"ok":true}` sejak detik nol, selama empat detik
-    // itu pesannya tak ada di mana pun kecuali RAM — dan pengirim yang menutup app di dalam
-    // jendela itu kehilangan pesannya tanpa satu pun tanda: tak ada galat, tak ada centang
-    // yang berubah, dan kehilangannya PERMANEN (SIGKILL sesudah send → outbox count=0
-    // sesudah boot, pesan tak pernah mendarat).
-    //
-    // Ongkosnya jujur: kini SETIAP kiriman 1:1 menulis satu berkas ke disk, termasuk yang
-    // akan sukses seketika (lalu berkas itu dihapus lagi). Itu ditukar dengan sifat yang tak
-    // bisa didapat dengan cara lain — begitu pemanggil diberi tahu "diterima", kiriman itu
-    // sudah ada di disk.
+    // DURABLE FIRST, THEN FAST: if the outbox were written after the direct dial gave up (4 s) while
+    // `POST /mailbox/send` already answered ok, the message would exist only in RAM and a sender closing
+    // the app in that window would lose it with no sign. Cost: every 1:1 send writes one file, even those
+    // that succeed at once.
     let ttl = wire.ttl_secs.min(MAX_TTL_SECS);
     let now = now_ms();
     let entry = MailboxEntry {
@@ -868,36 +797,33 @@ async fn siapkan_titipan(
     };
     node.mailbox_outbox
         .insert(&entry)
-        .map_err(|e| format!("gagal simpan outbox lokal: {e}"))?;
+        .map_err(|e| format!("failed to save local outbox: {e}"))?;
     Ok(entry)
 }
 
-/// Antar titipan yang SUDAH durable di outbox: coba dial langsung dulu, kalau gagal titipkan
-/// ke swarm. Dipanggil di background — kegagalan di sini tak menghilangkan apa pun, karena
-/// entri-nya masih di outbox dan tick maintenance akan mencoba lagi.
+/// Delivers an already-durable outbox message: direct dial first, else deposit to swarm. Runs in the
+/// background; failure loses nothing because the maintenance tick retries.
 async fn deliver_mailbox(node: &Node, entry: MailboxEntry, app: &str, id: &str) {
     let wire = entry.wire;
     let Ok(payload_bytes) = serde_json::to_vec(&wire) else {
-        warn!(id, "mailbox: gagal serialisasi wire saat mengantar");
+        warn!(id, "mailbox: failed to serialize wire while delivering");
         return;
     };
 
     if let Ok(peer) = wire.recipient.parse::<EndpointId>() {
         if send_envelope_await_ok(&node.endpoint, peer, MAILBOX_ALPN, &payload_bytes, Some(DIRECT_DIAL_TIMEOUT)).await {
-            info!(id, recipient = %wire.recipient, "mailbox: terkirim langsung");
-            // Baru boleh dihapus SESUDAH lawan mengaku menerima (`await_ok`), bukan sesudah
-            // byte-nya ditulis ke kabel.
+            info!(id, recipient = %wire.recipient, "mailbox: delivered directly");
+            // Delete only after the peer acknowledged (`await_ok`), not after the bytes were written.
             node.mailbox_outbox.remove(&wire.msg_id);
             emit(&node.events, json!({ "type": "delivered", "topic": format!("mailbox:{app}:{id}") }));
             return;
         }
     }
 
-    // Dial gagal/timeout — entri tetap di outbox utk retry, plus dititipkan ke swarm.
+    // Dial failed/timed out: entry stays in the outbox for retry and is also deposited to swarm.
     store_via_swarm(node, &wire).await;
 }
 
-// --- HTTP -------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub(crate) struct MailboxSendReq {
@@ -909,8 +835,7 @@ pub(crate) struct MailboxSendReq {
     payload: String,
 }
 
-/// `POST /mailbox/send` — titipan disimpan durable DULU (ditunggu), pengantarannya
-/// baru di-spawn. `persisted` di jawaban membedakan "sudah di disk" dari "cuma diterima".
+/// `POST /mailbox/send`: saves durably first (awaited), then spawns delivery. `persisted` distinguishes "on disk" from "just accepted".
 pub(crate) async fn mailbox_send(
     State(node): State<Node>,
     Json(req): Json<MailboxSendReq>,
@@ -919,23 +844,17 @@ pub(crate) async fn mailbox_send(
         return bad_request("recipient bukan endpoint_id valid");
     }
     if req.app.is_empty() || req.id.is_empty() {
-        return bad_request("app dan id wajib");
+        return bad_request("app and id are required");
     }
     if req.payload.len() > MAX_PAYLOAD_BYTES {
         return bad_request("payload terlalu besar utk mailbox");
     }
-    // Penyimpanan DITUNGGU; pengantarannya yang di-spawn. Kalau seluruhnya di-spawn dan
-    // `ok:true` dijawab sebelum apa pun menyentuh disk, pengirim yang app-nya tertutup dalam
-    // empat detik berikutnya kehilangan pesannya diam-diam.
-    let entry = match siapkan_titipan(&node, &req.recipient, &req.app, &req.msg_type, &req.id, &req.payload).await {
+    // Storage is awaited; delivery is spawned. Spawning everything would lose messages if the app closed within 4 s.
+    let entry = match prepare_message(&node, &req.recipient, &req.app, &req.msg_type, &req.id, &req.payload).await {
         Ok(entry) => entry,
         Err(e) => {
-            // Kontrak jawaban SENGAJA tak diubah jadi 4xx di sini: `mailboxSend()` di Laravel
-            // memakai `->throw()`, jadi menjadikannya galat akan meledak di jalur DMarket/DAgent
-            // yang selama ini menganggapnya no-op. Yang diperbaiki hari ini kehilangan data;
-            // kejujuran jawaban untuk "recipient belum punya enc_pubkey" dicatat terpisah di
-            // plugins/DChat/docs/ sebagai keputusan yang masih terbuka.
-            warn!(app = %req.app, id = %req.id, error = %e, "mailbox: gagal siapkan titipan");
+            // Response contract deliberately not turned into 4xx: Laravel's `mailboxSend()` uses `->throw()`, which would break DMarket/DAgent paths that treat it as a no-op.
+            warn!(app = %req.app, id = %req.id, error = %e, "mailbox: failed to prepare message");
             return Json(json!({ "ok": true, "persisted": false, "warning": e })).into_response();
         }
     };
@@ -952,8 +871,7 @@ pub(crate) async fn mailbox_outbox_status(State(node): State<Node>) -> impl Into
     }))
 }
 
-/// Batas satu tarikan `GET /mailbox/inbox`. Sengaja kecil: pengurasan memutar ulang tiap
-/// entri lewat jalur event Laravel, dan sisanya toh terambil di tarikan berikutnya.
+/// Limit per `GET /mailbox/inbox` pull; small because draining replays each entry through Laravel events.
 const INBOX_LIST_DEFAULT: usize = 100;
 const INBOX_LIST_MAX: usize = 500;
 
@@ -963,8 +881,7 @@ pub(crate) struct InboxQuery {
     limit: Option<usize>,
 }
 
-/// `GET /mailbox/inbox` — titipan yang sudah mendarat tapi belum diakui lapisan aplikasi.
-/// Membaca saja; entri baru hilang sesudah `POST /mailbox/ack`.
+/// `GET /mailbox/inbox`: messages landed but not yet acked; read-only until `POST /mailbox/ack`.
 pub(crate) async fn mailbox_inbox_list(
     State(node): State<Node>,
     axum::extract::Query(q): axum::extract::Query<InboxQuery>,
@@ -986,14 +903,13 @@ pub(crate) struct InboxAckReq {
     app: Option<String>,
     #[serde(default)]
     id: Option<String>,
-    /// Bentuk jamak — satu ronde pengurasan mengakui banyak entri sekaligus.
+    /// Plural form: one drain round acks many entries.
     #[serde(default)]
     items: Vec<InboxAckItem>,
 }
 
-/// `POST /mailbox/ack` — lapisan aplikasi sudah memproses titipan, buang dari inbox.
-/// TIDAK menyentuh `SeenSet`: dedupe `(app,id)` tetap berlaku seumur hidupnya sendiri,
-/// jadi ack bukan pintu belakang untuk memutar ulang pesan lama.
+/// `POST /mailbox/ack`: the app layer processed the message; remove it from the inbox. Does not touch
+/// `SeenSet`, so ack cannot be used to replay old messages.
 pub(crate) async fn mailbox_inbox_ack(
     State(node): State<Node>,
     Json(req): Json<InboxAckReq>,
@@ -1016,7 +932,7 @@ pub(crate) async fn mailbox_inbox_ack(
     Json(json!({ "ok": true, "removed": removed })).into_response()
 }
 
-/// Coba teruskan SATU titipan ke `recipient` (dipanggil task periodic) — sukses → hapus.
+/// Tries to forward ONE message to `recipient` (periodic task); on success it is removed.
 pub(crate) async fn deliver_to_recipient(node: &Node, recipient: &str, wire: &MailboxWire) -> bool {
     let Ok(peer) = recipient.parse::<EndpointId>() else {
         return false;
@@ -1027,10 +943,8 @@ pub(crate) async fn deliver_to_recipient(node: &Node, recipient: &str, wire: &Ma
     let ok = send_envelope_await_ok(&node.endpoint, peer, MAILBOX_RELAY_ALPN, &payload, None).await;
     if ok {
         node.mailbox_outbox.remove(&wire.msg_id);
-        // Emit `delivered` HANYA kalau ini outbox milik kita sendiri (pengirim asli) —
-        // supaya status pesan yang tadinya "queued" naik jadi terkirim saat retry berhasil.
-        // Di node PROXY (`wire.sender != self`) titipan orang lain: jangan emit (bukan
-        // pesan kita; DChat lokal tak menunggu topic itu). msg_id = `{sender}:{app}:{id}`.
+        // Emit `delivered` only for our own outbox (original sender), so a queued message flips to delivered
+        // on retry success. On a proxy (`wire.sender != self`) it is someone else's message; do not emit.
         if wire.sender == node.self_id {
             let mut parts = wire.msg_id.splitn(3, ':');
             let (_, app, id) = (parts.next(), parts.next(), parts.next());
@@ -1058,12 +972,12 @@ mod tests {
     fn dedupe_rejects_duplicate_app_id() {
         let mut seen = SeenSet::default();
         assert!(seen.insert_if_new("dmarket", "order-1"));
-        assert!(!seen.insert_if_new("dmarket", "order-1"), "app+id sama = duplikat");
-        assert!(seen.insert_if_new("dwallet", "order-1"), "app beda bukan duplikat");
+        assert!(!seen.insert_if_new("dmarket", "order-1"), "same app+id is a duplicate");
+        assert!(seen.insert_if_new("dwallet", "order-1"), "different app is not a duplicate");
     }
 
-    /// Rakit amplop lengkap persis seperti `send_mailbox`, dgn payload sepanjang `payload_len`.
-    fn amplop_uji(payload_len: usize) -> (MailboxWire, StaticSecret) {
+    /// Builds a full envelope exactly like `send_mailbox`, with a payload of `payload_len`.
+    fn envelope_fixture(payload_len: usize) -> (MailboxWire, StaticSecret) {
         use rand_core::OsRng;
         let sender_enc = StaticSecret::random_from_rng(OsRng);
         let recipient_enc = StaticSecret::random_from_rng(OsRng);
@@ -1096,9 +1010,9 @@ mod tests {
 
     #[test]
     fn envelope_encrypt_sign_roundtrip_and_tamper() {
-        let (mut wire, recipient_enc) = amplop_uji(13);
-        assert!(wire.c64.is_none(), "muatan kecil tetap memakai wire lama");
-        assert!(verify_signature(&wire).is_some(), "sig valid harus lolos");
+        let (mut wire, recipient_enc) = envelope_fixture(13);
+        assert!(wire.c64.is_none(), "small payloads keep the old wire");
+        assert!(verify_signature(&wire).is_some(), "valid sig must pass");
 
         let shared_recv = derive_shared_key(&recipient_enc, &wire.sender_enc_pubkey).unwrap();
         let back: MailboxPlaintext = serde_json::from_slice(
@@ -1111,63 +1025,58 @@ mod tests {
         wire.ciphertext[0] ^= 0xff;
         assert!(
             verify_signature(&wire).is_none(),
-            "tamper ciphertext harus patahkan sig"
+            "tampered ciphertext must break sig"
         );
     }
 
-    /// `MAX_PAYLOAD_BYTES` mengiklankan 400 KB, tapi `Vec<u8>` jadi ARRAY
-    /// ANGKA di JSON (~4 byte kabel per byte muatan) sehingga amplopnya menabrak plafon baca
-    /// dan payload di atas ~120 KB tak pernah mendarat — senyap, karena penerima menutup
-    /// koneksi tanpa balasan dan pengirim menyangka dial gagal.
+    /// `MAX_PAYLOAD_BYTES` advertises 400 KB, but `Vec<u8>` becomes a JSON number array (~4x), so the
+    /// envelope hit the read cap and payloads above ~120 KB never landed.
     #[test]
-    fn payload_terbesar_yang_diiklankan_muat_di_kabel() {
-        let (wire, recipient_enc) = amplop_uji(MAX_PAYLOAD_BYTES);
-        assert!(wire.c64.is_some(), "muatan besar wajib pakai bentuk base64");
-        assert!(wire.ciphertext.is_empty(), "jangan kirim dua-duanya");
+    fn largest_advertised_payload_fits_on_wire() {
+        let (wire, recipient_enc) = envelope_fixture(MAX_PAYLOAD_BYTES);
+        assert!(wire.c64.is_some(), "large payloads must use base64 form");
+        assert!(wire.ciphertext.is_empty(), "must not send both forms");
 
-        let amplop = serde_json::to_vec(&wire).unwrap();
+        let envelope = serde_json::to_vec(&wire).unwrap();
         assert!(
-            amplop.len() <= MAX_MAILBOX_ENVELOPE,
-            "amplop {} byte melewati plafon baca {} byte — payload terbesar yang diiklankan \
-             tak akan pernah mendarat",
-            amplop.len(),
+            envelope.len() <= MAX_MAILBOX_ENVELOPE,
+            "envelope of {} bytes exceeds the read cap of {} bytes; the largest advertised \
+             payload would never land",
+            envelope.len(),
             MAX_MAILBOX_ENVELOPE
         );
 
-        // Dan ia benar-benar bisa dibaca ulang di sisi penerima, apa adanya.
-        let masuk: MailboxWire = serde_json::from_slice(&amplop).unwrap();
-        let ciphertext = verify_signature(&masuk).expect("sig valid melintasi bentuk base64");
-        let shared_recv = derive_shared_key(&recipient_enc, &masuk.sender_enc_pubkey).unwrap();
+        // And it can be read back on the receiver side unchanged.
+        let incoming: MailboxWire = serde_json::from_slice(&envelope).unwrap();
+        let ciphertext = verify_signature(&incoming).expect("valid sig across base64 form");
+        let shared_recv = derive_shared_key(&recipient_enc, &incoming.sender_enc_pubkey).unwrap();
         let back: MailboxPlaintext =
-            serde_json::from_slice(&decrypt(&shared_recv, &ciphertext, &masuk.nonce).unwrap())
+            serde_json::from_slice(&decrypt(&shared_recv, &ciphertext, &incoming.nonce).unwrap())
                 .unwrap();
         assert_eq!(back.payload.len(), MAX_PAYLOAD_BYTES);
     }
 
-    /// Bentuk lama harus tetap dipakai untuk muatan biasa — kalau tidak, SEMUA pesan (termasuk
-    /// chat sehari-hari) berhenti bisa dibaca peer versi lama, dan itu regresi yang jauh lebih
-    /// besar daripada cacat yang sedang diperbaiki.
+    /// The old form must stay for ordinary payloads, or every message becomes unreadable to old peers.
     #[test]
-    fn muatan_biasa_tetap_berbentuk_wire_lama() {
+    fn ordinary_payload_keeps_old_wire_form() {
         for n in [0usize, 1024, CIPHERTEXT_B64_THRESHOLD - 4096] {
-            let (wire, _) = amplop_uji(n);
+            let (wire, _) = envelope_fixture(n);
             let json = serde_json::to_string(&wire).unwrap();
-            assert!(wire.c64.is_none(), "payload {n} byte tak boleh pindah bentuk");
-            assert!(!json.contains("\"c64\""), "field baru tak boleh muncul di kabel");
+            assert!(wire.c64.is_none(), "payload of {n} bytes must not change form");
+            assert!(!json.contains("\"c64\""), "new field must not appear on the wire");
         }
     }
 
-    /// Peer lama yang menerima bentuk base64 membaca `ciphertext` kosong. Yang penting: ia
-    /// menolaknya dgn BERSIH (tanda tangan tak sah), bukan memprosesnya separuh jalan.
+    /// An old peer reads `ciphertext` as empty and must reject it cleanly (bad signature).
     #[test]
-    fn amplop_tanpa_ciphertext_ditolak_bersih() {
-        let (wire, _) = amplop_uji(MAX_PAYLOAD_BYTES);
-        let mut lama = wire.clone();
-        lama.c64 = None; // persis yang dilihat peer versi lama
-        assert!(lama.ciphertext_bytes().is_none());
-        assert!(verify_signature(&lama).is_none());
+    fn envelope_without_ciphertext_rejected_cleanly() {
+        let (wire, _) = envelope_fixture(MAX_PAYLOAD_BYTES);
+        let mut legacy = wire.clone();
+        legacy.c64 = None; // exactly what an old-version peer sees
+        assert!(legacy.ciphertext_bytes().is_none());
+        assert!(verify_signature(&legacy).is_none());
 
-        // base64 rusak juga ditolak, bukan panik.
+        // Malformed base64 is rejected, not a panic.
         let mut rusak = wire.clone();
         rusak.c64 = Some("bukan base64 !!!".into());
         assert!(verify_signature(&rusak).is_none());
@@ -1213,8 +1122,8 @@ mod tests {
     }
 
     #[test]
-    fn outbox_menerima_msg_id_berisi_titik_dua_dan_backslash() {
-        let dir = tmp_dir("outbox-nama");
+    fn outbox_accepts_msg_id_with_colon_and_backslash() {
+        let dir = tmp_dir("outbox-name");
         std::fs::remove_dir_all(&dir).ok();
         let store = MailboxOutboxStore::new(dir.clone()).unwrap();
         let now = now_ms();
@@ -1235,8 +1144,8 @@ mod tests {
     }
 
     #[test]
-    fn outbox_entri_bernama_lama_tetap_terbaca_dan_terhapus() {
-        let dir = tmp_dir("outbox-lama");
+    fn outbox_legacy_named_entry_still_readable_and_removable() {
+        let dir = tmp_dir("outbox-legacy");
         std::fs::remove_dir_all(&dir).ok();
         let store = MailboxOutboxStore::new(dir.clone()).unwrap();
         let now = now_ms();
@@ -1263,7 +1172,7 @@ mod tests {
     }
 
     #[test]
-    fn inbox_roundtrip_ack_dan_sweep() {
+    fn inbox_roundtrip_ack_and_sweep() {
         let dir = tmp_dir("inbox-roundtrip");
         std::fs::remove_dir_all(&dir).ok();
         let store = MailboxInboxStore::new(dir.clone()).unwrap();
@@ -1273,17 +1182,17 @@ mod tests {
         store.insert(&inbox_entry("dmarket", "order-2", now + 10)).unwrap();
         store.insert(&inbox_entry("dchat", "msg-1", now + 20)).unwrap();
 
-        // Tertua dulu — pengurasan memutar ulang dalam urutan datang.
+        // Oldest first: draining replays in arrival order.
         let all = store.list(None, 100);
         assert_eq!(all.len(), 3);
         assert_eq!(all[0].id, "order-1");
         assert_eq!(all[2].id, "msg-1");
 
         assert_eq!(store.list(Some("dmarket"), 100).len(), 2, "filter app");
-        assert_eq!(store.list(None, 2).len(), 2, "limit dihormati");
+        assert_eq!(store.list(None, 2).len(), 2, "limit is honored");
 
-        assert!(store.remove("dmarket", "order-1"), "ack menghapus entri");
-        assert!(!store.remove("dmarket", "order-1"), "ack kedua tak menemukan apa pun");
+        assert!(store.remove("dmarket", "order-1"), "ack removes the entry");
+        assert!(!store.remove("dmarket", "order-1"), "second ack finds nothing");
         assert_eq!(store.count(), 2);
 
         assert_eq!(store.sweep_expired(now + 120_000), 2);
@@ -1292,61 +1201,57 @@ mod tests {
     }
 
     #[test]
-    fn inbox_menimpa_bukan_menggandakan_app_id_sama() {
+    fn inbox_same_app_id_overwrites_not_duplicates() {
         let dir = tmp_dir("inbox-dup");
         std::fs::remove_dir_all(&dir).ok();
         let store = MailboxInboxStore::new(dir.clone()).unwrap();
         let now = now_ms();
         store.insert(&inbox_entry("dmarket", "order-1", now)).unwrap();
         store.insert(&inbox_entry("dmarket", "order-1", now + 5)).unwrap();
-        assert_eq!(store.count(), 1, "(app,id) sama = satu berkas");
+        assert_eq!(store.count(), 1, "same (app,id) = one file");
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn inbox_app_dan_id_jahat_tak_keluar_dari_dir() {
+    fn inbox_hostile_app_and_id_stay_inside_dir() {
         let dir = tmp_dir("inbox-traversal");
         std::fs::remove_dir_all(&dir).ok();
         let store = MailboxInboxStore::new(dir.clone()).unwrap();
-        // `app`/`id` datang dari plaintext pengirim — tak boleh menyentuh path apa adanya.
+        // `app`/`id` come from the sender's plaintext and must not touch the path as-is.
         store
             .insert(&inbox_entry("../../etc", "../../../passwd", now_ms()))
             .unwrap();
-        let berkas: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
-        assert_eq!(berkas.len(), 1, "tetap satu berkas DI DALAM dir inbox");
-        let nama = berkas[0].file_name().into_string().unwrap();
-        assert!(!nama.contains(".."), "nama berkas tak membawa traversal: {nama}");
-        // Identitas aslinya tetap utuh di dalam JSON, jadi ack tetap bisa menemukannya.
+        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().collect();
+        assert_eq!(files.len(), 1, "still one file INSIDE the inbox dir");
+        let name = files[0].file_name().into_string().unwrap();
+        assert!(!name.contains(".."), "file name carries no traversal: {name}");
+        // The real identity stays intact inside the JSON, so ack can still find it.
         assert_eq!(store.list(None, 10)[0].id, "../../../passwd");
         assert!(store.remove("../../etc", "../../../passwd"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn seen_contains_membaca_tanpa_menandai() {
-        // `handle_final_delivery` memakai ini supaya penandaan bisa DITUNDA sampai byte-nya
-        // mendarat di disk — kalau ia menandai lebih dulu lalu proses mati, pesannya hilang
-        // permanen (retry ditolak sbg duplikat).
+    fn seen_contains_reads_without_marking() {
+        // `handle_final_delivery` uses this to defer marking until the bytes are on disk.
         let mut seen = SeenSet::default();
         assert!(!seen.contains("dmarket", "order-1"));
-        assert!(!seen.contains("dmarket", "order-1"), "membaca tak boleh menandai");
+        assert!(!seen.contains("dmarket", "order-1"), "reading must not mark");
         assert!(seen.insert_if_new("dmarket", "order-1"));
         assert!(seen.contains("dmarket", "order-1"));
     }
 
     #[test]
-    fn inbox_titipan_pertama_menang_tak_ditimpa_pengirim_lain() {
-        // `SeenSet` cuma memuat 4096 entri; sesudah entri tergulung keluar, pengirim LAIN
-        // bisa mengirim (app,id) yang sama. Isi titipan sah yang belum diambil tak boleh
-        // diganti diam-diam.
-        let dir = tmp_dir("inbox-tak-ditimpa");
+    fn inbox_first_arrival_wins_not_overwritten_by_other_sender() {
+        // `SeenSet` holds only 4096 entries; an unclaimed message must not be silently replaced by another sender.
+        let dir = tmp_dir("inbox-no-overwrite");
         std::fs::remove_dir_all(&dir).ok();
         let store = MailboxInboxStore::new(dir.clone()).unwrap();
         let now = now_ms();
-        let mut asli = inbox_entry("dmarket", "order-1", now);
-        asli.sender = "a".repeat(64);
-        asli.payload = "asli".into();
-        store.insert(&asli).unwrap();
+        let mut original = inbox_entry("dmarket", "order-1", now);
+        original.sender = "a".repeat(64);
+        original.payload = "original".into();
+        store.insert(&original).unwrap();
 
         let mut penyusup = inbox_entry("dmarket", "order-1", now + 5);
         penyusup.sender = "b".repeat(64);
@@ -1354,55 +1259,54 @@ mod tests {
         store.insert(&penyusup).unwrap();
 
         let items = store.list(None, 10);
-        assert_eq!(items.len(), 1, "tetap satu entri");
-        assert_eq!(items[0].payload, "asli", "yang pertama mendarat menang");
-        // Ack hanya tahu (app,id) — prefiks pengirim tak boleh membuatnya tak terjangkau.
+        assert_eq!(items.len(), 1, "still one entry");
+        assert_eq!(items[0].payload, "original", "first arrival wins");
+        // Ack only knows (app,id); the sender prefix must not make it unreachable.
         assert!(store.remove("dmarket", "order-1"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn inbox_jatah_per_pengirim_membatasi_satu_peer() {
-        let dir = tmp_dir("inbox-kuota");
+    fn inbox_per_sender_share_limits_one_peer() {
+        let dir = tmp_dir("inbox-quota");
         std::fs::remove_dir_all(&dir).ok();
         let store = MailboxInboxStore::new(dir.clone()).unwrap();
-        let pengirim = "c".repeat(64);
-        let lain = "d".repeat(64);
+        let sender_hex = "c".repeat(64);
+        let other = "d".repeat(64);
 
-        assert!(store.has_room(&pengirim, 1024), "inbox kosong = muat");
+        assert!(store.has_room(&sender_hex, 1024), "empty inbox = fits");
         assert!(
-            !store.has_room(&pengirim, DEFAULT_MAX_INBOX_PER_SENDER_BYTES + 1),
-            "satu titipan di atas jatah per-pengirim ditolak walau plafon global masih lega"
+            !store.has_room(&sender_hex, DEFAULT_MAX_INBOX_PER_SENDER_BYTES + 1),
+            "a message over the per-sender share is rejected even with global room left"
         );
 
-        // Isi jatah satu pengirim sampai penuh, lalu buktikan pengirim LAIN tetap kebagian —
-        // itu inti jatah per-pengirim: peer jahat tak bisa menutup pintu untuk orang lain.
+        // Fill one sender's share, then prove another sender still fits: a malicious peer cannot lock out others.
         let mut n = 0;
-        while store.has_room(&pengirim, 300_000) && n < 40 {
+        while store.has_room(&sender_hex, 300_000) && n < 40 {
             let mut e = inbox_entry("dmarket", &format!("id-{n}"), now_ms() + n as i64);
-            e.sender = pengirim.clone();
+            e.sender = sender_hex.clone();
             e.payload = "x".repeat(300_000);
             store.insert(&e).unwrap();
             n += 1;
         }
-        assert!(n > 0 && n < 40, "jatah per-pengirim harus mengikat (n={n})");
-        assert!(!store.has_room(&pengirim, 300_000), "pengirim itu sudah penuh");
-        assert!(store.has_room(&lain, 300_000), "pengirim lain tetap kebagian");
+        assert!(n > 0 && n < 40, "per-sender quota must bind (n={n})");
+        assert!(!store.has_room(&sender_hex, 300_000), "that sender is already full");
+        assert!(store.has_room(&other, 300_000), "other senders still fit");
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
-    fn inbox_menyapu_tmp_yatim() {
+    fn inbox_sweeps_orphan_tmp() {
         let dir = tmp_dir("inbox-tmp");
         std::fs::remove_dir_all(&dir).ok();
         let store = MailboxInboxStore::new(dir.clone()).unwrap();
         let tmp = dir.join("sisa.tmp");
         std::fs::write(&tmp, b"x").unwrap();
-        // Baru dibuat = belum yatim (bisa jadi tulisan yang sedang berjalan).
+        // Freshly created = not orphaned (may be an in-flight write).
         store.sweep_expired(now_ms());
-        assert!(tmp.exists(), ".tmp segar tak boleh disentuh");
-        // Dan ia tak ikut menghitung jatah siapa pun.
-        assert_eq!(store.count(), 0, "hitungan hanya .json");
+        assert!(tmp.exists(), "fresh .tmp must not be touched");
+        // And it does not count toward anyone's quota.
+        assert_eq!(store.count(), 0, "count covers .json only");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

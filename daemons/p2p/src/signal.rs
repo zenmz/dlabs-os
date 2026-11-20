@@ -1,6 +1,5 @@
-//! Signaling WebRTC opaque — relay SDP/ICE mentah antar-peer lewat `SIGNAL_ALPN`.
-//! Payload `data` tidak ditafsir kernel (byte media call/screen-share tetap
-//! browser↔browser, daemon cuma tukar sinyal setup).
+//! Opaque WebRTC signaling: relays raw SDP/ICE between peers over `SIGNAL_ALPN`.
+//! The kernel never interprets `data`; media stays browser-to-browser.
 
 use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
 use iroh::EndpointId;
@@ -14,7 +13,7 @@ use crate::util::{bad_request, emit};
 pub(crate) const SIGNAL_ALPN: &[u8] = b"dlabsos/p2p/signal/0";
 const SIGNAL_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Terima sinyal WebRTC dari peer → emit {type:'signal', from, data} ke SSE.
+/// Receives WebRTC signals from peers and emits {type:'signal', from, data} to SSE.
 #[derive(Clone)]
 pub(crate) struct SignalProto {
     pub(crate) node: Node,
@@ -32,10 +31,8 @@ impl iroh::protocol::ProtocolHandler for SignalProto {
         conn: iroh::endpoint::Connection,
     ) -> Result<(), iroh::protocol::AcceptError> {
         let from = conn.remote_id().to_string();
-        // Bukti hidup inbound (kanal QUIC terautentikasi) — lihat liveness.rs.
         crate::liveness::mark_alive(&self.node, &from).await;
-        // Gate anti call-injection (WS-E-P2): cuma terima signaling dari KONTAK dikenal —
-        // orang asing tak boleh inject SDP/ICE (spam call / manipulasi ICE). Pola sama blob.rs.
+        // Strangers must not inject SDP/ICE; accept signaling from known contacts only.
         if !self.node.contacts.lock().await.is_known(&from) {
             return Ok(());
         }
@@ -61,7 +58,7 @@ pub(crate) struct SignalReq {
     data: Value,
 }
 
-/// Relay satu sinyal WebRTC (offer/answer/ICE) ke peer. Best-effort (WebRTC toleran ulang).
+/// Relays one WebRTC signal (offer/answer/ICE) to a peer, best-effort.
 pub(crate) async fn send_signal(
     State(node): State<Node>,
     Json(req): Json<SignalReq>,
@@ -85,7 +82,7 @@ pub(crate) async fn send_signal(
         let payload = serde_json::to_vec(&req.data).unwrap_or_default();
         let _ = send.write_all(&payload).await;
         let _ = send.finish();
-        // Jeda tetap kalah dari latensi jalur relay; tunggu penerima mengakui byte-nya sebelum koneksi drop.
+        // A fixed delay loses to relay latency; wait for the receiver to ack the bytes before the connection drops.
         acked = matches!(
             tokio::time::timeout(SIGNAL_ACK_TIMEOUT, send.stopped()).await,
             Ok(Ok(None))

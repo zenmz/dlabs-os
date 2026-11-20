@@ -1,7 +1,5 @@
-//! Pipa `feed` — shared state append-only content-addressed fork-aware opaque. Kernel
-//! menyimpan event ber-hash (NO-DELETE event valid), mendeteksi fork (`same seq beda
-//! hash`) & MENGEKSPOSnya, tapi TAK PERNAH memilih canonical (itu tugas plugin).
-//! Validasi domain nol di kernel — hanya integritas struktural (hash+sig) + gerbang trust.
+//! `feed` pipe: append-only, content-addressed, fork-aware opaque shared state. The kernel stores hashed
+//! events and exposes forks (same seq, different hash) but never picks a canonical one; only structural checks (hash+sig) and the trust gate.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -32,7 +30,6 @@ const MAX_FEED_DISK_BYTES: u64 = 100 * 1024 * 1024;
 const QUARANTINE_TTL_SECS: i64 = 24 * 3600;
 const MAX_REPROCESS_ROUNDS: usize = 64;
 
-// --- wire -------------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct FeedEvent {
@@ -47,8 +44,7 @@ pub(crate) struct FeedEvent {
     pub(crate) signature: String,
 }
 
-/// Bytes kanonik = app|feed_id|sorted(refs)|seq|payload|sender. Content-address &
-/// signing dua-duanya turunan sini (integritas STRUKTURAL, bukan domain).
+/// Canonical bytes = app|feed_id|sorted(refs)|seq|payload|sender; content address and signing both derive from it.
 fn canonical_bytes(app: &str, feed_id: &str, refs: &[String], seq: u64, payload: &[u8], sender: &str) -> Vec<u8> {
     let mut sorted = refs.to_vec();
     sorted.sort();
@@ -78,11 +74,10 @@ fn compute_event_id(e: &FeedEvent) -> String {
 fn verify_structural(e: &FeedEvent) -> Result<()> {
     anyhow::ensure!(compute_event_id(e) == e.event_id, "event_id != hash(isi)");
     let cb = canonical_bytes(&e.app, &e.feed_id, &e.refs, e.seq, &e.payload, &e.sender);
-    anyhow::ensure!(verify_ed25519(&e.sender, &e.signature, &cb), "signature tak valid");
+    anyhow::ensure!(verify_ed25519(&e.sender, &e.signature, &cb), "invalid signature");
     Ok(())
 }
 
-// --- store content-addressed ------------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct InvItem {
@@ -98,7 +93,7 @@ pub(crate) struct FeedStore {
 
 impl FeedStore {
     pub(crate) fn new(root: PathBuf) -> Result<Self> {
-        std::fs::create_dir_all(&root).with_context(|| format!("buat dir feed {root:?}"))?;
+        std::fs::create_dir_all(&root).with_context(|| format!("create feed dir {root:?}"))?;
         Ok(Self { root })
     }
 
@@ -109,17 +104,14 @@ impl FeedStore {
         Some(self.root.join(feed_id))
     }
 
-    /// Lahirkan direktori feed walau belum ada event sama sekali. Dipanggil saat subscribe:
-    /// direktori inilah jejak persisten yang dipindai `resubscribe_missing_topics` untuk
-    /// memulihkan langganan sesudah daemon restart (registry `node.topics` in-memory).
-    /// Sejajar dgn `doc.rs` yang sengaja menulis `.automerge` kosong demi alasan yang sama.
+    /// Creates the feed directory even with no events; the persistent trace `resubscribe_missing_topics` scans after restart.
     pub(crate) fn ensure_feed(&self, feed_id: &str) {
         if let Some(dir) = self.feed_dir(feed_id) {
             let _ = std::fs::create_dir_all(dir);
         }
     }
 
-    /// Semua feed_id yang punya jejak di disk (nama subdirektori `root`).
+    /// All feed_ids with a trace on disk (subdirectory names under `root`).
     pub(crate) fn list_feeds(&self) -> Vec<String> {
         let Ok(entries) = std::fs::read_dir(&self.root) else {
             return Vec::new();
@@ -150,11 +142,11 @@ impl FeedStore {
     }
 
     fn insert(&self, e: &FeedEvent) -> Result<()> {
-        let path = self.event_path(&e.feed_id, &e.event_id).context("event_id/feed_id tak valid")?;
+        let path = self.event_path(&e.feed_id, &e.event_id).context("invalid event_id/feed_id")?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).ok();
         }
-        crate::util::atomic_write(&path, &serde_json::to_vec(e)?).context("tulis feed event")?;
+        crate::util::atomic_write(&path, &serde_json::to_vec(e)?).context("write feed event")?;
         Ok(())
     }
 
@@ -190,7 +182,7 @@ impl FeedStore {
             .collect()
     }
 
-    /// Heads = event yang tak direferensi event lain (frontier DAG).
+    /// Heads = events not referenced by any other event (DAG frontier).
     pub(crate) fn heads(&self, feed_id: &str) -> Vec<InvItem> {
         let inv = self.inventory(feed_id);
         let referenced: HashSet<&String> = inv.iter().flat_map(|i| i.refs.iter()).collect();
@@ -215,7 +207,7 @@ impl FeedStore {
     }
 
     fn quarantine(&self, e: &FeedEvent) -> Result<()> {
-        let path = self.quarantine_path(&e.feed_id, &e.event_id).context("event_id tak valid")?;
+        let path = self.quarantine_path(&e.feed_id, &e.event_id).context("invalid event_id")?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).ok();
         }
@@ -282,7 +274,6 @@ impl FeedStore {
     }
 }
 
-// --- ingest (satu titik: gossip live, FEED_SYNC, pull) ----------------------
 
 pub(crate) async fn ingest_gossip(node: &Node, feed_id: &str, content: &[u8]) {
     if !subscribed_as(node, feed_id, TopicMode::AppendFeed).await {
@@ -294,7 +285,7 @@ pub(crate) async fn ingest_gossip(node: &Node, feed_id: &str, content: &[u8]) {
     ingest_event(node, feed_id, e).await;
 }
 
-/// Kembali `true` bila event akhirnya masuk store utama (bukan quarantine/ditolak).
+/// `true` if the event ended up in the main store (not quarantined or rejected).
 async fn ingest_event(node: &Node, feed_id: &str, e: FeedEvent) -> bool {
     if e.feed_id != feed_id {
         return false;
@@ -314,13 +305,13 @@ async fn ingest_event(node: &Node, feed_id: &str, e: FeedEvent) -> bool {
     if node.feed_store.count_for_sender(feed_id, &e.sender) >= MAX_EVENTS_PER_SENDER {
         return false;
     }
-    // Backpressure disk (append-only ⇒ TAK evict event valid).
+    // Disk backpressure (append-only, so valid events are never evicted).
     if node.feed_store.total_disk_bytes(feed_id) >= MAX_FEED_DISK_BYTES {
         emit(&node.events, json!({ "type": "feed_full", "feed_id": feed_id }));
         return false;
     }
 
-    // Unknown-parent → quarantine (jangan emit; belum bisa ditempatkan di DAG).
+    // Unknown parent → quarantine; do not emit.
     let missing: Vec<&String> = e.refs.iter().filter(|r| !node.feed_store.has(feed_id, r)).collect();
     if !missing.is_empty() {
         let _ = node.feed_store.quarantine(&e);
@@ -328,7 +319,7 @@ async fn ingest_event(node: &Node, feed_id: &str, e: FeedEvent) -> bool {
     }
 
     if let Err(err) = node.feed_store.insert(&e) {
-        warn!(feed_id, error = %err, "feed: gagal simpan event");
+        warn!(feed_id, error = %err, "feed: failed to store event");
         return false;
     }
     detect_and_emit_fork(node, feed_id, &e).await;
@@ -344,7 +335,7 @@ async fn ingest_event(node: &Node, feed_id: &str, e: FeedEvent) -> bool {
     true
 }
 
-/// Anak yang parent-nya baru saja tiba → coba ingest ulang (worklist iteratif berbatas).
+/// Children whose parent just arrived: retry ingest (bounded iterative worklist).
 async fn reprocess_quarantine(node: &Node, feed_id: &str, _arrived: &str) {
     for _ in 0..MAX_REPROCESS_ROUNDS {
         let mut progressed = false;
@@ -373,7 +364,6 @@ async fn detect_and_emit_fork(node: &Node, feed_id: &str, e: &FeedEvent) {
     }
 }
 
-// --- catch-up FEED_SYNC (inventory-exchange, bukan snapshot merge) -----------
 
 #[derive(Serialize, Deserialize)]
 struct HaveMsg {
@@ -398,27 +388,19 @@ pub(crate) async fn sync_with_peer(node: &Node, feed_id: &str, peer: EndpointId)
     let _ = send.write_all(&head).await;
     let _ = send.finish();
 
-    let raw = recv.read_to_end(MAX_FEED_ENVELOPE).await.context("baca balasan feed-sync")?;
+    let raw = recv.read_to_end(MAX_FEED_ENVELOPE).await.context("read feed-sync reply")?;
     let resp: PushWantMsg = serde_json::from_slice(&raw).context("parse push/want")?;
     for e in resp.push {
         ingest_event(node, feed_id, e).await;
     }
-    // penuhi `want` peer di stream kedua.
+    // Fulfil the peer's `want` on the second stream.
     if !resp.want.is_empty() {
         let push: Vec<FeedEvent> = resp.want.iter().filter_map(|id| node.feed_store.get(feed_id, id)).collect();
         if let Ok((mut s2, mut r2)) = conn.open_bi().await {
             let _ = s2.write_all(&serde_json::to_vec(&PushWantMsg { push, want: vec![] })?).await;
             let _ = s2.finish();
-            // WAJIB menunggu peer selesai membaca. Tanpa ini fungsi ini langsung selesai,
-            // `conn` di-drop, dan koneksi QUIC ditutup SEBELUM peer sempat membaca stream
-            // kedua — jadi `finish()` cuma berarti "aku selesai menulis", bukan "kamu sudah
-            // menerima". Akibatnya dorongan ini gagal senyap, dan kegagalannya nyaris tak
-            // pernah terlihat karena catch-up berikutnya menambal isinya — event feed yang
-            // didorong hanya sampai selama ada `catalog:catch-up` berjalan bersamaan; begitu
-            // hening, event terakhir tak pernah menyeberang.
-            //
-            // Peer versi lama tak mengirim ack — bacanya berakhir kosong/galat, dan itu
-            // ditelan sengaja supaya interop tak putus.
+            // Must wait for the peer to finish reading, otherwise `conn` drops and QUIC closes before the second stream is read, silently losing the push.
+            // Old peers send no ack: the empty/failed read is swallowed on purpose.
             let _ = r2.read_to_end(64).await;
         }
     }
@@ -436,16 +418,13 @@ impl std::fmt::Debug for FeedSyncProto {
 }
 impl iroh::protocol::ProtocolHandler for FeedSyncProto {
     async fn accept(&self, conn: iroh::endpoint::Connection) -> Result<(), iroh::protocol::AcceptError> {
-        // stream 1: terima {feed_id}\n{have}, balas {push, want}.
+        // stream 1: receive {feed_id}\n{have}, reply {push, want}.
         if let Ok((mut send, mut recv)) = conn.accept_bi().await {
             if let Ok(data) = recv.read_to_end(MAX_FEED_ENVELOPE).await {
                 if let Some(nl) = data.iter().position(|b| *b == b'\n') {
                     let feed_id = String::from_utf8_lossy(&data[..nl]).to_string();
                     if subscribed_as(&self.node, &feed_id, TopicMode::AppendFeed).await {
-                        // Peer ini jelas berkepentingan pada feed ini — catat, supaya kelak
-                        // kita punya sasaran dorongan terarah untuk event yang tak muat di
-                        // frame gossip. Penerbit tak punya sumber lain: ia subscribe ke
-                        // feed-nya sendiri dgn `members` kosong.
+                        // Record this peer's interest in the feed, giving a directed push target for events too big for a gossip frame.
                         crate::fabric::remember_topic_members(
                             &self.node,
                             &feed_id,
@@ -465,7 +444,7 @@ impl iroh::protocol::ProtocolHandler for FeedSyncProto {
                             let _ = send.write_all(&serde_json::to_vec(&PushWantMsg { push, want }).unwrap_or_default()).await;
                             let _ = send.finish();
 
-                            // stream 2: terima push utk `want` kita.
+                            // stream 2: receive the push for our `want`.
                             if let Ok((mut send2, mut recv2)) = conn.accept_bi().await {
                                 if let Ok(d2) = recv2.read_to_end(MAX_FEED_ENVELOPE).await {
                                     if let Ok(pm) = serde_json::from_slice::<PushWantMsg>(&d2) {
@@ -474,9 +453,7 @@ impl iroh::protocol::ProtocolHandler for FeedSyncProto {
                                         }
                                     }
                                 }
-                                // Ack: menahan pengirim sampai kita benar-benar selesai
-                                // mencerna. Tanpa ini ia menutup koneksi lebih dulu dan
-                                // dorongannya hilang tanpa jejak (lihat `sync_with_peer`).
+                                // Ack: holds the sender until we finish processing (see `sync_with_peer`).
                                 let _ = send2.write_all(b"ok").await;
                                 let _ = send2.finish();
                             }
@@ -489,7 +466,6 @@ impl iroh::protocol::ProtocolHandler for FeedSyncProto {
     }
 }
 
-// --- HTTP -------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub(crate) struct FeedSubscribeReq {
@@ -500,8 +476,7 @@ pub(crate) struct FeedSubscribeReq {
 
 pub(crate) async fn feed_subscribe(State(node): State<Node>, Json(req): Json<FeedSubscribeReq>) -> impl IntoResponse {
     let bootstrap: Vec<EndpointId> = req.members.iter().filter_map(|m| m.parse().ok()).collect();
-    // Tinggalkan jejak di disk SEBELUM subscribe — langganan yang belum pernah menerima
-    // event pun harus bisa dipulihkan sesudah restart.
+    // Leave a disk trace BEFORE subscribing so even a never-fed subscription survives restart.
     node.feed_store.ensure_feed(&req.feed_id);
     match ensure_subscribed(&node, &req.feed_id, TopicMode::AppendFeed, bootstrap).await {
         Ok(_) => Json(json!({ "ok": true })).into_response(),
@@ -513,22 +488,21 @@ pub(crate) async fn feed_subscribe(State(node): State<Node>, Json(req): Json<Fee
 pub(crate) struct FeedAppendReq {
     feed_id: String,
     app: String,
-    /// base64 bytes opaque.
+    /// base64 opaque bytes.
     payload: String,
     #[serde(default)]
     refs: Vec<String>,
 }
 
-/// `POST /feed/append` — kernel bangun FeedEvent (seq turunan refs/heads), tandatangani,
-/// ingest lokal, broadcast ke gossip. Kembalikan `{event_id, seq}`.
+/// `POST /feed/append` — builds the FeedEvent (seq derived from refs/heads), signs, ingests locally, broadcasts; returns `{event_id, seq}`.
 pub(crate) async fn feed_append(State(node): State<Node>, Json(req): Json<FeedAppendReq>) -> impl IntoResponse {
     let Some(payload) = b64_decode(&req.payload) else {
-        return bad_request("payload bukan base64 valid");
+        return bad_request("payload is not valid base64");
     };
     if payload.len() > MAX_FEED_PAYLOAD {
-        return bad_request("payload terlalu besar");
+        return bad_request("payload too large");
     }
-    // refs default = heads saat ini; seq = max(parent.seq)+1.
+    // refs default to current heads; seq = max(parent.seq)+1.
     let (refs, seq) = {
         let inv = node.feed_store.inventory(&req.feed_id);
         let refs = if req.refs.is_empty() {
@@ -561,9 +535,9 @@ pub(crate) async fn feed_append(State(node): State<Node>, Json(req): Json<FeedAp
     };
 
     if !ingest_event(&node, &req.feed_id, event.clone()).await {
-        return bad_request("event ditolak saat ingest lokal (cek subscribe/kontak/kuota)");
+        return bad_request("event rejected on local ingest (check subscribe/contact/quota)");
     }
-    // broadcast ke gossip topic feed_id.
+    // Broadcast to the feed_id gossip topic.
     let sender_ch = {
         let topics = node.topics.lock().await;
         match topics.get(&req.feed_id) {
@@ -571,28 +545,18 @@ pub(crate) async fn feed_append(State(node): State<Node>, Json(req): Json<FeedAp
             _ => None,
         }
     };
-    // `broadcast: false` = event tersimpan lokal tapi TAK disebarkan (topic tak ter-subscribe).
-    // `true` = disebarkan — lewat gossip kalau muat di frame, lewat ALPN feed-sync kalau tidak.
-    // Yang membedakan kedua jalur itu ada di log, bukan di field ini.
-    // Field ini wajib eksplisit: kalau hilang, kegagalan broadcast dilaporkan `{"ok":true}`
-    // polos meski event tak pernah menyebar — mode gagal senyap.
+    // `broadcast: false` = stored locally but not propagated (topic not subscribed); the field must be explicit or a failed broadcast would report a plain `{"ok":true}`.
     let broadcast = match sender_ch {
         Some(ch) => {
             match serde_json::to_vec(&event) {
-                // Sama seperti di `doc.rs`: envelope yang melewati batas frame gossip memutus
-                // koneksi ke tetangga untuk SEMUA topic. Ini bukan kasus pinggiran di sini —
-                // MAX_FEED_PAYLOAD 400 KB itu ~100× batas kabel, jadi tiap publikasi katalog/
-                // release berukuran normal pun sudah cukup untuk memutusnya. Dorong lewat ALPN
-                // feed-sync (dua arah: peer meminta `want`, kita kirim) alih-alih menyiarkan.
+                // Over-limit envelopes break neighbor connections (see `doc.rs`) and MAX_FEED_PAYLOAD is ~100× the wire limit, so push via the feed-sync ALPN instead of broadcasting.
                 Ok(bytes) if bytes.len() >= crate::fabric::GOSSIP_PAYLOAD_LIMIT => {
                     warn!(
                         feed_id = %req.feed_id, seq, size = bytes.len(),
                         limit = crate::fabric::GOSSIP_PAYLOAD_LIMIT,
                         "event feed melewati batas frame gossip — broadcast dilewati, colek + dorong lewat feed-sync"
                     );
-                    // Colekan merambat ke seluruh swarm (muat di frame); dorongan terarah cuma
-                    // menjangkau ≤8 peer yang kita kenal. Keduanya dijalankan — lihat
-                    // `fabric::broadcast_sentinel`. Generasi = `event_id`, yang sudah hash.
+                    // The nudge propagates swarm-wide, the directed push reaches ≤8 known peers; see `fabric::broadcast_sentinel`. Generation = `event_id` (already a hash).
                     crate::fabric::broadcast_sentinel(
                         &node,
                         &req.feed_id,
@@ -610,15 +574,15 @@ pub(crate) async fn feed_append(State(node): State<Node>, Json(req): Json<FeedAp
                 }
                 Ok(bytes) => {
                     if let Err(e) = ch.broadcast(Bytes::from(bytes)).await {
-                        warn!(feed_id = %req.feed_id, seq, error = %e, "broadcast event feed gagal");
+                        warn!(feed_id = %req.feed_id, seq, error = %e, "feed event broadcast failed");
                     }
                 }
-                Err(e) => warn!(feed_id = %req.feed_id, seq, error = %e, "serialisasi event feed gagal"),
+                Err(e) => warn!(feed_id = %req.feed_id, seq, error = %e, "feed event serialization failed"),
             }
             true
         }
         None => {
-            warn!(feed_id = %req.feed_id, seq, "feed append TANPA broadcast — topic tak ter-subscribe");
+            warn!(feed_id = %req.feed_id, seq, "feed append WITHOUT broadcast — topic not subscribed");
             false
         }
     };
@@ -649,7 +613,7 @@ pub(crate) async fn feed_get(State(node): State<Node>, Query(q): Query<FeedGetQu
             "seq": e.seq, "sender": e.sender, "payload": b64_encode(&e.payload),
         }))
         .into_response(),
-        None => bad_request("event tak ditemukan"),
+        None => bad_request("event not found"),
     }
 }
 
@@ -681,7 +645,7 @@ mod tests {
         let k = iroh::SecretKey::generate();
         let mut e = ev(&k, &"f".repeat(64), vec![], 0, b"hello");
         assert!(verify_structural(&e).is_ok());
-        e.payload[0] ^= 0xff; // event_id tak lagi cocok
+        e.payload[0] ^= 0xff; // event_id no longer matches
         assert!(verify_structural(&e).is_err());
     }
 
@@ -699,14 +663,12 @@ mod tests {
         assert!(store.has(&fid, &e0.event_id));
         assert_eq!(store.inventory(&fid).len(), 2);
         let heads = store.heads(&fid);
-        assert_eq!(heads.len(), 1, "hanya e1 yang jadi head");
+        assert_eq!(heads.len(), 1, "only e1 is a head");
         assert_eq!(heads[0].event_id, e1.event_id);
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// Jejak disk = satu-satunya cara langganan feed selamat dari restart daemon
-    /// (`resubscribe_missing_topics`). Feed yang di-subscribe tapi BELUM pernah menerima
-    /// event pun harus ikut terdaftar — kalau tidak, ia hilang senyap saat daemon naik lagi.
+    /// The disk trace is the only way a feed subscription survives a daemon restart, even before any event arrives.
     #[test]
     fn ensure_feed_membuat_jejak_yang_bisa_dipindai() {
         let dir = std::env::temp_dir().join(format!("p2pd-feedlist-{}", std::process::id()));
@@ -716,9 +678,9 @@ mod tests {
 
         let kosong = "b".repeat(64);
         store.ensure_feed(&kosong);
-        assert_eq!(store.list_feeds(), vec![kosong.clone()], "feed tanpa event tetap terdaftar");
+        assert_eq!(store.list_feeds(), vec![kosong.clone()], "feed without events stays listed");
 
-        // feed_id tak valid tak boleh melahirkan direktori (traversal guard `feed_dir`)
+        // An invalid feed_id must not create a directory (traversal guard `feed_dir`).
         store.ensure_feed("../nakal");
         assert_eq!(store.list_feeds(), vec![kosong]);
         std::fs::remove_dir_all(&dir).ok();

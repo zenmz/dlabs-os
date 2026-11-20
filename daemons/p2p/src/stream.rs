@@ -1,8 +1,5 @@
-//! Sambungan `p2pd` ke crate [`terowongan`] — pipa stream tinggal di sana, dipakai
-//! bersama biner `terowongand` yang dipasang di mesin jauh.
-//!
-//! Yang tersisa di berkas ini cuma yang memang milik kernel: direktori kontak sebagai
-//! gerbang, pembukuan liveness, dan pembungkus axum-nya.
+//! Glue between `p2pd` and the [`terowongan`] crate, which owns the stream pipes.
+//! Only kernel-owned parts remain: contact gate, liveness bookkeeping, axum wrapper.
 
 use axum::{extract::State, response::IntoResponse, Json};
 
@@ -25,7 +22,7 @@ impl terowongan::Inang for Node {
         if self.contacts.lock().await.is_known(from) {
             Ok(())
         } else {
-            Err("peer bukan kontak dikenal".into())
+            Err("peer is not a known contact".into())
         }
     }
 

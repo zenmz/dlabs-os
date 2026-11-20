@@ -1,9 +1,5 @@
-//! Kontak yang di-pin ("auto-connect") — preferensi LOKAL node ini saja, TIDAK
-//! di-CRDT-sync ke peer manapun (beda dari `ContactStore.trusted`). Persist file JSON
-//! sendiri (pola sama `Settings`/`config.json`) supaya daemon — bukan browser — jadi
-//! sumber kebenaran & pelaku background dial, tetap jalan walau browser ditutup. Lihat
-//! docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §2b utk alasan lengkap kenapa ini
-//! bukan field CRDT: "aku mau connect ke X" bukan fakta yang perlu disebar ke X.
+//! Pinned ("auto-connect") contacts: local-only, never CRDT-synced; the daemon owns them
+//! so background dialing keeps working with the browser closed.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -51,21 +47,18 @@ impl PinStore {
             self.data.pinned.remove(id);
         }
         atomic_write(&self.path, &serde_json::to_vec_pretty(&self.data)?)
-            .context("tulis pinned_contacts.json")
+            .context("write pinned_contacts.json")
     }
 }
 
-// --- HTTP -------------------------------------------------------------------
-// Sengaja DI LUAR namespace /crdt/* — ini bukan state CRDT, taruh di bawah
-// /crdt/contacts akan menyesatkan (implikasi ikut sync ke peer).
+// Kept outside /crdt/*: this is not CRDT state.
 
 pub(crate) async fn list_pins(State(node): State<Node>) -> impl IntoResponse {
     let pinned = node.pins.lock().await.list();
     Json(json!({ "pinned": pinned }))
 }
 
-/// Status koneksi keep-alive tiap pin (WS-C) — connected/path/last_ok. Dipakai FE utk
-/// membedakan "auto-connect (tersambung)" vs "auto-connect (menyambung)" vs kontak biasa.
+/// Keep-alive link status per pin: connected/path/last_ok.
 pub(crate) async fn pins_status(State(node): State<Node>) -> impl IntoResponse {
     let links = node.pinned_links.lock().await;
     let out: Vec<_> = links

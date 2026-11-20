@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Server asal untuk stream-proof: tiga jawaban yang tiap-tiapnya menguji satu sifat
-terowongan yang berbeda.
+"""Origin server for stream-proof; each route exercises one tunnel property.
 
-  /halo    jawaban pendek                 → byte melintas sama sekali
-  /aliran  10 baris berjeda, lalu tutup   → arah balik TETAP hidup sesudah permintaan habis
-  /besar   5 MB acak deterministik        → penyalinan berbuffer tak menggeser satu byte pun
+  /halo    short reply                       → bytes cross at all
+  /aliran  10 paced lines, then close        → return path stays open after the request ends
+  /besar   5 MB deterministic pseudo-random  → buffered copying shifts no byte
 """
 import hashlib
 import sys
@@ -22,7 +21,7 @@ class Tangan(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/halo":
-            body = b"halo dari sisi tujuan\n"
+            body = b"hello from the destination side\n"
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

@@ -1,20 +1,10 @@
-// Cloudflare Worker — presence cache untuk P2P DLabsOS.
-//
-// Bukan direktori permanen: tiap entri disimpan dengan TTL pendek (Workers KV
-// `expirationTtl`) dan di-refresh oleh heartbeat daemon `p2pd` (lihat main.rs,
-// task heartbeat di `run()`). Kalau daemon berhenti heartbeat, entri hilang
-// sendiri — "rotate", bukan basi.
-//
-// Siapa saja boleh heartbeat (keputusan desain: tak ada kontrol akses). Satu-satunya
-// guard: key KV utama = endpoint_id (bukan handle), jadi orang cuma bisa menimpa
-// entrinya sendiri, tak bisa menimpa entri endpoint_id lain. Trust identitas
-// sesungguhnya tetap diverifikasi lewat handshake kriptografis iroh saat connect —
-// Worker ini cuma bantu MENEMUKAN kandidat endpoint_id, bukan sumber kebenaran identitas.
+// Cloudflare Worker: presence cache for DLabsOS P2P.
+// Entries carry a short KV TTL and are refreshed by `p2pd` heartbeats, so they expire on their own.
+// Anyone may heartbeat; the primary key is endpoint_id so nobody can overwrite another endpoint's entry.
+// Identity is still verified by the iroh handshake; this only helps find candidates.
 
-// Heartbeat daemon 1 jam (lihat daemons/p2p/src/tasks.rs::HEARTBEAT_INTERVAL —
-// Workers KV free tier cuma 1000 write/hari, interval yang jauh lebih pendek habis
-// kuotanya sendirian). TTL dikasih buffer 90 menit (1.5x interval) supaya jitter/delay
-// jaringan tidak bikin entri expired duluan sebelum heartbeat berikutnya sempat nyampe.
+// Daemon heartbeats hourly (HEARTBEAT_INTERVAL in tasks.rs; the KV free tier allows 1000 writes/day).
+// The 90-minute TTL (1.5x interval) absorbs network jitter.
 const TTL_SECONDS = 90 * 60;
 const ENDPOINT_ID_RE = /^[0-9a-f]{64}$/;
 const MAX_HANDLE_LEN = 64;
@@ -32,17 +22,17 @@ async function handleHeartbeat(request, env) {
     try {
         body = await request.json();
     } catch {
-        return json({ error: 'body harus JSON' }, 400);
+        return json({ error: 'body must be JSON' }, 400);
     }
 
     const endpointId = String(body.endpoint_id || '').trim().toLowerCase();
     const handle = body.handle == null ? null : String(body.handle).trim();
 
     if (!ENDPOINT_ID_RE.test(endpointId)) {
-        return json({ error: 'endpoint_id harus 64 karakter hex' }, 400);
+        return json({ error: 'endpoint_id must be 64 hex characters' }, 400);
     }
     if (handle && handle.length > MAX_HANDLE_LEN) {
-        return json({ error: `handle maks ${MAX_HANDLE_LEN} karakter` }, 400);
+        return json({ error: `handle max ${MAX_HANDLE_LEN} characters` }, 400);
     }
 
     const lastSeen = Date.now();
@@ -60,12 +50,12 @@ async function handleSearch(request, env) {
     const url = new URL(request.url);
     const handle = (url.searchParams.get('handle') || '').trim();
     if (!handle) {
-        return json({ error: 'query param handle wajib diisi' }, 400);
+        return json({ error: 'query param handle is required' }, 400);
     }
 
     const endpointId = await env.PRESENCE.get(`handle:${handle}`);
     if (!endpointId) {
-        return json({ error: 'tidak ditemukan / sudah expired' }, 404);
+        return json({ error: 'not found / expired' }, 404);
     }
     const raw = await env.PRESENCE.get(endpointId);
     if (!raw) {
@@ -74,10 +64,7 @@ async function handleSearch(request, env) {
     return json(JSON.parse(raw));
 }
 
-// Daftar kandidat online — bukan direktori kontak, cuma jembatan buat node baru
-// nemuin siapa saja yang lagi heartbeat (dipakai buat bootstrap sync desentralisasi
-// di sisi daemon, lihat `daemons/p2p/src/tasks.rs::spawn_directory_bootstrap`).
-// Key `handle:*` sengaja dibuang dari hasil (itu index lookup, bukan record utama).
+// Online candidates for directory bootstrap; `handle:*` keys are lookup indexes, not records, so they are skipped.
 async function handleList(request, env) {
     const out = [];
     let cursor;

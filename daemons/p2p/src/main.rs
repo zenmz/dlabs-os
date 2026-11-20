@@ -1,7 +1,5 @@
-//! p2pd — DLabsOS kernel P2P (iroh). Buta-domain: kernel hanya tahu bentuk pipa
-//! transport (mailbox/topic/doc/feed/stream), bukan arti payload. Peta API & aturan batas:
-//! docs/00-reference/50-workspace/70-p2p/ (mulai dari README.md; kontrak route &
-//! peta modul di 10-transport-api.md).
+//! p2pd — DLabsOS P2P kernel (iroh); domain-blind, knows transport pipes only.
+//! Docs: docs/00-reference/50-workspace/70-p2p/README.md.
 
 mod blob;
 mod blob_store;

@@ -1,7 +1,5 @@
-//! Task background periodik: presence heartbeat (CF Worker), bootstrap direktori
-//! sekali di awal + discovery direktori periodik (kandidat presence BARU), contact-sync
-//! (cuma kontak expired) + mailbox retry/sweep + feed quarantine sweep. Semua best-effort,
-//! buta domain.
+//! Periodic background tasks: presence heartbeat, one-shot directory bootstrap, periodic directory discovery,
+//! contact-sync, mailbox retry/sweep, feed quarantine sweep. All best-effort and domain-blind.
 
 use std::time::Duration;
 
@@ -17,71 +15,46 @@ use crate::settings::Settings;
 use crate::state::{NeighborInfo, Node};
 use crate::util::{emit, now_ms};
 
-/// Kontak yang `updated_at`-nya masih dalam rentang ini dianggap fresh (baik lewat
-/// sync langsung maupun kebawa gosip CRDT dari peer lain) — tick maintenance skip,
-/// tak perlu connect ulang. Mencegah setiap peer connect ke semua kontak tiap tick
-/// begitu direktori membesar (lihat docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §2b).
+/// Contacts updated within this window count as fresh (via direct sync or CRDT gossip); maintenance skips them
+/// so peers do not reconnect to every contact each tick.
 pub(crate) const CONTACT_FRESH_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
-/// Concurrency dial contact-sync per tick — sama persis BOOTSTRAP_CONCURRENCY,
-/// sudah terbukti aman, tak perlu angka beda tanpa alasan.
+/// Same as BOOTSTRAP_CONCURRENCY, already proven safe.
 const MAINTENANCE_CONCURRENCY: usize = 10;
-/// Timeout per kandidat — sama BOOTSTRAP_CONNECT_TIMEOUT, biar peer lambat/mati
-/// tak mengganjal slot selamanya (dicoba lagi tick berikutnya kalau masih expired).
+/// Same as BOOTSTRAP_CONNECT_TIMEOUT, so a slow/dead peer cannot hold a slot forever.
 const MAINTENANCE_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// Batas JUMLAH kontak expired (non-pin) yang diproses per tick, TERLEPAS berapa
-/// banyak yang sebenarnya expired — inilah yang menjamin satu tick 60s selalu
-/// selesai dalam waktu terbatas walau direktori besar (100rb kontak): backlog
-/// dikuras bertahap, paling basi (updated_at terlama) duluan, bukan sekali sikat
-/// semua. Dgn concurrency 10 & timeout 15s, batch 50 ≈ 75s wall-clock terburuk
-/// (5 gelombang × 15s) — dekat interval tick, cukup tanpa bikin tick menumpuk.
+/// Cap on expired (non-pin) contacts processed per tick, regardless of how many are expired, so a 60s tick
+/// always finishes in bounded time on a large directory: the backlog drains oldest-first. With concurrency 10
+/// and timeout 15s, a batch of 50 is ~75s worst case.
 const MAINTENANCE_EXPIRED_BATCH: usize = 50;
 
-/// EPIDEMIC ANTI-ENTROPY: berapa kontak known (acak, terlepas fresh/expired) yang di-sync
-/// tiap tick maintenance — MELENGKAPI re-sync expired-only yang tak bikin perubahan konvergen.
-/// Kecil (fan-out per node terbatas → anti-spam §2b terjaga), tapi karena sync kini
-/// digest-first/MURAH (protokol incremental Automerge, `contacts.rs`), ronde 60s cukup untuk
-/// merambatkan perubahan ke seluruh mesh dalam O(log N) ronde. Sampel ACAK = penyebaran epidemik.
+/// Epidemic anti-entropy: random known contacts (fresh or expired) synced per tick, complementing expired-only
+/// re-sync. Small fan-out; since sync is digest-first and cheap, changes reach the whole mesh in O(log N) rounds.
 const ANTIENTROPY_SAMPLE_SIZE: usize = 4;
 
-/// Interval heartbeat ke presence CF KV. Workers KV free tier cuma 1000 write/hari —
-/// tiap heartbeat = 2 put (endpoint_id + index handle), jadi interval 60s = ~2880
-/// write/hari SATU daemon saja, sudah lewat kuota sendirian. 1 jam = 48 write/hari/
-/// daemon, jauh lebih aman. TTL KV Worker (`presence-worker/src/index.js`) HARUS
-/// ikut lebih longgar dari interval ini (buffer jitter/delay), jangan diubah sendiri
-/// tanpa update yang satu lagi.
+/// Heartbeat interval to the presence CF KV. Workers KV free tier allows 1000 writes/day and each heartbeat is
+/// 2 puts, so 60s would exceed it alone; 1 hour = 48 writes/day/daemon. The Worker KV TTL
+/// (`presence-worker/src/index.js`) must stay looser than this interval; change both together.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// Interval retry/poll PENDEK saat precondition presence (`presence_url`(+`presence_name`))
-/// belum lengkap — dipakai `spawn_presence_heartbeat` (loop) & `spawn_directory_bootstrap`
-/// (poll fallback saat menunggu event `config_ready`). Kenapa 5 detik & kenapa AMAN dari spam
-/// ke presence server: short-retry ini HANYA kejadian saat config.json belum siap (fresh
-/// container: Laravel `writeDaemonConfig()` nulis config belasan s/d ratusan detik SETELAH
-/// p2pd mulai baca Settings — race boot order non-deterministik), yaitu SEBELUM satu attempt
-/// POST pun terjadi. Di heartbeat: begitu precondition lengkap, balik tidur penuh
-/// `HEARTBEAT_INTERVAL`; POST yang GAGAL (server down) TIDAK memicu short-retry — tetap tidur
-/// penuh — jadi node yang down-nya presence server tak pernah jadi vektor hammer. Di bootstrap:
-/// cuma jaring lost-wakeup untuk event `config_ready` (lihat `spawn_directory_bootstrap`).
+/// Short retry/poll interval while presence preconditions (`presence_url` + `presence_name`) are incomplete; used
+/// by `spawn_presence_heartbeat` and `spawn_directory_bootstrap`. Safe against spamming the presence server:
+/// it only happens while config.json is not ready, i.e. before any POST attempt. A failed POST does not
+/// trigger short retry.
 const PRESENCE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Broadcast handle diri ke presence cache tiap `HEARTBEAT_INTERVAL` (kalau presence_url diisi).
-/// Sekalian nulis ulang `nickname` sendiri ke `ContactStore` tiap tick — biar ganti nickname
-/// lewat Settings ikut nyebar ke peer yang sudah sync TANPA perlu restart daemon (menulis
-/// nickname cuma sekali di `prepare_local()` saat boot tak cukup untuk itu).
+/// Broadcasts our handle to the presence cache every `HEARTBEAT_INTERVAL` (when presence_url is set), and
+/// rewrites our own `nickname` into `ContactStore` each tick so a Settings change propagates without a restart.
 ///
-/// Adaptive sleep (opsi c): kalau precondition presence belum lengkap di suatu iterasi (fresh
-/// container, config.json belum ditulis Laravel), tidur PENDEK (`PRESENCE_RETRY_INTERVAL`) lalu
-/// baca ulang Settings — jangan langsung tidur 1 jam & bikin heartbeat molor sejam pertama.
-/// Baru setelah satu attempt terjadi (precondition lengkap, POST sukses ATAU gagal) tidur penuh.
+/// Adaptive sleep: if preconditions are incomplete this iteration, sleep briefly (`PRESENCE_RETRY_INTERVAL`)
+/// and re-read Settings; sleep fully only after an attempt happened.
 pub(crate) fn spawn_presence_heartbeat(node: Node) {
     tokio::spawn(async move {
         let client = reqwest::Client::new();
         loop {
             let cfg = Settings::load(&node.config_path);
-            // Nama efektif = override `config.presence_name` (kalau ada) ATAU nickname-diri
-            // yang sudah disemai daemon di ContactStore (`prepare_local`). Presence tak lagi
-            // nunggu Laravel menulis `presence_name` → first-tick-race mati: node fresh
-            // langsung terdaftar pakai nickname yang ia sudah punya sejak boot.
+            // Effective name = `config.presence_name` override, or our own nickname seeded in ContactStore (`prepare_local`),
+            // so a fresh node registers without waiting for Laravel to write `presence_name`.
             let name = {
                 let mut store = node.contacts.lock().await;
                 let cfg_name = cfg.presence_name.clone().filter(|s| !s.is_empty());
@@ -91,15 +64,14 @@ pub(crate) fn spawn_presence_heartbeat(node: Node) {
                         .and_then(|_| store.save())
                         .is_err()
                     {
-                        warn!("gagal update nickname sendiri ke ContactStore");
+                        warn!("failed to update own nickname in ContactStore");
                     }
                 }
                 cfg_name.or_else(|| store.nickname_of(&node.self_id))
             };
             match (cfg.presence_url.filter(|s| !s.is_empty()), name) {
                 (Some(url), Some(handle)) => {
-                    // Precondition lengkap → attempt POST (best-effort, silent-fail),
-                    // lalu tidur penuh. POST gagal TIDAK memicu short-retry.
+                    // Preconditions complete: attempt POST (best-effort, silent-fail), then sleep fully. A failed POST does not short-retry.
                     let _ = client
                         .post(format!("{url}/heartbeat"))
                         .json(&serde_json::json!({ "endpoint_id": node.self_id, "handle": handle }))
@@ -108,8 +80,7 @@ pub(crate) fn spawn_presence_heartbeat(node: Node) {
                     tokio::time::sleep(HEARTBEAT_INTERVAL).await;
                 }
                 _ => {
-                    // Precondition belum lengkap (config.json belum siap) → retry pendek,
-                    // bukan tidur 1 jam. Belum ada attempt POST → bukan vektor spam.
+                    // Preconditions incomplete (config.json not ready): short retry, no POST attempt, so no spam vector.
                     tokio::time::sleep(PRESENCE_RETRY_INTERVAL).await;
                 }
             }
@@ -117,11 +88,9 @@ pub(crate) fn spawn_presence_heartbeat(node: Node) {
     });
 }
 
-/// Tiap 60s: sync directory ke kontak "auto-connect" (pin, selalu penuh, lihat
-/// pins.rs) + kontak yang datanya sudah expired (dibatasi `MAINTENANCE_EXPIRED_BATCH`
-/// per tick, paling basi duluan — lihat docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md
-/// §2b kenapa harus dibatasi), coba teruskan titipan mailbox ke recipient yang
-/// terjangkau, sapu titipan & quarantine feed yang kedaluwarsa.
+/// Every 60s: sync the directory to auto-connect contacts (pins, always full) and expired contacts (capped by
+/// `MAINTENANCE_EXPIRED_BATCH`, oldest first), forward mailbox messages to reachable recipients, sweep expired
+/// messages and feed quarantine.
 pub(crate) fn spawn_maintenance(node: Node) {
     tokio::spawn(async move {
         loop {
@@ -150,9 +119,8 @@ pub(crate) fn spawn_maintenance(node: Node) {
                     .filter(|c| c.endpoint_id != node.self_id)
                     .collect();
                 let contacts = all.iter().map(|c| c.endpoint_id.clone()).collect();
-                // Kontak yang identitasnya belum resolve (enc_pubkey null) — mis. baru ditambah
-                // & sync awal-nya (upsert_contact) gagal karena peer offline saat itu. Retry
-                // tiap tick sampai terisi, jangan tunggu expired (30 hari).
+                // Contacts whose identity is unresolved (null enc_pubkey), e.g. the initial sync failed while the peer was
+                // offline: retry every tick instead of waiting for expiry (30 days).
                 let unresolved = all
                     .iter()
                     .filter(|c| c.enc_pubkey.is_none())
@@ -170,8 +138,7 @@ pub(crate) fn spawn_maintenance(node: Node) {
 
             let pinned_set: std::collections::BTreeSet<String> = pinned.into_iter().collect();
             let mut targets: std::collections::BTreeSet<String> = pinned_set.clone();
-            // Pin SELALU penuh tiap tick (kecil, "tim saya") — expired (non-pin, exclude
-            // dobel) dibatasi MAINTENANCE_EXPIRED_BATCH, oldest-first.
+            // Pins are always synced in full (small); expired non-pins are capped by MAINTENANCE_EXPIRED_BATCH, oldest first.
             for (_, id) in expired
                 .into_iter()
                 .filter(|(_, id)| !pinned_set.contains(id))
@@ -179,8 +146,7 @@ pub(crate) fn spawn_maintenance(node: Node) {
             {
                 targets.insert(id);
             }
-            // Kontak belum-resolve (enc_pubkey null) — jaring pengaman kalau sync awal saat
-            // add gagal (peer offline). Dibatasi batch yang sama, dedup lewat BTreeSet.
+            // Unresolved contacts (null enc_pubkey): safety net if the initial sync on add failed. Same batch cap, deduped via BTreeSet.
             for id in unresolved
                 .into_iter()
                 .filter(|id| !pinned_set.contains(id))
@@ -188,10 +154,8 @@ pub(crate) fn spawn_maintenance(node: Node) {
             {
                 targets.insert(id);
             }
-            // EPIDEMIC ANTI-ENTROPY: sampel ACAK kecil dari SEMUA kontak known (bukan cuma
-            // expired) supaya PERUBAHAN (mis. nickname override) merambat konvergen lintas mesh,
-            // tak nyangkut 30 hari. Dedup lewat BTreeSet; repeat acak = sampel < K, tak apa.
-            // Murah karena sync kini digest-first.
+            // Epidemic anti-entropy: a small random sample of ALL known contacts so changes (e.g. nickname override) converge
+            // across the mesh instead of sticking for 30 days. Duplicates in the sample just shrink it.
             if !contacts.is_empty() {
                 for _ in 0..ANTIENTROPY_SAMPLE_SIZE {
                     let idx = (OsRng.next_u32() as usize) % contacts.len();
@@ -201,15 +165,14 @@ pub(crate) fn spawn_maintenance(node: Node) {
             info!(
                 pinned = pinned_set.len(),
                 targets = targets.len(),
-                "tick maintenance: mulai contact-sync"
+                "maintenance tick: starting contact-sync"
             );
             sync_bounded(&node, targets.into_iter().collect()).await;
 
-            // Liveness: semai kontak baru, pangkas entri kontak yang sudah dihapus, lalu
-            // buktikan sebagian kontak yang TIDAK tersentuh jalur lain.
+            // Liveness: seed new contacts, prune deleted ones, then probe some contacts untouched by other paths.
             probe_liveness(&node, &contacts, &pinned_set).await;
 
-            // Mailbox: teruskan titipan tersimpan ke recipient (kontak) yang terjangkau.
+            // Mailbox: forward stored messages to reachable recipients.
             for id in &contacts {
                 for wire in node.mailbox_outbox.list_pending_for_recipient(id) {
                     let _ = deliver_to_recipient(&node, id, &wire).await;
@@ -225,47 +188,39 @@ pub(crate) fn spawn_maintenance(node: Node) {
                     mailbox_expired = m,
                     mailbox_inbox_expired = i,
                     feed_quarantine_expired = q,
-                    "sweep periodik"
+                    "periodic sweep"
                 );
             }
         }
     });
 }
 
-/// Berapa kontak yang dibuktikan hidup/mati per tick lewat probe khusus. Kecil: satu probe
-/// = dial PING_ALPN + 8 byte, tapi ia menambah dial di atas `sync_bounded` yang sudah jalan.
+/// Contacts proven alive/dead per tick by a dedicated probe. Small: each probe is an extra dial on top of `sync_bounded`.
 const LIVENESS_PROBE_BATCH: usize = 8;
-/// Probe serentak maksimum — setengah `GHOST_PROBE_CONCURRENCY`, karena ini jalan di tick
-/// yang sama dengan contact-sync (yang sudah memakai `MAINTENANCE_CONCURRENCY` slot dial).
+/// Max concurrent probes; half of `GHOST_PROBE_CONCURRENCY` since this shares a tick with contact-sync.
 const LIVENESS_PROBE_CONCURRENCY: usize = 4;
-/// Satu budget menyelubungi connect+ping — pola sama `GHOST_PROBE_TIMEOUT`.
+/// One budget covering connect+ping, same as `GHOST_PROBE_TIMEOUT`.
 const LIVENESS_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// Sapuan bukti-hidup: semai `first_seen` kontak baru, pangkas entri kontak yang sudah
-/// dihapus, lalu probe `LIVENESS_PROBE_BATCH` kontak yang PALING LAMA tak disentuh.
+/// Liveness sweep: seed `first_seen` for new contacts, prune deleted ones, then probe the `LIVENESS_PROBE_BATCH`
+/// contacts untouched the longest.
 ///
-/// Kandidat sengaja mengecualikan pinned & online: pin sudah dibuktikan `spawn_pin_keepalive`
-/// tiap 20 detik, dan yang online sudah dibuktikan lalu-lintas gossip — memprobe-nya lagi cuma
-/// membakar dial. Yang tersisa persis populasi yang jadi sumber ghost: entri direktori yang
-/// ditemukan lewat sync/presence tapi tak pernah diinteraksi siapa pun.
+/// Candidates exclude pinned and online: pins are proven by `spawn_pin_keepalive` every 20s and online ones by
+/// gossip traffic. What remains is the ghost-prone population: directory entries nobody ever interacted with.
 ///
-/// SAPUAN URUT, BUKAN ACAK. Sampel acak `ANTIENTROPY_SAMPLE_SIZE`(=4)/tick memberi tiap
-/// kontak ~5760/N kesempatan per hari; pada N=5000 itu ~1,15×/hari dan cakupan penuhnya
-/// ≈ `N·ln N / 4` tick ≈ 7,4 hari — jauh melewati TTL 24 jam, sehingga kontak HIDUP bisa
-/// kehabisan TTL semata-mata karena tak pernah kebagian giliran. Round-robin `last_probe_ms`
-/// menurunkan cakupan penuh jadi `N/8` tick (N=5000 ≈ 10,4 jam).
+/// The sweep is ordered, not random: a random sample of 4/tick gives each contact ~1.15 chances/day at N=5000, so
+/// full coverage (~7.4 days) exceeds the 24h TTL and live contacts could expire unprobed. Round-robin on
+/// `last_probe_ms` brings full coverage to N/8 ticks.
 ///
-/// `seed_known`/`flush` HANYA di sini — sengaja tidak di handler GET (lihat liveness.rs).
+/// `seed_known`/`flush` run only here, deliberately not in the GET handler (see liveness.rs).
 async fn probe_liveness(
     node: &Node,
     contacts: &[String],
     pinned: &std::collections::BTreeSet<String>,
 ) {
-    // `contacts` di tick ini berasal dari `store.list().unwrap_or_default()` — satu error
-    // transien bikin ia KOSONG, dan `retain_known(∅)` akan membuang seluruh peta lalu
-    // mempersistkannya (semua first_seen ter-reset, semua fail_streak hilang). Arahnya
-    // fail-open, tapi tetap kehilangan state senyap. Direktori yang benar-benar kosong juga
-    // tak punya apa pun untuk diprobe, jadi keluar lebih awal aman di kedua tafsir.
+    // `contacts` comes from `store.list().unwrap_or_default()`; a transient error makes it empty and
+    // `retain_known(empty)` would drop and persist the whole map (first_seen reset, fail_streak lost). Returning
+    // early is safe either way: an empty directory has nothing to probe.
     if contacts.is_empty() {
         return;
     }
@@ -284,14 +239,13 @@ async fn probe_liveness(
         lv.probe_targets(&kandidat, LIVENESS_PROBE_BATCH)
     }; // lock dilepas SEBELUM dial — probe bisa makan 8 detik per peer.
 
-    // Hasil dikumpulkan DULU, baru dicatat — lihat guard "jaringan kita sendiri" di bawah.
+    // Results are collected first and recorded later; see the "our own network" guard below.
     let mut hasil: Vec<(String, bool)> = Vec::with_capacity(sasaran.len());
     for chunk in sasaran.chunks(LIVENESS_PROBE_CONCURRENCY) {
         let mut tugas = Vec::with_capacity(chunk.len());
         for raw in chunk {
             let Ok(id) = raw.parse::<EndpointId>() else {
-                // endpoint_id sampah di direktori — tak akan pernah bisa dijangkau siapa pun.
-                // Vonisnya tak bergantung jaringan, jadi dicatat langsung.
+                // Garbage endpoint_id in the directory is unreachable by anyone; the verdict is network-independent, so record it now.
                 crate::liveness::mark_fail(node, raw).await;
                 continue;
             };
@@ -318,12 +272,9 @@ async fn probe_liveness(
         }
     }
 
-    // GUARD "jaringan KITA yang mati, bukan mereka". `fail_streak` sesungguhnya mencatat
-    // kegagalan dial KITA, bukan kematian MEREKA. Kalau uplink/relay kita putus berjam-jam
-    // sementara daemon tetap hidup, tiap tick akan menggagalkan seluruh batch dan — sesudah
-    // ambang terlampaui — SELURUH direktori lenyap sekaligus: persis mode gagal yang doktrin
-    // liveness.rs bersumpah dihindari. Jadi kalau satu tick tak menghasilkan SATU pun bukti
-    // hidup DAN tak ada peer online sama sekali, hasil tick itu dibuang, bukan dijadikan vonis.
+    // GUARD: it is OUR network that is down, not theirs. `fail_streak` records our dial failures, not their death. If
+    // our uplink is down for hours, every tick would fail the whole batch and eventually wipe the directory. So when a
+    // tick yields no proof of life AND no peer is online, discard its results instead of treating them as verdicts.
     let ada_sukses = hasil.iter().any(|(_, hidup)| *hidup);
     if !hasil.is_empty() && !ada_sukses && online.is_empty() {
         warn!(
@@ -343,14 +294,13 @@ async fn probe_liveness(
 
     let mut lv = node.liveness.lock().await;
     if let Err(e) = lv.flush() {
-        warn!(error = %e, "gagal persist liveness.json");
+        warn!(error = %e, "failed to persist liveness.json");
     }
 }
 
-/// Dial+sync contact-sync ke `ids` dgn concurrency dibatasi `MAINTENANCE_CONCURRENCY`
-/// & timeout per kandidat `MAINTENANCE_CONNECT_TIMEOUT` — pola JoinSet sama
-/// `spawn_directory_bootstrap`, TANPA straggler-swap (itu spesifik bootstrap one-shot
-/// time-boxed; di sini cukup timeout & coba lagi tick berikutnya kalau masih target).
+/// Dial+sync contact-sync to `ids` with concurrency `MAINTENANCE_CONCURRENCY` and per-candidate timeout
+/// `MAINTENANCE_CONNECT_TIMEOUT`; same JoinSet pattern as `spawn_directory_bootstrap` but without straggler-swap
+/// (that is specific to the one-shot time-boxed bootstrap).
 async fn sync_bounded(node: &Node, ids: Vec<String>) {
     let mut pool: std::collections::VecDeque<String> = ids.into_iter().collect();
     let mut set: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
@@ -358,7 +308,7 @@ async fn sync_bounded(node: &Node, ids: Vec<String>) {
     fn spawn_one(set: &mut tokio::task::JoinSet<()>, node: Node, id: String) {
         set.spawn(async move {
             let Ok(peer) = id.parse() else {
-                warn!(peer = %id, "contact-sync tick: endpoint_id tak valid, skip");
+                warn!(peer = %id, "contact-sync tick: invalid endpoint_id, skipping");
                 return;
             };
             match tokio::time::timeout(
@@ -367,14 +317,13 @@ async fn sync_bounded(node: &Node, ids: Vec<String>) {
             )
             .await
             {
-                // Bukti hidup dicatat DI SINI, di luar guard `contacts` yang dipegang
-                // `sync_contacts_with_peer` — `liveness` lock leaf, jangan bersarang.
+                // Liveness is recorded here, outside the `contacts` guard held by `sync_contacts_with_peer`: the `liveness` lock is a leaf, do not nest it.
                 Ok(Ok(changed)) => {
-                    info!(peer = %id, changed, "contact-sync tick sukses");
+                    info!(peer = %id, changed, "contact-sync tick succeeded");
                     crate::liveness::mark_alive(&node, &id).await;
                 }
                 Ok(Err(e)) => {
-                    warn!(peer = %id, error = %e, "contact-sync tick gagal");
+                    warn!(peer = %id, error = %e, "contact-sync tick failed");
                     crate::liveness::mark_fail(&node, &id).await;
                 }
                 Err(_) => {
@@ -396,16 +345,12 @@ async fn sync_bounded(node: &Node, ids: Vec<String>) {
     }
 }
 
-/// Sebarkan nickname diri SEGERA ke peer relevan — dipakai saat user ganti / pertama generate
-/// nickname supaya nyampai dalam hitungan detik, bukan nunggu tick heartbeat 1 jam + maintenance
-/// sync bounded (WS-D). Nickname-nya sendiri sudah ditulis ke ContactStore oleh pemanggil; ini
-/// murni push via contact-sync yang sudah ada (reuse `sync_bounded`). Target = **online ∪ pinned
-/// ∪ mDNS lan_neighbors** — bukan seluruh direktori (jaga prinsip §2b). lan_neighbors DITAMBAHKAN
-/// karena celah nyata: dua peer se-LAN yang saling kenal lewat jembatan mDNS BELUM tentu
-/// gossip-connected (contact-sync itu dial sekali, bukan langganan topic) → tanpa ini, nickname
-/// yang digenerate SETELAH sync awal tak pernah nyampai ke neighbor (push miss → maintenance skip
-/// kontak fresh → nyangkut null s/d expired 30 hari). Peer LAN murah dijangkau, push event-driven
-/// (fire saat nickname berubah), jadi aman.
+/// Pushes our nickname immediately to relevant peers, on nickname change/first generation, instead of waiting for
+/// the hourly heartbeat plus bounded maintenance sync. The caller already wrote the nickname to ContactStore; this
+/// only pushes via contact-sync (`sync_bounded`). Targets = online + pinned + mDNS lan_neighbors, not the whole
+/// directory. lan_neighbors are included because LAN peers bridged via mDNS are not necessarily gossip-connected
+/// (contact-sync is a one-off dial), so a nickname generated after the initial sync would otherwise never reach
+/// them. LAN peers are cheap to reach and the push is event-driven.
 pub(crate) async fn push_self_nickname(node: &Node) {
     let mut targets: std::collections::BTreeSet<String> =
         node.online_peer_ids().await.into_iter().collect();
@@ -419,17 +364,15 @@ pub(crate) async fn push_self_nickname(node: &Node) {
     if targets.is_empty() {
         return;
     }
-    info!(targets = targets.len(), "push nickname segera ke peer terhubung (online ∪ pinned ∪ LAN)");
+    info!(targets = targets.len(), "pushing nickname now to connected peers (online ∪ pinned ∪ LAN)");
     sync_bounded(node, targets.into_iter().collect()).await;
 }
 
-// --- auto-connect keep-alive (pin) ------------------------------------------
 
 const PIN_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
 const PIN_DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Ping ringan pada koneksi yang sudah ada (PING_ALPN) — `true` kalau balas "pong".
-/// Sekaligus keep-alive NAT/relay (aktivitas periodik cegah idle-timeout).
+/// Light ping over an existing connection (PING_ALPN); `true` on "pong". Also keeps NAT/relay alive.
 async fn ping_conn(conn: &iroh::endpoint::Connection) -> bool {
     let Ok((mut send, mut recv)) = conn.open_bi().await else {
         return false;
@@ -440,7 +383,7 @@ async fn ping_conn(conn: &iroh::endpoint::Connection) -> bool {
     matches!(recv.read_to_end(64).await, Ok(buf) if buf == b"pong")
 }
 
-/// Jalur transport aktif ke peer (direct/relay/mixed/unknown) — sekali baca remote_info.
+/// Active transport path to the peer (direct/relay/mixed/unknown), read once from remote_info.
 async fn pin_path(node: &Node, peer: EndpointId) -> String {
     let Some(info) = node.endpoint.remote_info(peer).await else {
         return "unknown".to_string();
@@ -465,7 +408,7 @@ async fn pin_path(node: &Node, peer: EndpointId) -> String {
     .to_string()
 }
 
-/// Catat status link pin → `true` kalau `connected` BERUBAH dari sebelumnya (utk memicu emit).
+/// Records pin link status; `true` if `connected` CHANGED (to trigger an emit).
 async fn record_pin_link(node: &Node, id: &str, connected: bool, path: String) -> bool {
     let berubah = {
         let mut links = node.pinned_links.lock().await;
@@ -484,12 +427,10 @@ async fn record_pin_link(node: &Node, id: &str, connected: bool, path: String) -
     berubah
 }
 
-/// Jaga koneksi HIDUP ke tiap kontak auto-connect (pin) — beda dari contact-sync yang cuma
-/// dial sesaat lalu putus (`sync_bounded`). Tahan `Connection` iroh + ping ringan tiap
-/// `PIN_KEEPALIVE_INTERVAL` (keep-alive NAT/relay) supaya pin BENAR-BENAR tersambung, dan
-/// pancarkan transisi via event `pin_status` (dikonsumsi FE utk status auto-connect
-/// live). Ini yang bikin auto-connect NYATA (keluhan #1) + memberi status (#2). Pin = "tim
-/// saya" (kecil, bounded — §2b), jadi koneksi persisten wajar; TIDAK ke seluruh direktori.
+/// Keeps a LIVE connection to each auto-connect (pin) contact, unlike contact-sync which dials briefly
+/// (`sync_bounded`). Holds the iroh `Connection` and pings every `PIN_KEEPALIVE_INTERVAL` (NAT/relay keep-alive),
+/// emitting transitions via the `pin_status` event (consumed by the frontend). Pins are a small bounded set, so
+/// persistent connections are fine; never the whole directory.
 pub(crate) fn spawn_pin_keepalive(node: Node) {
     tokio::spawn(async move {
         let mut conns: std::collections::HashMap<String, iroh::endpoint::Connection> =
@@ -505,7 +446,7 @@ pub(crate) fn spawn_pin_keepalive(node: Node) {
                 .filter(|id| id != &node.self_id)
                 .collect();
 
-            // Lepas koneksi + status utk pin yang sudah dicabut.
+            // Drop the connection and status of pins that were removed.
             let stale: Vec<String> = conns
                 .keys()
                 .filter(|id| !pinned.contains(*id))
@@ -521,7 +462,7 @@ pub(crate) fn spawn_pin_keepalive(node: Node) {
                 let Ok(peer) = id.parse::<EndpointId>() else {
                     continue;
                 };
-                // Reuse koneksi hidup kalau ping masih lolos; else dial ulang & tahan.
+                // Reuse the live connection if ping still passes; else redial and hold.
                 let mut connected = false;
                 if let Some(conn) = conns.get(id) {
                     if ping_conn(conn).await {
@@ -559,33 +500,22 @@ pub(crate) fn spawn_pin_keepalive(node: Node) {
     });
 }
 
-/// Sekali di boot: baca semua doc yang PERNAH di-join (file `{topic}.automerge` yang
-/// sudah tersimpan di `docs_dir` dari sesi sebelumnya) dan subscribe ulang gossip-nya —
-/// supaya conversation yang sudah pernah dibuka TETAP nerima pesan & tersinkron walau
-/// yang tadinya men-trigger join (browser/plugin) sekarang tak lagi jalan. Tanpa ini,
-/// subscription gossip cuma state in-memory (`node.topics`, lihat fabric.rs) — daemon
-/// restart atau browser ditutup = topic "lupa", pesan baru nyangkut sampai ada yang
-/// join manual lagi. Kernel tetap buta domain: topic cuma nama file di disk, tak tahu
-/// itu conversation 1:1/grup/apa — bootstrap dial pakai seluruh kontak yang sudah
-/// dikenal (cukup buat gossip nemu jalan masuk swarm topic itu lagi).
+/// Once at boot: read every doc ever joined (`{topic}.automerge` files in `docs_dir`) and resubscribe its gossip,
+/// so conversations keep receiving and syncing even if whatever triggered the join no longer runs. Subscriptions
+/// are in-memory (`node.topics`, see fabric.rs); without this, a restart forgets them. Domain-blind: a topic is
+/// just a file name; bootstrap dials all known contacts.
 pub(crate) fn spawn_resubscribe_known_topics(node: Node) {
     tokio::spawn(async move {
         let (docs, feeds) = resubscribe_missing_topics(&node).await;
-        info!(docs, feeds, "resubscribe topic dari disk selesai");
+        info!(docs, feeds, "resubscribe of topics from disk done");
     });
 }
 
-/// Pasang langganan untuk topic yang punya jejak di disk tapi TIDAK ada di `node.topics`.
-/// Kembalikan (jumlah doc, jumlah feed) yang baru dipasang.
+/// Subscribes topics that have traces on disk but are missing from `node.topics`. Returns (docs, feeds) newly subscribed.
 ///
-/// Dipanggil dua kali: sekali saat boot (registry in-memory, jadi restart = semua langganan
-/// lupa) DAN tiap tick `spawn_gossip_health`. Tick itu penting: `reader_cleanup` mencabut
-/// entri saat readernya mati, dan tanpa penyembuh berkala satu error transien dari stream
-/// gossip akan mencabut langganan itu untuk SISA UMUR PROSES — `feed_append` lalu menyimpan
-/// lokal tanpa broadcast, yaitu menukar gagal-zombie dgn gagal-hilang. Sama-sama senyap.
-///
-/// Kernel tetap buta domain: topic cuma nama file/direktori di disk, bootstrap = seluruh
-/// kontak yang dikenal (cukup untuk menemukan jalan masuk ke swarm topic itu lagi).
+/// Called at boot and on every `spawn_gossip_health` tick: `reader_cleanup` removes an entry when its reader dies,
+/// and without periodic healing one transient gossip error would drop the subscription for the rest of the process,
+/// leaving `feed_append` to store locally without broadcasting.
 async fn resubscribe_missing_topics(node: &Node) -> (usize, usize) {
     let mut doc_topics = Vec::new();
     if let Ok(mut entries) = tokio::fs::read_dir(&node.docs_dir).await {
@@ -628,13 +558,13 @@ async fn resubscribe_missing_topics(node: &Node) -> (usize, usize) {
                 crate::state::TopicMode::MergeDoc => docs += 1,
                 _ => feeds += 1,
             },
-            Err(e) => warn!(topic = %topic, error = %e, "resubscribe topic dari disk gagal"),
+            Err(e) => warn!(topic = %topic, error = %e, "resubscribe of topic from disk failed"),
         }
     }
     (docs, feeds)
 }
 
-/// Seluruh endpoint_id kontak yang dikenal (minus diri sendiri) — bootstrap dial gossip.
+/// All known contact endpoint_ids (minus self), used to bootstrap gossip dials.
 async fn known_contact_ids(node: &Node) -> Vec<EndpointId> {
     let mut store = node.contacts.lock().await;
     store
@@ -646,47 +576,33 @@ async fn known_contact_ids(node: &Node) -> Vec<EndpointId> {
         .collect()
 }
 
-/// Interval pemeriksaan kesehatan gossip. Sengaja jauh lebih longgar dari tick maintenance
-/// 60s: tiap rejoin men-dial kontak, jadi ini tak boleh agresif. Dua tick (10 menit) tetap
-/// menjamin pemulihan otomatis, dibanding harus menunggu restart daemon manual.
+/// Gossip health check interval, deliberately looser than the 60s maintenance tick because every rejoin dials contacts.
 const GOSSIP_HEALTH_INTERVAL: Duration = Duration::from_secs(5 * 60);
-/// Batas peer yang di-dial per topic per tick — jaga fan-out tetap terbatas walau direktori besar.
+/// Peers dialed per topic per tick, keeping fan-out bounded on a large directory.
 const GOSSIP_HEALTH_DIAL_CAP: usize = 20;
 
-/// Budget SATU probe hantu, menyelubungi connect + ping sekaligus (bukan dua timeout
-/// berurutan — itu diam-diam menjadikan budget per peer dua kali lipat dan memperpanjang
-/// tick sampai menit-menitan di direktori besar).
+/// Budget for ONE ghost probe, covering connect + ping together (two sequential timeouts would silently double it).
 const GHOST_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
-/// Probe serentak maksimum per tick. Satu probe per PEER (bukan per topic) — peer yang sama
-/// muncul di puluhan topic, dan menyiksanya sekali sudah cukup untuk semuanya.
+/// Max concurrent probes per tick. One probe per PEER, not per topic: the same peer appears in many topics.
 const GHOST_PROBE_CONCURRENCY: usize = 8;
-/// Berapa tick berturut-turut sebuah peer harus bisu sebelum dicabut. DUA, bukan satu:
-/// vonis di sini berbiaya fungsional (lihat docblock), sementara satu dial gagal bukan bukti
-/// kematian — reachability P2P asimetris (peer inbound-only di balik CGNAT hidup sempurna dan
-/// gossip-nya mengalir, tapi dial BALIK kita bisa gagal). Dua tick = ~10 menit bisu.
+/// Consecutive silent ticks before a peer is dropped. TWO, not one: P2P reachability is asymmetric (an
+/// inbound-only peer behind CGNAT can be alive while our dial back fails). Two ticks = ~10 minutes silent.
 const GHOST_STRIKES_UNTUK_MATI: u8 = 2;
-/// Pin yang keepalive-nya sukses lebih baru dari ini dianggap hidup tanpa perlu di-probe.
-/// `spawn_pin_keepalive` sudah memegang koneksi + ping tiap 20 detik; mengabaikan buktinya
-/// lalu memvonis mati dari dial sendiri bisa melahirkan kontradiksi terbuka — `/pins/status`
-/// bilang `connected:true` sementara presence bilang offline.
+/// Pins whose keepalive succeeded more recently than this count as alive without a probe; ignoring that proof
+/// could contradict `/pins/status` (`connected:true`) with presence (offline).
 const PIN_LIVENESS_FRESH_MS: i64 = 60_000;
 
-/// Buang peer yang tercatat online padahal sudah tak menjawab apa pun.
+/// Drops peers recorded online that no longer answer anything.
 ///
-/// `presence_down` cuma dipicu `NeighborDown` dari iroh-gossip, dan event itu TIDAK dijamin
-/// datang: kalau proses lawan dibunuh, `neighbor_down` di sisi yang hidup bisa tetap 0 —
-/// entri presence-nya bertahan tanpa batas. Di sini kebenarannya diuji dengan
-/// alat yang sama seperti pin keepalive (dial PING_ALPN + "pong"), lalu entri yang bohong
-/// dicabut dari SEMUA topic sekaligus.
+/// `presence_down` is only triggered by iroh-gossip `NeighborDown`, which is not guaranteed: if the other process is
+/// killed, `neighbor_down` may stay 0 and the presence entry persists forever. Here the claim is tested with the
+/// pin keepalive tool (dial PING_ALPN + "pong"), and lying entries are dropped from ALL topics.
 ///
-/// **Kenapa hati-hati sekali untuk sesuatu yang "cuma angka".** `online_peers` BUKAN cuma
-/// tampilan: `doc.rs` `join_doc` melewati catch-up ke peer yang tak ada di sana, `resync_topic`
-/// memakainya sebagai daftar target, dan FE menandai kontak offline. Salah mencabut satu peer
-/// berarti pesan DChat-nya tak ditarik saat percakapan dibuka. Karena itu vonisnya butuh dua
-/// tick bisu berturut-turut, dan bukti liveness yang sudah dipegang proses ini (pin keepalive)
-/// dihormati alih-alih diuji ulang.
+/// `online_peers` is not just display: `doc.rs` `join_doc` skips catch-up to peers missing there, `resync_topic`
+/// uses it as its target list, and the frontend marks contacts offline. A wrong removal means DChat messages are not
+/// pulled. Hence two consecutive silent ticks, and honoring liveness proof already held (pin keepalive).
 ///
-/// `strikes` dimiliki pemanggil (hidup lintas tick); peer yang menjawab dihapus dari sana.
+/// `strikes` is owned by the caller (lives across ticks); peers that answer are removed from it.
 async fn reap_ghost_presence(node: &Node, strikes: &mut std::collections::HashMap<String, u8>) {
     let mulai_tick = now_ms();
     let kandidat: Vec<String> = node.online_peer_ids().await;
@@ -694,7 +610,7 @@ async fn reap_ghost_presence(node: &Node, strikes: &mut std::collections::HashMa
         strikes.clear();
         return;
     }
-    // Peer yang keepalive pin-nya baru saja sukses tak perlu diganggu sama sekali.
+    // Peers whose pin keepalive just succeeded need no disturbance.
     let pin_segar: std::collections::HashSet<String> = {
         let batas = now_ms() - PIN_LIVENESS_FRESH_MS;
         let links = node.pinned_links.lock().await;
@@ -734,19 +650,15 @@ async fn reap_ghost_presence(node: &Node, strikes: &mut std::collections::HashMa
         for t in tugas {
             let Ok((id, hidup)) = t.await else { continue };
             let kunci = id.to_string();
-            // Probe PING_ALPN ini toh sudah jalan tiap 5 menit — hasilnya bukti liveness
-            // gratis, tinggal dicatat.
+            // This PING_ALPN probe already runs every 5 minutes; its result is free liveness proof, so record it.
             if hidup {
                 crate::liveness::mark_alive(node, &kunci).await;
                 strikes.remove(&kunci);
                 continue;
             }
-            // SENGAJA TIDAK `mark_fail` di sini. Kandidat reaper adalah peer yang menurut
-            // gossip SEDANG online — dial balik yang gagal ke situ justru kasus reachability
-            // asimetris yang reaper sendiri hormati dgn dua strike (lihat docblock). Kalau
-            // kegagalan ini ikut menaikkan fail_streak, peer inbound-only akan selalu punya
-            // streak penuh, dan begitu reaper akhirnya mencabutnya dari `online_peers`,
-            // escape hatch `online` hilang → ia tersembunyi di detik yang sama.
+            // Deliberately NO `mark_fail` here. Reaper candidates are peers gossip says are online; a failed dial back is the
+            // asymmetric-reachability case the reaper honors with two strikes. Counting it in fail_streak would give
+            // inbound-only peers a full streak and hide them the moment the reaper removes them from `online_peers`.
             let n = strikes.entry(kunci).or_insert(0);
             *n = n.saturating_add(1);
             if *n >= GHOST_STRIKES_UNTUK_MATI {
@@ -754,18 +666,15 @@ async fn reap_ghost_presence(node: &Node, strikes: &mut std::collections::HashMa
             }
         }
     }
-    // Peer yang sudah tak online lagi (dicabut jalur lain) tak perlu diingat striknya.
+    // Peers no longer online (removed by another path) need no strike memory.
     strikes.retain(|id, _| kandidat.contains(id));
 
     if mati.is_empty() {
         return;
     }
-    // Vonis dijatuhkan atas snapshot yang diambil sampai belasan detik lalu. Selama probe
-    // berjalan, pesan gossip dari peer itu bisa saja MASUK (`Received` → `presence_up`
-    // menyegarkan stempelnya). Byte yang benar-benar sampai adalah bukti hidup yang lebih
-    // kuat daripada dial keluar yang gagal — jadi siapa pun yang terlihat sesudah tick ini
-    // mulai, dibebaskan. Tanpa pemeriksaan ini `presence_up` yang idempoten justru
-    // menyembunyikan bukti terbaru dari reaper.
+    // The verdict is based on a snapshot taken up to tens of seconds ago. A gossip message may have ARRIVED during the
+    // probe (`Received` -> `presence_up` refreshes the stamp); received bytes are stronger proof than a failed outbound
+    // dial, so anyone seen after this tick began is spared.
     let terlihat = node.presence_seen.lock().await;
     mati.retain(|id| terlihat.get(&id.to_string()).copied().unwrap_or(0) < mulai_tick);
     drop(terlihat);
@@ -775,8 +684,7 @@ async fn reap_ghost_presence(node: &Node, strikes: &mut std::collections::HashMa
     for id in &mati {
         strikes.remove(&id.to_string());
     }
-    // Cabut dari tiap topic lewat jalur presence yang sama seperti `NeighborDown`, supaya
-    // SSE `presence offline` tetap terkirim ke UI (kalau tidak, kontak "online" abadi di layar).
+    // Remove from each topic via the same presence path as `NeighborDown`, so SSE `presence offline` still reaches the UI.
     let topics: Vec<String> = {
         let map = node.online_peers.lock().await;
         map.keys().cloned().collect()
@@ -796,46 +704,37 @@ async fn reap_ghost_presence(node: &Node, strikes: &mut std::collections::HashMa
     }
     warn!(
         jumlah = mati.len(),
-        "gossip health: tetangga hantu dibuang (tak menjawab ping, NeighborDown tak pernah datang)"
+        "gossip health: ghost neighbors dropped (no ping answer, NeighborDown never arrived)"
     );
 }
 
-/// Jaring pengaman keanggotaan swarm: topic yang di-subscribe tapi NOL tetangga di-rejoin.
+/// Swarm membership safety net: subscribed topics with ZERO neighbors are rejoined.
 ///
-/// Menutup kasus yang tak tersentuh resubscribe-saat-boot: kedua peer hidup terus, tapi
-/// keanggotaan gossip diam-diam mati (partisi jaringan, relay putus, `Lagged`, peer lawan
-/// yang restart). `NeighborDown` tak pernah memicu apa pun dan bootstrap peer dibekukan
-/// pada saat `subscribe`, jadi sebelum ini tak ada jalan pulih sama sekali.
-/// `join_peers` idempoten di sisi iroh-gossip — aman dipanggil berulang.
+/// Covers the case resubscribe-at-boot cannot: both peers stay alive but gossip membership silently dies (network
+/// partition, relay drop, `Lagged`, peer restart). `NeighborDown` never fires and bootstrap peers are frozen at
+/// `subscribe`. `join_peers` is idempotent in iroh-gossip, so repeated calls are safe.
 pub(crate) fn spawn_gossip_health(node: Node) {
     tokio::spawn(async move {
-        // Hitungan "bisu berturut-turut" per peer, hidup selama proses. Sengaja lokal di task
-        // ini: tak ada pembaca lain, jadi tak perlu masuk `Node` (dan tak perlu lock).
+        // Per-peer consecutive-silence counts, living for the process. Local to this task: no other reader, so no need for `Node` or a lock.
         let mut ghost_strikes: std::collections::HashMap<String, u8> =
             std::collections::HashMap::new();
         loop {
             tokio::time::sleep(GOSSIP_HEALTH_INTERVAL).await;
 
-            // (1) Pasang kembali langganan yang HILANG dari registry. `reader_cleanup`
-            // mencabut entri saat readernya mati; tanpa langkah ini satu error transien
-            // menghapus langganan itu untuk sisa umur proses, dan `feed_append` diam-diam
-            // berhenti mem-broadcast. Sengaja pertama: percuma me-rejoin daftar topic kalau
-            // topic-nya sendiri sudah tak ada di daftar.
+            // (1) Re-subscribe subscriptions MISSING from the registry (`reader_cleanup` removes entries when a reader dies;
+            // without this `feed_append` silently stops broadcasting). First on purpose: rejoining a topic list is pointless
+            // if the topic is not in it.
             let (docs, feeds) = resubscribe_missing_topics(&node).await;
             if docs + feeds > 0 {
-                warn!(docs, feeds, "gossip health: langganan hilang dipasang kembali");
+                warn!(docs, feeds, "gossip health: missing subscriptions restored");
             }
 
-            // (2) Buang tetangga HANTU sebelum menilai "topic tanpa tetangga". iroh-gossip
-            // tak selalu mengirim `NeighborDown` saat proses lawan mati — `neighbor_down` bisa
-            // tetap 0 di kedua sisi walau kedua peer sudah mati, sehingga
-            // `/presence/online` menyimpan peer mati selamanya. Akibatnya bukan cuma angka
-            // yang salah: `resync_topic` dan pemilihan peer doc/catch-up memakai daftar ini,
-            // jadi mereka men-dial mayat, sementara topic yang sebenarnya sepi tak pernah
-            // dianggap "tanpa tetangga" dan tak pernah di-rejoin.
+            // (2) Drop GHOST neighbors before judging "topic without neighbors": iroh-gossip does not always send `NeighborDown`
+            // when the other process dies, so `/presence/online` keeps dead peers, `resync_topic` and doc catch-up dial
+            // corpses, and genuinely quiet topics are never rejoined.
             reap_ghost_presence(&node, &mut ghost_strikes).await;
 
-            // (3) Topic yang ada tapi tanpa tetangga → dial ulang bootstrap.
+            // (3) Topics that exist but have no neighbors: redial bootstrap.
             let lonely: Vec<(String, iroh_gossip::api::GossipSender)> = {
                 let topics = node.topics.lock().await;
                 let online = node.online_peers.lock().await;
@@ -854,8 +753,7 @@ pub(crate) fn spawn_gossip_health(node: Node) {
                 continue;
             }
             if bootstrap.len() > GOSSIP_HEALTH_DIAL_CAP {
-                // Sampel acak, bukan potong dari depan: kalau direktori besar, kontak di
-                // ekor daftar tetap kebagian giliran di tick-tick berikutnya.
+                // Random sample, not a head slice: contacts at the tail of the list still get turns on later ticks.
                 for i in (1..bootstrap.len()).rev() {
                     let j = (OsRng.next_u32() as usize) % (i + 1);
                     bootstrap.swap(i, j);
@@ -868,10 +766,10 @@ pub(crate) fn spawn_gossip_health(node: Node) {
                     Ok(_) => info!(
                         topic = %topic,
                         peers_dialed = bootstrap.len(),
-                        "gossip health: rejoin topic tanpa tetangga"
+                        "gossip health: rejoining topic with no neighbors"
                     ),
                     Err(e) => {
-                        warn!(topic = %topic, error = %e, "gossip health: rejoin gagal")
+                        warn!(topic = %topic, error = %e, "gossip health: rejoin failed")
                     }
                 }
             }
@@ -888,15 +786,11 @@ struct PresenceCandidate {
     endpoint_id: String,
 }
 
-/// Jalan SEKALI (bukan loop selamanya) — cuma kalau node ini baru pertama kali
-/// online (belum punya kontak peer sama sekali). Cari kandidat online lewat
-/// presence CF KV (`GET {presence_url}/presence/list`), lalu connect+sync BENERAN
-/// (protokol `sync_contacts_with_peer` yang sudah ada, CRDT merge dua arah) ke
-/// sampai 10 kandidat sekaligus paralel — KV cuma jembatan nemuin kandidat, data
-/// kontak sendiri menyebar lewat sync desentralisasi asli, bukan ditulis mentah
-/// dari KV. Kandidat yang jauh lebih lambat dari yang lain (dan masih ada sisa
-/// kandidat lain) di-abort & diganti — kalau kandidat online <10, jalan semua apa
-/// adanya tanpa swap (jaringan lagi sepi).
+/// Runs ONCE (not a loop), only when this node is online for the first time (no peer contacts yet). Finds online
+/// candidates via presence CF KV (`GET {presence_url}/presence/list`), then connects and really syncs
+/// (`sync_contacts_with_peer`, two-way CRDT merge) with up to 10 candidates in parallel; KV is only a bridge to find
+/// candidates. Candidates much slower than the rest (with others left) are aborted and replaced; with fewer than
+/// 10 online candidates all run as-is without swapping.
 pub(crate) fn spawn_directory_bootstrap(node: Node) {
     tokio::spawn(async move {
         let already_known = {
@@ -908,28 +802,21 @@ pub(crate) fn spawn_directory_bootstrap(node: Node) {
                 .any(|c| c.endpoint_id != node.self_id)
         };
         if already_known {
-            return; // sudah pernah bootstrap (atau kontak ditambah manual) — skip.
+            return; // already bootstrapped (or contact added manually).
         }
 
-        // Toleransi race boot (EVENT-DRIVEN): di fresh container `p2pd` spawn task ini dalam
-        // hitungan detik, tapi `config.json` baru ditulis Laravel (`writeDaemonConfig()`) belasan
-        // s/d RATUSAN detik kemudian (race non-deterministik, bergantung beban boot Laravel/
-        // Octane/migrate — di uji nyata 18s vs 112/131s). Budget waktu tetap adalah taruhan buruk:
-        // Kalau `return` permanen saat `presence_url` kosong di window terbatas, node yang
-        // boot-nya berat TAK PERNAH bootstrap seumur proses. Sebagai gantinya: TUNGGU event `config_ready`
-        // (di-notify Laravel via `POST /config/nickname/refresh` PERSIS setelah config ditulis)
-        // ATAU poll `PRESENCE_RETRY_INTERVAL` sbg jaring lost-wakeup — TANPA batas waktu, jadi
-        // seberapa lama pun config telat tetap kekejar (mirip loop heartbeat).
-        // Trade-off: kalau presence GENUINELY tak dikonfigurasi (presence_url kosong permanen) +
-        // ContactStore kosong, loop poll 5s jalan terus (murni `Settings::load` disk-read, nol
-        // network) — konsisten pola heartbeat, bukan mekanisme asing.
+        // Tolerates the boot race (EVENT-DRIVEN): on a fresh container `p2pd` spawns this task within seconds, but Laravel
+        // writes `config.json` (`writeDaemonConfig()`) tens to hundreds of seconds later (measured 18s vs 112/131s).
+        // Returning permanently on an empty `presence_url` would mean a slow-booting node never bootstraps. Instead WAIT for
+        // the `config_ready` event (Laravel notifies via `POST /config/nickname/refresh` right after writing config) OR poll
+        // every `PRESENCE_RETRY_INTERVAL` as a lost-wakeup net, with no time limit. If presence is genuinely unconfigured
+        // the 5s poll runs forever, but it is a pure `Settings::load` disk read with no network, like the heartbeat loop.
         let url = loop {
             let cfg = Settings::load(&node.config_path);
             if let Some(url) = cfg.presence_url.filter(|s| !s.is_empty()) {
                 break url;
             }
-            // ContactStore keburu terisi di tengah tunggu (jembatan mDNS/manual) → bootstrap
-            // via presence jadi moot, self-cancel (kontak sudah datang lewat jalur lain).
+            // ContactStore filled while waiting (mDNS bridge/manual): presence bootstrap is moot, so self-cancel.
             let still_empty = {
                 let mut store = node.contacts.lock().await;
                 !store
@@ -962,7 +849,7 @@ pub(crate) fn spawn_directory_bootstrap(node: Node) {
                 .filter(|id| id != &node.self_id)
                 .collect(),
             Err(e) => {
-                warn!(error = %e, "bootstrap direktori: gagal ambil kandidat presence");
+                warn!(error = %e, "directory bootstrap: failed to fetch presence candidates");
                 return;
             }
         };
@@ -1029,10 +916,8 @@ pub(crate) fn spawn_directory_bootstrap(node: Node) {
                     }
                 }
                 _ = ticker.tick() => {
-                    // Kandidat yang lagi jalan jauh lebih lambat dari yang sudah
-                    // selesai (>3x median) & masih ada sisa pool → abort beneran,
-                    // ganti kandidat baru. Butuh minimal 3 sample pembanding biar
-                    // median tak liar.
+                    // A running candidate far slower than finished ones (>3x median) with pool left: abort for real and swap in a new
+                    // one. Needs at least 3 comparison samples so the median is stable.
                     if completed.len() < 3 || pool.is_empty() {
                         continue;
                     }
@@ -1063,37 +948,28 @@ pub(crate) fn spawn_directory_bootstrap(node: Node) {
 
         tracing::info!(
             synced,
-            "bootstrap direktori awal selesai — kontak akan terus menyebar lewat tick maintenance"
+            "initial directory bootstrap done; contacts keep spreading via the maintenance tick"
         );
     });
 }
 
-/// Window dedup dial jembatan mDNS — `DiscoveryEvent::Discovered` bisa menyala berulang
-/// (mDNS re-announce periodik); tanpa ini tiap re-announce jadi dial ulang. 5 menit cukup
-/// jarang tanpa menahan re-sync wajar kalau peer benar-benar baru muncul lagi nanti.
+/// Dedup window for mDNS bridge dials: `DiscoveryEvent::Discovered` can fire repeatedly (periodic re-announce) and
+/// each would redial. 5 minutes is sparse enough without blocking a legitimate re-sync when a peer reappears.
 const MDNS_REDIAL_WINDOW: Duration = Duration::from_secs(5 * 60);
 
-/// Batas dial jembatan mDNS yang jalan bersamaan — jaga-jaga kalau banyak neighbor muncul
-/// serempak (mis. banyak peer nyala bareng di satu LAN). Kecil: neighbor per broadcast
-/// domain umumnya sedikit.
+/// Max concurrent mDNS bridge dials, in case many neighbors appear at once on one LAN. Small: neighbors per
+/// broadcast domain are few.
 const MDNS_SYNC_CONCURRENCY: usize = 4;
 
-/// Consumer stream mDNS (`DiscoveryEvent`) + JEMBATAN mDNS→ContactStore. Kalau consumer ini
-/// cuma mengisi tabel `lan_neighbors` in-memory tanpa jembatan ini: dua peer se-LAN
-/// saling lihat di `/lan/neighbors` tapi `ContactStore`-nya tetap kosong satu sama lain (tak
-/// ada jembatan neighbor→kontak). Karena itu pada tiap neighbor ditemukan: (1) update `lan_neighbors`,
-/// (2) picu `sync_contacts_with_peer` (CRDT merge dua arah, best-effort
-/// silent-fail) → kontak LAN masuk `ContactStore` OTOMATIS, INDEPENDEN dari presence server
-/// maupun race boot config (jalur discovery kedua yang disjoint dari bootstrap presence).
+/// mDNS stream consumer (`DiscoveryEvent`) + mDNS->ContactStore BRIDGE. Without the bridge, two LAN peers see each
+/// other in `/lan/neighbors` but their `ContactStore`s stay empty. On each discovered neighbor: (1) update
+/// `lan_neighbors`, (2) trigger `sync_contacts_with_peer` (best-effort, silent-fail), so LAN contacts enter
+/// `ContactStore` automatically, independent of the presence server and boot race.
 ///
-/// Anti-spam: `Discovered` bisa menyala berulang (mDNS re-announce) → dedup `MDNS_REDIAL_WINDOW`
-/// (skip kalau baru saja di-dial) + skip kalau sudah jadi kontak fresh (`enc_pubkey` resolve).
-/// Concurrency dibatasi `MDNS_SYNC_CONCURRENCY`. Kontak hasil jembatan ditandai **TRUSTED** —
-/// bertemu via mDNS = bukti pertemuan fisik (LAN sama), salah satu bukti sah untuk trust sesuai
-/// desain existence-vs-trust (sejajar QR nonce; lihat gate `via_mdns` di
-/// `contacts.rs::upsert_contact` & 20-contacts-directory.md). Trust LOKAL (trust.rs), tak
-/// di-CRDT-sync. Handle `mdns` DIMILIKI task ini (drop = discovery berhenti), jadi wajib
-/// dipegang di sini seumur proses.
+/// Anti-spam: dedup via `MDNS_REDIAL_WINDOW` and skip contacts already fresh (`enc_pubkey` resolved); concurrency
+/// bounded by `MDNS_SYNC_CONCURRENCY`. Bridged contacts are marked TRUSTED: meeting via mDNS is proof of physical
+/// co-location (see the `via_mdns` gate in `contacts.rs::upsert_contact`). Trust is LOCAL (trust.rs), not CRDT-synced.
+/// This task OWNS the `mdns` handle (drop = discovery stops), so it must live for the process.
 pub(crate) fn spawn_mdns_bridge(node: Node, mdns: iroh_mdns_address_lookup::MdnsAddressLookup) {
     use iroh_mdns_address_lookup::DiscoveryEvent;
     use tokio_stream::StreamExt;
@@ -1119,24 +995,20 @@ pub(crate) fn spawn_mdns_bridge(node: Node, mdns: iroh_mdns_address_lookup::Mdns
                     if id == node.self_id {
                         continue;
                     }
-                    // Announce mDNS = peer ini hidup di LAN kita SEKARANG.
+                    // An mDNS announce means this peer is alive on our LAN NOW.
                     crate::liveness::mark_alive(&node, &id).await;
-                    // Bertemu via mDNS = bukti pertemuan fisik (LAN sama) → tandai TRUSTED.
-                    // Sesuai desain existence-vs-trust: mDNS-neighbor SALAH SATU bukti sah utk
-                    // trusted (sejajar QR nonce) — lihat contacts.rs::upsert_contact (gate via_mdns)
-                    // & 20-contacts-directory.md. Guard is_trusted supaya tak nulis disk tiap mDNS
-                    // re-announce; cukup sekali saat pertama ketemu. Trust LOKAL (trust.rs), bukan
-                    // CRDT — tak ikut ter-broadcast ke swarm.
+                    // Meeting via mDNS = proof of physical co-location, so mark TRUSTED (see `via_mdns` gate in contacts.rs::upsert_contact).
+                    // The is_trusted guard avoids a disk write on every re-announce. Trust is LOCAL (trust.rs), not broadcast to the swarm.
                     {
                         let mut trust = node.trust.lock().await;
                         if !trust.is_trusted(&id) {
                             match trust.set(&id, true) {
-                                Ok(()) => info!(peer = %id, "mDNS bridge: tandai trusted (pertemuan LAN)"),
-                                Err(e) => warn!(peer = %id, error = %e, "mDNS bridge: gagal set trusted"),
+                                Ok(()) => info!(peer = %id, "mDNS bridge: marked trusted (LAN encounter)"),
+                                Err(e) => warn!(peer = %id, error = %e, "mDNS bridge: failed to set trusted"),
                             }
                         }
                     }
-                    // Dedup: baru saja di-dial dalam window → skip (mDNS re-announce).
+                    // Dedup: dialed within the window, skip (mDNS re-announce).
                     let now = tokio::time::Instant::now();
                     if last_dial
                         .get(&id)
@@ -1144,7 +1016,7 @@ pub(crate) fn spawn_mdns_bridge(node: Node, mdns: iroh_mdns_address_lookup::Mdns
                     {
                         continue;
                     }
-                    // Sudah jadi kontak fresh (identitas ter-resolve) → tak perlu sync ulang.
+                    // Already a fresh contact (identity resolved): no re-sync needed.
                     let already_fresh = {
                         let mut store = node.contacts.lock().await;
                         store
@@ -1163,7 +1035,7 @@ pub(crate) fn spawn_mdns_bridge(node: Node, mdns: iroh_mdns_address_lookup::Mdns
                     tokio::spawn(async move {
                         let Ok(_permit) = sem2.acquire_owned().await else { return };
                         let Ok(peer) = id.parse() else {
-                            warn!(peer = %id, "mDNS bridge: endpoint_id tak valid, skip");
+                            warn!(peer = %id, "mDNS bridge: invalid endpoint_id, skipping");
                             return;
                         };
                         match tokio::time::timeout(
@@ -1172,8 +1044,8 @@ pub(crate) fn spawn_mdns_bridge(node: Node, mdns: iroh_mdns_address_lookup::Mdns
                         )
                         .await
                         {
-                            Ok(Ok(changed)) => info!(peer = %id, changed, "mDNS bridge: contact-sync sukses"),
-                            Ok(Err(e)) => warn!(peer = %id, error = %e, "mDNS bridge: contact-sync gagal"),
+                            Ok(Ok(changed)) => info!(peer = %id, changed, "mDNS bridge: contact-sync succeeded"),
+                            Ok(Err(e)) => warn!(peer = %id, error = %e, "mDNS bridge: contact-sync failed"),
                             Err(_) => warn!(peer = %id, "mDNS bridge: contact-sync timeout"),
                         }
                     });
@@ -1190,45 +1062,30 @@ pub(crate) fn spawn_mdns_bridge(node: Node, mdns: iroh_mdns_address_lookup::Mdns
     });
 }
 
-/// Interval discovery direktori periodik — SENGAJA jauh lebih jarang dari tick
-/// maintenance (60s) & heartbeat (1 jam): ini bukan keep-alive/refresh kontak yang
-/// SUDAH dikenal (itu tugas `spawn_maintenance`), tapi jaring untuk MENEMUKAN kontak
-/// BARU yang muncul di pool presence tapi belum pernah dikenal node ini — kebutuhan
-/// yang jarang berubah, jadi 6 jam sudah cukup responsif tanpa jadi beban. Rasionale
-/// "jangan dial semua kandidat tiap tick" (docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md
-/// §2b) tetap dihormati lewat interval longgar + batch kecil `DISCOVERY_NEW_BATCH`,
-/// bukan cuma soal kuota presence (self-host mungkin tak berkuota ketat seperti CF KV).
+/// Periodic directory discovery interval, deliberately much sparser than maintenance (60s) and heartbeat (1h): it is not
+/// refresh of KNOWN contacts (that is `spawn_maintenance`) but a net for finding NEW contacts in the presence pool.
+/// Rarely changing need, so 6 hours is responsive enough. Together with the small `DISCOVERY_NEW_BATCH` it honors "do not
+/// dial every candidate each tick".
 const DIRECTORY_DISCOVERY_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
-/// Batas jumlah kandidat presence BARU (belum ada di `ContactStore`) yang di-dial per
-/// tick discovery — kecil sengaja: sekali kenal satu peer dari cluster lain, seluruh
-/// direktori cluster itu ikut menyebar transitif lewat contact-sync CRDT (tick
-/// maintenance), jadi tak perlu dial banyak sekaligus. Membatasi ledakan dial kalau
-/// pool presence tiba-tiba membesar (mis. ratusan online) — konsisten prinsip §2b.
+/// Max NEW presence candidates (not yet in `ContactStore`) dialed per discovery tick. Small on purpose: once one peer of
+/// another cluster is known, its directory spreads transitively via contact-sync, and it bounds dial bursts if the pool grows.
 const DISCOVERY_NEW_BATCH: usize = 5;
 
-/// Jalan PERIODIK (loop, tiap `DIRECTORY_DISCOVERY_INTERVAL`) — melengkapi
-/// `spawn_directory_bootstrap` yang cuma sekali di awal saat `ContactStore` kosong.
-/// Masalah yang dijawab: kalau node yang sudah kenal SESEORANG (lewat mDNS/add manual/bootstrap)
-/// berhenti selamanya mencoba presence, dua cluster yang berbagi
-/// `presence_url` sama tapi tak pernah saling dial (mis. peer LAN yang keburu kenal via
-/// mDNS vs peer di pool presence yang sama) tak pernah bertemu. Tiap tick:
-/// 1. Skip kalau `ContactStore` kosong — itu ranah `spawn_directory_bootstrap` (hindari
-///    duplikasi kerja); discovery ini fokus kasus "sudah ada kontak tapi mungkin ada
-///    kandidat presence baru yang belum dikenal".
-/// 2. `GET {presence_url}/presence/list`, filter kandidat yang BELUM ada di `ContactStore`
-///    (bukan filter expired — itu tugas `spawn_maintenance`) & bukan diri sendiri.
-/// 3. Dial paling banyak `DISCOVERY_NEW_BATCH` kandidat baru via `sync_bounded` (CRDT
-///    merge dua arah yang sama) — bukan dial-semua-kandidat-baru sekaligus. Sisanya
-///    (kalau ada) menyebar transitif lewat tick maintenance / tick discovery berikutnya.
-/// Buta domain: presence cuma jembatan nemu `endpoint_id`, data kontak murni hasil sync.
+/// Runs PERIODICALLY (loop, every `DIRECTORY_DISCOVERY_INTERVAL`), complementing `spawn_directory_bootstrap` which runs once
+/// when `ContactStore` is empty. Without it, a node that already knows SOMEONE never tries presence again, and two clusters
+/// sharing a `presence_url` may never meet. Each tick:
+/// 1. Skip if `ContactStore` is empty; that is bootstrap's domain.
+/// 2. `GET {presence_url}/presence/list`, filter candidates NOT in `ContactStore` and not self.
+/// 3. Dial at most `DISCOVERY_NEW_BATCH` new candidates via `sync_bounded`; the rest spread via maintenance/later ticks.
+/// Domain-blind: presence only bridges to `endpoint_id`; contact data comes purely from sync.
 pub(crate) fn spawn_directory_discovery(node: Node) {
     tokio::spawn(async move {
         let client = reqwest::Client::new();
         loop {
             tokio::time::sleep(DIRECTORY_DISCOVERY_INTERVAL).await;
 
-            // Known set + apakah kosong — satu kali lock.
+            // Known set and whether it is empty, under one lock.
             let (known, is_empty): (std::collections::BTreeSet<String>, bool) = {
                 let mut store = node.contacts.lock().await;
                 let ids: std::collections::BTreeSet<String> = store
@@ -1242,12 +1099,12 @@ pub(crate) fn spawn_directory_discovery(node: Node) {
                 (ids, empty)
             };
             if is_empty {
-                continue; // ContactStore kosong → biar spawn_directory_bootstrap yang tangani.
+                continue; // empty ContactStore: spawn_directory_bootstrap handles it.
             }
 
             let cfg = Settings::load(&node.config_path);
             let Some(url) = cfg.presence_url.filter(|s| !s.is_empty()) else {
-                continue; // presence tak dikonfigurasi.
+                continue; // presence not configured.
             };
 
             let new_candidates: Vec<String> =
@@ -1265,17 +1122,17 @@ pub(crate) fn spawn_directory_discovery(node: Node) {
                         .take(DISCOVERY_NEW_BATCH)
                         .collect(),
                     Err(e) => {
-                        warn!(error = %e, "discovery direktori: gagal ambil kandidat presence");
+                        warn!(error = %e, "directory discovery: failed to fetch presence candidates");
                         continue;
                     }
                 };
 
             if new_candidates.is_empty() {
-                continue; // tak ada kandidat baru — semua yang online sudah dikenal.
+                continue; // no new candidates: every online one is already known.
             }
             info!(
                 baru = new_candidates.len(),
-                "tick discovery direktori: dial kandidat presence baru"
+                "directory discovery tick: dialing new presence candidates"
             );
             sync_bounded(&node, new_candidates).await;
         }

@@ -1,12 +1,5 @@
-//! Nama lokal kontak ("override nickname-KU untuk si X") — preferensi LOKAL node ini
-//! saja, PRIVAT, TIDAK di-CRDT-sync ke peer (pola identik `pins.rs`/`trust.rs`).
-//!
-//! Kalau field ini hidup di `ContactStore` (CRDT Automerge) alih-alih di sini, dua cacat
-//! nyata terbuka: (1) PRIVASI BOCOR — label pribadi (mis. "mantan") ikut ter-broadcast ke
-//! seluruh swarm lewat full-merge `ContactSyncProto`; (2) SPOOFABLE + saling-timpa LWW
-//! lintas node. Nama yang MEMANG disebar = `nickname` (self-asserted pemiliknya sendiri,
-//! tetap di CRDT, sah sbg atribut directory generik) — `local_name` murni penilaian sepihak
-//! sisi kita. Lihat docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md.
+//! Local contact names (my private override for a contact's nickname): never CRDT-synced,
+//! so private labels cannot leak to the swarm via `ContactSyncProto`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -43,7 +36,7 @@ impl LocalNameStore {
         self.data.names.get(id).cloned()
     }
 
-    /// Set/hapus override. `name` kosong/None → hapus entri.
+    /// Sets the override; an empty or `None` name removes the entry.
     pub(crate) fn set(&mut self, id: &str, name: Option<&str>) -> Result<()> {
         match name.map(str::trim).filter(|s| !s.is_empty()) {
             Some(n) => {
@@ -54,6 +47,6 @@ impl LocalNameStore {
             }
         }
         atomic_write(&self.path, &serde_json::to_vec_pretty(&self.data)?)
-            .context("tulis local_names.json")
+            .context("write local_names.json")
     }
 }
