@@ -6,6 +6,7 @@ use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Contracts\IsolatedAnswerer;
 use App\AgentMesh\Mesh\AgentMessages;
 use App\AgentMesh\Models\AgentInbound;
+use App\AgentMesh\Models\AgentThread;
 use App\AgentMesh\Policy\AgentPolicy;
 use App\AgentMesh\Policy\AnswererUnavailable;
 use App\AgentMesh\Policy\MeshRateLimits;
@@ -16,6 +17,8 @@ use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Registry\Caller;
+use App\AgentMesh\Threads\AgentThreads;
+use App\AgentMesh\Threads\ThreadMaterials;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
@@ -37,6 +40,8 @@ class InboundRequests
         private AgentAuditLog $audit,
         private ReplySender $replies,
         private MeshRateLimits $limits,
+        private AgentThreads $threads,
+        private ThreadMaterials $materials,
     ) {}
 
     /** @param  array<string, mixed>  $frame  a `mailbox` frame with a verified `sender` */
@@ -85,6 +90,35 @@ class InboundRequests
             return;
         }
 
+        $verdict = 'answer';
+        $thread = null;
+        if ($request['thread_id'] !== null) {
+            ['verdict' => $verdict, 'thread' => $thread] = $this->threads->admitTurn($sender, $request['thread_id'], $request['turn'], $request['project'], $kind);
+            if (in_array($verdict, ['not_participant', 'wrong_project', 'stale_turn'], true)) {
+                $this->auditDrop($sender, $kind, $verdict, $messageId, 'denied');
+
+                return;
+            }
+            if ($verdict === 'no_thread') {
+                $request['thread_id'] = null;
+                $request['turn'] = null;
+            }
+            if ($verdict === 'held') {
+                if ($this->policy->decideMember(new PolicyRequest($sender, $kind, $request['project'], $request['capability'])) !== null) {
+                    $verdict = 'answer';
+                } elseif (AgentInbound::query()->where('agent_thread_id', $thread->id)->where('sender', $sender)->where('state', 'held')->exists()) {
+                    $this->auditDrop($sender, $kind, 'held_limit', $messageId, 'denied');
+
+                    return;
+                }
+            }
+        }
+        if ($request['capability'] === AgentThreads::THREAD_ASK && ($request['thread_id'] === null || $kind !== 'ask')) {
+            $this->auditDrop($sender, $kind, 'thread_ask_without_thread', $messageId);
+
+            return;
+        }
+
         try {
             $row = AgentInbound::create([
                 'sender' => $sender,
@@ -94,18 +128,107 @@ class InboundRequests
                 'project_key' => $request['project']->key(),
                 'project_ref' => $request['project']->toArray(),
                 'thread_id' => $request['thread_id'],
+                'agent_thread_id' => $request['thread_id'] !== null ? $thread?->id : null,
                 'turn' => $request['turn'],
                 'question' => $request['question'],
                 'args' => $request['args'],
                 'args_hash' => self::argsHash($request['args']),
-                'state' => 'received',
+                'state' => $verdict === 'held' ? 'held' : 'received',
             ]);
         } catch (UniqueConstraintViolationException) {
             return;
         }
 
+        if ($verdict === 'closed') {
+            $this->replyClosed($row, null);
+
+            return;
+        }
+        if ($verdict !== 'held') {
+            $this->process($row, $messageId);
+        }
+    }
+
+    /**
+     * Answers one turn held while its thread waited for an approval; the sweeper releases the rest, so an
+     * approval click never runs a batch of model reads. Caps are checked again first.
+     */
+    public function releaseHeld(AgentThread $thread): bool
+    {
+        $thread->refresh();
+        if ($thread->state !== 'live') {
+            return false;
+        }
+        if (($reason = $this->threads->capReason($thread)) !== null) {
+            $this->threads->close($thread, $reason);
+
+            return false;
+        }
+
+        $row = AgentInbound::query()->where('state', 'held')->where('agent_thread_id', $thread->id)->orderBy('id')->first();
+        if ($row === null) {
+            return false;
+        }
+        $claimed = DB::table('agent_inbound')->where('id', $row->id)->where('state', 'held')
+            ->update(['state' => 'received', 'updated_at' => now()]);
+        if ($claimed === 1) {
+            $this->process($row->refresh(), null);
+        }
+
+        return $claimed === 1;
+    }
+
+    /** Sweeper step: one held turn per live thread, and every held turn of a closed thread answered `closed`. */
+    public function sweepHeld(): int
+    {
+        $count = 0;
+        $threadIds = AgentInbound::query()->where('state', 'held')->distinct()->pluck('agent_thread_id')->filter();
+        foreach (AgentThread::query()->whereIn('id', $threadIds)->get() as $thread) {
+            if ($thread->state === 'closed') {
+                $count += $this->closeHeld($thread);
+            } elseif ($this->releaseHeld($thread)) {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /** Answers every turn the thread still held with `closed` (reason only for `rate`/`budget`). */
+    public function closeHeld(AgentThread $thread): int
+    {
+        $reason = RefusalReason::tryFrom((string) $thread->close_reason);
+        $reason = in_array($reason, [RefusalReason::Rate, RefusalReason::Budget], true) ? $reason : null;
+        $count = 0;
+        foreach (AgentInbound::query()->where('state', 'held')->where('agent_thread_id', $thread->id)->get() as $row) {
+            $claimed = DB::table('agent_inbound')->where('id', $row->id)->where('state', 'held')
+                ->update(['state' => 'closed', 'updated_at' => now()]);
+            if ($claimed === 1) {
+                $this->replies->send($row->refresh(), AgentMessages::ANSWER, array_filter(
+                    ['status' => 'closed', 'reason' => $reason?->value, 'text' => ''], fn ($v) => $v !== null));
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    private function process(AgentInbound $row, ?string $messageId): void
+    {
+        $sender = $row->sender;
+        $kind = $row->kind;
+        $request = [
+            'project' => $row->projectRef(), 'capability' => $row->capability, 'args' => (array) $row->args,
+            'thread_id' => $row->thread_id, 'corr_id' => $row->corr_id, 'question' => $row->question,
+        ];
+
         $policyRequest = new PolicyRequest($sender, $kind, $request['project'], $request['capability'], $request['args'], $request['thread_id']);
-        $decision = $this->policy->decide($policyRequest);
+        if ($request['capability'] === AgentThreads::THREAD_ASK) {
+            $reason = $this->policy->decideMember($policyRequest);
+            $decision = $reason === null ? PolicyDecision::allow() : PolicyDecision::refuse($reason);
+        } else {
+            $decision = $this->policy->decide($policyRequest);
+        }
 
         $entry = [
             'sender' => $sender,
@@ -145,6 +268,13 @@ class InboundRequests
             return;
         }
 
+        if ($decision->outcome === 'refuse' && $row->thread_id !== null
+            && in_array($decision->reason, [RefusalReason::Rate, RefusalReason::Budget], true)) {
+            $this->replyClosed($row, $decision->reason);
+
+            return;
+        }
+
         if ($decision->outcome === 'refuse') {
             $status = $isAsk ? 'denied' : 'rejected';
             $row->update(['state' => $status, 'reason' => $decision->reason->value]);
@@ -159,6 +289,9 @@ class InboundRequests
 
         if ($decision->outcome === 'queue') {
             $row->update(['state' => 'pending_approval']);
+            if ($row->thread_id !== null && ($thread = $this->threads->forSender($row->thread_id, $row->sender)) !== null) {
+                $this->threads->setWaiting($thread, true);
+            }
             $this->replies->send($row, AgentMessages::ANSWER, ['status' => 'pending_approval', 'text' => '']);
 
             return;
@@ -170,6 +303,12 @@ class InboundRequests
     /** Runs an allowed read; a model read waits in the queue while no answerer is bound or the daemon is down. */
     public function answer(AgentInbound $row): void
     {
+        if ($row->capability === AgentThreads::THREAD_ASK) {
+            $this->answerThreadAsk($row);
+
+            return;
+        }
+
         $capability = $this->registry->capability($row->capability);
         if ($capability === null) {
             $row->update(['state' => 'unavailable']);
@@ -184,6 +323,11 @@ class InboundRequests
             return;
         }
         if ($capability->model && $this->policy->budgetExhausted()) {
+            if ($row->thread_id !== null) {
+                $this->replyClosed($row, RefusalReason::Budget);
+
+                return;
+            }
             $row->update(['state' => 'denied', 'reason' => RefusalReason::Budget->value]);
             $this->replies->send($row, AgentMessages::ANSWER, ['status' => 'denied', 'reason' => RefusalReason::Budget->value, 'text' => '']);
 
@@ -218,6 +362,66 @@ class InboundRequests
         return $done;
     }
 
+    /** `thread.ask` is answered on the opener's node by the resolver of its materials, under the opener's budget. */
+    private function answerThreadAsk(AgentInbound $row): void
+    {
+        $thread = $this->threads->forSender((string) $row->thread_id, $row->sender);
+        $entry = $thread !== null && $thread->role === 'opener' ? $this->materials->entryFor($thread->materials_ref) : null;
+        if ($entry === null) {
+            $row->update(['state' => 'unavailable']);
+            $this->replies->send($row, AgentMessages::ANSWER, ['status' => 'unavailable', 'text' => '']);
+
+            return;
+        }
+
+        $refusal = $this->policy->standing(new PolicyRequest($row->sender, 'ask', $row->projectRef(), AgentThreads::THREAD_ASK), 'read');
+        if ($refusal === null && $entry['model'] && $this->policy->budgetExhausted()) {
+            $refusal = RefusalReason::Budget;
+        }
+        if ($refusal !== null) {
+            $refusal === RefusalReason::Budget
+                ? $this->replyClosed($row, $refusal)
+                : $this->refuseRead($row, $refusal);
+
+            return;
+        }
+
+        try {
+            $out = ($entry['resolver'])($thread, (string) $row->question);
+        } catch (AnswererUnavailable) {
+            $row->update(['state' => 'queued_model', 'attempts' => $row->attempts + 1]);
+
+            return;
+        } catch (\Throwable $e) {
+            report($e);
+            $out = null;
+        }
+
+        $this->finishRead($row, is_array($out)
+            ? new AgentResult('answered', $row->corr_id, $out)
+            : new AgentResult('failed', $row->corr_id));
+    }
+
+    private function refuseRead(AgentInbound $row, RefusalReason $reason): void
+    {
+        $row->update(['state' => 'denied', 'reason' => $reason->value, 'question' => null, 'args' => []]);
+        $this->replies->send($row, AgentMessages::ANSWER, ['status' => 'denied', 'reason' => $reason->value, 'text' => '']);
+    }
+
+    private function replyClosed(AgentInbound $row, ?RefusalReason $reason): void
+    {
+        $row->update(['state' => 'closed', 'reason' => $reason?->value]);
+        if ($reason !== null && $row->thread_id !== null
+            && ($thread = $this->threads->forSender($row->thread_id, $row->sender)) !== null) {
+            $this->threads->close($thread, $reason->value);
+        }
+        $this->replies->send($row, $row->kind === 'ask' ? AgentMessages::ANSWER : AgentMessages::ACTION_RESULT, array_filter([
+            'status' => $row->kind === 'ask' ? 'closed' : 'rejected',
+            'reason' => $reason?->value,
+            $row->kind === 'ask' ? 'text' : 'summary' => '',
+        ], fn ($v) => $v !== null));
+    }
+
     private function finishRead(AgentInbound $row, AgentResult $result): void
     {
         if ($result->status === 'pending' || ($result->status === 'failed' && $row->attempts + 1 < self::FAILED_ATTEMPTS)) {
@@ -242,6 +446,9 @@ class InboundRequests
             'text' => $text,
             'sources' => ResultFields::strings($result->result, 'sources'),
         ], fn ($v) => $v !== null));
+        if ($row->thread_id !== null && $row->turn !== null && ($thread = $this->threads->forSender($row->thread_id, $row->sender)) !== null) {
+            $this->threads->turnAnswered($thread, $row->turn, $row->sender, $row->capability, $status, $text);
+        }
     }
 
     /** @return array<string, mixed> */
@@ -294,6 +501,9 @@ class InboundRequests
             return null;
         }
         if ($kind === 'ask' && (! is_string($question) || ! mb_check_encoding($question, 'UTF-8'))) {
+            return null;
+        }
+        if ($kind === 'ask' && $threadId !== null && $turn === null) {
             return null;
         }
         $encoded = json_encode($args);

@@ -1,6 +1,7 @@
 <?php
 
 use App\AgentMesh\Http\AgentMeshController;
+use App\AgentMesh\Http\ThreadController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('api/agent-mesh')->name('api.agent-mesh.')->middleware('browser.origin')->group(function () {
@@ -13,4 +14,7 @@ Route::prefix('api/agent-mesh')->name('api.agent-mesh.')->middleware('browser.or
     Route::get('/repo-bindings', [AgentMeshController::class, 'repoBindings'])->name('repo-bindings');
     Route::put('/repo-bindings', [AgentMeshController::class, 'confirmRepo'])->name('repo-bindings.confirm');
     Route::delete('/repo-bindings', [AgentMeshController::class, 'unbindRepo'])->name('repo-bindings.unbind');
+    Route::get('/threads', [ThreadController::class, 'index'])->name('threads');
+    Route::get('/threads/{id}', [ThreadController::class, 'show'])->whereNumber('id')->name('threads.show');
+    Route::post('/threads/{id}/stop', [ThreadController::class, 'stop'])->whereNumber('id')->name('threads.stop');
 });

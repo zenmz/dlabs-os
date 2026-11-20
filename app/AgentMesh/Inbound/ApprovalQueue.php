@@ -15,6 +15,7 @@ use App\AgentMesh\Policy\RepoBindings;
 use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Roster\ProjectRoster;
+use App\AgentMesh\Threads\AgentThreads;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -31,6 +32,7 @@ class ApprovalQueue
         private InboundRequests $inbound,
         private ReplySender $replies,
         private AgentAuditLog $audit,
+        private AgentThreads $threads,
         private AgentPolicy $policy,
         private PolicyGates $gates,
         private RepoBindings $repos,
@@ -183,6 +185,10 @@ class ApprovalQueue
         $artifacts = ResultFields::artifacts($result);
 
         $row->update(['state' => $status, 'reason' => $reason?->value]);
+        if ($row->thread_id !== null && ($thread = $this->threads->forSender($row->thread_id, $row->sender)) !== null) {
+            $this->threads->setWaiting($thread, false);
+            $this->inbound->releaseHeld($thread);
+        }
         $this->audit->complete($row->sender, $row->corr_id, array_filter([
             'owner_decision' => $ownerDecision,
             'result' => $reason !== null ? $status.':'.$reason->value : $status,

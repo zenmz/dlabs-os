@@ -8,9 +8,10 @@ use App\AgentMesh\Inbound\InboundRequests;
 use App\AgentMesh\Inbound\ReplySender;
 use App\AgentMesh\Models\AgentInbound;
 use App\AgentMesh\Policy\ApprovalTokens;
+use App\AgentMesh\Threads\AgentThreads;
 use Throwable;
 
-/** Periodic housekeeping: retries, expiry, stuck decisions, unsent replies, and log retention. */
+/** Periodic housekeeping: retries, expiry, stuck decisions, unsent replies, thread wall clocks, and log retention. */
 class AgentMeshSweeper
 {
     public function __construct(
@@ -18,6 +19,7 @@ class AgentMeshSweeper
         private ApprovalQueue $approvals,
         private ApprovalTokens $tokens,
         private ReplySender $replies,
+        private AgentThreads $threads,
         private AgentAuditLog $audit,
     ) {}
 
@@ -31,6 +33,8 @@ class AgentMeshSweeper
             'retried_reads' => fn () => $this->inbound->retryQueued(),
             'retried_actions' => fn () => $this->approvals->retryApproved(),
             'resent' => fn () => $this->resendUnsent(),
+            'threads_closed' => fn () => $this->threads->closeExpired(),
+            'held_turns' => fn () => $this->inbound->sweepHeld(),
             'tokens_pruned' => fn () => $this->tokens->prune(),
             'audit_pruned' => fn () => $this->audit->prune(),
         ] as $name => $step) {

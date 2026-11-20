@@ -5,15 +5,20 @@ namespace App\AgentMesh;
 use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Console\AgentAnnounceCommand;
 use App\AgentMesh\Console\AgentSweepCommand;
+use App\AgentMesh\Events\AgentResultReceived;
 use App\AgentMesh\Events\RosterChanged;
+use App\AgentMesh\Events\ThreadClosed;
 use App\AgentMesh\Inbound\ApprovalQueue;
 use App\AgentMesh\Inbound\InboundRequests;
 use App\AgentMesh\Inbound\ReplySender;
 use App\AgentMesh\Listeners\AnnounceCardsOnRosterChange;
+use App\AgentMesh\Listeners\CloseHeldTurns;
 use App\AgentMesh\Listeners\HandleAgentCard;
 use App\AgentMesh\Listeners\HandleAgentReply;
 use App\AgentMesh\Listeners\HandleAgentRequest;
 use App\AgentMesh\Listeners\HandleRosterMessage;
+use App\AgentMesh\Listeners\HandleThreadMessage;
+use App\AgentMesh\Listeners\RecordThreadReply;
 use App\AgentMesh\Mesh\AgentCardAnnouncer;
 use App\AgentMesh\Mesh\AgentMeshClient;
 use App\AgentMesh\Mesh\PeerCards;
@@ -27,6 +32,8 @@ use App\AgentMesh\Policy\RepoBindings;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Roster\ProjectRoster;
 use App\AgentMesh\Sweeper\AgentMeshSweeper;
+use App\AgentMesh\Threads\AgentThreads;
+use App\AgentMesh\Threads\ThreadMaterials;
 use App\Events\P2pInboundEvent;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
@@ -51,8 +58,10 @@ class AgentMeshServiceProvider extends ServiceProvider
         $this->app->singleton(ReplySender::class);
         $this->app->singleton(InboundRequests::class);
         $this->app->singleton(ApprovalQueue::class);
+        $this->app->singleton(AgentThreads::class);
         $this->app->singleton(RepoBindings::class);
         $this->app->singleton(AgentMeshSweeper::class);
+        $this->app->singleton(ThreadMaterials::class);
     }
 
     public function boot(): void
@@ -61,6 +70,9 @@ class AgentMeshServiceProvider extends ServiceProvider
         Event::listen(P2pInboundEvent::class, HandleAgentCard::class);
         Event::listen(P2pInboundEvent::class, HandleAgentReply::class);
         Event::listen(P2pInboundEvent::class, HandleAgentRequest::class);
+        Event::listen(P2pInboundEvent::class, HandleThreadMessage::class);
+        Event::listen(AgentResultReceived::class, RecordThreadReply::class);
+        Event::listen(ThreadClosed::class, CloseHeldTurns::class);
         Event::listen(RosterChanged::class, AnnounceCardsOnRosterChange::class);
 
         $this->loadRoutesFrom(__DIR__.'/routes.php');

@@ -10,7 +10,7 @@ class AgentInbound extends Model
     protected $table = 'agent_inbound';
 
     protected $fillable = [
-        'sender', 'corr_id', 'kind', 'capability', 'project_key', 'project_ref', 'thread_id', 'turn', 'question',
+        'sender', 'corr_id', 'agent_thread_id', 'kind', 'capability', 'project_key', 'project_ref', 'thread_id', 'turn', 'question',
         'args', 'args_hash', 'repo_path', 'state', 'reason', 'reply', 'reply_sent_at', 'attempts',
     ];
 
