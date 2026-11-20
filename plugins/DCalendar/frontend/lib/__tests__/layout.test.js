@@ -70,7 +70,7 @@ test('month chips: timed on the start date with a time, all-day on each date', (
 
 test('source items become read-only occurrences that open their package', async () => {
     const { openTarget, toOccurrence } = await import('../sources.js');
-    const due = toOccurrence('dproject.task_due', { ref: 'task:1', title: 'Spec', all_day: true, due_date: '2026-11-24', status: 'done', open_intent: { projectUid: 'p', taskUid: 't' } });
+    const due = toOccurrence('dproject.task_due', { ref: 'task:1', title: 'Spec', all_day: true, due_date: '2026-11-24', status: 'done', open_intent: { slug: 'dproject', args: { projectUid: 'p', taskUid: 't' } } });
     assert.deepEqual([due.all_day, due.start_date, due.end_date, due.title, due.show_as], [true, '2026-11-24', '2026-11-25', '✓ Spec', 'free']);
     assert.deepEqual(openTarget(due), { pluginSlug: 'dproject', args: { projectUid: 'p', taskUid: 't' } });
 
@@ -88,12 +88,12 @@ test('core task deadlines map to the core.tasks target, not a plugin', async () 
     assert.deepEqual(openTarget(task), { pluginSlug: CORE_TASKS, args: { task: 7 } });
 });
 
-test('openTarget keeps unwrapped intents and drops routing keys', async () => {
+test('openTarget takes only wrapped args; anything else opens the package with no args', async () => {
     const { openTarget, toOccurrence } = await import('../sources.js');
     const wrapped = toOccurrence('x.y', { ref: 'r', title: 't', all_day: true, due_date: '2026-11-24', open_intent: { plugin: 'dcode', args: { a: 1 } } });
     const bare = toOccurrence('dproject.task_due', { ref: 'r', title: 't', all_day: true, due_date: '2026-11-24', open_intent: { slug: 'dproject', projectUid: 'p' } });
     const empty = toOccurrence('dcode.schedule', { ref: 'r', title: 't', all_day: true, due_date: '2026-11-24', open_intent: {} });
     assert.deepEqual(openTarget(wrapped), { pluginSlug: 'dcode', args: { a: 1 } });
-    assert.deepEqual(openTarget(bare), { pluginSlug: 'dproject', args: { projectUid: 'p' } });
+    assert.deepEqual(openTarget(bare), { pluginSlug: 'dproject', args: {} });
     assert.deepEqual(openTarget(empty), { pluginSlug: 'dcode', args: {} });
 });
