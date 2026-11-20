@@ -47,9 +47,15 @@
     async function refresh() {
         if (loading) return;
         loading = true;
-        [queue, proposals, requests, threads, audit, repos, presence] = await Promise.all([
-            settle(api.queue(), queue), settle(api.proposals(), proposals), settle(api.requests(), requests),
-            settle(api.threads(), threads), settle(api.audit(), audit), settle(api.repos(), repos), settle(api.presence(), presence),
+        // each list shows as soon as its own answer arrives
+        await Promise.all([
+            settle(api.queue(), queue).then((v) => (queue = v)),
+            settle(api.proposals(), proposals).then((v) => (proposals = v)),
+            settle(api.requests(), requests).then((v) => (requests = v)),
+            settle(api.threads(), threads).then((v) => (threads = v)),
+            settle(api.audit(), audit).then((v) => (audit = v)),
+            settle(api.repos(), repos).then((v) => (repos = v)),
+            settle(api.presence(), presence).then((v) => (presence = v)),
         ]);
         loading = false;
     }
@@ -57,7 +63,7 @@
     // DCalendar owns the presence switch; this window only shows the state and links there.
     function openPresence() {
         if (!ctx.openIntent?.({ slug: 'dcalendar' })) {
-            ctx.openWindow({ pluginSlug: 'dcalendar' });
+            ctx.ui.toast({ message: $t('agents.presence.noCalendar'), variant: 'warn' });
         }
     }
 
@@ -69,7 +75,8 @@
         ctx.window?.onArgs?.((args) => {
             if (TABS.includes(args?.tab)) active = args.tab;
         });
-        names = await contactNames(ctx.p2p);
+        // names come from the P2P daemon, which may be slow or down; the lists must not wait for them
+        contactNames(ctx.p2p).then((loaded) => (names = loaded));
         await refresh();
         timer = setInterval(tick, POLL_MS);
     });

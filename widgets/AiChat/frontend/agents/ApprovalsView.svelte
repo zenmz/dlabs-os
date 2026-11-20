@@ -32,7 +32,7 @@
 <div class="approvals">
     <SectionTitle>{$t('agents.approvals.proposals')}</SectionTitle>
     {#if !proposals.length}
-        <EmptyState compact description={$t('agents.approvals.proposalsEmpty')} />
+        <EmptyState compact title={$t('agents.approvals.proposalsEmpty')} />
     {:else}
         {#each proposals as item (item.id)}
             <Card title={item.kind === 'action' ? item.summary : $t(`agents.approvals.kind.${item.kind}`)}>
@@ -59,7 +59,7 @@
 
     <SectionTitle>{$t('agents.approvals.peerRequests')}</SectionTitle>
     {#if !queue.length}
-        <EmptyState compact description={$t('agents.approvals.queueEmpty')} />
+        <EmptyState compact title={$t('agents.approvals.queueEmpty')} />
     {:else}
         {#each queue as item (item.sender + item.corr_id)}
             <Card title={item.capability}>

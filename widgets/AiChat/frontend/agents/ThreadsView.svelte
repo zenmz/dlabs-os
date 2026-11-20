@@ -19,13 +19,7 @@
     let stopping = false;
 
     $: filtered = threads.filter((th) => filter === 'all' || th.state === filter);
-    $: counts = threads.reduce((acc, th) => ({ ...acc, [th.state]: (acc[th.state] ?? 0) + 1 }), {});
-    $: filterOptions = [
-        { value: 'live', label: `${$t('agents.threads.live')} (${counts.live ?? 0})` },
-        { value: 'waiting', label: `${$t('agents.threads.waiting')} (${counts.waiting ?? 0})` },
-        { value: 'closed', label: `${$t('agents.threads.closed')} (${counts.closed ?? 0})` },
-        { value: 'all', label: $t('agents.threads.all') },
-    ];
+    $: filterOptions = ['live', 'waiting', 'closed', 'all'].map((value) => ({ value, label: $t(`agents.threads.${value}`) }));
     $: if (selectedId !== null) load(selectedId, threads);
 
     function participantLabel(p) {
@@ -59,7 +53,7 @@
 </script>
 
 <Split>
-    <Sidebar key="ai-chat-agent-threads" min={220}>
+    <Sidebar key="ai-chat-agent-threads" min={280}>
         <SegmentedControl options={filterOptions} bind:value={filter} size="sm" />
         <ListBox items={filtered} getId={(th) => th.id} bind:activeIndex label={$t('agents.threads.list')}
             on:activate={(e) => (selectedId = e.detail.item.id)}>
@@ -73,7 +67,7 @@
                 </ListItem>
             </svelte:fragment>
             <svelte:fragment slot="empty">
-                <EmptyState compact description={$t('agents.threads.filterEmpty')} />
+                <EmptyState compact title={$t('agents.threads.filterEmpty')} />
             </svelte:fragment>
         </ListBox>
     </Sidebar>
@@ -81,7 +75,7 @@
         {#if !threads.length}
             <EmptyState title={$t('agents.threads.emptyTitle')} description={$t('agents.threads.emptyBody')} />
         {:else if !detail}
-            <EmptyState compact description={$t('agents.threads.pick')} />
+            <EmptyState compact title={$t('agents.threads.pick')} />
         {:else}
             {@const th = detail.thread}
             <div class="thread-head">
@@ -92,13 +86,13 @@
                     { key: $t('agents.threads.participants'), value: (th.participants ?? []).map(participantLabel).join(', ') },
                     { key: $t('agents.field.state'), value: th.state === 'closed' ? `${$t('agents.threads.closed')} · ${th.close_reason ?? ''}` : $t(`agents.threads.${th.state}`) },
                 ]} />
-                <Meter value={th.turns} max={th.max_turns} warnAt={Math.max(1, th.max_turns - 1)} dangerAt={th.max_turns} />
+                <Meter value={th.turns} max={th.max_turns} />
                 {#if th.state !== 'closed'}
                     <Button variant="danger" loading={stopping} on:click={stop}>{$t('agents.threads.stop')}</Button>
                 {/if}
             </div>
             {#if !detail.turns.length}
-                <EmptyState compact description={$t('agents.threads.noTurns')} />
+                <EmptyState compact title={$t('agents.threads.noTurns')} />
             {:else}
                 <VirtualList items={detail.turns} getKey={(turn) => turn.id} anchor="end" dynamic height="100%">
                     <svelte:fragment slot="row" let:item>

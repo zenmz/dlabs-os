@@ -37,12 +37,14 @@
         { key: 'menu', label: '', width: 48 },
     ];
 
-    async function deny(sender) {
-        const ok = await ctx.ui.confirm({ message: $t('agents.audit.denyConfirm', { name: personLabel(names, sender) }), confirmLabel: $t('agents.audit.deny') });
-        if (!ok) return;
+    async function setDeny(sender, deny) {
+        if (deny) {
+            const ok = await ctx.ui.confirm({ message: $t('agents.audit.denyConfirm', { name: personLabel(names, sender) }), confirmLabel: $t('agents.audit.deny') });
+            if (!ok) return;
+        }
         try {
-            await api.deny(sender, true);
-            ctx.ui.toast({ message: $t('agents.audit.denied', { name: personLabel(names, sender) }), variant: 'success' });
+            await api.deny(sender, deny);
+            ctx.ui.toast({ message: $t(deny ? 'agents.audit.denied' : 'agents.audit.allowed', { name: personLabel(names, sender) }), variant: 'success' });
         } catch (e) {
             ctx.ui.toast({ message: e.message, variant: 'danger' });
         }
@@ -77,7 +79,10 @@
                 {:else if column.key === 'cost'}
                     {row.cost ? Number(row.cost).toFixed(4) : ''}
                 {:else if column.key === 'menu'}
-                    <DropdownMenu items={[{ label: $t('agents.audit.deny'), danger: true, onSelect: () => deny(row.sender) }]} align="end">
+                    <DropdownMenu items={[
+                        { label: $t('agents.audit.deny'), danger: true, onSelect: () => setDeny(row.sender, true) },
+                        { label: $t('agents.audit.allow'), onSelect: () => setDeny(row.sender, false) },
+                    ]} align="end">
                         <Button slot="trigger" as="span" variant="ghost" size="sm" iconOnly icon="more-horizontal" aria-label={$t('agents.audit.rowMenu')} />
                     </DropdownMenu>
                 {:else}
@@ -85,7 +90,7 @@
                 {/if}
             </svelte:fragment>
             <svelte:fragment slot="empty">
-                <EmptyState compact description={$t('agents.audit.filterEmpty')} />
+                <EmptyState compact title={$t('agents.audit.filterEmpty')} />
             </svelte:fragment>
         </DataGrid>
     {/if}
