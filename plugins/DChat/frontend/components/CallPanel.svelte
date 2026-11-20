@@ -13,6 +13,9 @@
     export let kind = 'camera';    // 'camera' | 'screen' | 'voice'
     export let onClose = () => {};
     export let onRemoteStream = () => {};
+    export let minimized = false;
+    export let onMinimize = null;
+    export let onExpand = () => {};
 
     const RING_TIMEOUT_MS = 30000;
     const CONNECT_TIMEOUT_MS = 45000;
@@ -45,6 +48,7 @@
 
     $: initial = (peerName || '?').trim().charAt(0).toUpperCase() || '?';
     $: showStage = phase !== 'active' || kind === 'voice';
+    $: compact = minimized && phase === 'active';
     $: screenCaller = kind === 'screen' && mode === 'caller';
     $: durLabel = `${Math.floor(duration / 60)}:${String(duration % 60).padStart(2, '0')}`;
     $: syncRingtone(phase);
@@ -355,7 +359,7 @@
     });
 </script>
 
-<div class="call">
+<div class="call" class:compact>
     <div class="call-head">
         <span class="call-badge">Beta</span>
         <span class="call-title">{kind === 'screen' ? $t('ui.call.titleScreen') : kind === 'voice' ? $t('ui.call.titleVoice') : $t('ui.call.title')}{peerName ? ' · ' + peerName : ''}</span>
@@ -367,6 +371,15 @@
                 </span>
             {/if}
             <span class="call-dur" aria-label={$t('ui.call.duration')}>{durLabel}</span>
+            {#if compact}
+                <button class="call-ctl small" title={$t('ui.call.expand')} aria-label={$t('ui.call.expand')} on:click={onExpand}>
+                    <Icon name="maximize" size={16} />
+                </button>
+            {:else if onMinimize}
+                <button class="call-ctl small" title={$t('ui.call.minimizeHint')} aria-label={$t('ui.call.minimize')} on:click={onMinimize}>
+                    <Icon name="minimize" size={16} />
+                </button>
+            {/if}
         {/if}
     </div>
 
@@ -478,5 +491,12 @@
         }
         .call-ctl:hover { background: rgba(255,255,255,0.26); }
         .call-ctl.muted { background: #fff; color: #111; }
+        .call-ctl.small { width: 30px; height: 30px; }
+        /* Compact strip sits above the thread; media stays mounted (off-screen, not display:none) so remote audio keeps playing. */
+        .call.compact { position: relative; inset: auto; order: -1; flex: 0 0 auto; flex-direction: row; align-items: center; }
+        .call.compact .call-head { flex: 1; min-width: 0; background: none; }
+        .call.compact .call-videos { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+        .call.compact .call-actions { padding: 0.3rem 0.6rem; background: none; }
+        .call.compact .call-actions .call-ctl { width: 32px; height: 32px; }
     }
 </style>
