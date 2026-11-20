@@ -32,6 +32,21 @@ export function indexList(list) {
     return idx;
 }
 
+const STATUS_RANK = { sending: 0, queued: 1, sent: 2, delivered: 3, read: 4 };
+
+/** WhatsApp rule: delivered/read only once every other member has; never moves a status backwards. */
+export function receiptStatus(m, others) {
+    if (m.status === 'failed') return m.status;
+    const readBy = m.readBy ?? new Set();
+    const deliveredBy = m.deliveredBy ?? new Set();
+    // Receipts from someone who has since left the group must not complete the count.
+    const all = (set) => (others.length ? others.every((id) => set.has(id)) : set.size > 0);
+    const got = { has: (id) => readBy.has(id) || deliveredBy.has(id), size: readBy.size + deliveredBy.size };
+    const target = all(readBy) ? 'read' : all(got) ? 'delivered' : null;
+    if (!target) return m.status;
+    return (STATUS_RANK[m.status] ?? 0) < STATUS_RANK[target] ? target : m.status;
+}
+
 // The send response can lag the echo, so text is the fallback; a failed bubble only wins when no live one matches.
 export function findOwnEcho(list, myId, ts, text) {
     let failed = null;

@@ -1,4 +1,10 @@
-// Conversation engine: list, active thread, receipts/status, send/edit/react/file actions. The kernel is domain-blind; message/edit/reaction/receipt shapes are doc key conventions (see service.js).
+// stores/conversations.svelte.js — mesin percakapan DChat (runes): daftar percakapan, thread
+// aktif, receipt/status, dan aksi kirim/edit/reaksi/file. Bagian paling sensitif (LWW CRDT,
+// status per ACK nyata). Kernel P2P buta-domain: bentuk pesan/edit/reaksi/receipt = konvensi
+// key doc (lihat service.js).
+//
+// deps: { svc, focus, toast, hub } — hub.identity.myId, hub.contacts (contacts/known/topic/
+// ensureInboundSurfaced/senderName), hub.groups.groups, hub.presence (reachability).
 
 import { sameDay, fmtDayLabel } from '../lib/time.js';
 import { shortId, uuid } from '../lib/format.js';
@@ -9,12 +15,13 @@ import { tSync, locale } from '@dlabsos/i18n';
 import { get } from 'svelte/store';
 import { parseGroupKey } from '../lib/groupkeys.js';
 import { groupKeys } from '../lib/groups.js';
-import { mentionsMe } from '../lib/mentions.js';
+import { mentionsMe, MENTION_ALL_ID, MENTION_ALL_NAME } from '../lib/mentions.js';
+import { parseSys, mapLimit } from '../lib/groupsys.js';
 import { mediaKind } from '../lib/media.js';
 import { createBlobTracker } from '../lib/blobs.js';
 import { isLockedValue } from '../lib/crypto.js';
 import { windowMessages } from '../lib/window.js';
-import { msgKey, insertSorted, indexList, findOwnEcho, orderTs } from '../lib/thread.js';
+import { msgKey, insertSorted, indexList, findOwnEcho, orderTs, receiptStatus } from '../lib/thread.js';
 
 // Status never moves backwards; 'failed' is locked so the user can retry.
 const STATUS_RANK = { sending: 0, queued: 1, sent: 2, delivered: 3, read: 4 };
@@ -27,16 +34,18 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     const emitToast = (m) => toast?.(m);
     const myId = () => hub.identity.myId;
 
-    let convMeta = $state({}); // topic → { text, ts, author, unread, mentioned }
-    let convFlags = $state({}); // conv.id → { muted }
-    let selectedId = $state(null); // active conversation id (c<id>/g<id>)
+    // — STATE —
+    let convMeta = $state({});        // topic → { text, ts, author, unread, mentioned }
+    let convFlags = $state({});       // conv.id → { muted }
+    let selectedId = $state(null);    // id conversation aktif (c<id>/g<id>)
     let currentTopic = $state(null);
     let messages = $state([]); // active thread (derived from byTopic[currentTopic])
     let blobState = $state({}); // blob id → undefined|'pending'|'ready'|'missing'
 
     const byTopic = new Map();
     const idxByTopic = new Map();     // topic → Map(`author:server_ts` → message)
-    // The state map is replaced, not mutated, so MessageBubble re-renders when bytes land or fail.
+    // Tarik/tandai byte berkas — logikanya di lib/blobs.js. Peta status diganti (bukan dimutasi)
+    // supaya MessageBubble ikut render ulang saat byte tiba atau gagal.
     const blobs = createBlobTracker({
         svc,
         getState: () => blobState,
@@ -70,7 +79,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             .sort((a, b) => (convMeta[b.topic]?.ts || 0) - (convMeta[a.topic]?.ts || 0));
     }
 
-    // Filtered conversation list; tab: 'all' | 'unread' | 'groups'.
+    // Daftar percakapan terfilter. tab: 'all' | 'unread' | 'groups'.
     function filterConversations(search, tab = 'all') {
         const q = (search || '').trim().toLowerCase();
         const matched = q
@@ -89,7 +98,10 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             groups: convList.filter((c) => c.kind === 'group').length,
         };
     }
-    // The window is applied to the message list, not to the built rows: cutting rows could split a day separator from its message. `matchCount` still counts every match so search totals do not shrink with the render limit.
+    // Baris thread = pemisah hari + pesan (grup beruntun) + jumlah cocok pencarian.
+    // `shown` membatasi jumlah pesan TERAKHIR yang jadi baris (lib/window.js). Jendela dipasang
+    // pada daftar pesan, bukan baris, supaya pemisah hari tidak terpenggal dari pesannya.
+    // `matchCount` dihitung dari semua yang cocok, bukan hanya yang dirender.
     function threadRows(searchOpen, query, shown) {
         const q = (query || '').trim().toLowerCase();
         const semua = searchOpen && q
@@ -115,10 +127,11 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     function mentionCandidatesFor(query) {
         if (!selected || selected.kind !== 'group') return [];
         const q = (query || '').toLowerCase();
-        return (selected.members || [])
+        const members = (selected.members || [])
             .filter((id) => id !== myId())
             .map((id) => ({ id, name: senderName(id) }))
             .filter((c) => c.name.toLowerCase().includes(q));
+        return MENTION_ALL_NAME.includes(q) ? [{ id: MENTION_ALL_ID, name: MENTION_ALL_NAME }, ...members] : members;
     }
 
     function senderName(id) { return hub.contacts.senderName(id); }
@@ -201,8 +214,10 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         const ts = Number(m.ts);
         return {
             id: uuid(), author: m.author, text: m.text, locked: !!m.locked, sent_at: ts, server_ts: ts,
-            status: m.author === myId() ? (m.status || 'sent') : undefined,
+            status: m.author === myId() ? 'sent' : undefined, // raised by settleAll once members are known
             readBy: m.readBy,
+            deliveredBy: m.deliveredBy,
+            sys: parseSys(m),
             replyTo: m.replyTo ? { author: m.replyTo.author, ts: Number(m.replyTo.ts) } : null,
             edited: !!m.edited,
             file: m.file || null,
@@ -213,48 +228,71 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         };
     }
 
-    function advanceStatus(evt, newStatus) {
-        const list = byTopic.get(evt.topic) ?? [];
-        const behind = (m) => m.author === myId() && m.status !== 'failed' && (STATUS_RANK[m.status] ?? 0) < STATUS_RANK[newStatus];
-        if (newStatus !== 'read') {
-            const m = findMsg(evt.topic, myId(), evt.ts);
-            if (m && behind(m)) { m.status = newStatus; bump(evt.topic, list); }
-            return;
-        }
-        let changed = false;
-        for (const m of list) {
-            if (!behind(m)) continue;
-            // 'read' is cumulative. Falls back to sent_at ONLY for broadcast messages (rank >= 'sent') that have no server_ts yet.
-            const mts = m.server_ts ?? (broadcastReady(m) ? m.sent_at : undefined);
-            if (mts != null && mts <= evt.ts) { m.status = newStatus; changed = true; }
-        }
-        if (changed) bump(evt.topic, list);
+    // — receipt (delivered/read, event nyata daemon) —
+    function othersOf(topic) {
+        const conv = convList.find((c) => c.topic === topic);
+        return conv ? conv.members.filter((id) => id !== myId()) : [];
+    }
+    function settle(m, others) {
+        const next = receiptStatus(m, others);
+        if (next === m.status) return false;
+        m.status = next;
+        return true;
+    }
+    // History only knows who sent receipts; the members-based rule is applied once the conversation is known.
+    function settleAll(topic, list) {
+        const others = othersOf(topic);
+        for (const m of list) if (m.author === myId()) settle(m, others);
     }
 
-    // Who-aware read receipts: 'read' only when ALL other members read; partial stays 'delivered' + "Read N/M". Unifies 1:1 and groups.
+    // Mailbox ACK (1:1): naikkan status satu pesan persis.
+    function advanceStatus(evt, newStatus) {
+        const m = findMsg(evt.topic, myId(), evt.ts);
+        if (!m || m.status === 'failed' || (STATUS_RANK[m.status] ?? 0) >= STATUS_RANK[newStatus]) return;
+        m.status = newStatus;
+        bump(evt.topic, byTopic.get(evt.topic) ?? []);
+    }
+
+    function onDelivered(evt) {
+        const m = findMsg(evt.topic, myId(), evt.ts);
+        if (!m || m.deliveredBy?.has(evt.by)) return;
+        (m.deliveredBy ??= new Set()).add(evt.by);
+        settle(m, othersOf(evt.topic));
+        bump(evt.topic, byTopic.get(evt.topic) ?? []);
+    }
+
+    // Read is cumulative, so walk back from the newest and stop at the first message this reader already has.
     function onRead(evt) {
         const list = byTopic.get(evt.topic) ?? [];
-        const conv = convList.find((c) => c.topic === evt.topic);
-        const totalOthers = conv ? Math.max(1, conv.members.filter((m) => m !== myId()).length) : 1;
+        const others = othersOf(evt.topic);
         let changed = false;
-        for (const m of list) {
+        for (let i = list.length - 1; i >= 0; i--) {
+            const m = list[i];
+            if (m.author !== myId() || m.status === 'failed' || m.sys) continue;
             const mts = m.server_ts ?? (broadcastReady(m) ? m.sent_at : undefined);
-            if (m.author !== myId() || m.status === 'failed' || !mts || mts > evt.ts) continue;
-            if (!m.readBy) m.readBy = new Set();
-            if (!m.readBy.has(evt.by)) { m.readBy.add(evt.by); changed = true; }
-            const target = m.readBy.size >= totalOthers ? 'read' : 'delivered';
-            if ((STATUS_RANK[m.status] ?? 0) < STATUS_RANK[target]) { m.status = target; changed = true; }
+            if (mts == null || mts > evt.ts) continue;
+            if (m.readBy?.has(evt.by)) break;
+            (m.readBy ??= new Set()).add(evt.by);
+            settle(m, others);
+            changed = true;
         }
         if (changed) bump(evt.topic, list);
     }
 
-    function readerRows(m) {
-        if (!selected || selected.kind !== 'group') return [];
+    // "Info pesan" grup: siapa sudah baca, siapa baru menerima, siapa belum.
+    function messageInfo(m) {
+        const info = { read: [], delivered: [], pending: [] };
+        if (!selected || selected.kind !== 'group') return info;
         const readBy = m.readBy || new Set();
-        return selected.members
-            .filter((id) => id !== myId())
-            .map((id) => ({ id, name: senderName(id), read: readBy.has(id) }))
-            .sort((a, b) => (a.read === b.read ? 0 : a.read ? -1 : 1));
+        const deliveredBy = m.deliveredBy || new Set();
+        for (const id of selected.members) {
+            if (id === myId()) continue;
+            const row = { id, name: senderName(id) };
+            if (readBy.has(id)) info.read.push(row);
+            else if (deliveredBy.has(id)) info.delivered.push(row);
+            else info.pending.push(row);
+        }
+        return info;
     }
 
     // Mark 'read' to the author of each unread incoming message — one dial per (topic, author).
@@ -302,11 +340,16 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         }
     }
 
+    function sysEvents(list) {
+        return list.filter((m) => m.sys).map((m) => ({ author: m.author, ts: m.server_ts ?? m.sent_at, sys: m.sys }));
+    }
+
     function applyMsg(topic, author, ts, val) {
-        // Group key rotation rides a 1:1 message (sentinel `dchat:groupkey:`); it is consumed here and never reaches the message list because it carries a raw key. Sender verification lives in `groups.acceptGroupKey`.
-        const rotation = val?.text ? parseGroupKey(val.text) : null;
-        if (rotation) {
-            if (author !== myId()) hub.groups.acceptGroupKey(rotation, author);
+        // Rotasi kunci grup menumpang pesan 1:1 (sentinel `dchat:groupkey:`). Dikonsumsi di sini dan
+        // tak masuk daftar pesan karena isinya kunci mentah. Pengirim diverifikasi di `groups.acceptGroupKey`.
+        const rotasi = val?.text ? parseGroupKey(val.text) : null;
+        if (rotasi) {
+            if (author !== myId()) hub.groups.acceptGroupKey(rotasi, author);
             return;
         }
         const list = byTopic.get(topic) ?? [];
@@ -329,6 +372,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             existing.edited = !!val.edited;
             existing.invite = val.text ? parseInvite(val.text) : null;
             existing.card = val.text ? parseCard(val.text) : null;
+            existing.sys = parseSys(val);
             if (val.file) existing.file = val.file;
             bump(topic, list);
             return;
@@ -342,15 +386,21 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             origin: val.origin === 'ai_proxy' ? 'ai_proxy' : 'human',
             invite: val.text ? parseInvite(val.text) : null,
             card: val.text ? parseCard(val.text) : null,
+            sys: parseSys(val),
         };
         insertSorted(list, msg);
         track(topic, msg);
         bump(topic, list);
-        // Honest: 'seen' only when the window is active AND the topic is open.
+        if (msg.sys) {
+            hub.groups.applyLog(topic, sysEvents(list), { author, ts, sys: msg.sys });
+            touchMeta(topic, msg);
+            return;
+        }
+        // "Dilihat" hanya kalau window aktif DAN topic terbuka.
         const seen = author === myId() || focus.isViewing(topic, currentTopic);
         touchMeta(topic, msg, !seen, mentionsMe(msg.text, myId()));
         if (author !== myId()) {
-            // They messaged first: surface the 1:1 conversation in the sidebar (like startDirect).
+            // Mereka chat kita DULUAN → surface percakapan 1:1 di sidebar.
             hub.contacts.ensureInboundSurfaced(topic, author).catch(() => {});
             if (seen) markThreadRead(selected, list);
             else svc.markDelivered(topic, author, ts).catch(() => {});
@@ -374,8 +424,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         const msgAuthor = p[2];
         const ts = Number(p[3]);
         if (msgAuthor !== myId()) return;
-        if (value === 'read') onRead({ topic, author: myId(), ts, by: reader });
-        else if (value === 'delivered') advanceStatus({ topic, ts }, 'delivered');
+        if (value === 'read') onRead({ topic, ts, by: reader });
+        else if (value === 'delivered') onDelivered({ topic, ts, by: reader });
     }
     // 1:1 transport ACK: mailbox 'delivered' event (topic `mailbox:dchat:{author}:{ts}`) raises our message from 'queued' to 'sent'.
     function onMailboxDelivered(evt) {
@@ -388,7 +438,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             if (findMsg(topic, myId(), ts)) advanceStatus({ topic, ts }, 'sent');
         }
     }
-    // Peer back online: resolve queued messages to sent and re-pull file bytes that never arrived; bytes can only be pulled while the SENDER is online.
+    // Peer balik online → pesan queued jadi sent, dan byte file yang belum sampai ditarik ulang
+    // (byte hanya bisa ditarik saat pengirim online).
     function onPresence(evt) {
         hub.presence.onPresence(evt);
         if (evt.online) {
@@ -429,6 +480,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
                 changed = true;
             }
             if (changed) {
+                settleAll(topic, list);
                 bump(topic, list);
                 const last = list[list.length - 1];
                 if (last) touchMeta(topic, last);
@@ -436,6 +488,25 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         }
     }
 
+    // — salinan grup lewat mailbox: hanya untuk anggota yang tidak terlihat terhubung —
+    const GROUP_RECHECK_MS = 30_000;
+    function carryGroup(topic, members, res, value, { recheck = true } = {}) {
+        if (!res?.ts || !res?.author) return;
+        const others = (members || []).filter((id) => id && id !== myId());
+        if (!others.length) return;
+        const payload = { topic, author: res.author, ts: res.ts, ...value };
+        const mailed = new Set(others.filter((id) => !hub.presence.isPeerConnectedInTopic(topic, id)));
+        svc.sendGroupCopy([...mailed], payload);
+        if (!recheck) return;
+        // Looking connected is not proof of receipt, so members still without a receipt get a copy too.
+        setTimeout(() => {
+            const m = findMsg(topic, res.author, res.ts);
+            const got = new Set([...(m?.deliveredBy ?? []), ...(m?.readBy ?? [])]);
+            svc.sendGroupCopy(others.filter((id) => !mailed.has(id) && !got.has(id)), payload);
+        }, GROUP_RECHECK_MS);
+    }
+
+    // — aksi kirim (optimistik) —
     async function deliver(topic, text, existing, replyTo = null) {
         const peerOnline = selected && (selected.kind === 'group'
             ? (selected.members || []).some((m) => m !== myId() && hub.presence.isPeerConnectedInTopic(topic, m))
@@ -451,9 +522,15 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         touchMeta(topic, msg);
         const isDirect = selected && selected.kind === 'direct';
         try {
+            const conv = selected;
             const res = await svc.send(topic, text, msg.replyTo, isDirect ? selected.peer : null);
             if (res?.ts && msg.server_ts == null) { msg.server_ts = res.ts; track(topic, msg); }
-            // Honest status: 1:1 starts 'queued' and becomes 'sent' ONLY on the mailbox 'delivered' event; groups have no mailbox/ACK, so they use the connectivity heuristic.
+            if (conv?.kind === 'group') {
+                const replyTo = msg.replyTo ? { author: msg.replyTo.author, ts: msg.replyTo.ts } : null;
+                carryGroup(topic, conv.members, res, { text, replyTo });
+            }
+            // 1:1 mulai 'queued' dan naik 'sent' hanya saat event 'delivered' mailbox (ACK transport).
+            // Grup tak punya ACK mailbox → status dari konektivitas peer.
             msg.status = isDirect ? 'queued' : (peerOnline ? 'sent' : 'queued');
         } catch (_) {
             msg.status = 'failed';
@@ -471,7 +548,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         try {
             await svc.editMessage(currentTopic, m.server_ts, text);
         } catch (_) {
-            m.text = prevText; // roll back
+            m.text = prevText; // rollback
             bump(currentTopic, byTopic.get(currentTopic) ?? []);
             emitToast({ message: tr('store.editFailed'), variant: 'danger' });
         }
@@ -508,18 +585,48 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         return { text: m?.file ? '📎 ' + (m.file.name || tr('store.fileFallback')) : (m ? decodeText(m.text) : null), name: senderName(replyTo.author) };
     }
 
-    // `queued` (peer offline at send) is not a failure: the daemon already stored the bytes and issued an id, so the message is recorded and the receiver pulls the bytes once we are online.
-    async function sendFile(file) {
-        if (!file || !selected || selected.kind !== 'direct') return;
-        const media = mediaKind(file.name, file.type);
-        const peerName = senderName(selected.peer);
-        try {
-            const res = await svc.sendFile(selected.peer, file);
-            await svc.sendFileMessage(currentTopic, { name: file.name, size: file.size, id: res?.id, media }, selected.peer);
-            if (res?.queued) emitToast({ message: tr('store.fileQueued', { name: peerName }) });
-        } catch (_) {
-            emitToast({ message: tr('store.fileFailed'), variant: 'danger' });
+    // — transfer file / voice (domain) —
+    //
+    // `queued` (peer offline saat kirim) bukan kegagalan: daemon sudah menyimpan byte, pesan tetap
+    // dicatat (metadata lewat doc+mailbox), dan penerima menarik byte-nya sendiri. Toast hanya mengabari.
+    // Group bytes go to each member over the 1:1 blob path, which already handles offline members and custody.
+    async function uploadTo(peers, file) {
+        const results = await mapLimit(peers, 3, (p) => svc.sendFile(p, file).then((r) => ({ ok: true, r }), () => ({ ok: false })));
+        const ok = results.filter((x) => x.ok && x.r?.id);
+        if (!ok.length) throw new Error('upload failed');
+        return { id: ok[0].r.id, queued: ok.filter((x) => x.r.queued).length, failed: results.length - ok.length };
+    }
+    function recipientsOf(conv) {
+        if (!conv) return [];
+        return conv.kind === 'direct' ? [conv.peer] : conv.members.filter((id) => id !== myId());
+    }
+    function fileToast(conv, up, what) {
+        if (conv.kind === 'direct') {
+            if (up.queued) emitToast({ message: `${what} menunggu ${senderName(conv.peer)} online — pesannya sudah tercatat.` });
+            return;
         }
+        if (up.failed) emitToast({ message: `${what} gagal dikirim ke ${up.failed} anggota.`, variant: 'warn' });
+        else if (up.queued) emitToast({ message: `${what} tersimpan. ${up.queued} anggota menerimanya saat online.` });
+    }
+    async function sendBlobMessage(file, meta, what) {
+        const conv = selected;
+        const topic = currentTopic;
+        const peers = recipientsOf(conv);
+        if (!conv || !topic || !peers.length) return;
+        try {
+            const up = await uploadTo(peers, file);
+            const record = { ...meta, id: up.id };
+            const res = await svc.sendFileMessage(topic, record, conv.kind === 'direct' ? conv.peer : null);
+            if (conv.kind === 'group') carryGroup(topic, conv.members, res, { file: record });
+            fileToast(conv, up, what);
+        } catch (_) {
+            emitToast({ message: `Gagal mengirim ${what.toLowerCase()}`, variant: 'danger' });
+        }
+    }
+
+    async function sendFile(file) {
+        if (!file) return;
+        await sendBlobMessage(file, { name: file.name, size: file.size, media: mediaKind(file.name, file.type) }, 'Berkas');
     }
     /** Send a card as a normal message; called by contributing packages via `ctx.cards.send`. */
     async function sendCard(peer, card) {
@@ -531,26 +638,31 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     }
 
     async function sendVoice(blob, durationMs) {
-        if (!selected || selected.kind !== 'direct') return;
         const name = `dchat-voice-${Math.max(0, Math.round(durationMs))}.webm`;
         const file = new File([blob], name, { type: blob.type || 'audio/webm' });
-        const peerName = senderName(selected.peer);
-        try {
-            const res = await svc.sendFile(selected.peer, file);
-            await svc.sendFileMessage(currentTopic, { name, size: file.size, id: res?.id, voice: true, durationMs }, selected.peer);
-            if (res?.queued) emitToast({ message: tr('store.voiceQueued', { name: peerName }) });
-        } catch (_) {
-            emitToast({ message: tr('store.voiceFailed'), variant: 'danger' });
-        }
+        await sendBlobMessage(file, { name, size: file.size, voice: true, durationMs }, 'Pesan suara');
     }
 
+    // — join / open —
+    // Daftarkan kunci enkripsi SEBELUM muat riwayat. 1:1 (ECDH via {peer}); grup (keyHex).
+    // The daemon keeps topic keys in memory only, so this cache is dropped whenever it comes back online.
+    const registeredKeys = new Set();
+    let daemonOnline = false;
+    let statusUnsub = null;
     async function registerKey(conv) {
         if (conv.kind === 'direct' && conv.peer) {
-            try { await svc.setDocKey(conv.topic, { peer: conv.peer }); } catch (_) { /* retried on next join */ }
+            const k = `${conv.topic}|peer`;
+            if (registeredKeys.has(k)) return;
+            try { await svc.setDocKey(conv.topic, { peer: conv.peer }); registeredKeys.add(k); } catch (_) { /* menyusul */ }
         } else if (conv.kind === 'group') {
-            // Every key this group ever used, oldest → newest: the kernel encrypts with the last registered and still tries the rest to decrypt, so pre-rotation messages stay readable.
-            for (const k of [...groupKeys(conv.group || {})].reverse()) {
-                try { await svc.setDocKey(conv.topic, { keyHex: k.hex }); } catch (_) { /* retried on next join */ }
+            const keys = groupKeys(conv.group || {});
+            if (keys.length && keys.every((k) => registeredKeys.has(`${conv.topic}|${k.hex}`))) return;
+            // Semua kunci yang pernah dipakai grup, dari terlama ke terbaru: kernel mengenkripsi dengan
+            // yang terakhir didaftarkan dan mencoba sisanya saat mendekripsi, jadi pesan sebelum rotasi
+            // tetap terbaca.
+            // One missing key re-registers the whole list, oldest first, so the newest stays the encrypting key.
+            for (const k of [...keys].reverse()) {
+                try { await svc.setDocKey(conv.topic, { keyHex: k.hex }); registeredKeys.add(`${conv.topic}|${k.hex}`); } catch (_) { /* menyusul */ }
             }
         }
     }
@@ -566,7 +678,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         await registerKey(conv);
         try {
             const hist = await svc.crdtHistory(conv.topic);
-            // A rotation that arrived while the browser was closed is folded into the doc by the headless listener; consume it here, otherwise the newest group messages show as `dlenc1:` until the next rotation. It is also filtered out of the message list.
+            // Rotasi kunci yang datang saat browser tutup sudah terfold ke doc oleh listener headless.
+            // Dikonsumsi di sini dan disaring dari daftar pesan.
             const loaded = [];
             for (const m of hist) {
                 const rotation = m?.text ? parseGroupKey(m.text) : null;
@@ -576,6 +689,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
                 }
                 loaded.push(fromCrdt(m));
             }
+            if (conv.kind === 'group') hub.groups.applyLog(conv.topic, sysEvents(loaded));
+            settleAll(conv.topic, loaded);
             setList(conv.topic, loaded);
         } catch (_) { if (!byTopic.has(conv.topic)) setList(conv.topic, []); }
     }
@@ -621,15 +736,18 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         selectedId = conv.id;
         currentTopic = conv.topic;
         await ensureJoined(conv);
-        await registerKey(conv); // idempotent
-        // Decryption race repair (late-joined group): messages may be folded before the key is registered → empty bubble. Gated on "a non-self message with empty text (not a file)".
+        await registerKey(conv); // idempoten — kalau join awal gagal register (key belum sync)
+        // Perbaiki race dekripsi (grup late-join): pesan ter-fold sebelum kunci terdaftar jadi bubble
+        // kosong. Hanya jalan kalau ada pesan non-self tanpa teks dan tanpa file.
         const cur = byTopic.get(conv.topic) ?? [];
         if (cur.some((m) => m.author !== myId() && !m.text && !m.file)) {
             try {
                 const hist = (await svc.crdtHistory(conv.topic)).map(fromCrdt);
                 const pending = cur.filter((m) => m._pending && !m._echoed);
-                setList(conv.topic, [...hist, ...pending].sort((a, b) => orderTs(a) - orderTs(b)));
-            } catch (_) { /* keep the existing byTopic */ }
+                const merged = [...hist, ...pending].sort((a, b) => orderTs(a) - orderTs(b));
+                settleAll(conv.topic, merged);
+                setList(conv.topic, merged);
+            } catch (_) { /* pakai byTopic yang ada */ }
         }
         const list = byTopic.get(conv.topic) ?? [];
         messages = [...list];
@@ -642,20 +760,22 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     function afterRemove(conv) {
         byTopic.delete(conv.topic);
         idxByTopic.delete(conv.topic);
-        // `joined` MUST be cleared once the history is really deleted (svc.forgetDoc drops the gossip subscription in the daemon); otherwise ensureJoined returns early when the same contact writes again and the new conversation stays silent.
+        // `joined` ikut dibersihkan karena svc.forgetDoc mencabut langganan gossip di daemon;
+        // `ensureJoined` harus join ulang kalau kontak yang sama menyapa lagi.
         joined.delete(conv.topic);
         if (selectedId === conv.id) { selectedId = null; currentTopic = null; messages = []; }
     }
     // Called by the view after contacts.removeContact / groups.removeGroupLocal.
     function closeIfActive(conv) { afterRemove(conv); }
 
+    // — flag muted (localStorage per identitas) —
     function loadFlags() {
         const id = myId();
         try {
             const raw = localStorage.getItem('dchatv2.flags.' + id);
             if (raw != null) return JSON.parse(raw) || {};
         } catch (_) {}
-        // Seed once from the old `dchat.flags.*` key, keeping ONLY `muted`.
+        // Seed sekali dari key `dchat.flags.*`; hanya `muted` yang dibawa.
         try {
             const legacy = JSON.parse(localStorage.getItem('dchat.flags.' + id) || '{}') || {};
             const seeded = {};
@@ -674,11 +794,18 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
 
     function boot() {
         convFlags = loadFlags();
-        joinAllKnown();
-        surfaceOfflineDocs();
+        statusUnsub = svc.status?.subscribe?.((st) => {
+            const online = !!st?.online;
+            if (online && !daemonOnline) registeredKeys.clear();
+            daemonOnline = online;
+        }) ?? null;
+        joinAllKnown();       // background
+        surfaceOfflineDocs(); // background
     }
 
-    // Reset thread UI on select (called by the view before open) — clears optimistic leftovers.
+    function stop() { statusUnsub?.(); statusUnsub = null; }
+
+    // Dipanggil view sebelum open untuk menyetel percakapan terpilih.
     function setSelected(id, topic) { selectedId = id; currentTopic = topic; }
 
     return {
@@ -690,10 +817,11 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         get convList() { return convList; },
         get selected() { return selected; },
         filterConversations, tabCounts, threadRows, mentionCandidatesFor,
-        senderName, reactionChips, readerRows, resolveQuote, mediaSrc, blobStatus, ensureBlob, retryBlob,
+        senderName, reactionChips, messageInfo, resolveQuote, mediaSrc, blobStatus, ensureBlob, retryBlob,
+        // event handlers (di-wire orchestrator)
         onChange, onPresence, onMailboxDelivered, onFile, onFileProgress, onResync,
         open, deliver, retry, editMessage, toggleReaction, sendFile, sendVoice, sendCard,
         joinAllKnown, ensureJoined, ensureJoinedTopic, surfaceOfflineDocs, flushRead,
-        toggleMute, closeIfActive, boot, setSelected, refreshCardPreviews,
+        toggleMute, closeIfActive, boot, stop, setSelected, refreshCardPreviews, carryGroup,
     };
 }

@@ -20,7 +20,7 @@ export function createChatFacade(hub) {
         threadRows: (...a) => hub.conversations.threadRows(...a),
         mentionCandidatesFor: (q) => hub.conversations.mentionCandidatesFor(q),
         reactionChips: (m) => hub.conversations.reactionChips(m),
-        readerRows: (m) => hub.conversations.readerRows(m),
+        messageInfo: (m) => hub.conversations.messageInfo(m),
         resolveQuote: (r, d) => hub.conversations.resolveQuote(r, d),
         mediaSrc: (f) => hub.conversations.mediaSrc(f),
         blobStatus: (f) => hub.conversations.blobStatus(f),

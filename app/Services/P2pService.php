@@ -7,7 +7,13 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
-/** Control-plane bridge between Laravel and the p2pd daemon; realtime messaging stays browser-to-daemon. */
+/**
+ * Control-plane P2P core. Menjembatani Laravel ⇄ daemon p2pd untuk hal yang butuh
+ * persistensi/config; messaging & presence realtime langsung browser ⇄ daemon (SSE).
+ *
+ * Tanggung jawab: base daemon (satu sumber port), relay/ICE config, menulis config.json
+ * yang dibaca daemon, dan proxy kontak ke store CRDT daemon.
+ */
 class P2pService
 {
     private const RELAY_KEY = 'p2p_config';
@@ -28,10 +34,13 @@ class P2pService
     /**
      * Raw contact list from the daemon CRDT doc; display-name resolution is left to the frontend.
      *
-     * `$includeStale` defaults to true because callers use this as a decision predicate
-     * (OrderMessenger::send, ResolvesFeedBootstrapMembers); only the display layer hides stale contacts.
-     * `$timeoutSeconds` null = HTTP client default.
-     */
+     * `$includeStale` default `true`: method ini juga dipakai sebagai predikat keputusan
+     * (`OrderMessenger::send()`, `ResolvesFeedBootstrapMembers`), jadi kontak yang disembunyikan
+     * daemon karena dianggap mati (liveness.rs) tetap harus terhitung. Penyembunyian
+     * hanya urusan tampilan (`P2pController::contacts()`).
+     *
+     * `$timeoutSeconds` opsional untuk pemanggil yang hanya butuh label tampilan;
+     * null = batas bawaan klien HTTP. */
     public function listContacts(bool $includeStale = true, ?int $timeoutSeconds = null): array
     {
         $request = Http::acceptJson();
@@ -45,7 +54,10 @@ class P2pService
             ->json('contacts', []);
     }
 
-    /** Upsert a contact in the daemon CRDT store; `$trusted` only from physical-proof paths (mDNS neighbor or verified QR nonce). */
+    /** Tambah kontak di store CRDT daemon (upsert by endpoint_id). Nama resmi datang dari
+     * `nickname` yang di-broadcast peer itu sendiri lewat sync. `$trusted` hanya boleh true
+     * dari bukti fisik (mDNS-neighbor atau QR nonce terverifikasi via `$qrNonce`); kontak
+     * dari direktori global, presence-search, atau input manual selalu exist-only. */
     public function addContact(string $endpointId, bool $trusted = false, ?string $qrNonce = null): void
     {
         Http::acceptJson()
@@ -57,7 +69,8 @@ class P2pService
             ->throw();
     }
 
-    /** Issue a short-lived (2 min) QR trust-binding nonce for the side that displays the QR. */
+    /** Terbitkan nonce QR trust-binding berumur 2 menit. Dipanggil sisi yang menampilkan QR;
+     * sisi yang scan memverifikasi nonce ini lewat P2P (trust.rs). */
     public function issueTrustQrNonce(): array
     {
         return Http::acceptJson()
@@ -66,7 +79,8 @@ class P2pService
             ->json();
     }
 
-    /** Server-side search of the contact directory. */
+    /** Cari di direktori kontak di sisi daemon (direktorinya bisa besar), berbeda dari
+     * `listContacts()` yang mengambil semua. */
     public function searchContacts(string $q, int $limit = 20): array
     {
         return Http::acceptJson()
@@ -75,7 +89,7 @@ class P2pService
             ->json('contacts', []);
     }
 
-    /** Set/clear the local name override. */
+    /** Set/hapus override nama lokal untuk kontak (terpisah dari addContact). */
     public function setLocalName(string $endpointId, ?string $localName): void
     {
         Http::acceptJson()
@@ -109,7 +123,8 @@ class P2pService
         return in_array($endpointId, array_column($contacts, 'endpoint_id'), true);
     }
 
-    /** Auto-connect contact endpoint_ids; a local daemon preference, not synced. */
+    /** Daftar endpoint_id kontak "auto-connect". Preferensi lokal daemon (pins.rs), bukan
+     * CRDT, jadi tidak disync ke peer. */
     public function listPins(): array
     {
         return Http::acceptJson()
@@ -126,13 +141,17 @@ class P2pService
             ->throw();
     }
 
-    /** WebRTC ICE servers: Setting override, else config, plus optional time-limited TURN credentials. */
+    /** ICE server untuk WebRTC (call/screen/voice): override Setting, kalau kosong default
+     *  config, ditambah entri TURN kalau coturn dikonfigurasi lewat env. */
     public function iceServers(): array
     {
         $override = Setting::firstWhere('key', self::RELAY_KEY)->value['ice'] ?? null;
         $servers = $override ?: (array) config('p2p.ice');
 
-        // Coturn REST scheme (`use-auth-secret`): short-lived credential, the shared secret never reaches the browser.
+        // TURN untuk symmetric NAT/CGNAT, aktif kalau P2P_TURN_URLS dan P2P_TURN_SECRET di-set.
+        // Kredensial skema REST coturn (`use-auth-secret`): username="<expiry>:<label>",
+        // credential=base64(HMAC-SHA1(secret, username)). Dibuat per request; secret tidak
+        // pernah dikirim ke browser.
         $turnUrls = array_values(array_filter(array_map('trim', explode(',', (string) config('p2p.turn.urls')))));
         $secret = (string) config('p2p.turn.secret');
         if ($turnUrls && $secret !== '') {
@@ -148,7 +167,7 @@ class P2pService
         return $servers;
     }
 
-    /** Effective iroh relay: Setting override, else config default. */
+    /** Relay iroh efektif: override Setting (self-host) atau default config. */
     public function relayUrl(): string
     {
         $override = Setting::firstWhere('key', self::RELAY_KEY)->value['relay_url'] ?? null;
@@ -165,7 +184,10 @@ class P2pService
         $this->writeDaemonConfig();
     }
 
-    /** Presence cache URL: Setting override or config default; stale Cloudflare Worker values are discarded. */
+    // --- presence cache publik (aktif kalau presence_url terisi) ---
+
+    /** URL presence cache (KV self-hosted, ADR-218): override Setting, kalau kosong default
+     * config. Override yang menunjuk host `presence.dlabs.id` diabaikan. */
     public function presenceUrl(): string
     {
         $override = Setting::firstWhere('key', self::RELAY_KEY)->value['presence_url'] ?? null;
@@ -176,11 +198,17 @@ class P2pService
         return (string) config('p2p.presence_url', self::DEFAULT_PRESENCE_URL);
     }
 
-    /**
-     * Broadcast handle, kept separate from `user_display_name` so the personal name is not exposed.
-     * Source order: user override, realtime mirror from `p2p:listen`, then one on-demand `GET /identity`.
-     * `$timeoutSeconds` limits the last step; null = HTTP client default.
-     */
+    /** Handle yang di-broadcast (presence + mDNS LAN). Sengaja terpisah dari
+     * `user_display_name` (nama onboarding, local-only) supaya nama personal tidak
+     * terbuka ke presence cache atau direktori komunitas.
+     *
+     * Nickname dibuat daemon; Laravel hanya membaca, urutan sumber:
+     *   1. override user (`p2p_nickname`, dari `setPresenceNickname`), menang kalau diisi;
+     *   2. cermin realtime (`p2p_effective_nickname`) yang diisi `p2p:listen` dari SSE
+     *      `identity`;
+     *   3. cold-start saat cermin belum ada: baca sekali `GET /identity` daemon (best-effort).
+     *
+     * `$timeoutSeconds` opsional membatasi langkah 3; null = batas bawaan klien HTTP. */
     public function presenceNickname(?int $timeoutSeconds = null): string
     {
         $override = trim((string) (Setting::where('key', 'p2p_nickname')->value('value') ?? ''));
@@ -207,7 +235,8 @@ class P2pService
         }
     }
 
-    /** Set the broadcast nickname manually and nudge the daemon to propagate it immediately. */
+    /** Ubah nickname broadcast secara manual. Sesudah config ditulis, daemon di-nudge supaya
+     * langsung menyebarkannya ke peer terhubung tanpa menunggu heartbeat. */
     public function setPresenceNickname(string $nickname): void
     {
         Setting::updateOrCreate(['key' => 'p2p_nickname'], ['value' => trim($nickname)]);
@@ -215,17 +244,23 @@ class P2pService
         $this->refreshDaemonNickname();
     }
 
-    /** Nudge the daemon to re-read the nickname from config.json; best-effort. */
+    /** Nudge daemon membaca ulang nickname dari config.json lalu push ke peer terhubung.
+     * Best-effort: kalau daemon belum siap, heartbeat berikutnya yang menyebarkannya. */
     public function refreshDaemonNickname(): void
     {
         try {
             Http::acceptJson()->post($this->daemonBase().'/config/nickname/refresh');
         } catch (Throwable) {
-            // non-fatal: the next heartbeat propagates it
+            // Non-fatal: heartbeat berikutnya tetap menyebarkan nickname.
         }
     }
 
-    /** Send one mailbox message (1:1, ECDH-encrypted in the daemon); array payloads are JSON-encoded. */
+    // --- pengirim generik buta-domain (kernel P2P) --------------------------
+    // Kernel tidak mengenal semantik app/payload; pembungkus HTTP tipis ke daemon.
+    // String app dan payload opaque ditentukan pemanggil.
+
+    /** Kirim satu pesan mailbox (1:1, terenkripsi ECDH di daemon). `payload` array
+     * di-json_encode jadi string opaque; string dikirim apa adanya. */
     public function mailboxSend(string $recipient, string $app, string $type, string $id, array|string $payload): void
     {
         Http::acceptJson()
@@ -246,8 +281,11 @@ class P2pService
     }
 
     /**
-     * Deposits that reached the daemon but are not yet acknowledged; safety net for SSE messages
-     * missed while `p2p:listen` was disconnected.
+     * Pesan yang sudah masuk ke daemon tapi belum diakui lapisan ini.
+     *
+     * SSE `/events` adalah bus broadcast tanpa ingatan: pesan yang datang saat `p2p:listen`
+     * belum tersambung tidak sampai ke siapa pun, dan dedupe daemon menolak kiriman ulangnya.
+     * Inbox ini jaring pengamannya; `p2p:listen` yang menguras.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -262,7 +300,8 @@ class P2pService
     }
 
     /**
-     * Acknowledge deposits so the daemon drops them from the inbox; does not touch the `(app,id)` dedupe.
+     * Akui pesan sudah diproses, lalu daemon membuangnya dari inbox. Dedupe `(app,id)`
+     * daemon tidak disentuh, jadi pesan lama tidak bisa diputar ulang dari sini.
      *
      * @param  array<int, array{app: string, id: string}>  $items
      */
@@ -283,7 +322,7 @@ class P2pService
         try {
             $status = $this->mailboxStatus();
         } catch (Throwable) {
-            // daemon may be offline
+            // Daemon boleh offline: hitungan disk tetap bisa dibuat.
         }
 
         $outboxCount = (int) ($status['count'] ?? 0);
@@ -401,7 +440,14 @@ class P2pService
         return round($bytes / 1048576, 2).' MB';
     }
 
-    /** Subscribe this node to the feed gossip topic; required before feedAppend() reaches other nodes. Idempotent. */
+    /**
+     * Daftarkan node ini ke topic gossip feed_id (`ensure_subscribed`, mode `AppendFeed`).
+     * Tanpa ini `feedAppend()` hanya menyimpan lokal dan node lain tidak menerimanya
+     * (`feed_append` di feed.rs tidak subscribe otomatis). Perlu dipanggil sekali per sisi:
+     * publisher sebelum atau sesudah append supaya bisa melayani sync balik, subscriber
+     * sebelum catch-up. Idempoten.
+     * `$members` opsional: endpoint_id bootstrap (kosong = andalkan discovery/kontak).
+     */
     public function feedSubscribe(string $feedId, array $members = []): array
     {
         return Http::acceptJson()
@@ -413,7 +459,8 @@ class P2pService
             ->json();
     }
 
-    /** Append one event to the hash-linked feed; payload array becomes base64(json). */
+    /** Append satu event ke feed hash-linked. Payload array → base64(json). Return
+     * `{ok, event_id, seq}` dari kernel. */
     public function feedAppend(string $feedId, string $app, array $payload, array $refs = []): array
     {
         return Http::acceptJson()
@@ -428,9 +475,11 @@ class P2pService
     }
 
     /**
-     * Publish to a feed: subscribe first, then append (append alone stores locally and never reaches peers).
+     * Terbitkan ke feed: subscribe dulu, baru append. `feedAppend()` tanpa
+     * `feedSubscribe()` hanya menyimpan event lokal; node lain tidak menerimanya dan
+     * penerbit tidak melayani sync balik.
      *
-     * @param  array  $members  bootstrap endpoint_ids (empty = rely on discovery)
+     * @param  array  $members  endpoint_id bootstrap (kosong = andalkan discovery)
      */
     public function feedPublish(string $feedId, string $app, array $payload, array $refs = [], array $members = []): array
     {
@@ -472,17 +521,28 @@ class P2pService
             ->json('heads', []);
     }
 
-    /** Register the doc topic encryption key; best-effort, falls back to plaintext if the peer enc_pubkey is not synced. */
+    /** Daftarkan kunci enkripsi topik doc untuk $peer (1:1; daemon menurunkan ECDH dari
+     * enc_pubkey peer). Best-effort: kalau enc_pubkey peer belum ter-sync, daemon menolak
+     * dan fold jatuh ke plaintext. */
     public function setDocKey(string $topic, string $peer): void
     {
         try {
             Http::acceptJson()->post($this->daemonBase().'/docs/key', ['topic' => $topic, 'peer' => $peer]);
         } catch (Throwable) {
-            // non-fatal: the key arrives later
+            // Non-fatal: kunci didaftarkan lagi saat percakapan dibuka atau enc_pubkey ter-sync.
         }
     }
 
-    /** Write one entry to the topic CRDT doc (LWW map); arrays/objects become JSON strings. */
+    /** Daftarkan kunci simetris (64 hex) untuk topik. Kegagalan dilempar karena tulisan
+     * sesudahnya tanpa kunci jadi plaintext. */
+    public function setDocKeyHex(string $topic, string $keyHex): void
+    {
+        Http::acceptJson()
+            ->post($this->daemonBase().'/docs/key', ['topic' => $topic, 'key_hex' => $keyHex])
+            ->throw();
+    }
+
+    /** Tulis satu entri ke dokumen CRDT (LWW map) topik. Array/objek → json string. */
     public function docPut(string $topic, string $key, array|string $value): void
     {
         Http::acceptJson()
@@ -495,7 +555,9 @@ class P2pService
     }
 
     /**
-     * Write many entries with one save and one broadcast (the daemon caps 100 entries per call).
+     * Tulis banyak entri sekaligus: satu simpan dan satu broadcast. Wire doc adalah snapshot
+     * penuh per tulis, jadi N panggilan `docPut()` berbiaya kuadratik. Daemon membatasi
+     * 100 entri per panggilan, makanya di-chunk.
      *
      * @param  array<string, array|string>  $entries  key => value
      */
@@ -523,7 +585,9 @@ class P2pService
     }
 
     /**
-     * Subscribe to the doc topic and catch up from online members; docPut() does not subscribe. Idempotent.
+     * Berlangganan topic doc + catch-up ke anggota yang sudah online. Tanpa ini tulisan
+     * hanya tersimpan lokal, karena `docPut()` tidak subscribe otomatis. Idempoten.
+     * `$members` = endpoint_id bootstrap untuk catch-up.
      *
      * @param  string[]  $members  bootstrap endpoint_ids
      */
@@ -543,7 +607,10 @@ class P2pService
             ->json('entries', []);
     }
 
-    /** This node's own `endpoint_id` (`GET /identity`), cached for the process lifetime. */
+    /**
+     * `endpoint_id` node ini sendiri (`GET /identity`). Di-cache selama proses hidup
+     * karena identitas daemon tidak berubah tanpa restart.
+     */
     public function endpointId(): string
     {
         return self::$endpointIdCache ??= (string) (Http::acceptJson()
@@ -555,8 +622,12 @@ class P2pService
     private static ?string $endpointIdCache = null;
 
     /**
-     * Send file bytes to `$peer` (`POST /blobs`); the daemon keeps a local copy for later `blobPull()`.
-     * Returns `{ok, size, id}` (id = content sha256 hex). Kernel limit 64MB, no resume (`MAX_BLOB` in blob.rs).
+     * Kirim byte file ke `$peer` (`POST /blobs`). Daemon streaming per-chunk lewat ALPN
+     * blob, menunggu ack, lalu menyimpan salinan lokal di pengirim; salinan itu yang
+     * ditarik `blobPull()` oleh penerima yang tadinya offline. Return `{ok, size, id}`
+     * (`id` = sha256 hex konten).
+     *
+     * Batas kernel 64MB per file (`MAX_BLOB` di blob.rs), tanpa resume.
      */
     public function blobSend(string $peer, string $path, string $name, string $mime = 'application/octet-stream'): array
     {
@@ -572,12 +643,19 @@ class P2pService
     }
 
     /**
-     * Ensure bytes `$id` exist locally, pulling from `$peer` if needed; the kernel verifies the sha256.
-     * `false` = peer reachable but lacks the bytes (404); an unreachable peer (502) throws `RequestException`.
+     * Pastikan byte `$id` ada lokal; kalau belum, tarik dari `$peer` (`POST /blobs/pull`).
+     * Kernel memverifikasi sha256 konten == `$id` sebelum menyimpan dan membuang byte yang
+     * tidak cocok. Verifikasi domain tetap tugas pemanggil.
+     *
+     * `false` = peer terjangkau tapi tidak punya byte itu (404). Peer tak terjangkau (502)
+     * melempar `RequestException`: yang pertama berarti cari mirror lain, yang kedua
+     * berarti coba lagi nanti.
      */
     public function blobPull(string $peer, string $id, int $timeoutSeconds = 60): bool
     {
-        // Explicit timeout: the 30s HTTP default would kill large pulls the daemon is still serving.
+        // Timeout eksplisit: default 30 detik klien HTTP berlaku untuk seluruh request,
+        // padahal file sampai 64 MB bisa lebih lama. Pemanggil yang tahu ukurannya
+        // menaikkan angka ini.
         $res = Http::acceptJson()
             ->timeout($timeoutSeconds)
             ->post($this->daemonBase().'/blobs/pull?'.http_build_query(['peer' => $peer, 'id' => $id]));
@@ -597,13 +675,26 @@ class P2pService
         return is_file($this->blobPath($id));
     }
 
-    /** Path of a blob file in the local daemon store; the `{blob_dir}/{sha256}` layout belongs to the kernel. */
+    /**
+     * Path file blob di store daemon lokal. Layout `{blob_dir}/{sha256}` milik kernel
+     * (`incoming_dir` di blob.rs); hanya method ini yang boleh mengasumsikannya.
+     */
     public function blobPath(string $id): string
     {
         return rtrim((string) config('p2p.blob_dir'), '/').'/'.$id;
     }
 
-    /** Pin (or unpin) bytes `$id` against kernel housekeeping; best-effort, a failed pin must not fail publish/fetch. */
+    /**
+     * Sematkan (atau lepas) byte `$id` supaya housekeeping kernel (kuota, TTL, LRU untuk
+     * `incoming/`) tidak menyapunya. Kernel tidak bisa tahu byte mana yang diandalkan:
+     * value doc CRDT terenkripsi dan `topic_keys` tidak dipersist. Yang perlu dipin:
+     * artifact rilis yang diterbitkan atau diiklankan sebagai mirror, dan bukti bayar order.
+     * Lampiran chat tidak perlu: byte kiriman sendiri sudah kebal, lampiran dari orang lain
+     * bisa ditarik ulang.
+     *
+     * Best-effort: gagal memasang pin tidak boleh menggagalkan publish/fetch. Melepas pin
+     * tidak menghapus byte, hanya membuatnya jadi kandidat sapu lagi.
+     */
     public function blobPin(string $id, bool $pinned = true): bool
     {
         try {
@@ -617,7 +708,9 @@ class P2pService
         }
     }
 
-    /** Currently pinned blobs; `[]` also when the daemon is down, so callers only diff against it. */
+    /** Daftar blob yang sedang tersemat di daemon; `[]` juga saat daemon mati. Pemanggilnya
+     *  (`p2p:blob-pins:sync`) mendiff daftar ini, dan daftar kosong hanya berarti
+     *  "pasang ulang semuanya". */
     public function blobPins(): array
     {
         try {
@@ -632,7 +725,9 @@ class P2pService
     }
 
     /**
-     * Peers connected right now (`GET /presence/online`), unlike the global directory which only shows past heartbeats.
+     * Peer yang tersambung sekarang (`GET /presence/online`, union refcount lintas topic
+     * di daemon). Berbeda dari direktori presence global yang hanya menandakan node
+     * pernah heartbeat.
      *
      * @return string[]
      */
@@ -644,7 +739,10 @@ class P2pService
             ->json('peers', []);
     }
 
-    /** Called when `locked` changes in lockStore.js; the only signal that the user is at the desktop. */
+    // --- presence "away" (core, dipakai lintas fitur) ------------------------
+
+    /** Dipanggil `LockController::updatePresence()` tiap status kunci layar berubah;
+     * satu-satunya sinyal "user sedang di depan desktop". */
     public function setPresenceState(string $state): void
     {
         Setting::updateOrCreate(['key' => 'desktop_presence'], [
@@ -652,7 +750,8 @@ class P2pService
         ]);
     }
 
-    /** Away = screen locked, or presence signal stale for over 30 minutes (desktops without a PIN). */
+    /** "Away" = layar terkunci, atau sinyal presence basi lebih dari 30 menit (untuk desktop
+     * tanpa PIN yang tidak pernah lock/unlock eksplisit). */
     public function isAway(): bool
     {
         $presence = (array) (Setting::where('key', 'desktop_presence')->value('value') ?? []);
@@ -664,7 +763,8 @@ class P2pService
         return $at === 0 || now()->timestamp - $at > 1800;
     }
 
-    /** Save the presence_url override and rewrite daemon config.json (daemon reloads it each heartbeat tick). */
+    /** Simpan override presence_url + tulis config.json daemon. Berlaku tanpa restart:
+     * daemon membaca ulang config.json tiap heartbeat. */
     public function setPresence(string $url): void
     {
         $state = Setting::firstWhere('key', self::RELAY_KEY)->value ?? [];
@@ -673,7 +773,11 @@ class P2pService
         $this->writeDaemonConfig();
     }
 
-    /** Community CA trust list (hex ed25519 pubkeys); Setting is the source of truth and writeDaemonConfig() wins on rewrite. */
+    // --- CA komunitas -----------------------------------------------------
+
+    /** Trust list CA komunitas (hex pubkey ed25519); bisa lebih dari satu. Sumber
+     * kebenarannya Setting, bukan config.json daemon: endpoint daemon `/ca/trust` menulis
+     * langsung ke config.json, tapi `writeDaemonConfig()` menimpanya di rewrite berikutnya. */
     public function trustedCaPubkeys(): array
     {
         $override = Setting::firstWhere('key', self::RELAY_KEY)->value['trusted_ca_pubkeys'] ?? null;
@@ -704,13 +808,14 @@ class P2pService
         $this->writeDaemonConfig();
     }
 
-    /** Local daemon CA status (`GET /ca/status`). */
+    /** Status CA daemon lokal (proxy `GET /ca/status`): apakah founder, apakah punya cert sendiri. */
     public function caStatus(): array
     {
         return Http::acceptJson()->get($this->daemonBase().'/ca/status')->throw()->json();
     }
 
-    /** Issue a membership cert for `memberEndpointId` (`POST /ca/issue`); the first call creates `ca.key`. */
+    /** Terbitkan membership cert untuk `memberEndpointId` (proxy `POST /ca/issue`).
+     * Panggilan pertama di mesin ini membuat `ca.key`, jadi mesin ini menjadi founder. */
     public function caIssue(string $memberEndpointId): array
     {
         return Http::acceptJson()
@@ -719,7 +824,7 @@ class P2pService
             ->json();
     }
 
-    /** Local network neighbors from daemon mDNS discovery (`GET /lan/neighbors`). */
+    /** Daftar tetangga jaringan lokal dari penemuan mDNS daemon (`GET /lan/neighbors`). */
     public function lanNeighbors(): array
     {
         return Http::acceptJson()
@@ -728,7 +833,8 @@ class P2pService
             ->json('neighbors', []);
     }
 
-    /** Store our own membership cert from the founder (`POST /ca/import-cert`). */
+    /** Simpan membership cert milik sendiri yang diterima dari founder lewat kanal lain
+     * (proxy `POST /ca/import-cert`). */
     public function caImportCert(array $cert): void
     {
         Http::acceptJson()->post($this->daemonBase().'/ca/import-cert', ['cert' => $cert])->throw();
@@ -746,7 +852,9 @@ class P2pService
             [
                 'relay_url' => $this->relayUrl(),
                 'presence_url' => $this->presenceUrl(),
-                // Only the user override: the daemon keeps its self-seeded nickname otherwise.
+                // Hanya override user (`p2p_nickname`); kosong kalau tidak ada, supaya daemon
+                // memakai nickname miliknya. Jangan pakai presenceNickname(): nilai cermin/daemon
+                // akan tertulis balik seolah override.
                 'presence_name' => trim((string) (Setting::where('key', 'p2p_nickname')->value('value') ?? '')),
                 'trusted_ca_pubkeys' => $this->trustedCaPubkeys(),
             ],

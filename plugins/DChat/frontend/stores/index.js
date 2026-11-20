@@ -1,4 +1,5 @@
-// Orchestrator: assembles the focused stores into one `hub`, runs the ordered boot, wires daemon events and teardown. Stores reference each other via `hub` (late-bound), with no cross imports between store modules.
+// stores/index.js — orchestrator: rakit semua store jadi satu `hub`, urus boot berurutan,
+// wiring event daemon, dan teardown. Store saling rujuk lewat `hub` (late-bound), tanpa import silang.
 
 import { createIdentityStore } from './identity.svelte.js';
 import { createPresenceStore } from './presence.svelte.js';
@@ -7,9 +8,7 @@ import { createGroupsStore } from './groups.svelte.js';
 import { createConversationsStore } from './conversations.svelte.js';
 import { createViewStore } from './view.svelte.js';
 import { createChatFacade } from './facade.js';
-import { tSync } from '@dlabsos/i18n';
-
-const tr = (key, params) => tSync(key, params, 'dchat');
+import { createApi } from '../lib/packageApi.js';
 
 export function createStores({ svc, focus, ctx, dialogs }) {
     const toast = (m) => ctx?.ui?.toast?.(m);
@@ -17,15 +16,19 @@ export function createStores({ svc, focus, ctx, dialogs }) {
 
     hub.identity = createIdentityStore({ svc, toast });
     hub.presence = createPresenceStore({ svc, toast, hub });
-    hub.contacts = createContactsStore({ svc, toast, hub, t: tr });
-    hub.groups = createGroupsStore({ svc, toast, hub });
+    hub.contacts = createContactsStore({ svc, toast, hub });
+    hub.groups = createGroupsStore({ svc, toast, hub, api: createApi(ctx?.apiBase ?? '/api/plugins/dchat') });
     hub.conversations = createConversationsStore({ svc, focus, toast, hub });
     hub.chat = createChatFacade(hub); // thin domain facade for components (no logic)
     hub.view = createViewStore({ hub, svc, ctx, focus, ...dialogs });
 
     let eventsTeardown = null;
 
-    // Ordered boot: identity first (other stores need myId) → presence (subscribe to connections BEFORE contacts.ensureKnownPinned touches them) → contacts/groups → conversation engine (join + catch-up + surface offline). Wrapped in try/catch: if the identity handshake fails HARD (not a null resolve) boot must not hang; stores stay initialized (empty) and remaining steps run best-effort.
+    // Boot berurutan: identity dulu (myId dibutuhkan store lain) → presence (subscribe koneksi
+    // sebelum contacts.ensureKnownPinned menyentuhnya) → contacts/grup → mesin percakapan
+    // (join + catch-up + surface offline). Tiap langkah dibungkus try/catch supaya handshake
+    // identity yang gagal tidak menggantung boot: store tetap terisi kosong dan langkah lain tetap dicoba.
+    // Share windows only need identity and the direct-conversation list; joins and storage writes stay the main window's.
     async function bootLight(isAlive = () => true) {
         try { await hub.identity.boot(); } catch (_) {}
         if (!isAlive()) return;
@@ -64,6 +67,8 @@ export function createStores({ svc, focus, ctx, dialogs }) {
         if (eventsTeardown) eventsTeardown(); // release event subscriptions even if destroy is called directly
         hub.identity.stop();
         hub.presence.stop();
+        hub.conversations.stop();
+        hub.groups.stop();
         hub.view.destroy();
     }
 

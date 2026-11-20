@@ -1,4 +1,6 @@
-// Guards `crdtHistory()` (lives in ../../service.js), which decides message ORDER and uniqueness.
+// Test `crdtHistory()` (tinggal di ../../service.js): urutan dan ketunggalan pesan yang dilihat user.
+// Dua kegagalannya tidak melempar error: pesan dobel dari dual-carry doc+mailbox, dan urutan salah
+// karena jam pengirim melenceng. Kernel tidak mengurutkan pesan, jadi urutannya hanya dijaga di sini.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,8 +26,8 @@ test('order follows ts, not arrival order', async () => {
     assert.deepEqual(out.map((m) => m.text), ['pertama', 'kedua', 'ketiga']);
 });
 
-test('sender clock skewed back a day still sits at its ts position', async () => {
-    // A message that arrives LAST but has a much older ts must appear at the TOP.
+test('jam pengirim melenceng sehari ke belakang tetap duduk di posisi ts-nya', async () => {
+    // Pesan yang tiba terakhir tapi ber-ts jauh lebih tua muncul di atas, bukan di bawah.
     const kini = 1_760_000_000_000;
     const out = await riwayat({
         [`msg:${AKU}:${kini}`]: { text: 'punyaku sekarang' },
@@ -86,4 +88,33 @@ test('file metadata survives the fold (file still shows after reload)', async ()
     });
     assert.equal(out[0].file.name, 'foto.jpg');
     assert.equal(out[0].text, '', 'pesan berkas tak punya teks — dan itu bukan alasan menyembunyikannya');
+});
+
+const KETIGA = 'cc'.repeat(32);
+
+test('read receipt berlaku kumulatif ke pesan sendiri yang lebih tua', async () => {
+    const out = await riwayat({
+        [`msg:${AKU}:1000`]: { text: 'satu' },
+        [`msg:${AKU}:2000`]: { text: 'dua' },
+        [`msg:${AKU}:3000`]: { text: 'tiga' },
+        [`receipt:${DIA}:${AKU}:2000`]: 'read',
+    });
+    assert.deepEqual(out.map((m) => m.readBy.has(DIA)), [true, true, false]);
+});
+
+test('penerima per pesan dicatat untuk Info pesan grup', async () => {
+    const out = await riwayat({
+        [`msg:${AKU}:1000`]: { text: 'halo grup' },
+        [`receipt:${DIA}:${AKU}:1000`]: 'delivered',
+        [`receipt:${KETIGA}:${AKU}:1000`]: 'delivered',
+    });
+    assert.deepEqual([...out[0].deliveredBy].sort(), [DIA, KETIGA].sort());
+    assert.equal(out[0].status, 'delivered');
+});
+
+test('pesan sistem grup membawa field sys', async () => {
+    const out = await riwayat({
+        [`msg:${DIA}:1000`]: { text: '➕ menambahkan Cici ke grup', sys: { type: 'add', members: [KETIGA] } },
+    });
+    assert.deepEqual(out[0].sys, { type: 'add', members: [KETIGA] });
 });

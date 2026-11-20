@@ -3,16 +3,28 @@
 namespace App\Plugins\DChat\Support;
 
 /**
- * Mailbox vocabulary for package transfers; Rust treats `app`/`type` as opaque labels.
- * Mailbox `id` must be unique per EVENT, not per entity: kernel dedupe on `(app,id)` drops duplicates silently.
- * Steps: `install-request` → `install-accept`/`install-decline` → `install-ready` (bytes pushed) → `install-result`.
+ * Kosakata mailbox app `dchat`. Kernel memperlakukan `app` dan `type` sebagai label opaque
+ * (ADR-201), jadi definisi protokolnya hanya di sini.
+ *
+ * Percakapan dan kiriman paket berbagi app `dchat`. Yang memisahkan keduanya `msg_type`, dan
+ * tiap listener menyaring miliknya sendiri.
+ *
+ * `id` mesti unik per peristiwa, bukan per entitas: kernel membuang duplikat `(app,id)` tanpa
+ * error. Id kiriman paket diturunkan dari `job_id` yang baru di tiap tawaran.
+ *
+ * Kiriman paket terdiri dari empat langkah, dan byte berpindah di langkah ketiga:
+ * `install-request` (metadata) → `install-accept`/`install-decline` → `install-ready`
+ * (byte sudah didorong) → `install-result`.
  */
 final class DChatMailbox
 {
     public const APP = 'dchat';
 
-    /** Old-version peers still use a separate app for package transfers; they get a decline and are not processed. */
+    /** App kiriman paket versi lama; frame-nya dibalas penolakan, tidak diproses. */
     public const LEGACY_APP = 'dnode';
+
+    /** Salinan pesan grup untuk anggota yang offline; sengaja bukan `msg`, karena listener inti melipat `msg` sebagai 1:1. */
+    public const TYPE_GROUP_MSG = 'gmsg';
 
     public const TYPE_INSTALL_REQUEST = 'install-request';
 

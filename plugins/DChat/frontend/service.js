@@ -1,5 +1,9 @@
-// All p2p calls go through this seam; stores and components depend on `svc`, not raw `ctx.p2p`.
-// WIRE CONTRACT, DO NOT CHANGE: the `dchat` mailbox app, doc key conventions (`msg:/react:/receipt:`), topic derivation and message value shapes (`{text,replyTo,origin}` / `{file,origin}`) are shared with other peers and the core offline fold.
+// service.js — satu-satunya seam DChat ↔ core P2P (`ctx.p2p`). Store dan komponen memakai `svc`,
+// bukan `ctx.p2p` mentah.
+//
+// KONTRAK WIRE (jangan diubah): app mailbox `dchat`, konvensi doc key (`msg:`/`react:`/`receipt:`)
+// dan derivasi topic dipakai bersama peer lain dan fold offline core (MailboxMessageFoldListener,
+// `p2p:listen`). Format value pesan (`{text,replyTo,origin}` / `{file,origin}`) harus tetap persis.
 
 import { topicFor } from './lib/topic.js';
 import { isLockedValue } from './lib/crypto.js';
@@ -20,7 +24,8 @@ export function createDchatService(p2p) {
         return lastTs;
     }
 
-    // Local receipt guard: 'read' wins over 'delivered'; do not write 'delivered' after 'read' for the same message (LWW could clobber it). Key = `${topic}:${msgAuthor}:${msgTs}`.
+    // Guard receipt lokal: 'read' menang atas 'delivered', jadi 'delivered' tidak ditulis setelah
+    // 'read' untuk pesan yang sama. Key = `${topic}:${msgAuthor}:${msgTs}`.
     const RECEIPT_RANK = { delivered: 1, read: 2 };
     const receiptSent = {};
     async function writeReceipt(topic, author, ts, kind) {
@@ -38,11 +43,14 @@ export function createDchatService(p2p) {
         pinnedLinks: p2p.pinnedLinks, // Svelte store Map<endpoint_id,{connected,path}>
         on: (type, cb) => p2p.on(type, cb),
 
-        // Chat is built on the kernel's generic `doc()` pipe: msg → {text,replyTo,origin,edited?}; react → emoji string; receipt → 'delivered'|'read'.
+        // — percakapan: chat di atas pipa `doc()` generik kernel (buta-domain).
+        //   msg → {text,replyTo,origin,edited?}; react → emoji string; receipt → 'delivered'|'read'. —
         join: (topic, members) => p2p.doc(topic).join(members),
         // Register the topic encryption key; 1:1: {peer} (ECDH), group: {keyHex}.
         setDocKey: (topic, opts) => p2p.doc(topic).setKey(opts),
-        // msg:{selfId}:{ts} = {text, replyTo, origin}. 1:1 is dual-carry: besides the doc/CRDT write, the message is also deposited in the store-and-forward mailbox when `peer` is given, so it arrives even if the receiver is offline. The receiver folds it back under the same deterministic key, so the LWW merge is idempotent. Groups (no `peer`) are doc-only.
+        // msg:{selfId}:{ts} = {text, replyTo, origin}. Kalau `peer` ada (1:1), pesan juga dititipkan
+        // lewat mailbox supaya sampai walau penerima offline; penerima fold ke key yang sama
+        // (idempoten). Grup (tanpa `peer`) memakai `sendGroupCopy`.
         send: async (topic, text, replyTo, peer) => {
             const id = await self();
             const ts = nextTs();
@@ -51,11 +59,12 @@ export function createDchatService(p2p) {
             if (peer) {
                 p2p.mailbox('dchat')
                     .send(peer, 'msg', `${id}:${ts}`, { topic, author: id, ts, text, replyTo: replyMeta })
-                    .catch(() => { /* transport failed → doc/gossip path remains; status stays honest via ACK */ });
+                    .catch(() => { /* jalur doc/gossip tetap jalan; status naik dari ACK */ });
             }
             return { author: id, ts };
         },
-        // Record a FILE/voice message in the CRDT doc: metadata + content-addressed id only (bytes already sent via sendFile).
+        // Rekam pesan file/voice ke doc CRDT: hanya metadata + id content-addressed (byte lewat
+        // sendFile). Juga dititipkan ke mailbox supaya sampai walau penerima offline.
         sendFileMessage: async (topic, file, peer) => {
             const id = await self();
             const ts = nextTs();
@@ -66,7 +75,21 @@ export function createDchatService(p2p) {
             }
             return { author: id, ts };
         },
-        // Fold a message that arrived via the mailbox into the local doc under the same `msg:{author}:{ts}` key as the gossip path (idempotent). @returns unsubscribe().
+        // Group copy for members who may be offline; folded by the receiver's server, never by its browser.
+        sendGroupCopy: (peers, payload) => {
+            for (const peer of peers) {
+                p2p.mailbox('dchat').send(peer, 'gmsg', `${payload.author}:${payload.ts}`, payload).catch(() => {});
+            }
+        },
+        // Group system message: readable `text` + structured `sys` (see lib/groupsys.js).
+        sendSystem: async (topic, text, sys) => {
+            const id = await self();
+            const ts = nextTs();
+            await p2p.doc(topic).put(`msg:${id}:${ts}`, { text, sys, origin: 'human' });
+            return { author: id, ts };
+        },
+        // Fold pesan dari mailbox ke doc lokal dengan key `msg:{author}:{ts}` yang sama dengan jalur
+        // gossip (idempoten), lalu lewat pipeline onChange biasa. @returns unsubscribe().
         onMailboxMsg: (cb) =>
             p2p.mailbox('dchat').on((e) => {
                 if (e.type !== 'msg') return;
@@ -97,10 +120,12 @@ export function createDchatService(p2p) {
         markRead: (topic, author, ts) => writeReceipt(topic, author, ts, 'read'),
         markDelivered: (topic, author, ts) => writeReceipt(topic, author, ts, 'delivered'),
         crdtHistory: (topic) => crdtHistory(p2p, topic, self),
-        // Topics that have doc entries (domain-blind); used to surface 1:1 conversations folded while the app was closed. @returns [{topic, count}].
+        // Enumerasi topic doc yang punya entri (buta-domain). @returns [{topic, count}].
         listDocs: () => p2p.listDocs(),
-        // Forget a conversation's whole history on this device (delete doc + drop subscription); local only, see `doc(topic).forget()` in kernel/p2p/client.js.
-        // The daemon answers HTTP 200 with `ok:false` + `galat` when the file cannot be deleted (the subscription is still dropped), and `daemonPost` only throws on non-2xx, so this must be checked here.
+        // Lupakan seluruh riwayat satu percakapan di perangkat ini (hapus doc + cabut langganan).
+        // Lokal saja — kontraknya di kernel/p2p/client.js `doc(topic).forget()`.
+        // Daemon menjawab HTTP 200 dengan `ok:false` + `galat` kalau file gagal dihapus (langganan
+        // tetap dicabut); `daemonPost` hanya melempar pada non-2xx, jadi `ok` dicek di sini.
         forgetDoc: async (topic) => {
             const r = await p2p.doc(topic).forget();
             if (r && r.ok === false) throw new Error(r.galat || 'failed to delete conversation history');
@@ -125,7 +150,8 @@ export function createDchatService(p2p) {
             return p2p.config.set({ relay_url: current.relay_url, presence_url: current.presence_url, nickname });
         },
 
-        // HUMAN→AI proxy toggle (let my assistant reply while I am away); DChat domain served straight by the Laravel control plane.
+        // Jalur HUMAN→AI proxy (toggle "biarkan asistenku membalas saat aku away"). Domain DChat,
+        // jadi dilayani langsung oleh control-plane Laravel, bukan kernel P2P.
         getDelegateConfig: () => laravelP2p('/delegate-config'),
         setDelegateEnabled: (enabled) =>
             laravelP2p('/delegate-config', {
@@ -134,6 +160,7 @@ export function createDchatService(p2p) {
                 body: JSON.stringify({ enabled }),
             }),
 
+        // — kontak pertama: nearby LAN (mDNS) & cari handle (presence cache) —
         lan: p2p.lan,
         presence: p2p.presence,
 
@@ -156,7 +183,9 @@ async function laravelP2p(path, opts = {}) {
     return r.json().catch(() => ({}));
 }
 
-// Rebuild conversation history by folding `msg:`/`react:`/`receipt:` doc entries into a message list. Exported for direct testing (lib/__tests__/history.test.js): it decides message ORDER and uniqueness, and its failure modes (duplicates, misplaced messages with a skewed sender clock) raise no error.
+// Fold entri doc CRDT (key `msg:`/`react:`/`receipt:`) jadi daftar pesan urut waktu:
+// [{author,text,ts,edited,replyTo,file,reactions,origin,status?,readBy?}]. reactions = { reactor: emoji }.
+// Diekspor untuk uji (lib/__tests__/history.test.js); fungsi ini menentukan urutan dan ketunggalan pesan.
 export async function crdtHistory(p2p, topic, self) {
     const myId = await self();
     const entries = await p2p.doc(topic).entries();
@@ -180,6 +209,7 @@ export async function crdtHistory(p2p, topic, self) {
                 replyTo: v.replyTo || null,
                 file: v.file || null, // file/voice metadata persisted in the doc
                 origin: v.origin === 'ai_proxy' ? 'ai_proxy' : 'human',
+                sys: v.sys || null,
             });
         } else if (key.startsWith('react:')) {
             // react:{msgAuthor}:{msgTs}:{reactor} = emoji
@@ -199,16 +229,24 @@ export async function crdtHistory(p2p, topic, self) {
         }
     }
 
+    // A read receipt is written once for the newest message seen, so it also covers every older one.
+    const readUpTo = new Map();
+    for (const [rk, rc] of Object.entries(receipts)) {
+        const [author, ts] = rk.split(':');
+        if (author !== myId) continue;
+        for (const reader of rc.read) readUpTo.set(reader, Math.max(readUpTo.get(reader) ?? 0, Number(ts)));
+    }
+
     const out = [];
     for (const [rk, m] of msgs) {
         const rx = reactions[rk];
         if (rx) m.reactions = rx;
-        // Own message status from receipts (group ratio is corrected live by onRead in the store).
+        // Status pesan SENDIRI dari receipt; aturan "semua anggota" diterapkan store yang tahu anggotanya.
         if (m.author === myId) {
             const rc = receipts[rk];
-            if (rc && rc.read.size) { m.status = 'read'; m.readBy = new Set(rc.read); }
-            else if (rc && rc.delivered.size) { m.status = 'delivered'; }
-            else m.status = 'sent';
+            m.readBy = new Set([...readUpTo].filter(([, upTo]) => upTo >= m.ts).map(([reader]) => reader));
+            m.deliveredBy = new Set(rc ? rc.delivered : []);
+            m.status = m.readBy.size ? 'read' : m.deliveredBy.size ? 'delivered' : 'sent';
         }
         out.push(m);
     }

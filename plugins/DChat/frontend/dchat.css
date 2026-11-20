@@ -1,7 +1,13 @@
-/* dchat.css (DChat): "SIGNAL LOG / AURORA MESH" design. Plain global CSS, class prefix `dcv-`.
- * Fonts: Instrument Sans = human voice (message text/names); JetBrains Mono (.dcv-mono) = machine truth (id/time/status).
- * Aurora gradient is signal only (live = full spectrum, idle = warm, offline = grey); the reading zone stays solid neutral.
- * Colors via dlabsos/dcv tokens; new literals only in the dcv token block. */
+/* dchat.css (DChat) — tema "Signal Log / Aurora Mesh".
+ *
+ * - Dua font: Instrument Sans untuk isi pesan dan nama; JetBrains Mono (.dcv-mono) untuk id,
+ *   waktu, reachability, dan status.
+ * - Gradasi aurora (biru DLabs → ungu → oranye Repsol) menandai sinyal: live = spektrum penuh,
+ *   idle = hangat, offline = abu. Hanya dipakai di elemen signature (spine pesan-diri,
+ *   link-state, sigil-diri, tombol kirim, glow); zona baca tetap netral solid.
+ * - Transkrip editorial (gutter sigil + spine), bukan bubble kiri-kanan.
+ * - Root transparan, chrome translucent, kanvas thread solid. Warna lewat token dlabsos/dcv;
+ *   literal warna baru hanya di blok token dcv ini. Prefix kelas `dcv-`. Plain CSS global. */
 
 .dcv {
     /* — layout — */
@@ -42,7 +48,7 @@ body[data-theme='dark'] .dcv {
     border-right: 1px solid var(--dlabsos-divider); min-height: 0;
 }
 
-/* Own-node header: our identity as a mesh node. */
+/* Header node-diri: identitas kita sebagai node di mesh. */
 .dcv-self {
     display: flex; align-items: center; gap: var(--dlabsos-space-3);
     padding: var(--dlabsos-space-3) var(--dlabsos-space-3) var(--dlabsos-space-2);
@@ -105,7 +111,7 @@ body[data-theme='dark'] .dcv {
 .dcv-row-preview-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dcv-row-badges { display: inline-flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
 
-/* Reachability node-dot */
+/* Node-dot reachability */
 .dcv-node { width: 8px; height: 8px; border-radius: var(--dlabsos-radius-full); flex-shrink: 0; background: var(--dcv-off); }
 .dcv-node.live { background: var(--dcv-aurora); box-shadow: 0 0 0 2px var(--dcv-glow); }
 .dcv-node.idle { background: var(--dcv-idle); animation: dcv-pulse 1.6s ease-in-out infinite; }
@@ -174,8 +180,8 @@ body[data-theme='dark'] .dcv {
 }
 .dcv-thread-empty { flex: 1; display: grid; place-items: center; }
 
-/* Day divider = hairline rule + mono date */
-/* History window head: only shown when messages are deliberately not yet rendered (performance fence). */
+/* Pemisah hari = hairline rule + tanggal mono (bukan pil melayang) */
+/* Kepala jendela riwayat — hanya muncul kalau ada pesan yang belum dirender. */
 .dcv-older { display: flex; justify-content: center; padding: var(--dlabsos-space-3) 0 var(--dlabsos-space-2); }
 .dcv-older button { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); background: var(--dlabsos-surface-soft); border: 1px solid var(--dlabsos-divider); border-radius: var(--dlabsos-radius-full); padding: var(--dlabsos-space-1) var(--dlabsos-space-4); cursor: pointer; }
 .dcv-older button:hover { color: var(--dlabsos-text); border-color: var(--dlabsos-divider-solid); }
@@ -206,7 +212,7 @@ body[data-theme='dark'] .dcv {
 
 .dcv-text { line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 .dcv-text.jumbo { font-size: 2.1rem; line-height: 1.15; }
-/* Unopenable message: visibly distinct (italic + dim) yet still a whole transcript line. */
+/* Pesan yang tidak bisa dibuka: miring dan redup, tapi tetap satu baris transkrip yang utuh. */
 .dcv-terkunci { display: inline-flex; align-items: center; gap: .4em; font-style: italic; opacity: .68; }
 .dcv-mention { color: var(--dcv-violet); font-weight: var(--dlabsos-fw-semibold); border-radius: var(--dlabsos-radius-sm); padding: 0 1px; }
 .dcv-mention.me { background: var(--dcv-aurora-wash); padding: 0 3px; }
@@ -232,7 +238,8 @@ body[data-theme='dark'] .dcv {
 .dcv-file-size { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); opacity: 0.6; flex-shrink: 0; }
 .dcv-file-retry { font-size: var(--dlabsos-fs-xs); opacity: 0.75; cursor: pointer; background: none; border: none; padding: 0; color: var(--dcv-idle); text-decoration: underline; }
 .dcv-file-retry:hover { opacity: 1; }
-/* Bytes being pulled. The fast path finishes in tens of ms, so the marker appears DELAYED via a 0s animation with delay (no JS timer). */
+/* Byte sedang ditarik. Penanda muncul tertunda lewat animasi 0 detik dengan delay, supaya
+   jalur cepat (byte sudah ada lokal) tidak berkedip; tanpa timer JS dan tanpa state tambahan. */
 .dcv-file.menunggu-byte { opacity: 0; animation: dcv-byte-wait 0s 400ms forwards; }
 .dcv-file-wait { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); flex-shrink: 0; }
 @keyframes dcv-byte-wait { to { opacity: 1; } }
@@ -264,6 +271,10 @@ body[data-theme='dark'] .dcv {
 .dcv-readers { display: flex; flex-direction: column; gap: 2px; padding: 0.4rem 0.55rem; border-radius: var(--dlabsos-radius-md); background: var(--dlabsos-surface-strong); border: 1px solid var(--dlabsos-divider); font-size: var(--dlabsos-fs-md); max-width: 220px; box-shadow: var(--dlabsos-shadow-sm); }
 .dcv-reader { display: flex; align-items: center; gap: 0.4rem; color: var(--dlabsos-text-muted); }
 .dcv-reader.read { color: var(--dcv-violet); }
+.dcv-readers-head { font-size: var(--dlabsos-fs-xs); font-weight: var(--dlabsos-fw-medium); color: var(--dlabsos-text-muted); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 0.3rem; }
+.dcv-readers-head:first-child { margin-top: 0; }
+.dcv-reader-none { font-style: italic; }
+.dcv-sysmsg { align-self: center; margin: var(--dlabsos-space-2) auto; padding: 0.2rem 0.7rem; border-radius: var(--dlabsos-radius-full); background: var(--dlabsos-surface-soft); color: var(--dlabsos-text-muted); font-size: var(--dlabsos-fs-sm); text-align: center; max-width: 80%; width: fit-content; }
 
 .dcv-thread.drag { outline: 2px dashed var(--dcv-violet); outline-offset: -8px; }
 .dcv-drop-hint { position: sticky; bottom: 0; align-self: center; margin-top: auto; background: var(--dcv-aurora); color: #fff; padding: 0.35rem 0.9rem; border-radius: var(--dlabsos-radius-full); font-size: var(--dlabsos-fs-md); pointer-events: none; box-shadow: var(--dlabsos-shadow-md); }
@@ -337,7 +348,7 @@ body[data-theme='dark'] .dcv {
     .dcv-rail { --dcv-rail-w: 15rem; }
 }
 
-/* Group member list under the header (toggle), used to remove members; a flat panel, not a popover. */
+/* Daftar anggota grup di bawah header (toggle). Panel datar, bukan popover, supaya tidak menutupi thread. */
 .dcv-members {
     display: flex; flex-direction: column;
     border-bottom: 1px solid var(--dlabsos-panel-border);
@@ -351,3 +362,11 @@ body[data-theme='dark'] .dcv {
 .dcv-member-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dcv-member-id { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); }
 .dcv-member-empty { color: var(--dlabsos-text-muted); font-size: var(--dlabsos-fs-sm); }
+.dcv-member-resend { width: 100%; border: none; background: transparent; cursor: pointer; color: var(--dlabsos-text-muted); font-size: var(--dlabsos-fs-sm); gap: 0.4rem; }
+.dcv-member-resend:hover { color: var(--dlabsos-text); }
+.dcv-member-note { color: var(--dlabsos-text-muted); font-size: var(--dlabsos-fs-sm); }
+.dcv-member-badge { font-size: var(--dlabsos-fs-xs); font-weight: 600; color: var(--dcv-violet); border: 1px solid currentColor; border-radius: var(--dlabsos-radius-full); padding: 0 0.4rem; }
+.dcv-member-leave { color: var(--dlabsos-danger, var(--dcv-orange)); }
+.dcv-hidden-input { display: none; }
+.dcv-group-avatar { border-radius: var(--dlabsos-radius-full); object-fit: cover; flex-shrink: 0; }
+.dcv-left-bar { gap: var(--dlabsos-space-2); font-size: var(--dlabsos-fs-sm); }
