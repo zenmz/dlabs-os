@@ -244,6 +244,7 @@ test('review: two decisions on one proposal, only the first wins', function () {
 test('review: a proposal core no longer runs disappears from the list as expired', function () {
     dcalPropose('corr-gone', [['start' => '2026-11-26T13:00:00Z', 'end' => '2026-11-26T13:30:00Z']]);
     AgentInbound::query()->update(['state' => 'failed']);
+    $this->travel(2)->minutes();
 
     expect($this->getJson('/api/plugins/dcalendar/proposals')->json('proposals'))->toBe([])
         ->and(Proposal::sole()->status)->toBe('expired');
@@ -284,4 +285,22 @@ test('review: an oversized answer drops shared titles before blocks and says it 
         ->and($fit['truncated'])->toBeTrue()
         ->and($fit['shared'])->toBe([])
         ->and(count($fit['blocks']))->toBeGreaterThan(700)->toBeLessThan(900);
+});
+
+test('review 2: a proposal whose inbound row is still running, or that is brand new, stays listed', function () {
+    dcalPropose('corr-running', [['start' => '2026-11-26T13:00:00Z', 'end' => '2026-11-26T13:30:00Z']]);
+    AgentInbound::query()->update(['state' => 'running']);
+    $this->travel(2)->minutes();
+    expect($this->getJson('/api/plugins/dcalendar/proposals')->json('proposals'))->toHaveCount(1);
+
+    AgentInbound::query()->update(['state' => 'completing']);
+    expect($this->getJson('/api/plugins/dcalendar/proposals')->json('proposals'))->toHaveCount(1);
+
+    AgentInbound::query()->delete();
+    Proposal::query()->update(['created_at' => now()]);
+    expect($this->getJson('/api/plugins/dcalendar/proposals')->json('proposals'))->toHaveCount(1)
+        ->and(Proposal::sole()->status)->toBe('pending');
+
+    $this->travel(2)->minutes();
+    expect($this->getJson('/api/plugins/dcalendar/proposals')->json('proposals'))->toBe([]);
 });

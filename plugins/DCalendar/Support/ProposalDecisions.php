@@ -35,20 +35,24 @@ class ProposalDecisions
         }, $p->candidates);
     }
 
-    /** False once core no longer runs the action (timed out, interrupted, or never approved here). */
+    // `running` is the moment between approval and the handler returning pending; `completing` is core sending the answer
+    public const LIVE_STATES = ['running', 'running_async', 'completing'];
+
+    /** False once core no longer runs the action: its inbound row is gone or in a terminal state. */
     public function isLive(Proposal $p): bool
     {
         if (! class_exists(AgentInbound::class)) {
             return false;
         }
 
-        return AgentInbound::query()->where('sender', $p->sender)->where('corr_id', $p->corr_id)->where('state', 'running_async')->exists();
+        return AgentInbound::query()->where('sender', $p->sender)->where('corr_id', $p->corr_id)->whereIn('state', self::LIVE_STATES)->exists();
     }
 
     /** Closes pending proposals core has stopped running, so the list never offers one that cannot be answered. */
     public function sweep(): void
     {
-        foreach (Proposal::where('status', 'pending')->get() as $p) {
+        // a proposal stored a moment ago may not have its inbound row settled yet
+        foreach (Proposal::where('status', 'pending')->where('created_at', '<', now()->subMinute())->get() as $p) {
             if (! $this->isLive($p)) {
                 $p->update(['status' => 'expired']);
             }
