@@ -9,4 +9,6 @@ return [
     'reminder_after_start' => 'A reminder for a timed event must be at or before its start.',
     'all_day_scope' => 'Switching between all-day and timed applies to the whole series, not one occurrence.',
     'day_shift_unsupported' => 'Moving the whole series to another day only works for weekly days; change the repeat pattern instead.',
+    'proposal_closed' => 'This proposal was already answered.',
+    'proposal_expired' => 'This proposal timed out before it was answered.',
 ];

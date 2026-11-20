@@ -2,13 +2,35 @@
 
 namespace App\Plugins\DCalendar\Support;
 
-/** Projects an event may be shared to; empty until core exposes ProjectMembership, so `shared` is refused. */
+use App\AgentMesh\Models\AgentRoster;
+use App\Services\P2pService;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
+
+/** Projects an event may be shared to: the core rosters this node is a member of (empty when the mesh is not set up). */
 class SharedProjects
 {
+    public function __construct(private P2pService $p2p) {}
+
     /** @return list<array{provider:string, uid:string, creator:string, title:string}> */
     public function all(): array
     {
-        return [];
+        if (! class_exists(AgentRoster::class) || ! Schema::hasTable('agent_rosters')) {
+            return [];
+        }
+        try {
+            $self = $this->p2p->endpointId();
+        } catch (Throwable) {
+            return [];
+        }
+        if ($self === '') {
+            return [];
+        }
+
+        return AgentRoster::query()->orderBy('title')->get()
+            ->filter(fn (AgentRoster $r) => in_array($self, $r->memberIds(), true))
+            ->map(fn (AgentRoster $r) => ['provider' => $r->provider, 'uid' => $r->uid, 'creator' => $r->creator, 'title' => (string) $r->title])
+            ->values()->all();
     }
 
     public function contains(array $ref): bool

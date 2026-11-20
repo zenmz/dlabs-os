@@ -325,6 +325,10 @@
             loadError = e.message;
             prefs = { timezone: null, week_start: null, reminders: { timed: [10], all_day: [-540] }, working_hours: {}, hidden_sources: [] };
         }
+        // the server needs the zone for working hours in free/busy answers; it cannot see the browser itself
+        if (!prefs.timezone && prefs.detected_timezone !== browserZone()) {
+            api.savePreferences({ detected_timezone: browserZone() }).then((p) => (prefs = p)).catch(() => {});
+        }
         navigate(anchor ?? today(prefs.timezone || browserZone()));
         timer = setInterval(() => (nowTick = Date.now()), 60000);
     });
