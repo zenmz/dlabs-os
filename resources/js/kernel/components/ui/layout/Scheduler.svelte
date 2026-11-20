@@ -78,7 +78,12 @@
         return startHour + (y - r.top) / hourPx();
     }
     function begin(e, state) {
-        e.currentTarget.setPointerCapture?.(e.pointerId);
+        // capture is a nicety (events still reach the window listeners); synthetic or already-released pointers throw NotFoundError
+        try {
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+            // drag continues without capture
+        }
         drag = { ...state, pointerId: e.pointerId, x0: e.clientX, y0: e.clientY, scroll0: body?.scrollTop ?? 0, moved: false, aborted: false };
     }
 
