@@ -1,5 +1,5 @@
 #!/bin/bash
-# DChat lifecycle regression: categories B/C/D/E/G/H in plugins/DChat/docs/skenario-uji-dchat.yml.
+# DChat lifecycle regression: categories B/C/D/E/G/H in plugins/DChat/docs/dchat-test-scenarios.yml.
 # Sibling of dchat-transport-e2e.sh: that one asks "do the bytes cross", this one asks "does the
 # conversation SURVIVE" when something dies, drops, restarts or sends twice over two paths.
 #

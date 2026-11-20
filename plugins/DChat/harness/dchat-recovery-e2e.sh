@@ -1,5 +1,5 @@
 #!/bin/bash
-# DChat recovery & resilience regression: categories J & N in plugins/DChat/docs/skenario-uji-dchat.yml.
+# DChat recovery & resilience regression: categories J & N in plugins/DChat/docs/dchat-test-scenarios.yml.
 # Third sibling of dchat-transport-e2e.sh (do bytes cross?) and dchat-lifecycle-e2e.sh (do
 # conversations survive?): what happens when the machine itself misbehaves (full disk, process
 # killed mid-write, external service down, peer on another version or sending garbage).
