@@ -57,7 +57,7 @@ export async function verifyPin(pin) {
     }
 
     const data = await res.json().catch((e) => {
-        warn('lockStore', 'balasan verifikasi PIN bukan JSON valid', e);
+        warn('lockStore', 'PIN verification reply is not valid JSON', e);
         return null;
     });
     if (!data) return { ok: false, throttled: false, offline: true };

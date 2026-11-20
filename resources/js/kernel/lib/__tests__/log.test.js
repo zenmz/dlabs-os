@@ -60,7 +60,7 @@ test('safeCall() runs fn and does not rethrow when fn throws', () => {
         assert.doesNotThrow(() => {
             safeCall('p2p', () => {
                 ran = true;
-                throw new Error('listener rusak');
+                throw new Error('broken listener');
             }, { type: 'change' });
         });
         assert.equal(ran, true);

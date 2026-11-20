@@ -86,7 +86,7 @@ function loadPersisted() {
         const raw = localStorage.getItem(STORAGE_KEY);
         return raw ? JSON.parse(raw) : [];
     } catch (e) {
-        warn('windowStore', 'cache localStorage window korup, dibuang', e);
+        warn('windowStore', 'corrupt window localStorage cache, discarded', e);
         return [];
     }
 }
@@ -96,7 +96,7 @@ function loadPersistedSpaceId() {
         const raw = localStorage.getItem(STORAGE_SPACE_KEY);
         return raw ? JSON.parse(raw) : null;
     } catch (e) {
-        warn('windowStore', 'cache localStorage space aktif korup, dibuang', e);
+        warn('windowStore', 'corrupt active-space localStorage cache, discarded', e);
         return null;
     }
 }
@@ -198,7 +198,7 @@ export function setGestureActive(active) {
 fetch(API_URL)
     .then((r) => r.json())
     .then((data) => applyServerState(data))
-    .catch(swallow('windowStore', 'gagal memuat window-layout — pakai cache localStorage'));
+    .catch(swallow('windowStore', 'failed to load window-layout — using localStorage cache'));
 
 // Public channel on purpose (single-user, no auth); the sender ignores its own echo via originId.
 if (typeof window !== 'undefined' && typeof window.Echo !== 'undefined') {
@@ -246,7 +246,7 @@ export const saveWindowLayout = createSerialSaver(async () => {
         });
     } catch (e) {
         // Save failed — local state stays in use, just not persisted to the server.
-        warn('windowStore', 'gagal menyimpan window-layout', e);
+        warn('windowStore', 'failed to save window-layout', e);
     }
 });
 
@@ -262,7 +262,7 @@ if (typeof window !== 'undefined') {
             });
         } catch (e) {
             // Best effort only.
-            warn('windowStore', 'flush beforeunload window-layout gagal', e);
+            warn('windowStore', 'beforeunload window-layout flush failed', e);
         }
     });
 }

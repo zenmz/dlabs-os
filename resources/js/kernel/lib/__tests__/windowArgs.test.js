@@ -60,7 +60,7 @@ test('a throwing listener does not block other listeners', (t) => {
     const channel = createWindowArgsChannel();
     const got = [];
     channel.subscribe('w1', () => {
-        throw new Error('rusak');
+        throw new Error('broken');
     });
     channel.subscribe('w1', (args) => got.push(args));
 

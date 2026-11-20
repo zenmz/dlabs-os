@@ -23,7 +23,7 @@ export function loadSidebarWidths() {
                 }
             } catch (e) {
                 // Fetch failed (e.g. offline): default width, non-fatal
-                warn('sidebarWidth', 'gagal memuat lebar sidebar', e);
+                warn('sidebarWidth', 'failed to load sidebar width', e);
             }
             loaded = true;
         })();
@@ -74,6 +74,6 @@ async function flush() {
         });
     } catch (e) {
         // Save failed: the new width still applies this session
-        warn('sidebarWidth', 'gagal menyimpan lebar sidebar', e);
+        warn('sidebarWidth', 'failed to save sidebar width', e);
     }
 }

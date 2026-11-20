@@ -12,7 +12,7 @@ function loadPersisted() {
         const raw = localStorage.getItem(STORAGE_KEY);
         return raw ? JSON.parse(raw) : null;
     } catch (e) {
-        warn('backgroundStore', 'cache localStorage background korup, dibuang', e);
+        warn('backgroundStore', 'corrupt background localStorage cache, discarded', e);
         return null;
     }
 }

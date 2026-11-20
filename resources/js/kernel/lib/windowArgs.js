@@ -21,7 +21,7 @@ function isPlainContainer(value) {
 export function cloneWindowArgs(args) {
     if (args === undefined || args === null) return args;
     if (!isPlainContainer(args)) {
-        warn('windowArgs', 'args window harus objek polos atau array, diabaikan', args);
+        warn('windowArgs', 'window args must be a plain object or array, ignored', args);
         return undefined;
     }
     let copy;
@@ -32,7 +32,7 @@ export function cloneWindowArgs(args) {
         try {
             copy = JSON.parse(JSON.stringify(args));
         } catch (error) {
-            warn('windowArgs', 'args window tak bisa diserialisasi, diabaikan', error);
+            warn('windowArgs', 'window args not serializable, ignored', error);
             return undefined;
         }
     }

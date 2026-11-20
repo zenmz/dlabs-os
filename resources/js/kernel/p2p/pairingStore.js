@@ -50,7 +50,7 @@ export const pairingState = {
                     },
                 });
             } catch (e) {
-                console.error('Gagal generate QR Code data URL:', e);
+                console.error('Failed to generate QR code data URL:', e);
             }
 
             const session = {

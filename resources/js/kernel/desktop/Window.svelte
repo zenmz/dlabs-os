@@ -223,7 +223,7 @@
         } catch (err) {
             // Mid-wait teardown is handled by `dibatalkan()`; anything here is a real load failure, and a missing bodyEl must surface
             if (bodyEl) bodyEl.textContent = tSync('window.loadFailed', { message: err.message });
-            else console.error(`[window ${win.pluginSlug}] gagal memuat:`, err);
+            else console.error(`[window ${win.pluginSlug}] failed to load:`, err);
         }
     });
 

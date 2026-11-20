@@ -67,7 +67,7 @@ export const workflowState = {
                 artifacts: data.artifacts || [],
             }));
         } catch (e) {
-            console.warn('Gagal memuat artefak alur kerja:', e);
+            console.warn('Failed to load workflow artifacts:', e);
         }
     },
 
