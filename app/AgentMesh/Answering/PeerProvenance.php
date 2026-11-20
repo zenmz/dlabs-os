@@ -58,6 +58,6 @@ final class PeerProvenance
 
     private static function writingWithPeerData(): bool
     {
-        return app()->bound('request') && request()->is('mcp/*') && Defaults::taint()->tainted();
+        return app()->bound('request') && request()->is('mcp/*') && Defaults::trackedTaint();
     }
 }

@@ -27,6 +27,11 @@ class P2pPairingToolsTest extends TestCase
         // these tools refuse from a chat that holds member data; here the caller is a clean session
         $this->app->instance(TurnTaint::class, new class implements TurnTaint
         {
+            public function tracked(): bool
+            {
+                return true;
+            }
+
             public function tainted(): bool
             {
                 return false;

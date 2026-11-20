@@ -8,7 +8,11 @@ namespace App\AgentMesh\Contracts;
  */
 interface TurnTaint
 {
+    /** For sends toward peers: true when the conversation holds member text, and also when it cannot be told apart (fail closed). */
     public function tainted(): bool;
+
+    /** Whether the caller is an assistant conversation this node tracks; other clients keep their full tool set. */
+    public function tracked(): bool;
 
     public function markTainted(): void;
 }

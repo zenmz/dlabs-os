@@ -26,6 +26,11 @@ function mcpGateTaint(bool $tainted): object
 {
     $taint = new class($tainted) implements TurnTaint
     {
+        public function tracked(): bool
+        {
+            return true;
+        }
+
         public bool $marked = false;
 
         public function __construct(public bool $value) {}

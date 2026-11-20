@@ -35,7 +35,7 @@ class DlabsServer extends Server
         if (! $toggles->globalEnabled()) {
             return [];
         }
-        $peerData = Defaults::taint()->tainted();
+        $peerData = Defaults::trackedTaint();
 
         return array_values(array_filter(
             app(McpToolRegistry::class)->toolClasses(),

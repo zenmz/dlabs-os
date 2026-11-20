@@ -11,6 +11,11 @@ it('stamps tasks written through the shared board and taints the chat that lists
 
     $taint = new class implements TurnTaint
     {
+        public function tracked(): bool
+        {
+            return true;
+        }
+
         public bool $marked = false;
 
         public function tainted(): bool

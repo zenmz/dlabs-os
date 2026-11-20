@@ -34,7 +34,7 @@ class DesktopSetBackgroundTool extends Tool
         if (! $reset && $url === '') {
             return Response::error('Provide a photo url, or set reset:true to return to the default.');
         }
-        if (Defaults::taint()->tainted()) {
+        if (Defaults::trackedTaint()) {
             return Response::error('This chat already contains data from other people, so it cannot change the desktop. The owner can pick a background from the desktop menu.');
         }
         // the desktop loads this URL on every page view, so only the wallpaper provider's image hosts (or this server) may serve it

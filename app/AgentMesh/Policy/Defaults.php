@@ -30,8 +30,21 @@ final class Defaults
                 return false;
             }
 
+            public function tracked(): bool
+            {
+                return false;
+            }
+
             public function markTainted(): void {}
         };
+    }
+
+    /** A tracked conversation that holds member text: the tool gate, provenance stamps, and desktop writes follow this. */
+    public static function trackedTaint(): bool
+    {
+        $taint = self::taint();
+
+        return $taint->tracked() && $taint->tainted();
     }
 
     public static function focus(): FocusState

@@ -22,6 +22,12 @@ class AgentTurnTaint implements TurnTaint
         return $session === null || $session->peer_data_at !== null;
     }
 
+    /** Any `X-AiChat-Session` header, known or not: without one the caller is not an assistant chat (the owner's own MCP client). */
+    public function tracked(): bool
+    {
+        return (string) request()->header(self::HEADER, '') !== '';
+    }
+
     public function markTainted(): void
     {
         $session = $this->session();

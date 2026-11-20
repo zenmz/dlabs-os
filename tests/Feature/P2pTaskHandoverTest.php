@@ -203,6 +203,11 @@ it('delegates a task via the REST endpoint POST /api/tasks/{task}/delegate', fun
 it('is executable through MCP tools task.delegate_to_peer and p2p.list_peer_agents', function () {
     app()->instance(TurnTaint::class, new class implements TurnTaint
     {
+        public function tracked(): bool
+        {
+            return true;
+        }
+
         public function tainted(): bool
         {
             return false;
