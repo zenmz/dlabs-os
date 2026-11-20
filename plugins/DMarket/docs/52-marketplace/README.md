@@ -1,43 +1,27 @@
-# Vertikal Marketplace — Jual-Beli Barang Antar Peer — Index
+# Marketplace Vertical — Peer-to-Peer Goods Trading — Index
 
-> Sub-klaster dari [`../README.md`](../README.md). Konsep & batas tanggung jawab
-> ada di [`../02-ecosystem-concept.md`](../02-ecosystem-concept.md) — baca itu
-> dulu.
->
-> **Yang sudah berjalan:** order terpisah dari penerbitan lisensi
-> (`App\Commerce\Order\*`), listing + feed per-penjual
-> (`App\Plugins\DMarketGoods\Listing\*`), pencarian fan-out ke penjual yang belum
-> diikuti (`App\Plugins\DMarketGoods\Search\*`), pemenuhan pesanan + penanganan PII
-> sampai serah-terima (`App\Plugins\DMarketGoods\Order\*`), serta kesaksian transaksi
-> dan skor lokal (`App\Plugins\DMarketGoods\Reputation\*`), dengan UI "Barang (P2P)"
-> di dalam plugin `DMarket`. Yang belum: verified badge — lihat
-> [`../70-next-steps.md`](../70-next-steps.md).
->
-> Identitas penjual adalah **merchant key**, bukan tanda tangan endpoint P2P (yang
-> tak mungkin dibuat). Detail: [`00-listing-and-seller.md`](00-listing-and-seller.md) §1.
+Marketplace vertical index (physical goods). Read [`../02-ecosystem-concept.md`](../02-ecosystem-concept.md) first.
 
-## Bedanya dengan vertikal lisensi
+**Running:** `App\Commerce\Order\*`, `App\Plugins\DMarketGoods\{Listing,Search,Order,Reputation}\*`, "Goods (P2P)" UI in plugin `DMarket`. **Not yet:** verified badge ([`../70-next-steps.md`](../70-next-steps.md)). Seller identity is a merchant key ([`00-listing-and-seller.md`](00-listing-and-seller.md) §1).
 
-Vertikal ini memakai kernel commerce yang sama (identitas, katalog/discovery,
-order, reputasi, key) tapi berbeda di tiga titik yang menentukan:
+## Difference from the license vertical
 
-| | Lisensi | Marketplace |
+Same kernel; three differences:
+
+| | License | Marketplace |
 |---|---|---|
-| Otoritas listing | Cert berantai ke root DLabs | **Self-signed** identitas penjual |
-| Distribusi katalog | Satu feed global | **Feed per-penjual** + search fan-out |
-| Ujung transaksi | Entitlement kriptografis | Bukti serah-terima + reputasi |
+| Listing authority | Cert chained to the DLabs root | **Self-signed** by the seller identity |
+| Catalog distribution | One global feed | **Per-seller feed** + search fan-out |
+| Transaction end | Cryptographic entitlement | Handover proof + reputation |
 
-Yang **tidak** berbeda: privasi (PII & pembayaran tak pernah masuk broadcast),
-append-only (tak ada delete, hanya objek signed baru), dan fail-closed pada
-objek yang tak bisa diverifikasi.
+Unchanged: no PII/payment in broadcast, append-only, fail-closed.
 
-## Urutan baca
+## Reading order
 
-| # | File | Ringkasan |
+| # | File | Summary |
 |---|---|---|
-| 1 | [`00-listing-and-seller.md`](00-listing-and-seller.md) | Objek `Listing` self-signed, identitas penjual, feed per-penjual, kendali spam di sisi penerima. |
-| 2 | [`10-fulfillment-and-disputes.md`](10-fulfillment-and-disputes.md) | State machine barang fisik, alamat/PII, resi, serah-terima, sengketa. |
-| 3 | [`20-verified-badge.md`](20-verified-badge.md) | Badge penjual berbayar: cert bermasa-berlaku, apa artinya dan apa yang bukan. |
+| 1 | [`00-listing-and-seller.md`](00-listing-and-seller.md) | Self-signed `Listing`, seller identity, per-seller feed, receiver-side spam control. |
+| 2 | [`10-fulfillment-and-disputes.md`](10-fulfillment-and-disputes.md) | Physical-goods state machine, address/PII, tracking, handover, disputes. |
+| 3 | [`20-verified-badge.md`](20-verified-badge.md) | Paid seller badge: time-limited cert, what it means and does not. |
 
-Kepercayaan & skor reputasi dibahas di kernel, bukan di sini:
-[`../38-reputation-and-trust-graph.md`](../38-reputation-and-trust-graph.md).
+Reputation: [`../38-reputation-and-trust-graph.md`](../38-reputation-and-trust-graph.md).

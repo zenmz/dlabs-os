@@ -1,22 +1,10 @@
-# Kebijakan Produk, Terms, Privasi, dan Operasi Bisnis
+# Product Policy, Terms, Privacy, and Business Operations
 
-> Bagian dari klaster [`README.md`](README.md). Ini boundary sistem dan policy
-> internal, **bukan teks kontrak final atau nasihat hukum**. Terms/EULA/reseller
-> agreement wajib direview profesional sebelum penjualan nyata.
+Policy for terms, privacy, accounting, incidents, and seller position. Read before drafting terms or any pre-sale gate. Not legal advice; Terms/EULA/reseller agreement MUST be professionally reviewed before real sales.
 
-## Entitlement kriptografis bukan seluruh kontrak hukum
+## Cryptographic entitlement is not the whole legal contract
 
-`LicensePayload` membuktikan device berhak membuka product menurut policy teknis.
-Ia tidak otomatis:
-
-- memindahkan hak cipta/source ownership;
-- menjamin refund/garansi/support;
-- mengganti invoice, bukti pajak, atau pembukuan;
-- menyelesaikan sengketa pembayaran;
-- menentukan hukum/yurisdiksi yang berlaku.
-
-Semua itu tinggal di dokumen terms/versioned policy di luar ledger, lalu hash-nya
-diikat ke ProductDefinition, order, dan private LicensePayload.
+`LicensePayload` proves a device may open a product. It does not transfer copyright, guarantee refund/warranty/support, replace invoices/tax/bookkeeping, settle payment disputes, or set jurisdiction. Those live in versioned terms outside the ledger; their hash binds to ProductDefinition, order, and private LicensePayload.
 
 ## Versioned terms
 
@@ -32,138 +20,77 @@ TermsDocument {
 }
 ```
 
-- ProductDefinition menunjuk `terms_version` + `terms_hash`.
-- Buyer menandatangani `accepted_terms_hash` dalam OrderRequest.
-- LicensePayload menyimpan hash yang sama.
-- Perubahan terms tidak retroaktif diam-diam; order baru memakai versi baru.
-- Renewal subscription menampilkan/menyetujui terms baru bila hash berubah.
-- Lifetime license lama tetap mengacu terms saat pembelian kecuali klausul legal
-  final menyatakan mekanisme update yang sah — ini harus direview profesional.
+- ProductDefinition points to `terms_version` + `terms_hash`; buyer signs `accepted_terms_hash` in OrderRequest; LicensePayload stores it.
+- Changes are never silently retroactive; renewal asks acceptance when the hash changes.
+- Old lifetime licenses keep purchase-time terms unless legal clauses define an update mechanism (needs review).
 
 ## Reseller agreement
 
-`ResellerCert.reseller_agreement_hash` mengikat delegasi ke agreement version:
+`ResellerCert.reseller_agreement_hash` commits (without publishing) to an agreement covering: product/kind/term/quota/minimum price; no key sharing; payment verification and record retention; refund/chargeback responsibility; no package modification; incident reporting deadline; termination and cascade; support/migration.
 
-- produk/kind/term/quota/harga minimum bila ada;
-- larangan berbagi private key;
-- kewajiban payment verification dan record retention;
-- refund/chargeback responsibility;
-- larangan memodifikasi package;
-- incident reporting deadline;
-- termination dan cascade conditions;
-- support/migration responsibilities.
+## Default buyer policy (v1)
 
-Agreement hash tidak membuat dokumen privat menjadi publik; hanya commitment.
-
-## Kebijakan default buyer
-
-| Area | Default v1 |
+| Area | Default |
 |---|---|
-| Core license | Lifetime, satu active device binding. |
-| Plugin/widget | Lifetime atau subscription sesuai offer. |
-| Device migration | Manual verification; cooldown 24 jam; abuse escalation. |
-| Refund | Manual sesuai terms seller; refund sukses diikuti revoke. |
-| Chargeback/fraud | Seller lapor admin; entitlement dapat direvoke sesuai evidence/policy. |
-| Product retired | Tak dijual baru; lifetime existing tetap verify; package mirror/support sesuai published sunset policy. |
-| Subscription lapse | Data tidak dihapus; fitur gated sampai renew. |
-| Support | Bukan properti kriptografis; SLA/contact ada di offer/terms. |
+| Core license | Lifetime, one active device binding. |
+| Plugin/widget | Lifetime or subscription per offer. |
+| Device migration | Manual verification; 24-hour cooldown; abuse escalation. |
+| Refund | Manual per seller terms; successful refund followed by revoke. |
+| Chargeback/fraud | Seller reports to admin; entitlement may be revoked per evidence/policy. |
+| Product retired | No new sales; existing lifetime still verifies; package mirror/support per published sunset policy. |
+| Subscription lapse | Data not deleted; features gated until renewal. |
 
-## Privasi dan retensi
+## Privacy and retention
 
-**Global/public store:**
+| Store | Holds | Never holds |
+|---|---|---|
+| Global/public store | seller endpoint/cert/offer; public event commitments, counters, timestamps | buyer identity, node key, product purchase, bank data, transfer proof |
+| Buyer local vault | LicenseBundle/private payload; order messages; optional payment proof; encrypted backup | |
+| Seller local order DB | payment reference/proof/notes; buyer endpoint and order history; approval/license mapping; retention per terms/legal review | |
 
-- seller endpoint/cert/offer;
-- public event commitments, counters, timestamps;
-- tidak ada buyer identity, node key, product purchase, bank data, proof transfer.
+Prototype default: payment proof is marked for purge 180 days after order completion unless the operator sets a hold (a policy parameter, not a legal claim).
 
-**Buyer local vault:**
+## Accounting and invoices
 
-- LicenseBundle/private payload;
-- order messages;
-- optional payment proof;
-- encrypted backup.
-
-**Seller local order DB:**
-
-- payment reference/proof/notes;
-- buyer endpoint dan order history;
-- approval/license mapping;
-- retention berdasarkan terms/legal review.
-
-Default prototype: payment proof otomatis ditandai untuk purge 180 hari setelah
-order selesai, kecuali operator memberi legal/accounting hold. Ini parameter
-policy, bukan klaim kewajiban hukum.
-
-## Accounting dan invoice
-
-Payment tetap out-of-band. DMarket v1:
-
-- boleh menyimpan nominal/currency/transfer reference lokal;
-- tidak menerbitkan invoice pajak otomatis;
-- tidak menghitung pajak/kurs/withholding;
-- tidak menjadi source of truth akuntansi;
-- menyediakan export CSV order/payment untuk dibukukan sistem lain.
-
-Sebelum launch, owner wajib menentukan workflow invoice/receipt/tax dengan
-profesional yang relevan untuk yurisdiksi penjualan.
+Payment stays out-of-band. v1 may store amount/currency/transfer reference locally and exports order/payment CSV; it issues no tax invoices, computes no tax/rate/withholding, and is not the accounting source of truth. Before launch the owner MUST define the invoice/receipt/tax workflow with professionals.
 
 ## Incident ownership
 
-| Incident | Owner utama | Aksi teknis |
+| Incident | Primary owner | Technical action |
 |---|---|---|
-| Buyer kehilangan device | Seller asal; admin fallback | Verify → migrate/replacement. |
-| Reseller key compromise | Reseller lapor, admin/root putuskan | Freeze, revoke cert, inspect fork, cascade scope. |
+| Buyer loses device | Originating seller; admin fallback | Verify → migrate/replacement. |
+| Reseller key compromise | Reseller reports, admin/root decides | Freeze, revoke cert, inspect fork, cascade scope. |
 | Operational signer compromise | Root council | Revoke cert, rotate key, audit issuance/revoke. |
 | Package malware/release compromise | Release owner + root council | PackageWithdrawal, rotate release signer, incident notice. |
-| Payment dispute | Seller/admin bisnis | Preserve local evidence, refund/revoke sesuai terms. |
-| Root share loss | Root council | Recovery drill/rotation; jangan improvisasi threshold. |
+| Payment dispute | Seller/business admin | Preserve local evidence, refund/revoke per terms. |
+| Root share loss | Root council | Recovery drill/rotation; do not improvise the threshold. |
 
-## Vertikal marketplace: posisi DLabs & tanggung jawab penjual
+## Marketplace vertical: DLabs position and seller responsibility
 
-Sejak DMarket menampung jual-beli barang fisik antar peer
-([`02-ecosystem-concept.md`](02-ecosystem-concept.md)), posisi hukum/operasional
-DLabs perlu dinyatakan eksplisit — dan **berbeda** dari posisinya di vertikal
-lisensi (di sana DLabs memang penjual).
+Unlike the license vertical (DLabs sells), DLabs is a software provider, not marketplace operator: no listings, funds, shipping, dispute mediation, or commission ([`02-ecosystem-concept.md`](02-ecosystem-concept.md)).
 
-**Posisi DLabs di vertikal marketplace:** penyedia perangkat lunak, bukan
-operator marketplace. Ia tidak menerbitkan listing, tidak memegang dana, tidak
-mengatur pengiriman, tidak menengahi sengketa, dan tidak mengambil komisi
-transaksi — secara arsitektur memang tak ada titik di mana ia bisa.
+**Seller responsibilities** (MUST be in terms before release):
 
-**Tanggung jawab penjual** (wajib masuk terms sebelum fitur ini dirilis):
+- accuracy, availability, and legality of goods; fulfillment, shipping, returns;
+- applicable tax and business-licensing obligations (the software MUST NOT be positioned as a way to avoid reporting);
+- buyer personal data received (address, phone): the seller is data controller for their own orders.
 
-- kebenaran deskripsi, ketersediaan, dan legalitas barang;
-- pemenuhan pesanan, pengiriman, dan penanganan retur;
-- **kewajiban pajak dan perizinan usaha yang berlaku baginya.** Arsitektur P2P
-  menghapus perantara platform; ia tidak menghapus kewajiban pelaporan siapa
-  pun. Perangkat lunak ini DILARANG diposisikan sebagai sarana menghindari
-  pelaporan;
-- perlakuan atas data pribadi pembeli yang ia terima (alamat, telepon) — penjual
-  jadi pengendali data untuk pesanannya sendiri.
+**Verified badge policy** (prerequisite before the first badge is sold, see [`52-marketplace/20-verified-badge.md`](52-marketplace/20-verified-badge.md)):
 
-**Kebijakan verified badge** (prasyarat sebelum badge pertama dijual, lihat
-[`52-marketplace/20-verified-badge.md`](52-marketplace/20-verified-badge.md)):
+- written identity-check process with check level per tier;
+- identity documents stored outside the P2P network with retention & purge; only the cert spreads;
+- revocation policy: causes, who decides, and commitment to revoke on proven fraud (else the badge sells only an impression);
+- fee refund policy on revocation;
+- marketing language promising no goods guarantee.
 
-- proses pemeriksaan identitas tertulis, termasuk tingkat pemeriksaan tiap tier;
-- penyimpanan dokumen identitas **di luar jaringan P2P**, dengan retensi & purge
-  yang ditetapkan — yang menyebar hanya cert-nya;
-- kebijakan pencabutan: sebab yang memicu pencabutan, siapa yang memutuskan, dan
-  komitmen bahwa pencabutan benar-benar dijalankan saat ada penipuan terbukti
-  (tanpa itu, badge berbayar hanya menjual kesan);
-- kebijakan pengembalian biaya badge bila dicabut;
-- bahasa pemasaran badge yang tidak menjanjikan jaminan barang.
+**Order PII retention:** stored locally while the order runs + a dispute window, then offered for deletion; never kept forever.
 
-**Retensi PII pesanan**: alamat & kontak penerima disimpan lokal selama pesanan
-berjalan + masa sengketa wajar, lalu ditawarkan untuk dihapus. Jangan menyimpan
-selamanya "untuk riwayat".
+## Gate before real sales
 
-## Gate sebelum penjualan nyata
-
-- final Terms/EULA dan privacy notice direview profesional;
-- reseller agreement final + incident contacts;
-- refund/migration/support policy dipublikasikan;
-- accounting/invoice/tax workflow ditetapkan;
-- retention/purge/export diuji;
-- buyer dapat melihat dan export accepted terms + LicenseBundle;
-- admin dapat membuktikan offer/order/approval hash chain tanpa membuka data ke mesh.
-
+- final Terms/EULA and privacy notice professionally reviewed;
+- final reseller agreement + incident contacts;
+- refund/migration/support policy published;
+- accounting/invoice/tax workflow defined;
+- retention/purge/export tested;
+- buyer can view and export accepted terms + LicenseBundle;
+- admin can prove the offer/order/approval hash chain without exposing data to the mesh.

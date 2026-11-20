@@ -1,47 +1,28 @@
-# DMarket — Overview, Peran, dan Scope
+# DMarket — Overview, Roles, and Scope
 
-> Bagian dari klaster [`README.md`](README.md).
->
-> **Cakupan:** dokumen ini menjelaskan **vertikal lisensi**. Positioning
-> menyeluruh dan vertikal barang fisik ada di
-> [`02-ecosystem-concept.md`](02-ecosystem-concept.md); baca "vertikal lisensi"
-> tiap kali tertulis "DMarket" secara umum.
+License vertical: what DMarket is, local modes, component map, v1 scope. For overall positioning and goods see [`02-ecosystem-concept.md`](02-ecosystem-concept.md).
 
-## DMarket itu apa
+## What DMarket is
 
-DMarket adalah plugin DLabsOS untuk:
+A DLabsOS plugin that shows the signed catalog, sends orders to an admin/reseller over P2P, helps them verify manual transfers and issue licenses, shows license status on the buyer device, receives/verifies/installs publisher-signed artifacts, and manages reseller delegation, quota, top-up, revoke, and device migration. It does **not** process money; the operator presses **Approve** manually.
 
-- menampilkan katalog core/plugin/widget berlisensi;
-- mengirim order langsung ke admin atau reseller lewat P2P;
-- membantu admin/reseller memverifikasi transfer manual dan menerbitkan lisensi;
-- menerima, mengimpor, dan menampilkan status lisensi di device buyer;
-- menerima/verify/install artifact plugin/widget publisher-signed;
-- mengelola delegasi reseller, kuota, top-up, revoke, dan migrasi device.
+## Packaging
 
-DMarket **bukan** pihak yang memproses uang. Transfer dan verifikasi pembayaran
-tetap terjadi di luar sistem, lalu operator menekan **Approve** secara manual.
+Protected system plugin: shipped with core, free, available in the restricted shell, not uninstallable via DSystem (else users could delete the only license-recovery UI). Only the storefront is in core's built-in set; publisher administration packages are separate ([`../README.md`](../README.md)) to keep end-user install weight small.
 
-DMarket adalah **system plugin protected**: shipped bersama core, gratis, tetap
-tersedia dalam restricted shell, dan tidak dapat di-uninstall lewat DSystem oleh
-user biasa. Tanpa ini user dapat menghapus satu-satunya UI recovery lisensi.
+## One plugin, three local modes
 
-## Kenapa bukan website terpisah
+Every DLabsOS installs the same plugin and stays single-user; the cert held decides the mode:
 
-Order melibatkan banyak pembeli berbeda — sekilas bertentangan dengan aturan
-*"single-user, localhost, no multi-tenancy"* project. Penyelesaiannya: DMarket
-adalah satu plugin yang sama, terpasang di setiap instalasi DLabsOS. Setiap
-instalasi tetap satu user; cert yang dipegang menentukan mode lokalnya:
-
-| Mode | Siapa | Kemampuan |
+| Mode | Who | Capabilities |
 |---|---|---|
-| **Admin** | Pemegang `OperationalSignerCert` | Kelola katalog, approve order siapa saja, top-up/revoke reseller, request operasi root. |
-| **Reseller** | Pemegang `ResellerCert` | Approve order untuk produk, periode, dan kuota yang didelegasikan. |
-| **Buyer** | Instalasi tanpa cert issuer | Browse katalog, ajukan order, terima/lihat/migrasikan lisensi. |
+| **Admin** | `OperationalSignerCert` holder | Manage catalog, approve any order, top-up/revoke resellers, request root operations. |
+| **Reseller** | `ResellerCert` holder | Approve orders within delegated products, terms, quota. |
+| **Buyer** | No issuer cert | Browse catalog, order, receive/view/migrate licenses. |
 
-Satu instance bisa memegang lebih dari satu peran (mis. admin juga buyer), tetapi
-UI memisahkan workspace per mode supaya aksi privileged tidak tercampur.
+One instance may hold several roles; the UI separates workspaces per mode. A separate website was rejected: DMarket is one plugin on every node.
 
-## Peta komponen
+## Component map
 
 ```mermaid
 flowchart TB
@@ -68,58 +49,28 @@ flowchart TB
     Kernel -->|entitlement| Buyer
 ```
 
-## Yang DMarket/lisensi ini bukan
+## What this is not
 
-- Bukan blockchain permissionless, mining, proof-of-work, atau token.
-- Bukan payment gateway, escrow, invoice automation, atau pajak/accounting engine.
-- Bukan DRM keras yang tahan attacker dengan akses root/debugger ke device.
-- Bukan server lisensi pusat yang harus selalu online.
-- Bukan marketplace publik anonymous; buyer/vendor saling dial by key. (Vertikal
-  marketplace memperluas *siapa* yang boleh jadi vendor — listing
-  self-signed tanpa cert — tapi **tidak** membuatnya anonim: tiap listing tetap
-  terikat identitas endpoint yang bisa didial. Lihat
-  [`52-marketplace/00-listing-and-seller.md`](52-marketplace/00-listing-and-seller.md).)
-- Bukan pengganti source protection. Distribusi source premium dibahas terpisah
-  di `.dlabs/php-source-loader/`; lisensi menentukan
-  hak pakai, loader mengurangi redistribusi casual.
+- Not a blockchain/token, payment gateway, escrow, invoice/tax engine, or always-online license server.
+- Not hard DRM against root/debugger access; not source protection (see `.dlabs/php-source-loader/`).
+- Not anonymous: buyer/vendor dial each other by key; marketplace listings are bound to a dialable endpoint identity ([`52-marketplace/00-listing-and-seller.md`](52-marketplace/00-listing-and-seller.md)).
 
 ## Scope v1
 
-**Masuk:**
+**In:** lifetime core license; lifetime/subscription plugin/widget license; Root M-of-N + operational signer + reseller delegation; reseller quota/top-up/revoke; signed catalog; P2P order + manual payment + manual approve; issue/renew/revoke/migrate; per-issuer ledger forest over P2P; offline verification and gating via `ctx.license`; key wrapping with machine-id + passphrase; signed package release + artifact delivery/install.
 
-- lisensi core lifetime;
-- lisensi plugin/widget lifetime atau subscription;
-- Root M-of-N + operational signer + reseller delegation;
-- kuota/top-up/revoke reseller;
-- signed catalog;
-- order P2P + payment manual + approve manual;
-- issue, renew, revoke, migrate device;
-- ledger forest per-issuer direplikasi P2P;
-- verifikasi offline dan runtime gating lewat `ctx.license`;
-- key wrapping machine-id + passphrase.
-- signed package release + artifact delivery/install plugin/widget.
+**Out:** payment gateway (crypto/fiat); automatic refund; floating/concurrent-seat license; one license on many devices; public web storefront; anonymous reseller/buyer; HSM/TPM/Secure Enclave; anti-tamper/anti-debug/anti-clock-rollback.
 
-**Keluar:**
+## Design properties
 
-- pembayaran otomatis/crypto/fiat gateway;
-- refund otomatis;
-- floating license / concurrent-seat license;
-- satu lisensi untuk banyak device;
-- web storefront publik;
-- anonymous reseller/buyer;
-- HSM/TPM/Secure Enclave native;
-- hard anti-tamper/anti-debug/anti-clock-rollback.
-
-## Properti desain
-
-| Properti | Jaminan |
+| Property | Guarantee |
 |---|---|
-| Verifikasi tanpa server pusat | Cert + ledger disimpan lokal dan diverifikasi ke root set yang di-bake. |
-| Satu lisensi satu device | `node_pubkey` ada dalam entitlement signed. |
-| Reseller tidak bebas menjual apa pun | Product scope, kind, max term, expiry, quota ada dalam `ResellerCert`. |
-| Key reseller bocor tak unlimited | Kuota + counter monoton + revoke + fork detection. |
-| Multi-issuer bisa bekerja paralel | Masing-masing append ke chain sendiri; tak rebutan index global. |
-| Root compromise tidak identik laptop hilang | Root M-of-N dingin; laptop harian hanya operational signer. |
-| Revoke tidak menghapus histori | Event immutable; state efektif dimaterialisasi dari event valid. |
-| CRDT conflict tidak menentukan lisensi | Key content-addressed immutable; canonicality dari signature/domain rules. |
-| Reseller tidak dapat menyisipkan package | Artifact harus cocok hash + signature release signer terpisah. |
+| Verification without central server | Certs + ledger stored locally and verified against the baked-in root set. |
+| One license, one device | `node_pubkey` is inside the signed entitlement. |
+| Reseller cannot sell anything | Product scope, kind, max term, expiry, quota are in `ResellerCert`. |
+| Leaked reseller key is not unlimited | Quota + monotonic counter + revoke + fork detection. |
+| Multi-issuer works in parallel | Each appends to its own chain; no global index contention. |
+| Root compromise is not a lost laptop | Cold root M-of-N; daily laptop only holds the operational signer. |
+| Revoke does not erase history | Immutable events; effective state is materialized from valid events. |
+| CRDT conflicts do not decide licenses | Content-addressed immutable keys; canonicality from signature/domain rules. |
+| Reseller cannot inject a package | Artifact must match hash + signature of a separate release signer. |

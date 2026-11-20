@@ -1,18 +1,17 @@
-# DMarket — App Store DLabsOS
+# DMarket — DLabsOS App Store
 
-Tempat lisensi dibeli, diaktifkan, dan paketnya dipasang. Rencana arsitektur
-lengkap ada di
-[`docs/`](docs/README.md).
+Buyer-side storefront: licenses are bought, activated, and their packages installed here.
+Architecture and market docs: [`docs/`](docs/README.md).
 
-## Isi paket
+## Layout
 
 ```
 plugins/DMarket/
 ├── manifest.json
 ├── routes.php                       # api/plugins/dmarket/*
 ├── Http/Controllers/
-│   ├── DMarketBuyerController.php   # katalog, order, entitlement
-│   └── DMarketPackageController.php # tarik & pasang byte rilis
+│   ├── DMarketBuyerController.php   # catalog, orders, entitlements
+│   └── DMarketPackageController.php # pull & install release bytes
 ├── Listeners/
 │   └── LicenseOrderMailboxListener.php
 └── frontend/
@@ -21,38 +20,18 @@ plugins/DMarket/
     └── components/storefront/ · components/packages/
 ```
 
-Controller di sini **cuma glue HTTP** — logic domainnya hidup di core
-(`App\Licensing\*`, `App\Commerce\*`), supaya aktivasi DLabsOS tak pernah
-bergantung pada plugin storefront mana pun.
+Controllers are HTTP glue only. Domain logic lives in core (`App\Licensing\*`, `App\Commerce\*`)
+so that activating DLabsOS never depends on a storefront plugin.
 
-## Lisensi memberi hak pakai; paket memberi byte-nya
+## Rules
 
-Dua hal yang sengaja punya rute dan layar terpisah: lisensi aktif sementara
-byte-nya belum sampai adalah keadaan yang **normal**, bukan kesalahan. Menyatukan
-keduanya membuat keadaan itu tampak seperti kerusakan.
+| Rule | Why |
+|---|---|
+| A license grants usage rights; a package delivers the bytes. They have separate routes and screens. | "License active, bytes not yet arrived" is a normal state; merging them makes it look like a fault. |
+| Physical goods live in the separate `DMarketGoods` package/window. | Guarantees differ sharply (self-signed, no cert chain, hand-over as the end, disputes recorded not decided). One window would suggest equal guarantees. |
+| Operator/publisher functions live in other packages: `DMarketGovernance`, `DMarketCatalog`, `DMarketOrderApproval`, `DMarketResellerAdmin`, `DMarketReleasePublishing`, `DMarketOps`. They are not shipped with core. | This package is for ordinary users. See [`docs/README.md`](docs/README.md#decisions). |
+| `manifest.json` has `"protected": true`: DMarket is a built-in package and cannot be uninstalled. | It is where licenses are bought and recovered; if it could vanish, the system could not heal itself. |
 
-## Barang fisik ada di paket lain
-
-Vertikal jual-beli barang antar peer tinggal di paket `DMarketGoods` dengan window
-sendiri. Jaminannya berbeda tajam — objeknya self-signed tanpa rantai cert,
-ujungnya serah-terima, dan sengketa **dicatat bukan diputus**. Satu window untuk
-dua-duanya membuat pemakai mengira jaminannya sama.
-
-## Peran operasional ada di paket lain
-
-Paket ini untuk pemakai biasa. Fungsi operator/penerbit dipecah per fungsi:
-`DMarketGovernance`, `DMarketCatalog`, `DMarketOrderApproval`,
-`DMarketResellerAdmin`, `DMarketReleasePublishing`, `DMarketOps` — lihat baris
-ADR-337 di [`docs/ADR.md`](../../docs/ADR.md). Paket-paket itu **tidak** dikirim
-bersama core.
-
-## Field manifest `protected`
-
-`manifest.json` menandai `"protected": true` — DMarket adalah **paket bawaan** dan
-**tak bisa dicopot**: `plugin:uninstall` berhenti sebelum menyentuh migrasi atau
-file, dan `--force` tidak membukanya. Aturannya tinggal di
-`App\Support\ProtectedPackage` dan dipakai bersama `widget:uninstall` +
-`DSystemInventory` (yang menggerbangi DSystem UI & MCP `UninstallTool`).
-
-Alasannya bukan kerapian: di sinilah lisensi dibeli dan dipulihkan. Kalau ia bisa
-hilang, tak ada jalan menyembuhkan sistem dari dalam.
+`plugin:uninstall` stops before touching migrations or files, and `--force` does not override it.
+The rule lives in `App\Support\ProtectedPackage`, shared with `widget:uninstall` and
+`DSystemInventory` (which gates the DSystem UI and the MCP `UninstallTool`).

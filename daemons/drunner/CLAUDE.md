@@ -1,169 +1,75 @@
-# Bekerja di `daemons/drunner/`
+# Working in `daemons/drunner/`
 
-Berkas ini termuat otomatis saat kamu menyentuh folder ini. Arsitektur dan
-kontrak unit ada di [`README.md`](README.md) dan
-[`docs/00-reference/35-process-runner.md`](../../docs/00-reference/35-process-runner.md).
-Isi berkas ini adalah **cara bekerja** di sini, dan hal-hal yang akan membuatmu
-tersandung.
+How to work here and what trips you. Architecture, unit contract, and limits: [`README.md`](README.md), [`docs/00-reference/35-process-runner.md`](../../docs/00-reference/35-process-runner.md).
 
----
+## Nature of this package
 
-## Sifat paket ini
+Nearly every defect has one shape: something looks like it runs but does not, or runs twice, silently. Found only by tests or proof scripts:
 
-Runner mengawasi proses. Konsekuensinya, hampir semua yang salah di sini punya
-bentuk yang sama: **sesuatu yang terlihat berjalan padahal tidak, atau berjalan
-dua kali.** Nyaris tak ada yang berteriak.
-
-Yang sudah terjadi di sini, semuanya lolos pembacaan kode dan ditemukan hanya
-oleh uji atau skrip pembuktian:
-
-| Cacat | Gejalanya |
+| Defect | Symptom |
 |---|---|
-| `batal` dipakai sebagai penanda "sedang jalan" | unit yang menyerah karena crashloop **tak bisa dihidupkan lagi** dengan tangan — `start` menjawab ok dan tak melakukan apa pun |
-| pembaca log menebak rotasi dari ukuran berkas | berkas yang dipotong lalu tumbuh sampai kebetulan seukuran posisi baca lama terlihat seperti tak berubah; barisnya dilewati **tanpa satu galat pun** |
-| slug cadangan diambil dari folder induk | tiap dropin rusak di `units.d/` bernama `units.d`, lalu dua di antaranya dilaporkan sebagai **bentrokan slug yang tak pernah ada** |
-| satu kolom `unit_state` memikul dua pertanyaan | `stop` menyisipkan baris dengan `dikelola` bawaan 0, dan itu terbaca sebagai "sengaja dilepas operator": `start` sesudah `stop` menjawab ok, tak menjalankan apa pun, dan menyuruh operator mengurus launchd yang tak ada hubungannya |
+| `batal` used as the "is running" marker | unit that gave up on crashloop cannot be revived: `start` answers ok, does nothing |
+| log reader guessed rotation from file size | truncate-then-grow to the old position looks unchanged; lines skipped with no error |
+| fallback slug from the parent folder | every broken dropin in `units.d/` is named `units.d`: false slug clash |
+| one `unit_state` column carrying two questions | `stop` inserted `dikelola` 0, read as "released by operator": `start` ran nothing and blamed launchd |
 
-Kalau kamu menulis kode di sini dan semuanya jalan mulus pada percobaan
-pertama, kemungkinan besar kamu belum menguji hal yang benar.
+## Rules
 
-## Kaidah yang sudah dibayar mahal
+### 1. Every proof needs its comparison control
+`stop-group-proof.sh` first proves the fixture is dangerous (parent TERMed alone → child survives), then that the runner kills the group. Same for each guard:
+- crashloop: identical unit with a loose threshold must NOT enter crashloop
+- health: identical unit with a long grace must NOT restart
+- scanner: "changed is applied" vs "unchanged keeps the same PID"; "briefly broken ignored" vs "left broken stays `broken`"
+- adoption: forge the record; the runner must neither adopt nor kill the process
 
-### 1. Tiap pembuktian butuh kontrol pembandingnya
+### 2. Sabotage must apply; runtime dir must be empty
+- A sabotage whose pattern does not match changes nothing and the script stays green: sabotage scripts must fail hard if the pattern is not found.
+- A runtime dir inherited from a previous round hits the crash-loop threshold on the first attempt (the counter reads persistent history on purpose). Call `siapkan_rt` in every script.
+- Commit first, then sabotage (`git checkout --` restores HEAD, not the working state).
 
-"Anak ikut mati saat unit dihentikan" akan hijau juga kalau anaknya memang tak
-pernah selamat dari kematian induknya — dan yang teruji lalu bukan penjaganya.
-Karena itu `stop-group-proof.sh` **membuktikan dulu bahwa fixture-nya berbahaya**
-(induk di-TERM sendirian → anaknya tetap hidup) sebelum membuktikan runner
-membunuh seluruh grup.
+### 2b. A two-door safeguard cannot be proven by removing one
+Removing group signal delivery in `Hentikan` left `stop-group-proof.sh` green: the `SIGKILL` sweep (second door) killed the child. Trace which path saved the case before calling a guard unneeded. A no-op `Ekor.Ulang()` reddens `go test` but not `log-proof.sh`; its unit test locks it.
 
-Pola yang sama wajib untuk setiap penjaga baru:
-
-- crashloop → pasangkan unit identik dengan ambang longgar yang **tidak** boleh
-  masuk crashloop
-- health → pasangkan unit identik dengan tenggang panjang yang **tidak** boleh
-  direstart
-- pemindai manifest → pasangkan "yang berubah dipasang" dengan "yang **tidak**
-  berubah tetap ber-PID sama", dan "manifest rusak sesaat diabaikan" dengan
-  "manifest rusak yang **dibiarkan** tetap dilaporkan rusak"
-- adopsi → palsukan catatannya, dan tuntut runner **tidak** mengadopsi **dan
-  tidak membunuh** prosesnya
-
-### 2. Sabotase harus terpasang, dan runtime dir harus kosong
-
-Dua cara skrip pembuktian di sini pernah berbohong:
-
-- Sabotase yang polanya tak cocok tak mengubah apa pun, `go build` sukses, dan
-  skripnya hijau — terbaca persis seperti "penjaganya tak diperlukan". Skrip
-  sabotase harus **gagal keras** kalau polanya tak ditemukan.
-- Runtime dir yang diwarisi putaran sebelumnya membuat ambang crash-loop
-  tercapai pada percobaan pertama. Penghitungnya sengaja dibaca dari riwayat
-  **persisten** (penghitung di memori mengulang dari nol tiap runner restart,
-  sehingga unit rusak permanen tak pernah dinyatakan crashloop selama
-  runner-nya juga gelisah). Panggil `siapkan_rt` di tiap skrip.
-
-Dan urutannya: **commit dulu, baru sabotase.** `git checkout --` memulihkan ke
-HEAD, bukan ke keadaan kerja.
-
-### 2b. Pengaman berpintu dua tak bisa dibuktikan dengan mencabut satu
-
-Sabotase pertama atas `Hentikan` mencabut pengiriman sinyal ke process group —
-dan `stop-group-proof.sh` tetap **hijau**. Sebabnya bukan skripnya lemah: yang
-membunuh anak di kasus itu ternyata **sapuan `SIGKILL` ke grup sesudah induk
-mati**, pintu kedua yang tak ikut dicabut. Keduanya memang harus ada (yang
-pertama memberi anak kesempatan berhenti rapi, yang kedua menyapu yang
-membandel), tapi konsekuensinya: sabotase yang hanya mencabut salah satunya
-membuktikan bahwa satunya lagi bekerja — bukan bahwa yang dicabut tak
-diperlukan.
-
-Sebelum menyimpulkan "penjaganya tak diperlukan" dari sabotase yang hijau,
-telusuri dulu **jalur mana yang sebenarnya menyelamatkan** kasus itu.
-
-Catatan serupa untuk `Ekor.Ulang()`: sabotase yang menjadikannya no-op
-memerahkan `go test` tapi TIDAK memerahkan `log-proof.sh`. Itu benar dan bukan
-lubang — di skenario skripnya, ukuran berkas kebetulan cukup berbeda sehingga
-jaring kedua (perbandingan ukuran di `Baca`) menangkapnya. Yang mengunci
-`Ulang()` adalah uji unitnya, bukan skripnya.
-
-### 3. Jangan menyiasati sifat yang tak nyaman
-
-| Merepotkan | Kenapa dipertahankan |
+### 3. Do not work around inconvenient properties
+| Inconvenience | Why it stays |
 |---|---|
-| jeda 15 detik sebelum runner kedua boleh menyala sesudah SIGKILL | proses yang mati mendadak memang tak melepas kunci. Menghapus kunci di uji berarti menguji jalur yang tak pernah dijalani produksi |
-| unit yang masih punya plist launchd tidak dijalankan, walau bawaannya "jalan" | plist itulah bahayanya — ia dibaca launchd saat login, dan dua proses berebut satu port tak berteriak. Gerbangnya membaca KEBERADAAN BERKAS, bukan daftar yang diisi tangan: daftar bisa menyimpang dari keadaan berkas tanpa satu galat pun |
-| runner berhenti rapi = unit ikut berhenti | keputusan sadar: alternatifnya meninggalkan daemon yatim yang tak terawasi. Harganya, build ulang runner memutus semuanya sesaat — jangan "perbaiki" ini tanpa membaca alasannya di README |
-| runner tak pernah menulis plist | dua penulis atas satu berkas berarti tak ada yang berwenang. Pemulihan lewat `daemon:sync` |
-| perubahan manifest baru dipasang sesudah bertahan dua pembacaan | editor dan `git checkout` menulis tak-atomik; memasang pembacaan pertama menghentikan daemon sehat karena sepersekian detik berkas yang belum selesai ditulis. Harganya latensi dua tick, dan itu disengaja |
-| pemindai memakai polling, bukan fsnotify | yang harus terdeteksi termasuk DIREKTORI PAKET YANG BARU MUNCUL, dan itu menuntut menonton tiap direktori induk — satu fd kqueue per direktori demi menghemat lima glob |
-| `drunner` tak punya blok `daemon` di manifestnya | runner yang mengawasi dirinya sendiri: menghentikannya berarti menghentikan yang menghentikan |
+| 15 s wait before a second runner starts after SIGKILL | abruptly dead processes do not release locks; deleting the lock in tests tests a path production never takes |
+| a unit with a launchd plist is not run | launchd reads the plist at login; two processes on one port raise no error. The gate reads FILE EXISTENCE, not a hand-filled list that can drift |
+| clean runner stop = units stop | alternative leaves unsupervised orphans; rebuilding cuts everything briefly |
+| runner never writes plists | two writers = no authority; recovery via `daemon:sync` |
+| manifest changes need two reads | non-atomic editor writes would stop a healthy daemon |
+| scanner polls instead of fsnotify | must detect NEW package dirs: one kqueue fd per parent directory to save five globs |
+| `drunner` has no `daemon` block | a runner supervising itself cannot stop itself |
 
-### 4. Batas dan pelewatan DILAPORKAN
+### 4. Limits and skips are REPORTED
+Do not weaken: a broken manifest appears as a unit marked `broken`; a slug clash holds both units with both manifest paths; discarded process records are logged; `requires` on an unknown unit is reported; `setara-plist-proof.sh` demands equal slug SETS from both readers and FAILS if zero slugs were checked.
 
-Sudah ditegakkan, dan jangan dilemahkan: manifest rusak muncul sebagai unit
-bertanda `broken` (di PHP ia lenyap diam-diam lalu plist-nya disapu sebagai
-yatim); slug bentrok membuat **keduanya** ditahan beserta path kedua
-manifestnya; catatan proses yang dibuang dicatat di log; `requires` yang
-menunjuk unit tak dikenal dilaporkan; `setara-plist-proof.sh` menuntut HIMPUNAN
-slug kedua pembaca sama (bukan cuma irisannya — slug yang hanya dilihat satu
-pembaca berarti daemon yang menyala di satu mesin dan tidak di mesin lain), dan
-GAGAL kalau nol slug diperiksa.
+### 5. Fingerprint
+`Unit.Sidik()` holds only argv, cwd, env; restart policy, health, log rotation stay outside (applied next round without cutting a healthy process). A new field that requires rerunning the process must enter the fingerprint. It must be stable against Go map order, or every `reload` restarts everything. `temu.Cap` (scanner) MUST include policy too: a cap blind to a field never loads it; an unstable cap makes every tick look like a change.
 
-### 5. Yang mengubah proses masuk sidik; yang tidak, tidak
-
-`Unit.Sidik()` hanya memuat argv, cwd, env. Kebijakan restart, health, dan
-rotasi log sengaja di luar — mengubahnya berlaku pada putaran berikutnya tanpa
-memutus proses yang sedang sehat. Kalau kamu menambah field yang **menuntut**
-proses dijalankan ulang, ia harus masuk sidik; kalau tidak, perubahannya tak
-akan pernah berlaku sampai ada yang merestart dengan tangan.
-
-Dan sidiknya harus tak goyah oleh urutan iterasi peta Go — kalau tidak, setiap
-`reload` merestart segalanya.
-
-Sebaliknya untuk `temu.Cap`, yang dipakai pemindai: ia HARUS memuat kebijakan
-juga. Field yang di luar sidik tetap harus terpasang saat berubah, dan cap yang
-buta terhadapnya membuat pemindai tak pernah memuatnya — nilai barunya lalu tak
-berlaku sampai ada yang merestart runner dengan tangan. Cap yang goyah punya
-gejala kebalikannya: tiap tick terlihat seperti perubahan.
-
-## Loop kerja
+## Work loop
 
 ```bash
 cd daemons/drunner
 gofmt -w . && go vet ./... && go test ./... -count=1
 go build -o ../../storage/daemons/drunner/drunnerd .
-
-fixture/setara-plist-proof.sh          # read-only, jalankan lebih dulu (butuh PHP)
+fixture/setara-plist-proof.sh          # read-only, needs PHP
 for s in stop-group adopsi reload pindai crashloop sehat lompat otomatis log urutan doctor; do
   fixture/$s-proof.sh || echo "MERAH: $s"
 done
 ```
 
-Skrip dijalankan **sesudah** build yang exit code-nya diperiksa. Skrip yang
-menjalankan binary lama karena build-nya gagal melapor hijau, dan itu terbaca
-persis seperti "penjaganya tak diperlukan".
+Run scripts only after a build whose exit code was checked (a stale binary reads as "guard not needed"). `go test` caches by source file: tests reading other files need `-count=1`.
 
-`go test` menyimpan hasil menurut berkas sumber; uji yang membaca berkas lain
-butuh `-count=1`.
+## Pitfalls that already bit
 
-## Jebakan yang sudah menggigit
-
-| Jebakan | Gejala |
+| Pitfall | Symptom |
 |---|---|
-| `grep -q "$pola"` tanpa `-F --` | pola seperti `->` dibaca sebagai opsi grep; skripnya MERAH atas kode yang benar |
-| flag sesudah argumen posisional | `flag` Go berhenti pada argumen non-flag: `ambil-alih tidur --root X` mengabaikan `--root` |
-| `BASH_SOURCE` di zsh | skrip fixture harus dijalankan dengan `bash`, bukan di-`source` dari shell interaktif |
-| `kill -TERM -$PGID` dari skrip uji | di shell non-interaktif, job latar berbagi process group dengan skripnya — kamu membunuh skripmu sendiri |
-| menghentikan runner dengan rapi lalu menyabotase catatan proses | penghentian rapi ikut menghapus catatannya; sabotasenya tak pernah terpasang |
-| menyangka `kill -STOP` setara sleep mesin | ia membekukan proses tapi TIDAK jam monotonik; sleep macOS membekukan keduanya. Penjaga yang bersandar pada divergensi dinding−monotonik **tak bisa dibuktikan skrip mana pun di sini** — ia merah atas kode yang benar |
+| `grep -q "$pattern"` without `-F --` | pattern like `->` read as an option; RED on correct code |
+| flags after positional args | Go `flag` stops at the first non-flag: `ambil-alih tidur --root X` ignores `--root` |
+| `BASH_SOURCE` in zsh | run fixtures with `bash`, do not `source` them |
+| `kill -TERM -$PGID` in a test script | background jobs share the script's group: you kill yourself |
+| clean runner stop, then sabotaging the process record | clean stop deletes the record; sabotage never applies |
+| `kill -STOP` as machine sleep | it does not freeze the monotonic clock; a wall−monotonic guard cannot be proven by any script here |
 
-## Batas paket ini
-
-Ditulis di README juga, diulang di sini karena mudah dilupakan saat menambah
-fitur: `requires` bukan jaminan kesiapan, rotasi copy-truncate bisa kehilangan
-baris, proses yang diadopsi dideteksi dengan polling, health cuma membuktikan
-pintunya dibuka, pemindai melihat deklarasi dan bukan kode sumber, `doctor` tak
-menjalankan apa pun dan tak menilai apakah sebuah jadwal masuk akal, tick jadwal
-yang tertinggal dikompres jadi satu run, pergantian DST belum ditangani, dan
-belum ada padanan systemd.
-
-Kalau kamu menambah jaminan baru, tambahkan juga batasnya di kedua tempat.
+New guarantee → add its limit to the README's Stated limits.

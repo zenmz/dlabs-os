@@ -1,58 +1,38 @@
 # Plugin: DSystem (`dsystem`)
 
-Pusat Sistem ala macOS System Settings — **kelola (install/uninstall) widget & plugin
-workspace secara visual**, di atas CLI `pack`/`install`/`uninstall` + `PluginPackager`.
-README ini = **dokumen paket** (ikut `plugin:pack`). Untuk *cara kerja sistem plugin secara
-umum* (kontrak `mount`/`unmount`, `ctx`, lifecycle pack/install, guardrail tool MCP) lihat
-kontrak platform: [`docs/00-reference/50-workspace/10-plugins.md`](../../docs/00-reference/50-workspace/10-plugins.md)
-& [`50-mcp-tools.md`](../../docs/00-reference/50-workspace/50-mcp-tools.md) — jangan diduplikasi di sini.
+Package manager UI (macOS System Settings style): install/uninstall workspace widgets and plugins visually, plus the updater panel. Built on the `pack`/`install`/`uninstall` CLI and `PluginPackager`. Read when touching this package; platform rules: [`10-plugins.md`](../../docs/00-reference/50-workspace/10-plugins.md), [`50-mcp-tools.md`](../../docs/00-reference/50-workspace/50-mcp-tools.md).
 
-## Peta paket
+## Layout
 
-| Isi | Keterangan |
+Package root: Laravel backend + `manifest.json` + `DSystemServiceProvider`; `frontend/`: Svelte (`main.js` → `App.svelte` + `api.js`).
+
+## Backend
+
+| Part | Contents |
 |---|---|
-| akar paket | Backend Laravel + `manifest.json` + `DSystemServiceProvider` |
-| `frontend/` | Frontend Svelte (`main.js` → `App.svelte` + `api.js`) |
-
-## Backend (`plugins/DSystem/`)
-
-| Bagian | Isi |
-|---|---|
-| `DSystemServiceProvider.php` | `loadRoutesFrom`; register tool MCP ke `McpToolRegistry` |
+| `DSystemServiceProvider.php` | `loadRoutesFrom`; registers MCP tools in `McpToolRegistry` |
 | `routes.php` | `/api/plugins/dsystem/*`: `GET items`, `POST install`, `POST uninstall`, `GET rebuild/status`, `GET updates`, `GET updates/{name}`, `PUT updates/settings`, `POST updates/apply` |
-| `Http/Controllers/DSystemController.php` | List item, install dari upload `.zip` (auto-deteksi widget/plugin dari `surfaces` di manifest), uninstall (confirm + opsi `--purge`) |
-| `Support/DSystemInventory.php` | **Sumber kebenaran daftar terpasang**: scan `plugins/*/manifest.json` (plugin) + `widgets/{Nama}/frontend/*/manifest.json` (widget; backend opsional dari field `backend`). DSystem sendiri ditandai `removable:false` (tak boleh copot diri) |
-| `Jobs/RebuildAssetsJob.php` | Auto-rebuild penuh tiap aksi: `composer dump-autoload` + `npm run build` + `migrate` + `octane:reload` (+ `daemon:sync` bila perlu — build artefak daemon lalu suruh runner muat ulang), queue `default`; UI polling `GET rebuild/status` |
-| `Mcp/Tools/` | `ListItemsTool` (READ), `RebuildStatusTool` (READ), `UninstallTool` (destruktif → confirm wajib) |
+| `Http/Controllers/DSystemController.php` | List items; install from `.zip` upload (widget/plugin auto-detected from manifest `surfaces`); uninstall (confirm + `--purge` option) |
+| `Support/DSystemInventory.php` | **Source of truth for the installed list**: scans `plugins/*/manifest.json` (plugins) + `widgets/{Name}/frontend/*/manifest.json` (widgets; backend optional via `backend` field). DSystem itself is `removable:false` |
+| `Jobs/RebuildAssetsJob.php` | Full rebuild after every action: `composer dump-autoload` + `npm run build` + `migrate` + `octane:reload` (+ `daemon:sync` when needed), queue `default`; UI polls `GET rebuild/status` |
+| `Mcp/Tools/` | `ListItemsTool` (READ), `RebuildStatusTool` (READ), `UninstallTool` (destructive, confirm required) |
 
-**Node bin di queue worker:** `RebuildAssetsJob` butuh `npm`/`node`, tapi PATH launchd queue
-worker tak punya nvm → di-resolve via `config/dsystem.php` (`node_bin`, env `DSYSTEM_NODE_BIN`;
-null = auto-deteksi `~/.nvm/versions/node/<terbaru>/bin`).
+**Node bin in the queue worker:** `RebuildAssetsJob` needs `npm`/`node`, but the launchd queue worker's PATH has no nvm. Resolved via `config/dsystem.php` (`node_bin`, env `DSYSTEM_NODE_BIN`; null = auto-detect latest `~/.nvm/versions/node/<latest>/bin`).
 
-## Frontend (`plugins/DSystem/frontend/`)
+## Frontend
 
-`main.js` (kontrak `mount`/`unmount`) → `App.svelte`; `api.js` membungkus endpoint
-`/api/plugins/dsystem/*`. UI: daftar widget & plugin terpasang, tombol uninstall (confirm via
-`ctx.ui.confirm` + opsi hapus data/`--purge`), upload `.zip` untuk install, indikator rebuild.
+`main.js` → `App.svelte`; `api.js` wraps `/api/plugins/dsystem/*`. UI: installed list, uninstall (confirm via `ctx.ui.confirm` + `--purge` option), `.zip` upload, rebuild indicator.
 
-**Pembaruan** (`components/UpdatePanel.svelte`): saklar otomatis, tabel keadaan tiap clone git,
-commit yang akan masuk, tombol periksa & terapkan. Barisnya digambar dari daftar repo yang tak
-menyentuh git, lalu tiap baris menanyakan keadaannya sendiri — spinner per baris, bukan satu
-spinner yang menahan seluruh layar selama `git fetch` dua puluhan repo. Saklar yang mati **tidak**
-mematikan tombol Terapkan: yang digerbang hanya jalur terjadwal. Logikanya milik core (`app/Support/Updater/`, lihat
-[`docs/00-reference/80-pembaruan.md`](../../docs/00-reference/80-pembaruan.md)) — copot DSystem,
-layarnya hilang tapi `update:check`/`update:apply` tetap jalan. Repo yang dilewati ditampilkan
-berikut alasannya, bukan disembunyikan: alasan paling sering ("ada perubahan yang belum
-di-commit") justru keadaan normal di mesin tempat orang bekerja, dan menyembunyikannya membuat
-orang menyimpulkan updater-nya mati.
+### Updates panel (`components/UpdatePanel.svelte`)
 
-## Batas dependency
+Auto-update toggle, per-clone git status table, incoming commits, check and apply buttons.
+- Rows render from a repo list that never touches git, then each row asks for its own status (per-row spinner, not one spinner blocking the screen during `git fetch` of ~20 repos).
+- Toggle off does **not** disable the Apply button; only the scheduled path is gated.
+- Skipped repos are shown with the reason, not hidden ("uncommitted changes" is the normal state on a working machine).
+- Logic belongs to core (`app/Support/Updater/`, see [`docs/00-reference/80-updates.md`](../../docs/00-reference/80-updates.md)). Removing DSystem removes the screen; `update:check`/`update:apply` keep working.
 
-Dependency ke inti hanya yang wajar: `PluginPackager`, `PluginManager`/`WidgetManager`
-(listing), model core `Setting`. **Inti 0-dependency balik** — copot DSystem = hilang UI
-kelola paket, tapi CLI `plugin:*`/`widget:*` tetap jalan.
+## Dependency boundary
 
-## Lihat juga
+Depends on core only via `PluginPackager`, `PluginManager`/`WidgetManager`, and the `Setting` model. Removing DSystem removes the UI; the `plugin:*`/`widget:*` CLI keeps working.
 
-- Lifecycle pack/install/uninstall (platform): [`docs/00-reference/50-workspace/10-plugins.md`](../../docs/00-reference/50-workspace/10-plugins.md) & [`20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md)
-- Kontrak tool MCP + guardrail: [`docs/00-reference/50-workspace/50-mcp-tools.md`](../../docs/00-reference/50-workspace/50-mcp-tools.md)
+See also: [`10-plugins.md`](../../docs/00-reference/50-workspace/10-plugins.md), [`20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md).

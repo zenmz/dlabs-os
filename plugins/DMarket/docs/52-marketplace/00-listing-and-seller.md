@@ -1,52 +1,22 @@
-# Listing & Identitas Penjual
+# Listing & Seller Identity
 
-> Bagian dari [`README.md`](README.md). Kernel katalog/discovery yang dipakai:
-> [`../32-market-catalog-and-discovery.md`](../32-market-catalog-and-discovery.md).
+Self-signed `Listing`, merchant key, per-seller feeds, receiver-side spam control. Kernel: [`../32-market-catalog-and-discovery.md`](../32-market-catalog-and-discovery.md).
 
-## 1. Identitas penjual = merchant key lokal
+## 1. Seller identity = local merchant key
 
-> Listing **tidak** ditandatangani endpoint key iroh penjual: private key iroh
-> hanya hidup di proses daemon Rust, dan [`15-threat-model.md`](../15-threat-model.md)
-> melarang API arbitrary-sign. Yang dipakai adalah role KeyVault tersendiri, pola
-> yang sama dengan buyer di order protocol.
+Listings are not signed by the iroh endpoint key (private key lives only in the Rust daemon; no arbitrary-sign API, see [`15-threat-model.md`](../15-threat-model.md)). Sellers register with nobody: identity is a local merchant key (KeyVault role `merchant`, Argon2id machine-bound envelope).
 
-Penjual **tidak** mendaftar ke siapa pun. Identitasnya adalah **merchant key**
-lokal (role KeyVault `merchant`, envelope Argon2id machine-bound seperti role
-lain), dan listing ditandatangani key itu.
+`seller_endpoint_id` in a listing is a claim, proven operationally (a fake endpoint never receives orders).
 
-`seller_endpoint_id` di dalam listing adalah **klaim**, bukan fakta yang
-dibuktikan kriptografis. Kebenarannya terbukti **secara operasional**: endpoint
-palsu berarti tak ada order yang pernah sampai ke siapa pun. Preseden yang sama
-sudah dipakai `SignerEndpointBinding` dan `BuyerReplyAddress`.
+- Losing the merchant key = losing identity and reputation. Keys can be backed up; no `migrate` path, since no authority may move reputation.
+- One merchant key may be used from different endpoints; history follows.
+- Display name is not identity (mutable, non-unique, MUST NOT drive decisions); only `seller_signer_pubkey` is unique. It is separate from DChat `p2p_nickname`.
 
-Konsekuensi yang harus disadari implementasi:
+## 2. `Listing` object
 
-- **Kehilangan merchant key = kehilangan identitas & reputasi**, bukan reinstall.
-  Ini kabar baik dibanding rancangan awal: key bisa dicadangkan, sedangkan
-  identitas endpoint hangus tiap reinstall. Tak ada jalur `migrate` — tak ada
-  otoritas yang berhak memindahkan reputasi seseorang.
-- Satu merchant key boleh dipakai dari endpoint yang berbeda (mis. setelah
-  reinstall); yang berubah cuma alamat kontaknya, sejarahnya ikut.
-- Nama tampilan penjual **bukan** identitas. Ia mutable, tak unik, dan DILARANG
-  jadi dasar keputusan apa pun. Yang unik hanya `seller_signer_pubkey`.
-- Nama tampilan marketplace terpisah dari `p2p_nickname` DChat kalau nanti perlu
-  — jangan otomatis mewarisi, pola pemisahan ini sudah pernah diputuskan untuk
-  nickname P2P.
+**Code:** `App\Plugins\DMarketGoods\Listing\Listing` + `ListingVerifier`/`ListingWireCodec`/`ListingTopic`/`ListingPublishService`; store `App\Plugins\DMarketGoods\Store\*` (`ListingIngestPipeline`/`ListingStore`/`MerchantSubscriptions`); listener `App\Listeners\ListingFeedIngestListener`; tables `dmarket_listings` + `dmarket_merchant_follows`; CLI `listing:publish`/`listing:retire`/`listing:list`/`merchant:follow`. Results use `App\Commerce\VerifyResult`. `stock_hint` is part of the object; `listing_version` must be ≥ 1.
 
-## 2. Objek `Listing`
-
-> **Terpasang di kode:** `App\Plugins\DMarketGoods\Listing\Listing` +
-> `ListingVerifier`/`ListingWireCodec`/`ListingTopic`/`ListingPublishService`,
-> store `App\Plugins\DMarketGoods\Store\*` (`ListingIngestPipeline`/`ListingStore`/
-> `MerchantSubscriptions`), listener `App\Listeners\ListingFeedIngestListener`,
-> tabel `dmarket_listings` + `dmarket_merchant_follows`, CLI `listing:publish`/
-> `listing:retire`/`listing:list`/`merchant:follow`. Hasil verifikasi memakai
-> `App\Commerce\VerifyResult`. Skema di bawah mengikuti kode, dengan `stock_hint`
-> ikut objek dan `listing_version` wajib ≥ 1.
-
-Self-signed oleh **merchant key** penjual (§1). Content-addressed, append-only —
-konsisten dengan `ProductDefinition`/`VendorOffer`, **kecuali** tak ada
-`publisher_cert_id`:
+Self-signed, content-addressed, append-only like `ProductDefinition`/`VendorOffer`, but no `publisher_cert_id`:
 
 ```text
 Listing {
@@ -54,82 +24,50 @@ Listing {
   network_id,
   object_type: "listing",
   listing_id,
-  seller_signer_pubkey,                     // merchant key — identitas penjual
-  seller_endpoint_id,                       // KLAIM alamat kontak, dibuktikan operasional
+  seller_signer_pubkey,                     // merchant key — seller identity
+  seller_endpoint_id,                       // CLAIM of contact address, proven operationally
   title,
   description,
   category,
   price { amount, currency },
-  shipping { regions: [...], cost_note },   // ongkir final dinego di order
-  media: [ { blob_sha256, size, mime } ],   // foto: hash saja, byte via blob P2P
+  shipping { regions: [...], cost_note },   // final shipping negotiated in the order
+  media: [ { blob_sha256, size, mime } ],   // photos: hash only, bytes via P2P blob
   stock_hint: "available" | "limited" | "out",
   status: "active" | "retired",
   listing_version,
   published_at,
-  signature,                                 // oleh seller_signer_pubkey
+  signature,                                 // by seller_signer_pubkey
 }
 ```
 
-Aturan:
+- Verification = signature matches `seller_signer_pubkey`; no cert chain. Valid means "this peer published this", not "this is true".
+- `media` holds hashes; bytes come via P2P blob (`POST /blobs/pull`); mismatching bytes MUST NOT be shown.
+- Price/stock change = new `Listing` with higher `listing_version`. No delete; stop selling = signed `status: "retired"`.
+- Price is indicative; the binding figure is in `Accepted` ([`10-fulfillment-and-disputes.md`](10-fulfillment-and-disputes.md)).
 
-- Verifikasi = signature cocok `seller_signer_pubkey`. **Tidak ada** rantai cert
-  yang dicek — memang tak ada rantai. Listing valid berarti "peer ini benar-benar
-  menerbitkan ini", bukan "isi listing ini benar".
-- `media` hanya menyimpan hash; byte foto ditarik lewat blob P2P
-  (`POST /blobs/pull`, kernel — sudah ada, dipakai juga jalur artifact di
-  `docs/00-reference/60-licensing/30-delivery-and-runtime.md` di core).
-  Byte yang hash-nya tak cocok DILARANG ditampilkan.
-- Ubah harga/stok = `Listing` baru dengan `listing_version` naik. **Tak ada
-  delete**; berhenti berjualan = `status: "retired"` yang ditandatangani.
-- Harga di listing bersifat **indikatif**. Yang mengikat adalah angka di
-  `Accepted` pada alur order ([`10-fulfillment-and-disputes.md`](10-fulfillment-and-disputes.md)),
-  karena ongkir dan ketersediaan baru pasti di sana.
+## 3. Per-seller feed, not a global feed
 
-## 3. Feed per-penjual, bukan feed global
-
-Katalog lisensi DLabs memakai satu feed global — jumlah produknya belasan dan
-semua node memang perlu tahu semuanya. Marketplace **tidak boleh** menirunya:
-tiap node akan menyimpan seluruh listing sedunia, dan biaya penyimpanan/gossip
-tumbuh dengan jumlah listing global, bukan dengan minat pemakainya.
+The marketplace MUST NOT copy the global license feed (reason: [`../32-market-catalog-and-discovery.md`](../32-market-catalog-and-discovery.md)).
 
 ```text
-topic penjual = sha256("dlabsos-dmarket-seller-v1:" || network_id || seller_endpoint_id)
+seller topic = sha256("dlabsos-dmarket-seller-v1:" || network_id || seller_endpoint_id)
 ```
 
-- Kamu berlangganan feed penjual yang kamu **ikuti** atau yang **ditemukan lewat
-  search** dan kamu simpan.
-- Berhenti mengikuti = berhenti subscribe; objek lama boleh dibuang lokal (ini
-  pembuangan cache, bukan delete domain — objeknya tetap ada di penerbitnya).
-- Penemuan penjual baru lewat query fan-out, dijelaskan di
-  [`../32-market-catalog-and-discovery.md`](../32-market-catalog-and-discovery.md).
+- Subscribe to sellers you follow or saved from search; unfollow = unsubscribe, old objects may be evicted locally.
+- New sellers: fan-out query ([`../32-market-catalog-and-discovery.md`](../32-market-catalog-and-discovery.md)).
 
-## 4. Kendali spam ada di sisi PENERIMA
+## 4. Spam control is on the RECEIVER
 
-Karena listing gratis dan tanpa gerbang, penyaringan **tak mungkin** dilakukan
-di titik terbit. Yang bisa dikendalikan hanya apa yang node-mu simpan dan
-tampilkan:
+Publish-point filtering is impossible; only what your node stores and shows is controllable:
 
-- Objek dari penjual yang tak kamu ikuti tak pernah masuk store ini. Kalau ia
-  datang sebagai **jawaban atas query-mu sendiri**, ia mendarat di tabel hasil
-  pencarian yang fana & berkuota (`dmarket_search_results`), dan baru pindah
-  ke store saat kamu benar-benar mengikuti penjualnya — lihat
-  [`../32-market-catalog-and-discovery.md`](../32-market-catalog-and-discovery.md).
-- Hasil pencarian diurutkan dengan bobot trust graph
-  ([`../38-reputation-and-trust-graph.md`](../38-reputation-and-trust-graph.md));
-  penjual tak dikenal tetap muncul, tapi tak bisa menenggelamkan yang dikenal
-  hanya dengan memasang 10.000 listing.
-- Blokir per-`endpoint_id` bersifat lokal dan permanen sampai dicabut sendiri.
-- Batas wajar per penjual per periode (jumlah listing, ukuran media) ditegakkan
-  **saat ingest**, bukan saat tampil — objek yang melewati batas tak usah
-  disimpan sama sekali.
+- Objects from unfollowed sellers never enter the store; answers to your own queries go to the ephemeral, quota-limited `dmarket_search_results` and move only on follow.
+- Results rank by trust-graph weight ([`../38-reputation-and-trust-graph.md`](../38-reputation-and-trust-graph.md)); unknown sellers cannot drown known ones.
+- Blocking per `endpoint_id` is local and lasts until removed.
+- Per-seller per-period limits (listing count, media size) apply at ingest; over-limit objects are not stored.
 
-## 5. Yang DILARANG
+## 5. Forbidden
 
-- Menyimpan listing dari peer yang tak dikenal tanpa permintaan eksplisit.
-- Menampilkan listing yang signature-nya gagal (fail-closed, sama seperti
-  katalog lisensi).
-- Menampilkan foto dari byte yang hash-nya tak cocok `media[].blob_sha256`.
-- Menampilkan penjual self-signed dengan penanda visual yang bisa dikira badge
-  terverifikasi ([`20-verified-badge.md`](20-verified-badge.md)).
-- Menaruh alamat, nomor telepon, atau identitas pembeli di dalam `Listing` —
-  listing itu objek **publik yang menyebar**; PII hanya lewat mailbox.
+- Storing listings from unknown peers without an explicit request.
+- Showing listings with a failing signature (fail-closed) or photos whose hash mismatches `media[].blob_sha256`.
+- Marking self-signed sellers with a cue resembling the verified badge ([`20-verified-badge.md`](20-verified-badge.md)).
+- Putting address, phone, or buyer identity in a `Listing` (public object); PII goes only via mailbox.

@@ -1,48 +1,24 @@
-# CLAUDE.md — paket DChat (`dchat`)
+# CLAUDE.md: DChat package (`dchat`)
 
-Repo ini **satu paket DLabsOS**, bukan aplikasi yang berdiri sendiri. Isi repo = isi
-folder terpasang = isi `.zip`-nya: `manifest.json` di akar, PHP datar, `frontend/`,
-dan `daemon/{slugDaemon}/` kalau ada.
+One DLabsOS package, not a standalone app: repo = installed folder = `.zip` (`manifest.json` at root, flat PHP, `frontend/`, `daemon/{slug}/` if present).
 
-## Yang harus diketahui sebelum menyentuh apa pun
+## Working here
 
-- **Tak ada host di sini.** Paket ini butuh instalasi DLabsOS (repo `dlabs-os/core`)
-  untuk bisa jalan maupun diuji. `composer test` di repo ini tak akan berarti apa-apa —
-  test PHP di `Tests/` dijalankan oleh host, yang memindai `plugins/*/Tests`.
-- **Cara memasang untuk dikembangkan**: clone repo ini langsung jadi folder paket di
-  instalasi core — `git clone git@git.dlabs.id:dlabs-os/DChat.git plugins/DChat`.
-  Nama foldernya **wajib** `DChat`: namespace PSR-4 (`App\Plugins\DChat`) diturunkan
-  dari nama folder, bukan dari slug.
-- Sesudah mengubah apa pun di `frontend/`: `npm run build` lalu
-  `php artisan octane:reload` di host. Paket dikirim sebagai **source**, dikompilasi
-  ulang oleh host tujuan.
-- Mengirimkannya ke instalasi lain: `php artisan plugin:pack dchat` di host, lalu
-  `plugin:install` di tujuan.
+- **No host in this repo.** Run and test inside a core install (`dlabs-os/core`); PHP tests in `Tests/` are run by the host (`plugins/*/Tests`).
+- Clone into core: `git clone git@git.dlabs.id:dlabs-os/DChat.git plugins/DChat`. Folder name **must** be `DChat` (PSR-4 `App\Plugins\DChat` derives from it).
+- After `frontend/` changes: `npm run build` then `php artisan octane:reload` on the host (the package ships as source).
+- Ship: `php artisan plugin:pack dchat`, then `plugin:install` on the target.
 
-## Aturan yang berlaku (dari platform, bukan dari repo ini)
+## Platform rules
 
-- **Dialog & konfirmasi lewat `ctx.ui.confirm`/`ctx.ui.dialog`** — paket dilarang
-  membuat modal sendiri; modal milik paket tak tahu window manager, jadi ia lolos dari
-  z-order, fokus, dan tema.
-- **Pakai token & pola desain inti** (`@dlabsos/ui`, `@dlabsos/shared`). Style custom
-  hanya untuk yang benar-benar khas paket ini.
-- **Kirim pesan antar-node lewat `ctx.p2p.mailbox`**, jangan bikin ALPN sendiri. Kalau
-  paket ini mengonsumsi mailbox, ia **wajib** punya pendengar sisi-server:
-  `php artisan p2p:listen` menguras dan meng-ACK inbox untuk semua app, jadi pendengar
-  yang hanya hidup di browser kehilangan pesannya permanen begitu tab ditutup.
-- **Inti 0-dependency ke paket.** Uji asamnya: hapus folder paket ini → core tetap boot.
+- Dialogs/confirmations via `ctx.ui.confirm`/`ctx.ui.dialog`; no custom modals.
+- Use core tokens (`@dlabsos/ui`, `@dlabsos/shared`); custom styles only for package-specific needs.
+- Cross-node messages via `ctx.p2p.mailbox`, no own ALPN. A mailbox consumer **must** have a server-side listener (`php artisan p2p:listen` ACKs for all apps); a browser-only listener loses messages once the tab closes.
+- Core has 0 dependency on packages: deleting this folder must not break boot.
 
-## Konvensi bahasa & komentar
+## Conventions
 
-- Nama berkas kode dan identifier **bahasa Inggris**; komentar **bahasa Inggris**.
-- Dokumentasi (`README.md`, `docs/`) **bahasa Indonesia**.
-- Komentar: default **tidak ada**. Hanya WHY yang non-obvious, **satu baris**. Dilarang
-  naratif-histori (tanggal sesi, "dulu X sekarang Y") — riwayat tempatnya di git.
-  Penjaganya mekanis dan jalan di host: `tests/Feature/CommentConventionTest.php`.
+- Code, identifiers, comments and docs in **English**.
+- Comments: default none; only a non-obvious WHY, one line, no history narration (`tests/Feature/CommentConventionTest.php` on the host).
 
-## Selebihnya
-
-Kontrak platform lengkap (mount/unmount, `ctx`, manifest, daur hidup pack/install) dan
-seluruh keputusan arsitektur yang berlaku ada di repo core:
-<https://git.dlabs.id/dlabs-os/core> — `docs/00-reference/50-workspace/10-plugins.md`
-dan `docs/ADR.md`. Jangan menyalinnya ke sini; yang disalin akan basi sendiri.
+Platform contract: core `docs/00-reference/50-workspace/10-plugins.md`. Package docs start at [`README.md`](README.md).

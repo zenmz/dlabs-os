@@ -1,51 +1,33 @@
 # Widget: System Metrics (`metrics`)
 
-Empat surface pemantau sistem (CPU/Storage/Memory + window System Monitor), data live dari
-daemon `metricsd` via SSE. README ini = **dokumen paket** widget ini (ikut `widget:pack`).
-Untuk *cara kerja sistem widget secara umum* (kontrak `mountSurface`, `ctx`, lifecycle)
-lihat kontrak platform: [`docs/00-reference/50-workspace/20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md).
+Four system-monitor surfaces (CPU/Storage/Memory rail cards + System Monitor window), live data from the `metricsd` daemon over SSE. Read when touching this widget. Widget contract: [`docs/00-reference/50-workspace/20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md).
 
-## Peta paket (`widgets/Metrics/`, satu folder)
+## Layout (`widgets/Metrics/`)
 
-| Isi | Keterangan | Git |
+| Contents | Notes | Git |
 |---|---|---|
-| `manifest.json` + `MetricsServiceProvider.php` + `Mcp/` | Backend TIPIS — cuma 2 tool MCP (`metrics.snapshot`/`history`), tak ada route/migration | tracked |
-| `frontend/` | `main.js`, `WidgetCard.svelte`, `{Metrics,Storage,Memory}Widget.svelte`, `SystemMonitorDetail.svelte`, `metricsStore.js`, `metricsFormat.js` | tracked, wajib |
-| `daemon/metrics/` | Source daemon Go `metricsd` + kontrak endpoint | tracked — lihat [`daemon/metrics/README.md`](daemon/metrics/README.md) |
+| `manifest.json` + `MetricsServiceProvider.php` + `Mcp/` | Thin backend: only 2 MCP tools (`metrics.snapshot`/`history`); no routes/migrations | tracked |
+| `frontend/` | `main.js`, `WidgetCard.svelte`, `{Metrics,Storage,Memory}Widget.svelte`, `SystemMonitorDetail.svelte`, `metricsStore.js`, `metricsFormat.js` | tracked, required |
+| `daemon/metrics/` | Go daemon `metricsd` source + endpoint contract | tracked; see [`daemon/metrics/README.md`](daemon/metrics/README.md) |
 
-Seluruhnya ikut `widget:pack` sebagai satu folder; artefak build daemon tinggal di
-`storage/daemons/metrics/` (per-mesin, gitignored) dan tak pernah ikut zip.
+Daemon build artifacts: `storage/daemons/metrics/` (gitignored, not in the zip).
 
-**Browser tetap bicara langsung ke daemon via SSE** (`metricsStore.js` → `/stream`), tak lewat
-Laravel — itu jalur utama widget, tak berubah. `widgets/Metrics/` HANYA menyumbang tool MCP
-supaya asisten AI juga bisa baca metrics (HTTP GET Laravel → daemon `/snapshot`+`/history`,
-lihat [`docs/00-reference/50-workspace/50-mcp-tools.md`](../../docs/00-reference/50-workspace/50-mcp-tools.md)).
-Artefak runtime daemon (binary, sqlite) di `storage/daemons/metrics/` (gitignored).
+**The browser talks to the daemon directly via SSE** (`metricsStore.js` → `/stream`), not through Laravel. The backend only contributes MCP tools so the AI assistant can read metrics (Laravel HTTP GET → daemon `/snapshot` + `/history`; see [`50-mcp-tools.md`](../../docs/00-reference/50-workspace/50-mcp-tools.md)).
 
-## Surface
+## Surfaces
 
-| id | kind | Catatan |
+| id | kind | Notes |
 |---|---|---|
-| `cpu` / `storage` / `memory` | `rail` | Tiga kartu di rail kanan-atas |
-| `system-monitor` | `window` | Dibuka via `ctx.openWindow` dari kartu rail; CPU gauge + tren + per-core + RAM + Storage (460×680) |
+| `cpu` / `storage` / `memory` | `rail` | Three cards on the top-right rail |
+| `system-monitor` | `window` | Opened via `ctx.openWindow` from a rail card; CPU gauge + trend + per-core + RAM + Storage (460×680) |
 
-Keempatnya berbagi **satu `metricsStore`** (satu koneksi SSE dipakai bareng, bukan empat
-EventSource ke daemon yang sama). State: `{ online, model, cores, cpu, perCpu, ram, swap, disk }`.
+All four share **one `metricsStore`** (one SSE connection, not four EventSources). State: `{ online, model, cores, cpu, perCpu, ram, swap, disk }`.
 
-> Kartu Storage/Memory punya tombol placeholder ("Release"/"Free Up") yang **belum fungsional** —
-> aksi disk/mem butuh review keamanan (mesin production).
+- Storage/Memory "Release"/"Free Up" buttons are placeholders (disk/memory actions need security review).
+- Genie effect invariant: a rail card that opens a window MUST set `data-window-source` = the window surface id (`WidgetCard sourceId`) so the window shrinks toward its card.
 
-> Invarian genie effect: kartu rail yang membuka window HARUS set `data-window-source` = id
-> surface window (`WidgetCard sourceId`), supaya window mengecil ke arah kartunya.
+## Port: single source of truth
 
-## Port = satu sumber kebenaran
+`metricsStore.js` reads the daemon port from `manifest.daemon.port` (`?? 3030`), the same value `DaemonManager` uses for `-addr`. Change the port only in `manifest.json`.
 
-`metricsStore.js` membaca port daemon dari `manifest.daemon.port` (`?? 3030`) — **sama** dengan
-yang dipakai `DaemonManager` saat generate plist (`-addr :port`). Ubah port cukup di
-`manifest.json`, frontend & daemon ikut otomatis.
-
-## Lihat juga
-
-- Kontrak sistem widget (platform): [`docs/00-reference/50-workspace/20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md)
-- Daemon `metricsd` (endpoint + flag): [`daemon/metrics/README.md`](daemon/metrics/README.md)
-- Peta fitur metrics lintas layer: [`docs/00-reference/40-feature-map.md`](../../docs/00-reference/40-feature-map.md)
+See also: [`daemon/metrics/README.md`](daemon/metrics/README.md), [`docs/00-reference/40-feature-map.md`](../../docs/00-reference/40-feature-map.md).

@@ -1,37 +1,16 @@
-# Reputasi & Trust Graph — Pengganti Escrow di Jaringan Tanpa Perantara
+# Reputation & Trust Graph — Replacing Escrow Without an Intermediary
 
-> Bagian dari klaster [`README.md`](README.md). Dokumen **kernel commerce**:
-> dipakai vertikal marketplace, dan boleh dipakai vertikal lisensi untuk menilai
-> reseller — tapi lisensi tidak bergantung padanya (di sana jaminan datang dari
-> rantai cert, lihat `docs/00-reference/60-licensing/10-trust-chain.md` di core).
->
-> **Terpasang di kode:** `App\Plugins\DMarketGoods\Reputation\*`
-> (`TradeReceipt`, `TradeReceiptVerifier`, `ReputationService`, `ReputationScorer`,
-> `ReputationScore`, `ReputationLimits`, `ReputationWireCodec`, `ReputationTopic`) +
-> `Store\ReputationStore`/`ReputationIngestPipeline` + tabel
-> `dmarket_trade_receipts` + CLI `market:receipt:*`/`market:reputation`.
->
-> **Batas sybil.** Bobot kecil **per-penyaksi** saja tidak cukup: 1.000 identitas
-> × 0,05 menghasilkan bobot 50, dua puluh kali lipat satu kontak tepercaya — persis
-> serangan yang mau dicegah. Yang bekerja adalah membatasi sumbangan
-> **TOTAL seluruh orang asing** (`ReputationLimits::STRANGER_TOTAL_CAP`, kini
-> setengah suara satu kontak tepercaya, berapa pun jumlah mereka).
+Trade receipts and locally computed reputation. Read before touching `App\Plugins\DMarketGoods\Reputation\*` or showing scores in UI. The license vertical does not depend on it (cert chain: `docs/00-reference/60-licensing/10-trust-chain.md`).
 
-## 1. Masalah yang diselesaikan
+**Code:** `App\Plugins\DMarketGoods\Reputation\*` (`TradeReceipt`, `TradeReceiptVerifier`, `ReputationService`, `ReputationScorer`, `ReputationScore`, `ReputationLimits`, `ReputationWireCodec`, `ReputationTopic`) + `Store\ReputationStore`/`ReputationIngestPipeline` + table `dmarket_trade_receipts` + CLI `market:receipt:*`/`market:reputation`.
 
-Marketplace terpusat sebenarnya menjual dua hal yang jarang disebut: **escrow**
-(uang ditahan sampai barang diterima) dan **arbitrase** (ada yang memutus saat
-sengketa). Begitu perantaranya dibuang, dua-duanya ikut hilang.
+## Problem
 
-Kriptografi tidak bisa menggantikannya. Signature membuktikan **siapa berjanji
-apa**; ia tidak bisa membuktikan sapunya benar-benar dikirim. Jadi yang bisa
-dibangun bukan jaminan, melainkan **biaya reputasi bagi yang ingkar** — dan itu
-hanya bekerja kalau kesaksian tak bisa dipalsukan dan tak bisa diborong.
+Escrow and arbitration vanish without an intermediary, and a signature does not prove goods shipped. What can be built is a reputation cost for defaulters, valid only if testimony cannot be forged or bulk-bought.
 
-## 2. `TradeReceipt` — kesaksian ditandatangani dua pihak
+## `TradeReceipt`
 
-Objek signed content-addressed, pola sama katalog
-([`32-market-catalog-and-discovery.md`](32-market-catalog-and-discovery.md)):
+Signed, content-addressed (pattern of [`32-market-catalog-and-discovery.md`](32-market-catalog-and-discovery.md)):
 
 ```text
 TradeReceipt {
@@ -39,125 +18,65 @@ TradeReceipt {
   network_id,
   object_type: "trade-receipt",
   receipt_id,
-  order_ref_hash,          // ikat ke order tanpa membocorkan isinya
+  order_ref_hash,          // binds to the order without leaking its content
   counterparty_endpoint_id,
   role: "buyer" | "seller",
   outcome: "completed" | "disputed" | "cancelled",
   rating: 1..5 | null,
-  note_hash: sha256 | null,  // catatan bebas TIDAK disebar, hanya hash-nya
+  note_hash: sha256 | null,  // free-text note is NOT broadcast, only its hash
   completed_at,
   signature_by_self,
   signature_by_counterparty | null,
 }
 ```
 
-Aturan yang menentukan bobotnya:
+- Two signatures = both acknowledge; only these count fully. One signature = unilateral claim, stored and shown as a claim, weight ~0.
+- `order_ref_hash` MUST reference a real order ([`35-order-protocol.md`](35-order-protocol.md)); otherwise colluders mint receipts without trading.
+- Free-text notes MUST NOT be broadcast; only the hash. Text goes via mailbox ([`05-cross-vertical-invariants.md`](05-cross-vertical-invariants.md)).
 
-- Receipt dengan **dua** signature = kedua pihak mengakui transaksi terjadi.
-  Hanya ini yang dihitung penuh.
-- Receipt **satu** signature (`signature_by_counterparty: null`) = klaim
-  sepihak. Disimpan, ditampilkan sebagai klaim, **bobot ~0** dalam skor.
-- `order_ref_hash` WAJIB merujuk order nyata di jalur
-  [`35-order-protocol.md`](35-order-protocol.md). Tanpa itu, dua identitas
-  bersekongkol bisa mencetak receipt tanpa pernah bertransaksi — dengan itu,
-  mereka setidaknya harus menjalani alur order lengkap.
-- Isi catatan/ulasan tekstual DILARANG disebar di feed publik; yang disebar
-  hanya hash-nya, teks dikirim ke lawan transaksi lewat mailbox. Ini menjaga
-  invariant privasi klaster (§6 [`05-invariants-lintas-vertikal.md`](05-invariants-lintas-vertikal.md))
-  sekaligus mencegah feed jadi kanal penyebaran konten sembarang.
+## Score is LOCAL, never global
 
-## 3. Skor dihitung LOKAL, tidak pernah global
-
-**Keputusan: tidak ada skor reputasi otoritatif.** Tiap node menghitung
-skornya sendiri dari kesaksian yang ia punya, dibobot menurut **jarak sosial**
-penyaksi terhadap dirinya.
+Each node computes its own score from testimony it holds, weighted by the witness's social distance:
 
 ```text
-skor(penjual) = Σ bobot(penyaksi) × nilai(receipt)
-bobot(penyaksi) = f(jarak trust graph dari SAYA ke penyaksi)
-  jarak 1 (kontak tepercaya saya)        → bobot penuh
-  jarak 2 (tepercaya oleh kontak saya)   → bobot turun tajam
-  jarak ≥3 atau tak terhubung            → ~0
+score(seller) = Σ weight(witness) × value(receipt)
+weight(witness) = f(trust-graph distance from ME to the witness)
+  distance 1 (my trusted contact)         → full weight
+  distance 2 (trusted by my contact)      → sharply lower
+  distance ≥3 or unconnected              → ~0
 ```
 
-Kenapa lokal: skor global butuh satu pihak yang menghitung dan menyatakannya —
-itu server pusat, persis yang dihindari. Skor global juga jadi target manipulasi
-tunggal. Konsekuensinya jujur: **dua orang bisa melihat angka berbeda untuk
-penjual yang sama**, dan UI WAJIB menampilkannya sebagai "menurut jaringanmu",
-bukan sebagai fakta.
+A global score needs a central computer and is a manipulation target. Two people may see different numbers; UI MUST label it "according to your network". Trust-graph inputs come from the kernel: `docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md`.
 
-Bahan trust graph sudah ada di kernel dan **tidak perlu dibangun ulang**:
-kontak tepercaya + QR trust-binding nonce challenge-response + CA komunitas —
-lihat `docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md` di core.
+## Anti-sybil
 
-## 4. Anti-sybil
+- Identities outside your trust graph weigh ~0.
+- Total cap on strangers: the sum of ALL strangers never exceeds `ReputationLimits::STRANGER_TOTAL_CAP` (default 0.5), since 1,000 × 0.05 = 20× a trusted contact. Tested with 1,000 colluding identities.
+- Receipts must pair with a real order, so an attack costs a full order flow.
+- The verified badge ([`52-marketplace/20-verified-badge.md`](52-marketplace/20-verified-badge.md)) is a second, money-priced path.
 
-Identitas P2P gratis dibuat, jadi pertahanan tidak boleh bertumpu pada
-"satu identitas satu suara".
+## Known abuse (stated openly)
 
-- Kesaksian dari identitas yang **tak terhubung ke trust graph-mu** berbobot ~0.
-  Membuat 1.000 identitas palsu tidak menaikkan skor di mata siapa pun yang
-  penting, karena tak satu pun dari mereka terhubung ke kontak tepercaya korban.
-
-  > **Cara ini ditegakkan di kode.** Bobot kecil per-penyaksi tak cukup —
-  > 0,05 × 1.000 tetap mengalahkan satu kontak tepercaya. Yang bekerja adalah
-  > **plafon total**: seluruh orang asing bersama-sama tak pernah melebihi
-  > `STRANGER_TOTAL_CAP` (default 0,5 = setengah suara satu kontak tepercaya),
-  > berapa pun jumlah identitasnya. Diuji langsung dengan 1.000 identitas kolusi.
-- Receipt WAJIB berpasangan dengan order nyata → serangan butuh ongkos alur
-  transaksi penuh, bukan sekadar `INSERT`.
-- Verified badge ([`52-marketplace/20-verified-badge.md`](52-marketplace/20-verified-badge.md))
-  memberi jalur kedua yang **berbiaya uang**, bukan berbiaya komputasi.
-
-## 5. Penyalahgunaan yang harus dinyatakan terbuka
-
-Sistem reputasi selalu punya sisi gelap. Dinyatakan di sini supaya tidak
-ditemukan lagi sebagai "bug" nanti:
-
-| Serangan | Efek | Peredam (bukan solusi) |
+| Attack | Effect | Mitigation (not a solution) |
 |---|---|---|
-| Kolusi cincin | Sekelompok akun saling memberi receipt bagus | Bobot jarak sosial: cincin yang tak tersambung ke graf korban tak berpengaruh |
-| Pemerasan lewat ulasan | Pembeli mengancam `disputed` untuk menekan penjual | Receipt sepihak berbobot ~0; `disputed` butuh jejak order |
-| Serangan bakar-reputasi | Kompetitor memborong transaksi kecil lalu men-*dispute* | Bobot per-penyaksi dibatasi, receipt berulang dari satu lawan transaksi jenuh |
-| Cold start | Penjual baru selamanya sulit mulai | Badge berbayar & jaminan kontak langsung sebagai jalur masuk alternatif |
-| Reputasi dijual | Akun bereputasi baik dipindahtangankan | Tak terdeteksi sistem — risiko diterima, sama seperti marketplace mana pun |
+| Collusion ring | Accounts give each other good receipts | Social-distance weight: a ring unconnected to the victim's graph has no effect |
+| Review extortion | Buyer threatens `disputed` to pressure seller | Unilateral receipts weigh ~0; `disputed` needs an order trail |
+| Reputation burn | Competitor buys many small trades then disputes | Per-witness weight capped; repeated receipts from one counterparty saturate |
+| Cold start | New sellers struggle to begin | Paid badge and direct-contact guarantee as alternative entry |
+| Reputation sold | Good account is transferred | Undetectable; accepted risk, as in any marketplace |
 
-## 6. Batas — WAJIB dinyatakan di UI
+## Limits — MUST be stated in UI
 
-- Reputasi **bukan jaminan**. Pihak yang membayar lebih dulu tetap menanggung
-  risiko penuh.
-- Skor tinggi hanya berarti "banyak kesaksian baik dari orang yang jaringanmu
-  percaya", bukan "aman".
-- Ketiadaan skor (penjual baru) **bukan** tanda buruk, dan UI DILARANG
-  menampilkannya seperti peringatan bahaya.
-- Sistem tidak membatalkan, tidak menahan dana, dan tidak memutus sengketa —
-  lihat [`52-marketplace/10-fulfillment-and-disputes.md`](52-marketplace/10-fulfillment-and-disputes.md).
+- Reputation is not a guarantee; the party paying first bears full risk. High score = "good testimony from people your network trusts", not "safe".
+- No score is not a bad sign; UI MUST NOT render it as a warning.
+- The system does not cancel, hold funds, or rule on disputes ([`52-marketplace/10-fulfillment-and-disputes.md`](52-marketplace/10-fulfillment-and-disputes.md)).
 
-## 7. Pertanyaan terbuka
+## Defaults and open points
 
-- **Penyebaran receipt: KEDUANYA.** Penyaksi menerbitkan ke feed-nya sendiri
-  (supaya pihak yang dinilai tak jadi kurator penilaian atas dirinya), dan pihak
-  yang dinilai menerbitkan versi ber-dua-tanda-tangan ke feed-nya (supaya
-  penemuannya mudah). Objeknya content-addressed, jadi node yang mengikuti keduanya
-  tetap melihat satu. Tak ada topic baru: feed per-penjual dipakai apa adanya
-  lewat amplop ber-`kind`.
-- **Bobot & saturasi** sudah punya angka default v1 di `ReputationLimits` (tepercaya
-  1,0 · kontak 0,5 · penjual yang diikuti 0,5 · orang asing 0,05 dengan plafon total
-  0,5 · saturasi 0,25× sesudah kesaksian ke-3 dari penyaksi yang sama). Tetap
-  **default**, bukan invariant — silakan diubah begitu ada data jaringan nyata.
-- **Masih terbuka:** kadaluarsa receipt (apakah transaksi 3 tahun lalu dihitung
-  penuh) — sengaja belum dikunci, butuh pemakai dulu.
+- **Receipt propagation:** the witness publishes to their own feed (rated party does not curate itself); the rated party publishes the two-signature version to theirs. Content-addressing dedupes; the per-seller feed is reused via a `kind`-tagged envelope.
+- **Weights and saturation** (`ReputationLimits`, v1 defaults, not invariants): trusted 1.0 · contact 0.5 · followed seller 0.5 · stranger 0.05 (total cap 0.5) · saturation 0.25x after the 3rd testimony from the same witness. Change once real network data exists.
+- **Open:** receipt expiry (does a 3-year-old trade count fully) — deliberately unlocked until there are users.
 
-## 8. Batas yang diterima terbuka: pihak yang dinilai bisa menolak
+## Accepted limit: the rated party can refuse
 
-Karena bobot penuh menuntut dua tanda tangan, penjual **bisa menolak** ikut
-menandatangani kesaksian buruk. Sistem tak bisa memaksanya, dan tak berpura-pura
-bisa: konsekuensinya jujur — **reputasi buruk sulit terbentuk**, dan yang beredar
-berbobot penuh cenderung kesaksian yang mau diakui kedua pihak.
-
-Yang dilakukan implementasi cuma satu, dan itu memang batasnya: **tidak
-menyembunyikan penolakan**. Receipt sepihak tetap tersimpan & ditampilkan sebagai
-klaim, dan setelah `COUNTERSIGN_GRACE_SECS` (default 14 hari) ia terbaca
-"menggantung tanpa ditanggapi". Skor siapa pun **tidak** turun karenanya — menurunkan
-skor lewat klaim sepihak akan membuka pintu fitnah yang jauh lebih murah daripada
-masalah yang ditutupnya.
+A seller can refuse to countersign, so bad reputation forms slowly. A unilateral receipt stays stored and shown as a claim, reading "pending, unanswered" after `COUNTERSIGN_GRACE_SECS` (default 14 days). No score drops from it: lowering on unilateral claims opens cheaper slander.

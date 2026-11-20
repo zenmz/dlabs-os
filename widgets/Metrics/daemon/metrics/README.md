@@ -1,59 +1,51 @@
 # metricsd
 
-Daemon Go untuk widget System Metrics (`resources/js/widgets/metrics/`). Proses terpisah
-yang men-sampling CPU/RAM/disk tiap detik, menyimpan ke SQLite ring buffer, dan menstream
-ke browser via **SSE langsung** — beda dari `aichatd` yang cuma diakses dari Laravel lewat
-Unix socket. Browser connect langsung ke daemon ini (CORS `*`).
+Go daemon for the System Metrics widget (`widgets/Metrics/`). Samples CPU/RAM/disk every second, keeps a SQLite ring buffer, streams to the browser over **direct SSE** (CORS `*`). Read when changing the daemon, its flags, or endpoints.
 
-## Lokasi & lifecycle
+## Location & lifecycle
 
-Milik widget `metrics`, dijalankan `drunnerd` (bukan Supervisor, bukan launchd):
+Owned by the `metrics` widget, run by `drunnerd` (not Supervisor, not launchd):
 
-- **Source** (folder ini): `daemons/metrics/` (`main.go`, `collector.go`, `store.go`, tracked, ikut `widget:pack`).
-- **Artefak runtime**: `storage/daemons/metrics/` (gitignored) — binary `metricsd` + `metrics.sqlite`.
-- **Dibangun** `php artisan daemon:sync`: membaca blok `"daemon"` di
-  `resources/js/widgets/metrics/manifest.json` (runtime `go`) lalu `go build` ke
-  `{RUNTIME}/metricsd`. Dipicu otomatis oleh `widget:install`, `bin/install.sh`,
-  `RebuildAssetsJob`.
-- **Dijalankan** `drunnerd`, yang menemukan unit ini dari manifest yang sama —
-  `drunnerd status|restart|logs metrics`. Log: `storage/logs/drunner/metrics*.log`.
+- **Source** (this folder): `widgets/Metrics/daemon/metrics/` (`main.go`, `collector.go`, `store.go`).
+- **Runtime artifacts**: `storage/daemons/metrics/` (gitignored): `metricsd` binary + `metrics.sqlite`.
+- **Built** by `php artisan daemon:sync`: reads the `"daemon"` block in `widgets/Metrics/manifest.json` (runtime `go`), then `go build` to `{RUNTIME}/metricsd` (also triggered by `widget:install`, `bin/install.sh`, `RebuildAssetsJob`).
+- **Run** by `drunnerd`, which discovers the unit from the same manifest: `drunnerd status|restart|logs metrics`. Log: `storage/logs/drunner/metrics*.log`.
 
-## Flag (di-set lewat `manifest.daemon.program`)
+## Flags (set via `manifest.daemon.program`)
 
-| Flag | Default | Arti |
+| Flag | Default | Meaning |
 |---|---|---|
-| `-addr` | `127.0.0.1:3030` | listen address (port = `manifest.daemon.port`, dibaca juga oleh frontend) |
-| `-interval` | `1s` | cadence sampling saat ada subscriber |
-| `-idle-interval` | `60s` | cadence saat tak ada subscriber (hemat daya) |
-| `-history` | `120` | ukuran ring buffer in-memory |
-| `-mount` | `/` | mountpoint disk yang dipantau |
-| `-db` | `storage/metrics.sqlite` | path SQLite persistence |
-| `-persist-interval` | `15s` | cadence tulis ke DB |
-| `-retention` | `168h` | jendela retensi data |
+| `-addr` | `127.0.0.1:3030` | listen address (port = `manifest.daemon.port`, also read by the frontend) |
+| `-interval` | `1s` | sampling cadence while subscribers exist |
+| `-idle-interval` | `60s` | cadence with no subscribers (saves power) |
+| `-history` | `120` | in-memory ring buffer size |
+| `-mount` | `/` | monitored disk mountpoint |
+| `-db` | `storage/metrics.sqlite` | SQLite persistence path |
+| `-persist-interval` | `15s` | DB write cadence |
+| `-retention` | `168h` | data retention window |
 
-Port di-listen eksplisit sebelum serve → **fail-loud** kalau port sudah dipakai.
+The port is bound explicitly before serving, so a busy port **fails loudly**.
 
-## Kontrak endpoint (semua CORS `*`, GET)
+## Endpoints (all GET, CORS `*`)
 
-| Endpoint | Balasan |
+| Endpoint | Response |
 |---|---|
-| `GET /stream` | **SSE** (`text/event-stream`) — kirim snapshot terkini langsung, lalu tiap sample. Jalur utama widget. |
-| `GET /snapshot` | Sample terkini (JSON). `503` kalau belum ada data. |
-| `GET /history` | Tanpa `?range` → ring buffer in-memory (live, resolusi penuh). Dengan `?range=<dur>&step=<dur>` → query SQLite + downsample. |
-| `GET /info` | Metadata statis `{ model, cores }` (dibaca sekali, di-cache seumur proses). |
+| `GET /stream` | **SSE** (`text/event-stream`): latest snapshot immediately, then every sample. Main widget path. |
+| `GET /snapshot` | Latest sample (JSON). `503` if no data yet. |
+| `GET /history` | No `?range`: in-memory ring buffer (live, full resolution). With `?range=<dur>&step=<dur>`: SQLite query + downsample. |
+| `GET /info` | Static metadata `{ model, cores }` (read once, cached for the process lifetime). |
 | `GET /healthz` | `ok` (200). |
 
-Bentuk `Sample` (dikonsumsi `metricsStore.js`): field CPU total + `per_cpu_pct[]`, RAM, swap, disk.
+`Sample` shape (consumed by `metricsStore.js`): total CPU + `per_cpu_pct[]`, RAM, swap, disk.
 
-## Jalan manual (dev, tanpa runner)
+## Manual run (dev, no runner)
 
 ```bash
-cd daemons/metrics
-go build -o ../../storage/daemons/metrics/metricsd .
-../../storage/daemons/metrics/metricsd -addr 127.0.0.1:3030 -db ../../storage/daemons/metrics/metrics.sqlite
+cd widgets/Metrics/daemon/metrics
+go build -o ../../../../storage/daemons/metrics/metricsd .
+../../../../storage/daemons/metrics/metricsd -addr 127.0.0.1:3030 -db ../../../../storage/daemons/metrics/metrics.sqlite
 curl -s http://127.0.0.1:3030/healthz      # → ok
 curl -s http://127.0.0.1:3030/snapshot | jq
 ```
 
-Di produksi dijalankan `drunnerd`. Kontrak sistem daemon (blok manifest, token
-`{ROOT}`/`{SOURCE}`/`{RUNTIME}`/`{PORT}`, `daemon:sync`): [`docs/00-reference/50-workspace/20-widgets.md § Daemon widget`](../../../../docs/00-reference/50-workspace/20-widgets.md#daemon-widget-blok-manifest-daemon).
+Daemon manifest contract (block, tokens `{ROOT}`/`{SOURCE}`/`{RUNTIME}`/`{PORT}`, `daemon:sync`): [`20-widgets.md § Daemon widget`](../../../../docs/00-reference/50-workspace/20-widgets.md#daemon-widget-blok-manifest-daemon).

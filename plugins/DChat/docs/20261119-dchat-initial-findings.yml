@@ -1,0 +1,101 @@
+# DChat initial findings: calls, auto-scroll, document preview (session 2026-11-19).
+# Schema: see README.md in this folder. Causes come from reading code, not yet re-tested in a browser.
+# Deferred on purpose: "change profile photo" (new feature, touches the kernel contact directory).
+# Broader analysis: docs/20-research/20261119-p2p-agent-and-dchat-communication.md
+
+bugs:
+  - id: call-tidak-tersambung
+    judul: "Voice and video calls do not work"
+    deskripsi: >-
+      Calls use WebRTC: signaling over core P2P (`svc.signal`), media browser<->browser
+      (`components/CallPanel.svelte`). Exact symptom unknown at report time.
+    kandidat_penyebab:
+      - id: tanpa-turn
+        uraian: >-
+          `P2P_TURN_URLS` and the TURN secret are unset in `.env`; only public STUN (`config/p2p.php`).
+          Fails behind CGNAT/symmetric NAT. Symptom: answered, "Connecting...", then "Failed to
+          connect" after 45 s.
+      - id: konteks-tidak-aman
+        uraian: >-
+          Camera/mic need HTTPS or localhost. Via `http://IP:port` the call button is disabled
+          ("Calls need a secure connection - open via https:// or http://localhost.").
+      - id: tab-dlabsos-penerima-tertutup
+        uraian: >-
+          With DChat closed, `resources/js/kernel/desktop/p2pCallNotify.js` captures the offer and
+          hands it over via `takePendingCallOffer()`; lost only if the callee's browser tab is
+          closed (caller rings 30 s, then "Unanswered"). The kernel keeps only the offer, so ICE
+          candidates arriving before DChat finishes opening are lost.
+      - id: sinyal-diputus-150ms
+        uraian: >-
+          `send_signal` (`daemons/p2p/src/signal.rs`) writes one signal then waits a fixed 150 ms
+          without receiver confirmation; over a relay path (`path: mixed`) offer/answer/ICE may be
+          dropped silently. Hypothesis; prove from both daemon logs.
+    langkah_reproduksi:
+      - "Two peers are contacts, both open DChat."
+      - "A opens a 1:1 with B, clicks phone/video."
+      - "Record what A and B see (button, ringing, status, error)."
+    gejala: >-
+      Reported 2026-11-19: callee answers, stays on "Connecting..."; caller sees "Connection lost".
+      Signaling works, ICE finds no media path. Candidates: `tanpa-turn`, ICE candidates lost
+      (`sinyal-diputus-150ms`).
+    environment: "Local peer on Windows (127.0.0.1:5758); counterpart on another network, `path: mixed`."
+    severity: high
+    status: open
+    fix: >-
+      (1) CallPanel.svelte waits for ICE gathering (max 3 s) before sending offer/answer so
+      candidates are in the SDP; candidates born later are sent separately. Gathering can exceed 3 s
+      on a Mac with many interfaces (utun, Docker bridge); dropped candidates are the suspected cause
+      of Mac -> Windows answered-but-not-connected; unproven until a two-way test. On failure the
+      panel logs `[dchat-call]` (candidate types, pair state) to separate lost candidates from NAT
+      needing TURN.
+      (2) `send_signal` waits for receiver ack (`SendStream::stopped()`, 5 s) instead of 150 ms;
+      response gains `acked`; wire format unchanged. Local p2pd replaced 2026-11-19 (old binary
+      `p2pd.old.exe`); needs the new version on both sides. If calls still fail, the cause is almost
+      certainly `tanpa-turn`.
+    catatan: >-
+      Directions: coturn + `P2P_TURN_URLS` (server decision), desktop-level incoming-call
+      notification with DChat closed, failure messages naming the cause.
+
+  - id: chat-baru-tidak-scroll-ke-bawah
+    judul: "Conversation open, new message arrives, view does not scroll down"
+    deskripsi: >-
+      `components/MessageList.svelte` is Svelte legacy mode and scrolls via `afterUpdate`, which in
+      Svelte 5 fires only on the component's own props/state. Messages come from a runes store
+      (`chat.messages`), so it never fires. Same pattern as
+      `blobstate-tak-memicu-render-messagebubble` (20260807-dchat-blobstate-not-reaching-screen.yml).
+      Worse with `loading="lazy"` media lacking fixed height: it pushes content after
+      `scrollToBottom()`.
+    langkah_reproduksi:
+      - "B is at the bottom of a conversation with A."
+      - "A sends a message; on B it appears but the view does not follow."
+    environment: "Not re-tested in a browser."
+    severity: medium
+    status: open
+    catatan: >-
+      Keep "do not pull down while the user reads old messages" and the down-arrow button.
+    fix: >-
+      MessageList.svelte moved to runes: a `$effect` on message count and last message id scrolls
+      down when at the bottom, plus capture listeners for load/loadedmetadata on late media. Build
+      clean; not tested with incoming messages from another peer.
+
+  - id: dokumen-tanpa-preview
+    judul: "Sent documents download immediately, no preview popup like images"
+    deskripsi: >-
+      `components/MessageBubble.svelte` renders voice -> player, image/video -> MediaViewer
+      thumbnail, everything else -> `download` link. Kernel UI kit `DocumentPreview`
+      (`@dlabsos/ui`) handles .docx, .xlsx/.xls/.csv/.ods, text/code; PDF can use the browser viewer
+      in an iframe.
+    langkah_reproduksi:
+      - "Send a .pdf or .docx in a 1:1."
+      - "Click the file name: it downloads, no preview."
+    environment: "All environments."
+    severity: medium
+    status: open
+    catatan: >-
+      Missing feature, not a regression. Unsupported formats (.pptx, .zip) keep downloading.
+    fix: >-
+      .pdf, .docx, .xlsx/.xls/.csv/.ods and text documents open a DocumentDialog via
+      `ctx.ui.dialog`, with a download icon beside the name. The daemon serves the sender-chosen
+      MIME, so PDF is fetched as bytes and wrapped in a Blob typed application/pdf (an HTML file
+      disguised as .pdf cannot run script). `docPreviewKind()` has a unit test. Build clean; not
+      tested in a browser with real documents.

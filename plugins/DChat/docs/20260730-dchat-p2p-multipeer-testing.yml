@@ -1,264 +1,215 @@
-# Temuan bug — uji manual DChat lintas-peer, 2026-07-30.
-# Environment: DLabsOS host (server.test:5758), 2 peer Docker Desktop lokal
-# (localhost:15758/15759), 4 peer VPS kemenpora-dev (72.62.122.22:15758-15761).
-# Konvensi skema: lihat README.md di folder ini.
-# Catatan: 2026-07-31 sesi verifikasi-live (build 0efbf10 di homelab) — 6 fix yang tadinya
-# needs-triage diverifikasi via browser. Entry fixed DIPERTAHANKAN di sini (bukan dihapus)
-# dengan blok `fix:` + `verifikasi:` supaya jejak verifikasi tak hilang. Status baru `partial`
-# = fix ada & sebagian terverifikasi, tapi ada sub-kasus/efek yang belum tertutup (lihat entry).
+# Bug findings: manual cross-peer DChat test, 2026-07-30.
+# Env: DLabsOS host (server.test:5758), 2 local Docker Desktop peers (localhost:15758/15759),
+# 4 kemenpora-dev VPS peers (72.62.122.22:15758-15761). Schema: see README.md in this folder.
+# 2026-07-31 live verification (build 0efbf10 on homelab) verified 6 fixes in a browser. Fixed
+# entries are kept with `fix:` + `verifikasi:`. Status `partial` = fix partly verified, a sub-case
+# remains open.
 
 bugs:
   - id: receiver-offline-first-message-no-catchup-surface
-    judul: "Pesan pertama dari pengirim baru yang tiba saat app tertutup tak surface sampai ada pesan live berikutnya"
+    judul: "First message from a new sender arriving while the app is closed does not surface until a later live message"
     deskripsi: >-
-      Pelengkap 'case B' dari [receiver-applymsg-no-markknown-surface-gap]. Saat DChat penerima
-      TERTUTUP, pesan 1:1 masuk di-fold ke doc lokal oleh listener server-side (p2p:listen), bukan
-      lewat onMailboxMsg frontend. Saat app dibuka: init()→joinAllKnown() hanya join topic di convList
-      (kontak known + grup). Topic 1:1 dgn pengirim baru (belum known) tak pernah di-join → crdtHistory
-      tak dimuat → percakapan tak surface. Pesan baru tersimpan aman di daemon tapi tak terlihat di UI
-      sampai pengirim mengirim pesan LAGI ketika app penerima terbuka (memicu ensureInboundSurfaced).
+      While the receiver's DChat is closed, an incoming 1:1 is folded into the local doc by the
+      server-side listener (p2p:listen). On open, init()->joinAllKnown() joins only topics in
+      convList (known contacts + groups), so the topic of an unknown sender is never joined,
+      crdtHistory is not loaded, and the conversation stays invisible until the sender sends another
+      message while the app is open (ensureInboundSurfaced). Complement of case B of
+      [receiver-applymsg-no-markknown-surface-gap].
     langkah_reproduksi:
-      - "Peer B tutup DChat (atau app baru boot). Peer A (belum known di B) kirim 1 pesan ke B."
-      - "Buka DChat B → reload → sidebar tetap kosong; mailbox_seen.json B & docs/*.automerge B berisi pesan A."
-      - "A kirim pesan KEDUA saat B terbuka → percakapan A langsung surface + KEDUA pesan muncul."
-    environment: "Terkonfirmasi 2026-07-31 (sesi lanjut): VPS-c & VPS-b masing2 tak surface pesan/undangan homelab saat reload; baru muncul setelah homelab kirim pesan berikutnya."
+      - "B closes DChat; A (unknown to B) sends 1 message."
+      - "Open DChat B, reload: sidebar empty; B's mailbox_seen.json & docs/*.automerge contain the message."
+      - "A sends a second message while B is open: conversation surfaces with BOTH messages."
+    environment: "Confirmed 2026-07-31: VPS-c & VPS-b did not surface homelab's message/invite on reload."
     severity: medium
     status: fixed
     fix: >-
-      Diimplementasi di commit 0efbf10 (opsi (a), review Opus 2×): kernel GET /docs (doc.rs::list_docs)
-      enumerasi topic ber-entri (buta-domain, tak dekripsi value) + FE surfaceOfflineDocs() di init()
-      (chat.svelte.js) → ensureInboundSurfaced utk tiap topic 1:1 belum-known. Guard positif topic ===
-      topicFor(myId,author) mencegah hantu grup.
+      Commit 0efbf10 (Opus review 2x): kernel GET /docs (`doc.rs::list_docs`) enumerates topics with
+      entries (domain-blind, no decryption) + FE `surfaceOfflineDocs()` in init() (chat.svelte.js) ->
+      ensureInboundSurfaced per unknown 1:1 topic. Guard `topic === topicFor(myId,author)` prevents
+      group ghosts.
     verifikasi: >-
-      2026-07-31 VERIFIKASI-LIVE homelab (build baru): A kirim pesan pertama ke B saat DChat B TERTUTUP
-      → GET /docs peer-B menampilkan topic ber-entri (fold server-side saat tutup TERBUKTI) → buka DChat
-      B → percakapan A AUTO-surface di sidebar + thread ter-dekripsi penuh. GET /docs kernel HTTP 200.
-      Anti-hantu grup aman.
+      2026-07-31 homelab: A messages B while B's DChat is closed -> B's GET /docs shows the topic
+      (server-side fold proven) -> open DChat B -> conversation auto-surfaces, fully decrypted. GET
+      /docs HTTP 200. Group anti-ghost safe.
 
   - id: group-late-join-history-undecryptable
-    judul: "Anggota yang join grup belakangan tak bisa dekripsi pesan grup SEBELUM ia join (bubble kosong)"
+    judul: "A member who joins a group late cannot decrypt group messages sent BEFORE joining (empty bubble)"
     deskripsi: >-
-      Saat peer menerima undangan & 'Gabung' grup, ia mendapat keyHex grup, tapi pesan grup yang
-      dikirim SEBELUM ia mendaftarkan kunci itu ikut ter-catch-up via gossip snapshot dalam bentuk
-      TERENKRIPSI dan tak bisa didekripsi → bubble tampil hanya sender+timestamp, teks KOSONG. Pesan
-      pasca-join terdekripsi normal. Sudah diakui di komentar kode (chat.svelte.js ~L790: 'terdekripsi
-      (tampil sbg marker). Butuh keyring kernel + histori kunci FE (re-register semua saat open) —
-      follow-up terpisah. Lihat 30-doc-fabric.md §Grup').
+      After 'Gabung' the peer gets the group's keyHex, but messages sent before it registered the key
+      arrive via gossip snapshot encrypted and cannot be decrypted: bubble shows sender+timestamp,
+      empty text. Post-join messages decrypt. Acknowledged in a code comment (chat.svelte.js ~L790,
+      see 30-doc-fabric.md §Grup).
     langkah_reproduksi:
-      - "Buat grup A+B+C dari A, kirim beberapa pesan grup sebelum C join."
-      - "C 'Gabung' → thread grup menampilkan pesan pra-join dgn sender+waktu tapi teks kosong; pesan pasca-join normal."
-    environment: "Terkonfirmasi 2026-07-31 (sesi lanjut): VPS-b join grup 'Grup Uji Multi Server' belakangan → 2 pesan pra-join (homelab 21.34, VPS-c 21.35) tampil kosong; pesan pasca-join terbaca semua peer."
+      - "Create group A+B+C from A, send several messages before C joins."
+      - "C clicks 'Gabung': pre-join messages show empty text; post-join normal."
+    environment: "Confirmed 2026-07-31: VPS-b joined 'Grup Uji Multi Server' late; 2 pre-join messages empty."
     severity: low
     status: partial
     fix: >-
-      Commit 0efbf10 (review Opus): repair ter-gate saat open() — refetch+dekripsi-ulang dari store
-      ciphertext bila ada pesan non-self ber-teks kosong (menutup RACE join<->setDocKey). Anti-flicker.
-      Ini menutup sub-kasus 'punya key tapi bubble kosong karena race', BUKAN limitasi fundamental
-      (pesan dikirim sebelum joiner PUNYA key — itu tetap tak terdekripsi, by design).
+      Commit 0efbf10: repair gated at open(): refetch + re-decrypt from the ciphertext store when a
+      non-self message has empty text (closes the join<->setDocKey RACE, anti-flicker). Does NOT close
+      the fundamental limit: messages sent before the joiner has the key stay undecryptable, by design.
     verifikasi: >-
-      2026-07-31 homelab: grup A+B dibuat (B diundang, dapat keyHex), 2 pesan grup dikirim, LALU B
-      'Gabung' (late-join) → buka grup → KEDUA pesan pra-join tampil TER-DEKRIPSI PENUH (bukan bubble
-      kosong). Sub-kasus race tertutup. Limitasi fundamental (invite SESUDAH pesan) tak diuji, tetap
-      terdokumentasi.
+      2026-07-31 homelab: group A+B, 2 messages, THEN B 'Gabung' -> both pre-join messages fully
+      decrypted. Race closed; invite-after-messages limit not tested.
 
   - id: read-receipt-not-cumulative-for-late-surfaced-message
-    judul: "Pesan yang surface-telat tetap 'sent' (✓) walau pesan sesudahnya sudah 'read' (✓✓)"
+    judul: "A late-surfaced message stays 'sent' (check) even though a later message is already 'read' (double check)"
     deskripsi: >-
-      Saat penerima membuka thread yang baru ter-surface (via ensureInboundSurfaced), read receipt
-      dikirim utk pesan TERBARU per penulis, dan onRead (chat.svelte.js) mestinya kumulatif (semua
-      m.server_ts <= ts → read). Namun teramati pesan yang tiba lebih dulu (pra-surface) tetap
-      berstatus 'sent' (✓ tunggal) di pengirim, sedangkan pesan sesudahnya 'read' (✓✓). Kosmetik:
-      status baca pesan lama tak retroaktif walau jelas sudah terbaca di thread yang sama.
+      Opening a just-surfaced thread sends the read receipt for the latest message per author, and
+      `onRead` (chat.svelte.js) should be cumulative (server_ts <= ts -> read). The earlier
+      pre-surface message stayed 'sent' on the sender while the later one was 'read'. Cosmetic.
     langkah_reproduksi:
-      - "Pengirim kirim pesan#1 saat penerima app tertutup (tak surface). Lalu pesan#2 saat penerima terbuka → surface."
-      - "Penerima buka thread → di pengirim: pesan#2 jadi ✓✓ (read) tapi pesan#1 tetap ✓ (sent)."
-    environment: "Terkonfirmasi 2026-07-31 (sesi lanjut) homelab→VPS-c: 'halo VPS-c…' 21.16 tetap ✓ sedang 'pesan kedua…' 21.27 jadi ✓✓."
+      - "Sender sends #1 while receiver's app is closed, then #2 while it is open."
+      - "Receiver opens the thread: #2 double-check, #1 single-check on the sender."
+    environment: "Confirmed 2026-07-31 homelab->VPS-c: 'halo VPS-c…' 21.16 single vs 'pesan kedua…' 21.27 double."
     severity: low
     status: fixed
     fix: >-
-      Commit 0efbf10 (review Opus): fallback m.server_ts ?? m.sent_at di onRead/advanceStatus
-      (chat.svelte.js), di-gate rank>='sent' (broadcastReady) agar pesan same-ms 'sending' tak
-      ter-mark dini. Pesan optimistik yg echo doc-nya belum rekonsiliasi (mis. dikirim ke penerima
-      offline) kini ikut kena receipt kumulatif.
+      Commit 0efbf10: fallback `m.server_ts ?? m.sent_at` in onRead/advanceStatus, gated rank>='sent'
+      (broadcastReady) so same-ms 'sending' messages are not marked early; optimistic messages whose
+      doc echo has not reconciled also get the cumulative receipt.
     verifikasi: >-
-      2026-07-31 homelab: pesan A yang surface-telat (via case-B) → setelah B baca (window visible),
-      A naik ke ✓✓ (bukan tertinggal di ✓). Gerbang-fokus terbukti benar (saat B hidden receipt TIDAK
-      dikirim, A tetap ✓ — fitur, bukan bug).
+      2026-07-31 homelab: after B reads (window visible) A's late-surfaced message goes to
+      double-check. Focus gate correct: while B is hidden no receipt is sent (feature).
 
   - id: host-relay-blocked-by-fortiguard-dns
-    judul: "Relay iroh host diblokir FortiGuard (DNS) → CaUsedAsEndEntity, P2P non-LAN tak andal"
+    judul: "Host iroh relay blocked by FortiGuard (DNS) -> CaUsedAsEndEntity, non-LAN P2P unreliable"
     deskripsi: >-
-      Daemon p2p host (:5758) gagal konek ke SEMUA relay n0 (euc1/aps1/usw1/use1.relay.n0.iroh.link)
-      dan pkarr (dns.iroh.link) dengan error TLS 'invalid peer certificate: CaUsedAsEndEntity'.
-      Akar (dari inspeksi cert langsung): jaringan host ber-FortiGuard (Fortinet SDNS). Domain relay
-      iroh diblok di lapisan DNS → euc1-1.relay.n0.iroh.link resolve ke 208.91.112.55 (IP block-page
-      Fortinet) yang menyodorkan cert 'O=Fortinet, CN=Fortiguard SDNS Blocked Page' dengan CA:TRUE;
-      rustls menolak cert CA yang dipakai sebagai leaf → CaUsedAsEndEntity. BUKAN bug kode/iroh
-      (iroh 1.0.3, rustls 0.23.42) dan bukan dari perubahan DChat mana pun.
+      Host p2p daemon (:5758) fails to reach ALL n0 relays (euc1/aps1/usw1/use1.relay.n0.iroh.link)
+      and pkarr (dns.iroh.link) with TLS 'invalid peer certificate: CaUsedAsEndEntity'. The network
+      is behind FortiGuard (Fortinet SDNS): euc1-1.relay.n0.iroh.link resolves to 208.91.112.55
+      (block page) presenting 'O=Fortinet, CN=Fortiguard SDNS Blocked Page' with CA:TRUE, which
+      rustls rejects as a leaf. Not a code/iroh bug (iroh 1.0.3, rustls 0.23.42) nor from DChat.
     langkah_reproduksi:
-      - "Di host, tail storage/logs/launchd-daemon-p2p.log → streak WARN relay-actor CaUsedAsEndEntity"
-      - "openssl s_client -connect euc1-1.relay.n0.iroh.link:443 → subject/issuer O=Fortinet CN=Fortiguard SDNS Blocked Page, basicConstraints CA:TRUE"
-      - "host euc1-1.relay.n0.iroh.link → 208.91.112.55 (block-page Fortinet), sedangkan dari VPS kemenpora-dev → 2a01:4f8:... (relay asli)"
-    environment: "Host server.test (:5758) di jaringan ber-FortiGuard. Pertama muncul 2026-07-30 06:14; intermittent (sempat lolos ke relay asli 2026-07-31 15:03). VPS kemenpora-dev TIDAK terdampak."
+      - "tail storage/logs/launchd-daemon-p2p.log: WARN relay-actor CaUsedAsEndEntity"
+      - "openssl s_client -connect euc1-1.relay.n0.iroh.link:443: O=Fortinet CN=Fortiguard SDNS Blocked Page, CA:TRUE"
+      - "host euc1-1.relay.n0.iroh.link: 208.91.112.55 on host; real relay (2a01:4f8:...) from the VPS"
+    environment: "Host server.test (:5758) on a FortiGuard network. First seen 2026-07-30 06:14; intermittent (real relay 2026-07-31 15:03). kemenpora-dev VPS not affected."
     severity: high
     status: user-action
     dampak: >-
-      Saat relay diblok, host tak bisa menjangkau peer non-LAN → contact-sync tick TIMEOUT →
-      enc_pubkey/nickname peer tak pernah ke-fetch → send_mailbox (daemons/p2p/src/mailbox.rs:459
-      wajib enc_pubkey penerima) gagal → pesan 1:1 STUCK 'queued' + nickname tak resolve. Keepalive
-      pin (PING_ALPN) kadang tetap 'terhubung' via jalur yang lolos → status UI 'Auto-connect ·
-      terhubung' menyesatkan (connect ≠ bisa kirim). Ini yang bikin uji delivery host↔local-a
-      2026-07-31 tampak queued walau diagnosis /1 (binary usang) sudah benar & sudah di-deploy.
+      Host cannot reach non-LAN peers -> contact-sync tick TIMEOUT -> peer enc_pubkey/nickname never
+      fetched -> `send_mailbox` (`daemons/p2p/src/mailbox.rs:459`, needs receiver enc_pubkey) fails ->
+      1:1 STUCK 'queued', nickname unresolved. Pin keepalive (PING_ALPN) can stay 'connected', so
+      "Auto-connect · terhubung" misleads (connect != can send).
     catatan: >-
-      Fix durabel (infra, keputusan user — belum dieksekusi): (1) self-host relay iroh + set
-      storage/daemons/p2p/config.json 'relay_url' ke situ (pola sama seperti presence self-host di
-      dietnyaman.co.id) — paling robust, lepas dari FortiGuard; (2) whitelist *.iroh.link (relay+pkarr)
-      di kebijakan FortiGuard; (3) DNS resolver alternatif tak terfilter di host. Verifikasi delivery
-      /1 yang bersih dilakukan di VPS kemenpora-dev (bebas FortiGuard), bukan di host.
+      Durable fix (infra, user decision, not executed): (1) self-host an iroh relay + set
+      `relay_url` in `storage/daemons/p2p/config.json` (like the self-hosted presence at
+      dietnyaman.co.id), most robust; (2) whitelist *.iroh.link in FortiGuard; (3) unfiltered DNS
+      resolver on the host. Clean delivery checks run on the VPS, not the host.
 
   - id: compose-dialog-stale-contacts
-    judul: "Dialog kontak (tombol pesan baru) menampilkan daftar kontak basi"
+    judul: "Contact dialog (new message button) shows a stale contact list"
     deskripsi: >-
-      openComposeDialog() (plugins/DChat/frontend/store/view.svelte.js:379-381) tidak
-      memanggil chat.refreshContacts() saat dialog dibuka. ComposeDialog.svelte merender
-      chat.contacts — snapshot in-memory yang cuma di-update saat plugin init() atau saat
-      event SSE 'contacts' dari daemon tiba (chat.svelte.js:902). Kalau event itu sempat
-      kelewat (SSE reconnect, tab background, dst) sejak plugin di-mount, dialog menampilkan
-      kondisi ContactStore yang tidak terkini — user melihat kontak "tidak lengkap" padahal
-      di daemon (GET /contacts) datanya sudah ada.
+      `openComposeDialog()` (`plugins/DChat/frontend/store/view.svelte.js:379-381`) does not call
+      `chat.refreshContacts()`. ComposeDialog renders `chat.contacts`, a snapshot updated only on
+      init() or the daemon SSE 'contacts' event (chat.svelte.js:902); after a missed event (SSE
+      reconnect, background tab) it is outdated though GET /contacts has the data.
     langkah_reproduksi:
-      - "Buka DChat, biarkan window/tab idle cukup lama atau alami reconnect SSE"
-      - "Kontak baru masuk ke ContactStore peer ini via contact-sync (mis. dari peer lain yang baru connect)"
-      - "Klik ikon pesan baru (buka ComposeDialog) tanpa reload plugin"
-      - "Kontak yang baru masuk tidak muncul di daftar, walau GET /contacts di daemon sudah punya datanya"
-    environment: "Ditemukan saat uji manual 7 environment DChat sekaligus (host server.test + 2 peer Docker lokal + 4 peer VPS kemenpora-dev)"
+      - "Leave DChat idle or force an SSE reconnect."
+      - "A new contact enters ContactStore via contact-sync."
+      - "Open ComposeDialog without reloading: the contact is missing."
+    environment: "Manual test of 7 environments (host + 2 local Docker + 4 VPS)."
     severity: medium
     status: fixed
-    fix: "Commit 0efbf10 (review Opus): chat.refreshContacts() dipanggil di openComposeDialog() (view.svelte.js) sebelum dialog dirender — fetch fresh, tak mengandalkan snapshot SSE."
-    verifikasi: "2026-07-31 homelab: buka ComposeDialog di peer-A → langsung menampilkan direktori terkini (peer-B/C yg baru ter-sync + entri lain) tanpa reload plugin."
+    fix: "Commit 0efbf10: `chat.refreshContacts()` called in openComposeDialog() before render."
+    verifikasi: "2026-07-31 homelab: ComposeDialog on peer-A immediately shows the current directory without reload."
 
   - id: directory-no-liveness-pruning-dead-peers-linger
-    judul: "Direktori kontak menumpuk 'ghost' — endpoint_id mati tak pernah dipangkas sampai expiry 30 hari"
+    judul: "Contact directory accumulates 'ghosts': dead endpoint_ids are never pruned until the 30-day expiry"
     deskripsi: >-
-      Directory kontak (CRDT Automerge) tidak punya liveness/tombstone pruning: entri kontak
-      hanya kedaluwarsa lewat CONTACT_FRESH_MS (30 hari). Endpoint_id yang mati (peer di-reset,
-      volume di-wipe, id lama tak pernah muncul lagi di presence) tetap tersimpan di ContactStore
-      dan — justru karena konvergensi digest-first + anti-entropy yang baru — sekarang MERATA
-      tersebar ke semua peer. Presence pool bersama (dietnyaman.co.id:8084) yang long-lived lintas
-      sesi test memperparah: id lama masih diiklankan sebagai candidate lalu ikut ter-merge.
-      Akibatnya dialog "Obrolan baru" & sidebar menampilkan campuran peer hidup + puluhan ghost.
+      The contact directory (Automerge CRDT) has no liveness pruning; entries expire only via
+      `CONTACT_FRESH_MS` (30 days). Dead endpoint_ids stay in ContactStore and, via digest-first
+      convergence + anti-entropy, spread to all peers; the long-lived shared presence pool
+      (dietnyaman.co.id:8084) keeps advertising old ids. "Obrolan baru" and the sidebar show live
+      peers plus dozens of ghosts.
     langkah_reproduksi:
-      - "Fresh reset semua volume (down -v), onboarding ulang → id baru untuk tiap peer"
-      - "Tunggu konvergensi (~90s), buka DChat compose dialog di salah satu peer"
-      - "Dialog menampilkan 7 peer fresh + ~22 ghost (id sesi lampau: 1a/1b/2a-2d, Peer-A/B, angka self-seed lama)"
-      - "GET /crdt/contacts (atau /contacts) mengonfirmasi daemon memang menyimpan ~29 entri, termasuk id mati"
-    environment: "Ditemukan saat konfirmasi ulang pasca fresh-reset 7 environment (host + 2 Docker lokal + 4 VPS kemenpora-dev), 2026-07-31"
+      - "Reset all volumes (down -v), re-onboard: new id per peer."
+      - "Wait ~90 s for convergence, open the compose dialog."
+      - "7 fresh peers + ~22 ghosts (1a/1b/2a-2d, Peer-A/B, old self-seed numbers); GET /crdt/contacts has ~29 entries."
+    environment: "Fresh reset of 7 environments, 2026-07-31."
     severity: medium
     status: fixed
     fix: >-
-      DUA babak. (1) Commit 0efbf10 (review Opus): filter read-time di list_contacts memakai
-      `updated_at > CONTACT_FRESH_MS` (30 hari) — TERBUKTI TIDAK EFEKTIF, lihat verifikasi
-      2026-07-31 di bawah. Akarnya: `updated_at` = waktu perubahan KONTEN (nickname/enc_pubkey),
-      BUKAN last-seen, jadi ghost sesi minggu ini selalu 'segar'. (2) 2026-08-15: kernel diberi
-      notion liveness yang sebenarnya — store lokal non-CRDT baru `daemons/p2p/src/liveness.rs`
-      (`liveness.json`, pola pins/trust/local_names) mencatat first_seen/last_ok/last_probe/
-      fail_streak dari bukti nyata (contact-sync outbound sukses, `conn.remote_id()` INBOUND di
-      contact-sync/mailbox/signal/blob, pong keepalive pin, probe hantu 5-menitan, presence_up,
-      announce mDNS, plus probe pass round-robin baru di spawn_maintenance). Klausa `updated_at`
-      DIHAPUS dari predikat visibilitas (bukan di-OR — di-OR = bug-nya utuh). Predikat baru:
-      sembunyikan hanya kalau lewat grace DAN tak ada bukti hidup segar DAN fail_streak >= ambang
-      (bukti MATI positif, supaya direktori besar yang belum sempat diprobe tidak disembunyikan
-      massal). `search_contacts` kini memakai predikat yang SAMA (0efbf10 melewatkannya).
-      Ambang lewat env (P2P_LIVENESS_TTL_MS/GRACE_MS/FAIL_STREAK/HIDE) — BUKAN config.json, yang
-      ditulis-ulang `P2pService::writeDaemonConfig()`. Tetap non-destruktif & reversibel.
+      Round 1 (0efbf10): read-time filter in list_contacts on `updated_at > CONTACT_FRESH_MS`:
+      proven NOT effective, since `updated_at` is the time of content change, not last-seen, and the
+      presence pool refreshes ghosts.
+      Round 2 (2026-08-15): new local non-CRDT store `daemons/p2p/src/liveness.rs` (`liveness.json`,
+      like pins/trust/local_names) records first_seen/last_ok/last_probe/fail_streak from real
+      evidence (successful outbound contact-sync, INBOUND `conn.remote_id()` on
+      contact-sync/mailbox/signal/blob, pin keepalive pong, 5-minute ghost probe, presence_up, mDNS
+      announce, round-robin probe in spawn_maintenance). The `updated_at` clause was REMOVED (OR-ing
+      keeps the bug). Predicate: hide only if past grace AND no fresh liveness AND fail_streak >=
+      threshold (positive evidence of death). `search_contacts` uses the same predicate. Thresholds
+      via env `P2P_LIVENESS_TTL_MS/GRACE_MS/FAIL_STREAK/HIDE`, not config.json (rewritten by
+      `P2pService::writeDaemonConfig()`). Non-destructive and reversible.
     verifikasi: >-
-      2026-07-31 homelab (babak 1): EFEK TAK TERBUKTI POSITIF — /crdt/contacts=32 termasuk ghost
-      sesi lama (1a/1b/2a-2d/174743/293917/Peer-A/B/test-live-nickname), TAPI semua di-refresh
-      presence pool → updated_at < 30h → tak tersaring. Ghost di UI compose TETAP muncul.
-      ---
-      2026-08-15 (babak 2), dua p2pd terisolasi di host macOS (runtime dir scratchpad, ambang uji
-      TTL/GRACE=60s/30s, FAIL_STREAK=2). Daemon uji ikut ter-sync direktori NYATA di LAN ini, jadi
-      populasinya ghost asli (termasuk 'Peer-A' & '293917' yang disebut temuan ini). Hasil:
-      (a) ghost hilang dari GET /crdt/contacts (52 dari 54 tampil) — kontrol negatif lolos, BUKAN
-      sembunyi-semua; (b) `?include_stale=1` menampilkannya dgn stale:true, fail_streak:2, last_ok:0
-      → non-destruktif terbukti; (c) GET /crdt/contacts/search kosong utk ghost, ada dgn
-      include_stale=1 → celah 0efbf10 tertutup; (d) REVERSIBEL: peer nyata (non-trusted, non-pin)
-      dimatikan → tersembunyi sesudah 2 probe gagal; dihidupkan lagi dgn identitas sama → dalam
-      <=30 detik fail_streak balik 0, last_ok segar, tampil lagi; (e) escape hatch pin: pin ghost →
-      tampil, unpin → hilang lagi; (f) kill switch P2P_LIVENESS_HIDE=0 → 54/54 tampil, vonis `stale`
-      TETAP terlapor (diagnostik tak ikut padam); (g) liveness.json persist lintas restart daemon.
-      Sesudahnya binary di-deploy ke daemon produksi host (default konservatif: TTL 24 jam, grace
-      6 jam, streak 3).
+      Round 1, 2026-07-31 homelab: /crdt/contacts=32 incl. old ghosts, all refreshed by the presence
+      pool (updated_at < 30h), so not filtered; ghosts still in the compose UI.
+      Round 2, 2026-08-15: two isolated p2pd on macOS (TTL/GRACE=60s/30s, FAIL_STREAK=2) syncing the
+      REAL LAN directory (real ghosts incl. 'Peer-A', '293917'). (a) ghosts gone from GET
+      /crdt/contacts (52 of 54 shown): negative control passed; (b) `?include_stale=1` shows them
+      with stale:true, fail_streak:2, last_ok:0; (c) /crdt/contacts/search empty for ghosts, present
+      with include_stale=1; (d) reversible: a stopped real peer hidden after 2 failed probes, back
+      within <=30 s of restart (fail_streak 0, last_ok fresh); (e) pin a ghost -> shown, unpin ->
+      hidden; (f) `P2P_LIVENESS_HIDE=0` -> 54/54 shown, `stale` verdict still reported; (g)
+      liveness.json persists across restarts. Binary then deployed to the host's production daemon
+      (TTL 24 h, grace 6 h, streak 3).
     catatan: >-
-      trusted/pin tetap lokal — kontak yang di-pin/di-trust TIDAK pernah dipangkas; kontak yang
-      pernah diajak chat otomatis di-pin DChat, jadi yang berisiko tersembunyi hanyalah entri
-      direktori yang murni 'ditemukan'. KONSEKUENSI YANG DISENGAJA: peer nyata yang sedang mati
-      lama & belum pernah diinteraksi juga ikut tersembunyi (terlihat di uji: kontak 'ketiga'
-      divonis mati saat daemonnya memang tak jalan) — itu justru definisi fiturnya, dan satu bukti
-      hidup mengembalikannya. Exemption `online` TIDAK teruji di harness ini (angka presence
-      turunan gossip; lihat harness-colocated-container-live-gossip-fails) — uji di VPS kemenpora-dev
-      kalau perlu dipastikan.
+      Pinned/trusted contacts are never pruned; contacts ever chatted with are auto-pinned by DChat,
+      so only purely 'discovered' entries risk hiding. A long-dead never-contacted peer is hidden too
+      (seen: 'ketiga' with its daemon stopped); one liveness proof brings it back. The `online`
+      exemption was not testable here (see harness-colocated-container-live-gossip-fails); test on
+      the VPS if needed.
 
   - id: harness-colocated-container-live-gossip-fails
-    judul: "[ENV/HARNESS] Gossip P2P LIVE antar container co-located gagal → pesan grup tak sampai (1:1 selamat via mailbox)"
+    judul: "[ENV/HARNESS] LIVE P2P gossip between co-located containers fails: group messages do not arrive (1:1 survives via mailbox)"
     deskripsi: >-
-      Ditemukan saat verifikasi F1 (2026-08-01, build 0efbf10, homelab peer a/b/c fresh). Awalnya
-      tampak seperti bug 'pesan grup senyap hilang', tapi isolasi menunjukkan ini ENVIRONMENT/HARNESS,
-      BUKAN bug produk. Fakta (ground-truth GET /docs):
-      - Grup topic 25d851: A kirim pesan grup pasca-join → A count 2→3, B TETAP 5 (tak sampai).
-        B kirim pesan grup → A TETAP 2 (tak sampai). Gossip grup LIVE MATI DUA ARAH A↔B.
-      - Yang JALAN: 1:1 A↔B dua arah (via MAILBOX store-and-forward, bukan gossip langsung) + catch-up
-        saat B join (B pull histori grup A). Jadi pesan grup A yg 'sampai' ke B tadinya lewat catch-up-
-        on-join, BUKAN gossip live.
-      Kesimpulan: transport iroh direct/relay antar dua container di SATU host docker tak terbentuk
-      untuk gossip live (NAT-hairpin: dgn PUBLIC_HOST set, peer saling advertise IP host yg sama →
-      koneksi container→host→container gagal). Mailbox lolos karena jalur proxy/relay, bukan hairpin.
+      Found in F1 verification (2026-08-01, build 0efbf10, fresh homelab peers a/b/c); the harness,
+      not a product bug. Group topic 25d851: A's post-join message -> A count 2->3, B stays 5; B's
+      message -> A stays 2: live group gossip dead both ways. Working: 1:1 A<->B (MAILBOX
+      store-and-forward) and catch-up on join (earlier group messages at B came via catch-up, not
+      gossip). iroh direct/relay between two containers on ONE docker host does not form for live
+      gossip (NAT hairpin: with PUBLIC_HOST set both advertise the host IP); the mailbox gets through
+      via the proxy/relay path.
     langkah_reproduksi:
-      - "2 peer sbg container di SATU docker host (homelab/local), PUBLIC_HOST=IP host."
-      - "Buat grup, kedua sisi kirim pesan grup pasca kedua join → cek GET /docs topic grup: count TAK konvergen (gossip live mati)."
-      - "1:1 antar keduanya TETAP jalan (mailbox) — inilah yg menyamarkan masalah jadi 'khusus grup'."
-    environment: "Homelab (docker ctx homelab, 192.168.112.105) 2 container 1 host, PUBLIC_HOST set. 2026-08-01."
+      - "2 containers on ONE docker host, PUBLIC_HOST=host IP."
+      - "Create a group, both send after joining; GET /docs of the topic does not converge."
+      - "1:1 still works (mailbox), disguising it as 'group-only'."
+    environment: "Homelab (docker ctx homelab, 192.168.112.105), 2 containers 1 host, PUBLIC_HOST set. 2026-08-01."
     severity: low
     status: wontfix
     dampak: >-
-      Membatasi VALIDITAS UJI: skenario grup/gossip-live TIDAK bisa diuji andal di harness container
-      co-located (homelab/docker-local). BUKAN dampak ke user produksi (di mesin terpisah nyata,
-      PUBLIC_HOST = IP berbeda → tak ada hairpin → gossip jalan; grup TERBUKTI jalan di VPS kemenpora-dev
-      2026-07-30). 1:1 tetap andal di mana saja (mailbox).
+      Limits test validity only: group/live-gossip scenarios cannot be tested on a co-located
+      container harness. No production impact (separate machines have different IPs; groups proven on
+      the VPS 2026-07-30). 1:1 reliable anywhere.
     verifikasi: >-
-      DIKONFIRMASI ULANG 2026-08-01 di VPS kemenpora-dev (build 0efbf10 baru): grup VPS peer-a+peer-b, A
-      kirim #1 + B (late-join) kirim #2 → GET /docs KONVERGEN (topic a1422f94 A=4 B=4), UI peer-a
-      menampilkan pesan B ter-dekripsi penuh. Jadi B→A gossip grup JALAN di VPS (Linux publik) —
-      kontras total dgn homelab (A=2 B=5 tak konvergen). Membuktikan isu = env homelab, bukan kode.
+      Re-confirmed 2026-08-01 on the VPS (0efbf10): group peer-a+peer-b, A sends #1, B (late-join)
+      sends #2 -> GET /docs converges (topic a1422f94 A=4 B=4), peer-a shows B's message decrypted.
+      Homelab: A=2 B=5.
     catatan: >-
-      Konsisten dgn memory feedback_docker-harness-network-mode-host-fails-macos & catatan 'NAT-hairpin
-      antar 2 peer 1 Docker host belum solved; uji P2P live pakai 2 mesin LAN asli / VPS'. IMPLIKASI
-      KAMPANYE: uji skenario GRUP & gossip-live (read-receipt via gossip, fanout, dsb) HARUS di VPS
-      kemenpora-dev (Linux, mesin publik) atau 2 mesin nyata — BUKAN homelab/docker-local co-located.
-      Skenario 1:1 (mailbox) tetap valid di homelab. Bukan dari 0efbf10.
+      Group & live-gossip scenarios (gossip read-receipts, fanout) MUST run on the kemenpora-dev VPS
+      or 2 real machines; 1:1 (mailbox) scenarios stay valid on homelab. Not caused by 0efbf10.
 
   - id: add-contact-self-endpoint-id-misleading-error
-    judul: "Tempel endpoint_id SENDIRI (valid 64-hex) di 'Tambah kontak' → error menyesatkan 'harus 64 karakter hex'"
+    judul: "Pasting your OWN endpoint_id (valid 64-hex) in 'Tambah kontak' gives the misleading error 'must be 64 hex characters'"
     deskripsi: >-
-      Ditemukan 2026-08-01 (VPS peer-a). Di dialog 'Tambah kontak' → field 'Endpoint ID (64 hex)',
-      menempel endpoint_id DIRI SENDIRI (terkonfirmasi via JS: input.value len=64, /^[0-9a-f]{64}$/i
-      = true) lalu klik Tambah → UI menampilkan pesan 'Endpoint ID harus 64 karakter hex.' — padahal
-      input JELAS 64 karakter hex valid. Pesan yang benar semestinya 'Itu ID kamu sendiri' (spt jalur
-      add lain). Kemungkinan: pesan validasi format basi/tak ter-refresh saat self-id disubmit, ATAU
-      cabang self-check tak memunculkan pesan sendiri di jalur manual-hex ini. Kosmetik/UX.
+      Found 2026-08-01 (VPS peer-a). Pasting your own endpoint_id (JS: len=64, /^[0-9a-f]{64}$/i true)
+      in 'Endpoint ID (64 hex)' and clicking Tambah shows 'Endpoint ID harus 64 karakter hex.'
+      instead of 'Itu ID kamu sendiri'. Cosmetic/UX.
     langkah_reproduksi:
-      - "DChat → Obrolan baru → Tambah kontak."
-      - "Tempel endpoint_id peer INI SENDIRI (64 hex) di field 'Endpoint ID', klik Tambah."
-      - "Muncul 'Endpoint ID harus 64 karakter hex.' (menyesatkan) — bukan 'Itu ID kamu sendiri'."
-    environment: "VPS kemenpora-dev peer-a (72.62.122.22:15758), build 0efbf10, 2026-08-01."
+      - "DChat -> Obrolan baru -> Tambah kontak."
+      - "Paste this peer's own endpoint_id, click Tambah."
+      - "Misleading format error appears."
+    environment: "kemenpora-dev VPS peer-a (72.62.122.22:15758), build 0efbf10."
     severity: low
     status: fixed
     fix: >-
-      Sudah tertutup TANPA disadari oleh reboot plugin v2 (commit 3c76d2d, 2026-08-01): `addContact()`
-      di `stores/view.svelte.js` punya cabang self eksplisit ('Itu ID kamu sendiri.') sesudah cek
-      format. Temuan ini berasal dari build PRA-reboot (0efbf10), jadi kodenya sudah tak ada lagi.
-      Sisa yang memang belum dikerjakan — pesan error lama tak ter-clear saat input berubah —
-      ditutup 2026-08-15: setter `newId` di view store me-reset `addError`.
+      Closed by the plugin v2 reboot (commit 3c76d2d, 2026-08-01): `addContact()` in
+      `stores/view.svelte.js` has an explicit self branch ('Itu ID kamu sendiri.') after the format
+      check. The stale error not clearing on input change was closed 2026-08-15: the `newId` setter
+      in the view store resets `addError`.
     verifikasi: >-
-      2026-08-15 pembacaan kode + `npm run build`/`npm run test:js` hijau. Uji manual di browser
-      ranah user (validasi input murni visual, tak butuh multi-peer).
+      2026-08-15 code reading + `npm run build`/`npm run test:js` green. Manual browser check is the
+      user's domain (visual validation).

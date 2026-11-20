@@ -1,159 +1,80 @@
-# Pemenuhan Pesanan Barang Fisik & Sengketa
+# Physical-Goods Fulfillment & Disputes
 
-> Bagian dari [`README.md`](README.md). Transport & state machine dipakai ulang dari
-> [`../35-order-protocol.md`](../35-order-protocol.md) — dokumen ini hanya
-> mendefinisikan yang **berbeda** untuk barang fisik.
->
-> **Terpasang di kode:** `App\Plugins\DMarketGoods\Order\*`
-> (`MarketplaceOrderService`, `ListingOrderRequest`/`ListingOrderAccepted`/
-> `Shipment`/`DeliveryConfirmation`/`DisputeNote`, `ShippingContact`/`ContactStore`/
-> `ContactRetention`), tabel `dmarket_order_contacts` + kolom
-> `dmarket_orders.counterparty_endpoint_id`/`fulfillment_json`, CLI
-> `market:order:*`.
->
-> Pesan pertama **tidak** memakai wire object bersama: `OrderRequest` bersama
-> me-resolve `offer_id` ke `VendorOffer` di katalog lisensi, jadi order marketplace
-> tak punya jalan masuk lewat sana selain memalsukan `VendorOffer`. Jalur order
-> marketplace berangkat dari `Listing`; detailnya di §7.
+Goods-specific order flow: state machine, PII, disputes, payment, wire objects. Transport and shared state machine: [`../35-order-protocol.md`](../35-order-protocol.md).
+
+**Code:** `App\Plugins\DMarketGoods\Order\*` (`MarketplaceOrderService`, `ListingOrderRequest`/`ListingOrderAccepted`/`Shipment`/`DeliveryConfirmation`/`DisputeNote`, `ShippingContact`/`ContactStore`/`ContactRetention`), table `dmarket_order_contacts` + columns `dmarket_orders.counterparty_endpoint_id`/`fulfillment_json`, CLI `market:order:*`.
 
 ## 1. State machine
 
-Vertikal lisensi berakhir saat lisensi diterbitkan. Barang fisik punya dua
-langkah lagi setelah pembayaran, dan ujungnya bukan objek yang menggerbangi
-apa pun — melainkan **bukti serah-terima**:
+Goods end in handover proof, not license issuance:
 
 ```text
 Request ──► Accepted ──► PaymentReported ──► Shipped ──┬──► Received
                                                         └──► Disputed
-       ╰──► Cancelled (dari state mana pun sebelum Shipped)
+       ╰──► Cancelled (from any state before Shipped)
 ```
 
-| State | Ditandatangani | Isi penting |
+| State | Signed by | Key content |
 |---|---|---|
-| `Request` | pembeli | listing_id + listing_version, jumlah, wilayah kirim (kasar) |
-| `Accepted` | penjual | **harga final + ongkir final**, instruksi bayar, masa berlaku penawaran |
-| `PaymentReported` | pembeli | klaim sudah bayar + referensi bukti (privat) |
-| `Shipped` | penjual | kurir + nomor resi (opsional), perkiraan tiba |
-| `Received` | pembeli | konfirmasi barang diterima |
-| `Disputed` | pembeli **atau** penjual | kode alasan; tak membatalkan apa pun |
+| `Request` | buyer | listing_id + listing_version, quantity, shipping region (coarse) |
+| `Accepted` | seller | **final price + final shipping**, payment instructions, offer validity |
+| `PaymentReported` | buyer | claim of payment + (private) proof reference |
+| `Shipped` | seller | courier + tracking number (optional), ETA |
+| `Received` | buyer | confirmation goods arrived |
+| `Disputed` | buyer **or** seller | reason code; cancels nothing |
 
-Aturan transisi:
+- An expired `Accepted` is not globally cancelled; it stops being continuable where the local clock passed (no trusted time).
+- `Received` MUST come from the buyer.
+- `Disputed` may follow `Shipped` or `Received`.
+- Transitions are idempotent on `order_id` (mailbox is at-least-once).
 
-- `Accepted` yang lewat masa berlaku tidak otomatis batal secara global — ia
-  hanya berhenti bisa dilanjutkan di sisi yang jam-nya sudah lewat. Tidak ada
-  waktu tepercaya di jaringan ini (invariant klaster).
-- `Received` WAJIB berasal dari pembeli. Penjual DILARANG bisa menyatakan
-  barangnya sudah diterima.
-- `Disputed` boleh terjadi setelah `Shipped` **maupun** setelah `Received`
-  (barang datang tapi tidak sesuai).
-- Semua transisi idempoten atas `order_id` — pesan mailbox at-least-once, pola
-  sama `OrderService` vertikal lisensi.
+## 2. What is signed at the end
 
-## 2. Yang ditandatangani di ujung
+On `Received` (or when both close a dispute) each side issues a `TradeReceipt` ([`../38-reputation-and-trust-graph.md`](../38-reputation-and-trust-graph.md)). No `IssuerEvent`, `LicenseBundle`, or entitlement.
 
-Saat `Received` (atau saat sengketa ditutup kedua pihak), masing-masing pihak
-menerbitkan `TradeReceipt` — objek reputasi, bukan objek order. Definisi &
-aturan bobotnya ada di
-[`../38-reputation-and-trust-graph.md`](../38-reputation-and-trust-graph.md).
+## 3. PII — the most sensitive part
 
-**Tidak ada** `IssuerEvent`, tidak ada `LicenseBundle`, tidak ada entitlement.
-Kode yang menganggap semua order berakhir di penerbitan lisensi (hari ini:
-`OrderService::approve()`) harus dipecah per vertikal sebelum jalur ini dibangun.
+- Address, recipient name, phone go only via encrypted mailbox, only after `Accepted`, never into a feed ([`05-cross-vertical-invariants.md`](../05-cross-vertical-invariants.md)). Tracking number is soft PII: same.
+- Public order objects carry only hashes.
+- Sellers MUST NOT republish addresses; UI MUST NOT offer a way (no "share order details" button).
+- The address lives only in `dmarket_order_contacts`; only `contact_hash` circulates in signed objects.
+- Sending is an explicit buyer action (`market:order:contact`), not automatic on `Accepted` (else the seller triggers disclosure and the buyer cannot back out after seeing the final price). Contact arriving before `Accepted` is not stored.
+- Retention: while the order runs + dispute window; purge deletes content and keeps the hash.
 
-## 3. PII — bagian paling sensitif vertikal ini
+## 4. Disputes: recorded, not ruled
 
-Barang fisik butuh **alamat**. Ini data pribadi paling berbahaya yang pernah
-masuk sistem ini, jadi aturannya keras:
+The system holds no funds, cancels nothing, and rules on nothing. It:
 
-- Alamat, nama penerima, dan nomor telepon dikirim **hanya** lewat mailbox
-  terenkripsi ke lawan transaksi, **hanya** setelah `Accepted`, dan **tidak
-  pernah** masuk feed/broadcast apa pun. Ini perluasan langsung invariant
-  privasi pembayaran yang sudah terbukti di vertikal lisensi (§6
-  [`05-invariants-lintas-vertikal.md`](../05-invariants-lintas-vertikal.md)).
-- Nomor resi juga PII lunak (bisa dipakai melacak) — perlakuan sama.
-- Objek order publik (kalau ada) hanya boleh memuat commitment/hash, tak pernah
-  isi alamat.
-- Penjual DILARANG mem-publish ulang alamat pembeli dalam bentuk apa pun. Sistem
-  tak bisa mencegahnya secara teknis, tapi UI DILARANG menyediakan jalannya
-  (tak ada tombol "bagikan detail pesanan").
-- Retensi: alamat disimpan lokal selama pesanan berjalan + masa sengketa wajar,
-  lalu ditawarkan untuk dihapus. Jangan simpan selamanya "untuk riwayat".
+1. Either party issues a signed `Disputed` with a reason code (`tidak-sampai`, `tidak-sesuai`, `rusak`, `lainnya`).
+2. The counterparty may issue a signed response.
+3. If both agree it is settled, each issues a `TradeReceipt` with the agreed `outcome`.
+4. If they disagree, the dispute stays open forever, itself a reputation signal.
 
-Alamat hidup **hanya** di tabel `dmarket_order_contacts`,
-tak pernah di objek bertanda tangan mana pun; yang beredar cuma `contact_hash`.
-Pengirimannya adalah **aksi eksplisit pembeli** (`market:order:contact`), bukan
-otomatis saat `Accepted` tiba — kalau otomatis, pengungkapan data pribadi jadi
-dipicu aksi PENJUAL, dan pembeli tak sempat mundur setelah melihat harga finalnya.
-Kontak yang datang sebelum `Accepted` tak disimpan sama sekali. Purge menghapus
-isinya dan menyisakan hash, jadi sengketa lama tetap bisa dibuktikan tanpa alamat
-siapa pun masih tersimpan.
+UI MUST explain this before the buyer pays ([`../02-ecosystem-concept.md`](../02-ecosystem-concept.md) §4).
 
-## 4. Sengketa: dicatat, bukan diputus
+## 5. Payment
 
-Sistem **tidak** menahan dana (tak ada dana yang lewat), **tidak** membatalkan,
-dan **tidak** memutus siapa yang benar. Yang bisa dilakukan:
+100% manual, outside the system; instructions go via mailbox. UI MUST state that the party paying first bears full risk; reputation raises the cost of fraud, it does not remove it.
 
-1. Salah satu pihak menerbitkan `Disputed` bertanda tangan dengan kode alasan
-   (`tidak-sampai`, `tidak-sesuai`, `rusak`, `lainnya`).
-2. Lawan transaksi boleh menerbitkan tanggapan bertanda tangan.
-3. Kalau keduanya sepakat selesai, masing-masing menerbitkan `TradeReceipt`
-   dengan `outcome` yang disepakati.
-4. Kalau tidak sepakat, sengketa **tetap terbuka selamanya** — dan itu sendiri
-   adalah sinyal reputasi. Tak ada tombol "menangkan saya".
+## 6. Fixed limits
 
-UI WAJIB menjelaskan ini sebelum pembeli membayar, bukan setelah bermasalah.
-DLabs tidak menengahi ([`../02-ecosystem-concept.md`](../02-ecosystem-concept.md) §4).
+- `Shipped` without tracking is allowed (`Shipment.carrier`/`tracking_ref` optional); requiring them excludes self-delivery and COD.
+- Seller unilateral cancel after `PaymentReported` = `Disputed`; no `RefundClaimed` status (it would imply the system handles refunds).
+- PII retention = 90 days from the terminal state (`ContactRetention::WINDOW_SECS`); purge is manual (`market:order:purge-contact`), since deletion should be deliberate.
 
-## 5. Pembayaran
+## 7. Wire objects
 
-Sama seperti vertikal lisensi: **100% manual di luar sistem**, instruksi bayar
-dikirim privat lewat mailbox, tak pernah masuk broadcast. Tak ada gateway, tak
-ada escrow, tak ada penahanan dana.
+Own wire objects: the shared `OrderRequest` resolves `offer_id` to a license `VendorOffer` and carries license-only fields (`offer_hash`, `requested_kind`, `requested_term_days`, `accepted_terms_hash`, `signer_endpoint_binding_hash`); reusing it would sign meaningless fields. The goods path starts from `Listing`.
 
-Risiko yang tak bisa dihilangkan dan WAJIB dinyatakan di UI: **pihak yang
-membayar lebih dulu menanggung risiko penuh.** Reputasi menaikkan biaya
-penipuan, tidak menghapusnya.
-
-## 6. Batas yang sudah diputuskan
-
-- **Boleh `Shipped` tanpa resi.** `Shipment.carrier`/`tracking_ref` opsional.
-  Mewajibkan resi akan mengecualikan antar-sendiri dan COD, justru transaksi
-  lingkaran-kenal yang paling cocok untuk marketplace ini.
-- **Pembatalan sepihak penjual setelah `PaymentReported` = `Disputed`**, tanpa
-  status `RefundClaimed` baru. Status tambahan hanya akan menyiratkan sistem
-  mengurus pengembalian dana — padahal tak ada dana yang lewat sini dan tak ada
-  yang bisa dipaksa mengembalikannya.
-- **Masa retensi PII = 90 hari** sejak pesanan mencapai ujungnya
-  (`ContactRetention::WINDOW_SECS`). Cukup panjang untuk sengketa yang muncul
-  belakangan, cukup pendek untuk bukan arsip. Purge **manual**
-  (`market:order:purge-contact`) — repo ini belum punya pola scheduler untuk hal
-  semacam ini, dan penghapusan data lebih baik dijalankan sadar.
-
-## 7. Bentuk yang dibangun
-
-**Wire object sendiri, bukan menumpang objek lisensi.** `OrderRequest` bersama
-membawa `offer_hash`, `requested_kind`, `requested_term_days`, `accepted_terms_hash`,
-dan `signer_endpoint_binding_hash` — lima field yang tak satu pun berarti untuk sapu.
-Menumpanginya berarti mengisi field dengan kebohongan sopan, dan kebohongan itu ikut
-ditandatangani. Karena itu:
-
-| Objek | Penerbit | Catatan |
+| Object | Issuer | Notes |
 |---|---|---|
-| `ListingOrderRequest` | pembeli | `listing_content_hash` mengunci persis versi listing yang dilihat pembeli |
-| `ListingOrderAccepted` | penjual | `item_minor` & `shipping_minor` **terpisah** — ongkir paling sering diperselisihkan, dan total gabungan membuatnya tak bisa dibuktikan |
-| `PaymentReported` | pembeli | dipakai **apa adanya** dari protokol bersama (isinya memang netral vertikal) |
-| `Shipment` | penjual | resi opsional; membawa `contact_hash`, bukan alamat |
-| `DeliveryConfirmation` | pembeli | ditegakkan lewat `OrderRecords::require(..., 'buyer')` |
-| `DisputeNote` | keduanya | `kind: open\|response`, hanya `note_hash` — teksnya lewat mailbox |
+| `ListingOrderRequest` | buyer | `listing_content_hash` pins the exact listing version the buyer saw |
+| `ListingOrderAccepted` | seller | `item_minor` & `shipping_minor` **separate** — shipping is the most disputed, and a combined total cannot be proven |
+| `PaymentReported` | buyer | used **as-is** from the shared protocol (content is vertical-neutral) |
+| `Shipment` | seller | optional tracking; carries `contact_hash`, not the address |
+| `DeliveryConfirmation` | buyer | enforced via `OrderRecords::require(..., 'buyer')` |
+| `DisputeNote` | both | `kind: open\|response`, only `note_hash` — text via mailbox |
 
-Yang **dipakai bersama** tetap bersama: `OrderMessenger` (gerbang kontak dikenal),
-`OrderRecords`, tabel `dmarket_orders`, `OrderStatus`, dan `OrderStateMachine` —
-dengan cabang `marketplace` terisi
-(`payment_reported→shipped`, `shipped→received|disputed`, `received→disputed`, dan
-`disputed` **buntu**).
+Shared: `OrderMessenger` (known-contact gate), `OrderRecords`, table `dmarket_orders`, `OrderStatus`, `OrderStateMachine` — with the `marketplace` branch filled (`payment_reported→shipped`, `shipped→received|disputed`, `received→disputed`, `disputed` is a **dead end**).
 
-Satu perbaikan di kernel bersama: `reportPayment()`/`cancel()`/
-`reject()` dulu menggali lawan transaksi dengan `OrderRequest::fromArray(request_json)`
-— diam-diam mengasumsikan semua order berbentuk objek vertikal lisensi. Sekarang ada
-kolom `dmarket_orders.counterparty_endpoint_id`
-([`../35-order-protocol.md`](../35-order-protocol.md)).
+`reportPayment()`/`cancel()`/`reject()` read the counterparty from `dmarket_orders.counterparty_endpoint_id`, not `request_json`.

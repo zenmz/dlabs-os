@@ -1,61 +1,28 @@
-# Protokol Order P2P
+# P2P Order Protocol
 
-> Bagian dari klaster [`README.md`](README.md). Katalog/offer/bootstrap ada di
-> [`32-market-catalog-and-discovery.md`](32-market-catalog-and-discovery.md).
-> Pembayaran tetap manual; protokol ini membawa order, status, dan LicenseBundle.
+Order wire objects, state machine, and flow (shared kernel + per-vertical ends). Read when touching `App\Commerce\Order\*`, the order mailbox, or approval. Payment stays manual.
 
-> **Dua batas yang menempel di protokol ini:**
-> 1. `buyer_node_pubkey`/`signature_by_buyer_node` **bukan** identitas P2P endpoint
->    literal — tak ada jalur PHP memperoleh signature dari private key node P2P
->    (key itu hanya hidup di daemon Rust, dan threat model melarang API
->    arbitrary-sign). Buyer memakai role KeyVault `buyer`
->    (`plugins/DMarketIssuance/KeyVault/`), terpisah dari identitas transport.
-> 2. `buyer_reply_address.signature_by_endpoint_key` tidak ada — ia redundan
->    terhadap `signature_by_buyer_node` yang menandatangani seluruh payload
->    `OrderRequest`. `endpoint_id` di situ murni alamat transport mailbox.
+Limits:
 
-## Generic encrypted mailbox — kontrak kernel
+1. `buyer_node_pubkey`/`signature_by_buyer_node` is not the P2P endpoint identity: the node private key lives only in the Rust daemon, which exposes no arbitrary-sign API. The buyer uses KeyVault role `buyer` (`plugins/DMarketIssuance/KeyVault/`).
+2. `buyer_reply_address.signature_by_endpoint_key` does not exist (redundant with `signature_by_buyer_node`); its `endpoint_id` is only the mailbox transport address.
 
-Order buyer→vendor tidak boleh masuk broadcast store. Relay chat v1 dibangun
-utk payload chat (`persist_message` + event chat), sehingga DMarket DILARANG
-bergantung pada plugin DChat atau menyelundupkan JSON order sebagai pesan
-chat. Kebutuhan ini **bukan lagi gap kernel** — sudah diimplementasikan
-sebagai standar kernel resmi `ctx.p2p.mailbox`, didefinisikan di
-`docs/10-planning/30-p2p-mesh-fabric.md` §8 di core
-(kontrak lengkap + alasan desain) dan
-`docs/00-reference/50-workspace/70-p2p/40-mailbox.md` di core
-(detail teknis ALPN/wire). **DWallet adalah konsumen kedua** kontrak yang sama
-(lihat `plugins/DWallet/docs/35-transaction-protocol.md`
-poin 5) — DMarket bukan satu-satunya alasan mailbox ini ada.
+## Generic encrypted mailbox (kernel contract)
+
+Orders MUST NOT enter a broadcast store, and DMarket is FORBIDDEN to depend on DChat or send order JSON as chat messages. Use `ctx.p2p.mailbox` (contract: `docs/10-planning/30-p2p-mesh-fabric.md` §8; wire/ALPN: `docs/00-reference/50-workspace/70-p2p/40-mailbox.md`). DWallet is the second consumer (`plugins/DWallet/docs/35-transaction-protocol.md`).
 
 ```text
 ctx.p2p.mailbox("dmarket").send(recipient, type, id, payload)
 ctx.p2p.mailbox("dmarket").on(handler)   // handler({type, id, payload})
 ```
 
-Sifat yang SUDAH terverifikasi (bukan lagi janji desain):
+Properties (`daemons/p2p/src/mailbox.rs`, opaque courier):
 
-- dial langsung bila recipient online, fallback store-and-forward relay
-  opaque bila offline (diuji: offline → online lagi → terkirim otomatis lewat
-  tick periodic, tanpa resend manual);
-- idempoten berdasarkan `(app,id)` — payload duplikat dari jalur direct+relay
-  di-drop diam-diam;
-- delivery receipt (event `delivered`, topic `mailbox:{app}:{id}`);
-- tidak muncul di conversation history DChat (diverifikasi tak masuk
-  `/crdt/messages`);
-- cap ukuran/TTL/kuota sama levelnya dgn relay chat (proxy relay TIDAK PERNAH
-  tahu isi `app`/`payload` — semua terenkripsi di dalam plaintext yang
-  dikirim, bukan cuma payload-nya saja).
-
-Ini extension kernel P2P (`daemons/p2p/src/mailbox.rs`), bukan endpoint HTTP
-publik — modul berdiri sendiri, tidak menyambung ke relay/store chat sama
-sekali (kernel tidak pernah tahu arti `app`/`type` DMarket vs DWallet vs
-plugin lain, murni kurir opaque).
-
-**Yang BELUM dikerjakan** (di luar scope implementasi kernel ini): sisi domain
-DMarket sendiri (skema `OrderRequest`/`Accepted`/`PaymentReported`, validasi
-bisnis order) — itu tetap menunggu Fase 0-3 lain di
-[`70-next-steps.md`](70-next-steps.md) selesai dulu.
+- direct dial when online, store-and-forward relay when offline (delivered automatically by periodic tick);
+- idempotent by `(app,id)`: direct+relay duplicates are dropped;
+- delivery receipt: event `delivered`, topic `mailbox:{app}:{id}`;
+- absent from DChat history (`/crdt/messages`);
+- size/TTL/quota caps match the chat relay; the relay never learns `app`/`payload`.
 
 ## Order state machine
 
@@ -73,7 +40,7 @@ stateDiagram-v2
     Accepted --> Expired: payment deadline
 ```
 
-`Approved` harus idempoten: satu order tidak boleh menghasilkan dua license issue.
+`Approved` MUST be idempotent: one order never yields two license issues.
 
 ## Wire objects
 
@@ -103,10 +70,7 @@ stateDiagram-v2
 }
 ```
 
-`buyer_reply_address` diperlukan karena seller signer key berbeda dari transport
-key dan seller belum tentu punya buyer di ContactStore. Seller memverifikasi
-signature endpoint sebelum mengenkripsi jawaban/LicenseBundle.
-`accepted_terms_hash` wajib sama dengan ProductDefinition/offer yang direferensikan.
+`buyer_reply_address` exists because the seller signer key differs from the transport key and the buyer may not be in ContactStore. `accepted_terms_hash` MUST equal the ProductDefinition/offer.
 
 ### `OrderAccepted`
 
@@ -148,10 +112,9 @@ signature endpoint sebelum mengenkripsi jawaban/LicenseBundle.
 }
 ```
 
-LicenseBundle dikirim sebagai message berikutnya/attachment. Bukti transfer tidak
-masuk License Forest.
+LicenseBundle is sent as the next message/attachment. Transfer proof never enters the License Forest.
 
-## Alur end-to-end
+## End-to-end flow
 
 ```mermaid
 sequenceDiagram
@@ -160,84 +123,45 @@ sequenceDiagram
     participant M as P2P Mailbox/Relay
     participant L as License Forest
 
-    B->>B: Pilih signed offer + current node pubkey
+    B->>B: Pick signed offer + current node pubkey
     B->>M: OrderRequest encrypted
     M->>V: Deliver (direct/relay)
     V->>M: OrderAccepted + payment instructions
     M->>B: Deliver
-    Note over B,V: Transfer uang manual di luar sistem
+    Note over B,V: Manual money transfer outside the system
     B->>M: PaymentReported (+ optional proof blob)
     M->>V: Deliver
-    V->>V: Verifikasi transfer manual
+    V->>V: Verify transfer manually
     V->>L: Append signed issue event
     V->>M: OrderApproved + LicenseBundle
     M->>B: Auto-import + verify
     B->>M: Delivery receipt
 ```
 
-## Data lokal operator
+## Operator local data
 
-DMarket admin/reseller menyimpan local-only order DB:
-
-- wire object + signature;
-- status state machine;
-- payment notes/proof retention;
-- approval→event mapping;
-- audit log siapa/kapannya (single-user lokal);
-- retry/delivery status.
-
-Data ini **bukan** CRDT global. Backup tetap tanggung jawab device operator.
+Admin/reseller keep a local-only order DB (wire objects + signatures, status, payment notes/proof, approval→event mapping, audit log, delivery status). Not a CRDT; backup is the operator's responsibility.
 
 ## Refund
 
-Refund otomatis keluar scope. Bila operator melakukan refund di luar sistem:
+Manual only: record a local payment note, issue `revoke` with reason `refund`, send status to the buyer. Reseller quota is not returned.
 
-1. catat local payment note;
-2. terbitkan `revoke` reason `refund`;
-3. kirim status ke buyer;
-4. kuota reseller tidak kembali.
+## Terminal state is decided by the vertical
 
-## Terminal state ditentukan vertikal
+**In code:** core `App\Commerce\Order\*` (`OrderService`, `OrderMessenger`, `OrderRecords`, per-vertical `OrderStateMachine`, `OrderVertical`); license end `App\Plugins\DMarket\Order\LicenseOrderInbox`. `dmarket_orders.vertical` (default `license`) selects the transition map; a `marketplace` order has no transition to `approved` (structural). Signing goes through `App\Commerce\SigningKey`. Counterparty is `dmarket_orders.counterparty_endpoint_id`. `fulfillment_json` holds the marketplace tail.
 
-> **Bentuknya di kode.** Protokol bersama tinggal di core `App\Commerce\Order\*`
-> (`OrderService` + `OrderMessenger` + `OrderRecords` + `OrderStateMachine`
-> per-vertikal + `OrderVertical`); ujung vertikal lisensi ada di
-> `App\Plugins\DMarket\Order\LicenseOrderInbox`. Kolom `dmarket_orders.vertical`
-> (default `license`) menentukan peta transisi, dan order `marketplace` **tak punya**
-> transisi menuju `approved` — larangan itu struktural, bukan `if` yang bisa
-> kelupaan. Kunci penandatangan diabstraksi `App\Commerce\SigningKey` supaya kernel
-> commerce tak bergantung pada paket lisensi.
->
-> Yang dipakai bersama adalah *state*-nya, bukan *objek*-nya: `OrderRequest` &
-> `OrderAccepted` membawa field khas lisensi (`offer_hash`, `requested_kind`,
-> `requested_term_days`, `accepted_terms_hash`, `signer_endpoint_binding_hash`),
-> jadi vertikal marketplace punya wire object sendiri
-> (`App\Plugins\DMarketGoods\Order\ListingOrderRequest`/`ListingOrderAccepted`).
-> Yang benar-benar bersama: `PaymentReported`, `OrderMessenger`, `OrderRecords`,
-> tabel `dmarket_orders`, dan `OrderStateMachine`.
->
-> Lawan transaksi dibaca dari kolom `dmarket_orders.counterparty_endpoint_id`, bukan
-> digali dari `request_json` — cara lama mengasumsikan setiap order berbentuk objek
-> lisensi dan pecah begitu bentuk request-nya berbeda. Kolom `fulfillment_json`
-> menampung ekor marketplace (shipment/delivery/sengketa).
+States are shared, objects are not: `OrderRequest`/`OrderAccepted` carry license-only fields (`offer_hash`, `requested_kind`, `requested_term_days`, `accepted_terms_hash`, `signer_endpoint_binding_hash`), so the marketplace uses `App\Plugins\DMarketGoods\Order\ListingOrderRequest`/`ListingOrderAccepted`. Shared: `PaymentReported`, `OrderMessenger`, `OrderRecords`, `dmarket_orders`, `OrderStateMachine`, transport, idempotency, and the first three steps (`Request → Accepted → PaymentReported`). Ends differ:
 
-Transport, wire envelope, idempotensi, dan tiga langkah pertama
-(`Request → Accepted → PaymentReported`) **dipakai bersama** dua vertikal. Yang
-berbeda adalah ujungnya:
-
-| | Vertikal lisensi | Vertikal marketplace |
+| | License vertical | Marketplace vertical |
 |---|---|---|
-| Langkah setelah bayar | `Approved` | `Shipped → Received \| Disputed` |
-| Objek yang terbit | `IssuerEvent` + `LicenseBundle` | `TradeReceipt` dua-signature |
-| Efek | Entitlement aktif, `ctx.license` terbuka | Reputasi kedua pihak terbarui |
-| Data privat tambahan | Bukti bayar | Bukti bayar **+ alamat/PII penerima** |
+| Step after payment | `Approved` | `Shipped → Received \| Disputed` |
+| Object issued | `IssuerEvent` + `LicenseBundle` | Two-signature `TradeReceipt` |
+| Effect | Entitlement active, `ctx.license` opens | Both parties' reputation updated |
+| Extra private data | Payment proof | Payment proof **+ recipient address/PII** |
 
-Aturan yang tetap mengikat setelah pemisahan: vertikal baru mendapat **service
-ujungnya sendiri**, bukan cabang `if` di dalam alur yang menerbitkan entitlement —
-kalau tidak, jalur penerbitan bisa dijalankan konteks yang tak memegang cert.
-Vertikal juga ditentukan **penerima** (`ingestIncomingRequest($payload, $vertical)`),
-tak pernah diambil dari isi pesan: kalau ikut kiriman, pengirim bisa menyatakan
-ordernya "lisensi" dan membuka jalur `approved` untuk transaksi yang bukan lisensi.
+Binding rules after the split:
 
-Detail state machine barang fisik, penanganan PII, dan sengketa:
-[`52-marketplace/10-fulfillment-and-disputes.md`](52-marketplace/10-fulfillment-and-disputes.md).
+- A new vertical gets its own end service, not an `if` branch in the entitlement-issuing flow.
+- The receiver decides the vertical (`ingestIncomingRequest($payload, $vertical)`), never message content (else a sender could open the `approved` path).
+
+Goods state machine, PII handling, disputes: [`52-marketplace/10-fulfillment-and-disputes.md`](52-marketplace/10-fulfillment-and-disputes.md). Roadmap: [`70-next-steps.md`](70-next-steps.md).

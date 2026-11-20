@@ -1,0 +1,987 @@
+# DChat P2P manual test scenarios: connectivity & lifecycle matrix.
+# EVERGREEN checklist (no date prefix): reused every manual test session, edited in place when behavior changes.
+#
+# GOAL: end users hit NO bug. Per scenario check `diharapkan` (what the user MUST see) AND `jangan_sampai`
+#   (MUST NOT happen). If `jangan_sampai` happens, record it in a dated findings file (YYYYMMDD-*.yml) linking this id.
+# USE: prepare the environment per `pra-uji.matriks-peer`; run scenarios per category. `ref_bug` links an id in
+#   20260730-dchat-p2p-multipeer-testing.yml; a `known-gap` scenario is NOT skipped: confirm the symptom is exactly
+#   as documented (not worse).
+#
+# STATUS: ok = `diharapkan` proven in the last test (clean LAN/VPS); known-gap = documented gap (see ref_bug);
+#   belum-diuji = valid but never fully run via UI (TEST PRIORITY); catatan-lingkungan = real symptom whose root is
+#   OUTSIDE the product (network policy, hardware), not work debt; user-action = only a human can prove it
+#   (sleep/wake, physical mic/camera, two machines), must carry concrete steps. lolos/partial also appear.
+#
+# Scope (single-user, localhost, macOS): no auth/anti-spam/multi-tenant; "message requests"/trusted gating are
+#   out of scope, never failing scenarios.
+# 2026-08-20 harness notes: VPS kemenpora-dev, plain p2pd images (`p2pd:lv`, network `lcdiag`; recovery harness
+#   network `rcdiag`) via SSH tunnel; browser notes: Chrome on Mac -> VPS peers via tunnel to
+#   `localhost:15758-15760` (secure context).
+
+pra-uji:
+  matriks-peer: >-
+    Full coverage needs: (1) host server.test :5758; (2) 2 local Docker peers :15758/:15759 (LAN, fast close/open);
+    (3) >=2 kemenpora-dev VPS peers 72.62.122.22:15758-15761 (cross-internet + relay, FortiGuard-free). A container
+    peer reached from another machine MUST have PUBLIC_HOST=<docker host IP> (see edge-remote-tanpa-public-host).
+    The host :5758 relay may be blocked by FortiGuard: run clean cross-internet tests on the VPS.
+  reset-bersih: >-
+    For "first message"/"not yet known" tests use a fresh identity: `down -v` the peer volume and re-onboard
+    (a recreated container changes /etc/machine-id -> new key); otherwise ghost peers fill the directory
+    (see edge-direktori-ghost-peer).
+  yang-diamati-tiap-skenario:
+    - "Sender status: clock=queued/waiting -> check=sent/ACK -> double check=read."
+    - "Receiver sidebar: conversation appears? nickname (not raw hex id)? correct preview?"
+    - "Bubble: text decrypted (group)? correct order? no duplicates?"
+    - "Header 'Auto-connect · terhubung' ONLY when it can really send."
+
+skenario:
+    - "Message status on the sender: (clock=queued/waiting) -> (check=sent/ACK) -> (double check=read)."
+    - "Receiver sidebar: does the conversation appear? nickname (not raw hex id)? correct preview?"
+    - "Bubble: text decrypted (group)? correct order? no duplicates?"
+    - "Conversation header: 'Auto-connect · terhubung' ONLY when it can really send."
+
+skenario:
+  # ─────────────────────────────────────────────────────────────────────────────
+  # A. CONNECTIVITY & IDENTITY: foundation; if this fails, every other category fails
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: identitas-siap-sebelum-aksi
+    kategori: identitas
+    judul: "myId resolves before the user can act; identity failure is VISIBLE, not silent"
+    prakondisi: "Open DChat on a peer whose daemon is reachable by the browser."
+    langkah:
+      - "Open the DChat plugin; observe the header/profile showing own nickname."
+      - "Open 'Obrolan baru' -> click one contact."
+    diharapkan:
+      - "Header/profile shows this peer's identity (own nickname)."
+      - "Clicking a contact OPENS the thread (via startDirect if not yet known), with feedback."
+    jangan_sampai:
+      - "Clicking a contact closes the dialog WITHOUT opening anything (silent no-op)."
+      - "myId silently null, so localStorage stores the key 'dchat.known.null'."
+    status: ok
+    ref_bug: [compose-dialog-new-contact-noop, remote-daemon-base-public-null-identity-noop]
+    catatan: >-
+      When the daemon is unreachable (e.g. a remote container without PUBLIC_HOST) a toast
+      'Identitas P2P belum siap' MUST appear, not silence. See edge-remote-tanpa-public-host.
+
+  - id: kontak-sinkron-muncul-di-compose
+    kategori: identitas
+    judul: "A newly synced contact appears in the 'Obrolan baru' dialog without reload"
+    prakondisi: "Two peers know each other via presence/contact-sync (LAN mDNS or presence pool)."
+    langkah:
+      - "A new peer enters this peer's directory (e.g. another peer just connected)."
+      - "Open the 'Obrolan baru' icon (ComposeDialog) WITHOUT reloading the plugin."
+    diharapkan:
+      - "The newly synced contact is also shown in the list (the dialog fetches fresh when opened)."
+    jangan_sampai:
+      - "The list shows a stale snapshot: a contact already in the daemon's GET /contacts does not appear."
+    status: ok
+    ref_bug: [compose-dialog-stale-contacts]
+    catatan: "FIXED 0efbf10 + live verification 2026-07-31 homelab: ComposeDialog shows the current directory without reload (refreshContacts() on open)."
+
+  - id: nickname-resolve-bukan-id-mentah
+    kategori: identitas
+    judul: "Sidebar/header shows the peer nickname, not the raw hex endpoint_id"
+    prakondisi: "The counterpart already has a nickname and has been contact-synced."
+    langkah:
+      - "Receive/start a conversation with a peer whose nickname is already synced."
+    diharapkan:
+      - "Sidebar & header show the nickname (e.g. '738471'), not 'fa9ef92a…' hex."
+    jangan_sampai:
+      - "A nickname that is CLEARLY already synced is still shown as a hex id (resolve failure)."
+    status: ok
+    catatan: "A hex id for a nickname never generated/synced is NORMAL (`p2p_nickname` is random by default, for privacy); only 'synced but still hex' is a bug."
+
+  - id: validasi-input-endpoint
+    kategori: identitas
+    judul: "Wrong/own endpoint_id input is rejected with a clear message"
+    prakondisi: "Open 'Obrolan baru' -> 'Tambah kontak'."
+    langkah:
+      - "Paste an id that is not 64-hex -> Tambah."
+      - "Paste your OWN endpoint_id -> Tambah."
+    diharapkan:
+      - "Invalid id -> 'Endpoint ID harus 64 karakter hex.'"
+      - "Own id -> 'Itu ID kamu sendiri.'"
+    jangan_sampai:
+      - "Silently accepting an invalid id / creating a conversation with yourself."
+    status: lolos
+    catatan: "VERIFIED 2026-08-01 VPS. Own-id case showed the invalid-hex message only on a pre-reboot build; closed 2026-08-15 (`stores/view.svelte.js` has the 'Itu ID kamu sendiri.' branch; error clears on retype)."
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # B. ONLINE: both peer daemons UP + DChat app OPEN
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: online-1to1-lan-instan
+    kategori: online
+    judul: "1:1 between same-LAN peers, both online: arrives instantly + read receipt"
+    prakondisi: "Two same-LAN peers, already known to each other, both open the thread."
+    langkah:
+      - "Peer A sends a message to Peer B."
+      - "Peer B opens/views the thread."
+    diharapkan:
+      - "Message arrives in < ~1-2 seconds on B (bubble appears)."
+      - "On A status goes single check (sent) then double check (read) as soon as B sees it."
+    jangan_sampai:
+      - "Message stuck 'queued' even though B is online on the same LAN."
+      - "Double check appears although B has not seen it."
+    status: ok
+
+  - id: online-1to1-relay-lintas-internet
+    kategori: online
+    judul: "Cross-internet 1:1 (needs relay), both online: arrives via relay"
+    prakondisi: "Two peers on different networks (e.g. 2 VPS / VPS<->homelab), relay available, known to each other."
+    langkah:
+      - "Peer A (network X) sends to Peer B (network Y)."
+    diharapkan:
+      - "Message arrives via relay; status goes single check then double check."
+      - "Header 'Auto-connect · terhubung' only when really connected."
+    jangan_sampai:
+      - "'terhubung' shown but the message stays queued (connect != can send)."
+    status: ok
+    ref_bug: [host-relay-blocked-by-fortiguard-dns]
+    catatan: "Test this on the VPS (FortiGuard-free); the host :5758 relay may be blocked."
+
+  - id: online-pesan-pertama-auto-surface
+    kategori: online
+    judul: "FIRST message from a peer the receiver does not know: auto-appears in the receiver's sidebar"
+    prakondisi: "Peer A sends to Peer B; B never chatted with A (A not in B's knownContactIds). B's app is OPEN."
+    langkah:
+      - "A sends the first message to B (B has DChat open)."
+    diharapkan:
+      - "On B: A's conversation AUTOMATICALLY appears in the sidebar + the whole thread loads (including messages that arrived earlier)."
+      - "A's nickname resolves; A is pinned."
+    jangan_sampai:
+      - "Message ACKed (single check) on A (B's mailbox_seen filled) BUT B's sidebar stays 'Belum ada percakapan' (looks like 'message lost')."
+      - "A GHOST 1:1 conversation appears for a group member (markKnown blind to group topics)."
+    status: ok
+    ref_bug: [receiver-applymsg-no-markknown-surface-gap, hapus-kontak-menyisakan-riwayat]
+    catatan: "Case A (app open on arrival); app-closed case: tutup-app-baru-belum-kenal-gap. 2026-08-06 cross-version re-test (renamed plugin -> legacy plugin): still auto-surfaces."
+
+  - id: online-read-receipt-kumulatif
+    kategori: online
+    judul: "Open thread: ALL of the sender's messages become double check (cumulative), not just the latest"
+    prakondisi: "Sender has >=2 unread messages in the thread (one of them late-surfaced)."
+    langkah:
+      - "Receiver opens a thread containing an old (pre-surface) message + a new message."
+    diharapkan:
+      - "On the sender: ALL messages with server_ts <= the one read become double check."
+    jangan_sampai:
+      - "The earlier-arriving message stays single check (sent) while the later one is double check (read)."
+    status: ok
+    ref_bug: [read-receipt-not-cumulative-for-late-surfaced-message]
+    catatan: "FIXED 0efbf10 + live verification 2026-07-31 homelab: a late-surfaced message (case-B) goes up to double check after being read (fallback server_ts ?? sent_at)."
+
+  - id: online-grup-fanout-dekripsi
+    kategori: grup
+    judul: "A group message fans out to all members who have joined + decrypts"
+    prakondisi: "Group of >=3 members, all have 'Gabung'-ed, all online."
+    langkah:
+      - "One member sends a group message."
+    diharapkan:
+      - "All other members receive it + text decrypted (not an empty bubble)."
+      - "Each sender's nickname resolves on all members."
+    jangan_sampai:
+      - "A member does not receive / empty bubble even though they joined before the message was sent."
+    status: ok
+    catatan: "LIVE 2026-08-01 VPS: A+B both directions, GET /docs converges (4/4), UI decrypted. Test on a VPS/real machines: live gossip is dead between co-located containers (see harness-colocated-container-live-gossip-fails)."
+
+  - id: online-grup-undangan-surface
+    kategori: grup
+    judul: "A group invite appears on the receiver + 'Gabung' succeeds"
+    prakondisi: "A creates a group, invites B (B online)."
+    langkah:
+      - "A invites B -> on B the invite surfaces -> B clicks 'Gabung'."
+    diharapkan:
+      - "The invite appears; after Gabung status 'Sudah bergabung'; post-join messages flow both ways."
+    jangan_sampai:
+      - "The invite does not surface while B is online (compare online-pesan-pertama-auto-surface: same path)."
+    status: ok
+    ref_bug: [receiver-applymsg-no-markknown-surface-gap]
+
+  - id: online-kirim-cepat-berurutan
+    kategori: online
+    judul: "Rapid back-to-back sends: order preserved, no drop / duplicate"
+    prakondisi: "Two online peers."
+    langkah:
+      - "Send 5-10 messages quickly in a row from A to B."
+    diharapkan:
+      - "All arrive on B, in send order, no duplicates / losses."
+    jangan_sampai:
+      - "Messages lost, doubled, or order scrambled."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `dchat-lifecycle-e2e.sh --only=urutan`: 60 back-to-back messages, B has 60 with the same key SET as A. Red proof run. LIMIT: 60, not the default 200 (`N_BURST`)."
+
+  - id: online-dua-arah-serempak
+    kategori: online
+    judul: "Both peers send simultaneously: both arrive, no CRDT conflict"
+    prakondisi: "Two online peers in the same thread."
+    langkah:
+      - "A and B send at almost the same time."
+    diharapkan:
+      - "Both messages appear on both sides (Automerge merge), order consistent by server_ts."
+    jangan_sampai:
+      - "One message swallowed / thread diverges between peers."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=serempak`: 40 concurrent writes per side -> both end with 80 identical keys (guards last-writer-wins on full Automerge snapshots). Red proof run."
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # C. OFFLINE: counterpart unreachable / sender offline while writing
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: offline-penerima-mati-queued
+    kategori: offline
+    judul: "Send to an offline peer: status 'queued/waiting', NOT a false check"
+    prakondisi: "Peer B daemon down / unreachable. A online."
+    langkah:
+      - "A sends a message to B."
+    diharapkan:
+      - "A's message status stays 'queued/waiting' (clock), not yet a check."
+    jangan_sampai:
+      - "A false single/double check although B has received nothing."
+    status: ok
+    catatan: >-
+      LIVE VERIFICATION 2026-08-01 VPS: send to an unreachable peer -> CLOCK status (queued), not a
+      false double check. Flush when the receiver returns = covered by the mailbox path (see
+      case-B: A->B-closed delivered).
+
+  - id: offline-penerima-kembali-flush
+    kategori: offline
+    judul: "Receiver comes back online: queued messages are delivered, order preserved"
+    prakondisi: "A message is queued for B (from offline-penerima-mati-queued). B comes back online."
+    langkah:
+      - "Start/reconnect B's daemon; wait for contact-sync + mailbox flush."
+    diharapkan:
+      - "The queued message is delivered to B (A's status goes to single check), in send order."
+    jangan_sampai:
+      - "The queued message is lost / never delivered although B is back."
+    status: ok
+
+  - id: offline-pengirim-mati-lokal-antre
+    kategori: offline
+    judul: "Sender offline while writing: queued locally, delivered when the sender reconnects"
+    prakondisi: "A's daemon is cut from the network (but A's app runs). B online."
+    langkah:
+      - "A writes & 'sends' while offline -> reconnect A."
+    diharapkan:
+      - "The message queues on A's side, then is delivered automatically once A reconnects."
+    jangan_sampai:
+      - "Message lost when A reconnects / sent twice."
+    status: partial
+    catatan_20260820: "2026-08-20: daemon part proven (harness `--only=tutup-cepat`, `boot-tertunda`). UI part unproven: the peer image has no `ps`/`pkill`. TO FINISH: run p2pd as a killable process or on a launchd host."
+    ref_bug: [20260815-03-dchat-transport-lintas-peer]
+    catatan: "2026-08-15 transport proven (VPS): sender restarted with the counterpart dead -> outbox pending=1 on disk, delivers once the counterpart is up. UI queue and browser-closed case untested."
+
+  - id: offline-belum-ada-encpubkey
+    kategori: offline
+    judul: "1:1 send to a peer whose enc_pubkey has not been fetched: queued until the key is obtained"
+    prakondisi: "A has never contact-synced with B (B's enc_pubkey unknown to A)."
+    langkah:
+      - "A tries to send to B before contact-sync completes."
+    diharapkan:
+      - "Message queued; after contact-sync fetches B's enc_pubkey -> send_mailbox succeeds -> single check."
+    jangan_sampai:
+      - "Hard error / message lost; or stuck queued FOREVER although the key can be obtained."
+    status: known-gap
+    ref_bug: [host-relay-blocked-by-fortiguard-dns]
+    catatan: >-
+      send_mailbox (mailbox.rs:459) requires the receiver's enc_pubkey. If the relay is blocked,
+      contact-sync times out -> enc_pubkey never obtained -> stuck queued (not a delivery bug, the
+      root is the relay).
+
+  - id: offline-keduanya-mati
+    kategori: offline
+    judul: "Both peers offline then both return: converge without loss"
+    prakondisi: "A & B both offline; each writes messages."
+    langkah:
+      - "Send from both sides while offline -> start both."
+    diharapkan:
+      - "Once both are online, all messages in both directions arrive & converge."
+    jangan_sampai:
+      - "One direction lost / thread differs between peers."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=keduanya-mati`. 6 messages, both peers `docker stop` + start: history 6, endpoint_id unchanged, and a NEW message still crosses (subscription re-established). Red proof run."
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # D. BROWSER CLOSE / APP LIFECYCLE: app closed/reloaded, daemon may be up/down
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: tutup-app-terkenal-reopen-muncul
+    kategori: tutup-browser
+    judul: "App closed + message from an ALREADY KNOWN sender arrives: reopen, message shown"
+    prakondisi: "B already knows A. B closes DChat (B's daemon stays up). A sends."
+    langkah:
+      - "Close B's app -> A sends -> reopen B's DChat."
+    diharapkan:
+      - "joinAllKnown joins A's topic (known) -> crdtHistory loads -> message shown when the app opens."
+    jangan_sampai:
+      - "Message does not appear although A is known & the message is in B's local doc."
+    status: ok
+
+  - id: tutup-app-baru-belum-kenal-gap
+    kategori: tutup-browser
+    judul: "App closed + FIRST message from a NOT YET KNOWN sender: does not surface until the next live message"
+    prakondisi: "B closes DChat (or the app freshly boots). A (not yet known to B) sends 1 message."
+    langkah:
+      - "Open B's DChat -> reload -> observe the sidebar."
+      - "A sends a SECOND message while B is open."
+    diharapkan:
+      - "A's conversation surfaces when B is opened (surfaceOfflineDocs enumerates GET /docs -> ensureInboundSurfaced)."
+    jangan_sampai:
+      - "Sidebar empty until A sends again while B is open."
+    status: ok
+    ref_bug: [receiver-offline-first-message-no-catchup-surface]
+    catatan: "FIXED 0efbf10 (kernel GET /docs + FE surfaceOfflineDocs) + LIVE 2026-07-31 homelab: A sends while B's DChat is CLOSED -> B's GET /docs has entries -> open B -> conversation auto-surfaces, thread decrypted. Group anti-ghost safe."
+
+  - id: tutup-daemon-mati-total-lalu-boot
+    kategori: tutup-browser
+    judul: "Receiver daemon fully down; after boot: stored message is delivered"
+    prakondisi: "B's daemon down (browser + daemon off). A sends (queued on A)."
+    langkah:
+      - "Start B's daemon -> open B's DChat (sender known)."
+    diharapkan:
+      - "After B's daemon boots, the mailbox delivers -> folded into the doc; message shown (if A is known)."
+    jangan_sampai:
+      - "Message lost while B's daemon was down."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=boot-tertunda`: receiver down BEFORE the contact was built; enc_pubkey resolves first, then the deposit lands in the crash-proof inbox after boot (not via SSE). Red proof run."
+    catatan: "If A is not yet known to B, tutup-app-baru-belum-kenal-gap also applies."
+
+  - id: tutup-reload-tengah-obrolan
+    kategori: tutup-browser
+    judul: "Reload the app mid-conversation: no lost/doubled messages, read status preserved"
+    prakondisi: "Active thread with history + read receipts."
+    langkah:
+      - "Reload the tab in the middle of an active conversation."
+    diharapkan:
+      - "History intact, no duplicates, read status consistent, topic joins re-established."
+    jangan_sampai:
+      - "Doubled messages (mailbox re-deliver + fold), truncated history, or reset read status."
+    status: ok
+    catatan_20260820: "PASS 2026-08-20 (registry item `dchat-verify-browser-file-reload`): text, PNG, 0:10 voice note, reload -> 3 bubbles, no duplicates, photo rendered (naturalWidth 64), waveform back. DChat window reopens but the open conversation is not restored. Trap: a detached DOM `<img>` reads `complete:false` forever; re-query the attached node."
+    ref_bug: [edge-dedupe-pesan-ganda]
+
+  - id: tutup-pengirim-langsung-tutup
+    kategori: tutup-browser
+    judul: "Sender closes the app right after sending (not yet ACKed): message still delivered"
+    prakondisi: "A sends then IMMEDIATELY closes the browser before the check appears. A's daemon stays up."
+    langkah:
+      - "A sends -> quickly close A's tab -> let A's daemon run -> check B."
+    diharapkan:
+      - "The daemon-side mailbox still delivers; B receives; when A reopens, the single/double check status is updated."
+    jangan_sampai:
+      - "Message lost because it was only optimistic in the FE and never reached the daemon."
+    status: ok
+    ref_bug: [mailbox-send-sukses-palsu]
+    catatan_20260820: "2026-08-20 harness `--only=tutup-cepat` found a REAL data-loss defect: `POST /mailbox/send` answered ok:true but wrote the outbox only after the dial gave up (4 s); SIGKILL in that window lost the message. Fixed (durable first, delete after receipt). Red `IMG=p2pd:outbox-lama`, green `IMG=p2pd:lv`, wait window 180 s."
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # E. RELAY: non-LAN path; sensitive to network policy (FortiGuard on the host)
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: relay-lan-tanpa-relay
+    kategori: relay
+    judul: "Two same-LAN peers can still chat even when the relay is blocked (direct dial)"
+    prakondisi: "A & B on the same LAN; n0 relay blocked (e.g. FortiGuard host) or off."
+    langkah:
+      - "A <-> B send/receive via LAN."
+    diharapkan:
+      - "Delivery works via direct LAN dial (mDNS), independent of the relay."
+    jangan_sampai:
+      - "Same-LAN chat dies just because the relay is unavailable."
+    status: ok
+    ref_bug: [host-relay-blocked-by-fortiguard-dns]
+
+  - id: relay-diblokir-fortiguard
+    kategori: relay
+    judul: "Relay blocked by DNS (FortiGuard): non-LAN fails, status can MISLEAD"
+    prakondisi: "Host on a FortiGuard network; counterpart peer non-LAN."
+    langkah:
+      - "From the host try to chat with a non-LAN peer while the relay is blocked (log: CaUsedAsEndEntity)."
+    diharapkan_seharusnya:
+      - "IDEAL: the UI clearly marks 'relay/discovery unavailable', so the user does not wrongly think it was delivered."
+    jangan_sampai:
+      - "Header 'Auto-connect · terhubung' while the message is stuck queued & nickname does not resolve."
+    status: catatan-lingkungan
+    ref_bug: [host-relay-blocked-by-fortiguard-dns]
+    catatan: "RECLASSIFIED from `known-gap`: root is a FortiGuard setting on the user's work network (blocks *.iroh.link, log `CaUsedAsEndEntity`), not the product. The false 'connected' UI was closed 2026-08-15 (tier `no_key`; label 'terlihat daring'). Run clean delivery tests on the VPS."
+
+  - id: relay-flap-intermittent
+    kategori: relay
+    judul: "Relay on-off (intermittent): messages arrive in pass-through windows, converge eventually"
+    prakondisi: "Relay flapping (typical of intermittent FortiGuard)."
+    langkah:
+      - "Send several messages across relay pass/block windows."
+    diharapkan:
+      - "Messages delivered when the relay passes; the rest queued; no permanent loss."
+    jangan_sampai:
+      - "Message permanently lost when the relay drops mid-send."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=flap`. 3 rounds of `docker network disconnect/connect` while A writes: all 15 messages reach B, 5 written during the outage. Red proof run."
+
+  - id: relay-pulih-flush
+    kategori: relay
+    judul: "Relay recovers: queue flushes, nickname resolves, header honestly says 'terhubung'"
+    prakondisi: "Messages queued + nickname unresolved because the relay was blocked. Relay recovers."
+    langkah:
+      - "Wait for the log 'home is now relay https://…' without a CaUsedAsEndEntity streak."
+    diharapkan:
+      - "Queue delivered, peer nickname resolves, header 'terhubung' only appears when it can really send."
+    jangan_sampai:
+      - "Header 'terhubung' already shown before the queue can really flush."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=pulih`: 75 s outage (past TTL 60 s); afterwards 10 queued messages flow on their own and B returns to A's live contacts (else nicknames stay raw hex). Red proof run."
+    ref_bug: [host-relay-blocked-by-fortiguard-dns]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # F. GROUPS: membership lifecycle specifics
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: grup-join-belakangan-histori
+    kategori: grup
+    judul: "A late joiner cannot decrypt group messages sent BEFORE joining"
+    prakondisi: "Group A+B+C; send some messages before C joins."
+    langkah:
+      - "C 'Gabung' after group messages exist -> open the thread."
+    diharapkan_seharusnya:
+      - "IDEAL: pre-join messages are also readable (needs group key history + keyring re-register)."
+    jangan_sampai:
+      - "(known-gap symptom) pre-join messages show sender+time but EMPTY text."
+    status: known-gap
+    ref_bug: [group-late-join-history-undecryptable]
+    catatan: "PARTIAL: join<->setDocKey repair race (0efbf10) verified 2026-07-31 homelab (pre-join messages decrypt after late join). Fundamental limit (invite AFTER messages -> joiner has no key) documented, untested."
+
+  - id: grup-anggota-dihapus-lokal-tak-hantu
+    kategori: grup
+    judul: "A group message from a locally removed member does NOT create a ghost 1:1 conversation"
+    prakondisi: "Group exists; one member removed from the local directory; the group is still subscribed in the daemon."
+    langkah:
+      - "Receive a new group message while the local 'groups' was briefly empty (boot race)."
+    diharapkan:
+      - "No ghost 1:1 conversation per member (guard: surface only if topic === topicFor(myId,author))."
+    jangan_sampai:
+      - "A fake 1:1 conv appears for a group member (markKnown blind to group topics)."
+    status: ok
+    ref_bug: [receiver-applymsg-no-markknown-surface-gap]
+    catatan: "Fixed via POSITIVE verification of the 1:1 topic, not merely 'not a known group topic'."
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # G. EDGE / UNEXPECTED: failure modes that must be kept from touching the user
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: edge-remote-tanpa-public-host
+    kategori: edge
+    judul: "Remote container accessed by another machine's browser WITHOUT PUBLIC_HOST: myId null"
+    prakondisi: "A container peer (homelab/VPS) launched without PUBLIC_HOST; accessed from another machine's browser."
+    langkah:
+      - "Open http://<docker-host-IP>:15758 from another laptop -> open DChat."
+    diharapkan:
+      - "The failure is VISIBLE: toast 'Identitas P2P belum siap'; does NOT write 'dchat.known.null'."
+    jangan_sampai:
+      - "The whole of DChat is a silent no-op (compose, realtime, metrics dead) with no hint."
+    status: ok
+    ref_bug: [remote-daemon-base-public-null-identity-noop]
+    catatan: "Operational fix: launch with PUBLIC_HOST=<docker host IP>. The code now makes the failure visible."
+
+  - id: edge-direktori-ghost-peer
+    kategori: edge
+    judul: "Directory accumulates dead endpoint_ids (ghosts): no liveness pruning yet"
+    prakondisi: "Old presence pool / past peers not reset."
+    langkah:
+      - "Open 'Obrolan baru' after several cross-reset test sessions."
+    diharapkan_seharusnya:
+      - "IDEAL: dead peers are pruned / marked; the list is clean."
+    jangan_sampai:
+      - "Ghosts block choosing a live peer / confuse the user picking the right id."
+    status: lolos
+    ref_bug: [directory-no-liveness-pruning-dead-peers-linger]
+    catatan: "CLOSED 2026-08-15: kernel liveness (liveness.json) hides peers PROVEN dead from `/crdt/contacts` and `/crdt/contacts/search` (ghosts gone, 52 of 54 shown); reversible within 30 s; pin/trust escape hatch works. Reset volume + presence TTL for a clean test; do not prune pinned contacts."
+
+  - id: edge-dedupe-pesan-ganda
+    kategori: edge
+    judul: "Double delivery (mailbox re-deliver + fold into doc) does NOT produce a doubled bubble"
+    prakondisi: "A scenario that triggers re-delivery (reconnect, reload); see tutup-reload-tengah-obrolan."
+    langkah:
+      - "Trigger reconnect/reload while a message is in flight."
+    diharapkan:
+      - "mailbox_seen dedupes by (app,id): one bubble per message."
+    jangan_sampai:
+      - "A message shown twice."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=dedupe`: (a) 3 sends with the same id -> 1 inbox item; (b) reconnect re-delivering from the OUTBOX -> count unchanged (also guards a maintenance-tick vs `deliver_mailbox` delivery duplicate). Red proof run."
+    ref_bug: [20260815-03-dchat-transport-lintas-peer]
+    catatan: "2026-08-15 transport proven: 3 sends of an identical (app,id) -> ONE message at the receiver. UI-layer dedupe (mailbox->doc fold + re-render, the source of doubled bubbles) not tested."
+
+  - id: edge-clock-skew-urutan
+    kategori: edge
+    judul: "Messages arrive out of order (clock skew / different path): still sorted by server_ts"
+    prakondisi: "Two peers with slight clock skew / messages via different paths."
+    langkah:
+      - "Send back to back; observe the display order on the receiver."
+    diharapkan:
+      - "Display order consistent (by server_ts), not random per arrival."
+    jangan_sampai:
+      - "Bubble order random between peers."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=skew`: ts -1 day/now/+1 day arrive as given (kernel treats `msg:{author}:{ts}` as opaque). Visible ordering is `crdtHistory()` in `plugins/DChat/frontend/service.js`, guarded by `frontend/lib/__tests__/history.test.js` (`npm run test:js`)."
+
+  - id: edge-id-reuse-pasca-wipe
+    kategori: edge
+    judul: "Peer wiped (new machine-id): new identity, old thread orphaned, no crash"
+    prakondisi: "Recreate container / wipe volume -> key & endpoint_id change."
+    langkah:
+      - "Chat with a peer, then wipe that peer -> try the old interaction."
+    diharapkan:
+      - "The peer appears as a NEW identity; the old thread becomes orphaned (fine); the UI does not error."
+    jangan_sampai:
+      - "Crash / corrupt state when facing an old id whose key is gone."
+    status: partial
+    catatan_20260820: "2026-08-20: peer-c wiped (endpoint_id 62543c52… -> fddb70a2…); peer-a did not crash and kept its sidebar and connection state. NOT TESTED: orphaned old thread (they only met in a group). TO FINISH: build a 1:1 thread, wipe the counterpart, check the old thread stays readable, send is explained, and it is not mixed with the new identity."
+    catatan: "See feedback: recreating a container kills machine-bound keys."
+
+  - id: edge-call-non-secure-context
+    kategori: edge
+    judul: "Voice/video call over non-localhost HTTP: unavailable (not a secure context)"
+    prakondisi: "Access a peer via http://<IP>:port (not localhost/https)."
+    langkah:
+      - "Try to start a call in a non-secure-context session."
+    diharapkan:
+      - "The call feature is clearly unavailable (getUserMedia needs a secure context), not a confusing error."
+    jangan_sampai:
+      - "The call button seems to work then fails silently with no explanation."
+    status: ok
+    catatan_20260820: "2026-08-20 via `http://72.62.122.22:15758`: `mediaDevices === undefined`; call buttons `disabled` with tooltip 'butuh koneksi aman — buka lewat https:// atau http://localhost'; messaging works. Fixed: the ungated mic button wrongly said 'Akses mikrofon diblokir — izinkan di pengaturan browser'; `recordSupportReason()` in `lib/media.js` now runs first."
+    catatan: "Browser limitation, not a P2P bug. Non-localhost HTTP routes are only for messaging/status tests."
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # H. MESSAGE FEATURES: real content (reply/edit/reaction/receipt) across online/offline/merge.
+  #    All take part in catch-up sync: what is created while the counterpart is OFFLINE must appear correctly on sync.
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: fitur-reply-kutip-bertahan-merge
+    kategori: fitur-pesan
+    judul: "Reply/quote a message: the quote survives catch-up merge, on both sides"
+    prakondisi: "An old message exists in the thread; one peer was briefly offline."
+    langkah:
+      - "Reply to a message (reply_to_author+reply_to_ts) -> sync the peers."
+    diharapkan:
+      - "The reply bubble shows the correct original-message quote on both peers."
+    jangan_sampai:
+      - "Quote lost/mis-pointed after merge, or the reply becomes a plain message without a quote."
+    status: ok
+    catatan: "LIVE VERIFICATION 2026-08-01 VPS group A<->B: A replies to B's message -> quote renders correctly on A AND propagates to B ('Kamu: ...' box). VPS env REQUIRED (gossip)."
+
+  - id: fitur-edit-timpa-tanpa-duplikat
+    kategori: fitur-pesan
+    judul: "Editing a message overwrites the text (same (author,ts) identity): not a duplicate message, including when offline"
+    prakondisi: "Send a message, then edit; also test editing while the counterpart is offline then sync."
+    langkah:
+      - "Edit the text of an already-sent message."
+      - "Repeat with the counterpart offline during the edit, then bring it online."
+    diharapkan:
+      - "Text updated in place (original (author,ts) identity); catch-up emits 'edit', not a new bubble."
+      - "An edit made while offline shows up as an edit (not a duplicate) once sync runs."
+    jangan_sampai:
+      - "A second bubble appears / both old and new messages shown."
+    status: ok
+    catatan: "LIVE 2026-08-01 VPS: edit in place with 'diedit' marker, no duplicate, propagates to B. Offline-edit untested."
+
+  - id: fitur-reaksi-satu-per-orang-timpa
+    kategori: fitur-pesan
+    judul: "Emoji reaction: 1 per person per message (re-react = overwrite), revoke = tombstone, offline backfill"
+    prakondisi: "A message exists; test react, re-react, revoke; some while the author is offline."
+    langkah:
+      - "React with an emoji -> react with another emoji (overwrite) -> revoke the reaction."
+      - "React while the message author is offline -> bring the author online."
+    diharapkan:
+      - "One reaction per reactor (overwrite, no stacking); revoke removes the reaction; an offline reaction appears on sync."
+    jangan_sampai:
+      - "Reactions stack (double emoji from the same person) or a revoke does not propagate."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=reaksi-cabut`. Revoke crosses while the counterpart is alive (key disappears, not emptied) and a revoke made while it was DEAD catches up later. Re-react-overwrites: `dchat-transport-e2e.sh --only=live`. Red proof run."
+    catatan: "LIVE 2026-08-01 VPS: heart reaction shows on A and propagates to B. Sub-cases re-react/revoke/offline backfill untested then (see the 2026-08-20 note)."
+
+  - id: fitur-grup-read-ratio-jujur
+    kategori: fitur-pesan
+    judul: "Group read turns blue ONLY if ALL members read; partial = 'Dibaca N/M'"
+    prakondisi: "Group of >=3 members; some members open it, some have not."
+    langkah:
+      - "Send a group message; open on only some members -> then all."
+    diharapkan:
+      - "Partial: status 'delivered' + 'Dibaca N/M' (tappable to see who). Blue only when ALL read."
+    jangan_sampai:
+      - "Blue status when only one person opened it (the 'read' lie)."
+    status: partial
+    catatan_20260820: "Not automatable: 'read' needs two focus layers (kernel window + browser tab), so automation only ever records `delivered`. TO FINISH: a human opens DChat on 2 of 3 members; sender must show 'Dibaca 2/3', not full blue."
+    catatan: "LIVE 2026-08-01 VPS group A+B: B reads A's message -> A shows 'Dibaca 1/1' + double check (blue when ALL others read). Honest for 2 members; groups of >=3 untested."
+
+  - id: fitur-receipt-gerbang-fokus
+    kategori: fitur-pesan
+    judul: "Message arrives while window blurred/minimized: stays UNREAD (badge goes up), receipt NOT sent until focus"
+    prakondisi: "DChat not focused (window not topmost, or tab hidden / no document.hasFocus)."
+    langkah:
+      - "Send a message while the receiver is blurred/minimized -> the receiver regains focus (windowActive)."
+    diharapkan:
+      - "While blurred: unread badge goes up, the author does NOT receive 'read'. When focus returns: flushRead -> the author only then sees double check."
+    jangan_sampai:
+      - "'Read' status sent although the user did not truly see it (receipt honesty leak)."
+    status: ok
+    catatan: >-
+      Verified 2026-07-31 homelab (side effect of the read-receipt test): while B's tab is hidden, A
+      STAYS single check (receipt not sent); once B is made visible -> flushRead -> A becomes double
+      check. Focus gate is honest.
+
+  - id: fitur-dual-carry-idempoten
+    kategori: fitur-pesan
+    judul: "1:1 sent via two paths (doc + mailbox): same fold key = idempotent, no doubled bubble"
+    prakondisi: "A 1:1 message flows via doc gossip AND mailbox store-and-forward."
+    langkah:
+      - "Send 1:1; trigger a condition where both paths carry it (e.g. receiver offline then online + app open)."
+    diharapkan:
+      - "One bubble per message (fold key msg:{author}:{ts} -> LWW no-op for the echo); status goes up from a real mailbox ACK."
+    jangan_sampai:
+      - "A doubled bubble from doc + mailbox; or status going up from an assumption 'peer online', not an ACK."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=dual-carry`: same message written twice with an identical `msg:{author}:{ts}` -> 1 key (any ts change doubles every message). `PALSU=dual-carry` red NOT yet run. Fold guarded in `lib/__tests__/history.test.js`."
+    ref_bug: [edge-dedupe-pesan-ganda]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # I. FILE / MEDIA / CALL: heavy surface, byte path & WebRTC separate from text messages
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: file-offline-pull
+    kategori: media
+    judul: "File transfer to an offline receiver: metadata persists, bytes pulled when the sender is online"
+    prakondisi: "Send a file while the receiver is offline; then the receiver comes online, the sender online."
+    langkah:
+      - "Sender sends a file -> receiver offline -> receiver online & opens the file bubble (ensureBlob -> pullFile)."
+      - "Also test: sender PERMANENTLY offline when the receiver asks for bytes."
+    diharapkan:
+      - "The file message is RECORDED even though the receiver was offline when sent (daemon stores bytes first -> `queued:true` + id, not 502)."
+      - "File metadata shows although the receiver was offline; bytes arrive when the sender is online (reactive blobState)."
+      - "Bytes land even if the receiver NEVER opens a browser (MailboxMessageFoldListener pulls on fold)."
+      - "Sender permanently offline -> the bubble shows 'menunggu pengirim online · coba lagi' (intentional, not a hang)."
+    jangan_sampai:
+      - "Empty file bubble with no status; or UI hanging with no explanation when bytes cannot be pulled."
+      - "Sending to an offline peer ends in a toast 'Gagal mengirim file' with NO recorded message at all (the file vanishes)."
+    status: ok
+    ref_bug: [kirim-file-ke-peer-offline-hilang-tanpa-jejak]
+    catatan: "2026-08-06 VPS headless: `GET /blobs/{id}` 200 and the doc has the message after peer-b boots. 2026-08-07 on screen: the bubble did not re-render on blob status change (blobstate-tak-memicu-render-messagebubble, fixed; see 20260807-dchat-blobstate-not-reaching-screen.yml). Blob dial limited to 15 s (`BLOB_DIAL_TIMEOUT`); UI shows 'menarik berkas…' then 'menunggu pengirim · coba lagi'."
+
+  - id: media-viewer-render-besar
+    kategori: media
+    judul: "Media viewer renders images/files; large files do not crash/hang the UI"
+    prakondisi: "Receive an image & a large file."
+    langkah:
+      - "Open MediaViewer on an image; receive a large file."
+    diharapkan:
+      - "Image rendered; the large file is downloaded/handled without freezing the thread."
+    jangan_sampai:
+      - "Tab hang / out of memory / broken bubble for a large file."
+    status: partial
+    catatan_20260820: "2026-08-20: 4000x4000 PNG (52.5 MB) sent; bytes crossed, thumbnail rendered, MediaViewer opened ('2/2', close); no broken bubble or OOM. Still `partial`: the tab froze tens of seconds (JS eval timed out at 45 s twice), partly from creating the image in-page (16.8 s). TO FINISH: use a big image from disk."
+
+  - id: call-beta-ring-decline-hangup
+    kategori: media
+    judul: "Call/screen (beta): call -> ring -> decline/accept -> hang up, no stuck state"
+    prakondisi: "Two peers, secure context (localhost/https), coturn available for symmetric NAT."
+    langkah:
+      - "A calls B -> B declines; repeat with B accepting then either hangs up."
+    diharapkan:
+      - "Ring appears; decline/accept/hang up clean; media stops; panel closes; can call again."
+    jangan_sampai:
+      - "Camera/mic stays on after hang-up; panel/PiP stuck; re-call fails."
+    status: ok
+    ref_bug: [edge-call-non-secure-context]
+    catatan: "Beta. Symmetric NAT REQUIRES coturn; failure without it is expected. 2026-08-06 VPS (synthetic media): ACCEPT -> 'Tersambung' both sides, clean hang-up, re-call works; DECLINE closes both panels within ~2 s; the 30 s ring-timeout ends 'Tak dijawab' on the caller (not a bug)."
+
+  - id: call-incoming-window-tertutup
+    kategori: media
+    judul: "Incoming call while the DChat window is CLOSED: the shell opens the window & the call can be answered"
+    prakondisi: "Two peers, secure context, the receiver's DChat window is TRULY closed (not minimized)."
+    langkah:
+      - "Close DChat's window on B; from A start a voice/video call to B."
+      - "On B answer via the window that appears (within 30 seconds, RING_TIMEOUT_MS)."
+    diharapkan:
+      - "B's DChat window opens by itself showing the 'Panggilan masuk' prompt + Tolak/Terima."
+      - "Accept -> both sides 'Tersambung', duration runs; clean hang-up."
+      - "Even without OS notification permission the window still opens (fallback p2pCallNotify.js)."
+    jangan_sampai:
+      - "Window 'Gagal memuat: Plugin … tidak ditemukan' (shell slug out of sync with the plugin slug)."
+      - "Nothing happens: the incoming offer is lost without a trace."
+    status: ok
+    ref_bug: [window-layout-slug-yatim-setelah-rename]
+    catatan: >-
+      2026-08-06 kemenpora-dev VPS (localhost tunnel + synthetic getUserMedia): PROVEN end-to-end.
+      This path depends on the hardcoded slug `dchat` in
+      resources/js/kernel/desktop/p2pCallNotify.js; if the plugin slug changes again, this scenario
+      is the first to break.
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # J. SECURITY & RESILIENCE: cross-cutting; data from a peer = untrusted
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: keamanan-konten-tak-injeksi
+    kategori: keamanan
+    judul: "Message text from a peer is rendered as text, NOT executed (anti-XSS)"
+    prakondisi: "Send a message containing HTML/script/markdown/URL, e.g. `<img src=x onerror=...>`, `<script>`, `javascript:`."
+    langkah:
+      - "Send a malicious payload as message text / contact name / group name from another peer."
+    diharapkan:
+      - "Shown literally as text; no script execution; links sanitized/safe."
+    jangan_sampai:
+      - "Peer markup executed (XSS), or a dialog/script runs from message/name content."
+    status: ok
+    catatan: "LIVE 2026-08-01 VPS: `<b>XSSTEST</b> <img src=x onerror=console.log('XSSFIRED123')>` renders literally on B (no img node, no console output). Contact/group names untested."
+
+  - id: ketahanan-payload-rusak-tak-crash
+    kategori: keamanan
+    judul: "Malformed/odd/oversize payload from a peer: UI degrades, the whole plugin does not crash"
+    prakondisi: "A peer sends a malformed doc/mailbox value, missing fields, or a very large one."
+    langkah:
+      - "Inject a message without required fields / wrong type / very long text."
+    diharapkan:
+      - "The problematic bubble is skipped/marked; the rest of the thread & plugin keep running."
+    jangan_sampai:
+      - "One broken message makes the whole thread/plugin blank or loops errors."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `dchat-recovery-e2e.sh --only=payload-rusak`: 10 malformed shapes (non-hex topic, empty/missing key, non-JSON, bare array, null, 64 KB key, 2000-level nesting, lone surrogate): daemon kept answering, endpoint_id unchanged, writes still accepted. The last four shapes are new vs `--only=tahan`."
+    ref_bug: [20260815-03-dchat-transport-lintas-peer]
+    catatan: "2026-08-15 daemon proven: incomplete JSON, non-hex topic, short endpoint_id and a 500KB payload in succession; /healthz ok, endpoint_id unchanged. UI resilience to broken doc values untested."
+
+  - id: ketahanan-skew-versi-protokol
+    kategori: keamanan
+    judul: "Peer with an older daemon/protocol version (e.g. contact-sync/0 vs /1): graceful degradation"
+    prakondisi: "One peer's daemon outdated, the other latest."
+    langkah:
+      - "Chat/contact-sync between peers of different protocol versions."
+    diharapkan:
+      - "Compatible features work; the mismatch is handled clearly (not a total silent failure)."
+    jangan_sampai:
+      - "Message 'queued' forever with no version hint, or state corruption from skew."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=skew-versi`. A=`p2pd:lv` (new), B=`p2pd:pre-sentinel` (old): messages cross both ways, both healthy. LIMIT: plain messages only, not sentinel/custody on the old peer."
+    catatan: "The contact-sync/0 vs /1 diagnosis once made delivery look queued (see the relay/version plan)."
+
+  - id: ketahanan-presence-server-mati
+    kategori: keamanan
+    judul: "Presence server (self-hosted) down: LAN mDNS still works, global search degrades gracefully"
+    prakondisi: "presence_url (dietnyaman.co.id:8084 / CF Worker) unreachable."
+    langkah:
+      - "Stop/cut presence; try LAN vs global discovery; chat with an already known peer."
+    diharapkan:
+      - "Chat to known contacts & LAN mDNS discovery keep working; 'Cari handle/direktori' fails with a clear message."
+    jangan_sampai:
+      - "All of DChat dies just because the presence server is down; or an unexplained error."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=presence-mati`. presence_url -> 127.0.0.1:9: `/presence/search` answers in 0 s, daemon healthy, messages still cross. The presence service is not a single point of failure."
+    catatan: "See project_presence-kv-self-hosted (temporary status). Presence is not a delivery requirement."
+
+  - id: ketahanan-tidur-bangun-reconnect
+    kategori: keamanan
+    judul: "Laptop sleep/wake or network change (WiFi->cellular): daemon reconnects, SSE resumes, nothing stuck"
+    prakondisi: "Active DChat session; trigger sleep/wake or a network/IP change."
+    langkah:
+      - "Sleep/wake the machine or switch networks -> observe status & pending messages."
+    diharapkan:
+      - "SSE reconnects, status becomes accurate again, pending messages flush; header 'terhubung' matches reality."
+    jangan_sampai:
+      - "Stale 'terhubung' status after the IP changes; SSE dead permanently; messages lost during the transition."
+    status: user-action
+    catatan_20260820: "Not automatable (needs real sleep/wake or WiFi -> cellular switch). STEPS: 1. Open DChat with one active conversation, counterpart live. 2. Sleep the laptop 5-10 min (or switch to a cellular hotspot). 3. Wake WITHOUT reloading: header returns to 'tersambung', queued messages catch up, SSE resumes. 4. Send a message; if it sticks on clock/queued while the counterpart is online, record a dated finding linking this id."
+
+  - id: ketahanan-multi-tab-satu-identitas
+    kategori: keamanan
+    judul: "Same identity opened in >=2 browser tabs: consistent state, no double receipts/actions"
+    prakondisi: "Open DChat with the same identity in two tabs (same daemon)."
+    langkah:
+      - "Send/read in one tab; observe the other tab; send a reaction/edit from two tabs."
+    diharapkan:
+      - "State converges across tabs (via doc/SSE); no double read receipt or conflicting action."
+    jangan_sampai:
+      - "Tabs overwrite each other's state; receipt/reaction sent twice; unread badge inconsistent."
+    status: ok
+    catatan_20260820: "2026-08-20: two tabs on the same peer-a identity, peer-b sends one message: no doubled bubbles and exactly one `receipt:` key per message. LIMIT: the tab with the open conversation marks it read, the other keeps 'BELUM 1' (display only, never reaches the peer)."
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # K. CONTACT & GROUP MANAGEMENT: rename/remove/pin contacts, create group + invite
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: kontak-rename-remove-pin
+    kategori: manajemen
+    judul: "Rename (local alias) / remove / pin a contact: correct effect & persists, does not leak to the peer"
+    prakondisi: "Several known contacts in the sidebar."
+    langkah:
+      - "Rename a contact (RenameContactDialog) -> remove one contact -> pin/unpin several."
+    diharapkan:
+      - "Alias shows locally & persists across reload; does NOT change the peer's nickname (privacy). Remove disappears from the sidebar. Pin moves up the order."
+    jangan_sampai:
+      - "Local alias sent to the peer / overwrites p2p_nickname; a removed contact reappears; pin does not persist."
+    status: ok
+    catatan_20260820: "Round 1: RENAME passes (`local_name` survives reload, no leak to peers). REMOVE was half: contact deleted (141 -> 140) but its conversation reappeared after reload as raw hex. Round 2 (local daemon): fixed via kernel `POST /docs/forget` called by `removeContact` (2,631-key contact stays gone after reload); the store's `joined` set is now cleaned on remove. PIN not re-tested."
+    ref_bug: [hapus-kontak-menyisakan-riwayat, joined-set-tak-pernah-dibersihkan]
+
+  - id: grup-buat-undang-banyak-key
+    kategori: grup
+    judul: "Create a group + invite several peers at once: all get keyHex via the invite, can join"
+    prakondisi: "Create a new group, invite >=2 online peers."
+    langkah:
+      - "createGroup -> invite 2-3 peers -> each peer 'Gabung'."
+    diharapkan:
+      - "Each invite carries the group keyHex; all receivers can join & read post-join messages both ways."
+    jangan_sampai:
+      - "Some peers get an invite without a key (empty bubble even though they joined after creation)."
+    status: ok
+    catatan_20260820: "2026-08-20: group 'Grup Uji Matriks' created with two members checked at once; both got an 'UNDANGAN GRUP · 3 node' card with Gabung. peer-c joined ('grup mesh · 3 NODE') and sent OK. LIMIT: peer-b's Gabung exists but was not pressed."
+    ref_bug: [group-late-join-history-undecryptable]
+
+  - id: grup-hapus-lokal-tak-resurrect
+    kategori: grup
+    judul: "Delete a group locally (removeGroup): does not reappear & does not become a ghost 1:1 conv"
+    prakondisi: "Group exists & subscribed; delete from the local side."
+    langkah:
+      - "Local removeGroup -> receive a new group message from other members."
+    diharapkan:
+      - "Group disappears from the sidebar; an incoming group message does not create a fake 1:1 conv per member."
+    jangan_sampai:
+      - "Group 'resurrects' uncontrolled or creates a ghost 1:1 conversation."
+    status: ok
+    catatan_20260820: "2026-08-20 browser: 'Hapus grup' showed 'Keluar & hapus grup ... Riwayat lokal ikut terhapus.'; the group vanished and did not return after reload nor become a ghost 1:1. Group membership lives in localStorage (`dchat.groups.<myId>`) while 1:1 threads rebuild from the daemon doc list, so a group is LOST when the browser profile changes. `removeGroupLocal` also calls `POST /docs/forget` (harness `--only=lupakan-topic`; UI untested)."
+    ref_bug: [receiver-applymsg-no-markknown-surface-gap]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # L. CONTACT SEARCH & DISCOVERY: three sources in the "Tambah Kontak" dialog
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: cari-tiga-sumber-tambah-kontak
+    kategori: pencarian
+    judul: "Three add-contact sources (mDNS / online handle / global directory) all end in a correct addContact"
+    prakondisi: "'Tambah Kontak' dialog open; an mDNS neighbor + a registered handle + a global directory entry exist."
+    langkah:
+      - "Add via 'Ditemukan di jaringan lokal' (mDNS)."
+      - "Search an online handle (exact-match 1 handle)."
+      - "Search the global directory (may have many matches)."
+    diharapkan:
+      - "All three add the contact correctly. mDNS is automatically TRUSTED; other sources are exist-only (not yet trusted), distinguished in the UI."
+    jangan_sampai:
+      - "A non-mDNS source wrongly marked trusted; or addContact fails silently for one source."
+    status: ok
+    catatan_20260820: "2026-08-20: all sources end in one `addContact` path. Fixed: an empty global-directory search showed nothing; added `dirSearched` and 'Tak ada yang cocok di direktori global.'"
+    catatan: "VERIFIED 2026-08-01 VPS: dialog shows manual Endpoint ID, 'Ditemukan di jaringan lokal' (mDNS), Scan QR, Cari handle online, Cari di direktori global. Real results and trusted-vs-exist-only marking untested."
+
+  - id: cari-direktori-global-hasil-besar
+    kategori: pencarian
+    judul: "Global directory search with many results: UI stays responsive, does not dump everything into the sidebar"
+    prakondisi: "The global directory contains many entries."
+    langkah:
+      - "Search a common term in the global directory -> many results."
+    diharapkan:
+      - "Results appear in the dialog (not the sidebar); the sidebar stays only active contacts (knownContactIds)."
+    jangan_sampai:
+      - "UI hangs on large results; or the whole directory is dumped into the sidebar."
+    status: partial
+    catatan_20260820: "2026-08-20: search 'a' returned ZERO results, so 'many results' is untested (results stayed in the dialog). TO FINISH: register dozens of handles on the presence service and search a shared prefix."
+    ref_bug: [directory-no-liveness-pruning-dead-peers-linger]
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # M. COMPOSER: draft, mention, voice note
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: komposer-draft-persist
+    kategori: komposer
+    judul: "A draft (unsent text) survives switching conversations & reload"
+    prakondisi: "Type part of a text in one thread without sending."
+    langkah:
+      - "Type a draft -> move to another thread -> come back -> reload the tab."
+    diharapkan:
+      - "The per-conversation draft returns intact when coming back to the thread; survives reload."
+    jangan_sampai:
+      - "Draft lost when switching threads; or one thread's draft leaks into another."
+    status: known-gap
+    catatan_20260820: "FAIL 2026-08-20 (missing feature): `draft` in `plugins/DChat/frontend/stores/view.svelte.js` is one in-memory `$state('')`, not persisted, not per-conversation; `selectConversation()` (line 118) clears it, so no cross-thread leak but drafts are dropped. If built: store per topic (`dchat.draft.{topic}`) and restore in `selectConversation`."
+
+  - id: komposer-mention-grup
+    kategori: komposer
+    judul: "Mention a member in a group: rendered & highlights the target correctly"
+    prakondisi: "A group with several members."
+    langkah:
+      - "Type a member mention -> send."
+    diharapkan:
+      - "The mention is rendered (highlights the intended member) on all members."
+    jangan_sampai:
+      - "Mention mis-points to a member / shown as broken raw text."
+    status: ok
+    catatan_20260820: "2026-08-20 browser. In a 3-member group `@` lists exactly the two other members; keyboard select fills `@384444 `, and the sent bubble contains the rendered mention element. LIMIT: sender side only; receiver highlighting not checked (peer-b had not joined)."
+
+  - id: komposer-voice-note
+    kategori: media
+    judul: "Voice note: record -> send -> play; offline-pull bytes like a file"
+    prakondisi: "Secure context (mic needs a secure context; see edge-call-non-secure-context)."
+    langkah:
+      - "Record a voice note -> send -> receiver plays; also test the receiver offline then online (byte pull)."
+    diharapkan:
+      - "Record/send/play work; bytes catch up when the receiver is online (same pattern as file-offline-pull)."
+    jangan_sampai:
+      - "Mic stays on after recording; empty/broken voice note; bytes never arrive with no status."
+    status: ok
+    ref_bug: [file-offline-pull, edge-call-non-secure-context]
+    catatan: "Proven 2026-08-07 (VPS peer-b -> peer-a): real MediaRecorder on a synthetic oscillator stream (only `getUserMedia` stubbed); `dchat-voice-14320.webm` (230 KB, `voice:true`) and an <audio> bubble on both sides. The mic button is NOT secure-context gated. Untested: the < 500 ms gate ('Rekaman terlalu pendek'; see 20260807-dchat-blobstate-not-reaching-screen.yml -> gate-rekaman-terlalu-pendek)."
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # N. SCALE & RECOVERY: large data volume, crash, full storage
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: skala-thread-panjang
+    kategori: skala
+    judul: "Very long thread (thousands of messages): scroll/load smooth, no freeze"
+    prakondisi: "A thread with large history."
+    langkah:
+      - "Open the long thread; scroll up (load history)."
+    diharapkan:
+      - "Scroll/load responsive; position kept when a new message arrives."
+    jangan_sampai:
+      - "Tab freeze / position jump / out of memory on a large thread."
+    status: ok
+    catatan_20260820: "FIXED 2026-08-20 (synthetic 2,000-message thread). Before: 2,006 DOM children, scrollHeight 139,742 px. After: 62 children (60 bubbles + separator + 'Muat 1940 pesan lebih lama'), 6,527 px; scrolling up loads one step (62 -> 122) with exact anchoring. Code: `lib/window.js` + `shownCount`/`loadOlder` in `stores/view.svelte.js`. TRAP: the browser-tool tab reports `visibilityState` hidden, so rAF never fires; only node count, scrollHeight and synchronous reflow are valid (core CLAUDE.md). LIMIT: `crdtHistory()` still folds ALL entries per topic."
+    ref_bug: [riwayat-besar-masuk-dom-seluruhnya, bukti-waktu-lewat-ekstensi-browser-tak-sah]
+
+  - id: skala-banyak-percakapan
+    kategori: skala
+    judul: "Sidebar with many conversations & groups: stays responsive"
+    prakondisi: "Dozens of active contacts + several groups."
+    langkah:
+      - "Open DChat with many conversations; switch threads quickly."
+    diharapkan:
+      - "Sidebar & thread switching stay light."
+    jangan_sampai:
+      - "Heavy lag with many conversations / SSE updates blocking the UI."
+    status: ok
+    catatan_20260820: "2026-08-20: 60 seeded conversations render and stay navigable (`document.body.offsetHeight` 8 ms; dialogs open). LIMIT: no per-frame measurement (peer still syncing a large doc); hundreds not tried."
+
+  - id: recovery-daemon-crash-atomic
+    kategori: skala
+    judul: "Daemon crash/kill mid-write: restart without corrupt state (atomic write)"
+    prakondisi: "Kill the daemon while a write operation (send/edit/reaction) is in progress."
+    langkah:
+      - "kill -9 the daemon during activity -> restart the daemon -> open DChat."
+    diharapkan:
+      - "State recovers consistently (kernel atomic write); history not corrupt; auto-resubscribe of topics runs."
+    jangan_sampai:
+      - "doc/automerge file corrupt; messages lost/doubled; the plugin fails to load history."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `dchat-recovery-e2e.sh --only=crash-atomic`. 3 rounds of `docker kill` during 40 writes: 109 keys readable and never shrinking, endpoint_id stable, doc still writable (a corrupt doc often stays readable but refuses writes)."
+    catatan: "Atomic write & resubscribe guarantees are in 70-p2p/60-trust-resilience.md + 30-doc-fabric.md."
+
+  - id: recovery-storage-penuh
+    kategori: skala
+    judul: "Storage full (daemon disk / known localStorage): clear degradation, no silent corruption"
+    prakondisi: "Daemon disk nearly full or localStorage full."
+    langkah:
+      - "Send/receive while storage is tight."
+    diharapkan:
+      - "The failure is clearly marked (cannot save) without damaging existing data."
+    jangan_sampai:
+      - "A partial write damages history; knownContactIds silently lost."
+    status: ok
+    catatan_20260820: "2026-08-20 harness `--only=storage-penuh` (8 MB ext4 loop file on /data, NOT tmpfs): when full the daemon REFUSES (`{\"error\":\"tulis doc store ...\"}`) instead of ok:true; identity and earlier history survive restart; a REJECTED write is not stored. Property: with /data at 0 KB the daemon cannot boot."
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # O. PEER MAP: separate graph window (star topology from the local viewpoint)
+  # ─────────────────────────────────────────────────────────────────────────────
+  - id: peer-map-graph-benar
+    kategori: peer-map
+    judul: "Peer Map: 'me' in the center + contacts around; edge lit ONLY when connected"
+    prakondisi: "Several contacts, some connected (onlinePeers), some not."
+    langkah:
+      - "Open Peer Map (view.openPeerMap) -> observe nodes & edges."
+    diharapkan:
+      - "Local star topology correct; edge lit only for peers in onlinePeers (connected), in sync with the sidebar."
+    jangan_sampai:
+      - "Edge lit for an unconnected peer; duplicate/ghost nodes; graph out of sync with sidebar status."
+    status: ok
+    catatan: "MVP is a local-viewpoint star topology. 2026-08-06 (local host + VPS peer-a): window opens, graph renders, green dot + edge only for connected contacts, matching the sidebar."

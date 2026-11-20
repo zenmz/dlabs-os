@@ -1,167 +1,108 @@
 # aichatd
 
-Daemon Python persisten untuk widget AI Chat (`app/Widgets/AiChat/`), pengganti shell-out
-`claude` CLI per pesan. Pakai `claude_agent_sdk` (`ClaudeSDKClient`) — satu proses CLI tetap
-hidup lintas beberapa giliran chat dalam satu sesi, alih-alih respawn tiap pesan.
+Persistent Python daemon for the AI Chat widget (`widgets/AiChat/`) using `claude_agent_sdk` (`ClaudeSDKClient`): one CLI process stays alive across turns of a session. Read when changing the daemon, its auth, or its endpoints.
 
-Diakses HANYA dari Laravel (`AiChatService::sendMessage()`) lewat TCP loopback
-`127.0.0.1:{PORT}` (lihat `port` di `widgets/AiChat/manifest.json`) — **tidak pernah
-langsung dari browser**.
+Called ONLY from Laravel (`AiChatService::sendMessage()`) over loopback TCP `127.0.0.1:{PORT}` (`port` in `widgets/AiChat/manifest.json`); **never directly from the browser**.
 
-Auth: sumber utamanya **login Claude di macOS** (item Keychain `Claude Code-credentials`,
-hasil `claude login` global di mesin ini), yang jalan normal selama daemon tetap proses yang
-tidak fork() dan di-spawn dari rantai launchd (di sini: launchd → `drunnerd` → `aichatd`).
-`CLAUDE_CODE_OAUTH_TOKEN` di `.env` (hasil `claude setup-token`, tagihan ke subscription
-Pro/Max yang sudah dibayar, bukan API key billing terpisah) adalah **cadangan**: dipakai hanya
-setelah CLI gagal MEMBACA kredensial Keychain, lalu giliran itu diulang sekali. Mekanisme +
-kenapa token tidak boleh menempel di env proses: `auth.py`. Mode yang sedang berlaku dibaca
-dari `GET /healthz` (`auth`), dan peralihan ke cadangan menulis `WARNING` ke log daemon.
+## Auth
 
-Syarat jalur utama yang mudah terlewat: proses daemon wajib punya `USER` di env — `claude` mencari item Keychain lewat `security find-generic-password -a <account>`, sedangkan `drunnerd` membangun env anak dari nol. `auth.py` menyuntikkannya sendiri; gejala kalau hilang: `Not logged in · Please run /login` padahal login macOS sehat.
+- Primary: the **macOS Claude login** (Keychain item `Claude Code-credentials`, from a global `claude login`). Works as long as the daemon is a process that does not fork() and is spawned from the launchd chain (here: launchd → `drunnerd` → `aichatd`).
+- Fallback: `CLAUDE_CODE_OAUTH_TOKEN` in `.env` (from `claude setup-token`; billed to the existing Pro/Max subscription, not separate API billing). Used only after the CLI fails to READ the Keychain credential; the turn is then retried once. Mechanism and why the token must not sit in the process env: `auth.py`.
+- Active mode: `GET /healthz` (`auth`). Switching to the fallback writes a `WARNING` to the daemon log.
+- The daemon env must contain `USER` (`claude` finds the Keychain item via `security find-generic-password -a <account>`; `drunnerd` builds child env from scratch). `auth.py` injects it; if missing: `Not logged in · Please run /login` despite a healthy login.
 
-## Lokasi & lifecycle
+## Location & lifecycle
 
-Sejak refactor "daemon jadi milik widget", daemon ini = milik widget `ai-chat`:
+- Source: `widgets/AiChat/daemon/ai-chat/`; runtime (`.venv/`): `storage/daemons/ai-chat/` (gitignored).
+- Built by `php artisan daemon:sync` from the `"daemon"` block in `widgets/AiChat/manifest.json` (also via `widget:install`, `bin/install.sh` STEP 9.6, `RebuildAssetsJob`).
+- Run by `drunnerd`: `drunnerd status|restart|logs ai-chat`. Log: `storage/logs/drunner/ai-chat*.log`.
 
-- **Source** (folder ini): `widgets/AiChat/daemon/ai-chat/` (tracked, ikut `widget:pack`).
-- **Artefak runtime**: `storage/daemons/ai-chat/` (gitignored) — virtualenv `.venv/`.
-- **Dibangun** `php artisan daemon:sync`: membaca blok `"daemon"` di
-  `widgets/AiChat/manifest.json` lalu membangun venv. Dipicu otomatis oleh
-  `widget:install`, `bin/install.sh` STEP 9.6, dan `RebuildAssetsJob`.
-- **Dijalankan** `drunnerd`, yang menemukan unit ini dari manifest yang sama —
-  `drunnerd status|restart|logs ai-chat`. Log: `storage/logs/drunner/ai-chat*.log`.
-
-## Setup secret
+## Setup
 
 ```bash
 cd widgets/AiChat/daemon/ai-chat
-cp .env.example .env
-# CLAUDE_CODE_OAUTH_TOKEN opsional — kosong = murni ikut login macOS, tanpa cadangan.
-# Isi dengan hasil `claude setup-token` kalau mau daemon tetap hidup saat Keychain bermasalah.
-php artisan daemon:sync   # build venv; runner yang menjalankannya (dari root project)
+cp .env.example .env   # CLAUDE_CODE_OAUTH_TOKEN optional: empty = macOS login only, no fallback
+php artisan daemon:sync   # from project root
 ```
 
-## Jalan manual (dev, tanpa runner)
+Manual dev run (not in `composer run dev`): create the venv at `storage/daemons/ai-chat/.venv`, `pip install -r requirements.txt`, then `uvicorn main:app --host 127.0.0.1 --port 3037 --reload`.
 
-```bash
-cd widgets/AiChat/daemon/ai-chat
-python3 -m venv ../../../../storage/daemons/ai-chat/.venv
-source ../../../../storage/daemons/ai-chat/.venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --host 127.0.0.1 --port 3037 --reload
-```
-
-Tidak masuk `composer run dev`. Di produksi dijalankan `drunnerd`, sama seperti daemon
-`metrics` (`metricsd`).
-
-## Kontrak endpoint
+## Endpoints
 
 ### `POST /v1/sessions/{claude_session_id}/messages`
 
 Request:
 ```json
-{ "text": "isi pesan", "started": false, "model": "sonnet", "effort": "high",
+{ "text": "message body", "started": false, "model": "sonnet", "effort": "high",
   "append_prompt": null, "mcp_servers": null, "cwd": null, "tools": null }
 ```
 
-- `started`: `false` untuk pesan pertama sesi ini (assign `claude_session_id` baru ke CLI),
-  `true` untuk pesan lanjutan (resume transcript yang sudah ada). Sama makna dengan kolom
-  `AiChatSession.started` di Laravel.
-- `model`: alias pendek (`fable`/`opus`/`sonnet`/`haiku`) atau model ID penuh. Kosongkan/null
-  untuk pakai default.
-- `effort`: `low`/`medium`/`high`/`xhigh`/`max`, opsional.
-- `append_prompt`: system prompt yang disusun Laravel (persona, instruksi, memori); `null` untuk
-  pakai default preset CLI.
-- `mcp_servers`: server MCP `{nama: {type, url, headers}}`; `null` = tanpa server dari Laravel.
-- `cwd`, `tools`: override folder kerja dan set tool bawaan; `tools: []` = tanpa tool bawaan sama
-  sekali, `null` = default asisten (Read/Write/Edit).
-- Field di luar daftar ini (termasuk `isolated`) ditolak `422`.
-- Perubahan `model`/`effort`/`cwd`/`tools` untuk sesi yang sudah hidup memicu reconnect;
-  `append_prompt` dan `mcp_servers` hanya berlaku saat client dibuat.
+- `started`: `false` for the first message (assigns a new `claude_session_id`), `true` to resume the transcript (= `AiChatSession.started`).
+- `model`: short alias (`fable`/`opus`/`sonnet`/`haiku`) or full model ID. Empty/null = default.
+- `effort`: `low`/`medium`/`high`/`xhigh`/`max`, optional.
+- `append_prompt`: system prompt assembled by Laravel (persona, instructions, memory); `null` = CLI preset default.
+- `mcp_servers`: MCP servers `{name: {type, url, headers}}`; `null` = none from Laravel.
+- `cwd`, `tools`: override working folder and built-in tool set; `tools: []` = no built-in tools at all, `null` = assistant default (Read/Write/Edit).
+- Fields outside this list (including `isolated`) are rejected with `422`.
+- Changing `model`/`effort`/`cwd`/`tools` on a live session triggers a reconnect; `append_prompt` and `mcp_servers` apply only when the client is created.
 
 ### `POST /v1/sessions/{claude_session_id}/isolated-messages`
 
-Sesi penjawab kontak P2P (ADR-059). Request hanya:
+Session that answers P2P contacts (isolated container; policy in [`widgets/AiChat/README.md`](../../README.md#p2p-contact-path-isolated-session-container)). Request is only:
 ```json
-{ "text": "isi pesan", "started": false, "append_prompt": "persona kontak" }
+{ "text": "message body", "started": false, "append_prompt": "contact persona" }
 ```
-Field lain apa pun (`model`, `effort`, `tools`, `cwd`, `mcp_servers`, …) ditolak `422`. Yang
-ditegakkan daemon (`claude_client.build_options(isolated=True)`, dijaga `tests/test_isolated.py`):
+Any other field (`model`, `effort`, `tools`, `cwd`, `mcp_servers`, ...) is rejected `422`. Enforced by the daemon (`claude_client.build_options(isolated=True)`, guarded by `tests/test_isolated.py`):
 
-- `--tools ""` (tanpa tool bawaan) dan `--strict-mcp-config` tanpa `--mcp-config`, jadi MCP tingkat
-  user (`~/.claude.json`, konektor claude.ai) tak dimuat.
-- `--setting-sources=` kosong dan skill kosong.
-- `--restricted` + `--permission-mode default`; tanpa `--dangerously-skip-permissions` dan tanpa
-  `bypassPermissions` (CLI menolak gabungan restricted + bypass). `--restricted` membuat CLI
-  menolak `@berkas` di luar cwd.
-- cwd = folder `contact/` di sebelah `WORKSPACE_DIR` (bukan workspace yang memuat
-  `MEMORY.md`/`PERSONA.md`), dikosongkan setiap client dibuat; pembuatan client gagal bila
-  folder itu tak bisa dikosongkan.
-- env `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` dan `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`.
-- Model = `AICHATD_ISOLATED_MODEL` (bawaan `haiku`), tanpa effort, `--max-budget-usd` =
-  `AICHATD_ISOLATED_MAX_BUDGET_USD` (bawaan `0.05`) — keduanya hanya dari `.env` daemon, request
-  tak bisa mengubahnya. Cakupan `--max-budget-usd` (per giliran atau per proses client persisten)
-  ditentukan CLI; lewat batas, CLI melapor error yang diteruskan sebagai `422`.
-- Satu `claude_session_id` terikat ke satu mode selama entri sesinya hidup di proses ini (sampai
-  dievict/restart): memakai sesi isolated lewat `/messages` atau sebaliknya dijawab `409`.
+- `--tools ""` (no built-in tools) and `--strict-mcp-config` without `--mcp-config`, so user-level MCP (`~/.claude.json`, claude.ai connectors) is not loaded.
+- Empty `--setting-sources=` and empty skills.
+- `--restricted` + `--permission-mode default`; no `--dangerously-skip-permissions`, no `bypassPermissions` (the CLI rejects restricted + bypass). `--restricted` makes the CLI refuse `@file` outside cwd.
+- cwd = `contact/` folder next to `WORKSPACE_DIR` (not the workspace holding `MEMORY.md`/`PERSONA.md`), emptied every time a client is created; client creation fails if the folder cannot be emptied.
+- env `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`.
+- Model = `AICHATD_ISOLATED_MODEL` (default `haiku`), no effort, `--max-budget-usd` = `AICHATD_ISOLATED_MAX_BUDGET_USD` (default `0.05`); both come only from the daemon `.env`, a request cannot change them. Whether the budget is per turn or per client process is up to the CLI; past it the CLI error is forwarded as `422`.
+- One `claude_session_id` is bound to one mode while its session entry lives in this process (until evicted/restart): using an isolated session via `/messages` or vice versa returns `409`.
 
-Daemon lama tak punya route ini dan menjawab `404`, sehingga Laravel tak pernah mengirim
-pertanyaan kontak ke jalur bertool. Teks yang sampai ke sini sudah dibungkus Laravel (lihat
-`widgets/AiChat/README.md`); daemon tidak menyaring isi `text`.
+An old daemon answers `404` (Laravel never falls back to the tool-enabled path). `text` arrives already wrapped by Laravel; the daemon does not filter it.
 
-Response sukses (200):
+Success (200):
 ```json
-{ "reply": "teks balasan Claude", "cost_usd": 0.0123 }
+{ "reply": "Claude's reply text", "cost_usd": 0.0123 }
 ```
 
-Response gagal (non-2xx):
+Failure (non-2xx):
 ```json
-{ "error": "pesan error yang jelas" }
+{ "error": "clear error message" }
 ```
-- `422` — body tak valid, atau Claude CLI melaporkan error saat memproses giliran ini.
-- `409` — sesi sudah hidup dalam mode lain (isolated vs biasa).
-- `503` — binary `claude` tidak ditemukan di sistem.
-- `500` — error tak terduga lainnya.
+- `422`: invalid body, or the Claude CLI reported an error processing this turn.
+- `409`: session already live in the other mode (isolated vs normal).
+- `503`: `claude` binary not found on the system.
+- `500`: any other unexpected error.
 
 ### `GET /healthz`
 ```json
 { "status": "ok", "claude_cli": "/opt/homebrew/bin/claude", "active_sessions": 2,
   "auth": "keychain", "fallback_token_configured": false, "features": ["isolated"] }
 ```
-`features` informatif saja; gerbang jalur kontak adalah keberadaan route `isolated-messages`.
-`claude_cli` bernilai `null` kalau binary tidak ketemu saat startup — daemon tetap jalan,
-tapi tiap POST pesan langsung balas `503`.
+`features` is informational; the gate for the contact path is the existence of the `isolated-messages` route. `claude_cli` is `null` if the binary was not found at startup: the daemon stays up, but every message POST answers `503`.
 
-## Test otomatis
+## Automated test
 
 ```bash
 storage/daemons/ai-chat/.venv/bin/python widgets/AiChat/daemon/ai-chat/tests/test_isolated.py
 ```
-Memeriksa opsi & argv CLI mode isolated, skema kedua route, dan konflik mode `409` dengan client
-palsu — tanpa menjalankan `claude`. Juga jalan di bawah `pytest` bila terpasang.
+Checks isolated-mode CLI options and argv, both route schemas, and the `409` mode conflict with a fake client, without running `claude`. Also runs under `pytest` if installed.
 
-## Test manual via curl (TCP loopback)
+## Manual test via curl
 
 ```bash
-BASE=http://127.0.0.1:3037   # sesuaikan port dengan widgets/AiChat/manifest.json
+BASE=http://127.0.0.1:3037   # port from widgets/AiChat/manifest.json
 curl -s "$BASE/healthz" | jq
-
 SID=$(uuidgen)
-curl -s -X POST \
-  "$BASE/v1/sessions/$SID/messages" \
-  -H 'Content-Type: application/json' \
+curl -s -X POST "$BASE/v1/sessions/$SID/messages" -H 'Content-Type: application/json' \
   -d '{"text":"Halo, ini test pertama","started":false,"model":"sonnet"}' | jq
-
-# kirim pesan kedua ke SID YANG SAMA dengan "started": true — Claude harus "ingat" pesan pertama
-curl -s -X POST \
-  "$BASE/v1/sessions/$SID/messages" \
-  -H 'Content-Type: application/json' \
-  -d '{"text":"Apa pesan pertama saya tadi?","started":true,"model":"sonnet"}' | jq
+# repeat with "started": true on the SAME SID; Claude must remember the first message
 ```
 
-## Kenapa TCP loopback, bukan Unix socket
+## Why loopback TCP
 
-`127.0.0.1:{PORT}` bisa dijangkau dari service-manager OS mana pun (launchd, systemd,
-Task Scheduler) tanpa perbedaan kode — Unix domain socket tak punya padanan native di
-Windows. Diikat ke loopback (bukan `0.0.0.0`) + tetap diakses hanya dari Laravel
-(`AiChatService`), sejalan dengan `metricsd` yang juga TCP.
+Reachable from any service manager (launchd, systemd, Task Scheduler) with no code difference; Unix sockets have no native Windows equivalent. Bound to loopback only, called only by Laravel.

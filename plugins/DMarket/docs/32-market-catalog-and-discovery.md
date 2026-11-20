@@ -1,25 +1,14 @@
-# MarketStore, Katalog, Offer, dan Bootstrap Discovery
+# MarketStore, Catalog, Offer, and Discovery Bootstrap
 
-> Bagian dari klaster [`README.md`](README.md). Dokumen ini mendefinisikan
-> discovery data publik signed; order privat ada di
-> [`35-order-protocol.md`](35-order-protocol.md).
->
-> **Terpasang di kode:** `ProductDefinition`/`VendorOffer`/`CatalogVerifier`/
-> `MarketStore`/`CatalogIngestPipeline` di `plugins/DMarket/Catalog/`, publish lewat
-> `CatalogPublishService` + CLI `catalog:publish-product`/`catalog:publish-offer`;
-> `OrderService::submit()` meresolve offer terverifikasi. Yang belum tuntas
-> tercatat di `docs/00-reference/60-licensing/README.md` di core.
+Public signed discovery data: catalog, vendor offers, bootstrap directory, per-seller feeds, P2P search. Private orders: [`35-order-protocol.md`](35-order-protocol.md).
 
-## Kenapa bukan raw DocStore
+**In code:** `ProductDefinition`/`VendorOffer`/`CatalogVerifier`/`MarketStore`/`CatalogIngestPipeline` in `plugins/DMarket/Catalog/`; publish via `CatalogPublishService` + CLI `catalog:publish-product`/`catalog:publish-offer`; `OrderService::submit()` resolves verified offers. Open items: `docs/00-reference/60-licensing/README.md` (core).
 
-Raw `DocStore` generik tidak cocok untuk katalog authoritative karena
-unrestricted delete/persist-before-validation. Katalog memakai validated
-`MarketStore` content-addressed dengan signed retirement/supersession, bukan
-tombstone.
+Raw `DocStore` is unfit for an authoritative catalog (unrestricted delete, persist-before-validation); the catalog uses a validated, content-addressed `MarketStore` with signed retirement/supersession, not tombstones.
 
-## Signed Product Catalog
+## ProductDefinition (signed product catalog)
 
-Product definition authoritative diterbitkan operational admin:
+Issued by the operational admin:
 
 ```text
 ProductDefinition {
@@ -52,31 +41,15 @@ product:{product_id}:{catalog_version} = signed definition
 offer:{offer_hash}                     = signed vendor offer
 ```
 
-Masuknya object diverifikasi sebelum persist. Product/offer tidak dihapus;
-retire/expire/supersede adalah signed object/state baru.
+Objects are verified before persist. Products/offers are never deleted; retire/expire/supersede is a new signed object/state. A `retired` product cannot be newly sold, but old lifetime licenses stay verifiable.
 
-Product yang `retired` tidak boleh dijual baru, tetapi lisensi lifetime lama
-tetap dapat diverifikasi.
+### Cert resolution for pre-purchase verification
 
-### Resolusi cert untuk verifikasi pra-pembelian
+Objects reference `publisher_cert_id` / `seller_cert_id` / `signer_endpoint_binding_hash` without embedding the cert. Operational cert, `ResellerCert`, `SignerEndpointBinding`, and governance events are public objects replicated via the LicenseStore/governance forest (`docs/00-reference/60-licensing/20-license-chain.md`; keys `cert:{cert_hash}`, `authority:{event_hash}`). A buyer caught up on catalog + license forest verifies offer → cert → RootPolicy **before** ordering or accepting a LicenseBundle. An offer whose cert/binding has not arrived is quarantined ("not yet verified"), never shown as valid.
 
-`ProductDefinition` dan `VendorOffer` hanya menunjuk `publisher_cert_id` /
-`seller_cert_id` / `signer_endpoint_binding_hash`, bukan menyertakan cert-nya.
-Cert operasional, `ResellerCert`, `SignerEndpointBinding`, dan governance event
-yang dibutuhkan untuk memverifikasi katalog/offer adalah **objek publik** yang
-direplikasi lewat LicenseStore/governance forest
-(`docs/00-reference/60-licensing/20-license-chain.md` di core, key `cert:{cert_hash}` dan
-`authority:{event_hash}`) — **bukan** rahasia dan **bukan** data privat buyer.
-Karena itu buyer yang sudah catch-up kedua topic (catalog + license forest) dapat
-memverifikasi rantai offer→cert→RootPolicy **sebelum** mengirim order atau
-menerima LicenseBundle apa pun. Offer yang cert/binding-nya belum tiba
-di-quarantine (ditandai "belum terverifikasi"), bukan ditampilkan sebagai valid.
+## Bootstrap and discovery for new installs
 
-## Bootstrap dan discovery instalasi baru
-
-Desentralisasi tidak menghapus kebutuhan **first peer**. Instalasi baru belum
-punya kontak, sehingga tidak dapat memperoleh katalog/ledger hanya dari topic
-hash. Default v1:
+A new install has no contacts, so it needs a first peer. Default v1:
 
 ```text
 BootstrapDirectory {
@@ -89,27 +62,16 @@ BootstrapDirectory {
 }
 ```
 
-- build membawa last-known signed directory berisi minimal 3 endpoint biasa
-  (admin + bootstrap reseller/peer) di operator/lokasi berbeda;
-- directory baru disebarkan lewat MarketStore dan hanya diterima bila
-  operational-signed + version lebih tinggi;
-- bootstrap peer **bukan trust authority**; ia hanya memberi jalur awal ke
-  katalog/inventory LicenseStore;
-- jika semua bootstrap offline, buyer dapat import vendor invite:
-
-```text
-dmarket://invite/<base64url(offer + SignerEndpointBinding)>
-```
-
-- existing license tetap verify offline meski semua bootstrap hilang;
-- browse/update/revoke catch-up menunggu minimal satu peer reachable.
-
-Reseller boleh opt-in jadi bootstrap peer, tetapi tak mendapat capability
-kriptografis tambahan.
+- The build carries a last-known signed directory with at least 3 endpoints (admin + bootstrap reseller/peer) at different operators/locations.
+- New directories spread via MarketStore; accepted only if operational-signed with a higher version.
+- A bootstrap peer is not a trust authority; it only gives the initial path.
+- If all bootstraps are offline, import a vendor invite: `dmarket://invite/<base64url(offer + SignerEndpointBinding)>`.
+- Existing licenses verify offline regardless; browse/update/revoke catch-up needs one reachable peer.
+- A reseller may opt in as bootstrap peer with no extra cryptographic capability.
 
 ## VendorOffer
 
-Admin/reseller mempublikasikan offer:
+Published by admin/reseller:
 
 ```text
 VendorOffer {
@@ -131,120 +93,61 @@ VendorOffer {
 }
 ```
 
-Verifier katalog memastikan cert seller masih valid, endpoint binding
-dual-signed valid, scope produk/kind/term sesuai, dan offer belum expired.
-**Harga bukan bagian LicenseCert**; offer hash masuk order untuk bukti apa yang
-dipilih buyer.
+The catalog verifier checks the seller cert is still valid, the dual-signed endpoint binding is valid, product/kind/term scope matches, and the offer is not expired. **Price is not part of LicenseCert**; the offer hash goes into the order as proof of what the buyer chose.
 
-Payment instruction (nomor rekening/QR/personal data) **tidak wajib dibroadcast**.
-Ia dikirim privat dalam `OrderAccepted` atau ditampilkan dari contact profile
-yang memang dibagikan seller.
+Payment instructions are not broadcast; they go privately in `OrderAccepted` or a shared contact profile.
 
 ---
 
-# Dua model distribusi katalog
+# Two catalog distribution models
 
-Seluruh bagian di atas menjelaskan **model feed global** — dan itu tetap benar
-untuk vertikal lisensi. Sejak DMarket jadi ekosistem yang juga menampung barang
-fisik ([`02-ecosystem-concept.md`](02-ecosystem-concept.md)), model itu tidak
-lagi cukup, dan **tidak boleh** ditiru begitu saja oleh marketplace.
+Above is the global feed model (license vertical); it MUST NOT be copied as-is for the marketplace.
 
-| | Vertikal lisensi | Vertikal marketplace |
+| | License vertical | Marketplace vertical |
 |---|---|---|
-| Distribusi | **Satu feed global** `sha256("dlabsos-dmarket-catalog-v1:"‖network_id)` | **Satu feed per penjual** `sha256("dlabsos-dmarket-seller-v1:"‖network_id‖seller_endpoint_id)` |
-| Siapa berlangganan | Semua node | Hanya yang mengikuti penjual itu |
-| Penemuan | Bootstrap directory + katalog ikut tersebar sendiri | **Query fan-out** ke peer tersambung |
-| Otoritas objek | `publisher_cert_id` root-signed | Self-signed identitas penjual |
+| Distribution | **One global feed** `sha256("dlabsos-dmarket-catalog-v1:"‖network_id)` | **One feed per seller** `sha256("dlabsos-dmarket-seller-v1:"‖network_id‖seller_endpoint_id)` |
+| Subscribers | All nodes | Only those following that seller |
+| Discovery | Bootstrap directory + catalog spreads itself | **Query fan-out** to connected peers |
+| Object authority | Root-signed `publisher_cert_id` | Seller identity self-signed |
 
-## Kenapa feed global tak dipakai marketplace
+Why per-seller feeds: a global marketplace feed makes every node store and gossip every listing worldwide (cost grows with listings, and one aggressive publisher loads the network). You store what you chose to follow.
 
-Katalog lisensi berisi belasan produk dan semua node memang perlu tahu
-semuanya — biayanya konstan dan kecil. Marketplace tidak begitu: dengan satu
-feed global, **tiap node menyimpan dan menggosipkan seluruh listing sedunia**,
-sehingga biaya penyimpanan/bandwidth tumbuh mengikuti jumlah listing global,
-bukan mengikuti minat pemakainya. Ditambah listing gratis dibuat, satu penerbit
-agresif bisa membebani seluruh jaringan. Karena itu marketplace memakai feed
-per-penjual: yang kamu simpan adalah yang kamu pilih untuk diikuti.
-
-## Search fan-out — menemukan penjual yang belum diikuti
+## Search fan-out (finding unfollowed sellers)
 
 ```text
-buyer ──query(kata kunci, kategori)──► peer tersambung (bounded)
-                                        │
-       ◄──jawaban: Listing signed ──────┘  (kuota per jawaban)
-                                        │
-                                        └─► peer meneruskan ke kontaknya
-                                            (TTL kecil, mis. 2 hop)
+buyer ──query(keywords, category)──► connected peer (bounded)
+                                      │
+       ◄──answer: signed Listing ─────┘  (per-answer quota)
+                                      │
+                                      └─► peer forwards to its contacts
+                                          (small TTL, e.g. 2 hops)
 ```
 
-> **Terpasang di kode:** `App\Plugins\DMarketGoods\Search\*`
-> (`SearchService`/`SearchQuery`/`SearchAnswer`/`SearchWireCodec`/`SearchTopic`/
-> `SearchLimits`/`ListingMatcher`/`SearchRanker`), tabel `dmarket_search_queries` +
-> `dmarket_search_results`, listener `App\Listeners\ListingSearchMailboxListener`,
-> CLI `listing:search`/`listing:search:results`.
+**In code:** `App\Plugins\DMarketGoods\Search\*` (`SearchService`/`SearchQuery`/`SearchAnswer`/`SearchWireCodec`/`SearchTopic`/`SearchLimits`/`ListingMatcher`/`SearchRanker`), tables `dmarket_search_queries` + `dmarket_search_results`, listener `App\Listeners\ListingSearchMailboxListener`, CLI `listing:search`/`listing:search:results`.
 
-Bahan kernel yang di-reuse — **tak ada yang perlu dibangun dari nol**:
+Reused kernel pieces: presence directory (candidates; a heartbeat is not proof of connection, `docs/10-planning/45-p2p-global-directory-sync.md` §1), `online_peers` (prioritized targets, limit 3), encrypted mailbox (query + answer), P2P blob (photo bytes by hash).
 
-- **Direktori presence** untuk menemukan kandidat node (hanya menandakan node
-  pernah heartbeat, bukan bukti koneksi — lihat
-  `docs/10-planning/45-p2p-global-directory-sync.md` di core §1).
-- **`online_peers` kernel** untuk tahu siapa yang benar-benar tersambung; peer
-  online **didahulukan** saat memilih sasaran query (lihat koreksi 3).
-- **Mailbox terenkripsi** sebagai pembawa query & jawaban (standar kernel yang
-  sudah dipakai order/LicenseBundle).
-- **Blob P2P** untuk menarik byte foto listing sesuai hash.
+Rules binding the implementation:
 
-Aturan yang mengikat implementasi:
+- Queries MUST have a small TTL and bounded fan-out (else amplification).
+- Unrequested answers are FORBIDDEN to store: only answers to queries this node issued/forwarded, within their window, with a quota (limit 2).
+- Order by trust-graph weight ([`38-reputation-and-trust-graph.md`](38-reputation-and-trust-graph.md)), not text relevance.
+- Keywords leak to every peer passed; UI is FORBIDDEN to promise private search.
+- Results are never complete and MUST be shown so ([`02-ecosystem-concept.md`](02-ecosystem-concept.md) §5).
 
-- Query WAJIB ber-TTL kecil dan ber-fanout terbatas; tanpa itu satu pencarian
-  membanjiri jaringan (amplification).
-- Jawaban yang tak diminta DILARANG disimpan — hanya jawaban atas query yang
-  benar-benar dikeluarkan/dilewati node ini, dalam jendela waktunya, dan berkuota
-  (lihat koreksi 2 soal ke mana ia disimpan).
-- Hasil diurutkan berbobot trust graph
-  ([`38-reputation-and-trust-graph.md`](38-reputation-and-trust-graph.md)),
-  bukan murni relevansi teks — kalau tidak, peringkat dikuasai pembuat listing
-  terbanyak.
-- Kata kunci query adalah metadata yang bocor ke peer yang dilewatinya. UI
-  DILARANG menjanjikan pencarian privat.
-- Hasil pencarian **tidak pernah lengkap** dan WAJIB ditampilkan seperti itu —
-  bukan sebagai daftar seluruh penawaran yang ada
-  ([`02-ecosystem-concept.md`](02-ecosystem-concept.md) §5).
+Listing object and seller rules: [`52-marketplace/00-listing-and-seller.md`](52-marketplace/00-listing-and-seller.md).
 
-Objek listing & aturan penjualnya: [`52-marketplace/00-listing-and-seller.md`](52-marketplace/00-listing-and-seller.md).
+## Three limits enforced by the implementation
 
-## Tiga batas yang ditegakkan implementasi
-
-**1. Jawaban pulang lewat jalur yang sama (reverse-path), bukan langsung.** Diagram
-di atas menyiratkan peer 2-hop menjawab langsung ke peminta. Itu tak bisa dilakukan:
-`send_mailbox` kernel (`daemons/p2p/src/mailbox.rs`) menolak kirim ke endpoint yang
-tak punya `enc_pubkey` di store kontak, dan peer jauh belum tentu mengenal peminta.
-Jadi A→B→C, C menjawab ke B, B meneruskan jawaban itu ke A:
+**1. Answers return reverse-path, not directly.** Kernel `send_mailbox` (`daemons/p2p/src/mailbox.rs`) refuses endpoints without an `enc_pubkey` in the contact store, and a far peer may not know the requester. A→B→C: C answers B, B forwards to A:
 
 ```text
 A ──query(ttl 2)──► B ──query(ttl 1, reply_to=B)──► C
-A ◄──jawaban(hop 1)── B ◄──jawaban(hop 0)────────── C
+A ◄──answer(hop 1)── B ◄──answer(hop 0)──────────── C
 ```
 
-Yang harus disadari: **perelay bisa menyembunyikan atau menyelipkan hasil**. Yang tak
-bisa ia lakukan adalah mengarang isinya — tiap `Listing` self-signed dan diverifikasi
-ulang di **setiap** hop, bukan cuma di ujung. Efek samping yang menguntungkan:
-endpoint peminta tak pernah terbuka ke peer jauh.
+A relay can hide results but cannot fabricate: each self-signed `Listing` is re-verified at every hop. The requester's endpoint stays hidden from far peers.
 
-**2. Hasil pencarian TIDAK masuk store listing.** Kalimat "objek dari peer tak dikenal
-masuk store kalau ia jawaban atas query node ini" dikoreksi: hasil mendarat di tabel
-fana `dmarket_search_results`, terpisah dari `dmarket_listings`. Store listing berarti
-"penjual yang kupilih untuk kuikuti", dan gerbang itulah satu-satunya kendali banjir
-milik penerima ([`52-marketplace/00-listing-and-seller.md`](52-marketplace/00-listing-and-seller.md) §4);
-kalau tiap pencarian ikut mengisinya, gerbangnya masih ada tapi tak lagi berarti.
-Perpindahan terjadi saat `merchant:follow`, dan tetap lewat pipeline ingest yang
-sama — tak ada jalur masuk kedua ke store.
+**2. Search results do NOT enter the listing store.** Results land in ephemeral `dmarket_search_results`, not `dmarket_listings`: the listing store means "sellers I chose to follow", the receiver's only flood control ([`52-marketplace/00-listing-and-seller.md`](52-marketplace/00-listing-and-seller.md) §4). A result moves on `merchant:follow` through the same ingest pipeline; no second entry path.
 
-**3. `online_peers` jadi prioritas, bukan syarat.** Rancangan awal menyaring sasaran
-query ketat ke `online_peers`. Uji jalur nyata menunjukkan nilai itu berasal dari
-keanggotaan topic gossip: node yang belum berlangganan feed siapa pun membacanya
-kosong, sehingga pencarian berubah jadi **no-op senyap** padahal peer-nya terjangkau
-lewat mailbox. Sekarang sasaran = kontak dikenal, diurutkan online dulu lalu
-tepercaya, dipotong di `MAX_FANOUT`. Peer yang ternyata mati tak merugikan: jawabannya
-sekadar tak datang, dan jawaban telat lewat relay mailbox tetap ditolak gerbang
-jendela query.
+**3. `online_peers` is a priority, not a requirement.** Strict filtering made search a silent no-op: `online_peers` derives from gossip topic membership, so a node with no feed subscription reads it empty. Targets are known contacts, online first then trusted, cut at `MAX_FANOUT`. A dead peer costs nothing; late answers are rejected by the query-window gate.

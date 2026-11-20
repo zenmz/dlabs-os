@@ -1,70 +1,40 @@
-# Pengiriman paket: modul, jalur byte, dan arah transfer
+# Package Delivery — Modules, Byte Path, Transfer Direction
 
-Dua modul `App\Plugins\DMarket\*` yang berdiri di atas rantai kepercayaan core
-(`Cert/` + `Verifier/` di [`docs/00-reference/60-licensing/`](../../../docs/00-reference/60-licensing/README.md)).
-Core menjamin **entitlement**; paket ini yang memindahkan **byte**-nya — dan keduanya sengaja
-terpisah: artifact yang sampai tanpa entitlement valid tetap inert.
+Modules that move package bytes, and why the buyer pulls. Read before touching `Package/`, `ArtifactFetcher`, or `FetchPurchasedArtifactJob`. Core guarantees entitlement ([`docs/00-reference/60-licensing/`](../../../docs/00-reference/60-licensing/README.md)); this moves bytes; an artifact without entitlement stays inert.
 
-## Modul
+## Modules
 
-- **`Catalog/` — apa yang dijual:** `ProductDefinition`, `VendorOffer`, `CatalogVerifier`,
-  `CatalogIngestPipeline`, `MarketStore`, `CatalogTopic`, `CatalogWireCodec` — dibahas
-  tuntas di [`32-market-catalog-and-discovery.md`](32-market-catalog-and-discovery.md).
-- **`Package/` — byte-nya:** `PackageRelease` (`artifact_format`, `platform`, `compatibility`, `manifest_hash`,
-  `source_protection`), `PackageWithdrawal`, `PackageVerifier`,
-  `PackageIngestPipeline`, `PackageStore` (`installableReleases()` menyaring yang
-  ditarik + platform tak cocok), `ArtifactFetcher`/`ArtifactVerifier`/
-  `ArtifactInspector`, `MirrorDirectory`, `PackageDeliveryService`,
-  `PackageInstaller`.
+- **`Catalog/` — what is sold:** `ProductDefinition`, `VendorOffer`, `CatalogVerifier`, `CatalogIngestPipeline`, `MarketStore`, `CatalogTopic`, `CatalogWireCodec` — see [`32-market-catalog-and-discovery.md`](32-market-catalog-and-discovery.md).
+- **`Package/` — the bytes:** `PackageRelease` (`artifact_format`, `platform`, `compatibility`, `manifest_hash`, `source_protection`), `PackageWithdrawal`, `PackageVerifier`, `PackageIngestPipeline`, `PackageStore` (`installableReleases()` filters withdrawn + platform mismatch), `ArtifactFetcher`/`ArtifactVerifier`/`ArtifactInspector`, `MirrorDirectory`, `PackageDeliveryService`, `PackageInstaller`.
 
-### Jalur byte
+## Byte path
 
-Jalur byte memakai kernel blob apa adanya, tanpa satu baris Rust:
+Uses the kernel blob store as-is, no Rust changes:
 
-| Bagian | Kelas | Catatan |
+| Part | Class | Notes |
 |---|---|---|
-| Wrapper kernel | `P2pService::blobSend/blobPull/blobHas/blobPath` | `POST /blobs`, `POST /blobs/pull`; `config('p2p.blob_dir')` satu-satunya tempat PHP tahu layout blob store |
-| Penerbit menyediakan byte | `ArtifactStore::materializeToBlobStore()` | hardlink ke blob store daemon **sebelum** broadcast metadata; `ArtifactStore` tetap sumber kebenaran (blob store bisa terhapus `daemon:sync --purge`) |
-| Fakta byte | `App\Plugins\DMarket\Package\ArtifactInspector` | dipakai BERSAMA penerbit & penerima supaya `artifact_hash`/`manifest_hash` tak pernah beda karena beda cara baca |
-| Verifikasi byte | `App\Plugins\DMarket\Package\ArtifactVerifier` | hash, ukuran, manifest_hash, product_id, platform, min/max kernel, withdrawn |
-| Pengambilan | `App\Plugins\DMarket\Package\ArtifactFetcher` | lokal → peer eksplisit → mirror; file manual yang salah **berhenti**, tak diam-diam beralih ke jaringan |
-| Mirror | `App\Plugins\DMarket\Package\MirrorDirectory` | doc CRDT `dlabsos-dmarket-mirror-v1`, kunci `artifact:{hash}:{endpoint}` (doc kernel LWW datar — kunci tanpa endpoint akan saling menimpa) |
-| Install | `App\Support\PackageInstaller` + `PluginPackager::import()` | di `Support/`, bukan `Licensing/`: core licensing wajib jalan tanpa kode plugin ter-load |
+| Kernel wrapper | `P2pService::blobSend/blobPull/blobHas/blobPath` | `POST /blobs`, `POST /blobs/pull`; `config('p2p.blob_dir')` is the only place PHP knows the blob store layout |
+| Publisher provides bytes | `ArtifactStore::materializeToBlobStore()` | hardlinks into the daemon blob store **before** broadcasting metadata; `ArtifactStore` stays the source of truth (`daemon:sync --purge` can wipe the blob store) |
+| Byte facts | `App\Plugins\DMarket\Package\ArtifactInspector` | shared by publisher AND receiver so `artifact_hash`/`manifest_hash` never differ by reader |
+| Byte verification | `App\Plugins\DMarket\Package\ArtifactVerifier` | hash, size, manifest_hash, product_id, platform, min/max kernel, withdrawn |
+| Fetching | `App\Plugins\DMarket\Package\ArtifactFetcher` | local → explicit peer → mirror; a bad manual file **stops**, never silently falls back to the network |
+| Mirror | `App\Plugins\DMarket\Package\MirrorDirectory` | CRDT doc `dlabsos-dmarket-mirror-v1`, key `artifact:{hash}:{endpoint}` (kernel doc is flat LWW; a key without endpoint would overwrite) |
+| Install | `App\Support\PackageInstaller` + `PluginPackager::import()` | in `Support/`, not `Licensing/`: core licensing must run without plugin code loaded |
 | CLI | `package:fetch`, `package:install`, `package:mirror` | |
 
-Batas yang diwarisi kernel: **64 MB** per artifact (`MAX_BLOB`) dan **tak ada
-resume** — transfer putus berarti tarik ulang dari awal.
+Kernel limits: **64 MB** per artifact (`MAX_BLOB`), **no resume** — an interrupted transfer restarts from zero.
 
-### Arah transfer: buyer menarik, penjual tidak mendorong
+## Transfer direction: buyer pulls, seller does not push
 
-Byte ditarik pembeli, bukan didorong penjual:
+Why: `ArtifactFetcher` has ordered sources (local → seller peer → mirror) with uniform verification; the buyer is the one who retries (offline at approval, a push buyer can only wait); push loads up to 64 MB per order into seller memory. `blobSend()` stays unused for artifacts.
 
-- `ArtifactFetcher` sudah punya urutan sumber (lokal → peer penjual → mirror)
-  dengan verifikasi seragam; push hanya punya satu sumber dan satu kesempatan.
-- Pihak yang berkepentingan mencoba lagi adalah buyer. Kalau penjual yang
-  mendorong, buyer yang kebetulan offline saat approve tak punya cara meminta
-  ulang selain menunggu penjual berinisiatif.
-- Push memaksa penjual memuat hingga 64 MB ke memori untuk setiap order.
-
-`blobSend()` karena itu tetap tak terpakai untuk artifact; ia hanya jalur DChat.
-
-| Bagian | Kelas | Catatan |
+| Part | Class | Notes |
 |---|---|---|
-| Pemicu | `DMarketOrderMailboxListener::onApproved()` | sesudah `ingestApproved()`, **dispatch job** — byte tak pernah ditarik di dalam listener, yang hidup di koneksi SSE `p2p:listen` |
-| Job | `App\Jobs\FetchPurchasedArtifactJob` | queue `database`; idempoten (byte lokal yang lolos verifikasi tak ditarik ulang) |
-| Pemilih + pencatat | `App\Plugins\DMarket\Package\PackageDeliveryService` | pilih release terbaru yang installable, tarik dari endpoint penjual, catat hasilnya |
-| Catatan pengiriman | `App\Plugins\DMarket\Package\PackageDelivery` | disimpan di `dmarket_orders.fulfillment_json` key `package` |
-| UI buyer | `DMarketPackageController` + `plugins/DMarket/frontend/components/packages/` | daftar per entitlement aktif, panel verifikasi, install + antre rebuild |
+| Trigger | `DMarketOrderMailboxListener::onApproved()` | after `ingestApproved()`, **dispatches a job** — bytes are never pulled inside the listener, which lives on the `p2p:listen` SSE connection |
+| Job | `App\Jobs\FetchPurchasedArtifactJob` | `database` queue; idempotent (local bytes that pass verification are not re-pulled) |
+| Selector + recorder | `App\Plugins\DMarket\Package\PackageDeliveryService` | picks the latest installable release, pulls from the seller endpoint, records the result |
+| Delivery record | `App\Plugins\DMarket\Package\PackageDelivery` | stored in `dmarket_orders.fulfillment_json` key `package` |
+| Buyer UI | `DMarketPackageController` + `plugins/DMarket/frontend/components/packages/` | list per active entitlement, verification panel, install + queue rebuild |
 
-**Status order tidak bertambah.** Dokumen ini sempat menyebut
-`license_delivered`/`package_pending`; string itu tak pernah ada di mesin status
-mana pun dan sengaja tidak ditambahkan. Alasannya: order SELESAI begitu lisensi
-terkirim — itu yang dibayar — sedangkan byte artifact boleh menyusul kapan saja
-tanpa mengubah keabsahan transaksi. Keadaan byte hidup di `fulfillment_json`,
-bukan di status order.
-
-**Yang TIDAK dibangun di layar pemasangan paket**: tombol `[Jeda]`/`[Batal]` dan
-progress persen. Kernel blob tak punya resume dan
-`POST /blobs/pull` adalah satu panggilan blocking tanpa progress per-permintaan —
-tombol jeda yang tak benar-benar menjeda lebih menyesatkan daripada tak ada.
-UI menampilkan `menunggu byte / byte siap / ditolak` + daftar sumber yang dicoba.
+- Order status does not grow (no `license_delivered`/`package_pending`): the order is done once the license is delivered; byte state lives in `fulfillment_json`.
+- No pause/cancel or percent progress: no resume and `POST /blobs/pull` is one blocking call. UI shows `waiting for bytes / bytes ready / rejected` + sources tried.

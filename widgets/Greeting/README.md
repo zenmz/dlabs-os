@@ -1,20 +1,11 @@
 # Widget: Greeting (`greeting`)
 
-Sapaan personal + jam + pantun harian di pojok kiri-atas desktop. Widget **paling ringan** —
-frontend-only, tanpa backend, tanpa daemon. README ini = dokumen paket (ikut `widget:pack`).
-Kontrak sistem widget umum: [`docs/00-reference/50-workspace/20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md).
+Personal greeting + clock + daily pantun, top-left of the desktop. Lightest widget: frontend plus one API route, no daemon, no migration. Ships with `widget:pack`. General widget contract: [`docs/00-reference/50-workspace/20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md).
 
-## Peta paket (satu folder)
+## Layout (`widgets/Greeting/`)
 
-`widgets/Greeting/`: `manifest.json` + `GreetingServiceProvider.php` + `routes.php`
-(route API pantun harian) di akar, frontend di `frontend/` (`main.js`,
-`Greeting.svelte`). Tak ada daemon, tak ada migration.
+`manifest.json` + `GreetingServiceProvider.php` + `routes.php` (daily pantun API route) at the root; frontend in `frontend/` (`main.js`, `Greeting.svelte`).
 
 ## Surface
 
-Satu surface `greeting` ber-`kind: overlay` di pojok kiri-atas, `pointer-events: none`
-(click-through — tidak menghalangi interaksi desktop di belakangnya).
-
-## Lihat juga
-
-- Kontrak sistem widget (platform): [`docs/00-reference/50-workspace/20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md)
+One `greeting` surface, `kind: overlay`, top-left, `pointer-events: none` (click-through; never blocks the desktop behind it).

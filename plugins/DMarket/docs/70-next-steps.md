@@ -1,151 +1,70 @@
-# Next Steps — Urutan Implementasi DMarket & Lisensi
+# Next Steps — DMarket & Licensing Implementation Order
 
-> Bagian dari klaster [`README.md`](README.md). Keadaan yang sudah berjalan ada
-> di `docs/00-reference/60-licensing/README.md` di core;
-> dokumen ini menyisakan fase yang **belum tuntas** beserta exit criteria-nya.
->
-> **Dua trek.** Fase di bawah adalah **Trek A — vertikal lisensi**. Vertikal
-> marketplace punya trek sendiri di akhir dokumen (**Trek B**), dan pemilik
-> produk memilih urutan: **selesaikan jalur package Trek A dulu, marketplace/
-> discovery menyusul.**
+Unfinished phases with exit criteria. What runs: `docs/00-reference/60-licensing/README.md`; gates: [`60-operational-gates.md`](60-operational-gates.md). Track A (license) first, Track B (marketplace) after.
 
-## Fase 5 — Runtime enforcement
+## Phase 5 — Runtime enforcement
 
-Yang **benar-benar** tersisa: menyalakan `core_gate` (masih `false` di
-`config/licensing.php`) dan memasang `RequireLicense` di route produksi —
-sampai sekarang middleware itu belum terpasang di satu route produksi pun.
+Truly remaining: turn on `core_gate` (still `false` in `config/licensing.php`) and attach `RequireLicense` to production routes — the middleware is not yet on any production route.
 
-**Exit:** G7 lulus sebelum satu pun premium package nyata ditandai `required`.
+**Exit:** G7 passes before any real premium package is marked `required`.
 
-## Fase 6 — DMarket buyer mode
+## Phase 6 — DMarket buyer mode
 
-Sisa scope:
+Remaining scope:
 
-- **seller selection/contact** — buyer masih memilih `seller-endpoint-id` manual
-  lewat CLI; belum ada jalur pemilihan penjual di UI.
-- **migrate request** — license center sudah ada, permintaan migrasi belum.
+- **seller selection/contact** — buyers still pick `seller-endpoint-id` manually via CLI; no UI path to choose a seller.
+- **migrate request** — license center exists, the migration request does not.
 
-**Exit:** buyer journey end-to-end tanpa admin UI berhasil.
+**Exit:** end-to-end buyer journey without admin UI succeeds.
 
-## Fase 7 — DMarket admin/reseller mode
+## Phase 7 — DMarket admin/reseller mode
 
-UI operasional Admin adalah **plugin-plugin terpisah** (`DMarketGovernance`/
-`DMarketCatalog`/`DMarketOrderApproval`/`DMarketResellerAdmin`/
-`DMarketReleasePublishing`/`DMarketOps`), bukan satu shell "DMarketAdmin" —
-lihat baris "⌁ Plugin granular per fungsi" di
-[`60-decision-register.md`](60-decision-register.md). Fitur yang belum dibangun
-di bawah tinggal dipetakan ke plugin mana masing-masing mendarat.
+Admin UI is separate plugins (`DMarketGovernance`/`DMarketCatalog`/`DMarketOrderApproval`/`DMarketResellerAdmin`/`DMarketReleasePublishing`/`DMarketOps`); map each unbuilt feature to its plugin.
 
-- hot-key unlock/status;
-- payment verification notes/proof;
-- catalog/offer publish;
-- reseller cert/top-up/revoke/cascade console;
-- quota/fork/velocity monitoring;
-- root ceremony request/export/import UI (root signing tetap terpisah);
-- **key registration inbox lewat P2P** di `DMarketOps` — fase "Ajukan" masih
-  100% form lokal; kolom `dmarket_ops_signing_requests.source`
-  (`local`/`p2p`) sudah disiapkan sebagai hook. Desain: holder generate keypair
-  sendiri di desktopnya lalu kirim **PUBKEY SAJA** ke root computer via
-  `ctx.p2p.mailbox` — detail di
-  `docs/00-reference/60-licensing/10-trust-chain.md` di core §"Distribusi pubkey
-  operational/reseller signer via P2P".
+- hot-key unlock/status; payment verification notes/proof; catalog/offer publish; reseller cert/top-up/revoke/cascade console; quota/fork/velocity monitoring; root ceremony request/export/import UI (root signing stays separate);
+- key registration inbox over P2P in `DMarketOps`: the "Request" phase is a local form; `dmarket_ops_signing_requests.source` (`local`/`p2p`) is the hook. The holder sends PUBKEY ONLY via `ctx.p2p.mailbox` (`docs/00-reference/60-licensing/10-trust-chain.md` §"Distribusi pubkey operational/reseller signer via P2P").
 
-**UTANG yang sengaja dibiarkan:** `OrderService::accept()` masih tanpa guard
-cert. Ia lapisan protokol bersama yang sengaja tak mengenal cert (menerima
-`SigningKey`, bukan `cert_id`); menambah cek di sana menarik semantik lisensi ke
-jalur yang juga dipakai vertikal barang. Akibat terburuk accept salah-cert
-hanyalah `OrderAccepted` bertanda tangan keliru — bukan lisensi terbit — dan
-filter inbox sudah membuat operator tak melihat order orang lain untuk di-accept.
+**Deliberate debt:** `OrderService::accept()` has no cert guard; the shared layer takes `SigningKey`, not `cert_id`, to keep license semantics out of the goods path. Worst case is a wrongly signed `OrderAccepted`, not an issued license.
 
-**Insecure yang masih menyala:** fase "Terbitkan" di `DMarketOps` mengirim root
-passphrase lewat HTTP, digerbangi `LICENSING_INSECURE_UI_BOOTSTRAP`. Fase
-"Ajukan" tak menyentuh root sama sekali. Ini prototipe, bukan bentuk produksi.
+**Insecure still on:** the `DMarketOps` "Issue" phase sends the root passphrase over HTTP, gated by `LICENSING_INSECURE_UI_BOOTSTRAP` (prototype). "Request" never touches root.
 
-**Exit:** G6 full + role/capability authorization tests lulus.
+**Exit:** full G6 + role/capability authorization tests pass.
 
-## Fase 8 — Package release & delivery
+## Phase 8 — Package release & delivery
 
-**Keputusan scope:** delivery byte berhenti di **verified + tersimpan** — sistem
-menjamin byte-nya asli (hash + signature + cert) lalu menyimpannya
-content-addressed. **Tidak** sampai self-update DLabsOS yang sedang berjalan;
-itu fitur tersendiri dengan risiko tersendiri.
+Delivery stops at verified + stored (hash + signature + cert, content-addressed); no self-update of the running DLabsOS. Remaining scope: none; revocation is enforced from the public feed (`docs/00-reference/60-licensing/20-license-chain.md` §"Pencabutan ditegakkan dari feed publik", `30-delivery-and-runtime.md`). Kernel limit: **64 MB** per blob (`MAX_BLOB`), no resume.
 
-Sisa scope: **nol.** Pencabutan yang dulu tak menutup gerbang tanpa penjual
-mengirim ulang bundle kini ditegakkan dari feed publik (ADR-361/ADR-362) — lihat
-`docs/00-reference/60-licensing/20-license-chain.md` di core
-§"Pencabutan ditegakkan dari feed publik".
+**Exit:** G7b passes; resellers/mirrors cannot inject different bytes.
 
-Batas kernel yang perlu dicatat: blob 1:1 dibatasi **64 MB** (`MAX_BLOB`) dan
-tak punya resume di tengah transfer — putus = tarik ulang. Untuk artifact
-sebesar paket plugin/widget ini memadai; artifact lebih besar butuh keputusan
-tersendiri.
+## Phase 10 — Closed pilot
 
-**Exit:** G7b lulus; reseller/mirror tidak dapat menyisipkan bytes berbeda.
+Real root 2-of-3; one operational admin; two resellers with small quota; buyers on macOS/Windows/Linux; small manual payments; offline/reinstall/migrate/revoke/fork drills; security and usability audit.
 
-## Fase 9 — Source protection integration
+**Exit:** G8 passes without critical/high findings and without ledger exceptions that cannot be reconciled.
 
-> Integrasi ini sengaja **dikunci** di sisi
-> `.dlabs/php-source-loader/` —
-> lihat `.dlabs/php-source-loader/docs/90-roadmap-locked.md`.
-> Fase ini baru relevan kalau keputusan itu dibuka lagi.
+## Phase 11 — Commercial readiness
 
-- integrasi terukur ke `.dlabs/php-source-loader/` setelah verifier stabil;
-- pastikan source loader tidak membuat trust path kedua.
+Final Terms/EULA/privacy/reseller agreement; refund, migration, support, sunset, incident policy; accounting export + invoice/tax workflow; retention/purge/legal-hold; buyer terms/license-backup export.
 
-**Exit:** frontend patch saja tidak membuka backend action; license revoke
-menutup capability setelah sync.
-
-## Fase 10 — Closed pilot
-
-- root 2-of-3 nyata;
-- satu operational admin;
-- dua reseller dengan kuota kecil;
-- buyer macOS/Windows/Linux;
-- payment manual nominal kecil;
-- offline/reinstall/migrate/revoke/fork drills;
-- audit security dan usability.
-
-**Exit:** G8 lulus tanpa critical/high finding dan tanpa exception ledger yang
-belum bisa direkonsiliasi.
-
-## Fase 11 — Commercial readiness
-
-- final Terms/EULA/privacy notice/reseller agreement;
-- refund, migration, support, sunset, and incident policy;
-- accounting export + invoice/tax workflow eksternal;
-- retention/purge/legal-hold controls;
-- buyer terms/license-backup export.
-
-**Exit:** G9 lulus. Penjualan nyata DILARANG sebelum fase ini selesai.
+**Exit:** G9 passes. Real sales are FORBIDDEN before this phase completes.
 
 ---
 
-# Trek B — Vertikal Marketplace (barang fisik)
+# Track B — Marketplace Vertical (physical goods)
 
-> Desain: [`52-marketplace/README.md`](52-marketplace/README.md).
+Design: [`52-marketplace/README.md`](52-marketplace/README.md).
 
 ## Verified badge
 
-- produk `dmarket-verified-seller` di katalog lisensi;
-- `SellerBadgeCert` lewat `CertIssuanceCeremony` yang sudah ada;
-- pencabutan lewat jalur revocation yang sudah ada;
-- kebijakan pemeriksaan/pencabutan tertulis
-  ([`55-policy-and-operations.md`](55-policy-and-operations.md)) — **gate
-  sebelum badge pertama dijual**.
+- product `dmarket-verified-seller` in the license catalog;
+- `SellerBadgeCert` via the existing `CertIssuanceCeremony`;
+- revocation via the existing revocation path;
+- written check/revocation policy ([`55-policy-and-operations.md`](55-policy-and-operations.md)) — **gate before the first badge is sold**.
 
-**Exit:** badge terbit, menyebar, terverifikasi node lain, dan pencabutan
-benar-benar menghilangkannya dari tampilan.
+**Exit:** badge issued, spread, verified by other nodes, and revocation actually removes it from display.
 
 ---
 
-## Ditunda setelah v1
+## Deferred after v1
 
-- payment gateway/escrow/refund automation;
-- floating/concurrent-seat/multi-device license;
-- trusted time service;
-- Secure Enclave/TPM/FIDO hardware key;
-- public web storefront;
-- automatic tax/invoice accounting;
-- permissionless reseller discovery;
-- hard anti-debug/anti-tamper DRM;
-- source-decryption key delivery terikat entitlement.
+Payment gateway/escrow/refund automation; floating/concurrent-seat/multi-device license; trusted time service; Secure Enclave/TPM/FIDO key; public web storefront; automatic tax/invoice accounting; permissionless reseller discovery; anti-debug/anti-tamper DRM; entitlement-bound source-decryption key delivery.

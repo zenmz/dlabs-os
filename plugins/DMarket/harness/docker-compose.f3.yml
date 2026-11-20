@@ -1,20 +1,12 @@
-# Compose TERPISAH untuk uji Fase 3 lintas-host DMarket (sesi audit 2026-07-30).
-# SENGAJA isolated dari harness kemenpora-dev 4-peer yang sudah jalan di VPS .22:
-#   - project name beda (dmarketf3) -> container names beda (dmarketf3-seller/-buyer)
-#   - port host beda (157xx/130xx +12) -> tak tabrakan 15758-15761/13040-13043
-#   - volume beda (f3-*) -> state terpisah
-#   - network compose sendiri -> mDNS isolated dari 4 peer lain
-#   - P2P_PRESENCE_URL dikosongkan -> tak join presence pool bersama (cegah
-#     cross-discovery/kontaminasi feed katalog network_id produksi). Dua peer ini
-#     saling temu lewat mDNS di bridge compose-nya sendiri.
-# Image: dlabsos-desktop:f3 (tag TERPISAH, dibangun dgn fix sesi ini — echo.js,
-# runes, revocation, cross-listener quarantine) supaya tak menimpa tag :local
-# yang dipakai 4 peer lain.
+# Separate compose for the DMarket cross-host phase-3 test, isolated from the 4-peer dev harness:
+# own project name (dmarketf3), host ports, volumes and network; P2P_PRESENCE_URL is blank so the
+# peers only find each other via mDNS on their own bridge.
+# Image dlabsos-desktop:f3 is a separate tag so the :local tag used by the other peers is untouched.
 #
 # Deploy (context pub = VPS .22):
 #   PUBLIC_HOST=72.62.122.22 docker --context pub compose -p dmarketf3 \
 #     -f plugins/DMarket/harness/docker-compose.f3.yml up -d
-# Bongkar (HANYA yang ini, 4 peer lain aman):
+# Tear down:
 #   docker --context pub compose -p dmarketf3 -f plugins/DMarket/harness/docker-compose.f3.yml down -v
 
 x-f3-common: &f3-common
@@ -34,10 +26,7 @@ services:
       P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13050
       P2P_ALLOW_ORIGIN: http://localhost:15770,http://127.0.0.1:15770,http://${PUBLIC_HOST:-127.0.0.1}:15770
       P2P_PRESENCE_URL: ${P2P_PRESENCE_URL:-}
-      # Ceremony root & pendaftaran cert lewat HTTP — prototipe yang SENGAJA
-      # insecure (private key digenerate proses server) dan memang ditujukan
-      # untuk lingkungan latihan/Docker seperti ini. Default produksi tetap
-      # false; yang dinyalakan hanya dua container throwaway ini.
+      # Insecure root ceremony/cert registration over HTTP; on only for these throwaway containers.
       LICENSING_INSECURE_UI_BOOTSTRAP: "true"
     volumes:
       - f3-seller-db:/app/database

@@ -1,29 +1,19 @@
-# Threat model vertikal marketplace
+# Marketplace Vertical Threat Model
 
-Vertikal barang fisik memindahkan taruhan: yang dilindungi bukan lagi integritas
-entitlement, tapi **pembeli yang menyerahkan uang dan alamatnya**. Karena listing
-permissionless dan tak ada escrow, sebagian besar ancaman di bawah **tak punya
-mitigasi teknis penuh** — yang ada hanya peredam. Itu konsekuensi sadar dari
-[`02-ecosystem-concept.md`](02-ecosystem-concept.md), bukan lubang yang belum
-sempat ditambal. Threat model vertikal lisensi ada di core:
-`docs/00-reference/60-licensing/10-trust-chain.md`.
+Goods vertical threats; read before changing listing, search, reputation, or PII. No escrow and permissionless listings mean most threats have only dampeners ([`02-ecosystem-concept.md`](02-ecosystem-concept.md)). License threats: `docs/00-reference/60-licensing/10-trust-chain.md`.
 
-| Ancaman | Dampak | Peredam v1 | Risiko sisa |
+| Threat | Impact | v1 dampener | Residual risk |
 |---|---|---|---|
-| Banjir listing (spam) | Hasil pencarian dikuasai penerbit terbanyak | Kendali di sisi penerima: simpan hanya jawaban atas query sendiri + kuota per-jawaban, urutan berbobot trust graph, blokir per-`endpoint_id` | Node yang agresif mengikuti banyak penjual tetap bisa dibanjiri. |
-| Sybil reputasi | Skor palsu | Bobot ~0 untuk penyaksi di luar trust graph; `TradeReceipt` wajib terikat order nyata | Attacker yang berhasil masuk lingkaran kontak korban tetap berbobot. |
-| Kolusi cincin ulasan | Reputasi dibangun tanpa transaksi nyata | Receipt dua-signature + `order_ref_hash` | Cincin yang benar-benar bertransaksi kecil-kecilan tak terbedakan. |
-| Pemerasan lewat ancaman ulasan buruk | Penjual ditekan | Receipt sepihak berbobot ~0 | Tekanan sosial tetap efektif di lingkaran kecil. |
-| Penjual ambil uang, tak kirim barang | Kerugian langsung pembeli | Reputasi + badge berbayar menaikkan ongkos penipuan | **Tidak ada escrow** — pihak yang bayar duluan menanggung penuh. |
-| Alamat pembeli bocor/disalahgunakan | Bahaya fisik, bukan cuma data | PII hanya lewat mailbox terenkripsi, tak pernah masuk feed; retensi terbatas; tak ada tombol "bagikan detail pesanan" | Penerima sah bisa menyalin & menyebarkan di luar sistem. |
-| Badge dikira jaminan | Pembeli lengah | Bahasa UI normatif + penjelasan satu ketukan (invariant lintas vertikal §10) | Persepsi pengguna tak bisa dipaksa oleh dokumen. |
-| Listing menawarkan barang ilegal | Masalah hukum penjual & reputasi jaringan | Tak ada filter pusat; blokir lokal per-node | Sistem memang tak menyaring; tanggung jawab ada di penjual. |
-| Foto listing dipalsukan/dicuri | Menyesatkan pembeli | Hash media mengikat byte ke listing (anti-tukar), bukan anti-jiplak | Byte asli milik orang lain tetap bisa dipasang. |
+| Listing flood (spam) | Search results dominated by the biggest publisher | Receiver-side control: store only answers to own queries + per-answer quota, trust-graph-weighted order, block per `endpoint_id` | A node following many sellers can still be flooded. |
+| Reputation sybil | Fake score | Weight ~0 for witnesses outside the trust graph; `TradeReceipt` must bind to a real order | An attacker inside the victim's contact circle still has weight. |
+| Review-ring collusion | Reputation built without real transactions | Two-signature receipt + `order_ref_hash` | A ring that really trades small amounts is indistinguishable. |
+| Extortion via bad-review threats | Seller pressured | Unilateral receipts weigh ~0 | Social pressure stays effective in small circles. |
+| Seller takes money, ships nothing | Direct buyer loss | Reputation + paid badge raise the cost of fraud | **No escrow** — whoever pays first bears it fully. |
+| Buyer address leaked/abused | Physical danger, not just data | PII only via encrypted mailbox, never in feeds; limited retention; no "share order details" button | A legitimate recipient can copy and spread it outside the system. |
+| Badge mistaken for guarantee | Careless buyer | Normative UI language + one-tap explanation ([`05-cross-vertical-invariants.md`](05-cross-vertical-invariants.md)) | User perception cannot be forced by documents. |
+| Listing offers illegal goods | Legal trouble for seller, network reputation | No central filter; local per-node block | The system deliberately does not filter; responsibility is the seller's. |
+| Listing photo forged/stolen | Misleads buyer | Media hash binds bytes to the listing (anti-swap), not anti-plagiarism | Genuine bytes of someone else can still be attached. |
 
+## Not security targets
 
-## Bukan target keamanan
-
-- mencegah penjual menipu pembeli — tak ada escrow maupun arbitrase, hanya biaya
-  reputasi;
-- memverifikasi bahwa barang fisik ada, legal, atau sesuai deskripsi;
-- menyaring listing berdasarkan isi.
+Preventing seller cheating (reputation cost only), verifying goods exist/are legal/match, filtering listings by content.

@@ -1,0 +1,163 @@
+# Findings & verification: DChat file (blob) byte status never reaches the screen (session 2026-08-07).
+# Schema: see README.md in this folder.
+# Closed two items left unproven by 20260806-dchat-rename-slug-window-layout.yml
+# (`blob-retry-saat-presence-online`, `ui-menunggu-byte-media-voice`): both were symptoms of one
+# bug, blob status changes never rendered.
+# Live env: Kemenpora VPS (docker context `kemenpora-dev`, 72.62.122.22), peer-a (nick "ketiga",
+# :15758), peer-b (nick "285301", :15759). In the retry-on-presence test peer-b's `p2p:listen` was
+# FROZEN (`kill -STOP`) so byte pulls could only come from the browser.
+
+bugs:
+  - id: blobstate-tak-memicu-render-messagebubble
+    judul: "File byte status changes but the screen does not follow: legacy-mode MessageBubble does not track it"
+    deskripsi: >-
+      `MessageBubble.svelte` was legacy-mode (`export let` + `$:`). Its template reads
+      `chat.blobStatus(m.file)` / `chat.mediaSrc(m.file)`, which read a runes `$state` (`blobState`)
+      through a function call; legacy components do not re-render on it. So the "waiting for sender -
+      retry" placeholder never appeared, `?v=r` cache-bust was never applied (image kept the cached
+      404 URL), and re-pull on peer-online was invisible. Values correct at mount time masked it.
+    langkah_reproduksi:
+      - "Receiver has a photo message with no bytes; sender unreachable."
+      - "Open DChat, wait for the pull to fail (state 'missing')."
+      - "Screen does not change: no placeholder."
+    environment: "VPS kemenpora-dev peer-b (:15759)."
+    severity: medium
+    status: fixed
+    fix: >-
+      `MessageBubble.svelte` moved to runes (`$props()` + `$derived` + `$effect`). The `$effect`
+      calling `chat.ensureBlob(m)` MUST be wrapped in `untrack` (next finding). Blob status logic
+      moved from `stores/conversations.svelte.js` to pure `lib/blobs.js` (`createBlobTracker`),
+      testable with `node --test` (`lib/__tests__/blobs.test.js`, 10 tests incl.
+      `retryMissingBlobsFrom` and pending->ready/missing transitions).
+    catatan: >-
+      A/B: the pre-refactor bundle behaves identically (no `?v=r`, no placeholder), so an old bug,
+      not a regression. Runtime proof: temporary `window.__probeBlob` (removed) showed
+      `'missing'` while the DOM still showed an old-URL <img>.
+
+  - id: effect-ensureblob-tanpa-untrack-jadi-loop
+    judul: "$effect calling ensureBlob tracks its own writes, so bytes are pulled endlessly"
+    deskripsi: >-
+      `ensureBlob` reads and writes the blob status map, so `$effect(() => { if (…) chat.ensureBlob(m) })`
+      subscribes to its own writes: back-to-back `POST /blobs/pull` every ~30 ms (visible in
+      `performance.getEntriesByType('resource')`), heavy tab, status seems stuck pending.
+    langkah_reproduksi:
+      - "Runes-mode component calls ensureBlob in $effect without untrack."
+      - "Open a conversation with file messages: Network floods with /blobs/pull."
+    environment: "VPS kemenpora-dev peer-b (:15759)."
+    severity: medium
+    status: fixed
+    fix: >-
+      `$effect(() => { const f = m?.file; if (!f?.id || f.localUrl) return; untrack(() => chat.ensureBlob(m)); })`.
+      After: 6 blobs = 6 pulls, clean console.
+    catatan: "General trap: any effect calling a function that reads and writes shared state loops."
+
+  - id: pull-blob-menggantung-tanpa-batas
+    judul: "Pull/send blob to a dead peer hangs for minutes, UI silent with no indicator"
+    deskripsi: >-
+      `pull_blob` / `send_blob` (`daemons/p2p/src/blob.rs`) call `endpoint.connect` with no timeout
+      (only the read after dialing has `PULL_READ_TIMEOUT`, 30 s). Against a dead peer iroh gives up
+      after 30 s to over 4 min, holding the HTTP worker with status `'pending'`. No UI branch
+      distinguished `'pending'` from `'ready'`: photo/video were silent broken boxes, voice notes
+      played a 404 (`VoiceNote.svelte` swallows the error), plain files stayed an active
+      `<a download>`.
+    langkah_reproduksi:
+      - "Stop the sender; from the receiver `POST /blobs/pull`."
+      - "Takes over 4 min; the media bubble looks broken."
+    environment: "VPS kemenpora-dev peer-a<->peer-b."
+    severity: medium
+    status: fixed
+    fix: >-
+      Rust: `BLOB_DIAL_TIMEOUT = 15s` (looser than mailbox `DIRECT_DIAL_TIMEOUT` 4 s: blobs have no
+      relay fallback, slow hole-punching needs a share) on `connect` + `open_bi` in `send_blob`
+      (timeout -> still `queued:true` + id, bytes safe on disk) and `pull_blob` (timeout -> `502`
+      with the same body, read by `pullFile` as `unreachable` -> `'missing'`). Kernel stays
+      domain-blind.
+      FE: `MessageBubble.svelte` distinguishes `'pending'` from `'ready'`: while pulling, nothing is
+      rendered (no 404 fetches) but a "menarik berkas…" label without retry; retry stays exclusive to
+      `'missing'`. The label appears after a 400 ms CSS delay (`.dcv-file.menunggu-byte`), no JS timer.
+    verifikasi: >-
+      Peer-a stopped, 3 runs: `POST /blobs/pull` -> `502 {"error":"connect: timed out (15s)"}` at
+      15.02 / 15.02 / 15.03 s (was 30 s to over 4 min). `POST /blobs` -> `200
+      {"ok":false,"queued":true,"id":"30a11f…","reason":"connect: timed out (15s)"}` at 15.02 s.
+      Fast path (bytes local): 30-86 ms, so the marker never shows.
+    catatan: >-
+      No automated test: `daemons/p2p/` has no `#[tokio::test]`, `tests/` or `[dev-dependencies]`;
+      an async harness for one constant is disproportionate.
+
+  - id: octane-reload-gagal-di-container
+    judul: "`php artisan octane:reload` fails in the harness container, so asset deploys silently have no effect"
+    deskripsi: >-
+      In the harness container (`docker-compose.yml`, Octane+FrankenPHP under supervisord),
+      `octane:reload` ends with `ServerProcessInspector.php line 43: Undefined array key "rpcPort"`.
+      Workers keep the old Vite manifest, so copying `public/build` looks successful while the
+      browser loads the image's bundle (once made an A/B round meaningless).
+    langkah_reproduksi:
+      - "Copy a new public/build into the container, run `php artisan octane:reload`."
+      - "`curl http://…:15759/ | grep assets/main-` still shows the old hash."
+    environment: "VPS kemenpora-dev peer-a & peer-b."
+    severity: low
+    status: workaround
+    fix: >-
+      Not fixed. Workaround: kill the process and let supervisor restart it:
+      `docker --context kemenpora-dev exec <peer> sh -c "kill <pid php artisan octane:start>"`, then
+      VERIFY: `curl -s http://72.62.122.22:15759/ | grep -o 'assets/main-[A-Za-z0-9_-]*\.js'` must
+      equal the local `manifest.json` entry for `resources/js/kernel/desktop/main.js`.
+    catatan: >-
+      Same class as the volume gotcha shadowing the p2pd binary (20260806 file): verify what is
+      ACTUALLY served.
+
+verifikasi:
+  - id: placeholder-menunggu-pengirim-media-tampil
+    judul: "The 'menunggu pengirim · coba lagi' placeholder really shows for photos"
+    hasil: >-
+      Bytes `30a11f73…` (`uji-blob-offline.png`) deleted from peer-b's incoming while peer-a is
+      alive but hides them, so `POST /blobs/pull` answers 404 in ~35 ms. Peer-b: exactly 4 pulls (no
+      loop), state `missing`, bubble 00.21 shows icon + name + "menunggu pengirim · coba lagi";
+      neighbor photo 00.19 (bytes present) renders normally. First time that branch rendered.
+    environment: "peer-b (:15759), runes+untrack bundle."
+    catatan: "Closes `ui-menunggu-byte-media-voice` in 20260806-dchat-rename-slug-window-layout.yml."
+
+  - id: blob-retry-otomatis-saat-peer-online
+    judul: "Bytes are pulled by themselves when the sender comes back online: no click, no reload"
+    hasil: >-
+      Continuing above: bytes restored to peer-a, peer-a stopped (state stays `missing`), peer-a
+      started. With no interaction a second pull was sent (2 total), state became `ready`, the
+      placeholder vanished, image shown with `?v=r`. Attribution: peer-b's `p2p:listen` was FROZEN
+      (state `T`), so the only trigger was `onPresence` -> `retryMissingBlobsFrom` in the browser.
+    environment: "VPS kemenpora-dev peer-a<->peer-b."
+    catatan: "Closes `blob-retry-saat-presence-online` in 20260806-dchat-rename-slug-window-layout.yml."
+
+  - id: komposer-voice-note-rekam-kirim-terima
+    judul: "Voice note recorder: record -> send -> receiver renders it as a voice message"
+    hasil: >-
+      On peer-b `getUserMedia` was stubbed with a synthetic stream (no microphone in the container);
+      MediaRecorder real. Mic click -> timer ("0:02") with Cancel/Send -> Send produces doc entry
+      `{"file":{"name":"dchat-voice-14320.webm","size":230204,"id":"87712329…","voice":true,"durationMs":14320}}`
+      (`dchat-voice-<ms>.webm` name contract intact) and an <audio> bubble. Peer-a pulls the bytes
+      and renders a voice message (0:14).
+    environment: "peer-b (:15759) -> peer-a (:15758)."
+    catatan: "No secure context needed: `mediaDevices` is stubbed and the mic button is not gated by `mediaSupport()` (unlike calls)."
+
+  - id: keadaan-menarik-berkas-tampil-lalu-berganti
+    judul: "While bytes are pulled the UI says 'menarik berkas…', then changes by itself to 'menunggu pengirim'"
+    hasil: >-
+      peer-a stopped, bytes `30a11f…` deleted from peer-b, conversation opened: at t+4 s bubble 00.21
+      shows "uji-blob-offline.png · menarik berkas…" (no broken box; 3 <img> only for present bytes);
+      at t+20 s it becomes "menunggu pengirim · coba lagi". 6 blobs = 6 pulls. peer-a started: the
+      placeholder disappears and the image shows with `?v=r`. Reload with all bytes local: no
+      "menarik berkas…" marker, four images immediately `?v=r`.
+    environment: "peer-b (:15759), fixed p2pd binary + bundle."
+
+  - id: non-regresi-kirim-foto-antar-peer-hidup
+    judul: "Non-regression: sending a photo between live peers stays normal"
+    hasil: >-
+      peer-a -> peer-b: unread badge, image immediately with `?v=r`, no "menarik berkas…" state; the
+      two earlier voice notes still play; console clean on both sides.
+    environment: "VPS kemenpora-dev peer-a<->peer-b."
+
+tidak_terverifikasi:
+  - id: gate-rekaman-terlalu-pendek
+    judul: "Rejection of recordings < 500 ms ('Rekaman terlalu pendek')"
+    sebab: >-
+      `durationMs = Date.now() - recStartMs` is real time; automation gaps always exceed 500 ms, so
+      the gate cannot be triggered. Needs time manipulation or a unit test of `finishRecording`.
