@@ -11,4 +11,6 @@ return [
     'day_shift_unsupported' => 'Memindahkan seluruh rangkaian ke hari lain hanya untuk hari mingguan; ubah pola pengulangannya.',
     'proposal_closed' => 'Usulan ini sudah dijawab.',
     'proposal_expired' => 'Usulan ini kedaluwarsa sebelum dijawab.',
+    'proposal_sender_left' => 'Pengusul sudah bukan anggota project itu, jadi usulannya ditolak.',
+    'proposal_invalid' => 'Usulan tidak valid.',
 ];

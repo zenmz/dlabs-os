@@ -11,4 +11,6 @@ return [
     'day_shift_unsupported' => 'Moving the whole series to another day only works for weekly days; change the repeat pattern instead.',
     'proposal_closed' => 'This proposal was already answered.',
     'proposal_expired' => 'This proposal timed out before it was answered.',
+    'proposal_sender_left' => 'The proposer is no longer a member of that project, so the proposal was declined.',
+    'proposal_invalid' => 'The proposal is not valid.',
 ];

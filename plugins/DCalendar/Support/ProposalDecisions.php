@@ -3,8 +3,10 @@
 namespace App\Plugins\DCalendar\Support;
 
 use App\AgentMesh\Inbound\ApprovalQueue;
+use App\AgentMesh\Models\AgentInbound;
 use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentResult;
+use App\AgentMesh\Roster\ProjectRoster;
 use App\Plugins\DCalendar\Models\Event;
 use App\Plugins\DCalendar\Models\Proposal;
 use Carbon\CarbonImmutable;
@@ -22,12 +24,6 @@ class ProposalDecisions
         private OccurrenceExpander $expander,
     ) {}
 
-    // resolved on use: listing proposals works even where core has not switched the agent mesh on
-    private function queue(): ApprovalQueue
-    {
-        return app(ApprovalQueue::class);
-    }
-
     /** Candidates with a flag for clashes with the owner's busy/focus events. */
     public function withConflicts(Proposal $p): array
     {
@@ -39,36 +35,62 @@ class ProposalDecisions
         }, $p->candidates);
     }
 
-    public function accept(Proposal $p, int $index, bool $share): Event
+    /** False once core no longer runs the action (timed out, interrupted, or never approved here). */
+    public function isLive(Proposal $p): bool
+    {
+        if (! class_exists(AgentInbound::class)) {
+            return false;
+        }
+
+        return AgentInbound::query()->where('sender', $p->sender)->where('corr_id', $p->corr_id)->where('state', 'running_async')->exists();
+    }
+
+    /** Closes pending proposals core has stopped running, so the list never offers one that cannot be answered. */
+    public function sweep(): void
+    {
+        foreach (Proposal::where('status', 'pending')->get() as $p) {
+            if (! $this->isLive($p)) {
+                $p->update(['status' => 'expired']);
+            }
+        }
+    }
+
+    public function accept(Proposal $p, int $index, bool $share): ?Event
     {
         $candidate = $p->candidates[$index] ?? null;
-        if ($p->status !== 'pending' || $candidate === null) {
-            throw ValidationException::withMessages(['proposal' => __('dcalendar::errors.proposal_closed')]);
+        if ($candidate === null) {
+            throw ValidationException::withMessages(['index' => __('dcalendar::errors.proposal_closed')]);
         }
-        $ref = $p->projectRef()->toArray();
-        $shared = $share && $this->projects->contains($ref);
+        $ref = $p->projectRef();
 
         try {
-            return DB::transaction(function () use ($p, $candidate, $shared, $ref) {
+            return DB::transaction(function () use ($p, $candidate, $share, $ref) {
+                $this->claim($p, 'accepting');
+
+                // a member removed since proposing gets a refusal, not a meeting
+                if (! app(ProjectRoster::class)->isMember($p->sender, $ref)) {
+                    $p->update(['status' => 'rejected']);
+                    $this->complete($p, new AgentResult('rejected', $p->corr_id, ['summary' => 'The proposer is no longer a project member.'], RefusalReason::NotMember));
+
+                    return null;
+                }
+
+                $shared = $share && $this->projects->contains($ref->toArray());
                 $event = $this->writer->create([
                     'title' => $p->title, 'notes' => null, 'location' => null, 'all_day' => false,
                     'tzid' => $this->preferences->zone(), 'show_as' => 'busy', 'rrule' => null,
                     'starts_at' => CarbonImmutable::parse($candidate['start']), 'ends_at' => CarbonImmutable::parse($candidate['end']),
                     'start_date' => null, 'end_date' => null,
                     'visibility' => $shared ? 'shared' : 'private',
-                    'project_provider' => $shared ? $ref['provider'] : null,
-                    'project_uid' => $shared ? $ref['uid'] : null,
-                    'project_creator' => $shared ? $ref['creator'] : null,
+                    'project_provider' => $shared ? $ref->provider : null,
+                    'project_uid' => $shared ? $ref->uid : null,
+                    'project_creator' => $shared ? $ref->creator : null,
                 ], null, $this->preferences->get()['reminders']['timed']);
-                $done = new AgentResult('done', $p->corr_id, [
+                $p->update(['status' => 'accepted', 'event_id' => $event->id, 'chosen_start' => $candidate['start']]);
+                $this->complete($p, new AgentResult('done', $p->corr_id, [
                     'summary' => 'Accepted: '.$candidate['start'].' to '.$candidate['end'].' (UTC).',
                     'artifacts' => ['start' => $candidate['start'], 'end' => $candidate['end']],
-                ]);
-                // no answer could be sent (core already expired the action): the throw rolls the event back
-                if (! $this->queue()->complete($p->sender, $p->corr_id, CalendarAgent::PROPOSE_SLOT, $done)) {
-                    throw new DomainException('expired');
-                }
-                $p->update(['status' => 'accepted', 'event_id' => $event->id, 'chosen_start' => $candidate['start']]);
+                ]));
 
                 return $event;
             });
@@ -79,20 +101,36 @@ class ProposalDecisions
 
     public function reject(Proposal $p): void
     {
-        if ($p->status !== 'pending') {
-            throw ValidationException::withMessages(['proposal' => __('dcalendar::errors.proposal_closed')]);
-        }
-        $rejected = new AgentResult('rejected', $p->corr_id, ['summary' => 'Declined by the owner.'], RefusalReason::OwnerRejected);
-        if (! $this->queue()->complete($p->sender, $p->corr_id, CalendarAgent::PROPOSE_SLOT, $rejected)) {
+        try {
+            DB::transaction(function () use ($p) {
+                $this->claim($p, 'rejecting');
+                $p->update(['status' => 'rejected']);
+                $this->complete($p, new AgentResult('rejected', $p->corr_id, ['summary' => 'Declined by the owner.'], RefusalReason::OwnerRejected));
+            });
+        } catch (DomainException) {
             $this->expire($p);
         }
-        $p->update(['status' => 'rejected']);
     }
 
-    // Core may have timed the action out already; then nothing reaches the peer and the proposal closes as expired.
+    // Only one decision wins: the row moves out of `pending` atomically, and a second click finds nothing to claim.
+    private function claim(Proposal $p, string $state): void
+    {
+        if (Proposal::whereKey($p->id)->where('status', 'pending')->update(['status' => $state]) !== 1) {
+            throw ValidationException::withMessages(['proposal' => __('dcalendar::errors.proposal_closed')]);
+        }
+    }
+
+    // Last statement of the transaction: a refused completion (core already expired the action) rolls everything back.
+    private function complete(Proposal $p, AgentResult $result): void
+    {
+        if (! app(ApprovalQueue::class)->complete($p->sender, $p->corr_id, CalendarAgent::PROPOSE_SLOT, $result)) {
+            throw new DomainException('expired');
+        }
+    }
+
     private function expire(Proposal $p): never
     {
-        $p->update(['status' => 'expired']);
+        Proposal::whereKey($p->id)->whereIn('status', ['pending', 'accepting', 'rejecting'])->update(['status' => 'expired']);
         throw ValidationException::withMessages(['proposal' => __('dcalendar::errors.proposal_expired')]);
     }
 }

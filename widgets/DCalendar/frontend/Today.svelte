@@ -4,7 +4,8 @@
     import { Card, Row, Badge, EmptyState, Alert, Button, Muted } from '@dlabsos/ui';
     import { locale } from '@dlabsos/i18n';
     import { translateApiError } from '@dlabsos/kernel/lib/apiError.js';
-    import { CHANGED_EVENT, startReminderLoop } from './lib/reminderLoop.js';
+    import { swallow } from '@dlabsos/kernel/lib/log.js';
+    import { CHANGED_EVENT, holdsReminder, startReminderLoop } from './lib/reminderLoop.js';
     import MissedDialog from './MissedDialog.svelte';
     import StatusSwitch from '../../../plugins/DCalendar/frontend/components/StatusSwitch.svelte';
     import { CORE_TASKS, listSources, openSourceItem, sourceItems, toOccurrence } from '../../../plugins/DCalendar/frontend/lib/sources.js';
@@ -24,7 +25,6 @@
     let loadSeq = 0;
     let presence = null;
     let sourceOccs = [];
-    // focus holds other reminders (fr-03 AC-5); a reminder of a focus event itself still fires
     const inFocus = () => presence?.presence === 'focus';
 
     $: tz = prefs?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -83,16 +83,30 @@
             return;
         }
         const hidden = new Set(prefs?.hidden_sources ?? []);
-        const results = await Promise.all(list.filter((s) => !hidden.has(s.id)).map((s) =>
-            sourceItems(s.id, from, to).then((r) => (r.items ?? []).map((item) => toOccurrence(s.id, item))).catch(() => []),
-        ));
-        if (seq === loadSeq) sourceOccs = results.flat();
+        const bySource = {};
+        // each source lands as soon as it answers; a slow one never holds back the others
+        for (const src of list.filter((s) => !hidden.has(s.id))) {
+            sourceItems(src.id, from, to)
+                .then((r) => {
+                    if (seq !== loadSeq) return;
+                    bySource[src.id] = (r.items ?? []).map((item) => toOccurrence(src.id, item));
+                    sourceOccs = Object.values(bySource).flat();
+                })
+                .catch(swallow('dcalendar-today', `schedule source ${src.id} failed`));
+        }
     }
 
     async function init() {
         error = '';
         try {
             ({ preferences: prefs } = await request('/preferences'));
+            // the server needs the owner's zone for free/busy working hours even if the window is never opened
+            const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            if (zone && !prefs.timezone && prefs.detected_timezone !== zone) {
+                request('/preferences', { method: 'PUT', body: JSON.stringify({ detected_timezone: zone }) })
+                    .then((r) => (prefs = r.preferences))
+                    .catch(swallow('dcalendar-today', 'could not record the browser time zone'));
+            }
         } catch (e) {
             error = e.message;
             loaded = true;
@@ -135,7 +149,7 @@
             notify,
             // events changed in another tab or by the API reach the card at the next poll
             onPoll: reload,
-            shouldHold: (r) => inFocus() && r.show_as !== 'focus',
+            shouldHold: (r) => holdsReminder(presence, r),
             isHolding: inFocus,
             onMissed: (reminders) => ctx.ui.dialog({ title: $t('missed.title'), component: MissedDialog, props: { t, reminders, describe: reminderBody } }),
         });

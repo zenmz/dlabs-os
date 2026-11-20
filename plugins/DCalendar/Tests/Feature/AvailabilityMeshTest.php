@@ -2,6 +2,7 @@
 
 use App\AgentMesh\AgentMeshServiceProvider;
 use App\AgentMesh\Inbound\ApprovalQueue;
+use App\AgentMesh\Models\AgentInbound;
 use App\AgentMesh\Policy\PolicyGates;
 use App\AgentMesh\Policy\PrivateProjects;
 use App\AgentMesh\Presence\PresenceService;
@@ -14,6 +15,8 @@ use App\Models\Setting;
 use App\Models\WorkspaceTask;
 use App\Plugins\DCalendar\Models\Event;
 use App\Plugins\DCalendar\Models\Proposal;
+use App\Plugins\DCalendar\Support\Availability;
+use App\Plugins\DCalendar\Support\SharedProjects;
 use App\Services\P2pService;
 use Carbon\Carbon;
 use Carbon\CarbonImmutable;
@@ -63,6 +66,7 @@ beforeEach(function () {
     app()->register(AgentMeshServiceProvider::class);
     config(['p2p.daemon_base' => 'http://p2pd.test']);
     (new ReflectionProperty(P2pService::class, 'endpointIdCache'))->setValue(null, null);
+    (new ReflectionProperty(SharedProjects::class, 'selfId'))->setValue(null, null);
     Http::preventStrayRequests();
     Http::fake([
         'p2pd.test/identity' => Http::response(['endpoint_id' => DCAL_SELF]),
@@ -216,4 +220,68 @@ test('a proposal that core already timed out cannot be accepted and leaves no ev
 
     $this->postJson('/api/plugins/dcalendar/proposals/'.Proposal::sole()->id.'/accept', ['index' => 0])->assertUnprocessable();
     expect(Proposal::sole()->status)->toBe('expired')->and(Event::where('title', 'Late')->exists())->toBeFalse();
+});
+
+function dcalPropose(string $corr, array $candidates, int $minutes = 30, string $title = 'Sync'): void
+{
+    dcalSend(DCAL_PEER, 'agent.action_request', ['corr_id' => $corr, 'capability' => 'dcalendar.propose_slot', 'project_ref' => dcalProject()->toArray(), 'args' => [
+        'title' => $title, 'duration_minutes' => $minutes, 'candidates' => $candidates,
+    ]]);
+    app(ApprovalQueue::class)->approve(DCAL_PEER, $corr);
+}
+
+test('review: two decisions on one proposal, only the first wins', function () {
+    dcalPropose('corr-race', [['start' => '2026-11-26T13:00:00Z', 'end' => '2026-11-26T13:30:00Z']]);
+    $p = Proposal::sole();
+
+    $this->postJson("/api/plugins/dcalendar/proposals/{$p->id}/accept", ['index' => 0])->assertOk();
+    $this->postJson("/api/plugins/dcalendar/proposals/{$p->id}/reject")->assertUnprocessable()->assertJsonValidationErrors('proposal');
+
+    expect($p->fresh()->status)->toBe('accepted')
+        ->and(dcalSent(DCAL_PEER, 'agent.action_result'))->toHaveCount(1);
+});
+
+test('review: a proposal core no longer runs disappears from the list as expired', function () {
+    dcalPropose('corr-gone', [['start' => '2026-11-26T13:00:00Z', 'end' => '2026-11-26T13:30:00Z']]);
+    AgentInbound::query()->update(['state' => 'failed']);
+
+    expect($this->getJson('/api/plugins/dcalendar/proposals')->json('proposals'))->toBe([])
+        ->and(Proposal::sole()->status)->toBe('expired');
+});
+
+test('review: a proposer removed from the roster gets not_member and no event', function () {
+    dcalPropose('corr-left', [['start' => '2026-11-26T13:00:00Z', 'end' => '2026-11-26T13:30:00Z']]);
+    app(ProjectRoster::class)->receive(DCAL_SELF, [
+        'project_ref' => dcalProject()->toArray(), 'version' => 2, 'title' => 'P', 'repo_hint' => null, 'members' => [],
+    ]);
+
+    $this->postJson('/api/plugins/dcalendar/proposals/'.Proposal::sole()->id.'/accept', ['index' => 0])
+        ->assertUnprocessable()->assertJsonPath('key', 'dcalendar::errors.proposal_sender_left');
+
+    expect(dcalSent(DCAL_PEER, 'agent.action_result')[0])->toMatchArray(['status' => 'rejected', 'reason' => 'not_member'])
+        ->and(Event::where('title', 'Sync')->exists())->toBeFalse()
+        ->and(Proposal::sole()->status)->toBe('rejected');
+});
+
+test('review: proposals with past, far, or wrong-length slots fail; control characters leave the title', function () {
+    dcalPropose('corr-past', [['start' => '2026-11-20T13:00:00Z', 'end' => '2026-11-20T13:30:00Z']]);
+    dcalPropose('corr-far', [['start' => '2027-02-01T13:00:00Z', 'end' => '2027-02-01T13:30:00Z']]);
+    dcalPropose('corr-len', [['start' => '2026-11-26T13:00:00Z', 'end' => '2026-11-26T14:00:00Z']]);
+    expect(Proposal::count())->toBe(0)
+        ->and(collect(dcalSent(DCAL_PEER, 'agent.action_result'))->pluck('status')->unique()->all())->toBe(['failed']);
+
+    dcalPropose('corr-ctl', [['start' => '2026-11-26T13:00:00Z', 'end' => '2026-11-26T13:30:00Z']], 30, "Sync\u{0007}\nnow");
+    expect(Proposal::sole()->title)->toBe('Sync now');
+});
+
+test('review: an oversized answer drops shared titles before blocks and says it was cut', function () {
+    $data = ['range' => [], 'presence' => 'online', 'blocks' => array_fill(0, 900, ['start' => '2026-11-25T10:00:00Z', 'end' => '2026-11-25T11:00:00Z', 'kind' => 'busy']),
+        'shared' => array_fill(0, 400, ['start' => '2026-11-25T10:00:00Z', 'end' => '2026-11-25T11:00:00Z', 'title' => str_repeat('x', 200)])];
+
+    $fit = app(Availability::class)->fit($data);
+
+    expect(strlen(json_encode($fit)))->toBeLessThanOrEqual(60000)
+        ->and($fit['truncated'])->toBeTrue()
+        ->and($fit['shared'])->toBe([])
+        ->and(count($fit['blocks']))->toBeGreaterThan(700)->toBeLessThan(900);
 });

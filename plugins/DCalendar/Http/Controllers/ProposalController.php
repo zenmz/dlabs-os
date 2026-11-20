@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Plugins\DCalendar\Models\Proposal;
 use App\Plugins\DCalendar\Support\ProposalDecisions;
 use App\Plugins\DCalendar\Support\SharedProjects;
+use App\Support\ApiMessage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -15,6 +16,7 @@ class ProposalController extends Controller
 
     public function index(): JsonResponse
     {
+        $this->decisions->sweep();
         $proposals = Proposal::where('status', 'pending')->orderBy('created_at')->get()->map(fn (Proposal $p) => [
             'id' => $p->id,
             'title' => $p->title,
@@ -33,6 +35,9 @@ class ProposalController extends Controller
     {
         $data = $request->validate(['index' => ['required', 'integer', 'min:0'], 'share' => ['sometimes', 'boolean']]);
         $event = $this->decisions->accept($proposal, (int) $data['index'], (bool) ($data['share'] ?? false));
+        if ($event === null) {
+            return ApiMessage::error('dcalendar::errors.proposal_sender_left');
+        }
 
         return response()->json(['event' => ['id' => $event->id]]);
     }

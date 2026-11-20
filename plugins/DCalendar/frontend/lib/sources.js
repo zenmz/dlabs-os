@@ -41,7 +41,9 @@ export function toOccurrence(sourceId, item) {
 // Where a click on a source item goes: an explicit plugin in open_intent, else the package that owns the source id.
 export function openTarget(occ) {
     const intent = occ.item?.open_intent ?? {};
-    return { pluginSlug: intent.plugin ?? intent.slug ?? occ.source.split('.')[0], args: intent.args ?? intent };
+    // `args` when the source wraps them; otherwise the intent itself minus routing keys (DProject sends {projectUid, taskUid})
+    const { plugin, slug, args, ...rest } = intent;
+    return { pluginSlug: plugin ?? slug ?? occ.source.split('.')[0], args: args ?? rest };
 }
 
 // Core task deadlines have no window yet (the kernel's Tasks & Agenda dialog is not routable), so callers say where to find them.

@@ -55,29 +55,40 @@ class CalendarAgent
         if ($call->caller->isOwner() || $call->caller->project === null) {
             return new AgentResult('failed', $call->corrId, ['summary' => 'Meeting proposals come from project members.']);
         }
-        $v = Validator::make($call->args, [
+        $now = CarbonImmutable::now();
+        $args = $call->args;
+        if (is_string($args['title'] ?? null)) {
+            $args['title'] = trim(preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $args['title']) ?? '');
+        }
+        $v = Validator::make($args, [
             'title' => ['required', 'string', 'max:255'],
             'duration_minutes' => ['required', 'integer', 'between:5,720'],
             'candidates' => ['required', 'array', 'min:1', 'max:5'],
             'candidates.*.start' => ['required', 'date'],
-            'candidates.*.end' => ['required', 'date', 'after:candidates.*.start'],
+            'candidates.*.end' => ['required', 'date'],
         ]);
         if ($v->fails()) {
             return new AgentResult('failed', $call->corrId, ['summary' => 'The proposal is not valid: '.$v->errors()->first()]);
         }
         $data = $v->validated();
+        $candidates = [];
+        foreach ($data['candidates'] as $c) {
+            $start = CarbonImmutable::parse($c['start'])->utc();
+            $end = CarbonImmutable::parse($c['end'])->utc();
+            // slots must be real future meetings of the stated length inside the window free/busy covers
+            if ($start->lt($now) || $start->gt($now->addDays(Availability::MAX_DAYS)) || (int) $start->diffInMinutes($end) !== (int) $data['duration_minutes']) {
+                return new AgentResult('failed', $call->corrId, ['summary' => 'Each slot must start within the next 31 days and last exactly duration_minutes.']);
+            }
+            $candidates[] = ['start' => $start->format('Y-m-d\TH:i:s\Z'), 'end' => $end->format('Y-m-d\TH:i:s\Z')];
+        }
         $project = $call->caller->project;
-        Proposal::firstOrCreate(['corr_id' => $call->corrId], [
-            'sender' => $call->caller->peer,
+        Proposal::firstOrCreate(['sender' => $call->caller->peer, 'corr_id' => $call->corrId], [
             'project_provider' => $project->provider,
             'project_uid' => $project->uid,
             'project_creator' => $project->creator,
             'title' => $data['title'],
             'duration_minutes' => $data['duration_minutes'],
-            'candidates' => array_map(fn ($c) => [
-                'start' => CarbonImmutable::parse($c['start'])->utc()->format('Y-m-d\TH:i:s\Z'),
-                'end' => CarbonImmutable::parse($c['end'])->utc()->format('Y-m-d\TH:i:s\Z'),
-            ], $data['candidates']),
+            'candidates' => $candidates,
         ]);
 
         return AgentResult::pending($call->corrId);

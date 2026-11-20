@@ -10,7 +10,7 @@ return new class extends Migration
     {
         Schema::create('dcalendar_proposals', function (Blueprint $table) {
             $table->id();
-            $table->string('corr_id', 100)->unique();
+            $table->string('corr_id', 100);
             $table->string('sender', 64);
             $table->string('project_provider', 64);
             $table->string('project_uid', 128);
@@ -24,6 +24,7 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index('status');
+            $table->unique(['sender', 'corr_id']);
         });
     }
 

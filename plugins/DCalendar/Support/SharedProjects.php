@@ -4,6 +4,7 @@ namespace App\Plugins\DCalendar\Support;
 
 use App\AgentMesh\Models\AgentRoster;
 use App\Services\P2pService;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Throwable;
 
@@ -18,11 +19,7 @@ class SharedProjects
         if (! class_exists(AgentRoster::class) || ! Schema::hasTable('agent_rosters')) {
             return [];
         }
-        try {
-            $self = $this->p2p->endpointId();
-        } catch (Throwable) {
-            return [];
-        }
+        $self = $this->selfId();
         if ($self === '') {
             return [];
         }
@@ -32,6 +29,21 @@ class SharedProjects
             ->map(fn (AgentRoster $r) => ['provider' => $r->provider, 'uid' => $r->uid, 'creator' => $r->creator, 'title' => (string) $r->title])
             ->values()->all();
     }
+
+    // A short timeout of our own: this runs inside dialog saves, and a hung daemon must not stall them.
+    private function selfId(): string
+    {
+        if (self::$selfId !== null) {
+            return self::$selfId;
+        }
+        try {
+            return self::$selfId = (string) (Http::acceptJson()->timeout(2)->get($this->p2p->daemonBase().'/identity')->throw()->json('endpoint_id') ?? '');
+        } catch (Throwable) {
+            return '';
+        }
+    }
+
+    private static ?string $selfId = null;
 
     public function contains(array $ref): bool
     {

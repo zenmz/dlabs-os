@@ -13,7 +13,8 @@ class Availability
 
     public const DEFAULT_DAYS = 7;
 
-    public const MAX_BLOCKS = 600;
+    // under core's 64 KB `data` limit with room for the envelope
+    public const MAX_BYTES = 60_000;
 
     public function __construct(
         private OccurrenceExpander $expander,
@@ -51,10 +52,22 @@ class Availability
         $data = [
             'range' => ['from' => $this->iso($start->getTimestamp()), 'to' => $this->iso($end->getTimestamp())],
             'presence' => $presence,
-            'blocks' => array_slice($blocks, 0, self::MAX_BLOCKS),
-            'shared' => array_slice($shared, 0, self::MAX_BLOCKS),
+            'blocks' => $blocks,
+            'shared' => $shared,
         ];
-        if (count($blocks) > self::MAX_BLOCKS || count($shared) > self::MAX_BLOCKS) {
+
+        return $this->fit($data);
+    }
+
+    /** Drops the latest shared titles first, then the latest blocks, until the answer fits; the result says it was cut. */
+    public function fit(array $data): array
+    {
+        while (strlen(json_encode($data)) > self::MAX_BYTES && ($data['shared'] !== [] || $data['blocks'] !== [])) {
+            if ($data['shared'] !== []) {
+                array_pop($data['shared']);
+            } else {
+                array_pop($data['blocks']);
+            }
             $data['truncated'] = true;
         }
 

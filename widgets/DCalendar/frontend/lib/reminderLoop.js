@@ -4,6 +4,11 @@ const POLL_MS = 60000;
 const HORIZON_MINUTES = 30;
 const RETRY_EARLY_MS = 5000;
 
+// Focus holds reminders of other events; a reminder of a focus event itself still fires.
+export function holdsReminder(presence, reminder) {
+    return presence?.presence === 'focus' && reminder.show_as !== 'focus';
+}
+
 const keyOf = (r) => `${r.event_id}|${r.occurrence_start}|${r.offset_minutes}`;
 
 // Server clock minus local clock, from a server ISO timestamp; null when unparseable.
