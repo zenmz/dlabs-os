@@ -48,4 +48,4 @@ curl -s http://127.0.0.1:3030/healthz      # → ok
 curl -s http://127.0.0.1:3030/snapshot | jq
 ```
 
-Daemon manifest contract (block, tokens `{ROOT}`/`{SOURCE}`/`{RUNTIME}`/`{PORT}`, `daemon:sync`): [`20-widgets.md § Daemon widget`](../../../../docs/00-reference/50-workspace/20-widgets.md#daemon-widget-blok-manifest-daemon).
+Daemon manifest contract (block, tokens `{ROOT}`/`{SOURCE}`/`{RUNTIME}`/`{PORT}`, `daemon:sync`): [`20-widgets.md § Daemon widget`](../../../../docs/00-reference/50-workspace/21-package-daemons.md#daemon-block).

@@ -1,61 +1,69 @@
 # CLAUDE.md
 
-Panduan untuk Claude Code di repo ini (`dlabs-os/core`).
+Guide for Claude Code in this repo (`dlabs-os/core`). Docs index: [`docs/README.md`](docs/README.md).
 
-## Baca dulu
+## Touching X? Read Y
 
-1. [`docs/README.md`](docs/README.md) — index dokumentasi core.
-2. [`docs/ADR.md`](docs/ADR.md) — keputusan platform yang masih berlaku + alternatif yang **sudah ditolak**. Wajib sebelum mengusulkan perubahan arsitektur.
-3. Kalau tugasmu menyentuh satu paket: `plugins/{Nama}/docs/` (dokumen + `pending-work.yml` paket itu) dan README/CLAUDE.md paketnya.
-4. Pekerjaan terbuka core & paket bawaan: `.dlabs/handovers/pending-work.yml` (lokal mesin, tak berversi).
+| Touching | Read |
+|---|---|
+| Architecture, request flow, core boundaries | `docs/00-reference/00-architecture.md` |
+| Folder layout, DB schema, runtime paths | `docs/00-reference/10-structure.md`, `20-database.md`, `30-runtime-paths.md` |
+| Daemons, `drunnerd`, manifest `daemon` block | `docs/00-reference/35-process-runner.md` |
+| Desktop kernel, plugins, widgets, design system, i18n | `docs/00-reference/50-workspace/README.md` |
+| P2P (`p2pd`, mailbox) | `docs/00-reference/50-workspace/70-p2p/README.md` |
+| Licensing, trust chain | `docs/00-reference/60-licensing/README.md` |
+| Native release, updates, Docker test harness | `docs/00-reference/75-native-release.md`, `80-updates.md`, `70-docker-test-harness.md` |
+| Machine ops (Supervisor, Octane recovery) | `docs/30-sessions/10-session-context.md` |
+| One package | `plugins/{Name}/docs/` + its README/CLAUDE.md |
+| Docs naming | `docs/00-naming-convention.md` |
+| Open work | `.dlabs/handovers/pending-work.yml` (machine-local, untracked); packages: `plugins/{Name}/docs/pending-work.yml` |
 
-## Aturan repo
+## Rules
 
-- **Single-user, localhost, macOS.** Jangan tambahkan auth/RBAC/multi-tenancy (ADR-001).
-- **Mesin ini produksi.** Jangan jalankan `bin/install.sh` atau restart Supervisor tanpa review (ADR-002, `docs/30-sessions/10-session-context.md`).
-- **Satu UI: workspace Svelte di `/`** (island architecture). Tidak ada Blade/Alpine.
-- **Kode domain milik paketnya, bukan `app/`.** Inti 0-dependency ke plugin/widget — pakai interface, event, atau registry (ADR-003/016). Plugin di `plugins/{Nama}/`, widget di `widgets/{Nama}/`, daemon di `{paket}/daemon/{slug}/`.
-- **Tiap paket custom punya repo sendiri** (ADR-013); folder di sini **adalah** clone-nya, dan nama folder wajib sama dengan nama repo (PSR-4). Paket bawaan (`"protected": true`) menyatu di core.
-- **Pengetahuan ikut domainnya** (ADR-047): dokumen & register paket di repo paketnya; `docs/` core hanya platform.
-- **Rust `daemons/p2p/` = kernel, bukan domain logic.** Jangan tambah semantik plugin ke Rust; pakai `ctx.p2p.mailbox`. Pekerjaan P2P + Worker presence dikerjakan otonom tanpa konfirmasi tiap langkah.
-- **Lingkup test mengikuti yang disentuh** (ADR-039): inti → `composer test:core`; satu paket → `php artisan test plugins/{Nama}/Tests`. `composer test` menyeluruh hanya kalau diminta.
-- **Build image tak pernah menjalankan test** (ADR-038).
-- **Kode core jalan di macOS, Linux, DAN Windows.** Jangan panggil perkakas POSIX lewat shell: `command -v` → `App\Support\BinaryFinder`; `exec('rm -rf …')` → `hapusFolderTes()`; `exec("cd $dir && …")` → `jalankanDiFolder()` (keduanya di `tests/Pest.php` — `cd` tanpa `/d` di cmd.exe tak pindah drive, dan itu sempat melahirkan commit liar di repo core). Pisahkan PATH dengan `PATH_SEPARATOR`, bukan `:`. Dijaga `tests/Feature/CrossOsConventionTest.php`; jangkauannya core saja — test paket tinggal di repo paketnya.
-- **String user-facing baru wajib lewat `t()`/`ctx.t()`** (`docs/00-reference/50-workspace/90-i18n.md`).
-- **Verifikasi browser boleh untuk fungsi UI, bukan rasa visual** (ADR-010): navigasi, state, form, data, error console boleh diuji sendiri; komposisi/spasi/warna/timing animasi dinilai user. Bersihkan tab yang kamu buka.
-- **Keputusan arsitektur dicatat**: platform → `docs/ADR.md`; milik paket → README/`docs/` paketnya. Dokumen `00-reference/` yang relevan diperbarui di commit yang sama.
-- **Handover on-demand**, hanya kalau kerja perlu diteruskan; satu sesi satu file baru di `.dlabs/handovers/`, tak pernah menimpa yang lama (ADR-008).
+- **Single-user, localhost.** No auth/RBAC/multi-tenancy. Runs on macOS, Linux, Windows.
+- **This machine is production.** Do not run `bin/install.sh` or restart Supervisor without review.
+- **One UI: the Svelte workspace at `/`** (island architecture). No Blade/Alpine.
+- **Domain code belongs to its package, not `app/`.** Core has zero dependency on plugins/widgets; use interfaces, events, or registries. Plugins in `plugins/{Name}/`, widgets in `widgets/{Name}/`, daemons in `{package}/daemon/{slug}/`.
+- **Each custom package has its own repo**; the folder here is the clone and the folder name must equal the repo name (PSR-4). Built-in packages (`"protected": true`) live in core.
+- **Knowledge follows its domain**: package docs and registers in the package repo; core `docs/` covers the platform only. Platform decisions go in the owning `docs/00-reference/` doc, package decisions in the package README/`docs/`; update the relevant doc in the same commit.
+- **Rust `daemons/p2p/` is a kernel, not domain logic.** No plugin semantics in Rust; use `ctx.p2p.mailbox`. P2P + Worker presence work proceeds autonomously without per-step confirmation.
+- **Cross-OS core code.** No POSIX tools via shell: `command -v` -> `App\Support\BinaryFinder`; `exec('rm -rf ...')` -> `deleteTestDirectory()`; `exec("cd $dir && ...")` -> `runInDirectory()` (both in `tests/Pest.php`; `cd` without `/d` does not change drive in cmd.exe). Split PATH with `PATH_SEPARATOR`. Guarded by `tests/Feature/CrossOsConventionTest.php` (core only).
+- **User-facing strings go through `t()`/`ctx.t()`** (`docs/00-reference/50-workspace/90-i18n.md`).
+- **Test scope follows what you touched**: core -> `composer test:core`; one package -> `php artisan test plugins/{Name}/Tests`. Full `composer test` only on request. Image builds never run tests.
+- **Browser verification covers UI function, not visual feel**: navigation, state, forms, data, console errors you may test yourself; composition, spacing, color, animation timing are judged by the user. Close tabs you opened. Never time performance with headless-browser automation (hidden tabs throttle timers and rAF).
+- **Interactive features and kernel code need multi-pass review** before commit; one pass is not enough.
+- **Concurrent agents share the worktree.** Commit with explicit pathspecs; never `git checkout -- .`, `reset --hard`, `clean`, `stash`, or `add -A`.
+- **Handover on demand**, only when work must be continued: one new file per session in `.dlabs/handovers/`, never overwriting old ones. `pending-work.yml` holds active items only; finished items are removed.
 
-## Konvensi bahasa & komentar
+## Language & comments
 
-- Nama file kode dan identifier **bahasa Inggris**; dokumentasi **bahasa Indonesia** (ADR-007). Pengecualian existing: `plugins/DMigrasi/daemon/dmigrasi/` (utang, bukan aturan — kode baru di sana tetap Inggris).
-- Komentar: default **tidak ada**; hanya WHY non-obvious, **satu baris**. Dilarang naratif-histori dan dilarang mengklaim invariant tanpa kode yang menegakkannya (ADR-006, dijaga `tests/Feature/CommentConventionTest.php`). Pengecualian: `plugins/DMigrasi/daemon/dmigrasi/` — baca `CLAUDE.md`-nya dulu.
+- **Everything is English**: file names, identifiers, comments, test names, messages, docs. Indonesian exists only as a UI locale (`resources/js/kernel/lang/id.json`, `lang/id`).
+- Comments: default **none**; only a non-obvious WHY, **one line**. No history narration; no invariant claims without code enforcing them (`tests/Feature/CommentConventionTest.php`).
+- Exception: `plugins/DMigrasi/daemon/dmigrasi/` (Indonesian legacy code and comments) - read its `CLAUDE.md` first.
 
-## Perintah
+## Commands
 
 ```bash
 composer run dev       # serve + queue + pail + vite
-composer test:core     # testsuite Core (OS saja)
-composer test:packages # testsuite Packages
-php artisan test plugins/{Nama}/Tests   # satu paket
+composer test:core     # Core testsuite (OS only)
+composer test:packages # Packages testsuite
+php artisan test plugins/{Name}/Tests   # one package
 vendor/bin/pint        # code style
-npm run build          # build frontend; wajib bersih setelah ubah Svelte/CSS
+npm run build          # build frontend; must be clean after Svelte/CSS changes
 php artisan plugin:pack|plugin:install|plugin:uninstall {arg}
 php artisan widget:pack|widget:install|widget:uninstall {arg}
-php artisan daemon:sync                 # build artefak daemon + reload runner
-php artisan core:bundle                 # rakit artefak rilis native
-php artisan runner:install              # daftarkan drunnerd ke launchd/systemd/Task Scheduler
+php artisan daemon:sync                 # build daemon artifacts + reload runner
+php artisan core:bundle                 # assemble native release artifact
+php artisan runner:install              # register drunnerd with launchd/systemd/Task Scheduler
 ```
 
-Test: Pest 4, SQLite in-memory (`phpunit.xml`). Pint preset default Laravel.
+Tests: Pest 4, in-memory SQLite (`phpunit.xml`). Pint default Laravel preset.
 
-## Arsitektur singkat
+## Architecture in brief
 
-Laravel = control plane single-user (SQLite, tanpa auth aktif). Workspace Svelte di `/`
-memuat plugin lewat `pluginLoader.js` dan widget lewat `widgetLoader.js` — kernel tak
-pernah hard-import fitur konkret. Daemon milik paketnya dan dijalankan `drunnerd`;
-Supervisor tetap untuk proses per-project DWebEnv. Yang tinggal di inti hanya yang
-dibutuhkan setiap node: gerbang lisensi (`app/Licensing/`), kustodi kunci
-(`app/KeyVault/`), substrat order (`app/Commerce/`), dan `app/Mcp/`.
-Detail: [`docs/00-reference/`](docs/00-reference/README.md) dan
-[`docs/00-reference/50-workspace/README.md`](docs/00-reference/50-workspace/README.md).
+Laravel = single-user control plane (SQLite, no active auth). The Svelte workspace at `/`
+loads plugins via `pluginLoader.js` and widgets via `widgetLoader.js`; the kernel never
+hard-imports concrete features. Daemons belong to their package and run under `drunnerd`;
+Supervisor remains for per-project DWebEnv processes. Core keeps only what every node
+needs: license gate (`app/Licensing/`), key custody (`app/KeyVault/`), order substrate
+(`app/Commerce/`), and `app/Mcp/`. Details: [`docs/README.md`](docs/README.md).

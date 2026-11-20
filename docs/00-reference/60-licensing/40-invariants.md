@@ -1,106 +1,64 @@
-# Invariant desain lisensi
+# Licensing design invariants
 
-Kalau implementasi bertentangan dengan invariant di bawah, implementasi yang
-salah — bukan dokumen yang dilonggarkan diam-diam. Invariant lintas vertikal yang
-juga mengikat marketplace tinggal di paket DMarket
-(`plugins/DMarket/docs/05-invariants-lintas-vertikal.md`).
+Hard rules. If an implementation contradicts one, the implementation is wrong. Cross-vertical invariants: `plugins/DMarket/docs/05-cross-vertical-invariants.md`.
 
-## 1. Trust dan signature
+## 1. Trust and signatures
 
-- Setiap signed object WAJIB memuat `schema_version`, `object_type`,
-  `network_id`, `key_id`, dan domain-separation tag.
-- Byte yang ditandatangani WAJIB memakai canonical serialization tunggal.
-- Root governance WAJIB M-of-N; satu key root tunggal tidak cukup.
-- Key root, operational signer, reseller, release signer, identity P2P, dan
-  encryption key WAJIB terpisah.
-- License yang issuer-nya bukan root WAJIB membawa cert chain lengkap sampai ke
-  root set yang trusted.
-- Cert expired/revoked DILARANG menerbitkan event baru, tetapi histori event yang
-  terbit saat cert valid tidak otomatis hilang kecuali ada revoke-cascade eksplisit.
+- Every signed object carries `schema_version`, `object_type`, `network_id`, `key_id` and a domain-separation tag; signed bytes use one canonical serialization.
+- Root governance is M-of-N. Root, operational signer, reseller, release signer, P2P identity and encryption keys are all separate.
+- A non-root issuer's license carries the full cert chain to the trusted root set.
+- Expired/revoked certs cannot issue new events; history issued while valid survives unless an explicit cascade revoke removes it.
 
-## 2. Device binding dan entitlement
+## 2. Device binding and entitlement
 
-- Satu entitlement aktif menunjuk tepat satu `node_pubkey`.
-- `node_pubkey` adalah iroh identity node yang sudah ada, bukan hardware fingerprint.
-- Core hanya `lifetime`; plugin/widget boleh `lifetime` atau `subscription`.
-- Subscription aktif bila `effective_expiry > local wall clock` dan tidak revoked.
-  Tidak ada *trusted time*: jam lokal dipagari high-water mark event signed
-  terbaru + toleransi rollback; jam yang mundur melewati toleransi menghasilkan
-  status `clock-suspicious` (bukan otomatis aktif). Detail di
-  [`10-trust-chain.md`](10-trust-chain.md) dan [`30-delivery-and-runtime.md`](30-delivery-and-runtime.md).
-- Migrasi device WAJIB menghasilkan event yang menonaktifkan binding lama secara
-  atomik di state machine (meski propagasi event tetap eventual).
+- One active entitlement points to exactly one `node_pubkey` (the iroh identity, not a hardware fingerprint).
+- Core is `lifetime` only; plugins/widgets may be `lifetime` or `subscription`.
+- A subscription is active while `effective_expiry > local clock` and not revoked. No trusted time: the clock is fenced by the high-water mark of the latest signed event plus rollback tolerance; beyond it the status is `clock-suspicious`, never automatically active ([`31-runtime-enforcement.md`](31-runtime-enforcement.md#clock-handling)).
+- Migration deactivates the old binding atomically in the state machine (propagation eventual).
 
-## 3. Ledger dan canonicality
+## 3. Ledger and canonicality
 
-- Raw CRDT/DocStore DILARANG menyimpan ledger/katalog authoritative karena
-  unrestricted delete/persist-before-validation. Dedicated store WAJIB
-  validate-before-persist dan append-only.
-- Gossip/ALPN/catch-up hanya transport; arrival order DILARANG menentukan event
-  mana yang sah.
-- Setiap issuer punya chain sendiri: `(issuer_key_id, sequence, prev_hash)`.
-- Event key di DocStore content-addressed (`event:{hash}`) dan immutable.
-- Dua event berbeda dengan issuer+sequence sama = **fork evidence**, bukan dua
-  event yang dipilih berdasarkan last-write-wins.
-- Node stale WAJIB fail-closed untuk aksi privileged (issue/renew/migrate/top-up);
-  pembacaan entitlement existing boleh memakai cache lokal dengan label freshness.
-- Unknown schema/algorithm/network WAJIB ditolak, bukan diabaikan permisif.
+- Raw CRDT/DocStore never holds the authoritative ledger/catalog. A dedicated store validates before persist and is append-only.
+- Gossip/ALPN/catch-up are transport only; arrival order never decides validity.
+- Each issuer has its own chain `(issuer_key_id, sequence, prev_hash)`; event keys are content-addressed (`event:{hash}`) and immutable.
+- Two different events with the same issuer + sequence = **fork evidence**, never last-write-wins.
+- A stale node fails closed for privileged actions (issue/renew/migrate/top-up); reading an existing entitlement may use the cache with a freshness label.
+- Unknown schema/algorithm/network is rejected.
 
-## 4. Kuota reseller
+## 4. Reseller quota
 
-- Kuota ditegakkan di domain verifier, bukan UI.
-- `issue` lisensi baru mengonsumsi satu unit kuota.
-- `renew` entitlement yang sama dan `migrate` device tidak mengonsumsi unit baru.
-- Dua entitlement aktif untuk `license_id` yang sama DILARANG.
-- Top-up hanya sah dari root governance atau operational signer yang cert-nya
-  eksplisit memberi capability `reseller.topup`.
-- Reseller DILARANG menambah kuotanya sendiri atau memperluas product scope.
+- Enforced by the domain verifier, not the UI. `issue` consumes one unit; `renew` of the same entitlement and `migrate` none.
+- Two active entitlements for one `license_id` are forbidden.
+- Top-up only from root governance or an operational signer whose cert grants `reseller.topup`; a reseller never raises its own quota or widens its scope.
 
-## 5. Revoke dan histori
+## 5. Revoke and history
 
-- Revoke adalah event baru; event lama tidak dihapus/ditimpa.
-- Revoke reseller default non-cascade.
-- Cascade hanya sah bila root governance/authorized operational signer
-  menandatangani scope cascade eksplisit.
-- Revoke license individual mengalahkan renew/migrate yang sequence-nya lebih
-  lama; event sesudah revoke butuh `restore` privileged eksplisit (ditunda v1).
+- Revoke is a new event; old events are never deleted/overwritten. Reseller revoke is non-cascade by default.
+- Cascade is valid only when root governance / an authorized operational signer signs an explicit scope.
+- An individual revoke beats renew/migrate with an older sequence; events after a revoke need an explicit privileged `restore` (deferred in v1).
 
-## 6. Order dan privasi
+## 6. Order and privacy
 
-- Order dan delivery lisensi dikirim P2P langsung/relay terenkripsi; DILARANG
-  dibroadcast ke topic ledger global.
-- Ledger publik mesh DILARANG memuat nama, alamat, bukti transfer, machine-id,
-  passphrase hint, `node_pubkey` buyer, `license_id`, atau produk yang dibeli.
-- Public event hanya memuat salted commitment opaque; private `LicensePayload`
-  dikirim ke buyer dalam `LicenseBundle`.
-- Bukti pembayaran hanya log lokal operator; private `LicensePayload` cukup
-  menyimpan `order_ref_hash` opsional.
-- Harga/kurs/keterangan pembayaran bukan bagian dari entitlement kriptografis.
+- Orders and license delivery go P2P direct/relay encrypted; never broadcast to a global ledger topic.
+- The public ledger never holds names, addresses, transfer proofs, machine-id, passphrase hints, buyer `node_pubkey`, `license_id`, or the product bought; public events carry only an opaque salted commitment.
+- Payment proof is an operator-local log; the private payload holds at most `order_ref_hash`. Price/payment notes are not part of the entitlement.
 
-## 7. Key storage
+## 7. Key storage ([`11-key-protection.md`](11-key-protection.md))
 
-- Private key issuer DILARANG plaintext di disk.
-- Machine-id bukan secret; ia hanya faktor pembungkus lokal tambahan.
-- KDF WAJIB memory-hard (`Argon2id`), salted, parameter disimpan di envelope,
-  lalu AEAD dengan associated data yang mengikat key role/network.
-- Backup/restore dan rotasi key WAJIB diuji sebelum issuer boleh menjual.
-- Root share DILARANG berada di laptop operasional harian yang sama dengan
-  operational signer.
+- Issuer private keys are never plaintext on disk; machine-id is not a secret.
+- KDF is memory-hard (`Argon2id`), salted, parameters in the envelope, then AEAD with associated data binding key role/network.
+- Backup/restore and rotation are tested before an issuer may sell.
+- A root share never sits on the same daily-use laptop as an operational signer.
 
 ## 8. Runtime enforcement
 
-- Verifikasi authoritative berjalan di kernel/daemon lokal, bukan hanya kondisi UI.
-- Plugin/widget premium DILARANG memutuskan entitlement hanya dari flag frontend.
-- Status `unknown` atau verifier unavailable fail-closed untuk fitur premium,
-  tetapi UI harus menjelaskan sebab dan jalur recovery.
-- Trial adalah policy eksplisit, bukan fallback otomatis dari error verifikasi.
+- Authoritative verification runs in the local verifier (`App\Licensing\Runtime\*`), not only UI conditions; premium plugins never decide from a frontend flag alone.
+- `unknown` status or an unavailable verifier fails closed for premium features, and the UI explains the cause and recovery path.
+- Trial is explicit policy, never an automatic fallback from verification errors.
 
 ## 9. Package supply chain
 
-- Reseller DILARANG menandatangani atau memodifikasi release package.
-- Setiap artifact WAJIB cocok `PackageRelease` publisher-signed oleh release key
-  terpisah yang cert-nya berantai ke RootPolicy.
-- Install DILARANG berjalan sebelum hash, signature, product id, version, platform,
-  dan compatibility lolos.
-- Artifact transport/mirror tidak dipercaya; trust hanya dari signed metadata+hash.
-- DMarket sendiri WAJIB protected, free, dan selalu tersedia untuk recovery.
+- A reseller never signs or modifies a release package.
+- Every artifact matches a `PackageRelease` signed by a separate release key whose cert chains to the `RootPolicy`.
+- Install never runs before hash, signature, product id, version, platform and compatibility pass; transport/mirrors are untrusted.
+- DMarket itself is protected, free and always available for recovery.

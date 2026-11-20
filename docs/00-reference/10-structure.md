@@ -1,268 +1,128 @@
-# Struktur Folder & Konvensi Naming
+# Folder Structure & Naming
 
-Layout repo + aturan main penamaan file/class/route. Sumber kebenaran: struktur folder aktual; konvensi adalah observasi dari kode existing.
+Repo layout and naming rules. The actual folders are the source of truth; controller/command tables are per-family summaries (enumerations drift). Plugin architecture: [`50-workspace/README.md`](50-workspace/README.md).
 
-> Tabel controller & command inti sengaja ditulis sebagai ringkasan per-keluarga, bukan enumerasi baris-per-kelas — enumerasi jadi sumber drift begitu ada kelas baru. Detail arsitektur plugin: [`50-workspace/README.md`](50-workspace/README.md).
-
----
-
-## Tree top-level
+## Top-level tree
 
 ```
 server.test/
-├── app/                       # Kode aplikasi Laravel
-│   ├── Commerce/              # Primitif order lintas-vertikal (SigningKey, VerifyResult, Order/) — core
-│   ├── Console/Commands/      # Artisan command custom core (paket, daemon, tema, license:catch-up,
-│   │                          # p2p:listen, p2p:blob-pins:sync) — command domain ikut paketnya
-│   ├── Contracts/             # Interface inti (ProjectDomainResolver, InstalledSurfaces) — batas ke paket
-│   ├── Events/, Listeners/, Jobs/  # Event core (mis. EntitlementChanged) + job antrean (rebuild aset, tarik artifact)
-│   ├── Http/Controllers/      # Controller inti tipis: base + Workspace/ (shell desktop, preferensi, lock, p2p, lisensi)
-│   ├── KeyVault/              # Kustodi kunci penandatangan (App\KeyVault\*): HotKeyVault, envelope
-│   │                          # Argon2id, MachineId, trait unlock utk controller & CLI. Dipakai pembeli,
-│   │                          # penjual barang, dan DWallet — ceremony root ada di DMarketIssuance
-│   ├── Licensing/             # GERBANG lisensi DLabsOS (App\Licensing\*, core, tanpa key): canonical,
-│   │                          # cert, governance, fold, verifier, store, runtime. Apa yang DIJUAL dan
-│   │                          # byte rilisnya ada di plugins/DMarket/; penerbitannya di
-│   │                          # plugins/DMarketIssuance/. Detail: 60-licensing/README.md
-│   ├── Mcp/                   # Laravel sebagai MCP server (Servers/ agregator + Tools/ core) — 50-workspace/50-mcp-tools.md
-│   ├── Models/                # Model inti: Project, Setting, User
-│   ├── Services/               # Service inti yang shared (Database/AiConfig/Lock/P2p + Concerns/)
-│   ├── Support/               # Impl default kontrak + DaemonManager, PluginManager/WidgetManager (scan+register
-│   │                          # paket), PluginPackager (zip export/import), PluginLifecycle, McpToolRegistry,
-│   │                          # *Layout, ThemePackager, PinnedBlobRegistry, dan Canonical (encoding
-│   │                          # kanonik + ed25519 DOMAIN-NETRAL, dipakai Licensing & DWallet)
-│   ├── Widgets/                # Backend opsional paket widget (di-scan WidgetManager)
-│   └── Providers/             # Service provider standard (auto-register plugin providers + bind kontrak)
-├── bin/
-│   └── install.sh              # Setup idempotent macOS + Linux (binary metricsd lama sudah tidak di-commit)
-├── bootstrap/                 # Bootstrap Laravel (skip)
-├── config/                    # Config Laravel standard
-├── database/
-│   ├── migrations/            # Migration inti (projects/settings/users + license_*/dmarket_* core); migration
-│   │                          # plugin/widget/package ada di foldernya sendiri — 4 lokasi, lihat 20-database.md
-│   ├── factories/
-│   ├── seeders/
-│   └── database.sqlite        # DB internal (gitignored)
-├── deploy/                    # Template ops (plist launchd, service.sh, conf newsyslog)
-│   ├── nginx-metrics.conf      # Nginx location block (referensi historis, tidak dipakai server.test lagi)
-│   ├── launchd/                # Lima template: app, queue, reverb, p2p-listen, runner.
-│   │   ├── com.dlabs.server-test.plist        # Template LaunchAgent server.test (octane)
-│   │   ├── com.dlabs.server-test-queue.plist  # Template LaunchAgent queue worker
-│   │   └── com.dlabs.server-test.runner.plist # Template LaunchAgent drunnerd — menjalankan
-│   │                                          # SEMUA daemon paket (00-reference/35-process-runner.md)
-│   ├── newsyslog/              # Rotasi stdout runner (dipasang manual ke /etc/newsyslog.d/)
-│   └── service.sh              # Wrapper launchctl (setara systemctl) — TIDAK menyentuh plist runner
-├── docs/                      # Dokumen ini (reference/, planning/, research/, sessions/)
-├── plugins/DWallet/           # Ledger kepemilikan logam fisik — PROTOKOL (Wallet/) sekaligus wajah holder.
-│   │                          # Wallet/: DomainSeparation/SignedStruct/Cert + Merkle (RFC 6962, bukan hash
-│   │                          # agregat) + Ledger/ (LedgerFold state machine, inclusion proof) +
-│   │                          # Ledger/Validation/ (NodeValidator #1-#13; #2/#13 eksplisit belum ditegakkan) +
-│   │                          # Ledger/Fork/ (fork = BERHENTI final, bukan pilih cabang terpanjang) +
-│   │                          # Reserve/ + KeyVault/ (bundle holder, 2 envelope: lokal machine-bound vs
-│   │                          # recovery package yang TIDAK) + Holder/ + Transport/ (WalletTopic, WireCodec,
-│   │                          # DirectorySeal, FreshnessGate, SpendGate) + Store/ (ingest, read model SQLite,
-│   │                          # StateRebuilder, ReplicaBlockSource — store "yang saya dengar", fork = DATA;
-│   │                          # beda tabel dari chain "yang saya terbitkan" yang fork-nya = bug) + WalletNode.
-│   │                          # Sisi PENERBIT terpisah di plugins/DWalletIssuance/ (headless, mesin penerbit saja).
-│   │                          # Status fase: plugins/DWallet/docs/70-next-steps.md (bergerak per sesi).
-│   │                          # Desain: plugins/DWallet/docs/, arsitektur: plugins/DWallet/docs/62-arsitektur-implementasi.md
-├── plugins/{Nama}/            # SATU FOLDER per plugin dock (PascalCase; slug ada di manifest).
-│   │                          # PHP datar di akar (PSR-4 App\Plugins\{Nama}), frontend/, daemon/{slug}/,
-│   │                          # config/, Tests/, docs/, manifest.json, README.md.
-│   │                          # Isi folder = isi .zip-nya = isi repo paketnya. Lihat 50-workspace/
-│   └── ...                    # CONTOH, bukan daftar — daftar sebenarnya = scan plugins/*/manifest.json
-├── widgets/{Nama}/            # SATU FOLDER per widget, struktur sama (PSR-4 App\Widgets\{Nama}).
-│   └── ...                    # Lihat 50-workspace/20-widgets.md
-├── daemons/                   # Source daemon CORE saja — yang tak punya paket pemilik.
-│   │                          # Daemon milik paket tinggal di {paket}/daemon/{slugDaemon}/.
-│   │                          # Runtime: go, python, rust. Artefak build → storage/daemons/{slug}/
-│   ├── drunner/               # Runner proses Go (drunnerd) — milik CORE. Menjalankan & mengawasi
-│   │                          # SEMUA daemon. Lihat 00-reference/35-process-runner.md
-│   └── p2p/                   # Kernel P2P Rust (p2pd, iroh) — milik CORE, selalu hidup. Lihat
-│                              # 00-reference/50-workspace/70-p2p/ untuk kontrak & modulnya
-├── public/                    # DocumentRoot Nginx (skip build/)
+├── app/
+│   ├── Commerce/              # Cross-vertical order primitives (SigningKey, VerifyResult, Order/)
+│   ├── Console/Commands/      # Core artisan commands (package, daemon, theme, license:catch-up, p2p:listen,
+│   │                          # p2p:blob-pins:sync); domain commands live in their package
+│   ├── Contracts/             # Boundary interfaces (ProjectDomainResolver, InstalledSurfaces, CodeWorkbench, ProjectTracker)
+│   ├── Events/, Listeners/, Jobs/
+│   ├── Http/Controllers/      # Thin: base + Workspace/ (desktop shell, preferences, lock, p2p, licensing)
+│   ├── KeyVault/              # Signing-key custody: HotKeyVault, Argon2id envelope, MachineId, unlock trait.
+│   │                          # Root ceremony lives in DMarketIssuance
+│   ├── Licensing/             # License GATE (keyless): canonical, cert, governance, fold, verifier, store, runtime
+│   ├── Mcp/                   # Laravel as MCP server (Servers/ + Tools/)
+│   ├── Models/                # Project, Setting, User
+│   ├── Services/              # Shared services (Database/AiConfig/Lock/P2p + Concerns/)
+│   ├── Support/               # Default contract impls, DaemonManager, PluginManager/WidgetManager, PluginPackager,
+│   │                          # PluginLifecycle, McpToolRegistry, *Layout, ThemePackager, PinnedBlobRegistry,
+│   │                          # CodeRootRegistry, Canonical (domain-neutral canonical encoding + ed25519)
+│   ├── Widgets/               # Optional widget backends (scanned by WidgetManager)
+│   └── Providers/
+├── bin/install.sh             # Idempotent setup, macOS + Linux
+├── database/migrations/       # Core migrations; plugin/widget/package migrations live in their folders (see 20-database.md)
+├── deploy/                    # nginx-metrics.conf (reference), caddy/Caddyfile, launchd/ (5 templates),
+│                              # newsyslog/, service.sh (does NOT touch runner or p2p-listen plists)
+├── docs/
+├── plugins/{Nama}/            # One folder per dock plugin (PascalCase; slug in manifest): flat PHP at root
+│                              # (PSR-4 App\Plugins\{Nama}), frontend/, daemon/{slug}/, config/, Tests/, docs/,
+│                              # manifest.json, README.md. Folder = its .zip = its repo. List = scan of manifests.
+├── widgets/{Nama}/            # Same structure (PSR-4 App\Widgets\{Nama})
+├── daemons/                   # CORE daemon source only; package daemons live in {package}/daemon/{slug}/
+│   ├── drunner/               # Go runner (drunnerd)
+│   └── p2p/                   # Rust P2P kernel (p2pd)
 ├── resources/
-│   ├── views/                 # Cuma views/workspace/index.blade.php (mount desktop Svelte) — view admin Blade sudah dihapus
-│   ├── css/app.css            # Tailwind entry (desktop + plugin)
-│   ├── js/kernel/              # Shell Svelte (BUKAN lagi js/desktop/): desktop/ (window manager, dock,
-│   │                          # dialog) + components/ + lib/ + license/ + p2p/ (SDK ctx.p2p)
-│   ├── themes/{slug}/          # Paket skin CSS murni (manifest kind:theme), di-inject runtime — 40-skins.md
-│   └── assets/                # Gambar/SVG raw
-├── routes/
-│   ├── web.php                # Agregator tipis — require desktop.php
-│   ├── desktop.php            # Route desktop & API inti (shell, plugin, preferensi, lock, p2p, lisensi)
-│   ├── ai.php                 # Route AI (widget/asisten)
-│   ├── channels.php           # Channel broadcast (Reverb)
-│   └── console.php            # Closure command
-│                              # (route admin.php sudah dihapus; route plugin di plugins/*/routes.php)
-├── storage/
-│   ├── nginx/                 # Vhost project (.conf + .json sidecar)
-│   ├── supervisor/            # Template supervisor
-│   │   └── conf.d/
-│   ├── daemons/{slug}/        # Artefak build+runtime daemon (binary/.venv/socket/sqlite) — gitignored, per-mesin
-│   └── app/, framework/, logs/ # Standard Laravel (mostly gitignored)
-│                               # (logs/drunner/{slug}*.log = stdout/stderr unit, berotasi runner)
-├── tests/
-│   ├── Feature/               # Suite Pest (HTTP + integrasi), termasuk DocsBoundaryTest penegak aturan docs
-│   ├── Unit/                  # Suite Pest unit
-│   ├── Pest.php
-│   └── TestCase.php
-├── composer.json              # PHP deps
-├── package.json               # Node deps
-├── phpunit.xml
-├── vite.config.js
-└── README.md
+│   ├── views/workspace/index.blade.php  # Only view: mounts the Svelte desktop
+│   ├── css/app.css            # Tailwind entry
+│   ├── js/kernel/             # desktop/ (window manager, dock, dialog), components/, lib/, license/, p2p/ (ctx.p2p)
+│   ├── themes/{slug}/         # Pure-CSS skins (manifest kind:theme), injected at runtime
+│   └── assets/
+├── routes/                    # web.php (requires desktop.php), desktop.php, ai.php, channels.php, console.php
+├── storage/                   # nginx/, supervisor/conf.d/, daemons/{slug}/ (artifacts, gitignored),
+│                              # logs/drunner/{slug}*.log (rotated by the runner)
+├── tests/                     # Feature/ (incl. DocsBoundaryTest), Unit/, Pest.php, TestCase.php
+└── composer.json, package.json, phpunit.xml, vite.config.js
 ```
 
-Yang tidak ditampilkan / harus di-skip saat eksplorasi: `vendor/`, `node_modules/`, `.git/`, `storage/framework/`, `storage/logs/`, `bootstrap/cache/`, `public/build/`.
+Skip when exploring: `vendor/`, `node_modules/`, `storage/daemons/`, `.git/`, `storage/framework/`, `storage/logs/`, `bootstrap/cache/`, `public/build/`, `database/database.sqlite`.
 
----
+## Repositories and untracked data
 
-## Breakdown `app/`
+- Core is `dlabs-os/core`; built-in packages (`"protected": true`) live inside it.
+- Core does not record non-built-in packages: a custom package is a standalone repo inside `plugins/{Nama}` / `widgets/{Nama}`, ignored by the core `.gitignore`. No submodules, so core never syncs gitlinks per package commit.
+- Client working data and local credentials are untracked (`/.dlabs/`, `/storage/dmigrasi/`) so they can't leak via a wrong remote. The old monorepo is archived.
+- Package repo name = folder name ([`50-workspace/10-plugins.md`](50-workspace/10-plugins.md)).
 
-### `app/Http/Controllers/` (inti — tipis)
+## `app/` breakdown
 
-Controller admin lama sudah dihapus. Yang tersisa di inti hanya pelayan desktop shell, di sub-namespace `Workspace\`:
+### Controllers (`Workspace\`)
 
-| File | Cakupan |
+| File | Scope |
 |---|---|
-| `Controller.php` | Base (extends Laravel) |
-| `Workspace/DesktopController.php` | Render desktop `/` (mount Svelte + inline boot state) |
-| `Workspace/PluginController.php` | `GET /api/plugins` — daftar plugin terpasang |
-| `Workspace/UnsplashController.php` | Proxy Unsplash untuk background picker |
-| `Workspace/{DesktopPreferences,DockOrder,SidebarWidth,WidgetLayout,WindowLayout,Theme}Controller.php` | Persist preferensi & layout desktop server-side (`settings`) |
-| `Workspace/{Lock,Onboarding}Controller.php` | Lock screen PIN + wizard sambutan |
-| `Workspace/P2pController.php` | Jembatan browser → `p2pd` (kontak/identitas) |
-| `Workspace/LicensingController.php` | `GET/POST /api/licenses/*` — status, keputusan, masa coba |
+| `Controller.php` | Base |
+| `DesktopController.php` | Renders `/` (Svelte mount + boot state `window.__DLABS_BOOT__`) |
+| `PluginController.php` | `GET /api/plugins` |
+| `UnsplashController.php` | Unsplash proxy for the background picker |
+| `{DesktopPreferences,DockOrder,SidebarWidth,WidgetLayout,WindowLayout,Theme}Controller.php` | Persist preferences/layout in `settings` |
+| `{Lock,Onboarding}Controller.php` | PIN lock + welcome wizard |
+| `P2pController.php` | Browser → `p2pd` bridge |
+| `LicensingController.php` | `GET/POST /api/licenses/*` |
 
-Controller web-env (Projects/Nginx/Supervisor/Health/Dashboard/dst) hidup di plugin: `plugins/DWebEnv/Http/Controllers/` — lihat [`40-feature-map.md`](40-feature-map.md). Controller AI chat (`AiChatController`) milik widget: `widgets/AiChat/Http/Controllers/` (lihat [Widget](#appwidgets--paket-widget-backend) di bawah).
+Web-env controllers are in `plugins/DWebEnv/Http/Controllers/`; `AiChatController` in `widgets/AiChat/Http/Controllers/`.
 
-### `app/Models/` (inti)
+### Models and services
 
-| File | Tabel | Relasi |
+| File | Notes |
+|---|---|
+| `Models/Project.php` (`projects`) | Relations `processes`/`workspaces`/`domains`/`rootDomain` are registered by DWebEnv via `resolveRelationUsing()`; accessor `domain` goes through `ProjectDomainResolver` |
+| `Models/Setting.php`, `Models/User.php` | `settings`; `users` (auth unused) |
+| `Services/DatabaseService.php` | Create/drop/reset MariaDB & PostgreSQL DBs + `connectionFor()` (DWebEnv and DTabula) |
+| `Services/AiConfigService.php`, `AiOneShotService.php` | AI settings CRUD (AiChat); one-shot AI calls |
+| `Services/LockService.php` | PIN ([`50-workspace/60-lock-onboarding.md`](50-workspace/60-lock-onboarding.md)) |
+| `Services/P2pService.php`, `P2pAgentService.php` | HTTP client to `p2pd`; agent path |
+| `Services/Concerns/MemoizedCache.php` | In-request cache for expensive shell calls |
+
+Server-management services (`Nginx/Supervisor/Health/Php/Hosts/Mkcert/EnvGlobal/BrewServicesProbe/Project/Redis`) and model `Workspace` belong to `plugins/DWebEnv/`; `AiChatService` to `widgets/AiChat/`.
+
+### `widgets/` and `plugins/`
+
+- `widgets/{Nama}/`: optional backend (`{Nama}ServiceProvider.php` + `routes.php`, `Http/`, `Services/`, `Models/`, `Mcp/Tools/`, `database/migrations/`); a frontend-only widget needs just `manifest.json` + `frontend/`. Catalog = `widgets/*/manifest.json`.
+- `plugins/{Nama}/`: `manifest.json` + provider + `routes.php` + `Http/Controllers/` + optional `Models/`, `Services/`, `database/migrations/`, `frontend/`, `daemon/{slug}/`. Scanning: `app/Support/PluginManager.php`; zip: `app/Support/PluginPackager.php`.
+
+### Commands (`app/Console/Commands/`)
+
+Terms: **pack** (zip), **install**, **uninstall**.
+
+| Command | Notes |
+|---|---|
+| `plugin:pack {slug}` / `plugin:install {zip}` / `plugin:uninstall {slug} [--force] [--purge]` | Logic in `PluginPackager.php` |
+| `widget:pack {slug}` / `widget:install {zip}` (then `daemon:sync`) / `widget:uninstall {slug} [--force] [--purge]` (then `daemon:sync --purge`) | |
+| `theme:{pack,install,uninstall}` | Skins, no asset rebuild |
+| `daemon:sync {--slug=} {--purge} {--dry-run} {--abaikan-runner}` | Builds artifacts, tells `drunnerd` to reload; descriptors only for slugs the runner does NOT hold (`DaemonManager`, `Runner`; [`35-process-runner.md`](35-process-runner.md)) |
+| `p2p:listen` (`P2pListen.php`) | Absorbs `p2pd` SSE into Laravel (identity, license/catalog feeds, order mailbox) |
+
+License/marketplace families (`catalog:*`, `package:*`, `listing:*`, `market:order:*`, `market:receipt:*`, `merchant:*`, `license:catch-up`) aren't enumerated; use `php artisan list` ([`60-licensing/`](60-licensing/README.md)). Commands have **three origins**: core, `plugins/DMarketIssuance/` (`key:*`, `license:bundle:*`, `order:*`), and plugins (`governance:*` in `plugins/DMarketGovernance/Console/Commands/`).
+
+## Naming conventions
+
+| Layer | Pattern | Example |
 |---|---|---|
-| `Project.php` | `projects` | Relasi `processes`/`workspaces`/`domains`/`rootDomain` didaftarkan plugin DWebEnv via `resolveRelationUsing()` (inti tidak refer model plugin). Accessor `domain` lewat `ProjectDomainResolver`. |
-| `Setting.php` | `settings` | — |
-| `User.php` | `users` | — (auth tidak dipakai) |
-
-Model `Workspace` milik plugin DWebEnv — lihat [`plugins/DWebEnv/README.md`](../../plugins/DWebEnv/README.md).
-
-### `app/Services/` (inti — hanya yang shared)
-
-Service server-management (`Nginx/Supervisor/Health/Php/Hosts/Mkcert/EnvGlobal/BrewServicesProbe/Project/Redis`) milik `plugins/DWebEnv/Services/`. Yang tinggal di inti:
-
-| File | Fungsi |
-|---|---|
-| `DatabaseService.php` | Create/drop/reset DB MariaDB & PostgreSQL + `connectionFor()` — shared (DWebEnv **dan** DTabula) |
-| `AiConfigService.php` | CRUD setting AI di `settings` — dipakai widget AiChat (`AiChatService`) |
-| `AiOneShotService.php` | Panggilan AI sekali-jalan (tanpa sesi persisten) |
-| `LockService.php` | Verifikasi/atur PIN lock screen — [`50-workspace/60-lock-onboarding.md`](50-workspace/60-lock-onboarding.md) |
-| `P2pService.php` | Klien HTTP ke daemon `p2pd` (kontak, doc, feed, mailbox) — dipakai backend plugin P2P |
-| `P2pAgentService.php` | Jalur agent di atas P2P |
-| `Concerns/MemoizedCache.php` | Trait cache in-request untuk operasi shell mahal (dipakai inti + service plugin) |
-
-`AiChatService` (+ controller/job/model chat) milik widget `widgets/AiChat/`. Tidak ada `MetricsDaemonService` maupun `AiService` di inti.
-
-### `widgets/` — paket widget (backend)
-
-Backend **opsional** milik paket widget (mirror `plugins/`, di-scan `WidgetManager`): satu folder `{Nama}/` dengan `{Nama}ServiceProvider.php` + `routes.php`, plus `Http/`, `Services/`, `Models/`, `Mcp/Tools/`, `database/migrations/` sesuai kebutuhan. Widget yang murni frontend cukup punya `manifest.json` + `frontend/` tanpa berkas PHP sama sekali.
-
-Isinya **tidak dienumerasi** — katalog = filesystem `widgets/*/manifest.json`, detail tiap paket di README-nya (lihat [`00-naming-convention.md`](../00-naming-convention.md)). `WidgetManager.php` sendiri infra, bukan widget: ia men-scan `widgets/*/{Nama}ServiceProvider.php`.
-
-Frontend paket widget di `widgets/{Nama}/frontend/` (satu folder dengan backendnya) — lihat [`50-workspace/20-widgets.md`](50-workspace/20-widgets.md).
-
-### `plugins/` — modul workspace + web-env
-
-Satu folder per plugin (`manifest.json` + `{Nama}ServiceProvider.php` + `routes.php` + `Http/Controllers/` + opsional `Models/`, `Services/`, `database/migrations/`, plus `frontend/` dan `daemon/{slugDaemon}/`). Infra yang memindainya duduk di inti, bukan di sini: `app/Support/PluginManager.php` (scan+register) & `app/Support/PluginPackager.php` (export/import). Plugin **DWebEnv** adalah paket web-env mandiri: punya controllers, models (termasuk `Workspace`), migrations, dan services server-management sendiri. **Detail lengkap**: [`50-workspace/README.md`](50-workspace/README.md) — jangan diduplikasi di sini.
-
-### `app/Console/Commands/` — Artisan command custom
-
-Istilah baku: **pack** (bungkus `.zip`), **install** (pasang), **uninstall** (copot). Logic bersama di `app/Support/PluginPackager.php`.
-
-| File | Fungsi |
-|---|---|
-| `PluginPackCommand.php` | `php artisan plugin:pack {slug}` |
-| `PluginInstallCommand.php` | `php artisan plugin:install {zip}` |
-| `PluginUninstallCommand.php` | `php artisan plugin:uninstall {slug} [--force] [--purge]` |
-| `WidgetPackCommand.php` | `php artisan widget:pack {slug}` (bungkus folder `widgets/{Nama}` apa adanya) |
-| `WidgetInstallCommand.php` | `php artisan widget:install {zip}` (ekstrak satu folder lalu panggil `daemon:sync` otomatis) |
-| `WidgetUninstallCommand.php` | `php artisan widget:uninstall {slug} [--force] [--purge]` (hapus folder paket lalu panggil `daemon:sync --purge`) |
-| `ThemePackCommand.php` / `ThemeInstallCommand.php` / `ThemeUninstallCommand.php` | Siklus hidup skin (`theme:*`) — tanpa rebuild aset |
-| `DaemonSyncCommand.php` | `php artisan daemon:sync {--slug=} {--purge} {--dry-run} {--abaikan-runner}` — build artefak daemon, lalu suruh `drunnerd` muat ulang; plist launchd hanya untuk slug yang TIDAK dipegang runner. Logic di `app/Support/DaemonManager.php`, klien runner di `app/Support/Runner.php`. |
-| `P2pListen.php` | `p2p:listen` — proses permanen yang menyerap event SSE dari `p2pd` ke sisi Laravel (identitas, feed lisensi/katalog, mailbox order) |
-
-Selain itu ada **keluarga command CLI untuk lisensi & marketplace** (`catalog:*`, `package:*`, `listing:*`, `market:order:*`, `market:receipt:*`, `merchant:*`, `license:catch-up`) — sengaja tidak dienumerasi di sini karena jumlahnya bergerak terus; `php artisan list` adalah katalog yang tak bisa basi, semantiknya di [`60-licensing/`](60-licensing/README.md).
-
-Perhatikan **tiga asal** command, jangan disamakan: `app/Console/Commands/` (inti), package `plugins/DMarketIssuance/` (`key:*`, `license:bundle:*`, `order:*` — sisi penerbit), dan **plugin** (`governance:*` ada di `plugins/DMarketGovernance/Console/Commands/`, bukan package).
-
----
-
-## Breakdown `resources/views/`
-
-```
-views/
-└── workspace/index.blade.php       # Satu-satunya view: mount shell desktop Svelte (<div id="desktop">)
-```
-
-Semua view Blade admin lama (dashboard/welcome/layouts/components/ai/health/hosts/nginx/projects/redis/supervisor) **sudah dihapus**. UI sekarang sepenuhnya Svelte (desktop shell + plugin), bukan server-rendered Blade.
-
----
-
-## Konvensi Naming
-
-### PHP class
-
-| Layer | Pola | Contoh |
-|---|---|---|
-| Controller | `{Fitur}Controller` | `DWebEnvProjectController`, `DashboardController` (di plugin) |
-| Service | `{Domain}Service` | `NginxService`, `DatabaseService` |
+| Controller | `{Feature}Controller` | `DWebEnvProjectController` |
+| Service | `{Domain}Service` | `NginxService` |
 | Service trait | `Concerns/{Trait}` | `Concerns/MemoizedCache` |
-| Model | `{Entity}` singular | `Project`, `Workspace`, `Setting` |
-| Test | `{Subject}Test` | `ProjectManagerTest`, `SupervisorServiceTest` |
+| Model | `{Entity}` singular | `Project`, `Workspace` |
+| Test | `{Subject}Test` | `ProjectManagerTest` |
+| Migration | `{timestamp}_{snake_action}_{table}_table.php` | tables snake_case plural |
 
-### Frontend UI
+**Frontend:** Svelte. Entries: `resources/js/kernel/desktop/main.js` (mounts `#desktop`), `plugins/{Nama}/frontend/main.js` (code-split; contract `mount(container, ctx)`/`unmount()`), `resources/css/app.css`. Build output `public/build/`.
 
-UI sekarang **Svelte**, bukan Blade. Shell desktop di `resources/js/kernel/` (`desktop/` window-manager + dock + dialog, `components/` pustaka UI bersama, `lib/`, `license/`, `p2p/`). Plugin per-app di `plugins/{Nama}/frontend/` (kontrak `mount(container, ctx)`/`unmount()`). Detail: [`50-workspace/README.md`](50-workspace/README.md). (Blade admin `<x-*>` + `layouts/app` sudah tidak ada.)
+**Routes:** core `routes/web.php` only requires `routes/desktop.php` (`/`, `/api/plugins`, `/api/unsplash`, `/api/ai-chat`), all in group `web`. Plugin routes load via `loadRoutesFrom()` in `{Nama}ServiceProvider` (prefix `api/plugins/{slug}`), **outside** `web`: route-model binding needs explicit `SubstituteBindings`, and they are guarded by `browser.origin` ([`00-architecture.md`](00-architecture.md#rules)). Non-standard actions: explicit `post/put/delete` + `->name('namespace.action')`.
 
-### Route
+**Tests (Pest):** `tests/Feature/{Domain}Test.php` (HTTP), `tests/Unit/{Service}Test.php`. Package tests live in `plugins/{Nama}/Tests/{Feature,Unit}/` (namespace `App\Plugins\{Nama}\Tests\…`; `phpunit.xml` scans `plugins/*/Tests` and `widgets/*/Tests`). The Pest `TestCase` binding in `tests/Pest.php` **must name package directories too**, or function-style package tests run without a Laravel app (`Target class [config] does not exist`). Scope follows what you touch: core → `composer test:core`; one package → `php artisan test plugins/{Nama}/Tests`; `composer test` only on request.
 
-- Inti: `routes/web.php` cuma `require routes/desktop.php` (route desktop `/`, `/api/plugins`, `/api/unsplash`, `/api/ai-chat`). Semua dalam grup middleware `web`.
-- Route plugin di-load per-plugin lewat `loadRoutesFrom()` di `{Nama}ServiceProvider` (prefix `api/plugins/{slug}`), **di luar** grup `web` → butuh `SubstituteBindings` eksplisit kalau pakai route-model-binding.
-- Prefix + named group untuk area fitur; aksi non-standar = explicit `post/put/delete` + `->name('namespace.action')`; constraint pola `where`.
-
-### Migration
-
-`{timestamp}_{snake_action}_{table}_table.php`. Timestamp default Laravel; aksi singular (`create`, `add`, `encrypt`, dst). Tabel snake_case plural (`projects`, `project_processes`).
-
-### Test (Pest)
-
-- `tests/Feature/{Domain}Test.php` — end-to-end via HTTP (mis. `ProjectManagerTest.php`).
-- `tests/Unit/{Service}Test.php` — service tanpa HTTP.
-- Test milik **paket** tinggal di paketnya: `plugins/{Nama}/Tests/{Feature,Unit}/`, namespace
-  `App\Plugins\{Nama}\Tests\…`. `phpunit.xml` memindai `plugins/*/Tests` dan `widgets/*/Tests`.
-- Config Pest di `tests/Pest.php`, base class di `tests/TestCase.php`. Ikatan `TestCase` Pest
-  **wajib menyebut direktori paket juga** — tanpa itu test gaya-fungsi di dalam paket lahir
-  tanpa aplikasi Laravel, dan gagalnya berbunyi "Target class [config] does not exist".
-
-### Runtime files
-
-| Tempat | Pola |
-|---|---|
-| Vhost project | `storage/nginx/{domain}.conf` + `{domain}.json` (sidecar) |
-| Supervisor template | `storage/supervisor/conf.d/{program}.conf` |
-| Deploy template | `deploy/nginx-{area}.conf`, `deploy/launchd/*.plist` |
-| Source daemon milik paket | `{paket}/daemon/{slugDaemon}/` (tracked, ikut `plugin:pack`/`widget:pack`) |
-| Artefak daemon widget (binary Go / venv Python / socket / sqlite) | `storage/daemons/{slug}/` (gitignored, di-build `daemon:sync`) |
-| Log stdout/stderr daemon | `storage/logs/drunner/{slug}*.log` (ditulis & dirotasi runner, gitignored) |
-
-### Aset frontend
-
-- `resources/css/app.css` — Tailwind entry tunggal.
-- `resources/js/kernel/desktop/main.js` — entry Svelte desktop (mount ke `#desktop`). Tiap plugin punya entry `plugins/{Nama}/frontend/main.js` (code-split). (Alpine `resources/js/app.js` sudah dihapus bersama admin.)
-- Build output di `public/build/` (Vite manifest + chunk).
-
----
-
-## Folder yang harus AI agent skip
-
-`vendor/`, `node_modules/`, `storage/daemons/` (artefak build daemon: `.venv`/binary/socket), `.git/`, `storage/framework/`, `storage/logs/`, `bootstrap/cache/`, `public/build/`, `database/database.sqlite`. Tidak ada info berguna untuk pemahaman kode di sana.
+**Runtime files:** vhost `storage/nginx/{domain}.conf` + `.json`; supervisor `storage/supervisor/conf.d/{program}.conf`; deploy `deploy/launchd/*.plist`; package daemon source `{package}/daemon/{slug}/` (shipped by `plugin:pack`/`widget:pack`); artifacts `storage/daemons/{slug}/`; logs `storage/logs/drunner/{slug}*.log`.

@@ -1,72 +1,71 @@
 ---
 name: engginer-buat-plugin-dlabsos
-description: Playbook engineering end-to-end untuk membangun & mengubah fitur DLabsOS workspace (rute /) — plugin (plugins/{Nama}) dan widget (widgets/{Nama}) — masing-masing satu folder mandiri, surface onboarding/lock, DAN memperluas design system @dlabsos/ui (primitive/token/motion baru). Bukan cuma skeleton: mencakup loop kerja nyata build→octane:reload→test→verify, konvensi tema/animasi/CSRF/Setting, dan cara adopsi UX yang dipoles. Gunakan skill ini setiap kali user minta bikin/ubah plugin, widget, window, panel, layar (lock/wizard/splash), komponen fondasi @dlabsos/ui, atau mengeluh soal tampilan/animasi/tema di /workspace — bahkan bila mereka hanya bilang "bikin fitur X", "kok kurang enak dilihat", "tambah primitive Y", atau "poles animasinya". Selalu ikuti loop build→reload→verify di sini; jangan pernah anggap "sudah jalan" dari kode yang terbaca benar saja.
+description: End-to-end engineering playbook for building and changing DLabsOS workspace features (route /): plugins (plugins/{Name}), widgets (widgets/{Name}), onboarding/lock surfaces, and extending the @dlabsos/ui design system (new primitives/tokens/motion). Covers the real work loop build -> octane:reload -> test -> verify, theme/animation/CSRF/Setting conventions, and adopting polished UX. Use whenever the user asks to build or change a plugin, widget, window, panel, screen (lock/wizard/splash), a foundational @dlabsos/ui component, or complains about look/animation/theme in /workspace, even if they only say "build feature X", "this looks off", "add primitive Y", or "polish the animation". Always follow the build -> reload -> verify loop; never call something working because the code reads correctly.
 ---
 
-# Engineer DLabsOS — Playbook Build Plugin & Fitur Workspace
+# Engineer DLabsOS: build plugins and workspace features
 
-Ini playbook *bagaimana mengerjakan* fitur DLabsOS dari nol sampai terverifikasi — bukan cuma struktur file. Untuk **skeleton plugin** (folder, ServiceProvider, kontrak `mount`/`unmount`, packaging) pakai skill **`plugin-engineer`** (lebih detail per-file); skill ini melapisi **disiplin engineering** di atasnya: loop build/verify, konvensi yang gampang terlewat, dan cara memperluas fondasi `@dlabsos/ui`.
+How to take a DLabsOS feature from zero to verified, beyond file structure. For the **plugin skeleton** (folder, ServiceProvider, `mount`/`unmount` contract, packaging) use the **`plugin-engineer`** skill; this one layers engineering discipline on top: build/verify loop, easily missed conventions, and extending `@dlabsos/ui`.
 
-**Baca dulu bila butuh konteks arsitektur/*kenapa*:** [`../../../docs/00-reference/50-workspace/README.md`](../../../docs/00-reference/50-workspace/README.md) (index workspace) + [`30-design-system.md`](../../../docs/00-reference/50-workspace/30-design-system.md). Dokumen `docs/00-reference/` adalah sumber kebenaran yang dijaga — kalau menemukan yang basi, perbaiki di commit yang sama.
+For architecture context, read [`docs/00-reference/50-workspace/README.md`](../../../docs/00-reference/50-workspace/README.md) (workspace index) and [`30-design-system.md`](../../../docs/00-reference/50-workspace/30-design-system.md). `docs/00-reference/` is the maintained source of truth; fix stale parts in the same commit.
 
-## Aturan repo yang tidak bisa ditawar
+## Non-negotiable repo rules
 
-- **Single-user, localhost, macOS.** Jangan tambah auth/RBAC/multi-tenancy — di luar scope. Lock screen PIN yang ada = gerbang privasi UX, **bukan** auth (API tetap terbuka).
-- **Mesin ini production.** Jangan jalankan `bin/install.sh`. Jangan restart Supervisor/DB dari panel (bisa bikin `supervisorctl` hang → saturasi worker Octane → panel down). Kalau perlu memverifikasi, gunakan cara yang tak mengganggu proses berjalan.
-- **Inti (`app/`) 0-dependency ke plugin & widget.** Abstraksi lewat interface (`App\Contracts\*`). Jangan taruh logic plugin di `app/Services/` inti.
+- **Single-user, localhost.** No auth/RBAC/multi-tenancy. The lock-screen PIN is a UX privacy gate, not auth (API stays open).
+- **This machine is production.** Never run `bin/install.sh`. Do not restart Supervisor/DB from the panel (`supervisorctl` can hang -> Octane workers saturate -> panel down). Verify in ways that do not disturb running processes.
+- **Core (`app/`) has zero dependency on plugins and widgets.** Abstract through interfaces (`App\Contracts\*`); no plugin logic in core `app/Services/`.
 
-## Loop kerja: build → reload → test → verify
+## Work loop: build -> reload -> test -> verify
 
-Ini urutan yang selalu dipakai. Melewati satu langkah = bug yang lolos.
+Skipping a step lets bugs through.
 
-1. **`npm run build`** setelah tiap ubah Svelte/CSS/JS. Pastikan bersih (no error). Ini juga menangkap error kompilasi Svelte yang tak kelihatan saat menulis.
-2. **`php artisan octane:reload`** WAJIB setelah build. Worker Octane (FrankenPHP, port 5758) meng-cache manifest Vite; tanpa reload, halaman blank / aset 404 karena worker menyajikan manifest lama. Ini bukan opsional — lupa reload = "kok halamanku kosong".
-3. **Test backend** dengan Pest bila menyentuh controller/service: `php artisan test --filter=NamaTest`. Gaya di repo = PHPUnit-class + `use RefreshDatabase` (DB SQLite in-memory). Uji happy path + validasi (422) + edge (mis. throttle 429, hash tak bocor ke response).
-4. **`vendor/bin/pint`** pada file PHP yang diubah (style PSR-12 preset Laravel).
-5. **Verifikasi perilaku:**
-   - **Perubahan visual/UX iteratif** (warna, layout, "kerasa enak dilihat") → cukup `npm run build` bersih lalu berhenti; **user yang menilai di browser**. Jangan buang waktu screenshot untuk soal rasa.
-   - **Bug fungsional non-visual** (logic salah, data salah, runtime error, "fiturnya nggak muncul") → **boleh & sebaiknya** buka browser (claude-in-chrome) untuk membuktikan: navigate localhost:5758, screenshot, `read_console_messages` (pattern error). Catatan: tab automasi men-*throttle* transisi CSS saat tak fokus — jangan salah simpulkan "beku" sebagai bug; buktikan logika via `getComputedStyle` bila perlu.
-   - **Fitur interaktif kompleks** (drag/pointer/timer/input PIN/animasi berurut) → build/test hijau **tidak cukup**. Minta subagent **Opus** me-review implementasi (fokus race/edge/focus/leak), lalu perbaiki temuan nyata sebelum lapor selesai.
+1. **`npm run build`** after every Svelte/CSS/JS change; it must be clean (also catches Svelte compile errors).
+2. **`php artisan octane:reload`** is REQUIRED after the build. Octane workers (FrankenPHP, port 5758) cache the Vite manifest; without reload the page is blank / assets 404.
+3. **Backend tests** with Pest when touching a controller/service: `php artisan test --filter=NameTest`. Repo style = PHPUnit class + `use RefreshDatabase` (in-memory SQLite). Cover happy path, validation (422), edges (throttle 429, no hash leaking into responses).
+4. **`vendor/bin/pint`** on changed PHP files.
+5. **Verify behavior:**
+   - **Iterative visual/UX changes** (color, layout, feel) -> a clean `npm run build`, then stop; the user judges in the browser. Do not screenshot for matters of taste.
+   - **Non-visual functional bugs** (wrong logic/data, runtime error, "feature does not show") -> open the browser (claude-in-chrome) to prove it: navigate localhost:5758, screenshot, `read_console_messages` (error pattern). Automation tabs throttle CSS transitions when unfocused; do not mistake "frozen" for a bug; prove logic via `getComputedStyle` if needed.
+   - **Complex interactive features** (drag/pointer/timers/PIN input/sequenced animation) -> green build/tests are not enough. Have an **Opus** subagent review the implementation (race/edge/focus/leak) and fix real findings before reporting done.
 
-## Reuse & perluas design system `@dlabsos/ui` (aditif)
+## Reuse and extend `@dlabsos/ui` (additive)
 
-Untuk pola UI umum **wajib** reuse primitive/atom `@dlabsos/ui` (import via barrel `@dlabsos/ui`, helper via `@dlabsos/shared`) — jangan copy CSS, jangan hardcode hex. Detail atom/komponen: [`30-design-system.md`](../../../docs/00-reference/50-workspace/30-design-system.md).
+For common UI patterns, reuse `@dlabsos/ui` primitives/atoms (import via barrel `@dlabsos/ui`, helpers via `@dlabsos/shared`); never copy CSS or hardcode hex. Atom/component detail: [`30-design-system.md`](../../../docs/00-reference/50-workspace/30-design-system.md).
 
-**Kalau primitive/token yang dibutuhkan belum ada**, perluas fondasi — jangan bikin one-off lokal yang menghalangi reuse. Kontrak **aditif & backward-compatible** (jangan ganti/hapus prop lama; ini API stabil lintas instalasi). Pola menambah (persis yang dipakai saat menambah `PinInput`, token display, dan modul `motion`):
+When a needed primitive/token is missing, extend the foundation instead of a local one-off. The contract is **additive and backward compatible** (never change/remove existing props; stable API across installs). Steps (as used for `PinInput`, display tokens, and the `motion` module):
 
-1. **Komponen** → `resources/js/kernel/components/ui/{primitives|layout|feedback|brand}/Nama.svelte`, bungkus atom `.dlabsos-*` + token. Export dari barrel `ui/index.js`.
-2. **Token** → tambah `--dlabsos-*` di `resources/css/app.css` blok `body` (dan `body[data-theme='dark']` bila perlu beda). Skala harus token, bukan angka literal; unit `rem` (bukan `px`, kecuali hairline border & math pixel-space & ukuran ikon Lucide).
-3. **Helper/animasi** → `resources/js/kernel/components/*.js` (alias `@dlabsos/shared/*`). Animasi lewat preset `@dlabsos/shared/motion` (GSAP: `dur`/`ease`/`shake`/`drawStroke`) supaya konsisten, bukan angka easing tersebar.
-4. **Ikon** → daftarkan di `resources/js/kernel/components/icons.js` (map key→Lucide) lalu pakai `<Icon name="..." />`; jangan emoji lintas-platform.
-5. **Katalogkan** komponen baru di galeri **`dkit`** (`plugins/DKit/frontend/catalog/*.js`) — deklaratif (id/name/description/backedBy/variants/props). Bila komponen butuh container khusus untuk preview (mis. full-screen absolute), tambah special-case di `PreviewPanel.svelte`.
-6. **Dokumentasikan** perubahan di `30-design-system.md` + `docs/index.yml` di commit yang sama.
+1. **Component** -> `resources/js/kernel/components/ui/{primitives|layout|feedback|brand}/Name.svelte`, wrapping `.dlabsos-*` atoms + tokens; export from barrel `ui/index.js`.
+2. **Token** -> add `--dlabsos-*` in the `body` block of `resources/css/app.css` (and `body[data-theme='dark']` if it differs). Scales are tokens, not literals; `rem` units (not `px`, except hairline borders, pixel-space math, Lucide icon sizes).
+3. **Helper/animation** -> `resources/js/kernel/components/*.js` (alias `@dlabsos/shared/*`). Animate through `@dlabsos/shared/motion` presets (GSAP: `dur`/`ease`/`shake`/`drawStroke`), not scattered easing numbers.
+4. **Icon** -> register in `resources/js/kernel/components/icons.js` (key -> Lucide), use `<Icon name="..." />`; no cross-platform emoji.
+5. **Catalog** the component in the **`dkit`** gallery (`plugins/DKit/frontend/catalog/*.js`), declaratively (id/name/description/backedBy/variants/props). If the preview needs a special container (e.g. full-screen absolute), special-case it in `PreviewPanel.svelte`.
+6. **Document** it in `30-design-system.md` in the same commit.
 
-**Sebuah primitive/komponen `@dlabsos/ui` baru belum "selesai" sampai ketiga hal ini ada: (a) export barrel `ui/index.js`, (b) entri katalog `dkit`, (c) baris di `30-design-system.md`.** Melewatkan katalog `dkit` adalah kelalaian paling umum — tanpa itu, komponen tak terlihat di galeri hidup dan orang lain tak tahu ia ada, jadi reuse-nya mati. Kalau cuma sempat satu, prioritaskan barrel (biar bisa di-import); tapi target selesai = ketiganya.
+**A new `@dlabsos/ui` primitive/component is not done until: (a) barrel export in `ui/index.js`, (b) a `dkit` catalog entry, (c) a row in `30-design-system.md`.** Skipping the `dkit` catalog is the most common omission: without it the component is invisible in the live gallery and reuse dies. If only one fits, do the barrel first; the target is all three.
 
-## Konvensi & gotcha yang gampang terlewat
+## Conventions and easily missed gotchas
 
-- **Tema light/dark** digerakkan `themeStore.js` yang set `document.body.dataset.theme`. Komponen **cukup pakai token** `var(--dlabsos-*)` → otomatis ikut tema. **Jangan** set `data-theme` sendiri, jangan baca tema manual. Pergantian tema kini halus se-OS (kelas `theme-transition` sementara di app.css) — kalau butuh transisi warna, itu sudah ditangani; untuk crossfade gambar/gradien (yang tak bisa di-transition), pakai dua lapisan + opacity.
-- **Hormati `prefers-reduced-motion`** untuk animasi apa pun (parallax, aurora, auto-cycle): sediakan jalur non-animasi.
-- **CSRF — beda antara route inti vs route plugin/widget** (gampang salah): route di `routes/desktop.php` **ikut grup `web`**, jadi endpoint `api/*` yang dipanggil via `fetch` **harus** didaftarkan di `validateCsrfTokens(except: [...])` di `bootstrap/app.php` (mis. `api/lock/*`, `api/onboarding/*`, `api/desktop-preferences/*`) — lupa = 419. TAPI route **plugin/widget** yang diregistrasi lewat `loadRoutesFrom()` di ServiceProvider berada **di luar grup `web`**, jadi **tak kena CSRF sama sekali** dan **tak perlu** masuk daftar `except` (lihat `plugins/DTabula/routes.php` yang punya POST/PUT/DELETE tanpa entry except). Jadi: bikin plugin baru → jangan tambah ke except; nambah endpoint inti di `desktop.php` → wajib tambah. Yang tetap perlu untuk route plugin: attach `SubstituteBindings` eksplisit bila pakai route-model-binding.
-- **Persistensi state**: pilih tempat sesuai bentuk data. Preferensi/flag **tunggal** (tema, PIN, "onboarding selesai") → key-value `App\Models\Setting` (`value` cast array; `Setting::updateOrCreate(['key'=>K],['value'=>V])`), jangan bikin tabel 1-baris. Data **koleksi** (daftar catatan, task, transaksi) → **tabel milik plugin sendiri** di `plugins/{Nama}/database/migrations/`, prefix nama tabel `{slug}_`, di-`loadMigrationsFrom` di ServiceProvider — inti tetap 0-dependency.
-- **Anti-flash saat boot bergerbang** (lock/onboarding): inject state awal inline ke Blade shell (`window.__DLABS_BOOT__ = @json($boot)`) supaya frontend tahu kondisi SEBELUM fetch apa pun. Hati-hati: `@json($x ?? [array literal])` bisa memecah parser Blade — sediakan default di controller, cukup `@json($boot)`.
-- **Route model binding plugin/widget**: middleware `SubstituteBindings` harus eksplisit (lihat gotcha di docs) — bukan otomatis seperti route web biasa.
-- **Widget vs plugin**: widget = surface desktop persisten (rail/overlay/window), kontrak `mountSurface`/`unmountSurface`, di-load lewat registry `kernel/widgetLoader.js` (kernel tak hard-import fitur). Layar penuh yang menutupi desktop (lock/wizard) = komponen kernel di `Desktop.svelte`, **bukan** widget. Detail: [`20-widgets.md`](../../../docs/00-reference/50-workspace/20-widgets.md).
-- **Daemon = milik widget** (launchd via `daemon:sync`), tapi `daemon:sync` **tidak** rebuild binary Go yang sudah ada — kalau ubah source daemon, build manual ke path runtime + kickstart, jangan percaya output "built".
+- **Light/dark theme** is driven by `themeStore.js`, which sets `document.body.dataset.theme`. Components only use `var(--dlabsos-*)` tokens and follow automatically. Do not set `data-theme` yourself or read the theme manually. Theme switching is OS-smooth (temporary `theme-transition` class in app.css); for image/gradient crossfades (not transitionable) use two layers + opacity.
+- **Honor `prefers-reduced-motion`** for any animation (parallax, aurora, auto-cycle): provide a non-animated path.
+- **CSRF differs between core routes and plugin/widget routes.** Routes in `routes/desktop.php` are in the `web` group, so `api/*` endpoints called via `fetch` MUST be listed in `validateCsrfTokens(except: [...])` in `bootstrap/app.php` (e.g. `api/lock/*`, `api/onboarding/*`, `api/desktop-preferences/*`); forgetting gives 419. Plugin/widget routes registered via `loadRoutesFrom()` in the ServiceProvider are outside the `web` group: no CSRF, and they must NOT be added to `except` (see `plugins/DTabula/routes.php`, which has POST/PUT/DELETE without an except entry). New plugin -> do not touch except; new core endpoint in `desktop.php` -> must add. Plugin routes using route-model-binding must explicitly attach `SubstituteBindings` (not automatic as in web routes).
+- **State persistence by data shape.** Single preferences/flags (theme, PIN, "onboarding done") -> key-value `App\Models\Setting` (`value` cast array; `Setting::updateOrCreate(['key'=>K],['value'=>V])`), no one-row tables. Collections (notes, tasks, transactions) -> the plugin's own tables in `plugins/{Name}/database/migrations/`, table prefix `{slug}_`, loaded with `loadMigrationsFrom` in the ServiceProvider; core stays dependency-free.
+- **Anti-flash on gated boot** (lock/onboarding): inject initial state inline into the Blade shell (`window.__DLABS_BOOT__ = @json($boot)`) so the frontend knows the state BEFORE any fetch. `@json($x ?? [array literal])` can break the Blade parser; set the default in the controller and use plain `@json($boot)`.
+- **Widget vs plugin.** A widget is a persistent desktop surface (rail/overlay/window) with the `mountSurface`/`unmountSurface` contract, loaded through the `kernel/widgetLoader.js` registry (the kernel never hard-imports features). A full-screen layer covering the desktop (lock/wizard) is a kernel component in `Desktop.svelte`, not a widget. Detail: [`20-widgets.md`](../../../docs/00-reference/50-workspace/20-widgets.md).
+- **Daemons belong to their package** (run by `drunnerd`, built via `daemon:sync`), but `daemon:sync` does NOT rebuild an existing Go binary: after changing daemon source, build manually to the runtime path and restart; do not trust a "built" message.
 
-## Mengadopsi UX yang dipoles (bukan asumsi)
+## Adopting polished UX
 
-Kalau meniru pola dari produk lain (mis. "ala macOS"), **riset dulu** perilaku aslinya (WebSearch/WebFetch) — jangan mengarang. Contoh nyata: Setup Assistant macOS itu full-screen tanpa kartu/stepper angka, ikon glyph per langkah, tombol di tengah bawah, transisi slide — bukan wizard-card generik. Setelah paham, adopsi dengan token/komponen `@dlabsos/ui`, dan **taruh keberanian di satu signature element**, sisanya tenang. Detail rasa visual biar user yang menilai; tugasmu memastikan strukturnya benar & idiomatik.
+When copying another product's pattern, research its real behavior first (WebSearch/WebFetch), adopt it with `@dlabsos/ui` tokens, and keep boldness to one signature element. Visual taste is the user's call.
 
-## Setelah selesai
+## When done
 
-1. Verifikasi sesuai loop di atas (interaktif → Opus review; fungsional → browser bukti; visual → build bersih + user menilai).
-2. Update `docs/00-reference/50-workspace/*` yang relevan + `docs/index.yml` (atau delegasikan ke skill **docs-engineer**). Untuk plugin baru, tambah barisnya di README workspace.
-3. Kalau ditujukan untuk dibagikan: ingatkan `php artisan plugin:pack {slug}` / `widget:pack {slug}` (+ install/uninstall). `@dlabsos/*` peer-dep, tak ikut di-zip.
+1. Verify per the loop above (interactive -> Opus review; functional -> browser proof; visual -> clean build + user judges).
+2. Update the relevant `docs/00-reference/50-workspace/*` and the `docs/README.md` index (or delegate to the **docs-engineer** skill). A new plugin gets its own README (`plugins/{Name}/README.md`); never add a row to platform docs.
+3. If it will be shared: remind about `php artisan plugin:pack {slug}` / `widget:pack {slug}` (+ install/uninstall). `@dlabsos/*` are peer deps and are not zipped.
 
-## Referensi cepat
+## Quick references
 
-- Skeleton plugin per-file & packaging → skill **`plugin-engineer`**.
-- Verifikasi interaktif di browser → skill **`qa-verification-engineer`**.
-- Contoh plugin representatif: `plugins/DTabula/` (sidebar/list/detail, reuse `DatabaseService`). Skeleton minimal frontend-only: `plugins/DKit/` (cuma `manifest.json` + `frontend/`).
-- Contoh fitur kernel bergerbang (lock/onboarding, boot-state, gerbang render, primitive+token+motion baru): [`60-lock-onboarding.md`](../../../docs/00-reference/50-workspace/60-lock-onboarding.md).
+- Plugin skeleton per file and packaging -> **`plugin-engineer`** skill.
+- Interactive browser verification -> **`qa-verification-engineer`** skill.
+- Representative plugin: `plugins/DTabula/` (sidebar/list/detail, reuses `DatabaseService`). Minimal frontend-only skeleton: `plugins/DKit/` (just `manifest.json` + `frontend/`).
+- Gated kernel feature example (lock/onboarding, boot state, render gate, new primitive+token+motion): [`60-lock-onboarding.md`](../../../docs/00-reference/50-workspace/60-lock-onboarding.md).

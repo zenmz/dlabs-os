@@ -1,143 +1,55 @@
-# Pipa `doc()` — Fabric Dokumen Generik
+# `doc()` Pipe — Generic Document Fabric
 
-> Index folder: [`README.md`](README.md). Untuk kontrak route persis, lihat
-> [`10-transport-api.md`](10-transport-api.md) §Empat pipa.
+Per-topic CRDT key-value space (`ctx.p2p.doc`) the kernel never interprets. Routes: [`10-transport-api.md`](10-transport-api.md). Concepts: [`00-concepts-topology.md`](00-concepts-topology.md). Plan: [P2P as Mesh Fabric](../../../10-planning/30-p2p-mesh-fabric.md).
 
-`ctx.p2p.doc(topic)` memberi plugin apa pun **ruang key-value CRDT** sendiri — task board,
-handover tim, chat, dsb — tanpa kernel tahu skema di atasnya. Ini Langkah 1 dari arah
-[P2P sebagai Mesh Fabric](../../../10-planning/30-p2p-mesh-fabric.md) (rencana + alasan
-lengkap di sana).
+An authoritative ledger is **not** built directly on the raw CRDT `DocStore`: validity is decided by signature, sequence, and capability ([`50-feed.md`](50-feed.md)).
 
-- **`DocStore`** — KV flat-scalar di atas `ROOT`: `put(key, value)`/`delete(key)`/`entries()`.
-  Value **opaque** bagi daemon (string JSON di-`JSON.stringify`/`parse` di SDK) → daemon
-  netral-domain. Concurrency **field-level** dicapai konsumen lewat sub-key (mis.
-  `task:1:status` vs `task:1:assignee` = dua key terpisah → LWW per-field).
-- **Wire & sync** — varian gossip `DocOp{key,value?,op}` (`op` `put`|`delete`) di topic-nya
-  sendiri; catch-up via ALPN sync generik. `merge_and_emit` men-diff key sebelum/sesudah
-  merge → emit event SSE `change` `{topic,key,value?,op}`.
-- **Endpoint** — `POST /docs {topic,members}` (join), `POST /docs/put {topic,key,value}`,
-  `POST /docs/put_many {topic,entries:[{key,value}]}`, `POST /docs/delete {topic,key}`,
-  `POST /docs/forget {topic}`, `GET /docs/entries?topic=`, `POST /docs/key` (daftar kunci
-  enkripsi topik, lihat §Enkripsi value), `GET /docs` (daftar doc). Browser bicara langsung
-  ke daemon (tanpa Laravel). ⚠️ **Tak ada batas ukuran value yang ditegakkan** — `doc_put`
-  tidak memeriksa panjang. (Dokumen ini pernah menyebut `MAX_DOC_VALUE` 256 KB; konstanta itu
-  tidak pernah ada di kernel. Jangan andalkan batas yang tak diberlakukan.)
-- **`put_many` — kenapa ada.** Wire doc = snapshot **penuh** per tulis, jadi
-  menulis N kunci lewat N panggilan `/docs/put` berarti N serialisasi dokumen yang tiap kali
-  makin besar: **kuadratik terhadap N**. `put_many` menumpuk mutasinya dalam SATU
-  `write_and_broadcast` → satu simpan, satu broadcast. **Batas 100 entri per panggilan**, dan
-  angkanya ditentukan **bus event**, bukan biaya menulis: `put_entries` memancarkan satu event
-  `change` per key dalam loop tanpa satu pun `await`, sementara `node.events` cuma
-  `broadcast::channel(512)`. Batas 500 (angka pertama) berarti satu panggilan melahap nyaris
-  seluruh kapasitas bus sekaligus → pelanggan `/events` kena `Lagged` dan kehilangan SELURUH
-  burst, dan itu **tak terpulihkan** (penangan `lagged` di FE hanya menarik ulang presence &
-  pin_status, tak ada apa pun untuk `change`). Alasan kedua tetap berlaku: satu permintaan tak
-  boleh menahan mutex `node.docs` (satu untuk SELURUH doc) berlama-lama. `doc_put` kini pembungkus tipis di
-  atasnya supaya tak ada dua jalur tulis yang bisa menyimpang diam-diam.
-- **`forget` — hapus doc per-topic, LOKAL.** Bukan "hapus untuk semua orang": peer lain tetap
-  memegang salinannya, dan itu satu-satunya semantik jujur di jaringan tanpa server. Empat
-  langkah, dan melewatkan salah satu berarti docnya lahir kembali **tanpa satu pun error**:
-  (1) tandai `node.forgotten` — gerbang untuk merge yang sudah terlanjur lolos pemeriksaan
-  langganan tapi belum mendapat kunci `docs`; (2) buang store dari memori + hapus berkas
-  `{topic}.automerge`, yang sekaligus mencegah resubscribe-dari-disk memanggilnya kembali saat
-  boot; (3) cabut langganan gossip **dan** batalkan task readernya lewat `node.topic_readers` —
-  membuang `GossipSender` saja tak cukup, iroh-gossip baru benar-benar keluar saat sender DAN
-  receiver sama-sama di-drop; (4) lupakan kunci topiknya. Gerbang `forgotten` **dicabut** oleh
-  `join_doc` dan oleh tulis lokal apa pun — kalau tidak, percakapan yang dihapus lalu disapa
-  ulang akan tergabung dengan rapi sambil menolak setiap snapshot yang masuk. Di `join_doc`
-  pencabutan itu terjadi **dua kali**, sebelum DAN sesudah `ensure_subscribed`, dan keduanya
-  wajib: yang di depan menyelamatkan catch-up proaktif di dalam `ensure_subscribed` dari
-  ditolak gerbang sendiri, yang di belakang menyelamatkan dari `forget` yang mendarat di
-  `await` panjang itu — tanpanya, join berakhir "tersubscribe tapi tergerbang" dan percakapannya
-  diam seumur sesi karena FE mencatatnya di set `joined` dan tak pernah men-join ulang. Byte blob TIDAK
-  ikut terhapus (beralamat-isi, bisa dirujuk percakapan lain). Batas yang diketahui: tulis
-  lokal yang berjalan **persis bersamaan** dengan `forget` bisa membuat ulang docnya — jendela
-  mikrodetik, dan hasilnya percakapan berisi satu pesan baru, bukan riwayat lama.
-- **`disiarkan` di jawaban tulis.** `/docs/put`, `/docs/put_many`, dan `/docs/delete` membawa
-  `disiarkan: true|false`. `false` = tulisannya tersimpan di disk tapi **tidak** menyeberang,
-  karena topicnya tak tersubscribe; pemulihannya lewat `resubscribe_missing_topics` (tick 5
-  menit). Sebelum ini keadaan itu nol jejak — tak ada cabang `else`, tak ada log — sehingga
-  pesan DChat, balasan proxy AI, dan pembaruan direktori sama-sama bisa mendarat di disk lokal
-  sambil dilaporkan sukses. Kernel tetap buta domain: ia melaporkan faktanya, konsumen yang
-  memutuskan apakah centang "terkirim" pantas ditampilkan.
-- **SDK** — `ctx.p2p.doc(topic)` → `{ join(members), put(key,val), putMany(entries), del(key),
-  forget(), get(key), entries(), subscribe(cb) }`. `entries()` balikkan objek `{key: value}`
-  (sudah di-parse); `subscribe(cb)` filter event `change` by topic + parse value.
-- **Invariant `TopicMode`.** Satu topic hanya boleh satu jenis seumur hidup proses —
-  ditegakkan di `join_*` (tolak eksplisit kalau topic sudah dipakai jenis lain) & jalur
-  put/send (kirim lintas-jenis ditolak, bukan hilang diam-diam). Gate sync per-ALPN juga
-  per-jenis — cegah peer menyuntik dokumen jenis salah ke disk.
-- **Subscribe gossip = runtime state, TIDAK persisten** (`node.topics`, in-memory di
-  `fabric.rs`) — beda dari isi dokumennya sendiri yang persisten di disk
-  (`{topic}.automerge`). Artinya `join()` yang di-trigger consumer (browser) HARUS
-  diulang tiap proses daemon start ulang, kalau tidak topic itu "lupa" & gossip masuk
-  tak diterima sampai ada yang join lagi.
-- **Memuat doc TIDAK membuat berkasnya.** `DocStore::load_or_create` tak boleh memanggil
-  `save()` di dalam dirinya: sekadar MEMBACA sebuah topic lewat `get_or_load` — dan
-  `GET /docs/entries?topic=<apa saja>` melakukan persis itu — akan meninggalkan
-  `{topic}.automerge` kosong di disk. Akibatnya baru muncul di boot berikutnya lewat resubscribe-dari-disk (poin di
-  bawah): daemon berlangganan topic yang tak pernah sengaja di-join, lalu catch-up mengisinya.
-  Untuk topic yang baru dilupakan, riwayat yang sudah dihapus hidup kembali — dan hanya
-  kadang-kadang, tergantung apakah catch-up sempat selesai. Sekarang `load_or_create` murni
-  memuat; yang memang ingin berkasnya ada walau kosong (`join_doc`, `ContactStore`) memanggil
-  `save()` terang-terangan. Penjaga: test `memuat_doc_tak_membuat_berkasnya`.
-- **Resubscribe otomatis dari disk** (`resubscribe_missing_topics`, `tasks.rs`) — saat boot
-  DAN tiap tick `spawn_gossip_health`, semua file `{topic}.automerge` yang SUDAH ADA di
-  `docs_dir` (dari sesi sebelumnya) tapi belum ada di `node.topics` di-`ensure_subscribed`
-  ulang otomatis (bootstrap dial pakai seluruh kontak yang dikenal). Berkala, bukan sekali
-  saat boot, karena reader yang mati mencabut entri langganannya sendiri. Ini yang bikin pipa `doc()` benar-benar tahan browser/plugin consumer
-  mati — begitu sebuah topic PERNAH di-join sekali (oleh consumer mana pun), daemon akan
-  terus menjaga langganannya sendiri lintas restart, tanpa perlu consumer join ulang.
-  Kernel tetap buta domain di sini: cuma baca nama file, tak tahu itu conversation/task
-  board/apa.
-  - **Bootstrap dial pakai `ContactStore`** — kalau dua peer belum pernah saling
-    `addContact()` (cuma pernah `POST /docs` mentah tanpa lewat alur kontak), resubscribe
-    tetap sukses LOKAL tapi gossip butuh waktu jauh lebih lama nemu peer lain lagi
-    (fallback ke discovery LAN/relay tanpa hint alamat). Diverifikasi 2026-07-27: pesan
-    yang terkirim saat kontak belum terdaftar butuh ~menit buat sampai; setelah jadi
-    kontak resmi, catch-up setelah restart konsisten dalam hitungan detik.
+## Mechanics
 
-## Enkripsi value per-topic (WS-E-P1)
+- **`DocStore`:** flat-scalar KV over `ROOT`: `put`/`delete`/`entries`. Values are opaque (JSON strings via the SDK). Field-level concurrency via sub-keys (`task:1:status` vs `task:1:assignee`, LWW per field).
+- **Wire:** gossip `DocOp{key,value?,op}` (`put`|`delete`) per topic; catch-up via generic ALPN sync. `merge_and_emit` diffs keys and emits SSE `change` `{topic,key,value?,op}`.
+- **Endpoints:** `POST /docs {topic,members}` (join), `/docs/put`, `/docs/put_many {topic,entries:[{key,value}]}`, `/docs/delete`, `/docs/forget {topic}`, `/docs/key`, `GET /docs/entries?topic=`, `GET /docs`. The browser talks directly to the daemon. **No value size limit is enforced** (no `MAX_DOC_VALUE`).
+- **SDK:** `ctx.p2p.doc(topic)` → `{ join(members), put, putMany, del, forget, get, entries, subscribe(cb) }`; `entries()` returns a parsed `{key: value}`.
+- **`TopicMode` invariant:** one kind per topic per process life, enforced in `join_*` and on put/send; the per-ALPN sync gate is also per kind.
+- Subscribe is runtime state, not persisted; see resubscribe below.
 
-Value doc bisa dienkripsi **per-topic** supaya isi (mis. chat 1:1) tak plaintext di kabel
-gossip — kernel tetap **buta arti** value, cuma tahu "topik ini terenkripsi".
+### `put_many`
 
-- **Registrasi kunci — `POST /docs/key`** (`doc.rs::set_doc_key`), disimpan in-memory di
-  `node.topic_keys` (topic hex → **daftar** kunci 32-byte, `state.rs`; di-set ulang FE tiap
-  buka percakapan, tak dipersist). Daftar, bukan satu kunci, karena topik yang kuncinya
-  dirotasi (mis. grup DChat saat anggota dikeluarkan) tetap menyimpan pesan lama terenkripsi
-  dengan kunci saat itu — CRDT tak menulis ulang riwayat. Yang **terakhir didaftarkan** dipakai
-  mengenkripsi; saat mendekripsi **semua** dicoba. Batas `MAX_TOPIC_KEYS = 64`, memotong yang
-  paling lama — dan **wajib sama** dengan batas riwayat kunci di sisi konsumen (untuk DChat:
-  `lib/groups.js::MAX_KEYS`), karena kunci yang tak muat di kernel tetap tersimpan di konsumen
-  tapi tak pernah bisa membuka apa pun. Selisih 8-vs-16 pernah mematikan riwayat grup yang
-  melewati rotasi ke-8, senyap — tanpa galat apa pun di kedua sisi.
-  Dua bentuk:
-  - `{topic, peer}` → **1:1**: derive ECDH X25519 dari `enc_pubkey` peer (yang sudah
-    terverifikasi tanda tangan, lihat [`20-contacts-directory.md`](20-contacts-directory.md)
-    `enc_pubkey_of`). Deterministik — kedua sisi dapat kunci sama tanpa tukar apa pun.
-  - `{topic, key_hex}` → **grup**: kunci simetris acak dari pemanggil.
-- **Marker per-value** `\x01dlenc1:{hex(nonce)}:{hex(ciphertext)}` (ChaCha20-Poly1305).
-  **Backward-compat**: plaintext JSON tak pernah diawali `\x01`, jadi value tanpa marker =
-  plaintext lama (dibiarkan apa adanya) — campur plaintext+ciphertext aman saat migrasi.
-- **Alur**: `doc_put` enkripsi value SEBELUM simpan+broadcast (gossip snapshot otomatis bawa
-  ciphertext), tapi emit **plaintext** ke SSE lokal (browser node ini). `doc_list_entries` &
-  `merge_and_emit` **dekripsi** value bertanda saat serve/emit → konsumen selalu lihat
-  plaintext. Bertanda tapi belum ada kunci → dikembalikan apa adanya (tak crash, self-heal
-  begitu FE set kunci lalu baca ulang).
-- **Grup — AKTIF** (enkripsi grup). DChat generate `keyHex` acak 32-byte per
-  grup (`groups.js::genGroupKey`, disimpan localStorage bareng grup), lalu daftarkan lewat
-  `setDocKey(topic,{keyHex})` di cabang grup `ensureJoined`/`open`. Distribusi kunci
-  **menumpang undangan grup** (`dchat:invite:` — pesan 1:1 yang **sudah** terenkripsi ECDH di
-  mailbox, jadi keyHex tak bocor di kabel): payload undangan bawa field `keyHex`, penerima
-  `upsertGroupByTopic` menyimpannya (idempoten, tak menimpa bila sudah ada).
-  Metadata key doc tetap plaintext (batasan sadar, konsisten 1:1). Kernel tetap buta-arti.
-- **Rotate-on-membership-change DITUNDA.** `topic_keys` = **satu kunci per topik** (bukan
-  keyring), dan FE cuma simpan satu keyHex per grup. Mengganti kunci → value lama (terenkripsi
-  kunci lama) gagal `dec_value` → seluruh riwayat grup pra-rotasi tampil sbg marker `dlenc1`
-  bagi SEMUA anggota (termasuk yg tinggal), muncul setelah reload. Rotasi yang benar butuh
-  **keyring per-topik di kernel** (coba tiap kunci saat decrypt) + **histori kunci di FE**
-  (re-register semua kunci saat open) supaya riwayat lama tetap terbaca. Follow-up terpisah.
+Wire = full snapshot per write, so N `put`s serialize N growing snapshots (quadratic). `put_many` batches into ONE `write_and_broadcast`. **Limit 100 entries/call**, set by the event bus: one `change` event per key in a loop without `await`, while `node.events` is `broadcast::channel(512)`; a larger batch makes `/events` subscribers `Lagged` and lose the whole burst unrecoverably. It also keeps the single `node.docs` mutex from being held long. `doc_put` wraps it.
 
-Konsep konvergensi CRDT & catch-up sync yang mendasari pipa ini dijelaskan di
-[`00-konsep-topologi.md`](00-konsep-topologi.md) §Decentralized DB.
+### `forget` — LOCAL per-topic delete
+
+Peers keep their copies. Skipping any step revives the doc silently:
+1. Mark `node.forgotten` (gates merges that passed the subscription check).
+2. Drop the store from memory and delete `{topic}.automerge` (also stops resubscribe-from-disk).
+3. Remove the gossip subscription AND cancel its reader via `node.topic_readers` (dropping only `GossipSender` is not enough).
+4. Forget the topic key.
+
+`join_doc` and any local write lift the `forgotten` gate; `join_doc` lifts it **twice** (before and after `ensure_subscribed`): the first keeps proactive catch-up from being rejected, the second survives a `forget` landing during that await (else the join ends "subscribed but gated" and the FE never re-joins). Blob bytes are not deleted (content-addressed). Known limit: a local write exactly concurrent with `forget` can recreate the doc (one new message, not old history).
+
+### `disiarkan` in write replies
+
+`/docs/put`, `/docs/put_many`, `/docs/delete` return `disiarkan: true|false`. `false` = saved on disk but not broadcast (topic not subscribed); recovered by `resubscribe_missing_topics` (5-minute tick). The consumer decides whether a "sent" tick is deserved.
+
+### Loading does NOT create the file
+
+`DocStore::load_or_create` must not call `save()`: merely reading a topic (`GET /docs/entries?topic=<any>`) would leave an empty `{topic}.automerge`, which resubscribe-from-disk later subscribes to, reviving forgotten history. Callers that want the file (`join_doc`, `ContactStore`) call `save()` explicitly. Guard: test `memuat_doc_tak_membuat_berkasnya`.
+
+### Resubscribe from disk (`resubscribe_missing_topics`, `tasks.rs`)
+
+At boot AND every `spawn_gossip_health` tick, each `{topic}.automerge` in `docs_dir` missing from `node.topics` is re-`ensure_subscribed` (bootstrap dials all known contacts); periodic because a dead reader removes its own entry. Without a prior `addContact()` between peers, gossip finds peers much slower (~minutes vs seconds).
+
+## Per-topic value encryption
+
+The kernel stays blind to meaning; it only knows "this topic is encrypted".
+
+- **`POST /docs/key`** (`doc.rs::set_doc_key`): in-memory `node.topic_keys` (topic hex → **list** of 32-byte keys; re-set by the FE on each conversation open). A list because rotated topics keep old messages under old keys. The last registered key encrypts; all are tried to decrypt. `MAX_TOPIC_KEYS = 64` (drops oldest) and **must equal** the consumer's history limit (DChat `lib/groups.js::MAX_KEYS`), else keys beyond the kernel's limit can never open anything. Forms:
+  - `{topic, peer}` → 1:1: ECDH X25519 from the peer's verified `enc_pubkey` (`enc_pubkey_of`, [`20-contacts-directory.md`](20-contacts-directory.md)); both sides derive the same key.
+  - `{topic, key_hex}` → group: random symmetric key from the caller.
+- **Marker** `\x01dlenc1:{hex(nonce)}:{hex(ciphertext)}` (ChaCha20-Poly1305). Plaintext JSON never starts with `\x01`, so unmarked = legacy plaintext (mixing is safe).
+- **Flow:** `doc_put` encrypts before save+broadcast but emits plaintext to local SSE; `doc_list_entries` and `merge_and_emit` decrypt on serve/emit. Marked with no key yet → returned as is (self-heals once the FE sets the key).
+- **Groups:** DChat generates a random 32-byte `keyHex` per group (`groups.js::genGroupKey`) and registers it via `setDocKey(topic,{keyHex})` in `ensureJoined`/`open`. It travels in the group invite (`dchat:invite:`, a 1:1 mailbox message already ECDH-encrypted); the receiver's `upsertGroupByTopic` stores it idempotently. Key metadata stays plaintext.
+
+## Rejected alternatives
+
+- Authoritative ledger storage directly on the raw CRDT `DocStore` — a local attacker or peer could win manipulation via one-sided CRDT merge rules.

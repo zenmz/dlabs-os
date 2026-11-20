@@ -1,147 +1,60 @@
-# Planning: P2P sebagai Mesh Fabric (north-star)
+# P2P as a mesh fabric (north star)
 
-Dokumen ini mengunci **posisi** lapisan P2P untuk jangka panjang, bukan langkah implementasi
-detail. Bentuk kode yang berjalan sekarang (endpoint, ALPN, skema doc/mailbox/feed) ada di
-[`../00-reference/50-workspace/70-p2p/README.md`](../00-reference/50-workspace/70-p2p/README.md);
-di sini yang tersisa adalah arah yang belum ditempuh dan aturan yang mengikat setiap
-penambahan kode kernel.
+Fixes the long-term position of the P2P layer and the rules binding every kernel addition; not implementation steps. Running code (endpoints, ALPN, doc/mailbox/feed schemas) is in [`../00-reference/50-workspace/70-p2p/README.md`](../00-reference/50-workspace/70-p2p/README.md). Consumers: DChat (a profile over the fabric), DCode (task/handover collaboration), team-working AI (architect -> BE -> FE -> QA).
 
-Konsumen yang dituju: DChat (sudah jadi profil di atas fabric), DCode (kolaborasi
-task/handover), dan team-working AI (handover arsitek → BE → FE → QA).
+## 1. Thesis: fabric belongs to the kernel, semantics to plugins
 
----
+Plugin = domain logic. P2P = mesh property owned by the kernel. Plugins ride the mesh; chat, DCode, and AI teams are different apps over one fabric.
 
-## 1. Thesis: fabric milik kernel, semantik milik plugin
+**Rust kernel boundary (`daemons/p2p/src/`):** no plugin domain semantics (app names, payload formats, business rules). A new point-to-point channel uses `ctx.p2p.mailbox` (opaque payload), never a new endpoint/ALPN that interprets message content. `mailbox.rs` never reads the meaning of `app`/`msg_type`; they are opaque routing labels. Before adding Rust, check the kernel-generic vs domain-built-in column in [`10-transport-api.md`](../00-reference/50-workspace/70-p2p/10-transport-api.md); if existing generic primitives (`doc()`, `topic()`, `feed()`, `mailbox()`) cover the need, add nothing.
 
-> **Plugin = domain logic. P2P = mesh property milik kernel.**
-
-Plugin tidak "punya" jaringan; mereka *menumpang* mesh yang disediakan kernel. Chat, DCode,
-team-working AI cuma aplikasi berbeda di atas fabric yang sama.
-
-### Aturan batas kernel Rust (p2pd)
-
-Konsekuensi langsung untuk `daemons/p2p/src/`: kode di sana **tidak boleh** tahu semantik
-domain plugin (nama app, format payload, business rule). Butuh channel point-to-point baru?
-Pakai `ctx.p2p.mailbox` (§8, payload opaque) — jangan tambah endpoint/ALPN baru yang
-menginterpretasi isi pesan. Contoh yang harus ditiru: `mailbox.rs` sengaja **tidak pernah**
-membaca arti `app`/`msg_type`, memperlakukannya sebagai label routing opaque.
-
-Sebelum menambah kode Rust baru, cek kolom kernel-generic/domain-built-in di
-[`10-transport-api.md`](../00-reference/50-workspace/70-p2p/10-transport-api.md) — kalau yang
-dibutuhkan sudah tercakup primitif generik yang ada (`doc()`, `topic()`, `feed()`,
-`mailbox()`), jangan bikin yang baru.
-
-## 2. Tiga lapis yang tegas
+## 2. Three layers
 
 ```
-┌─ Plugin (domain logic + UI) ──────────────────────────────┐
-│  DChat: conversation    DCode: task/handover doc           │
-│  team-working AI: workflow state-machine (arsitek→BE→…)    │
-├─ Kernel MESH FABRIC (generik, milik kernel) ──────────────┤
-│  identity/directory · rooms/topics · generic CRDT doc      │
-│  events/presence · blobs · signaling · mailbox             │
-├─ Daemon Rust p2pd (iroh + Automerge) ─────────────────────┤
-│  transport dial-by-key · sync · persist atomik · NAT       │
-└────────────────────────────────────────────────────────────┘
+Plugin (domain logic + UI)   DChat: conversation | DCode: task/handover doc | AI team: workflow state machine
+Kernel MESH FABRIC (generic) identity/directory, rooms/topics, generic CRDT doc, events/presence, blobs, signaling, mailbox
+Rust daemon p2pd             iroh + Automerge: dial-by-key, sync, atomic persist, NAT traversal
 ```
 
-Chat berstatus **satu profil** di atas fabric, bukan *the* fabric. Tiap plugin/fitur boleh
-punya ruang CRDT paralel sendiri (satu file `*.automerge` per topic) dengan skema sendiri —
-mis. `task:{id}` dan `handover:{id}` untuk DCode — tanpa menumpang skema pesan chat.
+Chat is one profile over the fabric, not the fabric. Each plugin may keep its own parallel CRDT space (one `*.automerge` per topic) with its own schema, e.g. `task:{id}`, `handover:{id}` for DCode.
 
-## 3. Identity — manusia vs agent
+## 3. Identity: human vs agent
 
-Keputusan: **agent = warga tiap desktop, mewakili pemiliknya.** Setiap node single-user
-menjalankan asisten AI-nya sendiri; agent muncul di mesh sebagai peer atas nama pemilik node
-itu. Chat/handover antar-asisten = antar-node. **Tidak ada** "bot mandiri" yang jadi node
-lepas (mis. QA-bot always-on terpisah) — satu node = satu manusia + satu agent-nya.
+An agent is a citizen of each desktop and represents its owner: every single-user node runs its own AI assistant, which appears on the mesh as a peer on the owner's behalf. Assistant-to-assistant chat/handover is node-to-node. No standalone bot nodes: one node = one human + that human's agent.
 
-Metadata directory lokal untuk ini sudah ada (`kind` `"human"|"agent"` + `role` per kontak di
-`ContactStore`). Diimplementasikan (Fase 6): agent bergabung ke mesh sebagai peer melalui
-`P2pAgentService`, identitas profil agen lokal (`/api/p2p/agent-profile`), query agen peer
-(`/api/p2p/peer-agents`), serta MCP tools `task.delegate_to_peer` dan `p2p.list_peer_agents`.
+Implemented: `kind` (`"human"|"agent"`) + `role` per contact in `ContactStore`; `P2pAgentService` (agent joins as peer), local agent profile `/api/p2p/agent-profile`, peer agent query `/api/p2p/peer-agents`, MCP `task.delegate_to_peer` and `p2p.list_peer_agents`.
 
 ## 4. Trust & provenance
 
-### 4.1 Rekonsiliasi dengan "single-user, localhost"
+- **Not multi-tenant:** many single-user desktops meshed together (node federation). Single-user per node holds; the axis is peer trust + room membership, not centralized RBAC.
+- **Trust model:** per-peer trust + join room ("which key I accept", "who may enter the room"); CRDT merges freely inside a room. Fits small trusted teams.
+- **Open risk (undecided):** per-document/per-role write permission (e.g. marketing must not edit engineering tasks). Default CRDT merge has no write-permission concept; decide when DCode/AI-team work starts. Does not block the generic fabric.
+- **Provenance (implemented):** delegation/handover mailbox payloads carry a unique `handover_id` plus `origin_endpoint_id`, `origin_agent_name`, `origin_agent_role`, `instructions`, `delegated_at`. The receiver stores them in `metadata.p2p_provenance` of the local `WorkspaceTask` and replies `task_handover_ack`.
 
-Visi kolaborasi ini **tidak melanggar** aturan repo kalau dibingkai benar: ini bukan
-multi-tenant-dalam-satu-server, melainkan **banyak desktop single-user yang saling mesh** —
-federasi node. Asumsi single-user *per-node* tetap utuh, jadi bukan RBAC terpusat. Sumbu yang
-benar adalah **peer trust + room membership**: key mana yang kuterima, siapa yang kuizinkan
-masuk room.
+## 5. Multi-agent workflow state machine (implemented)
 
-### 4.2 Trust model minimal (keputusan)
+Architect -> Backend -> Frontend -> QA relay over the generic mailbox (`app: "dagent"`):
+- `WorkflowStateMachine` (`app/Services/Workflow/`): deterministic step driver.
+- Wire protocol: `task_handover` carries workflow context, `task_handover_ack` confirms receipt, `task_step_completed` triggers the relay to the next role via `P2pTaskHandoverService`.
+- MCP: `workflow.create|status|advance|list`.
+- UI: `WorkflowStepper.svelte`, `WorkflowDialog.svelte`, pipeline badge in `TaskDialog.svelte`.
 
-- **Per-peer trust + join room.** Cukup "key mana yang kuterima" + "siapa boleh masuk room".
-  CRDT bebas merge di dalam room. Cocok untuk tim kecil tepercaya — kondisi awal DLabs.
-- **Open question (belum diputuskan):** izin per-dokumen/per-peran — mis. marketing tak boleh
-  ubah task engineering. CRDT default merge-apa-saja tak punya konsep izin tulis. Ini gap
-  desain terbesar saat mesh melebar ke pihak yang tak sepenuhnya tepercaya. **Ditandai
-  sebagai risiko**, diputuskan saat DCode/AI-team benar-benar mulai — tidak menghambat
-  pembangunan fabric generik.
+## 6. `ctx.p2p.mailbox`: generic point-to-point mailbox (implemented)
 
-### 4.3 Provenance (Diimplementasikan di Fase 6)
-
-Saat peer (manusia + agent) mendelegasikan tugas atau handover ke node lain, payload mailbox
-menyertakan `handover_id` unik dan metadata provenance (`origin_endpoint_id`, `origin_agent_name`,
-`origin_agent_role`, `instructions`, `delegated_at`). Penerima menyimpannya di `metadata.p2p_provenance`
-pada `WorkspaceTask` lokal dan membalas `task_handover_ack` ke pengirim.
-
-## 5. Implementasi Multi-Agent Workflow State Machine (Diimplementasikan)
-
-Team-working AI estafet (Arsitek $\to$ Backend Dev $\to$ Frontend Dev $\to$ QA Tester) telah
-diimplementasikan di atas fabric mailbox generik (`app: "dagent"`):
-- `WorkflowStateMachine`: Penggerak status langkah deterministik di `app/Services/Workflow/`.
-- Protokol wire P2P: `task_handover` membawa context alur kerja, `task_handover_ack` mengonfirmasi penerimaan, dan `task_step_completed` memicu estafet otomatis ke peran berikutnya via `P2pTaskHandoverService`.
-- MCP Tools: `workflow.create`, `workflow.status`, `workflow.advance`, dan `workflow.list`.
-- Antarmuka visual: `WorkflowStepper.svelte`, `WorkflowDialog.svelte`, dan integrasi badge pipeline di `TaskDialog.svelte`.
-
-## 8. Lapisan ketiga: `ctx.p2p.mailbox` — mailbox generik point-to-point (2026-07-25, DIIMPLEMENTASIKAN)
-
-`doc(topic)` menutup kebutuhan **shared state ter-CRDT** (task board, handover) — tapi bukan
-semua kebutuhan antar-plugin berbentuk itu. Sebagian butuh mengirim satu payload domain
-(order, transaction intent) ke SATU recipient tertentu, idempoten, terenkripsi, TIDAK PERNAH
-masuk riwayat DChat, dan TIDAK cocok dipaksakan ke `doc()` (yang asumsinya shared-state
-banyak-pembaca, bukan kurir satu-ke-satu).
-
-**Keputusan: `ctx.p2p.mailbox` adalah STANDAR KERNEL resmi, lapisan ketiga fabric generik
-sejajar `doc()`.** Plugin P2P apa pun yang butuh kirim payload opaque point-to-point WAJIB
-memakai kontrak ini, bukan mendefinisikan ALPN/wire sendiri (konsisten prinsip §1).
-
-### Kontrak
+`doc(topic)` covers CRDT shared state; it is the wrong tool for sending one domain payload (order, transaction intent) to ONE recipient, idempotent, encrypted, never in DChat history. `ctx.p2p.mailbox` is the official kernel standard, the third generic layer beside `doc()`. Any P2P plugin sending opaque point-to-point payloads MUST use it instead of defining its own ALPN/wire.
 
 ```
 ctx.p2p.mailbox(app).send(recipient, type, id, payload)
 ctx.p2p.mailbox(app).on(cb)   // cb({type, id, payload})
 ```
 
-- `app` — label routing pendek unik pemanggil (`"dmarket"`, `"dwallet"`, dst).
-- `payload` — apa pun yang JSON-serializable; daemon **tidak pernah mem-parsingnya**.
-- `id` — id korelasi milik pemanggil, dipakai idempotensi `(app,id)` sisi penerima.
-- Konfirmasi kirim BUKAN return value `send()` (fire-and-forget) — dengarkan event
-  `delivered` dgn topic berformat `mailbox:{app}:{id}`.
+- `app` - short routing label unique to the caller (`"dmarket"`, `"dwallet"`).
+- `payload` - any JSON-serializable value; the daemon never parses it.
+- `id` - caller correlation id; receiver idempotency key is `(app,id)`.
+- Delivery confirmation is not the return value of `send()` (fire-and-forget); listen for the `delivered` event with topic `mailbox:{app}:{id}`.
 
-Detail kontrak HTTP + ALPN: [`40-mailbox.md`](../00-reference/50-workspace/70-p2p/40-mailbox.md).
+HTTP + ALPN contract: [`40-mailbox.md`](../00-reference/50-workspace/70-p2p/40-mailbox.md).
 
-### Prinsip inti — kernel BUTA domain
+**Kernel is domain-blind.** `daemons/p2p/src/mailbox.rs` never branches on `app`/`type`. It is standalone and deliberately not wired to `relay.rs`/`ConversationStore` (separate ALPN, store, wire structs); the only intentional cross-module call is `messaging::receipt::send_receipt` (generic topic-based). `app`/`type`/`id`/`payload` sit inside the encrypted plaintext, so a relay proxy only sees an opaque blob addressed to `recipient`.
 
-`daemons/p2p/src/mailbox.rs` **tidak pernah tahu arti `app`/`type`** — string itu label
-routing opaque, TIDAK PERNAH jadi kondisi percabangan kode Rust. Modul ini **berdiri
-sendiri**, sengaja TIDAK menyambung ke `relay.rs`/`ConversationStore` chat (ALPN, store, dan
-struct wire semuanya terpisah total) — satu-satunya pemanggilan lintas-modul yang disengaja
-adalah `messaging::receipt::send_receipt` (fungsi itu sendiri generik topic-based sejak awal,
-bukan chat-content-aware). Ini mencegah kernel generik "bocor" jadi domain logic — pelajaran
-yang sama yang mendasari §1 dan §2 (chat turun jadi profil, bukan pemilik fabric).
-
-Enkripsi mengikuti prinsip yang sama: `app`/`type`/`id`/`payload` semuanya berada di DALAM
-plaintext terenkripsi, jadi proxy relay TIDAK PERNAH tahu app apa yang lewat — cuma tahu ada
-blob opaque tujuan `recipient`.
-
-### Kontrak semantik — at-least-once, BUKAN exactly-once
-
-Kernel **tidak menjamin exactly-once**: proxy relay yang masih menahan blob valid bisa
-redeliver dan meng-emit ulang ke plugin. Konsekuensi yang wajib dipahami pemanggil: **`id`
-wajib unik per event/state pesan, bukan per entitas** (mis. JANGAN pakai `id` yang sama untuk
-transisi "created" lalu "paid" pada order yang sama — transisi kedua akan didrop sebagai
-duplikat). **Plugin wajib idempoten sendiri berbasis `id`** di lapisan domainnya.
+**Semantics: at-least-once, not exactly-once.** A relay proxy still holding a valid blob may redeliver and re-emit. `id` must be unique per event/state message, not per entity (do not reuse one `id` for "created" then "paid" on the same order: the second is dropped as a duplicate). Plugins must be idempotent on `id` in their own domain layer.

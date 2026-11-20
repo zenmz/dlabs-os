@@ -1,134 +1,58 @@
-# Rencana menyiapkan core di localhost Windows (18-11-2026)
+# Setting up core on a Windows localhost (2026-11-18/19)
 
-Tujuannya: `core/` jalan di `http://127.0.0.1:5758` dengan versi terbaru dari `main`. Itu
-mencakup dependency, skema database, build frontend, dan binary daemon. Toolchain dan cache
-baru dipasang di D:, bukan C:.
+Plan and findings for running `core/` at `http://127.0.0.1:5758` on a non-admin Windows account (dependencies, DB schema, frontend build, daemon binaries; toolchains and caches on D:). Read when bringing up core on Windows.
 
-## Kondisi awal (dicek 18-11-2026)
+## Starting state
 
-| Hal | Kondisi | Dampak |
-|---|---|---|
-| PHP 8.4 | Ada di PATH, ekstensi `sodium`, `intl`, `sqlite`, `zip` aktif | Siap |
-| Composer | `composer.bat` ada di folder WinGet PHP | Siap |
-| Node 24 dan npm 11 | Ada | Siap |
-| `.env` | Ada, `APP_KEY` terisi, `APP_URL` di port 5758 | Siap |
-| `vendor/` | `nikic/php-parser` masih 5.7, lockfile minta 5.9 | Perlu `composer install` |
-| `node_modules/` | Ada package sisa yang tidak dipakai lagi | Perlu `npm install` |
-| Database | 8 migration belum jalan, 3 di antaranya menghapus column | Perlu backup lalu migrate |
-| Build frontend | Terakhir dibuat 15-09-2026 | Perlu `npm run build` |
-| Binary daemon | Dibuat 13-09-2026, sudah ada 17 commit baru di `daemons/` | Perlu build ulang |
-| Go | Tidak terpasang. Daemon minta Go 1.26 ke atas | Perlu dipasang |
-| Rust | Tidak terpasang. Dipakai daemon P2P | Perlu dipasang |
-| MSVC Build Tools | Folder Visual Studio 2022 kosong | Perlu dipasang, butuh admin |
+PHP 8.4, Composer, Node 24, `.env` ready. Needed: `composer install`, `npm install`, backup + `migrate` (8 pending, 3 drop columns), `npm run build`, daemon rebuild (17 newer commits), Go 1.26+ and Rust (not installed), MSVC Build Tools (needs admin; account is not admin).
 
-Akun Windows ini bukan admin. Go dan Rust bisa dipasang per user. MSVC Build Tools tidak bisa.
+## Locations on D:
 
-## Lokasi di D:
-
-| Isi | Lokasi | Variabel environment (level user) |
+| Content | Location | User-level environment |
 |---|---|---|
 | Go | `D:\Dev\go` | `GOROOT`, PATH `D:\Dev\go\bin` |
-| Workspace dan cache Go | `D:\Dev\cache\gopath`, `D:\Dev\cache\go-mod`, `D:\Dev\cache\go-build` | `GOPATH`, `GOMODCACHE`, `GOCACHE` |
-| Toolchain Rust | `D:\Dev\rust\rustup` | `RUSTUP_HOME` |
-| Cargo dan cache package-nya | `D:\Dev\rust\cargo` | `CARGO_HOME`, PATH `D:\Dev\rust\cargo\bin` |
-| Cache Composer | `D:\Dev\cache\composer` | `COMPOSER_CACHE_DIR` |
-| Cache npm | `D:\Dev\cache\npm` | `npm config set cache` |
+| Go workspace/caches | `D:\Dev\cache\gopath`, `go-mod`, `go-build` | `GOPATH`, `GOMODCACHE`, `GOCACHE` |
+| Rust toolchain | `D:\Dev\rust\rustup` | `RUSTUP_HOME` |
+| Cargo + package cache | `D:\Dev\rust\cargo` | `CARGO_HOME`, PATH `D:\Dev\rust\cargo\bin` |
+| Composer cache | `D:\Dev\cache\composer` | `COMPOSER_CACHE_DIR` |
+| npm cache | `D:\Dev\cache\npm` | `npm config set cache` |
 
-Variabel environment di-set sebelum installer jalan. Kalau terbalik, `rustup` sudah telanjur
-menulis ke `C:\Users\T490\.rustup`.
+Set the variables before running installers, or `rustup` writes to `C:\Users\<user>\.rustup`. MSVC Build Tools still use ~1-3 GB on C: (Windows SDK, package cache) regardless of install location.
 
-MSVC Build Tools tetap memakai C: sekitar 1–3 GB untuk Windows SDK dan cache paket, walaupun
-lokasi pasangnya dipindah ke D:. Itu bawaan installer Microsoft.
+## Procedure
 
-## Urutan kerja
+**A. Needs admin (parallel with B):** 1. Install Visual Studio Build Tools 2022, workload "Desktop development with C++", installation location on D:.
 
-### Tahap A — dikerjakan pemilik workspace (butuh admin), bisa paralel dengan tahap B
+**B. Toolchains on D:**
+2. Create `D:\Dev\...`, set the environment variables.
+3. Move Composer and npm caches to D:; delete old C: caches after the new ones are in use.
+4. Extract the Go 1.26+ zip to `D:\Dev\go`.
+5. Install Rust via `rustup-init` (`stable-x86_64-pc-windows-msvc`).
+6. Check `go version`, `rustc --version`, `cargo --version`; nothing may land on C:.
+7. Restart VS Code so terminals and Claude Code read the new PATH.
 
-1. Pasang **Visual Studio Build Tools 2022**, workload "Desktop development with C++".
-   Di tab "Installation locations", arahkan ke D:.
+**C. Application:** 8. `composer install`. 9. `npm install`. 10. Copy `database/database.sqlite` to `database/database.sqlite.bak-20261118`. 11. `php artisan migrate`. 12. `npm run build`.
 
-### Tahap B — toolchain di D:
+**D. Daemons:** 13. Rebuild the runner (`daemons/drunner`) to `storage/daemons/drunner/drunnerd.exe`. 14. `php artisan daemon:sync` (metrics, DCode, DMigrasi, DNetAdmin, DataTracert, P2P), then reload the runner. P2P (Rust) needs stage A; without it, Go daemons build and P2P follows.
 
-2. Buat folder `D:\Dev\...` dan set variabel environment di atas di level user.
-3. Pindah cache Composer dan npm ke D:. Cache lama di C: dihapus sesudah yang baru dipakai.
-4. Download zip Go 1.26 ke atas, lalu ekstrak ke `D:\Dev\go`.
-5. Pasang Rust lewat `rustup-init` (toolchain `stable-x86_64-pc-windows-msvc`).
-6. Cek: `go version`, `rustc --version`, `cargo --version`, dan pastikan tidak ada yang
-   jatuh di C:.
-7. **Restart VS Code** supaya terminal dan Claude Code membaca PATH baru.
+**E. Run and check:** 15. `php artisan serve --port=5758` (Octane is not used on Windows: needs `ext-pcntl`). 16. Dock populated, plugin windows open, console clean. 17. Daemons up, no errors in `storage/daemons/*/err.log`.
 
-### Tahap C — aplikasi
+## Findings
 
-8. `composer install`.
-9. `npm install`.
-10. Salin `database/database.sqlite` ke `database/database.sqlite.bak-20261118`.
-11. `php artisan migrate`.
-12. `npm run build`.
+### Daemon build commands break when the project path contains spaces
+`php artisan daemon:sync` failed on the first daemon with `'D:\Joko\Project\Dlabs' is not recognized as an internal or external command`. Manifest build commands use tokens such as `{RUNTIME}`, substituted unquoted (`DaemonManager::tokens()`, and in Go `daemons/drunner/unit/token.go`); the path `D:\Joko\Project\Dlabs Projects\core` is split at the space. Not Windows-specific. Workaround: build manually with the path quoted. The code fix must change PHP and Go together (see [`20261119-daemon-build-path-with-spaces.md`](20261119-daemon-build-path-with-spaces.md)).
 
-### Tahap D — daemon
+### Plugin daemons have no Windows variant
+DCode, DMigrasi, DNetAdmin, and DataTracert manifests write build output without `.exe` (e.g. `{RUNTIME}/termd`) and have no `windows` block; the DCode Python daemon uses `.venv/bin/pip`, absent on Windows. Core daemons (Metrics, AI Chat, P2P) already use `{EXE}` or a `windows` block. These four plugin daemons do not build or run on Windows; fix in each plugin repo.
 
-13. Build ulang runner (`daemons/drunner`) ke `storage/daemons/drunner/drunnerd.exe`.
-14. `php artisan daemon:sync` untuk build daemon lain (metrics, DCode, DMigrasi, DNetAdmin,
-    DataTracert, dan P2P), lalu reload runner. P2P (Rust) baru bisa ikut sesudah tahap A
-    selesai. Kalau tahap A belum selesai, daemon Go tetap di-build dan P2P menyusul.
+### Plugin repos aligned with `main`
+After resetting core to `origin/main`, DWebEnv and DCode were on old work branches (`feat/managed-projects`, `feat/open-folder`) needing dropped core commits, giving `Interface "App\Contracts\ManagedProjects" not found` and HTTP 500 on DCode endpoints. Local changes of DCode, DWebEnv, DMigrasi were stashed (`lokal sebelum ikut main 19-11-2026`), all plugins moved to `main` and pulled, then plugin migrations (3 new, all additive) and a frontend rebuild ran.
 
-### Tahap E — jalan dan dicek
+### DMigrasi has two paths that cannot exist on Windows
+`daemon/dmigrasi/backfill/nul.go` and a file named `:` in `daemon/dmigrasi/skrip/perbaiki-sisa-perkumpulan/`. Both are excluded via sparse-checkout and pulls use `git -c core.protectNTFS=false merge --ff-only`. If `nul.go` is missing from the index, Windows `git status` wrongly shows `D manifest.json`.
 
-15. `php artisan serve --port=5758`. Octane tidak dipakai di Windows karena butuh `ext-pcntl`.
-16. Buka halaman di browser. Cek dock terisi, window plugin bisa dibuka, dan console bersih.
-17. Cek daemon menyala dan tidak ada error di log `storage/daemons/*/err.log`.
-
-## Temuan saat dikerjakan (19-11-2026)
-
-### Perintah build daemon rusak kalau path project ada spasinya
-
-`php artisan daemon:sync` gagal di daemon pertama dengan error
-`'D:\Joko\Project\Dlabs' is not recognized as an internal or external command`.
-
-Perintah build di manifest memakai token seperti `{RUNTIME}`. Token itu diganti dengan path
-apa adanya, tanpa tanda kutip (`DaemonManager::tokens()`, dan pasangannya di Go
-`daemons/drunner/unit/token.go`). Path project ini `D:\Joko\Project\Dlabs Projects\core`, jadi
-shell memotong perintahnya di spasi. Ini bukan masalah khusus Windows: di macOS atau Linux
-hasilnya sama kalau path-nya ada spasi.
-
-Untuk sementara daemon di-build manual dengan perintah yang sama, cuma path-nya dikutip.
-Perbaikan kodenya perlu dikerjakan terpisah, dan PHP serta Go perlu diubah bersamaan supaya
-hasilnya tetap sama.
-
-### Daemon milik plugin belum punya varian Windows
-
-Manifest DCode, DMigrasi, DNetAdmin, dan DataTracert menulis output build tanpa `.exe`
-(misalnya `{RUNTIME}/termd`), dan tidak punya blok `windows`. Daemon Python DCode juga memakai
-`.venv/bin/pip`, yang tidak ada di Windows. Daemon core (Metrics, AI Chat, P2P) sudah memakai
-`{EXE}` atau blok `windows`.
-
-Akibatnya empat daemon plugin itu tidak di-build dan tidak jalan di Windows. Perbaikannya ada di
-repo masing-masing plugin.
-
-### Repo plugin ikut disamakan dengan `main`
-
-Sesudah core di-reset ke `origin/main`, DWebEnv dan DCode masih ada di branch kerja lama
-(`feat/managed-projects` dan `feat/open-folder`) yang butuh commit core yang sudah dibuang.
-Hasilnya error `Interface "App\Contracts\ManagedProjects" not found` dan endpoint DCode balas
-500.
-
-Perubahan lokal DCode, DWebEnv, dan DMigrasi disimpan ke `git stash` dengan pesan
-`lokal sebelum ikut main 19-11-2026`. Branch lamanya tetap ada. Semua plugin lalu pindah ke
-`main` dan di-pull. Sesudah itu migration plugin dijalankan (3 migration baru, semuanya
-menambah column atau table) dan frontend di-build ulang.
-
-### DMigrasi punya dua path yang tidak bisa dibuat di Windows
-
-Selain `daemon/dmigrasi/backfill/nul.go`, upstream sekarang juga punya file bernama `:` di
-`daemon/dmigrasi/skrip/perbaiki-sisa-perkumpulan/`. Dua-duanya dikecualikan lewat
-sparse-checkout, lalu pull dijalankan dengan `git -c core.protectNTFS=false merge --ff-only`.
-Kalau `nul.go` hilang dari index, `git status` di Windows salah menampilkannya sebagai
-`D manifest.json`.
-
-### Cara menyalakan semuanya
-
-Runner belum dipasang sebagai autostart, karena Task Scheduler ONLOGON butuh admin. Proses ini
-dinyalakan manual dari folder `core`:
+### Starting everything
+The runner is not an autostart (Task Scheduler ONLOGON needs admin); start manually from `core`:
 
 ```powershell
 php artisan serve --port=5758
@@ -138,35 +62,20 @@ php artisan p2p:listen
 php artisan queue:work
 ```
 
-Runner lalu menyalakan AI Chat, Metrics, dan P2P sendiri.
+The runner then starts AI Chat, Metrics, and P2P itself. `p2p:listen` and `queue:work` are NOT started by the runner; on macOS they have launchd plists (`deploy/launchd/`), Windows has no equivalent.
 
-`p2p:listen` dan `queue:work` **tidak** dijalankan runner. Di macOS keduanya punya plist launchd
-sendiri (`deploy/launchd/`), dan Windows tidak punya padanannya. Tambahan 19-11-2026:
+- Without `p2p:listen`, incoming mailbox messages pile up in the daemon inbox: DChat messages are not saved when the DChat window is closed, the AI assistant does not answer contacts, node-to-node task handovers do not arrive (first start found 31 held DChat messages).
+- `p2p:listen` reconnect-looped on Windows: the `/events` connection dropped after the first `identity` frame ("Unable to read from stream"). Cause: `read_timeout => 0` in `app/Console/Commands/P2pListen.php`, which Guzzle passes to `stream_set_timeout(..., 0, 0)`; on Windows every `fread` on an idle stream then fails. Changed to 60 seconds (safe: the daemon sends an SSE keep-alive every 15 s); verified stable.
+- Two `RebuildAssetsJob` jobs from 2026-09-13 sit in the queue and run once `queue:work` starts; decide to run or drop them first.
+- To survive closing the terminal, start in the background with output in `storage/logs/`:
 
-- Tanpa `p2p:listen`, pesan mailbox yang masuk menumpuk di inbox daemon dan tidak diproses.
-  Akibatnya pesan DChat tidak tersimpan ke riwayat kalau window DChat tertutup, asisten AI tidak
-  menjawab kontak, dan handover tugas antar-node tidak masuk. Saat pertama dinyalakan
-  19-11-2026, inbox berisi 31 pesan DChat yang tertahan.
-- `p2p:listen` sempat putus-sambung terus di Windows: koneksi ke `/events` daemon putus sesudah
-  frame `identity` pertama ("Unable to read from stream"). Penyebabnya `read_timeout => 0` di
-  `app/Console/Commands/P2pListen.php`. Guzzle meneruskannya ke `stream_set_timeout(…, 0, 0)`,
-  dan di Windows setiap `fread` saat stream sedang diam langsung gagal. Sudah diganti 60 detik.
-  Ini aman karena daemon mengirim keep-alive SSE tiap 15 detik. Diuji 19-11-2026: koneksi
-  bertahan tanpa putus.
-- Ada dua job `RebuildAssetsJob` dari 13-09-2026 di antrean. Begitu `queue:work` dinyalakan,
-  keduanya ikut jalan. Putuskan dulu apakah dua job itu dijalankan atau dibuang.
-- Supaya proses tetap jalan walau terminal ditutup, nyalakan di latar belakang dan simpan
-  output-nya ke `storage/logs/`:
+```powershell
+$core = "D:\Joko\Project\Dlabs Projects\core"
+Start-Process php -ArgumentList '"artisan"','p2p:listen' -WorkingDirectory $core -WindowStyle Hidden -RedirectStandardOutput "$core\storage\logs\p2p-listen.out.log" -RedirectStandardError "$core\storage\logs\p2p-listen.err.log"
+```
 
-  ```powershell
-  $core = "D:\Joko\Project\Dlabs Projects\core"
-  Start-Process php -ArgumentList '"artisan"','p2p:listen' -WorkingDirectory $core -WindowStyle Hidden -RedirectStandardOutput "$core\storage\logs\p2p-listen.out.log" -RedirectStandardError "$core\storage\logs\p2p-listen.err.log"
-  ```
+## Risks
 
-## Risiko
-
-- Migration menghapus column data sinkronisasi lama, biaya di tabel DProject, dan column AI di
-  tabel projects. Backup di langkah 10 adalah satu-satunya jalan kembali.
-- Kalau tahap A belum selesai, daemon P2P tetap memakai binary lama dari 13-09-2026.
-- `artisan serve` tidak ikut mati saat shell-nya dihentikan. Matikan lewat port 5758 sebelum
-  menyalakan ulang.
+- Migrations drop old sync-data columns, DProject cost columns, and AI columns in `projects`; the step 10 backup is the only way back.
+- Without stage A, the P2P daemon keeps the old 2026-09-13 binary.
+- `artisan serve` does not die with its shell; kill it via port 5758 before restarting.

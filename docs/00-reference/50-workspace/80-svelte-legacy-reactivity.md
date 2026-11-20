@@ -1,54 +1,31 @@
-# Reaktivitas Store Runes di Komponen Svelte Legacy-Mode
+# Runes-Store Reactivity in Legacy-Mode Svelte Components
 
-Komponen Svelte yang masih pakai sintaks legacy (`export let`, blok `$:`, bukan `$props()`/`$derived`/`$effect`) tetap boleh mengonsumsi store runes (mis. dari `plugins/{Nama}/frontend/*/lib/*.svelte.js` atau context). Tapi cara store itu **sampai** ke komponen menentukan apakah tampilannya ikut berubah saat store berubah — dan itu bukan hal yang bisa ditebak dari membaca source, harus dilihat dari kode hasil kompilasi (`compile(src, { generate: 'client' })`).
+Rules for consuming runes stores (`*.svelte.js`, context) from legacy-syntax components (`export let`, `$:`). Read when a screen ignores store changes. Judge by the compiled output (`compile(src, { generate: 'client' })`), not the source.
 
-## Tiga pola, dua aman satu beku
+| # | Pattern | Result | Why |
+|---|---|---|---|
+| 1 | Store from context/import read in a `$:` block | **Frozen** | `$.legacy_pre_effect(deps, body)` deps hold only locals/props; a `getContext()`/import handle never enters them |
+| 2 | Store passed as a **prop** (`getChat={() => chat}`), read in `$:` or template | **Safe** | prop access is wrapped in `$.deep_read_state(handle())` |
+| 3 | Template reads | Plain property reads (`chat.messages`) are tracked; **function calls** with local-state args (`chat.blobStatus(m.file)` in `{#each}`) are wrapped in `$.untrack` → frozen |
 
-1. **Store dari context/import, dibaca di blok `$:`** → **beku**. Dependency list blok `$:` (`$.legacy_pre_effect(deps, body)`) hasil analisis compiler hanya berisi variabel lokal/prop — handle store yang datang dari `getContext()` atau import langsung tidak pernah masuk situ, jadi blok itu tidak pernah dieksekusi ulang saat isi store berubah.
+```js
+const chat = getContext('chat');
+$: unread = chat.unreadCount;      // FROZEN (1)
+```
+```svelte
+<Child getChat={() => chat} />      <!-- Child: export let getChat; $: unread = getChat().unreadCount;  SAFE (2) -->
+```
 
-   ```js
-   // BEKU — chat datang dari context, dibaca di $:
-   const chat = getContext('chat');
-   $: unread = chat.unreadCount; // tak pernah re-run saat chat.unreadCount berubah
-   ```
+Patterns 1 and 3 fail silently: state is right, the screen never catches up.
 
-2. **Store dilewatkan sebagai PROP** → **aman**, baik di `$:` maupun di template. Compiler mengiringi akses prop dengan `$.deep_read_state(handle())`, yang berlangganan ke isi store.
+## Guard
 
-   ```svelte
-   <!-- Parent.svelte -->
-   <Child getChat={() => chat} />
+`resources/js/__tests__/svelte-store-reaktivitas.test.js` (in `test:js`) compiles each `.svelte` that may hold a store (calls `use*()` or imports `*.svelte.js`) and flags `$.untrack(() => handle.x)` with a bare `handle`, and `$.legacy_pre_effect` bodies touching a handle absent from `deps`. Fix: move the component to runes (`$props()`/`$derived()`/`$effect()`, `bind:` targets as `$state()`). Deliberate exceptions: `// svelte-legacy-store-ok: <reason>`.
 
-   <!-- Child.svelte — aman, chat lewat prop -->
-   <script>
-     export let getChat;
-     $: unread = getChat().unreadCount;
-   </script>
-   ```
+## Effects writing back their own state
 
-3. **Di template**, pembacaan properti polos dari store context/import (`chat.messages`, `chat.convMeta.x`) terlacak normal. Yang beku adalah ekspresi yang **memanggil fungsi** dengan argumen dari state lokal (prop, `{#each}` item, dst) — compiler membungkusnya dengan `$.untrack(...)`.
+In `$effect()`, wrap calls to functions that read-write the same state with `untrack()` from `svelte`, or the effect loops (seen: a request every ~30 ms).
 
-   ```svelte
-   {#each messages as m}
-     <!-- BEKU — panggilan fungsi dengan argumen state lokal, dibungkus $.untrack -->
-     {chat.blobStatus(m.file)}
-   {/each}
-   ```
+## Proving a fix at runtime
 
-Aturan 1 dan 3 adalah sumber bug yang sama-sama diam-diam: kode benar secara logika, state di store benar, hanya layar yang tidak pernah menyusul.
-
-## Penjaga otomatis
-
-`resources/js/__tests__/svelte-store-reaktivitas.test.js` (ikut skrip `test:js` di `package.json`) mengompilasi tiap komponen `.svelte` yang berpotensi memegang store (heuristik: memanggil `use*()` atau mengimpor dari `*.svelte.js`) lalu memeriksa kode hasil kompilasi untuk dua pola beku:
-
-- ekspresi template yang dibungkus `$.untrack(() => handle.x)` dengan `handle` polos (bukan `handle().x` hasil prop),
-- blok `$.legacy_pre_effect(deps, body)` yang body-nya menyentuh handle store tapi `deps` tidak menyebutnya.
-
-Kalau merah, penjaga menyebut nama file dan pola persisnya. Perbaikannya: pindahkan komponen ke runes mode (`$props()`/`$derived()`/`$effect()`, `let` target `bind:` jadi `$state()`). Pengecualian yang memang disengaja ditandai komentar `// svelte-legacy-store-ok: <alasan>` di source file-nya.
-
-## Efek yang menulis balik state yang sama
-
-Kalau memindahkan ke `$effect()` dan efeknya memanggil fungsi baca-tulis state yang sama yang jadi dependency-nya, bungkus pemanggilan itu dengan `untrack()` dari `svelte`. Tanpa ini efek melacak tulisannya sendiri dan berputar (kejadian nyata: request berulang setiap ~30 ms akibat efek yang trigger ulang dirinya sendiri).
-
-## Cara membuktikan perbaikan di runtime
-
-Pemindaian kode hijau tidak cukup untuk membuktikan reaktivitas benar-benar jalan. Urutan uji yang valid: buka window/komponennya **dulu**, baru ubah datanya (mis. langsung di DB atau lewat aksi lain), lalu picu reload dari dalam UI yang sudah terbuka — nilai harus berubah **tanpa remount** komponen. Membuka window setelah data sudah benar dan melihat angka yang benar tidak membuktikan apa pun, karena mount awal selalu menghitung ulang dari nol, termasuk pada kode yang beku.
+Open the window/component **first**, then change the data (DB or another action), then trigger the reload from the open UI: the value must change **without remount**. Opening after the data is correct proves nothing (mount recomputes from scratch).

@@ -1,145 +1,113 @@
-# Riset: menulis ulang kernel P2P dengan go-iroh
+# Research: rewriting the P2P kernel with go-iroh
 
-Snapshot 17 Nov 2026. Pertanyaannya: bisakah `daemons/p2p` (p2pd, Rust) dipindah bertahap ke Go **tanpa memutus node yang sudah berjalan**? Motivasinya: build p2pd berat di laptop developer spek rendah.
+Snapshot 2026-11-17. Question: can `daemons/p2p` (p2pd, Rust) migrate incrementally to Go without breaking running nodes? Motivation: p2pd builds are heavy on low-spec developer laptops. Conclusion: feasible but deferred; do not migrate now.
 
-Kode spike dan bukti mentah ada di `.dlabs/go-iroh-spike/` (lokal mesin, tak berversi): biner `irohspike` (±1 rb baris Go) yang meniru route HTTP dan protokol wire p2pd, skrip skenario per gerbang, dan hasil JSON per percobaan di `results/`.
+Spike code and raw evidence: `.dlabs/go-iroh-spike/` (machine-local, untracked): `irohspike` binary (~1k lines of Go mimicking p2pd's HTTP routes and wire protocol), per-gate scenario scripts, JSON results in `results/`.
 
-## Yang diuji
+## Tested
 
-| Komponen | Versi |
+| Component | Version |
 |---|---|
 | p2pd | iroh 1.0.3, iroh-gossip 0.101.0, automerge 0.5, rustc 1.100.0 |
-| Port Go | `github.com/tmc/go-iroh` v0.3.0 (Go murni, tanpa cgo, bukan proyek n0) |
-| CRDT Go | `github.com/MichaelMure/gotomerge` v0.1.0 |
-| Binding FFI | `git.coopcloud.tech/decentral1se/iroh-go` (dicek, tidak dipakai) |
+| Go port | `github.com/tmc/go-iroh` v0.3.0 (pure Go, no cgo, not an n0 project) |
+| Go CRDT | `github.com/MichaelMure/gotomerge` v0.1.0 |
+| FFI binding | `git.coopcloud.tech/decentral1se/iroh-go` (checked, unused) |
 
-Topologi: kemenpora-dev (host publik terbuka), dietnyaman (host publik dengan ufw stateful — UDP masuk yang tak diminta dibuang, jadi jalur direct butuh hole punching), homelab (di balik NAT rumah dengan translasi port, node dalam bridge Docker terisolasi supaya mDNS tak menyentuh LAN produksi).
+Topology: kemenpora-dev (open public host), dietnyaman (public host with stateful ufw: unsolicited inbound UDP dropped, so direct paths need hole punching), homelab (behind home NAT with port translation; node in an isolated Docker bridge so mDNS does not touch the production LAN).
 
-## Hasil per gerbang
+## Results per gate
 
-| Gerbang | Hasil | Inti bukti |
+| Gate | Result | Evidence |
 |---|---|---|
-| G0 build | Lulus | Lihat tabel build di bawah |
-| G0 identitas | Lulus | File `identity.key` yang sama → EndpointId identik di Go dan Rust |
-| G1 handshake ALPN | Lulus | Ping `dlabsos/p2p/0` 8/8 kombinasi Go↔Rust, Rust↔Rust, Go↔Go antar-VPS |
-| G2 traversal | **Sebagian** | Antar-VPS setara baseline; dengan NAT rumah, Go yang memanggil Rust di balik NAT tak pernah direct |
-| G3 gossip | Lulus | iroh-gossip 0.101 dua arah, payload 3500 B, burst 1000 pesan 1000/1000 tanpa duplikat |
-| G4 mailbox | Satu arah | Go→Rust lulus (kecil & 160 KB); Rust→Go terganjal contact-sync (automerge) |
-| G5 automerge | **Gagal** | gotomerge bisa membaca snapshot Rust, tapi tulisannya ditolak automerge Rust |
-| G6 relay self-host | Lulus | `iroh-relay` versi Go melayani node Rust 1.0.3 dan Go, jalur relay dua arah |
-| G7 soak | **Sebagian** | 110 menit stabil secara memori; Go→Rust kehilangan jalur direct sejak menit ke-1; satu putus `authentication failed` di menit ke-22 |
+| G0 build | Pass | build table below |
+| G0 identity | Pass | same `identity.key` gives identical EndpointId in Go and Rust |
+| G1 ALPN handshake | Pass | `dlabsos/p2p/0` ping 8/8 across Go<->Rust, Rust<->Rust, Go<->Go between VPSs |
+| G2 traversal | **Partial** | between VPSs on par with baseline; with home NAT, Go calling Rust behind NAT never goes direct |
+| G3 gossip | Pass | iroh-gossip 0.101 both ways, 3500 B payload, burst of 1000 messages 1000/1000 without duplicates |
+| G4 mailbox | One-way | Go->Rust passes (small and 160 KB); Rust->Go blocked by contact-sync (automerge) |
+| G5 automerge | **Fail** | gotomerge reads Rust snapshots, but its writes are rejected by Rust automerge |
+| G6 self-hosted relay | Pass | Go `iroh-relay` serves Rust 1.0.3 and Go nodes, both-way relay path |
+| G7 soak | **Partial** | 110 min memory-stable; Go->Rust lost direct path from minute 1; one `authentication failed` drop at minute 22 |
 
-### G0 — biaya build
+### G0: build cost
 
-Diukur di container `--cpus 2 --memory 4g` di VPS yang sama, sebagai pengganti laptop lemah.
+Measured in a `--cpus 2 --memory 4g` container on the same VPS as a weak-laptop proxy.
 
-| Build | Waktu | RAM puncak | Cache |
+| Build | Time | Peak RAM | Cache |
 |---|---|---|---|
-| p2pd `cargo build --release` dingin (LTO penuh, `opt-level=z`) | 5 m 03 d | 1,6 GB | `target/` 725 MB |
-| p2pd profil cepat dingin (tanpa LTO, `codegen-units=16`, `opt-level=1`) | 3 m 26 d | 1,1 GB | — |
-| p2pd profil cepat, rebuild inkremental | 35 d | 1,1 GB | — |
-| `irohspike` Go dingin (termasuk unduh modul) | 58 d | 305 MB | 234 MB |
-| `irohspike` Go inkremental | ±1 d | — | — |
+| p2pd `cargo build --release` cold (full LTO, `opt-level=z`) | 5 m 03 s | 1.6 GB | `target/` 725 MB |
+| p2pd fast profile cold (no LTO, `codegen-units=16`, `opt-level=1`) | 3 m 26 s | 1.1 GB | - |
+| p2pd fast profile, incremental | 35 s | 1.1 GB | - |
+| `irohspike` Go cold (incl. module download) | 58 s | 305 MB | 234 MB |
+| `irohspike` Go incremental | ~1 s | - | - |
 
-`irohspike` baru ±1 rb baris sedangkan p2pd ±15 rb, jadi angka Go belum mewakili port penuh. Selisihnya tetap didominasi dependensi (429 crate di p2pd). Cross-compile `CGO_ENABLED=0` ke darwin/arm64, linux/amd64, linux/arm64, dan windows/amd64 berhasil tanpa toolchain tambahan; biner 10–12 MB.
+`irohspike` is ~1k lines vs p2pd ~15k, so Go numbers understate a full port; the gap is still dominated by dependencies (429 crates in p2pd). `CGO_ENABLED=0` cross-compile to darwin/arm64, linux/amd64, linux/arm64, windows/amd64 works with no extra toolchain; binaries 10-12 MB.
 
-### G2 — jalur direct
+### G2: direct path
 
-Setiap percobaan me-restart kedua node supaya tak ada jalur tersimpan. "Direct" = `path` `direct` atau `mixed` di respons `/connect`.
+Each trial restarts both nodes (no cached path). Direct = `path` is `direct` or `mixed` in the `/connect` response.
 
-| Kategori | Antar-VPS (n=20) | Dengan NAT rumah (n=24) |
+| Category | Between VPSs (n=20) | With home NAT (n=24) |
 |---|---|---|
-| Rust→Rust (baseline) | 19 | 18 |
-| Rust→Go | 17 | 23 |
-| Go→Go | 20 | 17 |
-| Go→Rust | 19 | **12** |
+| Rust->Rust (baseline) | 19 | 18 |
+| Rust->Go | 17 | 23 |
+| Go->Go | 20 | 17 |
+| Go->Rust | 19 | **12** |
 
-Polanya spesifik:
-- Go di host publik memanggil **Rust di balik NAT**: 0/12 direct (baseline Rust→Rust di posisi sama 12/12). Koneksi tetap jalan lewat relay.
-- Rust di balik firewall stateful memanggil Go di host terbuka: 7/10 direct, median 10,7 dtk sampai direct (baseline 9/10).
-- Arah lain setara atau lebih baik dari baseline. Rust di balik NAT memanggil Go justru lebih sering direct dibanding memanggil Rust.
+- Go on a public host calling **Rust behind NAT**: 0/12 direct (Rust->Rust baseline same position 12/12); the connection still works via relay.
+- Rust behind a stateful firewall calling Go on an open host: 7/10 direct, median 10.7 s to direct (baseline 9/10).
+- Other directions equal or better than baseline.
 
-Kesimpulan: koordinasi hole punching (QNT) go-iroh saat menjadi pemanggil belum setara dengan iroh Rust. Matriks interop go-iroh sendiri memang tidak mencakup NAT traversal.
+go-iroh's caller-side hole-punch coordination (QNT) is not on par with Rust iroh; go-iroh's own interop matrix excludes NAT traversal.
 
-### G3 — gossip
+### G3, G4, G6
 
-Mesh rust-k ⇄ go-k ⇄ rust-d, dengan kedua node Rust hanya mem-bootstrap ke node Go. Rust-k kemudian mengenal rust-d lewat ForwardJoin yang diteruskan node Go, jadi membership HyParView interop. Penghitung go-k mencatat ±1000 pesan data yang diteruskannya dan diterima Rust. Batas: jalur "hanya lewat Go" murni tidak bisa dipaksa antara dua host publik, karena kedua node Rust akhirnya saling menjadi neighbor langsung.
+- Gossip: mesh rust-k <-> go-k <-> rust-d interops (HyParView ForwardJoin via Go; ~1000 messages forwarded).
+- Mailbox crypto ports exactly (raw X25519, ChaCha20-Poly1305 12-byte nonce/empty AAD, ed25519 over `signing_bytes`); Rust->Go fails because p2pd learns `enc_pubkey` only via automerge contact-sync.
+- Self-hosted Go `iroh-relay` (port 47340, `relay_url` in `config.json`) serves both node types.
 
-### G4 — mailbox
+### G5: automerge
 
-Kripto aplikasi p2pd terbukti bisa diport persis:
-- X25519 mentah tanpa KDF;
-- ChaCha20-Poly1305 dengan nonce 12 byte dan AAD kosong;
-- signature ed25519 atas `signing_bytes`;
-- bentuk `ciphertext` larik angka dan `c64` base64.
+- gotomerge reads automerge 0.5 snapshots from Rust (`from_rust` value readable).
+- gotomerge `Merge()` discards the content of documents loaded from a snapshot (repro in `results/gotomerge-repro/`).
+- Snapshots written by gotomerge are rejected by Rust automerge: `invalid changes: a change referenced an actor index we couldn't find`, via both gossip and merge-sync (`results/g5-rust-reject.log`).
+- gotomerge has no sync protocol, which contact-sync needs.
+- Official `automerge-go` uses cgo to the Rust library, so it does not remove the Rust toolchain need.
 
-Pesan Go diterima p2pd dengan `sender` terverifikasi. Arah balik gagal karena p2pd hanya mengetahui `enc_pubkey` lawan lewat contact-sync, dan contact-sync memakai sync protocol automerge.
+So the `doc`, `contacts`, and merge-sync pipes have no Go path that interops with Rust nodes.
 
-### G5 — automerge
+### G7: soak
 
-- gotomerge **bisa membaca** snapshot automerge 0.5 dari Rust (nilai `from_rust` terbaca).
-- `Merge()` gotomerge **membuang isi dokumen yang dimuat dari snapshot**. Repro ada di `results/gotomerge-repro/`.
-- Snapshot yang **ditulis** gotomerge ditolak automerge Rust: `invalid changes: a change referenced an actor index we couldn't find`. Ini terjadi baik lewat gossip maupun merge-sync (`results/g5-rust-reject.log`).
-- gotomerge belum punya sync protocol, yang dibutuhkan contact-sync.
-- `automerge-go` resmi memakai cgo ke pustaka Rust, jadi tidak menghapus kebutuhan toolchain Rust.
+Go at kemenpora <-> Rust at dietnyaman, 110 minutes, 135 samples (two-way ping each; every second sample also one gossip message per direction).
 
-Akibatnya pipa `doc`, `contacts`, dan merge-sync belum punya jalur Go yang interop dengan node Rust.
+- Ping: Go->Rust 134/135, Rust->Go 135/135.
+- Flat memory: Go 8.2 -> ~10 MB, Rust 5.4 -> 9.5 MB; no leak.
+- **Direct path does not hold from the Go side:** Rust->Go direct 135/135, but Go->Rust on the same pair fell to relay from minute 1 and never returned (131 relay, 3 direct), consistent with G2.
+- **One drop at minute 22:** p2pd logged `accepting failed: ... authentication failed` for the inbound connection; the same second Go->Rust ping failed and the gossip neighbor dropped. Cause not dissected; candidates: session resumption/0-RTT or QUIC key update between the quic-go fork and noq.
+- Gossip only 13/67 per direction, all before the drop, because `irohspike` has no rejoin loop (p2pd does, but only toward its contacts, and the Go node was not a contact). The message loss is a test artifact; the connection drop is not.
 
-### G6 — relay self-host
+## Pitfalls found
 
-`cmd/iroh-relay` dari go-iroh (HTTP, port 47340) dipakai sebagai satu-satunya relay oleh p2pd (`relay_url` di `config.json`) dan oleh node Go relay-only. Ping dua arah lewat relay itu berhasil.
+- **go-iroh does not publish its own endpoint address.** Rust does it automatically. In Go the app must watch `Endpoint.WatchAddr()` and call `AddressLookupServices.Publish`; otherwise Go nodes cannot be found by id.
+- **go-iroh's default relay is the n0 canary** (`*.relay.n0.iroh-canary.iroh.link`), unlike production iroh 1.0.3 (`*.relay.n0.iroh.link`). Interop works, but production should set an explicit `relay_url`.
+- **DNS resolvers cache NXDOMAIN for pkarr records up to ~14 days.** `dns.iroh.link` SOA TTL is 1,209,600 s and the Vultr resolver (108.61.10.10) honors it; an id looked up before publishing is "missing" that long there, while 1.1.1.1 still returns it. Applies to Rust and Go nodes; in Go, add `N0PkarrResolver` (HTTP) as a second resolver.
+- **Remote tests over SSH need multiplexing:** one SSH connection per `curl`/`docker` hits the target sshd `MaxStartups`.
 
-### G7 — soak
+## Decision
 
-Go di kemenpora ⇄ Rust di dietnyaman selama 110 menit, 135 sampel. Tiap sampel berisi ping dua arah; setiap sampel kedua juga menyiarkan satu pesan gossip ke masing-masing arah.
+The P2P kernel is feasible to move to Go but **deferred**. Goal: one language across DLabsOS daemons and no Rust toolchain for developers. Work is tracked in `.dlabs/handovers/pending-work.yml` (cluster `p2pd_ke_go`); when it starts, record the decision in the P2P docs under `docs/00-reference/50-workspace/70-p2p/`.
 
-- Ping: Go→Rust 134/135, Rust→Go 135/135.
-- Memori datar: Go 8,2 → ±10 MB, Rust 5,4 → 9,5 MB. Tidak ada tanda kebocoran.
-- **Jalur direct tidak bertahan dari sisi Go.** Rust→Go direct 135/135, tapi Go→Rust di pasangan yang sama turun ke relay sejak menit ke-1 dan tak pernah kembali (131 relay, 3 direct). Ini konsisten dengan G2: kelemahan ada di go-iroh sebagai pemanggil.
-- **Satu putus koneksi di menit ke-22.** p2pd mencatat `accepting failed: ... authentication failed` untuk koneksi masuk. Pada detik yang sama ping Go→Rust gagal dan neighbor gossip putus. Penyebab pastinya belum dibedah; kandidatnya adalah resumption sesi/0-RTT atau key update QUIC antara fork quic-go dan noq.
-- Gossip hanya 13/67 per arah, semuanya sebelum putus itu. Setelah putus, tidak ada yang bergabung ulang:
-  - `irohspike` tidak punya loop rejoin, padahal p2pd punya;
-  - loop rejoin p2pd hanya memanggil kontaknya, sedangkan node Go di uji ini bukan kontak.
-  
-  Hilangnya pesan karena itu adalah artefak uji. Putusnya koneksi sendiri bukan.
+## Recommendation
 
-## Jebakan yang ditemukan
+**Not now.** Transport (handshake, gossip, one-way mailbox, relay) interops with running 1.0.3 nodes, but two blockers prevent an incremental migration without breaking the mesh:
 
-- **go-iroh tidak mempublikasikan alamat endpoint sendiri.** Endpoint Rust melakukannya otomatis. Di Go, aplikasi harus memantau `Endpoint.WatchAddr()` dan memanggil `AddressLookupServices.Publish`; tanpa itu node Go tak bisa ditemukan lewat id.
-- **Relay bawaan go-iroh adalah canary n0** (`*.relay.n0.iroh-canary.iroh.link`), berbeda dari relay produksi yang dipakai iroh 1.0.3 (`*.relay.n0.iroh.link`). Interop tetap jalan, tapi produksi sebaiknya memakai `relay_url` eksplisit.
-- **Resolver DNS menyimpan NXDOMAIN record pkarr hingga ±14 hari.** TTL SOA `dns.iroh.link` 1.209.600 detik, dan resolver Vultr (108.61.10.10) memakainya. Id yang di-lookup sebelum sempat dipublikasikan "hilang" selama itu di resolver tersebut, sedangkan 1.1.1.1 tetap mengembalikan record-nya. Ini berlaku untuk node Rust maupun Go. Di Go, menambahkan `N0PkarrResolver` (HTTP) sebagai resolver kedua mengatasinya.
-- **Uji jarak jauh lewat SSH perlu multiplexing.** Satu koneksi SSH per `curl`/`docker` menabrak `MaxStartups` sshd di host tujuan.
+1. **Automerge (G5).** The `doc`, `contacts`, and merge-sync pipes cannot be ported without one of: an interoperable Go automerge (does not exist); a new wire format for those pipes (breaks old nodes on them); or keeping Rust for that part.
+2. **Direct path from Go (G2, G7).** Go calling Rust behind NAT never goes direct, and on long-lived connections Go->Rust loses direct within a minute; traffic falls to relay, degrading calls and large transfers. The G7 `authentication failed` drop is also unexplained.
 
-## Keputusan
+For the original problem (heavy builds), the low-risk path is **distributing prebuilt `p2pd` binaries from CI** and using the fast build profile for those who change p2pd.
 
-Kernel P2P **layak dipindah ke Go, tapi ditunda**. Tujuannya: seluruh daemon DLabsOS satu bahasa, dan developer tak perlu toolchain Rust. Pekerjaannya tercatat di `.dlabs/handovers/pending-work.yml` (klaster `p2pd_ke_go`). Saat dimulai, keputusannya dicatat sebagai ADR P2P baru.
+## Migration path
 
-## Rekomendasi
+`doc`/`contacts` hold flat last-write-wins maps, so: (1) add an LWW map format on a new p2pd ALPN while still serving automerge, release, wait for all nodes; (2) fix or report the two go-iroh issues; (3) port to Go (~15k lines) speaking only LWW + proven transport, with Rust and Go nodes coexisting; (4) drop automerge. Steps 1-2 are safe regardless of outcome.
 
-**Belum: jangan pindahkan p2pd ke Go sekarang.** Transport (handshake, gossip, mailbox satu arah, relay) terbukti interop dengan node 1.0.3 yang berjalan. Tapi dua hal memblokir migrasi bertahap tanpa memutus mesh:
-
-1. **Automerge** (G5). Pipa `doc`, `contacts`, dan merge-sync tidak bisa diport tanpa salah satu dari:
-   - implementasi automerge Go yang interop, yang belum ada;
-   - format wire baru untuk pipa-pipa itu, yang berarti putus dengan node lama di pipa tersebut;
-   - tetap memakai Rust untuk bagian ini.
-2. **Jalur direct dari sisi Go** (G2, G7). Go sebagai pemanggil ke Rust di balik NAT tak pernah mencapai direct, dan pada koneksi berumur panjang jalur direct Go→Rust hilang dalam satu menit. Lalu lintas jatuh ke relay, yang menurunkan kualitas panggilan dan transfer besar. Putus `authentication failed` di G7 juga belum terjelaskan.
-
-Untuk masalah aslinya (build berat di laptop), jalur yang tidak berisiko adalah **mendistribusikan biner `p2pd` prebuilt dari CI** dan memakai profil build cepat bagi yang memang mengubah p2pd.
-
-## Jalur migrasi tanpa memutus mesh
-
-Isi pipa `doc` dan `contacts` di p2pd hanyalah map datar key→string dengan last-write-wins. Itu tidak butuh automerge penuh, jadi pemblokir automerge bisa dihapus dari sisi Rust lebih dulu:
-
-1. **Di p2pd Rust**, tambahkan format LWW map sederhana untuk `doc`, `contacts`, dan merge-sync di ALPN baru. Format automerge tetap dilayani. Rilis dan tunggu sampai semua node naik.
-2. **Bedah dua masalah go-iroh**: Go sebagai pemanggil ke Rust di balik NAT tak pernah direct, dan putus `authentication failed` di soak. Perbaiki, atau laporkan ke proyek go-iroh.
-3. **Port ke Go** (±15 rb baris; bagian terbesar `custody`, `mailbox`, `tasks`). Port hanya bicara format LWW dan transport yang sudah terbukti interop. Node Rust dan Go hidup berdampingan selama masa transisi. Uji ulang dengan `.dlabs/go-iroh-spike/scenarios/` di harness tiga host.
-4. **Cabut format automerge** setelah tak ada node yang memakainya.
-
-Langkah 1 dan 2 berguna apa pun hasil akhirnya, jadi keduanya titik mulai yang aman.
-
-Layak ditinjau ulang bila:
-- gotomerge (atau implementasi lain) lolos uji tulis/merge terhadap automerge Rust dan punya sync protocol;
-- go-iroh memperbaiki hole punching sisi pemanggil (laporkan temuan G2 ke proyeknya);
-- atau ada keputusan sadar untuk mengganti format pipa `doc`/`contacts`.
-
-Ulang uji dengan skrip `.dlabs/go-iroh-spike/scenarios/` saat salah satu syarat itu terpenuhi.
+Revisit when: gotomerge (or another implementation) passes write/merge tests against Rust automerge and has a sync protocol; go-iroh fixes caller-side hole punching (report the G2 findings upstream); or the `doc`/`contacts` pipe format is consciously replaced. Rerun `.dlabs/go-iroh-spike/scenarios/` then.

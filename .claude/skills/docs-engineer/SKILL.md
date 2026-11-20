@@ -1,58 +1,58 @@
 ---
 name: docs-engineer
-description: Menambah, memindah, atau merapikan dokumentasi di folder docs/ DLabsOS sesuai konvensi penomoran & kategori yang berlaku (00-reference, 10-planning, 20-research, 30-sessions). Gunakan skill ini setiap kali user minta "update docs", "catat ini di dokumentasi", "bikin dokumen riset/rencana baru", menyebut docs/ secara langsung, atau setelah perubahan arsitektur/struktur signifikan yang perlu tercatat — bahkan kalau mereka tidak menyebut nama file/folder docs secara spesifik.
+description: Add, move, or tidy documentation in the DLabsOS docs/ folder following the numbering and category conventions (00-reference, 10-planning, 20-research, 30-sessions). Use whenever the user asks to "update docs", "record this in the docs", "write a new research/plan doc", mentions docs/ directly, or after a significant architecture/structure change that needs recording, even if they do not name a docs file or folder.
 ---
 
-# Docs Engineer — DLabsOS
+# Docs Engineer: DLabsOS
 
-Dokumentasi project ini terstruktur ketat, bukan sekadar kumpulan file markdown bebas. **Baca [`../../../docs/00-naming-convention.md`](../../../docs/00-naming-convention.md) dulu** kalau ragu — dokumen ini merangkum poin praktisnya untuk kerja sehari-hari.
+Docs are strictly structured, not a free pile of markdown. Read [`docs/00-naming-convention.md`](../../../docs/00-naming-convention.md) when in doubt; this file is the practical summary.
 
-## 0. Tentukan repo-nya dulu
+## Rules of writing
 
-`docs/` core **hanya** memuat platform: kernel desktop, sistem paket, kernel P2P, runner,
-gerbang lisensi & rantai kepercayaan (ADR-047). Dokumen yang menjelaskan domain satu paket
-tinggal di repo paket itu — `plugins/{Nama}/docs/` — bersama `pending-work.yml`-nya;
-keputusannya digabung ke README paket, bukan berkas ADR sendiri. Rencana produk yang belum
-punya paket, handover sesi, dan kerja-kasus klien tinggal di `.dlabs/` (lokal, tak berversi).
+- **English only** (docs, file names, identifiers). Indonesian exists only as a UI locale.
+- **State, not history:** no phase tables, no "previously X now Y", no dates of corrections. Git keeps history. Real traps are written as limits that hold now.
+- **No ADR file.** A decision is plain present-tense text (rule + one-sentence reason) in the doc that owns it; rejected alternatives go under a final `## Rejected alternatives` section.
+- Start each doc with a 1-3 line summary (what it covers, when to read it). Prefer rules, tables, lists over prose. Headings use exact class/module/command names so `grep` lands on them.
+- `docs/00-reference/` docs are updated in the same commit as the code/structure change.
 
-## 1. Tentukan folder yang benar dulu
+## 0. Pick the repo first
 
-| Pertanyaan | Kalau ya → folder |
+Core `docs/` covers **only** the platform: desktop kernel, package system, P2P kernel, runner, license gate and trust chain. Docs describing one package's domain live in that package's repo (`plugins/{Name}/docs/`) with its `pending-work.yml`; its decisions go in the package README. Product plans without a package, session handovers, and client case work live in `.dlabs/` (machine-local, untracked).
+
+## 1. Pick the folder
+
+| Question | If yes, folder |
 |---|---|
-| Ini menjelaskan struktur/kode/arsitektur **SEKARANG** (akan di-update in-place seiring kode berubah)? | `docs/00-reference/` |
-| Ini rencana/roadmap yang **belum** (atau sedang) dikerjakan? | `docs/10-planning/` |
-| Ini hasil riset internet (perbandingan library, referensi arsitektur) — bahan pertimbangan, snapshot satu titik waktu? | `docs/20-research/` (dibuat saat ada dokumen risetnya) |
-| Ini status operasional/entry-point buat mulai sesi kerja? | `docs/30-sessions/` |
+| Describes structure/code/architecture NOW (updated in place as code changes)? | `docs/00-reference/` |
+| A plan/roadmap not yet (or partly) done? | `docs/10-planning/` |
+| A snapshot research/analysis at one point in time? | `docs/20-research/` (created when a research doc exists) |
+| Operational status / entry point for starting a work session? | `docs/30-sessions/` |
 
-Kalau ragu antara reference vs planning: reference = "begini kode sekarang", planning = "begini rencananya nanti". Jangan campur — kalau sebuah plan sudah selesai dieksekusi, isinya dipindah jadi update di `reference/` dan file plan lama boleh diarsipkan/dihapus .
+Reference = "the code is like this now"; planning = "the plan is this". Do not mix: when a plan is executed, move its content into `reference/` and delete the plan section.
 
-## 2. Dua skema penomoran, jangan salah pakai
+## 2. Two numbering schemes
 
-- **Ordinal kelipatan 10** (`00-`, `10-`, `20-`, …) — untuk file di `00-reference/` dan `10-planning/`. Isinya di-update in-place, angka cuma menandai urutan baca. Sisipkan file baru dengan angka di antara (mis. `15-....md`), jangan geser semua angka yang sudah ada.
-- **Prefix tanggal `YYYYMMDD-`** — untuk `20-research/` (dan kelak `30-sessions/` kalau mulai ada log per sesi). File jenis ini snapshot waktu tertentu — kalau ada riset ulang dengan hasil beda, buat file baru, **jangan timpa** file lama.
-- `README.md` di dalam folder (kalau ada) **tidak diberi angka** — dia index folder, bukan bagian urutan baca.
+- **Ordinal, multiples of 10** (`00-`, `10-`, ...) for `00-reference/` and `10-planning/`: updated in place; the number is read order only. Insert with an in-between number (`15-x.md`); never renumber existing files.
+- **Date prefix `YYYYMMDD-`** for `20-research/`: a snapshot; on re-research with a different result create a new file, never overwrite.
+- Folder `README.md` is unnumbered (index, not part of read order).
+- File names: English kebab-case.
 
-**Kapan pecah file vs pecah folder** (skala dokumen, 3 tingkat — detail di [`00-naming-convention.md`](../../../docs/00-naming-convention.md#skala-dokumen--kapan-pecah-file-kapan-pecah-folder)): tingkat 1 = satu file (default, < ±250 baris). Tingkat 2 = **pecah jadi file sibling** ber-ordinal di folder yang sama (`15-`, `25-`, …) kalau topik jadi beberapa sub-bagian yang masih terkait erat & ringan — tanpa README. Tingkat 3 = **promosi jadi folder** ber-ordinal + `README.md` index (mis. `50-workspace/`) kalau sudah jadi klaster ≥3–4 sub-topik mandiri. Jangan lompat ke folder cuma untuk 2 file kecil.
+**Split:** one file by default (< ~250 lines; split past ~400); sibling ordinal files for closely related parts; an ordinal folder + `README.md` for a cluster of >= 3-4 self-contained sub-topics (see the naming convention).
 
-## 3. Hindari redundansi — prinsip "satu fakta, satu rumah"
+## 3. One fact, one place
 
-Sebelum menulis penjelasan panjang tentang sesuatu, cek dulu apakah itu sudah dijelaskan lengkap di file lain. Kalau sudah, **link ke situ**, jangan copy-paste ulang penjelasannya. Contoh yang pernah terjadi dan harus dihindari lagi:
+Link to the owning doc instead of copying. Platform docs never enumerate concrete plugins/widgets/tools (see the naming convention).
 
-- Tabel port PHP-FPM & sudoers hanya ada di `runtime-paths.md`; dokumen lain menautkannya.
-- Command `composer run dev` hanya ditulis di root `README.md`; dokumen lain menautkannya.
+## 4. Checklist after changing docs structure
 
-Kalau kamu merasa perlu menulis ulang sesuatu yang "mirip" dengan isi file lain, itu sinyal untuk berhenti dan link saja, atau pindahkan kontennya ke satu tempat kanonis.
-
-## 4. Checklist setelah mengubah struktur docs/
-
-1. Update **`docs/index.yml`** — tambah/hapus/ubah entry sesuai file yang berubah (title, summary, tanggal). Ini index mesin-terbaca, gampang basi kalau lupa.
-2. Kalau ada file yang di-rename/pindah, **cek broken link** dengan snippet ini (dari root `docs/`):
+1. Update the index table in **`docs/README.md`** (add/remove/change rows); it goes stale if forgotten.
+2. After rename/move, check for broken links (from `docs/`):
    ```bash
    cd docs && for f in $(find . -name "*.md"); do dir=$(dirname "$f"); grep -oE '\]\([^)]+\)' "$f" | sed -E 's/^\]\(//; s/\)$//' | grep -v '^http' | while read -r link; do clean="${link%%#*}"; [ -f "$dir/$clean" ] || echo "BROKEN in $f -> $link"; done; done
    ```
-3. Cek juga apakah root **`README.md`** atau **`CLAUDE.md`** menyebut path docs yang berubah — keduanya sering punya link ke `docs/*` dan gampang kelewat.
-4. Kalau menambah dokumen arsitektur baru yang penting untuk sesi mendatang, pertimbangkan tambah pointer-nya di handover sesi ini (`.dlabs/handovers/YYYYMMDD-NN-topik.md`) juga, supaya sesi baru tidak melewatkannya (lihat kasus dokumen arsitektur workspace — kini `00-reference/50-workspace/` — yang awalnya cuma ada di memory Claude, tidak tercatat di repo sampai diperbaiki).
+3. Check whether the root `README.md` or `CLAUDE.md` mention a changed docs path; both often link into `docs/*`.
+4. For an important new architecture doc, consider a pointer in this session's handover (`.dlabs/handovers/YYYYMMDD-NN-topic.md`), written on demand only.
 
-## 5. Riset internet (`20-research/`) — wajib ada sumber
+## 5. Web research (`20-research/`) needs sources
 
-Setiap file di `20-research/` **wajib** punya bagian `## Sumber` berisi link yang benar-benar dipakai (dari hasil `WebSearch`, bukan dikarang). Kalau hasil riset itu berujung ke keputusan arsitektur yang dipakai, keputusannya dicatat di `00-reference/` — file di `20-research/` cukup di-link dari sana sebagai bahan pertimbangan, bukan sebaliknya.
+A research file based on web search must have a `## Sources` section of links actually used (from `WebSearch`, never invented). If the research leads to an adopted architecture decision, record the decision in `00-reference/` and link the research file from there as input, not the reverse.

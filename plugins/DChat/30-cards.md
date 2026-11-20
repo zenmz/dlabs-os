@@ -4,7 +4,7 @@ How DChat renders chat cards and how other packages ask it to send one (`ctx.arg
 
 ## Rendering
 
-Non-package-offer cards render via the kernel card registry (`@dlabsos/kernel/lib/cardRegistry.js`); the owning package declares its kind in `frontend/cards.js` ([contract](../../docs/00-reference/50-workspace/00-desktop-kernel.md#registry-kartu-chat-frontendcardsjs)).
+Non-package-offer cards render via the kernel card registry (`@dlabsos/kernel/lib/cardRegistry.js`); the owning package declares its kind in `frontend/cards.js` ([contract](../../docs/00-reference/50-workspace/00-desktop-kernel.md#chat-card-registry-frontendcardsjs)).
 
 - `lib/card.js` `parseCard` accepts `dchat.package-offer`, `dnode.package-offer`, or kind `/^[a-z0-9-]{1,64}\.[a-z0-9-]{1,64}$/` without consulting the registry. `ref` rule `/^[A-Za-z0-9_:-]{1,120}$/` is fixed because old peers reject violations.
 - `MessageBubble.svelte` sends package-offer kinds to `PackageOfferCard`, others to `RegisteredCard.svelte`: waits for registry `ready()`, `resolve(kind)`, checks the owner's license gate, loads catalog + component, mounts in `<svelte:boundary>` with `{kind, ref, peer, t, apiBase}`.

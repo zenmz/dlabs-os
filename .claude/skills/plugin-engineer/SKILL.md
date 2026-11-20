@@ -1,39 +1,36 @@
 ---
 name: plugin-engineer
-description: Membuat plugin/window baru untuk personal workspace DLabsOS (rute /workspace) — satu folder mandiri per plugin (plugins/{Nama}: backend Laravel + frontend Svelte + daemon). Gunakan skill ini setiap kali user minta bikin aplikasi/plugin/window/panel baru untuk workspace, menyebut ide dari backlog (task dashboard, calendar, GnuCash-mini, dll), atau minta menambah "app" baru ke dock/desktop — bahkan kalau mereka tidak menyebut kata "plugin" secara eksplisit dan hanya bilang "aku mau bikin fitur X yang bisa dibuka sebagai window".
+description: Create a new plugin/window for the DLabsOS personal workspace (route /) as one self-contained folder (plugins/{Name}: Laravel backend + Svelte frontend + daemon). Use whenever the user asks to build a new app/plugin/window/panel for the workspace, mentions a backlog idea (task dashboard, calendar, mini-GnuCash, etc.), or wants a new "app" in the dock/desktop, even if they never say "plugin" and only say "I want feature X that opens as a window".
 ---
 
-# Plugin Engineer — DLabsOS Workspace
+# Plugin Engineer: DLabsOS workspace
 
-Setiap plugin baru untuk `/workspace` adalah **modul mandiri** — backend Laravel + frontend Svelte yang tidak menyentuh kode inti. Ini keputusan arsitektur sengaja supaya plugin bisa di-export/import ke instalasi lain (lihat bagian akhir). Detail lengkap rasional arsitektur: [`../../../docs/00-reference/50-workspace/README.md`](../../../docs/00-reference/50-workspace/README.md) — baca ini kalau butuh konteks *kenapa*, dokumen ini fokus ke *bagaimana*.
+Every new workspace plugin is a **self-contained module** (Laravel backend + Svelte frontend) that does not touch core code, so it can be exported/imported to other installs (see the end). Architecture rationale: [`docs/00-reference/50-workspace/README.md`](../../../docs/00-reference/50-workspace/README.md); this file covers *how*.
 
-## Struktur wajib untuk plugin baru
+## Required structure
 
-Satu plugin = **satu folder**. Isi folder ini persis sama dengan isi `.zip`-nya.
+One plugin = one folder; its contents equal its `.zip`.
 
 ```
-plugins/{Nama}/                          # PascalCase, mis. TaskBoard, GnuCashMini
+plugins/{Name}/                          # PascalCase, e.g. TaskBoard, GnuCashMini
 ├── manifest.json                        # {slug, name, backend, compat, icon, width, height}
-├── README.md                            # dokumen paket, ikut plugin:pack
-├── {Nama}ServiceProvider.php            # boot(): $this->loadRoutesFrom(__DIR__.'/routes.php')
+├── README.md                            # package doc, shipped by plugin:pack
+├── {Name}ServiceProvider.php            # boot(): $this->loadRoutesFrom(__DIR__.'/routes.php')
 ├── routes.php                           # Route::prefix('api/plugins/{slug}')->group(...)
-├── Http/Controllers/{Nama}Controller.php
-├── frontend/                            # kontrak mount/unmount
+├── Http/Controllers/{Name}Controller.php
+├── frontend/                            # mount/unmount contract
 │   ├── App.svelte
 │   └── main.js                          # export mount(container, ctx) & unmount()
-└── daemon/{slugDaemon}/                 # opsional, kalau manifest punya blok "daemon"
+└── daemon/{daemonSlug}/                 # optional, when manifest has a "daemon" block
 ```
 
-Tiga field manifest yang gampang terlewat: `backend` **wajib** = nama folder ini
-(PascalCase) — itu yang dipakai installer untuk tahu folder mana yang ditulis, dan slug
-tak bisa diturunkan balik jadi nama folder. `compat.min_kernel` minimal `"1.2.0"` (bentuk
-paket satu-folder). `slug` kebab-case, dipakai `apiBase` dan `storage/daemons/{slug}`.
+Three easily missed manifest fields: `backend` is **required** and equals this folder name (PascalCase); the installer uses it to know which folder to write, and a slug cannot be turned back into a folder name. `compat.min_kernel` is at least `"1.2.0"` (single-folder package shape). `slug` is kebab-case, used by `apiBase` and `storage/daemons/{slug}`.
 
-PHP duduk **datar di akar paket**, bukan di subfolder — PSR-4 `App\Plugins\` → `plugins/`.
+PHP sits **flat at the package root**, not in a subfolder: PSR-4 `App\Plugins\` -> `plugins/`.
 
-**Tidak perlu registrasi manual** — `PluginManager` (`app/Support/PluginManager.php`) otomatis men-scan `plugins/*/manifest.json` untuk endpoint `/api/plugins`, dan men-scan `plugins/*/{Nama}ServiceProvider.php` untuk auto-register provider lewat `AppServiceProvider::register()`. Kalau nama folder & nama class provider tidak cocok persis (`{Nama}` di kedua tempat harus identik), auto-discovery-nya gagal diam-diam — cek ini dulu kalau plugin baru tidak muncul di dock.
+**No manual registration.** `PluginManager` (`app/Support/PluginManager.php`) scans `plugins/*/manifest.json` for `/api/plugins` and scans `plugins/*/{Name}ServiceProvider.php` to auto-register providers via `AppServiceProvider::register()`. If the folder name and provider class name do not match exactly (`{Name}` identical in both), auto-discovery fails silently: check this first when a new plugin is missing from the dock.
 
-## Kontrak frontend (`main.js`)
+## Frontend contract (`main.js`)
 
 ```js
 import { mount, unmount } from 'svelte';
@@ -49,49 +46,49 @@ export function unmountPlugin() {
 export { mountPlugin as mount, unmountPlugin as unmount };
 ```
 
-`ctx` yang diterima `App.svelte`: `{ windowId, apiBase }` — `apiBase` sudah otomatis `/api/plugins/{slug}`, jangan hardcode base URL lain.
+`ctx` given to `App.svelte`: `{ windowId, apiBase }`; `apiBase` is already `/api/plugins/{slug}`, never hardcode another base URL.
 
-⚠️ Setelah menambah file baru di `plugins/{Nama}/frontend/`, **restart `npm run dev`** (atau `npm run build`) — `pluginLoader.js` di kernel memakai `import.meta.glob` atas `plugins/*/manifest.json` + `plugins/*/frontend/main.js` yang di-resolve saat build time, jadi Vite perlu tahu file itu ada dulu. Import ke kernel dari dalam paket pakai alias `@dlabsos/kernel/...`, **bukan** jalur relatif `../../kernel/` — paket harus bisa dipindah.
+After adding new files under `plugins/{Name}/frontend/`, **restart `npm run dev`** (or run `npm run build`): the kernel `pluginLoader.js` uses `import.meta.glob` over `plugins/*/manifest.json` + `plugins/*/frontend/main.js`, resolved at build time. Import kernel code from inside a package with the `@dlabsos/kernel/...` alias, not a relative `../../kernel/` path; packages must be movable.
 
-## Styling: pakai design system bawaan, jangan bikin CSS sendiri
+## Styling: use the built-in design system, no custom CSS
 
-Untuk pola UI umum (sidebar, nav item, daftar baris ala macOS Settings, tombol, badge/tag, status dot/text, status bar) **wajib** pakai design system `@dlabsos/ui` — **jangan copy-paste CSS** dari plugin lain, **jangan** bikin tombol/badge/status lokal sendiri. Detail + arsitektur CSS 4-lapis: [`../../../docs/00-reference/50-workspace/30-design-system.md`](../../../docs/00-reference/50-workspace/30-design-system.md).
+For common UI patterns (sidebar, nav item, macOS-Settings-style rows, buttons, badges/tags, status dot/text, status bar) use the `@dlabsos/ui` design system; do not copy CSS from other plugins or build local buttons/badges/status. Details and the 4-layer CSS architecture: [`30-design-system.md`](../../../docs/00-reference/50-workspace/30-design-system.md).
 
 ```svelte
 import { Sidebar, NavItem, SettingsList, Row, StatusBar, resolveIcon } from '@dlabsos/ui';
-// atom lepas (class langsung, theme-aware):
+// loose atoms (plain classes, theme-aware):
 //   layout   .dlabsos-split .dlabsos-content
 //   nav/list .dlabsos-nav-item(.is-active/.is-selected) .dlabsos-list .dlabsos-row .dlabsos-row-kv(.dlabsos-row-value)
-//   tombol   SELALU base .dlabsos-btn + varian: -primary -danger -danger-outline -secondary -ghost -warn -icon -dashed -sm
-//   status   .dlabsos-status-dot(.is-running/.is-warn/.is-danger/…) .dlabsos-status-text(.is-running/.is-stopped/…)
-//   lain     .dlabsos-badge(-accent) .dlabsos-tag .dlabsos-section-title .dlabsos-muted .dlabsos-empty .dlabsos-code
+//   buttons  ALWAYS base .dlabsos-btn + variant: -primary -danger -danger-outline -secondary -ghost -warn -icon -dashed -sm
+//   status   .dlabsos-status-dot(.is-running/.is-warn/.is-danger/...) .dlabsos-status-text(.is-running/.is-stopped/...)
+//   other    .dlabsos-badge(-accent) .dlabsos-tag .dlabsos-section-title .dlabsos-muted .dlabsos-empty .dlabsos-code
 //            .dlabsos-modal-actions .dlabsos-modal-error
 ```
 
-- Tombol: **selalu** gabung base `.dlabsos-btn` + varian (`class="dlabsos-btn dlabsos-btn-primary"`) — varian sendirian tak lengkap.
-- Helper lama (`resolveIcon`/`InfoTooltip`/`draggableDialog`) via alias `@dlabsos/shared` — jangan pakai path relatif `../../../kernel/components/...` yang rapuh.
-- Warna **selalu** lewat token `--dlabsos-*` (theme-aware light/dark), jangan hardcode hex (`#dc2626`→`var(--dlabsos-danger)`, `#16a34a`→`var(--dlabsos-green)`, dst).
-- Kelas chrome shell `.desktop-*` (dock/window/taskbar) **off-limits** untuk plugin/widget — itu milik kernel.
-- **Override per-modul** sah: kalau butuh warna beda, redefinisi token di container plugin (`.myplugin-root { --dlabsos-blue: #… }`) — cascade membatasi ke subtree plugin, baseline global tetap utuh. Struktur benar-benar khas (tree, kartu, editor) boleh style Svelte-scoped lokal, tapi tetap pakai token.
-- `@dlabsos/*` = peer dep platform, **tidak** ikut di-`pack` ke `.zip` (host tujuan yang sediakan). Acuan paling bersih: `plugins/DSystem/frontend/App.svelte` + `plugins/DWebEnv/frontend/components/WorkspaceSwitcher.svelte`.
+- Buttons: always combine base `.dlabsos-btn` + variant (`class="dlabsos-btn dlabsos-btn-primary"`); a variant alone is incomplete.
+- Legacy helpers (`resolveIcon`/`InfoTooltip`/`draggableDialog`) come through the `@dlabsos/shared` alias; no fragile relative `../../../kernel/components/...` paths.
+- Colors always via `--dlabsos-*` tokens (theme-aware light/dark), never hardcoded hex (`#dc2626` -> `var(--dlabsos-danger)`, `#16a34a` -> `var(--dlabsos-green)`, ...).
+- Shell chrome classes `.desktop-*` (dock/window/taskbar) are off-limits to plugins/widgets; they belong to the kernel.
+- **Per-module override** is legitimate: redefine a token on the plugin container (`.myplugin-root { --dlabsos-blue: #... }`); the cascade limits it to the plugin subtree. Truly distinctive structures (tree, cards, editor) may use local Svelte-scoped styles, still with tokens.
+- `@dlabsos/*` are platform peer deps and are NOT packed into the `.zip` (the target host provides them). Cleanest references: `plugins/DSystem/frontend/App.svelte` and `plugins/DWebEnv/frontend/components/WorkspaceSwitcher.svelte`.
 
-## Backend: reuse service yang sudah ada
+## Backend: reuse existing services
 
-Sebelum menulis logic baru, cek apakah `app/Services/*` sudah punya yang dibutuhkan (contoh nyata: plugin DTabula reuse `DatabaseService::connectionFor()` alih-alih bikin koneksi DB sendiri). Jangan duplikasi logic yang sudah ada di service inti.
+Before writing new logic, check whether `app/Services/*` already has it (e.g. DTabula reuses `DatabaseService::connectionFor()` instead of building its own DB connection). Do not duplicate core service logic.
 
-**Kalau plugin menerima input yang dipakai untuk membangun query SQL dinamis** (nama tabel, nama database, dll yang tidak bisa di-bind sebagai parameter) — validasi ketat dengan regex whitelist (`^[A-Za-z0-9_]+$`) sebelum diinterpolasi ke SQL, seperti di `DTabulaController`. Ini bukan opsional, ini pencegahan SQL injection.
+**If the plugin takes input used to build dynamic SQL** (table name, database name, anything that cannot be bound as a parameter), validate strictly with a whitelist regex (`^[A-Za-z0-9_]+$`) before interpolating, as in `DTabulaController`. This is mandatory SQL-injection prevention.
 
-## Kalau plugin butuh tabel sendiri
+## If the plugin needs its own tables
 
-Taruh migration di `plugins/{Nama}/database/migrations/`, lalu panggil `$this->loadMigrationsFrom(__DIR__.'/database/migrations')` di `{Nama}ServiceProvider::boot()`. Prefix nama tabel dengan `{slug}_` untuk hindari tabrakan nama dengan tabel inti.
+Put migrations in `plugins/{Name}/database/migrations/` and call `$this->loadMigrationsFrom(__DIR__.'/database/migrations')` in `{Name}ServiceProvider::boot()`. Prefix table names with `{slug}_` to avoid collisions with core tables.
 
-## Setelah plugin jadi
+## After the plugin works
 
-1. Verifikasi plugin benar-benar berfungsi (buka dock, klik, interaksi) — pakai skill **qa-verification-engineer**, jangan cuma percaya kode terbaca benar.
-2. **Buat README paket** `plugins/{Nama}/README.md` (pola dari README paket lain, mis. `plugins/DTabula/README.md`) — itu rumah detail plugin, ikut `plugin:pack`. **JANGAN** menambah baris ke docs kernel (`00-reference/50-workspace/`): dokumen itu kontrak platform, tak mengenumerasi plugin konkret (katalog = filesystem `plugins/*/manifest.json` + README paket; lihat aturan di [`../../../docs/00-naming-convention.md`](../../../docs/00-naming-convention.md)). Update `docs/index.yml` hanya kalau menambah *dokumen* baru — atau delegasikan ke skill **docs-engineer**.
-3. Kalau plugin ini ditujukan untuk dipakai orang lain (karyawan dsb), ingatkan bahwa ada `php artisan plugin:pack {slug}` / `plugin:install` / `plugin:uninstall` untuk memindahkan/mencopotnya di instalasi lain — logic ada di `app/Support/PluginPackager.php`.
+1. Verify it really works (open the dock, click, interact) with the **qa-verification-engineer** skill; do not trust code that merely reads correctly.
+2. **Write the package README** `plugins/{Name}/README.md` (pattern from other packages, e.g. `plugins/DTabula/README.md`); it is the home of plugin detail and ships with `plugin:pack`. Do NOT add rows to kernel docs (`00-reference/50-workspace/`): those are the platform contract and never enumerate concrete plugins (catalog = filesystem `plugins/*/manifest.json` + package READMEs; see [`docs/00-naming-convention.md`](../../../docs/00-naming-convention.md)). Update the `docs/README.md` index only when adding a new *document*, or delegate to the **docs-engineer** skill.
+3. If others will use the plugin, remind them of `php artisan plugin:pack {slug}` / `plugin:install` / `plugin:uninstall` to move/remove it on other installs (logic in `app/Support/PluginPackager.php`).
 
-## Referensi contoh
+## Reference examples
 
-- `plugins/DKit/` — plugin **frontend-only** paling minimal (cuma `manifest.json` + `frontend/`, tanpa ServiceProvider/routes/backend). Mulai dari sini kalau plugin baru tak butuh backend.
-- `plugins/DTabula/` — contoh nyata dengan sidebar/list/detail, pagination, dan koneksi ke service inti. Pola paling representatif untuk plugin yang punya data & navigasi.
+- `plugins/DKit/`: the minimal **frontend-only** plugin (just `manifest.json` + `frontend/`, no ServiceProvider/routes/backend). Start here when the plugin needs no backend.
+- `plugins/DTabula/`: real example with sidebar/list/detail, pagination, and a core service connection; the most representative pattern for plugins with data and navigation.

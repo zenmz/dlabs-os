@@ -1,205 +1,125 @@
 # Runtime Paths
 
-Lokasi file & artefak yang dibaca/ditulis saat app jalan. Penting untuk debugging ("kenapa nginx ga reload?" → cek path sini dulu).
+Files and artifacts the app reads/writes, per-daemon layout, launchd locations, `claude` CLI credential rules. Check first when debugging ("nginx didn't reload", "aichatd Not logged in").
 
-App ini sendiri dilayani **Laravel Octane di atas FrankenPHP** (port 5758, via launchd), bukan `php artisan serve`. Daemon paket (metricsd/aichatd/termd/dcode-agent/dnetadmind) hidup di dalam paketnya, `{paket}/daemon/{slugDaemon}` + `storage/daemons/{slugDaemon}`; daemon core (p2pd, dmigrasid, drunnerd) tetap di `daemons/{slug}`, dijalankan runner `drunnerd` — bukan Supervisor, bukan plist per-daemon. Deklarasi daemon dibaca dari **tiga** lokasi manifest (lihat §Daemon di bawah). Driver internal: `SESSION_DRIVER=file`, `CACHE_STORE=file`, `QUEUE_CONNECTION=database`. Path hardcode mengasumsikan Homebrew Apple Silicon (`/opt/homebrew/`). **Di Windows tak satu pun path itu berlaku**: tak ada launchd, tak ada Octane/FrankenPHP (app dilayani `php artisan serve`), dan tak ada Unix socket — `aichatd` dihubungi lewat loopback TCP (ADR-022). Perbedaan per-daemon dinyatakan di blok `"windows"` manifestnya (ADR-021), bukan di kode.
+- App server: **Octane on FrankenPHP**, port 5758, under launchd (never `php artisan serve` on POSIX). Server per OS is set in `config/octane.php` (`frankenphp` POSIX, `roadrunner` Windows); never set `OCTANE_SERVER` ([`70-docker-test-harness.md`](70-docker-test-harness.md#octane-server-is-derived-from-the-os-never-set-in-env)).
+- Package daemons live in `{package}/daemon/{slug}` + `storage/daemons/{slug}`; core daemons (p2pd, dmigrasid, drunnerd) in `daemons/{slug}`. All run under `drunnerd`, not Supervisor or per-daemon plists.
+- Drivers: `SESSION_DRIVER=file`, `CACHE_STORE=file`, `QUEUE_CONNECTION=database` ([`00-architecture.md`](00-architecture.md#control-plane-does-not-depend-on-what-it-manages)). Hardcoded paths assume Homebrew Apple Silicon (`/opt/homebrew/`); Intel is not adapted.
+- **On Windows none of these paths apply**: no launchd, no Unix socket (`aichatd` uses loopback TCP). Per-daemon OS differences live in the manifest `"windows"` block ([`35-process-runner.md`](35-process-runner.md#per-os-differences)).
 
----
+## Files the app writes
 
-## File yang ditulis app
-
-| Path | Format | Ditulis oleh | Fungsi |
-|---|---|---|---|
-| `storage/nginx/{domain}.conf` | Nginx conf | `NginxService` | Vhost project, di-include oleh Nginx master |
-| `storage/nginx/{domain}.json` | JSON | `NginxService` | Sidecar untuk form editor (parsed view) |
-| `storage/supervisor/conf.d/server_manager_project_{id}.conf` | Supervisor program+group | `SupervisorService` | Satu file per project, isi semua proses native project itu (queue, worker, custom) + `[group:server_manager_project_{id}]`, di-include oleh Supervisor master |
-| `/opt/homebrew/etc/supervisor.d/{program}.conf` | Supervisor program | Manual (hand-authored) | Conf per-project di luar kendali app — read-only, lihat `is_external` di `ProjectProcess` |
-| `/etc/hosts` | hosts(5) | `HostsService` | Entry `127.0.0.1 {domain}` per project |
-| `database/database.sqlite` | SQLite | Laravel | State app (lihat [`20-database.md`](20-database.md)) |
-
-Semua aksi tulis ke `/etc/*` lewat `sudo -n` ke perintah yang sudah di-whitelist di `/etc/sudoers.d/server-manager`.
-
----
-
-## File yang dibaca app
-
-| Path | Sumber | Dibaca oleh | Fungsi |
-|---|---|---|---|
-| `/opt/homebrew/etc/nginx/nginx.conf` | Nginx | `NginxController@master` | Master config (UI edit) |
-| `/opt/homebrew/etc/supervisord.conf` | Supervisor | `SupervisorController` | Setting global supervisor |
-| Output `brew services list` | shell | `BrewServicesProbe` + `HealthService` | Status service |
-| Output `supervisorctl status` | shell | `SupervisorService` | Status process |
-| `http://127.0.0.1:3030/{snapshot,stream,...}` | metricsd | widget `metrics` (`metricsStore.js`, langsung dari browser) | Data CPU/RAM/disk (port dibaca dari `manifest.daemon.port`, bukan hardcode) |
-| `http://127.0.0.1:3032/{stream,hosts,ports,interfaces,info}` | dnetadmind | plugin `dnetadmin` (langsung dari browser, SSE) | Pemindaian LAN. Token wajib (`storage/daemons/dnetadmin/token`, dibuat daemon, diserahkan Laravel lewat `/api/plugins/dnetadmin/config`) |
-| `http://127.0.0.1:3037/v1/...` (TCP loopback) | aichatd | `AiChatService::sendMessage()` via `Http::` facade | Kirim pesan AI Chat, terima balasan + biaya (port dibaca dari `config('services.aichatd.port')`, sama dengan `manifest.daemon.port`) |
-
----
-
-## Binary yang dijalankan
-
-| Binary | Path | Dipakai untuk |
+| Path | Written by | Purpose |
 |---|---|---|
-| `nginx` | `/opt/homebrew/bin/nginx` | Reload, config test |
-| `supervisorctl` | `/opt/homebrew/opt/supervisor/bin/supervisorctl` | Control process |
-| PHP per-versi | `/opt/homebrew/opt/php@{ver}/bin/php` | Probe versi |
-| `redis-cli` | `/opt/homebrew/bin/redis-cli` | Flush, ping |
-| `mysql` / `mariadb` | `/opt/homebrew/opt/mariadb/bin/mariadb` | Create/drop DB |
-| `psql` | `/opt/homebrew/opt/postgresql@18/bin/psql` | Create/drop DB |
-| `brew` | `/opt/homebrew/bin/brew` | Start/stop/restart service |
-| `p2pd` | `storage/daemons/p2p/p2pd` (hasil `cargo build --release` oleh `daemon:sync`, gitignored) | Kernel P2P (Rust/iroh) — lihat bagian daemon di bawah |
-| `metricsd` | `storage/daemons/metrics/metricsd` (hasil `go build` oleh `daemon:sync`, gitignored per-mesin — binary lama `bin/metricsd` tidak dipakai lagi) | Daemon metrics |
-| `dnetadmind` | `storage/daemons/dnetadmin/dnetadmind` (hasil `go build` oleh `daemon:sync`, gitignored) | Pemindai LAN plugin DNetAdmin. Tidak butuh sudo (ICMP lewat socket datagram), tapi **butuh izin "Jaringan Lokal" macOS** untuk membaca nama `.local`. Izin itu melekat pada proses INDUK, jadi yang harus diberi izin adalah `drunnerd`, bukan `dnetadmind` — tanpa izin, IP/MAC/vendor tetap terdeteksi dan daemon melaporkan `mdns_blocked` |
-| `arp` / `route` / `networksetup` | `/usr/sbin/arp`, `/sbin/route`, `/usr/sbin/networksetup` | Dibaca `dnetadmind` (argumen array, tanpa shell) untuk tabel ARP, gateway default, dan SSID |
-| `arp-guard` | `/usr/local/libexec/dnetadmin/arp-guard` (root:wheel 0755, dipasang `plugins/DNetAdmin/provision.sh` — BUKAN `daemon:sync`) | Helper karantina DNetAdmin: SATU-SATUNYA bagian root (injeksi frame ARP via `/dev/bpf`). Di-spawn `dnetadmind` lewat `sudo -n` HANYA selama mode karantina aktif; di-whitelist NOPASSWD di `/etc/sudoers.d/dnetadmin`. Tanpa provision, fitur karantina no-op (arm gagal bersih) |
-| `claude` (resolve sendiri, PATH diperkaya) | dipanggil dari daemon `aichatd` milik widget AiChat, BUKAN Laravel | Daemon AI Chat — `aichatd` (proses Python terpisah) yang exec `claude` lewat Claude Agent SDK, Laravel tidak lagi exec CLI ini langsung |
+| `storage/nginx/{domain}.conf` | `NginxService` | Project vhost, included by Nginx master |
+| `storage/nginx/{domain}.json` | `NginxService` | Sidecar for the form editor |
+| `storage/supervisor/conf.d/server_manager_project_{id}.conf` | `SupervisorService` | One per project: all native processes + `[group:server_manager_project_{id}]` |
+| `/opt/homebrew/etc/supervisor.d/{program}.conf` | hand-authored | Outside app control, read-only (`is_external` on `ProjectProcess`) |
+| `/etc/hosts` | `HostsService` | `127.0.0.1 {domain}` per project |
+| `database/database.sqlite` | Laravel | App state ([`20-database.md`](20-database.md)) |
 
----
+Writes to `/etc/*` use `sudo -n` on commands whitelisted in `/etc/sudoers.d/server-manager` (created by `install.sh`: `nginx -s reload`/`-t`, `/etc/hosts` wrapper, `brew services restart php@{ver}`); without it the UI fails on password prompts.
 
-## Port mapping PHP-FPM
+## Files the app reads
 
-| Versi | Port |
+| Path | Read by | Purpose |
+|---|---|---|
+| `/opt/homebrew/etc/nginx/nginx.conf` | `NginxController@master` | Master config editor |
+| `/opt/homebrew/etc/supervisord.conf` | `SupervisorController` | Global supervisor settings |
+| `brew services list`, `supervisorctl status` | `BrewServicesProbe` + `HealthService`, `SupervisorService` | Status |
+| `http://127.0.0.1:3030/...` | widget `metrics` (`metricsStore.js`, browser) | CPU/RAM/disk; port from `manifest.daemon.port` |
+| `http://127.0.0.1:3032/...` | plugin `dnetadmin` (browser, SSE) | LAN scan. Token required (`storage/daemons/dnetadmin/token`, handed over via `/api/plugins/dnetadmin/config`) |
+| `aichatd` `/v1/...` | `AiChatService::sendMessage()` via `Http::` | AI Chat; see [transport](#ai-chat-aichatd-python) |
+
+## Binaries executed
+
+| Binary | Path | Used for |
+|---|---|---|
+| `nginx`, `supervisorctl`, `brew`, `redis-cli` | `/opt/homebrew/bin/…` (`supervisorctl`: `/opt/homebrew/opt/supervisor/bin/`) | reload/test, process control, services, flush/ping |
+| PHP per version | `/opt/homebrew/opt/php@{ver}/bin/php` | Version probe |
+| `mariadb` / `psql` | `/opt/homebrew/opt/mariadb/bin/mariadb`, `/opt/homebrew/opt/postgresql@18/bin/psql` | Create/drop DB |
+| `p2pd` | `storage/daemons/p2p/p2pd` (`cargo build --release` via `daemon:sync`, gitignored) | P2P kernel |
+| `metricsd` | `storage/daemons/metrics/metricsd` (`go build` via `daemon:sync`) | Metrics |
+| `dnetadmind` | `storage/daemons/dnetadmin/dnetadmind` (`go build`) | LAN scanner. No sudo (ICMP via datagram socket) but **needs macOS "Local Network" permission** for `.local` names; it attaches to the PARENT, so grant it to `drunnerd`. Without it IP/MAC/vendor work and the daemon reports `mdns_blocked` |
+| `arp` / `route` / `networksetup` | `/usr/sbin/arp`, `/sbin/route`, `/usr/sbin/networksetup` | Read by `dnetadmind` (array args, no shell) |
+| `arp-guard` | `/usr/local/libexec/dnetadmin/arp-guard` (root:wheel 0755, installed by `plugins/DNetAdmin/provision.sh`, not `daemon:sync`) | DNetAdmin quarantine: the ONLY root part (ARP injection via `/dev/bpf`), spawned by `dnetadmind` via `sudo -n` only while quarantine is active (NOPASSWD in `/etc/sudoers.d/dnetadmin`). Unprovisioned = quarantine no-op |
+| `claude` | called by `aichatd`, not Laravel | AI Chat via Claude Agent SDK |
+
+PHP-FPM ports: `9000 + (minor * 10 + patch_minor)` (7.4→9074 … 8.4→9084); 8.5 takes `9000`. Authoritative: `PhpService`.
+
+## Daemons: `{package}/daemon/{slug}` + `storage/daemons/{slug}`
+
+- Source: `{package}/daemon/{slug}/` (tracked, shipped by `widget:pack`); core daemons in `daemons/{slug}/`. Artifacts (binary, `.venv`, sqlite): `storage/daemons/{slug}/`, gitignored.
+- `drunnerd` (`127.0.0.1:3034`) runs all of them and rescans manifests, so installs start with no manual step. Contract: [`35-process-runner.md`](35-process-runner.md). Supervisor is only for DWebEnv per-project processes.
+- Without a runner (fresh install, CI, Docker image), `App\Support\DaemonManager` uses `App\Support\Daemon\ServiceManager` (launchd / systemd user / Task Scheduler). In the Docker image Supervisor runs `p2pd`, `p2plisten`, `metricsd`, `aichatd`, `termd`, `dcode-agent` (`.deploy/docker/supervisord.conf`).
+- Manifests are read from **three** places: `widgets/{Nama}/manifest.json`, `plugins/{Nama}/manifest.json`, `daemons/{slug}/manifest.json` (core, `kind:"core"`). See [`50-workspace/20-widgets.md`](50-workspace/21-package-daemons.md#daemon-block).
+- Tokens (`{ROOT}` `{SOURCE}` `{RUNTIME}` `{HOME}` `{UID}` `{PORT}` `{SOCKET}`) are substituted in `program`, `cwd`, `env`, `build`, `ready`, `health`. `"build"` is a string list or `{"darwin":[...],"linux":[...],"windows":[...]}`. `runtime`: `go`, `python`, `rust`.
+
+**Changing source rebuilds nothing by itself.** `build()` skips when the `ready` artifact exists. After editing Go/Rust/Python run `php artisan daemon:sync --slug={slug} --force`, then `drunnerd restart {slug}`; "built" output without `--force` is not proof, check binary mtime or curl.
+
+### p2p (`p2pd`, Rust): CORE
+
+| Path | Purpose |
 |---|---|
-| 7.4 | 9074 |
-| 8.0 | 9080 |
-| 8.1 | 9081 |
-| 8.2 | 9082 |
-| 8.3 | 9083 |
-| 8.4 | 9084 |
-| 8.5 | 9000 |
+| `daemons/p2p/src/*.rs`, `Cargo.toml`, `manifest.json` | Source (iroh + iroh-gossip + Automerge); manifest with no owning package (`kind:"core"`) |
+| `storage/daemons/p2p/p2pd` | Build output |
+| `identity.key` | ed25519 node identity; 0600, **never copy between machines** |
+| `enc.key` | X25519 mailbox/doc key; 0600, as secret as `identity.key` |
+| `config.json` | Fully rewritten by `P2pService::writeDaemonConfig()` with a fixed key set. **Put nothing else here (erased every boot)**; extra settings via ENV in the plist |
+| `pinned_contacts.json`, `trusted_contacts.json`, `local_names.json`, `liveness.json` | Local **non-CRDT** stores, deliberately not merged |
+| `mailbox_seen.json` | `(app,id)` anti-replay dedupe state |
+| `contacts.automerge`, `docs/`, `feed/`, `mailbox/`, `incoming/` | CRDT data & pipe queues |
+| `custody/` | Bytes held for others (`{custody_id}.bin` + signed `.json`); cap 2 GB via ENV `P2P_CUSTODY_MAX_BYTES` in the plist (not `config.json`); see [`50-workspace/70-p2p/10-transport-api.md`](50-workspace/70-p2p/10-transport-api.md) |
+| `storage/logs/drunner/p2p*.log` | Runner-rotated logs |
 
-Convention: `port = 9000 + (minor * 10 + patch_minor)`, dengan 8.5 dapat slot `9000` untuk back-compat default. Detail aktual ada di `PhpService`.
+Browser uses `ctx.p2p` (SSE + HTTP `127.0.0.1:3040`); Laravel uses `P2pService`/`p2p:listen`. Contract: [`50-workspace/70-p2p/`](50-workspace/70-p2p/README.md).
 
----
+**Re-codesign after a `--force` rebuild on macOS Apple Silicon.** The build overwrites the binary without signing; the process then fails to spawn silently with `OS_REASON_CODESIGNING` (healthz `000`, restart loop). After each `daemon:sync --slug=p2p --force`: `xattr -c storage/daemons/p2p/p2pd && codesign --force -s - storage/daemons/p2p/p2pd`, `drunnerd restart p2p`, and confirm `healthz` is `200` (a first deploy sometimes passes without re-sign).
 
-## Daemon: `{paket}/daemon/{slugDaemon}` + `storage/daemons/{slugDaemon}`
+### metrics (`metricsd`, Go)
 
-Daemon adalah milik paket (widget/plugin), bukan proses di root project — tak satu pun dikelola Supervisor di host ini. Konvensi:
+Source `widgets/Metrics/daemon/metrics/{main,collector,store}.go`; binary `storage/daemons/metrics/metricsd`; ring buffer `storage/daemons/metrics/metrics.sqlite`; logs `storage/logs/drunner/metrics*.log`; `deploy/nginx-metrics.conf` is a reference-only proxy template.
 
-- **Source** daemon paket hidup di dalam paketnya, `{paket}/daemon/{slugDaemon}/` (tracked di git, portable, ikut `widget:pack`). Daemon core tanpa pemilik tetap di `daemons/{slug}/`.
-- **Artefak build & runtime** (binary, `.venv`, sqlite) di `storage/daemons/{slugDaemon}/` — gitignored, per-mesin.
-- Yang menjalankan & mengawasi semuanya: **`drunnerd`** (`daemons/drunner/`, HTTP `127.0.0.1:3034`). Ia memindai manifest sendiri secara berkala, jadi paket yang dipasang menyala tanpa langkah manual dan tanpa artefak perantara — tak ada plist per-daemon. Kontrak unit, batas, dan pembagian kerjanya dengan `daemon:sync`: [`35-process-runner.md`](35-process-runner.md). **Supervisor di mesin host ini tinggal untuk proses per-project DWebEnv.** Di luar `drunnerd`/Supervisor, `App\Support\DaemonManager` sendiri sudah lewat abstraksi `App\Support\Daemon\ServiceManager` (launchd macOS, systemd Linux, Task Scheduler Windows — dipilih via `PHP_OS_FAMILY`) — bukan hardcode `launchctl` lagi. ⚠️ Di image Docker uji, runner belum dipasang, jadi daemon dijalankan Supervisor (`p2pd`, `p2plisten`, `metricsd`, `aichatd`, `termd`, `dcode-agent` di `.deploy/docker/supervisord.conf`).
-- Deklarasi daemon (blok `"daemon"` / `"daemons"`) dibaca dari **tiga** lokasi manifest, dan `DaemonManager` men-scan ketiganya: `widgets/{Nama}/manifest.json` (widget), `plugins/{Nama}/manifest.json` (plugin), dan `daemons/{slug}/manifest.json` (**daemon core tanpa paket pemilik**, mis. `p2p` dengan `kind:"core"`). Lihat [`50-workspace/20-widgets.md`](50-workspace/20-widgets.md#daemon-widget-blok-manifest-daemon). Token `{ROOT}`=base_path · `{SOURCE}`=source daemon (diturunkan dari letak manifest, bukan dari slug) · `{RUNTIME}`=`storage/daemons/{slugDaemon}` · `{HOME}` · `{UID}` · `{PORT}` · `{SOCKET}` disubstitusi di `program`, `cwd`, `env`, `build`, `ready`, dan `health`. `"build"` boleh list string polos (semua OS) atau object `{"darwin":[...],"linux":[...],"windows":[...]}` untuk daemon yang command build-nya beda per OS.
-- `runtime` yang dipakai sekarang: `go`, `python`, `rust`.
+### ai-chat (`aichatd`, Python)
 
-⚠️ **Mengubah source tidak membangun ulang apa pun dengan sendirinya.** Pemindai runner melihat *deklarasi* (manifest), bukan kode; dan `build()` — di Go maupun PHP — melewati build kalau artefak `ready` sudah ada. Sesudah mengubah source Go/Rust/Python, jalankan `php artisan daemon:sync --slug={slug} --force`, lalu `drunnerd restart {slug}`. Tanpa `--force`, output "built" bukan bukti binary-nya baru — verifikasi lewat mtime binary atau curl endpoint.
-
-### p2p (p2pd, Rust) — daemon CORE
-
-| Path | Fungsi |
+| Path | Purpose |
 |---|---|
-| `daemons/p2p/src/*.rs` + `Cargo.toml` | Source kernel P2P (iroh + iroh-gossip + Automerge) |
-| `daemons/p2p/manifest.json` | Deklarasi daemon **tanpa paket pemilik** (`kind:"core"`) — inilah lokasi manifest ketiga |
-| `storage/daemons/p2p/p2pd` | Binary hasil `cargo build --release`, gitignored |
-| `storage/daemons/p2p/identity.key` | Kunci identitas node ed25519 (EndpointId diturunkan dari sini) — perms 0600, **jangan disalin antar mesin** |
-| `storage/daemons/p2p/enc.key` | Kunci X25519 untuk enkripsi mailbox/doc — perms 0600, **sama rahasianya dengan `identity.key`** |
-| `storage/daemons/p2p/config.json` | Ditulis-ulang penuh oleh `P2pService::writeDaemonConfig()` dengan sekumpulan kunci tetap — **jangan menaruh setelan lain di sini, akan terhapus senyap tiap boot**; setelan tambahan lewat ENV di plist |
-| `pinned_contacts.json`, `trusted_contacts.json`, `local_names.json`, `liveness.json` | Empat store lokal **non-CRDT**: preferensi & pengamatan sepihak node ini, sengaja tak ikut merge |
-| `mailbox_seen.json` | State dedupe `(app,id)` anti-replay pasca-restart — bukan preferensi |
-| `contacts.automerge`, `docs/`, `feed/`, `mailbox/`, `incoming/` | Data CRDT & antrean pipa (direktori kontak, doc, feed, titipan, blob masuk) |
-| `custody/` | Titipan BYTE milik orang lain (`{custody_id}.bin` ciphertext + `{custody_id}.json` meta bertanda tangan) — lihat [`50-workspace/70-p2p/10-transport-api.md`](50-workspace/70-p2p/10-transport-api.md). Plafonnya 2GB, disetel lewat ENV `P2P_CUSTODY_MAX_BYTES` di plist (**bukan** `config.json`, lihat baris di atas) |
-| `storage/logs/drunner/p2p*.log` | stdout/stderr, berotasi oleh runner |
+| `widgets/AiChat/daemon/ai-chat/{main,config,session_manager,claude_client,auth}.py`, `requirements.txt` | Source (fastapi, uvicorn, claude-agent-sdk, python-dotenv) |
+| `widgets/AiChat/daemon/ai-chat/.env` | `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`): **fallback only**, not Laravel's `.env` |
+| `storage/daemons/ai-chat/.venv/` | Created by `daemon:sync`, gitignored |
+| `storage/daemons/ai-chat/aichatd.sock` | Unix socket (POSIX) |
+| `storage/logs/drunner/ai-chat*.log` | Runner-rotated logs |
 
-Diakses **dua arah**: browser lewat `ctx.p2p` (SSE + HTTP ke `127.0.0.1:3040`) dan Laravel lewat `P2pService`/`p2p:listen`. Kontrak lengkap: [`50-workspace/70-p2p/`](50-workspace/70-p2p/README.md).
+**Transport:** Laravel reaches `aichatd` only through `App\Support\AichatdTransport`, by config: Unix socket on POSIX (isolation without a local port; `AICHATD_SOCKET` in `config/services.php`, default `storage/daemons/ai-chat/aichatd.sock`) or loopback TCP on Windows (CPython there has no `AF_UNIX`; port from the manifest `"windows"` block, `config('services.aichatd.port')`). Never from the browser. Endpoint contract: `widgets/AiChat/daemon/ai-chat/README.md`.
 
-⚠️ **Wajib re-codesign sesudah `--force` rebuild di macOS Apple Silicon.** Langkah build daemon (`daemons/p2p/manifest.json` → `cp target/release/p2pd {RUNTIME}/p2pd`) menimpa binary tanpa menandatanganinya ulang; signature ad-hoc lama jadi invalid, dan proses gagal spawn senyap dengan `last exit reason = OS_REASON_CODESIGNING` (healthz `000`, unitnya berputar restart). Sesudah tiap `daemon:sync --slug=p2p --force`, jalankan `xattr -c storage/daemons/p2p/p2pd && codesign --force -s - storage/daemons/p2p/p2pd` lalu `drunnerd restart p2p`, dan verifikasi `healthz` benar-benar `200` — jangan percaya output "rebuilt+bootstrapped" saja (deploy pertama kadang lolos tanpa re-sign, deploy berikutnya baru kena).
+### `claude` CLI credentials
 
-### metrics (metricsd, Go)
+Primary: the **macOS Claude login** (Keychain generic-password `Claude Code-credentials`, from `claude login`). `CLAUDE_CODE_OAUTH_TOKEN` in the daemon `.env` is a **fallback**, and the daemon enforces that: the CLI ranks the token **above** the Keychain, so `config.py` **pops** it from `os.environ`, and `auth.py` injects it per connection via `ClaudeAgentOptions.env` only after Keychain fails. `dcode-agent` has an identical `auth.py`.
 
-| Path | Fungsi |
+`GET /healthz` reports `auth: "keychain"` or `"fallback_token"` plus `fallback_token_configured`; falling back writes one `WARNING` to `storage/logs/drunner/ai-chat-error.log`.
+
+**The daemon process MUST have `USER` in its env.** The CLI finds credentials by `security find-generic-password -a <account> -s <service>` with the account from the process user. `drunnerd` builds child env **from scratch** (`supervise/process_unix.go`), so `USER` is absent unless declared, and the CLI reports `Not logged in · Please run /login` with a healthy login. `auth.py` always injects `USER` (and `HOME` if empty). Measured with `claude -p` in a clean env: `HOME` only fails; `USER` only and `HOME`+`USER` succeed.
+
+**`Not logged in` with an active login** means the CLI could not **find/read** credentials (marker: `duration_api_ms: 0`, API never called). Check the daemon's env first (`ps -Eww -p <pid>`). A running interactive session proves nothing (credentials in memory). Not causes: a Keychain `access:` block listing only `/usr/bin/security` is **normal**; re-running `claude login` or recreating the item changes nothing if `USER` is missing.
+
+**Processes that exec a Keychain-sensitive CLI must not come from `fork()`.** A forked process loses its XPC connection to `securityd`, so `claude` exec'd from a request handler fails with "Not logged in" though it works in Terminal (proven by isolated launchd experiments; purely `fork()`). Such calls must come from a non-forking process: `php artisan queue:work database` or an independent daemon (`aichatd`, run by `drunnerd`, itself spawned directly by launchd); Supervisor also works. Confirmed with `dcode-agent` and an empty token.
+
+## launchd locations (server.test itself)
+
+Served by `php artisan octane:start --server=frankenphp --host=127.0.0.1 --port=5758 --admin-port=2019 --caddyfile=<repo>/deploy/caddy/Caddyfile --workers=8 --max-requests=500` (per `deploy/launchd/com.dlabs.server-test.plist`; `--host` is kept only for Octane's port-availability check, the Caddyfile `bind` sets the real address; `OCTANE_BIND_HOST` is in the plist env) as a **LaunchAgent** (not root, so `storage/` and `database.sqlite` stay user-owned). `--admin-port` is **required** below port 8000 (Caddy admin port is `2019 + (port - 8000)`, negative otherwise). Five templates in `deploy/launchd/`; `deploy/service.sh` manages only the first **three** (`LABELS`): don't assume `service.sh restart` touches `p2p-listen` or the runner.
+
+| Path | Purpose |
 |---|---|
-| `widgets/Metrics/daemon/metrics/{main,collector,store}.go` + `go.mod`/`go.sum` | Source Go |
-| `storage/daemons/metrics/metricsd` | Binary hasil `go build`, gitignored. ⚠️ `bin/metricsd` masih tertinggal di mesin ini — bukan binary yang dijalankan runner |
-| `storage/daemons/metrics/metrics.sqlite` | Ring buffer persist, gitignored. ⚠️ `storage/metrics.sqlite` masih tertinggal di mesin ini — bukan file yang dibaca |
-| `storage/logs/drunner/metrics*.log` | stdout/stderr, berotasi oleh runner |
-| `deploy/nginx-metrics.conf` | Template location block untuk proxy `/metrics/` (referensi historis) |
+| `deploy/launchd/com.dlabs.server-test.plist` | HTTP server |
+| `deploy/caddy/Caddyfile` | Decides the listen address (`--host` is ignored for frankenphp): [`00-architecture.md`](00-architecture.md#listen-address-our-own-caddyfile-not---host) |
+| `…server-test-queue.plist` | Queue worker; **required for `RebuildAssetsJob`** (`plugins/DSystem/Jobs/`) and the pattern for any CLI needing Keychain access |
+| `…server-test-p2p-listen.plist` | `p2p:listen` (absorbs `p2pd` SSE: identity, license/catalog feeds, order mailbox). Not in `service.sh` |
+| `…server-test-reverb.plist` | `reverb:start`, realtime window-layout sync (`window-layout` channel, [`50-workspace/00-desktop-kernel.md`](50-workspace/00-desktop-kernel.md)); `REVERB_PORT` in `.env`, localhost only |
+| `…server-test.runner.plist` | `drunnerd`; stopping it stops every daemon. Not in `service.sh` |
+| `~/Library/LaunchAgents/com.dlabs.server-test*.plist` | Working copies (`deploy/service.sh install`) |
+| `deploy/service.sh` | `launchctl` wrapper: `install\|uninstall\|start\|stop\|restart\|status` |
+| `storage/logs/launchd-server-test*.log` | Service stdout/stderr |
 
-### ai-chat (aichatd, Python)
+Package daemons have no plist. `DaemonManager::renderPlist()` still runs daemons on machines with no runner.
 
-| Path | Fungsi |
-|---|---|
-| `widgets/AiChat/daemon/ai-chat/{main,config,session_manager,claude_client,auth}.py` | Source Python |
-| `widgets/AiChat/daemon/ai-chat/requirements.txt` | Dependency (fastapi, uvicorn, claude-agent-sdk, python-dotenv) |
-| `widgets/AiChat/daemon/ai-chat/.env` | `CLAUDE_CODE_OAUTH_TOKEN` (hasil `claude setup-token`) — **cadangan, bukan sumber utama**; sumber utamanya login macOS lewat Keychain, lihat [Sumber kredensial CLI](#sumber-kredensial-cli-claude) di bawah — TIDAK di `.env` Laravel |
-| `storage/daemons/ai-chat/.venv/` | Virtualenv (dibuat `daemon:sync`, gitignored) |
-| `storage/daemons/ai-chat/aichatd.sock` | Unix socket — jalur Laravel↔aichatd di POSIX, gitignored. Di Windows jalurnya `127.0.0.1:3036`, tanpa berkas socket sama sekali |
-| `storage/logs/drunner/ai-chat*.log` | stdout/stderr, berotasi oleh runner |
-
-### Sumber kredensial CLI `claude`
-
-Sumber utamanya **login Claude di macOS** (item Keychain generic-password `Claude Code-credentials`, hasil `claude login`). Token `CLAUDE_CODE_OAUTH_TOKEN` di `.env` daemon hanya **cadangan** — dan peran cadangan itu ditegakkan oleh daemon, bukan oleh CLI: precedence bawaan CLI menaruh `CLAUDE_CODE_OAUTH_TOKEN` **di atas** login Keychain, jadi token yang menempel di env proses akan merebut peran sumber utama. Karena itu `config.py` mem-**pop** token dari `os.environ` (bukan `get`), dan `auth.py` baru menyuntikkannya per-koneksi lewat `ClaudeAgentOptions.env` setelah percobaan Keychain gagal. Daemon `dcode-agent` memakai `auth.py` yang kembar identik.
-
-`GET /healthz` menyatakan mode yang sedang berlaku: `auth: "keychain"` (normal) vs `auth: "fallback_token"` (Keychain tak terbaca, daemon bertahan pakai token `.env`), plus `fallback_token_configured` untuk tahu apakah cadangan itu ada. Peralihan ke cadangan juga menulis satu baris `WARNING` ke `storage/logs/drunner/ai-chat-error.log`.
-
-**Syarat yang mudah terlewat: proses daemon wajib punya `USER` di environment.** CLI mencari kredensialnya lewat `security find-generic-password -a <account> -s <service>`, dan `<account>` diambil dari identitas user proses. `drunnerd` membangun env anak **dari nol** (`supervise/process_unix.go`, tanpa `os.environ`), jadi `USER` memang absen kecuali dideklarasikan — dan CLI yang tak menemukan item itu melapor `Not logged in · Please run /login` meski login macOS-nya sehat. `auth.py` karena itu selalu menyuntikkan `USER` (dan `HOME` kalau kosong) ke env subprocess CLI.
-
-Terukur di mesin ini, `claude -p` dengan env bersih:
-
-| env | hasil |
-|---|---|
-| `HOME` saja | `Not logged in · Please run /login` |
-| `USER` saja | sukses |
-| `HOME` + `USER` | sukses |
-
-**Mode kegagalan: `Not logged in · Please run /login` padahal login macOS aktif.** Artinya CLI gagal **menemukan/membaca** kredensial, bukan kredensialnya ditolak — penandanya `duration_api_ms: 0`, API tak pernah dipanggil. Periksa `USER` di env proses daemon lebih dulu (`ps -Eww -p <pid>`); itu penyebab yang sudah pernah terjadi. Sesi Claude Code interaktif yang sedang berjalan tetap normal karena kredensialnya sudah di memori — jadi "sesi saya masih jalan" bukan bukti daemon bisa login.
-
-Yang **bukan** penyebab, supaya tidak salah kejar: blok `access:` item Keychain yang hanya menyebut `/usr/bin/security` itu **normal**, bukan ACL rusak — CLI memang membaca dan menulis item ini dengan memanggil `security` sebagai subprocess, jadi itulah aplikasi yang tercatat di ACL-nya. `claude login` ulang, bahkan menghapus item lalu login lagi, tidak mengubah apa pun kalau `USER`-nya yang hilang.
-
-Diakses HANYA dari Laravel (`AiChatService::sendMessage()`, lewat `App\Support\AichatdTransport` yang memilih Unix socket atau loopback TCP dari config — lihat ADR-022) — **tidak pernah langsung dari browser**, beda dari `metricsd`. Default `AICHATD_SOCKET` di `config/services.php` = `storage_path('widgets/AiChat/daemon/ai-chat/aichatd.sock')`. Detail kontrak endpoint: `widgets/AiChat/daemon/ai-chat/README.md`.
-
----
-
-## Lokasi launchd (server.test sendiri)
-
-App ini sendiri (`server.test`) tidak lagi lewat nginx/PHP-FPM — dilayani **Laravel Octane di atas FrankenPHP** (`php artisan octane:start --server=frankenphp --host=127.0.0.1 --port=5758 --admin-port=2019 --workers=4 --max-requests=500`), dikelola launchd (LaunchAgent, bukan LaunchDaemon/root, supaya ownership file `storage/`/`database.sqlite` tetap user biasa). `--admin-port` **wajib** untuk port di bawah 8000: FrankenPHP menghitung port admin Caddy sebagai `2019 + (port - 8000)`, yang jadi negatif tanpa override. Dev server bawaan PHP (`php artisan serve`) tidak dipakai — lihat catatan fork() di bawah untuk batas yang membuatnya tak cocok di sini. Ada **lima** template LaunchAgent di `deploy/launchd/` — app, queue, reverb, `p2p-listen`, dan runner (`drunnerd`). ⚠️ `deploy/service.sh` cuma mengelola **tiga** yang pertama (lihat `LABELS` di dalamnya); plist `p2p-listen` dan plist runner di luar loop itu, jadi jangan berasumsi `service.sh restart` menyentuhnya:
-
-| Path | Fungsi |
-|---|---|
-| `deploy/launchd/com.dlabs.server-test.plist` | Template plist HTTP server (in-repo) |
-| `deploy/caddy/Caddyfile` | Config Caddy/FrankenPHP in-repo (dipakai lewat `--caddyfile=` di plist). Salinan stub Octane + `bind {$OCTANE_BIND_HOST:127.0.0.1}` — **di sinilah alamat listen sebenarnya ditentukan**: `--host` diabaikan Octane untuk frankenphp, jadi tanpa file ini Caddy bind ke semua interface. Buka ke jaringan (uji lintas-mesin) dengan `OCTANE_BIND_HOST=0.0.0.0` di plist + restart |
-| `deploy/launchd/com.dlabs.server-test-queue.plist` | Template plist queue worker — **wajib untuk `RebuildAssetsJob`** (`plugins/DSystem/Jobs/`), lihat catatan di bawah |
-| `deploy/launchd/com.dlabs.server-test-p2p-listen.plist` | Template plist `p2p:listen` — proses permanen penyerap event SSE dari `p2pd` (identitas, feed lisensi/katalog, mailbox order). **Tak ikut `deploy/service.sh`** |
-| `deploy/launchd/com.dlabs.server-test-reverb.plist` | Template plist `reverb:start` — WebSocket broadcast (Laravel Reverb), dipakai sinkronisasi realtime window layout antar tab/desktop (`window-layout` channel, lihat [`50-workspace/00-desktop-kernel.md`](50-workspace/00-desktop-kernel.md)). Port `REVERB_PORT` di `.env` (localhost-only, tidak diekspos keluar) |
-| `deploy/launchd/com.dlabs.server-test.runner.plist` | Template plist `drunnerd` — runner proses yang menjalankan SEMUA daemon paket. **Tak ikut `deploy/service.sh`**. Menghentikannya menghentikan ketujuh daemon di bawahnya |
-| `~/Library/LaunchAgents/com.dlabs.server-test*.plist` | Working copy (dipasang `deploy/service.sh install`) |
-| `deploy/service.sh` | Wrapper `launchctl` — `install\|uninstall\|start\|stop\|restart\|status`, loop atas semua Label |
-| `storage/logs/launchd-server-test*.log` | stdout/stderr masing-masing service |
-
-> Plist di folder ini adalah plist **app** — sisi Laravel (Octane, `queue:work`, Reverb, `p2p:listen`) plus plist runner. Daemon paket **tidak** punya plist: `drunnerd` yang menjalankannya, dan ia menemukannya dari manifest. Lihat [bagian Daemon](#daemon-daemonsslug--storagedaemonsslug) di atas.
->
-> `DaemonManager::renderPlist()` masih ada dan masih dipakai — di mesin yang tak punya runner (instalasi baru, CI, image Docker), plist per-daemon itulah yang menjalankannya.
-
-Port 80 sudah tidak dipakai oleh `server.test` (vhost lama dipindah ke `/opt/homebrew/etc/nginx/servers-disabled/server.test.conf`, bukan dihapus, untuk rollback instan). **Penting**: `nginx.conf` pakai `include servers/*;` tanpa filter ekstensi — vhost nonaktif harus dipindah ke luar folder `servers/` sepenuhnya (bukan cukup di-rename `.disabled` di tempat), kalau tidak nginx tetap membacanya dan menimbulkan "conflicting server name".
-
-### Kenapa ada queue worker terpisah (`com.dlabs.server-test-queue`)
-
-**Sejak migrasi AI Chat ke daemon `aichatd` (lihat di atas), queue worker ini TIDAK lagi dipakai fitur AI chat** — sekarang dipakai `RebuildAssetsJob` (`plugins/DSystem/Jobs/`). Bagian di bawah ini dipertahankan sebagai catatan historis/preseden: kalau nanti ada fitur lain yang exec CLI eksternal yang butuh akses Keychain/XPC, masalah dan fix yang sama kemungkinan berlaku.
-
-**Bukti kedua (2026-07-21, daemon `dcode-agent`):** daemon task-queue coding agent DCode
-(`plugins/DCode/daemon/dcode-agent/`, lihat [`50-workspace/20-widgets.md`](50-workspace/20-widgets.md)) jalan
-sama seperti `aichatd`, dengan `CLAUDE_CODE_OAUTH_TOKEN` **kosong** di `.env`-nya.
-Diverifikasi lewat 2 task percobaan nyata (`GET runnable-tasks` → `POST claim` → turn
-`ClaudeSDKClient` sungguhan → `POST complete`, status `done`) — tanpa isi token sama sekali,
-mengonfirmasi fallback Keychain berlaku untuk proses launchd APAPUN yang exec CLI `claude`, bukan
-cuma `aichatd` secara spesifik.
-
-**Proses yang exec CLI Keychain-sensitive tidak boleh lahir dari fork().** Proses hasil `fork()` kehilangan koneksi Mach/XPC ke `securityd`, jadi kode yang exec CLI eksternal (mis. `claude`) langsung dari request handler selalu gagal dengan "Not logged in · Please run /login" — **meski CLI-nya sendiri login normal dan jalan mulus dari Terminal**. Dibuktikan lewat beberapa eksperimen launchd terisolasi (Python vs PHP, proc_open bertingkat, `launchctl asuser`): bukan soal bahasa atau metode auth, murni karakteristik fork(). Karena itu pemanggilan semacam itu **wajib** datang dari proses yang tidak fork — `php artisan queue:work database` (persistent, single-process, di-spawn fresh oleh launchd) atau daemon independen (pola `aichatd` di atas, dijalankan `drunnerd` yang sendirinya di-spawn langsung oleh launchd). Supervisor juga terbukti bisa exec `claude` dengan akses Keychain normal.
-
-Perlu dicatat: produksi app ini pakai driver `queue: database` (bukan `redis`, sesuai prinsip "control-plane tidak boleh bergantung pada service yang ia kelola" — lihat [`00-architecture.md`](00-architecture.md)).
-
----
-
-## Sudoers
-
-`/etc/sudoers.d/server-manager` — di-create oleh `install.sh`. Whitelist perintah yang boleh dijalankan `sudo -n` (non-interactive) dari Laravel:
-
-- Reload Nginx (`nginx -s reload`, `nginx -t`)
-- Edit `/etc/hosts` (script wrapper)
-- Restart PHP-FPM (`brew services restart php@{ver}`)
-
-Tanpa file ini, semua aksi tulis ke sistem akan minta password → UI gagal.
-
----
-
-## Catatan path Intel Mac
-
-Kalau ada user Intel Mac, semua `/opt/homebrew/` jadi `/usr/local/`. Saat ini app hardcode ke Apple Silicon path; adaptasi belum ada.
+**Trap:** `nginx.conf` has `include servers/*;` with no extension filter. Move a disabled vhost entirely OUT of `servers/` (renaming to `.disabled` is not enough) or nginx reports "conflicting server name".

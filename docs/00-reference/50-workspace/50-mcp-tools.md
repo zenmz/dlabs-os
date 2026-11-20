@@ -1,131 +1,94 @@
-# MCP Tools — Laravel sebagai MCP server
+# MCP Tools — Laravel as MCP Server
 
-> Bagian dari [Workspace & Sistem Plugin](README.md). Ini **kontrak platform**: bagaimana asisten AI (widget `ai-chat`) mendapat "tangan" untuk membaca & mengoperasikan desktop, dan bagaimana **plugin/widget menyumbang tool**-nya sendiri. Detail isi tool per-paket ada di paket masing-masing.
+How the AI assistant (widget `ai-chat`) operates the desktop through MCP tools, and how packages contribute tools. Per-package tool details live in package READMEs.
 
-Asisten AI bukan cuma ngobrol — ia bisa **bertindak** (baca status server, jalankan aksi plugin) lewat tool MCP. Karena fitur plugin (mis. 12 service DWebEnv: Nginx/Supervisor/Health/…) ditulis dalam PHP dan tak bisa dijangkau dari luar, **Laravel sendiri yang jadi MCP server**, dan **tiap plugin/widget menyumbang tool-nya**, diagregasi satu server. Sejalan visi "kapabilitas = plugin".
-
-## Arsitektur
+Laravel is MCP client and server: `AiChatService` injects its own `dlabs` server plus external endpoints into the daemon, which connects back through the claude CLI.
 
 ```
-browser → AiChatController → AiChatService::sendMessage
-   (kirim append_prompt + mcp_servers[dlabs + eksternal], simpan snapshot browser ke Cache)
-      → unix socket → aichatd (ClaudeSDKClient) → spawn claude CLI
-         claude CLI ──MCP over HTTP (bearer)──▶ http://127.0.0.1:5758/mcp/dlabs  (DlabsServer)
-                                                   tool eksekusi PHP plugin (READ sinkron / AKSI queued)
+browser → AiChatController → AiChatService::sendMessage → unix socket → aichatd → claude CLI
+   claude CLI ──MCP over HTTP (bearer)──▶ http://127.0.0.1:5758/mcp/dlabs (DlabsServer)
+                                            tools run plugin PHP (READ sync / ACTION queued)
 ```
 
-Laravel adalah **client sekaligus server** MCP: `AiChatService` (client) menyuntik server MCP-nya sendiri (`dlabs`) + endpoint MCP eksternal user ke daemon; daemon (lewat claude CLI) meng-connect balik ke endpoint `dlabs` itu.
+## Server
 
-## Server & endpoint
+- `laravel/mcp`; `routes/ai.php`: `Mcp::web('/mcp/dlabs', DlabsServer::class)->middleware('mcp.token')`.
+- `app/Mcp/Servers/DlabsServer.php`: pure aggregator; `boot()` fills tools from the registry per request (new plugin appears after `octane:reload`).
+- Auth: `app/Http/Middleware/VerifyMcpToken.php` (alias `mcp.token`): bearer `AICHAT_MCP_TOKEN` (`.env`; empty = skipped for dev). Read via `env()`, so it breaks under `config:cache`. URL+token reach the daemon via `config('services.aichatd.mcp_url'|'mcp_token')` → `AiChatService::buildMcpServers()`.
 
-- Paket: **`laravel/mcp`** (resmi Laravel 13). Route di `routes/ai.php`: `Mcp::web('/mcp/dlabs', DlabsServer::class)->middleware('mcp.token')`. Di-serve Octane FrankenPHP di `http://127.0.0.1:5758/mcp/dlabs`.
-- `app/Mcp/Servers/DlabsServer.php` — **agregator murni**, tanpa tool bawaan. `boot()` mengisi `$this->tools` dari registry, jadi daftar tool selalu segar per-request (plugin baru langsung ikut setelah `octane:reload`).
-- **Auth**: `app/Http/Middleware/VerifyMcpToken.php` (alias `mcp.token` di `bootstrap/app.php`) — bearer `AICHAT_MCP_TOKEN` (`.env`; kalau kosong, proteksi di-skip untuk dev). Single-user localhost, bukan multi-tenant. Laravel menyuntik URL+token ke `mcp_servers` lewat `config('services.aichatd.mcp_url'|'mcp_token')` → `AiChatService::buildMcpServers()`.
+## Contributing tools
 
-## Kontrak: plugin/widget menyumbang tool
-
-Titik agregasi = `app/Support/McpToolRegistry.php` (singleton, di-bind paling atas `AppServiceProvider::register()`). Paket mana pun mendaftarkan kelas tool-nya di `boot()`:
+`app/Support/McpToolRegistry.php` (singleton bound at the top of `AppServiceProvider::register()`). A package registers in `{Name}ServiceProvider::boot()`:
 
 ```php
-// di {Nama}ServiceProvider::boot()
-$this->app->make(McpToolRegistry::class)->register([
-    Mcp\Tools\FooTool::class,
-]);
+$this->app->make(McpToolRegistry::class)->register([Mcp\Tools\FooTool::class]);
 ```
 
-Registry tak hard-depend ke paket mana pun (pola sama dengan loop provider di `AppServiceProvider` & [`ProjectDomainResolver`](../10-structure.md)). Kalau paket dicopot → dir hilang → provider tak boot → tool tak ke-register.
-
-**Kelas tool** = `extends Laravel\Mcp\Server\Tool` (di `plugins/{Nama}/Mcp/Tools/` atau `widgets/{Nama}/Mcp/Tools/`):
+No dependency on any package; an uninstalled package registers nothing. A tool class `extends Laravel\Mcp\Server\Tool` in `plugins|widgets/{Name}/Mcp/Tools/`:
 
 ```php
 class FooTool extends Tool
 {
-    protected string $name = 'namespace.nama';         // mis. dwebenv.health_summary
-    protected string $description = '...';              // dibaca model untuk memutuskan panggil
-    public function schema(JsonSchema $schema): array { /* input, opsional */ }
-    public function handle(Request $request, ServiceApaPun $svc): Response
-    {
-        // service di-inject via container (Container::call)
-        return Response::json([...]);   // atau Response::text(...) / Response::error(...)
-    }
+    protected string $name = 'namespace.name';   // e.g. dwebenv.health_summary
+    protected string $description = '...';       // the model reads this
+    public function schema(JsonSchema $schema): array { /* optional */ }
+    public function handle(Request $request, SomeService $svc): Response  // container-injected
+    { return Response::json([...]); }            // or ::text / ::error
 }
 ```
 
-## Guardrail di level PLUGIN, bukan AI
+## Guardrails live in the tool
 
-Keamanan aksi (konfirmasi/scope/async) tanggung jawab **tiap tool**, bukan disaring server/AI. Tool READ boleh sinkron. **Aksi yang bisa hang/berat WAJIB di-queue**, bukan dieksekusi sinkron di tengah turn (turn menahan worker Octane; aksi lama bisa memicu saturasi). Pola acuan: tool aksi men-`dispatch` Job `ShouldQueue`, balikin `action_id` seketika, hasil ditulis ke `Cache`, di-poll tool `action_status` — contoh konkret di [`plugins/DWebEnv/README.md`](../../../plugins/DWebEnv/README.md) (`Jobs/ProcessActionJob.php` + `DWebEnvOperationJob`). Queue = `database`, worker launchd `com.dlabs.server-test-queue` (lihat [`../30-runtime-paths.md`](../30-runtime-paths.md)).
-
-## Dynamic load (plugin install/uninstall langsung kepakai)
-
-- **Sesi baru**: install/uninstall memicu `octane:reload` (langkah existing di `app/Support/PluginLifecycle.php::steps()`) → provider boot ulang → registry ter-refresh → tool baru langsung terekspos.
-- **Sesi live**: `PluginLifecycle::rebuild()` men-`dispatch(App\Events\PluginChanged)` di akhir sukses → listener `widgets/AiChat/Listeners/InvalidateSessionsOnPluginChange` memanggil aichatd `POST /v1/invalidate` → daemon men-disconnect client cached → turn berikut rebuild (pakai `resume`, transcript aman) → reconnect → daftar tool fresh. Event = core, listener = widget (jaga core 0-dependency ke widget).
-
-## Daftar tool aktif — derivasi runtime, bukan enumerasi docs
-
-Dokumen ini **tidak** mengenumerasi tool konkret (daftar tool = derivasi runtime dari paket
-terpasang; server `DlabsServer` membangunnya fresh tiap request dari `McpToolRegistry` — enumerasi
-manual = sumber drift). Untuk melihat tool yang disumbang satu paket:
-
-- **Per paket:** scan `plugins/{Nama}/Mcp/Tools/` atau `widgets/{Nama}/Mcp/Tools/`; ringkasannya di **README paket** masing-masing (mis. cakupan penuh DWebEnv + guardrail 3-tingkat konkret ada di [`plugins/DWebEnv/README.md`](../../../plugins/DWebEnv/README.md)).
-- **Tool CORE** (bukan milik paket) di `app/Mcp/Tools/` — mis. `desktop.*` (preferensi desktop kernel: `get_preferences` READ, `set_theme`/`set_background` AKSI-RINGAN sync ke `Setting`). Desktop = kernel, jadi tool-nya dimiliki CORE langsung (didaftarkan `AppServiceProvider::boot()`), bukan plugin/widget.
-
-> **Desktop background/tema** tinggal di `Setting` (sumber kebenaran) + endpoint `GET/PUT /api/desktop-preferences/{background,theme}` (exempt CSRF, pola sama `dock-order`) — bukan localStorage, yang tak terjangkau MCP karena server tak membacanya; `backgroundStore.js`/`themeStore.js` fetch saat load (localStorage jadi cache anti-flash) & PUT balik saat berubah. Efek `set_theme`/`set_background` baru terlihat setelah tab reload (tak ada push live).
-
-### Guardrail 3 tingkat (kontrak)
-
-Berlaku untuk semua paket yang menyumbang tool aksi (angka/daftar konkret per paket → README paketnya):
-
-- **READ** — sinkron langsung (list/status/info).
-- **AKSI-BERAT** — via **queue** (dispatch Job `ShouldQueue`, balikin `action_id` seketika, hasil ke `Cache`, dipoll tool `*.action_status`). Pola generik: satu Job untuk banyak operasi, dibedakan `operation` key + `params`, supaya semua mutasi lewat SATU titik yang gampang diaudit (contoh: `DWebEnv/Jobs/DWebEnvOperationJob`).
-- **AKSI-DESTRUKTIF** — **wajib field schema `confirm:true`**, digerbang di `handle()` SEBELUM dispatch (kalau bukan `true`, balikin error tanpa efek samping). Secret (mis. private key CA) **tak pernah** diekspos sebagai tool.
-
-> `get_desktop_context` (milik widget AiChat) membaca window (dibuka plugin ATAU widget) langsung dari `Setting` (`window_layout`, lihat `App\Support\WindowLayout`, ditulis `windowStore.js` via `PUT /api/window-layout`) — server-authoritative, tak bergantung pada snapshot yang menumpang pesan chat, jadi tool ini bisa dipanggil kapan saja tanpa aktivitas chat baru-baru ini. Posisi/ukuran/z-index tiap window ikut dibawa (bukan cuma title/app/minimized) — murni read-only, belum ada kemampuan memanipulasi window (move/resize/focus/close) dari AI.
->
-> **Layout grid widget (rail/overlay)** — sisi BACA-nya menyatu di `get_desktop_context` (key `widgets.grid` + `widgets.layout`, via `App\Support\WidgetLayout::resolveAll()`), bukan tool tersendiri, supaya tak ada dua tool "keadaan desktop" yang tumpang tindih secara konsep. Aksi TULIS (`widget.set_position`/`widget.set_size`, `app/Mcp/Tools/Widget{SetPosition,SetSize}Tool.php`) tetap CORE terpisah, konsisten dengan pola `desktop.set_theme`/`set_background` yang juga terpisah dari read-nya.
->
-> **3 diagram ASCII** (key `diagrams`, dibangun `GetDesktopContextTool::buildDiagrams()` + `DesktopAsciiRenderer`) — tiap satu jawab pertanyaan spasial yang beda, bukan cuma satu gabungan: `diagrams.windows` (cuma window/plugin terbuka, `DesktopAsciiRenderer::render()`), `diagrams.widgets` (cuma widget rail/overlay grid 24×14, `renderFull()` dgn window kosong), `diagrams.full` (gabungan keduanya di kanvas sama, `renderFull()` penuh). Di `full`, koordinat grid widget dikonversi ke ruang piksel viewport yang sama dgn window supaya bisa dibandingkan langsung, dan widget SELALU di layer bawah (zIndex sentinel di bawah window manapun) meniru window sebagai app aktif yang menutupi permukaan desktop di baliknya. `full` ditutup baris `[dock, belum dibuka: ...]` berisi slug plugin terpasang yang belum punya window terbuka — sekadar daftar teks, BUKAN kotak berposisi, karena MCP tak punya data posisi dock/taskbar nyata (jangan mengarang koordinatnya). Key manapun yang kosong (mis. tak ada window terbuka) tak dikirim sama sekali, bukan string kosong.
-
-## Peta file
-
-| File | Peran |
+| Tier | Rule |
 |---|---|
-| `routes/ai.php` | Registrasi endpoint MCP (`/mcp/dlabs`) |
-| `app/Mcp/Servers/DlabsServer.php` | Server agregator MCP |
-| `app/Support/McpToolRegistry.php` | Registry tool lintas paket |
-| `app/Support/McpToggleStore.php` | Store toggle on/off tool & server |
-| `app/Http/Middleware/VerifyMcpToken.php` | Auth bearer |
-| `app/Events/PluginChanged.php` | Sinyal install/uninstall (core) |
-| `plugins/{Nama}/Mcp/Tools/*` · `widgets/{Nama}/Mcp/Tools/*` | Tool yang disumbang tiap paket (+ Jobs/Concerns terkait) — didaftarkan lewat `{Nama}ServiceProvider::boot()`. Detail per paket di README-nya. |
-| `app/Mcp/Tools/Desktop*Tool.php` | Tool milik CORE langsung: preferensi desktop, grid widget, dan inventaris paket terpasang (`DesktopListPackagesTool`) |
-| `plugins/DSystem/README.md` | API manajemen MCP (`GET/PUT /api/plugins/dsystem/mcp`) & panel kontrol MCP dengan ekspor konfigurasi 1-klik untuk Claude Code / Cursor / Antigravity |
-| `app/Http/Controllers/Workspace/DesktopPreferencesController.php` | Endpoint GET/PUT background/tema (dipakai frontend, dibaca/ditulis juga oleh tool `desktop.*`) |
-| daemon `aichatd` (widget AiChat) | Meng-consume MCP server Laravel lewat endpoint invalidate-nya; **tak ada lagi** MCP in-process Python. Detail di README widget itu. |
+| READ | Synchronous. |
+| HEAVY ACTION | Anything that can hang or is heavy **must be queued**: dispatch a `ShouldQueue` Job, return `action_id`, write the result to `Cache`, poll via `*.action_status` (a synchronous action holds an Octane worker). One Job for many operations (`operation` + `params`) keeps mutations auditable (`DWebEnv/Jobs/DWebEnvOperationJob`, `ProcessActionJob`; [`plugins/DWebEnv/README.md`](../../../plugins/DWebEnv/README.md)). Queue `database`, launchd worker `com.dlabs.server-test-queue` ([runtime paths](../30-runtime-paths.md)). |
+| DESTRUCTIVE | Schema field `confirm:true` is **mandatory**, checked in `handle()` BEFORE dispatch (else error, no side effect). Secrets (e.g. CA private key) are never a tool. |
 
-## Integrasi Asisten AI Desktop Eksternal
+## Dynamic load
 
-Selain asisten internal (`aichatd`), server MCP DLabsOS dapat dihubungkan ke agent eksternal yang berjalan di mesin lokal:
+- New sessions: install/uninstall runs `octane:reload` (`app/Support/PluginLifecycle.php::steps()`).
+- Live sessions: `PluginLifecycle::rebuild()` dispatches `App\Events\PluginChanged` → `widgets/AiChat/Listeners/InvalidateSessionsOnPluginChange` → aichatd `POST /v1/invalidate` → next turn reconnects (via `resume`) with a fresh tool list. Event = core, listener = widget.
 
-1. **Claude Code CLI:**
-   ```bash
-   claude mcp add dlabs http://127.0.0.1:5758/mcp/dlabs --header "Authorization: Bearer <AICHAT_MCP_TOKEN>"
-   ```
-2. **Antigravity CLI / Cursor / Windsurf (`mcpServers` JSON):**
-   ```json
-   {
-     "mcpServers": {
-       "dlabs": {
-         "url": "http://127.0.0.1:5758/mcp/dlabs",
-         "headers": {
-           "Authorization": "Bearer <AICHAT_MCP_TOKEN>"
-         }
-       }
-     }
-   }
-   ```
-Snippet dan konfigurasi ini digenerate secara otomatis pada endpoint `GET /api/plugins/dsystem/mcp` dan dapat disalin langsung dari panel DSystem > MCP.
+## Active tools
 
-## Catatan & batas
+Not enumerated (derived per request from `McpToolRegistry`). Per package: scan `Mcp/Tools/` + package README. **Core tools** (`app/Mcp/Tools/`, registered in `AppServiceProvider::boot()`): `desktop.*` (`get_preferences` READ; `set_theme`/`set_background` light ACTION writing `Setting`), `widget.set_position`/`widget.set_size`, installed-package inventory (`DesktopListPackagesTool`).
 
-- **Worker Octane**: turn menahan 1 worker selama durasinya; tiap MCP tool-call minjam 1 worker lagi (nested, Laravel→aichatd→Laravel). FrankenPHP worker mode = pool **tetap** (tak ada autoscale) — di-set `--workers` di plist launchd (`com.dlabs.server-test.plist`), saat ini 8.
-- Kenapa `recall` tidak memakai FTS5, dan kapan itu perlu ditinjau ulang: README widget AiChat.
-- Token MCP eksternal user dibaca via `env()` → tak jalan kalau `config:cache`.
+Desktop background/theme live in `Setting` + `GET/PUT /api/desktop-preferences/{background,theme}` (CSRF-exempt), not localStorage (unreachable from MCP); changes show after a tab reload.
+
+### `get_desktop_context` (AiChat widget)
+
+- Windows from `Setting` `window_layout` (`App\Support\WindowLayout`, written by `windowStore.js`): server-authoritative, with position/size/z-index; read-only (AI cannot move/close windows).
+- Widget grid (`widgets.grid` + `widgets.layout`, `App\Support\WidgetLayout::resolveAll()`) is read here; writes stay in the core widget tools.
+- `diagrams` (`GetDesktopContextTool::buildDiagrams()` + `DesktopAsciiRenderer`): `windows` (`render()`), `widgets` (24×14 grid, `renderFull()`), `full` (both; widgets always on the bottom layer, grid coords converted to window pixel space), ending with a `[dock, not opened: ...]` text line of unopened plugin slugs (a list, never invented coordinates). Empty keys are omitted.
+
+## File map
+
+| File | Role |
+|---|---|
+| `routes/ai.php` | endpoint registration |
+| `app/Mcp/Servers/DlabsServer.php` | aggregator |
+| `app/Support/McpToolRegistry.php` | registry |
+| `app/Support/McpToggleStore.php` | on/off toggles for tools/servers |
+| `app/Http/Middleware/VerifyMcpToken.php` | bearer auth |
+| `app/Events/PluginChanged.php` | install/uninstall signal |
+| `app/Mcp/Tools/Desktop*Tool.php` | core tools |
+| `plugins/DSystem/README.md` | MCP management API (`GET/PUT /api/plugins/dsystem/mcp`), panel with config export |
+| `app/Http/Controllers/Workspace/DesktopPreferencesController.php` | background/theme endpoints |
+
+## External assistants
+
+```bash
+claude mcp add dlabs http://127.0.0.1:5758/mcp/dlabs --header "Authorization: Bearer <AICHAT_MCP_TOKEN>"
+```
+
+Cursor/Windsurf/Antigravity: `{ "mcpServers": { "dlabs": { "url": "http://127.0.0.1:5758/mcp/dlabs", "headers": { "Authorization": "Bearer <AICHAT_MCP_TOKEN>" } } } }`. Both are generated by `GET /api/plugins/dsystem/mcp`.
+
+## Limits
+
+- A turn holds 1 Octane worker and each MCP call borrows another (nested). FrankenPHP worker mode is a **fixed** pool: `--workers` in `com.dlabs.server-test.plist`, currently 8.
+- Message recall runs on standard indexed queries without SQLite FTS5 (see AiChat widget README).
+
+## Rejected alternatives
+
+- SQLite FTS5 for message recall.

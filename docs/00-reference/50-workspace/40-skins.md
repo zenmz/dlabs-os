@@ -1,29 +1,18 @@
-# Sistem Skin / Tema Runtime
+# Runtime Skins
 
-> Bagian dari [Workspace & Sistem Plugin](README.md). Berdiri di atas [Design System](30-design-system.md) (token `--dlabsos-*`).
+CSS-only theme packages overriding `--dlabsos-*` tokens at runtime, independent of light/dark mode. Tokens: [`30-design-system.md`](30-design-system.md).
 
-**Dua sumbu tampilan yang ORTOGONAL — jangan dicampur:**
+| Axis | Attribute | Values | Managed by |
+|---|---|---|---|
+| Mode | `body[data-theme]` | `light`/`dark`/`auto` | `themeStore.js` ([kernel](00-desktop-kernel.md#theme-darklightauto)) |
+| Skin | `body[data-skin]` | `default`/`{slug}` | `skinStore.js` |
 
-| Sumbu | Atribut | Nilai | Sifat | Dikelola |
-|---|---|---|---|---|
-| **Mode** (appearance) | `body[data-theme]` | `light` / `dark` / `auto` | terang vs gelap (sistem) | `themeStore.js` — lihat [Kernel §Theme](00-desktop-kernel.md) |
-| **Skin** (tema kustom) | `body[data-skin]` | `default` / `{slug}` | palet/identitas (override token) | `skinStore.js` (dok ini) |
+A skin is an override layer over any mode; `default` = none. It reaches all UI only if components use tokens, not hardcoded values.
 
-Skin **bukan** nilai keempat mode — dia lapisan override token di atas mode apa pun (best practice: GitHub Primer `data-color-mode` vs scheme; Radix `appearance` vs `accentColor`). `default` = tanpa skin (base + mode saja).
+- Accent overlay: override brand tokens only (`--dlabsos-blue*`/`--dlabsos-green*`); luminance stays from the mode. Full override: color + radius + font + shadow.
+- Do not override semantic tokens (`--dlabsos-danger`) away from reading as errors. `--dlabsos-radius-full` = circle; a skin may keep or zero it.
 
-## Apa itu "skin"
-
-Paket **CSS murni** yang me-override custom property `--dlabsos-*` di scope `body[data-skin='{slug}']`. Karena semua UI (kernel/plugin/widget) membaca token lewat `var(--dlabsos-*)`, satu blok override langsung menjangkau seluruh desktop — **selama komponen memakai token, bukan nilai hardcoded** (nilai hardcoded = "kebocoran token" yang tak ikut skin; lihat [Design System §Aturan](30-design-system.md)).
-
-Ragam jangkauan (bebas — skin boleh sentuh token apa pun):
-- **Accent overlay** — override token brand saja (`--dlabsos-blue*`/`--dlabsos-green*`); luminance (surface/text) tetap dari mode → otomatis punya wujud terang & gelap tanpa palet dobel.
-- **Override penuh** — sentuh warna + radius + font + shadow sekaligus (tema "berat"/brutalist).
-
-Catatan disiplin:
-- **Token semantik** (`--dlabsos-danger`) sebaiknya JANGAN di-override jadi tak-terbaca-sebagai-error.
-- **`--dlabsos-radius-full`** = perintah lingkaran (avatar/status dot/pil). Skin boleh membiarkannya (dot tetap bulat) ATAU menol-kannya (brutalist penuh) — keputusan per-skin.
-
-## Struktur paket
+## Package
 
 ```
 resources/themes/{slug}/
@@ -31,32 +20,24 @@ resources/themes/{slug}/
   theme.css       # body[data-skin='{slug}'] { --dlabsos-…: …; }
 ```
 
-`kind:"theme"` = diskriminator paket (biar tak dikira plugin). `swatch` = 1–3 warna preview untuk switcher.
+`swatch` = 1–3 preview colors.
 
-## Loading — RUNTIME inject (tanpa rebuild)
+## Loading (runtime, no rebuild)
 
-Beda dari plugin/widget yang 100% build-time (`import.meta.glob`, butuh `npm run build`): tema = CSS murni, tak perlu compile Svelte/Tailwind → di-**inject runtime** via `<link>`. Install & ganti tema **seketika**.
-
-- `skinStore.js` (`resources/js/kernel/desktop/`) — store `skin` + `setSkin()`. `applySkin()` set `body.dataset.skin` + swap `<link id="dlabsos-skin-css" href="/api/themes/{slug}/css">`; `default` = lepas atribut + href. localStorage = cache anti-flash; backend = sumber kebenaran. Reuse kelas `theme-transition` untuk animasi halus. Di-boot dari `Desktop.svelte` (`import './skinStore.js'`).
-- Karena `<link>` dimuat **setelah** `app.css` dan selektornya `body[data-skin]` (0,1,1) + **unlayered**, override token-nya menang atas definisi base/mode tanpa `!important`.
+`skinStore.js` (`resources/js/kernel/desktop/`): `skin` store + `setSkin()`; `applySkin()` sets `body.dataset.skin` and swaps `<link id="dlabsos-skin-css" href="/api/themes/{slug}/css">` (`default` removes both). localStorage = anti-flash cache; backend = truth. Booted from `Desktop.svelte`. The link loads after `app.css` and `body[data-skin]` is unlayered, so it wins without `!important`.
 
 ## Backend
 
-- `ThemeController` (`app/Http/Controllers/Workspace/`) — `index()` scan `resource_path('themes/*/manifest.json')` → daftar untuk switcher; `css($slug)` sajikan `theme.css` mentah (`text/css`, guard slug regex).
-- `DesktopPreferencesController::showSkin/updateSkin` — persist Setting `desktop_skin` (validasi: `default` atau dir `resources/themes/{slug}` ada — dinamis, bukan enum keras seperti `theme`).
-- Rute (`routes/desktop.php`, grup `api`): `GET /api/themes`, `GET /api/themes/{slug}/css`, `GET|PUT /api/desktop-preferences/skin`.
+- `ThemeController` (`app/Http/Controllers/Workspace/`): `index()` scans `resources/themes/*/manifest.json`; `css($slug)` serves `theme.css` (slug regex guard).
+- `DesktopPreferencesController::showSkin/updateSkin`: `Setting` `desktop_skin`; valid = `default` or an existing theme dir.
+- Routes (`routes/desktop.php`, `api`): `GET /api/themes`, `GET /api/themes/{slug}/css`, `GET|PUT /api/desktop-preferences/skin`.
 
-## Lifecycle paket (mirip plugin/widget, tanpa rebuild)
+## Lifecycle (`ThemePackager`, `app/Support/`)
 
-`ThemePackager` (`app/Support/`) + command:
-- `theme:pack {slug} {--output=}` — zip isi `resources/themes/{slug}/` (root zip = `manifest.json` + `theme.css`).
-- `theme:install {zip} {--force}` — extract ke `resources/themes/{slug}` (guard zip-slip + `kind:"theme"`). **Tanpa** rebuild.
-- `theme:uninstall {slug} {--force}` — hapus folder; kalau skin aktif = slug itu, balikkan `desktop_skin` ke `default`.
+| Command | Effect |
+|---|---|
+| `theme:pack {slug} {--output=}` | Zip the theme folder (root = `manifest.json` + `theme.css`). |
+| `theme:install {zip} {--force}` | Extract to `resources/themes/{slug}` (zip-slip guard, `kind:"theme"`); no rebuild. |
+| `theme:uninstall {slug} {--force}` | Delete folder; reset `desktop_skin` to `default` if active. |
 
-## Switcher
-
-DSystem → kategori **"Tampilan"** di panel pengaturannya: fetch `/api/themes`, render "Default" + tiap tema (swatch + indikator aktif `$skin`), klik → `setSkin(slug)`.
-
-## Katalog
-
-**Tak mengenumerasi skin konkret di sini** (aturan [00-naming-convention](../../00-naming-convention.md)) — katalog = filesystem `resources/themes/*/manifest.json` (dikonsumsi `GET /api/themes`) + README paket bila ada. Skin bawaan dilihat langsung di direktori.
+Switcher: DSystem settings, category "Appearance". Catalog = `resources/themes/*/manifest.json`; no concrete skins listed here.

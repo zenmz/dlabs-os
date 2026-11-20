@@ -1,14 +1,7 @@
 # Branding
 
-**DLabsOS** adalah nama brand produk aplikasi ini — dipakai di `APP_NAME`, judul workspace,
-`composer.json`, dan dokumentasi. Ia punya satu wajah: personal workspace desktop di rute `/`
-(Svelte island, lihat [`50-workspace/README.md`](50-workspace/README.md)).
+Naming rules: product brand vs local hostname. Read before renaming anything.
 
-`server.test` **bukan nama brand** — itu hostname/domain teknis lokal
-(`http://localhost:5758`, lihat [`00-architecture.md`](00-architecture.md) dan
-[`30-runtime-paths.md`](30-runtime-paths.md)), dipertahankan apa adanya karena sudah jadi
-konvensi dev environment mesin ini. Jangan disamakan atau diganti bersamaan dengan rebrand
-nama produk — keduanya scope yang berbeda.
-
-Logo (`resources/assets/logo-light.png` / `logo-dark.png`) adalah representasi visual brand
-dLabs, dipakai apa adanya untuk DLabsOS.
+- **DLabsOS** is the product brand: `APP_NAME`, workspace title, `composer.json`, docs. It has one face: the desktop personal workspace at `/` ([`50-workspace/README.md`](50-workspace/README.md)).
+- **`server.test`** is NOT a brand. It is the local technical hostname/domain (`http://localhost:5758`; see [`00-architecture.md`](00-architecture.md), [`30-runtime-paths.md`](30-runtime-paths.md)), kept because it is the dev-environment convention of this machine. Never rename it together with a product rebrand; they are separate scopes.
+- Logo: `resources/assets/logo-light.png` / `logo-dark.png` (the dLabs brand mark), used as-is for DLabsOS.

@@ -1,31 +1,24 @@
-# Arsitektur
+# Architecture
 
-Overview komponen + alur request. Untuk struktur folder rinci lihat [`10-structure.md`](10-structure.md), untuk schema DB lihat [`20-database.md`](20-database.md).
+Components, request flow, layering rules of the Laravel core. Layout: [`10-structure.md`](10-structure.md); schema: [`20-database.md`](20-database.md).
 
----
+## Components
 
-## Komponen
-
-| Komponen | Bentuk | Tugas |
+| Component | Form | Role |
 |---|---|---|
-| **Web app** | Laravel 13.8 (PHP 8.3+) | UI + API control plane, semua orkestrasi sistem |
-| **DB internal** | SQLite (`database/database.sqlite`) | State app: projects, processes, settings, subdomains |
-| **Frontend** | Svelte + Tailwind 4 + Vite (desktop `/`), island architecture | Personal workspace desktop di browser; plugin per-app (lihat [`50-workspace/README.md`](50-workspace/README.md)). Admin Blade+Alpine lama sudah dihapus. |
-| **Metrics daemon** | Go binary (source `widgets/Metrics/daemon/metrics/`, binary `storage/daemons/metrics/metricsd`), milik widget `metrics` | Sampling CPU/RAM/disk + SQLite ring buffer + SSE stream. Dijalankan `drunnerd` (bukan Supervisor, bukan launchd) |
-| **AI chat daemon** | Python persisten (FastAPI+uvicorn, source `widgets/AiChat/daemon/ai-chat/`), milik widget `ai-chat` | Sesi `ClaudeSDKClient` (Claude Agent SDK) per percakapan AI Chat — diakses lewat TCP loopback `127.0.0.1:3037` **dari Laravel saja** (sama seperti metricsd, tidak pernah langsung dari browser). Dijalankan `drunnerd` |
-| **Kernel P2P** | Rust binary `p2pd` (source `daemons/p2p/`, di atas iroh + iroh-gossip + Automerge), **milik core** (`manifest.json` `kind:"core"`, bukan milik widget/plugin) | Fabric komunikasi antar-node: empat pipa generik (mailbox 1:1, topic pubsub, doc CRDT, feed append-only) + direktori kontak. **Buta domain** — semantik DChat/DMarket/DWallet 100% di plugin. HTTP lokal `127.0.0.1:3040`, dijalankan `drunnerd` (lihat [`50-workspace/70-p2p/`](50-workspace/70-p2p/README.md)) |
-| **WebSocket broadcast** | Laravel Reverb (LaunchAgent terpisah) | Sinkron realtime antar tab (layout window, perubahan entitlement/order) — localhost saja |
-| **Reverse proxy** | Nginx (Homebrew) | Vhost per-project (bukan untuk app ini sendiri — lihat `server.test` di bawah) |
-| **Server.test sendiri** | **FrankenPHP** (Go + PHP embedded, worker mode via Laravel Octane) via launchd | Melayani app ini di `http://localhost:5758`; dikelola `deploy/service.sh` |
-| **Runner proses** | `drunnerd` (Go, source `daemons/drunner/`, `kind:"core"`) | Menjalankan & mengawasi SEMUA daemon paket, ditemukan sendiri dari manifest. HTTP + SSE `127.0.0.1:3034`. Satu-satunya di lapisan ini yang dijalankan launchd langsung. Lihat [`35-process-runner.md`](35-process-runner.md) |
-| **Process supervisor** | Supervisor (Homebrew) | **Di mesin host ini**: hanya process per-project DWebEnv; daemon DLabsOS dijalankan `drunnerd`. **Di image Docker uji** ceritanya berbeda: `DaemonManager` hardcoded ke `launchctl`, jadi daemon di sana dijalankan Supervisor (`.deploy/docker/supervisord.conf`) |
-| **Database servers** | MariaDB + PostgreSQL (Homebrew) | DB per-project |
-| **Cache** | Redis (Homebrew) | Per-project, opsional, prefix-isolated |
-| **PHP-FPM** | Multi versi 7.4–8.5 (Homebrew) | 1 instance per versi, port berbeda |
+| Web app | Laravel 13.8 (PHP 8.3+) | Control plane: UI + API, all system orchestration |
+| Internal DB | SQLite (`database/database.sqlite`) | App state |
+| Frontend | Svelte + Tailwind 4 + Vite, island architecture, desktop at `/` | Personal workspace; per-app plugins ([`50-workspace/README.md`](50-workspace/README.md)) |
+| `metricsd` | Go (`widgets/Metrics/daemon/metrics/`), widget `metrics` | CPU/RAM/disk sampling, SQLite ring buffer, SSE |
+| `aichatd` | Python FastAPI (`widgets/AiChat/daemon/ai-chat/`), widget `ai-chat` | One `ClaudeSDKClient` session per AI Chat conversation; Laravel only |
+| `p2pd` | Rust (`daemons/p2p/`; iroh + iroh-gossip + Automerge), **core-owned** (`kind:"core"`) | Node-to-node fabric: 1:1 mailbox, pubsub topic, CRDT doc, append-only feed + contact directory. **Domain-blind.** HTTP `127.0.0.1:3040` ([`50-workspace/70-p2p/`](50-workspace/70-p2p/README.md)) |
+| Reverb | Laravel Reverb (own LaunchAgent) | Realtime tab sync (layout, entitlement/order changes); localhost |
+| `drunnerd` | Go (`daemons/drunner/`, `kind:"core"`) | Runs all package daemons from manifests; `127.0.0.1:3034`; the only thing launchd runs at this layer ([`35-process-runner.md`](35-process-runner.md)) |
+| App server | FrankenPHP (Go + embedded PHP), Octane worker mode, launchd | `http://localhost:5758`; `deploy/service.sh` |
+| Nginx, MariaDB, PostgreSQL, Redis, PHP-FPM 7.4–8.5 | Homebrew | Managed targets for projects, not dependencies of this app |
+| Supervisor | Homebrew | Host: only DWebEnv per-project processes. In the Docker test image it runs the daemons ([`70-docker-test-harness.md`](70-docker-test-harness.md)) |
 
----
-
-## Flow Request
+## Request flow
 
 ```mermaid
 flowchart LR
@@ -40,99 +33,127 @@ flowchart LR
     MD -->|sample| SYS[CPU/RAM/disk]
     MD -->|persist| MDB[(metricsd SQLite)]
     L -->|HTTP probe| MD
-    L -->|Unix socket| AICHATD[aichatd]
+    L -->|Unix socket / loopback TCP| AICHATD[aichatd]
     AICHATD -->|ClaudeSDKClient| CLAUDE[claude CLI]
-    U -.->|ctx.p2p, SSE| P2PD[p2pd kernel P2P]
+    U -.->|ctx.p2p, SSE| P2PD[p2pd]
     L -->|P2pService, HTTP| P2PD
-    P2PD <-->|iroh QUIC| PEER[Node DLabsOS lain]
+    P2PD <-->|iroh QUIC| PEER[Other DLabsOS node]
 
     U2[Browser] -->|http://{project}.test| N[Nginx]
     N -->|fastcgi| F[PHP-FPM]
-    F --> PJ[App project lain]
+    F --> PJ[Other project app]
 ```
 
-Inti: **Laravel = control plane**. Semua aksi (provision project, reload nginx, manage process) lewat shell call ke tool Homebrew, plus tulis file config ke lokasi standar. Daemon custom hidup di dalam paket pemiliknya (`{paket}/daemon/{slugDaemon}/`) atau — untuk daemon core tanpa pemilik — di `daemons/{slug}/`, dan dijalankan `drunnerd` (bukan Supervisor), dengan **tiga pola akses berbeda** yang sengaja tidak diseragamkan:
+Laravel is the control plane: every action is a shell call to a Homebrew tool plus a config file written to a standard location.
 
-| Pola | Contoh | Kenapa begitu |
+## Daemon access patterns
+
+Daemons live in their package (`{package}/daemon/{slug}/`) or, if core-owned, `daemons/{slug}/`, and run under `drunnerd`. Access patterns differ by security profile; do not unify them.
+
+| Pattern | Example | Why |
 |---|---|---|
-| Browser ↔ daemon langsung | `metricsd` (SSE) | Stream frekuensi tinggi; melewati Laravel cuma menambah hop |
-| Laravel ↔ daemon (Unix socket) | `aichatd` | Butuh kredensial & orkestrasi sesi — jangan pernah diekspos ke browser |
-| Keduanya, via SDK | `p2pd` | Kernel P2P: frontend pakai `ctx.p2p`, backend pakai `P2pService` — dua konsumen sah atas fabric yang sama |
+| Browser ↔ daemon direct | `metricsd` (SSE) | High-frequency stream; Laravel adds a hop |
+| Laravel ↔ daemon only | `aichatd` | Holds credentials/session orchestration; never exposed to the browser |
+| Both, via SDK | `p2pd` | Frontend `ctx.p2p`, backend `P2pService` |
 
-Daftar daemon terpasang = scan blok `"daemon"` di `widgets/*/manifest.json`, `plugins/*/manifest.json`, **dan** `daemons/*/manifest.json` (daemon core tanpa paket pemilik) — docs tak mengenumerasinya. App ini sendiri (`server.test`) tidak lagi lewat nginx — nginx yang dikelola tetap dipakai untuk vhost project lain.
+The installed daemon list is a scan of `"daemon"` blocks in `widgets/*`, `plugins/*`, `daemons/*` manifests; docs don't enumerate it.
 
-**Prinsip: control-plane tidak boleh bergantung pada service yang ia kelola.** App ini mengelola Redis/MariaDB/PostgreSQL/PHP-FPM/Nginx, jadi runtime-nya sendiri sengaja tidak memakai satu pun dari mereka — kalau tidak, mematikan Redis lewat dashboard bisa menumbangkan dashboard-nya sendiri. Karena itu: **web serving** lewat **FrankenPHP** (Go + interpreter PHP embedded, worker mode via Laravel Octane — bukan Nginx/PHP-FPM eksternal; **core tetap Laravel**, nol rewrite), **DB** SQLite (bukan MariaDB/PostgreSQL), **session + cache** driver `file`, **queue** driver `database` (SQLite). Driver-driver ini di-hardcode di `.env` produksi; jangan kembalikan ke `redis`. Fitur Redis browser di dashboard tetap connect ke Redis yang dikelola — itu target yang dikelola, bukan dependency internal, jadi beda urusan.
+## Control plane does not depend on what it manages
 
-**Web serving = FrankenPHP.** Satu binary Go (`./frankenphp`, PHP 8.5 ZTS + Caddy, di-unduh `php artisan octane:install --server=frankenphp`, **gitignored** — bukan source, re-download saat setup ulang). launchd menjalankan `php artisan octane:start --server=frankenphp --port=5758 --admin-port=2019 --workers=4 --max-requests=500`. Worker mode = Laravel boot sekali & tahan di memori (respons warm ~2.5ms, bukan cold-boot per request seperti `artisan serve`). Aman karena codebase worker-safe: nol singleton/scoped/static-mutable/SSE-Laravel. metricsd **tidak** diserap — tetap daemon independen dengan siklus hidup terpisah.
+The app manages Redis/MariaDB/PostgreSQL/PHP-FPM/Nginx, so its own runtime uses none of them (a panel that dies with the service it must repair is useless). Hardcoded in the production `.env`, never switch to `redis`:
 
-**Alamat listen dikunci lewat Caddyfile sendiri, bukan `--host`.** `octane:start --host=127.0.0.1` **tidak berpengaruh** untuk server frankenphp: Octane menyusun alamat site-nya sendiri sebagai `"http://:$port"` tanpa host (`StartFrankenPhpCommand::handle()`), sehingga Caddy bind ke SEMUA interface — workspace ini (terminal PTY, file explorer, aksi git) sebenarnya terbuka di LAN, dan yang menahannya cuma Application Firewall macOS. Karena itu plist memakai `--caddyfile=deploy/caddy/Caddyfile`, salinan stub Octane + directive `bind {$OCTANE_BIND_HOST:127.0.0.1}`. `bind` mengubah alamat listener tanpa menyentuh host matching, jadi `http://server.test:5758` tetap dilayani (beda dari mengganti site address jadi `http://127.0.0.1:5758`, yang justru menolak Host `server.test`). Untuk uji lintas-mesin: set `OCTANE_BIND_HOST=0.0.0.0` di blok `EnvironmentVariables` plist lalu `deploy/service.sh restart`, dan kembalikan sesudahnya. Karena Caddyfile-nya salinan, rekonsiliasi isinya tiap `laravel/octane` di-upgrade.
-
----
-
-## Layer di dalam Laravel
-
-**Business logic web-env hidup di plugin DWebEnv**, bukan di inti:
-
-```
-routes/web.php → routes/desktop.php   ── inti cuma shell desktop + API plugin/AI/unsplash
-routes plugin (plugins/*/routes.php, via {Nama}ServiceProvider)
-   ↓
-Controllers plugin (plugins/DWebEnv/Http/Controllers/) ── tipis: validate → delegate → respond
-   ↓
-Services plugin (plugins/DWebEnv/Services/)  ── business logic + shell call (Nginx/Supervisor/
-                                                     Health/Php/Hosts/Mkcert/EnvGlobal/Project/Redis)
-   ↓
-Models (app/Models/ inti + plugins/DWebEnv/Models/) + SQLite  ── state
-```
-
-- **Inti (`app/`) 0-dependency ke plugin & widget** — `app/Services/` inti tinggal yang genuinely shared:
-  `DatabaseService` (dipakai DTabula juga), `AiConfigService` (dipakai widget AiChat), `LockService`,
-  `AiOneShotService`, `P2pService`/`P2pAgentService` (klien HTTP ke `p2pd`), dan trait
-  `Concerns/MemoizedCache`.
-  Konsep domain project di-abstraksi lewat interface `App\Contracts\ProjectDomainResolver`
-  (default null di inti, diimplementasi DWebEnv); daftar plugin/widget terpasang lewat
-  `App\Contracts\InstalledSurfaces` (dipakai gerbang lisensi tanpa `app/Licensing` menyentuh `App\Plugins\*`).
-- **Yang tetap di inti cuma yang dibutuhkan SETIAP node** (ADR-016): `app/Licensing/`
-  (gerbang lisensi & entitlement — [`60-licensing/`](60-licensing/README.md)), `app/KeyVault/`
-  (kustodi kunci penandatangan, dipakai pembeli & DWallet), `app/Commerce/` (substrat order
-  yang dipakai kedua vertikal), `app/Mcp/` (Laravel sebagai MCP server —
-  [`50-workspace/50-mcp-tools.md`](50-workspace/50-mcp-tools.md)).
-  Domainnya sendiri tinggal di paketnya: apa yang dijual & byte rilisnya di `plugins/DMarket/`,
-  barang fisik di `plugins/DMarketGoods/`, ledger logam di `plugins/DWallet/`, dan seluruh
-  perkakas penandatangan di paket headless `DMarketIssuance`/`DWalletIssuance` yang **tak
-  pernah ikut terkirim** ke mesin yang bukan penerbit.
-  Saat inti perlu mengabari paket, ia **memancarkan event** (`CertRevoked`,
-  `AuthorityEventStored`) atau membaca **registry** (`McpToolRegistry`, `PinnedBlobRegistry`) —
-  tak pernah memanggil kelas paket langsung.
-  Fitur desktop konkret (metrics, greeting, ai-chat) = **paket widget** (`widgets/*` backend opsional
-  + `widgets/{Nama}/frontend/*`), inti 0-dependency balik — lihat [`50-workspace/20-widgets.md`](50-workspace/20-widgets.md).
-- **Controller wajib tipis**. Kalau ada `exec`, `shell_exec`, atau parsing file di controller, itu smell — pindahkan ke service.
-- **Service** = unit testable, di-DI ke controller via constructor. Shell call mahal (mis. `brew services list`) di-cache via trait `app/Services/Concerns/MemoizedCache.php`.
-- **Aksi tulis ke sistem sensitif** (Nginx reload, edit /etc/hosts) lewat `sudo -n` ke perintah yang sudah di-whitelist di `/etc/sudoers.d/server-manager`.
-
----
-
-## Boundary: In-Repo vs Runtime
-
-| Berada di repo | Berada di host runtime |
+| Concern | Choice |
 |---|---|
-| Kode Laravel (`app/`, `routes/`, `resources/`) | Vhost Nginx untuk project lain (`/opt/homebrew/etc/nginx/servers/`) — `server.test` sendiri sudah tidak pakai nginx |
-| Template launchd app (`deploy/launchd/com.dlabs.server-test*.plist`) | Working copy launchd app (`~/Library/LaunchAgents/com.dlabs.server-test*.plist`) |
-| Source daemon (`{paket}/daemon/{slugDaemon}/`, atau `daemons/{slug}/` untuk core — Go, Python, Rust) | Artefak build+runtime daemon (`storage/daemons/{slugDaemon}/`: binary / `.venv` / socket / sqlite / identitas & store P2P, gitignored) |
-| Storage conf native per-project (`storage/supervisor/conf.d/*.conf`) | Proses Supervisor native jalan (dikelola via `supervisorctl`) |
-| Migration (`database/migrations/`) | Entry `/etc/hosts` per-project |
-| Blok `"daemon"` di manifest paket pemilik (widget/plugin) **atau** `daemons/{slug}/manifest.json` (daemon core) | Unit `drunnerd` — ditemukan dari pemindaian manifest, tanpa artefak perantara + Sudoers (`/etc/sudoers.d/server-manager`) |
-| Storage vhost project (`storage/nginx/{domain}.{conf,json}`) | DB MariaDB/PostgreSQL per-project |
-| Deploy template (`deploy/nginx-metrics.conf`) | Redis instance + PHP-FPM master per versi |
-| SQLite app (`database/database.sqlite`) | SQLite metricsd (`storage/daemons/metrics/metrics.sqlite`) |
-| `widgets/AiChat/daemon/ai-chat/.env` (`CLAUDE_CODE_OAUTH_TOKEN` opsional — fallback macOS Keychain, gitignored) | TCP loopback `127.0.0.1:3037` (`config('services.aichatd.port')`) |
+| Web serving | FrankenPHP via Octane (core stays Laravel) |
+| DB | SQLite (not MariaDB) |
+| Session + cache | `file` (not Redis) |
+| Queue | `database` (SQLite) |
 
-Lihat [`30-runtime-paths.md`](30-runtime-paths.md) untuk inventaris lengkap.
+The Redis browser feature connects to the managed Redis, a target not a dependency.
 
----
+### Web serving: FrankenPHP
 
-## Catatan Asumsi
+Single Go binary `./frankenphp` (PHP 8.5 ZTS + Caddy), downloaded by `php artisan octane:install --server=frankenphp`, **gitignored**. launchd runs `php artisan octane:start --server=frankenphp --host=127.0.0.1 --port=5758 --admin-port=2019 --caddyfile=… --workers=8 --max-requests=500` (`deploy/launchd/com.dlabs.server-test.plist`). Worker mode boots Laravel once (~2.5 ms warm), so code must stay worker-safe: no singleton/scoped/static-mutable state, no Laravel SSE. `metricsd` stays independent.
 
-- **Single user, localhost, macOS** — tidak ada auth, tidak ada RBAC. Tabel `users` ada (default Laravel) tapi tidak dipakai untuk login.
-- **Homebrew di Apple Silicon path** (`/opt/homebrew/`). Kalau di Intel Mac (`/usr/local/`) butuh adaptasi path.
-- **Sudoers pre-configured** oleh `install.sh`. Tanpa itu, aksi tulis ke `/etc/hosts` & Nginx reload akan minta password.
+### Listen address: our own Caddyfile, not `--host`
+
+`octane:start --host=127.0.0.1` has **no effect** for frankenphp: Octane builds the site address as `"http://:$port"` (`StartFrankenPhpCommand::handle()`), so Caddy binds ALL interfaces, exposing the workspace (PTY terminal, file explorer, git actions) to the LAN. The plist passes `--caddyfile=deploy/caddy/Caddyfile`, an Octane stub copy plus `bind {$OCTANE_BIND_HOST:127.0.0.1}`; `bind` leaves host matching alone, so `http://server.test:5758` still works (changing the site address to `http://127.0.0.1:5758` would reject Host `server.test`).
+
+- Cross-machine test: `OCTANE_BIND_HOST=0.0.0.0` in the plist `EnvironmentVariables`, `deploy/service.sh restart`, revert after.
+- The Caddyfile is a copy: reconcile it on every `laravel/octane` upgrade.
+
+## Layers inside Laravel
+
+Web-env logic lives in plugin DWebEnv, not core.
+
+```
+routes/web.php → routes/desktop.php   core: desktop shell + plugin/AI/unsplash API only
+plugin routes (plugins/*/routes.php, via {Nama}ServiceProvider)
+   ↓
+plugin Controllers (plugins/DWebEnv/Http/Controllers/)   thin: validate → delegate → respond
+   ↓
+plugin Services (plugins/DWebEnv/Services/)   business logic + shell calls
+   ↓
+Models (app/Models/ + plugins/DWebEnv/Models/) + SQLite
+```
+
+### Core has zero dependency on plugins and widgets
+
+No `use App\Plugins\*` in `app/`; packages must be removable without opening the core. Cross-boundary needs use:
+
+| Mechanism | Members |
+|---|---|
+| Interfaces (`App\Contracts\`) | `ProjectDomainResolver` (null by default, DWebEnv implements), `InstalledSurfaces`, `PayloadVault`, `CodeWorkbench`, `ProjectTracker` |
+| Events | `CertRevoked`, `AuthorityEventStored` |
+| Registries | `McpToolRegistry`, `PinnedBlobRegistry`, `CodeRootRegistry` |
+
+Plugin domain logic never lives in `app/Services/`. What stays there: `DatabaseService` (also DTabula), `AiConfigService` (AiChat), `LockService`, `AiOneShotService`, `P2pService`/`P2pAgentService`, trait `Concerns/MemoizedCache`.
+
+### What stays in core
+
+Only what EVERY node needs; the only marker of a built-in package is `"protected": true`.
+
+| Subsystem | Purpose |
+|---|---|
+| `app/Licensing/` | License gate and entitlements ([`60-licensing/`](60-licensing/README.md)) |
+| `app/KeyVault/` | Signing-key custody (buyers, DWallet) |
+| `app/Commerce/` | Order substrate shared by both verticals |
+| `app/Mcp/` | Laravel as MCP server ([`50-workspace/50-mcp-tools.md`](50-workspace/50-mcp-tools.md)) |
+
+Domain verticals are standalone packages: `plugins/DMarket/` (what is sold, release bytes), `plugins/DMarketGoods/` (physical goods), `plugins/DWallet/` (metal ledger), and headless `DMarketIssuance`/`DWalletIssuance` (all signing tooling), which **never ship** to non-issuer machines. To notify a package, core emits an event or reads a registry; it never calls a package class. Concrete desktop features (metrics, greeting, ai-chat) are widget packages ([`50-workspace/20-widgets.md`](50-workspace/20-widgets.md)).
+
+### Code workbench and project tracker
+
+- Code tooling takes tasks from other packages via core contract `App\Contracts\CodeWorkbench`; allowed repos are registered in `App\Support\CodeRootRegistry`; `projects` rows are created lazily. This avoids plugin-to-plugin dependencies.
+- Tasks sync both ways between code tool and tracker via `CodeWorkbench` and `ProjectTracker`.
+- `ProjectTracker::plantWork` plants modules/tasks with deterministic ULIDs, idempotent per `origin_ref`.
+
+### Rules
+
+- Controllers stay thin; `exec`, `shell_exec`, or file parsing there is a smell, move it to a service.
+- Services are DI'd via constructor; expensive shell calls are cached with `app/Services/Concerns/MemoizedCache.php`.
+- Sensitive writes (Nginx reload, `/etc/hosts`) use `sudo -n` on commands whitelisted in `/etc/sudoers.d/server-manager`.
+- `nikic/php-parser` is a runtime dependency in the core `composer.json` (static AST analysis without executing foreign code).
+- All API routes outside the `web` group go through one middleware, `App\Http\Middleware\VerifyBrowserOrigin` (alias `browser.origin`), against cross-site requests with no session or form token.
+
+## In repo vs on the host
+
+| In repo | On the host |
+|---|---|
+| Laravel code, `deploy/launchd/com.dlabs.server-test*.plist` templates | Working copies in `~/Library/LaunchAgents/` |
+| Daemon source (`{package}/daemon/{slug}/`, `daemons/{slug}/`) | Artifacts `storage/daemons/{slug}/` (binary/`.venv`/socket/sqlite/P2P stores; gitignored) |
+| `storage/supervisor/conf.d/*.conf`, `storage/nginx/{domain}.{conf,json}` | Running Supervisor processes, Nginx vhosts (`/opt/homebrew/etc/nginx/servers/`), `/etc/hosts` entries, project DBs, Redis, PHP-FPM |
+| `"daemon"` block in manifests (package or `daemons/{slug}/`) | `drunnerd` units (from manifest scan), sudoers |
+| `database/database.sqlite`, `widgets/AiChat/daemon/ai-chat/.env` (optional `CLAUDE_CODE_OAUTH_TOKEN`; fallback is Keychain) | metricsd SQLite, `aichatd` socket/TCP |
+
+Full inventory: [`30-runtime-paths.md`](30-runtime-paths.md).
+
+## Assumptions
+
+- Single user, localhost, macOS (Linux and Windows via native bundle). No auth/RBAC/multi-tenancy; `users` exists but gates nothing.
+- Homebrew at `/opt/homebrew/` (Intel needs adaptation). Sudoers is set up by `install.sh`.
+- Direction: a native OS desktop UI. The Svelte web UI defines the UX contract, event architecture, and kernel API; invest in platform architecture, not browser-specific tricks.
+
+## Rejected alternatives
+
+- Redis or MariaDB for the control plane's cache/session/queue/DB: the panel would die with the service it repairs.

@@ -1,22 +1,26 @@
 ---
 name: qa-verification-engineer
-description: Menjalankan dan menguji perubahan UI/plugin di DLabsOS secara nyata di browser (dev server + Playwright/browser automation) sebelum melaporkan pekerjaan selesai — mencakup start dev server, buka halaman, klik/drag/interaksi, screenshot, cek console error, dan bersih-bersih setelahnya. WAJIB dipakai setiap kali ada perubahan visual, komponen Svelte baru, plugin workspace baru, atau perilaku interaktif (drag, resize, minimize, form submit) — jangan menyimpulkan "sudah berfungsi" hanya dari membaca kode, karena efek CSS (blur/transparansi/layout) dan interaksi (drag, event bubbling) sering kelihatan benar di kode tapi salah saat benar-benar dijalankan.
+description: Run and test DLabsOS UI/plugin changes for real in the browser (dev server + browser automation) before reporting work done: start the dev server, open the page, click/drag/interact, screenshot, check console errors, clean up. REQUIRED after visual changes, new Svelte components, new workspace plugins, or interactive behavior (drag, resize, minimize, form submit); never conclude "it works" from reading code, because CSS effects (blur/transparency/layout) and interactions (drag, event bubbling) often look right in code but are wrong when run.
 ---
 
-# QA / Verification Engineer — DLabsOS
+# QA / Verification Engineer: DLabsOS
 
-Prinsip inti: **kode yang terlihat benar belum tentu berperilaku benar setelah dirender di browser.** Skill ini adalah checklist konkret untuk memverifikasi perubahan UI/plugin di project ini secara nyata, bukan sekadar membaca ulang diff.
+Code that looks right may not behave right once rendered. This is the concrete checklist for verifying UI/plugin changes for real rather than rereading the diff.
 
-## Kapan skill ini wajib dipakai
+## Scope of browser verification
 
-- Habis mengubah styling (Blade+Tailwind atau Svelte) — terutama efek `backdrop-filter`/transparansi yang sensitif terhadap layer di belakangnya.
-- Habis membuat/mengubah plugin workspace baru.
-- Habis mengubah logic interaktif: drag, resize, minimize/restore, klik tombol dengan state, form submit.
-- User minta "cek", "verifikasi", "pastikan jalan", "coba dulu" — atau kamu baru saja mengklaim sesuatu "sudah berfungsi" tapi belum pernah benar-benar dijalankan.
+Verify **function**: navigation, store state, form submission, data consistency, console errors. **Do not judge visual feel** (composition, spacing, color, animation timing): the user does. Never time performance with browser automation: automation tabs report `hidden`, `requestAnimationFrame` does not fire, and `setTimeout` is clamped to 1 s. Close every tab you opened.
 
-## Langkah baku
+## When required
 
-### 1. Nyalakan dev server (background, jangan blocking)
+- After changing styling, especially `backdrop-filter`/transparency effects that depend on the layer behind them.
+- After creating or changing a workspace plugin or widget.
+- After changing interactive logic: drag, resize, minimize/restore, stateful buttons, form submit.
+- When the user asks to "check", "verify", "make sure it runs", "try it first", or you just claimed something works without running it.
+
+## Standard steps
+
+### 1. Start the dev server (background, non-blocking)
 
 ```bash
 (php artisan serve --port=8123 > /tmp/artisan-serve.log 2>&1 &) && \
@@ -24,33 +28,33 @@ Prinsip inti: **kode yang terlihat benar belum tentu berperilaku benar setelah d
 sleep 3 && curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8123/
 ```
 
-Cek `/tmp/vite-dev.log` kalau ada warning/error compile (mis. Svelte a11y warning itu tidak fatal, tapi error compile beneran akan bikin halaman blank).
+Check `/tmp/vite-dev.log` for compile warnings/errors (Svelte a11y warnings are not fatal; real compile errors blank the page). Do NOT build into `public/build` just to check compilation: a build goes live immediately (use `--outDir` to a temp dir, or skip).
 
-### 2. Load tool browser automation
+### 2. Load browser automation tools
 
-Kalau tool `mcp__claude-in-chrome__*` atau `mcp__plugin_playwright_playwright__*` belum ter-load, pakai `ToolSearch` dulu (`select:nama_tool1,nama_tool2,...` dalam SATU panggilan, jangan satu-satu). Kalau `claude-in-chrome` gagal connect ("extension not connected"), langsung fallback ke Playwright — jangan buang waktu retry berkali-kali.
+If `mcp__claude-in-chrome__*` or `mcp__plugin_playwright_playwright__*` tools are not loaded, call `ToolSearch` once (`select:tool1,tool2,...`, all in ONE call). If `claude-in-chrome` fails to connect ("extension not connected"), fall back to Playwright immediately; do not retry repeatedly.
 
-### 3. Navigate → interaksi → screenshot
+### 3. Navigate, interact, screenshot
 
-- `browser_navigate` ke route yang relevan (`http://127.0.0.1:8123/workspace` untuk shell/plugin, atau route admin lain).
-- Untuk klik elemen: `browser_click` butuh `target` berupa **CSS selector** (mis. `button.workspace-dock-icon:has-text("🗄️")`), BUKAN format `ref=xxx` dari accessibility snapshot — itu bukan selector engine yang valid di tool ini.
-- Untuk drag/resize yang butuh event pointer beruntun (mousedown→mousemove→mouseup), `browser_click` biasa tidak cukup — pakai `browser_evaluate` untuk dispatch `PointerEvent` (`pointerdown`, `pointermove`, `pointerup`) langsung ke elemen, baca posisi akhir dari `getBoundingClientRect()`/`getAttribute('style')` untuk verifikasi.
-- Ambil screenshot dengan `browser_take_screenshot` (`filename` relatif, tersimpan di `.playwright-mcp/` atau root repo tergantung tool) lalu **Read** file gambarnya untuk benar-benar melihat hasilnya — jangan asumsikan dari kode.
-- Cek `browser_console_messages` (level `error`) setelah setiap interaksi penting — error JS sering tidak kelihatan dari screenshot tapi menandakan komponen gagal mount/render.
+- `browser_navigate` to `http://127.0.0.1:8123/` (the workspace); open the plugin from the dock.
+- `browser_click` needs a **CSS selector** as `target` (e.g. `button.workspace-dock-icon:has-text("...")`), NOT an `ref=xxx` from the accessibility snapshot.
+- Drag/resize needs sequential pointer events (mousedown -> mousemove -> mouseup); a plain click is not enough. Use `browser_evaluate` to dispatch `PointerEvent` (`pointerdown`, `pointermove`, `pointerup`) on the element and read the final position from `getBoundingClientRect()`/`getAttribute('style')`.
+- Take a screenshot with `browser_take_screenshot`, then **Read** the image to actually look at it; do not assume from code.
+- Check `browser_console_messages` (level `error`) after every important interaction: JS errors that a screenshot hides often mean a component failed to mount/render.
 
-### 4. Kalau hasil terlihat aneh — jangan buru-buru simpulkan bug
+### 4. If the result looks odd, do not rush to call it a bug
 
-Reload halaman dulu (state lama di `localStorage`/dari test sebelumnya bisa bikin hasil membingungkan — pernah kejadian window "hilang" padahal itu cuma window lama yang ke-drag keluar viewport dari test sebelumnya). Isolasi ulang dengan langkah bersih: navigate fresh → satu aksi → screenshot → baru simpulkan.
+Reload first: old state in `localStorage` or from a previous test can confuse results (a window once "vanished" because an old window had been dragged outside the viewport). Re-isolate: fresh navigate -> one action -> screenshot -> then conclude. Layout bugs that appear on size change are not proven by one static measurement; resize and re-measure.
 
-### 5. Bersih-bersih sebelum selesai
+### 5. Clean up before finishing
 
 ```bash
 rm -f *.png && rm -rf .playwright-mcp
 pkill -f "vite" 2>/dev/null; pkill -f "artisan serve" 2>/dev/null
 ```
 
-Jangan biarkan file screenshot sementara ke-commit atau dev server tetap jalan di background setelah verifikasi selesai.
+Do not leave temporary screenshots to be committed or dev servers running in the background.
 
-## Ringkas hasil ke user, bukan proses mentahnya
+## Report the result, not the raw process
 
-User tidak perlu melihat tiap tool call — laporkan dalam 1-2 kalimat apa yang diverifikasi dan hasilnya (mis. "resize berhasil dari 420×280 ke 520×340, drag berpindah sesuai delta, tombol close membersihkan instance plugin dengan benar"), bukan transkrip semua langkah di atas.
+Report in 1-2 sentences what was verified and the outcome (e.g. "resize works from 420x280 to 520x340, drag moves by the delta, the close button cleans up the plugin instance"), not a transcript of every step.
