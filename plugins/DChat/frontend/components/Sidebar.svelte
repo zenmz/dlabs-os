@@ -19,13 +19,15 @@
         if (st === 'auto_idle') return 'idle';
         return 'off';
     }
-    $: NODE_TITLE = {
-        no_key: $t('ui.side.noKey'),
-        auto_live: $t('ui.side.autoLive'),
-        connected: $t('ui.side.connected'),
-        auto_idle: $t('ui.side.connecting'),
-        offline: $t('ui.side.offline'),
+    const NODE_TITLE_KEY = {
+        no_key: 'ui.side.noKey',
+        auto_live: 'ui.side.autoLive',
+        connected: 'ui.side.connected',
+        auto_idle: 'ui.side.connecting',
+        offline: 'ui.side.offline',
     };
+    // No `$:` in this component: it makes Svelte compile every `chat.*` read as untracked, freezing the rail.
+    const nodeTitle = (st) => $t(NODE_TITLE_KEY[st] || NODE_TITLE_KEY.offline);
 </script>
 
 <aside class="dcv-rail">
@@ -98,7 +100,7 @@
                     <span class="dcv-row-preview">
                         {#if conv.kind === 'direct'}
                             {@const st = chat.contactStatus(conv.peer)}
-                            <span class="dcv-node {nodeState(st)}" title={NODE_TITLE[st] || NODE_TITLE.offline}></span>
+                            <span class="dcv-node {nodeState(st)}" title={nodeTitle(st)}></span>
                         {/if}
                         <span class="dcv-row-preview-text">
                             {#if meta?.text}{meta.author === chat.myId ? '→ ' : (conv.kind === 'group' ? chat.senderName(meta.author) + ': ' : '')}{view.decodeMentions(meta.text)}{:else if conv.kind === 'group'}{conv.members.length} node{/if}
