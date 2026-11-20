@@ -16,7 +16,12 @@ class ReminderController extends Controller
     {
         $data = $request->validate(['horizon' => ['sometimes', 'integer', 'between:1,2880']]);
 
-        return response()->json(['reminders' => $this->scheduler->upcoming(CarbonImmutable::now(), (int) ($data['horizon'] ?? 1440))]);
+        $now = CarbonImmutable::now();
+
+        return response()->json([
+            'server_now' => $now->utc()->format('Y-m-d\TH:i:s.v\Z'),
+            'reminders' => $this->scheduler->upcoming($now, (int) ($data['horizon'] ?? 1440)),
+        ]);
     }
 
     public function missed(): JsonResponse
@@ -28,8 +33,11 @@ class ReminderController extends Controller
     {
         $data = $request->validate($this->itemRules(''));
 
+        $now = CarbonImmutable::now();
+
         return response()->json([
-            'claimed' => $this->scheduler->claim((int) $data['event_id'], $data['occurrence_start'], (int) $data['offset_minutes'], CarbonImmutable::now()),
+            ...$this->scheduler->claim((int) $data['event_id'], $data['occurrence_start'], (int) $data['offset_minutes'], $now),
+            'server_now' => $now->utc()->format('Y-m-d\TH:i:s.v\Z'),
         ]);
     }
 

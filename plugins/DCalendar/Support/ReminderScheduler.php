@@ -26,7 +26,9 @@ class ReminderScheduler
     {
         $windowEnd = $to->addMinutes(self::MAX_OFFSET_MINUTES);
         $windowStart = $from->subDays(2);
-        $created = Event::query()->pluck('created_at', 'id');
+        // the later of create and edit: a reminder already past when the event was last saved was never pending
+        $saved = Event::query()->get(['id', 'created_at', 'updated_at'])
+            ->mapWithKeys(fn ($e) => [$e->id => max($e->created_at, $e->updated_at ?? $e->created_at)]);
 
         $out = [];
         foreach ($this->expander->between($windowStart, $windowEnd) as $occ) {
@@ -39,8 +41,7 @@ class ReminderScheduler
                 if ($due->lt($from) || $due->gte($to)) {
                     continue;
                 }
-                // a reminder already past when its event was saved was never pending
-                if (isset($created[$occ['event_id']]) && $due->lt(CarbonImmutable::parse($created[$occ['event_id']])->subSeconds(self::CLAIM_EARLY_SECONDS))) {
+                if (isset($saved[$occ['event_id']]) && $due->lt(CarbonImmutable::parse($saved[$occ['event_id']])->subSeconds(self::CLAIM_EARLY_SECONDS))) {
                     continue;
                 }
                 $out[] = [
@@ -74,24 +75,27 @@ class ReminderScheduler
         return $this->between($now->subHours(self::MISSED_LOOKBACK_HOURS), $now->subMinutes(2));
     }
 
-    /** Returns true for exactly one caller per reminder; false when it is not due yet, unknown, or already taken. */
-    public function claim(int $eventId, string $occurrenceStart, int $offset, CarbonImmutable $now): bool
+    /** @return array{claimed: bool, reason: ?string} reason: early (not due yet), taken (another tab won), unknown */
+    public function claim(int $eventId, string $occurrenceStart, int $offset, CarbonImmutable $now): array
     {
-        $match = collect($this->between($now->subHours(self::MISSED_LOOKBACK_HOURS), $now->addSeconds(self::CLAIM_EARLY_SECONDS)))
-            ->first(fn ($r) => $r['event_id'] === $eventId && $r['occurrence_start'] === $occurrenceStart && $r['offset_minutes'] === $offset);
+        $key = ['event_id' => $eventId, 'occurrence_start' => $occurrenceStart, 'offset_minutes' => $offset];
+        if (ReminderDelivery::where($key)->exists()) {
+            return ['claimed' => false, 'reason' => 'taken'];
+        }
+        $matches = fn (array $r) => $r['event_id'] === $eventId && $r['occurrence_start'] === $occurrenceStart && $r['offset_minutes'] === $offset;
+        $match = collect($this->between($now->subHours(self::MISSED_LOOKBACK_HOURS), $now->addSeconds(self::CLAIM_EARLY_SECONDS)))->first($matches);
         if ($match === null) {
-            return false;
+            $later = collect($this->between($now->addSeconds(self::CLAIM_EARLY_SECONDS), $now->addDay()))->first($matches);
+
+            return ['claimed' => false, 'reason' => $later ? 'early' : 'unknown'];
         }
         try {
-            ReminderDelivery::create([
-                'event_id' => $eventId, 'occurrence_start' => $occurrenceStart, 'offset_minutes' => $offset,
-                'due_at' => CarbonImmutable::parse($match['due_at']), 'delivered_at' => $now,
-            ]);
+            ReminderDelivery::create($key + ['due_at' => CarbonImmutable::parse($match['due_at']), 'delivered_at' => $now]);
         } catch (UniqueConstraintViolationException) {
-            return false;
+            return ['claimed' => false, 'reason' => 'taken'];
         }
 
-        return true;
+        return ['claimed' => true, 'reason' => null];
     }
 
     /** @param list<array{event_id:int, occurrence_start:string, offset_minutes:int}> $items */

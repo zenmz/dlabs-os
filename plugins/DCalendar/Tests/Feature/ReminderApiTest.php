@@ -31,17 +31,20 @@ test('a reminder becomes upcoming and is claimed exactly once', function () {
     dcalAt('2026-11-24T05:00:00Z');
     $e = dcalEvent();
 
-    $up = $this->getJson(DCAL_REM.'/reminders/upcoming?horizon=120')->assertOk()->json('reminders');
+    $res = $this->getJson(DCAL_REM.'/reminders/upcoming?horizon=120')->assertOk();
+    expect($res->json('server_now'))->toBe('2026-11-24T05:00:00.000Z');
+    $up = $res->json('reminders');
     expect($up)->toHaveCount(1)
         ->and($up[0]['due_at'])->toBe('2026-11-24T06:50:00Z')
         ->and($up[0]['occurrence_start'])->toBe('2026-11-24T07:00:00Z');
 
     $item = ['event_id' => $e->id, 'occurrence_start' => '2026-11-24T07:00:00Z', 'offset_minutes' => 10];
-    $this->postJson(DCAL_REM.'/reminders/claim', $item)->assertOk()->assertJson(['claimed' => false]);
+    $this->postJson(DCAL_REM.'/reminders/claim', $item)->assertOk()->assertJson(['claimed' => false, 'reason' => 'early', 'server_now' => '2026-11-24T05:00:00.000Z']);
 
     dcalAt('2026-11-24T06:50:05Z');
     $this->postJson(DCAL_REM.'/reminders/claim', $item)->assertOk()->assertJson(['claimed' => true]);
-    $this->postJson(DCAL_REM.'/reminders/claim', $item)->assertOk()->assertJson(['claimed' => false]);
+    $this->postJson(DCAL_REM.'/reminders/claim', $item)->assertOk()->assertJson(['claimed' => false, 'reason' => 'taken']);
+    $this->postJson(DCAL_REM.'/reminders/claim', ['event_id' => $e->id, 'occurrence_start' => '2030-01-01T00:00:00Z', 'offset_minutes' => 10])->assertJson(['reason' => 'unknown']);
     expect($this->getJson(DCAL_REM.'/reminders/upcoming')->json('reminders'))->toBe([]);
 });
 
@@ -99,4 +102,15 @@ test('recurring occurrences remind separately', function () {
 
     expect(array_column($this->getJson(DCAL_REM.'/reminders/upcoming?horizon=2880')->json('reminders'), 'due_at'))
         ->toBe(['2026-11-24T06:50:00Z', '2026-11-25T06:50:00Z']);
+});
+
+test('review 2: a reminder already past when the event was last edited is not missed', function () {
+    dcalAt('2026-11-24T00:00:00Z');
+    $e = dcalEvent(['start' => '2026-11-24T09:00', 'end' => '2026-11-24T09:30']);
+
+    dcalAt('2026-11-24T03:00:00Z');
+    $e->update(['title' => 'Edited late']);
+
+    dcalAt('2026-11-24T04:00:00Z');
+    expect($this->getJson(DCAL_REM.'/reminders/missed')->json('reminders'))->toBe([]);
 });

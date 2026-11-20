@@ -208,3 +208,32 @@ test('review: an occurrence key that is not part of the series is refused', func
 test('review: a timed reminder after the start is refused', function () {
     $this->postJson(DCAL_API.'/events', dcalPayload(['reminders' => [-30]]))->assertUnprocessable()->assertJsonValidationErrors('reminders');
 });
+
+test('review 2: moving all events of a numbered-weekday rule to another day is refused with a clear reason', function () {
+    $rule = ['freq' => 'monthly', 'byday' => ['4MO']];
+    $this->postJson(DCAL_API.'/events', dcalPayload(['start' => '2026-11-23T09:00', 'end' => '2026-11-23T10:00', 'recurrence' => $rule]))->assertCreated();
+
+    $this->putJson(DCAL_API.'/events/'.Event::sole()->id, dcalPayload(['start' => '2026-11-24T09:00', 'end' => '2026-11-24T10:00', 'recurrence' => $rule, 'scope' => 'all', 'original_start' => '2026-11-23T02:00:00Z']))
+        ->assertUnprocessable()->assertJsonValidationErrors('start');
+});
+
+test('review 2: an occurrence whose wall time falls in a DST gap can still be deleted', function () {
+    $this->postJson(DCAL_API.'/events', dcalPayload(['tzid' => 'America/New_York', 'start' => '2027-03-12T02:30', 'end' => '2027-03-12T03:00', 'recurrence' => ['freq' => 'daily', 'count' => 5]]))->assertCreated();
+    $occ = collect(dcalWeek('2027-03-14T00:00:00Z', '2027-03-15T00:00:00Z'))->first();
+
+    $this->deleteJson(DCAL_API.'/events/'.Event::sole()->id, ['scope' => 'this', 'original_start' => $occ['original_start']])->assertOk();
+
+    expect(dcalWeek('2027-03-14T00:00:00Z', '2027-03-15T00:00:00Z'))->toBe([]);
+});
+
+test('review 2: a moved occurrence keeps following series text edits', function () {
+    $rule = ['freq' => 'daily'];
+    $this->postJson(DCAL_API.'/events', dcalPayload(['start' => '2026-11-23T09:00', 'end' => '2026-11-23T10:00', 'recurrence' => $rule]))->assertCreated();
+    $e = Event::sole();
+    $this->putJson(DCAL_API."/events/{$e->id}", dcalPayload(['start' => '2026-11-25T13:00', 'end' => '2026-11-25T14:00', 'recurrence' => $rule, 'scope' => 'this', 'original_start' => '2026-11-25T02:00:00Z']))->assertOk();
+
+    $e->update(['title' => 'Renamed']);
+
+    $moved = collect(dcalWeek())->firstWhere('start', '2026-11-25T06:00:00Z');
+    expect($moved['title'])->toBe('Renamed');
+});

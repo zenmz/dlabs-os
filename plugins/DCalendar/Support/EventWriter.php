@@ -70,11 +70,13 @@ class EventWriter
         if ($a['all_day'] !== $event->all_day) {
             throw ValidationException::withMessages(['all_day' => __('dcalendar::errors.all_day_scope')]);
         }
+        // text equal to the series stays null, so a later "all events" text edit still reaches this occurrence
+        $override = fn (string $field) => $a[$field] === $event->{$field} ? null : $a[$field];
         $event->exceptions()->updateOrCreate(['original_start' => $originalStart], [
             'cancelled' => false,
-            'title' => $a['title'],
-            'notes' => $a['notes'],
-            'location' => $a['location'],
+            'title' => $override('title'),
+            'notes' => $override('notes'),
+            'location' => $override('location'),
             'starts_at' => $event->all_day ? null : $a['starts_at'],
             'ends_at' => $event->all_day ? null : $a['ends_at'],
             'start_date' => $event->all_day ? $a['start_date'] : null,
@@ -133,7 +135,10 @@ class EventWriter
                 $a['starts_at'] = $event->starts_at->addSeconds($delta);
                 $a['ends_at'] = $a['starts_at']->addSeconds($length);
             }
-            if ($ruleUnchanged) {
+            if ($ruleUnchanged && $days !== 0) {
+                if (! Recurrence::canShiftDays($event->rrule)) {
+                    throw ValidationException::withMessages(['start' => __('dcalendar::errors.day_shift_unsupported')]);
+                }
                 $a['rrule'] = Recurrence::shiftDays($event->rrule, $days);
             }
         }

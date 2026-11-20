@@ -65,24 +65,36 @@ class Recurrence
         }
     }
 
-    /** Moves weekday and month-day parts by a day delta, so dragging a whole series to another day keeps its pattern. */
+    // A day shift is only well defined for plain weekdays; numbered weekdays and month days cross month boundaries ambiguously.
+    public static function canShiftDays(string $rrule): bool
+    {
+        $map = self::parse($rrule);
+        if (isset($map['BYMONTHDAY'])) {
+            return false;
+        }
+        foreach (isset($map['BYDAY']) ? explode(',', $map['BYDAY']) : [] as $code) {
+            if (! preg_match('/^(MO|TU|WE|TH|FR|SA|SU)$/', $code)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Rotates plain BYDAY weekdays by a day delta, so dragging a whole weekly series to another day keeps its pattern. */
     public static function shiftDays(string $rrule, int $days): string
     {
-        if ($days === 0) {
-            return $rrule;
+        if (! self::canShiftDays($rrule)) {
+            throw new InvalidArgumentException('rrule: day shift');
         }
         $map = self::parse($rrule);
-        if (isset($map['BYDAY'])) {
-            $map['BYDAY'] = implode(',', array_map(function ($code) use ($days) {
-                preg_match(self::BYDAY_PATTERN, $code, $m);
-                $index = array_search($m[2], self::WEEKDAYS, true);
-
-                return $m[1].self::WEEKDAYS[(($index + $days) % 7 + 7) % 7];
-            }, explode(',', $map['BYDAY'])));
+        if ($days === 0 || ! isset($map['BYDAY'])) {
+            return $rrule;
         }
-        if (isset($map['BYMONTHDAY'])) {
-            $map['BYMONTHDAY'] = (string) (((int) $map['BYMONTHDAY'] - 1 + $days) % 31 + 31) % 31 + 1;
-        }
+        $map['BYDAY'] = implode(',', array_map(
+            fn ($code) => self::WEEKDAYS[((array_search($code, self::WEEKDAYS, true) + $days) % 7 + 7) % 7],
+            explode(',', $map['BYDAY']),
+        ));
 
         return self::build($map);
     }

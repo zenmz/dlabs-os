@@ -6,5 +6,10 @@ Built-in rail widget (`"protected": true`, slug `dcalendar-today`) for the DCale
 
 - Shows today's date in the owner's display zone, the current or next event with a countdown, and today's list. A click opens the DCalendar window on that day.
 - Hosts the reminder loop, because it is the only DCalendar surface that is always mounted. Every tab schedules the upcoming reminders; `POST /reminders/claim` lets exactly one tab show each one. With notification permission it uses a desktop notification, otherwise a sticky core toast.
-- On load, reminders that fell due while the workspace was closed (last 24 hours) appear once in a single dialog and are then dismissed.
+- Timers follow the server clock (`server_now` from `/reminders/upcoming` and `/reminders/claim`); a claim answered `early` is retried at the server's due time.
+- On load and on every poll, reminders that fell due while the workspace was closed or asleep (last 24 hours) appear in a single dialog and are then dismissed.
+
+## Known limit
+
+Reminders only fire while this card is on the desktop: the card is the reminder host. Hiding or removing it (it is protected, so only from the layout) stops desktop reminders until it is back; a kernel-level host is the planned fix.
 - Reloads when the DCalendar window changes events (`dcalendar:changed` window event) and every 30 seconds for the countdown.

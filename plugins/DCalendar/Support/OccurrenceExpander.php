@@ -108,9 +108,20 @@ class OccurrenceExpander
         if (! $event->rrule) {
             return $key === $this->key($event, $this->seriesStart($event));
         }
+        // compare generated keys, not occursAt(): a wall time inside a DST gap is generated shifted and would never match
         $start = $this->startFromKey($event, $key);
+        $zone = $event->all_day ? 'UTC' : $event->tzid;
+        $near = $this->rule($event)->getOccurrencesBetween(
+            $start->subSecond()->setTimezone($zone)->toDateTime(),
+            $start->addSecond()->setTimezone($zone)->toDateTime(),
+        );
+        foreach ($near as $d) {
+            if ($this->key($event, CarbonImmutable::instance($d)->utc()) === $key) {
+                return true;
+            }
+        }
 
-        return $this->rule($event)->occursAt($event->all_day ? $start->toDateTime() : $start->setTimezone($event->tzid)->toDateTime());
+        return false;
     }
 
     /** Displayed start of the occurrence named by `key`: an exception's moved start wins over the rule's. */

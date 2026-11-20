@@ -38,11 +38,13 @@ test('numbered weekdays are refused for daily and weekly rules', function () {
         ->and(Recurrence::toRrule(['freq' => 'monthly', 'byday' => ['1MO']], false, 'UTC'))->toBe('FREQ=MONTHLY;BYDAY=1MO');
 });
 
-test('shifting days rotates weekdays and month days', function () {
+test('shifting days rotates plain weekdays only', function () {
     expect(Recurrence::shiftDays('FREQ=WEEKLY;BYDAY=MO,FR', 1))->toBe('FREQ=WEEKLY;BYDAY=TU,SA')
         ->and(Recurrence::shiftDays('FREQ=WEEKLY;BYDAY=SU', -1))->toBe('FREQ=WEEKLY;BYDAY=SA')
-        ->and(Recurrence::shiftDays('FREQ=MONTHLY;BYDAY=-1FR', 3))->toBe('FREQ=MONTHLY;BYDAY=-1MO')
-        ->and(Recurrence::shiftDays('FREQ=MONTHLY;BYMONTHDAY=31', 1))->toBe('FREQ=MONTHLY;BYMONTHDAY=1');
+        ->and(Recurrence::shiftDays('FREQ=DAILY', 3))->toBe('FREQ=DAILY')
+        ->and(Recurrence::canShiftDays('FREQ=MONTHLY;BYDAY=-1FR'))->toBeFalse()
+        ->and(Recurrence::canShiftDays('FREQ=MONTHLY;BYMONTHDAY=31'))->toBeFalse()
+        ->and(fn () => Recurrence::shiftDays('FREQ=MONTHLY;BYMONTHDAY=31', 1))->toThrow(InvalidArgumentException::class);
 });
 
 test('unknown frequencies and malformed days are refused', function () {
