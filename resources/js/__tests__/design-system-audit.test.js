@@ -120,7 +120,7 @@ describe('Design System Standard & DKit Compliance', () => {
             assert.doesNotMatch(content, /<(button|select|table|input)\b/, `${rel}: kontrol mentah`);
             assert.doesNotMatch(style, /#[0-9a-fA-F]{3,8}\b/, `${rel}: hex di <style>`);
             assert.doesNotMatch(style, /:global\(\.spin\)/, `${rel}: kelas global bocor`);
-            assert.doesNotMatch(content, /size="(sm|xs)"/, `${rel}: size sm (ADR-127)`);
+            assert.doesNotMatch(content, /size="(sm|xs)"/, `${rel}: size sm (dense contexts only, see 30-design-system.md)`);
             assert.doesNotMatch(content, /\{@html/, `${rel}: {@html}`);
             assert.doesNotMatch(content, /(^|[^.\w])(alert|confirm)\(/m, `${rel}: alert/confirm native`);
         }
