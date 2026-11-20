@@ -19,6 +19,9 @@ class CalendarAgent
 
     public const PROPOSE_SLOT = 'dcalendar.propose_slot';
 
+    // the owner answers a meeting proposal when they get to it; a week matches core's approval window
+    public const PROPOSAL_LIFETIME_MINUTES = 60 * 24 * 7;
+
     public function __construct(private Availability $availability) {}
 
     public function register(AgentRegistry $registry, PolicyGates $gates): void
@@ -36,7 +39,7 @@ class CalendarAgent
                     'duration_minutes' => ['type' => 'integer'],
                     'candidates' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['start' => ['type' => 'string'], 'end' => ['type' => 'string']]]],
                 ],
-            ], fn (AgentCall $call) => $this->proposeSlot($call)),
+            ], fn (AgentCall $call) => $this->proposeSlot($call), asyncMaxMinutes: self::PROPOSAL_LIFETIME_MINUTES),
         ]));
         // free/busy is what a colleague needs most while the owner is heads-down, and it already shows the focus span
         $gates->focusExempt(self::AVAILABILITY);

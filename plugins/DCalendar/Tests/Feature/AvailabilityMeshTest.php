@@ -91,7 +91,7 @@ test('the dcalendar card is registered with a model-free availability and an act
 
     expect($card->announced()['capabilities'])->toBe([
         ['id' => 'dcalendar.availability', 'mode' => 'read', 'model' => false],
-        ['id' => 'dcalendar.propose_slot', 'mode' => 'action', 'model' => false],
+        ['id' => 'dcalendar.propose_slot', 'mode' => 'action', 'model' => false, 'async_max_minutes' => 10080],
     ])->and(app(PolicyGates::class)->isFocusExempt('dcalendar.availability'))->toBeTrue();
 });
 
@@ -214,8 +214,12 @@ test('a proposal that core already timed out cannot be accepted and leaves no ev
         'title' => 'Late', 'duration_minutes' => 30, 'candidates' => [['start' => '2026-11-26T13:00:00Z', 'end' => '2026-11-26T13:30:00Z']],
     ]]);
     app(ApprovalQueue::class)->approve(DCAL_PEER, 'corr-prop-3');
+    // the capability declares a week, so the global default does not cut it short
     config(['agent_mesh.async_max_minutes' => 30]);
     $this->travel(31)->minutes();
+    app(AgentMeshSweeper::class)->tick();
+    expect(AgentInbound::sole()->state)->toBe('running_async');
+    $this->travel(7)->days();
     app(AgentMeshSweeper::class)->tick();
 
     $this->postJson('/api/plugins/dcalendar/proposals/'.Proposal::sole()->id.'/accept', ['index' => 0])->assertUnprocessable();
