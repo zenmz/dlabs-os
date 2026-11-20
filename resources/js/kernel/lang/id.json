@@ -462,6 +462,7 @@
     "ui.chip.remove": "Hapus",
     "ui.spinner.loading": "Memuat",
     "ui.codeBlock.copy": "Salin",
+    "ui.codeBlock.plainText": "Teks",
     "ui.commandPalette.placeholder": "Ketik perintah…",
     "ui.combobox.placeholder": "Cari / pilih…",
     "ui.combobox.open": "Buka daftar",

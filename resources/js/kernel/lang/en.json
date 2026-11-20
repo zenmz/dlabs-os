@@ -462,6 +462,7 @@
     "ui.chip.remove": "Remove",
     "ui.spinner.loading": "Loading",
     "ui.codeBlock.copy": "Copy",
+    "ui.codeBlock.plainText": "Text",
     "ui.commandPalette.placeholder": "Type a command…",
     "ui.combobox.placeholder": "Search / choose…",
     "ui.combobox.open": "Open list",
