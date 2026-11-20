@@ -27,4 +27,5 @@ return [
     'frontend_no_npm_here' => 'Paket ini punya frontend, tapi mesin ini tak punya npm — bundle-nya tak akan pernah terbentuk dan window-nya terbuka kosong.',
     'zip_unreadable' => 'Artefak bukan zip yang bisa dibuka.',
     'manifest_missing' => 'Artefak tak punya manifest.json yang terbaca.',
+    'daemon_unreachable' => 'Daemon P2P belum terjangkau, jadi grup belum bisa disimpan di node ini.',
 ];

@@ -1,22 +1,19 @@
 <script>
-    // Composer: bar konteks balas/edit + footer berbingkai (emoji pop, menu mention, bar rekam,
-    // attach/emoji/textarea/mic-atau-send). Bukan pil WA — input berbingkai, fokus = glow aurora,
-    // tombol kirim ber-fill aurora. State draft/mention/rekam di view store; kirim = view.sendMsg.
+    // Composer: bar konteks balas/edit + footer berbingkai (emoji, menu mention, bar rekam,
+    // attach/emoji/textarea/mic-atau-send). State draft/mention/rekam di view store; kirim = view.sendMsg.
     import { Textarea, Icon } from '@dlabsos/ui';
     import EmojiPicker from './EmojiPicker.svelte';
     import { senderHue } from '../lib/format.js';
     import { useDchat } from '../context.js';
 
     const { chat, view } = useDchat();
-    // fileInput LOKAL: elemen dibuat/dihancurkan oleh {#if} (direct↔group), ref ikut siklus hidupnya.
+    // fileInput lokal: elemennya dibuat dan dihancurkan oleh {#if}, jadi ref ikut siklus hidupnya.
     let fileInputEl;
 </script>
 
 {#if chat.selected.kind === 'direct' && chat.contactStatus(chat.selected.peer) === 'no_key'}
-    <!-- Petunjuk INLINE, bukan toast: keadaan ini bisa bertahan menit-menitan (kunci peer
-         ter-sync lewat contact-sync tick), jadi toast berulang cuma jadi kebisingan. Pesan
-         tetap boleh diketik & dikirim — perilaku antrenya tak berubah, cuma berhenti
-         dijanjikan sampai. -->
+    <!-- Petunjuk inline, bukan toast: keadaan ini bisa bertahan beberapa menit (kunci peer
+         ter-sync lewat contact-sync tick). Pesan tetap bisa dikirim dan masuk antrean. -->
     <div class="dcv-context-bar is-warn">
         <Icon name="alert-triangle" size={14} />
         <div class="dcv-context-info">
@@ -85,7 +82,7 @@
         </div>
     {:else}
         <div class="dcv-inputbar">
-            {#if chat.selected.kind === 'direct' && !view.editingMsg}
+            {#if !view.editingMsg}
                 <input type="file" bind:this={fileInputEl} on:change={(e) => { view.doSendFile(e.target.files?.[0]); e.target.value = ''; }} hidden />
                 <button class="dcv-cbtn" on:click={() => fileInputEl?.click()} disabled={view.uploading} title="Kirim file" aria-label="Kirim file">
                     <Icon name={view.uploading ? 'loader' : 'paperclip'} size={18} />
@@ -95,7 +92,7 @@
                 <Icon name="smile" size={18} />
             </button>
             <Textarea bind:value={view.draft} rows={1} placeholder={view.editingMsg ? 'Edit pesan…' : 'Tulis pesan… (Enter kirim)'} on:keydown={view.onComposerKey} on:input={view.onComposerInput} />
-            {#if chat.selected.kind === 'direct' && !view.editingMsg && !view.draft.trim()}
+            {#if !view.editingMsg && !view.draft.trim()}
                 <button class="dcv-cbtn mic" on:click={view.startRecording} disabled={view.uploading} title="Rekam pesan suara" aria-label="Rekam pesan suara">
                     <Icon name="mic" size={18} />
                 </button>

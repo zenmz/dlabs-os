@@ -19,12 +19,13 @@ dokumen kernel).
   `stores/` (domain), `lib/` (fungsi murni), `components/` (UI), `service.js` (jahitan p2p).
   `components/PeerMap.svelte` = window terpisah (`ctx.args.view === 'peer-map'`), visualisasi
   graph peer (`@xyflow/svelte` + `d3-force`), reuse kontak/`onlinePeers` yang sudah ada.
-- **Backend** `plugins/DChat/` (PHP datar di akar, di-scan `PluginManager`) — **hanya** untuk
-  kiriman paket antar-node (lihat [§Kirim paket ke node lain](#kirim-paket-ke-node-lain)):
+- **Backend** `plugins/DChat/` (PHP datar di akar, di-scan `PluginManager`) untuk dua hal:
+  kiriman paket antar-node (lihat [§Kirim paket ke node lain](#kirim-paket-ke-node-lain)) dan
+  **salinan daftar grup beserta kuncinya** (lihat [§Grup disimpan di node](#grup-disimpan-di-node)):
   `routes.php`, `Http/`, `Models/`, `Support/`, `Jobs/`, `Listeners/`, `Console/`,
-  `database/migrations/`, `lang/`. **Percakapannya sendiri tetap tanpa backend**: pesan,
-  kontak, dan riwayat murni lewat `ctx.p2p` + API core `/api/p2p/*`, dibaca langsung dari
-  store CRDT daemon (`doc()`) — tak ada satu pun tabel pesan di SQLite.
+  `database/migrations/`, `lang/`. **Isi percakapan tetap tanpa backend**: pesan, kontak, dan
+  riwayat murni lewat `ctx.p2p` + API core `/api/p2p/*`, dibaca langsung dari store CRDT daemon
+  (`doc()`) — tak ada satu pun tabel pesan di SQLite.
 
 ## Kontrak wire (WAJIB dipertahankan)
 
@@ -37,7 +38,12 @@ Dipakai bersama oleh peer lain di jaringan **dan** oleh offline-fold core
   `delivered|read`.
 - Topic 1:1 = `sha256(pasangan endpoint_id terurut)`; grup = 32-byte acak.
 - Sentinel undangan `dchat:invite:<base64>`, mention `@[endpoint_id]`, voice
-  `dchat-voice-<ms>.webm`.
+  `dchat-voice-<ms>.webm`. `@semua` di grup tetap teks biasa (bukan token).
+- Pesan sistem grup: value `msg:` membawa `sys: {type, members}` di samping `text` yang terbaca
+  manusia. `type` = `create` | `add` | `remove` | `promote` | `demote`. Peer tanpa fitur ini
+  menampilkannya sebagai pesan biasa.
+- Undangan membawa `admins` (daftar `endpoint_id`). Undangan dari peer lama tanpa field ini =
+  grup tanpa admin.
 
 Fungsi wire-kritis (topic/sha256/mention/invite/media) ditutup unit test (`lib/__tests__/`,
 jalankan `npm run test:js`).
@@ -129,10 +135,11 @@ react ulang = timpa, bukan tumpuk (meniru WhatsApp); cabut = tombstone, propagas
 biasa. Ikut catch-up sync sama seperti balas/edit — reaksi yang dibuat saat penulis offline
 tetap muncul begitu sync jalan.
 
-**Rasio baca grup**: event `read` bawa `by` (endpoint_id pembaca); status naik ke **biru
-HANYA kalau SEMUA anggota lain sudah baca** (jujur, bukan begitu satu orang buka), partial
-tetap `delivered` + "Dibaca N/M" (bisa di-tap, daftar siapa sudah/belum). 1:1 = kasus khusus
-grup dengan 1 pembaca.
+**Status pesan grup mengikuti model WhatsApp**: centang dua abu-abu hanya kalau **semua**
+anggota lain sudah menerima, biru hanya kalau semua sudah membaca. Pembaca dihitung sudah
+menerima. Receipt `read` berlaku kumulatif ke pesan yang lebih tua. "N/M baca" di pesan sendiri
+membuka **Info pesan**: Dibaca oleh, Terkirim ke, Belum menerima. Receipt dari orang yang sudah
+keluar grup tidak ikut dihitung. 1:1 = kasus khusus grup dengan 1 anggota lain.
 
 ## Delivered/read receipt — jujur ala P2P
 
@@ -160,7 +167,8 @@ tertutup — kernel tetap buta-domain, ini murni pola konsumsi plugin di atas pi
   jalur riwayat & sync antar-peer (key `msg:{author}:{ts}`), konvergen via catch-up sync.
 - **mailbox** ([`mailbox()`](../../docs/00-reference/50-workspace/70-p2p/40-mailbox.md)) —
   **kurir keandalan** store-and-forward (`app=dchat`, id korelasi `{author}:{ts}`): sampai
-  walau penerima offline (dititip proxy swarm sampai TTL). Grup tetap murni doc (mailbox 1:1).
+  walau penerima offline (dititip proxy swarm sampai TTL). Grup memakai tipe `gmsg`, lihat
+  [§Mailbox grup](#mailbox-grup).
 
 Penerima **fold** payload mailbox → doc dengan key deterministik `msg:{author}:{ts}` yang SAMA
 dengan jalur gossip → **idempoten** (put key sama = LWW no-op kalau echo gossip juga membawanya).
@@ -271,6 +279,44 @@ undangan = pesan 1:1 biasa, ia durable + ikut catch-up sync (sampai walau peneri
 diundang). Pembuat auto-join topic grup saat membuat. Syarat: pengundang & penerima sudah saling
 jadi kontak (tak perlu pernah chat sebelumnya) & DChat pernah dibuka sekali di sisi penerima
 (`joinAllKnown()`, lihat §Chat 1:1).
+
+**Tambah dan keluarkan anggota.** Anggota baru dikirimi undangan 1:1 biasa, lalu pesan sistem
+`sys.add` ditulis ke doc grup. Mengeluarkan anggota menulis `sys.remove` lebih dulu (masih dengan
+kunci lama, supaya yang dikeluarkan bisa membaca bahwa ia dikeluarkan), lalu merotasi kunci.
+
+**Admin grup.** Grup baru menulis pesan pembuka `sys.create`, dan pembuatnya jadi admin pertama.
+Daftar anggota dan admin **tidak disimpan sebagai kebenaran di tiap node**, tapi dihitung ulang dari
+seluruh pesan sistem di doc grup (`foldMembership` di `lib/groupsys.js`): diurutkan menurut waktu,
+lalu tiap pesan diperiksa apakah penulisnya admin saat itu. Doc CRDT konvergen, jadi semua node
+mendapat hasil yang sama; daftar anggota di localStorage dan di node hanya cache.
+
+- Hanya admin yang boleh menambah, mengeluarkan, menjadikan, atau mencabut admin. Pesan sistem
+  dari bukan-admin dilewati.
+- Rotasi kunci (`dchat:groupkey:`) hanya diterima dari admin. Undangan untuk grup yang sudah
+  dikenal hanya dipakai kalau datang dari admin.
+- Kalau tidak ada admin tersisa, anggota yang paling lama bergabung otomatis jadi admin.
+- Node yang dikeluarkan menandai grupnya `inactive`: riwayat tetap terbaca, composer diganti
+  pemberitahuan.
+- **Grup lama** (tanpa `sys.create`) tetap mode terbuka: semua anggota boleh mengatur anggota, dan
+  pesan sistem diterapkan satu per satu seperti sebelumnya. Jenis selain `add`/`remove` tidak
+  mengubah anggota di mode ini.
+- Batas: peer versi lama tidak mengenal admin. Kalau ia mengubah anggota di grup baru, peer versi
+  baru melewatinya dan daftar anggota di peer lama jadi berbeda.
+
+**Keluar, ganti nama, ganti foto.** Semua anggota boleh (`sys.leave`, `sys.rename {title}`,
+`sys.avatar {image}`). Foto dipotong persegi 256×256 JPEG di browser (`lib/avatar.js`, maks.
+64 KB) dan disimpan langsung di pesan sistem, bukan lewat blob, supaya sampai ke anggota yang
+bukan kontak pengirim. Keluar grup ditulis dengan kunci yang masih berlaku, lalu node ditandai
+`inactive`. Sesudah ada yang keluar, **hanya admin paling lama** yang merotasi kunci, supaya dua
+admin tidak membuat kunci berbeda di epoch yang sama. Pemicunya pesan `leave` yang lebih baru dari
+`keyRotatedAt` grup. Kalau admin itu offline, rotasi menunggu ia online; selama itu yang keluar
+masih bisa membaca pesan baru. Grup lama (mode terbuka) tidak merotasi otomatis. "Hapus grup" di
+daftar percakapan mengirim `sys.leave` dulu kalau kita masih anggota.
+
+**File, foto, dan voice di grup.** Byte dikirim ke tiap anggota lewat jalur blob 1:1
+(`sendFile`, maks. 3 paralel), jadi anggota offline dan titipan custody ditangani sama seperti
+1:1. Metadata file dicatat sekali di doc grup. Id blob = sha256 isi file, jadi sama untuk semua
+penerima.
 
 ## Kirim paket ke node lain
 
@@ -589,9 +635,60 @@ single-user + kontak = orang yang kamu pilih sendiri. Nama kontak juga self-asse
 identitas sesungguhnya tetap diverifikasi lewat handshake kriptografis iroh saat connect,
 mDNS/presence cache cuma bantu *menemukan* kandidat.
 
+## Mailbox grup
+
+Pesan grup tetap ditulis ke doc grup, tapi salinannya juga dititip lewat mailbox (`app=dchat`,
+tipe **`gmsg`**, id `{author}:{ts}`) supaya sampai walau pengirim dan penerima tidak pernah online
+bersamaan.
+
+- **Pengirim** (`carryGroup` di `stores/conversations.svelte.js`) mengirim salinan hanya ke anggota
+  yang tidak terlihat terhubung di topic itu. 30 detik kemudian, anggota yang belum menulis receipt
+  `delivered`/`read` juga dikirimi salinan. Pesan sistem dikirim sekali tanpa pengecekan ulang
+  (tidak punya receipt), dan `sys.remove` ikut dikirim ke anggota yang dikeluarkan.
+- **Penerima** melipatnya **di server**, bukan di browser: `Listeners/GroupMailboxFoldListener.php`.
+  Hanya frame server yang membawa `sender` dari kernel, jadi hanya di sana bisa dicek bahwa
+  pengirim = penulis pesan dan pengirim anggota grup (menurut `dchat_groups`). Browser menerima
+  hasilnya lewat event `change` doc biasa.
+- Sebelum menulis, listener mendaftarkan **seluruh** riwayat kunci grup ke daemon, dari yang paling
+  lama ke yang paling baru (`P2pService::setDocKeyHex`). Kernel mengenkripsi dengan kunci yang
+  terakhir didaftarkan, dan mendaftarkan ulang kunci lama memindahkannya ke depan. Kalau
+  pendaftaran gagal, pesan tidak ditulis, supaya tidak ada value plaintext di doc grup.
+- Tipe sengaja bukan `msg`: listener inti `MailboxMessageFoldListener` melipat `msg` sebagai 1:1 dan
+  memanggil `setDocKey(topic, peer)`, yang akan menaruh kunci ECDH 1:1 di depan kunci grup.
+- Batas: grup yang belum dikenal server (undangan belum diterima, atau anggota baru yang belum
+  tercatat) diabaikan; pesannya tetap sampai lewat sync doc. Kalau salinan kunci di server
+  tertinggal dari browser (rotasi yang belum terkirim ke `/groups`), pesan hasil lipatan
+  terenkripsi dengan kunci lama yang masih dipegang semua anggota, termasuk yang sudah
+  dikeluarkan.
+
+## Grup disimpan di node
+
+Kunci grup acak dan hanya dibagikan lewat undangan, jadi tidak bisa dihitung ulang seperti kunci
+1:1 (ECDH dari identitas). Kalau kuncinya cuma ada di localStorage, data browser yang terhapus
+membuat riwayat grup tidak terbaca lagi. Karena itu daftar grup disalin ke node:
+
+- Tabel `dchat_groups` (model `ChatGroup`), satu baris per `(owner_endpoint_id, topic)`. Kolom
+  `keys` memakai cast `encrypted:array`, jadi kunci tidak tersimpan polos di SQLite. Pemiliknya
+  identitas daemon (`P2pService::endpointId()`); daemon mati = `503`.
+- Endpoint: `GET /api/plugins/dchat/groups`, `PUT /groups/{topic}`, `DELETE /groups/{topic}`.
+  `PUT` selalu **menggabungkan** riwayat kunci (dibatasi 64, sama dengan `MAX_TOPIC_KEYS`). Nama dan
+  anggota hanya ditimpa kalau `updatedAt` kiriman tidak lebih lama dari yang tersimpan.
+- localStorage tetap jadi cache dan tetap dibaca lebih dulu supaya sidebar langsung terisi.
+  `saveGroups` memberi cap `updatedAt` pada grup yang berubah lalu memberi tahu store; store
+  mengantrekan perubahannya di `dchatv2.groupsync.*` dan mengirimnya ke node. Antrean yang gagal
+  terkirim dicoba lagi di perubahan atau boot berikutnya.
+- Saat boot, store menggabungkan salinan node dengan localStorage (`lib/groupsync.js`): kunci
+  selalu digabung, sisanya mengikuti salinan yang paling baru diubah. Grup yang hanya ada di node
+  muncul lagi dan langsung di-join. Grup yang hanya ada di browser di-upload — ini juga jalur
+  migrasi grup lama.
+- Batas: grup tetap per node. Pindah ke node lain tetap butuh undangan ulang. Grup yang dihapus
+  di satu browser bisa muncul lagi kalau browser lain di node yang sama masih menyimpannya di
+  localStorage dan belum tahu soal penghapusan itu. Kalau `APP_KEY` diganti, kolom kunci tidak
+  bisa dibuka lagi.
+
 ## Penyimpanan lokal
 
-Key localStorage per-identitas: `dchatv2.known.*` (kontak aktif), `dchatv2.groups.*` (grup),
+Key localStorage per-identitas: `dchatv2.known.*` (kontak aktif), `dchatv2.groups.*` (grup, cache dari salinan node), `dchatv2.groupsync.*` (antrean grup yang belum terkirim ke node),
 `dchatv2.flags.*` (hanya `muted`), dan `dchatv2.shared` (nonce kartu yang sudah dibagikan, tidak per identitas). Prefix `dchatv2.` **sengaja dipertahankan** walau slug sudah
 kembali jadi `dchat` — key `dchat.*` masih berisi state plugin lama (bentuk berbeda:
 arsip/favorit/starred) dan dibaca sekali sebagai **seed** saat namespace ini kosong. Percakapan

@@ -27,4 +27,5 @@ return [
     'frontend_no_npm_here' => 'This package has a frontend, but this machine has no npm — its bundle would never be built and its window would open empty.',
     'zip_unreadable' => 'The artifact is not a zip that can be opened.',
     'manifest_missing' => 'The artifact has no readable manifest.json.',
+    'daemon_unreachable' => 'The P2P daemon is not reachable yet, so groups cannot be stored on this node.',
 ];

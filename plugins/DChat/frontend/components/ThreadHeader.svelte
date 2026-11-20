@@ -1,13 +1,14 @@
 <script>
-    // Header percakapan: sigil + nama + STRIP LINK-STATE (kamu ⇢ peer · reachability · 🔒) dalam
-    // mono — koneksi jadi elemen struktural, bukan titik hijau kecil. Wire "menggambar" saat thread
-    // dibuka (di-key per peer). Aksi cari/panggil/undang kalem.
+    // Header percakapan: sigil + nama + strip link-state (kamu ⇢ peer · reachability · 🔒) dalam
+    // mono. Wire "menggambar" saat thread dibuka (di-key per peer).
     import { Button, Icon } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
+    import GroupAvatar from './GroupAvatar.svelte';
     import SendPackageButton from './SendPackageButton.svelte';
     import { shortId } from '../lib/format.js';
     import { useDchat } from '../context.js';
     import { callSupportReason } from '../lib/media.js';
+    import { canManage, isAdminMode } from '../lib/groups.js';
 
     const { chat, view } = useDchat();
 
@@ -16,24 +17,27 @@
     const cameraReason = callSupportReason('camera');
     const screenReason = callSupportReason('screen');
 
-    // Daftar anggota grup — tertutup by default: header ini sempit, dan daftarnya cuma
-    // dibutuhkan saat mau mengeluarkan/memeriksa siapa yang ikut.
+    // Daftar anggota grup tertutup by default karena header ini sempit.
     let membersOpen = false;
+    let photoInput;
 
-    // Anggota SELAIN diri sendiri; mengeluarkan diri sendiri bukan operasi ini (itu
-    // "keluar & hapus grup" di daftar percakapan).
+    function pickPhoto(e) {
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = '';
+        if (file) view.changeGroupPhoto(chat.selected.group, file);
+    }
+
+    // Anggota selain diri sendiri; keluar grup punya tombolnya sendiri.
     const otherMembers = (sel) => (sel.members || []).filter((id) => id !== chat.myId);
 
     // Reachability → { cls, label } untuk strip link-state.
     function linkState(sel) {
         if (sel.kind === 'group') return { cls: 'live', label: `${sel.members.length} node`, peer: 'grup mesh', lock: false };
         const st = chat.contactStatus(sel.peer);
-        // Label sengaja tak lebih kuat dari buktinya. `auto_live` bersandar pada pong
-        // keepalive nyata → boleh bilang "tersambung". `connected` cuma turunan
-        // NeighborUp/Down yang terbukti bisa basi → "terlihat daring", bukan janji.
-        // `no_key` = kirim mustahil (enc_pubkey lawan belum sinkron) — dan gemboknya
-        // DICABUT, karena enkripsi ujung-ke-ujung yang diklaimnya justru belum bisa
-        // terbentuk. Lihat temuan host-relay-blocked-by-fortiguard-dns.
+        // Label tidak boleh lebih kuat dari buktinya. `auto_live` bersandar pada pong keepalive
+        // nyata → "tersambung". `connected` cuma turunan NeighborUp/Down yang bisa basi → "terlihat
+        // daring". `no_key` = kirim mustahil (enc_pubkey lawan belum sinkron), jadi gembok tidak
+        // ditampilkan karena enkripsi ujung-ke-ujungnya belum bisa terbentuk.
         const map = {
             no_key: { cls: 'off', label: 'belum bisa kirim · kunci peer belum sinkron', lock: false },
             auto_live: { cls: 'live', label: 'tersambung · auto', lock: true },
@@ -47,7 +51,7 @@
 
 <header class="dcv-head">
     {#if chat.selected.kind === 'group'}
-        <PeerSigil id={chat.selected.topic} variant="group" size={40} />
+        <GroupAvatar group={chat.selected.group} topic={chat.selected.topic} size={40} />
     {:else}
         <PeerSigil id={chat.selected.peer} variant="peer" size={40} />
     {/if}
@@ -88,27 +92,64 @@
             <Button size="sm" variant="ghost" title={membersOpen ? 'Tutup daftar anggota' : 'Anggota grup'} on:click={() => (membersOpen = !membersOpen)}>
                 <Icon name="users" />
             </Button>
-            <Button size="sm" variant="ghost" title="Undang ulang anggota" on:click={() => view.inviteToGroup(chat.selected.group)}>
-                <Icon name="user-plus" />
-            </Button>
+            {#if canManage(chat.selected.group, chat.myId) && !chat.selected.group?.inactive}
+                <Button size="sm" variant="ghost" title="Tambah anggota" on:click={() => view.openAddMembersDialog(chat.selected.group)}>
+                    <Icon name="user-plus" />
+                </Button>
+            {/if}
         {/if}
     </div>
 </header>
 
 {#if membersOpen && chat.selected.kind === 'group'}
+    {@const g = chat.selected.group}
+    {@const adminMode = isAdminMode(g)}
+    {@const manage = canManage(g, chat.myId) && !g?.inactive}
     <div class="dcv-members">
+        {#if adminMode}
+            <div class="dcv-member dcv-member-note">
+                {manage ? 'Kamu admin grup ini.' : 'Hanya admin yang bisa menambah atau mengeluarkan anggota.'}
+            </div>
+        {/if}
         {#each otherMembers(chat.selected) as id (id)}
+            {@const admin = adminMode && g.admins.includes(id)}
             <div class="dcv-member">
                 <PeerSigil {id} variant="peer" size={22} />
                 <span class="dcv-member-name">{chat.senderName(id)}</span>
+                {#if admin}<span class="dcv-member-badge">Admin</span>{/if}
                 <span class="dcv-member-id">{shortId(id)}</span>
-                <Button size="sm" variant="ghost" title="Keluarkan dari grup"
-                    on:click={() => view.removeGroupMember(chat.selected.group, id)}>
-                    <Icon name="user-minus" />
-                </Button>
+                {#if manage && adminMode}
+                    <Button size="sm" variant="ghost" title={admin ? 'Cabut admin' : 'Jadikan admin'}
+                        on:click={() => view.setGroupAdmin(g, id, !admin)}>
+                        <Icon name={admin ? 'shield-ban' : 'shield-check'} />
+                    </Button>
+                {/if}
+                {#if manage}
+                    <Button size="sm" variant="ghost" title="Keluarkan dari grup"
+                        on:click={() => view.removeGroupMember(g, id)}>
+                        <Icon name="user-minus" />
+                    </Button>
+                {/if}
             </div>
         {:else}
             <div class="dcv-member dcv-member-empty">Belum ada anggota lain di grup ini.</div>
         {/each}
+        {#if manage}
+            <button class="dcv-member dcv-member-resend" type="button" on:click={() => view.inviteToGroup(g)}>
+                <Icon name="send" size={13} /> Kirim ulang undangan ke semua anggota
+            </button>
+        {/if}
+        {#if !g?.inactive}
+            <button class="dcv-member dcv-member-resend" type="button" on:click={() => view.openRenameGroupDialog(g)}>
+                <Icon name="pencil" size={13} /> Ganti nama grup
+            </button>
+            <button class="dcv-member dcv-member-resend" type="button" on:click={() => photoInput?.click()}>
+                <Icon name="upload" size={13} /> Ganti foto grup
+            </button>
+            <input class="dcv-hidden-input" type="file" accept="image/*" bind:this={photoInput} on:change={pickPhoto} />
+            <button class="dcv-member dcv-member-resend dcv-member-leave" type="button" on:click={() => view.leaveGroup(g)}>
+                <Icon name="user-minus" size={13} /> Keluar dari grup
+            </button>
+        {/if}
     </div>
 {/if}

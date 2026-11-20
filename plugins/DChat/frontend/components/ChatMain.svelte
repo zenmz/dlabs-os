@@ -44,7 +44,14 @@
             </button>
         {/if}
 
-        <Composer />
+        {#if chat.selected.kind === 'group' && chat.selected.group?.inactive}
+            <div class="dcv-context-bar is-edit dcv-left-bar">
+                <Icon name="circle-alert" size={14} />
+                <span>Kamu bukan anggota grup ini lagi. Riwayatnya masih bisa dibaca.</span>
+            </div>
+        {:else}
+            <Composer />
+        {/if}
     {/if}
 
     {#if view.call}

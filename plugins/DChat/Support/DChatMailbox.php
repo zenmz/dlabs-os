@@ -3,18 +3,16 @@
 namespace App\Plugins\DChat\Support;
 
 /**
- * Kosakata mailbox kiriman paket. Rust tak pernah tahu arti apa pun di sini — `app` dan
- * `type` diperlakukan label opaque (ADR-201), jadi satu tempat ini adalah seluruh
- * definisi protokolnya.
+ * Kosakata mailbox app `dchat`. Kernel memperlakukan `app` dan `type` sebagai label opaque
+ * (ADR-201), jadi definisi protokolnya hanya di sini.
  *
- * Satu app (`dchat`) untuk percakapan DAN kiriman paket: yang memisahkan keduanya
- * `msg_type`, dan tiap listener menyaring miliknya sendiri.
+ * Percakapan dan kiriman paket berbagi app `dchat`. Yang memisahkan keduanya `msg_type`, dan
+ * tiap listener menyaring miliknya sendiri.
  *
- * `id` mailbox wajib unik per PERISTIWA, bukan per entitas: dedupe kernel memakai
- * `(app,id)` dan membuang duplikat TANPA galat di kedua sisi. Seluruh id di sini
- * disandarkan pada `job_id` yang lahir baru tiap tawaran.
+ * `id` mesti unik per peristiwa, bukan per entitas: kernel membuang duplikat `(app,id)` tanpa
+ * error. Id kiriman paket diturunkan dari `job_id` yang baru di tiap tawaran.
  *
- * Empat langkah, dan byte baru berpindah di langkah ketiga:
+ * Kiriman paket terdiri dari empat langkah, dan byte berpindah di langkah ketiga:
  * `install-request` (metadata) → `install-accept`/`install-decline` → `install-ready`
  * (byte sudah didorong) → `install-result`.
  */
@@ -22,8 +20,11 @@ final class DChatMailbox
 {
     public const APP = 'dchat';
 
-    /** Peer versi lama masih menaruh kiriman paket di app terpisah; dibalas penolakan, tak diproses. */
+    /** App kiriman paket versi lama; frame-nya dibalas penolakan, tidak diproses. */
     public const LEGACY_APP = 'dnode';
+
+    /** Salinan pesan grup untuk anggota yang offline; sengaja bukan `msg`, karena listener inti melipat `msg` sebagai 1:1. */
+    public const TYPE_GROUP_MSG = 'gmsg';
 
     public const TYPE_INSTALL_REQUEST = 'install-request';
 

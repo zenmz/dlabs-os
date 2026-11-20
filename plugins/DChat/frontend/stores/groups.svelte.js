@@ -1,23 +1,96 @@
 // stores/groups.svelte.js — daftar grup lokal + lifecycle (buat/undang/terima/hapus).
-// Grup = konstruksi FE (localStorage, topic gossip acak); undangan = pesan 1:1 ber-sentinel
-// dchat:invite membawa keyHex. deps: { svc, toast, hub } — hub.identity.myId,
+// Grup = konstruksi FE (localStorage sebagai cache, salinan di node lewat /groups); undangan = pesan 1:1 ber-sentinel
+// dchat:invite membawa keyHex. deps: { svc, toast, hub, api } — hub.identity.myId,
 // hub.conversations.joinAllKnown (late-bound).
 //
-// Namespace `dchatv2.groups.*` (lib/groups.js) — di-seed sekali dari key `dchat.groups.*`
-// peninggalan plugin lama; nama namespace sengaja tak diganti (lihat contacts.svelte.js).
+// Namespace localStorage `dchatv2.groups.*` (lib/groups.js), di-seed sekali dari key `dchat.groups.*`
+// kalau masih kosong; namespace tidak boleh diganti (lihat contacts.svelte.js).
 
 import {
     loadGroups, addGroup, removeGroup, upsertGroupByTopic, saveGroups,
-    groupKeys, removeMemberAndRotate, mergeGroupKey,
+    groupKeys, removeMemberAndRotate, mergeGroupKey, setMembers, addGroupsSink,
+    patchGroup, isAdminMode, canManage,
 } from '../lib/groups.js';
+import { mergeGroupLists, toWire, readQueue, writeQueue, enqueue } from '../lib/groupsync.js';
+import { applySys, sysWireText, mapLimit, foldMembership, TITLE_MAX } from '../lib/groupsys.js';
 import { encodeInvite } from '../lib/invites.js';
 import { encodeGroupKey } from '../lib/groupkeys.js';
 
-export function createGroupsStore({ svc, toast, hub }) {
+export function createGroupsStore({ svc, toast, hub, api = null }) {
     const myId = () => hub.identity.myId;
     let groups = $state([]);
 
+    // — salinan di node: localStorage tetap jadi cache, perubahan yang belum terkirim antre di localStorage —
+    const touched = new Set();
+    let flushing = null;
+    let flushAgain = false;
+
+    function onSaved(id, ev) {
+        if (id !== myId()) return;
+        writeQueue(id, enqueue(readQueue(id), ev));
+        for (const t of [...ev.changed, ...ev.removed]) touched.add(t);
+        flush();
+    }
+    let removeSink = null;
+
+    async function flushOnce(id) {
+        touched.clear();
+        const q = readQueue(id);
+        const current = new Map(loadGroups(id).map((g) => [g.topic, g]));
+        const done = new Set();
+        for (const topic of q.dirty) {
+            const g = current.get(topic);
+            try {
+                if (g) await api.saveGroup(topic, toWire(g));
+                done.add(topic);
+            } catch (_) { /* tetap di antrean, dicoba lagi di perubahan atau boot berikutnya */ }
+        }
+        for (const topic of q.deleted) {
+            try { await api.deleteGroup(topic); done.add(topic); } catch (_) { /* tetap di antrean */ }
+        }
+        // A topic changed again while its request was in flight stays queued for the next pass.
+        const latest = readQueue(id);
+        const keep = (t) => !done.has(t) || touched.has(t);
+        writeQueue(id, { dirty: latest.dirty.filter(keep), deleted: latest.deleted.filter(keep) });
+        return touched.size > 0;
+    }
+
+    async function flush() {
+        if (!api || !myId()) return;
+        if (flushing) { flushAgain = true; return; }
+        flushing = (async () => {
+            let again = true;
+            while (again) {
+                flushAgain = false;
+                const touchedDuringPass = await flushOnce(myId());
+                again = flushAgain || touchedDuringPass;
+            }
+        })();
+        try { await flushing; } finally { flushing = null; }
+    }
+
+    // Groups only the node knows about (cleared browser data, another browser) come back here.
+    async function syncWithNode() {
+        if (!api) return;
+        const id = myId();
+        if (!id) return;
+        await flush();
+        let remote;
+        try { remote = (await api.groups())?.groups; } catch (_) { return; }
+        if (!Array.isArray(remote) || id !== myId()) return;
+        const local = loadGroups(id);
+        const { merged, push } = mergeGroupLists(local, remote);
+        saveGroups(id, merged, { stamp: false, silent: true });
+        groups = loadGroups(id);
+        if (push.length) {
+            writeQueue(id, enqueue(readQueue(id), { changed: push }));
+            flush();
+        }
+        if (merged.length > local.length) hub.conversations.joinAllKnown();
+    }
+
     function boot() {
+        removeSink ??= addGroupsSink(onSaved);
         const id = myId();
         let g = loadGroups(id);
         // Seed sekali dari key lama kalau namespace ini masih kosong (dibaca saja).
@@ -29,26 +102,36 @@ export function createGroupsStore({ svc, toast, hub }) {
             } catch (_) {}
         }
         groups = g;
+        syncWithNode();
+    }
+
+    function stop() {
+        removeSink?.();
+        removeSink = null;
     }
 
     function createGroup({ title, members }) {
         const g = addGroup(myId(), { title, members });
         groups = loadGroups(myId());
-        hub.conversations.joinAllKnown();
+        // The opening message is what makes the creator admin on every node, so it waits for the group key.
+        hub.conversations.joinAllKnown().then(() => announce(g, { type: 'create', members: g.members }));
         return g;
     }
-    function acceptInvite(inv) {
+    function acceptInvite(inv, from = null) {
+        const existing = groups.find((x) => x.topic === inv.topic);
+        if (existing && from && from !== myId() && !canManage(existing, from)) {
+            toast?.({ message: 'Undangan ini bukan dari admin grup — kunci dan anggotanya tidak dipakai', variant: 'warn' });
+            hub.conversations.joinAllKnown();
+            return;
+        }
         upsertGroupByTopic(myId(), {
             title: inv.title, members: inv.members.filter((x) => x !== myId()),
-            topic: inv.topic, keyHex: inv.keyHex, keys: inv.keys,
+            topic: inv.topic, keyHex: inv.keyHex, keys: inv.keys, admins: inv.admins,
         });
         groups = loadGroups(myId());
         hub.conversations.joinAllKnown(); // ensureJoined mendaftarkan keyHex sebelum muat riwayat
     }
-    // Hapus grup dari perangkat INI — beserta riwayatnya. Sama seperti hapus kontak, membuang
-    // entri grup saja meninggalkan doc topicnya utuh di daemon, dan doc yang masih hidup itu
-    // bisa membuat grup "sudah dihapus" terbit lagi. Kegagalan `forgetDoc` tak dilempar: entri
-    // grupnya sudah hilang, dan setengah-batal lebih buruk daripada riwayat yang tertinggal.
+    // Hapus grup dari perangkat ini beserta riwayatnya: doc topic di daemon ikut dibuang supaya grup tidak terbit lagi. Kegagalan `forgetDoc` tidak dilempar.
     async function removeGroupLocal(conv) {
         groups = removeGroup(myId(), conv.gid);
         if (conv?.topic) {
@@ -59,72 +142,169 @@ export function createGroupsStore({ svc, toast, hub }) {
         }
     }
 
-    // Undangan grup: pesan 1:1 ber-sentinel dchat:invite ke tiap peserta (dual-carry).
-    // Sertakan keyHex → penerima daftarkan kunci enkripsi topik yang sama. Return jumlah terkirim.
-    async function inviteToGroup(group) {
-        if (!group || !myId()) return 0;
-        const participants = Array.from(new Set([myId(), ...(group.members || [])]));
-        // `keys` = SELURUH riwayat kunci, supaya anggota baru bisa membaca percakapan sebelum
-        // ia bergabung — tanpa itu ia menerima doc lengkap tapi melihatnya sebagai sampah
-        // `dlenc1:`. `keyHex` tetap dikirim demi peer versi lama yang belum paham `keys`.
-        const text = encodeInvite({
-            topic: group.topic, title: group.title, members: participants,
-            keyHex: group.keyHex, keys: groupKeys(group),
-        });
-        let sent = 0;
-        for (const m of participants) {
-            if (m === myId()) continue;
-            try {
-                const dm = await svc.topicFor(myId(), m);
-                await hub.conversations.ensureJoinedTopic(dm, [myId(), m]);
-                await svc.send(dm, text, null, m); sent++; // dual-carry: undangan pun harus sampai
-            } catch (_) { /* satu gagal tak menghentikan sisanya */ }
-        }
-        return sent;
+    async function sendDirect(peer, text) {
+        const dm = await svc.topicFor(myId(), peer);
+        await hub.conversations.ensureJoinedTopic(dm, [myId(), peer]);
+        await svc.send(dm, text, null, peer); // dual-carry: undangan dan kunci harus sampai
+    }
+    async function sendToEach(peers, text) {
+        const ok = await mapLimit(peers, 4, (m) => sendDirect(m, text).then(() => true, () => false));
+        return ok.filter(Boolean).length;
     }
 
-    /**
-     * Keluarkan anggota dari grup: buang dari daftar, rotasi kunci, lalu kirim kunci baru 1:1
-     * ke anggota TERSISA. Yang dikeluarkan sengaja tak dikirimi apa pun — ia tetap memegang
-     * kunci lama (dan riwayat yang sudah ada di perangkatnya, yang memang tak bisa ditarik
-     * kembali), tapi pesan sesudah ini dienkripsi dengan kunci yang tak ia punya.
-     *
-     * Kalau pengiriman ke sebagian anggota gagal (mereka offline), rotasinya TETAP berlaku:
-     * pesan baru sudah pakai kunci baru. Anggota yang belum menerima akan melihat pesan baru
-     * sebagai tak terbaca sampai kunci menyusul lewat mailbox — dipilih sadar, karena
-     * kebalikannya berarti menunda penutupan akses hanya karena satu peer sedang mati.
-     */
-    async function removeMember(group, memberId) {
-        if (!group?.topic || !memberId || !myId()) return { rotated: false, sent: 0 };
-        const res = removeMemberAndRotate(myId(), group.topic, memberId);
-        if (!res) return { rotated: false, sent: 0 };
+    // Undangan grup: pesan 1:1 ber-sentinel dchat:invite ke tiap peserta (dual-carry).
+    // Sertakan keyHex → penerima daftarkan kunci enkripsi topik yang sama. Return jumlah terkirim.
+    async function inviteToGroup(group, targets = null) {
+        if (!group || !myId()) return 0;
+        const participants = Array.from(new Set([myId(), ...(group.members || [])]));
+        // `keys` = seluruh riwayat kunci agar anggota baru bisa membaca percakapan lama; `keyHex` tetap dikirim untuk peer lama.
+        const text = encodeInvite({
+            topic: group.topic, title: group.title, members: participants,
+            keyHex: group.keyHex, keys: groupKeys(group), admins: group.admins || [],
+        });
+        const to = (targets ?? participants).filter((m) => m !== myId());
+        return sendToEach(to, text);
+    }
+
+    async function announce(group, sys) {
+        const text = sysWireText(sys, (id) => hub.contacts.senderName(id));
+        try {
+            const res = await svc.sendSystem(group.topic, text, sys);
+            const audience = [...new Set([...(group.members || []), ...(sys.type === 'remove' ? sys.members : [])])];
+            hub.conversations.carryGroup(group.topic, audience, res, { text, sys }, { recheck: false });
+        } catch (_) { /* daftar anggota lokal sudah benar; pesan sistem cuma pemberitahuan */ }
+    }
+
+    // Tambah anggota ke grup yang sudah ada: undangan ke anggota baru, pesan sistem ke grup supaya daftar anggota lama ikut bertambah.
+    async function addMembers(group, ids) {
+        if (!group?.topic || !myId() || !canManage(group, myId())) return { added: 0, sent: 0 };
+        const fresh = [...new Set(ids)].filter((id) => id && id !== myId() && !(group.members || []).includes(id));
+        if (!fresh.length) return { added: 0, sent: 0 };
+        const updated = setMembers(myId(), group.topic, [...(group.members || []), ...fresh]);
         groups = loadGroups(myId());
+        const sent = await inviteToGroup(updated, fresh);
+        await announce(updated, { type: 'add', members: fresh });
+        return { added: fresh.length, sent };
+    }
 
-        // Daftarkan kunci baru ke daemon SEBELUM mengabari siapa pun: begitu kunci tersebar,
-        // pesan balasan bisa datang kapan saja, dan node ini harus sudah bisa membacanya.
-        try { await svc.setDocKey(group.topic, { keyHex: res.keyHex }); } catch (_) { /* menyusul saat ensureJoined */ }
+    // Admin groups recompute from the whole log; older groups apply each message as it comes.
+    function applyLog(topic, events, latest = null) {
+        const g = groups.find((x) => x.topic === topic);
+        if (!g) return;
+        const folded = foldMembership(events, myId());
+        if (folded) {
+            const patch = { members: folded.members, admins: folded.admins, inactive: !folded.isMember };
+            if (folded.title) patch.title = folded.title;
+            if (folded.avatar !== undefined) patch.avatar = folded.avatar;
+            patchGroup(myId(), topic, patch);
+            groups = loadGroups(myId());
+            rotateAfterLeave(topic, folded);
+            return;
+        }
+        for (const e of latest ? [latest] : events) applyMembership(topic, e.sys, e.author);
+    }
 
+    // Only the longest-standing admin rotates, so two admins never race to the same epoch with different keys.
+    const rotating = new Set();
+    async function rotateAfterLeave(topic, folded) {
+        const g = groups.find((x) => x.topic === topic);
+        if (!g || !folded.isMember || folded.admins[0] !== myId() || rotating.has(topic)) return;
+        const since = g.keyRotatedAt || 0;
+        const left = folded.leaves.filter((l) => l.author !== myId() && l.ts > since);
+        if (!left.length) return;
+        rotating.add(topic);
+        try { await rotateAndShare(g, left[left.length - 1].author); }
+        finally { rotating.delete(topic); }
+    }
+
+    async function rotateAndShare(group, goneId) {
+        const res = removeMemberAndRotate(myId(), group.topic, goneId);
+        if (!res) return null;
+        groups = loadGroups(myId());
+        // Daftarkan kunci baru ke daemon sebelum mengabari siapa pun, supaya balasan langsung terbaca.
+        try { await svc.setDocKey(group.topic, { keyHex: res.keyHex }); } catch (_) { /* didaftarkan lagi saat ensureJoined */ }
         const text = encodeGroupKey({
             topic: group.topic, epoch: res.epoch, keyHex: res.keyHex, members: res.remaining,
         });
-        let sent = 0;
-        for (const m of res.remaining) {
-            if (m === myId()) continue;
-            try {
-                const dm = await svc.topicFor(myId(), m);
-                await hub.conversations.ensureJoinedTopic(dm, [myId(), m]);
-                await svc.send(dm, text, null, m); sent++; // dual-carry: kunci wajib sampai
-            } catch (_) { /* satu gagal tak menghentikan sisanya */ }
-        }
+        const sent = await sendToEach(res.remaining.filter((m) => m !== myId()), text);
         return { rotated: true, sent, epoch: res.epoch };
     }
 
+    // Leaving is written under the current key so everyone can read it; the admin then rotates.
+    async function leaveGroup(group) {
+        if (!group?.topic || group.inactive || !myId()) return false;
+        await announce(group, { type: 'leave', members: [] });
+        patchGroup(myId(), group.topic, { inactive: true });
+        groups = loadGroups(myId());
+        return true;
+    }
+
+    async function renameGroup(group, title) {
+        const clean = (title || '').trim().slice(0, TITLE_MAX);
+        if (!group?.topic || group.inactive || !clean || clean === group.title) return false;
+        patchGroup(myId(), group.topic, { title: clean });
+        groups = loadGroups(myId());
+        await announce(group, { type: 'rename', members: [], title: clean });
+        return true;
+    }
+
+    async function setPhoto(group, image) {
+        if (!group?.topic || group.inactive) return false;
+        patchGroup(myId(), group.topic, { avatar: image });
+        groups = loadGroups(myId());
+        await announce(group, { type: 'avatar', members: [], image: image || null });
+        return true;
+    }
+
+    async function setAdmin(group, memberId, on) {
+        if (!group?.topic || !memberId || !isAdminMode(group) || !canManage(group, myId())) return false;
+        const admins = on ? [...new Set([...group.admins, memberId])] : group.admins.filter((a) => a !== memberId);
+        if (!admins.length) return false;
+        patchGroup(myId(), group.topic, { admins });
+        groups = loadGroups(myId());
+        await announce(group, { type: on ? 'promote' : 'demote', members: [memberId] });
+        return true;
+    }
+
+    // Pesan sistem grup dari anggota lain: diterima hanya dari anggota grup itu (atau diri sendiri).
+    function applyMembership(topic, sys, fromPeer) {
+        const g = groups.find((x) => x.topic === topic);
+        if (!g || !sys) return false;
+        if (fromPeer !== myId() && !(g.members || []).includes(fromPeer)) return false;
+        if (sys.type === 'rename' || sys.type === 'avatar') {
+            patchGroup(myId(), topic, sys.type === 'rename' ? { title: sys.title } : { avatar: sys.image });
+            groups = loadGroups(myId());
+            return true;
+        }
+        if (sys.type === 'leave') {
+            if (fromPeer === myId()) patchGroup(myId(), topic, { inactive: true });
+            else setMembers(myId(), topic, (g.members || []).filter((m) => m !== fromPeer));
+            groups = loadGroups(myId());
+            return true;
+        }
+        const next = applySys(g.members, sys, myId());
+        const before = new Set(g.members || []);
+        if (next.length === before.size && next.every((m) => before.has(m))) return false;
+        setMembers(myId(), topic, next);
+        groups = loadGroups(myId());
+        return true;
+    }
+
     /**
-     * Kunci grup baru dari peer. DITOLAK kecuali pengirimnya masih tercatat sebagai anggota
-     * grup itu — tanpa syarat ini, kontak mana pun yang tahu topic (mis. bekas anggota) bisa
-     * mengirim `dchat:groupkey:` dan memaksa seluruh grup pindah ke kunci yang ia kuasai.
-     * Epoch mundur ditolak di `mergeGroupKey`.
+     * Keluarkan anggota: buang dari daftar, rotasi kunci, kirim kunci baru 1:1 ke anggota tersisa.
+     * Yang dikeluarkan hanya menerima pesan sistem `remove`, bukan kunci baru. Rotasi tetap berlaku walau sebagian pengiriman gagal;
+     * anggota offline membaca pesan baru setelah kunci menyusul lewat mailbox.
      */
+    async function removeMember(group, memberId) {
+        if (!group?.topic || !memberId || !myId() || !canManage(group, myId())) return { rotated: false, sent: 0 };
+        if (!(group.members || []).includes(memberId)) return { rotated: false, sent: 0 };
+        if (isAdminMode(group)) patchGroup(myId(), group.topic, { admins: group.admins.filter((a) => a !== memberId) });
+        // Written under the old key so the removed member can still read that they were removed.
+        await announce(group, { type: 'remove', members: [memberId] });
+        return (await rotateAndShare(group, memberId)) ?? { rotated: false, sent: 0 };
+    }
+
+    /** Kunci grup baru (`dchat:groupkey:`) dari peer; ditolak kalau pengirimnya bukan anggota, atau bukan admin di grup ber-admin. Epoch mundur ditolak di `mergeGroupKey`. */
     async function acceptGroupKey(payload, fromPeer) {
         if (!payload?.topic || !fromPeer) return false;
         const g = groups.find((x) => x.topic === payload.topic);
@@ -134,26 +314,30 @@ export function createGroupsStore({ svc, toast, hub }) {
             toast?.('Kunci grup dari peer yang bukan anggota — diabaikan');
             return false;
         }
+        if (!canManage(g, fromPeer)) {
+            toast?.('Kunci grup dari anggota yang bukan admin — diabaikan');
+            return false;
+        }
         if (!mergeGroupKey(myId(), payload)) return false;
         groups = loadGroups(myId());
 
         const updated = groups.find((x) => x.topic === payload.topic);
-        // Anggota yang dikeluarkan pengirim ikut dicabut di sini supaya daftar anggota tak
-        // menyimpang antar node — pengirimnya otoritatif atas rotasi yang ia lakukan.
-        if (Array.isArray(payload.members) && payload.members.length) {
+        // Grup tanpa admin: anggota yang dikeluarkan pengirim ikut dicabut; pengirim otoritatif atas rotasinya.
+        if (!isAdminMode(updated) && Array.isArray(payload.members) && payload.members.length) {
             const tersisa = new Set([...payload.members, fromPeer]);
             updated.members = (updated.members || []).filter((m) => m === myId() || tersisa.has(m));
             saveGroups(myId(), groups);
         }
         for (const k of [...groupKeys(updated)].reverse()) {
-            try { await svc.setDocKey(payload.topic, { keyHex: k.hex }); } catch (_) { /* menyusul */ }
+            try { await svc.setDocKey(payload.topic, { keyHex: k.hex }); } catch (_) { /* didaftarkan lagi saat ensureJoined */ }
         }
         return true;
     }
 
     return {
         get groups() { return groups; },
-        boot, createGroup, acceptInvite, removeGroupLocal, inviteToGroup,
-        removeMember, acceptGroupKey,
+        boot, stop, syncWithNode, createGroup, acceptInvite, removeGroupLocal, inviteToGroup,
+        removeMember, acceptGroupKey, addMembers, applyMembership, applyLog, setAdmin,
+        leaveGroup, renameGroup, setPhoto,
     };
 }

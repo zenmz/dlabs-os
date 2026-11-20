@@ -30,5 +30,9 @@ export function createApi(apiBase) {
         autoSenders: () => request(apiBase, '/auto-senders'),
         allowAutoSender: (payload) => request(apiBase, '/auto-senders', { method: 'POST', body: JSON.stringify(payload) }),
         revokeAutoSender: (endpointId) => request(apiBase, `/auto-senders/${endpointId}`, { method: 'DELETE' }),
+
+        groups: () => request(apiBase, '/groups'),
+        saveGroup: (topic, payload) => request(apiBase, `/groups/${topic}`, { method: 'PUT', body: JSON.stringify(payload) }),
+        deleteGroup: (topic) => request(apiBase, `/groups/${topic}`, { method: 'DELETE' }),
     };
 }

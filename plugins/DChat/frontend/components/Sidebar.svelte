@@ -1,10 +1,10 @@
 <script>
-    // Rail: header NODE-DIRI (sigil-diri + nickname + endpoint id + peers live) → identitas kita
-    // sebagai node di mesh, bukan judul "Percakapan" ala WA. Lalu cari + filter segmented + daftar
-    // thread editorial (sigil + node-dot reachability). convRow = snippet reaktif (baca chat.* saat
-    // render). Fitur arsip/favorit DIBUANG di v2.
+    // Rail: header node-diri (sigil-diri + nickname + endpoint id + peers live), lalu cari +
+    // filter segmented + daftar thread (sigil + node-dot reachability). convRow = snippet reaktif
+    // (baca chat.* saat render).
     import { Button, Input, Icon, Muted } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
+    import GroupAvatar from './GroupAvatar.svelte';
     import { fmtRelative } from '../lib/time.js';
     import { shortId } from '../lib/format.js';
     import { useDchat } from '../context.js';
@@ -81,7 +81,7 @@
             on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); view.selectConversation(conv); } }}
         >
             {#if conv.kind === 'group'}
-                <PeerSigil id={conv.topic} variant="group" size={40} />
+                <GroupAvatar group={conv.group} topic={conv.topic} size={40} />
             {:else}
                 <PeerSigil id={conv.peer} variant="peer" size={40} />
             {/if}

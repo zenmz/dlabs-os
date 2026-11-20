@@ -4,6 +4,7 @@
     import { onMount, untrack } from 'svelte';
     import { Muted } from '@dlabsos/ui';
     import MessageBubble from './MessageBubble.svelte';
+    import { sysLabel } from '../lib/groupsys.js';
     import { useDchat } from '../context.js';
 
     const { chat, view } = useDchat();
@@ -24,7 +25,7 @@
 
     function onDragOver(e) {
         e.preventDefault();
-        view.dragOver = chat.selected.kind === 'direct';
+        view.dragOver = true;
     }
 </script>
 
@@ -43,7 +44,7 @@
     aria-label="Percakapan"
 >
     {#if chat.messages.length === 0}
-        <div class="dcv-thread-empty"><Muted>Belum ada pesan. Sapa duluan 👋{chat.selected.kind === 'direct' ? ' — atau seret file ke sini.' : ''}</Muted></div>
+        <div class="dcv-thread-empty"><Muted>Belum ada pesan. Sapa duluan 👋 — atau seret file ke sini.</Muted></div>
     {:else}
         {@const t = chat.threadRows(view.chatSearchOpen, view.chatQuery, view.shownCount)}
         {#if t.rows.length === 0}
@@ -59,6 +60,8 @@
             {#each t.rows as row (row.id)}
                 {#if row.type === 'day'}
                     <div class="dcv-day"><span class="dcv-day-label">{row.label}</span></div>
+                {:else if row.m.sys}
+                    <div class="dcv-sysmsg">{sysLabel(row.m.sys, row.m.author, chat.myId, chat.senderName)}</div>
                 {:else}
                     {@const mine = row.m.author === chat.myId}
                     <MessageBubble {row} {mine} />
