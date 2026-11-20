@@ -20,6 +20,7 @@ use App\AgentMesh\Registry\Caller;
 use App\AgentMesh\Threads\AgentThreads;
 use App\AgentMesh\Threads\ThreadMaterials;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /** Entry point for `agent.ask` and `agent.action_request` from peers: parse, decide, then answer, queue, or refuse. */
@@ -138,6 +139,7 @@ class InboundRequests
                 'question' => $request['question'],
                 'args' => $request['args'],
                 'args_hash' => self::argsHash($request['args']),
+                'deadline_at' => $request['deadline'] !== null ? Carbon::createFromTimestamp($request['deadline']) : null,
                 'state' => $verdict === 'held' ? 'held' : 'received',
             ]);
         } catch (UniqueConstraintViolationException) {
@@ -506,7 +508,7 @@ class InboundRequests
         return hash('sha256', (string) json_encode($sorted));
     }
 
-    /** @return array{corr_id: string, capability: string, project: ProjectRef, question: ?string, args: array, thread_id: ?string, turn: ?int}|null */
+    /** @return array{corr_id: string, capability: string, project: ProjectRef, question: ?string, args: array, thread_id: ?string, turn: ?int, deadline: ?int}|null */
     private function parse(string $kind, mixed $data): ?array
     {
         if (! is_array($data)) {
@@ -519,12 +521,14 @@ class InboundRequests
         $args = $data['args'] ?? [];
         $threadId = $data['thread_id'] ?? null;
         $turn = $data['turn'] ?? null;
+        $deadline = $kind === 'action' ? ($data['deadline'] ?? null) : null;
 
         if (! is_string($corrId) || ! preg_match(AgentMessages::CORR_ID_PATTERN, $corrId)
             || ! is_string($capability) || strlen($capability) > 128
             || $project === null || ! is_array($args)
             || ($threadId !== null && (! is_string($threadId) || ! preg_match('/^[A-Za-z0-9-]{8,64}$/', $threadId)))
-            || ($turn !== null && (! is_int($turn) || $turn < 1))) {
+            || ($turn !== null && (! is_int($turn) || $turn < 1))
+            || ($deadline !== null && (! is_int($deadline) || $deadline < 1))) {
             return null;
         }
         if ($kind === 'ask' && (! is_string($question) || ! mb_check_encoding($question, 'UTF-8'))) {
@@ -547,6 +551,7 @@ class InboundRequests
             'args' => $args,
             'thread_id' => $threadId,
             'turn' => $turn,
+            'deadline' => $deadline,
         ];
     }
 

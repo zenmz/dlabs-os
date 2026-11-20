@@ -59,9 +59,9 @@ class AgentRegistry
     }
 
     /**
-     * Finishes an owner-side `invoke()` that returned `pending`: emits `AgentResultReceived` exactly once.
-     * Packages call this when their job ends and never dispatch the event themselves; false when the
-     * `corr_id` is not an open local call.
+     * Finishes an owner-side `invoke()` that returned `pending`: claims the call once and emits `AgentResultReceived`
+     * after the surrounding transaction commits (at once outside one). Packages call this when their job ends and
+     * never dispatch the event themselves; false when the `corr_id` is not an open local call.
      */
     public function complete(string $corrId, string $capability, AgentResult $result): bool
     {

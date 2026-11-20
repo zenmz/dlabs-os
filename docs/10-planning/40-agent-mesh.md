@@ -140,7 +140,7 @@ Mailbox `app = "dagent"`, alongside the legacy `query`/`reply`/`task_handover*`:
 | `agent.card` | `{agent, capabilities[{id, mode, model}]}` |
 | `agent.ask` | `{corr_id, thread_id?, turn?, capability, project_ref, question, args}` |
 | `agent.answer` | `{corr_id, thread_id?, turn?, status: answered\|denied\|unavailable\|pending_approval\|closed, reason?, text, sources}` |
-| `agent.action_request` | `{corr_id, thread_id?, capability, project_ref, args}` |
+| `agent.action_request` | `{corr_id, thread_id?, capability, project_ref, args, deadline?}`; `deadline` (unix seconds) is when the asker stops waiting: approval window + the card's `async_max_minutes` + model wait + delivery slack. The responder neither starts nor keeps running an action past it, and a final result that still arrives after the asker expired the request replaces the expiry |
 | `agent.action_result` | `{corr_id, status: done\|rejected\|failed\|unavailable, reason?, summary, artifacts}` |
 | `agent.thread_open` | see §3.6 |
 | `agent.thread_close` | `{thread_id, reason: done\|max_turns\|max_wall\|budget\|rate\|stopped\|policy}` |

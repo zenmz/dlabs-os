@@ -53,6 +53,9 @@ class ApprovalQueue
         if ($row === null) {
             return ['status' => 'not_pending'];
         }
+        if ($this->pastDeadline($row)) {
+            return $this->finish($row, 'rejected', RefusalReason::Expired, 'approved');
+        }
 
         if ($this->overrides->isBlocked($sender)) {
             return $this->finish($row, 'rejected', RefusalReason::Blocked, 'approved');
@@ -120,7 +123,7 @@ class ApprovalQueue
         $rows = AgentInbound::query()->where('state', 'running_async')->where('updated_at', '<', now()->subMinute())->get();
         foreach ($rows as $row) {
             $minutes = $this->registry->capability($row->capability)?->asyncMinutes() ?? Capability::defaultAsyncMinutes();
-            if ($row->updated_at->gte(now()->subMinutes($minutes))) {
+            if ($row->updated_at->gte(now()->subMinutes($minutes)) && ! $this->pastDeadline($row)) {
                 continue;
             }
             $count += $this->complete($row->sender, $row->corr_id, $row->capability, new AgentResult('failed', $row->corr_id, ['summary' => 'The action expired.'], RefusalReason::Expired)) ? 1 : 0;
@@ -149,7 +152,7 @@ class ApprovalQueue
     {
         $done = 0;
         $rows = AgentInbound::query()->where('state', 'approved_waiting')
-            ->where(fn ($q) => $q->where('attempts', '>=', InboundRequests::WAIT_ATTEMPTS)->orWhere('waiting_since', '<', now()->subHours(InboundRequests::WAIT_HOURS)))
+            ->where(fn ($q) => $q->where('attempts', '>=', InboundRequests::WAIT_ATTEMPTS)->orWhere('waiting_since', '<', now()->subHours(InboundRequests::WAIT_HOURS))->orWhere('deadline_at', '<', now()))
             ->orderBy('id')->limit($limit)->get();
         foreach ($rows as $row) {
             $claimed = DB::table('agent_inbound')->where('id', $row->id)->where('state', 'approved_waiting')
@@ -165,6 +168,9 @@ class ApprovalQueue
 
     private function run(AgentInbound $row): array
     {
+        if ($this->pastDeadline($row)) {
+            return $this->finish($row, 'rejected', RefusalReason::Expired, 'approved');
+        }
         if ($this->registry->capability($row->capability) === null) {
             return $this->finish($row, 'unavailable', null, 'approved');
         }
@@ -194,7 +200,7 @@ class ApprovalQueue
         $count = 0;
         foreach ($this->pending() as $row) {
             $reason = match (true) {
-                $row->created_at->lt(now()->subDays(self::EXPIRY_DAYS)) => RefusalReason::Expired,
+                $row->created_at->lt(now()->subDays(self::EXPIRY_DAYS)), $this->pastDeadline($row) => RefusalReason::Expired,
                 ! $this->roster->isMember($row->sender, $row->projectRef()) => RefusalReason::NotMember,
                 default => null,
             };
@@ -228,6 +234,12 @@ class ApprovalQueue
     }
 
     /** Moves the row out of `pending_approval` atomically, so a double click runs the action once. */
+    /** The asker stops waiting at the `deadline` it sent, so nothing may start or keep running past it. */
+    private function pastDeadline(AgentInbound $row): bool
+    {
+        return $row->deadline_at !== null && $row->deadline_at->isPast();
+    }
+
     private function claim(string $sender, string $corrId): ?AgentInbound
     {
         $claimed = DB::table('agent_inbound')

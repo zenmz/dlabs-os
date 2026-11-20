@@ -28,6 +28,7 @@ return new class extends Migration
             $table->timestamp('reply_sent_at')->nullable();
             $table->unsignedInteger('attempts')->default(0);
             $table->timestamp('waiting_since')->nullable();
+            $table->timestamp('deadline_at')->nullable();
             $table->timestamps();
             $table->unique(['sender', 'corr_id']);
         });

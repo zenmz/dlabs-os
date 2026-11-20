@@ -351,3 +351,23 @@ it('turns a corr_id taken between the check and the insert into InvalidArgumentE
 
     app(AgentMeshClient::class)->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), [], null, 'pkg-race-0000001');
 })->throws(InvalidArgumentException::class);
+
+it('pages the outbound list with a before_id cursor and caps the page size', function () {
+    agentMeshMsgShare();
+    agentMeshMsgCard();
+    $ids = [];
+    foreach (range(1, 3) as $i) {
+        $ids[] = app(AgentMeshClient::class)->ask(AGENT_MESH_MSG_PEER, 'tracker.member_activity', agentMeshMsgProject(), "q{$i}")->corrId;
+        $this->travel(1)->seconds();
+    }
+
+    $first = $this->getJson('/api/agent-mesh/requests?limit=2')->assertOk()->json('items');
+    expect(array_column($first, 'corr_id'))->toBe([$ids[2], $ids[1]]);
+    $next = $this->getJson('/api/agent-mesh/requests?limit=2&before_id='.$ids[1])->json('items');
+    expect(array_column($next, 'corr_id'))->toBe([$ids[0]]);
+    $this->getJson('/api/agent-mesh/requests?limit=5000')->assertOk()->assertJsonCount(3, 'items');
+});
+
+it('rejects a cross-site request to the outbound list', function () {
+    $this->withHeaders(['Sec-Fetch-Site' => 'cross-site'])->getJson('/api/agent-mesh/requests')->assertForbidden();
+});

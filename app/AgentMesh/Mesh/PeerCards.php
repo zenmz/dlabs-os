@@ -32,9 +32,12 @@ class PeerCards
             $async = is_array($capability) ? ($capability['async_max_minutes'] ?? null) : null;
             if (! is_string($id) || ! str_starts_with($id, $agent.'.') || strlen($id) > 128
                 || ! preg_match('/^[a-z0-9][a-z0-9_-]*\.[a-z0-9_]+$/', $id)
-                || ! in_array($mode, Capability::MODES, true) || ! is_bool($model)
-                || ($async !== null && (! is_int($async) || $async < 1 || $async > Capability::ASYNC_MAX_MINUTES))) {
+                || ! in_array($mode, Capability::MODES, true) || ! is_bool($model)) {
                 return 'malformed';
+            }
+            // an out-of-range limit drops only that capability, so one bad entry does not hide the peer's others
+            if ($async !== null && (! is_int($async) || $async < 1 || $async > Capability::ASYNC_MAX_MINUTES)) {
+                continue;
             }
             $clean[$id] = ['id' => $id, 'mode' => $mode, 'model' => $model] + ($mode === 'action' && $async !== null ? ['async_max_minutes' => $async] : []);
         }

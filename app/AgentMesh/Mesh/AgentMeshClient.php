@@ -3,7 +3,6 @@
 namespace App\AgentMesh\Mesh;
 
 use App\AgentMesh\Events\AgentResultReceived;
-use App\AgentMesh\Inbound\ApprovalQueue;
 use App\AgentMesh\Models\AgentOutbound;
 use App\AgentMesh\ProjectRef;
 use App\AgentMesh\RefusalReason;
@@ -67,28 +66,31 @@ class AgentMeshClient
             throw new InvalidArgumentException('corr_id must be 8-64 letters, digits, or dashes and not used before.');
         }
 
+        $deadline = AgentMessages::actionDeadline($this->cards->find($peer, $capability)['async_max_minutes'] ?? Capability::defaultAsyncMinutes());
+
         return $this->send('action', $peer, $capability, $project, [
             'thread_id' => $threadId,
             'capability' => $capability,
             'project_ref' => $project->toArray(),
             'args' => (object) $args,
-        ], $threadId, null, corrId: $corrId);
+            'deadline' => $deadline->getTimestamp(),
+        ], $threadId, null, corrId: $corrId, deadline: $deadline);
     }
 
     /**
      * Ends action requests the peer never finished as `failed` / `expired`: after the peer's approval window plus the
      * capability's async limit from its card. Called by the sweeper; the peer's own expiry normally answers first.
      */
+    /**
+     * Ends action requests still unanswered at their `deadline` (the same instant the responder stops at) as
+     * `failed` / `expired`; called by the sweeper. A later final answer from the peer still replaces it.
+     */
     public function expireOutbound(int $limit = 100): int
     {
         $count = 0;
-        $rows = AgentOutbound::query()->where('kind', 'action')->whereNull('answered_at')
-            ->where('created_at', '<', now()->subDays(ApprovalQueue::EXPIRY_DAYS))->orderBy('created_at')->limit($limit)->get();
+        $rows = AgentOutbound::query()->where('kind', 'action')->whereNull('answered_at')->where('deadline_at', '<', now())
+            ->orderBy('deadline_at')->limit($limit)->get();
         foreach ($rows as $row) {
-            $minutes = $this->cards->find($row->recipient, $row->capability)['async_max_minutes'] ?? Capability::defaultAsyncMinutes();
-            if ($row->created_at->gte(now()->subDays(ApprovalQueue::EXPIRY_DAYS)->subMinutes($minutes))) {
-                continue;
-            }
             $claimed = AgentOutbound::query()->where('corr_id', $row->corr_id)->whereNull('answered_at')
                 ->update(['status' => 'failed', 'reason' => RefusalReason::Expired->value, 'answered_at' => now(), 'updated_at' => now()]);
             if ($claimed !== 1) {
@@ -105,7 +107,7 @@ class AgentMeshClient
         return $count;
     }
 
-    private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn, bool $checkCard = true, ?string $corrId = null): AgentResult
+    private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn, bool $checkCard = true, ?string $corrId = null, ?\DateTimeInterface $deadline = null): AgentResult
     {
         $corrId ??= (string) Str::uuid();
         $card = $checkCard ? $this->cards->find($peer, $capability) : null;
@@ -125,6 +127,7 @@ class AgentMeshClient
                 'thread_id' => $threadId,
                 'turn' => $turn,
                 'status' => 'pending',
+                'deadline_at' => $deadline,
             ]);
         } catch (UniqueConstraintViolationException) {
             throw new InvalidArgumentException('That corr_id was already used.');

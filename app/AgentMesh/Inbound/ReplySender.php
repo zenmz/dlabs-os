@@ -13,7 +13,12 @@ class ReplySender
 {
     public function __construct(private P2pService $p2p) {}
 
-    /** @param  array<string, mixed>  $reply  `status` plus the message fields */
+    /**
+     * Stores the reply on the row and sends it; inside a transaction the send waits for the commit. True when sent,
+     * or queued for after the commit; false when the send failed and waits for the sweeper.
+     *
+     * @param  array<string, mixed>  $reply  `status` plus the message fields
+     */
     public function send(AgentInbound $row, string $type, array $reply): bool
     {
         $payload = array_filter(
@@ -22,7 +27,7 @@ class ReplySender
         );
         $row->update(['reply' => ['type' => $type, 'payload' => $payload], 'reply_sent_at' => null]);
         if (DB::transactionLevel() > 0) {
-            // no mailbox HTTP while holding the SQLite write lock; the sweeper resends if the process dies before commit
+            // no mailbox HTTP while holding the SQLite write lock; a rollback discards the reply, a failed send after commit is resent by the sweeper
             DB::afterCommit(fn () => $this->resend($row->fresh() ?? $row));
 
             return true;

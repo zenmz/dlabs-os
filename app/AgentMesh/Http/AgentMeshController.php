@@ -55,9 +55,15 @@ class AgentMeshController
     /** What this node asked peers, newest first; `result` is peer data and is shown as such. */
     public function requests(Request $request): JsonResponse
     {
-        $query = AgentOutbound::query()->orderByDesc('created_at')->limit(min(200, max(1, (int) $request->query('limit', 100))));
+        $query = AgentOutbound::query()->orderByDesc('created_at')->orderByDesc('corr_id')->limit(min(200, max(1, (int) $request->query('limit', 100))));
         if (is_string($request->query('thread_id')) && $request->query('thread_id') !== '') {
             $query->where('thread_id', $request->query('thread_id'));
+        }
+        // cursor: the last corr_id of the previous page; pages stay stable while new requests arrive
+        $before = is_string($request->query('before_id')) ? AgentOutbound::query()->find($request->query('before_id')) : null;
+        if ($before !== null) {
+            $query->where(fn ($q) => $q->where('created_at', '<', $before->created_at)
+                ->orWhere(fn ($q) => $q->where('created_at', $before->created_at)->where('corr_id', '<', $before->corr_id)));
         }
 
         return response()->json(['items' => $query->get()->map(fn (AgentOutbound $row) => [
