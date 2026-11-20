@@ -67,7 +67,7 @@ Rejections, checked at the receiver:
 
 ## Node capabilities (`Support/NodeCapabilities.php`)
 
-Reported by `GET /self`: `kernel_version`, `frontend_build` (has `npm`), `daemon_runner` (`Runner::terpasang()` or `launchctl`), `os`.
+Reported by `GET /self`: `kernel_version`, `frontend_build` (has `npm`), `daemon_runner` (`Runner::installed()` or `launchctl`), `os`.
 
 ## Endpoints
 
