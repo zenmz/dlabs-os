@@ -710,7 +710,7 @@
                     on:input={autoGrow}
                 ></textarea>
             </div>
-            {#each peerReview as item (item.file)}
+            {#each hasBody ? peerReview : [] as item (item.file)}
                 <Alert variant="warn" title={$t('aiChat.peerReviewTitle', { file: item.file })}>
                     <p>{$t('aiChat.peerReviewBody')}</p>
                     <CodeBlock code={item.proposed} language="markdown" />
