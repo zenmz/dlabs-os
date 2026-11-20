@@ -6,6 +6,8 @@
     import { translateApiError } from '@dlabsos/kernel/lib/apiError.js';
     import { CHANGED_EVENT, startReminderLoop } from './lib/reminderLoop.js';
     import MissedDialog from './MissedDialog.svelte';
+    import StatusSwitch from '../../../plugins/DCalendar/frontend/components/StatusSwitch.svelte';
+    import { listSources, openSourceItem, sourceItems, toOccurrence } from '../../../plugins/DCalendar/frontend/lib/sources.js';
 
     export let ctx;
 
@@ -20,12 +22,16 @@
     let tick;
     let stopLoop;
     let loadSeq = 0;
+    let presence = null;
+    let sourceOccs = [];
+    // focus holds other reminders (fr-03 AC-5); a reminder of a focus event itself still fires
+    const inFocus = () => presence?.presence === 'focus';
 
     $: tz = prefs?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     $: todayIso = dateIn(nowTick, tz);
     $: dateTitle = new Intl.DateTimeFormat($locale, { weekday: 'long', day: 'numeric', month: 'long', timeZone: tz }).format(nowTick);
     $: timeFmt = new Intl.DateTimeFormat($locale, { hour: '2-digit', minute: '2-digit', timeZone: tz });
-    $: allDay = occurrences.filter((o) => o.all_day && o.start_date <= todayIso && o.end_date > todayIso);
+    $: allDay = [...occurrences, ...sourceOccs].filter((o) => o.all_day && o.start_date <= todayIso && o.end_date > todayIso);
     $: timed = occurrences.filter((o) => !o.all_day && dateIn(Date.parse(o.end) - 1, tz) >= todayIso && dateIn(Date.parse(o.start), tz) <= todayIso);
     $: current = timed.find((o) => Date.parse(o.start) <= nowTick && Date.parse(o.end) > nowTick) ?? null;
     $: next = timed.find((o) => Date.parse(o.start) > nowTick) ?? null;
@@ -60,11 +66,27 @@
             if (seq !== loadSeq) return;
             occurrences = list;
             error = '';
+            loadSources(seq, from, to);
         } catch (e) {
             if (seq === loadSeq) error = e.message;
         } finally {
             if (seq === loadSeq) loaded = true;
         }
+    }
+
+    // Package items (task deadlines and the like) join today's list read-only; a failing source is simply absent here.
+    async function loadSources(seq, from, to) {
+        let list = [];
+        try {
+            list = await listSources();
+        } catch {
+            return;
+        }
+        const hidden = new Set(prefs?.hidden_sources ?? []);
+        const results = await Promise.all(list.filter((s) => !hidden.has(s.id)).map((s) =>
+            sourceItems(s.id, from, to).then((r) => (r.items ?? []).map((item) => toOccurrence(s.id, item))).catch(() => []),
+        ));
+        if (seq === loadSeq) sourceOccs = results.flat();
     }
 
     async function init() {
@@ -113,6 +135,8 @@
             notify,
             // events changed in another tab or by the API reach the card at the next poll
             onPoll: reload,
+            shouldHold: (r) => inFocus() && r.show_as !== 'focus',
+            isHolding: inFocus,
             onMissed: (reminders) => ctx.ui.dialog({ title: $t('missed.title'), component: MissedDialog, props: { t, reminders, describe: reminderBody } }),
         });
     });
@@ -127,7 +151,12 @@
 <div class="dcalendar-today">
     <Card flush>
         <div class="dcalendar-today-body">
-            <button type="button" class="dcalendar-today-date" on:click={() => openCalendar(todayIso)}>{dateTitle}</button>
+            <div class="dcalendar-today-head">
+                <button type="button" class="dcalendar-today-date" on:click={() => openCalendar(todayIso)}>{dateTitle}</button>
+                {#if prefs}
+                    <StatusSwitch {t} locale={$locale} {tz} {prefs} {occurrences} nowMs={nowTick} bind:presence />
+                {/if}
+            </div>
 
             {#if error}
                 <Alert variant="danger">{error}</Alert>
@@ -148,9 +177,16 @@
                 {#if allDay.length || timed.length}
                     <div class="dcalendar-today-list">
                         {#each allDay as occ (occ.id)}
-                            <Row title={occ.title}>
-                                <svelte:fragment slot="badges"><Badge variant="neutral">{$t('allDay')}</Badge></svelte:fragment>
-                            </Row>
+                            {#if occ.source}
+                                <button type="button" class="dcalendar-today-source" on:click={() => openSourceItem(ctx, occ)}>
+                                    <span class="dcalendar-today-next-title">{occ.title}</span>
+                                    <Badge variant="warn">{$t('due')}</Badge>
+                                </button>
+                            {:else}
+                                <Row title={occ.title}>
+                                    <svelte:fragment slot="badges"><Badge variant="neutral">{$t('allDay')}</Badge></svelte:fragment>
+                                </Row>
+                            {/if}
                         {/each}
                         {#each timed as occ (occ.id)}
                             <Row title={occ.title} description={`${timeFmt.format(Date.parse(occ.start))}–${timeFmt.format(Date.parse(occ.end))}`} />
@@ -181,6 +217,13 @@
         height: 100%;
         min-height: 0;
         box-sizing: border-box;
+    }
+    .dcalendar-today-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--dlabsos-space-2);
+        min-width: 0;
     }
     .dcalendar-today-date,
     .dcalendar-today-next {
@@ -216,6 +259,23 @@
     .dcalendar-today-next:focus-visible {
         outline: 2px solid var(--dlabsos-blue);
         outline-offset: 2px;
+    }
+    .dcalendar-today-source {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--dlabsos-space-2);
+        width: 100%;
+        padding: var(--dlabsos-space-2);
+        border: none;
+        background: transparent;
+        color: inherit;
+        text-align: left;
+        cursor: pointer;
+    }
+    .dcalendar-today-source:focus-visible {
+        outline: 2px solid var(--dlabsos-blue);
+        outline-offset: -2px;
     }
     .dcalendar-today-list {
         flex: 1;

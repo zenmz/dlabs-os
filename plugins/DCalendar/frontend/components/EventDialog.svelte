@@ -49,6 +49,7 @@
     }
     function onAllDayChange() {
         form.reminders = [];
+        if (isNew) form.show_as = form.all_day ? 'free' : 'busy';
         if (form.all_day && form.endDate < form.startDate) form.endDate = form.startDate;
     }
     function onRepeatChange() {

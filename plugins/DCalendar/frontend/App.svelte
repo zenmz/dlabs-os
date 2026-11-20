@@ -1,6 +1,6 @@
 <script>
     import { onDestroy, onMount } from 'svelte';
-    import { Toolbar, Button, ButtonGroup, SegmentedControl, Split, Sidebar, Content, Calendar, Scheduler } from '@dlabsos/ui';
+    import { Toolbar, Button, ButtonGroup, SegmentedControl, Split, Sidebar, Content, Calendar, Scheduler, SectionTitle, Checkbox, Muted } from '@dlabsos/ui';
     import { locale } from '@dlabsos/i18n';
     import { weekdayLabels } from '@dlabsos/kernel/lib/calendarLayout.js';
     import { createApi } from './lib/api.js';
@@ -9,6 +9,8 @@
     import EventDialog from './components/EventDialog.svelte';
     import ScopeDialog from './components/ScopeDialog.svelte';
     import SettingsDialog from './components/SettingsDialog.svelte';
+    import StatusSwitch from './components/StatusSwitch.svelte';
+    import { SLOW_MS, listSources, openSourceItem, sourceItems, toOccurrence } from './lib/sources.js';
 
     export let ctx;
 
@@ -25,6 +27,10 @@
     let anchor = validDate(ctx.args?.date) ? ctx.args.date : null;
     let offArgs;
     let occurrences = [];
+    let sources = [];
+    let sourceOccs = {};
+    let sourceState = {};
+    let sourceSeq = 0;
     let loading = false;
     let loadError = '';
     let loadSeq = 0;
@@ -45,8 +51,10 @@
     $: navBase = view === 'month' ? monthAnchor ?? anchor : anchor;
     $: viewOptions = ['day', 'week', 'month'].map((v) => ({ value: v, label: $t(`view.${v}`) }));
     $: weekdayNames = weekdayLabels($locale, weekStart).map((label, i) => ({ day: (weekStart + i) % 7, label }));
-    $: scheduled = view !== 'month' && dates.length ? toScheduler(occurrences, dates, tz) : { events: [], allDayEvents: [] };
-    $: monthChips = view === 'month' && dates.length ? toMonth(occurrences, dates, tz, $locale) : [];
+    $: hidden = new Set(prefs?.hidden_sources ?? []);
+    $: shown = [...occurrences, ...sources.filter((s) => !hidden.has(s.id)).flatMap((s) => sourceOccs[s.id] ?? [])];
+    $: scheduled = view !== 'month' && dates.length ? toScheduler(shown, dates, tz) : { events: [], allDayEvents: [] };
+    $: monthChips = view === 'month' && dates.length ? toMonth(shown, dates, tz, $locale) : [];
     $: workHours = dates.map((d) => {
         const h = prefs?.working_hours?.[String(weekday(d))];
         return h ? { start: timeToHour(h.start), end: timeToHour(h.end) } : null;
@@ -66,7 +74,53 @@
         miniMonth = Number(date.slice(5, 7)) - 1;
     }
 
+    // Each source is fetched on its own and drawn when it arrives; one marked slow after 2 s still lands later.
+    async function loadSources(range) {
+        const seq = ++sourceSeq;
+        const { from, to } = queryRange(range);
+        try {
+            sources = await listSources();
+        } catch {
+            sources = [];
+            return;
+        }
+        for (const src of sources) {
+            sourceState = { ...sourceState, [src.id]: 'loading' };
+            const slow = setTimeout(() => {
+                if (seq === sourceSeq && sourceState[src.id] === 'loading') sourceState = { ...sourceState, [src.id]: 'slow' };
+            }, SLOW_MS);
+            sourceItems(src.id, from, to)
+                .then((res) => {
+                    if (seq !== sourceSeq) return;
+                    sourceOccs = { ...sourceOccs, [src.id]: (res.items ?? []).map((item) => toOccurrence(src.id, item)) };
+                    sourceState = { ...sourceState, [src.id]: res.status === 'ok' ? 'ok' : 'unavailable' };
+                })
+                .catch(() => {
+                    if (seq === sourceSeq) sourceState = { ...sourceState, [src.id]: 'unavailable' };
+                })
+                .finally(() => clearTimeout(slow));
+        }
+    }
+
+    async function toggleSource(id, show) {
+        const next = show ? (prefs.hidden_sources ?? []).filter((x) => x !== id) : [...new Set([...(prefs.hidden_sources ?? []), id])];
+        try {
+            prefs = await api.savePreferences({ hidden_sources: next });
+        } catch (e) {
+            ctx.ui.toast({ message: e.message, variant: 'danger' });
+        }
+    }
+
+    function openOccurrence(occ) {
+        if (occ.source) {
+            openSourceItem(ctx, occ).then((ok) => ok || ctx.ui.toast({ message: $t('sources.notInstalled'), variant: 'warn' }));
+            return;
+        }
+        openDialog(formFromOccurrence(occ), occ);
+    }
+
     async function load(range) {
+        loadSources(range);
         const seq = ++loadSeq;
         loading = true;
         const { from, to } = queryRange(range);
@@ -111,7 +165,8 @@
         const e = end ?? s + 0.5;
         const reminders = prefs.reminders[allDay ? 'all_day' : 'timed'];
         return {
-            title: '', all_day: allDay, tzid: tz, location: '', notes: '', show_as: 'busy', visibility: 'private', projectIndex: '',
+            // all-day entries are mostly markers (trips, birthdays), so they do not block the day unless the owner says so
+            title: '', all_day: allDay, tzid: tz, location: '', notes: '', show_as: allDay ? 'free' : 'busy', visibility: 'private', projectIndex: '',
             startDate: date, startTime: hourToTime(Math.min(s, 23.75)), endDate: e >= 24 ? addDays(date, 1) : date, endTime: hourToTime(e >= 24 ? e - 24 : e),
             prevStartDate: date, prevStartTime: hourToTime(Math.min(s, 23.75)),
             repeat: 'none', interval: 1, byday: [], ends: 'never', count: 10, until: addDays(date, 30), reminders: [...reminders],
@@ -285,6 +340,9 @@
         </ButtonGroup>
         <SegmentedControl value={view} options={viewOptions} on:change={(e) => setView(e.detail)} />
         <svelte:fragment slot="end">
+            {#if prefs}
+                <StatusSwitch {t} locale={$locale} {tz} {prefs} {occurrences} nowMs={nowTick} onError={(e) => ctx.ui.toast({ message: e.message, variant: 'danger' })} />
+            {/if}
             <Button icon="settings" on:click={openSettings} disabled={!prefs}>{$t('toolbar.settings')}</Button>
             <Button variant="primary" icon="plus" on:click={() => openCreate({ date: anchor ?? todayDate })} disabled={!prefs}>{$t('toolbar.newEvent')}</Button>
         </svelte:fragment>
@@ -293,6 +351,17 @@
         <Sidebar key="dcalendar">
             {#if miniYear !== undefined}
                 <Calendar bind:year={miniYear} bind:month={miniMonth} today={todayDate} {weekStart} maxEvents={0} on:selectDay={(e) => navigate(e.detail)} />
+            {/if}
+            {#if sources.length}
+                <SectionTitle text={$t('sources.title')} />
+                {#each sources as src (src.id)}
+                    <div class="dcalendar-source">
+                        <Checkbox checked={!hidden.has(src.id)} label={src.label} on:change={(e) => toggleSource(src.id, e.currentTarget.checked)} />
+                        {#if sourceState[src.id] === 'unavailable' || sourceState[src.id] === 'slow'}
+                            <Muted text={$t(`sources.${sourceState[src.id]}`)} />
+                        {/if}
+                    </div>
+                {/each}
             {/if}
         </Sidebar>
         <Content>
@@ -306,7 +375,7 @@
                         {weekStart}
                         maxEvents={3}
                         on:selectDay={(e) => openCreate({ date: e.detail, allDay: true })}
-                        on:selectEvent={(e) => openDialog(formFromOccurrence(e.detail.occ), e.detail.occ)}
+                        on:selectEvent={(e) => openOccurrence(e.detail.occ)}
                     />
                 {:else}
                     <Scheduler
@@ -320,7 +389,7 @@
                         initialScrollHour={firstWork}
                         editable
                         fill
-                        on:selectEvent={(e) => openDialog(formFromOccurrence(e.detail.occ), e.detail.occ)}
+                        on:selectEvent={(e) => openOccurrence(e.detail.occ)}
                         on:selectSlot={onSlot}
                         on:moveEvent={onMove}
                         on:resizeEvent={onResize}
@@ -341,6 +410,11 @@
     .dcalendar-root :global(.dlabsos-split) {
         flex: 1;
         min-height: 0;
+    }
+    .dcalendar-source {
+        display: flex;
+        flex-direction: column;
+        padding: var(--dlabsos-space-1) var(--dlabsos-space-2);
     }
     .dcalendar-root :global(.dlabsos-content) {
         display: flex;

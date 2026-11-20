@@ -55,6 +55,7 @@ class ReminderScheduler
                     'start' => $occ['start'] ?? null,
                     'start_date' => $occ['start_date'] ?? null,
                     'tzid' => $occ['tzid'],
+                    'show_as' => $occ['show_as'],
                 ];
             }
         }

@@ -17,7 +17,7 @@ export function earlyRetryDelay(dueIso, localNow, skew, floor = RETRY_EARLY_MS) 
     return Math.max(Date.parse(dueIso) - (localNow + skew), floor);
 }
 
-export function startReminderLoop({ request, notify, onMissed, onPoll = () => {}, onError = () => {} }) {
+export function startReminderLoop({ request, notify, onMissed, onPoll = () => {}, shouldHold = () => false, isHolding = () => false, onError = () => {} }) {
     const timers = new Map();
     const fired = new Set();
     let stopped = false;
@@ -42,6 +42,8 @@ export function startReminderLoop({ request, notify, onMissed, onPoll = () => {}
         const key = keyOf(r);
         timers.delete(key);
         if (stopped || fired.has(key)) return;
+        // unclaimed while held: the next poll re-arms it, or once overdue it lands in the missed list after the hold
+        if (shouldHold(r)) return;
         fired.add(key);
         try {
             const res = await request('/reminders/claim', {
@@ -86,7 +88,7 @@ export function startReminderLoop({ request, notify, onMissed, onPoll = () => {}
 
     // Runs on every poll too, so a laptop waking from sleep gets the reminders it slept through; one dialog at a time.
     async function checkMissed() {
-        if (missedOpen || stopped) return;
+        if (missedOpen || stopped || isHolding()) return;
         missedOpen = true;
         try {
             const { reminders } = await request('/reminders/missed');

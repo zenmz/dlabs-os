@@ -2,6 +2,8 @@
 import { addDays, daysBetween, startOfWeek, zoned } from './time.js';
 
 const VARIANT = { busy: 'info', focus: 'success', free: 'info' };
+// items from other packages' schedule sources are told apart from the owner's own events
+const variantOf = (occ) => (occ.source ? 'warn' : VARIANT[occ.show_as] ?? 'info');
 
 export function visibleDates(view, anchor, weekStart) {
     if (view === 'day') return [anchor];
@@ -33,7 +35,7 @@ export function toScheduler(occurrences, dates, tz) {
     const afterLast = addDays(dates[dates.length - 1], 1);
 
     for (const occ of occurrences) {
-        const variant = VARIANT[occ.show_as] ?? 'info';
+        const variant = variantOf(occ);
         if (occ.all_day) {
             if (occ.end_date <= first || occ.start_date >= afterLast) continue;
             const from = occ.start_date < first ? first : occ.start_date;
@@ -52,7 +54,7 @@ export function toScheduler(occurrences, dates, tz) {
         }
         const multi = s.date !== e.date && !(e.hour === 0 && daysBetween(s.date, e.date) === 1);
         for (const seg of segments) {
-            events.push({ ...seg, label: occ.title, variant, readonly: multi, occ });
+            events.push({ ...seg, label: occ.title, variant, readonly: multi || !!occ.source, occ });
         }
     }
     return { events, allDayEvents };
@@ -64,7 +66,7 @@ export function toMonth(occurrences, dates, tz, locale = undefined) {
     const set = new Set(dates);
     const timeFmt = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', timeZone: tz });
     for (const occ of occurrences) {
-        const variant = VARIANT[occ.show_as] ?? 'info';
+        const variant = variantOf(occ);
         if (occ.all_day) {
             for (let d = occ.start_date; d < occ.end_date; d = addDays(d, 1)) {
                 if (set.has(d)) out.push({ date: d, label: occ.title, variant, occ });

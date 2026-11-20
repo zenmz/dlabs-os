@@ -8,6 +8,10 @@ Built-in personal calendar (`"protected": true`): every node has it and it canno
 - Day and week views on `Scheduler`, month view on `Calendar` (`@dlabsos/ui`); drag to move, resize, or create.
 - Working hours, display zone, week start, and default reminders as preferences with working defaults.
 - Visibility per event: `private` (default) or `shared` to one project; sharing stays refused until core exposes project membership.
+- Owner status switch (online, busy, focus, away, with an expiry: until the running event ends, 30 min, 1 h, until work ends, or until changed). Core stores the status (`PUT /api/agent-mesh/presence`); the switch is hidden while that API is absent.
+- Binds core `AvailabilitySource`: `currentBlock()` returns the busy/focus block running now (focus wins where both run, `until` is when that state stops). Titles never leave it.
+- Shows read-only items that installed packages publish through core `ScheduleSources` (`/api/agent-mesh/schedule/sources`), each fetched on its own; a failing source is marked unavailable, a slow one is drawn when it arrives. The owner can hide a source (`hidden_sources`). A click opens the owning package (`open_intent.plugin`, else the source id's package).
+- New all-day events default to `free`, so markers such as trips or birthdays do not block the day unless the owner chooses busy.
 
 ## Storage and time
 

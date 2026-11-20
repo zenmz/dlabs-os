@@ -67,3 +67,17 @@ test('month chips: timed on the start date with a time, all-day on each date', (
     const us = toMonth([timed('2026-11-24T06:30:00Z', '2026-11-24T07:00:00Z', { title: 'Demo' })], dates, 'Asia/Jakarta', 'en-US');
     assert.match(us[0].label, /^01:30\sPM Demo$/);
 });
+
+test('source items become read-only occurrences that open their package', async () => {
+    const { openTarget, toOccurrence } = await import('../sources.js');
+    const due = toOccurrence('dproject.task_due', { ref: 'task:1', title: 'Spec', all_day: true, due_date: '2026-11-24', status: 'done', open_intent: { projectUid: 'p', taskUid: 't' } });
+    assert.deepEqual([due.all_day, due.start_date, due.end_date, due.title, due.show_as], [true, '2026-11-24', '2026-11-25', '✓ Spec', 'free']);
+    assert.deepEqual(openTarget(due), { pluginSlug: 'dproject', args: { projectUid: 'p', taskUid: 't' } });
+
+    const ranged = toOccurrence('dcode.schedule', { ref: 's:1', title: 'Build', all_day: false, starts_at: '2026-11-24T02:00:00Z', ends_at: '2026-11-24T05:00:00Z', open_intent: { plugin: 'dcode', args: { tab: 'schedule' } } });
+    assert.deepEqual([ranged.all_day, ranged.start, ranged.end], [false, '2026-11-24T02:00:00Z', '2026-11-24T05:00:00Z']);
+    assert.deepEqual(openTarget(ranged), { pluginSlug: 'dcode', args: { tab: 'schedule' } });
+
+    const span = toOccurrence('dcode.schedule', { ref: 's:2', title: 'Sprint', all_day: true, starts_at: '2026-11-23', ends_at: '2026-11-27', open_intent: {} });
+    assert.deepEqual([span.start_date, span.end_date], ['2026-11-23', '2026-11-28']);
+});
