@@ -126,7 +126,23 @@ describe('Design System Standard & DKit Compliance', () => {
         }
     });
 
-    it('DSpec ChartsEditorDialog dan TemplateCatalogDialog menggunakan Tabs, Button standar, dan Card', () => {
+    it('SimCardBackup uses @dlabsos/ui primitives: no raw controls, hex, Tailwind colours, size sm, {@html}, native dialogs, or declarative inspector', () => {
+        const dir = path.join(rootDir, 'plugins/SimCardBackup/frontend');
+        const files = ['App.svelte', ...fs.readdirSync(path.join(dir, 'components')).filter((f) => f.endsWith('.svelte')).map((f) => `components/${f}`)];
+        for (const rel of files) {
+            const content = fs.readFileSync(path.join(dir, rel), 'utf8');
+            const style = content.match(/<style>([\s\S]*?)<\/style>/)?.[1] ?? '';
+            assert.doesNotMatch(content, /<(button|select|table|input)\b/, `${rel}: raw control`);
+            assert.doesNotMatch(style, /#[0-9a-fA-F]{3,8}\b/, `${rel}: hex in <style>`);
+            assert.doesNotMatch(content, /class="[^"]*\b(bg|text|border|divide|ring)-(white|black|amber|red|green|blue)/, `${rel}: Tailwind colour utility`);
+            assert.doesNotMatch(content, /size="(sm|xs)"/, `${rel}: size sm (ADR-127)`);
+            assert.doesNotMatch(content, /\{@html/, `${rel}: {@html}`);
+            assert.doesNotMatch(content, /(^|[^.\w])(alert|confirm)\(/m, `${rel}: native alert/confirm`);
+            assert.doesNotMatch(content, /inspector\.open\(\{[^}]*sections/, `${rel}: declarative inspector (the kernel only reads title/width)`);
+        }
+    });
+
+    it('DSpec ChartsEditorDialog and TemplateCatalogDialog use standard Tabs, Button, and Card', () => {
         const chartsPath = path.join(rootDir, 'plugins/DSpec/frontend/components/ChartsEditorDialog.svelte');
         const templatePath = path.join(rootDir, 'plugins/DSpec/frontend/components/TemplateCatalogDialog.svelte');
 
