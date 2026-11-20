@@ -2,6 +2,7 @@
 
 namespace App\Listeners;
 
+use App\AgentMesh\Policy\AgentPolicy;
 use App\Events\P2pInboundEvent;
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
@@ -15,6 +16,7 @@ class HandleAgentTaskHandover
 {
     public function __construct(
         private P2pService $p2p,
+        private AgentPolicy $policy,
     ) {}
 
     public function handle(P2pInboundEvent $event): void
@@ -38,6 +40,19 @@ class HandleAgentTaskHandover
         }
 
         if (! $this->p2p->isKnownContact($sender)) {
+            return;
+        }
+
+        $refusal = $this->policy->decideLegacy($sender);
+        if ($refusal !== null) {
+            $this->policy->auditRefusal([
+                'sender' => $sender,
+                'kind' => 'legacy_handover',
+                'decision' => 'rejected',
+                'reason' => $refusal,
+                'message_id' => 'dagent:'.($payload['id'] ?? $handoverId),
+            ]);
+
             return;
         }
 

@@ -65,6 +65,7 @@ Platform only: desktop kernel, package system, P2P kernel, runner, license gate.
 | [40-mailbox](00-reference/50-workspace/70-p2p/40-mailbox.md) | `mailbox()` pipe |
 | [50-feed](00-reference/50-workspace/70-p2p/50-feed.md) | `feed()` pipe |
 | [60-trust-resilience](00-reference/50-workspace/70-p2p/60-trust-resilience.md) | Kernel guarantees, NAT/relay |
+| [70-agent-mesh](00-reference/50-workspace/70-p2p/70-agent-mesh.md) | Agent mesh core contracts: roster, cards, requests, policy, threads, task inbox |
 | [80-sentinel](00-reference/50-workspace/70-p2p/80-sentinel.md) | Oversized payload propagation |
 
 ### 00-reference/60-licensing — license engine `app/Licensing/` ([index](00-reference/60-licensing/README.md))

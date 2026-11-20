@@ -52,6 +52,7 @@ Both SDKs call the **same** daemon over HTTP; PHP keeps no P2P state. DChat uses
 | [`40-mailbox.md`](40-mailbox.md) | `mailbox()` pipe |
 | [`50-feed.md`](50-feed.md) | `feed()` pipe |
 | [`60-trust-resilience.md`](60-trust-resilience.md) | Resilience, pin keep-alive, NAT/relay/media |
+| [`70-agent-mesh.md`](70-agent-mesh.md) | Laravel-side agent mesh contracts: project roster (`droster`), agent cards, asynchronous agent requests, policy, approvals, threads, task inbox (`dtask`), audit log, owner overrides |
 | [`80-sentinel.md`](80-sentinel.md) | Sentinel poke for oversized payloads |
 
 ## Components

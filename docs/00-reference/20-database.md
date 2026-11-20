@@ -54,6 +54,10 @@ Global KV store (AI and dashboard preferences). Columns: `id` bigint PK, `key` s
 
 Default Laravel auth schema. **Unused** (no login). Columns: `id`, `name`, `email` (UNIQUE), `email_verified_at`, `password` (hashed), `remember_token`, timestamps. Framework tables from default Laravel migrations (leave alone): `password_reset_tokens`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs`.
 
+## Core tables: agent mesh
+
+`agent_rosters`, `agent_audit_log`, `agent_contact_overrides`, `agent_private_projects`, `agent_outbound`, `agent_peer_cards`, `agent_inbound`, `agent_approvals`, `agent_threads`, `agent_thread_turns`, `agent_repo_bindings`, `agent_task_inbox`, `agent_task_outbox`, `agent_local_calls` (`app/AgentMesh/`, on every node). Contract and keys: [`50-workspace/70-p2p/70-agent-mesh.md`](50-workspace/70-p2p/70-agent-mesh.md).
+
 ## Core tables: license & commerce
 
 Ownership is split over four layers, which decides what exists on which node:

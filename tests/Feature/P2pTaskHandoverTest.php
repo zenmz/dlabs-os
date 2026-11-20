@@ -1,5 +1,6 @@
 <?php
 
+use App\AgentMesh\Policy\AgentPolicy;
 use App\Events\P2pInboundEvent;
 use App\Mcp\Tools\P2pListPeerAgentsTool;
 use App\Mcp\Tools\TaskDelegateTool;
@@ -23,6 +24,7 @@ beforeEach(function () {
     (new ReflectionProperty(P2pService::class, 'endpointIdCache'))->setValue(null, null);
     (new ReflectionProperty(P2pAgentService::class, 'selfIdCache'))->setValue(null, null);
     Http::preventStrayRequests();
+    app()->instance(AgentPolicy::class, Mockery::mock(AgentPolicy::class, ['decideLegacy' => null]));
 });
 
 it('delegates a local task to a peer via P2pTaskHandoverService', function () {

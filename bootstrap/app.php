@@ -34,6 +34,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'api/onboarding/*',
             'api/greeting/*',
             'api/p2p/*',
+            'api/agent-mesh/*',
             'api/tasks*',
             'api/workspace/workflows*',
             // Kept narrow, not `api/licenses/*`, so future licensing POST endpoints are not exempted by accident.

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Workspace;
 
+use App\AgentMesh\Policy\AgentPolicy;
 use App\Events\P2pInboundEvent;
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflowArtifact;
@@ -24,6 +25,7 @@ class WorkflowArtifactP2pSyncTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->app->instance(AgentPolicy::class, Mockery::mock(AgentPolicy::class, ['decideLegacy' => null]));
         $this->selfEndpoint = str_repeat('1', 64);
         $this->peerEndpoint = str_repeat('2', 64);
     }

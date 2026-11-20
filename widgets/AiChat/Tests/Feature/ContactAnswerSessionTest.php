@@ -2,6 +2,7 @@
 
 namespace App\Widgets\AiChat\Tests\Feature;
 
+use App\AgentMesh\Policy\AgentPolicy;
 use App\Events\P2pInboundEvent;
 use App\Services\AiConfigService;
 use App\Services\P2pAgentService;
@@ -50,6 +51,7 @@ class ContactAnswerSessionTest extends TestCase
         app(AiConfigService::class)->update(['enabled' => true, 'system_message' => 'INSTRUKSI-SISTEM-USER']);
 
         Http::preventStrayRequests();
+        $this->app->instance(AgentPolicy::class, Mockery::mock(AgentPolicy::class, ['decideLegacy' => null]));
     }
 
     protected function tearDown(): void
