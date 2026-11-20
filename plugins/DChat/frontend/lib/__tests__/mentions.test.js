@@ -48,21 +48,21 @@ test('renderMentionParts: text/mention segmentation + me flag', () => {
     ]);
 });
 
-test('@semua menyebut setiap anggota', () => {
+test('@semua mentions every member', () => {
     assert.equal(mentionsMe('rapat jam 3 @semua', ID), true);
     assert.equal(mentionsMe('@semua, cek ini', ID), true);
 });
 
-test('@semua di tengah kata bukan mention', () => {
+test('@semua inside a word is not a mention', () => {
     assert.equal(mentionsMe('email@semua.id', ID), false);
     assert.equal(mentionsMe('@semuanya', ID), false);
 });
 
-test('@semua tetap teks biasa saat dikirim', () => {
+test('@semua stays plain text when sent', () => {
     assert.equal(encodeMentions('halo @semua', [{ id: 'all', name: 'semua' }]), 'halo @semua');
 });
 
-test('renderMentionParts menyorot @semua bersama mention biasa', () => {
+test('renderMentionParts highlights @semua together with normal mentions', () => {
     const parts = renderMentionParts(`@semua dan @[${ID}]`, ID2);
     assert.deepEqual(parts.map((p) => p.t), ['mention', 'text', 'mention']);
     assert.equal(parts[0].all, true);

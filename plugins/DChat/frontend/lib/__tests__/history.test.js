@@ -1,6 +1,6 @@
-// Test `crdtHistory()` (tinggal di ../../service.js): urutan dan ketunggalan pesan yang dilihat user.
-// Dua kegagalannya tidak melempar error: pesan dobel dari dual-carry doc+mailbox, dan urutan salah
-// karena jam pengirim melenceng. Kernel tidak mengurutkan pesan, jadi urutannya hanya dijaga di sini.
+// Test `crdtHistory()` (lives in ../../service.js): the order and uniqueness of messages the user sees.
+// Its two failures throw no error: duplicates from the doc+mailbox dual-carry, and wrong order from a skewed
+// sender clock. The kernel does not order messages, so order is guarded only here.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,8 +26,8 @@ test('order follows ts, not arrival order', async () => {
     assert.deepEqual(out.map((m) => m.text), ['pertama', 'kedua', 'ketiga']);
 });
 
-test('jam pengirim melenceng sehari ke belakang tetap duduk di posisi ts-nya', async () => {
-    // Pesan yang tiba terakhir tapi ber-ts jauh lebih tua muncul di atas, bukan di bawah.
+test('a sender clock a day behind still sits at its ts position', async () => {
+    // A message that arrives last but has a much older ts shows up above, not below.
     const kini = 1_760_000_000_000;
     const out = await riwayat({
         [`msg:${AKU}:${kini}`]: { text: 'punyaku sekarang' },
@@ -52,7 +52,7 @@ test('ts differing by 1 ms = TWO messages (the shape of a dual-carry defect when
         [`msg:${DIA}:5000`]: { text: 'halo dua jalur' },
         [`msg:${DIA}:5001`]: { text: 'halo dua jalur' },
     });
-    assert.equal(out.length, 2, 'kalau ini jadi 1, fold-nya diam-diam menggabung by TEKS — lebih berbahaya');
+    assert.equal(out.length, 2, 'if this becomes 1, the fold is silently merging by TEXT, which is worse');
 });
 
 test('reaction: one emoji per reactor, and null-valued keys are ignored (revocation)', async () => {
@@ -74,7 +74,7 @@ test('receipt attaches only to OWN messages, and read wins over delivered', asyn
     const punyaku = out.find((m) => m.author === AKU);
     const punyanya = out.find((m) => m.author === DIA);
     assert.equal(punyaku.status, 'read');
-    assert.equal(punyanya.status, undefined, 'status pesan orang lain bukan urusan receipt kita');
+    assert.equal(punyanya.status, undefined, 'status of other people\'s messages is not our receipt\'s business');
 });
 
 test('message with no receipt has status sent, not undefined', async () => {
@@ -87,12 +87,12 @@ test('file metadata survives the fold (file still shows after reload)', async ()
         [`msg:${DIA}:11000`]: { file: { id: 'abc', name: 'foto.jpg', mime: 'image/jpeg', size: 1234 } },
     });
     assert.equal(out[0].file.name, 'foto.jpg');
-    assert.equal(out[0].text, '', 'pesan berkas tak punya teks — dan itu bukan alasan menyembunyikannya');
+    assert.equal(out[0].text, '', 'a file message has no text, and that is no reason to hide it');
 });
 
 const KETIGA = 'cc'.repeat(32);
 
-test('read receipt berlaku kumulatif ke pesan sendiri yang lebih tua', async () => {
+test('a read receipt applies cumulatively to older own messages', async () => {
     const out = await riwayat({
         [`msg:${AKU}:1000`]: { text: 'satu' },
         [`msg:${AKU}:2000`]: { text: 'dua' },
@@ -102,7 +102,7 @@ test('read receipt berlaku kumulatif ke pesan sendiri yang lebih tua', async () 
     assert.deepEqual(out.map((m) => m.readBy.has(DIA)), [true, true, false]);
 });
 
-test('penerima per pesan dicatat untuk Info pesan grup', async () => {
+test('recipients per message are recorded for group message info', async () => {
     const out = await riwayat({
         [`msg:${AKU}:1000`]: { text: 'halo grup' },
         [`receipt:${DIA}:${AKU}:1000`]: 'delivered',
@@ -112,7 +112,7 @@ test('penerima per pesan dicatat untuk Info pesan grup', async () => {
     assert.equal(out[0].status, 'delivered');
 });
 
-test('pesan sistem grup membawa field sys', async () => {
+test('a group system message carries the sys field', async () => {
     const out = await riwayat({
         [`msg:${DIA}:1000`]: { text: '➕ menambahkan Cici ke grup', sys: { type: 'add', members: [KETIGA] } },
     });

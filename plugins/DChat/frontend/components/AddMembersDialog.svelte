@@ -3,6 +3,8 @@
     import { Button, Input, Icon, Muted } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
     import { shortId } from '../lib/format.js';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     export let chat;
     export let group;
@@ -34,18 +36,18 @@
 
 <div class="dlabsos-dialog-frame am-frame">
     <div class="am-header">
-        <span class="am-title">Tambah anggota ({picked.size})</span>
-        <Button size="sm" variant="primary" disabled={!picked.size || busy} on:click={submit}>Tambah</Button>
-        <button class="am-icon-btn" type="button" aria-label="Tutup" on:click={() => close()}>
+        <span class="am-title">{$t('ui.addMembers.title', { n: picked.size })}</span>
+        <Button size="sm" variant="primary" disabled={!picked.size || busy} on:click={submit}>{$t('ui.addMembers.add')}</Button>
+        <button class="am-icon-btn" type="button" aria-label={$t('ui.rename.close')} on:click={() => close()}>
             <Icon name="x" size={16} />
         </button>
     </div>
-    <Input bind:value={query} placeholder="Cari kontak…" autocomplete="off" />
+    <Input bind:value={query} placeholder={$t('ui.addMembers.search')} autocomplete="off" />
     <div class="am-list">
         {#if candidates.length === 0}
-            <Muted>Semua kontakmu sudah ada di grup ini.</Muted>
+            <Muted>{$t('ui.addMembers.allIn')}</Muted>
         {:else if filtered.length === 0}
-            <Muted>Tidak ada yang cocok.</Muted>
+            <Muted>{$t('ui.addMembers.noMatch')}</Muted>
         {:else}
             {#each filtered as c (c.endpoint_id)}
                 <label class="am-row" class:on={picked.has(c.endpoint_id)}>

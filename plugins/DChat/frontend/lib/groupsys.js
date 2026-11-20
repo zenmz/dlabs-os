@@ -30,11 +30,12 @@ export function parseSys(val) {
     return members.length ? { type: s.type, members } : null;
 }
 
-function joinNames(names) {
+function joinNames(names, and = ' dan ') {
     if (names.length <= 1) return names[0] || '';
-    return names.slice(0, -1).join(', ') + ' dan ' + names[names.length - 1];
+    return names.slice(0, -1).join(', ') + and + names[names.length - 1];
 }
 
+// Wire text is Indonesian by protocol: peers without this feature show it verbatim.
 const PHRASES = {
     create: () => 'membuat grup',
     add: (n) => `menambahkan ${n}`,
@@ -54,11 +55,12 @@ export function sysWireText(sys, nameOf) {
     return `${WIRE_ICON[sys.type] || ''} ${PHRASES[sys.type](n, sys)}${tail}`.trim();
 }
 
-/** Line shown in the thread for the reader, e.g. "Kamu menambahkan Ani". */
-export function sysLabel(sys, author, myId, nameOf) {
-    const who = (id) => (id === myId ? 'kamu' : nameOf(id));
-    const actor = author === myId ? 'Kamu' : nameOf(author);
-    return `${actor} ${PHRASES[sys.type](joinNames(sys.members.map(who)), sys)}`;
+/** Line shown in the thread for the reader, translated through `t`, e.g. "You added Ani". */
+export function sysLabel(sys, author, myId, nameOf, t) {
+    const who = (id) => (id === myId ? t('ui.sys.you') : nameOf(id));
+    const actor = author === myId ? t('ui.sys.youActor') : nameOf(author);
+    const names = joinNames(sys.members.map(who), t('ui.sys.and'));
+    return t(`ui.sys.${sys.type === 'avatar' && !sys.image ? 'avatarRemoved' : sys.type}`, { actor, names, title: sys.title });
 }
 
 // Replayed from the doc's system messages so every node agrees; null = pre-admin group that keeps the open rules.

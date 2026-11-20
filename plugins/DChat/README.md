@@ -5,6 +5,7 @@ P2P chat between DLabsOS nodes on top of the generic `ctx.p2p` pipe (kernel docs
 | Doc | Covers |
 |---|---|
 | [`10-messaging.md`](10-messaging.md) | Replies, reactions, receipts, dual-carry, history window, deletion, encryption, mentions, voice/media, invites |
+| [`50-groups.md`](50-groups.md) | Group admins, system messages, leave/rename/photo, group mailbox (`gmsg`), node-side storage |
 | [`20-package-transfer.md`](20-package-transfer.md) | Sending/receiving packages (only part with a backend) |
 | [`30-cards.md`](30-cards.md) | Chat cards, `ctx.args.share` |
 | [`40-calls-and-media.md`](40-calls-and-media.md) | Calls, screen share, PiP, secure context, HTTPS/TURN |
@@ -14,7 +15,7 @@ P2P chat between DLabsOS nodes on top of the generic `ctx.p2p` pipe (kernel docs
 
 - **Protected** (`"protected": true`): merged into core, cannot be uninstalled; P2P messaging must exist on every fresh install.
 - **Frontend** `frontend/`: `App.svelte`, `stores/`, `lib/` (pure), `components/`, `service.js` (p2p seam). `components/PeerMap.svelte` is a separate window (`ctx.args.view === 'peer-map'`, `@xyflow/svelte` + `d3-force`): star graph from the local viewpoint, edge lit when contact is in `onlinePeers`.
-- **Backend** (flat PHP, only for package transfer): `routes.php`, `Http/`, `Models/`, `Support/`, `Jobs/`, `Listeners/`, `Console/`, `database/migrations/`, `lang/`. Conversations have no backend or SQLite table: they go through `ctx.p2p` + `/api/p2p/*` and the daemon CRDT store (`doc()`).
+- **Backend** (flat PHP, for package transfer and the node copy of groups with their keys, see [`50-groups.md`](50-groups.md)): `routes.php`, `Http/`, `Models/`, `Support/`, `Jobs/`, `Listeners/`, `Console/`, `database/migrations/`, `lang/`. Message content has no backend or table: it goes through `ctx.p2p` + `/api/p2p/*` and the daemon CRDT store (`doc()`).
 - Server-side offline fold is core's `App\Listeners\MailboxMessageFoldListener`, not this package.
 
 ## Wire contract (MUST be preserved)
@@ -29,6 +30,8 @@ Shared with other peers and core's offline fold; changes break interop and corru
 | Receipt key | `receipt:{reader}:{msgAuthor}:{msgTs}` = `delivered\|read` |
 | 1:1 topic | `sha256(sorted endpoint_id pair)` |
 | Group topic | 32 random bytes |
+| Group mailbox type | `gmsg` (id `{author}:{ts}`) |
+| System message | `sys: {type, members}` in `msg:` value |
 | Sentinels | `dchat:invite:<base64>`, `dchat:groupkey:`, `@[endpoint_id]`, `dchat-voice-<ms>.webm` |
 
 Unit tests: `lib/__tests__/` (`npm run test:js`).
@@ -63,7 +66,7 @@ Messages are **not signed** (unlike kernel `mailbox`/`feed`); `author` is self-a
 
 ## Local storage
 
-Per-identity localStorage: `dchatv2.known.*`, `dchatv2.groups.*`, `dchatv2.flags.*` (only `muted`); `dchatv2.shared` (share nonces, global). Keep the `dchatv2.` prefix: `dchat.*` holds the old plugin's state and is read once as a seed when empty. 1:1 conversations also surface from the CRDT doc via `surfaceOfflineDocs()`.
+Per-identity localStorage: `dchatv2.known.*`, `dchatv2.groups.*` (cache of the node copy), `dchatv2.groupsync.*` (groups not yet pushed to node), `dchatv2.flags.*` (only `muted`); `dchatv2.shared` (share nonces, global). Keep the `dchatv2.` prefix: `dchat.*` holds the old plugin's state and is read once as a seed when empty. 1:1 conversations also surface from the CRDT doc via `surfaceOfflineDocs()`.
 
 ## Intentionally absent
 

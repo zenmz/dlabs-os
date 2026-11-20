@@ -1,6 +1,6 @@
 <script>
-    // Satu baris pesan editorial (bukan bubble): gutter sigil + body dengan spine. "Kamu vs dia"
-    // dibedakan lewat sisi gutter dan spine, bukan warna gelembung. Domain lewat chat.*, interaksi lewat view.*.
+    // One editorial message row (not a bubble): sigil gutter + body with a spine. "You vs them" is told apart
+    // by gutter and spine side, not bubble color. Domain via chat.*, interaction via view.*.
     import { untrack } from 'svelte';
     import { Icon } from '@dlabsos/ui';
     import MessageStatus from './MessageStatus.svelte';
@@ -15,20 +15,20 @@
     import { docPreviewKind, fmtSize, isEmojiOnly } from '../lib/media.js';
     import { useDchat } from '../context.js';
 
-    // Runes mode perlu di komponen ini: template legacy tidak melacak `chat.blobStatus()`/`chat.mediaSrc()`,
-    // jadi perubahan status byte (pending → ready/missing) tidak sampai ke layar.
+    // Runes mode is needed here: a legacy template does not track `chat.blobStatus()`/`chat.mediaSrc()`,
+    // so byte status changes (pending → ready/missing) would never reach the screen.
     let { row, mine = false } = $props(); // row: { type:'msg', id, m, groupStart }
 
     const { ctx, chat, view } = useDchat();
     const t = ctx.t;
     const m = $derived(row.m);
-    // undefined | 'pending' (sedang ditarik) | 'ready' | 'missing' (pengirim tak terjangkau).
-    // 'pending' bisa belasan detik (batas dial daemon), jadi punya tampilan sendiri.
+    // undefined | 'pending' (being pulled) | 'ready' | 'missing' (sender unreachable).
+    // 'pending' can last over ten seconds (daemon dial limit), so it gets its own look.
     const blobSt = $derived(chat.blobStatus(m?.file));
     const bytePending = $derived(!!m?.file?.id && !m.file.localUrl && blobSt === 'pending');
     const byteMissing = $derived(!!m?.file?.id && !m.file.localUrl && blobSt === 'missing');
-    // Byte file datang belakangan kalau penerima offline saat dikirim, jadi byte ditarik di sini.
-    // `untrack` perlu: ensureBlob membaca dan menulis peta status blob, jadi tanpa itu efek ini memicu dirinya sendiri.
+    // File bytes arrive later if the recipient was offline at send time, so they are pulled here.
+    // `untrack` is needed: ensureBlob reads and writes the blob status map, so without it this effect would trigger itself.
     $effect(() => {
         const f = m?.file;
         if (!f?.id || f.localUrl) return;
@@ -85,11 +85,11 @@
                 {:else if mine}
                     <div class="dcv-invite-sub">{$t('ui.bubble.inviteSent')}</div>
                 {:else}
-                    <button class="dcv-invite-btn" on:click={() => view.acceptInvite(m.invite, m.author)}>Gabung</button>
+                    <button class="dcv-invite-btn" on:click={() => view.acceptInvite(m.invite, m.author)}>{$t('ui.bubble.join')}</button>
                 {/if}
             </div>
         {:else if (bytePending || byteMissing) && (m.file.voice || m.file.media)}
-            <!-- Byte belum sampai. Tombol coba lagi hanya muncul saat pengirim tak terjangkau, bukan saat byte masih ditarik. -->
+            <!-- Bytes not here yet. The retry button shows only when the sender is unreachable, not while bytes are still being pulled. -->
             <span class="dcv-file" class:menunggu-byte={bytePending}>
                 <Icon name={m.file.voice ? 'mic' : m.file.media === 'video' ? 'video' : 'file'} size={15} />
                 <span class="dcv-file-link" title={bytePending ? $t('ui.bubble.pulling') : $t('ui.bubble.notArrived')}>{m.file.voice ? $t('ui.bubble.voice') : m.file.name}</span>
@@ -132,20 +132,20 @@
                 <span class="dcv-file-size">{fmtSize(m.file.size)}</span>
             </span>
         {:else if m.locked}
-            <!-- Tidak ada kunci yang membuka pesan ini, biasanya karena kita sudah dikeluarkan dan kunci grupnya dirotasi. -->
+            <!-- No key opens this message, usually because we were removed and the group key was rotated. -->
             <span class="dcv-text dcv-terkunci" dir="auto">
                 <Icon name="lock" size={13} /> {$t('ui.bubble.locked')}
             </span>
         {:else}
-            <span class="dcv-text" class:jumbo={isEmojiOnly(m.text)} dir="auto">{#each view.renderMentionParts(m.text) as p}{#if p.t === 'mention'}<span class="dcv-mention" class:me={p.me}>@{p.all ? 'semua' : chat.senderName(p.id)}</span>{:else}{p.v}{/if}{/each}</span>
+            <span class="dcv-text" class:jumbo={isEmojiOnly(m.text)} dir="auto">{#each view.renderMentionParts(m.text) as p}{#if p.t === 'mention'}<span class="dcv-mention" class:me={p.me}>@{p.all ? $t('ui.bubble.mentionAll') : chat.senderName(p.id)}</span>{:else}{p.v}{/if}{/each}</span>
         {/if}
 
         <span class="dcv-meta">
-            {#if m.edited}<span class="dcv-edited">diedit</span>{/if}
+            {#if m.edited}<span class="dcv-edited">{$t('ui.bubble.edited')}</span>{/if}
             <span class="dcv-time">{fmtTime(m.sent_at)}</span>
             {#if chat.selected.kind === 'group' && mine && m.server_ts}
-                <button class="dcv-readratio" on:click|stopPropagation={() => view.toggleReaders(m.id)} title="Info pesan">
-                    {m.readBy?.size ?? 0}/{chat.selected.members.length - 1} baca
+                <button class="dcv-readratio" on:click|stopPropagation={() => view.toggleReaders(m.id)} title={$t('ui.bubble.msgInfo')}>
+                    {$t('ui.bubble.readRatio', { read: m.readBy?.size ?? 0, total: chat.selected.members.length - 1 })}
                 </button>
             {/if}
             {#if mine && m.status}
@@ -156,20 +156,20 @@
         {#if view.readersFor === m.id}
             {@const info = chat.messageInfo(m)}
             <div class="dcv-readers">
-                <div class="dcv-readers-head">Dibaca oleh</div>
+                <div class="dcv-readers-head">{$t('ui.bubble.readBy')}</div>
                 {#each info.read as r (r.id)}
                     <div class="dcv-reader read"><Icon name="check-check" size={13} /><span>{r.name}</span></div>
                 {:else}
-                    <div class="dcv-reader dcv-reader-none">Belum ada</div>
+                    <div class="dcv-reader dcv-reader-none">{$t('ui.bubble.none')}</div>
                 {/each}
-                <div class="dcv-readers-head">Terkirim ke</div>
+                <div class="dcv-readers-head">{$t('ui.bubble.deliveredTo')}</div>
                 {#each info.delivered as r (r.id)}
                     <div class="dcv-reader"><Icon name="check-check" size={13} /><span>{r.name}</span></div>
                 {:else}
-                    <div class="dcv-reader dcv-reader-none">{info.read.length ? 'Semua yang menerima sudah membaca' : 'Belum ada'}</div>
+                    <div class="dcv-reader dcv-reader-none">{info.read.length ? $t('ui.bubble.allRead') : $t('ui.bubble.none')}</div>
                 {/each}
                 {#if info.pending.length}
-                    <div class="dcv-readers-head">Belum menerima</div>
+                    <div class="dcv-readers-head">{$t('ui.bubble.notDelivered')}</div>
                     {#each info.pending as r (r.id)}
                         <div class="dcv-reader"><Icon name="clock" size={13} /><span>{r.name}</span></div>
                     {/each}

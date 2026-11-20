@@ -1,13 +1,7 @@
-/* dchat.css (DChat) — tema "Signal Log / Aurora Mesh".
- *
- * - Dua font: Instrument Sans untuk isi pesan dan nama; JetBrains Mono (.dcv-mono) untuk id,
- *   waktu, reachability, dan status.
- * - Gradasi aurora (biru DLabs → ungu → oranye Repsol) menandai sinyal: live = spektrum penuh,
- *   idle = hangat, offline = abu. Hanya dipakai di elemen signature (spine pesan-diri,
- *   link-state, sigil-diri, tombol kirim, glow); zona baca tetap netral solid.
- * - Transkrip editorial (gutter sigil + spine), bukan bubble kiri-kanan.
- * - Root transparan, chrome translucent, kanvas thread solid. Warna lewat token dlabsos/dcv;
- *   literal warna baru hanya di blok token dcv ini. Prefix kelas `dcv-`. Plain CSS global. */
+/* dchat.css (DChat) — "Signal Log / Aurora Mesh" theme. Plain global CSS, class prefix `dcv-`.
+ * The aurora gradient (DLabs blue → purple → Repsol orange) marks signal: live = full spectrum, idle = warm,
+ * offline = grey; used only on signature elements, the reading zone stays solid neutral.
+ * Colors go through dlabsos/dcv tokens; new color literals only in the dcv token block. */
 
 .dcv {
     /* — layout — */
@@ -48,7 +42,7 @@ body[data-theme='dark'] .dcv {
     border-right: 1px solid var(--dlabsos-divider); min-height: 0;
 }
 
-/* Header node-diri: identitas kita sebagai node di mesh. */
+/* Own-node header: our identity as a node on the mesh. */
 .dcv-self {
     display: flex; align-items: center; gap: var(--dlabsos-space-3);
     padding: var(--dlabsos-space-3) var(--dlabsos-space-3) var(--dlabsos-space-2);
@@ -180,8 +174,8 @@ body[data-theme='dark'] .dcv {
 }
 .dcv-thread-empty { flex: 1; display: grid; place-items: center; }
 
-/* Pemisah hari = hairline rule + tanggal mono (bukan pil melayang) */
-/* Kepala jendela riwayat — hanya muncul kalau ada pesan yang belum dirender. */
+/* Day separator = hairline rule + mono date (not a floating pill) */
+/* History window head: shown only when some messages are not rendered yet. */
 .dcv-older { display: flex; justify-content: center; padding: var(--dlabsos-space-3) 0 var(--dlabsos-space-2); }
 .dcv-older button { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); background: var(--dlabsos-surface-soft); border: 1px solid var(--dlabsos-divider); border-radius: var(--dlabsos-radius-full); padding: var(--dlabsos-space-1) var(--dlabsos-space-4); cursor: pointer; }
 .dcv-older button:hover { color: var(--dlabsos-text); border-color: var(--dlabsos-divider-solid); }
@@ -212,7 +206,7 @@ body[data-theme='dark'] .dcv {
 
 .dcv-text { line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 .dcv-text.jumbo { font-size: 2.1rem; line-height: 1.15; }
-/* Pesan yang tidak bisa dibuka: miring dan redup, tapi tetap satu baris transkrip yang utuh. */
+/* A message that cannot be opened: italic and dim, but still one intact transcript line. */
 .dcv-terkunci { display: inline-flex; align-items: center; gap: .4em; font-style: italic; opacity: .68; }
 .dcv-mention { color: var(--dcv-violet); font-weight: var(--dlabsos-fw-semibold); border-radius: var(--dlabsos-radius-sm); padding: 0 1px; }
 .dcv-mention.me { background: var(--dcv-aurora-wash); padding: 0 3px; }
@@ -238,8 +232,8 @@ body[data-theme='dark'] .dcv {
 .dcv-file-size { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); opacity: 0.6; flex-shrink: 0; }
 .dcv-file-retry { font-size: var(--dlabsos-fs-xs); opacity: 0.75; cursor: pointer; background: none; border: none; padding: 0; color: var(--dcv-idle); text-decoration: underline; }
 .dcv-file-retry:hover { opacity: 1; }
-/* Byte sedang ditarik. Penanda muncul tertunda lewat animasi 0 detik dengan delay, supaya
-   jalur cepat (byte sudah ada lokal) tidak berkedip; tanpa timer JS dan tanpa state tambahan. */
+/* Bytes being pulled. The marker appears delayed via a 0s animation with a delay, so the fast path (bytes already
+   local) does not flicker; no JS timer and no extra state. */
 .dcv-file.menunggu-byte { opacity: 0; animation: dcv-byte-wait 0s 400ms forwards; }
 .dcv-file-wait { font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); flex-shrink: 0; }
 @keyframes dcv-byte-wait { to { opacity: 1; } }
@@ -348,7 +342,7 @@ body[data-theme='dark'] .dcv {
     .dcv-rail { --dcv-rail-w: 15rem; }
 }
 
-/* Daftar anggota grup di bawah header (toggle). Panel datar, bukan popover, supaya tidak menutupi thread. */
+/* Group member list under the header (toggle). A flat panel, not a popover, so it does not cover the thread. */
 .dcv-members {
     display: flex; flex-direction: column;
     border-bottom: 1px solid var(--dlabsos-panel-border);

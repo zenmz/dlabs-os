@@ -62,7 +62,7 @@ class GroupMailboxFoldTest extends TestCase
         (new GroupMailboxFoldListener($p2p))->handle($e);
     }
 
-    public function test_pesan_dari_anggota_ditulis_dengan_kunci_terbaru_terdaftar_terakhir(): void
+    public function test_member_message_is_written_with_latest_key_registered_last(): void
     {
         $p2p = $this->p2p();
         $order = [];
@@ -78,7 +78,7 @@ class GroupMailboxFoldTest extends TestCase
         $this->assertSame([self::K0, self::K1], $order);
     }
 
-    public function test_pengirim_yang_bukan_penulis_ditolak(): void
+    public function test_sender_who_is_not_the_author_is_rejected(): void
     {
         $p2p = $this->p2p();
         $p2p->shouldNotReceive('docPut');
@@ -86,7 +86,7 @@ class GroupMailboxFoldTest extends TestCase
         $this->handle($p2p, $this->frame(['topic' => self::TOPIC, 'author' => self::ANI, 'ts' => 1, 'text' => 'palsu'], self::ASING));
     }
 
-    public function test_bukan_anggota_ditolak(): void
+    public function test_non_member_is_rejected(): void
     {
         $p2p = $this->p2p();
         $p2p->shouldNotReceive('docPut');
@@ -94,7 +94,7 @@ class GroupMailboxFoldTest extends TestCase
         $this->handle($p2p, $this->frame(['topic' => self::TOPIC, 'author' => self::ASING, 'ts' => 1, 'text' => 'x'], self::ASING));
     }
 
-    public function test_grup_yang_tidak_dikenal_diabaikan(): void
+    public function test_unknown_group_is_ignored(): void
     {
         $p2p = $this->p2p();
         $p2p->shouldNotReceive('docPut');
@@ -102,7 +102,7 @@ class GroupMailboxFoldTest extends TestCase
         $this->handle($p2p, $this->frame(['topic' => str_repeat('2', 64), 'author' => self::ANI, 'ts' => 1, 'text' => 'x']));
     }
 
-    public function test_pesan_1_1_tidak_disentuh(): void
+    public function test_one_to_one_message_is_untouched(): void
     {
         $p2p = $this->p2p();
         $p2p->shouldNotReceive('docPut');
@@ -110,7 +110,7 @@ class GroupMailboxFoldTest extends TestCase
         $this->handle($p2p, $this->frame(['topic' => self::TOPIC, 'author' => self::ANI, 'ts' => 1, 'text' => 'x'], self::ANI, 'msg'));
     }
 
-    public function test_gagal_daftar_kunci_tidak_menulis_plaintext(): void
+    public function test_key_registration_failure_writes_no_plaintext(): void
     {
         $p2p = $this->p2p();
         $p2p->shouldReceive('setDocKeyHex')->andThrow(new \RuntimeException('daemon mati'));
@@ -119,7 +119,7 @@ class GroupMailboxFoldTest extends TestCase
         $this->handle($p2p, $this->frame(['topic' => self::TOPIC, 'author' => self::ANI, 'ts' => 1, 'text' => 'x']));
     }
 
-    public function test_pesan_sistem_dan_file_dibentuk_sama_dengan_pengirim(): void
+    public function test_system_and_file_messages_are_shaped_like_the_sender(): void
     {
         $p2p = $this->p2p();
         $p2p->shouldReceive('setDocKeyHex');

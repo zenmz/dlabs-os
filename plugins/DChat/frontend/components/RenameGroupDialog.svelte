@@ -1,6 +1,8 @@
 <script>
     // Rendered through ctx.ui.dialog, outside the dchat context, so everything it needs arrives as props.
     import { Button, Icon, Input, Muted } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
+    const t = scopedT('dchat');
 
     export let group;
     export let onSubmit = async () => {};
@@ -18,16 +20,16 @@
 
 <form class="dlabsos-dialog-frame rg-frame" on:submit|preventDefault={save}>
     <div class="rg-head">
-        <span class="rg-title">Ganti nama grup</span>
-        <button class="rg-icon-btn" type="button" aria-label="Tutup" on:click={() => close()}>
+        <span class="rg-title">{$t('ui.renameGroup.title')}</span>
+        <button class="rg-icon-btn" type="button" aria-label={$t('ui.rename.close')} on:click={() => close()}>
             <Icon name="x" size={16} />
         </button>
     </div>
-    <Muted>Nama baru terlihat oleh semua anggota.</Muted>
-    <Input bind:value maxlength="120" placeholder="Nama grup" data-autofocus="select" />
+    <Muted>{$t('ui.renameGroup.hint')}</Muted>
+    <Input bind:value maxlength="120" placeholder={$t('ui.renameGroup.placeholder')} data-autofocus="select" />
     <div class="rg-actions">
         <Button type="submit" size="sm" variant="primary" disabled={saving || !value.trim()}>
-            {saving ? 'Menyimpan…' : 'Simpan'}
+            {saving ? $t('ui.rename.saving') : $t('ui.rename.save')}
         </Button>
     </div>
 </form>

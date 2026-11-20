@@ -28,24 +28,24 @@ globalThis.crypto.getRandomValues ||= (arr) => {
 
 const grp = (over) => ({ id: 'g-x', title: 'Tim', members: [A], topic: T1, keys: [{ hex: K0, epoch: 0 }], keyHex: K0, epoch: 0, ...over });
 
-test('saveGroups memberi tahu sink grup mana yang berubah dan mana yang dihapus', () => {
+test('saveGroups tells the sink which groups changed and which were removed', () => {
     resetStorage();
     const calls = [];
     const off = addGroupsSink((_, ev) => calls.push(ev));
     const g = addGroup(ME, { title: 'Tim', members: [A] });
     assert.deepEqual(calls.at(-1), { changed: [g.topic], removed: [] });
-    assert.ok(loadGroups(ME)[0].updatedAt > 0, 'perubahan diberi cap waktu');
+    assert.ok(loadGroups(ME)[0].updatedAt > 0, 'a change is timestamped');
 
     calls.length = 0;
     saveGroups(ME, loadGroups(ME));
-    assert.equal(calls.length, 0, 'simpan tanpa perubahan tidak memanggil sink');
+    assert.equal(calls.length, 0, 'saving without a change does not call the sink');
 
     removeGroup(ME, g.id);
     assert.deepEqual(calls.at(-1), { changed: [], removed: [g.topic] });
     off();
 });
 
-test('saveGroups silent tidak memanggil sink dan stamp:false mempertahankan updatedAt', () => {
+test('saveGroups silent does not call the sink and stamp:false keeps updatedAt', () => {
     resetStorage();
     const calls = [];
     const off = addGroupsSink((_, ev) => calls.push(ev));
@@ -55,7 +55,7 @@ test('saveGroups silent tidak memanggil sink dan stamp:false mempertahankan upda
     off();
 });
 
-test('rotasi kunci ikut tercatat sebagai perubahan', () => {
+test('a key rotation is recorded as a change', () => {
     resetStorage();
     saveGroups(ME, [grp({})], { silent: true });
     const calls = [];
@@ -65,7 +65,7 @@ test('rotasi kunci ikut tercatat sebagai perubahan', () => {
     off();
 });
 
-test('mergeGroup: kunci selalu digabung, nama dan anggota ikut salinan terbaru', () => {
+test('mergeGroup: keys always merge, name and members follow the newest copy', () => {
     const local = grp({ title: 'Lama', updatedAt: 10 });
     const remote = grp({ title: 'Baru', members: [A, B], keys: [{ hex: K1, epoch: 1 }], keyHex: K1, epoch: 1, updatedAt: 20 });
     const m = mergeGroup(local, remote);
@@ -75,25 +75,25 @@ test('mergeGroup: kunci selalu digabung, nama dan anggota ikut salinan terbaru',
     assert.equal(m.keyHex, K1);
 
     const m2 = mergeGroup({ ...local, updatedAt: 30 }, remote);
-    assert.equal(m2.title, 'Lama', 'salinan lokal yang lebih baru menang');
-    assert.equal(m2.keyHex, K1, 'kunci terbaru tetap dari node');
+    assert.equal(m2.title, 'Lama', 'the newer local copy wins');
+    assert.equal(m2.keyHex, K1, 'the newest key still comes from the node');
 });
 
-test('mergeGroupLists: grup hanya di node ditambahkan, grup yang node-nya ketinggalan masuk push', () => {
+test('mergeGroupLists: node-only groups are added, groups the node lags behind on go into push', () => {
     const local = [grp({ topic: T1, updatedAt: 5 })];
     const remote = [grp({ topic: T1, updatedAt: 5 }), grp({ topic: T2, id: 'g-2', updatedAt: 1 })];
     const { merged, push } = mergeGroupLists(local, remote);
     assert.deepEqual(merged.map((g) => g.topic), [T1, T2]);
-    assert.deepEqual(push, [], 'isi sama tidak dikirim ulang');
+    assert.deepEqual(push, [], 'identical content is not resent');
 
     const r2 = mergeGroupLists([grp({ topic: T1, title: 'Ganti', updatedAt: 9 })], [grp({ topic: T1, updatedAt: 5 })]);
     assert.deepEqual(r2.push, [T1]);
 
     const r3 = mergeGroupLists([grp({ topic: T2 })], []);
-    assert.deepEqual(r3.push, [T2], 'grup lokal yang belum ada di node di-upload');
+    assert.deepEqual(r3.push, [T2], 'a local group missing on the node is uploaded');
 });
 
-test('enqueue: simpan dan hapus topic yang sama saling membatalkan', () => {
+test('enqueue: a save and a delete of the same topic cancel out', () => {
     let q = { dirty: [], deleted: [] };
     q = enqueue(q, { changed: [T1] });
     q = enqueue(q, { removed: [T1] });
@@ -102,20 +102,20 @@ test('enqueue: simpan dan hapus topic yang sama saling membatalkan', () => {
     assert.deepEqual(q, { dirty: [T1], deleted: [] });
 });
 
-test('antrean bertahan di localStorage', () => {
+test('the queue survives in localStorage', () => {
     resetStorage();
     writeQueue(ME, { dirty: [T1], deleted: [T2] });
     assert.deepEqual(readQueue(ME), { dirty: [T1], deleted: [T2] });
     assert.deepEqual(readQueue(A), { dirty: [], deleted: [] });
 });
 
-test('toWire memotong nama panjang dan memakai riwayat kunci', () => {
+test('toWire truncates long names and uses the key history', () => {
     const w = toWire(grp({ title: 'x'.repeat(200), keys: undefined, keyHex: K0 }));
     assert.equal(w.title.length, 120);
     assert.deepEqual(w.keys, [{ hex: K0, epoch: 0 }]);
 });
 
-test('grup baru langsung punya pembuat sebagai admin', () => {
+test('a new group has its creator as admin from the start', () => {
     resetStorage();
     const g = addGroup(ME, { title: 'Tim', members: [A] });
     assert.deepEqual(g.admins, [ME]);
@@ -124,13 +124,13 @@ test('grup baru langsung punya pembuat sebagai admin', () => {
     assert.equal(canManage(g, A), false);
 });
 
-test('grup lama tanpa admin tetap terbuka untuk semua anggota', () => {
+test('an old group without admins stays open to all members', () => {
     const lama = grp({});
     assert.equal(isAdminMode(lama), false);
     assert.equal(canManage(lama, A), true);
 });
 
-test('patchGroup hanya menyimpan kalau ada yang berubah', () => {
+test('patchGroup saves only when something changed', () => {
     resetStorage();
     saveGroups(ME, [grp({ admins: [ME] })], { silent: true });
     const calls = [];
@@ -138,13 +138,13 @@ test('patchGroup hanya menyimpan kalau ada yang berubah', () => {
     patchGroup(ME, T1, { members: [A], admins: [ME] });
     assert.equal(calls.length, 0);
     patchGroup(ME, T1, { members: [A, B, ME], inactive: true });
-    assert.deepEqual(loadGroups(ME)[0].members, [A, B], 'diri sendiri tidak masuk daftar anggota');
+    assert.deepEqual(loadGroups(ME)[0].members, [A, B], 'self is not in the member list');
     assert.equal(loadGroups(ME)[0].inactive, true);
     assert.equal(calls.length, 1);
     off();
 });
 
-test('undangan membawa daftar admin, dan grup dari undangan menyimpannya', () => {
+test('an invite carries the admin list, and a group from an invite stores it', () => {
     resetStorage();
     const inv = parseInvite(encodeInvite({ topic: T1, title: 'Tim', members: [A, ME], keyHex: K0, admins: [A, 'rusak'] }));
     assert.deepEqual(inv.admins, [A]);
@@ -153,7 +153,7 @@ test('undangan membawa daftar admin, dan grup dari undangan menyimpannya', () =>
     assert.deepEqual(parseInvite(encodeInvite({ topic: T1, title: 'x', members: [], keyHex: K0 })).admins, []);
 });
 
-test('admins ikut dikirim ke node dan dibandingkan saat gabung', () => {
+test('admins are sent to the node and compared on merge', () => {
     assert.deepEqual(toWire(grp({ admins: [ME] })).admins, [ME]);
     const r = mergeGroupLists([grp({ admins: [ME, A], updatedAt: 9 })], [grp({ admins: [ME], updatedAt: 5 })]);
     assert.deepEqual(r.push, [T1]);

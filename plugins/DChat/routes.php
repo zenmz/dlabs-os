@@ -5,8 +5,7 @@ use App\Plugins\DChat\Http\Controllers\NodeController;
 use App\Plugins\DChat\Http\Controllers\PackageTransferController;
 use Illuminate\Support\Facades\Route;
 
-// Tidak ada route-model binding (kiriman dialamati `job_id` ULID dan node `endpoint_id`
-// 64-hex, bukan id lokal), jadi SubstituteBindings tidak diperlukan.
+// No route-model binding (transfers are addressed by ULID `job_id`, nodes by 64-hex `endpoint_id`), so SubstituteBindings is not needed.
 Route::prefix('api/plugins/dchat')->name('api.plugins.dchat.')
     ->middleware('browser.origin')
     ->group(function () {

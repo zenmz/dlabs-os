@@ -7,7 +7,7 @@ function loadImage(file) {
         const url = URL.createObjectURL(file);
         const img = new Image();
         img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('gambar tidak bisa dibuka')); };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('image cannot be opened')); };
         img.src = url;
     });
 }

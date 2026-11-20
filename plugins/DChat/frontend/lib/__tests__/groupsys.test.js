@@ -1,7 +1,11 @@
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { parseSys, sysWireText, sysLabel, applySys, mapLimit, foldMembership } from '../groupsys.js';
 import { receiptStatus } from '../thread.js';
+
+const en = JSON.parse(readFileSync(new URL('../../lang/en.json', import.meta.url), 'utf8'));
+const t = (key, params = {}) => en[key].replace(/\{(\w+)\}/g, (_, k) => params[k]);
 
 const ME = 'a'.repeat(64);
 const ANI = 'b'.repeat(64);
@@ -22,8 +26,8 @@ test('wire text stays readable for peers without system messages', () => {
 });
 
 test('label is written from the reader point of view', () => {
-    assert.equal(sysLabel({ type: 'add', members: [ANI] }, ME, ME, nameOf), 'Kamu menambahkan Ani');
-    assert.equal(sysLabel({ type: 'add', members: [ME, CICI] }, BUDI, ME, nameOf), 'Budi menambahkan kamu dan Cici');
+    assert.equal(sysLabel({ type: 'add', members: [ANI] }, ME, ME, nameOf, t), 'You added Ani');
+    assert.equal(sysLabel({ type: 'add', members: [ME, CICI] }, BUDI, ME, nameOf, t), 'Budi added you and Cici');
 });
 
 test('applySys adds and removes, but never removes the local node', () => {
@@ -85,8 +89,8 @@ test('parseSys accepts create, promote and demote', () => {
 test('wire text and label for admin messages', () => {
     assert.equal(sysWireText({ type: 'create', members: [ANI] }, nameOf), '✨ membuat grup');
     assert.equal(sysWireText({ type: 'promote', members: [ANI] }, nameOf), '⭐ menjadikan Ani admin');
-    assert.equal(sysLabel({ type: 'promote', members: [ME] }, ANI, ME, nameOf), 'Ani menjadikan kamu admin');
-    assert.equal(sysLabel({ type: 'demote', members: [BUDI] }, ME, ME, nameOf), 'Kamu mencabut admin Budi');
+    assert.equal(sysLabel({ type: 'promote', members: [ME] }, ANI, ME, nameOf, t), 'Ani made you an admin');
+    assert.equal(sysLabel({ type: 'demote', members: [BUDI] }, ME, ME, nameOf, t), 'You revoked admin from Budi');
 });
 
 test('foldMembership: a group without create keeps the open rules', () => {
@@ -177,8 +181,8 @@ test('parseSys accepts leave, rename and avatar, and rejects bad payloads', () =
 });
 
 test('labels for leave, rename and avatar', () => {
-    assert.equal(sysLabel({ type: 'leave', members: [] }, ANI, ME, nameOf), 'Ani keluar dari grup');
-    assert.equal(sysLabel({ type: 'rename', members: [], title: 'Tim' }, ME, ME, nameOf), 'Kamu mengganti nama grup jadi "Tim"');
+    assert.equal(sysLabel({ type: 'leave', members: [] }, ANI, ME, nameOf, t), 'Ani left the group');
+    assert.equal(sysLabel({ type: 'rename', members: [], title: 'Tim' }, ME, ME, nameOf, t), 'You renamed the group to "Tim"');
     assert.equal(sysWireText({ type: 'avatar', members: [], image: IMG }, nameOf), '🖼️ mengganti foto grup');
     assert.equal(sysWireText({ type: 'leave', members: [] }, nameOf), '🚪 keluar dari grup');
 });

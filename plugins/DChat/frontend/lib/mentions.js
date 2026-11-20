@@ -1,6 +1,6 @@
-// Mention @ di grup — konvensi teks: di wire `@[<endpoint_id>]`, di composer `@Nama`.
-// Fungsi murni; daftar mention terpilih, resolver nama, dan myId diinjeksi lewat argumen.
-// Format wire mesti tetap sama supaya peer lain tetap bisa membacanya.
+// @ mentions in groups — a text convention: `@[<endpoint_id>]` on the wire, `@Name` in the composer.
+// Pure functions; the chosen mention list, name resolver, and myId are injected as arguments.
+// The wire format must stay the same so other peers can still read it.
 
 export const MENTION_RE = /@\[([0-9a-f]{64})\]/g;
 
@@ -11,9 +11,9 @@ const ALL_RE = /(?<![^\s])@semua(?![\p{L}\p{N}_])/iu;
 const PARTS_RE = /@\[([0-9a-f]{64})\]|(?<![^\s])@semua(?![\p{L}\p{N}_])/giu;
 
 /**
- * `@Nama` (dipilih dari menu) → `@[id]` untuk dikirim. `mentions` = [{id,name}] yang benar-benar
- * dipilih user; nama terpanjang diproses dulu supaya "@Budi" tidak menimpa "@Budi Santoso".
- * Ketikan @sembarang tanpa dipilih tetap teks biasa.
+ * `@Name` (picked from the menu) → `@[id]` for sending. `mentions` = [{id,name}] actually picked by the user;
+ * the longest names are processed first so "@Budi" does not overwrite "@Budi Santoso".
+ * Typing @anything without picking stays plain text.
  */
 export function encodeMentions(text, mentions = []) {
     let out = text;
@@ -43,7 +43,7 @@ export function renderMentionParts(text, myId) {
     return parts;
 }
 
-/** True kalau teks menyebut DIRI KITA, langsung atau lewat `@semua` (badge @ + highlight daftar). */
+/** True if the text mentions US, directly or via `@semua` (@ badge + list highlight). */
 export function mentionsMe(text, myId) {
     return typeof text === 'string' && (text.includes('@[' + myId + ']') || ALL_RE.test(text));
 }

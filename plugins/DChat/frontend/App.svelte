@@ -3,6 +3,7 @@
     import { onMount, onDestroy } from 'svelte';
     import { get } from 'svelte/store';
     import { EmptyState } from '@dlabsos/ui';
+    import { scopedT } from '@dlabsos/i18n';
     import Sidebar from './components/Sidebar.svelte';
     import ChatMain from './components/ChatMain.svelte';
     import PeerMap from './components/PeerMap.svelte';
@@ -26,6 +27,7 @@
 
     export let ctx;
 
+    const t = scopedT('dchat');
     const p2p = ctx?.p2p ?? null;
     const svc = p2p ? createDchatService(p2p) : null;
     const focus = createFocusStore(ctx?.windowId);
@@ -112,7 +114,7 @@
 
 {#if !p2p}
     <div class="dcv-fallback">
-        <EmptyState icon="wifi-off" title="P2P tidak tersedia" description="Core communication belum siap. Coba muat ulang workspace." />
+        <EmptyState icon="wifi-off" title={$t('ui.app.unavailable')} description={$t('ui.app.unavailableDesc')} />
     </div>
 {:else if shareMode}
     <div class="dcv">

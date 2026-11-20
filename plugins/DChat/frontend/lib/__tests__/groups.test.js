@@ -44,16 +44,16 @@ test('removing a member rotates the key WITHOUT dropping the old key', () => {
     const kunciAwal = g.keyHex;
 
     const res = removeMemberAndRotate(ME, g.topic, B);
-    assert.deepEqual(res.remaining, [A], 'B keluar, A tetap');
+    assert.deepEqual(res.remaining, [A], 'B leaves, A stays');
     assert.equal(res.epoch, 1);
-    assert.notEqual(res.keyHex, kunciAwal, 'kunci wajib berganti');
+    assert.notEqual(res.keyHex, kunciAwal, 'the key must change');
 
     const after = loadGroups(ME)[0];
     const keys = groupKeys(after);
-    assert.equal(keys.length, 2, 'kunci lama disimpan sbg riwayat');
-    assert.equal(keys[0].hex, res.keyHex, 'terbaru di depan');
+    assert.equal(keys.length, 2, 'the old key is kept as history');
+    assert.equal(keys[0].hex, res.keyHex, 'newest first');
     assert.equal(keys[1].hex, kunciAwal);
-    assert.equal(after.keyHex, res.keyHex, 'keyHex = cermin kunci terbaru');
+    assert.equal(after.keyHex, res.keyHex, 'keyHex mirrors the newest key');
 });
 
 test('key with higher epoch is accepted; older/equal epoch is rejected', () => {
@@ -63,9 +63,9 @@ test('key with higher epoch is accepted; older/equal epoch is rejected', () => {
     assert.ok(mergeGroupKey(ME, { topic: g.topic, keyHex: KEY_BARU, epoch: 1 }));
     assert.equal(loadGroups(ME)[0].keyHex, KEY_BARU);
 
-    assert.equal(mergeGroupKey(ME, { topic: g.topic, keyHex: KEY_LAMA, epoch: 1 }), null, 'epoch sama');
-    assert.equal(mergeGroupKey(ME, { topic: g.topic, keyHex: KEY_LAMA, epoch: 0 }), null, 'epoch mundur');
-    assert.equal(loadGroups(ME)[0].keyHex, KEY_BARU, 'kunci berlaku tak boleh turun');
+    assert.equal(mergeGroupKey(ME, { topic: g.topic, keyHex: KEY_LAMA, epoch: 1 }), null, 'same epoch');
+    assert.equal(mergeGroupKey(ME, { topic: g.topic, keyHex: KEY_LAMA, epoch: 0 }), null, 'older epoch');
+    assert.equal(loadGroups(ME)[0].keyHex, KEY_BARU, 'the active key must not go down');
 });
 
 /** Regression: `upsertGroupByTopic` only set the key when the group had none, so any rotation carried by an invite was swallowed. */
@@ -78,9 +78,9 @@ test('re-invite carrying a new key is merged, not ignored', () => {
     });
 
     const g = loadGroups(ME)[0];
-    assert.equal(g.keyHex, KEY_BARU, 'kunci terbaru menang');
+    assert.equal(g.keyHex, KEY_BARU, 'the newest key wins');
     assert.equal(currentEpoch(g), 2);
-    assert.ok(groupKeys(g).some((k) => k.hex === KEY_LAMA), 'kunci lama tetap tersimpan');
+    assert.ok(groupKeys(g).some((k) => k.hex === KEY_LAMA), 'the old key stays stored');
 });
 
 test('invite from an old-version peer (keyHex only) is valid as epoch 0', () => {
@@ -98,8 +98,8 @@ test('FE key-history cap == kernel MAX_TOPIC_KEYS', () => {
     const rust = readFileSync(
         new URL('../../../../../daemons/p2p/src/state.rs', import.meta.url), 'utf8',
     ).match(/const MAX_TOPIC_KEYS: usize = (\d+);/);
-    assert.ok(fe && rust, 'kedua konstanta harus ketemu (nama berubah? perbarui test ini)');
-    assert.equal(fe[1], rust[1], 'FE dan kernel harus menyimpan jumlah kunci yang sama');
+    assert.ok(fe && rust, 'both constants must be found (renamed? update this test)');
+    assert.equal(fe[1], rust[1], 'FE and kernel must keep the same number of keys');
 });
 
 /** Successive rotations past the cap: the OLDEST keys must be dropped, not random ones. */
@@ -110,7 +110,7 @@ test('key history is trimmed from the oldest when over the cap', () => {
     for (let e = 1; e <= 70; e++) mergeGroupKey(ME, { topic: g.topic, keyHex: hex(e), epoch: e });
 
     const keys = groupKeys(loadGroups(ME)[0]);
-    assert.equal(keys.length, 64, 'tak boleh tumbuh tanpa batas');
-    assert.equal(keys[0].epoch, 70, 'kunci berlaku = epoch tertinggi');
-    assert.equal(keys.at(-1).epoch, 7, 'yang tersisa adalah 64 epoch terbaru');
+    assert.equal(keys.length, 64, 'must not grow without bound');
+    assert.equal(keys[0].epoch, 70, 'the active key is the highest epoch');
+    assert.equal(keys.at(-1).epoch, 7, 'what remains is the newest 64 epochs');
 });

@@ -40,7 +40,7 @@ class GroupStoreTest extends TestCase
         ], $over);
     }
 
-    public function test_simpan_lalu_baca_kembali_grup(): void
+    public function test_group_round_trips_through_store(): void
     {
         $this->asNode();
 
@@ -54,7 +54,7 @@ class GroupStoreTest extends TestCase
             ->assertJsonPath('groups.0.updatedAt', 2000);
     }
 
-    public function test_kunci_tidak_disimpan_polos_di_database(): void
+    public function test_key_is_not_stored_plain_in_database(): void
     {
         $this->asNode();
         $this->putJson('/api/plugins/dchat/groups/'.self::TOPIC, $this->payload())->assertOk();
@@ -64,7 +64,7 @@ class GroupStoreTest extends TestCase
         $this->assertStringNotContainsString(self::K0, $raw);
     }
 
-    public function test_kunci_digabung_dan_data_lama_tidak_menimpa_yang_baru(): void
+    public function test_keys_merge_and_stale_data_does_not_overwrite_newer(): void
     {
         $this->asNode();
         $this->putJson('/api/plugins/dchat/groups/'.self::TOPIC, $this->payload([
@@ -82,7 +82,7 @@ class GroupStoreTest extends TestCase
             ->assertJsonPath('group.keys.1.hex', self::K0);
     }
 
-    public function test_daftar_admin_disimpan(): void
+    public function test_admin_list_is_stored(): void
     {
         $this->asNode();
 
@@ -91,7 +91,7 @@ class GroupStoreTest extends TestCase
         $this->getJson('/api/plugins/dchat/groups')->assertJsonPath('groups.0.admins', [self::ME]);
     }
 
-    public function test_foto_dan_waktu_rotasi_disimpan(): void
+    public function test_avatar_and_rotation_time_are_stored(): void
     {
         $this->asNode();
         $img = 'data:image/jpeg;base64,AAAA';
@@ -104,14 +104,14 @@ class GroupStoreTest extends TestCase
             ->assertJsonPath('groups.0.keyRotatedAt', 7000);
     }
 
-    public function test_foto_bukan_gambar_ditolak(): void
+    public function test_non_image_avatar_is_rejected(): void
     {
         $this->asNode();
 
         $this->putJson('/api/plugins/dchat/groups/'.self::TOPIC, $this->payload(['avatar' => 'javascript:alert(1)']))->assertStatus(422);
     }
 
-    public function test_diri_sendiri_tidak_ikut_jadi_anggota(): void
+    public function test_self_is_not_stored_as_member(): void
     {
         $this->asNode();
 
@@ -120,7 +120,7 @@ class GroupStoreTest extends TestCase
         ]))->assertOk()->assertJsonPath('group.members', [self::PEER]);
     }
 
-    public function test_grup_milik_identitas_lain_tidak_terlihat(): void
+    public function test_groups_of_other_identity_are_hidden(): void
     {
         ChatGroup::create([
             'owner_endpoint_id' => self::PEER, 'topic' => self::TOPIC, 'gid' => 'g-x', 'title' => 'Bukan milikku',
@@ -131,7 +131,7 @@ class GroupStoreTest extends TestCase
         $this->getJson('/api/plugins/dchat/groups')->assertOk()->assertJsonCount(0, 'groups');
     }
 
-    public function test_hapus_grup(): void
+    public function test_delete_group(): void
     {
         $this->asNode();
         $this->putJson('/api/plugins/dchat/groups/'.self::TOPIC, $this->payload())->assertOk();
@@ -141,7 +141,7 @@ class GroupStoreTest extends TestCase
         $this->assertSame(0, ChatGroup::count());
     }
 
-    public function test_kunci_rusak_ditolak(): void
+    public function test_malformed_key_is_rejected(): void
     {
         $this->asNode();
 
@@ -150,7 +150,7 @@ class GroupStoreTest extends TestCase
         ]))->assertStatus(422);
     }
 
-    public function test_daemon_mati_dijawab_503(): void
+    public function test_daemon_down_answers_503(): void
     {
         $this->mock(P2pService::class, fn ($m) => $m->shouldReceive('endpointId')->andThrow(new RuntimeException('down')));
 

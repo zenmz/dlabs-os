@@ -26,10 +26,9 @@ class DChatServiceProvider extends ServiceProvider
             $this->commands([AutoAcceptCommand::class]);
         }
 
-        // Byte artefak kiriman yang belum tuntas perlu di-pin; tanpa itu housekeeping kernel
-        // (kuota + TTL + LRU direktori `incoming/`) bisa menghapusnya sebelum penerima menariknya.
+        // Pushed artifact bytes must stay pinned or kernel housekeeping (`incoming/` quota, TTL, LRU) may sweep them before the receiver pulls.
         $this->app->make(PinnedBlobRegistry::class)->register(
-            'artefak kiriman paket DChat',
+            'DChat package transfer artifacts',
             fn () => PushedBlobs::inFlight(),
         );
     }

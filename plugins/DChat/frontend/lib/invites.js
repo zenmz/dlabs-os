@@ -1,7 +1,7 @@
-// Undangan grup = konvensi teks di atas pesan 1:1, tanpa protokol daemon baru. Payload
-// {topic,title,members,keyHex,keys,admins} (members = semua peserta) di-base64 UTF-8-safe.
-// keyHex rahasia, dan aman dibawa di sini karena pesan 1:1 sudah terenkripsi ECDH di kernel.
-// Sentinel `dchat:invite:` mesti tetap sama supaya peer lain tetap mengenalinya.
+// A group invite = a text convention over a 1:1 message, no new daemon protocol. The payload
+// {topic,title,members,keyHex,keys,admins} (members = all participants) is UTF-8-safe base64.
+// keyHex is secret, and safe to carry here because 1:1 messages are already ECDH-encrypted in the kernel.
+// The `dchat:invite:` sentinel must stay the same so other peers still recognise it.
 
 const PREFIX = 'dchat:invite:';
 const HEX32 = /^[0-9a-f]{64}$/;
@@ -24,8 +24,8 @@ export function parseInvite(text) {
                 members: p.members.filter((x) => HEX32.test(x)),
                 keyHex: HEX32.test(p.keyHex || '') ? p.keyHex : null,
                 admins: Array.isArray(p.admins) ? p.admins.filter((x) => HEX32.test(x)) : [],
-                // Riwayat kunci (grup yang pernah dirotasi). Undangan dari peer versi lama
-                // tak punya field ini — `[]`, dan `keyHex` di atas tetap jadi kuncinya.
+                // Key history (groups that were rotated). An invite from an older peer has no such
+                // field: `[]`, and the `keyHex` above stays the key.
                 keys: Array.isArray(p.keys)
                     ? p.keys
                         .filter((k) => HEX32.test(k?.hex || '') && Number.isInteger(k?.epoch))

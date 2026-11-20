@@ -3,27 +3,27 @@
 namespace App\Plugins\DChat\Support;
 
 /**
- * Kosakata mailbox app `dchat`. Kernel memperlakukan `app` dan `type` sebagai label opaque
- * (ADR-201), jadi definisi protokolnya hanya di sini.
+ * Mailbox vocabulary of the `dchat` app. The kernel treats `app` and `type` as opaque labels,
+ * so the protocol is defined only here.
  *
- * Percakapan dan kiriman paket berbagi app `dchat`. Yang memisahkan keduanya `msg_type`, dan
- * tiap listener menyaring miliknya sendiri.
+ * Conversations and package transfers share the `dchat` app, split by `msg_type`; each listener
+ * filters its own.
  *
- * `id` mesti unik per peristiwa, bukan per entitas: kernel membuang duplikat `(app,id)` tanpa
- * error. Id kiriman paket diturunkan dari `job_id` yang baru di tiap tawaran.
+ * `id` must be unique per event, not per entity: the kernel drops `(app,id)` duplicates silently.
+ * Package transfer ids derive from the `job_id`, which is fresh on every offer.
  *
- * Kiriman paket terdiri dari empat langkah, dan byte berpindah di langkah ketiga:
+ * A package transfer has four steps, and bytes move in the third:
  * `install-request` (metadata) → `install-accept`/`install-decline` → `install-ready`
- * (byte sudah didorong) → `install-result`.
+ * (bytes pushed) → `install-result`.
  */
 final class DChatMailbox
 {
     public const APP = 'dchat';
 
-    /** App kiriman paket versi lama; frame-nya dibalas penolakan, tidak diproses. */
+    /** Legacy package transfer app; its frames are declined, not processed. */
     public const LEGACY_APP = 'dnode';
 
-    /** Salinan pesan grup untuk anggota yang offline; sengaja bukan `msg`, karena listener inti melipat `msg` sebagai 1:1. */
+    /** Group message copy for offline members; deliberately not `msg` because the core listener folds `msg` as 1:1. */
     public const TYPE_GROUP_MSG = 'gmsg';
 
     public const TYPE_INSTALL_REQUEST = 'install-request';

@@ -1,9 +1,8 @@
-// service.js — satu-satunya seam DChat ↔ core P2P (`ctx.p2p`). Store dan komponen memakai `svc`,
-// bukan `ctx.p2p` mentah.
+// The only seam between DChat and core P2P (`ctx.p2p`); stores and components use `svc`, not raw `ctx.p2p`.
 //
-// KONTRAK WIRE (jangan diubah): app mailbox `dchat`, konvensi doc key (`msg:`/`react:`/`receipt:`)
-// dan derivasi topic dipakai bersama peer lain dan fold offline core (MailboxMessageFoldListener,
-// `p2p:listen`). Format value pesan (`{text,replyTo,origin}` / `{file,origin}`) harus tetap persis.
+// WIRE CONTRACT (do not change): mailbox app `dchat`, the doc key conventions (`msg:`/`react:`/`receipt:`)
+// and topic derivation are shared with other peers and the core offline fold (MailboxMessageFoldListener,
+// `p2p:listen`). Message value formats (`{text,replyTo,origin}` / `{file,origin}`) must stay exact.
 
 import { topicFor } from './lib/topic.js';
 import { isLockedValue } from './lib/crypto.js';
@@ -24,8 +23,8 @@ export function createDchatService(p2p) {
         return lastTs;
     }
 
-    // Guard receipt lokal: 'read' menang atas 'delivered', jadi 'delivered' tidak ditulis setelah
-    // 'read' untuk pesan yang sama. Key = `${topic}:${msgAuthor}:${msgTs}`.
+    // Local receipt guard: 'read' beats 'delivered', so 'delivered' is never written after 'read'.
+    // Key = `${topic}:${msgAuthor}:${msgTs}`.
     const RECEIPT_RANK = { delivered: 1, read: 2 };
     const receiptSent = {};
     async function writeReceipt(topic, author, ts, kind) {
@@ -48,9 +47,9 @@ export function createDchatService(p2p) {
         join: (topic, members) => p2p.doc(topic).join(members),
         // Register the topic encryption key; 1:1: {peer} (ECDH), group: {keyHex}.
         setDocKey: (topic, opts) => p2p.doc(topic).setKey(opts),
-        // msg:{selfId}:{ts} = {text, replyTo, origin}. Kalau `peer` ada (1:1), pesan juga dititipkan
-        // lewat mailbox supaya sampai walau penerima offline; penerima fold ke key yang sama
-        // (idempoten). Grup (tanpa `peer`) memakai `sendGroupCopy`.
+        // msg:{selfId}:{ts} = {text, replyTo, origin}. With `peer` (1:1) the message is also stashed in the mailbox
+        // so it arrives even if the recipient is offline; the recipient folds into the same key (idempotent).
+        // Groups (no `peer`) use `sendGroupCopy`.
         send: async (topic, text, replyTo, peer) => {
             const id = await self();
             const ts = nextTs();
@@ -63,8 +62,8 @@ export function createDchatService(p2p) {
             }
             return { author: id, ts };
         },
-        // Rekam pesan file/voice ke doc CRDT: hanya metadata + id content-addressed (byte lewat
-        // sendFile). Juga dititipkan ke mailbox supaya sampai walau penerima offline.
+        // Record a file/voice message in the CRDT doc: metadata and content-addressed id only (bytes go via
+        // sendFile). Also stashed in the mailbox so it arrives even if the recipient is offline.
         sendFileMessage: async (topic, file, peer) => {
             const id = await self();
             const ts = nextTs();
@@ -88,8 +87,8 @@ export function createDchatService(p2p) {
             await p2p.doc(topic).put(`msg:${id}:${ts}`, { text, sys, origin: 'human' });
             return { author: id, ts };
         },
-        // Fold pesan dari mailbox ke doc lokal dengan key `msg:{author}:{ts}` yang sama dengan jalur
-        // gossip (idempoten), lalu lewat pipeline onChange biasa. @returns unsubscribe().
+        // Fold a mailbox message into the local doc under the same `msg:{author}:{ts}` key as the gossip path
+        // (idempotent), then through the normal onChange pipeline. @returns unsubscribe().
         onMailboxMsg: (cb) =>
             p2p.mailbox('dchat').on((e) => {
                 if (e.type !== 'msg') return;
@@ -120,12 +119,11 @@ export function createDchatService(p2p) {
         markRead: (topic, author, ts) => writeReceipt(topic, author, ts, 'read'),
         markDelivered: (topic, author, ts) => writeReceipt(topic, author, ts, 'delivered'),
         crdtHistory: (topic) => crdtHistory(p2p, topic, self),
-        // Enumerasi topic doc yang punya entri (buta-domain). @returns [{topic, count}].
+        // Enumerate topic docs that have entries (domain-blind). @returns [{topic, count}].
         listDocs: () => p2p.listDocs(),
-        // Lupakan seluruh riwayat satu percakapan di perangkat ini (hapus doc + cabut langganan).
-        // Lokal saja — kontraknya di kernel/p2p/client.js `doc(topic).forget()`.
-        // Daemon menjawab HTTP 200 dengan `ok:false` + `galat` kalau file gagal dihapus (langganan
-        // tetap dicabut); `daemonPost` hanya melempar pada non-2xx, jadi `ok` dicek di sini.
+        // Forget a whole conversation's history on this device (delete doc + drop subscription). Local only.
+        // The daemon answers HTTP 200 with `ok:false` + `galat` when the file fails to delete (the
+        // subscription is still dropped); `daemonPost` only throws on non-2xx, so `ok` is checked here.
         forgetDoc: async (topic) => {
             const r = await p2p.doc(topic).forget();
             if (r && r.ok === false) throw new Error(r.galat || 'failed to delete conversation history');
@@ -150,8 +148,8 @@ export function createDchatService(p2p) {
             return p2p.config.set({ relay_url: current.relay_url, presence_url: current.presence_url, nickname });
         },
 
-        // Jalur HUMAN→AI proxy (toggle "biarkan asistenku membalas saat aku away"). Domain DChat,
-        // jadi dilayani langsung oleh control-plane Laravel, bukan kernel P2P.
+        // HUMAN to AI proxy path (toggle "let my assistant reply while I am away"); DChat domain, served by
+        // the Laravel control plane rather than the P2P kernel.
         getDelegateConfig: () => laravelP2p('/delegate-config'),
         setDelegateEnabled: (enabled) =>
             laravelP2p('/delegate-config', {
@@ -183,9 +181,9 @@ async function laravelP2p(path, opts = {}) {
     return r.json().catch(() => ({}));
 }
 
-// Fold entri doc CRDT (key `msg:`/`react:`/`receipt:`) jadi daftar pesan urut waktu:
+// Fold CRDT doc entries (key `msg:`/`react:`/`receipt:`) into a time-ordered message list:
 // [{author,text,ts,edited,replyTo,file,reactions,origin,status?,readBy?}]. reactions = { reactor: emoji }.
-// Diekspor untuk uji (lib/__tests__/history.test.js); fungsi ini menentukan urutan dan ketunggalan pesan.
+// Exported for tests (lib/__tests__/history.test.js); it decides message order and uniqueness.
 export async function crdtHistory(p2p, topic, self) {
     const myId = await self();
     const entries = await p2p.doc(topic).entries();
@@ -241,7 +239,7 @@ export async function crdtHistory(p2p, topic, self) {
     for (const [rk, m] of msgs) {
         const rx = reactions[rk];
         if (rx) m.reactions = rx;
-        // Status pesan SENDIRI dari receipt; aturan "semua anggota" diterapkan store yang tahu anggotanya.
+        // Own message status from receipts; the "all members" rule is applied by the store, which knows the members.
         if (m.author === myId) {
             const rc = receipts[rk];
             m.readBy = new Set([...readUpTo].filter(([, upTo]) => upTo >= m.ts).map(([reader]) => reader));

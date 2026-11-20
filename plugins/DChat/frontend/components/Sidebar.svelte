@@ -1,7 +1,7 @@
 <script>
-    // Rail: header node-diri (sigil-diri + nickname + endpoint id + peers live), lalu cari +
-    // filter segmented + daftar thread (sigil + node-dot reachability). convRow = snippet reaktif
-    // (baca chat.* saat render).
+    // Rail: own-node header (own sigil + nickname + endpoint id + live peers), then search +
+    // segmented filter + thread list (sigil + reachability node-dot). convRow = reactive snippet
+    // (reads chat.* at render).
     import { Button, Input, Icon, Muted } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
     import GroupAvatar from './GroupAvatar.svelte';

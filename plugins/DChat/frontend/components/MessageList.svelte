@@ -45,7 +45,7 @@
     aria-label={$tt('ui.list.label')}
 >
     {#if chat.messages.length === 0}
-        <div class="dcv-thread-empty"><Muted>Belum ada pesan. Sapa duluan 👋 — atau seret file ke sini.</Muted></div>
+        <div class="dcv-thread-empty"><Muted>{$tt('ui.list.empty')}{$tt('ui.list.emptyDrop')}</Muted></div>
     {:else}
         {@const t = chat.threadRows(view.chatSearchOpen, view.chatQuery, view.shownCount)}
         {#if t.rows.length === 0}
@@ -62,7 +62,7 @@
                 {#if row.type === 'day'}
                     <div class="dcv-day"><span class="dcv-day-label">{row.label}</span></div>
                 {:else if row.m.sys}
-                    <div class="dcv-sysmsg">{sysLabel(row.m.sys, row.m.author, chat.myId, chat.senderName)}</div>
+                    <div class="dcv-sysmsg">{sysLabel(row.m.sys, row.m.author, chat.myId, chat.senderName, $tt)}</div>
                 {:else}
                     {@const mine = row.m.author === chat.myId}
                     <MessageBubble {row} {mine} />

@@ -1,5 +1,5 @@
-// stores/index.js — orchestrator: rakit semua store jadi satu `hub`, urus boot berurutan,
-// wiring event daemon, dan teardown. Store saling rujuk lewat `hub` (late-bound), tanpa import silang.
+// stores/index.js — orchestrator: assembles all stores into one `hub`, runs the ordered boot, wires daemon
+// events, and tears down. Stores reference each other through `hub` (late-bound), without cross imports.
 
 import { createIdentityStore } from './identity.svelte.js';
 import { createPresenceStore } from './presence.svelte.js';
@@ -24,10 +24,10 @@ export function createStores({ svc, focus, ctx, dialogs }) {
 
     let eventsTeardown = null;
 
-    // Boot berurutan: identity dulu (myId dibutuhkan store lain) → presence (subscribe koneksi
-    // sebelum contacts.ensureKnownPinned menyentuhnya) → contacts/grup → mesin percakapan
-    // (join + catch-up + surface offline). Tiap langkah dibungkus try/catch supaya handshake
-    // identity yang gagal tidak menggantung boot: store tetap terisi kosong dan langkah lain tetap dicoba.
+    // Ordered boot: identity first (other stores need myId) → presence (subscribe to connections before
+    // contacts.ensureKnownPinned touches them) → contacts/groups → conversation engine (join + catch-up + surface
+    // offline). Each step is wrapped in try/catch so a failed identity handshake does not hang boot: stores stay
+    // empty and the other steps are still tried.
     // Share windows only need identity and the direct-conversation list; joins and storage writes stay the main window's.
     async function bootLight(isAlive = () => true) {
         try { await hub.identity.boot(); } catch (_) {}

@@ -1,6 +1,6 @@
 <script>
-    // Header percakapan: sigil + nama + strip link-state (kamu ⇢ peer · reachability · 🔒) dalam
-    // mono. Wire "menggambar" saat thread dibuka (di-key per peer).
+    // Conversation header: sigil + name + link-state strip (you ⇢ peer · reachability · 🔒) in mono.
+    // The wire "draws" when the thread opens (keyed per peer).
     import { Button, Icon } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
     import GroupAvatar from './GroupAvatar.svelte';
@@ -19,7 +19,7 @@
     const cameraReason = callSupportReason('camera', $t);
     const screenReason = callSupportReason('screen', $t);
 
-    // Daftar anggota grup tertutup by default karena header ini sempit.
+    // The group member list is closed by default because this header is narrow.
     let membersOpen = false;
     let photoInput;
 
@@ -29,17 +29,16 @@
         if (file) view.changeGroupPhoto(chat.selected.group, file);
     }
 
-    // Anggota selain diri sendiri; keluar grup punya tombolnya sendiri.
+    // Members other than self; leaving the group has its own button.
     const otherMembers = (sel) => (sel.members || []).filter((id) => id !== chat.myId);
 
     // Reachability → { cls, label } for the link-state strip.
     function linkState(sel) {
         if (sel.kind === 'group') return { cls: 'live', label: $t('ui.thread.nodes', { n: sel.members.length }), peer: $t('ui.thread.meshGroup'), lock: false };
         const st = chat.contactStatus(sel.peer);
-        // Label tidak boleh lebih kuat dari buktinya. `auto_live` bersandar pada pong keepalive
-        // nyata → "tersambung". `connected` cuma turunan NeighborUp/Down yang bisa basi → "terlihat
-        // daring". `no_key` = kirim mustahil (enc_pubkey lawan belum sinkron), jadi gembok tidak
-        // ditampilkan karena enkripsi ujung-ke-ujungnya belum bisa terbentuk.
+        // A label must not be stronger than its evidence. `auto_live` rests on a real keepalive pong → "connected".
+        // `connected` only derives from NeighborUp/Down, which can be stale → "seen online". `no_key` = sending is
+        // impossible (peer enc_pubkey not synced), so no lock is shown because end-to-end encryption cannot form yet.
         const map = {
             no_key: { cls: 'off', label: $t('ui.thread.noKey'), lock: false },
             auto_live: { cls: 'live', label: $t('ui.thread.autoLive'), lock: true },
@@ -95,7 +94,7 @@
                 <Icon name="users" />
             </Button>
             {#if canManage(chat.selected.group, chat.myId) && !chat.selected.group?.inactive}
-                <Button size="sm" variant="ghost" title="Tambah anggota" on:click={() => view.openAddMembersDialog(chat.selected.group)}>
+                <Button size="sm" variant="ghost" title={$t('ui.thread.addMembers')} on:click={() => view.openAddMembersDialog(chat.selected.group)}>
                     <Icon name="user-plus" />
                 </Button>
             {/if}
@@ -110,7 +109,7 @@
     <div class="dcv-members">
         {#if adminMode}
             <div class="dcv-member dcv-member-note">
-                {manage ? 'Kamu admin grup ini.' : 'Hanya admin yang bisa menambah atau mengeluarkan anggota.'}
+                {manage ? $t('ui.thread.youAdmin') : $t('ui.thread.adminOnly')}
             </div>
         {/if}
         {#each otherMembers(chat.selected) as id (id)}
@@ -118,16 +117,16 @@
             <div class="dcv-member">
                 <PeerSigil {id} variant="peer" size={22} />
                 <span class="dcv-member-name">{chat.senderName(id)}</span>
-                {#if admin}<span class="dcv-member-badge">Admin</span>{/if}
+                {#if admin}<span class="dcv-member-badge">{$t('ui.thread.admin')}</span>{/if}
                 <span class="dcv-member-id">{shortId(id)}</span>
                 {#if manage && adminMode}
-                    <Button size="sm" variant="ghost" title={admin ? 'Cabut admin' : 'Jadikan admin'}
+                    <Button size="sm" variant="ghost" title={admin ? $t('ui.thread.revokeAdmin') : $t('ui.thread.makeAdmin')}
                         on:click={() => view.setGroupAdmin(g, id, !admin)}>
                         <Icon name={admin ? 'shield-ban' : 'shield-check'} />
                     </Button>
                 {/if}
                 {#if manage}
-                    <Button size="sm" variant="ghost" title="Keluarkan dari grup"
+                    <Button size="sm" variant="ghost" title={$t('ui.thread.remove')}
                         on:click={() => view.removeGroupMember(g, id)}>
                         <Icon name="user-minus" />
                     </Button>
@@ -138,19 +137,19 @@
         {/each}
         {#if manage}
             <button class="dcv-member dcv-member-resend" type="button" on:click={() => view.inviteToGroup(g)}>
-                <Icon name="send" size={13} /> Kirim ulang undangan ke semua anggota
+                <Icon name="send" size={13} /> {$t('ui.thread.resendInvites')}
             </button>
         {/if}
         {#if !g?.inactive}
             <button class="dcv-member dcv-member-resend" type="button" on:click={() => view.openRenameGroupDialog(g)}>
-                <Icon name="pencil" size={13} /> Ganti nama grup
+                <Icon name="pencil" size={13} /> {$t('ui.thread.renameGroup')}
             </button>
             <button class="dcv-member dcv-member-resend" type="button" on:click={() => photoInput?.click()}>
-                <Icon name="upload" size={13} /> Ganti foto grup
+                <Icon name="upload" size={13} /> {$t('ui.thread.changePhoto')}
             </button>
             <input class="dcv-hidden-input" type="file" accept="image/*" bind:this={photoInput} on:change={pickPhoto} />
             <button class="dcv-member dcv-member-resend dcv-member-leave" type="button" on:click={() => view.leaveGroup(g)}>
-                <Icon name="user-minus" size={13} /> Keluar dari grup
+                <Icon name="user-minus" size={13} /> {$t('ui.thread.leaveGroup')}
             </button>
         {/if}
     </div>

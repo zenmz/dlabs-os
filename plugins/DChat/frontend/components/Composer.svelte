@@ -1,6 +1,6 @@
 <script>
-    // Composer: bar konteks balas/edit + footer berbingkai (emoji, menu mention, bar rekam,
-    // attach/emoji/textarea/mic-atau-send). State draft/mention/rekam di view store; kirim = view.sendMsg.
+    // Composer: reply/edit context bar + framed footer (emoji, mention menu, record bar,
+    // attach/emoji/textarea/mic-or-send). Draft/mention/record state lives in the view store; send = view.sendMsg.
     import { Textarea, Icon } from '@dlabsos/ui';
     import EmojiPicker from './EmojiPicker.svelte';
     import { senderHue } from '../lib/format.js';
@@ -8,13 +8,13 @@
 
     const { ctx, chat, view } = useDchat();
     const t = ctx.t;
-    // fileInput lokal: elemennya dibuat dan dihancurkan oleh {#if}, jadi ref ikut siklus hidupnya.
+    // Local fileInput: the element is created and destroyed by {#if}, so the ref follows its lifecycle.
     let fileInputEl;
 </script>
 
 {#if chat.selected.kind === 'direct' && chat.contactStatus(chat.selected.peer) === 'no_key'}
-    <!-- Petunjuk inline, bukan toast: keadaan ini bisa bertahan beberapa menit (kunci peer
-         ter-sync lewat contact-sync tick). Pesan tetap bisa dikirim dan masuk antrean. -->
+    <!-- Inline hint, not a toast: this state can last minutes (the peer key syncs on the contact-sync tick).
+         Messages can still be sent and are queued. -->
     <div class="dcv-context-bar is-warn">
         <Icon name="alert-triangle" size={14} />
         <div class="dcv-context-info">
@@ -92,9 +92,9 @@
             <button class="dcv-cbtn" on:click={() => (view.emojiOpen = !view.emojiOpen)} title="Emoji" aria-label="Emoji">
                 <Icon name="smile" size={18} />
             </button>
-            <Textarea bind:value={view.draft} rows={1} placeholder={view.editingMsg ? 'Edit pesan…' : 'Tulis pesan… (Enter kirim)'} on:keydown={view.onComposerKey} on:input={view.onComposerInput} />
+            <Textarea bind:value={view.draft} rows={1} placeholder={view.editingMsg ? $t('ui.composer.editPlaceholder') : $t('ui.composer.placeholder')} on:keydown={view.onComposerKey} on:input={view.onComposerInput} />
             {#if !view.editingMsg && !view.draft.trim()}
-                <button class="dcv-cbtn mic" on:click={view.startRecording} disabled={view.uploading} title="Rekam pesan suara" aria-label="Rekam pesan suara">
+                <button class="dcv-cbtn mic" on:click={view.startRecording} disabled={view.uploading} title={$t('ui.composer.record')} aria-label={$t('ui.composer.record')}>
                     <Icon name="mic" size={18} />
                 </button>
             {:else}

@@ -25,7 +25,7 @@ One per person per message (key `{msg_author}:{msg_ts}:{reactor}` → emoji). Re
 | doc/CRDT ([`doc()`](../../docs/00-reference/50-workspace/70-p2p/30-doc-fabric.md)) | history + peer sync, key `msg:{author}:{ts}` |
 | mailbox ([`mailbox()`](../../docs/00-reference/50-workspace/70-p2p/40-mailbox.md)) | store-and-forward (`app=dchat`, id `{author}:{ts}`), held until TTL |
 
-Groups are doc-only. The recipient folds the mailbox payload into the doc under the same key, so it is idempotent. Folding happens in the frontend (`service.js`) and server-side in `App\Listeners\MailboxMessageFoldListener` via `p2p:listen`, so messages are stored with no tab open.
+Groups also use the mailbox with type `gmsg` ([`50-groups.md`](50-groups.md#group-mailbox)). For 1:1 the recipient folds the mailbox payload into the doc under the same key, so it is idempotent. Folding happens in the frontend (`service.js`) and server-side in `App\Listeners\MailboxMessageFoldListener` via `p2p:listen`, so messages are stored with no tab open.
 
 ## History window
 
@@ -56,4 +56,4 @@ Deletion is **local**: peers keep copies, and new messages from them (or re-join
 
 ## Group invites
 
-A group is a local frontend construct (localStorage, random topic). The invite goes as a 1:1 message `dchat:invite:<base64(JSON{topic,title,members,keyHex})>` to each participant; the receiver's Join card saves the group with the **inviter's topic** and joins. Being a normal 1:1 message it is durable. The creator auto-joins. Requires inviter and receiver to be contacts and DChat opened once on the receiver (`joinAllKnown()`).
+A group is a frontend construct (localStorage cache plus node copy, see [`50-groups.md`](50-groups.md); random topic). The invite goes as a 1:1 message `dchat:invite:<base64(JSON{topic,title,members,keyHex})>` to each participant; the receiver's Join card saves the group with the **inviter's topic** and joins. Being a normal 1:1 message it is durable. The creator auto-joins. Requires inviter and receiver to be contacts and DChat opened once on the receiver (`joinAllKnown()`).
