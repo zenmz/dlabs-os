@@ -5,6 +5,7 @@ namespace App\AgentMesh\Policy;
 use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Contracts\ContactBudget;
 use App\AgentMesh\Contracts\FocusState;
+use App\AgentMesh\ProjectRef;
 use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Roster\ProjectRoster;
@@ -57,6 +58,11 @@ class AgentPolicy
         }
 
         return $this->limits->daily($request->sender, $request->kind) ? null : RefusalReason::Rate;
+    }
+
+    public function isMember(string $endpointId, ProjectRef $project): bool
+    {
+        return $this->roster->isMember($endpointId, $project);
     }
 
     public function decide(PolicyRequest $request): PolicyDecision

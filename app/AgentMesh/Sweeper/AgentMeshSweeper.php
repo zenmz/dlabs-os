@@ -8,6 +8,7 @@ use App\AgentMesh\Inbound\InboundRequests;
 use App\AgentMesh\Inbound\ReplySender;
 use App\AgentMesh\Models\AgentInbound;
 use App\AgentMesh\Policy\ApprovalTokens;
+use App\AgentMesh\Tasks\TaskInbox;
 use App\AgentMesh\Threads\AgentThreads;
 use Throwable;
 
@@ -20,6 +21,7 @@ class AgentMeshSweeper
         private ApprovalTokens $tokens,
         private ReplySender $replies,
         private AgentThreads $threads,
+        private TaskInbox $tasks,
         private AgentAuditLog $audit,
     ) {}
 
@@ -35,6 +37,7 @@ class AgentMeshSweeper
             'resent' => fn () => $this->resendUnsent(),
             'threads_closed' => fn () => $this->threads->closeExpired(),
             'held_turns' => fn () => $this->inbound->sweepHeld(),
+            'handovers_expired' => fn () => $this->tasks->expireHandovers(),
             'tokens_pruned' => fn () => $this->tokens->prune(),
             'audit_pruned' => fn () => $this->audit->prune(),
         ] as $name => $step) {

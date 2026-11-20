@@ -17,8 +17,10 @@ use App\AgentMesh\Listeners\HandleAgentCard;
 use App\AgentMesh\Listeners\HandleAgentReply;
 use App\AgentMesh\Listeners\HandleAgentRequest;
 use App\AgentMesh\Listeners\HandleRosterMessage;
+use App\AgentMesh\Listeners\HandleTaskMessage;
 use App\AgentMesh\Listeners\HandleThreadMessage;
 use App\AgentMesh\Listeners\RecordThreadReply;
+use App\AgentMesh\Listeners\ReportCoreTodoStatus;
 use App\AgentMesh\Mesh\AgentCardAnnouncer;
 use App\AgentMesh\Mesh\AgentMeshClient;
 use App\AgentMesh\Mesh\PeerCards;
@@ -32,9 +34,11 @@ use App\AgentMesh\Policy\RepoBindings;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Roster\ProjectRoster;
 use App\AgentMesh\Sweeper\AgentMeshSweeper;
+use App\AgentMesh\Tasks\TaskInbox;
 use App\AgentMesh\Threads\AgentThreads;
 use App\AgentMesh\Threads\ThreadMaterials;
 use App\Events\P2pInboundEvent;
+use App\Models\WorkspaceTask;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
@@ -61,6 +65,7 @@ class AgentMeshServiceProvider extends ServiceProvider
         $this->app->singleton(AgentThreads::class);
         $this->app->singleton(RepoBindings::class);
         $this->app->singleton(AgentMeshSweeper::class);
+        $this->app->singleton(TaskInbox::class);
         $this->app->singleton(ThreadMaterials::class);
     }
 
@@ -71,6 +76,8 @@ class AgentMeshServiceProvider extends ServiceProvider
         Event::listen(P2pInboundEvent::class, HandleAgentReply::class);
         Event::listen(P2pInboundEvent::class, HandleAgentRequest::class);
         Event::listen(P2pInboundEvent::class, HandleThreadMessage::class);
+        Event::listen(P2pInboundEvent::class, HandleTaskMessage::class);
+        WorkspaceTask::updated(fn (WorkspaceTask $card) => app(ReportCoreTodoStatus::class)($card));
         Event::listen(AgentResultReceived::class, RecordThreadReply::class);
         Event::listen(ThreadClosed::class, CloseHeldTurns::class);
         Event::listen(RosterChanged::class, AnnounceCardsOnRosterChange::class);
