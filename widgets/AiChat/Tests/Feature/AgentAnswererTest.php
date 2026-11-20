@@ -6,6 +6,7 @@ use App\AgentMesh\Policy\AnswererUnavailable;
 use App\AgentMesh\Policy\AnswerFailed;
 use App\AgentMesh\RefusalReason;
 use App\Services\AiConfigService;
+use App\Widgets\AiChat\Services\AgentTurnTaint;
 use App\Widgets\AiChat\Services\AiChatService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -102,4 +103,15 @@ it('reports the contact budget as exhausted once the daily contact cost reaches 
 
     Cache::put(AiChatService::contactDailyCostCacheKey(), 99.0);
     expect($budget->exhausted())->toBeTrue();
+});
+
+it('gives the owner session dlabs MCP server its session header and starts a turn', function () {
+    Http::fake(['aichatd.test/v1/sessions/*/messages' => Http::response(['reply' => 'ok', 'cost_usd' => 0.0])]);
+
+    app(AiChatService::class)->sendMessage('owner-chat-1', 'hello');
+
+    $sent = Http::recorded()->first()[0];
+    expect($sent['mcp_servers']['dlabs']['headers'][AgentTurnTaint::HEADER])->toBe('owner-chat-1');
+    request()->headers->set(AgentTurnTaint::HEADER, 'owner-chat-1');
+    expect(app(AgentTurnTaint::class)->tainted())->toBeFalse();
 });

@@ -163,5 +163,8 @@
     "agents.presence.online": "online",
     "agents.presence.away": "away",
     "agents.presence.busy": "busy",
-    "agents.presence.focus": "focused"
+    "agents.presence.focus": "focused",
+    "agents.approvals.kind.read_question": "Question to send",
+    "agents.approvals.kind.thread_ask": "Thread question to send",
+    "agents.approvals.afterPeerData": "Written after your assistant read data from a member; check it before it leaves this computer."
 }

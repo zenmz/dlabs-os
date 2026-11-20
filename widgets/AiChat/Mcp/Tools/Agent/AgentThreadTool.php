@@ -99,6 +99,10 @@ class AgentThreadTool extends AgentMeshTool
             return $this->json(['status' => 'not_sent', 'message' => 'That member is not a participant of this thread.']);
         }
 
+        if ($this->tainted()) {
+            return $this->json($this->proposeQuestion('thread_ask', $peer, (string) $request->get('capability'), $thread->projectRef(), (string) $request->get('question'), [], $thread->thread_id));
+        }
+
         return $this->json($this->result($threads->ask($thread->thread_id, $peer, (string) $request->get('capability'), (string) $request->get('question'))));
     }
 
@@ -114,6 +118,9 @@ class AgentThreadTool extends AgentMeshTool
             ->all();
 
         $topic = UntrustedText::wrap((string) $thread->topic, $thread->opener);
+        if ($thread->role !== 'opener' || array_filter($turns, fn ($t) => $t['direction'] === 'in' && $t['text'] !== null) !== []) {
+            $this->markTainted();
+        }
 
         return $this->json(['thread' => ['id' => $thread->id, 'topic' => $topic, 'state' => $thread->state, 'close_reason' => $thread->close_reason, 'turns_used' => $thread->turns, 'max_turns' => $thread->max_turns], 'turns' => $turns]);
     }

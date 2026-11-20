@@ -143,11 +143,13 @@ class AiChatService
         $config = $this->config->get();
         $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
 
+        app(AgentTurnTaint::class)->startTurn($sessionId);
+
         return $this->runTurn($config, $sessionId, $text, 'messages', [
             'model' => $model !== '' ? $model : null,
             'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
             'append_prompt' => $this->buildAppendPrompt($config),
-            'mcp_servers' => $this->buildMcpServers($config),
+            'mcp_servers' => $this->buildMcpServers($config, $sessionId),
         ], contact: false);
     }
 
@@ -440,16 +442,16 @@ class AiChatService
     }
 
     /** Maps mcp_endpoints to Claude Agent SDK mcp_servers, with Laravel's own `dlabs` MCP server first. */
-    private function buildMcpServers(array $config): ?array
+    private function buildMcpServers(array $config, string $sessionId): ?array
     {
         $servers = [];
 
         $mcpUrl = (string) config('services.aichatd.mcp_url');
         if ($mcpUrl !== '') {
-            $server = ['type' => 'http', 'url' => $mcpUrl];
+            $server = ['type' => 'http', 'url' => $mcpUrl, 'headers' => [AgentTurnTaint::HEADER => $sessionId]];
             $mcpToken = (string) config('services.aichatd.mcp_token');
             if ($mcpToken !== '') {
-                $server['headers'] = ['Authorization' => 'Bearer '.$mcpToken];
+                $server['headers']['Authorization'] = 'Bearer '.$mcpToken;
             }
             $servers['dlabs'] = $server;
         }

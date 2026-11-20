@@ -43,6 +43,9 @@ class AgentConfirmationController extends Controller
     {
         return [
             'id' => $row->id,
+            'kind' => $row->kind,
+            'question' => $row->question,
+            'thread_id' => $row->thread_id,
             'target' => $row->target,
             'peer' => $row->peer,
             'capability' => $row->capability,

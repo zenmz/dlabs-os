@@ -125,6 +125,7 @@ The owner decides what leaves the node; the AI never does. Answers are built onl
 
 - The owner can only narrow: a per-project **private** switch stored by core per `project_ref` (one switch, read by every package; while on, every `read` capability for that project except `core.presence` answers `denied` reason `private`, and every `action` is `rejected` reason `private`), and **focus** (§3.7).
 - The answering session is told the same scope, and anything outside it is absent from its tools, not merely forbidden in the prompt.
+- **Asking after peer data.** On the asking side, peer text can steer the owner's assistant into carrying the owner's data out inside a read question. Within one owner turn (one message to the assistant), the first question toward a peer goes out directly; once a tool has handed that turn any peer-originated content (an answer, data, or artifacts read back, a thread turn, or a thread opened by a peer), every further question toward a peer, thread ask, and local read with arguments waits as an owner confirmation showing the exact question and arguments, and approve sends exactly that. The state is kept server-side per assistant session and turn, never taken from the model; a call whose session or turn is unknown counts as after peer data.
 
 ### 3.9 Who pays
 

@@ -10,6 +10,7 @@ use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Registry\Caller;
 use App\AgentMesh\Roster\ProjectRoster;
+use App\AgentMesh\Threads\AgentThreads;
 use App\Widgets\AiChat\Models\AgentConfirmation;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -25,6 +26,9 @@ class AgentConfirmations
 
     public const ARGS_MAX_BYTES = 16384;
 
+    /** `action`; `read_question` (a read toward a peer, or a local read with arguments) and `thread_ask` once peer data entered the turn. */
+    public const KINDS = ['action', 'read_question', 'thread_ask'];
+
     public function __construct(private AgentRegistry $registry, private AgentMeshClient $mesh, private ProjectRoster $roster) {}
 
     /**
@@ -32,13 +36,19 @@ class AgentConfirmations
      *
      * @throws InvalidArgumentException when the arguments exceed ARGS_MAX_BYTES as JSON
      */
-    public function propose(?string $peer, string $capability, ?ProjectRef $project, array $args, string $summary): AgentConfirmation
+    public function propose(?string $peer, string $capability, ?ProjectRef $project, array $args, string $summary, string $kind = 'action', ?string $question = null, ?string $threadId = null): AgentConfirmation
     {
-        if (strlen((string) json_encode($args)) > self::ARGS_MAX_BYTES) {
-            throw new InvalidArgumentException('The action arguments are too large to show the owner.');
+        if (strlen((string) json_encode($args)) > self::ARGS_MAX_BYTES || ($question !== null && strlen($question) > self::ARGS_MAX_BYTES)) {
+            throw new InvalidArgumentException('The arguments or question are too large to show the owner.');
+        }
+        if (! in_array($kind, self::KINDS, true)) {
+            throw new InvalidArgumentException('Unknown confirmation kind.');
         }
 
         return AgentConfirmation::create([
+            'kind' => $kind,
+            'question' => $question,
+            'thread_id' => $threadId,
             'target' => $peer === null ? 'local' : 'peer',
             'peer' => $peer,
             'capability' => $capability,
@@ -72,9 +82,7 @@ class AgentConfirmations
         }
 
         try {
-            $result = $row->target === 'local'
-                ? $this->registry->invoke($row->capability, $row->args, Caller::owner())
-                : $this->mesh->requestAction((string) $row->peer, $row->capability, ProjectRef::fromArray($row->project_ref), $row->args);
+            $result = $this->run($row);
         } catch (AnswererUnavailable) {
             // the owner already said yes; the proposal waits for the next approve instead of being lost
             $row->update(['status' => 'pending', 'decided_at' => null, 'result' => ['status' => 'unavailable', 'summary' => 'The model daemon is down; approve again when it is back.']]);
@@ -89,6 +97,19 @@ class AgentConfirmations
         $row->update(['status' => 'sent', 'corr_id' => $result->corrId, 'result' => $this->resultArray($result)]);
 
         return $row;
+    }
+
+    /** Sends exactly what the owner saw: stored capability, arguments, and question. */
+    private function run(AgentConfirmation $row): AgentResult
+    {
+        $project = $row->project_ref !== null ? ProjectRef::fromArray($row->project_ref) : null;
+
+        return match (true) {
+            $row->kind === 'thread_ask' => app(AgentThreads::class)->ask((string) $row->thread_id, (string) $row->peer, $row->capability, (string) $row->question, $row->args),
+            $row->target === 'local' => $this->registry->invoke($row->capability, $row->args, Caller::owner(), null, $row->question),
+            $row->kind === 'read_question' => $this->mesh->ask((string) $row->peer, $row->capability, $project, (string) $row->question, $row->args),
+            default => $this->mesh->requestAction((string) $row->peer, $row->capability, $project, $row->args),
+        };
     }
 
     public function reject(string $id): ?AgentConfirmation

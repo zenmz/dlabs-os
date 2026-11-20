@@ -38,8 +38,11 @@ class AgentAskPeerTool extends AgentMeshTool
         if (! $this->offers($peer, $capability, 'read')) {
             return $this->json(['status' => 'unavailable', 'capability' => $capability, 'message' => 'That member\'s agent card has no such read capability; nothing was sent.']);
         }
-        $args = $request->get('args');
-        $result = app(AgentMeshClient::class)->ask($peer, $capability, $project, (string) $request->get('question'), is_array($args) ? $args : []);
+        $args = is_array($request->get('args')) ? $request->get('args') : [];
+        if ($this->tainted()) {
+            return $this->json($this->proposeQuestion('read_question', $peer, $capability, $project, (string) $request->get('question'), $args));
+        }
+        $result = app(AgentMeshClient::class)->ask($peer, $capability, $project, (string) $request->get('question'), $args);
 
         return $this->json($this->result($result) + ['peer' => $peer, 'capability' => $capability]);
     }

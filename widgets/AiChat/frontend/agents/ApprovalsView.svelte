@@ -35,12 +35,19 @@
         <EmptyState compact description={$t('agents.approvals.proposalsEmpty')} />
     {:else}
         {#each proposals as item (item.id)}
-            <Card title={item.summary}>
+            <Card title={item.kind === 'action' ? item.summary : $t(`agents.approvals.kind.${item.kind}`)}>
+                {#if item.kind !== 'action'}
+                    <Badge variant="warn">{$t('agents.approvals.afterPeerData')}</Badge>
+                {/if}
                 <PropertyGrid items={[
                     { key: $t('agents.field.target'), value: item.target === 'local' ? $t('agents.approvals.thisNode') : personLabel(names, item.peer) },
                     { key: $t('agents.field.capability'), value: item.capability },
                     ...(item.project_ref ? [{ key: $t('agents.field.project'), value: projectLabel(item.project_ref) }] : []),
+                    ...(item.thread_id ? [{ key: $t('agents.field.thread'), value: item.thread_id }] : []),
                 ]} />
+                {#if item.question}
+                    <CodeBlock code={item.question} />
+                {/if}
                 <CodeBlock code={argsCode(item.args)} language="json" />
                 <svelte:fragment slot="footer">
                     <Button variant="primary" loading={busy[item.id]} on:click={() => decide(item.id, () => api.approveProposal(item.id))}>{$t('agents.approve')}</Button>

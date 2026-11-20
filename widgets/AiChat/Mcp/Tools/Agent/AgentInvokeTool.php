@@ -43,6 +43,10 @@ class AgentInvokeTool extends AgentMeshTool
             return $this->json($this->proposed($row));
         }
 
+        if ($args !== [] && $this->tainted()) {
+            return $this->json($this->proposeQuestion('read_question', null, $id, null, (string) json_encode($args), $args));
+        }
+
         return $this->json($this->result($registry->invoke($id, $args, Caller::owner())) + ['capability' => $id]);
     }
 }

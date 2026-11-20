@@ -163,5 +163,8 @@
     "agents.presence.online": "online",
     "agents.presence.away": "sedang pergi",
     "agents.presence.busy": "sibuk",
-    "agents.presence.focus": "fokus"
+    "agents.presence.focus": "fokus",
+    "agents.approvals.kind.read_question": "Pertanyaan yang akan dikirim",
+    "agents.approvals.kind.thread_ask": "Pertanyaan thread yang akan dikirim",
+    "agents.approvals.afterPeerData": "Ditulis sesudah asistenmu membaca data dari anggota; periksa sebelum keluar dari komputer ini."
 }
