@@ -13,13 +13,13 @@ class WorkflowGetArtifactTool extends Tool
 {
     protected string $name = 'workflow.get_artifact';
 
-    protected string $description = 'Membaca konten dan metadata berkas artefak (spesifikasi .md, OpenAPI schema, diff patch, atau log) yang dilampirkan oleh agen sebelumnya.';
+    protected string $description = 'Reads the content and metadata of an artifact file (.md spec, OpenAPI schema, diff patch, or log) attached by a previous agent.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'artifact_uuid' => $schema->string()->description('UUID atau hash SHA-256 berkas artefak yang ingin dibaca (wajib)'),
-            'max_chars' => $schema->integer()->description('Batas maksimal karakter konten yang dikembalikan (default: 20000)'),
+            'artifact_uuid' => $schema->string()->description('UUID or SHA-256 hash of the artifact file to read (required)'),
+            'max_chars' => $schema->integer()->description('Maximum number of content characters returned (default: 20000)'),
         ];
     }
 
@@ -27,7 +27,7 @@ class WorkflowGetArtifactTool extends Tool
     {
         $id = trim((string) $request->get('artifact_uuid'));
         if ($id === '') {
-            return Response::error('Field "artifact_uuid" wajib diisi.');
+            return Response::error('Field "artifact_uuid" is required.');
         }
 
         $artifact = WorkspaceWorkflowArtifact::where('uuid', $id)
@@ -35,7 +35,7 @@ class WorkflowGetArtifactTool extends Tool
             ->first();
 
         if (! $artifact) {
-            return Response::error("Artefak dengan pengenal '{$id}' tidak ditemukan.");
+            return Response::error("Artifact with identifier '{$id}' not found.");
         }
 
         $maxChars = (int) ($request->get('max_chars') ?: 20000);

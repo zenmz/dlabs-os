@@ -13,14 +13,14 @@ class WorkflowCreateTool extends Tool
 {
     protected string $name = 'workflow.create';
 
-    protected string $description = 'Membuat alur kerja multi-agen baru dengan pipeline tahapan berantai (default: architect -> backend -> frontend -> qa).';
+    protected string $description = 'Creates a new multi-agent workflow with a chained step pipeline (default: architect -> backend -> frontend -> qa).';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'title' => $schema->string()->description('Judul atau nama proyek/alur kerja (wajib)'),
-            'description' => $schema->string()->description('Ringkasan tujuan alur kerja'),
-            'initial_context' => $schema->object()->description('Data konteks awal alur kerja (misal nama repo, issue id, dokumen rujukan)'),
+            'title' => $schema->string()->description('Title or name of the project/workflow (required)'),
+            'description' => $schema->string()->description('Summary of the workflow goal'),
+            'initial_context' => $schema->object()->description('Initial workflow context data (e.g. repo name, issue id, reference documents)'),
         ];
     }
 
@@ -28,7 +28,7 @@ class WorkflowCreateTool extends Tool
     {
         $title = trim((string) $request->get('title'));
         if ($title === '') {
-            return Response::error('Field "title" wajib diisi.');
+            return Response::error('Field "title" is required.');
         }
 
         try {
@@ -43,7 +43,7 @@ class WorkflowCreateTool extends Tool
 
             return Response::json([
                 'ok' => true,
-                'message' => "Alur kerja '{$workflow->title}' berhasil dibuat.",
+                'message' => "Workflow '{$workflow->title}' created.",
                 'workflow' => [
                     'id' => $workflow->id,
                     'uuid' => $workflow->uuid,

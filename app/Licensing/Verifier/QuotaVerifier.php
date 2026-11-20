@@ -6,16 +6,11 @@ use App\Licensing\Cert\ResellerCert;
 use App\Licensing\Governance\QuotaTopup;
 use App\Licensing\License\IssuerEvent;
 
-/**
- * Penegakan kuota reseller (25-reseller-delegation.md):
- *   effective_quota = base_quota + Σ unique valid topups
- *   issue_counter == previous_issue_counter + 1  AND  issue_counter <= effective_quota
- * `renew`/`migrate` TIDAK konsumsi kuota; `revoke` TIDAK mengembalikan kuota.
- */
+/** Reseller quota: effective = base + unique valid topups; issue consumes 1 unit, renew/migrate/revoke neither consume nor refund. */
 final class QuotaVerifier
 {
     /**
-     * @param  QuotaTopup[]  $topups  semua QuotaTopup yang authorization_refs-nya merujuk cert ini
+     * @param  QuotaTopup[]  $topups  all QuotaTopups whose authorization_refs reference this cert
      */
     public static function effectiveQuota(ResellerCert $cert, array $topups): int
     {
@@ -38,11 +33,7 @@ final class QuotaVerifier
         return $cert->baseQuota + $sum;
     }
 
-    /**
-     * `issue`: konsumsi 1 unit, issue_counter wajib naik tepat 1 dan tak
-     * melampaui kuota efektif. `renew`/`migrate`/`revoke`: issue_counter
-     * WAJIB tetap sama dengan event sebelumnya (tak konsumsi/kembalikan).
-     */
+    /** `issue` must raise issue_counter by exactly 1 within quota; other actions keep it unchanged. */
     public static function isIssueCounterTransitionValid(int $previousIssueCounter, IssuerEvent $event, int $effectiveQuota): bool
     {
         if ($event->action === IssuerEvent::ACTION_ISSUE) {

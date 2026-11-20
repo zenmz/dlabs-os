@@ -4,5 +4,5 @@ namespace App\Licensing\Store;
 
 use RuntimeException;
 
-/** Checkpoint baru punya head lebih rendah dari checkpoint tersimpan — indikasi store lokal di-rollback ke snapshot lama. */
+/** New checkpoint has a lower head than the stored one, indicating a local store rollback. */
 final class RollbackDetectedException extends RuntimeException {}

@@ -172,8 +172,7 @@ class AiConfigService
     }
 
     /**
-     * Nama file yang dicoba per OS. Windows memasang CLI sebagai claude.exe (installer resmi)
-     * atau shim claude.cmd (npm -g), jadi nama telanjang tak pernah cocok di sana.
+     * Candidate file names per OS; Windows installs the CLI as claude.exe or a claude.cmd shim.
      */
     private function binaryNames(string $binary): array
     {
@@ -183,9 +182,7 @@ class AiConfigService
     }
 
     /**
-     * Windows tidak punya permission bit POSIX — is_executable() di sana menilai dari PATHEXT
-     * dan .cmd/.bat bisa lolos atau tidak tergantung isi variabel itu. Yang menentukan cuma
-     * "file-nya ada".
+     * Windows has no POSIX permission bits, so only file existence counts.
      */
     private function isRunnable(string $path): bool
     {
@@ -193,10 +190,7 @@ class AiConfigService
     }
 
     /**
-     * Semua folder yang disisir: folder instalasi yang lazim dulu (lebih spesifik), lalu PATH
-     * proses. PATH dibaca sendiri di PHP, bukan lewat `command -v` seperti dulu — command itu
-     * cuma ada di shell POSIX, sedangkan Process::run() di Windows jalan lewat cmd.exe dan
-     * selalu gagal di sana.
+     * Directories searched: common install folders first, then the process PATH (read in PHP; `command -v` is POSIX-only).
      */
     private function searchDirs(): array
     {
@@ -248,7 +242,7 @@ class AiConfigService
         return $dirs;
     }
 
-    /** Dipakai providerStatus() untuk diagnosa: folder lazim yang disisir, tanpa PATH (itu dilaporkan terpisah). */
+    /** Used by providerStatus() diagnostics: common folders searched, excluding PATH (reported separately). */
     private function candidatePaths(string $binary): array
     {
         $paths = [];
@@ -319,7 +313,7 @@ class AiConfigService
         return $this->normalizeModels($models);
     }
 
-    /** Windows tidak punya HOME; USERPROFILE satu-satunya sumber di sana. */
+    /** Windows has no HOME; USERPROFILE is the only source there. */
     private function homeDir(): string
     {
         return (string) ($_SERVER['HOME'] ?? getenv('HOME') ?: (getenv('USERPROFILE') ?: ''));

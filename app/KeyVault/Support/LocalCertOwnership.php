@@ -2,26 +2,10 @@
 
 namespace App\KeyVault\Support;
 
-/**
- * Cert mana yang key-nya benar-benar dipegang mesin ini.
- *
- * Sumbernya file envelope di vault, bukan forest governance: forest tahu cert
- * apa saja yang PERNAH diterbitkan di jaringan, vault tahu mana yang bisa
- * ditandatangani DI SINI. Untuk memfilter inbox, yang kedua itulah yang benar —
- * dan pola `is_file(KeyVaultPaths::envelope(...))` memang sudah dipakai
- * `DMarketResellerController::status()` untuk pertanyaan yang sama.
- *
- * Tinggal di `KeyVault/Support/` (bukan `Order/`) karena maknanya sama sekali
- * tak spesifik order — panel mana pun yang perlu tahu "identitas apa yang bisa
- * saya pakai" memakai kelas yang sama.
- */
+/** Which certs have their key held by this machine, based on vault envelope files rather than the governance forest. */
 final class LocalCertOwnership
 {
-    /**
-     * cert_id yang punya envelope di direktori role ini.
-     *
-     * @return string[]
-     */
+    /** @return string[] cert_ids that have an envelope in this role directory */
     public static function certIdsFor(string $roleDir): array
     {
         $files = glob(KeyVaultPaths::envelopeGlob($roleDir)) ?: [];

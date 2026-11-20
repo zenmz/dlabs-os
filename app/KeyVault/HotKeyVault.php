@@ -6,15 +6,10 @@ use App\KeyVault\MachineId\MachineIdAdapter;
 use App\KeyVault\Support\AtomicFile;
 use RuntimeException;
 
-/**
- * Lifecycle satu hot-key (operational-admin/reseller/release-signer):
- * generate/unlock/rewrap + idle-lock. Private key HANYA ada sebagai
- * UnlockedKey di memory proses yang memanggil unlock() — tak pernah
- * ditulis balik ke disk plaintext (45-key-protection.md).
- */
+/** Lifecycle of one hot key: generate/unlock/rewrap + idle-lock; the private key never goes back to disk in plaintext. */
 final class HotKeyVault
 {
-    public const int DEFAULT_IDLE_TIMEOUT_SECONDS = 900; // 15 menit
+    public const int DEFAULT_IDLE_TIMEOUT_SECONDS = 900;
 
     public function __construct(
         private readonly string $keyRole,
@@ -32,7 +27,7 @@ final class HotKeyVault
     public function generate(string $passphrase): KeyEnvelope
     {
         if ($this->exists()) {
-            throw new RuntimeException("Envelope role \"{$this->keyRole}\" sudah ada di {$this->envelopePath} — pakai rewrap/rotate, bukan generate ulang.");
+            throw new RuntimeException("Envelope role \"{$this->keyRole}\" already exists at {$this->envelopePath}; use rewrap/rotate instead of generating again.");
         }
 
         $seedHex = bin2hex(random_bytes(32));
@@ -55,7 +50,7 @@ final class HotKeyVault
     {
         $delay = $this->attempts->delaySecondsRemaining($now);
         if ($delay > 0) {
-            throw new RuntimeException("Terlalu banyak percobaan gagal — coba lagi dalam {$delay} detik.");
+            throw new RuntimeException("Too many failed attempts; try again in {$delay} seconds.");
         }
 
         $envelope = $this->loadEnvelope();
@@ -90,7 +85,7 @@ final class HotKeyVault
         );
 
         if ($rewrapped->publicKeyHex !== $unlocked->publicKeyHex) {
-            throw new RuntimeException('Rewrap menghasilkan pubkey berbeda dari sebelumnya — internal error, envelope TIDAK ditulis.');
+            throw new RuntimeException('Rewrap produced a different pubkey than before: internal error, envelope NOT written.');
         }
 
         AtomicFile::write($this->envelopePath, $rewrapped->toJson());
@@ -108,7 +103,7 @@ final class HotKeyVault
         $raw = AtomicFile::read($this->envelopePath);
 
         if ($raw === null) {
-            throw new RuntimeException("Envelope role \"{$this->keyRole}\" tidak ditemukan di {$this->envelopePath}.");
+            throw new RuntimeException("Envelope role \"{$this->keyRole}\" not found at {$this->envelopePath}.");
         }
 
         return KeyEnvelope::fromJson($raw);

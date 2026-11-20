@@ -7,15 +7,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
-/**
- * READ. Mengetahui seluruh paket (plugin & widget) yang terpasang di DLabsOS saat ini.
- * Dimiliki CORE dan memanfaatkan kontrak `InstalledSurfaces` tanpa dependensi ke paket konkret.
- */
+/** READ. Lists installed plugins and widgets via the `InstalledSurfaces` contract. */
 class DesktopListPackagesTool extends Tool
 {
     protected string $name = 'desktop.list_installed_packages';
 
-    protected string $description = 'Daftar seluruh paket (plugin dan widget) yang terpasang di DLabsOS saat ini beserta slug-nya. Panggil saat model butuh tahu kapabilitas/paket apa saja yang tersedia di desktop.';
+    protected string $description = 'Lists all packages (plugins and widgets) currently installed in DLabsOS with their slugs. Call when the model needs to know which capabilities/packages are available on the desktop.';
 
     public function handle(Request $request, InstalledSurfaces $surfaces): Response
     {

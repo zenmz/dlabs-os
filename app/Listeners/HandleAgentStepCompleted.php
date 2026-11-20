@@ -49,7 +49,6 @@ class HandleAgentStepCompleted
             return;
         }
 
-        // Tandai task lokal pengirim yang mendispatch handover ini
         if ($handoverId !== '') {
             $parentTask = WorkspaceTask::where('metadata->p2p_delegated->handover_id', $handoverId)->first();
             if ($parentTask) {
@@ -64,7 +63,6 @@ class HandleAgentStepCompleted
             }
         }
 
-        // Sinkronisasi artefak yang dilampirkan pada hasil penyelesaian langkah
         $sender = (string) ($payload['sender'] ?? '');
         $artifacts = (array) ($result['artifacts'] ?? []);
         if (! empty($artifacts) && $sender !== '') {
@@ -85,7 +83,7 @@ class HandleAgentStepCompleted
                     try {
                         $this->p2p->blobPull($sender, $hash);
                     } catch (Throwable) {
-                        // Lanjutkan jika penarikan gagal
+                        // best-effort pull
                     }
                 }
 
@@ -106,10 +104,8 @@ class HandleAgentStepCompleted
             }
         }
 
-        // Jalankan state machine untuk memajukan langkah
         $this->stateMachine->advanceStep($workflow, $result);
 
-        // Auto-advance: delegasikan langkah selanjutnya jika alur kerja masih aktif
         if ($workflow->isActive()) {
             $nextStep = $workflow->currentStep();
             if (! $nextStep) {
@@ -123,7 +119,7 @@ class HandleAgentStepCompleted
                 try {
                     $this->handoverService->delegateWorkflowStep($workflow, $peer['endpoint_id'], $nextStep['instructions'] ?? null);
                 } catch (Throwable) {
-                    // Fallback ke task lokal jika delegasi gagal
+                    // delegation failed: fall back to a local task
                     $this->createLocalTaskForStep($workflow, $nextStep);
                 }
             } else {
@@ -141,7 +137,7 @@ class HandleAgentStepCompleted
             }
         }
 
-        // Jika tidak ada yang persis sama, pilih peer online pertama yang terpercaya
+        // no exact role match: first online trusted peer
         foreach ($peers as $p) {
             if (($p['online'] ?? false) && ($p['trusted'] ?? false)) {
                 return $p;

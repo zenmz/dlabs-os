@@ -5,15 +5,10 @@ namespace App\Services\System;
 use App\Services\Workspace\WorkspaceActivityLogger;
 use App\Support\Runner;
 use InvalidArgumentException;
-use RuntimeException;
 use Throwable;
 
 /**
- * Service pemantau kesehatan daemon latar belakang (drunnerd) dan metrik sistem host Core.
- *
- * WHY: Memberikan satu antarmuka diagnostik terpadu bagi UI Desktop dan agen AI MCP
- * untuk memantau status daemon, utilisasi memori/disk, serta memicu self-healing otonom
- * dengan pencatatan jejak audit (audit trail) otomatis.
+ * Daemon (drunnerd) health and host metrics for the desktop UI and MCP agents, with audited self-healing actions.
  */
 class DaemonHealthService
 {
@@ -50,8 +45,8 @@ class DaemonHealthService
                 'daemons' => [],
                 'system' => $systemMetrics,
                 'message' => $runnerInstalled
-                    ? 'drunnerd terpasang namun belum merespons di '.Runner::base()
-                    : 'drunnerd belum terpasang di instalasi ini (jalankan php artisan runner:install)',
+                    ? 'drunnerd is installed but not responding at '.Runner::base()
+                    : 'drunnerd is not installed on this machine (run php artisan runner:install)',
             ];
         }
 
@@ -65,7 +60,7 @@ class DaemonHealthService
                 'summary' => ['total' => 0, 'running' => 0, 'failed' => 0, 'stopped' => 0],
                 'daemons' => [],
                 'system' => $systemMetrics,
-                'message' => 'Gagal membaca daftar unit dari drunnerd: '.$e->getMessage(),
+                'message' => 'Failed to read the unit list from drunnerd: '.$e->getMessage(),
             ];
         }
 
@@ -136,7 +131,7 @@ class DaemonHealthService
         try {
             $history = Runner::history($slug, 15);
         } catch (Throwable) {
-            // Biarkan history kosong jika gagal diambil
+            // leave history empty if it cannot be fetched
         }
 
         $unit['uptime_formatted'] = $this->formatUptime((int) ($unit['uptime_detik'] ?? 0));
@@ -169,7 +164,7 @@ class DaemonHealthService
     ): array {
         $allowed = ['start', 'stop', 'restart', 'run'];
         if (! in_array($action, $allowed, true)) {
-            throw new InvalidArgumentException("Aksi tidak didukung: {$action}. Pilihan: ".implode(', ', $allowed));
+            throw new InvalidArgumentException("Unsupported action: {$action}. Options: ".implode(', ', $allowed));
         }
 
         $result = Runner::action($slug, $action);
@@ -177,7 +172,7 @@ class DaemonHealthService
         // Catat jejak audit aktivitas
         if ($this->logger !== null) {
             $actorLabel = $actorName ?? ($actorType === 'agent' ? 'AI Assistant' : 'Current User');
-            $summary = "Daemon {$slug} menerima perintah '{$action}' dari {$actorLabel}".($reason ? " (Alasan: {$reason})" : '');
+            $summary = "Daemon {$slug} received command '{$action}' from {$actorLabel}".($reason ? " (Reason: {$reason})" : '');
 
             $this->logger->log(
                 activityType: "daemon_{$action}ed",
@@ -202,7 +197,7 @@ class DaemonHealthService
     }
 
     /**
-     * Shortcut untuk restart daemon (lazim dipakai agen AI self-healing).
+     * Shortcut to restart a daemon (used by self-healing AI agents).
      *
      * @return array<string, mixed>
      */

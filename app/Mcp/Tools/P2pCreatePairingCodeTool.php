@@ -13,7 +13,7 @@ class P2pCreatePairingCodeTool extends Tool
 {
     protected string $name = 'p2p.create_pairing_code';
 
-    protected string $description = 'Menerbitkan kode pairing live ephemeral (PIN 6-digit numerik dan payload URI QR) untuk menghubungkan node workspace atau peer agent baru secara aman.';
+    protected string $description = 'Issues a live ephemeral pairing code (numeric 6-digit PIN and QR URI payload) to securely connect a new workspace node or peer agent.';
 
     public function __construct(private P2pPairingService $pairingService) {}
 
@@ -21,7 +21,7 @@ class P2pCreatePairingCodeTool extends Tool
     {
         return [
             'label' => $schema->string()
-                ->description('Label atau keterangan opsional untuk sesi pairing (contoh: "Pairing Staging Agent").'),
+                ->description('Optional label or note for the pairing session (e.g. "Pairing Staging Agent").'),
         ];
     }
 
@@ -42,10 +42,10 @@ class P2pCreatePairingCodeTool extends Tool
                 'qr_payload' => $session['qr_payload'],
                 'expires_in_seconds' => $session['expires_in'],
                 'host' => $session['host'],
-                'message' => 'Sesi pairing berhasil dibuat. Bagikan PIN 6-digit atau QR payload ke node klien.',
+                'message' => 'Pairing session created. Share the 6-digit PIN or QR payload with the client node.',
             ]);
         } catch (Throwable $e) {
-            return Response::error('Gagal membuat kode pairing: '.$e->getMessage());
+            return Response::error('Failed to create pairing code: '.$e->getMessage());
         }
     }
 }

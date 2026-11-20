@@ -13,13 +13,13 @@ class WorkflowStatusTool extends Tool
 {
     protected string $name = 'workflow.status';
 
-    protected string $description = 'Melihat status alur kerja multi-agen, tahapan aktif, progress stepper, dan riwayat output langkah.';
+    protected string $description = 'Shows a multi-agent workflow\'s status, active step, stepper progress, and step output history.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'workflow_uuid' => $schema->string()->description('UUID alur kerja'),
-            'task_id' => $schema->integer()->description('ID tugas lokal yang terkait dengan alur kerja'),
+            'workflow_uuid' => $schema->string()->description('UUID of the workflow'),
+            'task_id' => $schema->integer()->description('ID of the local task linked to the workflow'),
         ];
     }
 
@@ -39,7 +39,7 @@ class WorkflowStatusTool extends Tool
         }
 
         if (! $workflow) {
-            return Response::error('Alur kerja tidak ditemukan. Berikan workflow_uuid atau task_id yang valid.');
+            return Response::error('Workflow not found. Provide a valid workflow_uuid or task_id.');
         }
 
         $steps = $workflow->steps ?? [];

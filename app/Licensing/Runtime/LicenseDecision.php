@@ -4,17 +4,7 @@ namespace App\Licensing\Runtime;
 
 use App\Licensing\License\EntitlementState;
 
-/**
- * Hasil keputusan runtime untuk satu product_id — dikonsumsi
- * `RequireLicense` middleware & `ctx.license` frontend.
- *
- * `allowed` true kalau entitlement `active` ATAU masa coba masih hidup.
- * Status `trial`/`trial-expired`/`trial-tampered` datang dari `Trial\TrialState`.
- * Jam mesin yang mundur BUKAN status tersendiri — ia penanda
- * `trial.clock_suspicious`, karena perhitungan masa coba memakai jam
- * tertinggi yang pernah dilihat sehingga memundurkan jam sudah sia-sia
- * dengan sendirinya. `stale`/`forked` (freshness) hidup di LicenseFreshness.
- */
+/** Runtime decision for one product_id, consumed by `RequireLicense` and frontend `ctx.license`. */
 final class LicenseDecision
 {
     public function __construct(
@@ -24,7 +14,7 @@ final class LicenseDecision
         public readonly ?string $licenseId = null,
         public readonly ?int $effectiveExpiry = null,
         public readonly ?string $reasonCode = null,
-        /** Terisi hanya kalau keputusan ini menyangkut masa coba. */
+        /** Set only when the decision involves a trial. */
         public readonly ?array $trial = null,
     ) {}
 

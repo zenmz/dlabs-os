@@ -54,9 +54,7 @@ class WorkspaceActivity extends Model
         return $this->actor_type === 'system';
     }
 
-    /**
-     * Varian visual yang dipetakan ke komponen atom Timeline.svelte (@dlabsos/ui).
-     */
+    /** Maps to the Timeline.svelte atom variant. */
     public function timelineVariant(): string
     {
         if ($this->severity === 'success' || str_ends_with($this->activity_type, '_completed')) {
@@ -74,9 +72,6 @@ class WorkspaceActivity extends Model
         return 'default';
     }
 
-    /**
-     * Emoji representasi jenis entitas aktivitas.
-     */
     public function icon(): string
     {
         return match ($this->entity_type) {

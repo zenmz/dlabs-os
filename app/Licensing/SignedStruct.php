@@ -2,17 +2,12 @@
 
 namespace App\Licensing;
 
-/**
- * Kontrak dasar semua struct signed di app/Licensing. Subclass menyediakan
- * objectType() dan payload() (field yang ikut di-hash/ditandatangani,
- * TANPA field signature itu sendiri) — dari situ signingBytes()/
- * contentHash() konsisten di semua tempat (05-design-invariants.md).
- */
+/** Base contract for signed structs: subclasses provide objectType() and payload() (everything hashed/signed except the signature). */
 abstract readonly class SignedStruct
 {
     abstract public function objectType(): string;
 
-    /** @return array<string, mixed> field signed, TANPA `signature`/`*_signatures`. */
+    /** @return array<string, mixed> signed fields, WITHOUT `signature`/`*_signatures`. */
     abstract public function payload(): array;
 
     public function contentHash(): string

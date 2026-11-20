@@ -7,20 +7,12 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
-/**
- * Jembatan jalur AI↔AI: kirim pertanyaan ke asisten AI node kontak lain lewat mailbox
- * generik kernel P2P (app `dagent`, msg_type `query`/`reply` — kernel buta arti,
- * semantik ada di sini), lalu tunggu jawabannya. Korelasi request/response dijembatani
- * `Cache` (bukan DB — umur data ini pendek, cukup selama satu tunggu-jawaban) yang diisi
- * listener `App\Listeners\CaptureAgentReply` saat mailbox `dagent`/`reply` masuk lewat
- * `p2p:listen`.
- */
+/** AI-to-AI bridge: sends queries over the generic P2P mailbox (app `dagent`, `query`/`reply`) and awaits replies via Cache. */
 class P2pAgentService
 {
     public function __construct(private P2pService $p2p) {}
 
-    /** Cari kontak by nama (nama broadcast atau local_name override) atau endpoint_id
-     * langsung. Cocok pertama menang — cukup untuk MVP satu kata kunci ("Rifan"). */
+    /** Find a contact by name (broadcast name or local_name override) or endpoint_id; first match wins. */
     public function resolveContact(string $nameOrId): ?array
     {
         $needle = Str::lower(trim($nameOrId));
@@ -35,8 +27,7 @@ class P2pAgentService
             }
         }
         foreach ($contacts as $c) {
-            // `name` daemon sudah resolve local_name override vs self_name (lihat
-            // `ContactRecord::display_name()`), jadi cukup cocokkan field ini saja.
+            // The daemon `name` already resolves local_name over self_name.
             $name = Str::lower((string) ($c['name'] ?? ''));
             if ($name !== '' && str_contains($name, $needle)) {
                 return $c;
@@ -46,8 +37,7 @@ class P2pAgentService
         return null;
     }
 
-    /** Kirim query via mailbox (app `dagent`, type `query`), balik `{id}` untuk korelasi
-     * jawaban — pengiriman non-blocking, jawaban ditunggu terpisah di `waitForReply()`. */
+    /** Send a query via mailbox; returns `{id}` for correlation, the reply is awaited in `waitForReply()`. */
     public function ask(string $peerEndpointId, string $question): array
     {
         $self = $this->selfId();
@@ -60,7 +50,7 @@ class P2pAgentService
         return ['id' => $id];
     }
 
-    /** Poll `Cache` (diisi `CaptureAgentReply`) sampai jawaban `id` ini masuk atau timeout. */
+    /** Poll Cache (filled by `CaptureAgentReply`) until the reply for `id` arrives or times out. */
     public function waitForReply(string $id, int $timeoutSec = 25): ?string
     {
         $key = self::replyCacheKey($id);
@@ -79,8 +69,7 @@ class P2pAgentService
         return null;
     }
 
-    /** Balas query dari `$asker` via mailbox (app `dagent`, type `reply`) — `$inReplyTo`
-     * = id query asli supaya sisi penanya bisa mencocokkan di `waitForReply()`. */
+    /** Reply to `$asker` via mailbox; `$inReplyTo` is the original query id. */
     public function respondTo(string $asker, string $inReplyTo, string $answer): void
     {
         $id = $this->selfId().':'.(int) (microtime(true) * 1000);
@@ -166,8 +155,7 @@ class P2pAgentService
         return $this->selfId();
     }
 
-    // Static: proses `p2p:listen`/tool-call singkat — identitas daemon tak berubah
-    // selama proses hidup, cache 1 HTTP call ke `/identity`.
+    // Static: the daemon identity is stable for the process lifetime.
     private static ?string $selfIdCache = null;
 
     private function selfId(): string

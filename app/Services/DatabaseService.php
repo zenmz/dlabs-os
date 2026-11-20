@@ -39,10 +39,7 @@ class DatabaseService
         return compact('dbName', 'dbUser', 'password', 'engine');
     }
 
-    /**
-     * Bikin database dengan nama/user arbitrary (tidak terikat kolom db_* di tabel projects) —
-     * dipakai untuk project yang butuh lebih dari satu database (lihat DWebEnvProjectDatabase).
-     */
+    /** Create a database with an arbitrary name/user, not tied to the projects table db_* columns. */
     public function createNamed(string $engine, string $dbName, string $dbUser): array
     {
         $engine = $this->normalizeEngine($engine);
@@ -164,9 +161,7 @@ class DatabaseService
         return self::ENGINES;
     }
 
-    /**
-     * Buka koneksi ke database mana pun di server yang sama (dipakai plugin DTabula).
-     */
+    /** Open a connection to any database on the same server. */
     public function connectionFor(string $engine, ?string $database = null): Connection
     {
         $engine = $this->normalizeEngine($engine);
@@ -226,7 +221,7 @@ class DatabaseService
             'GRANT ALL PRIVILEGES ON DATABASE '.$this->quoteIdentifier($dbName).' TO '.$roleIdentifier
         );
 
-        // Grant schema public diperlukan untuk PostgreSQL 15+ (default privilege CREATE dicabut)
+        // PostgreSQL 15+ revokes the default CREATE privilege on schema public
         $tempConn = 'project_pgsql_setup_'.$dbName;
         $config = $this->connectionConfig('pgsql');
         $config['database'] = $dbName;

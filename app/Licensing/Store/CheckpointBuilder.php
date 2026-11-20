@@ -7,12 +7,7 @@ use App\Licensing\Store\Models\LicenseCheckpointRecord;
 use App\Licensing\Store\Models\StoredAuthorityEvent;
 use App\Licensing\Store\Models\StoredIssuerEvent;
 
-/**
- * `LicenseCheckpoint` — optimasi bootstrap/audit, BUKAN consensus root
- * (22-license-replication-and-verification.md). Guard anti-rollback: tolak
- * checkpoint baru kalau ADA head yang turun dari checkpoint tersimpan
- * (G2 #9).
- */
+/** `LicenseCheckpoint`: a bootstrap/audit optimization, not root consensus; rejects a checkpoint with any head lower than the stored one. */
 final class CheckpointBuilder
 {
     /** @return array{generated_at:int, issuer_heads:array, authority_heads:array, merkle_root_of_events:string} */
@@ -27,8 +22,7 @@ final class CheckpointBuilder
     }
 
     /**
-     * Persist checkpoint SIGNED — $signatureHex dihasilkan pemanggil (mis.
-     * `KeyVault\UnlockedKey::sign()`), CheckpointBuilder tak tahu-menahu key.
+     * Persists a signed checkpoint; the caller produces the signature.
      *
      * @throws RollbackDetectedException
      */
@@ -37,7 +31,7 @@ final class CheckpointBuilder
         $latest = LicenseCheckpointRecord::query()->orderByDesc('generated_at')->first();
 
         if ($latest !== null && $this->isRollback($latest, $snapshot)) {
-            throw new RollbackDetectedException('Checkpoint baru punya head lebih rendah dari checkpoint tersimpan.');
+            throw new RollbackDetectedException('New checkpoint has a lower head than the stored checkpoint.');
         }
 
         return LicenseCheckpointRecord::create([

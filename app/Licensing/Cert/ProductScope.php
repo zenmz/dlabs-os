@@ -2,11 +2,7 @@
 
 namespace App\Licensing\Cert;
 
-/**
- * Pencocokan product_scope dipakai bersama OperationalSignerCert &
- * ResellerCert. Pola didukung: `*` (semua), exact match, atau prefix
- * wildcard `prefix:*` (mis. `plugin:*`, `widget:*`).
- */
+/** Product scope matching shared by operational and reseller certs: `*`, exact match, or `prefix:*`. */
 final class ProductScope
 {
     /** @param string[] $scope */

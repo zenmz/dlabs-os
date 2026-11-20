@@ -8,21 +8,17 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
-/**
- * AKSI-RINGAN (sync). Ganti tema desktop — setara memilih "Ubah Tema…" di context menu
- * klik-kanan desktop. Efeknya baru terlihat di browser setelah reload/fetch berikutnya
- * (state tersimpan di backend, bukan push langsung ke tab yang sedang terbuka).
- */
+/** Light sync action: sets the desktop theme; visible after the next browser reload/fetch. */
 class DesktopSetThemeTool extends Tool
 {
     protected string $name = 'desktop.set_theme';
 
-    protected string $description = 'Ganti tema desktop (light/dark/auto). Setara memilih "Ubah Tema…" di context menu klik-kanan desktop. Efek baru terlihat setelah tab browser di-reload.';
+    protected string $description = 'Set the desktop theme (light/dark/auto). Equivalent to choosing "Change Theme…" in the desktop context menu. The effect shows after the browser tab reloads.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'theme' => $schema->string()->description('light, dark, atau auto (ikut preferensi sistem).')->required(),
+            'theme' => $schema->string()->description('light, dark, or auto (follows the system preference).')->required(),
         ];
     }
 
@@ -31,7 +27,7 @@ class DesktopSetThemeTool extends Tool
         $theme = trim((string) $request->get('theme'));
 
         if (! in_array($theme, ['light', 'dark', 'auto'], true)) {
-            return Response::error("Tema tidak valid: '{$theme}'. Pakai light, dark, atau auto.");
+            return Response::error("Invalid theme: '{$theme}'. Use light, dark, or auto.");
         }
 
         Setting::updateOrCreate(['key' => 'desktop_theme'], ['value' => $theme]);

@@ -19,12 +19,13 @@ class WorkflowStateMachine
             try {
                 $this->logger = app(WorkspaceActivityLogger::class);
             } catch (\Throwable) {
-                // Abaikan jika kontainer belum siap
+                // container may not be ready
             }
         }
 
         return $this->logger;
     }
+
     public function createWorkflow(
         string $title,
         ?string $description = null,
@@ -34,7 +35,7 @@ class WorkflowStateMachine
     ): WorkspaceWorkflow {
         $trimmedTitle = trim($title);
         if ($trimmedTitle === '') {
-            throw new InvalidArgumentException('Judul workflow tidak boleh kosong.');
+            throw new InvalidArgumentException('Workflow title must not be empty.');
         }
 
         if (empty($steps)) {
@@ -70,14 +71,14 @@ class WorkflowStateMachine
     public function advanceStep(WorkspaceWorkflow $workflow, array $stepResult = []): WorkspaceWorkflow
     {
         if ($workflow->status !== 'active') {
-            throw new InvalidArgumentException("Workflow tidak dalam status aktif (status: {$workflow->status}).");
+            throw new InvalidArgumentException("Workflow is not active (status: {$workflow->status}).");
         }
 
         $steps = $workflow->steps ?? [];
         $currentIndex = $workflow->current_step_index;
 
         if (! isset($steps[$currentIndex])) {
-            throw new InvalidArgumentException("Langkah ke-{$currentIndex} tidak ditemukan pada workflow.");
+            throw new InvalidArgumentException("Step {$currentIndex} not found in the workflow.");
         }
 
         $step = $steps[$currentIndex];
@@ -149,7 +150,7 @@ class WorkflowStateMachine
             workflow: $workflow,
             actorType: 'system',
             actorName: 'System',
-            summary: "Langkah ke-{$currentIndex} alur kerja '{$workflow->title}' gagal: {$reason}",
+            summary: "Step {$currentIndex} of workflow '{$workflow->title}' failed: {$reason}",
             details: ['reason' => $reason],
             severity: 'error'
         );
@@ -160,7 +161,7 @@ class WorkflowStateMachine
     public function pauseWorkflow(WorkspaceWorkflow $workflow): WorkspaceWorkflow
     {
         if ($workflow->status !== 'active') {
-            throw new InvalidArgumentException("Hanya workflow aktif yang dapat di-pause (status: {$workflow->status}).");
+            throw new InvalidArgumentException("Only active workflows can be paused (status: {$workflow->status}).");
         }
 
         $workflow->status = 'paused';
@@ -181,7 +182,7 @@ class WorkflowStateMachine
     public function resumeWorkflow(WorkspaceWorkflow $workflow): WorkspaceWorkflow
     {
         if ($workflow->status !== 'paused') {
-            throw new InvalidArgumentException("Hanya workflow paused yang dapat di-resume (status: {$workflow->status}).");
+            throw new InvalidArgumentException("Only paused workflows can be resumed (status: {$workflow->status}).");
         }
 
         $workflow->status = 'active';

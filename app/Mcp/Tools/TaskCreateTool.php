@@ -13,16 +13,16 @@ class TaskCreateTool extends Tool
 {
     protected string $name = 'task.create';
 
-    protected string $description = 'Membuat tugas/action item baru di workspace to-do list. Membutuhkan title, dan opsional description, priority, due_date, tags.';
+    protected string $description = 'Creates a new task/action item in the workspace to-do list. Requires title; description, priority, due_date and tags are optional.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'title' => $schema->string()->description('Judul ringkas tugas (wajib)'),
-            'description' => $schema->string()->description('Deskripsi atau rincian langkah kerja'),
-            'priority' => $schema->string()->description('Tingkat prioritas: low, medium, high, urgent (bawaan: medium)'),
-            'due_date' => $schema->string()->description('Batas waktu pengerjaan dalam format YYYY-MM-DD'),
-            'tags' => $schema->array()->description('Array tag atau kategori (misal ["backend", "docs"])'),
+            'title' => $schema->string()->description('Short task title (required)'),
+            'description' => $schema->string()->description('Description or breakdown of the work steps'),
+            'priority' => $schema->string()->description('Priority level: low, medium, high, urgent (default: medium)'),
+            'due_date' => $schema->string()->description('Due date in YYYY-MM-DD format'),
+            'tags' => $schema->array()->description('Array of tags or categories (e.g. ["backend", "docs"])'),
         ];
     }
 
@@ -30,7 +30,7 @@ class TaskCreateTool extends Tool
     {
         $title = trim((string) $request->get('title'));
         if ($title === '') {
-            return Response::error('Field "title" wajib diisi.');
+            return Response::error('Field "title" is required.');
         }
 
         $priority = in_array($request->get('priority'), ['low', 'medium', 'high', 'urgent'], true)
@@ -42,7 +42,7 @@ class TaskCreateTool extends Tool
             try {
                 $dueDate = Carbon::parse($request->get('due_date'))->toDateString();
             } catch (\Throwable) {
-                // Abaikan parsing error, jadikan null
+                // invalid date stays null
             }
         }
 
@@ -58,7 +58,7 @@ class TaskCreateTool extends Tool
 
         return Response::json([
             'ok' => true,
-            'message' => "Tugas \"{$task->title}\" berhasil dicatat (ID: {$task->id}).",
+            'message' => "Task \"{$task->title}\" created (ID: {$task->id}).",
             'task' => $task,
         ]);
     }

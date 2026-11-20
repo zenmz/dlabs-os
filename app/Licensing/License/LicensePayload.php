@@ -6,13 +6,7 @@ use App\Licensing\Canonical;
 use App\Licensing\DomainSeparation;
 use InvalidArgumentException;
 
-/**
- * Payload PRIVAT lisensi (issue/renew/migrate/revoke) — hanya beredar ke
- * pihak berkepentingan lewat LicenseBundle, TIDAK pernah dikirim mentah
- * lewat feed() publik. `license_commitment` = sha256(LICENSE_PAYLOAD_TAG ||
- * canonical(payload)) mengikat event publik tanpa membocorkan isi.
- * 20-license-chain.md.
- */
+/** Private license payload, shared only via LicenseBundle; `license_commitment` binds the public event without leaking contents. */
 final readonly class LicensePayload
 {
     public const string TYPE_ISSUE = 'issue';
@@ -44,11 +38,11 @@ final readonly class LicensePayload
         public int $schemaVersion = DomainSeparation::SCHEMA_VERSION,
     ) {
         if (! in_array($payloadType, [self::TYPE_ISSUE, self::TYPE_RENEW, self::TYPE_MIGRATE, self::TYPE_REVOKE], true)) {
-            throw new InvalidArgumentException("LicensePayload payload_type tak dikenal: {$payloadType}");
+            throw new InvalidArgumentException("LicensePayload payload_type unknown: {$payloadType}");
         }
 
         if (! in_array($kind, [self::KIND_LIFETIME, self::KIND_SUBSCRIPTION], true)) {
-            throw new InvalidArgumentException("LicensePayload kind tak dikenal: {$kind}");
+            throw new InvalidArgumentException("LicensePayload kind unknown: {$kind}");
         }
     }
 

@@ -5,12 +5,7 @@ namespace App\Licensing\Cert;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Sertifikat penanda tangan release package — SENGAJA key terpisah dari
- * license issuer, supaya reseller/mirror tak bisa menyisipkan bytes
- * artifact berbeda hanya karena mereka punya cert lisensi.
- * 40-package-delivery.md.
- */
+/** Release package signer cert; a key separate from the license issuer so resellers cannot substitute artifact bytes. */
 final readonly class ReleaseSignerCert extends SignedStruct
 {
     /**

@@ -13,16 +13,16 @@ class TaskUpdateTool extends Tool
 {
     protected string $name = 'task.update';
 
-    protected string $description = 'Memperbarui status atau data tugas workspace berdasarkan ID. Gunakan saat ingin menandai tugas selesai (status "done") atau mengubah prioritas/detail.';
+    protected string $description = 'Updates a workspace task\'s status or data by ID. Use to mark a task done (status "done") or change its priority/details.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'id' => $schema->integer()->description('ID tugas yang ingin diperbarui (wajib)'),
-            'status' => $schema->string()->description('Status baru: todo, in_progress, done, archived'),
-            'title' => $schema->string()->description('Judul baru (opsional)'),
-            'description' => $schema->string()->description('Deskripsi baru (opsional)'),
-            'priority' => $schema->string()->description('Prioritas baru: low, medium, high, urgent'),
+            'id' => $schema->integer()->description('ID of the task to update (required)'),
+            'status' => $schema->string()->description('New status: todo, in_progress, done, archived'),
+            'title' => $schema->string()->description('New title (optional)'),
+            'description' => $schema->string()->description('New description (optional)'),
+            'priority' => $schema->string()->description('New priority: low, medium, high, urgent'),
         ];
     }
 
@@ -30,12 +30,12 @@ class TaskUpdateTool extends Tool
     {
         $id = (int) $request->get('id');
         if (! $id) {
-            return Response::error('Field "id" tugas wajib diisi.');
+            return Response::error('Field "id" (task) is required.');
         }
 
         $task = WorkspaceTask::find($id);
         if (! $task) {
-            return Response::error("Tugas dengan ID {$id} tidak ditemukan.");
+            return Response::error("Task with ID {$id} not found.");
         }
 
         $updates = [];
@@ -67,7 +67,7 @@ class TaskUpdateTool extends Tool
 
         return Response::json([
             'ok' => true,
-            'message' => "Tugas ID {$task->id} berhasil diperbarui.",
+            'message' => "Task ID {$task->id} updated.",
             'task' => $task->fresh(),
         ]);
     }

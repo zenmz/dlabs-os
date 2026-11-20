@@ -2,14 +2,14 @@
 
 namespace App\Licensing\Runtime\Trial;
 
-/** Hasil evaluasi trial satu produk — nilai murni, tanpa I/O. */
+/** Pure-value trial evaluation for one product. */
 final class TrialEvaluation
 {
     public function __construct(
         public readonly TrialState $state,
         public readonly ?int $startedAt,
         public readonly ?int $expiresAt,
-        /** Jam mesin lebih mundur dari yang pernah dilihat — dilaporkan, tidak menolak. */
+        /** Machine clock is behind the highest seen; reported, not rejected. */
         public readonly bool $clockSuspicious = false,
     ) {}
 
@@ -18,7 +18,7 @@ final class TrialEvaluation
         return $this->state->allowsAccess();
     }
 
-    /** Sisa hari (dibulatkan ke atas) selama trial masih hidup; null kalau tak relevan. */
+    /** Days left (rounded up) while the trial is alive; null otherwise. */
     public function daysLeft(): ?int
     {
         if (! $this->allowsAccess() || $this->expiresAt === null) {

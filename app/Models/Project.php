@@ -35,9 +35,7 @@ class Project extends Model
         'domain',
     ];
 
-    // db_password ter-cast 'encrypted' tapi itu cuma proteksi at-rest — tanpa
-    // $hidden, Eloquent tetap men-decrypt & mengirim plaintext-nya di SETIAP
-    // response JSON model ini (bukan cuma sekali saat create).
+    // `encrypted` only protects at rest; hide it so JSON responses never carry the plaintext.
     protected $hidden = [
         'db_password',
     ];
@@ -68,12 +66,7 @@ class Project extends Model
         return ! empty($this->db_name);
     }
 
-    /**
-     * Turunkan slug unik dari label bebas (mis. "Website https://bht.id" →
-     * "website-https-bht-id") — dipakai sebagai identitas teknis (nama folder di
-     * disk, subdomain `.test`) supaya kolom `name` (label tampilan) tidak perlu
-     * dipaksa alpha_dash lagi. Tabrakan diselesaikan dengan suffix -2, -3, dst.
-     */
+    /** Unique technical slug from a free-form label (collisions get -2, -3, ...). */
     public static function makeUniqueSlug(string $raw): string
     {
         $base = trim((string) preg_replace('/[^a-z0-9]+/', '-', strtolower($raw)), '-');
@@ -99,9 +92,7 @@ class Project extends Model
         return rtrim((string) $this->redis_prefix, ':').':';
     }
 
-    // Relasi processes()/workspaces()/domains()/rootDomain() dimiliki plugin web-env
-    // (DWebEnv) dan didaftarkan ke model ini lewat Project::resolveRelationUsing() di
-    // DWebEnvServiceProvider — core tidak menyimpan referensi ke model plugin.
+    // processes()/workspaces()/domains()/rootDomain() are registered by DWebEnv via resolveRelationUsing().
 
     public function getDomainAttribute(): ?string
     {

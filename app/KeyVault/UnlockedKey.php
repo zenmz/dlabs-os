@@ -5,14 +5,7 @@ namespace App\KeyVault;
 use App\Commerce\SigningKey;
 use App\Licensing\Canonical;
 
-/**
- * Private key seed (32-byte ed25519) hidup HANYA sebagai instance ini, di
- * memory proses pemanggil — tak pernah diserialize/ditulis balik ke disk/
- * log. Batasan jujur: string PHP immutable (copy-on-write) sehingga
- * `sodium_memzero()` pada string PHP tidak menjamin salinan lama di memory
- * benar-benar tersapu — sama seperti batasan bahasa GC lain, bukan klaim
- * hardening yang bisa dijanjikan di sini.
- */
+/** Holds the unlocked ed25519 seed in process memory only; PHP string copy-on-write means memzero cannot guarantee wiping. */
 final readonly class UnlockedKey implements SigningKey
 {
     public function __construct(
@@ -27,7 +20,7 @@ final readonly class UnlockedKey implements SigningKey
         return $this->secretSeedHex;
     }
 
-    /** Bentuk method dari `$publicKeyHex` — kontrak `SigningKey` (properti tak bisa dijanjikan interface). */
+    /** Method form of `$publicKeyHex`, required by the `SigningKey` interface. */
     public function publicKey(): string
     {
         return $this->publicKeyHex;

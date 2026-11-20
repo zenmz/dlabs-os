@@ -2,20 +2,7 @@
 
 namespace App\Commerce;
 
-/**
- * Hasil verifikasi objek commerce — pure, tak melempar: verifier mengembalikan
- * keputusan, pemanggil yang memutuskan mau di-persist, di-quarantine, atau dibuang.
- *
- * `missingRefs` non-null berarti verifikasi berhenti karena menunggu objek lain
- * yang belum tiba (mis. cert). Vertikal marketplace praktis tak memakainya —
- * listing self-signed tak menunggu apa pun — tapi bentuknya dipertahankan supaya
- * satu tipe hasil bisa melayani kedua vertikal.
- *
- * Kembaran `App\Plugins\DMarket\Catalog\CatalogVerifyResult` SENGAJA dibiarkan hidup
- * sendiri: memindahkan jalur lisensi yang sudah berjalan ke tipe ini hanya demi
- * kerapian bukan tukar yang sepadan. Kalau suatu saat ia disentuh untuk alasan
- * lain, di situlah waktunya disatukan.
- */
+/** Non-throwing verification result; non-null `missingRefs` means verification is waiting on objects not yet received. */
 final readonly class VerifyResult
 {
     private function __construct(

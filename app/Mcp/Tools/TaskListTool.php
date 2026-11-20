@@ -12,14 +12,14 @@ class TaskListTool extends Tool
 {
     protected string $name = 'task.list';
 
-    protected string $description = 'Melihat daftar tugas (workspace tasks/todo). Boleh memfilter berdasarkan status (todo, in_progress, done) atau prioritas (low, medium, high, urgent).';
+    protected string $description = 'Lists workspace tasks (todo). Can filter by status (todo, in_progress, done) or priority (low, medium, high, urgent).';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'status' => $schema->string()->description('Filter status tugas: todo, in_progress, done, atau kosongkan untuk semua'),
-            'priority' => $schema->string()->description('Filter prioritas: low, medium, high, urgent'),
-            'limit' => $schema->integer()->description('Jumlah maksimal tugas yang diambil (bawaan: 20)'),
+            'status' => $schema->string()->description('Task status filter: todo, in_progress, done, or leave empty for all'),
+            'priority' => $schema->string()->description('Priority filter: low, medium, high, urgent'),
+            'limit' => $schema->integer()->description('Maximum number of tasks to return (default: 20)'),
         ];
     }
 

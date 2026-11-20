@@ -14,20 +14,7 @@ use App\Licensing\Store\LicenseStore;
 use App\Licensing\Store\LicenseTopic;
 use App\Licensing\Store\WireCodec;
 
-/**
- * Sisi ingest LicenseChain forest: tangkap SSE `type=feed` dari daemon
- * (via `p2p:listen`, sama jembatan yg dipakai CaptureAgentReply), filter
- * app+feed_id cocok LicenseTopic, decode WireCodec, jalankan lewat
- * pipeline verifikasi Fase 2, lalu reprocess quarantine (unlock berantai
- * kalau event ini kebetulan jadi parent/cert/authz yang dinanti event lain).
- *
- * Cert yang tiba lewat feed ini bisa jadi dependency artefak yang di-quarantine
- * di lapisan lain (offer/product katalog, release package). Feed katalog & feed
- * lisensi jalan di topic terpisah, jadi kedatangan cert di sini TIDAK memicu
- * listener katalog — yang menyambungkannya event `AuthorityEventStored`, bukan
- * pemanggilan langsung: lapisan itu tinggal di paket yang bisa saja tak
- * terpasang.
- */
+/** Ingests `type=feed` frames for the license topic, then reprocesses quarantine; catalog layers react via `AuthorityEventStored`. */
 class LicenseFeedIngestListener
 {
     public function __construct(

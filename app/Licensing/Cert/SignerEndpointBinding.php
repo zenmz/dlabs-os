@@ -6,23 +6,7 @@ use App\Licensing\Canonical;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Ikatan signer cert ⇄ endpoint P2P (iroh identity) & X25519 mailbox pubkey.
- * Ditandatangani `signer_pubkey` (satu signature) — bukan lagi dua seperti
- * draft awal 10-trust-chain.md.
- *
- * KEPUTUSAN (user, opsi (a) — lihat docs/00-reference/60-licensing/README.md §"Yang belum
- * ada"/ADR di 10-trust-chain.md & 15-threat-model.md): `signature_by_endpoint_key`
- * DILONGGARKAN jadi opsional/tak diverifikasi. Alasan: private key iroh cuma
- * hidup di daemon Rust — tak ada jalur runtime menghasilkan signature itu
- * tanpa entah menyentuh kernel (dilarang buta-domain) atau membuka API
- * arbitrary-sign (ditolak threat-model). Kepemilikan endpoint_id tetap
- * terbukti SECARA OPERASIONAL saat buyer benar-benar bisa dial/mailbox ke
- * endpoint itu (order gagal terkirim kalau endpoint palsu) — bukan lagi
- * dibuktikan kriptografis di objek binding. Precedent sama sudah dipakai
- * `BuyerReplyAddress` (order protocol) yang membuang signature endpoint-key
- * sbg redundan.
- */
+/** Binds a signer cert to a P2P endpoint and X25519 mailbox pubkey; `signature_by_endpoint_key` is optional and unverified because the iroh private key lives only in the Rust daemon. */
 final readonly class SignerEndpointBinding extends SignedStruct
 {
     public function __construct(
@@ -66,17 +50,13 @@ final readonly class SignerEndpointBinding extends SignedStruct
         return $timestamp >= $this->notBefore && $timestamp <= $this->notAfter;
     }
 
-    /**
-     * Cuma `signatureBySignerKey` yang diverifikasi (lihat docblock kelas —
-     * opsi (a)). `signatureByEndpointKey`, kalau ADA, tidak lagi
-     * jadi syarat — dibiarkan opsional murni utk kompatibilitas wire lama.
-     */
+    /** Only `signatureBySignerKey` is verified. */
     public function isFullyValid(): bool
     {
         return Canonical::verify($this->signingBytes(), $this->signatureBySignerKey, $this->signerPubkey);
     }
 
-    /** Serialisasi wire — dipakai Catalog slice 6A untuk membungkus binding di envelope offer. */
+    /** Wire form, used to wrap the binding in an offer envelope. */
     public function toArray(): array
     {
         return [

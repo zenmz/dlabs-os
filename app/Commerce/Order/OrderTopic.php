@@ -2,12 +2,7 @@
 
 namespace App\Commerce\Order;
 
-/**
- * Label mailbox order protocol (Fase 6B, 35-order-protocol.md) — TERPISAH
- * dari `App\Licensing\Store\LicenseTopic::APP` ('dmarket-license', dipakai
- * transport LicenseBundle Fase 4). Satu app, 4 msg_type (satu per wire
- * object state machine).
- */
+/** Mailbox labels for the order protocol; separate from `LicenseTopic::APP`. */
 final class OrderTopic
 {
     public const string APP = 'dmarket-order';

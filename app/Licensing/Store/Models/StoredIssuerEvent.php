@@ -5,11 +5,7 @@ namespace App\Licensing\Store\Models;
 use App\Licensing\License\IssuerEvent;
 use Illuminate\Database\Eloquent\Model;
 
-/**
- * Baris = satu `IssuerEvent` (App\Licensing\License\IssuerEvent) tervalidasi
- * atau quarantined. Content-addressed (`event_hash` = primary key) —
- * append-only, TIDAK ADA method update/delete domain di model ini.
- */
+/** One validated or quarantined `IssuerEvent`, content-addressed (`event_hash` is the primary key). */
 class StoredIssuerEvent extends Model
 {
     public const string STATUS_VALID = 'valid';

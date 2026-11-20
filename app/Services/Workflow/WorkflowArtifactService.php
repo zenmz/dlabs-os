@@ -23,7 +23,7 @@ class WorkflowArtifactService
             try {
                 $this->logger = app(WorkspaceActivityLogger::class);
             } catch (\Throwable) {
-                // Abaikan jika kontainer belum siap
+                // container may not be ready
             }
         }
 
@@ -56,7 +56,7 @@ class WorkflowArtifactService
             file_put_contents($targetPath, $content);
         }
 
-        // Sematkan blob agar tidak dibersihkan otomatis oleh kernel housekeeper.
+        // Pin so kernel housekeeping does not sweep it.
         $this->p2p->blobPin($hash, true);
 
         $resolvedMime = $mimeType ?: $this->detectMimeType($name, $content);
@@ -81,7 +81,7 @@ class WorkflowArtifactService
     }
 
     /**
-     * Simpan file upload multipart dari browser pengguna ke blob store kernel.
+     * Store a multipart browser upload into the kernel blob store.
      */
     public function storeUploadedFile(
         UploadedFile $file,
@@ -127,7 +127,7 @@ class WorkflowArtifactService
     }
 
     /**
-     * Baca konten utuh berkas dari blob store lokal.
+     * Read the full file content from the local blob store.
      */
     public function readContent(WorkspaceWorkflowArtifact $artifact): ?string
     {
@@ -148,7 +148,7 @@ class WorkflowArtifactService
     }
 
     /**
-     * Ringkasan pratinjau yang aman untuk ditampilkan pada antarmuka frontend.
+     * Preview summary safe to show in the frontend.
      */
     public function previewArtifact(WorkspaceWorkflowArtifact $artifact, int $maxChars = 20000): array
     {

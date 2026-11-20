@@ -6,15 +6,7 @@ use App\Support\McpToggleStore;
 use App\Support\McpToolRegistry;
 use Laravel\Mcp\Server;
 
-/**
- * Satu MCP server yang diakses asisten AI (aichatd/ClaudeSDKClient) via HTTP. Server ini
- * MURNI agregator: tak punya tool bawaan sendiri — semua tool disumbang plugin/widget lewat
- * McpToolRegistry (widget AiChat menyumbang recall + get_desktop_context; plugin DWebEnv
- * menyumbang tool infra-nya; dst). Dengan begitu core tak hard-depend ke tabel/servis plugin.
- *
- * boot() dipanggil tiap kali server start (per request MCP) → daftar tool dibangun fresh dari
- * registry, jadi plugin yang baru terpasang (setelah octane:reload) langsung ikut terekspos.
- */
+/** Pure aggregator MCP server: all tools are contributed by plugins/widgets via McpToolRegistry and rebuilt on every boot(). */
 class DlabsServer extends Server
 {
     protected string $name = 'DLabsOS';
@@ -22,9 +14,9 @@ class DlabsServer extends Server
     protected string $version = '1.0.0';
 
     protected string $instructions = <<<'MARKDOWN'
-        Tool untuk asisten personal DLabsOS: mengingat obrolan lama, membaca keadaan desktop,
-        dan mengoperasikan fitur plugin yang terpasang (mis. DWebEnv). Panggil tool saat
-        jawaban bergantung pada memori, keadaan desktop, atau aksi di server user.
+        Tools for the DLabsOS personal assistant: recalling old conversations, reading the desktop state,
+        and operating installed plugin features (e.g. DWebEnv). Call a tool when the
+        answer depends on memory, desktop state, or an action on the user's server.
         MARKDOWN;
 
     protected function boot(): void

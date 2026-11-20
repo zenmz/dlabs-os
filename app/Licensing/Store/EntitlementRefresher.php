@@ -5,13 +5,7 @@ namespace App\Licensing\Store;
 use App\Licensing\License\PayloadVault;
 use App\Licensing\Store\Models\StoredIssuerEvent;
 
-/**
- * Penghubung antara event yang baru tervalidasi di feed dan cache entitlement.
- *
- * Tanpa ini `EntitlementCacheUpdater` cuma punya satu pemicu — kedatangan
- * `LicenseBundle` lewat mailbox — sehingga pencabutan yang sudah tiba di feed
- * tak pernah menutup gerbang sampai penjual berbaik hati mengirim ulang bundle.
- */
+/** Links newly validated feed events to the entitlement cache, so a revocation closes the gate without a re-sent bundle. */
 final class EntitlementRefresher
 {
     public function __construct(
@@ -19,7 +13,7 @@ final class EntitlementRefresher
         private readonly EntitlementCacheUpdater $updater,
     ) {}
 
-    /** @param string[] $eventHashes event yang baru jadi `valid` (termasuk yang lepas dari quarantine) */
+    /** @param string[] $eventHashes events that just became `valid` (including ones released from quarantine) */
     public function refresh(array $eventHashes, int $now): void
     {
         $licenseIds = [];
@@ -45,11 +39,7 @@ final class EntitlementRefresher
         }
     }
 
-    /**
-     * Susuri rantai publik mundur sampai menyentuh commitment yang payload-nya
-     * dipegang. Satu langkah tidak cukup: pencabutan yang datang sesudah renew
-     * yang bundle-nya tak pernah tiba menunjuk commitment renew, bukan issue.
-     */
+    /** Walks the public chain backward to a commitment whose payload is held; one step is not enough after an unseen renew. */
     private function licenseIdBehind(string $commitment): ?string
     {
         $seen = [];

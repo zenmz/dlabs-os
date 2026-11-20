@@ -6,16 +6,10 @@ use App\KeyVault\MachineId\MachineIdResolver;
 use App\KeyVault\Support\KeyVaultPaths;
 use App\Licensing\DomainSeparation;
 
-/**
- * Buka key vault peran tertentu dari passphrase yang dikirim UI.
- *
- * Dipakai lebih dari satu paket dan dua peran (`buyer` & `merchant`). Kalau tiap
- * controller menyalinnya, cepat atau lambat ada satu salinan yang menyimpang — dan
- * yang menyimpang di sini adalah pintu ke kunci penandatangan.
- */
+/** Unlocks a role's key vault from a UI-supplied passphrase; shared so controllers do not each copy the signing-key gate. */
 trait UnlocksRoleKey
 {
-    /** @return UnlockedKey|null null = envelope belum ada ATAU passphrase salah (sengaja tak dibedakan ke pemanggil) */
+    /** @return UnlockedKey|null null = envelope missing OR wrong passphrase (deliberately indistinguishable) */
     protected function unlockRoleKey(string $role, string $passphrase): ?UnlockedKey
     {
         $vault = new HotKeyVault(

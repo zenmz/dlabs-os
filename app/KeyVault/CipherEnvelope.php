@@ -2,7 +2,7 @@
 
 namespace App\KeyVault;
 
-/** Ciphertext XChaCha20-Poly1305 (AEAD) — nonce 24-byte + ciphertext (incl. tag), hex-encoded. */
+/** XChaCha20-Poly1305 AEAD ciphertext: 24-byte nonce + ciphertext (incl. tag), hex-encoded. */
 final readonly class CipherEnvelope
 {
     public const string ALGORITHM = 'xchacha20-poly1305';

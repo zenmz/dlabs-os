@@ -5,12 +5,7 @@ namespace App\Licensing\Store;
 use App\Licensing\Governance\AuthorityEvent;
 use App\Licensing\License\IssuerEvent;
 
-/**
- * Envelope wire dikirim lewat `feed()` (payload opaque bytes kernel):
- * `{kind: "issuer-event"|"authority-event", data: {...field signed, incl.
- * signature/root_signatures}}`. Satu feed_id (LicenseTopic) menampung DUA
- * jenis event (issuer & governance) — `kind` jadi diskriminator.
- */
+/** Wire envelope sent through `feed()`: `{kind: "issuer-event"|"authority-event", data: {...}}`; `kind` discriminates the two event types sharing one feed_id. */
 final class WireCodec
 {
     public const string KIND_ISSUER_EVENT = 'issuer-event';
@@ -47,7 +42,6 @@ final class WireCodec
         };
     }
 
-    /** Public (Fase 4) — direuse `License\LicenseBundle::fromArray()`, bukan cuma decodeEnvelope(). */
     public static function decodeIssuerEvent(array $data): IssuerEvent
     {
         return new IssuerEvent(
@@ -68,7 +62,6 @@ final class WireCodec
         );
     }
 
-    /** Public (Fase 4) — direuse `License\LicenseBundle::fromArray()`, bukan cuma decodeEnvelope(). */
     public static function decodeAuthorityEvent(array $data): AuthorityEvent
     {
         return new AuthorityEvent(

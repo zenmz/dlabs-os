@@ -4,7 +4,7 @@ namespace App\Licensing\Store\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
-/** Snapshot periodik optimasi bootstrap/audit — BUKAN consensus root (22-license-replication-and-verification.md). */
+/** Periodic bootstrap/audit snapshot; not a consensus root. */
 class LicenseCheckpointRecord extends Model
 {
     protected $table = 'license_checkpoints';

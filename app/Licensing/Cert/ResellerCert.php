@@ -5,16 +5,12 @@ namespace App\Licensing\Cert;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Sertifikat reseller — kuota TERSTRUKTUR (base_quota), scope produk &
- * kind terbatas, tak pernah unlimited. 25-reseller-delegation.md.
- * Kuota melekat ke cert_id (bukan pubkey) — cert baru mulai counter baru.
- */
+/** Reseller cert with structured, never unlimited quota; quota is bound to cert_id, so a new cert starts a new counter. */
 final readonly class ResellerCert extends SignedStruct
 {
     /**
-     * @param  string[]  $productScope  pola mis. ["dlabsos-core","plugin:*","widget:{slug}"]
-     * @param  string[]  $allowedKinds  subset dari ["lifetime","subscription"]
+     * @param  string[]  $productScope  e.g. ["dlabsos-core","plugin:*","widget:{slug}"]
+     * @param  string[]  $allowedKinds  subset of ["lifetime","subscription"]
      * @param  array<int, array{key_id: string, signature: string}>  $rootSignatures
      */
     public function __construct(

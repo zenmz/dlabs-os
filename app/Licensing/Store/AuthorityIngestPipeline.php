@@ -11,12 +11,7 @@ use App\Licensing\Governance\AuthorityEvent;
 use App\Licensing\Store\Models\StoredAuthorityEvent;
 use App\Licensing\Verifier\ChainVerifier;
 
-/**
- * Ingest governance forest (AuthorityEvent) — paralel LicenseIngestPipeline.
- * Urutan sama dgn 8-langkah verifikasi IssuerEvent, disesuaikan konteks
- * root-authored vs signer-authored (10-trust-chain.md,
- * 22-license-replication-and-verification.md).
- */
+/** Ingests the governance forest (AuthorityEvent); parallels LicenseIngestPipeline for root- and signer-authored events. */
 final class AuthorityIngestPipeline
 {
     private const array CAPABILITY_BY_ACTION = [
@@ -35,10 +30,10 @@ final class AuthorityIngestPipeline
     public function ingest(AuthorityEvent $event): IngestResult
     {
         if ($event->networkId !== DomainSeparation::NETWORK_ID) {
-            return IngestResult::invalid('network_id tidak dikenal');
+            return IngestResult::invalid('Unknown network_id');
         }
         if ($event->schemaVersion !== DomainSeparation::SCHEMA_VERSION) {
-            return IngestResult::invalid('schema_version tidak dikenal');
+            return IngestResult::invalid('Unknown schema_version');
         }
 
         $eventHash = $event->eventHash();
@@ -59,9 +54,9 @@ final class AuthorityIngestPipeline
             }
         }
 
-        // Kontinuitas chain per-authority_id.
+        // Per-authority_id chain continuity.
         if ($event->isGenesis()) {
-            // G2 #8: genesis root:epoch{N>1} wajib sudah ada root-rotate valid yang membuka epoch itu.
+            // A genesis at root:epoch{N>1} requires a valid root-rotate that opened that epoch.
             if ($event->isRootAuthored() && $this->rootEpochOf($event->authorityId) > 1) {
                 $opened = StoredAuthorityEvent::query()
                     ->where('action', AuthorityEvent::ACTION_ROOT_ROTATE)
@@ -70,7 +65,7 @@ final class AuthorityIngestPipeline
                     ->contains(fn (StoredAuthorityEvent $r) => ($r->payload['new_policy']['epoch'] ?? null) === $this->rootEpochOf($event->authorityId));
 
                 if (! $opened) {
-                    return IngestResult::invalid("root:epoch{$this->rootEpochOf($event->authorityId)} belum dibuka root-rotate — dua epoch aktif tanpa penghubung ditolak.");
+                    return IngestResult::invalid("root:epoch{$this->rootEpochOf($event->authorityId)} has not been opened by a root-rotate; two active epochs without a link are rejected.");
                 }
             }
         } else {
@@ -85,18 +80,13 @@ final class AuthorityIngestPipeline
             }
 
             if (! ChainVerifier::verifyAuthorityChainContinuity($event, $prevRow->toAuthorityEvent())) {
-                return IngestResult::invalid('kontinuitas chain authority tidak valid (sequence/prev_hash/hash mismatch).');
+                return IngestResult::invalid('Invalid authority chain continuity (sequence/prev_hash/hash mismatch).');
             }
         }
 
         StoredAuthorityEvent::fromAuthorityEvent($event, StoredAuthorityEvent::STATUS_VALID)->save();
 
-        // Revocation harus MENUTUP yang sudah terlanjur terbuka, bukan cuma
-        // menolak yang datang sesudahnya. Dipancarkan di sini — bukan di
-        // listener feed — karena ini satu-satunya titik yang dilewati SEMUA
-        // jalur masuk cert-revoke: feed lisensi, catch-up, ceremony/CLI lokal,
-        // dan promosi baris yang tadinya quarantined (LicenseStore::
-        // reprocessQuarantine() memanggil ingest() ini lagi).
+        // Emitted here because every cert-revoke path (feed, catch-up, local ceremony, quarantine promotion) passes through this point.
         if ($event->action === AuthorityEvent::ACTION_CERT_REVOKE) {
             $certId = $event->payload['cert_id'] ?? null;
             if (is_string($certId)) {
@@ -104,9 +94,7 @@ final class AuthorityIngestPipeline
             }
         }
 
-        // Kebalikannya: cert yang BARU TIBA bisa membuka gembok artefak yang
-        // menunggunya di lapisan lain. Dipancarkan di titik yang sama, dengan
-        // alasan yang sama.
+        // A newly arrived cert can unlock artifacts waiting on it in other layers.
         AuthorityEventStored::dispatch($eventHash, $event->action);
 
         return IngestResult::valid($eventHash);
@@ -116,17 +104,17 @@ final class AuthorityIngestPipeline
     {
         $policy = $this->rootPolicies->forEpoch($event->rootEpoch);
         if ($policy === null) {
-            return IngestResult::invalid("RootPolicy epoch {$event->rootEpoch} tidak dikenal.");
+            return IngestResult::invalid("Unknown RootPolicy epoch {$event->rootEpoch}.");
         }
 
         if (! ChainVerifier::verifyAuthorityEventSignature($event, $policy, null)) {
-            return IngestResult::invalid('Signature threshold root tidak valid utk AuthorityEvent ini.');
+            return IngestResult::invalid('Invalid root threshold signature for this AuthorityEvent.');
         }
 
         return null;
     }
 
-    /** @return IngestResult|null null berarti lolos, lanjut ke langkah berikutnya */
+    /** @return IngestResult|null null means it passed */
     private function verifySignerAuthored(AuthorityEvent $event): ?IngestResult
     {
         $cert = $this->certResolver->resolve($event->authorityId);
@@ -135,16 +123,16 @@ final class AuthorityIngestPipeline
         }
 
         if (! $cert instanceof OperationalSignerCert) {
-            return IngestResult::invalid('Governance event signer-authored hanya sah dari OperationalSignerCert.');
+            return IngestResult::invalid('A signer-authored governance event is only valid from an OperationalSignerCert.');
         }
 
         if (! ChainVerifier::verifyAuthorityEventSignature($event, null, $cert->holderPubkey)) {
-            return IngestResult::invalid('Signature signer tidak valid utk AuthorityEvent ini.');
+            return IngestResult::invalid('Invalid signer signature for this AuthorityEvent.');
         }
 
         $requiredCapability = self::CAPABILITY_BY_ACTION[$event->action] ?? null;
         if ($requiredCapability !== null && ! $cert->hasCapability($requiredCapability)) {
-            return IngestResult::invalid("Cert {$event->authorityId} tidak punya capability {$requiredCapability->value}.");
+            return IngestResult::invalid("Cert {$event->authorityId} lacks capability {$requiredCapability->value}.");
         }
 
         return null;

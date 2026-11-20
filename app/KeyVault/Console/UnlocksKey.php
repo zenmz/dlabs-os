@@ -13,26 +13,14 @@ use App\KeyVault\UnlockedKey;
 use App\Licensing\DomainSeparation;
 use RuntimeException;
 
-/** Prompt passphrase + unlock role key — dipakai semua command license:* / governance:* generik. */
+/** Prompts for the passphrase and unlocks a role key; shared by the generic license:* / governance:* commands. */
 trait UnlocksKey
 {
     /**
-     * Unlock key PEMEGANG CERT (operational-signer/reseller/release-signer).
+     * Unlocks the key of a cert holder (operational-signer/reseller/release-signer) from its per-cert envelope.
+     * An explicit `$role` is honored as-is; the role label does not affect unlocking since AAD comes from the envelope file.
      *
-     * Ada karena default lama `--role=operational-admin` menunjuk envelope datar
-     * `keys/operational-admin.envelope.json` — lokasi yang TIDAK PERNAH dibuat
-     * jalur UI. Sejak penerbitan cert pindah ke antrean Ops, key nyata hidup
-     * per-cert di `keys/operational-signer/{cert_id}.envelope.json`
-     * (`CertVaultRole`), jadi seluruh CLI penandatanganan gagal di instalasi
-     * nyata — dengan saran `key:issue` yang justru menyesatkan (command itu
-     * menolak role bernested, dan key baru tak berelasi dengan cert mana pun).
-     *
-     * `$role` yang diisi operator tetap dihormati apa adanya: kompatibilitas
-     * untuk instalasi lama sekaligus escape hatch kalau envelope ada di tempat
-     * tak lazim. Label role tak ikut menentukan keberhasilan buka — AAD dibaca
-     * dari file envelope, bukan dari argumen ini (lihat `EnvelopeCodec::open()`).
-     *
-     * @throws RuntimeException kalau lokasi tak bisa ditentukan/envelope tak ada/passphrase salah
+     * @throws RuntimeException if the location cannot be determined, the envelope is missing, or the passphrase is wrong
      */
     protected function unlockSigningKey(?string $role, ?string $certId, string $certType, int $now): UnlockedKey
     {
@@ -42,17 +30,17 @@ trait UnlocksKey
 
         if ($certId === null || $certId === '') {
             $this->error($this->certKeyHint($certType));
-            throw new RuntimeException('Lokasi key tak bisa ditentukan — --cert-id maupun --role kosong.');
+            throw new RuntimeException('Key location cannot be determined: both --cert-id and --role are empty.');
         }
 
         return $this->unlockRoleKey(CertVaultRole::path($certType, $certId), $now, CertVaultRole::envelopeRole($certType));
     }
 
     /**
-     * @param  string  $role  path relatif envelope di bawah storage/licensing/keys/
-     * @param  string|null  $envelopeRole  label role envelope kalau berbeda dari path (jalur per-cert)
+     * @param  string  $role  envelope path relative to storage/licensing/keys/
+     * @param  string|null  $envelopeRole  envelope role label when it differs from the path (per-cert flow)
      *
-     * @throws RuntimeException kalau envelope tak ada/passphrase salah (sudah dicetak via $this->error() sebelum throw).
+     * @throws RuntimeException if the envelope is missing or the passphrase is wrong (already printed via $this->error()).
      */
     protected function unlockRoleKey(string $role, int $now, ?string $envelopeRole = null): UnlockedKey
     {
@@ -62,20 +50,17 @@ trait UnlocksKey
         );
 
         if (! $vault->exists()) {
-            $this->error("Envelope \"{$role}\" tidak ditemukan.");
+            $this->error("Envelope \"{$role}\" not found.");
             $this->line($this->missingEnvelopeHint($role));
-            throw new RuntimeException("Envelope role \"{$role}\" tidak ditemukan.");
+            throw new RuntimeException("Envelope role \"{$role}\" not found.");
         }
 
-        $passphrase = $this->secret("Passphrase key \"{$role}\"");
+        $passphrase = $this->secret("Passphrase for key \"{$role}\"");
 
-        // Mode non-interaktif (--no-interaction / pipe tanpa TTY): tak ada
-        // jawaban, dan meneruskan null ke unlock() cuma menghasilkan TypeError
-        // yang menyamarkan sebabnya. Passphrase memang TIDAK boleh lewat opsi
-        // CLI (bocor ke history/ps), jadi jalur ini berakhir di sini.
+        // Non-interactive mode yields null, which would surface as a confusing TypeError in unlock().
         if ($passphrase === null || $passphrase === '') {
-            $this->error('Passphrase kosong — command ini butuh sesi interaktif (passphrase sengaja tak bisa dilewatkan sbg opsi).');
-            throw new RuntimeException('Passphrase kosong.');
+            $this->error('Empty passphrase: this command needs an interactive session (the passphrase cannot be passed as an option).');
+            throw new RuntimeException('Empty passphrase.');
         }
 
         try {
@@ -86,22 +71,22 @@ trait UnlocksKey
         }
     }
 
-    /** Petunjuk saat operator tak menyebut --cert-id maupun --role: cert mana yang key-nya ADA di mesin ini. */
+    /** Hint shown when neither --cert-id nor --role is given: lists certs whose key exists on this machine. */
     private function certKeyHint(string $certType): string
     {
         $dir = CertVaultRole::dir($certType);
         $owned = LocalCertOwnership::certIdsFor($dir);
 
         if ($owned === []) {
-            return "Tak ada key {$dir} di mesin ini — terbitkan cert lewat plugin DMarket Ops dulu "
-                .'(key-nya dibuat di sana), atau sebutkan --role kalau envelope ada di lokasi lain.';
+            return "No {$dir} key on this machine: issue the cert through the DMarket Ops plugin first "
+                .'(the key is created there), or pass --role if the envelope is elsewhere.';
         }
 
-        return '--cert-id wajib diisi. Key yang dipegang mesin ini: '.implode(', ', $owned)
-            .". Contoh: --cert-id={$owned[0]}";
+        return '--cert-id is required. Keys held by this machine: '.implode(', ', $owned)
+            .". Example: --cert-id={$owned[0]}";
     }
 
-    /** Envelope tak ada di path yang diminta — jangan asal menyuruh key:issue, tunjukkan yang benar-benar ada. */
+    /** Envelope missing at the requested path: point at what exists instead of suggesting key:issue. */
     private function missingEnvelopeHint(string $role): string
     {
         $dir = str_contains($role, '/') ? explode('/', $role)[0] : null;
@@ -110,11 +95,11 @@ trait UnlocksKey
             $owned = LocalCertOwnership::certIdsFor($dir);
 
             return $owned === []
-                ? "Direktori vault \"{$dir}\" kosong — key cert dibuat lewat plugin DMarket Ops, bukan key:issue."
-                : "Key {$dir} yang ada di mesin ini: ".implode(', ', $owned).'.';
+                ? "Vault directory \"{$dir}\" is empty: cert keys are created through the DMarket Ops plugin, not key:issue."
+                : "{$dir} keys on this machine: ".implode(', ', $owned).'.';
         }
 
-        return "Role datar (buyer/merchant/reseller/...) dibuat dengan `key:issue {$role}`. "
-            .'Untuk key pemegang cert, pakai --cert-id (envelope-nya per-cert, dibuat lewat plugin DMarket Ops).';
+        return "Flat roles (buyer/merchant/reseller/...) are created with `key:issue {$role}`. "
+            .'For cert-holder keys use --cert-id (per-cert envelope, created through the DMarket Ops plugin).';
     }
 }

@@ -7,19 +7,7 @@ use App\Licensing\DomainSeparation;
 use App\Models\Setting;
 use InvalidArgumentException;
 
-/**
- * Sumber `RootPolicy` yang SUNGGUHAN dipakai produksi (DB-backed via
- * `Setting`, key `licensing_root_policy`) — menggantikan pola lama yang
- * menulis `root_keys` langsung ke `config/licensing.php` lewat
- * `file_put_contents()` string-replace (rapuh, cuma bisa sekali, butuh
- * `octane:reload` manual). `current()`/`forEpoch()` query DB fresh tiap
- * panggil (tak ada cache in-memory) — jadi TIDAK butuh reload proses lagi
- * setelah `save()`.
- *
- * Fallback ke `config('licensing.root_policy')` (env-driven, `root_keys: []`
- * default) selama belum ada row Setting — perilaku fail-closed instalasi
- * baru tetap sama seperti sebelumnya.
- */
+/** DB-backed `RootPolicy` (Setting key `licensing_root_policy`), read fresh each call; falls back to `config('licensing.root_policy')` when unset. */
 final class RootPolicyStore implements RootPolicyResolver
 {
     private const SETTING_KEY = 'licensing_root_policy';
@@ -49,16 +37,13 @@ final class RootPolicyStore implements RootPolicyResolver
     /** @param array<int, array{key_id: string, pubkey: string}> $rootKeys */
     public function save(array $rootKeys, int $threshold, ?int $epoch = null, ?int $validFrom = null, ?int $validUntil = null): RootPolicy
     {
-        // Guard integritas policy: pubkey wajib UNIK (kalau tidak, dedup
-        // per-pubkey di verifyThresholdSignatures bikin threshold M-of-N tak
-        // pernah tercapai / bisa disiasati 1 key), dan threshold harus dalam
-        // rentang [1, jumlah key] — di luar itu = fail-open (<1) atau mustahil.
+        // Unique pubkeys (per-pubkey dedup would otherwise break M-of-N) and 1 <= threshold <= key count (else fail-open or impossible).
         $pubkeys = array_map(fn (array $k) => $k['pubkey'], $rootKeys);
         if (count($pubkeys) !== count(array_unique($pubkeys))) {
-            throw new InvalidArgumentException('root_keys mengandung pubkey duplikat — tiap root key wajib pubkey unik.');
+            throw new InvalidArgumentException('root_keys contains a duplicate pubkey; every root key must have a unique pubkey.');
         }
         if ($threshold < 1 || $threshold > count($rootKeys)) {
-            throw new InvalidArgumentException("threshold ({$threshold}) wajib antara 1 dan jumlah root key (".count($rootKeys).').');
+            throw new InvalidArgumentException("threshold ({$threshold}) must be between 1 and the number of root keys (".count($rootKeys).').');
         }
 
         $current = $this->current();

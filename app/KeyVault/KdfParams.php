@@ -2,13 +2,7 @@
 
 namespace App\KeyVault;
 
-/**
- * Parameter Argon2id envelope (45-key-protection.md, default v1 —
- * docs/ADR.md §3 Default v1: "64 MiB, 3 iterasi, parallelism 1").
- * `parallelism` disimpan sbg metadata deklaratif — `sodium_crypto_pwhash()`
- * (libsodium) memakai lanes=1 tetap secara internal, jadi field ini
- * informational, bukan parameter yang benar-benar diteruskan ke KDF.
- */
+/** Argon2id envelope parameters; `parallelism` is informational only because `sodium_crypto_pwhash()` fixes lanes=1. */
 final readonly class KdfParams
 {
     public const string ALGORITHM = 'argon2id';

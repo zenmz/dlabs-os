@@ -13,7 +13,7 @@ class P2pCaStatusTool extends Tool
 {
     protected string $name = 'p2p.ca_status';
 
-    protected string $description = 'Memeriksa status root of trust komunitas P2P dan sertifikat keanggotaan node saat ini (status founder, public key CA, membership certificate, dan daftar trusted CA).';
+    protected string $description = 'Checks the P2P community root of trust and this node\'s membership certificate (founder status, CA public key, membership certificate, and trusted CA list).';
 
     public function __construct(private P2pService $p2p) {}
 

@@ -12,16 +12,16 @@ class WorkspaceAuditLogTool extends Tool
 {
     protected string $name = 'workspace.audit_log';
 
-    protected string $description = 'Membaca riwayat aktivitas dan jejak audit (audit trail) alur kerja, pendelegasian tugas, dan interaksi agen multi-agen.';
+    protected string $description = 'Reads the activity history and audit trail of workflows, task delegation, and multi-agent interactions.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'entity_type' => $schema->string()->description('Filter tipe entitas opsional ("workflow", "task", "artifact", "p2p")'),
-            'entity_uuid' => $schema->string()->description('Filter UUID spesifik milik alur kerja, task, atau artefak opsional'),
-            'actor_type' => $schema->string()->description('Filter jenis aktor ("agent", "user", "system") opsional'),
-            'severity' => $schema->string()->description('Filter tingkat keparahan ("info", "notice", "warning", "error", "success") opsional'),
-            'limit' => $schema->integer()->description('Batas maksimal entri yang dikembalikan (default: 25, maks: 100)'),
+            'entity_type' => $schema->string()->description('Optional entity type filter ("workflow", "task", "artifact", "p2p")'),
+            'entity_uuid' => $schema->string()->description('Optional filter by the UUID of a specific workflow, task, or artifact'),
+            'actor_type' => $schema->string()->description('Optional actor type filter ("agent", "user", "system")'),
+            'severity' => $schema->string()->description('Optional severity filter ("info", "notice", "warning", "error", "success")'),
+            'limit' => $schema->integer()->description('Maximum number of entries returned (default: 25, max: 100)'),
         ];
     }
 

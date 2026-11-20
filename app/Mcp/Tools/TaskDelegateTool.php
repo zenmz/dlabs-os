@@ -13,16 +13,16 @@ class TaskDelegateTool extends Tool
 {
     protected string $name = 'task.delegate_to_peer';
 
-    protected string $description = 'Mendelegasikan tugas workspace lokal ke asisten agen atau person di node peer P2P via mailbox kernel. Membutuhkan ID tugas dan nama atau endpoint_id peer.';
+    protected string $description = 'Delegates a local workspace task to an agent assistant or person on a P2P peer node via the kernel mailbox. Requires the task ID and the peer name or endpoint_id.';
 
     public function __construct(private P2pTaskHandoverService $handover) {}
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'id' => $schema->integer()->description('ID tugas workspace lokal yang ingin didelegasikan (wajib)'),
-            'peer' => $schema->string()->description('Nama kontak peer (cocok sebagian) atau endpoint_id lengkap 64-hex (wajib)'),
-            'instructions' => $schema->string()->description('Instruksi tambahan khusus untuk agen di node tujuan (opsional)'),
+            'id' => $schema->integer()->description('ID of the local workspace task to delegate (required)'),
+            'peer' => $schema->string()->description('Peer contact name (partial match) or full 64-hex endpoint_id (required)'),
+            'instructions' => $schema->string()->description('Extra instructions for the agent on the target node (optional)'),
         ];
     }
 
@@ -33,7 +33,7 @@ class TaskDelegateTool extends Tool
         $instructions = $request->get('instructions');
 
         if (! $id || $peer === '') {
-            return Response::error('Field "id" tugas dan "peer" wajib diisi.');
+            return Response::error('Fields "id" (task) and "peer" are required.');
         }
 
         try {
@@ -41,7 +41,7 @@ class TaskDelegateTool extends Tool
 
             return Response::json([
                 'ok' => true,
-                'message' => "Tugas ID #{$id} berhasil didelegasikan ke peer {$result['recipient_endpoint_id']}.",
+                'message' => "Task ID #{$id} delegated to peer {$result['recipient_endpoint_id']}.",
                 'handover_id' => $result['handover_id'],
                 'recipient_endpoint_id' => $result['recipient_endpoint_id'],
             ]);

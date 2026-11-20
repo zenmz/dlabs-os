@@ -12,21 +12,10 @@ use App\Licensing\Governance\CascadeRevoke;
 use App\Licensing\License\IssuerEvent;
 use App\Licensing\SignedStruct;
 
-/**
- * Bagian-bagian pure dari algoritma reverse-chain 7-langkah
- * (10-trust-chain.md): "canonicalize+verify sig -> resolve cert -> verify
- * root threshold vs epoch -> cek validity/capability/scope -> cek chain
- * continuity -> fork check -> materialize". Fork check ada di
- * ForkDetector, materialize (fold) ada di License\LicenseFold — kelas ini
- * mengisi langkah signature/cert/capability/continuity di antaranya.
- *
- * Setiap method independen & fail-closed (kembalikan false, TIDAK throw,
- * kecuali argumen jelas salah tipe) — supaya orkestrasi lengkap (nanti,
- * saat integrasi feed()/daemon) tinggal AND semua langkah yang relevan.
- */
+/** Pure, fail-closed pieces of the reverse-chain verification (signature, cert, capability, continuity); each returns false instead of throwing. */
 final class ChainVerifier
 {
-    /** Sertifikat root-signed generik: verifikasi root_epoch cocok + threshold signature valid. */
+    /** Generic root-signed cert: root_epoch matches and the threshold signature is valid. */
     public static function verifyRootSigned(RootPolicy $policyAtEpoch, SignedStruct $cert, int $certRootEpoch, array $rootSignatures): bool
     {
         if ($certRootEpoch !== $policyAtEpoch->epoch) {
@@ -36,7 +25,7 @@ final class ChainVerifier
         return $policyAtEpoch->verifyThresholdSignatures($rootSignatures, $cert->signingBytes());
     }
 
-    /** Rotasi root WAJIB dual-threshold: root LAMA dan root BARU sama-sama menandatangani. */
+    /** Root rotation needs both the OLD and the NEW root threshold. */
     public static function verifyRootRotation(RootPolicy $oldPolicy, RootRotation $rotation): bool
     {
         if ($rotation->oldPolicyHash !== $oldPolicy->contentHash()) {
@@ -62,11 +51,7 @@ final class ChainVerifier
         return $event->signatureValidFor($event->signature, $issuerPubkey);
     }
 
-    /**
-     * Kontinuitas chain per-issuer: sequence naik 1, prev_event_hash cocok
-     * hash event sebelumnya, issue_counter naik HANYA saat action=issue.
-     * $prevEvent = null berarti $event diklaim genesis (sequence=1).
-     */
+    /** Per-issuer continuity: sequence +1, prev_event_hash matches, issue_counter rises only on issue; null $prevEvent means genesis. */
     public static function verifyIssuerChainContinuity(IssuerEvent $event, ?IssuerEvent $prevEvent): bool
     {
         if ($prevEvent === null) {
@@ -116,26 +101,13 @@ final class ChainVerifier
             && $event->prevAuthorityHash === $prevEvent->eventHash();
     }
 
-    /**
-     * `cert-revoke` WAJIB membawa `last_valid_issuer_sequence` — event
-     * issuer dgn sequence di atas cutoff itu ditolak MESKI timestamp
-     * dipalsu jadi tampak lama (backdated). Cutoff dicek terhadap
-     * SEQUENCE, bukan `issued_at`, supaya tak bisa dilewati cuma dgn
-     * memundurkan jam (15-threat-model.md).
-     */
+    /** Cutoff is checked against `last_valid_issuer_sequence`, not `issued_at`, so backdating cannot bypass it. */
     public static function verifyEventNotAfterRevokeCutoff(IssuerEvent $event, ?int $lastValidIssuerSequence): bool
     {
         return $lastValidIssuerSequence === null || $event->sequence <= $lastValidIssuerSequence;
     }
 
-    /**
-     * Cert dianggap sah menerbitkan $event pada $timestamp bila: valid
-     * pada rentang waktu itu, dan (untuk OperationalSignerCert) punya
-     * capability yang sesuai action. ResellerCert tidak mengenal capability
-     * generik — hak issue/renew/migrate/revoke MILIK-SENDIRI melekat pada
-     * keberadaan cert itu sendiri, tapi `license.revoke.any` (revoke
-     * lisensi issuer LAIN) TIDAK PERNAH sah untuk reseller.
-     */
+    /** Cert must be valid at $timestamp and (operational) hold the capability for the action; reseller never gets `license.revoke.any`. */
     public static function verifyIssuerAuthorizedForAction(
         OperationalSignerCert|ResellerCert $cert,
         string $action,
@@ -165,12 +137,7 @@ final class ChainVerifier
         return $requiredCapability !== null && $cert->hasCapability($requiredCapability);
     }
 
-    /**
-     * Cascade `all` HANYA sah lewat threshold root signature LANGSUNG pada
-     * AuthorityEvent-nya sendiri — TIDAK PERNAH lewat delegasi capability
-     * cert apa pun (05-design-invariants.md; Capability tak punya string
-     * untuk mode ini secara sengaja).
-     */
+    /** Cascade `all` is valid only via direct root threshold signature, never via cert capability. */
     public static function verifyCascadeAuthorization(
         CascadeRevoke $cascade,
         AuthorityEvent $authorityEvent,

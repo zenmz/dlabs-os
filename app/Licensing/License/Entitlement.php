@@ -2,10 +2,10 @@
 
 namespace App\Licensing\License;
 
-/** Hasil LicenseFold::fold() — status entitlement final untuk satu license_id. */
+/** Result of LicenseFold::fold(): final entitlement state for one license_id. */
 final readonly class Entitlement
 {
-    /** Pencabutan yang dikenali dari event publik saja — alasannya ada di payload privat yang belum tiba. */
+    /** Revocation seen from a public event only; its reason is in a private payload that has not arrived. */
     public const string REASON_REVOKED_FEED_ONLY = 'revoked-feed-only';
 
     public function __construct(
@@ -48,7 +48,7 @@ final readonly class Entitlement
         return $this->state === EntitlementState::Active;
     }
 
-    /** Device-binding: satu entitlement aktif -> tepat satu node_pubkey (05-design-invariants.md). */
+    /** Device binding: an active entitlement maps to exactly one node_pubkey. */
     public function isValidForNode(string $actualNodePubkey): bool
     {
         if (! $this->isActive()) {

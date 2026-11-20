@@ -4,10 +4,10 @@ namespace App\KeyVault\MachineId;
 
 use RuntimeException;
 
-/** `IOPlatformUUID` via `ioreg` — satu-satunya adapter yang bisa diverifikasi nyata di instalasi ini (macOS). */
+/** `IOPlatformUUID` via `ioreg`. */
 final class MacOsMachineId implements MachineIdAdapter
 {
-    /** @param  (callable(string): ?string)|null  $commandRunner  override utk test (default: shell_exec) */
+    /** @param  (callable(string): ?string)|null  $commandRunner  test override (default: shell_exec) */
     public function __construct(private $commandRunner = null)
     {
         $this->commandRunner ??= static fn (string $command): ?string => shell_exec($command);
@@ -23,11 +23,11 @@ final class MacOsMachineId implements MachineIdAdapter
         $output = ($this->commandRunner)('ioreg -rd1 -c IOPlatformExpertDevice');
 
         if ($output === null || $output === '') {
-            throw new RuntimeException('Gagal menjalankan `ioreg` untuk membaca IOPlatformUUID.');
+            throw new RuntimeException('Failed to run `ioreg` to read IOPlatformUUID.');
         }
 
         if (! preg_match('/"IOPlatformUUID"\s*=\s*"([^"]+)"/', $output, $matches)) {
-            throw new RuntimeException('IOPlatformUUID tidak ditemukan di output `ioreg`.');
+            throw new RuntimeException('IOPlatformUUID not found in `ioreg` output.');
         }
 
         return $matches[1];

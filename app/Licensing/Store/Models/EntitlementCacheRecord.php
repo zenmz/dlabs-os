@@ -4,7 +4,7 @@ namespace App\Licensing\Store\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
-/** Materialized view App\Licensing\License\LicenseFold::fold() — BUKAN source of truth, boleh di-rebuild kapan pun. */
+/** Materialized view of `LicenseFold::fold()`; not a source of truth, rebuildable. */
 class EntitlementCacheRecord extends Model
 {
     protected $table = 'license_entitlement_cache';

@@ -2,11 +2,7 @@
 
 namespace App\KeyVault;
 
-/**
- * Envelope key file di disk (45-key-protection.md) — private key TIDAK
- * PERNAH ada di sini plaintext, hanya `cipher.ciphertext` (AEAD). Format
- * disimpan sbg JSON via toJson()/fromJson().
- */
+/** On-disk key envelope, serialized as JSON; the private key appears only as AEAD `cipher.ciphertext`. */
 final readonly class KeyEnvelope
 {
     public const string ROLE_OPERATIONAL_ADMIN = 'operational-admin';
@@ -17,15 +13,10 @@ final readonly class KeyEnvelope
 
     public const string ROLE_ROOT_SHARE = 'root-share';
 
-    /** Buyer — menandatangani OrderRequest/PaymentReported (order protocol Fase 6B). BUKAN identitas P2P endpoint (lihat 35-order-protocol.md). */
+    /** Signs OrderRequest/PaymentReported; not the P2P endpoint identity. */
     public const string ROLE_BUYER = 'buyer';
 
-    /**
-     * Merchant marketplace — menandatangani `Listing` barang fisik
-     * (52-marketplace/00-listing-and-seller.md). BUKAN identitas P2P endpoint:
-     * private key iroh cuma hidup di daemon, jadi identitas penjual = key ini,
-     * dan klaim endpoint-nya terbukti operasional saat ada yang men-dial-nya.
-     */
+    /** Signs physical-goods `Listing`s; the iroh private key lives only in the daemon, so seller identity is this key. */
     public const string ROLE_MERCHANT = 'merchant';
 
     public function __construct(
@@ -37,7 +28,7 @@ final readonly class KeyEnvelope
         public CipherEnvelope $cipher,
     ) {}
 
-    /** Field yang mengikat integritas cipher via AAD — TANPA nonce/ciphertext itu sendiri. */
+    /** Fields bound into the cipher via AAD, excluding nonce/ciphertext. */
     public function aadPayload(): array
     {
         return [

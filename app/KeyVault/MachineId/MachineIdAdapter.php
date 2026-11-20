@@ -2,16 +2,12 @@
 
 namespace App\KeyVault\MachineId;
 
-/**
- * Sumber machine-id per OS (45-key-protection.md). Machine-id BUKAN secret,
- * DILARANG masuk ledger/gossip/cert — hanya faktor tambahan KDF envelope
- * lokal (beda total dari `node_pubkey` device-identity licensing).
- */
+/** Per-OS machine-id source; not a secret and must never enter ledger/gossip/certs, only the local envelope KDF. */
 interface MachineIdAdapter
 {
-    /** Namespace platform dipakai prefix normalisasi, mis. "darwin"/"windows"/"linux". */
+    /** Platform namespace used as normalization prefix, e.g. "darwin"/"windows"/"linux". */
     public function platformNamespace(): string;
 
-    /** Machine-id mentah (belum dinormalisasi) dari OS ini. */
+    /** Raw (unnormalized) machine-id from this OS. */
     public function current(): string;
 }

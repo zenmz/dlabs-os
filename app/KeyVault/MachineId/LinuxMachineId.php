@@ -4,10 +4,10 @@ namespace App\KeyVault\MachineId;
 
 use RuntimeException;
 
-/** Baca langsung `/etc/machine-id`. TIDAK bisa diverifikasi nyata di lingkungan macOS ini. */
+/** Reads `/etc/machine-id` directly. */
 final class LinuxMachineId implements MachineIdAdapter
 {
-    /** @param  (callable(string): ?string)|null  $fileReader  override utk test (default: file_get_contents kalau ada) */
+    /** @param  (callable(string): ?string)|null  $fileReader  test override (default: file_get_contents if present) */
     public function __construct(private string $path = '/etc/machine-id', private $fileReader = null)
     {
         $this->fileReader ??= static fn (string $path): ?string => is_file($path) ? file_get_contents($path) : null;
@@ -23,7 +23,7 @@ final class LinuxMachineId implements MachineIdAdapter
         $contents = ($this->fileReader)($this->path);
 
         if ($contents === null || trim($contents) === '') {
-            throw new RuntimeException("Gagal membaca machine-id dari {$this->path}.");
+            throw new RuntimeException("Failed to read machine-id from {$this->path}.");
         }
 
         return trim($contents);

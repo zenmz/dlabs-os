@@ -5,11 +5,7 @@ namespace App\Licensing\Cert;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Rotasi root policy: WAJIB dual-sign — threshold root LAMA dan threshold
- * root BARU (10-trust-chain.md). Verifikasi dual-threshold dilakukan
- * Verifier\ChainVerifier (perlu akses RootPolicy lama dan baru sekaligus).
- */
+/** Root rotation requires both the old and the new root threshold; verified in ChainVerifier. */
 final readonly class RootRotation extends SignedStruct
 {
     /**

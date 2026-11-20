@@ -2,20 +2,11 @@
 
 namespace App\Commerce;
 
-/**
- * Kunci penandatangan yang dipakai protokol order — kontrak MINIMAL supaya
- * `App\Commerce\Order\*` tak perlu tahu dari mana materi kuncinya berasal.
- *
- * Implementasi hari ini cuma satu (`App\KeyVault\UnlockedKey`,
- * envelope Argon2id + machine-bound), tapi interface ini bukan abstraksi spekulatif:
- * tanpa itu kernel commerce bergantung pada paket yang namanya harfiah "licensing
- * kit" — persis kebalikan dari pemisahan yang sedang dikerjakan, dan vertikal barang
- * fisik nanti mewarisi ketergantungan yang tak ada hubungannya dengan lisensi.
- */
+/** Signing key used by the order protocol, so `App\Commerce\Order\*` does not depend on where the key comes from. */
 interface SigningKey
 {
     public function sign(string $bytes): string;
 
-    /** Public key hex (ed25519) — identitas penandatangan di objek wire. */
+    /** Hex ed25519 public key identifying the signer in wire objects. */
     public function publicKey(): string;
 }

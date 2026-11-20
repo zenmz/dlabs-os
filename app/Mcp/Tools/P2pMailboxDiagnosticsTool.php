@@ -13,7 +13,7 @@ class P2pMailboxDiagnosticsTool extends Tool
 {
     protected string $name = 'p2p.mailbox_diagnostics';
 
-    protected string $description = 'Memeriksa diagnostik antrean pesan mailbox P2P store-and-forward (antrean outbox, inbox pending, kapasitas disk, distribusi per aplikasi, dan status kesehatan).';
+    protected string $description = 'Inspects diagnostics of the P2P store-and-forward mailbox queue (outbox queue, pending inbox, disk capacity, per-app distribution, and health status).';
 
     public function __construct(private P2pService $p2p) {}
 

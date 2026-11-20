@@ -6,18 +6,7 @@ use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 use InvalidArgumentException;
 
-/**
- * Forest per-authority (governance) — PARALEL ke License\IssuerEvent,
- * BUKAN chain global. `authority_id` = `signer_cert_id` (operational/
- * reseller-topup) ATAU `root:epoch{N}` (root council logis).
- * 22-license-replication-and-verification.md.
- *
- * Genesis: authority_sequence=1, prev_authority_hash=null. Root-authored
- * event (authority_id berpola `root:epoch{N}`) diverifikasi via
- * $rootSignatures (threshold M-of-N pada RootPolicy epoch N); event
- * signer_cert-authored diverifikasi via $signature tunggal terhadap
- * $authorityPubkey. TEPAT SATU dari keduanya wajib terisi.
- */
+/** Per-authority governance forest, parallel to IssuerEvent; exactly one of $rootSignatures (root:epoch{N}) or $signature + $authorityPubkey must be set. */
 final readonly class AuthorityEvent extends SignedStruct
 {
     public const string ACTION_CERT_ISSUE = 'cert-issue';
@@ -42,7 +31,7 @@ final readonly class AuthorityEvent extends SignedStruct
     ];
 
     /**
-     * @param  array<string, mixed>  $payload  payload spesifik action (mis. QuotaTopup::toArray())
+     * @param  array<string, mixed>  $payload  action-specific payload (e.g. QuotaTopup::toArray())
      * @param  array<int, array{key_id: string, signature: string}>|null  $rootSignatures
      */
     public function __construct(
@@ -60,15 +49,15 @@ final readonly class AuthorityEvent extends SignedStruct
         public int $schemaVersion = DomainSeparation::SCHEMA_VERSION,
     ) {
         if (! in_array($action, self::ACTIONS, true)) {
-            throw new InvalidArgumentException("AuthorityEvent action tak dikenal: {$action}");
+            throw new InvalidArgumentException("AuthorityEvent action unknown: {$action}");
         }
 
         if ($this->authoritySequence === 1 && $this->prevAuthorityHash !== null) {
-            throw new InvalidArgumentException('Event genesis (sequence=1) tidak boleh punya prev_authority_hash.');
+            throw new InvalidArgumentException('Genesis event (sequence=1) must not have prev_authority_hash.');
         }
 
         if ($this->isRootAuthored() === ($authorityPubkey !== null)) {
-            throw new InvalidArgumentException('Event root-authored wajib authority_pubkey=null (pakai rootSignatures); event signer-authored wajib authority_pubkey terisi.');
+            throw new InvalidArgumentException('Root-authored event requires authority_pubkey=null (use rootSignatures); signer-authored event requires authority_pubkey.');
         }
     }
 
@@ -92,7 +81,7 @@ final readonly class AuthorityEvent extends SignedStruct
         return $this->contentHash();
     }
 
-    /** @return array<string, mixed> field yang di-hash (TANPA signature/rootSignatures). */
+    /** @return array<string, mixed> hashed fields (WITHOUT signature/rootSignatures). */
     public function payload(): array
     {
         return [

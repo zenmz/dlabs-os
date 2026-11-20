@@ -27,12 +27,12 @@ class P2pTaskHandoverService
         $recipientId = $resolved['endpoint_id'] ?? $peerEndpointIdOrName;
 
         if (! preg_match('/^[0-9a-f]{64}$/', $recipientId)) {
-            throw new InvalidArgumentException("Kontak atau endpoint_id '{$peerEndpointIdOrName}' tidak valid.");
+            throw new InvalidArgumentException("Contact or endpoint_id '{$peerEndpointIdOrName}' is not valid.");
         }
 
         $self = $this->agent->selfEndpointId();
         if ($recipientId === $self) {
-            throw new InvalidArgumentException('Tidak dapat mendelegasikan tugas ke node sendiri.');
+            throw new InvalidArgumentException('Cannot delegate a task to this node itself.');
         }
 
         $handoverId = (string) Str::uuid();
@@ -91,14 +91,14 @@ class P2pTaskHandoverService
             ],
         ];
 
-        // Kirim berkas blob ke peer secara proaktif jika ada berkas lokal
+        // Proactively send the local blob to the peer
         foreach ($artifacts as $art) {
             $blobPath = $this->p2p->blobPath($art->hash);
             if (is_file($blobPath)) {
                 try {
                     $this->p2p->blobSend($recipientId, $blobPath, $art->name, $art->mime_type);
                 } catch (\Throwable) {
-                    // Best-effort proaktif; peer akan menarik via blobPull jika belum terkirim.
+                    // Best-effort; the peer pulls via blobPull otherwise.
                 }
             }
         }
@@ -126,7 +126,7 @@ class P2pTaskHandoverService
                 handoverId: $handoverId,
                 sender: $self,
                 receiver: $recipientId,
-                summary: "Tugas '{$task->title}' didelegasikan ke {$recipName} via P2P.",
+                summary: "Task '{$task->title}' delegated to {$recipName} via P2P.",
                 details: ['task_id' => $task->id, 'instructions' => $instructions]
             );
         }
@@ -146,7 +146,7 @@ class P2pTaskHandoverService
     ): array {
         $curStep = $workflow->currentStep();
         if (! $curStep) {
-            throw new InvalidArgumentException('Workflow tidak memiliki langkah aktif untuk didelegasikan.');
+            throw new InvalidArgumentException('Workflow has no active step to delegate.');
         }
 
         $resolved = $this->agent->resolveContact($peerEndpointIdOrName);
@@ -173,7 +173,7 @@ class P2pTaskHandoverService
 
         $delegation = $this->delegateTask($task->id, $recipientId, $instructions ?? $curStep['instructions'], $workflowMeta);
 
-        // Update step pada workflow dengan assignee
+        // Set the assignee on the workflow step
         $steps = $workflow->steps ?? [];
         if (isset($steps[$workflow->current_step_index])) {
             $steps[$workflow->current_step_index]['assignee_peer_id'] = $recipientId;
@@ -225,7 +225,7 @@ class P2pTaskHandoverService
                 handoverId: $handoverId,
                 sender: $self,
                 receiver: $recipientId,
-                summary: "Tugas '{$task->title}' didelegasikan ke {$recipName} via P2P.",
+                summary: "Task '{$task->title}' delegated to {$recipName} via P2P.",
                 details: ['task_id' => $task->id, 'instructions' => $instructions]
             );
         }

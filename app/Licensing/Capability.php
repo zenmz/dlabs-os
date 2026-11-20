@@ -2,15 +2,7 @@
 
 namespace App\Licensing;
 
-/**
- * Kosakata capability kanonik (10-trust-chain.md). Enum TERTUTUP — cert
- * apa pun WAJIB hanya membawa string dari sini, verifier menolak string
- * tak dikenal (fail-closed, lihat 15-threat-model.md).
- *
- * `reseller.revoke.cascade` mode `all` SENGAJA tidak dapat digunakan
- * lewat cert delegation — hanya sah lewat threshold root signature
- * langsung (lihat CascadeRevoke + ChainVerifier).
- */
+/** Closed capability vocabulary; verifiers reject unknown strings (fail-closed). `reseller.revoke.cascade` mode `all` is valid only via direct root threshold signature, never via cert delegation. */
 enum Capability: string
 {
     case LicenseIssue = 'license.issue';

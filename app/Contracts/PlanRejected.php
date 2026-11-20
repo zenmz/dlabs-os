@@ -5,11 +5,7 @@ namespace App\Contracts;
 use App\Support\ApiMessage;
 use InvalidArgumentException;
 
-/**
- * Penolakan permanen atas rencana di {@see ProjectTracker}: mengulang dengan masukan sama
- * tak akan berhasil. Pesannya sudah diterjemahkan; `key()`+`params()` mengikuti kontrak
- * {@see ApiMessage} supaya klien bisa menerjemahkan ulang.
- */
+/** Permanent rejection of a plan in {@see ProjectTracker}; the message is translated and `key()`+`params()` follow {@see ApiMessage}. */
 final class PlanRejected extends InvalidArgumentException
 {
     /** @param  array<string, scalar|null>  $params */

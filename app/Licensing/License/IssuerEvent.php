@@ -6,12 +6,7 @@ use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 use InvalidArgumentException;
 
-/**
- * Event PUBLIK, signed — satu simpul di LicenseChain forest per-issuer.
- * `sequence`/`prev_event_hash`/`issue_counter` mengikuti aturan wajib di
- * 20-license-chain.md: event pertama sequence=1 & prev_event_hash=null;
- * issue_counter naik HANYA saat action=issue.
- */
+/** Public signed node of the per-issuer license forest; first event has sequence=1 and prev_event_hash=null, issue_counter rises only on issue. */
 final readonly class IssuerEvent extends SignedStruct
 {
     public const string ACTION_ISSUE = 'issue';
@@ -22,7 +17,7 @@ final readonly class IssuerEvent extends SignedStruct
 
     public const string ACTION_REVOKE = 'revoke';
 
-    /** @param string[] $authorizationRefs hash ResellerCert/QuotaTopup/dsb yang mengesahkan aksi ini */
+    /** @param string[] $authorizationRefs hashes of the ResellerCert/QuotaTopup etc. authorizing this action */
     public function __construct(
         public string $networkId,
         public string $eventId,
@@ -40,15 +35,15 @@ final readonly class IssuerEvent extends SignedStruct
         public int $schemaVersion = DomainSeparation::SCHEMA_VERSION,
     ) {
         if (! in_array($action, [self::ACTION_ISSUE, self::ACTION_RENEW, self::ACTION_MIGRATE, self::ACTION_REVOKE], true)) {
-            throw new InvalidArgumentException("IssuerEvent action tak dikenal: {$action}");
+            throw new InvalidArgumentException("IssuerEvent action unknown: {$action}");
         }
 
         if ($sequence === 1 && $prevEventHash !== null) {
-            throw new InvalidArgumentException('Event genesis (sequence=1) tidak boleh punya prev_event_hash.');
+            throw new InvalidArgumentException('Genesis event (sequence=1) must not have prev_event_hash.');
         }
 
         if ($sequence < 1) {
-            throw new InvalidArgumentException('sequence wajib >= 1.');
+            throw new InvalidArgumentException('sequence must be >= 1.');
         }
     }
 
@@ -72,7 +67,7 @@ final readonly class IssuerEvent extends SignedStruct
         );
     }
 
-    /** @return array<string, mixed> field yang di-hash/ditandatangani (TANPA signature). */
+    /** @return array<string, mixed> hashed/signed fields (WITHOUT signature). */
     public function payload(): array
     {
         return [

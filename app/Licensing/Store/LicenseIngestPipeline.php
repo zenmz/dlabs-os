@@ -13,18 +13,8 @@ use App\Licensing\Verifier\ChainVerifier;
 use App\Licensing\Verifier\QuotaVerifier;
 
 /**
- * Ingest LicenseChain forest (IssuerEvent) — 8 langkah verifikasi
- * (10-trust-chain.md §"Verifikasi reverse chain", disesuaikan storage):
- *   1-2. parse/canonical (sudah dijamin tipe IssuerEvent) + cek network/schema
- *   3.   resolve issuer cert (quarantine kalau belum ada)
- *   4.   verify signature event vs issuer_pubkey
- *   5.   verify cert authorized utk action ini (capability/revoked/validity)
- *   6.   resolve parent, cek sequence/prev/counter continuity
- *   7.   resolve authorization refs & quota (kalau action=issue & cert reseller)
- *   8.   persist valid/quarantined
- * Fork detection TIDAK mengubah status di sini — event ttp status=valid,
- * dilaporkan on-demand lewat LicenseStore/ForkDetector (kontrak sama feed()
- * kernel: kernel/plugin tak pernah pilih cabang, cuma catat evidence).
+ * Ingests the LicenseChain forest (IssuerEvent): network/schema check, cert resolve (quarantine if missing),
+ * signature, authorization, chain continuity, quota, persist. Fork detection never changes status here.
  */
 final class LicenseIngestPipeline
 {
@@ -33,10 +23,10 @@ final class LicenseIngestPipeline
     public function ingest(IssuerEvent $event): IngestResult
     {
         if ($event->networkId !== DomainSeparation::NETWORK_ID) {
-            return IngestResult::invalid('network_id tidak dikenal');
+            return IngestResult::invalid('Unknown network_id');
         }
         if ($event->schemaVersion !== DomainSeparation::SCHEMA_VERSION) {
-            return IngestResult::invalid('schema_version tidak dikenal');
+            return IngestResult::invalid('Unknown schema_version');
         }
 
         $eventHash = $event->eventHash();
@@ -51,19 +41,19 @@ final class LicenseIngestPipeline
         }
 
         if ($this->certResolver->holderPubkey($cert) !== $event->issuerPubkey) {
-            return IngestResult::invalid('issuer_pubkey event tidak cocok holder_pubkey cert.');
+            return IngestResult::invalid('Event issuer_pubkey does not match the cert holder_pubkey.');
         }
 
         if (! ChainVerifier::verifyIssuerEventSignature($event, $event->issuerPubkey)) {
-            return IngestResult::invalid('Signature IssuerEvent tidak valid.');
+            return IngestResult::invalid('Invalid IssuerEvent signature.');
         }
 
         if ($this->certResolver->isRevoked($event->issuerCertId)) {
-            return IngestResult::invalid("Cert {$event->issuerCertId} sudah revoked — tak boleh terbitkan event baru.");
+            return IngestResult::invalid("Cert {$event->issuerCertId} is revoked and cannot issue new events.");
         }
 
         if (! ChainVerifier::verifyIssuerAuthorizedForAction($cert, $event->action, $event->issuedAt)) {
-            return IngestResult::invalid('Cert tidak berwenang utk action/waktu ini (capability/validity window).');
+            return IngestResult::invalid('Cert is not authorized for this action/time (capability/validity window).');
         }
 
         $prevRow = null;
@@ -81,7 +71,7 @@ final class LicenseIngestPipeline
 
         $prevEvent = $prevRow?->toIssuerEvent();
         if (! ChainVerifier::verifyIssuerChainContinuity($event, $prevEvent)) {
-            return IngestResult::invalid('Kontinuitas chain issuer tidak valid (sequence/prev_hash/issue_counter).');
+            return IngestResult::invalid('Invalid issuer chain continuity (sequence/prev_hash/issue_counter).');
         }
 
         if ($event->action === IssuerEvent::ACTION_ISSUE && $cert instanceof ResellerCert) {
@@ -116,7 +106,7 @@ final class LicenseIngestPipeline
         $effectiveQuota = QuotaVerifier::effectiveQuota($cert, $topups);
 
         if (! QuotaVerifier::isIssueCounterTransitionValid($previousIssueCounter, $event, $effectiveQuota)) {
-            return IngestResult::invalid('issue_counter melebihi kuota efektif atau transisi tidak valid.');
+            return IngestResult::invalid('issue_counter exceeds the effective quota or the transition is invalid.');
         }
 
         return null;

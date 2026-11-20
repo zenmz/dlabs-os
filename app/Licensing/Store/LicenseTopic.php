@@ -4,12 +4,12 @@ namespace App\Licensing\Store;
 
 use App\Licensing\Canonical;
 
-/** Topic well-known LicenseChain forest (22-license-replication-and-verification.md). */
+/** Well-known topic of the LicenseChain forest. */
 final class LicenseTopic
 {
     public const string APP = 'dmarket-license';
 
-    /** Dipakai penerbit (DMarketIssuance) & penerima (DMarket) — penerima ada di setiap node, jadi rumahnya core. */
+    /** Used by issuer (DMarketIssuance) and receiver (DMarket); the receiver is on every node, hence it lives in core. */
     public const string MSG_BUNDLE = 'license-bundle';
 
     public static function feedId(string $networkId): string

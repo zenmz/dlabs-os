@@ -41,7 +41,7 @@ class HandleAgentTaskHandover
             return;
         }
 
-        // Idempotensi at-least-once: kirim ulang ACK bila handover sudah tersimpan sebelumnya.
+        // at-least-once delivery: re-ACK a handover that is already stored
         $existing = WorkspaceTask::where('metadata->p2p_provenance->handover_id', $handoverId)->first();
         if ($existing) {
             $this->sendAck($sender, $handoverId, $existing->id);
@@ -103,7 +103,7 @@ class HandleAgentTaskHandover
                 handoverId: $handoverId,
                 sender: $sender,
                 receiver: 'local',
-                summary: "Tugas '{$task->title}' diterima dari {$agentName} via P2P.",
+                summary: "Task '{$task->title}' received from {$agentName} via P2P.",
                 details: ['task_id' => $task->id, 'sender_role' => $agentRole]
             );
         }
@@ -126,7 +126,6 @@ class HandleAgentTaskHandover
                 continue;
             }
 
-            // Jika blob belum ada di node lokal, tarik dari peer pengirim
             if (! $this->p2p->blobHas($hash)) {
                 try {
                     $pulled = $this->p2p->blobPull($sender, $hash);
@@ -138,10 +137,9 @@ class HandleAgentTaskHandover
                 }
             }
 
-            // Sematkan blob agar tahan dari auto-pruning kernel
+            // pin so the kernel does not auto-prune it
             $this->p2p->blobPin($hash, true);
 
-            // Catat di database lokal jika belum ada
             WorkspaceWorkflowArtifact::firstOrCreate(
                 ['uuid' => $art['uuid'] ?? (string) Str::uuid()],
                 [
@@ -168,7 +166,7 @@ class HandleAgentTaskHandover
                 'received_at' => now()->toISOString(),
             ]);
         } catch (Throwable) {
-            // Pengirim mungkin telah offline; non-fatal.
+            // sender may be offline; non-fatal
         }
     }
 }

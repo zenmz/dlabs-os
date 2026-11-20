@@ -9,25 +9,19 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
-/**
- * AKSI-RINGAN (sync). Ubah ukuran (colSpan/rowSpan) satu widget desktop overlay
- * (ai-chat, greeting) — setara resize lewat handle di WidgetHost.svelte. Kartu
- * rail metrics tidak punya handle resize di UI, tapi tool ini tidak membatasi
- * itu (backend tak tahu manifest, konsisten dgn widget.set_position). Efeknya
- * baru terlihat di browser setelah reload/fetch berikutnya.
- */
+/** Light sync action: resizes an overlay widget; the backend does not know the manifest, consistent with widget.set_position. */
 class WidgetSetSizeTool extends Tool
 {
     protected string $name = 'widget.set_size';
 
-    protected string $description = 'Ubah ukuran (colSpan/rowSpan) widget desktop overlay (ai-chat, greeting) — setara resize lewat handle di UI. key format "slug:id" (mis. "ai-chat:panel") — pakai get_desktop_context untuk lihat key & posisi yang ada (posisi col/row tidak berubah, cuma ukurannya). Grid 24 kolom x 14 baris. Efek baru terlihat setelah tab browser di-reload.';
+    protected string $description = 'Resizes (colSpan/rowSpan) an overlay desktop widget (ai-chat, greeting), equivalent to resizing via the UI handle. key format "slug:id" (e.g. "ai-chat:panel"); use get_desktop_context to see existing keys and positions (col/row stay unchanged, only the size). Grid is 24 columns x 14 rows. The effect shows after the browser tab reloads.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'key' => $schema->string()->description('Identitas surface widget, format "slug:id".'),
-            'colSpan' => $schema->integer()->description('Lebar dalam sel grid, 1-24.'),
-            'rowSpan' => $schema->integer()->description('Tinggi dalam sel grid, 1-14.'),
+            'key' => $schema->string()->description('Widget surface identity, format "slug:id".'),
+            'colSpan' => $schema->integer()->description('Width in grid cells, 1-24.'),
+            'rowSpan' => $schema->integer()->description('Height in grid cells, 1-14.'),
         ];
     }
 
@@ -38,19 +32,17 @@ class WidgetSetSizeTool extends Tool
         $rowSpan = (int) $request->get('rowSpan');
 
         if ($key === '') {
-            return Response::error('Isi key widget, format "slug:id" (lihat get_desktop_context).');
+            return Response::error('Provide the widget key, format "slug:id" (see get_desktop_context).');
         }
 
         if ($colSpan < 1 || $colSpan > 24 || $rowSpan < 1 || $rowSpan > 14) {
-            return Response::error('colSpan/rowSpan di luar batas grid (colSpan 1-24, rowSpan 1-14).');
+            return Response::error('colSpan/rowSpan outside the grid bounds (colSpan 1-24, rowSpan 1-14).');
         }
 
         $setting = Setting::where('key', WidgetLayout::SETTING_KEY)->first();
         $layout = ($setting && is_array($setting->value)) ? $setting->value : [];
 
-        // col/row boleh belum ada (widget yang belum pernah di-drag) — frontend
-        // (layoutFor di widgetLayoutStore.js) jatuh ke posisi default per-field
-        // kalau tidak ditemukan, jadi entry parsial di sini aman.
+        // col/row may be absent; the frontend falls back to per-field defaults.
         $layout[$key] = array_merge($layout[$key] ?? [], ['colSpan' => $colSpan, 'rowSpan' => $rowSpan]);
 
         Setting::updateOrCreate(['key' => WidgetLayout::SETTING_KEY], ['value' => $layout]);

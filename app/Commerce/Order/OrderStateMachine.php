@@ -4,21 +4,9 @@ namespace App\Commerce\Order;
 
 use RuntimeException;
 
-/**
- * Validator transisi status order, murni tanpa I/O (35-order-protocol.md
- * §"Order state machine"). `Approved` idempoten ditegakkan di service pemanggil
- * (bukan di sini) — di sini `Approved→Approved` memang TIDAK legal transisi baru,
- * pemanggil wajib cek status existing dulu.
- *
- * Peta transisi dipilih per
- * `OrderVertical`: bagian bersama berhenti di `payment_reported`, dan hanya
- * vertikal lisensi yang punya jalan ke `approved`/`delivered`. Itulah yang
- * membuat "order barang fisik tak bisa memicu penerbitan lisensi" jadi properti
- * struktural — bukan janji yang dijaga kedisiplinan pemanggil.
- */
+/** Pure order status transition validator; the transition map is chosen per `OrderVertical`. */
 final class OrderStateMachine
 {
-    /** Dipakai SEMUA vertikal — negosiasi sampai pembayaran dilaporkan. */
     private const array SHARED = [
         'submitted' => ['accepted', 'rejected', 'cancelled'],
         'accepted' => ['payment_reported', 'expired'],
@@ -26,17 +14,12 @@ final class OrderStateMachine
         'payment_problem' => ['payment_reported'],
     ];
 
-    /** Tambahan khas vertikal — ujung transaksi. */
     private const array TERMINAL = [
         'license' => [
             'payment_reported' => ['approved'],
             'approved' => ['delivered'],
         ],
-        // Marketplace (M3): ujungnya bukan entitlement melainkan bukti serah-terima.
-        // `disputed` sengaja BUNTU — sistem tak pernah "memenangkan" siapa pun, dan
-        // sengketa yang tak disepakati memang tetap terbuka sebagai sinyal reputasi
-        // (52-marketplace/10-fulfillment-and-disputes.md §4). `received → disputed`
-        // ada karena barang bisa sampai tapi tak sesuai.
+        // `disputed` is deliberately a dead end: the system never picks a winner.
         'marketplace' => [
             'payment_reported' => ['shipped'],
             'shipped' => ['received', 'disputed'],
@@ -60,7 +43,7 @@ final class OrderStateMachine
     {
         if (! $this->allows($from, $to)) {
             throw new RuntimeException(
-                "Transisi order tak legal utk vertikal {$this->vertical->value}: {$from->value} -> {$to->value}."
+                "Illegal order transition for vertical {$this->vertical->value}: {$from->value} -> {$to->value}."
             );
         }
     }

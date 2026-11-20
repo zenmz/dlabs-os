@@ -2,11 +2,7 @@
 
 namespace App\Licensing\Governance;
 
-/**
- * Payload top-up kuota reseller — dibawa DI DALAM AuthorityEvent
- * (action=quota-topup), bukan objek signed berdiri sendiri.
- * Immutable & idempoten berdasarkan topup_id (25-reseller-delegation.md).
- */
+/** Reseller quota top-up payload carried in an AuthorityEvent; immutable and idempotent by topup_id. */
 final readonly class QuotaTopup
 {
     public const string REASON_PREPAID_CREDIT = 'prepaid-credit';

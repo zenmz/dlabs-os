@@ -4,12 +4,7 @@ namespace App\KeyVault;
 
 use App\KeyVault\Support\AtomicFile;
 
-/**
- * Backoff lokal 5 kegagalan berturut → exponential delay
- * (45-key-protection.md). State file kecil per role, atomic write. `$now`
- * SELALU parameter eksplisit (bukan `time()` internal) supaya deterministik
- * ditest tanpa `sleep()` — pola sama LicenseFold di Fase 0.
- */
+/** Exponential backoff after 5 consecutive failures; `$now` is always passed in so tests need no sleep(). */
 final class FailedAttemptTracker
 {
     private const int BACKOFF_THRESHOLD = 5;

@@ -5,19 +5,11 @@ namespace App\Licensing\Verifier;
 use App\Licensing\Governance\AuthorityEvent;
 use App\Licensing\License\IssuerEvent;
 
-/**
- * Deteksi fork MURNI (fungsi pure, tanpa I/O) — TIDAK PERNAH memilih
- * cabang canonical, hanya melaporkan bukti equivocation. Sama seperti
- * kontrak pipa `feed()` kernel: kernel juga tak memilih, plugin
- * quarantine (22-license-replication-and-verification.md).
- *
- * Definisi fork: `same issuer_pubkey + same sequence + different
- * event_hash`, ATAU dua child berbeda menunjuk `prev_event_hash` yang sama.
- */
+/** Pure fork detection: reports equivocation evidence, never picks a canonical branch. Fork = same issuer_pubkey + sequence with different event_hash, or two children of one prev_event_hash. */
 final class ForkDetector
 {
     /**
-     * @param  IssuerEvent[]  $events  semua event dari SATU issuer_pubkey
+     * @param  IssuerEvent[]  $events  all events from ONE issuer_pubkey
      * @return array<int, array{type: string, key: int|string, event_hashes: string[]}>
      */
     public static function detectIssuerForks(array $events): array
@@ -31,7 +23,7 @@ final class ForkDetector
     }
 
     /**
-     * @param  AuthorityEvent[]  $events  semua event dari SATU authority_id
+     * @param  AuthorityEvent[]  $events  all events from ONE authority_id
      * @return array<int, array{type: string, key: int|string, event_hashes: string[]}>
      */
     public static function detectAuthorityForks(array $events): array

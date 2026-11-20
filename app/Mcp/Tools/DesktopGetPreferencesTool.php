@@ -7,15 +7,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
-/**
- * READ. Preferensi tampilan desktop tersimpan (background & tema) — dimiliki CORE
- * (bukan plugin/widget), sama seperti Desktop.svelte sendiri adalah kernel.
- */
+/** READ. Saved desktop display preferences (background & theme), owned by core. */
 class DesktopGetPreferencesTool extends Tool
 {
     protected string $name = 'desktop.get_preferences';
 
-    protected string $description = 'Preferensi tampilan desktop tersimpan: background (foto + kredit fotografer, null = default gradient) dan tema (light/dark/auto). Pakai saat user tanya "tema/background sekarang apa".';
+    protected string $description = 'Saved desktop display preferences: background (photo + photographer credit, null = default gradient) and theme (light/dark/auto). Use when the user asks what the current theme/background is.';
 
     public function handle(Request $request): Response
     {

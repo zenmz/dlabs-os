@@ -124,7 +124,7 @@ class HotKeyVaultTest extends TestCase
         }
 
         $this->expectException(\RuntimeException::class);
-        $this->expectExceptionMessageMatches('/Terlalu banyak percobaan gagal/');
+        $this->expectExceptionMessageMatches('/Too many failed attempts/');
         $vault->unlock('correct passphrase long enough here', 1006);
     }
 

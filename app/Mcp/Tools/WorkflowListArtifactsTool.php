@@ -13,12 +13,12 @@ class WorkflowListArtifactsTool extends Tool
 {
     protected string $name = 'workflow.list_artifacts';
 
-    protected string $description = 'Melihat daftar seluruh berkas artefak yang telah dilampirkan pada suatu alur kerja multi-agen.';
+    protected string $description = 'Lists all artifact files attached to a multi-agent workflow.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'workflow_uuid' => $schema->string()->description('UUID alur kerja yang ingin diperiksa artefaknya (wajib)'),
+            'workflow_uuid' => $schema->string()->description('UUID of the workflow whose artifacts to list (required)'),
         ];
     }
 
@@ -26,12 +26,12 @@ class WorkflowListArtifactsTool extends Tool
     {
         $uuid = trim((string) $request->get('workflow_uuid'));
         if ($uuid === '') {
-            return Response::error('Field "workflow_uuid" wajib diisi.');
+            return Response::error('Field "workflow_uuid" is required.');
         }
 
         $workflow = WorkspaceWorkflow::where('uuid', $uuid)->first();
         if (! $workflow) {
-            return Response::error("Alur kerja dengan UUID '{$uuid}' tidak ditemukan.");
+            return Response::error("Workflow with UUID '{$uuid}' not found.");
         }
 
         $artifacts = $workflow->artifacts()->latest()->get()->map(function (WorkspaceWorkflowArtifact $art) {

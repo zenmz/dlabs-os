@@ -14,7 +14,7 @@ class P2pConnectPairingTool extends Tool
 {
     protected string $name = 'p2p.connect_via_pairing_code';
 
-    protected string $description = 'Menghubungkan node ini ke host pairing P2P lain menggunakan PIN 6-digit atau token sesi untuk meminta pertukaran kepercayaan mutual.';
+    protected string $description = 'Connects this node to another P2P pairing host using a 6-digit PIN or session token to request a mutual trust exchange.';
 
     public function __construct(
         private P2pPairingService $pairingService,
@@ -25,10 +25,10 @@ class P2pConnectPairingTool extends Tool
     {
         return [
             'pin_or_token' => $schema->string()
-                ->description('PIN 6-digit numerik atau token UUID sesi pairing yang diperoleh dari host.')
+                ->description('Numeric 6-digit PIN or pairing session UUID token obtained from the host.')
                 ->required(),
             'device_name' => $schema->string()
-                ->description('Nama perangkat atau identitas agent pengirim (contoh: "Worker Node 02").'),
+                ->description('Device name or sending agent identity (e.g. "Worker Node 02").'),
         ];
     }
 
@@ -36,7 +36,7 @@ class P2pConnectPairingTool extends Tool
     {
         $pinOrToken = trim((string) $request->get('pin_or_token'));
         if ($pinOrToken === '') {
-            return Response::error('Parameter "pin_or_token" wajib diisi.');
+            return Response::error('Parameter "pin_or_token" is required.');
         }
 
         $deviceName = (string) ($request->get('device_name') ?? 'Autonomous Agent Node');
@@ -46,7 +46,7 @@ class P2pConnectPairingTool extends Tool
             try {
                 $endpointId = $this->p2p->endpointId();
             } catch (Throwable) {
-                return Response::error('Daemon P2P lokal belum aktif atau tidak dapat dijangkau.');
+                return Response::error('The local P2P daemon is not running or cannot be reached.');
             }
 
             $caPubkey = null;
@@ -66,10 +66,10 @@ class P2pConnectPairingTool extends Tool
                 'status' => $session['status'],
                 'token' => $session['token'],
                 'host' => $session['host'],
-                'message' => 'Permintaan pairing berhasil dikirim ke host. Menunggu konfirmasi persetujuan dari host.',
+                'message' => 'Pairing request sent to the host. Waiting for the host to approve.',
             ]);
         } catch (Throwable $e) {
-            return Response::error('Gagal menghubungkan pairing: '.$e->getMessage());
+            return Response::error('Failed to connect pairing: '.$e->getMessage());
         }
     }
 }

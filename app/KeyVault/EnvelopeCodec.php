@@ -5,17 +5,14 @@ namespace App\KeyVault;
 use App\Licensing\Canonical;
 
 /**
- * Derivasi wrapping key (Argon2id) + AEAD encrypt/decrypt (XChaCha20-
- * Poly1305) — implementasi persis formula 45-key-protection.md:
+ * Argon2id wrapping-key derivation + XChaCha20-Poly1305 AEAD:
  *
  *   password_input = UTF8(passphrase) || 0x00 || UTF8(platform_namespace) || 0x00 || UTF8(machine_id)
  *   wrapping_key   = Argon2id(password_input, salt, params, 32 bytes)
  *   AAD            = canonical(format_version, key_role, network_id, public_key, kdf)
  *   ciphertext     = XChaCha20Poly1305(wrapping_key).encrypt(nonce, private_key, AAD)
  *
- * Private key disimpan sebagai 32-byte ED25519 SEED mentah (konsisten dgn
- * App\Licensing\Canonical::keypairFromSeed() dari Fase 0) — BUKAN 64-byte
- * libsodium secretkey — supaya kompatibel `iroh::SecretKey`.
+ * The private key is stored as a raw 32-byte ed25519 seed (not the 64-byte libsodium secretkey) to stay compatible with `iroh::SecretKey`.
  */
 final class EnvelopeCodec
 {
@@ -53,7 +50,7 @@ final class EnvelopeCodec
         );
     }
 
-    /** @return string seed ed25519 32-byte mentah (hex) */
+    /** @return string raw 32-byte ed25519 seed (hex) */
     public static function open(
         KeyEnvelope $envelope,
         string $passphrase,
@@ -69,14 +66,14 @@ final class EnvelopeCodec
         sodium_memzero($wrappingKey);
 
         if ($plaintext === false) {
-            throw new EnvelopeDecryptionException('Gagal membuka envelope — passphrase/machine-id salah atau file corrupt.');
+            throw new EnvelopeDecryptionException('Failed to open envelope: wrong passphrase/machine-id or corrupt file.');
         }
 
         $seedHex = Canonical::hexEncode($plaintext);
         $derivedPublicHex = Canonical::keypairFromSeed($seedHex)['public_hex'];
 
         if (! hash_equals($envelope->publicKeyHex, $derivedPublicHex)) {
-            throw new EnvelopeDecryptionException('Public key hasil decrypt tidak cocok dengan envelope — file corrupt/tamper.');
+            throw new EnvelopeDecryptionException('Decrypted public key does not match the envelope: corrupt or tampered file.');
         }
 
         return $seedHex;

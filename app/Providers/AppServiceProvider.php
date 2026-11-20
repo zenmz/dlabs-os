@@ -58,47 +58,37 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        // Registry tool MCP lintas plugin/widget — di-bind DULU supaya provider plugin/widget
-        // bisa mendaftarkan tool-nya di boot() (lihat DlabsServer + McpToolRegistry).
+        // Bound first so plugin/widget providers can register their MCP tools in boot().
         $this->app->singleton(McpToolRegistry::class);
         $this->app->singleton(PinnedBlobRegistry::class);
         $this->app->singleton(CodeRootRegistry::class);
         $this->app->singleton(WorkspaceActivityLogger::class);
         $this->app->singleton(DaemonHealthService::class);
 
-        // Node tanpa App Store tak menyimpan payload privat apa pun; paket itu
-        // yang menimpanya dengan vault sungguhan.
+        // Default no-op vault; the App Store package overrides it.
         $this->app->bind(PayloadVault::class, NoPayloadVault::class);
 
-        // Service-manager daemon dipilih sekali per OS tempat DLabsOS berjalan —
-        // DaemonManager sendiri tak lagi tahu bentuk launchd/systemd/Task Scheduler.
+        // Daemon service manager is chosen once per OS.
         $this->app->singleton(ServiceManager::class, fn () => match (PHP_OS_FAMILY) {
             'Windows' => new WindowsServiceManager,
             'Linux' => new SystemdServiceManager,
             default => new LaunchdServiceManager,
         });
 
-        // Default: Project tak berdomain. Plugin web-env (DWebEnv) menimpanya di
-        // boot() dengan resolver asli. Di-bind sebelum plugin di-register di bawah.
+        // Default resolver (no domain); DWebEnv overrides it in boot().
         $this->app->bind(ProjectDomainResolver::class, NullProjectDomainResolver::class);
 
-        // Katalog permukaan terpasang dibaca lewat kontrak, bukan langsung dari
-        // PluginManager: mesin lisensi (GateReadiness) butuh angkanya untuk
-        // menghitung dampak pengarmiran gerbang core, tapi app/Licensing wajib
-        // tetap 0-dependency ke App\Plugins\* (dijaga LicenseLifecycleTest).
+        // Read through a contract so app/Licensing stays free of App\Plugins\* (GateReadiness needs the counts).
         $this->app->bind(InstalledSurfaces::class, ManifestInstalledSurfaces::class);
 
-        // RootPolicy DB-backed (Setting key `licensing_root_policy`), fallback ke
-        // config/licensing.php (root_keys kosong default = fail-closed) selama
-        // belum ada row Setting — lihat App\Licensing\Store\RootPolicyStore.
+        // DB-backed RootPolicy (Setting `licensing_root_policy`); falls back to config/licensing.php (empty root_keys = fail-closed).
         $this->app->singleton(RootPolicyResolver::class, fn () => new RootPolicyStore);
 
         foreach ((new PluginManager)->serviceProviderClasses() as $class) {
             $this->app->register($class);
         }
 
-        // Backend paket widget (opsional per-widget, mis. AiChat) — di-scan terpisah
-        // dari widgets/*, tak bercampur dengan plugin dock di plugins/*.
+        // Optional per-widget backends, scanned separately from plugins/*.
         foreach ((new WidgetManager)->serviceProviderClasses() as $class) {
             $this->app->register($class);
         }
@@ -109,11 +99,7 @@ class AppServiceProvider extends ServiceProvider
         View::share('_sidebarServices', []);
         View::share('_sidebarPhpVersions', []);
 
-        // Tool MCP milik CORE langsung (bukan plugin/widget) — preferensi desktop
-        // (background/tema) adalah kernel, bukan kapabilitas paket mana pun. Aksi
-        // tulis layout grid widget (rail/overlay) juga lintas-widget, jadi di sini
-        // juga — sisi BACA-nya (get_layout) sudah digabung ke get_desktop_context
-        // (widget AiChat) supaya tak ada dua tool "keadaan desktop" yang tumpang tindih.
+        // Core-owned MCP tools: desktop preferences and widget grid layout writes are kernel concerns.
         $this->app->make(McpToolRegistry::class)->register([
             DesktopGetPreferencesTool::class,
             DesktopListPackagesTool::class,
@@ -142,15 +128,11 @@ class AppServiceProvider extends ServiceProvider
             SystemRestartDaemonTool::class,
         ]);
 
-        // Jalur AI↔AI (lihat AskPeerAgentTool widget AiChat) — sisi PENANYA: tangkap
-        // agent_reply masuk (via `p2p:listen`) & taruh di Cache. Core-safe (cuma
-        // depend ke P2pAgentService, bukan widget), makanya di sini bukan di
-        // AiChatServiceProvider (yang punya sisi PENJAWAB, HandleAgentQuery).
+        // Asker side of AI-to-AI: captures incoming agent_reply into Cache; here (not AiChatServiceProvider) since it only depends on P2pAgentService.
         Event::listen(P2pInboundEvent::class, CaptureAgentReply::class);
         Event::listen(P2pInboundEvent::class, LicenseFeedIngestListener::class);
 
-        // Spine keandalan DChat 1:1 (WS-A) — fold pesan mailbox ke doc CRDT walau tak ada
-        // tab browser terbuka, supaya pesan SAMPAI+tersimpan meski app penerima tertutup.
+        // Folds DChat mailbox messages into the CRDT doc even with no browser tab open.
         Event::listen(P2pInboundEvent::class, MailboxMessageFoldListener::class);
     }
 }

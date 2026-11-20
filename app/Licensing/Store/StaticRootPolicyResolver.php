@@ -4,7 +4,7 @@ namespace App\Licensing\Store;
 
 use App\Licensing\Cert\RootPolicy;
 
-/** Implementasi sederhana: array tetap epoch->RootPolicy (config atau fixture test). */
+/** Fixed epoch->RootPolicy array (config or test fixture). */
 final readonly class StaticRootPolicyResolver implements RootPolicyResolver
 {
     /** @param array<int, RootPolicy> $policiesByEpoch */

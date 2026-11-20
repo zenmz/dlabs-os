@@ -13,7 +13,7 @@ class SystemHealthCheckTool extends Tool
 {
     protected string $name = 'system.health_check';
 
-    protected string $description = 'Memeriksa kesehatan operasional seluruh background daemon di bawah pengawasan drunnerd, mendeteksi unit yang gagal/mati, dan melaporkan utilisasi sumber daya host (RAM & Disk).';
+    protected string $description = 'Checks the operational health of all background daemons supervised by drunnerd, detects failed/dead units, and reports host resource utilization (RAM & disk).';
 
     public function __construct(private DaemonHealthService $healthService) {}
 
@@ -22,7 +22,7 @@ class SystemHealthCheckTool extends Tool
         return [
             'filter' => $schema->string()
                 ->enum(['all', 'running', 'failed'])
-                ->description("Penyaring daftar daemon yang dikembalikan ('all', 'running', 'failed'). Bawaan: 'all'.")
+                ->description("Filter for the returned daemon list ('all', 'running', 'failed'). Default: 'all'.")
                 ->default('all'),
         ];
     }
@@ -41,7 +41,7 @@ class SystemHealthCheckTool extends Tool
 
             return Response::json($status);
         } catch (Throwable $e) {
-            return Response::error('Gagal memeriksa kesehatan sistem: '.$e->getMessage());
+            return Response::error('Failed to check system health: '.$e->getMessage());
         }
     }
 }

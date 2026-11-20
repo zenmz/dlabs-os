@@ -2,14 +2,7 @@
 
 namespace App\Commerce\Order;
 
-/**
- * Alamat balasan buyer, embedded field di `OrderRequest` (bukan struct
- * signed berdiri sendiri). Integritasnya sudah tercakup `OrderRequest::signature`
- * (menandatangani SELURUH payload termasuk field ini) — TIDAK punya
- * signature_by_endpoint_key sendiri seperti draft awal 35-order-protocol.md
- * (redundan, dan tak ada jalur PHP memperoleh signature dari private key
- * endpoint P2P — lihat catatan koreksi di dokumen itu).
- */
+/** Embedded in `OrderRequest`; integrity is covered by `OrderRequest::signature`, so it has no signature of its own. */
 final readonly class BuyerReplyAddress
 {
     public function __construct(

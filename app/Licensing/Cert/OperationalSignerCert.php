@@ -7,16 +7,11 @@ use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 use InvalidArgumentException;
 
-/**
- * Sertifikat operational signer (hangat, machine-bound) — melakukan
- * penjualan harian sehari-hari atas nama root. `quota: null` berarti
- * unlimited, HANYA sah untuk operational admin (bukan reseller).
- * 10-trust-chain.md.
- */
+/** Operational signer cert; `quota: null` means unlimited and is valid only for operational admins. */
 final readonly class OperationalSignerCert extends SignedStruct
 {
     /**
-     * @param  string[]  $capabilities  nilai Capability::value
+     * @param  string[]  $capabilities  Capability::value strings
      * @param  string[]  $productScope
      * @param  array<int, array{key_id: string, signature: string}>  $rootSignatures
      */
@@ -33,21 +28,11 @@ final readonly class OperationalSignerCert extends SignedStruct
         public array $rootSignatures,
         public int $schemaVersion = DomainSeparation::SCHEMA_VERSION,
     ) {
-        // Gerbang capability ditaruh DI SINI, bukan di form, karena form bukan
-        // satu-satunya jalan masuk: CLI ceremony (`governance:cert:sign-struct`
-        // dengan --payload-file) membangun struct ini langsung lewat
-        // `CertResolver::buildFromPayload()`, dan jalur itulah yang dipakai di
-        // produksi — jalur UI-nya sendiri dipagari `allow_insecure_ui_bootstrap`
-        // dan menyebut dirinya prototipe.
-        //
-        // Tanpa pemeriksaan di titik ini, `"capabilities": ["issue"]` tetap
-        // menghasilkan cert bertanda tangan root yang sah tapi MANDUL, dan
-        // gagalnya baru muncul jauh kemudian sebagai "tak punya capability
-        // catalog.publish".
+        // Checked here rather than in the form because the CLI ceremony builds this struct directly; otherwise an unknown capability yields a validly signed but useless cert.
         foreach ($capabilities as $capability) {
             if (! is_string($capability) || Capability::tryFrom($capability) === null) {
                 throw new InvalidArgumentException(
-                    'Capability tak dikenal: '.var_export($capability, true).
+                    'Unknown capability: '.var_export($capability, true).
                     '. Nilai sah: '.implode(', ', array_column(Capability::cases(), 'value')).'.'
                 );
             }

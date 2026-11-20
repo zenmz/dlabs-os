@@ -8,12 +8,7 @@ use App\Licensing\Store\Models\StoredAuthorityEvent;
 use App\Licensing\Store\Models\StoredIssuerEvent;
 use App\Licensing\Verifier\ForkDetector;
 
-/**
- * Facade query LicenseStore — tip per issuer, issuer/authority yang
- * `forked`, reprocess quarantine (kernel-like: kalau parent/cert/authz yang
- * dinanti tiba, coba ulang otomatis, ULANGI sampai tak ada progres lagi —
- * menangkap unlock berantai).
- */
+/** Query facade: per-issuer tip, forked issuers/authorities, and quarantine reprocessing (repeated until no progress, to catch chained unlocks). */
 final class LicenseStore
 {
     public function __construct(
@@ -30,7 +25,7 @@ final class LicenseStore
             ->first();
     }
 
-    /** Materialized entitlement (App\Licensing\License\LicenseFold::fold()) untuk satu product_id, kalau ada. */
+    /** Materialized entitlement for one product_id, if any. */
     public function entitlementFor(string $productId): ?EntitlementCacheRecord
     {
         return EntitlementCacheRecord::query()
@@ -38,7 +33,7 @@ final class LicenseStore
             ->first();
     }
 
-    /** @return string[] issuer_pubkey yang punya bukti fork (same seq beda hash / same prev beda child) */
+    /** @return string[] issuer_pubkey with fork evidence */
     public function forkedIssuers(): array
     {
         $forked = [];
@@ -55,7 +50,7 @@ final class LicenseStore
         return $forked;
     }
 
-    /** @return string[] authority_id yang punya bukti governance fork */
+    /** @return string[] authority_id with governance fork evidence */
     public function forkedAuthorities(): array
     {
         $forked = [];
@@ -107,10 +102,7 @@ final class LicenseStore
             'issuer_events_quarantined' => StoredIssuerEvent::query()->where('status', StoredIssuerEvent::STATUS_QUARANTINED)->count(),
             'authority_events_valid' => StoredAuthorityEvent::query()->where('status', StoredAuthorityEvent::STATUS_VALID)->count(),
             'authority_events_quarantined' => StoredAuthorityEvent::query()->where('status', StoredAuthorityEvent::STATUS_QUARANTINED)->count(),
-            // Cache entitlement ikut di sini, bukan di endpoint index tersendiri:
-            // `entitlementFor()` menuntut pemanggil sudah tahu `product_id`, jadi
-            // tanpa ini tak ada satu pun jalan menampilkan "lisensi apa saja yang
-            // dipegang node ini" tanpa menebak nama produk.
+            // Included here so the node's held licenses can be listed without knowing product names.
             'entitlements' => EntitlementCacheRecord::query()
                 ->orderBy('product_id')
                 ->get(['license_id', 'product_id', 'node_pubkey', 'kind', 'state', 'effective_expiry', 'reason_code'])

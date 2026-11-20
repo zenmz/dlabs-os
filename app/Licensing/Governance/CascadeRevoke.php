@@ -4,15 +4,7 @@ namespace App\Licensing\Governance;
 
 use InvalidArgumentException;
 
-/**
- * Payload cascade-revoke reseller — dibawa DI DALAM AuthorityEvent
- * (action=cascade-revoke). 25-reseller-delegation.md:
- * - `none`: hanya cert dicabut, descendants tetap valid.
- * - `from_issue_counter:N`: revoke issue_counter >= N.
- * - `all`: semua descendants dicabut — HANYA sah via threshold root
- *   signature langsung (Capability TIDAK punya string untuk mode ini),
- *   ditegakkan oleh Verifier\ChainVerifier, bukan di sini.
- */
+/** Reseller cascade-revoke payload carried in an AuthorityEvent; mode `all` is valid only via direct root threshold signature (enforced by ChainVerifier). */
 final readonly class CascadeRevoke
 {
     public const string MODE_NONE = 'none';
@@ -31,11 +23,11 @@ final readonly class CascadeRevoke
         public string $reasonCode,
     ) {
         if (! in_array($mode, [self::MODE_NONE, self::MODE_FROM_ISSUE_COUNTER, self::MODE_ALL], true)) {
-            throw new InvalidArgumentException("CascadeRevoke mode tak dikenal: {$mode}");
+            throw new InvalidArgumentException("CascadeRevoke unknown mode: {$mode}");
         }
 
         if ($mode === self::MODE_FROM_ISSUE_COUNTER && $fromIssueCounter === null) {
-            throw new InvalidArgumentException('from_issue_counter wajib diisi untuk mode from_issue_counter.');
+            throw new InvalidArgumentException('from_issue_counter is required for mode from_issue_counter.');
         }
     }
 

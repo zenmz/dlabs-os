@@ -2,13 +2,7 @@
 
 namespace App\KeyVault\Support;
 
-/**
- * Tulis file atomik (tmp+rename) + permission ketat — port PHP dari pola
- * Rust `daemons/p2p/src/util.rs::atomic_write`/`set_permissions_0600`.
- * Dipakai semua state sensitif KeyVault (envelope, attempt tracker) supaya
- * proses yang crash di tengah write tak pernah meninggalkan file setengah
- * tertulis/corrupt.
- */
+/** Atomic (tmp+rename) file write with strict permissions, so a crash mid-write never leaves a partial file. */
 final class AtomicFile
 {
     public static function write(string $path, string $contents): void

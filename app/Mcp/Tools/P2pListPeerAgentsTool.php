@@ -13,14 +13,14 @@ class P2pListPeerAgentsTool extends Tool
 {
     protected string $name = 'p2p.list_peer_agents';
 
-    protected string $description = 'Melihat daftar agen AI dan kontak peer yang tersedia di jaringan mesh P2P beserta status online/offline dan perannya.';
+    protected string $description = 'Lists the AI agents and peer contacts available on the P2P mesh with their online/offline status and roles.';
 
     public function __construct(private P2pAgentService $agent) {}
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'role' => $schema->string()->description('Filter berdasarkan peran agen (opsional, misal "architect", "backend", "qa")'),
+            'role' => $schema->string()->description('Filter by agent role (optional, e.g. "architect", "backend", "qa")'),
         ];
     }
 

@@ -9,20 +9,7 @@ use App\Licensing\Store\Models\EntitlementCacheRecord;
 use App\Licensing\Store\Models\StoredIssuerEvent;
 use Illuminate\Support\Collection;
 
-/**
- * Materialized `LicenseFold::fold()` (Fase 0) — dipanggil ulang tiap kali
- * event valid baru masuk yang relevan ke suatu license_id.
- *
- * `LicensePayload` itu PRIVAT (tidak lewat feed publik sama sekali, lihat
- * 20-license-chain.md), jadi updater ini menerima $payloadsByCommitment
- * eksplisit dari pemanggil — ia tak punya jalan mengambil payload sendiri.
- *
- * Yang TIDAK butuh payload: pencabutan. Event publiknya membawa
- * `replaces_commitment` yang menunjuk commitment payload yang memang dipegang
- * node ini, jadi rantai publik bisa disusuri sampai menyentuh sesuatu yang
- * dikenali. Penyusuran itu dilakukan di sini supaya `LicenseFold` tetap
- * menerima satu rantai utuh, bukan supaya ia menebak apa yang hilang.
- */
+/** Materializes `LicenseFold::fold()` whenever a relevant valid event arrives; payloads are private so the caller supplies them. */
 final class EntitlementCacheUpdater
 {
     /** @param array<string, LicensePayload> $payloadsByCommitment keyed by LicensePayload::commitment() */
@@ -44,7 +31,7 @@ final class EntitlementCacheUpdater
 
         $entitlement = LicenseFold::fold($chain, $now);
 
-        $sebelumnya = EntitlementCacheRecord::query()->find($licenseId);
+        $previous = EntitlementCacheRecord::query()->find($licenseId);
 
         $record = EntitlementCacheRecord::updateOrCreate(
             ['license_id' => $licenseId],
@@ -58,15 +45,13 @@ final class EntitlementCacheUpdater
             ],
         );
 
-        // Hanya kabarkan kalau keadaannya benar-benar bergerak. Recompute
-        // dijalankan ulang untuk tiap event yang masuk; memancarkan tanpa syarat
-        // berarti membanjiri browser dengan kabar "tak ada yang berubah".
-        $berubah = $sebelumnya === null
-            || $sebelumnya->state !== $record->state
-            || $sebelumnya->effective_expiry !== $record->effective_expiry
-            || $sebelumnya->reason_code !== $record->reason_code;
+        // Recompute runs per event; only dispatch when the state actually moved.
+        $changed = $previous === null
+            || $previous->state !== $record->state
+            || $previous->effective_expiry !== $record->effective_expiry
+            || $previous->reason_code !== $record->reason_code;
 
-        if ($berubah) {
+        if ($changed) {
             EntitlementChanged::dispatch($record->product_id ?? '', $licenseId, $record->state);
         }
 
@@ -74,10 +59,7 @@ final class EntitlementCacheUpdater
     }
 
     /**
-     * Commitment yang tersambung ke lisensi ini lewat rantai publik — titik
-     * awalnya commitment payload yang dipegang, lalu maju ke tiap event yang
-     * `replaces_commitment`-nya sudah terjangkau. Commitment ber-salt acak,
-     * jadi rantai lisensi lain tak pernah ikut tersapu.
+     * Commitments connected to this license through the public chain, starting from the held payload commitments.
      *
      * @param  Collection<int, StoredIssuerEvent>  $rows
      * @param  string[]  $roots

@@ -5,7 +5,7 @@ namespace App\Licensing\Store\Models;
 use App\Licensing\Governance\AuthorityEvent;
 use Illuminate\Database\Eloquent\Model;
 
-/** Baris = satu `AuthorityEvent` (App\Licensing\Governance\AuthorityEvent) — forest governance, paralel StoredIssuerEvent. */
+/** One `AuthorityEvent` row of the governance forest; parallels StoredIssuerEvent. */
 class StoredAuthorityEvent extends Model
 {
     public const string STATUS_VALID = 'valid';

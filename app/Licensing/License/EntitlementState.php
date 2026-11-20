@@ -9,6 +9,6 @@ enum EntitlementState: string
     case Expired = 'expired';
     case Revoked = 'revoked';
 
-    /** license-level-fork: competing successor tanpa revoke penentu — butuh audit admin. */
+    /** Competing successor without a deciding revoke; needs admin audit. */
     case Quarantined = 'quarantined';
 }

@@ -4,7 +4,6 @@ namespace App\Commerce\Order\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
-/** Order lokal per-pihak (`dmarket_orders`) — lihat migration utk rasional skema. */
 class OrderRecord extends Model
 {
     protected $table = 'dmarket_orders';

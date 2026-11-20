@@ -12,12 +12,12 @@ class WorkflowListTool extends Tool
 {
     protected string $name = 'workflow.list';
 
-    protected string $description = 'Melihat daftar alur kerja multi-agen di workspace (filter berdasarkan status: active, completed, paused, failed).';
+    protected string $description = 'Lists multi-agent workflows in the workspace (filter by status: active, completed, paused, failed).';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'status' => $schema->string()->description('Filter status alur kerja: active, completed, paused, failed, atau kosongkan untuk semua'),
+            'status' => $schema->string()->description('Workflow status filter: active, completed, paused, failed, or leave empty for all'),
         ];
     }
 

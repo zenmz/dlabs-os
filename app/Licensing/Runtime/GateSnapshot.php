@@ -4,14 +4,7 @@ namespace App\Licensing\Runtime;
 
 use Illuminate\Database\Eloquent\Model;
 
-/**
- * Satu hari pengamatan kesiapan gerbang core (`license_gate_snapshots`).
- *
- * Ditulis `GateReadiness::snapshotToday()` — bukan oleh scheduler. Repo ini
- * sengaja tak punya cron (lihat alasan yang sama di `OrderStatus::Expired`),
- * jadi jejaknya lahir dari pemakaian: tiap kali desktop boot dan kernel
- * menanyakan `/api/licenses/status`.
- */
+/** One day of core-gate readiness observation (`license_gate_snapshots`). */
 class GateSnapshot extends Model
 {
     protected $table = 'license_gate_snapshots';
@@ -32,13 +25,7 @@ class GateSnapshot extends Model
         'would_block_slugs' => 'array',
     ];
 
-    /**
-     * Hari ini "sehat" kalau tak ada tanda yang membuat pengarmiran berbahaya:
-     * jam tak mencurigakan, forest tak stale/forked, dan semua masa coba yang
-     * berjalan masih hidup. Sengaja TIDAK menuntut `core_allowed` — selama
-     * gerbang mati, core memang belum punya entitlement maupun trial, dan
-     * menuntutnya berarti tak akan pernah ada satu hari pun yang sehat.
-     */
+    /** Healthy = no clock/stale/fork signal and every running trial alive; `core_allowed` is deliberately not required. */
     public function isHealthy(): bool
     {
         if ($this->clock_suspicious || $this->stale || $this->forked) {

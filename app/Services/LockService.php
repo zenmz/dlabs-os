@@ -6,14 +6,7 @@ use App\Models\Setting;
 use Illuminate\Support\Facades\Hash;
 
 /**
- * Logika kunci layar (PIN) workspace — dipakai bersama oleh LockController
- * (pengaturan lock) & OnboardingController (set PIN pertama kali di wizard).
- *
- * PENTING (kejujuran keamanan): ini gerbang privasi/kenyamanan ala kunci-layar
- * macOS, BUKAN auth sungguhan. Workspace bind 127.0.0.1 (single-user, tanpa
- * middleware auth) — hash PIN di sini mencegah membuka desktop lewat browser,
- * tapi siapa pun yang bisa buka terminal / baca database/database.sqlite di
- * mesin ini tetap bisa lewat. API tidak digating. Lihat rencana lock screen.
+ * Workspace screen-lock (PIN) logic. A privacy gate, not real auth: anyone with terminal or database access bypasses it.
  */
 class LockService
 {
@@ -28,8 +21,7 @@ class LockService
 
     public function setPin(string $pin): void
     {
-        // Simpan panjang PIN (bukan PIN-nya) supaya lock screen tahu berapa kotak
-        // segmented yang harus ditampilkan — PIN boleh 4..6 digit.
+        // Store the PIN length (not the PIN) so the lock screen knows how many boxes to show (4..6).
         Setting::updateOrCreate(
             ['key' => self::PIN_KEY],
             ['value' => ['hash' => Hash::make($pin), 'length' => strlen($pin)]],

@@ -7,11 +7,7 @@ use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
 /**
- * Root of trust M-of-N (10-trust-chain.md). Genesis policy dibake ke build;
- * bukan ditandatangani siapa pun (dia SENDIRI anchor), tapi tetap punya
- * contentHash() supaya RootRotation bisa merujuk hash policy lama secara
- * tamper-evident, dan verifyThresholdSignatures() dipakai ChainVerifier
- * untuk validasi cert apa pun yang di-root-sign pada epoch ini.
+ * M-of-N root of trust; the genesis policy is baked into the build and is its own anchor.
  *
  * @phpstan-type RootKey array{key_id: string, pubkey: string}
  */
@@ -59,22 +55,13 @@ final readonly class RootPolicy extends SignedStruct
     }
 
     /**
-     * Verifikasi threshold M-of-N: hitung signature UNIK (per PUBKEY) yang
-     * valid terhadap $signingBytes. Cukup >= threshold, tidak wajib semua.
-     *
-     * Dedup per pubkey (bukan key_id): mencegah dua entri rootKeys ber-key_id
-     * beda tapi pubkey sama dihitung dua kali (satu private key tak boleh
-     * memenuhi threshold M-of-N sendirian). Idealnya rootKeys memang tak pernah
-     * punya pubkey duplikat — ditegakkan `RootPolicyStore::save()`.
+     * Counts valid signatures unique per pubkey (not key_id) so one private key cannot meet the threshold alone.
      *
      * @param  array<int, array{key_id: string, signature: string}>  $signatures
      */
     public function verifyThresholdSignatures(array $signatures, string $signingBytes): bool
     {
-        // Fail-closed defensif: threshold<1 -> `count(...) >= 0` selalu true =
-        // lolos TANPA signature (fail-open). threshold melebihi jumlah root key
-        // (mis. state "belum bootstrap": root_keys=[] threshold=2) -> tak akan
-        // pernah tercapai. Kedua kondisi tolak lebih awal.
+        // Reject threshold < 1 (would pass with no signature) or above the root key count (never reachable).
         if ($this->threshold < 1 || count($this->rootKeys) < $this->threshold) {
             return false;
         }

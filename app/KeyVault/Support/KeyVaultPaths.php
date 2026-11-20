@@ -2,7 +2,7 @@
 
 namespace App\KeyVault\Support;
 
-/** Lokasi file di disk utk envelope/attempts-tracker/backup KeyVault — satu sumber path dipakai CLI & vault classes. */
+/** On-disk locations for KeyVault envelopes, attempt trackers and backups. */
 final class KeyVaultPaths
 {
     public static function envelope(string $role): string
@@ -15,7 +15,7 @@ final class KeyVaultPaths
         return storage_path("licensing/keys/{$role}.attempts.json");
     }
 
-    /** Pola glob untuk MENDAFTAR semua envelope di bawah satu direktori role. */
+    /** Glob pattern listing all envelopes under one role directory. */
     public static function envelopeGlob(string $roleDir): string
     {
         return storage_path("licensing/keys/{$roleDir}/*.envelope.json");

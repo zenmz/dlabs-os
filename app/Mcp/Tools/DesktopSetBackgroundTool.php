@@ -8,25 +8,20 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
-/**
- * AKSI-RINGAN (sync). Ganti/reset background desktop — setara memilih "Ubah Background…"
- * di context menu klik-kanan desktop. Efeknya baru terlihat di browser setelah
- * reload/fetch berikutnya (state tersimpan di backend, bukan push langsung ke tab
- * yang sedang terbuka).
- */
+/** Light sync action: sets or resets the desktop background; visible after the next browser reload/fetch. */
 class DesktopSetBackgroundTool extends Tool
 {
     protected string $name = 'desktop.set_background';
 
-    protected string $description = 'Ganti background desktop ke URL foto tertentu, atau reset:true untuk kembali ke gradient default. Setara memilih "Ubah Background…" di context menu klik-kanan desktop. Efek baru terlihat setelah tab browser di-reload.';
+    protected string $description = 'Set the desktop background to a given photo URL, or reset:true to return to the default gradient. Equivalent to choosing "Change Background…" in the desktop context menu. The effect shows after the browser tab reloads.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'url' => $schema->string()->description('URL foto resolusi penuh. Wajib diisi kecuali reset:true.'),
-            'photographer' => $schema->string()->description('Nama fotografer untuk kredit (opsional).'),
-            'photographer_url' => $schema->string()->description('Link profil fotografer (opsional).'),
-            'reset' => $schema->boolean()->description('Set true untuk mengabaikan url dan kembali ke gradient default.'),
+            'url' => $schema->string()->description('Full-resolution photo URL. Required unless reset:true.'),
+            'photographer' => $schema->string()->description('Photographer name for credit (optional).'),
+            'photographer_url' => $schema->string()->description('Photographer profile link (optional).'),
+            'reset' => $schema->boolean()->description('Set true to ignore url and return to the default gradient.'),
         ];
     }
 
@@ -36,7 +31,7 @@ class DesktopSetBackgroundTool extends Tool
         $url = trim((string) $request->get('url'));
 
         if (! $reset && $url === '') {
-            return Response::error('Isi url foto, atau set reset:true untuk kembali ke default.');
+            return Response::error('Provide a photo url, or set reset:true to return to the default.');
         }
 
         $photo = $reset ? null : [

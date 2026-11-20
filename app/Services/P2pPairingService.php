@@ -12,8 +12,11 @@ use Throwable;
 class P2pPairingService
 {
     public const SESSION_PREFIX = 'p2p:pairing:session:';
+
     public const PIN_PREFIX = 'p2p:pairing:pin:';
+
     public const SESSION_TTL_SECONDS = 300; // 5 menit
+
     public const MAX_ATTEMPTS = 5;
 
     public function __construct(
@@ -21,7 +24,7 @@ class P2pPairingService
         private ?WorkspaceActivityLogger $activityLogger = null
     ) {}
 
-    /** Buat sesi live pairing baru dengan OTP 6 digit dan QR payload terenkripsi. */
+    /** Create a live pairing session with a 6-digit OTP and an encrypted QR payload. */
     public function createSession(?string $label = null): array
     {
         $token = (string) Str::uuid();
@@ -31,7 +34,7 @@ class P2pPairingService
         try {
             $qrData = $this->p2p->issueTrustQrNonce();
         } catch (Throwable) {
-            // Nonce fallback jika daemon lokal sedang restart / offline
+            // Fallback nonce when the local daemon is restarting or offline
             $qrData = ['nonce' => Str::random(32)];
         }
         $qrNonce = is_array($qrData) ? ($qrData['nonce'] ?? Str::random(32)) : (string) $qrData;
@@ -97,7 +100,8 @@ class P2pPairingService
                     summary: "Sesi pairing baru dibuat (PIN: {$pin}).",
                     details: ['pin' => $pin, 'host_endpoint' => $selfEndpointId]
                 );
-            } catch (Throwable) {}
+            } catch (Throwable) {
+            }
         }
 
         return [
@@ -109,7 +113,7 @@ class P2pPairingService
         ];
     }
 
-    /** Ambil status sesi pairing saat ini berdasarkan token sesi. */
+    /** Get the current pairing session status by session token. */
     public function getSession(string $token): ?array
     {
         $session = Cache::get(self::SESSION_PREFIX.$token);
@@ -119,13 +123,14 @@ class P2pPairingService
 
         if (now()->timestamp > ($session['expires_at'] ?? 0)) {
             $this->cancelSession($token);
+
             return null;
         }
 
         return $session;
     }
 
-    /** Sambungkan perangkat klien ke host menggunakan PIN 6-digit atau token sesi. */
+    /** Connect a client device to the host using the 6-digit PIN or session token. */
     public function joinSession(string $pinOrToken, array $clientInfo): array
     {
         $cleanInput = trim($pinOrToken);
@@ -134,18 +139,18 @@ class P2pPairingService
         if (strlen($cleanInput) === 6 && ctype_digit($cleanInput)) {
             $resolvedToken = Cache::get(self::PIN_PREFIX.$cleanInput);
             if (! $resolvedToken) {
-                throw new InvalidArgumentException('PIN pairing salah atau sesi telah kedaluwarsa.');
+                throw new InvalidArgumentException('Pairing PIN is wrong or the session has expired.');
             }
             $token = $resolvedToken;
         }
 
         $session = Cache::get(self::SESSION_PREFIX.$token);
         if (! $session) {
-            throw new InvalidArgumentException('Sesi pairing tidak ditemukan atau telah kedaluwarsa.');
+            throw new InvalidArgumentException('Pairing session not found or has expired.');
         }
 
         if ($session['status'] !== 'pending') {
-            throw new RuntimeException("Sesi pairing sudah dalam status '{$session['status']}'.");
+            throw new RuntimeException("Pairing session is already '{$session['status']}'.");
         }
 
         if (($session['attempts_left'] ?? 0) <= 0) {
@@ -157,7 +162,7 @@ class P2pPairingService
         if (! preg_match('/^[0-9a-f]{64}$/i', $endpointId)) {
             $session['attempts_left']--;
             Cache::put(self::SESSION_PREFIX.$token, $session, max(1, $session['expires_at'] - now()->timestamp));
-            throw new InvalidArgumentException('Endpoint ID klien harus 64 karakter heksadesimal valid.');
+            throw new InvalidArgumentException('Client endpoint ID must be 64 valid hexadecimal characters.');
         }
 
         $clientData = [
@@ -173,7 +178,7 @@ class P2pPairingService
         $remainingTtl = max(1, $session['expires_at'] - now()->timestamp);
         Cache::put(self::SESSION_PREFIX.$token, $session, $remainingTtl);
 
-        // Best effort: kirim pesan mailbox notifikasi jika host endpoint terdaftar
+        // Best effort: notify via mailbox if the host endpoint is registered
         if (! empty($session['host']['endpoint_id'])) {
             try {
                 $this->p2p->mailboxSend(
@@ -186,7 +191,8 @@ class P2pPairingService
                         'client' => $clientData,
                     ]
                 );
-            } catch (Throwable) {}
+            } catch (Throwable) {
+            }
         }
 
         if ($this->activityLogger) {
@@ -194,26 +200,27 @@ class P2pPairingService
                 $this->activityLogger->logP2pPairing(
                     action: 'requested',
                     token: $token,
-                    summary: "Permintaan pairing diterima dari '{$clientData['name']}' ({$clientData['endpoint_id']}).",
+                    summary: "Pairing request received from '{$clientData['name']}' ({$clientData['endpoint_id']}).",
                     details: ['client' => $clientData],
                     peerEndpointId: $clientData['endpoint_id']
                 );
-            } catch (Throwable) {}
+            } catch (Throwable) {
+            }
         }
 
         return $session;
     }
 
-    /** Konfirmasi persetujuan atau penolakan dari host terhadap perangkat klien. */
+    /** Host confirmation (approve or reject) of the client device. */
     public function confirmSession(string $token, bool $approved): array
     {
         $session = Cache::get(self::SESSION_PREFIX.$token);
         if (! $session) {
-            throw new InvalidArgumentException('Sesi pairing tidak ditemukan atau telah kedaluwarsa.');
+            throw new InvalidArgumentException('Pairing session not found or has expired.');
         }
 
         if ($session['status'] !== 'requested' || empty($session['client'])) {
-            throw new RuntimeException('Tidak ada permintaan pairing yang sedang menunggu konfirmasi.');
+            throw new RuntimeException('No pairing request is awaiting confirmation.');
         }
 
         $client = $session['client'];
@@ -227,21 +234,23 @@ class P2pPairingService
                     $this->activityLogger->logP2pPairing(
                         action: 'rejected',
                         token: $token,
-                        summary: "Permintaan pairing dari '{$client['name']}' ditolak oleh host.",
+                        summary: "Pairing request from '{$client['name']}' was rejected by the host.",
                         severity: 'warning',
                         peerEndpointId: $client['endpoint_id']
                     );
-                } catch (Throwable) {}
+                } catch (Throwable) {
+                }
             }
 
             return $session;
         }
 
-        // Host menyetujui: daftarkan kontak tepercaya & trust CA jika ada
+        // Approved: register the trusted contact and CA trust if present
         if (! empty($client['ca_pubkey'])) {
             try {
                 $this->p2p->caTrustAdd($client['ca_pubkey']);
-            } catch (Throwable) {}
+            } catch (Throwable) {
+            }
         }
 
         try {
@@ -253,12 +262,13 @@ class P2pPairingService
             if (! empty($client['name'])) {
                 $this->p2p->setLocalName($client['endpoint_id'], $client['name']);
             }
-        } catch (Throwable) {}
+        } catch (Throwable) {
+        }
 
         $session['status'] = 'approved';
         Cache::put(self::SESSION_PREFIX.$token, $session, max(1, $session['expires_at'] - now()->timestamp));
 
-        // Beri tahu klien via mailbox jika memungkinkan
+        // Notify the client via mailbox if possible
         try {
             $this->p2p->mailboxSend(
                 recipient: $client['endpoint_id'],
@@ -270,7 +280,8 @@ class P2pPairingService
                     'host' => $session['host'],
                 ]
             );
-        } catch (Throwable) {}
+        } catch (Throwable) {
+        }
 
         if ($this->activityLogger) {
             try {
@@ -281,13 +292,14 @@ class P2pPairingService
                     details: ['client' => $client],
                     peerEndpointId: $client['endpoint_id']
                 );
-            } catch (Throwable) {}
+            } catch (Throwable) {
+            }
         }
 
         return $session;
     }
 
-    /** Batalkan dan hapus sesi pairing yang sedang aktif. */
+    /** Cancel and delete the active pairing session. */
     public function cancelSession(string $token): void
     {
         $session = Cache::get(self::SESSION_PREFIX.$token);
@@ -299,7 +311,7 @@ class P2pPairingService
         }
     }
 
-    /** Ambil daftar tetangga LAN dari mDNS daemon p2pd yang diperkaya status kontak lokal. */
+    /** LAN neighbors from p2pd mDNS, enriched with local contact status. */
     public function getLanNeighbors(): array
     {
         $rawNeighbors = [];

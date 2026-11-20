@@ -5,14 +5,7 @@ namespace App\Commerce\Order;
 use App\Services\P2pService;
 use RuntimeException;
 
-/**
- * Pengiriman pesan order lewat mailbox terenkripsi kernel — dipakai BERSAMA
- * protokol bersama dan tiap vertikal, supaya aturan "hanya kirim ke kontak
- * dikenal" hidup di satu tempat saja.
- *
- * Kalau tiap vertikal mengirim sendiri-sendiri, gerbang kontak itu akan
- * terduplikasi dan cepat atau lambat ada satu jalur yang lupa memasangnya.
- */
+/** Single send path for all verticals so the known-contact gate lives in one place. */
 final class OrderMessenger
 {
     public function __construct(private readonly P2pService $p2p) {}
@@ -34,7 +27,7 @@ final class OrderMessenger
     {
         $known = collect($this->p2p->listContacts())->contains(fn (array $c) => ($c['endpoint_id'] ?? null) === $endpointId);
         if (! $known) {
-            throw new RuntimeException("Recipient {$endpointId} belum jadi kontak dikenal — tambah kontak dulu sebelum kirim order.");
+            throw new RuntimeException("Recipient {$endpointId} is not a known contact; add the contact before sending an order.");
         }
     }
 }

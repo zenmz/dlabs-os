@@ -93,7 +93,7 @@ class OrderStateMachineTest extends TestCase
         $this->assertFalse($marketplace->allows(OrderStatus::Approved, OrderStatus::Delivered));
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/vertikal marketplace/');
+        $this->expectExceptionMessageMatches('/vertical marketplace/');
         $marketplace->assertAllows(OrderStatus::PaymentReported, OrderStatus::Approved);
     }
 

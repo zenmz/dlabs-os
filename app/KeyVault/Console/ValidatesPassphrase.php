@@ -2,12 +2,7 @@
 
 namespace App\KeyVault\Console;
 
-/**
- * Passphrase policy (45-key-protection.md): min 14 karakter atau 5 kata
- * diceware. Panjang karakter yang dicek langsung di sini; jumlah kata
- * diceware tak bisa diverifikasi bermakna tanpa daftar kamus, jadi dicek
- * sebagai proxy longgar (>=5 kata dipisah spasi DAN total panjang wajar).
- */
+/** Passphrase policy: at least 14 characters or 5 space-separated words (loose diceware proxy, no dictionary check). */
 trait ValidatesPassphrase
 {
     protected function passphraseMeetsPolicy(string $passphrase): bool

@@ -17,14 +17,14 @@ class WorkflowAdvanceTool extends Tool
 {
     protected string $name = 'workflow.advance';
 
-    protected string $description = 'Menyelesaikan langkah aktif pada alur kerja, mencatat output artefak, dan memajukan alur kerja ke agen peran berikutnya.';
+    protected string $description = 'Completes the active workflow step, records artifact output, and advances the workflow to the next role\'s agent.';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'workflow_uuid' => $schema->string()->description('UUID alur kerja yang ingin dimajukan (wajib)'),
-            'summary' => $schema->string()->description('Ringkasan hasil kerja tahapan saat ini (wajib)'),
-            'artifacts' => $schema->array()->description('Daftar tautan, dokumen, atau file hasil kerja (opsional)'),
+            'workflow_uuid' => $schema->string()->description('UUID of the workflow to advance (required)'),
+            'summary' => $schema->string()->description('Summary of the current step\'s results (required)'),
+            'artifacts' => $schema->array()->description('List of links, documents, or files produced (optional)'),
         ];
     }
 
@@ -38,20 +38,20 @@ class WorkflowAdvanceTool extends Tool
         $summary = trim((string) $request->get('summary'));
 
         if ($uuid === '') {
-            return Response::error('Field "workflow_uuid" wajib diisi.');
+            return Response::error('Field "workflow_uuid" is required.');
         }
 
         if ($summary === '') {
-            return Response::error('Field "summary" hasil pekerjaan wajib diisi.');
+            return Response::error('Field "summary" (work result) is required.');
         }
 
         $workflow = WorkspaceWorkflow::where('uuid', $uuid)->first();
         if (! $workflow) {
-            return Response::error("Alur kerja dengan UUID '{$uuid}' tidak ditemukan.");
+            return Response::error("Workflow with UUID '{$uuid}' not found.");
         }
 
         if (! $workflow->isActive()) {
-            return Response::error("Alur kerja tidak dalam status aktif (status: {$workflow->status}).");
+            return Response::error("Workflow is not active (status: {$workflow->status}).");
         }
 
         try {
@@ -61,7 +61,7 @@ class WorkflowAdvanceTool extends Tool
                 'artifacts' => is_array($request->get('artifacts')) ? $request->get('artifacts') : [],
             ];
 
-            // Tandai task lokal jika ada
+            // Mark the local task if present
             if ($curStep && ! empty($curStep['task_id'])) {
                 $task = WorkspaceTask::find($curStep['task_id']);
                 if ($task) {
@@ -78,7 +78,7 @@ class WorkflowAdvanceTool extends Tool
                 $nextStep = $workflow->currentStep();
                 $targetRole = (string) ($nextStep['role'] ?? 'general');
 
-                // Cari peer agent online dengan role tersebut
+                // Find an online peer agent with that role
                 $peer = null;
                 $peers = $agentService->listPeerAgents();
                 foreach ($peers as $p) {
@@ -102,7 +102,7 @@ class WorkflowAdvanceTool extends Tool
 
             return Response::json([
                 'ok' => true,
-                'message' => "Langkah selesai. Status alur kerja: {$workflow->status}",
+                'message' => "Step completed. Workflow status: {$workflow->status}",
                 'workflow' => [
                     'uuid' => $workflow->uuid,
                     'status' => $workflow->status,

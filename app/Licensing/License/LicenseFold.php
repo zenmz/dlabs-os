@@ -5,33 +5,12 @@ namespace App\Licensing\License;
 use App\Licensing\Cert\ProductScope;
 use App\Licensing\Governance\CascadeRevoke;
 
-/**
- * Effective entitlement fold — urutan WAJIB dari
- * 30-license-lifecycle.md §"Effective entitlement fold":
- *   1. ambil valid `issue`
- *   2. ikuti `replaces_commitment` secara linear
- *   3. successor kompetisi: governance cascade / operational-admin `revoke`
- *      menang atas successor lain; selain itu tandai license-level-fork,
- *      quarantine (admin terbitkan replacement license id setelah audit)
- *   4. terapkan renew/migrate/revoke tersisa
- *   5. terapkan cascade revoke dari governance
- *   6. cek product/node/expiry terhadap runtime context
- *
- * LicenseFold TIDAK memverifikasi signature/cert/quota — itu tanggung
- * jawab Verifier\ChainVerifier. Fold hanya jalan atas event+payload yang
- * SUDAH dinyatakan valid, sehingga bisa dites/dipakai murni offline dari
- * satu LicenseBundle tanpa I/O jaringan (gate G4).
- *
- * `payload` boleh null: event publik yang payload privatnya tak dimiliki node
- * ini. Yang boleh diambil dari entri seperti itu HANYA pencabutan, karena
- * hanya pencabutan yang gagal ke arah berbahaya kalau terlewat — renew dan
- * migrate menambah hak, dan nilai barunya cuma ada di payload.
- */
+/** Effective entitlement fold over already-verified events; does not verify signatures, certs, or quota. A null payload yields revocations only, since missing renew/migrate payloads can only fail safe. */
 final class LicenseFold
 {
     /**
-     * @param  array<int, array{event: IssuerEvent, payload: ?LicensePayload}>  $chain  semua event+payload utk SATU license_id
-     * @param  CascadeRevoke[]  $cascadeRevokes  cascade revoke governance yang berlaku utk issuer/reseller terkait
+     * @param  array<int, array{event: IssuerEvent, payload: ?LicensePayload}>  $chain  all events+payloads for ONE license_id
+     * @param  CascadeRevoke[]  $cascadeRevokes  governance cascade revokes applying to the related issuer/reseller
      */
     public static function fold(array $chain, int $now, array $cascadeRevokes = []): Entitlement
     {
@@ -94,9 +73,7 @@ final class LicenseFold
                 break;
             }
 
-            // Posisi rantai maju melewati event tanpa payload supaya pencabutan
-            // di belakangnya tetap terlihat, tapi syarat lisensi tidak ikut
-            // maju — yang tak terbaca tak boleh memperpanjang apa pun.
+            // Advance the chain position past payload-less events so later revocations stay visible, but not their terms.
             if ($cursor['payload'] !== null) {
                 $terms = $cursor;
             }

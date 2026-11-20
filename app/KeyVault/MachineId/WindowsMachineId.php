@@ -4,14 +4,10 @@ namespace App\KeyVault\MachineId;
 
 use RuntimeException;
 
-/**
- * `MachineGuid` dari `HKLM\SOFTWARE\Microsoft\Cryptography` via `reg query`.
- * TIDAK bisa diverifikasi nyata di lingkungan macOS ini — diuji via
- * commandRunner mock (fixture output `reg query`).
- */
+/** `MachineGuid` from `HKLM\SOFTWARE\Microsoft\Cryptography` via `reg query`. */
 final class WindowsMachineId implements MachineIdAdapter
 {
-    /** @param  (callable(string): ?string)|null  $commandRunner  override utk test (default: shell_exec) */
+    /** @param  (callable(string): ?string)|null  $commandRunner  test override (default: shell_exec) */
     public function __construct(private $commandRunner = null)
     {
         $this->commandRunner ??= static fn (string $command): ?string => shell_exec($command);
@@ -27,11 +23,11 @@ final class WindowsMachineId implements MachineIdAdapter
         $output = ($this->commandRunner)('reg query "HKLM\SOFTWARE\Microsoft\Cryptography" /v MachineGuid');
 
         if ($output === null || $output === '') {
-            throw new RuntimeException('Gagal menjalankan `reg query` untuk membaca MachineGuid.');
+            throw new RuntimeException('Failed to run `reg query` to read MachineGuid.');
         }
 
         if (! preg_match('/MachineGuid\s+REG_SZ\s+([0-9a-fA-F-]+)/', $output, $matches)) {
-            throw new RuntimeException('MachineGuid tidak ditemukan di output `reg query`.');
+            throw new RuntimeException('MachineGuid not found in `reg query` output.');
         }
 
         return $matches[1];

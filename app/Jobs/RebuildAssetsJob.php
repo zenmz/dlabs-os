@@ -10,20 +10,7 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 
-/**
- * Jalur UI (async) untuk menerapkan perubahan setelah install/uninstall widget/plugin.
- * Wrapper tipis: orkestrasi sebenarnya ada di service core App\Support\PluginLifecycle —
- * jalur CLI (plugin/widget:install/uninstall) memakai service yang SAMA, jadi satu code path.
- *
- * Peran khusus job ini cuma yang UI-spesifik: berjalan async lewat queue worker (launchd)
- * supaya request HTTP tak terblok (npm run build bisa ~10-30s), dan menulis status ke Cache
- * key CACHE_KEY (driver file) yang di-poll controller untuk progress bar.
- *
- * Tinggal di CORE, bukan di dalam satu plugin tertentu, supaya semua plugin yang
- * antre rebuild (DSystem, DMarket, dst.) berbagi job yang sama: dua plugin lewat dua job
- * berbeda berarti dua kunci status yang saling menutupi di layar. Satu kunci, satu
- * implementasi.
- */
+/** Async UI path for plugin/widget rebuild; writes progress to CACHE_KEY, polled by the controller. */
 class RebuildAssetsJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
@@ -34,20 +21,12 @@ class RebuildAssetsJob implements ShouldQueue
 
     public function __construct(public string $action = 'apply') {}
 
-    /**
-     * Tandai antre segera supaya UI menampilkan status sebelum worker mulai.
-     *
-     * NAMANYA BUKAN `queue()`. `Illuminate\Bus\Dispatcher::dispatchToQueue()`
-     * memanggil `$job->queue($connection, $job)` kalau job punya method bernama
-     * itu — method statis kita akan tertimpa panggilan framework dan meledak
-     * dengan "Argument #1 must be of type string, DatabaseQueue given". Ketahuan
-     * hanya lewat uji hidup, bukan dari suite.
-     */
+    // Not named `queue()`: Bus\Dispatcher calls `$job->queue()` on jobs that define it.
     public static function enqueue(string $action): void
     {
         Cache::put(self::CACHE_KEY, [
             'state' => 'queued',
-            'step' => 'Menunggu worker…',
+            'step' => 'Waiting for worker…',
             'index' => 0,
             'total' => app(PluginLifecycle::class)->stepCount(),
             'action' => $action,
