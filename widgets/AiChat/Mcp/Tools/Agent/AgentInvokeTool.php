@@ -2,7 +2,6 @@
 
 namespace App\Widgets\AiChat\Mcp\Tools\Agent;
 
-use App\AgentMesh\Inbound\ResultFields;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\Caller;
 use App\Widgets\AiChat\Services\AgentConfirmations;
@@ -45,12 +44,11 @@ class AgentInvokeTool extends AgentMeshTool
         }
 
         if ($args !== [] && $this->tainted()) {
-            return $this->json($this->proposeQuestion('read_question', null, $id, null, (string) json_encode($args), $args));
+            return $this->json($this->proposeQuestion('read_question', null, $id, null, null, $args));
         }
 
         $result = $registry->invoke($id, $args, Caller::owner());
-        $text = ResultFields::text($result->result);
-        if ($capability->peerContent && (! in_array($text, ['', ResultFields::NO_TEXT], true) || ResultFields::data($result->result) !== null)) {
+        if ($this->carriesPeerContent($id, $result->result)) {
             $this->markTainted();
         }
 

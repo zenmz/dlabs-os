@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Mcp;
 
+use App\AgentMesh\Contracts\TurnTaint;
 use App\Mcp\Tools\P2pConnectPairingTool;
 use App\Mcp\Tools\P2pCreatePairingCodeTool;
 use App\Services\P2pService;
@@ -23,6 +24,16 @@ class P2pPairingToolsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // these tools refuse from a chat that holds member data; here the caller is a clean session
+        $this->app->instance(TurnTaint::class, new class implements TurnTaint
+        {
+            public function tainted(): bool
+            {
+                return false;
+            }
+
+            public function markTainted(): void {}
+        });
 
         Cache::flush();
         config(['p2p.daemon_base' => 'http://p2pd.test']);

@@ -33,8 +33,8 @@ class AgentConfirmations
         return max(15 * 60, (int) (app(AiConfigService::class)->get()['timeout'] ?? 600) + 300);
     }
 
-    /** `action`; `read_question` (a read toward a peer, or a local read with arguments) and `thread_ask` once peer data entered the turn. */
-    public const KINDS = ['action', 'read_question', 'thread_ask'];
+    /** `action`; once the chat holds peer data also `read_question` (a read toward a peer, or a local read with arguments), `thread_ask`, and `thread_open`. */
+    public const KINDS = ['action', 'read_question', 'thread_ask', 'thread_open'];
 
     public function __construct(private AgentRegistry $registry, private AgentMeshClient $mesh, private ProjectRoster $roster) {}
 
@@ -110,6 +110,12 @@ class AgentConfirmations
     private function run(AgentConfirmation $row): AgentResult
     {
         $project = $row->project_ref !== null ? ProjectRef::fromArray($row->project_ref) : null;
+
+        if ($row->kind === 'thread_open') {
+            $thread = app(AgentThreads::class)->open($project, (array) ($row->args['participants'] ?? []), (string) $row->question, (array) ($row->args['caps'] ?? []));
+
+            return new AgentResult('done', $thread->thread_id, ['summary' => 'Thread opened.', 'data' => ['id' => $thread->id, 'thread_id' => $thread->thread_id]]);
+        }
 
         return match (true) {
             $row->kind === 'thread_ask' => app(AgentThreads::class)->ask((string) $row->thread_id, (string) $row->peer, $row->capability, (string) $row->question, $row->args),

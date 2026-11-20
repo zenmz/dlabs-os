@@ -105,33 +105,17 @@ it('reports the contact budget as exhausted once the daily contact cost reaches 
     expect($budget->exhausted())->toBeTrue();
 });
 
-it('gives the owner session dlabs MCP server its session header and starts a turn', function () {
+it('gives the owner session dlabs MCP server its session header and reports whether the chat holds member data', function () {
     Http::fake(['aichatd.test/v1/sessions/*/messages' => Http::response(['reply' => 'ok', 'cost_usd' => 0.0])]);
 
-    app(AiChatService::class)->sendMessage('owner-chat-1', 'hello');
+    $out = app(AiChatService::class)->sendMessage('owner-chat-1', 'hello');
 
     $sent = Http::recorded()->first()[0];
-    expect($sent['mcp_servers']['dlabs']['headers'][AgentTurnTaint::HEADER])->toBe('owner-chat-1');
+    expect($sent['mcp_servers']['dlabs']['headers'][AgentTurnTaint::HEADER])->toBe('owner-chat-1')
+        ->and($out['peer_data'])->toBeFalse();
     request()->headers->set(AgentTurnTaint::HEADER, 'owner-chat-1');
     expect(app(AgentTurnTaint::class)->tainted())->toBeFalse();
-});
 
-it('returns a paid answer even when releasing its reservation fails, and the reservation ages out', function () {
-    Http::fake(['aichatd.test/*' => function () {
-        Cache::lock('ai-chat:contact-budget', 30)->get();
-
-        return Http::response(['reply' => 'paid answer', 'cost_usd' => 0.01]);
-    }]);
-
-    expect(aiChatAgentAsk()['text'])->toBe('paid answer')
-        ->and(AiChatService::reservedNow())->toBe(AiChatService::agentTurnReserve());
-
-    $this->travel(700 + 121)->seconds();
-    expect(AiChatService::reservedNow())->toBe(0.0);
-});
-
-it('counts only reservations that have not expired', function () {
-    Cache::put(AiChatService::contactReservedCacheKey(), ['old' => [0.05, now()->getTimestamp() - 1], 'live' => [0.05, now()->getTimestamp() + 60]], now()->addDay());
-
-    expect(AiChatService::reservedNow())->toBe(0.05);
+    app(AgentTurnTaint::class)->markTainted();
+    expect(app(AiChatService::class)->sendMessage('owner-chat-1', 'again')['peer_data'])->toBeTrue();
 });

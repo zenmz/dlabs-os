@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Policy\Defaults;
 use App\Services\P2pTaskHandoverService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -34,6 +35,9 @@ class TaskDelegateTool extends Tool
 
         if (! $id || $peer === '') {
             return Response::error('Fields "id" (task) and "peer" are required.');
+        }
+        if (Defaults::taint()->tainted()) {
+            return Response::error('This chat already contains data from other people, so it cannot send tasks to peers. The owner can delegate from the task list, or start a new chat.');
         }
 
         try {

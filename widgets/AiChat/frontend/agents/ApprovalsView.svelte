@@ -48,7 +48,14 @@
                 {#if item.question}
                     <CodeBlock code={item.question} />
                 {/if}
-                <CodeBlock code={argsCode(item.args)} language="json" />
+                {#if item.kind === 'thread_open'}
+                    <PropertyGrid items={[
+                        { key: $t('agents.threads.participants'), value: (item.args?.participants ?? []).join(', ') },
+                        { key: $t('agents.approvals.maxTurns'), value: String(item.args?.caps?.max_turns ?? '') },
+                    ]} />
+                {:else if item.kind === 'action' || Object.keys(item.args ?? {}).length}
+                    <CodeBlock code={argsCode(item.args)} language="json" />
+                {/if}
                 <svelte:fragment slot="footer">
                     <Button variant="primary" loading={busy[item.id]} on:click={() => decide(item.id, () => api.approveProposal(item.id))}>{$t('agents.approve')}</Button>
                     <Button variant="ghost" disabled={busy[item.id]} on:click={() => decide(item.id, () => api.rejectProposal(item.id))}>{$t('agents.reject')}</Button>

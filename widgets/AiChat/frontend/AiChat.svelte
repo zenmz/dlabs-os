@@ -7,7 +7,7 @@
     import { appendMessage, chatState, createSession, deleteSession, clearSessions, selectSession, setEffort, setModel } from './chatStore.js';
     import ClaudeLogo from './ClaudeLogo.svelte';
     import ContextUsageChart from './ContextUsageChart.svelte';
-    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge } from '@dlabsos/ui';
+    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge, Muted } from '@dlabsos/ui';
     import InfoTooltip from '@dlabsos/kernel/components/InfoTooltip.svelte';
     import { safeRenderer, escapeHtml } from '@dlabsos/kernel/lib/markdown.js';
     import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
@@ -24,6 +24,9 @@
         action: { label: $t('aiChat.agentsOpen'), onClick: () => openAgents('approvals') },
     }));
     onDestroy(() => pending.stop());
+
+    // sessions whose chat already holds member data; the server enforces the rule, this only explains it
+    let peerDataSessions = new Set();
 
     function openAgents(tab = 'approvals') {
         ctx.openWindow({ pluginSlug: 'ai-chat-agents', title: $t('aiChat.agents'), width: 960, height: 640, args: { tab } });
@@ -408,6 +411,7 @@
             if (!res.ok) {
                 throw new Error(data?.message || $t('aiChat.requestFailed', { status: res.status }));
             }
+            if (data.peer_data) peerDataSessions = new Set([...peerDataSessions, sessionId]);
             appendMessage(sessionId, {
                 role: 'ai',
                 text: data.reply || $t('aiChat.emptyReply'),
@@ -668,6 +672,9 @@
                     on:input={autoGrow}
                 ></textarea>
             </div>
+            {#if hasBody && peerDataSessions.has($chatState.activeSessionId)}
+                <Muted as="p">{$t('aiChat.peerDataNote')}</Muted>
+            {/if}
             {#if hasBody}
                 <div class="ai-footer-actions">
                     <div class="ai-footer-left">

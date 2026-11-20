@@ -2,7 +2,9 @@
 
 namespace App\Widgets\AiChat\Mcp\Tools;
 
+use App\AgentMesh\Answering\UntrustedText;
 use App\AgentMesh\Policy\AgentPolicy;
+use App\AgentMesh\Policy\Defaults;
 use App\Services\P2pAgentService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -44,6 +46,10 @@ class AskPeerAgentTool extends Tool
             return Response::text('contact and question are required.');
         }
 
+        if (Defaults::taint()->tainted()) {
+            return Response::text('This chat already contains data from other people, so it cannot send questions to contacts. Ask the owner to start a new chat for this question.');
+        }
+
         $resolved = $this->agent->resolveContact($contact);
         if ($resolved === null) {
             return Response::text("No contact found matching '{$contact}'.");
@@ -58,6 +64,8 @@ class AskPeerAgentTool extends Tool
             return Response::text("{$name}'s assistant did not respond (timeout/offline).");
         }
 
-        return Response::text($answer);
+        Defaults::taint()->markTainted();
+
+        return Response::text(UntrustedText::wrap($answer, $resolved['endpoint_id']));
     }
 }

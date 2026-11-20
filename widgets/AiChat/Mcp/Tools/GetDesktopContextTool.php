@@ -2,6 +2,8 @@
 
 namespace App\Widgets\AiChat\Mcp\Tools;
 
+use App\AgentMesh\Answering\UntrustedText;
+use App\AgentMesh\Policy\Defaults;
 use App\Models\Project;
 use App\Models\Setting;
 use App\Support\PluginManager;
@@ -31,6 +33,14 @@ class GetDesktopContextTool extends Tool
             ->all();
 
         $browser = $this->buildBrowserContext();
+        $names = array_column($pluginList, 'name', 'slug');
+        // plugins set window titles from their content (a contact's nickname, a shared document); a custom title can be member-written
+        foreach ($browser['windows'] ?? [] as $window) {
+            if ($window['title'] !== '' && isset($names[$window['app']]) && $window['title'] !== UntrustedText::line((string) $names[$window['app']])) {
+                Defaults::taint()->markTainted();
+                break;
+            }
+        }
         $widgetsData = [
             'grid' => ['cols' => WidgetLayout::GRID_COLS, 'rows' => WidgetLayout::GRID_ROWS],
             'layout' => WidgetLayout::resolveAll(),
@@ -63,7 +73,7 @@ class GetDesktopContextTool extends Tool
 
         $windows = collect($stored['windows'] ?? [])
             ->map(fn ($w) => [
-                'title' => $w['title'] ?? '',
+                'title' => UntrustedText::line((string) ($w['title'] ?? '')),
                 'app' => $w['pluginSlug'] ?? '',
                 'x' => $w['x'] ?? 0,
                 'y' => $w['y'] ?? 0,

@@ -4,12 +4,15 @@ namespace App\Widgets\AiChat;
 
 use App\AgentMesh\Contracts\ContactBudget;
 use App\AgentMesh\Contracts\IsolatedAnswerer;
+use App\AgentMesh\Contracts\TurnTaint;
+use App\AgentMesh\Events\AgentResultReceived;
 use App\Events\P2pInboundEvent;
 use App\Events\PluginChanged;
 use App\Support\McpToolRegistry;
 use App\Widgets\AiChat\Listeners\HandleAgentQuery;
 use App\Widgets\AiChat\Listeners\HandleDelegateProxyReply;
 use App\Widgets\AiChat\Listeners\InvalidateSessionsOnPluginChange;
+use App\Widgets\AiChat\Listeners\RecordLocalConfirmationResult;
 use App\Widgets\AiChat\Mcp\Tools\Agent\AgentAskPeerTool;
 use App\Widgets\AiChat\Mcp\Tools\Agent\AgentInvokeTool;
 use App\Widgets\AiChat\Mcp\Tools\Agent\AgentListTool;
@@ -21,6 +24,7 @@ use App\Widgets\AiChat\Mcp\Tools\GetDesktopContextTool;
 use App\Widgets\AiChat\Mcp\Tools\RecallTool;
 use App\Widgets\AiChat\Services\AgentAnswerer;
 use App\Widgets\AiChat\Services\AgentContactBudget;
+use App\Widgets\AiChat\Services\AgentTurnTaint;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
@@ -30,6 +34,7 @@ class AiChatServiceProvider extends ServiceProvider
     {
         $this->app->bind(IsolatedAnswerer::class, AgentAnswerer::class);
         $this->app->bind(ContactBudget::class, AgentContactBudget::class);
+        $this->app->bind(TurnTaint::class, AgentTurnTaint::class);
     }
 
     public function boot(): void
@@ -59,5 +64,7 @@ class AiChatServiceProvider extends ServiceProvider
         Event::listen(P2pInboundEvent::class, HandleAgentQuery::class);
 
         Event::listen(P2pInboundEvent::class, HandleDelegateProxyReply::class);
+
+        Event::listen(AgentResultReceived::class, RecordLocalConfirmationResult::class);
     }
 }

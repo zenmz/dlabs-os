@@ -138,20 +138,20 @@ class AiChatService
         return ['id' => $name, 'name' => $name, 'desc' => $desc ?? ''];
     }
 
-    /** @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}} */
+    /** @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}, peer_data: bool} */
     public function sendMessage(string $sessionId, string $text, ?string $model = null, ?string $effort = null): array
     {
         $config = $this->config->get();
         $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
 
-        app(AgentTurnTaint::class)->startTurn($sessionId);
-
-        return $this->runTurn($config, $sessionId, $text, 'messages', [
+        $out = $this->runTurn($config, $sessionId, $text, 'messages', [
             'model' => $model !== '' ? $model : null,
             'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
             'append_prompt' => $this->buildAppendPrompt($config),
             'mcp_servers' => $this->buildMcpServers($config, $sessionId),
         ], contact: false);
+
+        return $out + ['peer_data' => AgentTurnTaint::sessionHasPeerData($sessionId)];
     }
 
     /**

@@ -2,52 +2,43 @@
 
 namespace App\Widgets\AiChat\Services;
 
-use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Str;
+use App\AgentMesh\Contracts\TurnTaint;
+use App\Widgets\AiChat\Models\AiChatSession;
 
 /**
- * Per owner turn: once a tool has handed the model peer-originated content, further questions toward peers need the
- * owner's confirmation. Keyed by the `X-AiChat-Session` header the daemon sends to /mcp/dlabs (the model cannot set
- * it) and the turn id Laravel starts before each owner turn; an unknown session or turn counts as tainted.
+ * Sticky per assistant session: once a tool handed the conversation peer-written content, every later send toward a
+ * peer in that session needs the owner, because the text stays in the model's context. Keyed by the
+ * `X-AiChat-Session` header the daemon sends to /mcp/dlabs (the model cannot set it); a missing header, an unknown
+ * session, or a contact session counts as tainted. A new chat starts clean.
  */
-class AgentTurnTaint
+class AgentTurnTaint implements TurnTaint
 {
     public const HEADER = 'X-AiChat-Session';
 
-    private const TTL_HOURS = 2;
-
-    public function startTurn(string $sessionId): string
+    public function tainted(): bool
     {
-        $turn = (string) Str::uuid();
-        Cache::put(self::turnKey($sessionId), $turn, now()->addHours(self::TTL_HOURS));
+        $session = $this->session();
 
-        return $turn;
+        return $session === null || $session->peer_data_at !== null;
     }
 
     public function markTainted(): void
     {
-        if (($key = $this->current()) !== null) {
-            Cache::put('ai-chat:taint:'.$key, true, now()->addHours(self::TTL_HOURS));
+        $session = $this->session();
+        if ($session !== null && $session->peer_data_at === null) {
+            $session->forceFill(['peer_data_at' => now()])->save();
         }
     }
 
-    public function tainted(): bool
+    public static function sessionHasPeerData(string $sessionId): bool
     {
-        $key = $this->current();
-
-        return $key === null || Cache::has('ai-chat:taint:'.$key);
+        return AiChatSession::query()->whereKey($sessionId)->whereNotNull('peer_data_at')->exists();
     }
 
-    private function current(): ?string
+    private function session(): ?AiChatSession
     {
-        $session = (string) request()->header(self::HEADER, '');
-        $turn = $session === '' ? null : Cache::get(self::turnKey($session));
+        $id = (string) request()->header(self::HEADER, '');
 
-        return is_string($turn) ? hash('sha256', $session).':'.$turn : null;
-    }
-
-    private static function turnKey(string $sessionId): string
-    {
-        return 'ai-chat:turn:'.hash('sha256', $sessionId);
+        return $id === '' || str_starts_with($id, 'p2p-') ? null : AiChatSession::query()->find($id);
     }
 }

@@ -72,11 +72,15 @@ class AgentThreadTool extends AgentMeshTool
         if ($participants === []) {
             return $this->json(['status' => 'not_sent', 'message' => 'No participant announces that agent.', 'skipped' => $skipped]);
         }
+        $caps = [
+            'max_turns' => max(1, min(20, (int) ($request->get('max_turns') ?? 6))),
+            'max_wall_s' => 60 * max(1, min(240, (int) ($request->get('max_wall_minutes') ?? 30))),
+        ];
+        if ($this->tainted()) {
+            return $this->json($this->proposeQuestion('thread_open', null, 'thread.open', $project, (string) $request->get('topic'), ['participants' => $participants, 'caps' => $caps]) + ['skipped' => $skipped]);
+        }
         try {
-            $thread = $threads->open($project, $participants, (string) $request->get('topic'), [
-                'max_turns' => max(1, min(20, (int) ($request->get('max_turns') ?? 6))),
-                'max_wall_s' => 60 * max(1, min(240, (int) ($request->get('max_wall_minutes') ?? 30))),
-            ]);
+            $thread = $threads->open($project, $participants, (string) $request->get('topic'), $caps);
         } catch (InvalidArgumentException $e) {
             return $this->json(['status' => 'not_sent', 'message' => $e->getMessage()]);
         }

@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Policy\Defaults;
 use App\Services\P2pPairingService;
 use App\Services\P2pService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -37,6 +38,10 @@ class P2pConnectPairingTool extends Tool
         $pinOrToken = trim((string) $request->get('pin_or_token'));
         if ($pinOrToken === '') {
             return Response::error('Parameter "pin_or_token" is required.');
+        }
+        // a code read from member-written text would pair this node with whoever wrote it
+        if (Defaults::taint()->tainted()) {
+            return Response::error('This chat already contains data from other people, so it cannot pair devices. The owner can pair from the P2P settings, or start a new chat.');
         }
 
         $deviceName = (string) ($request->get('device_name') ?? 'Autonomous Agent Node');

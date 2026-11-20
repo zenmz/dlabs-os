@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Policy\Defaults;
 use App\Services\P2pAgentService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -32,6 +33,10 @@ class P2pListPeerAgentsTool extends Tool
 
             if ($roleFilter !== '') {
                 $agents = array_values(array_filter($agents, fn ($a) => strcasecmp($a['role'] ?? '', $roleFilter) === 0));
+            }
+
+            if ($agents !== []) {
+                Defaults::taint()->markTainted();
             }
 
             return Response::json([

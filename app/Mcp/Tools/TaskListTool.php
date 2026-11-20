@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Policy\Defaults;
 use App\Models\WorkspaceTask;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -44,6 +45,9 @@ class TaskListTool extends Tool
             ->orderBy('created_at', 'desc')
             ->limit($limit)
             ->get();
+        if ($tasks->contains(fn (WorkspaceTask $t) => isset($t->metadata['p2p_task_ref']) || isset($t->metadata['p2p_provenance']))) {
+            Defaults::taint()->markTainted();
+        }
 
         return Response::json([
             'tasks' => $tasks,

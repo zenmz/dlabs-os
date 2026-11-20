@@ -3,16 +3,18 @@
 namespace App\Widgets\AiChat\Mcp\Tools\Agent;
 
 use App\AgentMesh\Answering\UntrustedText;
+use App\AgentMesh\Inbound\ResultFields;
 use App\AgentMesh\Mesh\PeerCards;
 use App\AgentMesh\Models\AgentOutbound;
 use App\AgentMesh\Models\AgentRoster;
 use App\AgentMesh\Policy\AgentPolicy;
+use App\AgentMesh\Policy\Defaults;
 use App\AgentMesh\ProjectRef;
+use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Roster\ProjectRoster;
 use App\Widgets\AiChat\Models\AgentConfirmation;
 use App\Widgets\AiChat\Services\AgentConfirmations;
-use App\Widgets\AiChat\Services\AgentTurnTaint;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
@@ -112,30 +114,43 @@ abstract class AgentMeshTool extends Tool
         return false;
     }
 
+    /** A local result counts as peer data when its capability is declared `peerContent` and it carries text or data. */
+    protected function carriesPeerContent(string $capability, ?array $result): bool
+    {
+        if (app(AgentRegistry::class)->capability($capability)?->peerContent !== true) {
+            return false;
+        }
+        $text = ResultFields::text($result);
+        $summary = ResultFields::text($result, 'summary');
+
+        return ! in_array($text, ['', ResultFields::NO_TEXT], true) || ! in_array($summary, ['', ResultFields::NO_TEXT], true)
+            || ResultFields::data($result) !== null || ResultFields::artifacts($result) !== [];
+    }
+
     protected function proposed(AgentConfirmation $row): array
     {
         return ['status' => 'needs_owner_confirmation', 'confirmation_id' => $row->id, 'capability' => $row->capability,
             'message' => $row->kind === 'action'
                 ? 'Shown to the owner in the AI Chat panel; it runs only when they approve. Read the outcome later with agent_results.'
-                : 'Peer data already entered this turn, so this question waits for the owner to approve it in the AI Chat panel exactly as written. Tell the owner; read the outcome later with agent_results.'];
+                : 'This chat already contains data from members, so this waits for the owner to approve it in the AI Chat panel exactly as written. Tell the owner; read the outcome later with agent_results. A new chat starts without this restriction.'];
     }
 
-    /** True once this owner turn has received peer-originated content; then questions toward peers need the owner. */
+    /** True once this assistant session holds peer-written content; from then on sends toward peers need the owner. */
     protected function tainted(): bool
     {
-        return app(AgentTurnTaint::class)->tainted();
+        return Defaults::taint()->tainted();
     }
 
     protected function markTainted(): void
     {
-        app(AgentTurnTaint::class)->markTainted();
+        Defaults::taint()->markTainted();
     }
 
     /** @return array<string, mixed> */
-    protected function proposeQuestion(string $kind, ?string $peer, string $capability, ?ProjectRef $project, string $question, array $args, ?string $threadId = null): array
+    protected function proposeQuestion(string $kind, ?string $peer, string $capability, ?ProjectRef $project, ?string $question, array $args, ?string $threadId = null): array
     {
         try {
-            $row = app(AgentConfirmations::class)->propose($peer, $capability, $project, $args, mb_substr($question, 0, 200), $kind, $question, $threadId);
+            $row = app(AgentConfirmations::class)->propose($peer, $capability, $project, $args, mb_substr($question ?? $capability, 0, 200), $kind, $question, $threadId);
         } catch (\InvalidArgumentException $e) {
             return ['status' => 'not_sent', 'message' => $e->getMessage()];
         }
@@ -146,6 +161,10 @@ abstract class AgentMeshTool extends Tool
     /** @return array<string, mixed> */
     protected function confirmation(AgentConfirmation $row): array
     {
+        if ($row->target === 'local' && is_array($row->result['result'] ?? null) && $this->carriesPeerContent($row->capability, $row->result['result'])) {
+            $this->markTainted();
+        }
+
         $outbound = $row->corr_id !== null && $row->target === 'peer' ? AgentOutbound::query()->where('corr_id', $row->corr_id)->first() : null;
 
         return array_filter([
