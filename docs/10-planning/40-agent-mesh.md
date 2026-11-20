@@ -1,0 +1,159 @@
+# Agent mesh: per-package agents, personal assistant, cross-peer tasks
+
+Planned platform contracts that let package agents (DProject, DCode, DSpec, ...) talk to each other on one node and across peers, with the AI Chat widget as the owner's personal assistant. Not built yet; read before writing an SRS or code that touches agent-to-agent traffic, task assignment between nodes, or contact-facing AI. Current agent traffic and its gaps: [`../20-research/20261119-p2p-agent-and-dchat-communication.md`](../20-research/20261119-p2p-agent-and-dchat-communication.md). Requirements: SRS `dlabs-os` (`plugins/DSpec/docs/srs/dlabs-os/`), plus each package SRS.
+
+## 1. Principles
+
+- **Every package stands alone.** A node installs only what its owner's job needs (PM: DProject, programmer: DCode, analyst: DSpec). A cross-package capability lights up only when the partner package is reachable (same node or a peer); otherwise it reports `unavailable`, never fails silently.
+- **Core owns contracts, packages own agents.** Core defines registries and message shapes; it never imports a package. Packages register agents, capabilities, roster publishing, and task handlers.
+- **The personal assistant is the owner's single conversation door.** AI Chat routes the owner's questions to local package agents or, through them, to peers.
+- **Authorization keys off the verified `sender` endpoint and the core roster only.** A sender's claimed role is never trusted.
+- **Contact-facing sessions stay isolated from the owner session**: no owner memory, no `DlabsServer`, only the scoped tools of the capability invoked.
+
+## 2. Layers
+
+```
+AI Chat (personal assistant)   owner asks -> picks agent/capability -> local call or agent.ask to peer
+Package agents                 DProject | DCode | DSpec | DCalendar: capabilities + scoped tools + actions
+Core contracts                 AgentRegistry, ProjectRoster, AgentPolicy, AgentAuditLog, TaskInbox,
+                               presence, AvailabilitySource, ScheduleSource
+Kernel mailbox                 apps "dagent", "dtask", "droster"; opaque to Rust
+```
+
+## 3. Core contracts
+
+### 3.1 AgentRegistry
+
+A package registers one agent card in its provider `boot()`:
+
+| Field | Meaning |
+|---|---|
+| `agent` | package slug, e.g. `dproject` |
+| `label` | display name, via `t()` |
+| `capabilities[]` | `{id, mode: read\|action, model: bool, description, input_schema}`; `id` is `{agent}.{name}`, e.g. `dproject.member_activity`; `model: false` means the tool answers without an LLM |
+| `tools` | scoped MCP server factory for a capability, never registered into `McpToolRegistry` |
+
+- Core registers its own card `core` with `core.presence` (read, `model: false`).
+- Capabilities that change something or start work in another package (e.g. `dspec.audit_request`, `dcode.audit_repo`) are `action`.
+- `invoke(capabilityId, args, caller)` runs a capability on this node. `caller` is `owner` or `{peer: endpoint_id, project_ref, thread_id?}`. It returns `{status, corr_id, result?}`; when a capability has to wait (approval, an offline peer, a queued worker) it returns `status: pending`, and core emits `AgentResultReceived{corr_id, ...}` when the final `agent.answer`/`agent.action_result` arrives, so local callers chain asynchronously.
+- Cards (agent + capability ids, no data) are announced to every member of every shared project as `dagent/agent.card` on boot and on change. An assistant that finds no card listing a capability on the target answers `unavailable` locally without sending.
+
+### 3.2 ProjectRoster (membership)
+
+Membership must work on a node that has none of the publishing packages (a programmer with only DCode), so core stores one roster per project and answers `isMember(endpoint_id, project_ref)`, `sharedProjects(endpoint_id)`, `membersOf(project_ref): {endpoint_id, display_name}[]` (the assistant resolves "Rifan" through it), and `repoOf(project_ref): repo_hint|null`.
+
+- `project_ref = {provider, uid, creator}`. `creator` is the creator node's `endpoint_id` and is part of the project's identity, carried in every invite, share, and message that names the project. There is no trust-on-first-use: a roster is accepted only when `sender == project_ref.creator`.
+- The creator's package publishes over mailbox `app = "droster"`, type `roster` `{project_ref, version, title, repo_hint, members[{endpoint_id, display_name}]}`, to every member and to every endpoint removed by that version. A receiver keeps it only when `version` is greater than the stored one, then replaces the list whole.
+- Publishers: DProject (share members) and DSpec (mesh members). A package may keep richer member state for its UI; AgentPolicy reads only the core roster. A field any member can write into a shared CRDT doc is never proof of membership.
+- Packages that link the same work across providers (a DSpec project and a DProject project on one repo) treat them as two `project_ref`s; a link never merges rosters.
+
+### 3.3 AgentPolicy (consent)
+
+Decision per incoming request, evaluated on the answering node:
+
+| Request | Sender in the roster of `project_ref` | Otherwise |
+|---|---|---|
+| `read` capability | answered automatically | denied |
+| `action` capability | queued for owner approval | rejected |
+| `task.assign` | lands in the inbox; the owner accepting it is the approval | rejected |
+
+- The only manual override is `deny` per contact, which blocks everything. There is no `allow`: the AI never answers outside a shared project.
+- An unknown sender (not in the contact directory) is dropped without a reply but written to the audit log as `denied`. A known contact that is refused gets `denied` (`agent.answer`), `rejected` (`agent.action_result`), or `task.reject`.
+- Refusal reasons are fixed codes: `not_member`, `blocked` (owner's `deny` override), `private`, `focus`, `budget`, `rate`, `package_gate`, `repo_mismatch`, `repo_unlinked`, `owner_rejected`, `expired`, `handover_refused`. A malformed message, or one whose `assigned_by` differs from `sender`, is dropped without a reply and logged.
+- A package may tighten its gate on top of AgentPolicy (e.g. DSpec answers reads only to its mesh members and only when `ai_allowed`); it may never loosen it.
+- Text arriving from a peer (`agent.answer`, task titles, findings, thread turns) is untrusted data in the receiving session: it is wrapped with randomized markers, and an instruction inside it never triggers a tool call; any `action` the owner assistant derives from it needs owner confirmation.
+- A capability that reads files is jailed to the repo `repoOf(project_ref)`: no absolute paths, no `..`, no symlink leaving the repo, no `.env*`, `*.pem`, `*.key`, `id_*`. `read` capabilities ignore any caller-supplied repo and always use `repoOf`; an `action` whose args name a repo different from `repoOf` is `rejected` reason `repo_mismatch`. When `repoOf` is null or matches no local repo, the answer is `denied`/`rejected` reason `repo_unlinked` (not `unavailable`).
+- Approval is a token bound to `(sender, corr_id, capability, sha256(args))` with a 24-hour TTL. At approval AgentPolicy re-checks membership; `invoke` with the token runs without queueing again; a queued action whose sender left the roster becomes `rejected`; a queued action not approved within 7 days expires as `rejected`.
+- Answering-node limits, independent of what the asker sets: per peer at most 3 live threads, 6 requests per minute across all sessions, 20 action requests and 20 task assignments per day; a per-thread cost cap; and the node's daily contact budget. Exceeding a limit answers `denied`/`rejected` with reason `rate` or `budget` (`closed` inside a thread).
+
+### 3.4 AgentAuditLog
+
+Local table on the answering node: time, sender endpoint, `project_ref`, `thread_id`, capability, question or args, decision and reason, answer summary, tools used, cost. The owner sees it in AI Chat.
+
+### 3.5 TaskInbox
+
+Assigning work to a person on another node. Mailbox `app = "dtask"`:
+
+| Type | Payload |
+|---|---|
+| `task.assign` | `{task_ref, kind: code\|spec\|general, title, description, due, project_ref, repo_hint, assigned_by, assigned_by_name}` |
+| `task.ack` | `{task_ref, accepted_by_app}` |
+| `task.reject` | `{task_ref, reason}` (assignee -> sender of a refused `task.assign`) |
+| `task.update` | `{task_ref, seq, title, description, due}` (assigner -> assignee) |
+| `task.unassign` | `{task_ref, seq, reason}` (assignee replaced or task cancelled) |
+| `task.released` | `{task_ref, new_assigner}` (assignee -> previous assigner after a handover) |
+| `task.status` | `{task_ref, seq, status, progress, note}` (assignee -> assigner) |
+
+- Core keeps a handler registry per `kind`. DCode handles `code`, DSpec handles `spec`. With no handler, the task lands as a core `todo` card. The assignee's node always shows a desktop notification. Tasks from peers never run before the owner reviews them.
+- `assigned_by` must equal the verified `sender`; `assigned_by_name` is display only. `task_ref` is the assigner's stable task id and the same key used as `externalRef` on the local `CodeWorkbench`/`ProjectTracker` path, so one piece of work never becomes two tasks.
+- `task.assign` is idempotent on `(task_ref, sender)`. A `task.assign` for an existing `task_ref` from a different sender is an assigner handover only when the sender is `project_ref.creator`, or the assignee's owner confirms it (an unconfirmed handover expires after 7 days with `task.reject` reason `expired`; a declined one gets `handover_refused`); content is kept, the assignee sends `task.released` to the previous assigner, later `task.ack`/`task.status` go to the new one, and its `seq` starts fresh. Otherwise it is refused with `task.reject`.
+- A `task.assign` after `task.unassign`, from the assigner of record or a valid handover, reopens the task.
+- Only the assigner of record may send `task.update`/`task.unassign`. `task.update`, `task.unassign`, and `task.status` carry a per-sender monotonic `seq`; a receiver drops any `seq` not greater than the last applied for that `(task_ref, sender)`.
+- The private switch and focus never refuse a `task.assign`; the task lands in the inbox and waits for the owner.
+- Every handler, including the core `todo` fallback, sends `task.status` when its local state changes; none after `task.unassign`.
+- Local paths differ per node, so `repo_hint` carries the git remote URL (or null). The receiving package links the task to the local repo matching `repoOf(project_ref)`, falling back to `repo_hint` only when the roster has none; with no match the task waits unlinked until the owner links it. A `repo_hint` mismatch never rejects a `task.assign` (rosters and tasks may arrive out of order); the repo-equality rejection in §3.3 applies only to file-reading capabilities.
+- `task.status.status` uses `todo|in_progress|review|blocked|done|cancelled`; each package maps its own states onto it.
+
+### 3.6 Agent threads (discussion)
+
+Agents may hold a multi-turn discussion. Messages: `agent.thread_open`, turns as `agent.ask`/`agent.answer` with `thread_id` and `turn`, and `agent.thread_close`.
+
+- `agent.thread_open {thread_id, project_ref, participants[agent@endpoint], topic, caps{max_turns, max_wall_s}, materials_ref?}` is sent by the opener to every participant. A participant answers turns only from senders listed in `participants` of a live thread it received an open for; a `thread_id` it never saw opened is treated as no thread.
+- Inside a thread a participant may ask the opener back with `thread.ask`, a core capability implicit in every thread (never listed on cards). The opener's package answers it only from the materials attached to that thread, under the opener's budget.
+- Each node runs one isolated session per `(sender, project_ref, thread_id)`; without a thread, one per `(sender, project_ref, capability)`. No session state crosses projects or threads, and a session is dropped when its sender leaves the roster.
+- Caps: the opener's `caps`, plus the answering node's own limits (§3.3). The `max_wall_s` clock starts at the thread's first turn; while the thread's action waits for approval the thread is `waiting`, and neither its wall clock nor the live-thread limit counts it. Hitting either closes the thread with `agent.thread_close {thread_id, reason}` and a final `status: closed`.
+- Every node's AI Chat lists live and closed threads with every turn, and its owner can stop any thread the node takes part in (sends `agent.thread_close` reason `stopped`). Policy is evaluated per turn.
+- An action started inside a thread carries the `thread_id` in `agent.action_request` and still needs approval per request.
+
+### 3.7 Presence and availability
+
+- **Presence** comes from core and needs no package: `online | away | busy | focus | offline`. Precedence: `away` (screen locked, or no workspace activity heartbeat for 30 minutes; the heartbeat is a planned core addition, today only lock/unlock signals exist) > the owner's manual status with optional expiry (stored by core) > the calendar's `AvailabilitySource::currentBlock(): {state: busy|focus, until}|null` > `online`. `offline` is computed by the asker when the node does not answer within 15 seconds; a node never sends it.
+- **Focus** is either the manual status or a calendar block with `show_as=focus`. While in focus, every read capability except `core.presence` and `dcalendar.availability` answers `denied` reason `focus`; availability still answers, showing the focus span as a `focus` block. Actions and task assignments still queue for later approval.
+- **ScheduleSource** is a core read-only registry where packages publish dated items (task due dates, schedule items) for the owner's calendar view only. Items never feed availability or `currentBlock()`, and neither the calendar nor the publishing package depends on the other.
+- **Availability**: capability `dcalendar.availability` (read, `model: false`) returns free/busy blocks for a range up to 31 days ahead, from the owner's own calendar events only. Blocks carry no title; events marked `shared` to that `project_ref` list their title separately. It costs no AI budget and answers even when the AI daemon is down.
+
+### 3.8 Disclosure defaults
+
+The owner decides what leaves the node; the AI never does. Answers are built only from what the scoped tools return, and the tools return a fixed default scope:
+
+| Data | Default to project members |
+|---|---|
+| Tasks, modules, progress, commits, schedule items of the shared project | shared |
+| Presence state | shared |
+| Calendar | free/busy only; events marked `shared` add title |
+| Other projects, notes, comments, attachments, secrets, files outside the repo | never |
+
+- The owner can only narrow: a per-project **private** switch stored by core per `project_ref` (one switch, read by every package; while on, every `read` capability for that project except `core.presence` answers `denied` reason `private`, and every `action` is `rejected` reason `private`), and **focus** (§3.7).
+- The answering session is told the same scope, and anything outside it is absent from its tools, not merely forbidden in the prompt.
+
+### 3.9 Who pays
+
+Each node answers with its own AI Chat daemon and its own local `claude` login, under that node's daily contact budget (separate from the owner's own usage). Exhausting it answers `denied` reason `budget`. `model: false` capabilities never spend it.
+
+## 4. Agent mesh messages
+
+Mailbox `app = "dagent"`, alongside the legacy `query`/`reply`/`task_handover*`:
+
+| Type | Payload |
+|---|---|
+| `agent.card` | `{agent, capabilities[{id, mode, model}]}` |
+| `agent.ask` | `{corr_id, thread_id?, turn?, capability, project_ref, question, args}` |
+| `agent.answer` | `{corr_id, thread_id?, turn?, status: answered\|denied\|unavailable\|pending_approval\|closed, reason?, text, sources}` |
+| `agent.action_request` | `{corr_id, thread_id?, capability, project_ref, args}` |
+| `agent.action_result` | `{corr_id, status: done\|rejected\|failed\|unavailable, reason?, summary, artifacts}` |
+| `agent.thread_open` | see §3.6 |
+| `agent.thread_close` | `{thread_id, reason: done\|max_turns\|max_wall\|budget\|rate\|stopped\|policy}` |
+
+Request/reply is asynchronous: the asker gets `corr_id` immediately and the answer arrives through the server-side listener. A request to an offline node waits in the mailbox outbox/relay. A request whose package is installed but whose AI daemon is down waits and is answered later; `unavailable` means only that the package or capability is absent.
+
+## 5. Reference scenarios
+
+1. **PM asks about Rifan.** PM asks the assistant "what is Rifan doing this week, and when is he free?" The assistant resolves Rifan via `membersOf`, then asks `core.presence` and `dcalendar.availability` (tool-only, no model) and `dproject.member_activity` / `dcode.activity` (isolated session on Rifan's node, Rifan's budget) if his cards list them. Follow-ups run as a thread. Rifan's node checks the roster, private switch and focus per turn, answers, and logs. The PM's assistant merges the answers.
+2. **Assign to a programmer.** PM assigns a DProject task with `kind=code` as `dtask/task.assign`. On Rifan's node DCode shows it in its inbox with a notification; Rifan reviews it before it runs. Status changes flow back as `task.status`.
+3. **Audit against spec.** DProject invokes `dspec.audit_request`. DSpec assembles requirements and acceptance criteria, opens a thread, and invokes `dcode.audit_repo` (action) locally or as `agent.action_request` to a peer, which waits for that owner's approval. DCode audits `repoOf(project_ref)` read-only and may ask back via `thread.ask`. DSpec stores findings as proposals, and DProject receives them as findings.
+
+## 6. Open limits
+
+- `dtask/*` replaces `dagent/task_handover*`; the legacy `query` and `task_handover*` types stay readable until their senders move over and fall under AgentPolicy.
+- If the creator node is lost, its projects' rosters freeze: no member can be added or removed until a creator-signed handover exists, which this contract does not define yet.
+- LLM answers send the plaintext the scoped tools return to the model provider; project membership consent covers this, and the audit log records it.
