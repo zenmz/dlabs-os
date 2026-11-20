@@ -26,4 +26,6 @@ final class AgentMessages
     public const ACTION_STATUSES = ['done', 'rejected', 'failed', 'unavailable'];
 
     public const TEXT_MAX = 20000;
+
+    public const CORR_ID_PATTERN = '/^[A-Za-z0-9-]{8,64}$/';
 }

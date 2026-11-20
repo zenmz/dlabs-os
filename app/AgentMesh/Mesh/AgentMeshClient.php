@@ -11,6 +11,7 @@ use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Registry\Capability;
 use App\Services\P2pService;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Throwable;
 
 /** Asks a peer's agent; returns `pending` with a `corr_id` at once, the answer arrives as `AgentResultReceived`. */
@@ -51,15 +52,26 @@ class AgentMeshClient
         ], $threadId, $turn, checkCard: false);
     }
 
-    /** @param  array<string, mixed>  $args */
-    public function requestAction(string $peer, string $capability, ProjectRef $project, array $args = [], ?string $threadId = null): AgentResult
+    /**
+     * `$corrId` lets a package store its own row under the id before the request goes out; it must match
+     * `AgentMessages::CORR_ID_PATTERN` and never have been used for a request from this node.
+     *
+     * @param  array<string, mixed>  $args
+     *
+     * @throws InvalidArgumentException for a malformed or reused `$corrId`
+     */
+    public function requestAction(string $peer, string $capability, ProjectRef $project, array $args = [], ?string $threadId = null, ?string $corrId = null): AgentResult
     {
+        if ($corrId !== null && (! preg_match(AgentMessages::CORR_ID_PATTERN, $corrId) || AgentOutbound::query()->whereKey($corrId)->exists())) {
+            throw new InvalidArgumentException('corr_id must be 8-64 letters, digits, or dashes and not used before.');
+        }
+
         return $this->send('action', $peer, $capability, $project, [
             'thread_id' => $threadId,
             'capability' => $capability,
             'project_ref' => $project->toArray(),
             'args' => (object) $args,
-        ], $threadId, null);
+        ], $threadId, null, corrId: $corrId);
     }
 
     /**
@@ -92,9 +104,9 @@ class AgentMeshClient
         return $count;
     }
 
-    private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn, bool $checkCard = true): AgentResult
+    private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn, bool $checkCard = true, ?string $corrId = null): AgentResult
     {
-        $corrId = (string) Str::uuid();
+        $corrId ??= (string) Str::uuid();
         $card = $checkCard ? $this->cards->find($peer, $capability) : null;
         $mode = $kind === 'ask' ? 'read' : 'action';
         if ($checkCard && ($card === null || $card['mode'] !== $mode)) {

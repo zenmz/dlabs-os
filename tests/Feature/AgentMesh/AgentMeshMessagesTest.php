@@ -326,3 +326,16 @@ it('lists what this node asked peers for the owner UI, newest first', function (
         ->assertJsonPath('items.1.corr_id', $first->corrId)->assertJsonPath('items.1.status', 'pending')
         ->assertJsonPath('items.1.peer', AGENT_MESH_MSG_PEER);
 });
+
+it('sends an action request under a caller-supplied corr_id and refuses a malformed or reused one', function () {
+    agentMeshMsgShare();
+    agentMeshMsgCard();
+    $client = app(AgentMeshClient::class);
+
+    $sent = $client->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), ['n' => 1], null, 'pkg-row-00000001');
+    expect($sent->corrId)->toBe('pkg-row-00000001')->and(AgentOutbound::find('pkg-row-00000001'))->not->toBeNull();
+
+    expect(fn () => $client->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), [], null, 'pkg-row-00000001'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $client->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), [], null, 'bad id!'))->toThrow(InvalidArgumentException::class)
+        ->and(AgentOutbound::count())->toBe(1);
+});

@@ -520,7 +520,7 @@ class InboundRequests
         $threadId = $data['thread_id'] ?? null;
         $turn = $data['turn'] ?? null;
 
-        if (! is_string($corrId) || ! preg_match('/^[A-Za-z0-9-]{8,64}$/', $corrId)
+        if (! is_string($corrId) || ! preg_match(AgentMessages::CORR_ID_PATTERN, $corrId)
             || ! is_string($capability) || strlen($capability) > 128
             || $project === null || ! is_array($args)
             || ($threadId !== null && (! is_string($threadId) || ! preg_match('/^[A-Za-z0-9-]{8,64}$/', $threadId)))
