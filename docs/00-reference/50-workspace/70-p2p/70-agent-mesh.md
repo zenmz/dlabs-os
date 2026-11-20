@@ -80,7 +80,7 @@ Peer text shown to the owner's own model goes through `Answering\UntrustedText::
 
 ## Owner API
 
-`AgentMeshController` under `api/agent-mesh/*` (`browser.origin`, CSRF-exempt like `api/p2p/*`), routes in `app/AgentMesh/routes.php`: `GET queue`, `POST queue/{corr_id}/approve|reject {sender}`, `GET audit?sender=&capability=&decision=&thread_id=&limit=`, `PUT overrides/{endpoint_id} {deny}`, `PUT private {project_ref, private}`, `GET repo-bindings` (each roster's `repo_hint`, bound path, suggested path), `PUT repo-bindings {project_ref, path}` (confirm; the path must be a directory), `DELETE repo-bindings {project_ref}`. Errors use `ApiMessage` keys `agent_mesh.*`.
+`AgentMeshController` under `api/agent-mesh/*` (`browser.origin`, CSRF-exempt like `api/p2p/*`), routes in `app/AgentMesh/routes.php`: `GET queue`, `GET requests` (this node's outbound asks and actions, newest first, `?thread_id=`), `POST queue/{corr_id}/approve|reject {sender}`, `GET audit?sender=&capability=&decision=&thread_id=&limit=`, `PUT overrides/{endpoint_id} {deny}`, `PUT private {project_ref, private}`, `GET repo-bindings` (each roster's `repo_hint`, bound path, suggested path), `PUT repo-bindings {project_ref, path}` (confirm; the path must be a directory), `DELETE repo-bindings {project_ref}`. Errors use `ApiMessage` keys `agent_mesh.*`.
 
 ## Legacy traffic
 

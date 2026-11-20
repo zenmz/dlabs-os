@@ -1,9 +1,13 @@
 import { mount, unmount } from 'svelte';
 import AiChat from './AiChat.svelte';
+import AgentsWindow from './agents/AgentsWindow.svelte';
 
-export const surfaces = [{ id: 'panel', kind: 'overlay', order: 1 }];
+export const surfaces = [
+    { id: 'panel', kind: 'overlay', order: 1 },
+    { id: 'ai-chat-agents', kind: 'window' },
+];
 
-const COMPONENTS = { panel: AiChat };
+const COMPONENTS = { panel: AiChat, 'ai-chat-agents': AgentsWindow };
 
 const instances = new Map();
 

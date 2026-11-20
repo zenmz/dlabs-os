@@ -79,6 +79,18 @@ With `AGENT_MESH_ENABLED` the owner session gets these `dlabs` MCP tools (`Mcp/T
 
 Every text that came from a peer (answers, data, artifacts, thread turns) is returned wrapped by core `UntrustedText::wrap()` between random markers. Actions never run from the model: they become rows in `ai_chat_agent_confirmations` (`Services/AgentConfirmations`, 24-hour expiry), listed at `GET api/ai-chat/agent/confirmations` and run once by `POST …/{id}/approve` (or dropped by `…/reject`) from the panel; the routes answer `404` while the mesh is disabled.
 
+## Agents window
+
+Window surface `ai-chat-agents` (`frontend/agents/`), opened from the panel's **Agents** button, which shows only while the confirmations route answers (mesh on) and counts what waits for the owner; new items raise a toast with an Open action (`pendingWatch.js`, every 30 s while visible). Tabs:
+
+- **Approvals**: assistant proposals (`api/ai-chat/agent/confirmations`) and peer action requests (`GET api/agent-mesh/queue`), each with sender, project, capability, thread, and the full arguments (`CodeBlock`), Approve / Reject.
+- **My requests**: what this node asked peers (`GET api/agent-mesh/requests`) with status and reason; `pending_approval` says the member must approve it on their computer.
+- **Threads**: live / waiting / closed with turns against the cap, participants, close reason, every turn, and Stop through the kernel confirm.
+- **Audit log**: `GET api/agent-mesh/audit` in a sortable `DataGrid`, filtered by member, capability, decision, and text; a row menu sets the contact's `deny` override.
+- **Repositories**: per shared project the roster's repo hint, the confirmed folder or a suggestion, Confirm / Remove (`api/agent-mesh/repo-bindings`).
+
+The toolbar shows the node's presence and a switch for the manual state (Automatic clears it; `api/agent-mesh/presence`). Peer text is shown through `PeerText.svelte` as plain text marked as data. The views poll every 10 s while the window is visible. Core agent-mesh URLs are platform endpoints, so they are not under `ctx.apiBase`.
+
 ## History search (`recall`)
 
 `recall` uses LIKE, not FTS5 (at hundreds of messages LIKE is instant; FTS5 adds a virtual table, sync triggers, and a `widget:uninstall --purge` path). Quality rules:

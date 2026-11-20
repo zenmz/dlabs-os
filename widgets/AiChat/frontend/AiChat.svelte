@@ -1,5 +1,6 @@
 <script>
-    import { onMount, tick } from 'svelte';
+    import { onMount, onDestroy, tick } from 'svelte';
+    import { watchPending } from './agents/pendingWatch.js';
     import { fly } from 'svelte/transition';
     import { cubicOut } from 'svelte/easing';
     import { get } from 'svelte/store';
@@ -17,6 +18,16 @@
     const t = ctx.t;
     const confirm = ctx.ui.confirm;
     const API_BASE = ctx.apiBase;
+
+    const pending = watchPending(API_BASE, (n) => ctx.ui.toast({
+        message: $t('aiChat.agentsNew', { count: n }),
+        action: { label: $t('aiChat.agentsOpen'), onClick: () => openAgents('approvals') },
+    }));
+    onDestroy(() => pending.stop());
+
+    function openAgents(tab = 'approvals') {
+        ctx.openWindow({ pluginSlug: 'ai-chat-agents', title: $t('aiChat.agents'), width: 960, height: 640, args: { tab } });
+    }
 
     // marked loads lazily to stay out of the kernel boot bundle; until ready, messages render as escaped raw text.
     // markedReady is passed into renderMarkdown in the template so Svelte tracks it.
@@ -663,6 +674,12 @@
                         <button type="button" class="ai-footer-btn" class:is-active={view === 'history'} on:click={openHistory}><Icon name="history" size={14} strokeWidth={1.9} /> {$t('aiChat.history')}</button>
                         <Button variant="ghost" size="sm" icon="plus" on:click={startNewSession}>{$t('aiChat.newChat')}</Button>
                         <Button variant="ghost" size="sm" icon="settings" on:click={openSettings}>{$t('aiChat.settings')}</Button>
+                        {#if $pending.enabled}
+                            <Button variant="ghost" size="sm" icon="bot" on:click={() => openAgents()}>
+                                {$t('aiChat.agents')}
+                                {#if $pending.count}<Badge variant="accent">{$pending.count}</Badge>{/if}
+                            </Button>
+                        {/if}
                     </div>
 
                     <div class="ai-model-select">

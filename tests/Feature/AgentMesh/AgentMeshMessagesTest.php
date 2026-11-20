@@ -313,3 +313,16 @@ it('retries only the peers a previous announcement missed, at most every 10 minu
         ->and($count(AGENT_MESH_MSG_PEER))->toBe($peerBefore)
         ->and($announcer->announceIfChanged())->toBeFalse();
 });
+
+it('lists what this node asked peers for the owner UI, newest first', function () {
+    agentMeshMsgShare();
+    agentMeshMsgCard();
+    $first = app(AgentMeshClient::class)->ask(AGENT_MESH_MSG_PEER, 'tracker.member_activity', agentMeshMsgProject(), 'q1');
+    $this->travel(1)->seconds();
+    $second = app(AgentMeshClient::class)->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), ['n' => 1]);
+
+    $this->getJson('/api/agent-mesh/requests')->assertOk()
+        ->assertJsonPath('items.0.corr_id', $second->corrId)->assertJsonPath('items.0.kind', 'action')
+        ->assertJsonPath('items.1.corr_id', $first->corrId)->assertJsonPath('items.1.status', 'pending')
+        ->assertJsonPath('items.1.peer', AGENT_MESH_MSG_PEER);
+});

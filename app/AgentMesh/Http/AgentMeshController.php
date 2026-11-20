@@ -5,6 +5,7 @@ namespace App\AgentMesh\Http;
 use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Inbound\ApprovalQueue;
 use App\AgentMesh\Models\AgentInbound;
+use App\AgentMesh\Models\AgentOutbound;
 use App\AgentMesh\Policy\ContactOverrides;
 use App\AgentMesh\Policy\PrivateProjects;
 use App\AgentMesh\Policy\RepoBindings;
@@ -49,6 +50,30 @@ class AgentMeshController
         $result = $queue->reject($sender, $corrId);
 
         return $result['status'] === 'not_pending' ? ApiMessage::error('agent_mesh.not_pending', [], 409) : response()->json($result);
+    }
+
+    /** What this node asked peers, newest first; `result` is peer data and is shown as such. */
+    public function requests(Request $request): JsonResponse
+    {
+        $query = AgentOutbound::query()->orderByDesc('created_at')->limit(min(200, max(1, (int) $request->query('limit', 100))));
+        if (is_string($request->query('thread_id')) && $request->query('thread_id') !== '') {
+            $query->where('thread_id', $request->query('thread_id'));
+        }
+
+        return response()->json(['items' => $query->get()->map(fn (AgentOutbound $row) => [
+            'corr_id' => $row->corr_id,
+            'peer' => $row->recipient,
+            'kind' => $row->kind,
+            'capability' => $row->capability,
+            'project_ref' => $row->project_ref,
+            'thread_id' => $row->thread_id,
+            'turn' => $row->turn,
+            'status' => $row->status,
+            'reason' => $row->reason,
+            'result' => $row->result,
+            'created_at' => $row->created_at?->toISOString(),
+            'answered_at' => $row->answered_at?->toISOString(),
+        ])->values()]);
     }
 
     public function audit(Request $request, AgentAuditLog $audit): JsonResponse
