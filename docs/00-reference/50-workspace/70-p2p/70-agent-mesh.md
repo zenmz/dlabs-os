@@ -1,6 +1,6 @@
 # Agent Mesh (core contracts)
 
-The Laravel-side core contracts that let package agents talk across nodes over the kernel mailbox: project roster, audit log, and the owner's overrides. Read before touching `app/AgentMesh/` or any `droster`/`dagent` agent traffic. The full planned contract, including the parts not built yet, is [`../../../10-planning/40-agent-mesh.md`](../../../10-planning/40-agent-mesh.md); requirements are in the `dlabs-os` SRS.
+The Laravel-side core contracts that let package agents talk across nodes over the kernel mailbox: project roster, agent registry and cards, asynchronous agent requests, audit log, and the owner's overrides. Read before touching `app/AgentMesh/` or any `droster`/`dagent` agent traffic. The full planned contract, including the parts not built yet, is [`../../../10-planning/40-agent-mesh.md`](../../../10-planning/40-agent-mesh.md); requirements are in the `dlabs-os` SRS.
 
 ## Layout
 
@@ -34,6 +34,23 @@ Limits:
 - Store and version bump run in a transaction retried up to 5 times on `database is locked`.
 - If the creator node is lost, that project's roster freezes; there is no creator handover yet.
 - If the creator's database is reset, its versions restart at 1 and members drop them as stale until the version passes the old one.
+
+## Agent registry and cards
+
+`App\AgentMesh\Registry\AgentRegistry` (singleton) holds one `AgentCard{agent, label, capabilities[]}` per package, registered in the package provider `boot()`. A `Capability{id, mode: read|action, model, description, input_schema, handler}` has id `{agent}.{name}` and must belong to its card's agent; `model: false` means the handler answers without an LLM. Registering the same agent again replaces its card. Capability handlers are closures run on this node; they are never registered into `McpToolRegistry`.
+
+- `invoke(id, args, Caller, corrId?, question?)` returns `AgentResult{status, corr_id, result?, reason?}`: `unavailable` for an unknown id, `answered` (read) or `done` (action) for a plain return, `failed` when the handler throws, and whatever `AgentResult` the handler returns (e.g. `pending` while it waits). `Caller` is `owner()` or `peer(endpoint, project_ref, thread_id?)`.
+- `fingerprint()` hashes what peers see (agent, capability ids, modes, model flags).
+- `Mesh\AgentCardAnnouncer` sends `dagent/agent.card {agent, capabilities[{id, mode, model}]}` to every member of every roster that lists this node: to newly added members on `RosterChanged` (to all members when this node itself was added), and to everyone through `announceAll()` when `announceIfChanged()` sees a new fingerprint (`agent:announce`, or `--force`). Only a full announcement that reached every peer records the state (Setting `agent_mesh_announced_cards`: fingerprint and agents); until then every announcement, including the per-roster subset, also sends an empty card for each agent of the last recorded state that is gone. The roster-change announcement runs after the roster is stored; its failure is reported and never affects the roster. Card message ids carry a ULID, so a card that changes back is not dropped as a duplicate.
+- `Mesh\PeerCards` (`agent_peer_cards`) keeps cards only from senders that share a project (`HandleAgentCard`); others are dropped and audited `not_member`. An empty capability list removes that agent; at most 32 agents and 64 capabilities per peer are kept. When a roster change leaves a peer with no shared project, its cards are forgotten. Peer cards are for display and selection only, never authorization.
+
+Not built yet: the core card `core` with `core.presence`; announcing on boot (today: on roster change and `agent:announce`); the scoped MCP tools factory on a card; `label` through `t()`; ordering of cards (a late older card can overwrite a newer one until the next announcement).
+
+## Asking a peer
+
+`Mesh\AgentMeshClient::ask(peer, capability, project_ref, question, args, thread_id?, turn?)` and `requestAction(...)` answer `unavailable` locally, sending nothing, when the peer's card lacks the capability or lists it with the other mode. Otherwise they store a row in `agent_outbound`, send `agent.ask` / `agent.action_request` (mailbox id `ask:{corr_id}` / `action:{corr_id}`), and return `pending` with the `corr_id` at once; a send the local daemon refuses returns `failed`.
+
+`HandleAgentReply` audits malformed replies (`kind = reply`, `decision = dropped`, `summary = malformed`) and replies that match no outbound row of that sender (`summary = unmatched`). It applies `agent.answer` / `agent.action_result` only when the `corr_id` is known, the verified `sender` equals the row's recipient, the status belongs to that message type, and `reason` (if any) is a fixed code. `pending_approval` is accepted only for an action row and updates it without finishing it. The first final reply sets `answered_at` and dispatches `Events\AgentResultReceived{corr_id, status, reason, result, from}`; a throwing listener is reported and never undoes the stored result. Later replies for the same `corr_id` are ignored. Answer text is cut to 20000 characters; more than 20 `sources`, a source above 500 characters, or action artifacts above 200 KB encoded drop the reply.
 
 ## Audit log
 
