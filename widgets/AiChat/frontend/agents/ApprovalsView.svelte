@@ -11,19 +11,38 @@
 
     const t = ctx.t;
     let busy = {};
+    // decided items stay hidden until the next list no longer has them, so a slow refresh cannot bring back a button
+    let decided = new Set();
 
-    const projectLabel = (ref) => (ref ? `${ref.provider}/${ref.uid}` : '');
+    const projectLabel = (ref) => (ref ? `${ref.provider}/${ref.uid}` : '—');
     const argsCode = (args) => JSON.stringify(args ?? {}, null, 2);
+    const queueKey = (item) => `q:${item.sender}:${item.corr_id}`;
+    const proposalKey = (item) => `p:${item.id}`;
 
-    async function decide(key, fn) {
+    $: visibleProposals = proposals.filter((p) => !decided.has(proposalKey(p)));
+    $: visibleQueue = queue.filter((q) => !decided.has(queueKey(q)));
+    $: {
+        const live = new Set([...proposals.map(proposalKey), ...queue.map(queueKey)]);
+        const kept = new Set([...decided].filter((k) => live.has(k)));
+        if (kept.size !== decided.size) decided = kept;
+    }
+
+    async function decide(key, action, fn) {
         if (busy[key]) return;
-        busy = { ...busy, [key]: true };
+        busy = { ...busy, [key]: action };
         try {
             await fn();
+            decided = new Set([...decided, key]);
         } catch (e) {
-            ctx.ui.toast({ message: e.message, variant: 'danger' });
+            if (e.status === 409) {
+                decided = new Set([...decided, key]);
+                ctx.ui.toast({ message: $t('agents.approvals.alreadyDecided'), variant: 'info' });
+            } else {
+                ctx.ui.toast({ message: e.message, variant: 'danger' });
+            }
         } finally {
-            busy = { ...busy, [key]: false };
+            const { [key]: _, ...rest } = busy;
+            busy = rest;
             onChanged();
         }
     }
@@ -31,10 +50,10 @@
 
 <div class="approvals">
     <SectionTitle>{$t('agents.approvals.proposals')}</SectionTitle>
-    {#if !proposals.length}
+    {#if !visibleProposals.length}
         <EmptyState compact title={$t('agents.approvals.proposalsEmpty')} />
     {:else}
-        {#each proposals as item (item.id)}
+        {#each visibleProposals as item (item.id)}
             <Card title={item.kind === 'action' ? item.summary : $t(`agents.approvals.kind.${item.kind}`)}>
                 {#if item.kind !== 'action'}
                     <Badge variant="warn">{$t('agents.approvals.afterPeerData')}</Badge>
@@ -57,18 +76,18 @@
                     <CodeBlock code={argsCode(item.args)} language="json" />
                 {/if}
                 <svelte:fragment slot="footer">
-                    <Button variant="primary" loading={busy[item.id]} on:click={() => decide(item.id, () => api.approveProposal(item.id))}>{$t('agents.approve')}</Button>
-                    <Button variant="ghost" disabled={busy[item.id]} on:click={() => decide(item.id, () => api.rejectProposal(item.id))}>{$t('agents.reject')}</Button>
+                    <Button variant="primary" loading={busy[proposalKey(item)] === 'approve'} disabled={!!busy[proposalKey(item)]} on:click={() => decide(proposalKey(item), 'approve', () => api.approveProposal(item.id))}>{$t('agents.approve')}</Button>
+                    <Button variant="ghost" loading={busy[proposalKey(item)] === 'reject'} disabled={!!busy[proposalKey(item)]} on:click={() => decide(proposalKey(item), 'reject', () => api.rejectProposal(item.id))}>{$t('agents.reject')}</Button>
                 </svelte:fragment>
             </Card>
         {/each}
     {/if}
 
     <SectionTitle>{$t('agents.approvals.peerRequests')}</SectionTitle>
-    {#if !queue.length}
+    {#if !visibleQueue.length}
         <EmptyState compact title={$t('agents.approvals.queueEmpty')} />
     {:else}
-        {#each queue as item (item.sender + item.corr_id)}
+        {#each visibleQueue as item (queueKey(item))}
             <Card title={item.capability}>
                 {#if item.thread_id}<Badge variant="neutral">{$t('agents.approvals.fromThread')}</Badge>{/if}
                 <PropertyGrid items={[
@@ -80,8 +99,8 @@
                 ]} />
                 <CodeBlock code={argsCode(item.args)} language="json" />
                 <svelte:fragment slot="footer">
-                    <Button variant="primary" loading={busy[item.corr_id]} on:click={() => decide(item.corr_id, () => api.approve(item))}>{$t('agents.approve')}</Button>
-                    <Button variant="ghost" disabled={busy[item.corr_id]} on:click={() => decide(item.corr_id, () => api.reject(item))}>{$t('agents.reject')}</Button>
+                    <Button variant="primary" loading={busy[queueKey(item)] === 'approve'} disabled={!!busy[queueKey(item)]} on:click={() => decide(queueKey(item), 'approve', () => api.approve(item))}>{$t('agents.approve')}</Button>
+                    <Button variant="ghost" loading={busy[queueKey(item)] === 'reject'} disabled={!!busy[queueKey(item)]} on:click={() => decide(queueKey(item), 'reject', () => api.reject(item))}>{$t('agents.reject')}</Button>
                 </svelte:fragment>
             </Card>
         {/each}

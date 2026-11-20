@@ -43,6 +43,11 @@ export function getManifest(slug) {
     return manifests.find((m) => m?.slug === slug) ?? null;
 }
 
-export const pluginRegistry = { load, ready, getManifest };
+/** True once the manifest list arrived from the server; until then `getManifest()` cannot tell "missing" from "not loaded". */
+export function isReady() {
+    return loaded;
+}
+
+export const pluginRegistry = { load, ready, getManifest, isReady };
 
 export default pluginRegistry;

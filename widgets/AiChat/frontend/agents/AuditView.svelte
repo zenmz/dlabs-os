@@ -1,12 +1,21 @@
 <script>
+    import { onMount, onDestroy } from 'svelte';
     import { Toolbar, Input, Select, DataGrid, Badge, DropdownMenu, Button, EmptyState } from '@dlabsos/ui';
-    import { personLabel } from './meshApi.js';
+    import { personLabel, shortId } from './meshApi.js';
 
     export let ctx;
     export let api;
     export let names = {};
-    export let rows = [];
-    export let onChanged = () => {};
+
+    const POLL_MS = 10000;
+    let rows = [];
+    let loaded = false;
+    // filter choices keep every value seen, so narrowing the list does not empty its own dropdowns
+    let seenPeers = new Set();
+    let seenCapabilities = new Set();
+    let seenDecisions = new Set();
+    let request = 0;
+    let timer = null;
 
     const t = ctx.t;
     const TONE = { allowed: 'success', answered: 'success', denied: 'danger', dropped: 'neutral', queued: 'warn' };
@@ -18,12 +27,37 @@
     let sortKey = 'at';
     let sortDir = 'desc';
 
-    $: peerOptions = [...new Set(rows.map((r) => r.sender))].map((id) => ({ value: id, label: personLabel(names, id) }));
-    $: capabilityOptions = [...new Set(rows.map((r) => r.capability).filter(Boolean))];
-    $: decisionOptions = [...new Set(rows.map((r) => r.decision).filter(Boolean))];
+    $: peerOptions = [...seenPeers].map((id) => ({ value: id, label: `${personLabel(names, id)} (${shortId(id)})` }));
+    $: capabilityOptions = [...seenCapabilities];
+    $: decisionOptions = [...seenDecisions];
     $: q = search.trim().toLowerCase();
-    $: shown = rows.filter((r) => (!peer || r.sender === peer) && (!capability || r.capability === capability) && (!decision || r.decision === decision)
-        && (!q || [r.input, r.summary, r.capability, r.reason, personLabel(names, r.sender)].some((v) => typeof v === 'string' && v.toLowerCase().includes(q))));
+    // member, capability, and decision filter on the server (the log keeps more than one page); text search narrows the page
+    $: load(peer, capability, decision);
+    $: shown = rows.filter((r) => !q || [r.input, r.summary, r.capability, r.reason, personLabel(names, r.sender)].some((v) => typeof v === 'string' && v.toLowerCase().includes(q)));
+
+    async function load() {
+        const mine = ++request;
+        let items;
+        try {
+            items = await api.audit({ sender: peer, capability, decision });
+        } catch {
+            return;
+        }
+        if (mine !== request) return;
+        rows = items;
+        loaded = true;
+        seenPeers = new Set([...seenPeers, ...items.map((r) => r.sender)]);
+        seenCapabilities = new Set([...seenCapabilities, ...items.map((r) => r.capability).filter(Boolean)]);
+        seenDecisions = new Set([...seenDecisions, ...items.map((r) => r.decision).filter(Boolean)]);
+    }
+
+    onMount(() => {
+        timer = setInterval(() => document.visibilityState === 'visible' && load(), POLL_MS);
+    });
+    onDestroy(() => {
+        request++;
+        clearInterval(timer);
+    });
 
     $: columns = [
         { key: 'at', label: $t('agents.audit.time'), sortable: true, width: 150 },
@@ -48,7 +82,7 @@
         } catch (e) {
             ctx.ui.toast({ message: e.message, variant: 'danger' });
         }
-        onChanged();
+        load();
     }
 </script>
 
@@ -59,7 +93,7 @@
         <Select bind:value={capability} options={[{ value: '', label: $t('agents.audit.allCapabilities') }, ...capabilityOptions]} />
         <Select bind:value={decision} options={[{ value: '', label: $t('agents.audit.allDecisions') }, ...decisionOptions]} />
     </Toolbar>
-    {#if !rows.length}
+    {#if loaded && !rows.length && !peer && !capability && !decision}
         <EmptyState title={$t('agents.audit.emptyTitle')} description={$t('agents.audit.emptyBody')} />
     {:else}
         <DataGrid {columns} rows={shown} rowKey={(r) => r.id} bind:sortKey bind:sortDir>
@@ -68,6 +102,7 @@
                     {row.at ? new Date(row.at).toLocaleString() : ''}
                 {:else if column.key === 'sender'}
                     <span title={row.sender}>{personLabel(names, row.sender)}</span>
+                    {#if names[row.sender]}<span class="endpoint">{shortId(row.sender)}</span>{/if}
                 {:else if column.key === 'project'}
                     {row.project_uid ? `${row.project_provider}/${row.project_uid}` : ''}{row.thread_id ? ` · ${row.thread_id.slice(0, 8)}` : ''}
                 {:else if column.key === 'decision'}
@@ -97,6 +132,11 @@
 </div>
 
 <style>
+    .endpoint {
+        display: block;
+        font-size: 0.75rem;
+        color: var(--dlabsos-text-muted);
+    }
     .audit {
         display: flex;
         flex-direction: column;

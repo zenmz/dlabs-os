@@ -22,6 +22,8 @@
     $: filterOptions = ['live', 'waiting', 'closed', 'all'].map((value) => ({ value, label: $t(`agents.threads.${value}`) }));
     $: if (selectedId !== null) load(selectedId, threads);
 
+    const projectLabel = (ref) => (ref?.provider && ref?.uid ? `${ref.provider}/${ref.uid}` : '—');
+
     function participantLabel(p) {
         const [agent, endpoint] = String(p).split('@');
         return `${agent}@${personLabel(names, endpoint)}`;
@@ -58,7 +60,7 @@
         <ListBox items={filtered} getId={(th) => th.id} bind:activeIndex label={$t('agents.threads.list')}
             on:activate={(e) => (selectedId = e.detail.item.id)}>
             <svelte:fragment slot="item" let:item>
-                <ListItem title={item.topic || $t('agents.threads.untitled')} description={`${item.project_ref?.provider}/${item.project_ref?.uid}`}
+                <ListItem title={item.topic || $t('agents.threads.untitled')} description={projectLabel(item.project_ref)}
                     selected={item.id === selectedId}>
                     <svelte:fragment slot="trailing">
                         <Badge variant={STATE_TONE[item.state] ?? 'neutral'}>{$t(`agents.threads.${item.state}`)}</Badge>
@@ -81,7 +83,7 @@
             <div class="thread-head">
                 <PropertyGrid items={[
                     { key: $t('agents.field.topic'), value: th.topic || $t('agents.threads.untitled') },
-                    { key: $t('agents.field.project'), value: `${th.project_ref?.provider}/${th.project_ref?.uid}` },
+                    { key: $t('agents.field.project'), value: projectLabel(th.project_ref) },
                     { key: $t('agents.threads.openedBy'), value: th.role === 'opener' ? $t('agents.threads.thisNode') : personLabel(names, th.opener) },
                     { key: $t('agents.threads.participants'), value: (th.participants ?? []).map(participantLabel).join(', ') },
                     { key: $t('agents.field.state'), value: th.state === 'closed' ? `${$t('agents.threads.closed')} · ${th.close_reason ?? ''}` : $t(`agents.threads.${th.state}`) },

@@ -21,11 +21,13 @@
     let proposals = [];
     let requests = [];
     let threads = [];
-    let audit = [];
     let repos = [];
     let presence = null;
     let timer = null;
     let loading = false;
+    let refreshAgain = false;
+    let destroyed = false;
+    let calendarAvailable = false;
 
     $: tabs = [
         { value: 'approvals', label: $t('agents.tab.approvals'), badge: queue.length + proposals.length || undefined },
@@ -45,7 +47,11 @@
     }
 
     async function refresh() {
-        if (loading) return;
+        if (loading) {
+            // a change made during a poll must still show: run once more when this one ends
+            refreshAgain = true;
+            return;
+        }
         loading = true;
         // each list shows as soon as its own answer arrives
         await Promise.all([
@@ -53,34 +59,43 @@
             settle(api.proposals(), proposals).then((v) => (proposals = v)),
             settle(api.requests(), requests).then((v) => (requests = v)),
             settle(api.threads(), threads).then((v) => (threads = v)),
-            settle(api.audit(), audit).then((v) => (audit = v)),
             settle(api.repos(), repos).then((v) => (repos = v)),
             settle(api.presence(), presence).then((v) => (presence = v)),
         ]);
         loading = false;
+        if (refreshAgain && !destroyed) {
+            refreshAgain = false;
+            refresh();
+        }
     }
 
-    // DCalendar owns the presence switch; this window only shows the state and links there.
+    // DCalendar owns the presence switch; this window only shows the state and links there when it is installed.
     function openPresence() {
-        if (!ctx.openIntent?.({ slug: 'dcalendar' })) {
-            ctx.ui.toast({ message: $t('agents.presence.noCalendar'), variant: 'warn' });
-        }
+        ctx.openIntent?.({ slug: 'dcalendar' });
     }
 
     function tick() {
         if (document.visibilityState === 'visible') refresh();
     }
 
-    onMount(async () => {
+    onMount(() => {
+        timer = setInterval(tick, POLL_MS);
         ctx.window?.onArgs?.((args) => {
             if (TABS.includes(args?.tab)) active = args.tab;
         });
         // names come from the P2P daemon, which may be slow or down; the lists must not wait for them
-        contactNames(ctx.p2p).then((loaded) => (names = loaded));
-        await refresh();
-        timer = setInterval(tick, POLL_MS);
+        contactNames(ctx.p2p).then((loaded) => {
+            if (!destroyed) names = loaded;
+        });
+        ctx.canOpenIntent?.({ slug: 'dcalendar' }).then((ok) => {
+            if (!destroyed) calendarAvailable = ok;
+        });
+        refresh();
     });
-    onDestroy(() => clearInterval(timer));
+    onDestroy(() => {
+        destroyed = true;
+        clearInterval(timer);
+    });
 </script>
 
 <div class="agents">
@@ -90,7 +105,9 @@
             {#if presence}
                 <StatusDot state={PRESENCE_DOT[presence.presence] ?? 'neutral'} />
                 <span class="presence-label">{$t('agents.presence.label', { state: $t(`agents.presence.${presence.presence}`) })}</span>
-                <Button variant="ghost" size="sm" on:click={openPresence}>{$t('agents.presence.change')}</Button>
+                {#if calendarAvailable}
+                    <Button variant="ghost" size="sm" on:click={openPresence}>{$t('agents.presence.change')}</Button>
+                {/if}
             {/if}
         </svelte:fragment>
     </Toolbar>
@@ -102,7 +119,7 @@
         {:else if active === 'threads'}
             <ThreadsView {ctx} {api} {names} {threads} onChanged={refresh} />
         {:else if active === 'audit'}
-            <AuditView {ctx} {api} {names} rows={audit} onChanged={refresh} />
+            <AuditView {ctx} {api} {names} />
         {:else}
             <ReposView {ctx} {api} {repos} onChanged={refresh} />
         {/if}

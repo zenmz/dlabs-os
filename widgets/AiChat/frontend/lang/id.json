@@ -162,7 +162,6 @@
     "agents.repos.unbound": "Folder repositori dihapus.",
     "agents.presence.label": "Kamu tampil {state}",
     "agents.presence.change": "Ubah di Kalender",
-    "agents.presence.noCalendar": "Kalender belum terpasang di komputer ini.",
     "agents.presence.online": "online",
     "agents.presence.away": "sedang pergi",
     "agents.presence.busy": "sibuk",
@@ -170,6 +169,7 @@
     "agents.approvals.kind.read_question": "Pertanyaan yang akan dikirim",
     "agents.approvals.kind.thread_ask": "Pertanyaan thread yang akan dikirim",
     "agents.approvals.afterPeerData": "Ditulis sesudah asistenmu membaca data dari anggota; periksa sebelum keluar dari komputer ini.",
+    "agents.approvals.alreadyDecided": "Ini sudah diputuskan, di sini atau di jendela lain.",
     "aiChat.peerDataNote": "Chat ini memuat data dari anggota, jadi asistenmu meminta persetujuanmu sebelum mengirim apa pun kepada mereka. Mulai chat baru untuk bertanya bebas lagi.",
     "agents.approvals.kind.thread_open": "Thread yang akan dibuka",
     "agents.approvals.maxTurns": "Batas giliran"
