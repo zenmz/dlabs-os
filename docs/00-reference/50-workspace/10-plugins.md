@@ -123,7 +123,7 @@ Repo name **must** equal the folder name (StudlyCase): `PluginManager::servicePr
 
 ## Protected packages (`"protected": true`)
 
-A manifest (plugin or widget) with `"protected": true` **cannot be uninstalled**: `plugin:uninstall`/`widget:uninstall` stop before touching migrations/files, and `--force` only skips confirmation. The rule lives in `app/Support/ProtectedPackage.php`, which also derives `removable` in `DSystemInventory` (DSystem UI + MCP `UninstallTool` refuse too). This flag is the **single** statement of what is built in (no hardcoded PHP list): flagged packages ship with core. Currently: `DMarket`, `DSystem`, `DChat`, widgets `AiChat`/`Greeting`/`Metrics`. Goods verticals, wallet, signing tools, and office-operation plugins are **not**.
+A manifest (plugin or widget) with `"protected": true` **cannot be uninstalled**: `plugin:uninstall`/`widget:uninstall` stop before touching migrations/files, and `--force` only skips confirmation. The rule lives in `app/Support/ProtectedPackage.php`, which also derives `removable` in `DSystemInventory` (DSystem UI + MCP `UninstallTool` refuse too). This flag is the **single** statement of what is built in (no hardcoded PHP list): flagged packages ship with core. Currently: `DMarket`, `DSystem`, `DChat`, `DCalendar`, widgets `AiChat`/`Greeting`/`Metrics`. Goods verticals, wallet, signing tools, and office-operation plugins are **not**.
 
 ## Headless packages (`"headless": true`)
 

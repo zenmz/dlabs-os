@@ -7,7 +7,7 @@
         "min_kernel": "1.6.0"
     },
     "description": "Personal calendar: events, recurrence, reminders, working hours, and free/busy for project members.",
-    "icon": "calendar-days",
+    "icon": "calendar-check",
     "category": "productivity",
     "width": 1100,
     "height": 720,

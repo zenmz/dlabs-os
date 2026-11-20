@@ -1,0 +1,67 @@
+// node --test: DCalendar date math and occurrence layout.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { addDays, fromZoned, localeWeekStart, startOfWeek, zoned } from '../time.js';
+import { queryRange, step, toMonth, toScheduler, visibleDates } from '../layout.js';
+
+test('zoned/fromZoned round-trip, including a DST day', () => {
+    assert.deepEqual(zoned('2026-11-24T03:00:00Z', 'Asia/Jakarta'), { date: '2026-11-24', hour: 10, time: '10:00' });
+    assert.equal(fromZoned('2026-11-24', 10, 'Asia/Jakarta'), '2026-11-24T03:00:00Z');
+    assert.equal(fromZoned('2026-10-25', 9, 'Europe/Amsterdam'), '2026-10-25T08:00:00Z');
+    assert.equal(fromZoned('2026-10-24', 9, 'Europe/Amsterdam'), '2026-10-24T07:00:00Z');
+});
+
+test('week start and day stepping', () => {
+    assert.equal(startOfWeek('2026-11-20', 1), '2026-11-16');
+    assert.equal(startOfWeek('2026-11-20', 0), '2026-11-15');
+    assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+    assert.equal(step('month', '2026-11-20', 1), '2026-12-01');
+    assert.equal(step('week', '2026-11-20', -1), '2026-11-13');
+    assert.ok([0, 1, 6].includes(localeWeekStart('en-US')));
+});
+
+test('visible dates per view and a padded query range', () => {
+    assert.deepEqual(visibleDates('day', '2026-11-20', 1), ['2026-11-20']);
+    const week = visibleDates('week', '2026-11-20', 1);
+    assert.equal(week[0], '2026-11-16');
+    assert.equal(week.length, 7);
+    const month = visibleDates('month', '2026-11-20', 1);
+    assert.equal(month.length, 42);
+    assert.equal(month[0], '2026-10-26');
+    assert.deepEqual(queryRange(week), { from: '2026-11-15T00:00:00Z', to: '2026-11-24T00:00:00Z' });
+});
+
+const timed = (start, end, extra = {}) => ({ all_day: false, start, end, title: 'T', show_as: 'busy', ...extra });
+
+test('timed events land on the display-zone date and hours', () => {
+    const { events } = toScheduler([timed('2026-11-24T03:00:00Z', '2026-11-24T03:30:00Z')], visibleDates('week', '2026-11-24', 1), 'Asia/Jakarta');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].date, '2026-11-24');
+    assert.equal(events[0].start, 10);
+    assert.equal(events[0].end, 10.5);
+    assert.equal(events[0].readonly, false);
+});
+
+test('an overnight event splits into readonly segments; one ending at midnight does not', () => {
+    const dates = visibleDates('week', '2026-11-24', 1);
+    const night = toScheduler([timed('2026-11-24T15:00:00Z', '2026-11-25T01:00:00Z')], dates, 'Asia/Jakarta').events;
+    assert.deepEqual(night.map((e) => [e.date, e.start, e.end, e.readonly]), [['2026-11-24', 22, 24, true], ['2026-11-25', 0, 8, true]]);
+    const toMidnight = toScheduler([timed('2026-11-24T15:00:00Z', '2026-11-24T17:00:00Z')], dates, 'Asia/Jakarta').events;
+    assert.deepEqual(toMidnight.map((e) => [e.date, e.start, e.end, e.readonly]), [['2026-11-24', 22, 24, false]]);
+});
+
+test('all-day events clip to the visible dates', () => {
+    const dates = visibleDates('week', '2026-11-24', 1);
+    const { allDayEvents } = toScheduler([{ all_day: true, start_date: '2026-11-20', end_date: '2026-11-25', title: 'Trip', show_as: 'busy' }], dates, 'UTC');
+    assert.deepEqual(allDayEvents.map((e) => [e.date, e.span]), [['2026-11-23', 2]]);
+});
+
+test('month chips: timed on the start date with a time, all-day on each date', () => {
+    const dates = visibleDates('month', '2026-11-20', 1);
+    const chips = toMonth([
+        timed('2026-11-24T03:00:00Z', '2026-11-24T04:00:00Z', { title: 'Review' }),
+        { all_day: true, start_date: '2026-11-20', end_date: '2026-11-22', title: 'Trip', show_as: 'busy' },
+    ], dates, 'Asia/Jakarta');
+    assert.deepEqual(chips.map((c) => [c.date, c.label]), [['2026-11-20', 'Trip'], ['2026-11-21', 'Trip'], ['2026-11-24', '10:00 Review']]);
+});
