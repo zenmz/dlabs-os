@@ -219,9 +219,11 @@
         const { event, end } = e.detail;
         applyTimes(event.occ, event.date, event.start, end);
     }
+    // A plain click picks the half hour it landed in; a drag keeps its exact snapped range.
     function onSlot(e) {
         const { date, start, end } = e.detail;
-        openCreate({ date, start, end: end ?? start + 0.5 });
+        const from = end === null ? Math.floor(start * 2) / 2 : start;
+        openCreate({ date, start: from, end: end ?? from + 0.5 });
     }
 
     function openSettings() {

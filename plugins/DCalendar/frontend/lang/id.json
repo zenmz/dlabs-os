@@ -7,7 +7,7 @@
     "view.day": "Hari",
     "view.week": "Minggu",
     "view.month": "Bulan",
-    "status.events": "{count} acara",
+    "status.events": "Acara: {count}",
     "status.loading": "Memuat…",
     "status.zone": "Zona waktu {zone}",
     "event.newTitle": "Acara baru",

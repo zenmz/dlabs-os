@@ -7,7 +7,7 @@
     "view.day": "Day",
     "view.week": "Week",
     "view.month": "Month",
-    "status.events": "{count} events",
+    "status.events": "Events: {count}",
     "status.loading": "Loading…",
     "status.zone": "Time zone {zone}",
     "event.newTitle": "New event",

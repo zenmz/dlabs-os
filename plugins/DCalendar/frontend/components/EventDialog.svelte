@@ -51,6 +51,12 @@
         form.reminders = [];
         if (form.all_day && form.endDate < form.startDate) form.endDate = form.startDate;
     }
+    function onRepeatChange() {
+        if (form.repeat === 'weekly' && form.byday.length === 0) {
+            const [y, m, d] = form.startDate.split('-').map(Number);
+            form.byday = [DAY_CODES[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]];
+        }
+    }
     function toggleDay(code) {
         form.byday = form.byday.includes(code) ? form.byday.filter((d) => d !== code) : [...form.byday, code];
     }
@@ -112,7 +118,7 @@
     {/if}
 
     <div class="dcalendar-form-row">
-        <Field label={$t('field.repeat')}><Select bind:value={form.repeat} options={repeatOptions} /></Field>
+        <Field label={$t('field.repeat')}><Select bind:value={form.repeat} options={repeatOptions} on:change={onRepeatChange} /></Field>
         {#if form.repeat !== 'none'}
             <Field label={$t('field.interval')}>
                 <div class="dcalendar-form-pair">
