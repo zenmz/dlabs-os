@@ -2,6 +2,7 @@
 
 namespace App\Widgets\AiChat\Mcp\Tools;
 
+use App\AgentMesh\Policy\AgentPolicy;
 use App\Services\P2pAgentService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -11,6 +12,12 @@ use Laravel\Mcp\Server\Tool;
 /** AI↔AI path (not DChat): blocks until the contact's assistant answers or times out. */
 class AskPeerAgentTool extends Tool
 {
+    /** Replaced by the agent-mesh tools while agent_mesh.enabled is on; checked per request. */
+    public function shouldRegister(): bool
+    {
+        return ! AgentPolicy::enabled();
+    }
+
     protected string $name = 'ask_peer_agent';
 
     protected string $description = 'Ask the AI assistant of ONE other P2P contact (name or endpoint_id) — use when the user asks to check the status of another person/work/info, e.g. "check Rifan\'s work". NOT for regular DChat messages — this is a separate assistant-to-assistant channel, answered from the local context.';

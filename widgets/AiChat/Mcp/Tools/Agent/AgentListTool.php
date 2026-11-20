@@ -2,6 +2,7 @@
 
 namespace App\Widgets\AiChat\Mcp\Tools\Agent;
 
+use App\AgentMesh\Answering\UntrustedText;
 use App\AgentMesh\Mesh\PeerCards;
 use App\AgentMesh\Models\AgentRoster;
 use App\AgentMesh\Registry\AgentRegistry;
@@ -30,11 +31,11 @@ class AgentListTool extends AgentMeshTool
             foreach ($roster->members as $member) {
                 $members[] = [
                     'endpoint_id' => $member['endpoint_id'],
-                    'name' => $member['display_name'],
+                    'name' => UntrustedText::line((string) ($member['display_name'] ?? '')),
                     'capabilities' => $this->capabilities($cards->of($member['endpoint_id'])),
                 ];
             }
-            $projects[] = ['uid' => $roster->uid, 'provider' => $roster->provider, 'title' => $roster->title, 'members' => $members];
+            $projects[] = ['uid' => UntrustedText::line($roster->uid, 128), 'provider' => UntrustedText::line($roster->provider, 64), 'title' => UntrustedText::line((string) $roster->title), 'members' => $members];
         }
 
         return $this->json(['local' => $local, 'projects' => $projects]);

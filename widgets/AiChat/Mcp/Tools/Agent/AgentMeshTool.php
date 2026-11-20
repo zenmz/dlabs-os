@@ -6,6 +6,7 @@ use App\AgentMesh\Answering\UntrustedText;
 use App\AgentMesh\Mesh\PeerCards;
 use App\AgentMesh\Models\AgentOutbound;
 use App\AgentMesh\Models\AgentRoster;
+use App\AgentMesh\Policy\AgentPolicy;
 use App\AgentMesh\ProjectRef;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Roster\ProjectRoster;
@@ -16,29 +17,41 @@ use Laravel\Mcp\Server\Tool;
 /** Shared helpers for the owner's agent-mesh tools; every peer text is returned wrapped as untrusted data. */
 abstract class AgentMeshTool extends Tool
 {
+    /** Checked per MCP request, so a long-lived Octane worker follows the flag without re-registering tools. */
+    public function shouldRegister(): bool
+    {
+        return AgentPolicy::enabled();
+    }
+
     protected function json(array $data): Response
     {
         return Response::text((string) json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT));
     }
 
-    /** @return array{project: ?ProjectRef, error: ?string} */
+    /**
+     * Picks one shared project: none given and only one shared, an exact uid, an exact title (case-insensitive), or
+     * else a single title containing the text; several candidates are listed back, never guessed.
+     *
+     * @return array{project: ?ProjectRef, error: ?string}
+     */
     protected function project(mixed $uid): array
     {
-        $matches = [];
-        foreach (AgentRoster::query()->get() as $roster) {
-            if (! is_string($uid) || $uid === '' || $roster->uid === $uid || mb_stripos($roster->title, $uid) !== false) {
-                $matches[] = $roster->projectRef();
-            }
-        }
+        $rosters = AgentRoster::query()->get();
+        $needle = is_string($uid) ? mb_strtolower(trim($uid)) : '';
+        $matches = $needle === '' ? $rosters->all() : self::narrow($rosters->all(), fn ($r) => [$r->uid, (string) $r->title], $needle);
         if (count($matches) === 1) {
-            return ['project' => $matches[0], 'error' => null];
+            return ['project' => $matches[0]->projectRef(), 'error' => null];
         }
 
-        return ['project' => null, 'error' => $matches === [] ? 'No shared project matches.' : 'Several projects match; name one: '
-            .implode(', ', array_map(fn (ProjectRef $p) => $p->uid, $matches))];
+        return ['project' => null, 'error' => $matches === [] ? 'No shared project matches.' : 'Several projects match; name one by uid: '
+            .implode(', ', array_map(fn ($r) => UntrustedText::line($r->uid, 64).' ('.UntrustedText::line((string) $r->title).')', array_slice($matches, 0, 10)))];
     }
 
-    /** Resolves a name or endpoint id to one member of the project through the core roster; never guesses. */
+    /**
+     * Resolves a name or endpoint id to one member of the project through the core roster; never guesses. An exact
+     * name (case-insensitive) wins over partial ones. The project creator resolves by endpoint id even when the
+     * roster does not list them as a member.
+     */
     protected function member(ProjectRef $project, string $who): array
     {
         $members = app(ProjectRoster::class)->membersOf($project);
@@ -47,14 +60,41 @@ abstract class AgentMeshTool extends Tool
                 ? ['endpoint' => $who, 'error' => null]
                 : ['endpoint' => null, 'error' => 'That endpoint is not a member of the project.'];
         }
-        $found = array_values(array_filter($members, fn ($m) => $m['display_name'] !== '' && mb_stripos($m['display_name'], $who) !== false));
+        $needle = mb_strtolower(trim($who));
+        $named = array_values(array_filter($members, fn ($m) => ($m['display_name'] ?? '') !== ''));
+        $found = $needle === '' ? [] : self::narrow($named, fn ($m) => [$m['display_name']], $needle);
         if (count($found) === 1) {
             return ['endpoint' => $found[0]['endpoint_id'], 'error' => null];
         }
 
         return ['endpoint' => null, 'error' => $found === []
-            ? "No member of this project is called {$who}."
-            : 'Several members match; ask the owner which one: '.implode(', ', array_column($found, 'display_name'))];
+            ? 'No member of this project has that name.'
+            : 'Several members match; ask the owner which one: '.implode(', ', array_map(fn ($m) => UntrustedText::line($m['display_name']), array_slice($found, 0, 10)))];
+    }
+
+    /**
+     * @template T
+     *
+     * @param  list<T>  $items
+     * @param  callable(T): list<string>  $fields
+     * @return list<T>
+     */
+    private static function narrow(array $items, callable $fields, string $needle): array
+    {
+        $exact = array_values(array_filter($items, fn ($i) => in_array($needle, array_map('mb_strtolower', $fields($i)), true)));
+        if ($exact !== []) {
+            return $exact;
+        }
+
+        return array_values(array_filter($items, function ($i) use ($fields, $needle) {
+            foreach ($fields($i) as $value) {
+                if (mb_stripos($value, $needle) !== false) {
+                    return true;
+                }
+            }
+
+            return false;
+        }));
     }
 
     protected function offers(string $peer, string $capability, string $mode): bool

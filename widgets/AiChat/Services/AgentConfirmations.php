@@ -3,12 +3,17 @@
 namespace App\Widgets\AiChat\Services;
 
 use App\AgentMesh\Mesh\AgentMeshClient;
+use App\AgentMesh\Policy\AnswererUnavailable;
 use App\AgentMesh\ProjectRef;
+use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Registry\Caller;
+use App\AgentMesh\Roster\ProjectRoster;
 use App\Widgets\AiChat\Models\AgentConfirmation;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
+use Throwable;
 
 /**
  * Owner confirmation for actions the assistant proposes (local invoke or a peer action request). The model can only
@@ -18,11 +23,21 @@ class AgentConfirmations
 {
     public const TTL_HOURS = 24;
 
-    public function __construct(private AgentRegistry $registry, private AgentMeshClient $mesh) {}
+    public const ARGS_MAX_BYTES = 16384;
 
-    /** @param  array<string, mixed>  $args */
+    public function __construct(private AgentRegistry $registry, private AgentMeshClient $mesh, private ProjectRoster $roster) {}
+
+    /**
+     * @param  array<string, mixed>  $args
+     *
+     * @throws InvalidArgumentException when the arguments exceed ARGS_MAX_BYTES as JSON
+     */
     public function propose(?string $peer, string $capability, ?ProjectRef $project, array $args, string $summary): AgentConfirmation
     {
+        if (strlen((string) json_encode($args)) > self::ARGS_MAX_BYTES) {
+            throw new InvalidArgumentException('The action arguments are too large to show the owner.');
+        }
+
         return AgentConfirmation::create([
             'target' => $peer === null ? 'local' : 'peer',
             'peer' => $peer,
@@ -50,9 +65,27 @@ class AgentConfirmations
             return null;
         }
 
-        $result = $row->target === 'local'
-            ? $this->registry->invoke($row->capability, $row->args, Caller::owner())
-            : $this->mesh->requestAction((string) $row->peer, $row->capability, ProjectRef::fromArray($row->project_ref), $row->args);
+        if ($row->target === 'peer' && ! $this->roster->isMember((string) $row->peer, ProjectRef::fromArray($row->project_ref))) {
+            $row->update(['status' => 'expired', 'result' => ['status' => 'rejected', 'reason' => RefusalReason::NotMember->value]]);
+
+            return $row;
+        }
+
+        try {
+            $result = $row->target === 'local'
+                ? $this->registry->invoke($row->capability, $row->args, Caller::owner())
+                : $this->mesh->requestAction((string) $row->peer, $row->capability, ProjectRef::fromArray($row->project_ref), $row->args);
+        } catch (AnswererUnavailable) {
+            // the owner already said yes; the proposal waits for the next approve instead of being lost
+            $row->update(['status' => 'pending', 'decided_at' => null, 'result' => ['status' => 'unavailable', 'summary' => 'The model daemon is down; approve again when it is back.']]);
+
+            return $row;
+        } catch (Throwable $e) {
+            report($e);
+            $row->update(['status' => 'failed', 'result' => ['status' => 'failed', 'summary' => 'The action could not be started.']]);
+
+            return $row;
+        }
         $row->update(['status' => 'sent', 'corr_id' => $result->corrId, 'result' => $this->resultArray($result)]);
 
         return $row;
@@ -75,6 +108,8 @@ class AgentConfirmations
     {
         DB::table('ai_chat_agent_confirmations')->where('status', 'pending')->where('created_at', '<', now()->subHours(self::TTL_HOURS))
             ->update(['status' => 'expired', 'updated_at' => now()]);
+        DB::table('ai_chat_agent_confirmations')->where('status', 'running')->where('updated_at', '<', now()->subMinutes(10))
+            ->update(['status' => 'failed', 'updated_at' => now()]);
     }
 
     /** @return array<string, mixed> */

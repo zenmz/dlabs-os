@@ -66,7 +66,7 @@ The widget binds core's `IsolatedAnswerer` (`Services/AgentAnswerer`) and `Conta
 
 ## Owner assistant on the agent mesh
 
-With `AGENT_MESH_ENABLED` the owner session gets these `dlabs` MCP tools (`Mcp/Tools/Agent/`) instead of the legacy `ask_peer_agent`:
+The owner session gets these `dlabs` MCP tools (`Mcp/Tools/Agent/`) while `agent_mesh.enabled` is on, and the legacy `ask_peer_agent` while it is off; both decide per MCP request (`shouldRegister`), so a long-lived worker follows the flag:
 
 | Tool | Does |
 |---|---|
@@ -77,7 +77,7 @@ With `AGENT_MESH_ENABLED` the owner session gets these `dlabs` MCP tools (`Mcp/T
 | `agent_results` | status and answers by `corr_id` or `confirmation_id` |
 | `agent_thread` | open (skips participants without that agent's card, reported `unavailable`), ask a turn, read, stop |
 
-Every text that came from a peer (answers, data, artifacts, thread turns) is returned wrapped by core `UntrustedText::wrap()` between random markers. Actions never run from the model: they become rows in `ai_chat_agent_confirmations` (`Services/AgentConfirmations`, 24-hour expiry), listed at `GET api/ai-chat/agent/confirmations` and run once by `POST …/{id}/approve` (or dropped by `…/reject`) from the panel; the routes answer `404` while the mesh is disabled.
+People resolve through the roster: an exact name (case-insensitive) first, else a single partial match, else the candidates are listed back; an endpoint id resolves for a member, and for the project creator even when the roster does not list them. Projects resolve the same way by uid or title. Every text that came from a peer (answers, data, artifacts, thread turns, thread topics) is returned wrapped by core `UntrustedText::wrap()` between random markers; peer-written names and titles in listings and messages go through `UntrustedText::line()` (one line, no control characters or marker look-alikes, capped). `agent_thread` asks only members that are participants of the thread. Actions never run from the model: they become rows in `ai_chat_agent_confirmations` (`Services/AgentConfirmations`, arguments at most 16 KB as JSON, 24-hour expiry), listed at `GET api/ai-chat/agent/confirmations` and run once by `POST …/{id}/approve` (or dropped by `…/reject`) from the panel; the routes answer `404` while the mesh is disabled. Approve re-checks that a peer target is still a project member (else `expired`, `not_member`); a model daemon that is down puts the proposal back to `pending`, any other error ends it `failed`, and a row left `running` by a crash fails after 10 minutes.
 
 ## Agents window
 
