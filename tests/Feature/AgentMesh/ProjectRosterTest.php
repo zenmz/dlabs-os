@@ -243,7 +243,7 @@ it('cuts title and repo_hint to the receiver limits before sending', function ()
     $project = new ProjectRef('tracker', 'own-2', AGENT_MESH_ROSTER_SELF);
     app(ProjectRoster::class)->publish($project, str_repeat('t', 300), str_repeat('r', 600), [['endpoint_id' => AGENT_MESH_ROSTER_MEMBER]]);
 
-    Http::assertSent(fn (Request $r) => str_contains($r->url(), '/mailbox/send')
+    Http::assertSent(fn (Request $r) => str_contains($r->url(), '/mailbox/send') && $r['type'] === 'roster'
         && mb_strlen(json_decode($r['payload'], true)['title']) === ProjectRoster::TITLE_MAX
         && mb_strlen(json_decode($r['payload'], true)['repo_hint']) === ProjectRoster::REPO_HINT_MAX);
 });

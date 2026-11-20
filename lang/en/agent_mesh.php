@@ -7,4 +7,6 @@ return [
     'thread_not_found' => 'That thread does not exist on this node.',
     'thread_not_live' => 'That thread is already closed.',
     'invalid_path' => 'That path is not a directory on this machine.',
+    'invalid_presence' => 'That is not a presence status.',
+    'invalid_time' => 'That is not a valid time.',
 ];
