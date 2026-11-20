@@ -5,8 +5,7 @@ namespace App\Support;
 class PluginManager
 {
     /**
-     * Paket ber-`headless: true` sengaja dilewati: ia punya provider dan
-     * command tapi tak punya window, jadi tak boleh muncul di dock.
+     * Packages with `headless: true` are skipped: they have a provider and commands but no window, so no dock entry.
      *
      * @return array<int, array{slug: string, name: string, description?: string, icon: string, width: int, height: int}>
      */

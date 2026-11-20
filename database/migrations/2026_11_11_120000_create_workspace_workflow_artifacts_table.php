@@ -6,9 +6,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Tabel lampiran artefak terenkripsi/beralamat konten (SHA-256) untuk alur kerja multi-agen & task P2P.
-     */
     public function up(): void
     {
         Schema::create('workspace_workflow_artifacts', function (Blueprint $table) {

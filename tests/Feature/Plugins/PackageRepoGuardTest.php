@@ -57,7 +57,7 @@ class PackageRepoGuardTest extends TestCase
     {
         $dir = $this->makeRepo('BelumCommit');
 
-        $this->assertSame('ada perubahan yang belum di-commit', PackageRepoGuard::pendingWork($dir));
+        $this->assertSame('uncommitted changes', PackageRepoGuard::pendingWork($dir));
     }
 
     public function test_commit_tanpa_remote_ditahan(): void
@@ -66,7 +66,7 @@ class PackageRepoGuardTest extends TestCase
         $this->git($dir, ['add', '-A']);
         $this->git($dir, ['commit', '-m', 'awal']);
 
-        $this->assertSame('ada commit yang belum di-push', PackageRepoGuard::pendingWork($dir));
+        $this->assertSame('unpushed commits', PackageRepoGuard::pendingWork($dir));
     }
 
     public function test_repo_bersih_dan_sudah_di_push_tak_ditahan(): void

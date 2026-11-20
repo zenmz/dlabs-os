@@ -2,15 +2,7 @@
 
 namespace App\Support;
 
-/**
- * Mirror PluginManager, tapi untuk paket WIDGET (surface desktop persisten).
- * Widget yang butuh dukungan server (route/service, mis. AiChat) menaruh backend
- * di widgets/{Nama}/{Nama}ServiceProvider.php — di-scan & di-register di sini.
- * Widget pure-frontend tak punya provider, jadi tak muncul di sini.
- *
- * Discovery frontend (daftar surface untuk rail/overlay/window) TIDAK di sini —
- * itu murni di sisi Svelte via import.meta.glob (lihat kernel/widgetLoader.js).
- */
+/** Mirror of PluginManager for widgets: scans widgets/{Name}/{Name}ServiceProvider.php; frontend surface discovery lives in kernel/widgetLoader.js. */
 class WidgetManager
 {
     /**

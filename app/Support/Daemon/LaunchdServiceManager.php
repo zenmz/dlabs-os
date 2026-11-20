@@ -5,12 +5,7 @@ namespace App\Support\Daemon;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
-/**
- * Service-manager macOS — satu plist launchd per daemon di
- * ~/Library/LaunchAgents/. Logic ini identik dengan yang sebelumnya hidup
- * langsung di App\Support\DaemonManager sebelum diekstrak ke belakang
- * interface ServiceManager (perilaku macOS TIDAK berubah).
- */
+/** macOS service manager: one launchd plist per daemon in ~/Library/LaunchAgents/. */
 class LaunchdServiceManager implements ServiceManager
 {
     public const LABEL_PREFIX = 'com.dlabs.server-test.daemon.';
@@ -35,11 +30,7 @@ class LaunchdServiceManager implements ServiceManager
         $existing = is_file($path) ? file_get_contents($path) : null;
         $changed = $existing !== $xml;
 
-        // --dry-run dijanjikan "aman di produksi", jadi ia tak boleh meninggalkan
-        // berkas apa pun. Plist yang tertinggal untuk daemon yang sudah pindah ke
-        // drunner adalah salinan kedua yang menunggu bootstrap atau login
-        // berikutnya untuk menyala — dan tak ada yang akan mengaitkannya dengan
-        // sebuah dry-run berhari-hari sebelumnya.
+        // A dry run must leave no plist behind: a stray one for a runner-held daemon is a second copy waiting to start
         if (! $tulis) {
             return ['path' => $path, 'changed' => $changed];
         }
@@ -59,8 +50,6 @@ class LaunchdServiceManager implements ServiceManager
     {
         $plist = $this->unitPath($slug);
         if (! is_file($plist)) {
-            // Tak ada rencana di sini untuk merender ulang — pemanggil (DaemonManager)
-            // sudah menjamin install() dipanggil sebelum bootstrap().
             return;
         }
 
@@ -101,17 +90,12 @@ class LaunchdServiceManager implements ServiceManager
         return $slugs;
     }
 
-    // --- internal ---------------------------------------------------------
-
     private function label(string $slug): string
     {
         return self::LABEL_PREFIX.$slug;
     }
 
-    /**
-     * Plist di-generate langsung ke ~/Library/LaunchAgents/ — sama seperti plist app
-     * (deploy/service.sh). Ini yang bikin daemon auto-load lagi saat login/reboot.
-     */
+    /** Written under LaunchAgents so daemons auto-load at login/reboot. */
     private function launchAgentsDir(): string
     {
         return $this->home().'/Library/LaunchAgents';
@@ -122,7 +106,7 @@ class LaunchdServiceManager implements ServiceManager
         $result = Process::run(array_merge(['launchctl'], $args));
 
         if (! $allowFail && ! $result->successful()) {
-            throw new RuntimeException('launchctl '.implode(' ', $args).' gagal: '.trim($result->errorOutput() ?: $result->output()));
+            throw new RuntimeException('launchctl '.implode(' ', $args).' failed: '.trim($result->errorOutput() ?: $result->output()));
         }
 
         return $result;

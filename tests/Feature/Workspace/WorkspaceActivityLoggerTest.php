@@ -2,14 +2,9 @@
 
 namespace Tests\Feature\Workspace;
 
-use App\Models\WorkspaceActivity;
-use App\Models\WorkspaceTask;
-use App\Models\WorkspaceWorkflow;
-use App\Models\WorkspaceWorkflowArtifact;
 use App\Services\P2pService;
 use App\Services\Workflow\WorkflowArtifactService;
 use App\Services\Workflow\WorkflowStateMachine;
-use App\Services\Workspace\WorkspaceActivityLogger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Mockery;

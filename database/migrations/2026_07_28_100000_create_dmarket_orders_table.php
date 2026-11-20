@@ -8,23 +8,15 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Order lokal per-pihak (buyer ATAU seller) — BUKAN CRDT global, sesuai
-        // 35-order-protocol.md §"Data lokal operator". Buyer & seller masing-masing
-        // simpan row sendiri utk order_id yang sama di DB masing-masing (single-user
-        // per node, tak ada konflik).
+        // Local per-party order (buyer OR seller), not a global CRDT; each side keeps its own row per order_id.
         Schema::create('dmarket_orders', function (Blueprint $table) {
-            // PK komposit (order_id, role) — BUKAN order_id saja: order_id dijamin unik
-            // global (UUID dibuat buyer), tapi satu mesin secara teori bisa punya DUA
-            // row utk order_id yang sama kalau mesin itu jadi buyer DAN seller sekaligus
-            // (mis. self-order saat testing/fixture CLI single-node). Produksi normal
-            // (buyer/seller di 2 mesin/DB terpisah) tetap cuma 1 row per order_id per DB.
+            // Composite PK (order_id, role): one machine can hold two rows for an order_id when it is both buyer and seller (self-order in tests).
             $table->id();
             $table->string('order_id');
             $table->string('role'); // buyer|seller — pihak mana yang menyimpan row ini
             $table->string('status'); // OrderStatus::value
 
-            // Wire object per tahap (JSON toArray() masing-masing struct), nullable
-            // sampai tahap itu tercapai.
+            // Wire object per stage (each struct's toArray() JSON), nullable until that stage is reached.
             $table->json('request_json');
             $table->json('accepted_json')->nullable();
             $table->json('payment_reported_json')->nullable();

@@ -10,28 +10,12 @@ use App\Support\Daemon\WindowsServiceManager;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
-/**
- * Kelola daemon eksternal yang "dimiliki" widget (mis. metricsd Go, aichatd Python).
- *
- * Kontrak: tiap paket yang butuh daemon mendeklarasikannya di manifest.json-nya →
- * blok "daemon" (runtime/build/program/…). Source daemon hidup di dalam paket,
- * {paket}/daemon/{slugDaemon}/ (tracked, ikut widget:pack). Artefak build & runtime
- * (binary/venv/socket/db) di storage/daemons/{slugDaemon}/ (per-mesin, gitignored).
- *
- * Auto-detect = derivasi: himpunan daemon-yang-jalan ditarik dari himpunan widget terpasang
- * yang punya blok "daemon". sync() merekonsiliasi service-manager OS (launchd/systemd/Task
- * Scheduler — lihat App\Support\Daemon\ServiceManager) dengan himpunan itu — dipicu otomatis
- * oleh widget:install/uninstall & RebuildAssetsJob, bukan command manual.
- *
- * Token yang di-substitusi saat render: {ROOT}=base_path, {SOURCE}=source daemon
- * (lihat sourceFor()), {RUNTIME}=storage/daemons/{slug}, {HOME}, {UID}.
- */
+/** Manages external daemons owned by packages; source in {package}/daemon/{slug}/, artifacts in storage/daemons/{slug}/. */
 class DaemonManager
 {
-    /** Nama blok penimpaan per-OS di dalam blok daemon manifest. */
     private const OS_VARIANT_KEY = 'windows';
 
-    /** @var array<string, string>|null slug daemon => direktori source, diisi discover() */
+    /** @var array<string, string>|null daemon slug => source directory, filled by discover() */
     private ?array $sourceMap = null;
 
     private ServiceManager $serviceManager;
@@ -46,27 +30,16 @@ class DaemonManager
     }
 
     /**
-     * Semua widget/plugin terpasang yang mendeklarasikan blok "daemon" (tunggal) dan/atau
-     * "daemons" (jamak — array config, tiap entri WAJIB field "name" sendiri sebagai slug
-     * daemon-nya). Satu manifest plugin/widget bisa punya keduanya sekaligus (mis. DCode:
-     * "daemon" = termd lama, "daemons" = [dcode-agent] baru, Fase 3) — dua daemon berbeda
-     * dari satu paket yang sama, masing-masing dapat path/label independen berbasis
-     * slug-nya sendiri (bukan slug plugin pemiliknya).
+     * Daemons declared by installed widgets/plugins/core ("daemon" single and "daemons" list, each with its own "name").
      *
-     * Sekalian mengisi sourceMap: {SOURCE} tak bisa diturunkan dari slug saja sejak
-     * source daemon paket tinggal di dalam foldernya sendiri.
-     *
-     * @return array<string, array> slug daemon => config (mentah, token belum disubstitusi)
+     * @return array<string, array> daemon slug => raw config (tokens not substituted)
      */
     public function discover(): array
     {
         $daemons = [];
         $sources = [];
 
-        // Daemon bisa dideklarasikan oleh widget, plugin, MAUPUN core (manifest di
-        // daemons/{slug}/manifest.json — tanpa paket pemilik). Daemon core (mis. p2pd) tak
-        // punya widget/plugin pemilik → tak pernah ke-sweep orphan → efektif "bawaan, tak
-        // bisa di-uninstall".
+        // Core daemons (daemons/{slug}/manifest.json) have no owning package, so the orphan sweep never removes them.
         $manifestGlobs = array_merge(
             glob(base_path('widgets/*/manifest.json')) ?: [],
             glob(base_path('plugins/*/manifest.json')) ?: [],
@@ -100,15 +73,7 @@ class DaemonManager
         return $daemons;
     }
 
-    /**
-     * Overlay the "windows" block onto the daemon fields when running on Windows.
-     *
-     * Counterpart in Go: unit.mergeOSVariant() (daemons/drunner/unit/variant_windows.go).
-     * The overlay is SHALLOW and per-field — a field is replaced whole, never merged element
-     * by element, because a mixed argv is not something any manifest ever declared. Identity
-     * (name/slug) is deliberately not overridable: a slug differing per OS splits one package
-     * into two units, and the collision only shows up on one platform.
-     */
+    /** Shallow per-field overlay of the "windows" block; identity (name/slug) is never overridable. Go twin: unit.mergeOSVariant(). */
     private function mergeOsVariant(array $config): array
     {
         $variant = $config[self::OS_VARIANT_KEY] ?? null;
@@ -122,14 +87,7 @@ class DaemonManager
         return array_replace($config, $variant);
     }
 
-    /**
-     * Direktori source satu daemon, ditentukan dari LETAK manifest — bukan dari slug,
-     * sejak source daemon milik paket tinggal di dalam folder paketnya sendiri.
-     *
-     * Pasangannya di Go: unit.DaemonSource() (daemons/drunner/unit/token.go). Ketiga
-     * cabangnya harus tetap sama: di mesin tanpa drunnerd, plist yang dirender di
-     * sinilah yang menjalankan daemon.
-     */
+    /** Source dir derived from where the manifest lives, not the slug. Go twin: unit.DaemonSource(); the three branches must match. */
     private function sourceFor(string $manifestPath, string $slug): string
     {
         $dir = dirname($manifestPath);
@@ -141,9 +99,6 @@ class DaemonManager
         };
     }
 
-    /**
-     * Direktori source untuk satu slug daemon, memicu discover() kalau petanya belum terisi.
-     */
     public function sourceDir(string $slug): string
     {
         if ($this->sourceMap === null) {
@@ -153,20 +108,7 @@ class DaemonManager
         return $this->sourceMap[$slug] ?? base_path("daemons/{$slug}");
     }
 
-    /**
-     * Peta token → nilai konkret untuk satu slug.
-     *
-     * {PORT} dan {SOCKET} datang dari blok daemon-nya sendiri, jadi config harus
-     * diberikan untuk mendapatkannya. Tanpa config, keduanya tak dikenal dan
-     * dibiarkan utuh — bukan diganti string kosong, yang akan menghasilkan
-     * argumen seperti "127.0.0.1:" yang gagal menyala dengan galat yang tak
-     * menyebut manifest sama sekali.
-     *
-     * Kesetaraannya dengan pembaca Go (daemons/drunner/unit/token.go) bukan
-     * kerapian: di mesin tanpa drunnerd, plist yang dirender di sinilah yang
-     * menjalankan daemon, dan token yang tak dikenal di sini berangkat apa
-     * adanya ke argv.
-     */
+    /** Token map for one slug; {PORT}/{SOCKET} stay untouched (not blanked) when config does not provide them. Go twin: unit.Token(). */
     public function tokens(string $slug, ?array $config = null, ?BuildTarget $sasaran = null): array
     {
         $sasaran ??= BuildTarget::host();
@@ -177,10 +119,7 @@ class DaemonManager
             '{RUNTIME}' => storage_path("daemons/{$slug}"),
             '{HOME}' => $this->home(),
             '{UID}' => (string) $this->uid(),
-            // Dua token sasaran. Tanpa keduanya, satu perintah build tak bisa melayani
-            // native maupun lintas-arch: cargo memindahkan keluarannya ke
-            // target/{triple}/release begitu --target dipakai, dan Windows menuntut akhiran
-            // .exe yang tak boleh muncul di OS lain. Pasangannya di Go: unit.Token().
+            // cargo moves output to target/{triple}/release under --target, and only Windows wants .exe
             '{EXE}' => $sasaran->exe(),
             '{CARGO_OUT}' => $sasaran->cargoOut(),
         ];
@@ -198,21 +137,20 @@ class DaemonManager
         return $tokens;
     }
 
-    /** Lokasi descriptor service (plist/unit file/task) untuk satu slug — lihat ServiceManager. */
     public function plistPath(string $slug): string
     {
         return $this->serviceManager->unitPath($slug);
     }
 
     /**
-     * Rekonsiliasi service-manager OS dgn himpunan widget-berdaemon terpasang.
+     * Reconcile the OS service manager with the installed daemon set.
      *
-     * @param  string|null  $only  batasi ke satu slug (dipakai lifecycle install/uninstall)
-     * @param  bool  $purge  saat sweep orphan / remove: hapus juga artefak storage/daemons/{slug}
-     * @param  bool  $dryRun  build + render plist, tapi JANGAN sentuh launchctl (uji aman di prod)
-     * @param  bool  $force  rebuild artefak walau sudah ada (perlu setelah ubah source daemon terkompilasi)
-     * @param  bool  $abaikanRunner  jalankan tanpa bertanya ke drunnerd (pelarian saat runner mati)
-     * @return array<string, string> ringkasan aksi per slug
+     * @param  string|null  $only  limit to one slug
+     * @param  bool  $purge  also delete storage/daemons/{slug} on orphan sweep
+     * @param  bool  $dryRun  build and render, but never touch launchctl
+     * @param  bool  $force  rebuild even when the artifact exists
+     * @param  bool  $abaikanRunner  proceed without asking drunnerd (escape hatch when the runner is down)
+     * @return array<string, string> action summary per slug
      */
     public function sync(?string $only = null, bool $purge = false, bool $dryRun = false, bool $force = false, bool $abaikanRunner = false): array
     {
@@ -220,10 +158,7 @@ class DaemonManager
         $summary = [];
         $verb = $force ? 'rebuilt' : 'built';
 
-        // Artefak dibangun LEBIH DULU, untuk semuanya, sebelum runner ditanya.
-        // Urutannya bagian dari kontrak: runner memutuskan unit mana yang
-        // dipegangnya berdasarkan manifest yang baru dibaca, dan paket yang baru
-        // dipasang belum dikenalnya sampai ia diminta memuat ulang.
+        // Build first: a newly installed package is unknown to the runner until it reloads.
         $built = [];
         foreach ($discovered as $slug => $config) {
             if ($only === null || $slug === $only) {
@@ -233,9 +168,7 @@ class DaemonManager
 
         $dikelolaRunner = $abaikanRunner ? [] : $this->dikelolaRunner($dryRun);
 
-        // Windows has drunnerd but no launchd. Artefacts are still built and the runner is
-        // still reloaded; only the plist half stops here. Going on would call a launchctl that
-        // does not exist, and the error would point at sync rather than at the cause.
+        // Windows has no launchd; going on would call a launchctl that does not exist
         if (PHP_OS_FAMILY === 'Windows') {
             foreach ($discovered as $slug => $config) {
                 if ($only !== null && $slug !== $only) {
@@ -243,8 +176,8 @@ class DaemonManager
                 }
 
                 $summary[$slug] = ($built[$slug] ? "{$verb}+" : '').(isset($dikelolaRunner[$slug])
-                    ? 'runner dimuat ulang'
-                    : 'menunggu drunnerd (tak ada launchd di Windows)');
+                    ? 'runner reloaded'
+                    : 'waiting for drunnerd (no launchd on Windows)');
             }
 
             return $summary;
@@ -255,17 +188,9 @@ class DaemonManager
                 continue;
             }
 
-            // Yang dipegang runner tak ditulis plist-nya: menulisnya berarti
-            // launchd punya wewenang kedua atas proses yang sama, dan pada
-            // pemuatan berikutnya keduanya berebut port yang sama tanpa satu
-            // pun galat muncul. Build tetap dijalankan di atas — itu satu-
-            // satunya bagian sync yang masih bermakna bagi unit runner.
+            // A plist for a runner-held unit would give launchd a second owner of the same process
             if (isset($dikelolaRunner[$slug])) {
-                // "dilewati" saja akan berbohong: build mungkin baru jalan dan
-                // runner sudah disuruh memuat ulang, jadi daemon yang belum
-                // pernah menyala MEMANG menyala oleh perintah ini. Yang
-                // dilewati cuma plist-nya.
-                $summary[$slug] = ($built[$slug] ? "{$verb}+" : '').'runner dimuat ulang (plist dilewati — dipegang drunner; restart manual: drunnerd restart '.$slug.')';
+                $summary[$slug] = ($built[$slug] ? "{$verb}+" : '').'runner reloaded (plist skipped — held by drunner; manual restart: drunnerd restart '.$slug.')';
 
                 continue;
             }
@@ -275,18 +200,17 @@ class DaemonManager
 
             if ($dryRun) {
                 $summary[$slug] = $changed
-                    ? "{$verb}+rendered (dry-run, would restart, launchd dilewati)"
-                    : 'unchanged (dry-run, tak perlu restart)';
+                    ? "{$verb}+rendered (dry-run, would restart, launchd skipped)"
+                    : 'unchanged (dry-run, no restart needed)';
 
                 continue;
             }
 
             $this->bootstrap($slug, $changed);
-            $summary[$slug] = $changed ? "{$verb}+bootstrapped (restarted)" : 'unchanged (dibiarkan jalan)';
+            $summary[$slug] = $changed ? "{$verb}+bootstrapped (restarted)" : 'unchanged (left running)';
         }
 
-        // Orphan sweep: plist daemon yang widget-nya sudah tak ada → lepas.
-        // Dilewati kalau --slug menyasar satu daemon (kecuali slug itu sendiri orphan).
+        // Orphan sweep: plists whose package is gone
         foreach ($this->installedPlistSlugs() as $slug) {
             if (isset($discovered[$slug]) || isset($dikelolaRunner[$slug])) {
                 continue;
@@ -296,26 +220,20 @@ class DaemonManager
             }
 
             if ($dryRun) {
-                $summary[$slug] = 'orphan (dry-run, tak dilepas)';
+                $summary[$slug] = 'orphan (dry-run, not removed)';
 
                 continue;
             }
 
             $this->remove($slug, $purge);
-            $summary[$slug] = $purge ? 'orphan → dilepas + artefak dihapus' : 'orphan → dilepas';
+            $summary[$slug] = $purge ? 'orphan → removed + artifacts deleted' : 'orphan → removed';
         }
 
         return $summary;
     }
 
     /**
-     * Slug yang sedang dipegang drunner, atau [] kalau runner belum terpasang.
-     *
-     * Runner terpasang tapi diam BUKAN alasan untuk melanjutkan: diam-diam
-     * kembali menulis plist adalah persis bahaya yang gerbang ini tutup, dan
-     * gejalanya (dua proses berebut satu port) tak pernah menyebut sync sebagai
-     * penyebabnya. Pemanggil yang benar-benar perlu melanjutkan punya
-     * --abaikan-runner.
+     * Slugs held by drunner, or [] when no runner is installed; an installed-but-silent runner throws instead of falling back to plists.
      *
      * @return array<string, bool>
      */
@@ -326,12 +244,7 @@ class DaemonManager
         }
 
         try {
-            // Runner disuruh membaca ulang manifest DULU. Tanpa ini, paket yang
-            // baru dipasang belum ada di daftarnya, PHP menyimpulkan ia bebas,
-            // lalu menulis plist untuknya — dan sejak itu runner melihat plist
-            // tersebut dan menolak menjalankannya SELAMANYA. Daemon baru yang
-            // tak pernah menyala, tanpa satu galat pun, karena satu urutan yang
-            // terbalik.
+            // Reload first, else a new package looks free, gets a plist, and the runner refuses it forever
             if (! $dryRun) {
                 Runner::reload();
             }
@@ -340,24 +253,20 @@ class DaemonManager
         } catch (RuntimeException $e) {
             throw new RuntimeException(
                 $e->getMessage()."\n".
-                'drunnerd terpasang di mesin ini, jadi sync tak bisa tahu daemon mana yang sudah pindah tuan — '.
-                'menulis plist sekarang berisiko menyalakan salinan kedua. '.
-                'Nyalakan runner, atau jalankan ulang dengan --abaikan-runner kalau kamu yakin tak ada yang dipegangnya.'
+                'drunnerd is installed on this machine, so sync cannot tell which daemons changed owner — '.
+                'writing plists now risks starting a second copy. '.
+                'Start the runner, or rerun with --abaikan-runner if you are sure it holds none.'
             );
         }
     }
 
-    /** Harus sama dengan PerCommandTimeout di daemons/drunner/build/build.go — dijaga DaemonBuildTimeoutParityTest. */
+    /** Must equal PerCommandTimeout in daemons/drunner/build/build.go. */
     public const int BUILD_TIMEOUT_SECONDS = 3600;
 
-    /**
-     * Jalankan langkah build (cwd = source daemon), skip kalau artefak "ready" sudah ada.
-     *
-     * @return bool apakah build benar-benar jalan (false = di-skip krn artefak "ready" sudah ada)
-     */
+    /** @return bool whether a build actually ran (false = skipped, artifact already "ready") */
     public function build(string $slug, ?array $config = null, bool $force = false, ?BuildTarget $sasaran = null): bool
     {
-        $config ??= $this->discover()[$slug] ?? throw new RuntimeException("Daemon \"{$slug}\" tak dideklarasikan di manifest widget mana pun.");
+        $config ??= $this->discover()[$slug] ?? throw new RuntimeException("Daemon \"{$slug}\" is not declared in any widget manifest.");
         $sasaran ??= BuildTarget::host();
         $tokens = $this->tokens($slug, $config, $sasaran);
         $tokensBuild = $this->buildTokens($slug, $config, $sasaran);
@@ -365,20 +274,13 @@ class DaemonManager
         $runtime = storage_path("daemons/{$slug}");
         $commands = $this->buildCommandsFor($config);
 
-        // Unit tanpa langkah build tak butuh folder source sama sekali (mis. oneshot
-        // DProject yang menjalankan `php artisan`). Menuntutnya ada membuat SATU unit
-        // seperti itu menggagalkan seluruh `daemon:sync`. Pasangannya di Go:
-        // build.Build() (daemons/drunner/build/build.go).
-        //
-        // Juga jalan untuk daemon yang "build"-nya per-OS (lihat buildCommandsFor())
-        // tapi OS ini tak punya varian sama sekali — mis. daemon Rust yang belum
-        // dikompilasi untuk Windows.
+        // No build steps (or no variant for this OS) means no source dir is needed. Go twin: build.Build()
         if (empty($commands)) {
             return false;
         }
 
         if (! is_dir($source)) {
-            throw new RuntimeException("Source daemon tak ditemukan: {$source}");
+            throw new RuntimeException("Daemon source not found: {$source}");
         }
 
         if (! is_dir($runtime)) {
@@ -387,21 +289,18 @@ class DaemonManager
 
         $ready = isset($config['ready']) ? strtr($config['ready'], $tokens) : null;
         if (! $force && $ready && file_exists($ready)) {
-            return false; // sudah ter-build
+            return false;
         }
 
         foreach ($commands as $cmd) {
-            // Env sasaran disuntik, bukan ditulis di manifest: Go membaca GOOS/GOARCH dan
-            // cargo membaca CARGO_BUILD_TARGET sendiri, jadi perintah build yang sama
-            // melayani native maupun lintas-arch tanpa satu huruf pun berubah. Yang memilih
-            // SINTAKS perintah tetap host (buildCommandsFor); yang memilih SASARAN ini.
+            // Target env is injected so one build command serves native and cross-arch builds
             $result = Process::path($source)
                 ->env(['PATH' => $this->buildPath()] + $sasaran->env() + $this->envWheelPython($config))
                 ->timeout(self::BUILD_TIMEOUT_SECONDS)
                 ->run(strtr($cmd, $tokensBuild));
 
             if (! $result->successful()) {
-                throw new RuntimeException("Build daemon \"{$slug}\" gagal pada `{$cmd}`:\n".trim($result->errorOutput() ?: $result->output()));
+                throw new RuntimeException("Daemon \"{$slug}\" build failed at `{$cmd}`:\n".trim($result->errorOutput() ?: $result->output()));
             }
         }
 
@@ -409,10 +308,7 @@ class DaemonManager
     }
 
     /**
-     * Token untuk perintah build: path dibuat relatif dari folder source, yang selalu jadi cwd build.
-     *
-     * Perintah build lewat shell, jadi path absolut berspasi memotong perintahnya. Path relatif
-     * hanya berisi `..` dan nama folder tetap. Pasangannya di Go: unit.BuildToken().
+     * Build tokens as paths relative to the source dir (build cwd), since absolute paths with spaces break shell commands. Go twin: unit.BuildToken().
      *
      * @return array<string, string>
      */
@@ -428,9 +324,7 @@ class DaemonManager
         return $tokens;
     }
 
-    /**
-     * Path $ke dilihat dari folder $dari, atau $ke apa adanya kalau beda drive.
-     */
+    /** Path $ke as seen from $dari, or $ke unchanged on a different drive. */
     public static function relativePath(string $dari, string $ke): string
     {
         $windows = PHP_OS_FAMILY === 'Windows';
@@ -454,15 +348,7 @@ class DaemonManager
     }
 
     /**
-     * Arahkan pip ke wheel yang dibawa artefak, kalau ada.
-     *
-     * venv Python tak bisa ikut artefak — `pyvenv.cfg` dan tiap shebang `bin/` memuat path
-     * absolut mesin perakit, jadi ia tak bisa dipindah dengan jujur. Yang BISA ikut adalah
-     * wheel-nya, dan itu menghapus satu-satunya langkah pemasangan yang masih menuntut
-     * jaringan. Yang TIDAK terhapus: python3 tetap dituntut ada di mesin pemakai.
-     *
-     * Lewat env, bukan lewat perintah di manifest: satu tempat, berlaku untuk daemon Python
-     * mana pun, dan manifest paket tak perlu tahu artefak rilis itu ada.
+     * Point pip at bundled wheels when present (a venv itself cannot travel with the artifact).
      *
      * @param  array<string, mixed>  $config
      * @return array<string, string>
@@ -479,12 +365,7 @@ class DaemonManager
     }
 
     /**
-     * Daftar command build untuk OS proses ini. `"build"` di manifest boleh:
-     * - list string polos (berlaku sama di semua OS — bentuk lama, dipertahankan
-     *   untuk command yang genuinely cross-platform, mis. daemon oneshot `php artisan`), atau
-     * - object `{"darwin": [...], "linux": [...], "windows": [...]}` untuk daemon
-     *   yang command build-nya beda per OS (mis. `GOOS`/`GOARCH` berbeda, atau Rust
-     *   yang belum punya varian Windows sama sekali).
+     * Build commands for this OS: "build" is a plain list (all OSes) or {"darwin"|"linux"|"windows": [...]}.
      *
      * @return list<string>
      */
@@ -495,7 +376,6 @@ class DaemonManager
             return [];
         }
 
-        // List sequential (indeks 0..n) = bentuk lama, berlaku semua OS.
         if (array_is_list($build)) {
             return $build;
         }
@@ -510,35 +390,25 @@ class DaemonManager
     }
 
     /**
-     * Apa yang sebenarnya akan dijalankan untuk satu slug: argv, cwd, dan env,
-     * semuanya sudah tersubstitusi token.
-     *
-     * Dipisah dari renderPlist supaya perbandingan dengan pembaca Go memakai
-     * KODE YANG SAMA dengan yang merender plist. Perbandingan yang menyalin
-     * ulang empat baris substitusi ini akan hijau selamanya, termasuk saat
-     * renderPlist menyimpang darinya.
+     * Resolved argv, cwd and env for a slug; shared by renderPlist and the Go-parity test so they cannot drift.
      *
      * @return array{program: list<string>, cwd: string, env: array<string, string>}
      */
     public function rencana(string $slug, ?array $config = null): array
     {
-        $config ??= $this->discover()[$slug] ?? throw new RuntimeException("Daemon \"{$slug}\" tak dideklarasikan.");
+        $config ??= $this->discover()[$slug] ?? throw new RuntimeException("Daemon \"{$slug}\" is not declared.");
         $tokens = $this->tokens($slug, $config);
 
         $program = array_map(fn ($arg) => strtr((string) $arg, $tokens), $config['program'] ?? []);
         if (empty($program)) {
-            throw new RuntimeException("Daemon \"{$slug}\": field \"program\" kosong di manifest.");
+            throw new RuntimeException("Daemon \"{$slug}\": \"program\" field is empty in the manifest.");
         }
 
         $cwd = isset($config['cwd']) ? strtr($config['cwd'], $tokens) : $this->sourceDir($slug);
 
-        // HOME ikut, bukan hanya PATH: Caddy (yang dipakai FrankenPHP) memperingatkan
-        // "unable to determine directory for user configuration" tanpanya lalu menulis
-        // konfigurasinya ke cwd. Manifest yang mendeklarasikan HOME sendiri tetap menang —
-        // merge di bawah yang menimpanya.
+        // Without HOME, Caddy (FrankenPHP) writes its config into cwd; a manifest HOME still wins below
         $env = ['PATH' => $this->runtimePath(), 'HOME' => $this->home()];
         foreach (($config['env'] ?? []) as $key => $val) {
-            // Key TIDAK disubstitusi — hanya value.
             $env[$key] = strtr((string) $val, $tokens);
         }
 
@@ -546,24 +416,15 @@ class DaemonManager
     }
 
     /**
-     * Render descriptor service (plist/unit file/task — lihat ServiceManager).
-     *
-     * @param  bool  $tulis  false = hitung saja, jangan sentuh berkasnya (dipakai --dry-run)
-     * @return array{path: string, changed: bool} path descriptor + apakah isinya berubah
+     * @param  bool  $tulis  false = compute only, do not touch the file (--dry-run)
+     * @return array{path: string, changed: bool}
      */
     public function renderPlist(string $slug, ?array $config = null, bool $tulis = true): array
     {
         return $this->serviceManager->install($slug, $this->rencana($slug, $config), $tulis);
     }
 
-    /**
-     * Muat/segarkan daemon di service-manager OS (idempoten).
-     *
-     * @param  bool  $changed  restart HANYA kalau descriptor/build berubah — daemon
-     *                         yang sudah jalan & tak berubah dibiarkan, supaya sync() blanket
-     *                         (dipicu tiap plugin/widget install/uninstall) tak me-restart daemon
-     *                         lain yang tak terkait (mis. p2pd).
-     */
+    /** Restarts only when $changed, so a blanket sync() does not bounce unrelated daemons (e.g. p2pd). */
     public function bootstrap(string $slug, bool $changed = false): void
     {
         if (! is_file($this->plistPath($slug))) {
@@ -573,7 +434,6 @@ class DaemonManager
         $this->serviceManager->bootstrap($slug, $changed);
     }
 
-    /** Lepas daemon dari service-manager OS + hapus descriptor. --purge: hapus juga artefak runtime. */
     public function remove(string $slug, bool $purge = false): void
     {
         $this->serviceManager->remove($slug);
@@ -588,13 +448,10 @@ class DaemonManager
         return $this->serviceManager->isLoaded($slug);
     }
 
-    /** Slug daemon yang punya descriptor ter-generate di service-manager OS ini. */
     public function installedPlistSlugs(): array
     {
         return $this->serviceManager->installedSlugs();
     }
-
-    // --- internal ---------------------------------------------------------
 
     private function uid(): int
     {
@@ -605,19 +462,13 @@ class DaemonManager
         return function_exists('posix_getuid') ? posix_getuid() : (int) getmyuid();
     }
 
-    /** Windows has no HOME; USERPROFILE is the only home variable there. */
+    /** Windows has no HOME; USERPROFILE is its home variable. */
     private function home(): string
     {
         return $_SERVER['HOME'] ?? getenv('HOME') ?: (getenv('USERPROFILE') ?: '');
     }
 
-    /**
-     * PATH untuk langkah BUILD (go/python/node/rust belum tentu ada di PATH proses induk).
-     * Kandidat dipilih per-OS — macOS pakai Homebrew, Linux pakai lokasi paket distro +
-     * Linuxbrew, Windows pakai lokasi installer default Go/Rust. `$PATH` yang sudah ada
-     * selalu ikut sebagai fallback, jadi toolchain yang dipasang di lokasi non-standar
-     * tetap kebaca selama proses induk sendiri sudah punya PATH yang benar.
-     */
+    /** PATH for build steps: per-OS toolchain locations, with the inherited $PATH as fallback. */
     private function buildPath(): string
     {
         $home = $this->home();
@@ -637,8 +488,7 @@ class DaemonManager
         $nodeBin = $nvmCandidates ? end($nvmCandidates) : null;
         $cargoBin = $home && is_dir($home.'/.cargo/bin') ? $home.'/.cargo/bin' : null;
 
-        // Windows tak dapat satu pun prefix POSIX, dan penggabungnya WAJIB PATH_SEPARATOR:
-        // huruf drive sudah memuat ':', jadi menggabung dengan ':' memecah PATH-nya.
+        // Join with PATH_SEPARATOR: drive letters already contain ':'
         $osCandidates = match (PHP_OS_FAMILY) {
             'Windows' => [],
             'Linux' => ['/home/linuxbrew/.linuxbrew/bin', '/usr/local/go/bin', '/usr/bin', '/bin'],
@@ -653,13 +503,7 @@ class DaemonManager
         ]));
     }
 
-    /**
-     * PATH untuk daemon saat RUNTIME (dibaca di descriptor service). Kandidat per-OS + bawaan.
-     *
-     * `runtime/` paling depan kalau ada: itu penanda instalasi hasil `core:bundle`, yang
-     * membawa shim php/composer/npm sendiri dan sengaja tak menuntut satu pun dari sistem.
-     * Kandidat Homebrew di bawahnya tak ada di mesin yang baru dipasang OS-nya.
-     */
+    /** Daemon runtime PATH; `runtime/` (a core:bundle install with its own php/composer/npm shims) goes first. */
     public function runtimePath(): string
     {
         $bundel = base_path('runtime');

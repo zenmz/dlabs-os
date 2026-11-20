@@ -4,14 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Jejak harian kesiapan gerbang core — bukti yang ditunggu sebelum
- * `licensing.core_gate` boleh dinyalakan (satu-satunya saklar yang bisa
- * mengunci pemiliknya sendiri dari desktopnya).
- *
- * Satu baris per hari (`observed_on` unique): tanpa jejak historis, masa coba
- * yang sempat salah hitung di suatu hari tak akan bisa ditunjukkan kemudian.
- */
+/** Daily core-gate readiness trail, the evidence required before `licensing.core_gate` may be enabled; one row per day (`observed_on` unique). */
 return new class extends Migration
 {
     public function up(): void
@@ -20,22 +13,19 @@ return new class extends Migration
             $table->id();
             $table->date('observed_on')->unique();
 
-            // Keputusan core APA ADANYA (LicenseService::status — tak memulai trial).
+            // Core decision as-is (LicenseService::status; does not start a trial).
             $table->string('core_status');
             $table->boolean('core_allowed');
 
-            // Masa coba yang benar-benar berjalan di instalasi ini, per produk.
-            // Bukan hanya core: selama gerbang mati, trial core belum pernah
-            // lahir — yang membuktikan mekanismenya bekerja adalah trial yang
-            // memang sedang hidup (mis. dlabsos-dkit).
+            // Trials actually running on this install, per product; with the gate off no core trial exists, so a live one (e.g. dlabsos-dkit) proves the mechanism.
             $table->json('trials');
             $table->boolean('clock_suspicious')->default(false);
 
-            // Kesegaran forest (LicenseFreshness) — indikator, bukan gerbang.
+            // Forest freshness (LicenseFreshness): an indicator, not a gate.
             $table->boolean('stale')->default(false);
             $table->boolean('forked')->default(false);
 
-            // Dampak kalau diarmir pada hari itu.
+            // Impact if armed on that day.
             $table->unsignedInteger('would_block_count')->default(0);
             $table->json('would_block_slugs');
 

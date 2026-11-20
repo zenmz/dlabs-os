@@ -5,18 +5,12 @@ namespace App\Console\Commands;
 use App\Services\System\DaemonHealthService;
 use Illuminate\Console\Command;
 
-/**
- * Tampilkan status operasional seluruh daemon latar belakang di bawah pengawasan drunnerd.
- *
- * WHY: Memberikan visibilitas cepat di terminal pengembang mengenai kesehatan proses
- * tanpa perlu mengingat sintaks drunnerctl atau memeriksa berkas state secara manual.
- */
 class RunnerStatusCommand extends Command
 {
     protected $signature = 'runner:status
-        {--json : Format keluaran dalam bentuk JSON}';
+        {--json : Output as JSON}';
 
-    protected $description = 'Tampilkan status operasional seluruh daemon latar belakang (drunnerd)';
+    protected $description = 'Show the operational status of all background daemons (drunnerd)';
 
     public function handle(DaemonHealthService $healthService): int
     {
@@ -35,13 +29,13 @@ class RunnerStatusCommand extends Command
         $this->line('Runner State : '.($status['runner_online'] ? '<fg=green>[ONLINE]</>' : '<fg=red>[OFFLINE]</>'));
 
         if (! empty($status['message'])) {
-            $this->line('Catatan      : <fg=yellow>'.$status['message'].'</>');
+            $this->line('Note         : <fg=yellow>'.$status['message'].'</>');
         }
 
         $this->newLine();
 
         if (empty($status['daemons'])) {
-            $this->warn('Tidak ada unit daemon yang dilaporkan aktif.');
+            $this->warn('No daemon units reported active.');
         } else {
             $rows = [];
             foreach ($status['daemons'] as $d) {
@@ -49,7 +43,7 @@ class RunnerStatusCommand extends Command
                 $rows[] = [
                     $d['slug'],
                     $d['kind'],
-                    "<fg={$statusColor}>".strtoupper($d['status'])."</>",
+                    "<fg={$statusColor}>".strtoupper($d['status']).'</>',
                     $d['pid'] ?? '-',
                     $d['uptime_formatted'],
                     $d['restart_count'],
@@ -58,7 +52,7 @@ class RunnerStatusCommand extends Command
             }
 
             $this->table(
-                ['Slug', 'Tipe', 'Status', 'PID', 'Uptime', 'Restarts', 'Health'],
+                ['Slug', 'Type', 'Status', 'PID', 'Uptime', 'Restarts', 'Health'],
                 $rows,
             );
         }
@@ -66,9 +60,9 @@ class RunnerStatusCommand extends Command
         $sys = $status['system'] ?? [];
         if (! empty($sys)) {
             $this->newLine();
-            $this->line('<info>Ringkasan Sumber Daya Host:</info>');
-            $this->line("  RAM Terpakai : {$sys['memory']['current_formatted']} (Puncak: {$sys['memory']['peak_formatted']}, Batas: {$sys['memory']['limit']})");
-            $this->line("  Kapasitas Disk: {$sys['disk']['used_formatted']} terpakai dari {$sys['disk']['total_formatted']} ({$sys['disk']['used_percent']}%)");
+            $this->line('<info>Host Resource Summary:</info>');
+            $this->line("  RAM Used     : {$sys['memory']['current_formatted']} (Peak: {$sys['memory']['peak_formatted']}, Limit: {$sys['memory']['limit']})");
+            $this->line("  Disk Capacity: {$sys['disk']['used_formatted']} used of {$sys['disk']['total_formatted']} ({$sys['disk']['used_percent']}%)");
             $this->line("  Platform OS  : {$sys['os_description']} | PHP {$sys['php_version']}");
         }
 

@@ -4,20 +4,12 @@ namespace App\Support\Updater;
 
 use App\Models\Setting;
 
-/**
- * Saklar pembaruan otomatis. Dibaca segar dari `Setting` tiap panggil — pola sejajar
- * `McpToggleStore` — supaya mematikannya berlaku seketika, tanpa `octane:reload` dan
- * tanpa menunggu unit terjadwal berikutnya membaca konfigurasi lama.
- *
- * Yang digerbang HANYA jalur terjadwal. Penerapan manual (CLI polos, tombol di layar)
- * sengaja lewat begitu saja: saklar yang juga membungkam tombol "Terapkan" berarti tombol
- * yang tak melakukan apa pun tanpa mengatakan kenapa.
- */
+/** Auto-update switch, read fresh from Setting on each call so turning it off applies at once; gates only the scheduled path, manual apply bypasses it. */
 class UpdatePolicy
 {
     private const SETTING_KEY = 'updater_auto';
 
-    /** Bawaan menyala: node tanpa orang di depannya harus tetap ikut mutakhir sendiri. */
+    /** On by default: an unattended node should keep itself current. */
     public function autoEnabled(): bool
     {
         $stored = Setting::query()->where('key', self::SETTING_KEY)->value('value');

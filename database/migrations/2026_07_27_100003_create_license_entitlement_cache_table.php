@@ -8,8 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Materialized view App\Licensing\License\LicenseFold::fold() — BUKAN source of
-        // truth (itu license_issuer_events, immutable). Boleh di-upsert/rebuild kapan pun.
+        // Materialized LicenseFold::fold() view, not the source of truth (license_issuer_events); may be rebuilt anytime.
         Schema::create('license_entitlement_cache', function (Blueprint $table) {
             $table->string('license_id')->primary();
             $table->string('product_id')->index();

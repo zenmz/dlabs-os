@@ -26,7 +26,7 @@ class CoreBundleTest extends TestCase
     public function test_staging_di_dalam_pohon_kerja_ditolak(): void
     {
         $this->artisan('core:bundle', ['--staging' => base_path('storage/app/staging-uji')])
-            ->expectsOutputToContain('Direktori staging ada di dalam pohon kerja')
+            ->expectsOutputToContain('Staging directory is inside the working tree')
             ->assertExitCode(1);
     }
 
@@ -34,7 +34,7 @@ class CoreBundleTest extends TestCase
     public function test_staging_yang_menyamar_lewat_dotdot_juga_ditolak(): void
     {
         $this->artisan('core:bundle', ['--staging' => base_path('storage/../storage/app/staging-uji')])
-            ->expectsOutputToContain('Direktori staging ada di dalam pohon kerja')
+            ->expectsOutputToContain('Staging directory is inside the working tree')
             ->assertExitCode(1);
     }
 
@@ -460,7 +460,7 @@ class CoreBundleTest extends TestCase
     public function test_daemon_python_dilewati_saat_merakit(): void
     {
         $this->artisan('daemon:build', ['--slug' => ['ai-chat'], '--lewati-runtime' => ['python']])
-            ->expectsOutputToContain('dilewati (runtime python)')
+            ->expectsOutputToContain('skipped (runtime python)')
             ->assertExitCode(0);
     }
 
@@ -761,7 +761,7 @@ class CoreBundleTest extends TestCase
 
             $this->assertDirectoryDoesNotExist($staging.'/runtime/pywheels');
             $this->assertNotEmpty(
-                array_filter($bundle->catatan(), fn (string $c) => str_contains($c, 'menuntut jaringan')),
+                array_filter($bundle->catatan(), fn (string $c) => str_contains($c, 'need the network')),
                 'Artefak tanpa wheel Python tak menyebut batasnya sama sekali.'
             );
         } finally {

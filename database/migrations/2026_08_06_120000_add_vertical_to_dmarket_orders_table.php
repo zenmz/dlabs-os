@@ -4,17 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Vertikal transaksi order (`App\Commerce\Order\OrderVertical`) — menentukan peta
- * transisi mana yang berlaku, dan dengan itu apakah order boleh berakhir di
- * penerbitan lisensi.
- *
- * Default `license` disengaja: seluruh order yang sudah ada memang order lisensi,
- * dan membiarkan kolomnya null akan membuat baris lama tak punya state machine.
- *
- * Tabelnya sendiri dibuat `2026_07_28_100000_create_dmarket_orders_table`, kini
- * bertetangga di folder ini bersama pemiliknya.
- */
+/** Order vertical (`App\Commerce\Order\OrderVertical`) selecting the transition map; defaults to `license` because all existing orders are licence orders. */
 return new class extends Migration
 {
     public function up(): void

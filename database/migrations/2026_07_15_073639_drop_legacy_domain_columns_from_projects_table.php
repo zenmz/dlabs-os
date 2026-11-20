@@ -7,14 +7,9 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
-        // Idempotent by design — percobaan sebelumnya sempat gagal separuh jalan
-        // (SQLite table-rebuild dbal tidak sepenuhnya atomik dengan transaction
-        // wrapper Laravel), jadi tiap langkah dicek dulu sebelum dieksekusi.
+        // Idempotent: an earlier attempt failed midway (SQLite table rebuild is not fully atomic), so each step is checked first.
         $indexes = collect(DB::select("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='projects'"))
             ->pluck('name');
 
@@ -37,14 +32,11 @@ return new class extends Migration
             fn ($column) => Schema::hasColumn('projects', $column)
         );
 
-        if (!empty($columnsToDrop)) {
+        if (! empty($columnsToDrop)) {
             Schema::table('projects', fn (Blueprint $table) => $table->dropColumn($columnsToDrop));
         }
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::table('projects', function (Blueprint $table) {

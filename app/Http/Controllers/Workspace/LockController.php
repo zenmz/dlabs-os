@@ -9,12 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
-/**
- * Kunci layar (PIN) workspace — kunci layar UX ala macOS, bukan auth sungguhan
- * (lihat catatan di App\Services\LockService). Hash PIN TIDAK PERNAH dikirim ke
- * client; endpoint `verify` di-throttle di rute untuk menahan brute-force PIN
- * pendek.
- */
+/** Workspace screen lock (PIN): UX lock, not real auth; the PIN hash never reaches the client and `verify` is throttled. */
 class LockController extends Controller
 {
     public function __construct(private readonly LockService $lock) {}
@@ -37,9 +32,9 @@ class LockController extends Controller
             'current' => ['nullable', 'string'],
         ]);
 
-        // Kalau PIN sudah aktif, ubah wajib menyertakan PIN lama yang benar.
+        // If a PIN is already active, changing it requires the correct current PIN.
         if ($this->lock->isEnabled() && ! $this->lock->verify($validated['current'] ?? '')) {
-            throw ValidationException::withMessages(['current' => 'PIN saat ini salah.']);
+            throw ValidationException::withMessages(['current' => 'Current PIN is incorrect.']);
         }
 
         $this->lock->setPin($validated['pin']);
@@ -63,7 +58,7 @@ class LockController extends Controller
         ]);
 
         if (! $this->lock->verify($validated['current'])) {
-            throw ValidationException::withMessages(['current' => 'PIN saat ini salah.']);
+            throw ValidationException::withMessages(['current' => 'Current PIN is incorrect.']);
         }
 
         $this->lock->disable();
@@ -82,8 +77,7 @@ class LockController extends Controller
         return response()->json(['idleMinutes' => $validated['idleMinutes']]);
     }
 
-    /** Fire-and-forget dari lockStore.js tiap `locked` berubah — satu-satunya sinyal
-     * "user di depan desktop" yang kita punya, dipakai proxy AI HUMAN→AI (P2pService::isAway()). */
+    /** Fire-and-forget from lockStore.js on every `locked` change; the "user at desktop" signal for P2pService::isAway(). */
     public function updatePresence(Request $request, P2pService $p2p): JsonResponse
     {
         $validated = $request->validate([

@@ -8,7 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Forest governance PARALEL ke license_issuer_events (App\Licensing\Governance\AuthorityEvent).
+        // Governance forest parallel to license_issuer_events (AuthorityEvent).
         Schema::create('license_authority_events', function (Blueprint $table) {
             $table->string('event_hash', 64)->primary();
             $table->unsignedTinyInteger('schema_version');

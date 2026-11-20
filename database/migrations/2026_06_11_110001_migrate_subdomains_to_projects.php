@@ -12,28 +12,28 @@ return new class extends Migration
 
             foreach ($subdomains as $sub) {
                 $parent = DB::table('projects')->find($sub->project_id);
-                if (!$parent) {
+                if (! $parent) {
                     continue;
                 }
 
-                $baseName = $parent->name . '-' . $sub->label;
-                $name     = $baseName;
-                $i        = 2;
+                $baseName = $parent->name.'-'.$sub->label;
+                $name = $baseName;
+                $i = 2;
                 while (DB::table('projects')->where('name', $name)->exists()) {
-                    $name = $baseName . '-' . $i++;
+                    $name = $baseName.'-'.$i++;
                 }
 
                 DB::table('projects')->insert([
-                    'parent_id'    => $sub->project_id,
-                    'label'        => $sub->label,
-                    'name'         => $name,
-                    'domain'       => $sub->domain,
-                    'path'         => $sub->path,
-                    'php_version'  => $sub->php_version,
-                    'db_engine'    => 'mariadb',
+                    'parent_id' => $sub->project_id,
+                    'label' => $sub->label,
+                    'name' => $name,
+                    'domain' => $sub->domain,
+                    'path' => $sub->path,
+                    'php_version' => $sub->php_version,
+                    'db_engine' => 'mariadb',
                     'redis_enabled' => 0,
-                    'created_at'   => $sub->created_at,
-                    'updated_at'   => $sub->updated_at,
+                    'created_at' => $sub->created_at,
+                    'updated_at' => $sub->updated_at,
                 ]);
             }
         });

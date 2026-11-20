@@ -3,16 +3,8 @@
 namespace App\Support;
 
 /**
- * Aturan tunggal untuk flag manifest `"protected": true` (plugin & widget).
- *
- * Sebelumnya satu-satunya larangan-copot yang nyata adalah cek hardcoded
- * `slug !== 'dsystem'` di `DSystemInventory` — sementara DMarket dkk sudah
- * membawa flag ini di manifest tanpa ada yang membacanya. Ditaruh di satu kelas
- * supaya plugin & widget tidak punya dua aturan yang mirip tapi bisa menyimpang.
- *
- * Paket protected = dikirim bersama core, gratis, dan jadi jalur pemulihan
- * (DMarket adalah tempat lisensi dibeli ulang — mencopotnya membuat sistem tak
- * bisa disembuhkan dari dalam). Lihat docs/00-reference/60-licensing/40-invariants.md.
+ * Single rule for the manifest flag `"protected": true` (plugins and widgets).
+ * Protected packages ship with core, are free, and are the recovery path, so they cannot be removed.
  */
 class ProtectedPackage
 {
@@ -22,7 +14,7 @@ class ProtectedPackage
         return ($manifest['protected'] ?? false) === true;
     }
 
-    /** Baca manifest di path (boleh tak ada / rusak → dianggap tidak protected). */
+    /** Reads the manifest at a path; missing or broken counts as not protected. */
     public static function fromManifestPath(?string $path): bool
     {
         if ($path === null || ! is_file($path)) {
@@ -34,10 +26,10 @@ class ProtectedPackage
         return is_array($manifest) && self::fromManifest($manifest);
     }
 
-    /** Alasan yang ditampilkan ke pemakai — satu kalimat, sama di semua jalur copot. */
+    /** User-facing reason, identical on every removal path. */
     public static function reason(string $slug): string
     {
-        return "Paket \"{$slug}\" dilindungi (\"protected\": true di manifest): ia dikirim bersama core "
-            .'dan dibutuhkan untuk memulihkan sistem, jadi tak bisa dicopot — termasuk dengan --force.';
+        return "Package \"{$slug}\" is protected (\"protected\": true in the manifest): it ships with core "
+            .'and is needed to recover the system, so it cannot be removed — not even with --force.';
     }
 }

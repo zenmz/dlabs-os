@@ -38,14 +38,7 @@ return [
             'database' => env('DB_DATABASE', database_path('database.sqlite')),
             'prefix' => '',
             'foreign_key_constraints' => env('DB_FOREIGN_KEYS', true),
-            // 5 detik (default Laravel) terlalu pendek untuk instalasi ini: satu
-            // proses `p2p:listen` menulis nyaris terus-menerus sementara worker
-            // antrean menjalankan job yang bisa hidup bermenit-menit (tarikan
-            // blob sampai 64 MB). Kombinasi itu bisa menghasilkan
-            // `SQLSTATE[HY000]: database is locked` yang MEMBUNUH
-            // job — kegagalan yang seharusnya retryable berubah jadi permanen.
-            // WAL saja tak cukup: WAL memisahkan pembaca dari penulis, bukan
-            // penulis dari penulis.
+            // Default 5s busy timeout is too short: `p2p:listen` writes near-continuously while queue jobs run for minutes, causing `database is locked` that kills retryable jobs; WAL does not separate writer from writer.
             'busy_timeout' => 30000,
             'journal_mode' => 'WAL',
             'synchronous' => 'NORMAL',

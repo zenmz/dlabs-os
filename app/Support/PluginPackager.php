@@ -9,40 +9,23 @@ use RecursiveIteratorIterator;
 use RuntimeException;
 use ZipArchive;
 
-/**
- * Bungkus/bongkar satu paket (plugin dock atau widget) jadi file .zip yang bisa
- * dipindah ke instalasi lain. Isi zip = isi folder paket apa adanya: manifest.json
- * di akar, PHP datar, frontend/, dan daemon/{slugDaemon}/ kalau ada.
- *
- * Bentuk LAMA (backend/{Nama}/ + frontend/ + daemon/) masih diterima saat import —
- * paket yang sudah beredar tak boleh mati begitu bentuknya berubah.
- */
+/** Packs/unpacks a package (dock plugin or widget) as a .zip; the legacy layout (backend/{Name}/ + frontend/ + daemon/) is still accepted on import. */
 class PluginPackager
 {
-    /**
-     * Tidak pernah ikut ke dalam .zip. `.git` yang utama: folder paket di mesin
-     * pengembang adalah clone dari repo paketnya sendiri, jadi membungkusnya apa
-     * adanya mengirim seluruh riwayat internal paket ke tiap penerima.
-     * `SKIP_DOTS` hanya membuang `.` dan `..`, bukan berkas titik.
-     */
+    /** Never packed: `.git` above all, since a package folder is a clone of its own repo and would leak internal history. */
     private const TAK_IKUT_DIBUNGKUS = ['.git', 'node_modules', '.DS_Store'];
 
-    /**
-     * Bungkus folder paket (plugins/{Nama} atau widgets/{Nama}) apa adanya.
-     *
-     * Artefak build TIDAK ikut: yang tracked hanya source, dan binary/venv/socket
-     * hidup di storage/daemons/ lalu di-rebuild saat install (lihat DaemonManager).
-     */
+    /** Pack a package folder as is; build artifacts stay out (daemon binaries/venv live in storage/daemons/ and are rebuilt on install). */
     public function export(string $packageDir, string $outputZipPath): void
     {
         if (! is_file($packageDir.'/manifest.json')) {
-            throw new RuntimeException("Bukan folder paket (manifest.json tak ada): {$packageDir}");
+            throw new RuntimeException("Not a package folder (manifest.json missing): {$packageDir}");
         }
 
         $zip = new ZipArchive;
 
         if ($zip->open($outputZipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
-            throw new RuntimeException("Tidak bisa membuat file zip di {$outputZipPath}");
+            throw new RuntimeException("Cannot create zip file at {$outputZipPath}");
         }
 
         $this->addDirectory($zip, $packageDir, '');
@@ -51,53 +34,47 @@ class PluginPackager
     }
 
     /**
-     * @param  string  $packagesDir  root paket tujuan (base_path('plugins') atau base_path('widgets')).
-     * @param  bool  $requireBackend  true (plugin): paket wajib menyatakan nama foldernya.
-     * @param  string|null  $kernelVersion  versi kernel terpasang (config('workspace.kernel_version')).
-     *                                      Kalau diisi & manifest punya compat.min_kernel yang lebih
-     *                                      baru → paket ditolak sebelum menyalin file apa pun.
-     * @return array{slug: string, name: string, daemon: bool, version: ?string} info paket
+     * @param  bool  $requireBackend  true (plugin): the package must declare its folder name.
+     * @param  string|null  $kernelVersion  installed kernel version, checked against compat.min_kernel/max_kernel.
+     * @return array{slug: string, name: string, daemon: bool, version: ?string}
      */
     public function import(string $zipPath, string $packagesDir, bool $force = false, bool $requireBackend = true, ?string $kernelVersion = null): array
     {
         $zip = new ZipArchive;
 
         if ($zip->open($zipPath) !== true) {
-            throw new RuntimeException("Tidak bisa membuka file zip {$zipPath}");
+            throw new RuntimeException("Cannot open zip file {$zipPath}");
         }
 
         $manifestJson = $zip->getFromName('manifest.json');
 
         if ($manifestJson === false) {
             $zip->close();
-            throw new RuntimeException('manifest.json tidak ditemukan di dalam zip — bukan paket plugin yang valid.');
+            throw new RuntimeException('manifest.json not found in the zip: not a valid plugin package.');
         }
 
         $manifest = json_decode($manifestJson, true);
 
         if (! is_array($manifest) || ! isset($manifest['slug'])) {
             $zip->close();
-            throw new RuntimeException('manifest.json tidak valid (field "slug" tidak ada).');
+            throw new RuntimeException('manifest.json is invalid (missing "slug" field).');
         }
 
-        // Kompatibilitas kernel — tolak SEBELUM menyalin file apa pun kalau paket butuh kernel
-        // lebih baru dari yang terpasang. Manifest tanpa compat = selalu kompatibel (mundur-aman).
+        // Reject before copying any file when the package needs a newer kernel; no compat = always compatible.
         $minKernel = $manifest['compat']['min_kernel'] ?? null;
         if ($kernelVersion !== null && $minKernel !== null && version_compare($kernelVersion, (string) $minKernel, '<')) {
             $zip->close();
-            throw new RuntimeException("Paket \"{$manifest['slug']}\" butuh kernel >= {$minKernel}, terpasang {$kernelVersion}. Update kernel dulu.");
+            throw new RuntimeException("Package \"{$manifest['slug']}\" needs kernel >= {$minKernel}, installed {$kernelVersion}. Update the kernel first.");
         }
 
-        // Batas ATAS juga ditegakkan: paket lama yang menyatakan dirinya tak lagi cocok
-        // dengan kernel baru lebih baik ditolak di sini daripada gagal separuh jalan saat
-        // runtime (40-package-delivery.md §"Install safety").
+        // The upper bound is enforced too: better rejected here than failing halfway at runtime.
         $maxKernel = $manifest['compat']['max_kernel'] ?? null;
         if ($kernelVersion !== null && $maxKernel !== null && version_compare($kernelVersion, (string) $maxKernel, '>')) {
             $zip->close();
-            throw new RuntimeException("Paket \"{$manifest['slug']}\" hanya untuk kernel <= {$maxKernel}, terpasang {$kernelVersion}.");
+            throw new RuntimeException("Package \"{$manifest['slug']}\" only supports kernel <= {$maxKernel}, installed {$kernelVersion}.");
         }
 
-        // Entry berbahaya ditolak sebelum ekstraksi — lihat assertSafeEntries().
+        // Dangerous entries are rejected before extraction; see assertSafeEntries().
         $this->assertSafeEntries($zip);
 
         $legacyBackendName = $this->findBackendFolderName($zip);
@@ -105,7 +82,7 @@ class PluginPackager
 
         if ($requireBackend && ! $folderName) {
             $zip->close();
-            throw new RuntimeException('Paket tak menyatakan nama foldernya: manifest.backend kosong dan tak ada folder backend/{Nama} di dalam zip.');
+            throw new RuntimeException('Package does not declare its folder name: manifest.backend is empty and the zip has no backend/{Name} folder.');
         }
 
         $folderName ??= $this->studly($manifest['slug']);
@@ -114,7 +91,7 @@ class PluginPackager
 
         if (! $force && is_dir($target)) {
             $zip->close();
-            throw new RuntimeException("Paket \"{$manifest['slug']}\" sudah terpasang. Pakai --force untuk menimpa.");
+            throw new RuntimeException("Package \"{$manifest['slug']}\" is already installed. Use --force to overwrite.");
         }
 
         $tmpDir = sys_get_temp_dir().'/plugin-import-'.uniqid();
@@ -122,22 +99,19 @@ class PluginPackager
         $zip->extractTo($tmpDir);
         $zip->close();
 
-        // Bentuk lama diratakan di tmp DULU, jadi sisa fungsi ini cuma tahu satu bentuk.
+        // The legacy layout is flattened in tmp first, so the rest only knows one shape.
         if ($legacyBackendName !== null) {
             $this->flattenLegacyLayout($tmpDir, $legacyBackendName, $manifest['slug']);
         }
 
         if (! is_dir($tmpDir.'/frontend')) {
             $this->removeDirectory($tmpDir);
-            throw new RuntimeException('Isi paket tidak lengkap: frontend tidak ada di dalam zip.');
+            throw new RuntimeException('Package contents incomplete: frontend is missing from the zip.');
         }
 
         $hasDaemon = is_dir($tmpDir.'/daemon');
 
-        // Transaksi install: paket lama dicadangkan dulu, baru yang baru dipindahkan;
-        // gagal di titik mana pun mengembalikan keadaan semula. Hapus-lalu-salin tanpa
-        // cadangan berisiko — gagal di tengah (disk penuh, zip rusak, proses mati)
-        // berarti paket lama HILANG tanpa jalan pulang.
+        // Transactional install: back up the old package first so a failure (disk full, bad zip) never loses it.
         $backup = null;
         $tersentuh = false;
 
@@ -146,25 +120,22 @@ class PluginPackager
                 $backup = $target.'.bak-'.uniqid();
                 if (! @rename($target, $backup)) {
                     $backup = null;
-                    throw new RuntimeException("Gagal mencadangkan versi terpasang: {$target}");
+                    throw new RuntimeException("Failed to back up the installed version: {$target}");
                 }
             }
 
             if (! is_dir($packagesDir) && ! mkdir($packagesDir, 0755, true) && ! is_dir($packagesDir)) {
-                throw new RuntimeException("Gagal menyiapkan direktori tujuan: {$packagesDir}");
+                throw new RuntimeException("Failed to prepare the target directory: {$packagesDir}");
             }
 
-            // rename() dalam satu filesystem itu atomik; kalau lintas-filesystem
-            // (tmpdir beda mount dari project) jatuh ke salin-lalu-hapus.
+            // rename() is atomic within one filesystem; across filesystems fall back to copy-then-delete.
             $tersentuh = true;
             if (! @rename($tmpDir, $target)) {
                 $this->copyDirectory($tmpDir, $target);
                 $this->removeDirectory($tmpDir);
             }
         } catch (\Throwable $e) {
-            // HANYA target yang benar-benar sudah kita tulisi yang dibersihkan.
-            // Gagal SEBELUM pencadangan berarti paket lama masih di tempatnya —
-            // menghapusnya di sini justru menghancurkan yang sedang diselamatkan.
+            // Clean only a target we actually wrote; failing before the backup leaves the old package in place.
             if ($tersentuh) {
                 $this->removeDirectory($target);
             }
@@ -173,10 +144,10 @@ class PluginPackager
             }
             $this->removeDirectory($tmpDir);
 
-            throw new RuntimeException("Install \"{$manifest['slug']}\" dibatalkan, versi sebelumnya dikembalikan: ".$e->getMessage(), 0, $e);
+            throw new RuntimeException("Install \"{$manifest['slug']}\" cancelled, previous version restored: ".$e->getMessage(), 0, $e);
         }
 
-        // Sukses — cadangan baru dibuang di sini, bukan sebelumnya.
+        // Success: the backup is only dropped now.
         if ($backup !== null) {
             $this->removeDirectory($backup);
         }
@@ -191,12 +162,7 @@ class PluginPackager
         ];
     }
 
-    /**
-     * Copot paket terpasang: hapus folder paket.
-     * Tidak menyentuh DB — rollback migrasi (kalau diminta) adalah tanggung jawab
-     * pemanggil (command), dan harus dilakukan SEBELUM remove() karena file down()
-     * migrasi ikut terhapus di sini.
-     */
+    /** Remove an installed package folder; migration rollback is the caller's job and must run BEFORE this (down() files go too). */
     public function remove(string $packageDir): bool
     {
         if (! is_dir($packageDir)) {
@@ -208,13 +174,7 @@ class PluginPackager
         return true;
     }
 
-    /**
-     * Ratakan bentuk lama di direktori ekstraksi: backend/{Nama}/* naik ke akar, dan
-     * daemon/ (yang dulu tunggal & ber-slug paket) turun jadi daemon/{slug}/.
-     *
-     * Hanya dipanggil untuk zip yang memang bentuk lama, jadi daemon/ di sini pasti
-     * datar — tak ada tebakan bentuk.
-     */
+    /** Flatten the legacy layout: backend/{Name}/* moves to the root and daemon/ moves under daemon/{slug}/. */
     private function flattenLegacyLayout(string $tmpDir, string $backendName, string $slug): void
     {
         $backendDir = $tmpDir.'/backend/'.$backendName;
@@ -241,16 +201,7 @@ class PluginPackager
         return str_replace(' ', '', ucwords(str_replace(['-', '_'], ' ', $slug)));
     }
 
-    /**
-     * Nama folder tujuan berasal dari `manifest.backend` — field yang dikuasai PENGIRIM,
-     * sementara `assertSafeEntries()` hanya memeriksa nama entry di dalam zip. Tanpa
-     * pemeriksaan di sini, `"backend": "../../app"` menulis di luar `plugins/`, dan
-     * `"backend": "DChat"` dengan slug tak berbahaya menimpa paket lain.
-     *
-     * Folder diikat ke slug (huruf besar-kecil & tanda hubung diabaikan) karena namespace
-     * PSR-4 memang diturunkan dari nama folder: folder yang tak sesuai slug adalah paket
-     * yang menyamar, bukan varian penamaan.
-     */
+    /** `manifest.backend` is sender-controlled and assertSafeEntries() only checks zip entry names; bind the folder to the slug (PSR-4 derives from it). */
     private function assertSafeFolderName(string $folderName, string $slug, ZipArchive $zip): void
     {
         $sah = preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $folderName) === 1
@@ -258,18 +209,11 @@ class PluginPackager
 
         if (! $sah) {
             $zip->close();
-            throw new RuntimeException("Nama folder paket \"{$folderName}\" tidak sah untuk slug \"{$slug}\" — ditolak.");
+            throw new RuntimeException("Package folder name \"{$folderName}\" is invalid for slug \"{$slug}\": rejected.");
         }
     }
 
-    /**
-     * Tolak entry zip yang bisa menulis di luar direktori ekstraksi.
-     *
-     * `ZipArchive::extractTo()` TIDAK bisa diandalkan sebagai satu-satunya penjaga:
-     * ia tak menolak symlink, dan perilakunya terhadap nama aneh bergantung versi
-     * libzip. Paket datang dari jaringan (mirror/peer), jadi pemeriksaannya
-     * dilakukan sendiri dan fail-closed (05-design-invariants.md §9).
-     */
+    /** Reject zip entries that could write outside the extraction dir; ZipArchive::extractTo() does not refuse symlinks, so this fails closed. */
     private function assertSafeEntries(ZipArchive $zip): void
     {
         for ($i = 0; $i < $zip->numFiles; $i++) {
@@ -277,24 +221,24 @@ class PluginPackager
             $name = (string) ($stat['name'] ?? '');
 
             if ($name === '') {
-                throw new RuntimeException('Zip memuat entry tanpa nama — ditolak.');
+                throw new RuntimeException('Zip contains an entry with no name: rejected.');
             }
 
             if (str_starts_with($name, '/') || preg_match('#^[a-zA-Z]:[\\\\/]#', $name)) {
-                throw new RuntimeException("Zip memuat path absolut ({$name}) — ditolak.");
+                throw new RuntimeException("Zip contains an absolute path ({$name}): rejected.");
             }
 
             if (str_contains($name, '\\') || in_array('..', explode('/', $name), true)) {
-                throw new RuntimeException("Zip memuat path traversal ({$name}) — ditolak.");
+                throw new RuntimeException("Zip contains path traversal ({$name}): rejected.");
             }
 
-            // Symlink: bit S_IFLNK di atribut eksternal (unix, digeser 16 bit).
+            // Symlink: S_IFLNK bit in the unix external attributes (shifted 16 bits).
             $attr = ($zip->getExternalAttributesIndex($i, $opsys, $attrs) && $opsys === ZipArchive::OPSYS_UNIX)
                 ? ($attrs >> 16)
                 : 0;
 
             if (($attr & 0xA000) === 0xA000) {
-                throw new RuntimeException("Zip memuat symlink ({$name}) — ditolak, target symlink bisa menunjuk ke luar paket.");
+                throw new RuntimeException("Zip contains a symlink ({$name}): rejected, its target could point outside the package.");
             }
         }
     }
@@ -324,12 +268,9 @@ class PluginPackager
         );
 
         foreach ($iterator as $item) {
-            // ZIP mewajibkan '/' sebagai pemisah, sedangkan getPathname() memberi '\' di Windows.
-            // Entry berbackslash tetap tersimpan, tapi jadi SATU nama berisi backslash — paketnya
-            // lolos dibuat lalu gagal dipasang di mesin mana pun, termasuk yang membuatnya.
+            // ZIP requires '/' as separator while getPathname() gives '\' on Windows; a backslash entry would be one odd name that fails to install anywhere.
             $inside = strtr(substr($item->getPathname(), strlen($sourceDir) + 1), [DIRECTORY_SEPARATOR => '/']);
-            // Prefix kosong = isi paket duduk di akar zip; menambah '/' di depan
-            // akan bikin entry berpath absolut, yang ditolak assertSafeEntries().
+            // Empty prefix = contents sit at the zip root; prepending '/' would make an absolute entry.
             $relative = $zipPrefix === '' ? $inside : $zipPrefix.'/'.$inside;
 
             if ($item->isDir()) {
@@ -343,7 +284,7 @@ class PluginPackager
     private function copyDirectory(string $source, string $destination): void
     {
         if (! is_dir($source)) {
-            throw new RuntimeException("Sumber tidak ditemukan: {$source}");
+            throw new RuntimeException("Source not found: {$source}");
         }
 
         mkdir($destination, 0755, true);

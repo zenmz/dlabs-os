@@ -22,12 +22,13 @@ class TaskController extends Controller
             try {
                 $this->logger = app(WorkspaceActivityLogger::class);
             } catch (\Throwable) {
-                // Abaikan jika kontainer belum siap
+                // Ignore if the container is not ready
             }
         }
 
         return $this->logger;
     }
+
     public function index(Request $request): JsonResponse
     {
         $query = WorkspaceTask::query();
@@ -133,7 +134,7 @@ class TaskController extends Controller
                 task: $task,
                 actorType: 'user',
                 actorName: 'Desktop User',
-                summary: "Status tugas '{$task->title}' diubah dari {$oldStatus} ke {$task->status}.",
+                summary: "Task '{$task->title}' status changed from {$oldStatus} to {$task->status}.",
                 details: ['old_status' => $oldStatus, 'new_status' => $task->status]
             );
         }
@@ -155,7 +156,7 @@ class TaskController extends Controller
             task: $task,
             actorType: 'user',
             actorName: 'Desktop User',
-            summary: "Status tugas '{$task->title}' dialihkan ke {$newStatus}.",
+            summary: "Task '{$task->title}' status moved to {$newStatus}.",
             details: ['old_status' => $oldStatus, 'new_status' => $newStatus],
             severity: $newStatus === 'done' ? 'success' : 'info'
         );

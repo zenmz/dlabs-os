@@ -82,8 +82,8 @@ class DaemonSyncRunnerGateTest extends TestCase
 
         $ringkas = $m->sync();
 
-        $this->assertStringContainsString('plist dilewati', $ringkas['metrics']);
-        $this->assertStringNotContainsString('plist dilewati', $ringkas['p2p']);
+        $this->assertStringContainsString('plist skipped', $ringkas['metrics']);
+        $this->assertStringNotContainsString('plist skipped', $ringkas['p2p']);
     }
 
     /**
@@ -112,7 +112,7 @@ class DaemonSyncRunnerGateTest extends TestCase
         $ringkas = $m->sync();
 
         $this->assertSame(['POST /reload', 'GET /units'], $urutan);
-        $this->assertStringContainsString('plist dilewati', $ringkas['barusan-dipasang']);
+        $this->assertStringContainsString('plist skipped', $ringkas['barusan-dipasang']);
         // Build tetap jalan: artefaknya harus ada sebelum runner mencoba
         // menjalankannya.
         $this->assertStringContainsString('built', $ringkas['barusan-dipasang']);

@@ -4,20 +4,7 @@ use App\Events\WindowLayoutUpdated;
 use App\Models\Setting;
 use Illuminate\Database\Migrations\Migration;
 
-/**
- * Plugin chat P2P `dchat-v2` dipromosikan jadi `dchat` (plugin lama dihapus).
- * Slug lama masih tersimpan di dua Setting yang menyimpan slug
- * sebagai DATA, bukan kode:
- *
- *  - `window_layout` — window yang terbuka saat sesi terakhir. Entri yatim bikin
- *    kernel gagal memuat window ("Plugin "dchat-v2" tidak ditemukan"), dan kalau
- *    window itu sedang minimized malah melempar TypeError (lihat Window.svelte).
- *  - `dock_order` — urutan ikon dock.
- *
- * Slug di-RENAME (bukan dibuang seperti WindowLayout::remove saat uninstall):
- * pluginnya tidak hilang, cuma ganti nama — window & posisi dock user layak
- * dipertahankan apa adanya.
- */
+/** Renames the `dchat-v2` slug to `dchat` in the `window_layout` and `dock_order` Settings, where slugs live as data. */
 return new class extends Migration
 {
     private const OLD = 'dchat-v2';
@@ -30,10 +17,7 @@ return new class extends Migration
         $this->renameInDockOrder();
     }
 
-    /**
-     * Tidak bisa dibalik secara bermakna: plugin `dchat-v2` sudah tak ada di
-     * repo, jadi mengembalikan slug lama hanya akan membuat window yatim lagi.
-     */
+    // Irreversible: the `dchat-v2` plugin no longer exists, so restoring the old slug would orphan windows again.
     public function down(): void {}
 
     private function renameInWindowLayout(): void
@@ -50,9 +34,7 @@ return new class extends Migration
         $value['windows'] = array_map(function ($w) {
             if (($w['pluginSlug'] ?? null) === self::OLD) {
                 $w['pluginSlug'] = self::NEW;
-                // Judul window ikut tersimpan sebagai data — window utama plugin
-                // memakai nama manifest ("DChat v2"); window turunan seperti
-                // "Peer Map" punya judul sendiri, jangan disentuh.
+                // Window titles are stored as data; only the main window uses the manifest name, derived windows keep their own.
                 if (($w['title'] ?? null) === 'DChat v2') {
                     $w['title'] = 'DChat';
                 }
@@ -68,8 +50,7 @@ return new class extends Migration
         $setting->value = $value;
         $setting->save();
 
-        // Tab yang sedang terbuka ikut rehydrate — tanpa ini window rusaknya
-        // baru hilang setelah reload manual.
+        // Open tabs rehydrate too, otherwise the broken window persists until a manual reload.
         WindowLayoutUpdated::dispatch($setting->value, null);
     }
 
@@ -83,9 +64,7 @@ return new class extends Migration
 
         $before = $setting->value;
 
-        // Rename lalu buang duplikat: instalasi yang sempat memasang KEDUA plugin
-        // punya `dchat` dan `dchat-v2` sekaligus — sesudah rename keduanya jadi
-        // slug yang sama, dan urutan pertama yang menang.
+        // Rename then dedupe: installs with both plugins end up with the same slug twice; first wins.
         $after = array_values(array_unique(array_map(
             fn ($slug) => $slug === self::OLD ? self::NEW : $slug,
             $before,

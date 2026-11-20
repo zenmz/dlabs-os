@@ -15,13 +15,13 @@ class WidgetUninstallCommand extends Command
 {
     use RunsPluginLifecycle;
 
-    protected $signature = 'widget:uninstall {slug : Slug widget yang mau dicopot}
-        {--force : Lewati konfirmasi}
-        {--purge : Sekalian rollback migrasi widget ini (DROP tabel — destruktif, data hilang)}
-        {--no-rebuild : Lewati rebuild otomatis (build/reload)}
-        {--discard-repo : Hapus walau folder paket punya kerja git yang belum di-push}';
+    protected $signature = 'widget:uninstall {slug : Slug of the widget to uninstall}
+        {--force : Skip confirmation}
+        {--purge : Also roll back migrations of this widget (DROPs tables — destructive, data is lost)}
+        {--no-rebuild : Skip the automatic rebuild (build/reload)}
+        {--discard-repo : Delete even if the package folder has unpushed git work}';
 
-    protected $description = 'Copot widget terpasang dari instalasi ini (hapus folder paketnya)';
+    protected $description = 'Uninstall an installed widget from this installation (deletes its package folder)';
 
     public function handle(PluginPackager $packager): int
     {
@@ -29,22 +29,21 @@ class WidgetUninstallCommand extends Command
         $manifestPath = $this->findManifestPath($slug);
 
         if (! $manifestPath) {
-            $this->error("Widget \"{$slug}\" tidak terpasang (manifest.json tidak ada di widgets/*).");
+            $this->error("Widget \"{$slug}\" is not installed (no manifest.json under widgets/*).");
 
             return self::FAILURE;
         }
 
         $packageDir = dirname($manifestPath);
 
-        // Cek proteksi SEBELUM menyentuh apa pun — aturan yang sama dengan plugin.
+        // Check protection before touching anything, same rule as plugins.
         if (ProtectedPackage::fromManifestPath($manifestPath)) {
             $this->error(ProtectedPackage::reason($slug));
 
             return self::FAILURE;
         }
 
-        // Folder paket boleh jadi clone repo paketnya sendiri; yang belum di-push
-        // tak bisa dipulihkan sesudah direktorinya hilang.
+        // The folder may be the package's own repo clone; unpushed work is unrecoverable once deleted.
         if (! $this->option('discard-repo') && $pending = PackageRepoGuard::pendingWork($packageDir)) {
             $this->error(PackageRepoGuard::reason($slug, $packageDir, $pending));
 
@@ -55,56 +54,51 @@ class WidgetUninstallCommand extends Command
         $migrationsDir = is_dir("{$packageDir}/database/migrations") ? "{$packageDir}/database/migrations" : null;
         $hasDaemon = is_array($manifest) && ! empty($manifest['daemon']);
 
-        $this->warn("Akan menghapus folder paket: {$packageDir}");
+        $this->warn("Will delete package folder: {$packageDir}");
         if ($hasDaemon) {
-            $this->line("  termasuk daemon (+ launchd + artefak storage/daemons/{$slug})");
+            $this->line("  including the daemon (+ launchd + storage/daemons/{$slug} artifact)");
         }
 
-        if (! $this->option('force') && ! $this->confirm("Lanjut copot widget \"{$slug}\"?", false)) {
-            $this->line('Dibatalkan.');
+        if (! $this->option('force') && ! $this->confirm("Continue uninstalling widget \"{$slug}\"?", false)) {
+            $this->line('Cancelled.');
 
             return self::SUCCESS;
         }
 
-        // Rollback migrasi HARUS sebelum hapus file (butuh down() dari file migrasi).
+        // Rollback must precede file deletion (needs down() from the migration files).
         if ($migrationsDir) {
             $rel = str_replace(base_path().'/', '', $migrationsDir);
             if ($this->option('purge')) {
-                $this->warn("Rollback migrasi (DROP tabel): {$rel}");
+                $this->warn("Rolling back migrations (DROP tables): {$rel}");
                 Artisan::call('migrate:reset', ['--path' => $rel, '--force' => true], $this->output);
             } else {
-                $this->warn('Widget ini punya migrasi — tabel TIDAK di-drop. Pakai --purge untuk drop, atau manual:');
+                $this->warn('This widget has migrations — tables are NOT dropped. Use --purge to drop, or manually:');
                 $this->line("  php artisan migrate:reset --path={$rel} --force");
             }
         }
 
         $packager->remove($packageDir);
 
-        // Pangkas entry posisi grid widget ini dari Setting widget_layout supaya
-        // tak jadi entry yatim di DB (frontend sendiri sudah abaikan entry milik
-        // surface yang tak ada, tapi biar DB ikut bersih).
+        // Prune orphan entries from the widget_layout Setting.
         if (WidgetLayout::remove($slug)) {
-            $this->line("Entry posisi grid widget \"{$slug}\" dihapus dari layout.");
+            $this->line("Grid position entry of widget \"{$slug}\" removed from the layout.");
         }
 
-        // Widget bisa juga membuka window (mis. metrics → System Monitor) —
-        // pangkas entry window-nya juga dari Setting window_layout.
+        // A widget may also open windows (e.g. metrics → System Monitor).
         if (WindowLayout::remove($slug)) {
-            $this->line("Window milik widget \"{$slug}\" dihapus dari layout.");
+            $this->line("Windows of widget \"{$slug}\" removed from the layout.");
         }
 
-        // Daemon: lepas dari launchd + hapus plist & artefak (--purge). Source-nya sudah
-        // ikut terhapus bersama folder paket. daemon:sync jalan SETELAH manifest hilang →
-        // daemon ini jadi "orphan" di mata discover(), sweep-nya yang melepas.
+        // Runs after the manifest is gone, so discover() sees the daemon as an orphan and the sweep releases it.
         if ($hasDaemon) {
             Artisan::call('daemon:sync', ['--slug' => $slug, '--purge' => true], $this->output);
         }
 
-        $this->info("Widget \"{$slug}\" berhasil dicopot.");
+        $this->info("Widget \"{$slug}\" uninstalled successfully.");
 
         if ($this->option('no-rebuild')) {
             $this->newLine();
-            $this->warn('Rebuild dilewati (--no-rebuild). Jalankan saat siap: composer dump-autoload && npm run build && php artisan octane:reload');
+            $this->warn('Rebuild skipped (--no-rebuild). Run when ready: composer dump-autoload && npm run build && php artisan octane:reload');
 
             return self::SUCCESS;
         }

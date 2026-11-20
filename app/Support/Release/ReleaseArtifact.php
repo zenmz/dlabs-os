@@ -5,14 +5,7 @@ namespace App\Support\Release;
 use RuntimeException;
 use ZipArchive;
 
-/**
- * Satu artefak rilis core di disk, dibaca untuk ditandatangani atau diverifikasi.
- *
- * Satu entri saja yang dibaca — `MANIFEST.json` — dan dibaca dengan MEMINDAI arsipnya,
- * bukan dengan membongkarnya. Membongkar ratusan MB demi satu berkas kecil berarti
- * memasukkan "artefak yang sudah sempat disentuh" ke jalur verifikasi, dan jalur tar-nya
- * juga harus tetap muat di memori (lihat catatan PharData di `dariTar()`).
- */
+/** One core release artifact on disk, read for signing or verification; only MANIFEST.json is read, by scanning the archive instead of extracting it. */
 final class ReleaseArtifact
 {
     private ?string $manifestMentah = null;
@@ -20,11 +13,11 @@ final class ReleaseArtifact
     public function __construct(public readonly string $path)
     {
         if (! is_file($path)) {
-            throw new RuntimeException("Artefak tak ditemukan: {$path}");
+            throw new RuntimeException("Artifact not found: {$path}");
         }
     }
 
-    /** Nama folder pembungkus di dalam arsip — sama dengan nama artefak tanpa ekstensi. */
+    /** Wrapper folder name inside the archive: the artifact name without extension. */
     public function nama(): string
     {
         $base = basename($this->path);
@@ -57,13 +50,13 @@ final class ReleaseArtifact
         $data = json_decode($this->manifestMentah(), true);
 
         if (! is_array($data)) {
-            throw new RuntimeException("MANIFEST.json di {$this->path} tak terbaca sebagai JSON.");
+            throw new RuntimeException("MANIFEST.json in {$this->path} is not readable as JSON.");
         }
 
         return $data;
     }
 
-    /** Berkas tanda tangan detached di samping artefak. */
+    /** Detached signature file next to the artifact. */
     public function pathTandaTangan(): string
     {
         return $this->path.'.sig.json';
@@ -81,14 +74,14 @@ final class ReleaseArtifact
             $zip = new ZipArchive;
 
             if ($zip->open($this->path) !== true) {
-                throw new RuntimeException("Zip tak bisa dibuka: {$this->path}");
+                throw new RuntimeException("Cannot open zip: {$this->path}");
             }
 
             $isi = $zip->getFromName($entri);
             $zip->close();
 
             if ($isi === false) {
-                throw new RuntimeException("{$entri} tak ada di dalam {$this->path}.");
+                throw new RuntimeException("{$entri} is not in {$this->path}.");
             }
 
             return $this->manifestMentah = $isi;
@@ -97,37 +90,29 @@ final class ReleaseArtifact
         $isi = $this->dariTar($entri);
 
         if ($isi === null) {
-            throw new RuntimeException("{$entri} tak ada di dalam {$this->path}.");
+            throw new RuntimeException("{$entri} is not in {$this->path}.");
         }
 
         return $this->manifestMentah = $isi;
     }
 
     /**
-     * Ambil SATU entri dari tar.gz dengan memindai headernya, bukan dengan membongkar arsip.
-     *
-     * TIDAK memakai `PharData`: ia mendekompresi seluruh arsip ke memori lebih dulu, dan
-     * artefak rilis berukuran ratusan MB — `core:bundle-verify` mati dengan "Allowed memory
-     * size exhausted" pada artefak sungguhan, sementara seluruh uji unitnya hijau karena tak
-     * satu pun menyentuh arsip nyata.
-     *
-     * Format tar: header 512 byte (nama di offset 0, ukuran oktal di 124), lalu isinya
-     * dibulatkan ke kelipatan 512. Nama >99 karakter dibawa entri terpisah bertipe `L`
-     * (GNU longname) — ditangani, karena nama folder artefak + path panjang melewatinya.
+     * Read ONE entry from a tar.gz by scanning headers; PharData would decompress the whole archive into memory (hundreds of MB).
+     * Names over 99 chars arrive as a separate GNU longname (`L`) entry, which is handled.
      */
     private function dariTar(string $entri): ?string
     {
         $gz = gzopen($this->path, 'rb');
 
         if ($gz === false) {
-            throw new RuntimeException("Arsip tak bisa dibuka: {$this->path}");
+            throw new RuntimeException("Cannot open archive: {$this->path}");
         }
 
         try {
             $namaPanjang = null;
 
             while (($header = gzread($gz, 512)) !== false && strlen($header) === 512) {
-                // Blok nol = akhir arsip.
+                // Zero block = end of archive.
                 if (trim($header, "\0") === '') {
                     return null;
                 }
@@ -159,7 +144,7 @@ final class ReleaseArtifact
         return null;
     }
 
-    /** gzread berhenti di batas internalnya sendiri, jadi satu panggilan tak dijamin utuh. */
+    /** gzread stops at its own internal boundary, so one call may return a short read. */
     private function bacaTepat($gz, int $ukuran, int $blok): string
     {
         $isi = '';

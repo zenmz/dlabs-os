@@ -4,13 +4,10 @@ namespace Tests\Feature\Workspace;
 
 use App\Events\P2pInboundEvent;
 use App\Models\WorkspaceTask;
-use App\Models\WorkspaceWorkflow;
 use App\Models\WorkspaceWorkflowArtifact;
 use App\Services\P2pAgentService;
 use App\Services\P2pService;
 use App\Services\P2pTaskHandoverService;
-use App\Services\Workflow\WorkflowArtifactService;
-use App\Services\Workflow\WorkflowStateMachine;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Mockery;
@@ -21,6 +18,7 @@ class WorkflowArtifactP2pSyncTest extends TestCase
     use RefreshDatabase;
 
     private string $selfEndpoint;
+
     private string $peerEndpoint;
 
     protected function setUp(): void

@@ -10,7 +10,7 @@ class ThemeInstallCommand extends Command
 {
     protected $signature = 'theme:install {zip} {--force}';
 
-    protected $description = 'Pasang tema dari .zip ke resources/themes (tanpa rebuild — tema di-load runtime)';
+    protected $description = 'Install a theme from a .zip into resources/themes (no rebuild — themes load at runtime)';
 
     public function handle(): int
     {
@@ -23,7 +23,7 @@ class ThemeInstallCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info("Tema '{$result['name']}' ({$result['slug']}) terpasang. Aktifkan lewat DSystem → Tampilan.");
+        $this->info("Tema '{$result['name']}' ({$result['slug']}) installed. Activate it via DSystem → Appearance.");
 
         return self::SUCCESS;
     }

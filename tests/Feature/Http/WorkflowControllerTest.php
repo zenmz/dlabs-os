@@ -2,7 +2,6 @@
 
 namespace Tests\Feature\Http;
 
-use App\Models\WorkspaceWorkflow;
 use App\Services\Workflow\WorkflowStateMachine;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;

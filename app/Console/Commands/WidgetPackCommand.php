@@ -7,9 +7,9 @@ use Illuminate\Console\Command;
 
 class WidgetPackCommand extends Command
 {
-    protected $signature = 'widget:pack {slug : Slug widget, sesuai manifest.json} {--output= : Path file .zip tujuan}';
+    protected $signature = 'widget:pack {slug : Widget slug, as in manifest.json} {--output= : Destination .zip path}';
 
-    protected $description = 'Bungkus satu widget jadi file .zip yang bisa di-install ke instalasi lain';
+    protected $description = 'Pack a widget into a .zip that can be installed on another installation';
 
     public function handle(PluginPackager $packager): int
     {
@@ -17,15 +17,15 @@ class WidgetPackCommand extends Command
         $packageDir = $this->findPackageDir($slug);
 
         if (! $packageDir) {
-            $this->error("Widget dengan slug \"{$slug}\" tidak ditemukan (manifest.json tidak ada).");
+            $this->error("Widget with slug \"{$slug}\" not found (manifest.json missing).");
 
             return self::FAILURE;
         }
 
-        // README paket = dokumen tunggal detail widget (docs kernel cuma pointer ke sini). Non-fatal.
+        // Non-fatal reminder.
         if (! is_file("{$packageDir}/README.md")) {
-            $this->warn("Widget \"{$slug}\" belum punya README paket ({$packageDir}/README.md). "
-                .'Docs kernel tak mengenumerasi widget — detailnya harusnya di README paket ini (pola: stubs/package-readme.md).');
+            $this->warn("Widget \"{$slug}\" has no package README ({$packageDir}/README.md). "
+                .'Kernel docs do not enumerate widgets — details belong in this package README (pattern: stubs/package-readme.md).');
         }
 
         $output = $this->option('output') ?: storage_path("app/widget-exports/{$slug}.zip");
@@ -33,8 +33,8 @@ class WidgetPackCommand extends Command
 
         $packager->export($packageDir, $output);
 
-        $this->info("Widget \"{$slug}\" berhasil di-pack ke: {$output}");
-        $this->line('Kirim file zip ini ke instalasi tujuan, lalu jalankan: php artisan widget:install '.$output);
+        $this->info("Widget \"{$slug}\" packed to: {$output}");
+        $this->line('Send this zip to the target installation, then run: php artisan widget:install '.$output);
 
         return self::SUCCESS;
     }

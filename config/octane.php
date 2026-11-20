@@ -152,7 +152,7 @@ return [
     */
 
     'tables' => [
-        // Swoole-only; tidak dipakai FrankenPHP.
+        // Swoole-only; unused by FrankenPHP.
     ],
 
     /*
@@ -167,7 +167,7 @@ return [
     */
 
     'cache' => [
-        // Swoole-only; tidak dipakai FrankenPHP.
+        // Swoole-only; unused by FrankenPHP.
         'rows' => 1000,
         'bytes' => 10000,
     ],

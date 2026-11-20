@@ -5,32 +5,28 @@ namespace App\Console\Commands;
 use App\Support\Updater\Updater;
 use Illuminate\Console\Command;
 
-/**
- * Lapor keadaan tiap clone tanpa menyentuh apa pun. Repo yang bersih dan mutakhir juga
- * ikut disebut: daftar yang hanya memuat yang bermasalah mengajari orang membaca sekilas
- * dan menyimpulkan "tak ada yang diperiksa" dari layar yang kosong.
- */
+/** Clean repos are listed too, so an empty screen is never read as "nothing was checked". */
 class UpdateCheckCommand extends Command
 {
-    protected $signature = 'update:check {--only= : Batasi ke satu repo (mis. core, plugin:DProject)}';
+    protected $signature = 'update:check {--only= : Limit to one repo (e.g. core, plugin:DProject)}';
 
-    protected $description = 'Periksa commit baru di repo core & paket, tanpa menerapkan apa pun';
+    protected $description = 'Check for new commits in core and package repos without applying anything';
 
     public function handle(Updater $updater): int
     {
         $report = $updater->check($this->option('only') ?: null);
 
         if ($report === []) {
-            $this->warn('Tak ada clone git di instalasi ini — pembaruan lewat git tak punya pegangan di sini.');
+            $this->warn('No git clones in this installation — git-based updates have nothing to work with here.');
 
             return self::SUCCESS;
         }
 
         foreach ($report as $repo) {
             $this->line(match ($repo['state']) {
-                Updater::STATE_BEHIND => "  <comment>{$repo['name']}</comment>: tertinggal {$repo['behind']} commit",
-                Updater::STATE_SKIPPED => "  <comment>{$repo['name']}</comment>: dilewati — {$repo['reason']}",
-                default => "  <info>{$repo['name']}</info>: terbaru",
+                Updater::STATE_BEHIND => "  <comment>{$repo['name']}</comment>: {$repo['behind']} commits behind",
+                Updater::STATE_SKIPPED => "  <comment>{$repo['name']}</comment>: skipped — {$repo['reason']}",
+                default => "  <info>{$repo['name']}</info>: up to date",
             });
 
             foreach ($repo['incoming'] as $commit) {

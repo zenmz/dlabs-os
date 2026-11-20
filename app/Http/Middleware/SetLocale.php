@@ -20,21 +20,14 @@ class SetLocale
         return $next($request);
     }
 
-    // Cache::remember (bukan static var) supaya ganti locale lewat
-    // desktop-preferences kepakai dalam ≤60 detik tanpa perlu restart proses
-    // Octane — static var akan macet sampai worker itu direstart.
+    // Cache::remember rather than a static var so a locale change applies within 60s without an Octane restart.
     private function resolveLocale(): string
     {
         return $this->remember('locale', 'setting.locale', 60, function () {
             try {
                 $value = Setting::where('key', 'locale')->value('value');
             } catch (Throwable) {
-                // Middleware ini dipasang GLOBAL, jadi kegagalan bacanya menjatuhkan
-                // setiap request — bukan cuma yang peduli locale. Itu terjadi nyata:
-                // tabel belum ada (test kontrak-HTTP yang sengaja tanpa
-                // RefreshDatabase, instalasi yang migrasinya belum jalan) membuat
-                // seluruh endpoint menjawab 500 dengan galat yang tak menyebut locale.
-                // Locale bawaan selalu jawaban yang aman.
+                // Global middleware: a failed read must fall back to the default locale instead of 500ing every request.
                 return config('app.locale');
             }
 

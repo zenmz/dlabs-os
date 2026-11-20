@@ -56,7 +56,7 @@ class RootPolicySeedCommandTest extends TestCase
     public function test_tanpa_genesis_keluar_sukses_dan_tak_menulis_apa_pun(): void
     {
         $this->artisan('license:root-policy:seed')
-            ->expectsOutputToContain('tak ada genesis untuk ditanam')
+            ->expectsOutputToContain('no genesis to seed')
             ->assertSuccessful();
 
         $this->assertFalse(Setting::where('key', 'licensing_root_policy')->exists());
@@ -99,7 +99,7 @@ class RootPolicySeedCommandTest extends TestCase
         app(RootPolicyStore::class)->save([['key_id' => 'lama', 'pubkey' => self::B]], 1, 9);
 
         $this->artisan('license:root-policy:seed', ['--file' => $this->tulisGenesis($this->genesisSah())])
-            ->expectsOutputToContain('sudah tersimpan, dilewati')
+            ->expectsOutputToContain('already stored, skipped')
             ->assertSuccessful();
 
         $this->assertSame(9, app(RootPolicyStore::class)->current()->epoch);

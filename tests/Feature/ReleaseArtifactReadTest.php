@@ -46,7 +46,7 @@ class ReleaseArtifactReadTest extends TestCase
         $path = $this->tarGz('dlabsos-core-1.2.3-linux-amd64', ['lain.txt' => 'halo']);
 
         try {
-            $this->expectExceptionMessageMatches('/MANIFEST\.json tak ada/');
+            $this->expectExceptionMessageMatches('/MANIFEST\.json is not in/');
             (new ReleaseArtifact($path))->manifest();
         } finally {
             unlink($path);

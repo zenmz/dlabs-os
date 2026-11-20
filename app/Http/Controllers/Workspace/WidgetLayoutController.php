@@ -19,11 +19,7 @@ class WidgetLayoutController extends Controller
 
     public function update(Request $request): JsonResponse
     {
-        // Tiap field opsional per entry (bukan wajib lengkap) — entry BOLEH parsial
-        // (mis. widget.set_size menulis cuma colSpan/rowSpan tanpa col/row kalau
-        // widget itu belum pernah di-drag). Frontend (layoutFor) jatuh ke default
-        // per-field kalau tak ditemukan, jadi validasi longgar di sini aman & tidak
-        // menolak PUT gabungan yang berisi entry lama yang masih parsial.
+        // Fields are optional per entry; the frontend falls back to defaults per field.
         $validated = $request->validate([
             'layout' => ['required', 'array'],
             'layout.*.col' => ['sometimes', 'integer', 'min:0', 'max:23'],

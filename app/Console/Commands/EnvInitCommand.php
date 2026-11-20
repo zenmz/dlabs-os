@@ -4,26 +4,15 @@ namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
 
-/**
- * Isi `.env` instalasi baru tanpa satu pun pertanyaan.
- *
- * Ditulis di PHP, bukan di installer shell, karena installer ada DUA (`install.sh` dan
- * `install.ps1`) dan aturan "kunci mana yang wajib terisi" tak boleh hidup di dua tempat
- * yang bisa menyimpang. Keduanya memanggil perintah ini.
- *
- * IDEMPOTEN, dan itu batas yang ditegakkan: nilai yang SUDAH terisi tak pernah ditimpa.
- * Menjalankan ulang installer di instalasi yang hidup tak boleh menerbitkan APP_KEY atau
- * kredensial Reverb baru — yang pertama membuat tiap envelope KeyVault tak bisa dibuka
- * lagi, yang kedua memutus tiap tab yang sedang tersambung.
- */
+/** Idempotent: already-filled values are never overwritten, so re-running an installer keeps credentials stable. */
 class EnvInitCommand extends Command
 {
     protected $signature = 'env:init
-        {--port=5758 : Port HTTP yang dipakai instalasi ini, untuk menurunkan APP_URL}
-        {--path= : Lokasi .env (bawaan: base_path/.env)}
-        {--dry-run : Laporkan apa yang akan diisi, jangan tulis}';
+        {--port=5758 : HTTP port used by this installation, to derive APP_URL}
+        {--path= : Location of .env (default: base_path/.env)}
+        {--dry-run : Report what would be filled, do not write}';
 
-    protected $description = 'Isi kunci .env yang wajib ada di instalasi baru (idempoten, tak pernah menimpa)';
+    protected $description = 'Fill the required .env keys on a fresh install (idempotent, never overwrites)';
 
     public function handle(): int
     {
@@ -32,7 +21,7 @@ class EnvInitCommand extends Command
 
         if (! is_file($path)) {
             if (! is_file($contoh)) {
-                $this->error('.env dan .env.example dua-duanya tak ada — tak ada yang bisa dijadikan dasar.');
+                $this->error('Neither .env nor .env.example exists — nothing to base on.');
 
                 return self::FAILURE;
             }
@@ -40,17 +29,14 @@ class EnvInitCommand extends Command
             if (! $this->option('dry-run')) {
                 copy($contoh, $path);
             }
-            $this->line('  .env dibuat dari .env.example');
+            $this->line('  .env created from .env.example');
         }
 
-        // Saat dry-run, .env yang baru "dibuat" tadi memang belum ada di disk — yang dibaca
-        // contohnya, supaya laporannya tetap mencerminkan hasil sungguhan.
+        // In dry-run the "created" .env is not on disk, so the example is read instead.
         $isi = (string) file_get_contents(is_file($path) ? $path : $contoh);
         $port = (int) $this->option('port');
 
-        // APP_KEY sengaja TIDAK di sini: `key:generate` sudah memilikinya, dan dua jalur
-        // yang sama-sama bisa menerbitkan kunci aplikasi adalah dua jalur yang bisa
-        // menerbitkannya dua kali.
+        // APP_KEY is deliberately absent: `key:generate` owns it.
         $nilai = [
             'APP_URL' => "http://127.0.0.1:{$port}",
             'REVERB_APP_ID' => (string) random_int(1_000_000, 9_999_999),
@@ -73,17 +59,16 @@ class EnvInitCommand extends Command
         }
 
         if ($diisi === []) {
-            $this->info('Semua kunci wajib sudah terisi — tak ada yang diubah.');
+            $this->info('All required keys are already set — nothing changed.');
 
             return self::SUCCESS;
         }
 
-        // Nilai rahasia TIDAK dicetak. Installer berjalan di terminal yang log-nya sering
-        // ditempel ke mana-mana saat meminta bantuan.
-        $this->line('  diisi: '.implode(', ', $diisi));
+        // Secret values are never printed: installer logs get pasted around.
+        $this->line('  filled: '.implode(', ', $diisi));
 
         if ($this->option('dry-run')) {
-            $this->info('(dry-run — .env tak disentuh)');
+            $this->info('(dry-run — .env untouched)');
 
             return self::SUCCESS;
         }
@@ -93,15 +78,7 @@ class EnvInitCommand extends Command
         return self::SUCCESS;
     }
 
-    /**
-     * Sebuah kunci dianggap SUDAH dikonfigurasi kalau nilainya tak kosong DAN berbeda dari
-     * nilai yang sama di `.env.example`.
-     *
-     * Syarat kedua yang membuat aturan ini benar: `APP_URL=http://localhost` di contoh itu
-     * placeholder, bukan pilihan siapa pun. Menghitungnya sebagai "sudah terisi" membuat
-     * instalasi di port non-bawaan menyimpan APP_URL yang menunjuk ke tempat yang salah,
-     * dan tak ada yang akan menyadarinya sampai ada tautan absolut yang dibangkitkan.
-     */
+    /** Configured = non-empty AND different from `.env.example` (whose values are placeholders). */
     private static function dikonfigurasi(string $isi, string $bawaan, string $kunci): bool
     {
         $sekarang = self::baca($isi, $kunci);

@@ -4,19 +4,12 @@ namespace App\Support;
 
 use App\Models\Setting;
 
-/**
- * Helper Setting `desktop_icons` (pintasan app di area desktop). Sejajar dengan
- * DockOrder: dipusatkan supaya lifecycle plugin (uninstall) bisa memangkas
- * pintasan yatim tanpa menduplikasi logika.
- */
+/** Helpers for the `desktop_icons` setting (app shortcuts on the desktop), centralized like DockOrder so uninstall can prune orphans. */
 class DesktopIcons
 {
     public const SETTING_KEY = 'desktop_icons';
 
-    /**
-     * Buang semua pintasan milik satu slug (mis. saat plugin di-uninstall).
-     * Return true kalau ada yang benar-benar dihapus.
-     */
+    /** Drops every shortcut of a slug; true when something was removed. */
     public static function remove(string $slug): bool
     {
         $setting = Setting::where('key', self::SETTING_KEY)->first();

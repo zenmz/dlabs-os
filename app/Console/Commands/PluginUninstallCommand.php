@@ -17,13 +17,13 @@ class PluginUninstallCommand extends Command
 {
     use RunsPluginLifecycle;
 
-    protected $signature = 'plugin:uninstall {slug : Slug plugin yang mau dicopot}
-        {--force : Lewati konfirmasi}
-        {--purge : Sekalian rollback migrasi plugin ini (DROP tabel — destruktif, data hilang)}
-        {--no-rebuild : Lewati rebuild otomatis (build/reload)}
-        {--discard-repo : Hapus walau folder paket punya kerja git yang belum di-push}';
+    protected $signature = 'plugin:uninstall {slug : Slug of the plugin to uninstall}
+        {--force : Skip confirmation}
+        {--purge : Also roll back migrations of this plugin (DROPs tables — destructive, data is lost)}
+        {--no-rebuild : Skip the automatic rebuild (build/reload)}
+        {--discard-repo : Delete even if the package folder has unpushed git work}';
 
-    protected $description = 'Copot plugin terpasang dari instalasi ini (hapus folder paketnya)';
+    protected $description = 'Uninstall an installed plugin from this installation (deletes its package folder)';
 
     public function handle(PluginPackager $packager, PluginProvisioner $provisioner): int
     {
@@ -31,12 +31,12 @@ class PluginUninstallCommand extends Command
         $manifestPath = $this->findManifestPath($slug);
 
         if (! $manifestPath) {
-            $this->error("Plugin \"{$slug}\" tidak terpasang (manifest.json tidak ada di plugins/*).");
+            $this->error("Plugin \"{$slug}\" is not installed (no manifest.json under plugins/*).");
 
             return self::FAILURE;
         }
 
-        // Cek proteksi SEBELUM menyentuh apa pun (migrasi, teardown, hapus file).
+        // Check protection before touching anything.
         if (ProtectedPackage::fromManifestPath($manifestPath)) {
             $this->error(ProtectedPackage::reason($slug));
 
@@ -45,8 +45,7 @@ class PluginUninstallCommand extends Command
 
         $packageDir = dirname($manifestPath);
 
-        // Folder paket boleh jadi clone repo paketnya sendiri; yang belum di-push
-        // tak bisa dipulihkan sesudah direktorinya hilang.
+        // The folder may be the package's own repo clone; unpushed work is unrecoverable once deleted.
         if (! $this->option('discard-repo') && $pending = PackageRepoGuard::pendingWork($packageDir)) {
             $this->error(PackageRepoGuard::reason($slug, $packageDir, $pending));
 
@@ -55,59 +54,56 @@ class PluginUninstallCommand extends Command
 
         $migrationsDir = is_dir("{$packageDir}/database/migrations") ? "{$packageDir}/database/migrations" : null;
 
-        $this->warn("Akan menghapus folder paket: {$packageDir}");
+        $this->warn("Will delete package folder: {$packageDir}");
 
-        if (! $this->option('force') && ! $this->confirm("Lanjut copot plugin \"{$slug}\"?", false)) {
-            $this->line('Dibatalkan.');
+        if (! $this->option('force') && ! $this->confirm("Continue uninstalling plugin \"{$slug}\"?", false)) {
+            $this->line('Cancelled.');
 
             return self::SUCCESS;
         }
 
-        // Rollback migrasi HARUS sebelum hapus file (butuh down() dari file migrasi).
+        // Rollback must precede file deletion (needs down() from the migration files).
         if ($migrationsDir) {
             $rel = str_replace(base_path().'/', '', $migrationsDir);
             if ($this->option('purge')) {
-                $this->warn("Rollback migrasi (DROP tabel): {$rel}");
+                $this->warn("Rolling back migrations (DROP tables): {$rel}");
                 Artisan::call('migrate:reset', ['--path' => $rel, '--force' => true], $this->output);
             } else {
-                $this->warn('Plugin ini punya migrasi — tabel TIDAK di-drop. Pakai --purge untuk drop, atau manual:');
+                $this->warn('This plugin has migrations — tables are NOT dropped. Use --purge to drop, or manually:');
                 $this->line("  php artisan migrate:reset --path={$rel} --force");
             }
         }
 
-        // Teardown prasyarat OS HARUS sebelum remove() — script teardown ada di folder plugin
-        // yang akan terhapus. No-op kalau plugin tak deklarasikan teardown.
+        // Before remove(): the teardown script lives in the plugin folder about to be deleted.
         if ($provisioner->teardown($slug)) {
-            $this->line("Teardown prasyarat plugin \"{$slug}\" dijalankan.");
+            $this->line("Prerequisite teardown for plugin \"{$slug}\" executed.");
         }
 
         $packager->remove($packageDir);
 
-        // Pangkas slug dari urutan dock supaya tak jadi slug yatim di Setting dock_order
-        // (frontend memang mem-filter slug tanpa app, tapi biar DB ikut bersih).
+        // Prune orphan slugs from the dock_order Setting.
         if (DockOrder::remove($slug)) {
-            $this->line("Slug \"{$slug}\" dihapus dari urutan dock.");
+            $this->line("Slug \"{$slug}\" removed from the dock order.");
         }
 
         if (DockOrder::removeHidden($slug)) {
-            $this->line("Slug \"{$slug}\" dihapus dari daftar dock tersembunyi.");
+            $this->line("Slug \"{$slug}\" removed from the hidden dock list.");
         }
 
         if (DesktopIcons::remove($slug)) {
-            $this->line("Pintasan desktop milik plugin \"{$slug}\" dihapus.");
+            $this->line("Desktop shortcuts of plugin \"{$slug}\" removed.");
         }
 
-        // Pangkas window plugin ini dari Setting window_layout supaya tak jadi
-        // entry yatim (window sudah tak bisa dimuat lagi — pluginnya hilang).
+        // Prune orphan entries from the window_layout Setting.
         if (WindowLayout::remove($slug)) {
-            $this->line("Window milik plugin \"{$slug}\" dihapus dari layout.");
+            $this->line("Windows of plugin \"{$slug}\" removed from the layout.");
         }
 
-        $this->info("Plugin \"{$slug}\" berhasil dicopot.");
+        $this->info("Plugin \"{$slug}\" uninstalled successfully.");
 
         if ($this->option('no-rebuild')) {
             $this->newLine();
-            $this->warn('Rebuild dilewati (--no-rebuild). Jalankan manual saat siap: composer dump-autoload && npm run build && php artisan octane:reload');
+            $this->warn('Rebuild skipped (--no-rebuild). Run manually when ready: composer dump-autoload && npm run build && php artisan octane:reload');
 
             return self::SUCCESS;
         }

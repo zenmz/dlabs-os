@@ -10,19 +10,14 @@ use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
-/**
- * Controller API Live Pairing & LAN Discovery P2P.
- *
- * WHY: Memfasilitasi koneksi antar-perangkat nir-konfigurasi manual dengan OTP 6-digit
- * dan QR ephemeral serta pertukaran mutual trust CA yang aman di bawah pengawasan browser.origin.
- */
+/** Live pairing and LAN discovery API (6-digit PIN, ephemeral QR, mutual CA trust). */
 class P2pPairingController extends Controller
 {
     public function __construct(
         private P2pPairingService $pairingService
     ) {}
 
-    /** Buat sesi pairing host baru dengan PIN dan QR payload. */
+    /** Create a host pairing session with PIN and QR payload. */
     public function create(Request $request): JsonResponse
     {
         $label = $request->input('label');
@@ -39,18 +34,18 @@ class P2pPairingController extends Controller
         }
     }
 
-    /** Ambil status sesi pairing terkini berdasarkan token. */
+    /** Current pairing session status by token. */
     public function show(string $token): JsonResponse
     {
         $session = $this->pairingService->getSession($token);
         if (! $session) {
-            return response()->json(['error' => 'Sesi pairing tidak ditemukan atau telah kedaluwarsa.'], 404);
+            return response()->json(['error' => 'Pairing session not found or expired.'], 404);
         }
 
         return response()->json($session);
     }
 
-    /** Sambungkan perangkat klien ke sesi host via PIN atau token. */
+    /** Connect a client device to a host session via PIN or token. */
     public function join(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -64,7 +59,7 @@ class P2pPairingController extends Controller
 
         $pinOrToken = $validated['pin'] ?? $validated['token'] ?? null;
         if (! $pinOrToken) {
-            return response()->json(['error' => 'PIN 6-digit atau token sesi wajib disertakan.'], 422);
+            return response()->json(['error' => 'A 6-digit PIN or session token is required.'], 422);
         }
 
         try {
@@ -84,7 +79,7 @@ class P2pPairingController extends Controller
         }
     }
 
-    /** Konfirmasi persetujuan atau penolakan permintaan pairing dari klien oleh host. */
+    /** Host approves or rejects a client's pairing request. */
     public function confirm(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -105,12 +100,12 @@ class P2pPairingController extends Controller
         }
     }
 
-    /** Batalkan sesi pairing aktif. */
+    /** Cancel the active pairing session. */
     public function cancel(Request $request): JsonResponse
     {
         $token = $request->input('token');
         if (! $token) {
-            return response()->json(['error' => 'Token sesi wajib disertakan.'], 422);
+            return response()->json(['error' => 'Session token is required.'], 422);
         }
 
         $this->pairingService->cancelSession((string) $token);
@@ -118,7 +113,7 @@ class P2pPairingController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    /** Ambil daftar tetangga jaringan lokal (LAN) dari mDNS daemon p2pd. */
+    /** LAN neighbours from the p2pd mDNS daemon. */
     public function lanNeighbors(): JsonResponse
     {
         try {

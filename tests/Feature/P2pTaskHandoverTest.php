@@ -106,7 +106,7 @@ it('menerima tugas handover dari peer dan mencatat provenance', function () {
     expect($createdTask->metadata['p2p_provenance']['origin_agent_role'])->toBe('architect');
 
     // Pastikan ACK dikirim balik ke pengirim
-    Http::assertSent(function (Request $request) use ($handoverId) {
+    Http::assertSent(function (Request $request) {
         return str_contains($request->url(), '/mailbox/send')
             && $request['recipient'] === HANDOVER_PEER
             && $request['type'] === 'task_handover_ack';

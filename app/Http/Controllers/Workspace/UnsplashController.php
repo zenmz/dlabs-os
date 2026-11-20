@@ -9,13 +9,12 @@ use Illuminate\Support\Facades\Http;
 
 class UnsplashController extends Controller
 {
-    // Proxy server-side supaya UNSPLASH_ACCESS_KEY tidak pernah terkirim ke browser
-    // (Unsplash API tidak CORS-friendly untuk search langsung dari client JS).
+    // Server-side proxy so UNSPLASH_ACCESS_KEY never reaches the browser.
     public function search(Request $request): JsonResponse
     {
         $key = config('services.unsplash.key');
         if (! $key) {
-            return response()->json(['message' => 'UNSPLASH_ACCESS_KEY belum diisi di .env'], 503);
+            return response()->json(['message' => 'UNSPLASH_ACCESS_KEY is not set in .env'], 503);
         }
 
         $data = $request->validate([
@@ -34,7 +33,7 @@ class UnsplashController extends Controller
         ]);
 
         if (! $response->successful()) {
-            return response()->json(['message' => 'Gagal mengambil hasil dari Unsplash'], 502);
+            return response()->json(['message' => 'Failed to fetch results from Unsplash'], 502);
         }
 
         $results = collect($response->json('results', []))->map(fn (array $photo) => [
@@ -53,13 +52,12 @@ class UnsplashController extends Controller
         return response()->json(['results' => $results]);
     }
 
-    // Dipanggil sekali saat user benar-benar memakai sebuah foto, sesuai Unsplash API
-    // Guidelines (trigger GET ke download_location untuk tracking pemakaian).
+    // Called once when a photo is actually used, per Unsplash API guidelines (usage tracking).
     public function trackDownload(Request $request): JsonResponse
     {
         $key = config('services.unsplash.key');
         if (! $key) {
-            return response()->json(['message' => 'UNSPLASH_ACCESS_KEY belum diisi di .env'], 503);
+            return response()->json(['message' => 'UNSPLASH_ACCESS_KEY is not set in .env'], 503);
         }
 
         $data = $request->validate([

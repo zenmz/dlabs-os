@@ -20,16 +20,10 @@ class WindowLayoutController extends Controller
 
     public function update(Request $request): JsonResponse
     {
-        // Full replace (bukan merge partial seperti widget_layout) — browser
-        // selalu punya state lengkap semua window terbuka saat commit, jadi
-        // aman menimpa seluruhnya sekali jalan.
+        // Full replace: the browser always holds the complete state of all open windows at commit.
         $validated = $request->validate([
             'windows' => ['present', 'array'],
-            // windowUid = identitas window yang stabil sepanjang hidupnya (dibuat sekali
-            // di client saat window dibuka, crypto.randomUUID()) — TIDAK BOLEH direkonstruksi
-            // dari posisi array di client maupun di sini. Skema lama (id = indeks array saat
-            // hydrate) menyebabkan Svelte keyed-each salah reuse instance window saat urutan
-            // array berubah antar tab, sehingga slot window bisa menampilkan plugin yang salah.
+            // windowUid is stable for a window's lifetime; never derive it from array position (keyed-each would reuse the wrong instance).
             'windows.*.windowUid' => ['required', 'string'],
             'windows.*.pluginSlug' => ['required', 'string'],
             'windows.*.instanceKey' => ['nullable', 'string'],
@@ -43,22 +37,16 @@ class WindowLayoutController extends Controller
             'windows.*.mode' => ['nullable', 'string'],
             'windows.*.restore' => ['nullable', 'array'],
             'windows.*.args' => ['nullable', 'array'],
-            // Geometri chrome window (lebar & status lipat panel inspector kanan).
-            // WAJIB terdaftar di sini: validate() hanya mengembalikan key yang
-            // dideklarasikan, jadi field tak terdaftar dibuang DIAM-DIAM — state-nya
-            // akan hilang tiap reload tanpa satu pun error yang terlihat.
+            // Must be listed: validate() drops undeclared keys silently.
             'windows.*.chrome' => ['nullable', 'array'],
             'windows.*.chrome.inspectorWidth' => ['nullable', 'numeric'],
             'windows.*.chrome.inspectorCollapsed' => ['nullable', 'boolean'],
-            // activeSpace = windowUid window full-screen aktif (null = desktop biasa) —
-            // bukan lagi indeks array.
+            // activeSpace = windowUid of the active full-screen window (null = normal desktop).
             'activeSpace' => ['nullable', 'string'],
             'viewport' => ['nullable', 'array'],
             'viewport.width' => ['nullable', 'numeric'],
             'viewport.height' => ['nullable', 'numeric'],
-            // Identitas tab pengirim — dipantulkan mentah di event broadcast supaya tab
-            // pengirim bisa mengabaikan gemanya sendiri (state sudah di-apply optimistic
-            // secara lokal). Tidak disimpan ke Setting (lihat Arr::except di bawah).
+            // Sender tab id, echoed in the broadcast so the sender can ignore its own event; not persisted.
             'originId' => ['nullable', 'string'],
         ]);
 

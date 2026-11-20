@@ -35,7 +35,7 @@ class ProtectedPackageTest extends TestCase
         // Slug yang tak terpasang → gagal karena "tidak terpasang", BUKAN karena
         // dilindungi. Membuktikan gerbangnya tidak menolak semua orang.
         $this->artisan('plugin:uninstall', ['slug' => 'plugin-yang-tak-pernah-ada', '--force' => true])
-            ->expectsOutputToContain('tidak terpasang')
+            ->expectsOutputToContain('is not installed')
             ->assertExitCode(1);
     }
 }

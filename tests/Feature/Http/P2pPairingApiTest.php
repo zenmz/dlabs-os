@@ -14,7 +14,9 @@ class P2pPairingApiTest extends TestCase
     use RefreshDatabase;
 
     private const HOST_ENDPOINT = '1111111111111111111111111111111111111111111111111111111111111111';
+
     private const CLIENT_ENDPOINT = '2222222222222222222222222222222222222222222222222222222222222222';
+
     private const CLIENT_CA = 'cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333cccc3333';
 
     protected function setUp(): void

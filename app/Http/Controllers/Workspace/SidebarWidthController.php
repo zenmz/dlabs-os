@@ -18,9 +18,7 @@ class SidebarWidthController extends Controller
 
     public function update(Request $request): JsonResponse
     {
-        // Batas 160-520 px = clamp yang sama dipakai Sidebar.svelte saat drag.
-        // Ditegakkan juga di sini supaya nilai liar (hasil edit manual Setting
-        // atau klien lain) tak bisa bikin sidebar melahap seluruh window.
+        // 160-520 px, same clamp as Sidebar.svelte; also enforced here against hand-edited values.
         $validated = $request->validate([
             'widths' => ['required', 'array'],
             'widths.*' => ['integer', 'min:160', 'max:520'],

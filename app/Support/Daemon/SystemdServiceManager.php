@@ -5,12 +5,7 @@ namespace App\Support\Daemon;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
-/**
- * Service-manager Linux — satu unit systemd **user-level** per daemon di
- * ~/.config/systemd/user/. Sengaja user-level (bukan system unit di
- * /etc/systemd/system/), sejalan ADR-001: single-user, tanpa privilege
- * elevation. Padanan langsung dari LaunchdServiceManager macOS.
- */
+/** Linux service manager: one user-level systemd unit per daemon in ~/.config/systemd/user/. */
 class SystemdServiceManager implements ServiceManager
 {
     public const UNIT_PREFIX = 'dlabsos-daemon-';
@@ -95,8 +90,6 @@ class SystemdServiceManager implements ServiceManager
         return $slugs;
     }
 
-    // --- internal ---------------------------------------------------------
-
     private function unitName(string $slug): string
     {
         return self::UNIT_PREFIX.$slug.'.service';
@@ -112,7 +105,7 @@ class SystemdServiceManager implements ServiceManager
         $result = Process::run(array_merge(['systemctl', '--user'], $args));
 
         if (! $allowFail && ! $result->successful()) {
-            throw new RuntimeException('systemctl --user '.implode(' ', $args).' gagal: '.trim($result->errorOutput() ?: $result->output()));
+            throw new RuntimeException('systemctl --user '.implode(' ', $args).' failed: '.trim($result->errorOutput() ?: $result->output()));
         }
 
         return $result;
@@ -151,7 +144,7 @@ class SystemdServiceManager implements ServiceManager
         UNIT;
     }
 
-    /** Quoting ala systemd unit file: bungkus dengan kutip dua kalau ada spasi. */
+    /** Systemd-style quoting: double quotes when the value has spaces. */
     private function quote(string $value): string
     {
         if ($value === '' || str_contains($value, ' ') || str_contains($value, '"')) {

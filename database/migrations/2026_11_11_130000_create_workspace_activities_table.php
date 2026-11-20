@@ -6,9 +6,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Tabel riwayat audit trail terstruktur bagi interaksi multi-agen, alur kerja, task board, dan P2P handover.
-     */
     public function up(): void
     {
         Schema::create('workspace_activities', function (Blueprint $table) {

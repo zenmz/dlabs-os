@@ -8,12 +8,7 @@ use App\Services\LockService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
-/**
- * Wizard "Welcome" first-run (ala macOS Setup Assistant). Menyimpan preferensi
- * awal (nama, PIN opsional) lalu menandai onboarding selesai. Tema & background
- * di-set frontend lewat endpoint prefs yang sudah ada (setTheme/setBackground),
- * jadi tak diduplikasi di sini. Idempotent — aman dipanggil ulang.
- */
+/** First-run Welcome wizard: stores initial preferences (name, optional PIN) and marks onboarding done; idempotent. */
 class OnboardingController extends Controller
 {
     public function complete(Request $request, LockService $lock): JsonResponse

@@ -9,17 +9,12 @@ use App\Support\ApiMessage;
 use App\Widgets\AiChat\Services\DelegateService;
 use Illuminate\Http\Request;
 
-/**
- * API core P2P (/api/p2p/*). Menyajikan info daemon+ICE, CRUD kontak (proxy ke store
- * CRDT daemon), dan config relay. Messaging realtime & riwayat percakapan TIDAK lewat
- * sini — browser bicara langsung ke daemon (SSE + store CRDT sebagai satu sumber riwayat).
- * Single-user/localhost → tanpa auth (sesuai arsitektur repo).
- */
+/** Core P2P API (/api/p2p/*): daemon+ICE info, contact CRUD (proxy to the daemon CRDT store), relay config; realtime messaging goes browser-to-daemon directly. */
 class P2pController extends Controller
 {
     public function __construct(private readonly P2pService $p2p) {}
 
-    /** Base daemon + ICE server → SDK ctx.p2p tahu ke mana konek. */
+    /** Daemon base + ICE servers so the SDK ctx.p2p knows where to connect. */
     public function info()
     {
         return response()->json([
@@ -28,22 +23,17 @@ class P2pController extends Controller
         ]);
     }
 
-    // --- kontak ----------------------------------------------------------
-
     public function contacts()
     {
-        // Satu-satunya pemanggil yang MEMFILTER kontak mati — ini lapisan tampilan.
-        // Semua pemanggil lain sengaja melihat direktori penuh (lihat P2pService::listContacts).
+        // Only caller that filters dead contacts (a display-layer concern); others see the full directory.
         $contacts = $this->p2p->listContacts(includeStale: false);
-        // Daemon mengurut by endpoint_id; sajikan by nama tampilan (local_name →
-        // nickname → endpoint_id) utk keterbacaan — samakan resolusi dgn FE
-        // (chat.svelte.js:524), field 'name' sendiri tak pernah dikirim daemon.
+        // Sort by display name (local_name, nickname, endpoint_id), matching the frontend; the daemon never sends a 'name' field.
         usort($contacts, fn ($a, $b) => strcasecmp(self::displayName($a), self::displayName($b)));
 
         return response()->json($contacts);
     }
 
-    /** Nama tampilan kontak. Daemon tak pernah mengirim field ini — FE meresolusinya sama. */
+    /** Contact display name; the daemon never sends this field, the frontend resolves it the same way. */
     private static function displayName(array $contact): string
     {
         return $contact['local_name'] ?? $contact['nickname'] ?? $contact['endpoint_id'] ?? '';
@@ -51,12 +41,10 @@ class P2pController extends Controller
 
     public function addContact(Request $request)
     {
-        // Nama RESMI tetap datang dari nickname yang di-broadcast peer itu sendiri
-        // lewat sync, bukan diketik manual.
+        // The official name still comes from the nickname the peer broadcasts via sync.
         $data = $request->validate([
             'endpoint_id' => ['required', 'string', 'size:64', 'regex:/^[0-9a-f]{64}$/'],
-            // Cuma jalur mDNS-neighbor ATAU QR nonce terverifikasi yang boleh kirim
-            // true — lihat docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §3.
+            // Only the mDNS-neighbor or verified QR nonce path may send true (see docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md §3).
             'trusted' => ['nullable', 'boolean'],
             'qr_nonce' => ['nullable', 'string'],
         ]);
@@ -66,7 +54,7 @@ class P2pController extends Controller
         return response()->json(['endpoint_id' => $data['endpoint_id']]);
     }
 
-    /** Terbitkan nonce QR trust-binding — dipanggil sisi yang NAMPILIN QR. */
+    /** Issue a QR trust-binding nonce, called by the side that shows the QR. */
     public function issueTrustQrNonce()
     {
         return response()->json($this->p2p->issueTrustQrNonce());
@@ -80,8 +68,7 @@ class P2pController extends Controller
         ]);
 
         $contacts = $this->p2p->searchContacts($data['q'] ?? '', $data['limit'] ?? 20);
-        // Daemon mengurut by endpoint_id di sini juga — samakan dengan `contacts()` supaya
-        // dua daftar yang tampil berdampingan tak punya dua urutan yang berbeda.
+        // Same ordering as `contacts()` so side-by-side lists agree.
         usort($contacts, fn ($a, $b) => strcasecmp(self::displayName($a), self::displayName($b)));
 
         return response()->json($contacts);
@@ -103,7 +90,7 @@ class P2pController extends Controller
 
     public function removeContact(string $endpoint_id)
     {
-        // Validasi hex → identifier sekarang endpoint_id (CRDT), bukan lagi id integer.
+        // Validate hex; the identifier is the CRDT endpoint_id.
         if (! preg_match('/^[0-9a-f]{64}$/', $endpoint_id)) {
             abort(422, 'endpoint_id invalid');
         }
@@ -117,7 +104,7 @@ class P2pController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    // Daemon tak terjangkau: biarkan removeContact sendiri yang gagal; daemon tetap menolak hapus diri.
+    // Daemon unreachable: let removeContact fail itself; the daemon still refuses self-removal.
     private function ownEndpoint(): ?string
     {
         try {
@@ -126,8 +113,6 @@ class P2pController extends Controller
             return null;
         }
     }
-
-    // --- kontak "auto-connect" (pin lokal, bukan CRDT) --------------------
 
     public function pins()
     {
@@ -142,14 +127,12 @@ class P2pController extends Controller
         return response()->json(['ok' => true]);
     }
 
-    // --- config relay + presence ------------------------------------------
-
     public function config()
     {
         return response()->json([
             'relay_url' => $this->p2p->relayUrl(),
             'presence_url' => $this->p2p->presenceUrl(),
-            // Handle yang di-broadcast ke presence cache/mDNS — settable, lihat updateConfig().
+            // Handle broadcast to presence cache/mDNS; settable, see updateConfig().
             'nickname' => $this->p2p->presenceNickname(),
         ]);
     }
@@ -157,13 +140,10 @@ class P2pController extends Controller
     public function updateConfig(Request $request)
     {
         $data = $request->validate([
-            // 'nullable' wajib di samping 'present': ConvertEmptyStringsToNull (middleware
-            // global) mengubah "" jadi null SEBELUM validasi — relay_url="" itu valid
-            // (artinya "pakai relay default n0"), tanpa nullable submit kosong akan gagal
-            // validasi 'string' (bug laten, kesampak saat presence_url turut divalidasi).
+            // 'nullable' is needed with 'present': ConvertEmptyStringsToNull turns "" into null before validation, and relay_url="" (use the default n0 relay) is valid.
             'relay_url' => ['present', 'nullable', 'string', 'max:255'],
             'presence_url' => ['nullable', 'string', 'max:255'],
-            // Kosong/tidak dikirim = nickname tidak diubah (bukan reset ke default acak).
+            // Empty/not sent = nickname unchanged (not reset to a random default).
             'nickname' => ['nullable', 'string', 'min:1', 'max:60'],
         ]);
         $this->p2p->setRelayUrl($data['relay_url'] ?? '');
@@ -175,10 +155,7 @@ class P2pController extends Controller
         return response()->json(['ok' => true, 'restart_required' => true]);
     }
 
-    // --- proxy AI HUMAN→AI (toggle "biarkan asistenku menjawab saat aku away") ---
-    // Flag-nya milik domain AiChat (DelegateService), bukan kernel P2P — endpoint ini
-    // cuma tetap di sini demi kontrak FE `/p2p/delegate-config`. Resolusi lewat container
-    // + guard supaya core tetap boot walau widget AiChat tak terpasang.
+    // AI proxy flag belongs to the AiChat domain (DelegateService); the endpoint stays for the frontend contract `/p2p/delegate-config`, resolved via container with a guard so core boots without the AiChat widget.
 
     private function delegate(): ?DelegateService
     {
@@ -199,8 +176,6 @@ class P2pController extends Controller
 
         return response()->json(['ok' => true, 'enabled' => $data['enabled']]);
     }
-
-    // --- CA komunitas (Fase B/B0) ------------------------------------------
 
     public function caStatus()
     {

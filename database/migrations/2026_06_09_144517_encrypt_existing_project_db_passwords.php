@@ -18,6 +18,7 @@ return new class extends Migration
 
             try {
                 Crypt::decryptString($row->db_password);
+
                 continue;
             } catch (DecryptException) {
                 // Not encrypted yet — encrypt and update.

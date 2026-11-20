@@ -8,8 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Content-addressed, append-only (App\Licensing\License\IssuerEvent). Tak ada
-        // kolom "head" mutable — tip per issuer dihitung on-demand dari sequence tervalidasi.
+        // Content-addressed, append-only (IssuerEvent); no mutable head column, the per-issuer tip is computed on demand.
         Schema::create('license_issuer_events', function (Blueprint $table) {
             $table->string('event_hash', 64)->primary();
             $table->unsignedTinyInteger('schema_version');

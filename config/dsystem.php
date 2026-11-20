@@ -8,6 +8,6 @@ return [
     */
     'node_bin' => env('DSYSTEM_NODE_BIN'),
 
-    // Timeout tiap langkah rebuild (detik). npm run build bisa lama.
+    // Per-step rebuild timeout (seconds); npm run build can be slow.
     'rebuild_timeout' => (int) env('DSYSTEM_REBUILD_TIMEOUT', 600),
 ];

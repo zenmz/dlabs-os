@@ -6,7 +6,6 @@ use App\Mcp\Tools\WorkflowAdvanceTool;
 use App\Mcp\Tools\WorkflowCreateTool;
 use App\Mcp\Tools\WorkflowListTool;
 use App\Mcp\Tools\WorkflowStatusTool;
-use App\Models\WorkspaceWorkflow;
 use App\Services\P2pAgentService;
 use App\Services\P2pService;
 use App\Services\P2pTaskHandoverService;

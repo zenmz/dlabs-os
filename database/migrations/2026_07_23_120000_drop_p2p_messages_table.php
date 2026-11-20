@@ -6,11 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Riwayat percakapan sekarang satu sumber: store CRDT daemon (Automerge, disync
-     * antar-peer) — dibaca UI langsung via GET /crdt/messages. Cache SQLite interim
-     * `p2p_messages` (yang bisa divergen dari CRDT) tak lagi dipakai; drop.
-     */
+    // History now has one source (the daemon CRDT store, read via GET /crdt/messages); the divergent SQLite cache is dropped.
     public function up(): void
     {
         Schema::dropIfExists('p2p_messages');

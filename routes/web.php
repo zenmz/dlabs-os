@@ -1,7 +1,5 @@
 <?php
 
-// Personal workspace (Svelte) + API desktop. Admin server lama (Blade+Alpine, /admin)
-// sudah dihapus — DWebEnv (plugin) kini jadi UI web-env satu-satunya. Route milik
-// plugin di-load terpisah lewat {Nama}ServiceProvider (app/Plugins/*), bukan di sini.
+// Personal workspace (Svelte) + desktop API; plugin routes load via {Name}ServiceProvider, not here.
 
 require __DIR__.'/desktop.php';

@@ -21,7 +21,7 @@ class WorkflowArtifactController extends Controller
     {
         $workflow = WorkspaceWorkflow::where('uuid', $uuid)->first();
         if (! $workflow) {
-            return response()->json(['ok' => false, 'error' => 'Alur kerja tidak ditemukan.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Workflow not found.'], 404);
         }
 
         $artifacts = $workflow->artifacts()->latest()->get()->map(function (WorkspaceWorkflowArtifact $art) {
@@ -58,7 +58,7 @@ class WorkflowArtifactController extends Controller
     {
         $workflow = WorkspaceWorkflow::where('uuid', $uuid)->first();
         if (! $workflow) {
-            return response()->json(['ok' => false, 'error' => 'Alur kerja tidak ditemukan.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Workflow not found.'], 404);
         }
 
         $taskId = $request->input('task_id');
@@ -125,12 +125,12 @@ class WorkflowArtifactController extends Controller
     {
         $artifact = WorkspaceWorkflowArtifact::where('uuid', $uuid)->first();
         if (! $artifact) {
-            return response()->json(['ok' => false, 'error' => 'Artefak tidak ditemukan.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Artifact not found.'], 404);
         }
 
         $path = $this->artifactService->getBlobPath($artifact);
         if (! is_file($path)) {
-            return response()->json(['ok' => false, 'error' => 'Berkas blob tidak ditemukan di penyimpanan lokal.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Blob file not found in local storage.'], 404);
         }
 
         return response()->download($path, $artifact->name, [
@@ -142,7 +142,7 @@ class WorkflowArtifactController extends Controller
     {
         $artifact = WorkspaceWorkflowArtifact::where('uuid', $uuid)->first();
         if (! $artifact) {
-            return response()->json(['ok' => false, 'error' => 'Artefak tidak ditemukan.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Artifact not found.'], 404);
         }
 
         $preview = $this->artifactService->previewArtifact($artifact);

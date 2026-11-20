@@ -7,19 +7,12 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\File;
 
-/**
- * Tema (skin) DLabsOS — sumbu kustom ORTOGONAL terhadap mode light/dark (lihat
- * DesktopPreferencesController::updateTheme). Tema = paket CSS murni di
- * resources/themes/{slug}/ yang cuma override token --dlabsos-*; di-inject RUNTIME
- * lewat <link> oleh skinStore.js (tanpa `npm run build`, beda dari plugin/widget
- * yang build-time). Controller ini men-scan daftar tema terpasang & menyajikan
- * file CSS-nya. Pack/install/uninstall lewat command theme:* (reuse PluginPackager).
- */
+/** Installed themes (skins): pure CSS packs in resources/themes/{slug}/ injected at runtime by skinStore.js. */
 class ThemeController extends Controller
 {
     private const SLUG_PATTERN = '/^[a-z0-9-]+$/';
 
-    /** Daftar tema terpasang untuk switcher (DSystem → Tampilan). */
+    /** Installed themes for the switcher. */
     public function index(): JsonResponse
     {
         $themes = [];
@@ -43,7 +36,7 @@ class ThemeController extends Controller
         return response()->json(['themes' => $themes]);
     }
 
-    /** Sajikan theme.css mentah untuk <link> yang di-inject skinStore.js. */
+    /** Serves raw theme.css for the <link> injected by skinStore.js. */
     public function css(string $slug): Response
     {
         abort_unless(preg_match(self::SLUG_PATTERN, $slug), 404);

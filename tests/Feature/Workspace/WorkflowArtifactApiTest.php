@@ -3,9 +3,7 @@
 namespace Tests\Feature\Workspace;
 
 use App\Models\WorkspaceWorkflow;
-use App\Models\WorkspaceWorkflowArtifact;
 use App\Services\P2pService;
-use App\Services\Workflow\WorkflowArtifactService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;

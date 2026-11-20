@@ -10,16 +10,14 @@ class BundleInspector
     public function __construct(
         private ?ScriptSyntaxValidator $validator = null,
     ) {
-        $this->validator = $validator ?? new ScriptSyntaxValidator();
+        $this->validator = $validator ?? new ScriptSyntaxValidator;
     }
 
-    /**
-     * Memeriksa kelengkapan, keutuhan struktural, magic bytes, dan sintaks skrip artefak rilis core.
-     */
+    /** Checks completeness, structural integrity, magic bytes, and script syntax of a core release artifact. */
     public function inspect(string $artifactPath): BundleInspectionReport
     {
         if (! is_file($artifactPath)) {
-            throw new RuntimeException("Berkas artefak tidak ditemukan: {$artifactPath}");
+            throw new RuntimeException("Artifact file not found: {$artifactPath}");
         }
 
         $base = basename($artifactPath);
@@ -33,20 +31,10 @@ class BundleInspector
 
         $report->setDetail('total_entries', count($entries));
         $folderPrefix = $this->extractFolderPrefix($base);
-
-        // 1. Verifikasi berkas wajib per-OS
         $this->verifyMandatoryFiles($report, $entries, $os, $folderPrefix);
-
-        // 2. Verifikasi magic bytes binary engine
         $this->verifyMagicBytes($report, $artifactPath, $isZip, $os, $folderPrefix);
-
-        // 3. Verifikasi sintaks skrip pemasangan
         $this->verifyInstallerScripts($report, $artifactPath, $isZip, $os, $folderPrefix);
-
-        // 4. Verifikasi absennya berkas terlarang
         $this->verifyForbiddenFiles($report, $entries);
-
-        // 5. Verifikasi MANIFEST.json
         $this->verifyManifest($report, $artifactPath, $isZip, $os, $arch, $folderPrefix);
 
         return $report;
@@ -75,9 +63,9 @@ class BundleInspector
 
     private function scanZipEntries(string $path): array
     {
-        $zip = new ZipArchive();
+        $zip = new ZipArchive;
         if ($zip->open($path) !== true) {
-            throw new RuntimeException("Gagal membuka zip arsip: {$path}");
+            throw new RuntimeException("Failed to open zip archive: {$path}");
         }
 
         $entries = [];
@@ -96,7 +84,7 @@ class BundleInspector
     {
         $gz = gzopen($path, 'rb');
         if ($gz === false) {
-            throw new RuntimeException("Gagal membuka tar.gz arsip: {$path}");
+            throw new RuntimeException("Failed to open tar.gz archive: {$path}");
         }
 
         $entries = [];
@@ -115,6 +103,7 @@ class BundleInspector
 
             if ($tipe === 'L') {
                 $namaPanjang = rtrim($this->readTarExact($gz, $ukuran, $blok), "\0");
+
                 continue;
             }
 
@@ -146,7 +135,7 @@ class BundleInspector
     private function readFileFromArchive(string $archivePath, bool $isZip, string $entryName): ?string
     {
         if ($isZip) {
-            $zip = new ZipArchive();
+            $zip = new ZipArchive;
             if ($zip->open($archivePath) !== true) {
                 return null;
             }
@@ -187,6 +176,7 @@ class BundleInspector
 
             if ($tipe === 'L') {
                 $namaPanjang = rtrim($this->readTarExact($gz, $ukuran, $blok), "\0");
+
                 continue;
             }
 
@@ -250,17 +240,16 @@ class BundleInspector
 
         foreach (array_merge($mandatory, $common) as $file) {
             if ($this->hasEntry($entries, $file)) {
-                $report->addPass("Berkas wajib ada: {$file}");
+                $report->addPass("Required file present: {$file}");
             } else {
-                $report->addFailure('mandatory_missing', "Berkas wajib hilang dari artefak: {$file}");
+                $report->addFailure('mandatory_missing', "Required file missing from the artifact: {$file}");
             }
         }
 
-        // Cek direktori dependensi utama
         if ($this->hasEntry($entries, 'vendor/autoload.php')) {
-            $report->addPass('Direktori vendor/autoload.php terverifikasi');
+            $report->addPass('vendor/autoload.php verified');
         } else {
-            $report->addFailure('vendor_missing', 'Direktori vendor/ hilang dari artefak');
+            $report->addFailure('vendor_missing', 'vendor/ directory missing from the artifact');
         }
 
         $hasNodeModules = false;
@@ -271,9 +260,9 @@ class BundleInspector
             }
         }
         if ($hasNodeModules) {
-            $report->addPass('Direktori node_modules/ terverifikasi');
+            $report->addPass('node_modules/ directory verified');
         } else {
-            $report->addFailure('node_modules_missing', 'Direktori node_modules/ hilang dari artefak');
+            $report->addFailure('node_modules_missing', 'node_modules/ directory missing from the artifact');
         }
     }
 
@@ -287,7 +276,8 @@ class BundleInspector
         $content = $this->readFileFromArchive($archivePath, $isZip, "{$prefix}/{$binaryToCheck}")
             ?? $this->readFileFromArchive($archivePath, $isZip, $binaryToCheck);
         if ($content === null || strlen($content) < 4) {
-            $report->addFailure('magic_read_failed', "Tidak dapat membaca binary engine '{$binaryToCheck}' untuk verifikasi magic bytes");
+            $report->addFailure('magic_read_failed', "Cannot read engine binary '{$binaryToCheck}' to verify magic bytes");
+
             return;
         }
 
@@ -295,27 +285,27 @@ class BundleInspector
 
         switch ($os) {
             case 'windows':
-                // Format PE Windows dimulai dengan 'MZ' (\x4D\x5A => 4d5a)
+                // PE starts with 'MZ'
                 if (str_starts_with($magicHex, '4d5a')) {
-                    $report->addPass("Magic bytes engine {$binaryToCheck} sah sebagai PE executable Windows (4d5a)");
+                    $report->addPass("Engine {$binaryToCheck} magic bytes are a valid Windows PE executable (4d5a)");
                 } else {
-                    $report->addFailure('magic_invalid', "Engine {$binaryToCheck} bukan PE Windows (magic: {$magicHex})");
+                    $report->addFailure('magic_invalid', "Engine {$binaryToCheck} is not a Windows PE (magic: {$magicHex})");
                 }
                 break;
             case 'linux':
-                // Format ELF Linux dimulai dengan \x7FELF (7f454c46)
+                // ELF starts with \x7FELF
                 if ($magicHex === '7f454c46') {
-                    $report->addPass("Magic bytes engine {$binaryToCheck} sah sebagai ELF Linux (7f454c46)");
+                    $report->addPass("Engine {$binaryToCheck} magic bytes are a valid Linux ELF (7f454c46)");
                 } else {
-                    $report->addFailure('magic_invalid', "Engine {$binaryToCheck} bukan ELF Linux (magic: {$magicHex})");
+                    $report->addFailure('magic_invalid', "Engine {$binaryToCheck} is not a Linux ELF (magic: {$magicHex})");
                 }
                 break;
             case 'darwin':
-                // Format Mach-O macOS (cffaedfe, cefaedfe, cafebabe)
+                // Mach-O magics
                 if (in_array($magicHex, ['cffaedfe', 'cefaedfe', 'cafebabe', 'feedface', 'feedfacf'], true)) {
-                    $report->addPass("Magic bytes engine {$binaryToCheck} sah sebagai Mach-O macOS ({$magicHex})");
+                    $report->addPass("Engine {$binaryToCheck} magic bytes are a valid macOS Mach-O ({$magicHex})");
                 } else {
-                    $report->addFailure('magic_invalid', "Engine {$binaryToCheck} bukan Mach-O macOS (magic: {$magicHex})");
+                    $report->addFailure('magic_invalid', "Engine {$binaryToCheck} is not a macOS Mach-O (magic: {$magicHex})");
                 }
                 break;
         }
@@ -329,7 +319,7 @@ class BundleInspector
             if ($psContent !== null) {
                 $errs = $this->validator->validatePowerShell($psContent);
                 if (empty($errs)) {
-                    $report->addPass('Sintaks PowerShell install.ps1 valid');
+                    $report->addPass('install.ps1 PowerShell syntax valid');
                 } else {
                     foreach ($errs as $err) {
                         $report->addFailure('ps1_syntax_error', "install.ps1: {$err}");
@@ -342,7 +332,7 @@ class BundleInspector
             if ($cmdContent !== null) {
                 $cmdErrs = $this->validator->validateCmdShim($cmdContent);
                 if (empty($cmdErrs)) {
-                    $report->addPass('Pola %~dp0 pada runtime/php.cmd valid');
+                    $report->addPass('%~dp0 pattern in runtime/php.cmd valid');
                 } else {
                     foreach ($cmdErrs as $err) {
                         $report->addFailure('cmd_shim_error', "php.cmd: {$err}");
@@ -355,7 +345,7 @@ class BundleInspector
             if ($shContent !== null) {
                 $errs = $this->validator->validatePosixShell($shContent);
                 if (empty($errs)) {
-                    $report->addPass('Sintaks POSIX shell install.sh valid');
+                    $report->addPass('install.sh POSIX shell syntax valid');
                 } else {
                     foreach ($errs as $err) {
                         $report->addFailure('sh_syntax_error', "install.sh: {$err}");
@@ -384,13 +374,12 @@ class BundleInspector
                 $hasCompiledCache = true;
             }
 
-            // Larangan tests/ milik repo (di luar vendor/ dan node_modules/)
+            // Repo tests/ ban (outside vendor/ and node_modules/)
             if (! str_contains($e, '/vendor/') && ! str_contains($e, '/node_modules/')) {
                 if (preg_match('#/(tests|Tests)/#', $e)) {
                     $hasRepoTests = true;
                 }
 
-                // Cek paket non-protected
                 if (preg_match('#/(plugins|widgets)/([^/]+)/#', $e, $m)) {
                     $pkg = $m[2];
                     if (! in_array($pkg, ['DChat', 'DMarket', 'DSystem', 'AiChat', 'Greeting', 'Metrics'], true)) {
@@ -401,34 +390,34 @@ class BundleInspector
         }
 
         if (! $hasTarget) {
-            $report->addPass('Bebas dari sisa build target/');
+            $report->addPass('No target/ build leftovers');
         } else {
-            $report->addFailure('forbidden_target', 'Artefak memuat direktori sisa build target/');
+            $report->addFailure('forbidden_target', 'Artifact contains target/ build leftovers');
         }
 
         if (! $hasVenv) {
-            $report->addPass('Bebas dari direktori virtualenv .venv/');
+            $report->addPass('No .venv/ virtualenv directory');
         } else {
-            $report->addFailure('forbidden_venv', 'Artefak memuat direktori .venv/');
+            $report->addFailure('forbidden_venv', 'Artifact contains a .venv/ directory');
         }
 
         if (! $hasCompiledCache) {
-            $report->addPass('Bebas dari cache kompilasi bootstrap/cache/*.php');
+            $report->addPass('No compiled bootstrap/cache/*.php');
         } else {
-            $report->addFailure('forbidden_cache', 'Artefak memuat sisa manifest bootstrap/cache/');
+            $report->addFailure('forbidden_cache', 'Artifact contains bootstrap/cache/ manifest leftovers');
         }
 
         if (! $hasRepoTests) {
-            $report->addPass('Bebas dari direktori tests/ milik repo');
+            $report->addPass('No repo tests/ directory');
         } else {
-            $report->addFailure('forbidden_tests', 'Artefak memuat direktori tests/ milik repo');
+            $report->addFailure('forbidden_tests', 'Artifact contains the repo tests/ directory');
         }
 
         if (empty($unauthorizedPackages)) {
-            $report->addPass('Hanya memuat paket protected bawaan kernel');
+            $report->addPass('Only built-in protected packages included');
         } else {
             $pkgs = implode(', ', array_keys($unauthorizedPackages));
-            $report->addFailure('unauthorized_packages', "Paket non-bawaan menyelinap ke artefak: {$pkgs}");
+            $report->addFailure('unauthorized_packages', "Non-built-in packages slipped into the artifact: {$pkgs}");
         }
     }
 
@@ -437,13 +426,15 @@ class BundleInspector
         $raw = $this->readFileFromArchive($archivePath, $isZip, "{$prefix}/MANIFEST.json")
             ?? $this->readFileFromArchive($archivePath, $isZip, 'MANIFEST.json');
         if ($raw === null) {
-            $report->addFailure('manifest_read', 'Gagal membaca berkas MANIFEST.json');
+            $report->addFailure('manifest_read', 'Failed to read MANIFEST.json');
+
             return;
         }
 
         $data = json_decode($raw, true);
         if (! is_array($data)) {
-            $report->addFailure('manifest_corrupt', 'MANIFEST.json bukan format JSON valid');
+            $report->addFailure('manifest_corrupt', 'MANIFEST.json is not valid JSON');
+
             return;
         }
 
@@ -451,9 +442,9 @@ class BundleInspector
         $report->setDetail('manifest_commit', $data['commit'] ?? 'unknown');
 
         if (($data['os'] ?? '') === $os && ($data['arch'] ?? '') === $arch) {
-            $report->addPass("MANIFEST.json cocok dengan target ({$os}/{$arch})");
+            $report->addPass("MANIFEST.json matches the target ({$os}/{$arch})");
         } else {
-            $report->addFailure('manifest_mismatch', "Target di MANIFEST.json ({$data['os']}/{$data['arch']}) tidak cocok dengan nama artefak ({$os}/{$arch})");
+            $report->addFailure('manifest_mismatch', "Target in MANIFEST.json ({$data['os']}/{$data['arch']}) does not match the artifact name ({$os}/{$arch})");
         }
     }
 }

@@ -5,23 +5,12 @@ namespace App\Console\Commands;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Process;
 
-/**
- * Muat ulang proses residen `p2p:listen`.
- *
- * Paket yang baru dipasang mendaftarkan listener mailbox-nya di service provider, dan
- * `p2p:listen` sudah boot sebelum paket itu ada — jadi frame untuk `app` miliknya
- * diuras lalu di-ACK tanpa ada yang menanganinya, permanen. Ini paling sering
- * mengenai paket yang dipasang DARI JAUH: pengirimnya justru yang menunggu balasan.
- *
- * Runner-nya berbeda per mesin dan core tak boleh mengandaikan salah satunya, jadi
- * jalur yang tersedia dicoba berurutan dan tak ada satu pun bukan kegagalan — node
- * tanpa P2P tetap harus bisa memasang paket.
- */
+/** Without a reload, a freshly installed package's mailbox frames are drained and ACKed unhandled; finding no runner is not a failure. */
 class P2pListenReload extends Command
 {
     protected $signature = 'p2p:listen-reload';
 
-    protected $description = 'Muat ulang proses residen p2p:listen supaya listener paket baru ikut aktif';
+    protected $description = 'Reload the resident p2p:listen process so new package listeners become active';
 
     public function handle(): int
     {
@@ -29,7 +18,7 @@ class P2pListenReload extends Command
             return self::SUCCESS;
         }
 
-        $this->line('p2p:listen-reload — tak ada runner yang memegang p2p:listen di mesin ini, dilewati.');
+        $this->line('p2p:listen-reload — no runner holds p2p:listen on this machine, skipped.');
 
         return self::SUCCESS;
     }
@@ -39,7 +28,7 @@ class P2pListenReload extends Command
         $result = Process::timeout(30)->run('supervisorctl restart p2plisten');
 
         if ($result->successful()) {
-            $this->info('p2p:listen-reload — supervisor: p2plisten dimuat ulang.');
+            $this->info('p2p:listen-reload — supervisor: p2plisten reloaded.');
 
             return true;
         }
@@ -57,12 +46,11 @@ class P2pListenReload extends Command
         }
 
         $label = basename($plists[0], '.plist');
-        // `$(id -u)` dibiarkan shell yang mengurai: ext-posix tak dijamin ada, dan
-        // perintah berbentuk string di Process memang dijalankan lewat shell.
+        // `$(id -u)` is left to the shell: ext-posix is not guaranteed.
         $result = Process::timeout(30)->run("launchctl kickstart -k gui/$(id -u)/{$label}");
 
         if ($result->successful()) {
-            $this->info("p2p:listen-reload — launchd: {$label} dimuat ulang.");
+            $this->info("p2p:listen-reload — launchd: {$label} reloaded.");
 
             return true;
         }

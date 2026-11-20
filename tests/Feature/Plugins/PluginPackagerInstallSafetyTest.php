@@ -140,7 +140,7 @@ class PluginPackagerInstallSafetyTest extends TestCase
         });
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/absolut/');
+        $this->expectExceptionMessageMatches('/absolute/');
 
         $this->import($zipPath);
     }
@@ -165,7 +165,7 @@ class PluginPackagerInstallSafetyTest extends TestCase
         $zip->close();
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/nama foldernya/');
+        $this->expectExceptionMessageMatches('/folder name/');
 
         $this->import($zipPath);
     }
@@ -182,7 +182,7 @@ class PluginPackagerInstallSafetyTest extends TestCase
             $this->import($zipPath);
             $this->fail('manifest.backend yang keluar dari direktori paket seharusnya ditolak.');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('tidak sah', $e->getMessage());
+            $this->assertStringContainsString('invalid', $e->getMessage());
         }
 
         $this->assertDirectoryDoesNotExist(dirname($this->packagesDir).'/app');
@@ -194,7 +194,7 @@ class PluginPackagerInstallSafetyTest extends TestCase
         $zipPath = $this->makePackage('menyamar.zip', ['slug' => 'foto-lucu', 'backend' => 'DChat']);
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessageMatches('/tidak sah/');
+        $this->expectExceptionMessageMatches('/invalid/');
 
         $this->import($zipPath);
     }
@@ -226,7 +226,7 @@ class PluginPackagerInstallSafetyTest extends TestCase
             $this->import($broken);
             $this->fail('Paket tanpa frontend seharusnya gagal.');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('tidak lengkap', $e->getMessage());
+            $this->assertStringContainsString('incomplete', $e->getMessage());
         }
 
         $this->assertFileExists($this->packagesDir.'/Foo/PENANDA-LAMA.txt');
@@ -255,7 +255,7 @@ class PluginPackagerInstallSafetyTest extends TestCase
             $this->import($this->makePackage('v2.zip'));
             $this->fail('Install seharusnya gagal saat direktori paket tak bisa ditulis.');
         } catch (RuntimeException $e) {
-            $this->assertStringContainsString('dibatalkan', $e->getMessage());
+            $this->assertStringContainsString('cancelled', $e->getMessage());
         } finally {
             chmod($this->packagesDir, 0755);
         }

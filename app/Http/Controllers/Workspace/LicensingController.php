@@ -10,17 +10,7 @@ use App\Licensing\Store\LicenseStore;
 use App\Licensing\Store\Models\StoredIssuerEvent;
 use Illuminate\Http\Request;
 
-/**
- * `/api/licenses/*` — introspeksi License Forest + gerbang runtime.
- * Single-user/localhost, tanpa auth (sesuai arsitektur repo).
- *
- * Ini BUKAN endpoint read-only: `decision()` yang GET pun MENULIS —
- * `LicenseService::status()` menurunkan ke
- * `TrialService::evaluate()` yang memajukan high-water mark jam (paling sering
- * sekali per menit). Efeknya jinak, tapi jangan diperlakukan sebagai endpoint
- * tanpa efek samping. Yang benar-benar mengubah keadaan bermakna —
- * MEMULAI masa coba — dipisah ke `requireDecision()` yang POST.
- */
+/** `/api/licenses/*` — License Forest introspection and runtime gate; GET `decision()` still writes via the trial clock. */
 class LicensingController extends Controller
 {
     public function __construct(
@@ -30,29 +20,20 @@ class LicensingController extends Controller
         private readonly GateReadiness $gate,
     ) {}
 
-    /**
-     * Ringkasan status lisensi untuk kernel frontend (restrictedShell.js & License Center).
-     * Murni read-only tanpa mutasi basis data (sesuai ADR-125).
-     */
+    /** Licence status summary for the frontend kernel (restrictedShell.js, License Center). */
     public function status()
     {
         return response()->json([
             ...$this->store->statusSummary(),
-            // Dibaca kernel/license/restrictedShell.js. Server yang memutuskan,
-            // bukan konstanta frontend yang bisa diubah lewat devtools.
+            // Read by kernel/license/restrictedShell.js; the server decides, not a frontend constant.
             'core_gate' => (bool) config('licensing.core_gate', false),
-            // Sumber TUNGGAL daftar permukaan pemulihan. Disimpan di server (bukan
-            // konstanta frontend) supaya `GateReadiness` bisa menghitung dampak
-            // pengarmiran dari daftar yang sama persis.
+            // Single source of the recovery-surface list, shared with `GateReadiness`.
             'recovery_surfaces' => array_values((array) config('licensing.recovery_surfaces', [])),
             'freshness' => $this->freshness->summary(),
         ]);
     }
 
-    /**
-     * Merekam satu baris pengamatan kesiapan gerbang per hari (`GateReadiness::snapshotToday()`).
-     * Disediakan sebagai POST agar mutasi keadaan bersifat eksplisit (ADR-125).
-     */
+    /** Records one gate-readiness row per day (`GateReadiness::snapshotToday()`); POST because it mutates. */
     public function snapshot()
     {
         return response()->json($this->gate->snapshotToday());
@@ -65,27 +46,18 @@ class LicensingController extends Controller
         return response()->json($record ?? ['state' => 'absent', 'product_id' => $productId]);
     }
 
-    /** Bentuk `LicenseDecision` (status+allowed) — dikonsumsi `ctx.license` frontend, beda dari `entitlement()` yang murni row mentah debug. */
+    /** `LicenseDecision` shape (status+allowed) for the frontend `ctx.license`; unlike `entitlement()`, which returns the raw debug row. */
     public function decision(string $productId)
     {
         return response()->json($this->license->status($productId)->toArray());
     }
 
-    /**
-     * Gerbang: sama seperti `decision()` tapi masa coba boleh membuka pintu —
-     * dan, kalau produk ini menawarkannya dan belum pernah dicoba, DIMULAI di
-     * sini. Karena itu POST, bukan GET: memulai trial mengubah keadaan, dan
-     * `decision()` harus tetap aman dipanggil berkali-kali oleh layar status.
-     */
+    /** Like `decision()` but a trial may open the gate and is started here if offered; POST because it mutates state. */
     public function requireDecision(Request $request, string $productId)
     {
-        // Endpoint ini di luar proteksi CSRF (kernel memanggilnya lewat fetch,
-        // bukan form Blade), jadi tanpa syarat ini situs mana pun yang kebetulan
-        // dibuka user bisa memicunya dengan POST sederhana — dan membakar masa
-        // coba sebuah produk yang belum pernah dibuka. Header custom memaksa
-        // preflight CORS, yang tak akan lolos dari origin lain.
+        // Outside CSRF protection; the custom header forces a CORS preflight so other origins cannot burn a trial.
         if ($request->header('X-Requested-With') !== 'XMLHttpRequest') {
-            return response()->json(['message' => 'Permintaan gerbang lisensi harus datang dari workspace ini.'], 403);
+            return response()->json(['message' => 'License gate requests must come from this workspace.'], 403);
         }
 
         return response()->json($this->license->require($productId)->toArray());
@@ -95,7 +67,7 @@ class LicensingController extends Controller
     {
         $issuer = $request->query('issuer');
         if ($issuer === null) {
-            return response()->json(['message' => 'Query param "issuer" wajib diisi.'], 422);
+            return response()->json(['message' => 'Query param "issuer" is required.'], 422);
         }
 
         $events = StoredIssuerEvent::query()

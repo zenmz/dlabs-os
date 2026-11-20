@@ -9,9 +9,6 @@ use Illuminate\Http\Request;
 
 class ActivityController extends Controller
 {
-    /**
-     * Mengambil riwayat aktivitas & audit trail terpadu desktop dengan filter dan metrik agregasi.
-     */
     public function index(Request $request): JsonResponse
     {
         $query = WorkspaceActivity::query()->latest('id');
@@ -94,7 +91,7 @@ class ActivityController extends Controller
     {
         $activity = WorkspaceActivity::where('uuid', $uuid)->first();
         if (! $activity) {
-            return response()->json(['ok' => false, 'error' => 'Aktivitas tidak ditemukan.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Activity not found.'], 404);
         }
 
         return response()->json([

@@ -6,18 +6,14 @@ use App\Support\PluginProvisioner;
 use Illuminate\Console\Command;
 use RuntimeException;
 
-/**
- * Jalankan provisioning prasyarat OS milik plugin (script provision.sh yang dideklarasikan di
- * manifest). Dipanggil sekali di akhir bin/install.sh, dan oleh plugin:install saat plugin
- * berblok-provision baru dipasang. Idempoten — skrip plugin yang menjaga tak mengulang kerja.
- */
+/** Runs plugin-declared OS prerequisite provisioning; idempotence is the plugin script's job. */
 class ProvisionSyncCommand extends Command
 {
     protected $signature = 'provision:sync
-        {--slug= : Batasi ke satu plugin}
-        {--teardown : Jalankan teardown (uninstall prasyarat) alih-alih provision}';
+        {--slug= : Limit to one plugin}
+        {--teardown : Run teardown (uninstall prerequisites) instead of provisioning}';
 
-    protected $description = 'Provisioning prasyarat OS milik plugin (nginx/db/supervisor/dll) di luar core installer';
+    protected $description = 'Provision plugin-owned OS prerequisites (nginx/db/supervisor/etc.) outside the core installer';
 
     public function handle(PluginProvisioner $provisioner): int
     {
@@ -30,7 +26,7 @@ class ProvisionSyncCommand extends Command
         }
 
         if (empty($summary)) {
-            $this->info('Tidak ada plugin yang butuh provisioning.');
+            $this->info('No plugin needs provisioning.');
 
             return self::SUCCESS;
         }

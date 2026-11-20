@@ -8,16 +8,9 @@ use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
- * Kumpulkan engine & toolchain yang akan DIBAWA artefak untuk satu sasaran.
- *
- * Sasaran native memakai binary mesin perakit — ia sudah ada, sudah terbukti jalan, dan
- * mengunduh ulang 160 MB untuk menggantinya tak menambah apa pun. Sasaran lintas-arch tak
- * punya pilihan itu: binary host salah platform, dan menaruhnya di artefak menghasilkan
- * berkas yang ADA lalu gagal saat dijalankan di mesin pemakai.
- *
- * Semua unduhan diverifikasi dengan MENJALANKAN hasilnya kalau bisa (`frankenphp version`),
- * atau dengan memeriksa ukurannya terhadap yang dijanjikan server. Unduhan yang terpotong
- * tetap bisa di-chmod dan terlihat wajar — lalu SIGSEGV jauh dari sini.
+ * Gathers the engines and toolchains an artifact carries for one target.
+ * Native targets reuse the host binaries; cross-arch downloads are verified by running them or by size,
+ * since a truncated download still looks plausible and only crashes on the user's machine.
  */
 class TargetRuntime
 {
@@ -25,10 +18,10 @@ class TargetRuntime
 
     public const NODE = '24.15.0';
 
-    /** PHP untuk Windows — FrankenPHP tak punya build di sana (ADR-049). Versi disamakan dengan yang dibawa FrankenPHP. */
+    /** PHP for Windows, where FrankenPHP has no build; version matches the one FrankenPHP bundles. */
     public const PHP_WINDOWS = '8.5.10';
 
-    /** Server Octane di Windows (ADR-046). */
+    /** Octane server on Windows. */
     public const ROADRUNNER = '2025.1.15';
 
     public function __construct(
@@ -53,8 +46,6 @@ class TargetRuntime
             : $this->posix($host);
     }
 
-    // --- per-OS -----------------------------------------------------------
-
     private function posix(array $host): array
     {
         $arsitektur = match ("{$this->sasaran->os}-{$this->sasaran->arch}") {
@@ -62,7 +53,7 @@ class TargetRuntime
             'linux-arm64' => 'linux-aarch64',
             'darwin-arm64' => 'mac-arm64',
             'darwin-amd64' => 'mac-x86_64',
-            default => throw new RuntimeException("Tak ada build FrankenPHP untuk {$this->sasaran}"),
+            default => throw new RuntimeException("No FrankenPHP build for {$this->sasaran}"),
         };
 
         $frankenphp = $this->unduh(
@@ -83,10 +74,7 @@ class TargetRuntime
         ];
     }
 
-    /**
-     * Windows tak dapat FrankenPHP sama sekali: yang dibawa PHP resmi Windows (folder utuh —
-     * php.exe menuntut DLL dan folder ext/ di sampingnya) plus `rr.exe` sebagai server Octane.
-     */
+    /** Windows gets the official PHP (whole folder: php.exe needs the DLLs and ext/) plus rr.exe as the Octane server. */
     private function windows(array $host): array
     {
         $php = self::PHP_WINDOWS;
@@ -106,7 +94,7 @@ class TargetRuntime
         $this->bongkarZip($rrZip, $rrDir);
 
         $rrExe = $this->cariBerkas($rrDir, 'rr.exe')
-            ?? throw new RuntimeException('rr.exe tak ketemu di arsip RoadRunner.');
+            ?? throw new RuntimeException('rr.exe not found in the RoadRunner archive.');
 
         ['node' => $node, 'npmLib' => $npmLib] = $this->node();
 
@@ -139,25 +127,18 @@ class TargetRuntime
             'linux-arm64' => 'linux-arm64',
             'darwin-arm64' => 'darwin-arm64',
             'darwin-amd64' => 'darwin-x64',
-            default => throw new RuntimeException("Tak ada build Node untuk {$this->sasaran}"),
+            default => throw new RuntimeException("No Node build for {$this->sasaran}"),
         };
 
         $tar = $this->unduh("https://nodejs.org/dist/v{$v}/node-v{$v}-{$arsitektur}.tar.xz", "node-{$v}-{$arsitektur}.tar.xz");
         $dir = $this->cache."/node-{$arsitektur}";
         $this->pastikanDir($dir);
-        $this->jalankan(['tar', '-xJf', $tar, '-C', $dir, '--strip-components=1'], 'bongkar node');
+        $this->jalankan(['tar', '-xJf', $tar, '-C', $dir, '--strip-components=1'], 'extract node');
 
         return ['node' => $dir.'/bin/node', 'npmLib' => $dir.'/lib/node_modules/npm'];
     }
 
-    // --- unduhan ----------------------------------------------------------
-
-    /**
-     * Unduh sekali, pakai berkali-kali — cache-nya lintas-rakitan supaya tag berikutnya tak
-     * menarik ulang ratusan MB. Ukuran dibandingkan dengan Content-Length: berkas yang sudah
-     * ada tapi ukurannya tak cocok DIUNDUH ULANG, karena unduhan terpotong adalah kegagalan
-     * yang paling mahal di sini — ia lolos sampai mesin pemakai.
-     */
+    /** Cached across assemblies; an existing file whose size mismatches Content-Length is re-downloaded. */
     private function unduh(string $url, string $nama): string
     {
         $tujuan = $this->cache.'/'.$nama;
@@ -169,15 +150,15 @@ class TargetRuntime
             return $tujuan;
         }
 
-        ($this->report)("    unduh: {$nama}");
-        $this->jalankan(['curl', '-fL', '--retry', '3', '--retry-all-errors', '-o', $tujuan, $url], "unduh {$nama}");
+        ($this->report)("    download: {$nama}");
+        $this->jalankan(['curl', '-fL', '--retry', '3', '--retry-all-errors', '-o', $tujuan, $url], "download {$nama}");
 
         clearstatcache(true, $tujuan);
         $nyata = (int) filesize($tujuan);
 
         if ($harap !== null && $nyata !== $harap) {
             @unlink($tujuan);
-            throw new RuntimeException("Unduhan {$nama} tak utuh: {$nyata} byte, dijanjikan {$harap}.");
+            throw new RuntimeException("Download {$nama} is incomplete: {$nyata} bytes, expected {$harap}.");
         }
 
         return $tujuan;
@@ -194,8 +175,6 @@ class TargetRuntime
         return (int) $m[1];
     }
 
-    // --- internal ---------------------------------------------------------
-
     private function bongkarZip(string $zip, string $dir): void
     {
         if (is_dir($dir) && (glob($dir.'/*') ?: []) !== []) {
@@ -203,10 +182,10 @@ class TargetRuntime
         }
 
         $this->pastikanDir($dir);
-        $this->jalankan(['unzip', '-q', '-o', $zip, '-d', $dir], 'bongkar '.basename($zip));
+        $this->jalankan(['unzip', '-q', '-o', $zip, '-d', $dir], 'extract '.basename($zip));
     }
 
-    /** Arsip node membungkus isinya dalam satu folder bernama versi; yang dicari isinya. */
+    /** Node archives wrap everything in one version-named folder. */
     private function akarTunggal(string $dir): string
     {
         $isi = array_values(array_filter(glob($dir.'/*') ?: [], 'is_dir'));
@@ -237,7 +216,7 @@ class TargetRuntime
         $hasil = Process::timeout(1800)->run($perintah);
 
         if (! $hasil->successful()) {
-            throw new RuntimeException("{$label} gagal: ".trim($hasil->errorOutput() ?: $hasil->output()));
+            throw new RuntimeException("{$label} failed: ".trim($hasil->errorOutput() ?: $hasil->output()));
         }
     }
 }

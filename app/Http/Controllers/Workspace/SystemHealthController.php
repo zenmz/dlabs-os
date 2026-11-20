@@ -8,12 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Throwable;
 
-/**
- * Controller penyedia REST API status kesehatan daemon drunnerd dan metrik host.
- *
- * WHY: Memberikan akses aman di bawah pengawasan browser.origin bagi UI Desktop
- * untuk memantau status hidup proses background dan memicu tindakan korektif (restart).
- */
+/** REST API for drunnerd daemon health and host metrics. */
 class SystemHealthController extends Controller
 {
     public function __construct(
@@ -31,7 +26,7 @@ class SystemHealthController extends Controller
     {
         $unit = $this->healthService->getDaemonDetail($slug);
         if ($unit === null) {
-            return response()->json(['error' => "Unit daemon '{$slug}' tidak ditemukan"], 404);
+            return response()->json(['error' => "Daemon unit '{$slug}' not found"], 404);
         }
 
         return response()->json($unit);
@@ -70,7 +65,7 @@ class SystemHealthController extends Controller
 
             return response()->json([
                 'ok' => true,
-                'message' => "Aksi '{$action}' berhasil dikirim ke daemon '{$slug}'",
+                'message' => "Action '{$action}' sent to daemon '{$slug}'",
                 'result' => $result,
             ]);
         } catch (Throwable $e) {

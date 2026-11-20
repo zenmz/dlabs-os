@@ -6,19 +6,12 @@ use App\Models\Setting;
 use App\Support\PackageRepoGuard;
 use Illuminate\Support\Facades\Process;
 
-/**
- * Pembaruan node lewat git: fetch, lalu fast-forward yang memang bisa di-fast-forward.
- *
- * Statusnya R&D, jadi yang terdeteksi langsung diterapkan — tapi tak pernah dipaksakan.
- * Repo yang menyimpan kerja belum tersalin dan repo yang riwayatnya menyimpang DILEWATI
- * dan dilaporkan; menariknya berarti mesin yang menghapus pekerjaan pemiliknya sendiri
- * dari sebuah cron.
- */
+/** Node update via git: fetch, then fast-forward only; repos with unsaved work or diverged history are skipped and reported, never forced. */
 class Updater
 {
     public const SETTING_KEY = 'updater_last_run';
 
-    /** Berapa `git fetch` boleh jalan berbarengan — lihat `fetchAll()`. */
+    /** How many `git fetch` run concurrently; see fetchAll(). */
     private const FETCH_SERENTAK = 6;
 
     public const STATE_CURRENT = 'current';
@@ -32,15 +25,8 @@ class Updater
     public function __construct(private readonly RepoInventory $inventory) {}
 
     /**
-     * Periksa tanpa mengubah apa pun.
-     *
-     * `$fetch = false` menjawab dari ref remote yang SUDAH ada di disk — tanpa jaringan,
-     * jadi jawabannya seketika tapi setua `fetch` terakhir. Itu yang dipakai layar saat
-     * dibuka; memaksanya menunggu jaringan berarti satu permintaan HTTP menahan worker
-     * lebih dari semenit di instalasi dengan dua puluhan repo.
-     *
-     * `state` memakai kosakata mesin (`current`/`behind`/`skipped`/`updated`) — kalimat
-     * untuk layar dirakit pemakainya lewat i18n, bukan dikirim jadi dari sini.
+     * Inspect without changing anything; `$fetch = false` answers from refs already on disk (no network), which the screen uses on open.
+     * `state` uses machine vocabulary (current/behind/skipped/updated); screen text comes from i18n.
      *
      * @return array<int, array{name: string, path: string, state: string, behind: int, reason: ?string, incoming: string[], fetched: bool}>
      */
@@ -63,10 +49,9 @@ class Updater
     }
 
     /**
-     * Keadaan SATU repo. Dipakai layar, yang meminta tiap barisnya sendiri-sendiri supaya
-     * daftarnya bisa tampil sebelum satu pun jawaban datang.
+     * State of ONE repo, so the screen can request rows individually.
      *
-     * @return array<string, mixed>|null null = nama repo itu tak ada di instalasi ini
+     * @return array<string, mixed>|null null = no repo by that name in this install
      */
     public function checkOne(string $name, bool $fetch = true): ?array
     {
@@ -83,8 +68,7 @@ class Updater
     }
 
     /**
-     * Daftar repo tanpa menyentuh git sama sekali — yang dipakai layar untuk menggambar
-     * barisnya lebih dulu.
+     * Repo list without touching git, so the screen can draw rows first.
      *
      * @return array<int, array{name: string, path: string}>
      */
@@ -98,19 +82,16 @@ class Updater
     }
 
     /**
-     * Fetch seluruh repo BERSAMAAN. Berurutan, dua puluhan repo di atas SSH memakan lebih
-     * dari semenit — cukup lama untuk membuat jalur UI-nya tak bisa dipakai sama sekali.
+     * Fetch all repos CONCURRENTLY; sequentially, twenty-odd repos over SSH take over a minute.
      *
      * @param  array<string, string>  $repos
-     * @return string[] nama repo yang fetch-nya gagal
+     * @return string[] names of repos whose fetch failed
      */
     private function fetchAll(array $repos): array
     {
         $gagal = [];
 
-        // Berombak enam-enam, bukan dua puluhan sekaligus: server git menolak sebagian
-        // koneksi SSH yang datang berbarengan, dan yang tertolak terbaca sebagai remote
-        // yang mati. Berurutan penuh memakan lebih dari semenit, jadi bukan itu jalannya.
+        // Batches of six: the git server refuses some simultaneous SSH connections, which read as a dead remote.
         foreach (array_chunk($repos, self::FETCH_SERENTAK, preserve_keys: true) as $gelombang) {
             $hasil = Process::concurrently(function ($pool) use ($gelombang) {
                 foreach ($gelombang as $path) {
@@ -129,12 +110,7 @@ class Updater
     }
 
     /**
-     * Terapkan yang bisa diterapkan.
-     *
-     * Repo core ditarik PALING AKHIR, dan itu bukan soal urutan yang rapi: proses ini
-     * sendiri berjalan dari kode core, dan PHP memuat kelas secara malas — kelas yang
-     * baru diautoload sesudah merge akan datang dari pohon yang sudah berubah di
-     * tengah jalan.
+     * Apply what can be applied; core goes LAST because this process runs core code and lazily autoloaded classes would come from a half-moved tree.
      *
      * @return array{repos: array<int, array<string, mixed>>, changed: string[], rebuild: ?array}
      */
@@ -157,7 +133,7 @@ class Updater
                 $changed[] = $status['name'];
             } else {
                 $status['state'] = self::STATE_SKIPPED;
-                $status['reason'] = 'git merge --ff-only gagal';
+                $status['reason'] = 'git merge --ff-only failed';
             }
 
             $repos[] = $status;
@@ -179,7 +155,7 @@ class Updater
         return $hasil;
     }
 
-    /** Hasil jalan terakhir, untuk ditampilkan tanpa menjalankan apa pun lagi. */
+    /** Last run's result, shown without running anything again. */
     public function lastRun(): ?array
     {
         $value = Setting::query()->where('key', self::SETTING_KEY)->value('value');
@@ -188,9 +164,7 @@ class Updater
     }
 
     /**
-     * Rebuild dijalankan sebagai PROSES BARU, bukan `PluginLifecycle::rebuild()` di sini:
-     * pohon kode yang barusan bergerak tak boleh dilanjutkan oleh proses yang memuatnya
-     * sebelum bergerak.
+     * Rebuild runs as a NEW process: a code tree that just moved must not be continued by the process that loaded the old one.
      *
      * @return array{ok: bool, output: string}
      */
@@ -222,15 +196,15 @@ class Updater
         $lewati = fn (string $reason) => [...$status, 'state' => self::STATE_SKIPPED, 'reason' => $reason];
 
         if ($fetchDicoba && ! $fetched) {
-            return $lewati('repo tak bisa dihubungi (git fetch gagal)');
+            return $lewati('repo unreachable (git fetch failed)');
         }
 
         if ($repo->branch() === null) {
-            return $lewati('HEAD tak menempel di cabang mana pun');
+            return $lewati('HEAD is not on any branch');
         }
 
         if ($repo->upstream() === null) {
-            return $lewati('cabang ini tak melacak remote mana pun');
+            return $lewati('branch tracks no remote');
         }
 
         $behind = $repo->behind();
@@ -239,14 +213,13 @@ class Updater
             return $status;
         }
 
-        // Penjaga yang sama dengan `plugin:uninstall`: yang dilindungi bukan keberadaan
-        // `.git`, melainkan kerja yang belum tersalin ke mana pun.
+        // Same guard as `plugin:uninstall`: protects work not copied anywhere else.
         if ($pending = PackageRepoGuard::pendingWork($repo->path)) {
             return $lewati($pending);
         }
 
         if (! $repo->fastForwardable()) {
-            return $lewati('riwayatnya menyimpang — tak bisa fast-forward');
+            return $lewati('history diverged: cannot fast-forward');
         }
 
         return [...$status, 'state' => self::STATE_BEHIND, 'behind' => $behind, 'incoming' => $repo->incoming()];

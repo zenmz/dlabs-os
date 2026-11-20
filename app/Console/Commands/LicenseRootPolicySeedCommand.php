@@ -8,27 +8,15 @@ use Illuminate\Console\Command;
 use InvalidArgumentException;
 use Throwable;
 
-/**
- * Tanamkan RootPolicy genesis ke instalasi ini — jalur resmi supaya node baru bisa
- * memverifikasi cert apa pun.
- *
- * Tanpa root policy, `root_keys` kosong dan ingest event root-authored fail-closed:
- * node sehat, tapi tak satu pun cert bisa diverifikasi, jadi tak satu pun lisensi
- * bisa mendarat. Yang ditanam hanya PUBLIC key + threshold — private key root tak
- * pernah menyentuh jalur ini, dan tak pernah masuk proses server (ceremony-nya
- * offline, `governance:root:sign-share` di terminal tiap pemegang share).
- *
- * Dipanggil `entrypoint.sh` tiap boot container, jadi ia WAJIB exit 0 saat tak ada
- * yang perlu ditanam — instalasi tanpa genesis harus tetap boot.
- */
+/** Seeds only public keys + threshold; called by entrypoint.sh on every boot, so it must exit 0 when there is nothing to seed. */
 class LicenseRootPolicySeedCommand extends Command
 {
     protected $signature = 'license:root-policy:seed
-        {--file= : berkas JSON genesis; default config/licensing.root_policy (dari env LICENSING_ROOT_KEYS)}
-        {--force : timpa root policy yang sudah tersimpan}
-        {--dry-run : periksa & laporkan, jangan tulis apa pun}';
+        {--file= : genesis JSON file; default config/licensing.root_policy (from env LICENSING_ROOT_KEYS)}
+        {--force : overwrite the stored root policy}
+        {--dry-run : validate and report, write nothing}';
 
-    protected $description = 'Tanamkan RootPolicy genesis (public key + threshold) ke instalasi ini';
+    protected $description = 'Seed the genesis RootPolicy (public keys + threshold) into this installation';
 
     private const SETTING_KEY = 'licensing_root_policy';
 
@@ -37,15 +25,14 @@ class LicenseRootPolicySeedCommand extends Command
         try {
             $genesis = $this->readGenesis();
         } catch (InvalidArgumentException $e) {
-            // Genesis yang ADA tapi rusak adalah galat keras. Yang lunak hanya
-            // "tak ada genesis" — dan itu dibedakan di readGenesis(), bukan di sini.
+            // A present-but-broken genesis is a hard error; only "no genesis" is soft (see readGenesis()).
             $this->error($e->getMessage());
 
             return self::FAILURE;
         }
 
         if ($genesis === null) {
-            $this->info('license:root-policy:seed — tak ada genesis untuk ditanam, dilewati.');
+            $this->info('license:root-policy:seed — no genesis to seed, skipped.');
 
             return self::SUCCESS;
         }
@@ -53,15 +40,14 @@ class LicenseRootPolicySeedCommand extends Command
         $tersimpan = Setting::where('key', self::SETTING_KEY)->exists();
 
         if ($tersimpan && ! $this->option('force')) {
-            // Menimpa diam-diam berarti sebuah instalasi bisa dialihkan ke root lain
-            // hanya dengan boot ulang. Kalau memang mau, sebutkan --force.
-            $this->info('license:root-policy:seed — root policy sudah tersimpan, dilewati (pakai --force untuk menimpa).');
+            // Silent overwrite would let a reboot repoint the install to another root.
+            $this->info('license:root-policy:seed — root policy already stored, skipped (use --force to overwrite).');
 
             return self::SUCCESS;
         }
 
         $this->line(sprintf(
-            'Genesis: epoch %d, threshold %d, %d root key.',
+            'Genesis: epoch %d, threshold %d, %d root keys.',
             $genesis['epoch'],
             $genesis['threshold'],
             count($genesis['root_keys']),
@@ -72,7 +58,7 @@ class LicenseRootPolicySeedCommand extends Command
         }
 
         if ($this->option('dry-run')) {
-            $this->info('--dry-run: tak ada yang ditulis.');
+            $this->info('--dry-run: nothing written.');
 
             return self::SUCCESS;
         }
@@ -86,18 +72,18 @@ class LicenseRootPolicySeedCommand extends Command
                 $genesis['valid_until'],
             );
         } catch (Throwable $e) {
-            $this->error('Root policy ditolak: '.$e->getMessage());
+            $this->error('Root policy rejected: '.$e->getMessage());
 
             return self::FAILURE;
         }
 
-        $this->info("license:root-policy:seed — root policy epoch {$policy->epoch} ditanam ({$policy->threshold}-of-".count($genesis['root_keys']).').');
+        $this->info("license:root-policy:seed — root policy epoch {$policy->epoch} seeded ({$policy->threshold}-of-".count($genesis['root_keys']).').');
 
         return self::SUCCESS;
     }
 
     /**
-     * `null` = memang tak ada genesis (bukan galat). Exception = ada tapi tak sah.
+     * `null` = no genesis (not an error); exception = present but invalid.
      *
      * @return array{epoch: int, threshold: int, valid_from: int, valid_until: ?int, root_keys: array<int, array{key_id: string, pubkey: string}>}|null
      */
@@ -107,13 +93,13 @@ class LicenseRootPolicySeedCommand extends Command
 
         if ($berkas !== '') {
             if (! is_file($berkas)) {
-                throw new InvalidArgumentException("Berkas genesis tak ditemukan: {$berkas}");
+                throw new InvalidArgumentException("Genesis file not found: {$berkas}");
             }
 
             $isi = json_decode((string) file_get_contents($berkas), true);
 
             if (! is_array($isi)) {
-                throw new InvalidArgumentException("Berkas genesis bukan JSON yang terbaca: {$berkas}");
+                throw new InvalidArgumentException("Genesis file is not readable JSON: {$berkas}");
             }
 
             return $this->normalise($isi, $berkas);
@@ -137,23 +123,21 @@ class LicenseRootPolicySeedCommand extends Command
         $keys = $raw['root_keys'] ?? null;
 
         if (! is_array($keys) || $keys === []) {
-            throw new InvalidArgumentException("Genesis dari {$sumber} tak punya root_keys.");
+            throw new InvalidArgumentException("Genesis from {$sumber} has no root_keys.");
         }
 
         $bersih = [];
 
         foreach ($keys as $i => $key) {
             if (! is_array($key) || ! isset($key['key_id'], $key['pubkey'])) {
-                throw new InvalidArgumentException("root_keys[{$i}] wajib punya key_id dan pubkey.");
+                throw new InvalidArgumentException("root_keys[{$i}] must have key_id and pubkey.");
             }
 
             $pubkey = strtolower(trim((string) $key['pubkey']));
 
-            // Pubkey yang panjangnya salah tak akan pernah memverifikasi apa pun, dan
-            // gagalnya muncul jauh kemudian sebagai "cert tak valid" — diperiksa di sini
-            // supaya salah tempel ketahuan saat menanam, bukan saat dipakai.
+            // Catch bad pastes at seed time instead of later as "invalid cert".
             if (! preg_match('/^[0-9a-f]{64}$/', $pubkey)) {
-                throw new InvalidArgumentException("root_keys[{$i}].pubkey wajib 64 karakter heksadesimal (ed25519), dapat: {$pubkey}");
+                throw new InvalidArgumentException("root_keys[{$i}].pubkey must be 64 hex characters (ed25519), got: {$pubkey}");
             }
 
             $bersih[] = ['key_id' => (string) $key['key_id'], 'pubkey' => $pubkey];
@@ -162,7 +146,7 @@ class LicenseRootPolicySeedCommand extends Command
         $threshold = (int) ($raw['threshold'] ?? 0);
 
         if ($threshold < 1 || $threshold > count($bersih)) {
-            throw new InvalidArgumentException("threshold ({$threshold}) wajib antara 1 dan jumlah root key (".count($bersih).').');
+            throw new InvalidArgumentException("threshold ({$threshold}) must be between 1 and the root key count (".count($bersih).').');
         }
 
         return [

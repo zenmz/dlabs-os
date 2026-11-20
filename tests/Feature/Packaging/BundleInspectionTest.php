@@ -11,8 +11,11 @@ use ZipArchive;
 class BundleInspectionTest extends TestCase
 {
     private string $tempDir;
+
     private string $validZip;
+
     private string $corruptZip;
+
     private string $validTarGz;
 
     protected function setUp(): void
@@ -39,7 +42,7 @@ class BundleInspectionTest extends TestCase
 
     public function test_bundle_inspector_memvalidasi_bundle_windows_valid(): void
     {
-        $inspector = new BundleInspector();
+        $inspector = new BundleInspector;
         $report = $inspector->inspect($this->validZip);
 
         $this->assertTrue($report->isPassed(), 'Bundle valid seharusnya lolos verifikasi: '.json_encode($report->failures));
@@ -51,7 +54,7 @@ class BundleInspectionTest extends TestCase
 
     public function test_bundle_inspector_memvalidasi_bundle_linux_targz_valid(): void
     {
-        $inspector = new BundleInspector();
+        $inspector = new BundleInspector;
         $report = $inspector->inspect($this->validTarGz);
 
         $this->assertTrue($report->isPassed(), 'Bundle Linux tar.gz seharusnya lolos: '.json_encode($report->failures));
@@ -61,13 +64,13 @@ class BundleInspectionTest extends TestCase
 
         // Pastikan magic bytes ELF dan skrip install.sh tercatat
         $passes = collect($report->passedChecks);
-        $this->assertTrue($passes->contains(fn ($p) => str_contains($p, 'ELF Linux')));
-        $this->assertTrue($passes->contains(fn ($p) => str_contains($p, 'POSIX shell install.sh valid')));
+        $this->assertTrue($passes->contains(fn ($p) => str_contains($p, 'Linux ELF')));
+        $this->assertTrue($passes->contains(fn ($p) => str_contains($p, 'install.sh POSIX shell syntax valid')));
     }
 
     public function test_bundle_inspector_mendeteksi_kegagalan_kritis(): void
     {
-        $inspector = new BundleInspector();
+        $inspector = new BundleInspector;
         $report = $inspector->inspect($this->corruptZip);
 
         $this->assertFalse($report->isPassed());
@@ -88,12 +91,12 @@ class BundleInspectionTest extends TestCase
     {
         // Uji command pada zip Windows valid
         $this->artisan('core:bundle-inspect', ['artefak' => $this->validZip])
-            ->expectsOutputToContain('STATUS: LULUS')
+            ->expectsOutputToContain('STATUS: PASSED')
             ->assertSuccessful();
 
         // Uji command pada tar.gz Linux valid
         $this->artisan('core:bundle-inspect', ['artefak' => $this->validTarGz])
-            ->expectsOutputToContain('STATUS: LULUS')
+            ->expectsOutputToContain('STATUS: PASSED')
             ->assertSuccessful();
 
         // Uji command format JSON
@@ -102,13 +105,13 @@ class BundleInspectionTest extends TestCase
 
         // Uji command pada berkas korup
         $this->artisan('core:bundle-inspect', ['artefak' => $this->corruptZip])
-            ->expectsOutputToContain('STATUS: GAGAL')
+            ->expectsOutputToContain('STATUS: FAILED')
             ->assertFailed();
     }
 
     private function createMockWindowsZip(string $outputPath): string
     {
-        $zip = new ZipArchive();
+        $zip = new ZipArchive;
         $zip->open($outputPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 
         $prefix = 'dlabs-core-v1.0.0-windows-amd64';
@@ -214,21 +217,21 @@ BASH;
 
     private function createCorruptWindowsZip(string $outputPath): string
     {
-        $zip = new ZipArchive();
+        $zip = new ZipArchive;
         $zip->open($outputPath, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 
         $prefix = 'dlabs-core-corrupt-windows-amd64';
 
         // rr.exe korup (bukan magic MZ 4d5a)
-        $zip->addFromString("{$prefix}/rr.exe", "BAD_MAGIC_HEADER");
+        $zip->addFromString("{$prefix}/rr.exe", 'BAD_MAGIC_HEADER');
 
         // Skrip PowerShell tidak lengkap dan kurung kurawal ganjil
         $zip->addFromString("{$prefix}/install.ps1", '$ErrorActionPreference = "Stop" { missing close brace');
 
         // Berkas terlarang
-        $zip->addFromString("{$prefix}/target/release/drunnerd.exe", "forbidden target artifact");
-        $zip->addFromString("{$prefix}/.venv/bin/python", "forbidden venv binary");
-        $zip->addFromString("{$prefix}/tests/Unit/SecretTest.php", "<?php // forbidden repo test");
+        $zip->addFromString("{$prefix}/target/release/drunnerd.exe", 'forbidden target artifact');
+        $zip->addFromString("{$prefix}/.venv/bin/python", 'forbidden venv binary');
+        $zip->addFromString("{$prefix}/tests/Unit/SecretTest.php", '<?php // forbidden repo test');
 
         $zip->close();
 

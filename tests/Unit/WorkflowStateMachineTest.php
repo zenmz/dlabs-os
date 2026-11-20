@@ -18,7 +18,7 @@ class WorkflowStateMachineTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->stateMachine = new WorkflowStateMachine();
+        $this->stateMachine = new WorkflowStateMachine;
     }
 
     public function test_membuat_workflow_dengan_pipeline_standar_empat_tahap(): void

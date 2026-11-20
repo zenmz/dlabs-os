@@ -6,13 +6,7 @@ use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-/**
- * Proteksi endpoint MCP (/mcp/dlabs). Single-user localhost → cukup satu bearer token bersama
- * (AICHAT_MCP_TOKEN) yang di-inject Laravel ke konfigurasi mcp_servers aichatd. Bukan
- * multi-tenant/OAuth — sekadar mencegah proses lokal lain menabrak endpoint tak sengaja.
- *
- * Kalau token tak diset di config (belum dikonfigurasi), lewati proteksi (dev/first-run).
- */
+/** Bearer-token guard for /mcp/dlabs (AICHAT_MCP_TOKEN); skipped when no token is configured. */
 class VerifyMcpToken
 {
     public function handle(Request $request, Closure $next): Response

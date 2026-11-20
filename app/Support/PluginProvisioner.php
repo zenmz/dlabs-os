@@ -6,26 +6,15 @@ use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
- * Provisioning prasyarat OS milik plugin (mis. DWebEnv: brew nginx/supervisor/mariadb/postgresql,
- * konfigurasi php-fpm, sudoers). Sengaja DILEPAS dari core installer: `bin/install.sh` cukup
- * menyiapkan kernel (php/composer/node/redis/laravel/launchd), sisanya milik plugin.
- *
- * Kontrak = konvensi skrip (bukan menjejalkan bash kompleks ke JSON manifest): plugin
- * mendeklarasikan di plugins/{Nama}/manifest.json:
- *   "provision": { "script": "provision.sh", "teardown": "teardown.sh" }
- * script relatif ke folder backend plugin. Skrip WAJIB idempoten (aman diulang) — sama seperti
- * STEP 2–8 install.sh lama yang sudah cek `brew list`/`cmp` sebelum bertindak.
- *
- * BEDA dari daemon (DaemonManager) & rebuild (PluginLifecycle): provisioning MAHAL + butuh sudo,
- * jadi TIDAK ikut siklus rebuild tiap install/uninstall. Ia hanya dijalankan saat:
- *  - install.sh selesai (sekali): `php artisan provision:sync`
- *  - plugin dgn blok provision baru dipasang: `provision:sync --slug={slug}` (dipanggil plugin:install)
- *  - uninstall: teardown() lewat plugin:uninstall
+ * OS prerequisites owned by a plugin, declared in manifest.json as
+ * "provision": { "script": "provision.sh", "teardown": "teardown.sh" } (paths relative to the plugin folder).
+ * Scripts must be idempotent. Provisioning is expensive and needs sudo, so it is not part of the rebuild cycle:
+ * it runs via `provision:sync`, `plugin:install` and `plugin:uninstall` (teardown) only.
  */
 class PluginProvisioner
 {
     /**
-     * Plugin terpasang yang mendeklarasikan blok "provision".
+     * Installed plugins that declare a "provision" block.
      *
      * @return array<string, array{config: array, backendDir: string}> slug => info
      */
@@ -51,10 +40,9 @@ class PluginProvisioner
     }
 
     /**
-     * Jalankan provisioning untuk semua plugin (atau satu slug). Idempoten — skrip plugin
-     * yang bertanggung jawab tak mengulang kerja.
+     * Provisions all plugins (or one slug); idempotent, the plugin scripts avoid repeating work.
      *
-     * @return array<string, string> ringkasan per slug
+     * @return array<string, string> summary per slug
      */
     public function sync(?string $only = null, bool $teardown = false): array
     {
@@ -66,7 +54,7 @@ class PluginProvisioner
             }
 
             if ($teardown) {
-                $summary[$slug] = $this->teardown($slug, $info) ? 'teardown dijalankan' : 'tak ada teardown';
+                $summary[$slug] = $this->teardown($slug, $info) ? 'teardown ran' : 'no teardown';
             } else {
                 $this->provision($slug, $info);
                 $summary[$slug] = 'provisioned';
@@ -76,20 +64,20 @@ class PluginProvisioner
         return $summary;
     }
 
-    /** Jalankan script provision plugin (bash), cwd = root repo, APP_DIR di-set. */
+    /** Runs the plugin provision script (bash) with cwd = repo root and APP_DIR set. */
     public function provision(string $slug, ?array $info = null): void
     {
-        $info ??= $this->discover()[$slug] ?? throw new RuntimeException("Plugin \"{$slug}\" tak punya blok provision.");
+        $info ??= $this->discover()[$slug] ?? throw new RuntimeException("Plugin \"{$slug}\" has no provision block.");
         $script = $info['config']['script'] ?? null;
 
         if (! $script) {
-            throw new RuntimeException("Plugin \"{$slug}\": blok provision tanpa field \"script\".");
+            throw new RuntimeException("Plugin \"{$slug}\": provision block without a \"script\" field.");
         }
 
         $this->runScript($slug, $info['backendDir'], $script);
     }
 
-    /** Jalankan teardown plugin (kalau dideklarasikan). Return false kalau tak ada. */
+    /** Runs the plugin teardown if declared; false when there is none. */
     public function teardown(string $slug, ?array $info = null): bool
     {
         $info ??= $this->discover()[$slug] ?? null;
@@ -114,11 +102,11 @@ class PluginProvisioner
         $path = $backendDir.'/'.$script;
 
         if (! is_file($path)) {
-            throw new RuntimeException("Script provision plugin \"{$slug}\" tak ditemukan: {$path}");
+            throw new RuntimeException("Provision script of plugin \"{$slug}\" not found: {$path}");
         }
 
         if (PHP_OS_FAMILY === 'Windows' && ! BinaryFinder::ada('bash')) {
-            throw new RuntimeException("Provision plugin \"{$slug}\" membutuhkan bash yang belum tersedia di PATH Windows. Pasang Git Bash atau sediakan bash di PATH.");
+            throw new RuntimeException("Provisioning plugin \"{$slug}\" needs bash, which is not on the Windows PATH. Install Git Bash or put bash on PATH.");
         }
 
         $result = Process::path(base_path())
@@ -127,16 +115,16 @@ class PluginProvisioner
                 'APP_DIR' => base_path(),
                 'NONINTERACTIVE' => '1',
             ])
-            ->timeout(1800) // provisioning bisa lama (brew install, build DB)
+            ->timeout(1800)
             ->tty(false)
             ->run(['bash', $path]);
 
         if (! $result->successful()) {
-            throw new RuntimeException("Provision plugin \"{$slug}\" gagal (`{$script}`):\n".trim($result->errorOutput() ?: $result->output()));
+            throw new RuntimeException("Provisioning plugin \"{$slug}\" failed (`{$script}`):\n".trim($result->errorOutput() ?: $result->output()));
         }
     }
 
-    /** PATH lengkap untuk skrip provision (brew/php/node) — pola sama dgn PluginLifecycle. */
+    /** Full PATH for provision scripts (brew/php/node). */
     private function buildPath(): string
     {
         $home = $_SERVER['HOME'] ?? getenv('HOME') ?: '';

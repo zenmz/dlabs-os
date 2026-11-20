@@ -51,7 +51,7 @@ class UpdateApplyCommandTest extends TestCase
         $jejak = $this->rekamPemanggilan();
 
         $this->artisan('update:apply --terjadwal')
-            ->expectsOutputToContain('Pembaruan otomatis dimatikan')
+            ->expectsOutputToContain('Automatic updates are disabled')
             ->assertSuccessful();
 
         $this->assertSame(0, $jejak->applyDipanggil);

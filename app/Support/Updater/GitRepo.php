@@ -4,20 +4,12 @@ namespace App\Support\Updater;
 
 use Illuminate\Support\Facades\Process;
 
-/**
- * Satu tempat yang tahu cara bertanya kepada git tentang sebuah clone. Tipis dengan
- * sengaja: yang bernilai di sini bukan abstraksinya, melainkan bahwa seluruh perintah
- * git yang dipakai pembaruan terkumpul di satu berkas dan bisa dibaca sekaligus.
- */
+/** The one place that asks git about a clone, so every git command used by updates reads in one file. */
 class GitRepo
 {
     public function __construct(public readonly string $path) {}
 
-    /**
-     * Sekali ulang sebelum menyerah: menjalankan banyak fetch berbarengan membuat sebagian
-     * koneksi SSH ditolak server, dan yang tertolak muncul di layar sebagai repo yang
-     * "tak bisa dihubungi" — tak terbedakan dari remote yang memang mati.
-     */
+    /** Retry once: many parallel fetches make the server refuse some SSH connections, which looks like a dead remote. */
     public function fetch(int $timeout = 120): bool
     {
         foreach ([0, 1] as $percobaan) {
@@ -38,7 +30,7 @@ class GitRepo
         return $this->output(['git', 'rev-parse', 'HEAD']);
     }
 
-    /** Cabang yang sedang dipegang, atau null saat HEAD terlepas dari cabang mana pun. */
+    /** Current branch, or null when HEAD is detached. */
     public function branch(): ?string
     {
         $branch = $this->output(['git', 'symbolic-ref', '--quiet', '--short', 'HEAD']);
@@ -46,13 +38,13 @@ class GitRepo
         return $branch !== null && $branch !== '' ? $branch : null;
     }
 
-    /** Commit cabang pelacak jauh, atau null kalau cabang ini memang tak melacak apa pun. */
+    /** Upstream tracking-branch commit, or null when the branch tracks nothing. */
     public function upstream(): ?string
     {
         return $this->output(['git', 'rev-parse', '@{u}']);
     }
 
-    /** Berapa commit tertinggal dari upstream. */
+    /** Commits behind upstream. */
     public function behind(): int
     {
         $count = $this->output(['git', 'rev-list', '--count', 'HEAD..@{u}']);
@@ -60,10 +52,7 @@ class GitRepo
         return $count !== null ? (int) $count : 0;
     }
 
-    /**
-     * Apakah HEAD leluhur upstream — satu-satunya keadaan yang boleh ditarik otomatis.
-     * Riwayat yang menyimpang menuntut keputusan orang, bukan merge yang dijalankan cron.
-     */
+    /** Whether HEAD is an ancestor of upstream: the only state safe to pull automatically; diverged history needs a human. */
     public function fastForwardable(): bool
     {
         return Process::path($this->path)
@@ -76,7 +65,7 @@ class GitRepo
         return Process::path($this->path)->timeout(120)->run(['git', 'merge', '--ff-only', '@{u}'])->successful();
     }
 
-    /** @return string[] baris `abbrev-hash subjek` untuk commit yang belum ada di sini. */
+    /** @return string[] `abbrev-hash subject` lines for commits not yet here. */
     public function incoming(int $limit = 10): array
     {
         $log = $this->output(['git', 'log', '--oneline', '--max-count='.$limit, 'HEAD..@{u}']);

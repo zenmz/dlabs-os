@@ -4,13 +4,7 @@ namespace App\Support;
 
 use App\Models\Setting;
 
-/**
- * Helper kecil untuk Setting `widget_layout` (posisi grid widget rail/overlay,
- * disimpan server-side). Kunci setting-nya sama dengan yang dipakai
- * WidgetLayoutController & MCP tool widget.* — dipusatkan di sini supaya
- * lifecycle widget (uninstall) bisa memangkas entry mati tanpa menduplikasi
- * logika. Value adalah map keyed "slug:id" -> {col, row}.
- */
+/** Helpers for the `widget_layout` setting: a "slug:id" -> {col, row} map of rail/overlay grid positions. */
 class WidgetLayout
 {
     public const SETTING_KEY = 'widget_layout';
@@ -26,12 +20,7 @@ class WidgetLayout
         'panel' => ['col' => 7, 'row' => 7],
     ];
 
-    /**
-     * Geometri LENGKAP (col,row,colSpan,rowSpan,kind) tiap surface rail/overlay
-     * widget terpasang — gabungan Setting (override user) + default manifest.
-     * Port PHP dari layoutFor() di resources/js/kernel/desktop/widgetLayoutStore.js
-     * (baris 82-99) — kalau logic default berubah di salah satu sisi, sinkronkan manual.
-     */
+    /** Full geometry per installed rail/overlay surface (user override + manifest default); PHP port of layoutFor() in resources/js/kernel/desktop/widgetLayoutStore.js. */
     public static function resolveAll(): array
     {
         $saved = Setting::where('key', self::SETTING_KEY)->value('value') ?? [];
@@ -45,7 +34,7 @@ class WidgetLayout
 
             foreach ($manifest['surfaces'] ?? [] as $surface) {
                 if (! in_array($surface['kind'] ?? null, ['rail', 'overlay'], true)) {
-                    continue; // 'window' bukan bagian grid widget
+                    continue;
                 }
 
                 $key = "{$manifest['slug']}:{$surface['id']}";
@@ -66,9 +55,7 @@ class WidgetLayout
                     [$col, $row] = [$pos['col'], $pos['row']];
                 }
 
-                // Surface rail/overlay tak wajib deklarasi 'title' di manifest (beda dari
-                // surface kind 'window' yang wajib) — fallback ke id yang dirapikan supaya
-                // konsumen (mis. DesktopAsciiRenderer) tak menampilkan key mentah "slug:id".
+                // Rail/overlay surfaces may omit "title"; fall back to a tidied id instead of the raw "slug:id"
                 $title = $surface['title'] ?? ucwords(str_replace(['-', '_'], ' ', (string) $surface['id']));
 
                 $result[$key] = compact('col', 'row', 'colSpan', 'rowSpan', 'title') + ['kind' => $surface['kind']];
@@ -78,10 +65,7 @@ class WidgetLayout
         return $result;
     }
 
-    /**
-     * Buang semua entry milik satu slug (mis. saat widget di-uninstall) supaya
-     * tak jadi entry yatim di DB. Return true kalau ada yang benar-benar dihapus.
-     */
+    /** Drops every entry of a slug; true when something was removed. */
     public static function remove(string $slug): bool
     {
         $setting = Setting::where('key', self::SETTING_KEY)->first();
@@ -93,8 +77,7 @@ class WidgetLayout
         $prefix = "{$slug}:";
         $before = $setting->value;
 
-        // Simpan lewat model instance (bukan query-builder update) supaya cast
-        // array→JSON ikut jalan — sama seperti updateOrCreate di controller/tool.
+        // Via the model instance so the array→JSON cast runs
         $setting->value = collect($setting->value)
             ->reject(fn ($pos, $key) => str_starts_with((string) $key, $prefix))
             ->all();

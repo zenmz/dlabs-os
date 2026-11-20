@@ -21,9 +21,7 @@ class DockOrderController extends Controller
 
     public function update(Request $request): JsonResponse
     {
-        // Keduanya `sometimes`: reorder mengirim `order` saja, cabut/pasang mengirim
-        // `hidden` saja. Yang tak dikirim TIDAK ditulis — kalau tidak, satu jalur
-        // akan mengosongkan nilai milik jalur lain.
+        // Both `sometimes`: unsent keys must not be written, or one path would clear the other's value.
         $validated = $request->validate([
             'order' => ['sometimes', 'array'],
             'order.*' => ['string', 'distinct'],

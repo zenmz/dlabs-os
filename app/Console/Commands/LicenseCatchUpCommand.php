@@ -16,27 +16,15 @@ use App\Licensing\Store\WireCodec;
 use App\Services\P2pService;
 use Illuminate\Console\Command;
 
-/**
- * Catch-up inventory/hash (70-next-steps.md Fase 2) — bukan jalur ingest
- * terpisah, cuma pemicu KEDUA ke pipeline yang SAMA dgn LicenseFeedIngestListener
- * (dedupe by-hash sudah ditangani ingest() masing-masing pipeline, jadi aman
- * dipanggil berulang/tumpang tindih dgn SSE live).
- *
- * `P2pService::feedSubscribe()` WAJIB dipanggil di sini: append doang tak
- * auto-subscribe (lihat docblock `ResolvesFeedBootstrapMembers`/
- * `P2pService::feedSubscribe()`), jadi tanpa subscribe topic LicenseChain
- * eksplisit, gossip/sync lintas host tak pernah jalan. Subscribe dgn `members`
- * bootstrap (kontak dikenal atau `--peer` eksplisit) dulu, baru tarik inventory —
- * pola yang sama dipakai `catalog:catch-up`.
- */
+/** Second trigger into the same ingest pipelines as LicenseFeedIngestListener; ingest() dedupes by hash. */
 class LicenseCatchUpCommand extends Command
 {
     use ResolvesFeedBootstrapMembers;
 
     protected $signature = 'license:catch-up
-        {--peer=* : endpoint_id peer bootstrap eksplisit (boleh diulang) — default: semua kontak dikenal}';
+        {--peer=* : explicit bootstrap peer endpoint_id (repeatable) — default: all known contacts}';
 
-    protected $description = 'Tarik event LicenseChain forest yang belum ada di store lokal via inventory kernel feed()';
+    protected $description = 'Pull LicenseChain forest events missing from the local store via the kernel feed() inventory';
 
     public function handle(
         P2pService $p2p,
@@ -45,6 +33,7 @@ class LicenseCatchUpCommand extends Command
         LicenseStore $store,
         EntitlementRefresher $refresher,
     ): int {
+        // Append alone does not subscribe; without it cross-host gossip never runs.
         $feedId = LicenseTopic::feedId(DomainSeparation::NETWORK_ID);
         $members = $this->resolveFeedBootstrapMembers($p2p, $this->option('peer'));
         $p2p->feedSubscribe($feedId, $members);
@@ -80,7 +69,7 @@ class LicenseCatchUpCommand extends Command
         $refresher->refresh(IngestResult::validHashes([...$results, ...$released]), time());
 
         $this->info(sprintf(
-            'Catch-up selesai: %d valid, %d quarantined, %d duplicate, %d invalid (dari %d inventory).',
+            'Catch-up done: %d valid, %d quarantined, %d duplicate, %d invalid (from %d inventory).',
             $counts['valid'], $counts['quarantined'], $counts['duplicate'], $counts['invalid'], count($inventory),
         ));
 

@@ -4,11 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Kontak P2P pindah dari SQLite ke store CRDT daemon (contacts.automerge) — lihat
- * daemons/p2p/src/crdt.rs. Tabel p2p_contacts tak dipakai lagi (P2pController proxy
- * ke daemon via P2pService). down() bikin ulang tabel agar tetap reversible.
- */
+// Contacts moved to the daemon CRDT store (daemons/p2p/src/crdt.rs); down() recreates the table to stay reversible.
 return new class extends Migration
 {
     public function up(): void

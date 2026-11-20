@@ -97,7 +97,7 @@ class PruneNonCorePackagesCommandTest extends TestCase
         $this->paket('plugins', 'DMarket', '{"slug":"dmarket","protected":true}');
 
         $this->artisan('package:prune-noncore')
-            ->expectsOutputToContain('sudah core')
+            ->expectsOutputToContain('already core')
             ->assertSuccessful();
 
         $this->assertTrue($this->ada('plugins', 'DMarket'));

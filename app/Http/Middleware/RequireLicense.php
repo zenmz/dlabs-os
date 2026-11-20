@@ -7,13 +7,7 @@ use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-/**
- * Gerbang route premium berdasar entitlement lokal (`LicenseService`).
- * Fail-closed: apa pun status selain `active` (absent/expired/revoked/
- * quarantined) ditolak 403. Dipakai `->middleware('license:{product_id}')`
- * di route file plugin masing-masing — BELUM dipasang di route produksi
- * mana pun (menunggu katalog produk berbayar nyata, Fase 6/7).
- */
+/** Fail-closed license gate: any status other than `active` gets 403. Used as `license:{product_id}`. */
 class RequireLicense
 {
     public function __construct(private readonly LicenseService $license) {}

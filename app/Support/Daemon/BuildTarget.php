@@ -2,14 +2,7 @@
 
 namespace App\Support\Daemon;
 
-/**
- * Sasaran perakitan satu daemon: OS + arsitektur yang binary-nya dituju.
- *
- * Ia memisahkan dua hal yang sebelumnya selalu sama dan karena itu tak pernah perlu
- * dibedakan: OS yang MENJALANKAN perintah build, dan OS yang binary-nya DITUJU. Sejak
- * artefak rilis dirakit lintas-arch (ADR-049), keduanya bisa berbeda — dan yang memilih
- * sintaks perintah tetap host, sementara yang memilih token & env adalah sasaran ini.
- */
+/** Build target of one daemon: the OS + arch the binary is aimed at, which can differ from the host running the build. */
 class BuildTarget
 {
     private function __construct(
@@ -33,13 +26,13 @@ class BuildTarget
         );
     }
 
-    /** @throws \InvalidArgumentException untuk sasaran yang tak dikenal */
+    /** @throws \InvalidArgumentException for an unknown target */
     public static function dari(string $spesifikasi): self
     {
         [$os, $arch] = array_pad(explode('-', strtolower(trim($spesifikasi)), 2), 2, '');
 
         if (! in_array($os, ['linux', 'darwin', 'windows'], true) || ! in_array($arch, ['amd64', 'arm64'], true)) {
-            throw new \InvalidArgumentException("Sasaran tak dikenal: {$spesifikasi} (bentuknya {linux|darwin|windows}-{amd64|arm64})");
+            throw new \InvalidArgumentException("Unknown target: {$spesifikasi} (expected {linux|darwin|windows}-{amd64|arm64})");
         }
 
         return new self($os, $arch);
@@ -55,26 +48,19 @@ class BuildTarget
         return $this->os.'-'.$this->arch;
     }
 
-    /** Akhiran berkas executable di sasaran ini — token `{EXE}`. */
+    /** Executable suffix for the `{EXE}` token. */
     public function exe(): string
     {
         return $this->os === 'windows' ? '.exe' : '';
     }
 
-    /**
-     * Folder keluaran cargo — token `{CARGO_OUT}`.
-     *
-     * Cargo menaruh hasil di `target/release` saat membangun untuk dirinya sendiri, tapi di
-     * `target/{triple}/release` begitu `--target` dipakai. Perintah salin di manifest tak
-     * bisa menebak yang mana, dan menebak salah berarti langkah build "berhasil" lalu
-     * artefaknya tak ada di tempat yang dicari `ready`.
-     */
+    /** Cargo output dir for `{CARGO_OUT}`: `target/release` natively, `target/{triple}/release` under --target. */
     public function cargoOut(?self $host = null): string
     {
         return $this->sama($host ?? self::host()) ? 'target/release' : 'target/'.$this->rustTriple().'/release';
     }
 
-    /** Triple Rust. GNU (bukan MSVC) untuk Windows: hanya itu yang bisa dirakit tanpa toolchain Microsoft. */
+    /** Rust triple; GNU (not MSVC) on Windows because only that builds without the Microsoft toolchain. */
     public function rustTriple(): string
     {
         return match ("{$this->os}-{$this->arch}") {
@@ -83,11 +69,11 @@ class BuildTarget
             'darwin-amd64' => 'x86_64-apple-darwin',
             'darwin-arm64' => 'aarch64-apple-darwin',
             'windows-amd64' => 'x86_64-pc-windows-gnu',
-            default => throw new \RuntimeException("Tak ada triple Rust untuk {$this}"),
+            default => throw new \RuntimeException("No Rust triple for {$this}"),
         };
     }
 
-    /** Nama linker cross gcc. Null = sasaran ini dibangun native, tak perlu linker terpisah. */
+    /** Cross gcc linker name; null when the target builds natively. */
     public function linkerCross(?self $host = null): ?string
     {
         if ($this->sama($host ?? self::host())) {
@@ -103,10 +89,7 @@ class BuildTarget
     }
 
     /**
-     * Env yang disuntikkan ke langkah build.
-     *
-     * Go membaca GOOS/GOARCH sendiri, jadi perintah `go build` di manifest cross-compile
-     * TANPA satu huruf pun berubah. Cargo membaca CARGO_BUILD_TARGET dengan cara yang sama.
+     * Env injected into build steps: Go reads GOOS/GOARCH and Cargo reads CARGO_BUILD_TARGET itself.
      *
      * @return array<string, string>
      */

@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Events\P2pInboundEvent;
 use App\Models\WorkspaceTask;
-use App\Models\WorkspaceWorkflow;
 use App\Services\P2pAgentService;
 use App\Services\P2pService;
 use App\Services\P2pTaskHandoverService;
@@ -18,6 +17,7 @@ class P2pWorkflowHandoverTest extends TestCase
     use RefreshDatabase;
 
     private string $selfEndpoint;
+
     private string $peerEndpoint;
 
     protected function setUp(): void
@@ -56,7 +56,7 @@ class P2pWorkflowHandoverTest extends TestCase
         $this->app->instance(P2pService::class, $mockP2p);
         $this->app->instance(P2pAgentService::class, $mockAgent);
 
-        $stateMachine = new WorkflowStateMachine();
+        $stateMachine = new WorkflowStateMachine;
         $workflow = $stateMachine->createWorkflow('Proyek Multi-Agent');
 
         $handoverService = new P2pTaskHandoverService($mockP2p, $mockAgent);
@@ -116,7 +116,7 @@ class P2pWorkflowHandoverTest extends TestCase
 
     public function test_notifikasi_step_completed_memajukan_alur_kerja_koordinator(): void
     {
-        $stateMachine = new WorkflowStateMachine();
+        $stateMachine = new WorkflowStateMachine;
         $workflow = $stateMachine->createWorkflow('Workflow Estafet');
         $handoverId = 'handover-estafet-001';
 

@@ -56,7 +56,7 @@ class DaemonBuildCommandTest extends TestCase
         );
 
         $this->artisan('daemon:build')
-            ->expectsOutputToContain('dilewati')
+            ->expectsOutputToContain('skipped')
             ->assertSuccessful();
     }
 

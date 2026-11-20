@@ -11,12 +11,9 @@ class DesktopController extends Controller
 {
     public function index(LockService $lock, GateReadiness $gate)
     {
-        // Catat observasi kesiapan gerbang harian saat shell dimuat (idempoten 1x/hari).
         $gate->snapshotToday();
 
-        // Boot state di-inject inline ke shell (window.__DLABS_BOOT__) supaya
-        // gerbang render lock/wizard tahu kondisi SEBELUM Svelte fetch apa pun —
-        // menghindari flash desktop di belakang lock / kedip wizard.
+        // Boot state is injected inline so the lock/wizard gate renders before any Svelte fetch (no desktop flash).
         return view('workspace.index', [
             'boot' => [
                 'onboarded' => Setting::where('key', 'onboarding_completed')->value('value') === true,
@@ -30,19 +27,7 @@ class DesktopController extends Controller
         ]);
     }
 
-    /**
-     * Konfigurasi broadcast untuk browser, dikirim saat RUNTIME — bukan lewat
-     * `import.meta.env.VITE_REVERB_*`, yang dipanggang ke bundle saat `npm run build`.
-     *
-     * Bedanya menentukan di instalasi hasil `core:bundle`: asetnya dibangun di mesin
-     * perakit, sementara kredensial Reverb digenerate di mesin pemakai saat pasang. Nilai
-     * yang dipanggang tak akan pernah cocok dengan yang dipakai server, dan gejalanya bukan
-     * galat melainkan sinkronisasi antar-tab yang diam-diam tak pernah nyambung.
-     *
-     * Hanya APP_KEY yang dikirim — ia memang publik. Secret tak pernah menyeberang.
-     * `null` = broadcasting tak dikonfigurasi; `echo.js` sudah menangani itu dengan tidak
-     * menginstansiasi Echo sama sekali.
-     */
+    /** Broadcast config sent at runtime, not baked into the bundle: core:bundle installs generate Reverb credentials on the user's machine. Only the public APP_KEY is sent; `null` = not configured. */
     private function reverb(): ?array
     {
         $key = (string) config('broadcasting.connections.reverb.key', '');
@@ -51,13 +36,13 @@ class DesktopController extends Controller
             return null;
         }
 
-        $opsi = (array) config('broadcasting.connections.reverb.options', []);
+        $options = (array) config('broadcasting.connections.reverb.options', []);
 
         return [
             'key' => $key,
-            'host' => $opsi['host'] ?? '127.0.0.1',
-            'port' => (int) ($opsi['port'] ?? 8080),
-            'scheme' => $opsi['scheme'] ?? 'http',
+            'host' => $options['host'] ?? '127.0.0.1',
+            'port' => (int) ($options['port'] ?? 8080),
+            'scheme' => $options['scheme'] ?? 'http',
         ];
     }
 }

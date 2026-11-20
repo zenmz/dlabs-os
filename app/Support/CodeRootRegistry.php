@@ -3,25 +3,9 @@
 namespace App\Support;
 
 /**
- * Registry direktori yang boleh dijelajahi perkakas kode, lintas paket.
- *
- * Ada karena "repo mana yang sah dibuka" tak lagi hanya dijawab tabel `projects`:
- * sebuah project DProject yang diterima dari node lain punya repo hasil clone yang
- * TIDAK terdaftar di sana (`projects.domain` unique — itu model rasa DWebEnv, dan
- * menciptakan baris domain palsu cuma untuk mendaftarkan repo adalah penyalahgunaan
- * skema). DCode membaca registry ini di samping sumbernya sendiri.
- *
- * Arah dependensinya yang jadi intinya: inti tak boleh `use App\Plugins\*`
- * (ADR-003), dan DCode tak boleh `use App\Plugins\DProject\*` — paket harus bisa
- * dicopot sendiri-sendiri. Registry di inti membuat keduanya tak saling kenal.
- * Pola sejajar {@see PinnedBlobRegistry} dan {@see McpToolRegistry}.
- *
- * Sumber mengembalikan PATH absolut. Yang memvalidasi keberadaan, me-`realpath`,
- * dan menutup path-traversal tetap pembacanya (`PathGuard`) — sumber tak perlu tahu
- * aturan penjagaannya, dan mendaftarkan path yang sudah lenyap bukan galat.
- *
- * Singleton (di-bind di AppServiceProvider). Di Octane, provider paket boot sekali
- * per worker → registry terisi sekali & bertahan selama worker hidup.
+ * Cross-package registry of directories the code tools may browse.
+ * Keeps the core free of plugin imports and packages unaware of each other; sources return absolute paths and the reader (PathGuard) validates them.
+ * A singleton: package providers boot once per Octane worker, so it fills once.
  */
 class CodeRootRegistry
 {
@@ -41,9 +25,7 @@ class CodeRootRegistry
     }
 
     /**
-     * Path dari seluruh sumber, tanpa duplikat. Sumber yang melempar DILEWATI:
-     * satu paket yang tabelnya belum ter-migrasi tak boleh membuat file explorer
-     * kehilangan seluruh root-nya.
+     * Paths from all sources, deduplicated; a throwing source is skipped so one unmigrated package cannot hide every root.
      *
      * @return array<int, string>
      */

@@ -14,7 +14,7 @@ return new class extends Migration
             $table->string('uuid', 64)->nullable()->unique()->after('id');
         });
 
-        // Isi uuid untuk seluruh task yang sudah ada di database
+        // Backfill uuid for existing tasks
         foreach (WorkspaceTask::whereNull('uuid')->cursor() as $task) {
             $task->uuid = (string) Str::uuid();
             $task->saveQuietly();

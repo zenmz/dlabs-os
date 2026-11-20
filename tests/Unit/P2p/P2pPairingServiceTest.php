@@ -9,12 +9,12 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
 use ReflectionProperty;
-use RuntimeException;
 use Tests\TestCase;
 
 class P2pPairingServiceTest extends TestCase
 {
     private P2pService $p2pService;
+
     private P2pPairingService $pairingService;
 
     protected function setUp(): void

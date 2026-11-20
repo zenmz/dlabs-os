@@ -4,11 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Penanda "pesanan ini sudah kusaksikan". Dipakai `market:order:show` untuk
- * mengingatkan pesanan yang sudah berujung tapi belum diberi kesaksian — tanpa
- * pengingat, reputasi hanya akan terisi dari orang yang kebetulan ingat.
- */
+/** Marks an order as witnessed; `market:order:show` uses it to remind about finished orders still without a testimony. */
 return new class extends Migration
 {
     public function up(): void

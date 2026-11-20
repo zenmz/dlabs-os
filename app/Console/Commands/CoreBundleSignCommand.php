@@ -11,35 +11,27 @@ use Illuminate\Console\Command;
 use RuntimeException;
 use Throwable;
 
-/**
- * Tandatangani artefak rilis core dengan key release-signer.
- *
- * PERINTAH TERSENDIRI, BUKAN LANGKAH `core:bundle` — dan itu keputusan, bukan kemalasan.
- * Membuka key menuntut passphrase di depan orang; menyelipkannya ke perakitan berarti CI
- * harus memegang key penandatangan rilis, yaitu memindahkan seluruh nilai key itu ke
- * mesin yang paling mudah dikuasai orang lain. CI merakit tanpa tanda tangan; yang
- * menandatangani manusia, sesudahnya, di mesin yang memegang vault-nya.
- */
+/** Separate from core:bundle on purpose: signing needs a human-held passphrase, so CI never holds the key. */
 class CoreBundleSignCommand extends Command
 {
     use UnlocksKey;
 
-    /** Product id artefak core di `product_scope` cert release-signer. */
+    /** Core artifact product id in the release-signer cert `product_scope`. */
     public const string PRODUCT_ID = 'dlabsos-core';
 
     protected $signature = 'core:bundle-sign
-        {artefak : Path artefak (.tar.gz atau .zip) yang akan ditandatangani}
-        {--cert-id= : cert_id release-signer pemegang key}
-        {--role= : Path envelope key kalau ia tak berada di lokasi baku}';
+        {artefak : Artifact path (.tar.gz or .zip) to sign}
+        {--cert-id= : release-signer cert_id holding the key}
+        {--role= : Key envelope path if it is not at the standard location}';
 
-    protected $description = 'Tandatangani artefak rilis core dengan key release-signer';
+    protected $description = 'Sign a core release artifact with the release-signer key';
 
     public function handle(CertResolver $certs): int
     {
         $certId = (string) $this->option('cert-id');
 
         if ($certId === '') {
-            $this->error('--cert-id wajib: tanda tangan harus bisa ditelusuri ke cert release-signer tertentu.');
+            $this->error('--cert-id is required: the signature must be traceable to a specific release-signer cert.');
 
             return self::FAILURE;
         }
@@ -56,13 +48,13 @@ class CoreBundleSignCommand extends Command
         $cert = $certs->resolveReleaseSigner($certId);
 
         if ($cert === null) {
-            $this->error("Cert release-signer {$certId} tak ada di store mesin ini.");
+            $this->error("Release-signer cert {$certId} is not in this machine's store.");
 
             return self::FAILURE;
         }
 
         if (! $cert->allowsProduct(self::PRODUCT_ID)) {
-            $this->error("Cert {$certId} tak mencakup produk ".self::PRODUCT_ID.'.');
+            $this->error("Cert {$certId} does not cover product ".self::PRODUCT_ID.'.');
 
             return self::FAILURE;
         }
@@ -70,7 +62,7 @@ class CoreBundleSignCommand extends Command
         $now = time();
 
         if (! $cert->isValidAt($now)) {
-            $this->error("Cert {$certId} di luar masa berlakunya.");
+            $this->error("Cert {$certId} is outside its validity period.");
 
             return self::FAILURE;
         }
@@ -83,11 +75,9 @@ class CoreBundleSignCommand extends Command
             return self::FAILURE;
         }
 
-        // Key yang dibuka HARUS milik cert yang disebut. Tanpa baris ini sebuah tanda tangan
-        // sah bisa terbit menunjuk cert yang tak pernah memegang key-nya, dan verifikasi di
-        // tempat lain menolaknya tanpa petunjuk apa yang salah di sini.
+        // Otherwise a valid signature could name a cert that never held the key.
         if ($key->publicKeyHex !== $cert->holderPubkey) {
-            $this->error("Key yang dibuka bukan milik cert {$certId}.");
+            $this->error("The unlocked key does not belong to cert {$certId}.");
 
             return self::FAILURE;
         }
@@ -121,7 +111,7 @@ class CoreBundleSignCommand extends Command
             json_encode($rilis->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n",
         );
 
-        $this->info('Ditandatangani: '.$artefak->pathTandaTangan());
+        $this->info('Signed: '.$artefak->pathTandaTangan());
         $this->line('  release_id: '.$rilis->releaseId);
         $this->line('  sha256    : '.$hash);
 

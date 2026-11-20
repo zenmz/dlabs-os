@@ -12,7 +12,7 @@ class ScriptSyntaxValidatorTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->validator = new ScriptSyntaxValidator();
+        $this->validator = new ScriptSyntaxValidator;
     }
 
     public function test_powershell_valid_lolos(): void
@@ -46,7 +46,7 @@ if ($true) {
 POWERSHELL;
 
         $errors = $this->validator->validatePowerShell($broken);
-        $this->assertTrue(collect($errors)->contains(fn ($e) => str_contains($e, 'Kurung kurawal tidak seimbang')));
+        $this->assertTrue(collect($errors)->contains(fn ($e) => str_contains($e, 'Unbalanced braces')));
     }
 
     public function test_powershell_mendeteksi_elemen_wajib_hilang(): void
@@ -79,7 +79,7 @@ BASH;
 
         $noSafeMode = "#!/bin/sh\necho 'hello'";
         $errors = $this->validator->validatePosixShell($noSafeMode);
-        $this->assertTrue(collect($errors)->contains(fn ($e) => str_contains($e, 'mode aman')));
+        $this->assertTrue(collect($errors)->contains(fn ($e) => str_contains($e, 'safe mode')));
     }
 
     public function test_cmd_shim_validasi(): void

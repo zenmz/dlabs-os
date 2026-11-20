@@ -10,8 +10,7 @@ return new class extends Migration
 
     public function up(): void
     {
-        // Sisa config AI per-project dari admin lama yang sudah dibuang; pembacanya
-        // (AiConfigService::resolveForProject) tak pernah dipanggil siapa pun.
+        // Leftover per-project AI config from the removed admin; its reader was never called.
         Schema::table('projects', function (Blueprint $table) {
             $table->dropColumn(array_values(array_filter(
                 self::KOLOM,

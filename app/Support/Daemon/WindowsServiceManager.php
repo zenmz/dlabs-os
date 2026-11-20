@@ -6,17 +6,8 @@ use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
- * Service-manager Windows — via **Task Scheduler** (`schtasks`), bukan
- * Windows Service (SCM). Windows Service klasik butuh instalasi admin dan
- * jalan sebagai SYSTEM; task terjadwal "at logon" ber-`/RL LIMITED` adalah
- * padanan paling dekat LaunchAgent macOS (per-user, tanpa elevasi), sejalan
- * ADR-001.
- *
- * Task Scheduler tak punya field environment-variable per-task di skema
- * XML-nya, jadi tiap daemon didaftarkan lewat wrapper `.cmd` (di
- * storage/daemons/_win-tasks/{slug}.cmd) yang mengatur cwd + env lalu
- * mengeksekusi program-nya — wrapper itulah descriptor yang dibandingkan
- * untuk mendeteksi perubahan.
+ * Windows service manager via Task Scheduler (per-user ONLOGON task, no elevation).
+ * Tasks have no env field, so each runs a .cmd wrapper that sets cwd and env; the wrapper is the compared descriptor.
  */
 class WindowsServiceManager implements ServiceManager
 {
@@ -96,8 +87,6 @@ class WindowsServiceManager implements ServiceManager
         return $slugs;
     }
 
-    // --- internal ---------------------------------------------------------
-
     private function taskName(string $slug): string
     {
         return self::TASK_PREFIX.$slug;
@@ -124,7 +113,7 @@ class WindowsServiceManager implements ServiceManager
         $result = Process::run(array_merge(['schtasks'], $args));
 
         if (! $allowFail && ! $result->successful()) {
-            throw new RuntimeException('schtasks '.implode(' ', $args).' gagal: '.trim($result->errorOutput() ?: $result->output()));
+            throw new RuntimeException('schtasks '.implode(' ', $args).' failed: '.trim($result->errorOutput() ?: $result->output()));
         }
 
         return $result;

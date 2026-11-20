@@ -4,7 +4,6 @@ namespace Tests\Feature\System;
 
 use App\Mcp\Tools\SystemHealthCheckTool;
 use App\Mcp\Tools\SystemRestartDaemonTool;
-use App\Services\System\DaemonHealthService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Laravel\Mcp\Request;

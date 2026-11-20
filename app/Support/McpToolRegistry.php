@@ -4,15 +4,7 @@ namespace App\Support;
 
 use Laravel\Mcp\Server\Tool;
 
-/**
- * Registry tool MCP lintas plugin/widget. Core (DlabsServer) meng-agregasi tool dari sini
- * tanpa hard-dependency ke plugin mana pun — tiap plugin/widget mendaftarkan kelas tool-nya
- * di `boot()` service provider masing-masing via `register()`. Pola sejajar dengan loop
- * provider di AppServiceProvider (core tak tahu plugin konkret).
- *
- * Singleton (di-bind di AppServiceProvider). Di Octane, provider plugin boot sekali per
- * worker → registry terisi sekali & bertahan selama worker hidup.
- */
+/** Cross-plugin MCP tool registry; each plugin/widget registers its tool classes in its provider boot(). A singleton: fills once per Octane worker. */
 class McpToolRegistry
 {
     /** @var array<class-string<Tool>, class-string<Tool>> */

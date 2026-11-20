@@ -4,12 +4,7 @@ namespace App\Support;
 
 use App\Models\Setting;
 
-/**
- * Toggle global & per-tool untuk server MCP (dsystem.mcp.*). Query DB fresh tiap
- * panggil (tanpa cache in-memory) — pola sejajar RootPolicyStore/AiConfigService —
- * jadi perubahan langsung berlaku tanpa octane:reload (DlabsServer::boot() jalan
- * ulang tiap request MCP).
- */
+/** Global and per-tool toggles for the MCP server; queried fresh each call so changes apply without octane:reload. */
 class McpToggleStore
 {
     private const SETTING_KEY = 'mcp_tool_toggles';

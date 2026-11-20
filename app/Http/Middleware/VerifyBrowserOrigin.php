@@ -25,7 +25,7 @@ class VerifyBrowserOrigin
                 : $this->reject('http.cross_site_rejected');
         }
 
-        // Browser tak mengirim Sec-Fetch-* ke origin HTTP non-trustworthy (mis. http://server.test), jadi Origin jadi saksi berikutnya.
+        // Browsers omit Sec-Fetch-* for non-trustworthy HTTP origins (e.g. http://server.test), so Origin is the next witness.
         $origin = $request->headers->get('Origin');
         $mutating = $this->isMutating($request);
 
@@ -54,7 +54,7 @@ class VerifyBrowserOrigin
             || ! in_array(strtoupper($request->getMethod()), self::SAFE_METHODS, true);
     }
 
-    // Jalur klien tanpa Origin/Sec-Fetch-Site (curl, skrip lokal); browser lintas situs sudah disaring Origin di atas, jadi ini bukan pemaksa preflight.
+    // Clients without Origin/Sec-Fetch-Site (curl, local scripts); cross-site browsers are already filtered by Origin above.
     private function hasPreflightOnlyMarker(Request $request): bool
     {
         if ($request->headers->has('X-Requested-With') || $request->headers->has('X-DLabsOS-Request')) {

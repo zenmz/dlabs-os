@@ -11,13 +11,13 @@ class ThemeUninstallCommand extends Command
 {
     protected $signature = 'theme:uninstall {slug} {--force}';
 
-    protected $description = 'Copot tema dari resources/themes (hapus folder)';
+    protected $description = 'Uninstall a theme from resources/themes (deletes the folder)';
 
     public function handle(): int
     {
         $slug = $this->argument('slug');
 
-        if (! $this->option('force') && ! $this->confirm("Copot tema '{$slug}'?")) {
+        if (! $this->option('force') && ! $this->confirm("Uninstall theme '{$slug}'?")) {
             return self::SUCCESS;
         }
 
@@ -29,14 +29,13 @@ class ThemeUninstallCommand extends Command
             return self::FAILURE;
         }
 
-        // Kalau tema yang dicopot sedang aktif, balikkan skin ke default supaya
-        // tak menunjuk <link> yatim (404).
+        // Reset to default so the active skin does not point at an orphan <link> (404).
         if (Setting::where('key', 'desktop_skin')->value('value') === $slug) {
             Setting::updateOrCreate(['key' => 'desktop_skin'], ['value' => 'default']);
-            $this->line('Skin aktif dikembalikan ke default.');
+            $this->line('Active skin reset to default.');
         }
 
-        $this->info("Tema '{$slug}' dicopot.");
+        $this->info("Theme '{$slug}' uninstalled.");
 
         return self::SUCCESS;
     }

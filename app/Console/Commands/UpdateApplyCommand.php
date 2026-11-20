@@ -6,26 +6,22 @@ use App\Support\Updater\UpdatePolicy;
 use App\Support\Updater\Updater;
 use Illuminate\Console\Command;
 
-/**
- * Tarik commit baru lalu bangun ulang. Dijalankan drunner sebagai unit `oneshot`
- * (`daemons/drunner/units.d/core-self-update.json`), dan boleh dipanggil tangan.
- */
+/** Pull new commits and rebuild; run by drunner as a `oneshot` unit and callable by hand. */
 class UpdateApplyCommand extends Command
 {
     protected $signature = 'update:apply
-        {--only= : Batasi ke satu repo (mis. core, plugin:DProject)}
-        {--terjadwal : Dipanggil unit terjadwal — hormati saklar pembaruan otomatis}
-        {--dry-run : Laporkan yang AKAN ditarik, jangan tarik}
-        {--no-rebuild : Tarik saja; jangan jalankan langkah pembangunan ulang}';
+        {--only= : Limit to one repo (e.g. core, plugin:DProject)}
+        {--terjadwal : Called by the scheduled unit — honors the auto-update switch}
+        {--dry-run : Report what WOULD be pulled, do not pull}
+        {--no-rebuild : Pull only; skip the rebuild step}';
 
-    protected $description = 'Terapkan commit baru dari git ke core & paket, lalu bangun ulang';
+    protected $description = 'Apply new git commits to core and packages, then rebuild';
 
     public function handle(Updater $updater, UpdatePolicy $policy): int
     {
-        // Saklarnya hanya menahan jalur TERJADWAL. Pemanggilan tangan — perintah ini tanpa
-        // flag, atau tombol di layar — memang jalan pintasnya, dan itu disengaja.
+        // The switch only gates the SCHEDULED path; manual calls bypass it on purpose.
         if ($this->option('terjadwal') && ! $policy->autoEnabled()) {
-            $this->info('Pembaruan otomatis dimatikan; tak ada yang ditarik.');
+            $this->info('Automatic updates are disabled; nothing pulled.');
 
             return self::SUCCESS;
         }
@@ -38,33 +34,33 @@ class UpdateApplyCommand extends Command
 
         foreach ($hasil['repos'] as $repo) {
             $this->line(match ($repo['state']) {
-                Updater::STATE_UPDATED => "  <info>{$repo['name']}</info>: ditarik {$repo['behind']} commit",
-                Updater::STATE_BEHIND => "  <comment>{$repo['name']}</comment>: tertinggal {$repo['behind']} commit (dry-run)",
-                Updater::STATE_SKIPPED => "  <comment>{$repo['name']}</comment>: dilewati — {$repo['reason']}",
-                default => "  <info>{$repo['name']}</info>: terbaru",
+                Updater::STATE_UPDATED => "  <info>{$repo['name']}</info>: pulled {$repo['behind']} commits",
+                Updater::STATE_BEHIND => "  <comment>{$repo['name']}</comment>: {$repo['behind']} commits behind (dry-run)",
+                Updater::STATE_SKIPPED => "  <comment>{$repo['name']}</comment>: skipped — {$repo['reason']}",
+                default => "  <info>{$repo['name']}</info>: up to date",
             });
         }
 
         if ($hasil['changed'] === []) {
-            $this->info('Tak ada yang ditarik.');
+            $this->info('Nothing pulled.');
 
             return self::SUCCESS;
         }
 
         if ($hasil['rebuild'] === null) {
-            $this->warn('Kode sudah berubah tapi belum dibangun ulang — jalankan `php artisan update:rebuild`.');
+            $this->warn('Code changed but not rebuilt — run `php artisan update:rebuild`.');
 
             return self::SUCCESS;
         }
 
         if (! $hasil['rebuild']['ok']) {
-            $this->error('Pembangunan ulang gagal:');
+            $this->error('Rebuild failed:');
             $this->line($hasil['rebuild']['output']);
 
             return self::FAILURE;
         }
 
-        $this->info('Ditarik dan dibangun ulang.');
+        $this->info('Pulled and rebuilt.');
 
         return self::SUCCESS;
     }

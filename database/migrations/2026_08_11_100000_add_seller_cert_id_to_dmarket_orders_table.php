@@ -6,21 +6,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Cert penjual pemilik offer yang dipesan — diturunkan LOKAL dari
- * `StoredVendorOffer` saat order masuk, bukan diklaim pengirim lewat kawat.
- *
- * Sebelum ini satu-satunya cara mengetahui "order ini untuk siapa" adalah
- * menggali `request_json->offer_hash` lalu melihat katalog. Akibatnya inbox
- * penjual tak bisa disaring (order reseller muncul di panel admin, dan
- * sebaliknya) dan `LicenseOrderService::approve()` tak bisa memastikan cert
- * penerbit memang pemilik offer.
- *
- * Kolom, bukan lookup katalog murni: mesin yang di-restore tanpa katalog bukan
- * cuma kehilangan tampilan — ia kehilangan kemampuan meng-approve order sah
- * yang sudah dibayar. Idiomnya sama dengan `counterparty_endpoint_id`
- * (2026_08_07_110000): kolom dulu, `request_json` sebagai jalan mundur.
- */
+/** Seller cert owning the ordered offer, derived locally from `StoredVendorOffer` (not claimed by the sender); a column rather than a catalog lookup so restored machines can still approve paid orders, with `request_json` as fallback. */
 return new class extends Migration
 {
     public function up(): void
@@ -30,8 +16,7 @@ return new class extends Migration
             $table->index(['role', 'vertical', 'seller_cert_id'], 'dmarket_orders_inbox_index');
         });
 
-        // Backfill di PHP, bukan SQL JSON-path: sintaksnya berbeda antara SQLite
-        // dan MySQL, dan tabel ini kecil (single-user node).
+        // Backfill in PHP: JSON-path SQL differs between SQLite and MySQL, and the table is small.
         foreach (DB::table('dmarket_orders')->where('role', 'seller')->select('id', 'request_json')->cursor() as $row) {
             $offerHash = json_decode($row->request_json ?? '{}', true)['offer_hash'] ?? null;
             if ($offerHash === null) {

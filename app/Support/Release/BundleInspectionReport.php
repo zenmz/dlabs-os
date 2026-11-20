@@ -5,11 +5,15 @@ namespace App\Support\Release;
 class BundleInspectionReport
 {
     public array $passedChecks = [];
+
     public array $failures = [];
+
     public array $warnings = [];
+
     public array $details = [];
 
     public readonly string $targetOs;
+
     public readonly string $targetArch;
 
     public function __construct(

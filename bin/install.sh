@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# install.sh — Setup script untuk Server Manager Dashboard
-# Platform: macOS (Homebrew) + Linux (Homebrew/Linuxbrew untuk testing Docker)
+# install.sh — setup script for the Server Manager Dashboard
+# Platform: macOS (Homebrew) + Linux (Homebrew/Linuxbrew for Docker testing)
 
 set -euo pipefail
 
-# ─── Colors ───────────────────────────────────────────────────────────────────
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -13,14 +12,12 @@ CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-# ─── Helpers ──────────────────────────────────────────────────────────────────
 info()    { echo -e "${BLUE}  →${NC} $1"; }
 success() { echo -e "${GREEN}  ✓${NC} $1"; }
 warn()    { echo -e "${YELLOW}  ⚠${NC} $1"; }
 error()   { echo -e "${RED}  ✗${NC} $1"; exit 1; }
 step()    { echo -e "\n${BOLD}${CYAN}━━━ $1 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"; }
 
-# ─── Platform Detection ───────────────────────────────────────────────────────
 if [[ "$(uname -s)" == "Darwin" ]]; then
     BREW_PREFIX="/opt/homebrew"
     IS_MACOS=true
@@ -35,8 +32,6 @@ BREW="$BREW_PREFIX/bin/brew"
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CURRENT_USER="$(whoami)"
 
-# ─── PHP Version Map ──────────────────────────────────────────────────────────
-# Format: "version:port:formula"
 PHP_VERSIONS=(
     "8.5:9000:php"
     "8.4:9084:php@8.4"
@@ -47,22 +42,17 @@ PHP_VERSIONS=(
     "7.4:9074:php@7.4"
 )
 
-# ─── Idempotent brew install ──────────────────────────────────────────────────
 brew_install() {
     local formula="$1"
     if "$BREW" list "$formula" &>/dev/null; then
-        info "$formula sudah terinstall, skip."
+        info "$formula already installed, skipping."
     else
-        info "Menginstall $formula..."
+        info "Installing $formula..."
         "$BREW" install "$formula"
-        success "$formula terinstall."
+        success "$formula installed."
     fi
 }
 
-# ─── Patch .env value ─────────────────────────────────────────────────────────
-# Replaces the line "KEY=..." in the .env, or appends if missing.
-# Escapes sed metacharacters in both key and value so values containing
-# '|', '&', '/', '\', etc. don't break the substitution.
 set_env() {
     local key="$1"
     local value="$2"
@@ -77,13 +67,10 @@ set_env() {
     fi
 }
 
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 1: PREFLIGHT
-# ──────────────────────────────────────────────────────────────────────────────
 step "STEP 1: Preflight"
 
 if [[ ! -x "$BREW" ]]; then
-    error "Homebrew tidak ditemukan di $BREW_PREFIX.\nInstall Homebrew terlebih dahulu:\n  /bin/bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
+    error "Homebrew not found at $BREW_PREFIX.\nInstall Homebrew first:\n  /bin/bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
 fi
 
 echo -e "\n${BOLD}Platform${NC}    : $(uname -s) ($(uname -m))"
@@ -95,177 +82,130 @@ echo ""
 
 success "Preflight OK."
 
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 2: INSTALL HOMEBREW PACKAGES
-# ──────────────────────────────────────────────────────────────────────────────
 step "STEP 2: Install Homebrew Packages"
 
-info "Update Homebrew..."
+info "Updating Homebrew..."
 "$BREW" update --quiet
 
-# Core kernel-only: php (8.5, CLI utk artisan/octane) + node + composer. Cache/session/queue
-# memakai driver file+database bawaan .env.example — Redis bukan prasyarat core, dan mesin yang
-# menginginkannya cukup mengisi REDIS_* di .env sendiri. Infra web-env (nginx/mariadb/postgresql/
-# supervisor + multi-PHP-FPM) diprovision plugin DWebEnv, lihat plugins/DWebEnv/provision.sh (STEP 9.7).
+# Core is kernel-only; web-env infra (nginx/mariadb/postgresql/supervisor/multi-PHP-FPM) is provisioned by the DWebEnv plugin (plugins/DWebEnv/provision.sh).
 for pkg in php node composer; do
     brew_install "$pkg"
 done
 
-# ──────────────────────────────────────────────────────────────────────────────
-# CATATAN: prasyarat web-env (Nginx, MariaDB, PostgreSQL, Supervisor, multi-PHP-FPM)
-# TIDAK lagi diprovision core installer — itu milik plugin DWebEnv, ada di
-# plugins/DWebEnv/provision.sh, dijalankan di STEP 9.7 (setelah kernel siap).
-# Daemon paket dibangun daemon:sync (STEP 9.6); yang menjalankannya drunnerd.
-# ──────────────────────────────────────────────────────────────────────────────
 
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 9: SETUP LARAVEL APP
-# ──────────────────────────────────────────────────────────────────────────────
 step "STEP 9: Setup Laravel App"
 
 cd "$APP_DIR"
 
-# Composer install
-info "Menjalankan composer install..."
+info "Running composer install..."
 "$BREW_PREFIX/bin/composer" install \
     --no-interaction \
     --prefer-dist \
     --optimize-autoloader
 
-# Install Octane (FrankenPHP) — worker serving di port 5758
-info "Menginstall Octane (FrankenPHP)..."
+info "Installing Octane (FrankenPHP)..."
 "$BREW_PREFIX/bin/php" artisan octane:install --server=frankenphp --no-interaction
 
-# Setup .env
 if [[ ! -f .env ]]; then
     cp .env.example .env
-    info ".env dibuat dari .env.example"
+    info ".env created from .env.example"
 else
-    info ".env sudah ada."
+    info ".env already exists."
 fi
 
-# Patch .env values (core saja). Key PROJECT_MYSQL_*/PGSQL_* = koneksi ke DB proyek yang
-# dikelola DWebEnv → diset oleh plugins/DWebEnv/provision.sh (butuh socket MariaDB, dll).
+# PROJECT_MYSQL_*/PGSQL_* keys are set by plugins/DWebEnv/provision.sh.
 set_env "APP_NAME" '"Server Manager"'
 set_env "APP_URL" "http://server.test:5758"
 set_env "DB_CONNECTION" "sqlite"
 
-success ".env dikonfigurasi."
+success ".env configured."
 
-# Generate app key jika belum ada
 APP_KEY_VAL=$(grep "^APP_KEY=" .env | cut -d= -f2-)
 if [[ -z "$APP_KEY_VAL" ]]; then
     "$BREW_PREFIX/bin/php" artisan key:generate --ansi
-    success "App key di-generate."
+    success "App key generated."
 else
-    info "App key sudah ada."
+    info "App key already set."
 fi
 
-# SQLite database
 mkdir -p database
 if [[ ! -f database/database.sqlite ]]; then
     touch database/database.sqlite
-    success "SQLite database file dibuat."
+    success "SQLite database file created."
 fi
 
-# Migrate
-info "Menjalankan migrations..."
+info "Running migrations..."
 "$BREW_PREFIX/bin/php" artisan migrate --force
-success "Migrations selesai."
+success "Migrations done."
 
-# NPM
-info "Menjalankan npm install..."
+info "Running npm install..."
 npm install --silent
 
-info "Build assets..."
+info "Building assets..."
 npm run build
-success "Assets di-build."
+success "Assets built."
 
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 9.5: SERVE SERVER.TEST VIA LAUNCHD (bukan nginx)
-# ──────────────────────────────────────────────────────────────────────────────
 step "STEP 9.5: Serve server.test via launchd"
 
 if [[ "$IS_MACOS" == true ]]; then
     chmod +x "${APP_DIR}/deploy/service.sh"
     "${APP_DIR}/deploy/service.sh" uninstall &>/dev/null || true
     "${APP_DIR}/deploy/service.sh" install
-    success "server.test dikelola launchd (octane:start frankenphp + queue worker RebuildAssetsJob) di http://server.test:5758"
-    info "Kelola dengan: deploy/service.sh {start|stop|restart|status}"
+    success "server.test managed by launchd (octane:start frankenphp + queue worker RebuildAssetsJob) di http://server.test:5758"
+    info "Manage with: deploy/service.sh {start|stop|restart|status}"
 else
-    warn "Bukan macOS — launchd tidak tersedia. Jalankan manual: php artisan serve --host=127.0.0.1 --port=5758"
+    warn "Not macOS — launchd unavailable. Run manually: php artisan serve --host=127.0.0.1 --port=5758"
 fi
 
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 9.6: BUILD ARTEFAK DAEMON PAKET
-# ──────────────────────────────────────────────────────────────────────────────
 step "STEP 9.6: Daemon paket"
 
-# Secret aichatd (bukan tanggung jawab daemon:sync — .env dimuat daemon saat runtime).
+# aichatd secret; daemon:sync does not handle it (the daemon loads .env at runtime).
 AICHATD_ENV="${APP_DIR}/daemons/ai-chat/.env"
 if [[ -d "${APP_DIR}/daemons/ai-chat" && ! -f "$AICHATD_ENV" && -f "${APP_DIR}/daemons/ai-chat/.env.example" ]]; then
     cp "${APP_DIR}/daemons/ai-chat/.env.example" "$AICHATD_ENV"
-    warn "daemons/ai-chat/.env dibuat dari template — ISI CLAUDE_CODE_OAUTH_TOKEN SECARA MANUAL:"
-    warn "  1. Jalankan: claude setup-token"
-    warn "  2. Tempel token hasilnya ke ${AICHATD_ENV}"
+    warn "daemons/ai-chat/.env created from template — SET CLAUDE_CODE_OAUTH_TOKEN MANUALLY:"
+    warn "  1. Run: claude setup-token"
+    warn "  2. Paste the resulting token into ${AICHATD_ENV}"
 fi
 
-# Build artefak daemon (go build / venv+pip), lalu suruh runner muat ulang. Idempoten. Butuh
-# toolchain (go, python3) — kalau tak ada, daemon:sync melaporkan error per-daemon tanpa
-# menggagalkan install.
-#
-# CATATAN: skrip ini belum memasang drunnerd itu sendiri. Di mesin tanpa runner, daemon:sync
-# menulis plist per-daemon dan launchd yang menjalankannya — jalur itu memang masih didukung,
-# tapi berarti instalasi baru tidak mendapat pemindaian manifest otomatis.
+# Needs go/python3; without them daemon:sync reports per-daemon errors without failing the install.
+# drunnerd itself is not installed here: without a runner, daemon:sync writes per-daemon launchd plists.
 if [[ "$IS_MACOS" == true ]]; then
-    info "Sinkronkan daemon paket (php artisan daemon:sync)..."
-    "$BREW_PREFIX/bin/php" artisan daemon:sync || warn "daemon:sync melaporkan masalah — cek toolchain (go/python3) lalu ulangi: php artisan daemon:sync"
-    # Instalasi yang sudah menjalankan drunnerd: daemon dijalankan runner, dan
-    # label launchd per-daemon TIDAK ada lagi. Menyebutnya di sini mengirim
-    # orang ke `launchctl print` yang selalu menjawab "could not find service".
-    success "Daemon paket disinkronkan (lihat: storage/daemons/drunner/drunnerd status, atau launchctl print gui/\$(id -u)/com.dlabs.server-test.daemon.<slug> di instalasi tanpa drunnerd)."
+    info "Syncing package daemons (php artisan daemon:sync)..."
+    "$BREW_PREFIX/bin/php" artisan daemon:sync || warn "daemon:sync reported problems — check the toolchain (go/python3) and retry: php artisan daemon:sync"
+    # Under drunnerd there are no per-daemon launchd labels, so the message below names both ways to check.
+    success "Package daemons synced (see: storage/daemons/drunner/drunnerd status, or launchctl print gui/\$(id -u)/com.dlabs.server-test.daemon.<slug> on installs without drunnerd)."
 else
-    warn "Bukan macOS — launchd tidak tersedia; daemon paket dilewati."
+    warn "Not macOS — launchd unavailable; package daemons skipped."
 fi
 
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 9.7: PROVISIONING PRASYARAT PLUGIN (nginx/db/supervisor milik DWebEnv, dll)
-# ──────────────────────────────────────────────────────────────────────────────
 step "STEP 9.7: Provisioning plugin"
 
-# Tiap plugin yang butuh prasyarat OS menaruh provision.sh di foldernya. Core installer cukup
-# mendeteksi & menjalankannya LANGSUNG (bash, interaktif) — sudo bisa prompt password di sini.
-# (Runtime/plugin:install pakai `php artisan provision:sync` yang non-interaktif.)
+# Run each plugin's provision.sh directly and interactively (sudo may prompt); plugin:install uses the non-interactive `php artisan provision:sync`.
 shopt -s nullglob
 PROVISION_SCRIPTS=("${APP_DIR}"/plugins/*/provision.sh)
 shopt -u nullglob
 
 if [[ ${#PROVISION_SCRIPTS[@]} -eq 0 ]]; then
-    info "Tidak ada plugin yang butuh provisioning."
+    info "No plugin needs provisioning."
 else
     for prov in "${PROVISION_SCRIPTS[@]}"; do
         plugin_name="$(basename "$(dirname "$prov")")"
         info "Provisioning plugin ${plugin_name}: ${prov}"
-        APP_DIR="$APP_DIR" bash "$prov" || warn "Provisioning ${plugin_name} melaporkan masalah — cek output di atas, ulangi manual: bash ${prov}"
+        APP_DIR="$APP_DIR" bash "$prov" || warn "Provisioning ${plugin_name} reported problems — check the output above, retry manually: bash ${prov}"
     done
-    success "Provisioning plugin selesai."
+    success "Plugin provisioning done."
 fi
 
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 10: /etc/hosts ENTRY
-# ──────────────────────────────────────────────────────────────────────────────
 step "STEP 10: /etc/hosts"
 
 if awk '$1 !~ /^#/ && $2 == "server.test" { found=1 } END { exit !found }' /etc/hosts; then
-    info "server.test sudah ada di /etc/hosts."
+    info "server.test already in /etc/hosts."
 else
     echo "127.0.0.1 server.test" | sudo tee -a /etc/hosts > /dev/null
-    success "127.0.0.1 server.test ditambahkan ke /etc/hosts."
+    success "127.0.0.1 server.test added to /etc/hosts."
 fi
 
-# ──────────────────────────────────────────────────────────────────────────────
-# STEP 11: SUMMARY
-# ──────────────────────────────────────────────────────────────────────────────
 step "STEP 11: Summary"
 
 echo ""
@@ -283,11 +223,11 @@ for entry in "${PHP_VERSIONS[@]}"; do
 done
 
 echo ""
-echo -e "${BOLD}Akses Aplikasi:${NC}"
-echo -e "  ${GREEN}http://server.test:5758${NC}   (via launchd, deploy/service.sh status untuk cek)"
+echo -e "${BOLD}App URL:${NC}"
+echo -e "  ${GREEN}http://server.test:5758${NC}   (via launchd, check with deploy/service.sh status)"
 echo ""
 echo -e "${BOLD}Next Steps:${NC}"
 echo -e "  cd ${APP_DIR}"
-echo -e "  composer run dev          # jalankan dev server (artisan serve + queue + vite)"
+echo -e "  composer run dev          # start the dev server (artisan serve + queue + vite)"
 echo ""
-echo -e "${GREEN}${BOLD}Instalasi selesai!${NC}"
+echo -e "${GREEN}${BOLD}Installation complete!${NC}"

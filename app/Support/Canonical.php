@@ -5,32 +5,13 @@ namespace App\Support;
 use InvalidArgumentException;
 
 /**
- * Canonical encoding + hashing + ed25519 sign/verify — primitif DOMAIN-NETRAL,
- * dipakai lebih dari satu subsistem (licensing/DMarket lewat
- * `App\Licensing\Canonical`, ledger logam lewat paket DWallet).
- *
- * Ada di `App\Support` justru supaya cuma ada SATU implementasi: byte yang
- * ditandatangani wajib identik di setiap tempat dan selamanya — pergeseran
- * sekecil apa pun (urutan key, null yang di-omit) membuat signature lama tak
- * dapat diverifikasi, dan gejalanya baru muncul jauh belakangan di node lain.
- *
- * Yang TIDAK boleh ikut netral: tag domain & kosakata `object_type`. Tiap
- * subsistem wajib punya `DomainSeparation` sendiri — itulah yang mencegah
- * signature satu network dipakai ulang di network lain.
- *
- * Kunci ed25519 dipakai dalam format hex 32-byte SEED (kompatibel dgn
- * iroh::SecretKey), bukan 64-byte libsodium secret key — supaya identity
- * node P2P bisa langsung dipakai sebagai pubkey penandatangan tanpa key
- * terpisah.
+ * Domain-neutral canonical encoding, hashing and ed25519 sign/verify shared by licensing, DMarket and the DWallet ledger.
+ * One implementation on purpose: signed bytes must stay identical everywhere, forever. Domain tags and `object_type` vocabularies stay per subsystem.
+ * Keys are hex 32-byte SEEDs (iroh::SecretKey compatible), not 64-byte libsodium secret keys.
  */
 class Canonical
 {
-    /**
-     * Serialisasi deterministik: object key diurutkan (SORT_STRING), array
-     * list tetap urut posisi, null ditulis eksplisit sebagai literal `null`
-     * (BUKAN di-omit — supaya "field absen" vs "field null" tak pernah
-     * ambigu saat verifikasi ulang).
-     */
+    /** Deterministic serialization: object keys sorted (SORT_STRING), lists in order, null written as `null` (never omitted). */
     public static function encode(array $data): string
     {
         return self::encodeValue($data);
@@ -41,11 +22,7 @@ class Canonical
         return hash('sha256', $bytes);
     }
 
-    /**
-     * Byte yang ditandatangani untuk object bertipe $objectType dengan
-     * payload (array assoc, TANPA field `signature`/`signatures`):
-     * TAG || object_type || "\0" || sha256hex(canonical(payload)).
-     */
+    /** Signed bytes: TAG || object_type || "\0" || sha256hex(canonical(payload)); payload excludes `signature`/`signatures`. */
     public static function signingBytes(string $tag, string $objectType, array $payload): string
     {
         $contentHash = self::sha256Hex(self::encode($payload));
@@ -77,8 +54,7 @@ class Canonical
     }
 
     /**
-     * Derivasi keypair ed25519 raw (binary) dari 32-byte seed hex —
-     * dipakai internal oleh sign() dan oleh test/fixture generator.
+     * Raw ed25519 keypair derived from a 32-byte hex seed.
      *
      * @return array{public: string, secret: string, public_hex: string}
      */
@@ -87,7 +63,7 @@ class Canonical
         $seed = self::hexDecode($secretSeedHex);
 
         if (strlen($seed) !== SODIUM_CRYPTO_SIGN_SEEDBYTES) {
-            throw new InvalidArgumentException('Seed ed25519 harus 32 byte (64 hex char).');
+            throw new InvalidArgumentException('The ed25519 seed must be 32 bytes (64 hex chars).');
         }
 
         $keypair = sodium_crypto_sign_seed_keypair($seed);
@@ -107,7 +83,7 @@ class Canonical
     public static function hexDecode(string $hex): string
     {
         if ($hex === '' || ! ctype_xdigit($hex) || strlen($hex) % 2 !== 0) {
-            throw new InvalidArgumentException("Bukan hex string valid: {$hex}");
+            throw new InvalidArgumentException("Not a valid hex string: {$hex}");
         }
 
         return hex2bin($hex);
@@ -145,7 +121,7 @@ class Canonical
             return 'null';
         }
 
-        throw new InvalidArgumentException('Tipe nilai tidak didukung canonical encoding: '.get_debug_type($value));
+        throw new InvalidArgumentException('Value type not supported by canonical encoding: '.get_debug_type($value));
     }
 
     private static function encodeString(string $value): string
@@ -153,7 +129,7 @@ class Canonical
         $encoded = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         if ($encoded === false) {
-            throw new InvalidArgumentException('Gagal encode string canonical.');
+            throw new InvalidArgumentException('Failed to canonically encode string.');
         }
 
         return $encoded;

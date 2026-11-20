@@ -8,12 +8,7 @@ use App\Support\ApiMessage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
-/**
- * Persist background & tema desktop di backend (Setting), sumber kebenaran lintas sesi —
- * localStorage saja (lihat backgroundStore.js/themeStore.js) tak terjangkau MCP tool
- * (server-side, tak bisa baca localStorage browser). localStorage tetap dipakai frontend
- * sbg cache instan (hindari flash saat load), backend yang final.
- */
+/** Persists desktop background and theme in Setting, the cross-session source of truth (localStorage is only an instant cache). */
 class DesktopPreferencesController extends Controller
 {
     private const BACKGROUND_KEY = 'desktop_background';
@@ -24,9 +19,7 @@ class DesktopPreferencesController extends Controller
 
     private const LOCALE_KEY = 'locale';
 
-    // Daftar keras (lihat docs/ADR.md §0). Beda dari SKIN_KEY yang divalidasi
-    // ke direktori terpasang: locale bukan sesuatu yang "diinstal", jadi enum
-    // eksplisit yang benar, bukan scan filesystem.
+    // Hard list; locale is not an installable thing, unlike skins which are validated against installed dirs.
     private const SUPPORTED_LOCALES = ['en', 'id'];
 
     public function showBackground(): JsonResponse
@@ -72,12 +65,7 @@ class DesktopPreferencesController extends Controller
         return response()->json(['theme' => $validated['theme']]);
     }
 
-    /**
-     * Skin = sumbu tema kustom, ORTOGONAL terhadap mode (theme) di atas. 'default' =
-     * tanpa skin (cuma base + mode). Selain itu harus tema terpasang di
-     * resources/themes/{slug} — nilainya dinamis (bisa di-install), jadi divalidasi
-     * ke keberadaan direktori, bukan enum keras seperti theme.
-     */
+    /** Skin is orthogonal to the light/dark mode; 'default' = no skin, otherwise it must exist in resources/themes/{slug}. */
     public function showSkin(): JsonResponse
     {
         return response()->json(['skin' => Setting::where('key', self::SKIN_KEY)->value('value') ?? 'default']);
@@ -91,7 +79,7 @@ class DesktopPreferencesController extends Controller
         $slug = $validated['skin'];
 
         if ($slug !== 'default' && ! is_dir(resource_path("themes/{$slug}"))) {
-            return response()->json(['message' => "Tema '{$slug}' tidak terpasang."], 422);
+            return response()->json(['message' => "Theme '{$slug}' is not installed."], 422);
         }
 
         Setting::updateOrCreate(['key' => self::SKIN_KEY], ['value' => $slug]);

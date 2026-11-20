@@ -6,18 +6,13 @@ use App\Support\ProtectedPackage;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
 
-/**
- * Buang paket yang tak dikirim bersama core (ADR-016), supaya image core hanya
- * memuat yang bertanda `"protected": true`. Dijalankan di hulu pipeline Docker —
- * sebelum `npm run build` dan `daemon:build`, karena keduanya memindai direktori
- * paket, bukan daftar di Dockerfile.
- */
+/** Runs before `npm run build` and `daemon:build` in the Docker pipeline, since both scan package directories. */
 class PruneNonCorePackagesCommand extends Command
 {
     protected $signature = 'package:prune-noncore
-        {--dry-run : Laporkan saja, jangan hapus apa pun}';
+        {--dry-run : Report only, delete nothing}';
 
-    protected $description = 'Buang plugin & widget non-core dari pohon sumber (penanda: "protected": true)';
+    protected $description = 'Remove non-core plugins and widgets from the source tree (marker: "protected": true)';
 
     public function handle(): int
     {
@@ -37,12 +32,10 @@ class PruneNonCorePackagesCommand extends Command
                 }
 
                 $nama = basename($dir);
-                $this->line("  <comment>{$jenis}/{$nama}</comment>: ".($dry ? 'akan dibuang' : 'dibuang'));
+                $this->line("  <comment>{$jenis}/{$nama}</comment>: ".($dry ? 'would remove' : 'removed'));
                 $dibuang++;
 
-                // Artefak daemonnya dibuang sekalian: provider paket non-core sempat
-                // menulis ke storage/daemons/{slug} saat boot artisan yang menjalankan
-                // command ini, jadi sisanya ikut ke image walau foldernya sudah hilang.
+                // Daemon artifacts too: the package provider may have written storage/daemons/{slug} during artisan boot.
                 $runtime = $this->runtimeDaemon($dir.'/manifest.json');
 
                 if (! $dry) {
@@ -56,16 +49,14 @@ class PruneNonCorePackagesCommand extends Command
         }
 
         $this->info($dibuang === 0
-            ? 'Tidak ada paket non-core — pohon sumber sudah core.'
-            : "{$dibuang} paket non-core ".($dry ? 'terdeteksi.' : 'dibuang.'));
+            ? 'No non-core packages — the source tree is already core.'
+            : "{$dibuang} non-core packages ".($dry ? 'detected.' : 'removed.'));
 
         return self::SUCCESS;
     }
 
     /**
-     * Slug daemon yang dideklarasikan satu manifest — blok "daemon" (tunggal, slug =
-     * slug paket) dan "daemons" (jamak, tiap entri punya "name" sendiri), sama seperti
-     * yang dibaca DaemonManager::discover().
+     * Same reading as DaemonManager::discover(): single "daemon" (slug = package slug) and plural "daemons" (each with "name").
      *
      * @return list<string>
      */

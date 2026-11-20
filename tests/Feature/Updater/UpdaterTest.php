@@ -127,7 +127,7 @@ class UpdaterTest extends TestCase
 
         $this->assertSame([], $hasil['changed']);
         $this->assertSame(Updater::STATE_SKIPPED, $hasil['repos'][0]['state']);
-        $this->assertSame('ada perubahan yang belum di-commit', $hasil['repos'][0]['reason']);
+        $this->assertSame('uncommitted changes', $hasil['repos'][0]['reason']);
         $this->assertSame("disunting di sini\n", file_get_contents($clone.'/README.md'));
     }
 
@@ -145,7 +145,7 @@ class UpdaterTest extends TestCase
         $hasil = $this->updater($clone)->apply(rebuild: false);
 
         $this->assertSame([], $hasil['changed']);
-        $this->assertSame('ada commit yang belum di-push', $hasil['repos'][0]['reason']);
+        $this->assertSame('unpushed commits', $hasil['repos'][0]['reason']);
     }
 
     /** Riwayat yang menyimpang menuntut keputusan orang, bukan merge dari cron. */
@@ -164,7 +164,7 @@ class UpdaterTest extends TestCase
         $hasil = $this->updater($clone)->apply(rebuild: false);
 
         $this->assertSame([], $hasil['changed']);
-        $this->assertSame('riwayatnya menyimpang — tak bisa fast-forward', $hasil['repos'][0]['reason']);
+        $this->assertSame('history diverged: cannot fast-forward', $hasil['repos'][0]['reason']);
     }
 
     /**
@@ -196,7 +196,7 @@ class UpdaterTest extends TestCase
         $this->git($clone, ['git', 'checkout', '-b', 'tanpa-remote']);
 
         $this->assertSame(
-            'cabang ini tak melacak remote mana pun',
+            'branch tracks no remote',
             $this->updater($clone)->check()[0]['reason'],
         );
     }

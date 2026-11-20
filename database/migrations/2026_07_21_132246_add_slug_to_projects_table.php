@@ -7,13 +7,6 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * `name` sekarang bebas (label tampilan, boleh spasi/simbol apa pun — mis.
-     * "Website https://bht.id"). `slug` adalah identitas teknis yang dipakai untuk
-     * nama folder di disk & domain `.test` — dulu keduanya digabung jadi satu
-     * kolom `name` yang dipaksa alpha_dash. Existing rows di-backfill slug = name
-     * lama (yang memang sudah alpha_dash-safe).
-     */
     public function up(): void
     {
         Schema::table('projects', function (Blueprint $table) {
@@ -29,9 +22,6 @@ return new class extends Migration
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::table('projects', function (Blueprint $table) {

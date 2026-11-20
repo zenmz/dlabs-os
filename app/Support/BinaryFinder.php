@@ -3,27 +3,12 @@
 namespace App\Support;
 
 /**
- * "Apakah perkakas ini ada di PATH, dan di mana?" — dijawab di PHP, bukan lewat shell.
- *
- * `command -v` hanya ada di shell POSIX. Di Windows, `Process::run()` berjalan lewat
- * `cmd.exe`, jadi tiap pemanggilan `sh -c 'command -v …'` GAGAL di sana — dan gagalnya
- * terbaca sebagai "perkakasnya tak ada", bukan sebagai "caranya salah". Itu kelas cacat
- * yang menuntun ke kesimpulan yang keliru: perakitan melaporkan engine tak ditemukan di
- * mesin yang sebenarnya punya.
- *
- * Beda dari `AiConfigService::binaryPath()`, yang menjawab pertanyaan lain: di sana yang
- * dicari satu produk di lokasi pemasangan yang lazim (`~/.local/bin`, `%APPDATA%/npm`, …)
- * walau ia tak ada di PATH. Di sini cuma PATH — dan itu memang pertanyaan yang benar untuk
- * perkakas build.
+ * Answers "is this tool on PATH, and where?" in PHP, not via the shell.
+ * `command -v` fails on Windows (cmd.exe) and reads as "tool missing"; unlike AiConfigService::binaryPath() this checks PATH only, which is right for build tools.
  */
 class BinaryFinder
 {
-    /**
-     * Path lengkap perkakas di PATH, atau null.
-     *
-     * Di Windows nama telanjang hampir tak pernah cocok: CLI mendarat sebagai `.exe`,
-     * atau sebagai shim `.cmd`/`.bat` kalau dipasang lewat npm.
-     */
+    /** Full path of a tool on PATH, or null; on Windows CLIs land as `.exe` or npm `.cmd`/`.bat` shims. */
     public static function diPath(string $nama): ?string
     {
         foreach (self::direktoriPath() as $dir) {
@@ -68,11 +53,7 @@ class BinaryFinder
             : [$nama];
     }
 
-    /**
-     * Windows tak punya bit izin POSIX: `is_executable()` di sana menilai dari PATHEXT, dan
-     * `.cmd`/`.bat` bisa lolos atau tidak tergantung isi variabel itu. Yang menentukan di
-     * sana cuma "berkasnya ada".
-     */
+    /** Windows has no POSIX permission bits, so mere file existence decides there. */
     private static function bisaDijalankan(string $path): bool
     {
         return PHP_OS_FAMILY === 'Windows' ? is_file($path) : is_executable($path);

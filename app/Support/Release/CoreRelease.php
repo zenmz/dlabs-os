@@ -5,18 +5,7 @@ namespace App\Support\Release;
 use App\Licensing\DomainSeparation;
 use App\Licensing\SignedStruct;
 
-/**
- * Artefak rilis core yang ditandatangani release-signer — key TERPISAH dari license issuer,
- * supaya mirror yang mendistribusikan artefak tak bisa menukar byte-nya.
- *
- * Bentuknya mengikuti `App\Plugins\DMarket\Package\PackageRelease`; yang disalin POLANYA,
- * bukan kelasnya. Inti tak boleh bergantung pada plugin (ADR-003), dan `core:bundle` harus
- * tetap bisa ditandatangani di mesin yang DMarket-nya tak terpasang.
- *
- * `artifact_hash` mengikat byte arsip final, `manifest_hash` mengikat `MANIFEST.json` DI
- * DALAM arsip itu — dua-duanya ikut ditandatangani supaya isi manifest tak bisa ditukar
- * tanpa merusak tanda tangan.
- */
+/** Core release artifact signed by the release-signer key (separate from the license issuer) so mirrors cannot swap its bytes; mirrors the PackageRelease pattern without depending on the plugin. */
 final readonly class CoreRelease extends SignedStruct
 {
     public function __construct(

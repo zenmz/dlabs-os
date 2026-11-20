@@ -5,48 +5,25 @@ namespace App\Support;
 use App\Events\PluginChanged;
 use Illuminate\Support\Facades\Process;
 
-/**
- * Orkestrasi "terapkan perubahan setelah install/uninstall plugin/widget": rebuild bundle
- * Vite, autoload composer, migrasi, sinkron daemon, reload worker Octane.
- *
- * Ini SERVICE CORE dan GENERIK — tidak tahu-menahu plugin konkret (sejalan dgn invariant
- * "core 0-dependency ke plugin"; core memang sudah memiliki discovery/boot plugin lewat
- * PluginManager/WidgetManager). Dua konsumen berbagi satu code path lewat sini:
- *  - Jalur UI (async, non-blocking): App\Jobs\RebuildAssetsJob → dispatch → rebuild()
- *  - Jalur CLI (sinkron): plugin:install/uninstall & widget:install/uninstall → rebuild()
- *
- * Kenapa tiap langkah perlu: import.meta.glob Vite di-resolve saat build (frontend baru tak
- * muncul tanpa build); provider/route backend baru tak aktif di Octane in-memory tanpa
- * octane:reload; migrasi & dump-autoload untuk backend baru; daemon:sync untuk daemon widget;
- * p2p:listen-reload supaya listener mailbox paket baru ikut aktif tanpa restart manual.
- */
+/** Applies changes after plugin/widget install/uninstall (vite build, autoload, migrate, daemon sync, reload); generic, shared by the UI job and the CLI. */
 class PluginLifecycle
 {
     /**
-     * Langkah rebuild, berurutan. `optional` = kegagalannya tidak menggagalkan seluruh proses
-     * (mis. octane:reload saat worker belum jalan, daemon:sync saat toolchain daemon tak ada).
+     * Rebuild steps in order; `optional` steps do not fail the run (e.g. octane:reload with no worker).
      *
      * @return array<int, array{label: string, cmd: string, optional?: bool}>
      */
     public function steps(): array
     {
         return [
-            // --no-scripts, lalu discovery dipanggil sendiri sebagai langkah berikutnya.
-            // Script post-autoload-dump composer adalah `@php artisan package:discover`, dan
-            // composer menurunkan `@php` dari konstanta PHP_BINARY — yang KOSONG saat PHP
-            // berjalan di bawah `frankenphp php-cli`, yaitu di tiap instalasi hasil
-            // `core:bundle`. Composer lalu menyusun perintah cacat dan gagal dengan
-            // "Invalid working directory specified, allow_url_fopen=1 does not exist".
-            // Memanggilnya sendiri menghasilkan efek yang sama tanpa melewati resolusi itu.
-            ['label' => 'Autoload composer', 'cmd' => 'composer dump-autoload -o --no-scripts'],
-            ['label' => 'Discovery paket composer', 'cmd' => 'php artisan package:discover'],
+            // --no-scripts then discover as its own step: composer derives `@php` from PHP_BINARY, which is empty under `frankenphp php-cli`.
+            ['label' => 'Composer autoload', 'cmd' => 'composer dump-autoload -o --no-scripts'],
+            ['label' => 'Composer package discovery', 'cmd' => 'php artisan package:discover'],
             ['label' => 'Build frontend (npm run build)', 'cmd' => 'npm run build'],
-            ['label' => 'Migrasi database', 'cmd' => 'php artisan migrate --force'],
-            ['label' => 'Sinkronkan daemon (launchd)', 'cmd' => 'php artisan daemon:sync', 'optional' => true],
-            // Listener mailbox paket baru didaftarkan di service provider, sementara
-            // `p2p:listen` sudah boot sebelum paket itu ada — frame untuk `app`
-            // miliknya akan diuras & di-ACK tanpa penanganan, permanen.
-            ['label' => 'Muat ulang p2p:listen', 'cmd' => 'php artisan p2p:listen-reload', 'optional' => true],
+            ['label' => 'Database migrations', 'cmd' => 'php artisan migrate --force'],
+            ['label' => 'Sync daemons (launchd)', 'cmd' => 'php artisan daemon:sync', 'optional' => true],
+            // p2p:listen booted before the new package registered its mailbox listener, so its frames would be drained and ACKed unhandled.
+            ['label' => 'Reload p2p:listen', 'cmd' => 'php artisan p2p:listen-reload', 'optional' => true],
             ['label' => 'Reload server (octane)', 'cmd' => 'php artisan octane:reload', 'optional' => true],
         ];
     }
@@ -57,10 +34,9 @@ class PluginLifecycle
     }
 
     /**
-     * Jalankan seluruh langkah. Lapor progress lewat callback (Job → Cache, CLI → console).
+     * Run all steps, reporting progress via callback ($state = running|done|failed).
      *
      * @param  (callable(string $state, string $label, int $index, int $total, ?string $log): void)|null  $report
-     *                                                                                                             $state = running|done|failed
      * @return array{ok: bool, failedStep?: string, log?: string}
      */
     public function rebuild(?callable $report = null): array
@@ -85,21 +61,15 @@ class PluginLifecycle
             }
         }
 
-        $report && $report('done', 'Selesai', $total, $total, null);
+        $report && $report('done', 'Done', $total, $total, null);
 
-        // Beritahu paket yang peduli (mis. widget AiChat → invalidate sesi asisten supaya
-        // daftar tool MCP-nya refresh setelah plugin baru terpasang/dicopot). Core tak tahu
-        // siapa yang mendengarkan.
+        // Let interested packages react (e.g. AiChat refreshes its MCP tool list); core does not know who listens.
         PluginChanged::dispatch();
 
         return ['ok' => true];
     }
 
-    /**
-     * PATH untuk Process: node/nvm (tak ada di PATH launchd) + homebrew + php@8.5 + bawaan.
-     * `config('dsystem.node_bin')` dibaca kalau ada (override user, degradasi mulus ke null
-     * kalau plugin DSystem/config-nya absen — tidak bikin core bergantung ke plugin).
-     */
+    /** PATH for Process: node/nvm (absent from launchd PATH), homebrew, php@8.5, then the system PATH; `dsystem.node_bin` overrides node. */
     public function buildPath(): string
     {
         $nodeBin = config('dsystem.node_bin');
@@ -107,13 +77,10 @@ class PluginLifecycle
         if (! $nodeBin) {
             $home = $_SERVER['HOME'] ?? getenv('HOME') ?: '';
             $candidates = $home ? glob($home.'/.nvm/versions/node/*/bin') : [];
-            $nodeBin = $candidates ? end($candidates) : null; // versi terbaru (glob tersortir)
+            $nodeBin = $candidates ? end($candidates) : null; // newest (glob is sorted)
         }
 
-        // runtime/ PALING DEPAN kalau ada: itu penanda instalasi hasil `core:bundle`, yang
-        // membawa shim php/composer/npm sendiri dan sengaja tak menuntut satu pun dari
-        // sistem. Tanpa ini tiap langkah di steps() memanggil perintah telanjang yang
-        // memang tak ada di mesin seperti itu, dan pemasangan paket gagal di langkah pertama.
+        // runtime/ goes first when present: it marks a core:bundle install, whose shims replace system tools.
         $runtime = base_path('runtime');
         $awalan = is_dir($runtime) ? $runtime : null;
 

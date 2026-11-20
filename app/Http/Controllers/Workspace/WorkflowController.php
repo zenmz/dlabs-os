@@ -59,7 +59,7 @@ class WorkflowController extends Controller
     {
         $workflow = WorkspaceWorkflow::where('uuid', $uuid)->with('tasks')->first();
         if (! $workflow) {
-            return response()->json(['ok' => false, 'error' => 'Workflow tidak ditemukan.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Workflow not found.'], 404);
         }
 
         return response()->json([
@@ -108,7 +108,7 @@ class WorkflowController extends Controller
     {
         $workflow = WorkspaceWorkflow::where('uuid', $uuid)->first();
         if (! $workflow) {
-            return response()->json(['ok' => false, 'error' => 'Workflow tidak ditemukan.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Workflow not found.'], 404);
         }
 
         $validated = $request->validate([
@@ -141,7 +141,7 @@ class WorkflowController extends Controller
                     try {
                         $this->handoverService->delegateWorkflowStep($workflow, $peer['endpoint_id'], $nextStep['instructions'] ?? null);
                     } catch (Throwable) {
-                        // Abaikan galat delegasi remote
+                        // Ignore remote delegation errors
                     }
                 }
             }
@@ -159,7 +159,7 @@ class WorkflowController extends Controller
     {
         $workflow = WorkspaceWorkflow::where('uuid', $uuid)->first();
         if (! $workflow) {
-            return response()->json(['ok' => false, 'error' => 'Workflow tidak ditemukan.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Workflow not found.'], 404);
         }
 
         $this->stateMachine->pauseWorkflow($workflow);
@@ -171,7 +171,7 @@ class WorkflowController extends Controller
     {
         $workflow = WorkspaceWorkflow::where('uuid', $uuid)->first();
         if (! $workflow) {
-            return response()->json(['ok' => false, 'error' => 'Workflow tidak ditemukan.'], 404);
+            return response()->json(['ok' => false, 'error' => 'Workflow not found.'], 404);
         }
 
         $this->stateMachine->resumeWorkflow($workflow);

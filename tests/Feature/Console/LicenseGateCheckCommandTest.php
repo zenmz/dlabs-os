@@ -12,18 +12,18 @@ class LicenseGateCheckCommandTest extends TestCase
     public function test_license_gate_check_menampilkan_tabel_kesiapan(): void
     {
         $this->artisan('license:gate-check')
-            ->expectsOutputToContain('DIAGNOSTIK KESIAPAN GERBANG LISENSI CORE')
-            ->expectsOutputToContain('Status Gerbang Core Gate')
-            ->expectsOutputToContain('STATUS MASA COBA (TRIAL)')
-            ->expectsOutputToContain('SIMULASI RESTRICTED SHELL')
+            ->expectsOutputToContain('CORE LICENSE GATE READINESS DIAGNOSTICS')
+            ->expectsOutputToContain('Core Gate Status')
+            ->expectsOutputToContain('TRIAL STATUS')
+            ->expectsOutputToContain('RESTRICTED SHELL SIMULATION')
             ->assertSuccessful();
     }
 
     public function test_license_gate_check_dengan_opsi_simulate(): void
     {
         $this->artisan('license:gate-check', ['--simulate' => true])
-            ->expectsOutputToContain('Permukaan Pemulihan:')
-            ->expectsOutputToContain('Permukaan Tertutup:')
+            ->expectsOutputToContain('Recovery Surfaces:')
+            ->expectsOutputToContain('Closed Surfaces:')
             ->assertSuccessful();
     }
 }

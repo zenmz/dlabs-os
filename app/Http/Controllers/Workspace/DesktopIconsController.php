@@ -19,12 +19,9 @@ class DesktopIconsController extends Controller
 
     public function update(Request $request): JsonResponse
     {
-        // Tiap field didaftarkan eksplisit: validate() cuma mengembalikan key yang
-        // punya rule, jadi field yang lupa didaftarkan hilang senyap tiap simpan.
+        // Every field must be listed: validate() drops keys without a rule.
         $validated = $request->validate([
-            // `present`, bukan `required`: menghapus pintasan TERAKHIR mengirim
-            // daftar kosong, dan `required` menolaknya — store menelan error simpan
-            // tanpa toast, jadi ikon itu akan hidup lagi tiap reload.
+            // `present`, not `required`: removing the last shortcut sends an empty list.
             'items' => ['present', 'array'],
             'items.*.slug' => ['required', 'string', 'distinct'],
             'items.*.col' => ['required', 'integer', 'min:0'],

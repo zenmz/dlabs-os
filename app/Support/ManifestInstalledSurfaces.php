@@ -5,15 +5,8 @@ namespace App\Support;
 use App\Contracts\InstalledSurfaces;
 
 /**
- * Katalog permukaan terpasang dari manifest di filesystem — satu-satunya
- * sumber kebenaran yang sama dengan yang dipakai desktop: `PluginManager`
- * untuk plugin (`plugins/*&#47;manifest.json`) dan direktori widget yang
- * juga di-scan `kernel/widgetLoader.js`.
- *
- * Tinggal di `App\Support`, bukan di `App\Licensing`: mesin lisensi cukup tahu
- * kontraknya (lihat `App\Contracts\InstalledSurfaces`) dan tak boleh menyeret
- * kode plugin — kalau plugin dilepas semua, gerbang lisensi tetap hidup dan
- * jawabannya cuma jadi daftar kosong.
+ * Installed-surface catalog read from manifests on disk, the same source the desktop uses.
+ * Lives in Support, not Licensing, so the license engine only knows the contract and never drags in plugin code.
  */
 final class ManifestInstalledSurfaces implements InstalledSurfaces
 {
@@ -29,9 +22,7 @@ final class ManifestInstalledSurfaces implements InstalledSurfaces
     }
 
     /**
-     * Widget tak punya manager PHP untuk katalog (`WidgetManager` hanya
-     * men-scan backend opsional) — daftar lengkapnya memang hidup di
-     * filesystem frontend.
+     * Widgets have no PHP catalog manager (WidgetManager only scans the optional backend), so the filesystem is the source.
      *
      * @return string[]
      */

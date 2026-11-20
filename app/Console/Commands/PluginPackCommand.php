@@ -7,9 +7,9 @@ use Illuminate\Console\Command;
 
 class PluginPackCommand extends Command
 {
-    protected $signature = 'plugin:pack {slug : Slug plugin, sesuai manifest.json} {--output= : Path file .zip tujuan}';
+    protected $signature = 'plugin:pack {slug : Plugin slug, as in manifest.json} {--output= : Destination .zip path}';
 
-    protected $description = 'Bungkus satu plugin jadi file .zip yang bisa di-install ke instalasi lain';
+    protected $description = 'Pack a plugin into a .zip that can be installed on another installation';
 
     public function handle(PluginPackager $packager): int
     {
@@ -17,7 +17,7 @@ class PluginPackCommand extends Command
         $manifestPath = $this->findManifestPath($slug);
 
         if (! $manifestPath) {
-            $this->error("Plugin dengan slug \"{$slug}\" tidak ditemukan (manifest.json tidak ada).");
+            $this->error("Plugin with slug \"{$slug}\" not found (manifest.json missing).");
 
             return self::FAILURE;
         }
@@ -25,16 +25,15 @@ class PluginPackCommand extends Command
         $packageDir = dirname($manifestPath);
 
         if (! is_dir("{$packageDir}/frontend")) {
-            $this->error("Folder frontend tidak ditemukan: {$packageDir}/frontend");
+            $this->error("Frontend folder not found: {$packageDir}/frontend");
 
             return self::FAILURE;
         }
 
-        // README paket = dokumen tunggal detail plugin (katalog docs kernel cuma pointer ke sini).
-        // Non-fatal: cuma ingatkan supaya paket tak berpindah tanpa dokumennya.
+        // Non-fatal: only a reminder not to ship a package without its docs.
         if (! is_file("{$packageDir}/README.md")) {
-            $this->warn("Plugin \"{$slug}\" belum punya README paket ({$packageDir}/README.md). "
-                .'Docs kernel tak mengenumerasi plugin — detailnya harusnya di README paket ini (pola: stubs/package-readme.md).');
+            $this->warn("Plugin \"{$slug}\" has no package README ({$packageDir}/README.md). "
+                .'Kernel docs do not enumerate plugins — details belong in this package README (pattern: stubs/package-readme.md).');
         }
 
         $output = $this->option('output') ?: storage_path("app/plugin-exports/{$slug}.zip");
@@ -42,8 +41,8 @@ class PluginPackCommand extends Command
 
         $packager->export($packageDir, $output);
 
-        $this->info("Plugin \"{$slug}\" berhasil di-pack ke: {$output}");
-        $this->line('Kirim file zip ini ke instalasi tujuan, lalu jalankan: php artisan plugin:install '.$output);
+        $this->info("Plugin \"{$slug}\" packed to: {$output}");
+        $this->line('Send this zip to the target installation, then run: php artisan plugin:install '.$output);
 
         return self::SUCCESS;
     }

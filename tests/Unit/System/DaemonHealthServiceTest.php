@@ -59,7 +59,7 @@ class DaemonHealthServiceTest extends TestCase
             ], 200),
         ]);
 
-        $service = new DaemonHealthService();
+        $service = new DaemonHealthService;
         $status = $service->getDaemonsStatus();
 
         $this->assertTrue($status['runner_online']);
@@ -79,7 +79,7 @@ class DaemonHealthServiceTest extends TestCase
             'http://127.0.0.1:3034/healthz' => Http::response(null, 500),
         ]);
 
-        $service = new DaemonHealthService();
+        $service = new DaemonHealthService;
         $status = $service->getDaemonsStatus();
 
         $this->assertFalse($status['runner_online']);
@@ -124,7 +124,7 @@ class DaemonHealthServiceTest extends TestCase
 
     public function test_system_metrics_kalkulasi(): void
     {
-        $service = new DaemonHealthService();
+        $service = new DaemonHealthService;
         $metrics = $service->getSystemMetrics();
 
         $this->assertArrayHasKey('php_version', $metrics);

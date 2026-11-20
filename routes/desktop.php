@@ -22,11 +22,7 @@ use App\Http\Controllers\Workspace\WorkflowArtifactController;
 use App\Http\Controllers\Workspace\WorkflowController;
 use Illuminate\Support\Facades\Route;
 
-// Personal workspace desktop (Svelte island). Shell di-render DesktopController,
-// sisanya API yang dipanggil via fetch dari Svelte (plugin discovery, background
-// picker Unsplash). Route milik tiap plugin/widget TIDAK di sini — di-load
-// per-paket lewat {Nama}ServiceProvider (lihat app/Plugins/* & app/Widgets/*).
-// Route chat AI kini milik widget ai-chat (app/Widgets/AiChat/routes.php).
+// Desktop shell (DesktopController) and its fetch APIs; plugin/widget routes load per package via {Name}ServiceProvider.
 
 Route::get('/', [DesktopController::class, 'index'])->name('workspace');
 
@@ -38,25 +34,19 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
     Route::get('/dock-order', [DockOrderController::class, 'show'])->name('dock-order.show');
     Route::put('/dock-order', [DockOrderController::class, 'update'])->name('dock-order.update');
 
-    // Pintasan app di area desktop (slug + sel grid). Sejajar dock_order: milik
-    // shell, bukan plugin mana pun (lihat DesktopIconsController).
+    // Desktop app shortcuts, owned by the shell (DesktopIconsController).
     Route::get('/desktop-icons', [DesktopIconsController::class, 'show'])->name('desktop-icons.show');
     Route::put('/desktop-icons', [DesktopIconsController::class, 'update'])->name('desktop-icons.update');
 
-    // Posisi grid widget desktop (rail + overlay) — lintas-widget, jadi core
-    // concern di sini, bukan milik satu paket widget (lihat WidgetLayoutController).
+    // Widget grid positions, a cross-widget core concern (WidgetLayoutController).
     Route::get('/widget-layout', [WidgetLayoutController::class, 'show'])->name('widget-layout.show');
     Route::put('/widget-layout', [WidgetLayoutController::class, 'update'])->name('widget-layout.update');
 
-    // Posisi/ukuran window desktop (dibuka plugin ATAU widget) — sumber kebenaran
-    // server-side supaya get_desktop_context bisa dibaca kapan saja tanpa
-    // bergantung snapshot yang menumpang pesan chat (lihat WindowLayoutController).
+    // Desktop window positions/sizes, stored server-side so get_desktop_context can read them anytime (WindowLayoutController).
     Route::get('/window-layout', [WindowLayoutController::class, 'show'])->name('window-layout.show');
     Route::put('/window-layout', [WindowLayoutController::class, 'update'])->name('window-layout.update');
 
-    // Lebar sidebar primitive <Sidebar> (@dlabsos/ui), berkunci slug plugin —
-    // lintas-plugin, jadi core concern di sini alih-alih menuntut tiap plugin
-    // punya ui-state sendiri hanya untuk satu angka (lihat SidebarWidthController).
+    // <Sidebar> width keyed by plugin slug, a core concern (SidebarWidthController).
     Route::get('/sidebar-widths', [SidebarWidthController::class, 'show'])->name('sidebar-widths.show');
     Route::put('/sidebar-widths', [SidebarWidthController::class, 'update'])->name('sidebar-widths.update');
 
@@ -65,30 +55,27 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::put('/background', [DesktopPreferencesController::class, 'updateBackground'])->name('background.update');
         Route::get('/theme', [DesktopPreferencesController::class, 'showTheme'])->name('theme.show');
         Route::put('/theme', [DesktopPreferencesController::class, 'updateTheme'])->name('theme.update');
-        // Skin = tema kustom, sumbu terpisah dari theme (mode light/dark).
+        // Skin = custom theme, a separate axis from theme (light/dark mode).
         Route::get('/skin', [DesktopPreferencesController::class, 'showSkin'])->name('skin.show');
         Route::put('/skin', [DesktopPreferencesController::class, 'updateSkin'])->name('skin.update');
         Route::get('/locale', [DesktopPreferencesController::class, 'showLocale'])->name('locale.show');
         Route::put('/locale', [DesktopPreferencesController::class, 'updateLocale'])->name('locale.update');
     });
 
-    // Tema kustom (skin) — daftar terpasang + penyajian CSS mentah untuk <link>
-    // runtime yang di-inject skinStore.js (tema = CSS override token --dlabsos-*).
+    // Installed skins plus raw CSS served for the <link> injected by skinStore.js.
     Route::get('/themes', [ThemeController::class, 'index'])->name('themes.index');
     Route::get('/themes/{slug}/css', [ThemeController::class, 'css'])->name('themes.css');
 
-    // Wizard "Welcome" first-run.
     Route::post('/onboarding/complete', [OnboardingController::class, 'complete'])->name('onboarding.complete');
 
-    // Kunci layar (PIN). `verify` di-throttle untuk menahan brute-force PIN pendek.
+    // Screen lock (PIN); `verify` is throttled against brute force.
     Route::prefix('lock')->name('lock.')->group(function () {
         Route::get('/status', [LockController::class, 'status'])->name('status');
         Route::put('/pin', [LockController::class, 'setPin'])->name('pin.set');
         Route::delete('/pin', [LockController::class, 'disablePin'])->name('pin.disable');
         Route::put('/idle', [LockController::class, 'updateIdle'])->name('idle');
         Route::post('/verify', [LockController::class, 'verify'])->middleware('throttle:8,1')->name('verify');
-        // Dipanggil lockStore.js tiap kali `locked` berubah — sinyal "away" server-side
-        // dipakai jalur proxy AI HUMAN→AI (lihat P2pService::isAway()).
+        // Called by lockStore.js on `locked` change; server-side "away" signal (P2pService::isAway()).
         Route::post('/presence', [LockController::class, 'updatePresence'])->name('presence');
     });
 
@@ -97,9 +84,7 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::post('/track-download', [UnsplashController::class, 'trackDownload'])->name('track-download');
     });
 
-    // Core communication P2P (bawaan kernel). Messaging/presence realtime langsung
-    // browser ⇄ daemon (SSE); di sini hanya info daemon+ICE, kontak, config relay,
-    // dan riwayat pesan interim (sampai Automerge).
+    // Kernel P2P core: realtime messaging goes browser-to-daemon (SSE); here only daemon+ICE info, contacts, relay config and interim message history.
     Route::prefix('p2p')->name('p2p.')->group(function () {
         Route::get('/info', [P2pController::class, 'info'])->name('info');
         Route::get('/contacts', [P2pController::class, 'contacts'])->name('contacts.index');
@@ -126,7 +111,7 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::get('/mailbox/diagnostics', [P2pController::class, 'mailboxDiagnostics'])->name('mailbox.diagnostics');
         Route::post('/mailbox/compact', [P2pController::class, 'mailboxCompact'])->name('mailbox.compact');
 
-        // Ephemeral Live Pairing & LAN Discovery (Fase 16)
+        // Ephemeral live pairing and LAN discovery
         Route::prefix('pairing')->name('pairing.')->group(function () {
             Route::post('/create', [P2pPairingController::class, 'create'])->name('create');
             Route::get('/session/{token}', [P2pPairingController::class, 'show'])->name('session');
@@ -137,8 +122,7 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         });
     });
 
-    // License Forest (app/Licensing/Store) — read-only introspeksi/debug Fase 2.
-    // Belum ada order/issue endpoint (Fase 6/7).
+    // License Forest (app/Licensing/Store): read-only introspection/debug.
     Route::prefix('licenses')->name('licenses.')->group(function () {
         Route::get('/status', [LicensingController::class, 'status'])->name('status');
         Route::post('/snapshot', [LicensingController::class, 'snapshot'])->name('snapshot');
@@ -148,7 +132,7 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::get('/events', [LicensingController::class, 'events'])->name('events.index');
     });
 
-    // Workspace Tasks & Agenda
+    // Tasks and agenda
     Route::prefix('tasks')->name('tasks.')->group(function () {
         Route::get('/', [TaskController::class, 'index'])->name('index');
         Route::post('/', [TaskController::class, 'store'])->name('store');
@@ -160,7 +144,7 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::delete('/{task}', [TaskController::class, 'destroy'])->name('destroy');
     });
 
-    // Workspace Multi-Agent Workflows
+    // Multi-agent workflows
     Route::prefix('workspace/workflows')->name('workspace.workflows.')->group(function () {
         Route::get('/', [WorkflowController::class, 'index'])->name('index');
         Route::post('/', [WorkflowController::class, 'store'])->name('store');
@@ -172,19 +156,19 @@ Route::prefix('api')->name('api.')->middleware('browser.origin')->group(function
         Route::post('/{uuid}/artifacts', [WorkflowArtifactController::class, 'store'])->name('artifacts.store');
     });
 
-    // Workspace Artifacts Direct Access (Download & Preview)
+    // Artifacts direct access (download and preview)
     Route::prefix('workspace/artifacts')->name('workspace.artifacts.')->group(function () {
         Route::get('/{uuid}/download', [WorkflowArtifactController::class, 'download'])->name('download');
         Route::get('/{uuid}/preview', [WorkflowArtifactController::class, 'preview'])->name('preview');
     });
 
-    // Workspace Activity Timeline & Audit Trail
+    // Activity timeline and audit trail
     Route::prefix('workspace/activities')->name('workspace.activities.')->group(function () {
         Route::get('/', [ActivityController::class, 'index'])->name('index');
         Route::get('/{uuid}', [ActivityController::class, 'show'])->name('show');
     });
 
-    // System Health & Daemon Monitoring (Fase 15)
+    // System health and daemon monitoring
     Route::prefix('workspace/system')->name('workspace.system.')->group(function () {
         Route::get('/daemons', [SystemHealthController::class, 'daemons'])->name('daemons.index');
         Route::get('/daemons/{slug}', [SystemHealthController::class, 'daemon'])->name('daemons.show');

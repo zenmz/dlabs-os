@@ -10,7 +10,7 @@ class ThemePackCommand extends Command
 {
     protected $signature = 'theme:pack {slug} {--output=}';
 
-    protected $description = 'Bungkus tema resources/themes/{slug} jadi .zip yang bisa dishare';
+    protected $description = 'Pack resources/themes/{slug} into a shareable .zip';
 
     public function handle(): int
     {
@@ -25,7 +25,7 @@ class ThemePackCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info("Tema '{$slug}' dibungkus → {$path}");
+        $this->info("Tema '{$slug}' packed → {$path}");
 
         return self::SUCCESS;
     }

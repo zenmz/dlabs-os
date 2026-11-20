@@ -2,18 +2,10 @@
 
 namespace App\Support\Updater;
 
-/**
- * Clone git yang menyusun instalasi ini: repo core, plus tiap folder paket yang punya
- * repo sendiri (ADR-013/044). Paket bawaan (`"protected": true`) tak punya repo sendiri
- * — mereka ikut lewat repo core, dan memang tak boleh muncul dua kali di sini.
- *
- * Instalasi hasil `core:bundle` tak punya `.git` sama sekali (artefaknya sengaja
- * membuangnya), jadi di mesin seperti itu daftar ini kosong dan pembaruan tak punya
- * pegangan — itu keadaan yang dinyatakan, bukan kegagalan.
- */
+/** Git clones composing this install: core plus each package folder with its own repo; a bundled install has no .git, so the list is empty. */
 class RepoInventory
 {
-    /** @return array<string, string> nama => path absolut */
+    /** @return array<string, string> name => absolute path */
     public function all(): array
     {
         $repos = [];
@@ -33,11 +25,7 @@ class RepoInventory
         return $repos;
     }
 
-    /**
-     * Submodule menaruh gitdir-nya di `.git/modules/` dan menyisakan `.git` berupa BERKAS
-     * penunjuk, bukan direktori — `is_dir()` di sini membuat daftar diam-diam melewatkan
-     * paket yang justru paling mungkin punya pembaruan.
-     */
+    /** Submodules leave `.git` as a pointer FILE, not a directory; is_dir() would silently skip them. */
     private function isRepo(string $path): bool
     {
         return file_exists($path.'/.git');

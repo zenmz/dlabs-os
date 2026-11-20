@@ -9,9 +9,9 @@ use Illuminate\Console\Command;
 
 class LicenseGateCheck extends Command
 {
-    protected $signature = 'license:gate-check {--simulate : Tampilkan rincian simulasi permukaan yang tertutup}';
+    protected $signature = 'license:gate-check {--simulate : Show details of the simulated closed surfaces}';
 
-    protected $description = 'Periksa status kesiapan gerbang lisensi core, masa coba, dan dampak penguncian restricted shell';
+    protected $description = 'Check core license gate readiness, trial status, and the impact of restricted-shell lockdown';
 
     public function handle(
         GateReadiness $readiness,
@@ -22,23 +22,22 @@ class LicenseGateCheck extends Command
         $armed = (bool) config('licensing.core_gate', false);
 
         $this->newLine();
-        $this->info('=== DIAGNOSTIK KESIAPAN GERBANG LISENSI CORE ===');
+        $this->info('=== CORE LICENSE GATE READINESS DIAGNOSTICS ===');
         $this->newLine();
 
         $this->table(
-            ['Parameter', 'Status / Nilai'],
+            ['Parameter', 'Status / Value'],
             [
-                ['Status Gerbang Core Gate', $armed ? '<fg=green>ARMED (Fail-Closed)</>' : '<fg=yellow>DISARMED (Fail-Open / Observasi)</>'],
-                ['Hari Sehat Berturut-turut', ($summary['healthy_streak_days'] ?? 0).' hari'],
-                ['Total Hari Teramati', ($summary['observed_days'] ?? 0).' hari'],
-                ['Status Core License', $summary['core_status'] ?? 'unknown'],
-                ['Akses Core Diizinkan', ($summary['core_allowed'] ?? false) ? '<fg=green>Ya</>' : '<fg=red>Tidak</>'],
+                ['Core Gate Status', $armed ? '<fg=green>ARMED (Fail-Closed)</>' : '<fg=yellow>DISARMED (Fail-Open / Observing)</>'],
+                ['Consecutive Healthy Days', ($summary['healthy_streak_days'] ?? 0).' days'],
+                ['Total Days Observed', ($summary['observed_days'] ?? 0).' days'],
+                ['Core License Status', $summary['core_status'] ?? 'unknown'],
+                ['Core Access Allowed', ($summary['core_allowed'] ?? false) ? '<fg=green>Yes</>' : '<fg=red>No</>'],
             ]
         );
 
-        // Ringkasan Masa Coba Produk Utama
         $this->newLine();
-        $this->info('=== STATUS MASA COBA (TRIAL) ===');
+        $this->info('=== TRIAL STATUS ===');
 
         $trialRows = [];
         foreach (['dlabsos-core', 'dlabsos-dkit'] as $prod) {
@@ -47,28 +46,27 @@ class LicenseGateCheck extends Command
             $trialRows[] = [
                 $prod,
                 $eval->state->value,
-                $daysLeft !== null ? "{$daysLeft} hari" : '-',
-                $eval->clockSuspicious ? '<fg=red>MENCURIGAKAN (Jam Mundur)</>' : '<fg=green>Normal</>',
+                $daysLeft !== null ? "{$daysLeft} days" : '-',
+                $eval->clockSuspicious ? '<fg=red>SUSPICIOUS (Clock Rolled Back)</>' : '<fg=green>Normal</>',
             ];
         }
 
-        $this->table(['Produk', 'Status Trial', 'Sisa Masa Coba', 'Integritas Jam'], $trialRows);
+        $this->table(['Product', 'Trial Status', 'Trial Remaining', 'Clock Integrity'], $trialRows);
 
-        // Simulasi Permukaan
         $simulation = $readiness->simulate();
         $recovery = (array) config('licensing.recovery_surfaces', []);
 
         $this->newLine();
-        $this->info('=== SIMULASI RESTRICTED SHELL ===');
-        $this->line("Permukaan Pemulihan Terlindungi (Tetap Terbuka): <fg=cyan>".count($recovery)." permukaan</>");
+        $this->info('=== RESTRICTED SHELL SIMULATION ===');
+        $this->line('Protected Recovery Surfaces (Stay Open): <fg=cyan>'.count($recovery).' surfaces</>');
         $pluginCount = count($simulation['plugins']);
         $widgetCount = count($simulation['widgets']);
-        $this->line("Permukaan Kerja yang Akan Tertutup: <fg=yellow>{$simulation['count']} permukaan</> ({$pluginCount} plugin, {$widgetCount} widget)");
+        $this->line("Work Surfaces That Will Close: <fg=yellow>{$simulation['count']} surfaces</> ({$pluginCount} plugins, {$widgetCount} widgets)");
 
         if ($this->option('simulate')) {
             $this->newLine();
-            $this->line('<fg=cyan>Permukaan Pemulihan:</> '.implode(', ', $recovery));
-            $this->line('<fg=yellow>Permukaan Tertutup:</> '.implode(', ', $simulation['slugs']));
+            $this->line('<fg=cyan>Recovery Surfaces:</> '.implode(', ', $recovery));
+            $this->line('<fg=yellow>Closed Surfaces:</> '.implode(', ', $simulation['slugs']));
         }
 
         $this->newLine();

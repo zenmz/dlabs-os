@@ -8,24 +8,10 @@ use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 /**
- * Pendaftaran `drunnerd` sendiri ke service-manager OS — launchd, systemd user,
- * atau Task Scheduler.
+ * Registers `drunnerd` itself with the OS service manager.
  *
- * SENGAJA TIDAK memakai ServiceManager, walau bentuknya mirip. Dua alasan, dan
- * keduanya bergejala senyap:
- *
- * 1. Namespace. Ketiga ServiceManager menurunkan `installedSlugs()` dari prefix
- *    descriptor-nya (`com.dlabs.server-test.daemon.*`, `dlabsos-daemon-*`,
- *    `_win-tasks/*.cmd`), dan orphan sweep di DaemonManager::sync() melepas tiap
- *    slug yang tak ada di discover(). Runner tak pernah ada di discover() — ia
- *    sengaja tak punya blok "daemon" supaya tak mengawasi dirinya sendiri — jadi
- *    mendaftarkannya di prefix itu berarti sync() berikutnya mencabut pengawas
- *    seluruh mesin, dan melaporkannya sebagai "orphan → dilepas".
- * 2. Semantik restart. Plist daemon memakai KeepAlive {SuccessfulExit: false};
- *    runner memakai KeepAlive polos. Yang di bawah runner adalah SELURUH daemon
- *    DLabsOS, jadi runner yang keluar dengan kode 0 (mis. kena SIGTERM) harus
- *    tetap dibangkitkan — kalau tidak, mesin tertinggal tanpa pengawas tanpa
- *    satu pun tanda.
+ * Deliberately not a ServiceManager: the daemon prefixes would make the orphan sweep in sync() remove the runner,
+ * and the runner needs a plain KeepAlive so it restarts even after a clean exit.
  */
 class RunnerService
 {
@@ -33,11 +19,7 @@ class RunnerService
 
     public const DEFAULT_ADDR = '127.0.0.1:3034';
 
-    /**
-     * Runner yang gagal menyala karena kuncinya masih dipegang instans sebelumnya
-     * keluar dengan kode 3, dan kunci itu baru dinyatakan basi sesudah 15 detik —
-     * throttle yang lebih pendek cuma menghasilkan percobaan yang pasti gagal.
-     */
+    /** A runner whose lock is still held exits with code 3 and the lock goes stale after 15s, so a shorter throttle only retries into failure. */
     private const THROTTLE_SECONDS = 10;
 
     public function __construct(
@@ -45,7 +27,6 @@ class RunnerService
         private readonly string $addr = self::DEFAULT_ADDR,
     ) {}
 
-    /** Argv, cwd, dan env runner — turunan base_path(), bukan path yang ditulis tangan. */
     public function rencana(): array
     {
         return [
@@ -105,13 +86,7 @@ class RunnerService
         return ['path' => $path, 'changed' => $changed];
     }
 
-    /**
-     * Apakah service-manager OS ini benar-benar ada.
-     *
-     * Container Linux tak punya systemd, dan itu bukan kerusakan melainkan keadaan yang
-     * wajar. Pemasangan tak boleh berhenti karenanya — seluruh langkah lain sudah selesai,
-     * dan yang tersisa hanya "siapa yang menyalakan runner saat boot".
-     */
+    /** Whether the OS service manager exists; a Linux container without systemd is normal and must not abort the install. */
     public function serviceManagerTersedia(): bool
     {
         $bin = match (PHP_OS_FAMILY) {
@@ -120,12 +95,10 @@ class RunnerService
             default => 'launchctl',
         };
 
-        // Lewat BinaryFinder, bukan `command -v`: yang terakhir cuma ada di shell POSIX, dan
-        // di Windows ia selalu gagal — membuat schtasks yang ADA terbaca sebagai tak ada.
         return BinaryFinder::ada($bin);
     }
 
-    /** Perintah untuk menjalankan runner dengan tangan, saat tak ada service-manager. */
+    /** Command to start the runner by hand when there is no service manager. */
     public function perintahManual(): string
     {
         return implode(' ', array_map(
@@ -138,7 +111,7 @@ class RunnerService
     {
         $path = $this->unitPath();
         if (! is_file($path)) {
-            throw new RuntimeException("Descriptor runner belum ada: {$path} — jalankan install() dulu.");
+            throw new RuntimeException("Runner descriptor does not exist yet: {$path} — call install() first.");
         }
 
         match (PHP_OS_FAMILY) {
@@ -174,8 +147,6 @@ class RunnerService
             default => $this->launchctl(['print', $this->domainTarget()], allowFail: true)->successful(),
         };
     }
-
-    // --- render -----------------------------------------------------------
 
     public function render(): string
     {
@@ -258,8 +229,7 @@ class RunnerService
 
         $throttle = self::THROTTLE_SECONDS;
 
-        // Restart=always, bukan on-failure: padanan KeepAlive polos di launchd,
-        // untuk alasan yang sama — lihat catatan kelas.
+        // Restart=always mirrors launchd's plain KeepAlive
         return <<<UNIT
         [Unit]
         Description=DLabsOS process runner (drunnerd)
@@ -294,8 +264,6 @@ class RunnerService
 
         return implode("\r\n", $lines)."\r\n";
     }
-
-    // --- bootstrap per-OS -------------------------------------------------
 
     private function bootstrapLaunchd(string $path, bool $changed): void
     {
@@ -340,8 +308,6 @@ class RunnerService
         $this->schtasks(['/Run', '/TN', $this->label]);
     }
 
-    // --- internal ---------------------------------------------------------
-
     private function launchctl(array $args, bool $allowFail = false)
     {
         return $this->jalankan('launchctl', $args, $allowFail);
@@ -362,7 +328,7 @@ class RunnerService
         $result = Process::run(array_merge([$bin], $args));
 
         if (! $allowFail && ! $result->successful()) {
-            throw new RuntimeException($bin.' '.implode(' ', $args).' gagal: '.trim($result->errorOutput() ?: $result->output()));
+            throw new RuntimeException($bin.' '.implode(' ', $args).' failed: '.trim($result->errorOutput() ?: $result->output()));
         }
 
         return $result;

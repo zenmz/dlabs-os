@@ -2,7 +2,7 @@
 
 return [
 
-    // Workspace selalu same-origin; daftar kosong membuat preflight lintas situs gagal, jaring kedua bila grup rute lupa memasang `browser.origin` (ADR-125).
+    // The workspace is always same-origin; an empty list fails cross-site preflight, a second net if a route group omits `browser.origin`.
     'paths' => ['api/*'],
 
     'allowed_methods' => ['*'],

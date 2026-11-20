@@ -8,8 +8,7 @@ return new class extends Migration
 {
     public function up(): void
     {
-        // Riwayat pesan interim (lihat App\Models\P2pMessage). Sumber live = gossip;
-        // tabel ini cache durability sampai Automerge menggantikannya.
+        // Interim message history (App\Models\P2pMessage); live source is gossip, this is a durability cache.
         Schema::create('p2p_messages', function (Blueprint $table) {
             $table->id();
             $table->string('topic', 64)->index(); // 32-byte hex conversation
@@ -18,7 +17,7 @@ return new class extends Migration
             $table->unsignedBigInteger('sent_at'); // epoch ms
             $table->timestamps();
 
-            // Dedup: pesan sama (topic+author+ts) bisa datang dari gossip + echo lokal.
+            // Dedup: the same message (topic+author+ts) can arrive via gossip and local echo.
             $table->unique(['topic', 'author', 'sent_at']);
         });
     }
