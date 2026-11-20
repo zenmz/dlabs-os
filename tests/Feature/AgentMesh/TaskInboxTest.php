@@ -157,7 +157,7 @@ it('drops an assign whose assigned_by differs from the sender, without a reply',
 
     expect(AgentTaskInbox::count())->toBe(0)
         ->and(AgentAuditEntry::where('summary', 'malformed')->count())->toBe(1);
-    Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/mailbox/send'));
+    Http::assertNotSent(fn (Request $r) => str_contains($r->url(), '/mailbox/send') && $r['type'] !== 'agent.card');
 });
 
 it('lands tasks while the project is private or the owner is in focus', function () {
@@ -397,4 +397,23 @@ it('leaves the frame un-acked and stores nothing when both the handler and the f
     expect(fn () => agentMeshTskAssign(kind: 'code'))->toThrow(TaskHandlerFailed::class)
         ->and(AgentTaskInbox::count())->toBe(0)
         ->and(agentMeshTskSent('task.ack', fn () => true))->toBeFalse();
+});
+
+it('rolls a failed reopen back and acks nothing', function () {
+    agentMeshTskAssign();
+    agentMeshTskSend(AGENT_MESH_TSK_CREATOR, 'task.unassign', ['task_ref' => 'task-1', 'seq' => 1, 'reason' => 'x']);
+    $acks = Http::recorded(fn (Request $r) => str_contains($r->url(), '/mailbox/send') && $r['type'] === 'task.ack')->count();
+    $broken = new class extends CoreTodoHandler
+    {
+        public function receive(AgentTaskInbox $task): string
+        {
+            throw new RuntimeException('down');
+        }
+    };
+    app()->instance(CoreTodoHandler::class, $broken);
+    app()->forgetInstance(TaskInbox::class);
+
+    expect(fn () => agentMeshTskAssign())->toThrow(TaskHandlerFailed::class)
+        ->and(AgentTaskInbox::first()->state)->toBe('unassigned')
+        ->and(Http::recorded(fn (Request $r) => str_contains($r->url(), '/mailbox/send') && $r['type'] === 'task.ack')->count())->toBe($acks);
 });

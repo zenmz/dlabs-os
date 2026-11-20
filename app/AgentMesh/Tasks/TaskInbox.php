@@ -280,8 +280,10 @@ class TaskInbox
         }
 
         if ($existing->assigner === $sender) {
-            $existing->update($fields + ['state' => 'review']);
-            $this->land($existing, $messageId, 'reopened');
+            DB::transaction(function () use ($existing, $fields, $messageId) {
+                $existing->update($fields + ['state' => 'review']);
+                $this->land($existing, $messageId, 'reopened');
+            });
 
             return;
         }
@@ -342,8 +344,10 @@ class TaskInbox
         }
         $this->audit->record(['sender' => $task->assigner, 'kind' => 'assign', 'project' => $task->projectRef(),
             'decision' => 'queued', 'summary' => $what, 'message_id' => $messageId]);
-        $this->ack($task);
-        AgentInboxChanged::dispatch('task');
+        DB::afterCommit(function () use ($task) {
+            $this->ack($task);
+            AgentInboxChanged::dispatch('task');
+        });
     }
 
     private function receiveChange(string $sender, string $type, array $data, ?string $messageId): void
