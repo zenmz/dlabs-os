@@ -1,36 +1,35 @@
 <!--
   Calendar — month view with events (not just a date picker); wraps .dlabsos-calendar*.
     events = [{ date:'YYYY-MM-DD', label, variant? }]. Prev/next month nav.
-    bind:year / bind:month (0-based). Emits 'selectDay' on cell click. @dlabsos/ui.
+    bind:year / bind:month (0-based). weekStart (0 = Sunday), maxEvents per cell (rest as "+n"),
+    today (ISO date in the consumer's display zone), locale (default: active UI locale).
+    Emits 'selectDay' (ISO date) on a cell click and only 'selectEvent' (event) on a chip click. @dlabsos/ui.
 -->
 <script>
-    import { t as tr } from '../../../lib/i18n/index.js';
+    import { t as tr, locale as uiLocale } from '../../../lib/i18n/index.js';
     import { createEventDispatcher } from 'svelte';
     import ChevronLeft from '@lucide/svelte/icons/chevron-left';
     import ChevronRight from '@lucide/svelte/icons/chevron-right';
     import Button from '../primitives/Button.svelte';
+    import { isoDate, monthCells, monthLabel, weekdayLabels } from '../../../lib/calendarLayout.js';
 
     const now = new Date();
     export let year = now.getFullYear();
     export let month = now.getMonth(); // 0-based
     export let events = [];
+    export let weekStart = 0;
+    export let maxEvents = 2;
+    export let today = isoDate(now);
+    export let locale = null;
 
     const dispatch = createEventDispatcher();
-    const WEEKDAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
-    const MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
-    const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    const todayIso = iso(now);
-
-    // 6 weeks × 7 days starting from the Sunday before the 1st.
-    $: cells = (() => {
-        const first = new Date(year, month, 1);
-        const start = new Date(year, month, 1 - first.getDay());
-        return Array.from({ length: 42 }, (_, i) => {
-            const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
-            return { date: d, key: iso(d), inMonth: d.getMonth() === month };
-        });
-    })();
+    $: activeLocale = locale ?? $uiLocale;
+    $: weekdays = weekdayLabels(activeLocale, weekStart);
+    $: title = monthLabel(activeLocale, year, month);
+    $: cells = monthCells(year, month, weekStart);
+    $: dayFormat = new Intl.DateTimeFormat(activeLocale, { dateStyle: 'full' });
+    $: dayName = (d) => dayFormat.format(d);
     $: eventsByDate = events.reduce((acc, e) => ((acc[e.date] = acc[e.date] || []).push(e), acc), {});
 
     function prev() {
@@ -43,29 +42,28 @@
 
 <div class="dlabsos-calendar">
     <div class="dlabsos-calendar-head">
-        <span>{MONTHS[month]} {year}</span>
+        <span>{title}</span>
         <span class="dlabsos-calendar-nav">
             <Button iconOnly size="sm" type="button" aria-label={$tr('ui.calendar.prevMonth')} on:click={prev}><ChevronLeft size={14} strokeWidth={2} /></Button>
             <Button iconOnly size="sm" type="button" aria-label={$tr('ui.calendar.nextMonth')} on:click={next}><ChevronRight size={14} strokeWidth={2} /></Button>
         </span>
     </div>
     <div class="dlabsos-calendar-grid">
-        {#each WEEKDAYS as wd}
+        {#each weekdays as wd}
             <div class="dlabsos-calendar-weekday">{wd}</div>
         {/each}
-        {#each cells as cell}
-            <button
-                class="dlabsos-calendar-cell"
-                class:is-other={!cell.inMonth}
-                class:is-today={cell.key === todayIso}
-                type="button"
-                on:click={() => dispatch('selectDay', cell.key)}
-            >
+        {#each cells as cell (cell.key)}
+            {@const dayEvents = eventsByDate[cell.key] || []}
+            <div class="dlabsos-calendar-cell" class:is-other={!cell.inMonth} class:is-today={cell.key === today}>
+                <button type="button" class="dlabsos-calendar-hit" aria-label={dayName(cell.date)} aria-current={cell.key === today ? 'date' : undefined} on:click={() => dispatch('selectDay', cell.key)}></button>
                 <span class="dlabsos-calendar-daynum">{cell.date.getDate()}</span>
-                {#each (eventsByDate[cell.key] || []).slice(0, 2) as ev}
-                    <span class="dlabsos-calendar-event is-{ev.variant ?? 'info'}">{ev.label}</span>
+                {#each dayEvents.slice(0, maxEvents) as ev}
+                    <button type="button" class="dlabsos-calendar-event is-{ev.variant ?? 'info'}" title={ev.label} on:click={() => dispatch('selectEvent', ev)}>{ev.label}</button>
                 {/each}
-            </button>
+                {#if dayEvents.length > maxEvents}
+                    <span class="dlabsos-calendar-more">{$tr('ui.calendar.more', { count: dayEvents.length - maxEvents })}</span>
+                {/if}
+            </div>
         {/each}
     </div>
 </div>
@@ -100,6 +98,7 @@
             border-bottom: 1px solid var(--dlabsos-divider);
         }
         .dlabsos-calendar-cell {
+            position: relative;
             min-height: 3.4rem;
             padding: 0.2rem;
             border: none;
@@ -109,12 +108,23 @@
             flex-direction: column;
             gap: 0.15rem;
             background: transparent;
-            cursor: pointer;
             text-align: left;
-            font: inherit;
-            color: inherit;
+            min-width: 0;
         }
         .dlabsos-calendar-cell:hover { background: var(--dlabsos-surface-hover); }
+        /* Full-cell hit target behind the chips, so chips stay sibling buttons instead of nesting. */
+        .dlabsos-calendar-hit {
+            position: absolute;
+            inset: 0;
+            border: none;
+            padding: 0;
+            background: transparent;
+            cursor: pointer;
+        }
+        .dlabsos-calendar-hit:focus-visible { outline: 2px solid var(--dlabsos-blue); outline-offset: -2px; }
+        .dlabsos-calendar-daynum, .dlabsos-calendar-more { position: relative; pointer-events: none; }
+        .dlabsos-calendar-event { position: relative; }
+        .dlabsos-calendar-event:focus-visible { outline: 2px solid var(--dlabsos-blue); outline-offset: 1px; }
         .dlabsos-calendar-cell:nth-child(7n) { border-right: none; }
         .dlabsos-calendar-daynum { font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text); align-self: flex-end; }
         .dlabsos-calendar-cell.is-other .dlabsos-calendar-daynum { color: var(--dlabsos-text-muted); opacity: 0.5; }
@@ -137,7 +147,12 @@
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
+            border: none;
+            font-family: inherit;
+            text-align: left;
+            cursor: pointer;
         }
+        .dlabsos-calendar-more { font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); padding: 0 0.25rem; }
         /* Variant classes come from interpolation (`is-{ev.variant}`), so :global() stops Svelte pruning them */
         .dlabsos-calendar-event:global(.is-success) { background: rgb(var(--dlabsos-green-rgb) / 0.15); color: var(--dlabsos-green); }
         .dlabsos-calendar-event:global(.is-danger) { background: rgb(var(--dlabsos-danger-rgb) / 0.15); color: var(--dlabsos-danger); }
