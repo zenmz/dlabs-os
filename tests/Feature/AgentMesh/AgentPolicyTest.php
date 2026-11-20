@@ -323,7 +323,7 @@ it('lists, confirms, and unbinds repo bindings through the owner API', function 
 });
 
 it('answers unavailable for a capability this node does not have', function () {
-    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'dcalendar.availability');
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'absent.capability');
 
     expect(agentMeshPolReplied(AGENT_MESH_POL_MEMBER, 'agent.answer', 'unavailable'))->toBeTrue();
 });
