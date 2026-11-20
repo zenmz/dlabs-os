@@ -368,6 +368,7 @@
     "tasks.filter.all": "Semua",
     "tasks.loading": "Memuat daftar tugas...",
     "tasks.empty": "Tidak ada tugas pada filter ini.",
+    "tasks.focusMissing": "Tugas itu sudah tidak ada di daftar tugasmu.",
     "tasks.origin": "Asal: {name}",
     "tasks.delegatedStatus": "Status: {status}",
     "tasks.workflowLinked": "Terhubung alur kerja multi-agen",

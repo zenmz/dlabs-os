@@ -368,6 +368,7 @@
     "tasks.filter.all": "All",
     "tasks.loading": "Loading tasks...",
     "tasks.empty": "No tasks match this filter.",
+    "tasks.focusMissing": "That task is no longer in your task list.",
     "tasks.origin": "Origin: {name}",
     "tasks.delegatedStatus": "Status: {status}",
     "tasks.workflowLinked": "Linked to a multi-agent workflow",
