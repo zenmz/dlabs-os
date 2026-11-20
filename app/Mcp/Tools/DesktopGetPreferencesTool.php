@@ -6,8 +6,10 @@ use App\Models\Setting;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 /** READ. Saved desktop display preferences (background & theme), owned by core. */
+#[IsReadOnly]
 class DesktopGetPreferencesTool extends Tool
 {
     protected string $name = 'desktop.get_preferences';

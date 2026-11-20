@@ -13,12 +13,14 @@ use App\AgentMesh\ProjectRef;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Roster\ProjectRoster;
+use App\Mcp\Attributes\AllowedWithPeerData;
 use App\Widgets\AiChat\Models\AgentConfirmation;
 use App\Widgets\AiChat\Services\AgentConfirmations;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
 /** Shared helpers for the owner's agent-mesh tools; every peer text is returned wrapped as untrusted data. */
+#[AllowedWithPeerData]
 abstract class AgentMeshTool extends Tool
 {
     /** Checked per MCP request, so a long-lived Octane worker follows the flag without re-registering tools. */

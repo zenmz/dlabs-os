@@ -5,11 +5,14 @@ namespace App\Widgets\AiChat\Services;
 /**
  * Last line of defence for the assistant's own files: if a turn left the chat holding member data and MEMORY.md or
  * PERSONA.md changed during it, the pre-turn content is restored and the attempted version waits for the owner.
- * Review copies live outside the assistant workspace, so no later chat can read them with its tools.
+ * Each attempt is kept under its own timestamped id, outside the assistant workspace, so no later chat can read it.
+ * A restore also reverts what a concurrent chat wrote to the same file during that turn; its edit stays in review.
  */
 class PeerReview
 {
     public const FILES = ['MEMORY.md', 'PERSONA.md'];
+
+    private const ID = '/^(\d{8}-\d{6}-\d{6})-(MEMORY|PERSONA)\.md$/';
 
     /** @return array<string, string|null> file name => content before the turn (null when absent) */
     public function snapshot(): array
@@ -33,62 +36,73 @@ class PeerReview
                 continue;
             }
             if ($now !== null) {
-                $this->ensureDir();
-                file_put_contents(self::reviewPath($file), $now);
+                self::atomicWrite(self::reviewDir().'/'.now()->format('Ymd-His-u').'-'.$file, $now);
             }
-            $before[$file] === null ? @unlink($path) : file_put_contents($path, $before[$file]);
+            $before[$file] === null ? @unlink($path) : self::atomicWrite($path, $before[$file]);
         }
     }
 
-    /** @return list<array{file: string, proposed: string, current: string}> */
+    /** @return list<array{id: string, file: string, proposed: string, current: string, at: string}> */
     public function pending(): array
     {
         $out = [];
-        foreach (self::FILES as $file) {
-            if (is_file(self::reviewPath($file))) {
-                $current = AiChatService::workspacePath($file);
-                $out[] = ['file' => $file, 'proposed' => (string) file_get_contents(self::reviewPath($file)), 'current' => is_file($current) ? (string) file_get_contents($current) : ''];
+        foreach (is_dir(self::reviewDir()) ? scandir(self::reviewDir()) : [] as $name) {
+            if (! preg_match(self::ID, $name, $m)) {
+                continue;
             }
+            $file = $m[2].'.md';
+            $current = AiChatService::workspacePath($file);
+            $out[] = [
+                'id' => $name,
+                'file' => $file,
+                'proposed' => (string) file_get_contents(self::reviewDir().'/'.$name),
+                'current' => is_file($current) ? (string) file_get_contents($current) : '',
+                'at' => $m[1],
+            ];
         }
 
         return $out;
     }
 
-    public function accept(string $file): bool
+    public function accept(string $id): bool
     {
-        if (! in_array($file, self::FILES, true) || ! is_file(self::reviewPath($file))) {
+        if (! preg_match(self::ID, $id, $m) || ! is_file(self::reviewDir().'/'.$id)) {
             return false;
         }
         $dir = AiChatService::workspacePath();
         if (! is_dir($dir)) {
             mkdir($dir, 0775, true);
         }
-        file_put_contents(AiChatService::workspacePath($file), (string) file_get_contents(self::reviewPath($file)));
-        unlink(self::reviewPath($file));
+        self::atomicWrite(AiChatService::workspacePath($m[2].'.md'), (string) file_get_contents(self::reviewDir().'/'.$id));
+        unlink(self::reviewDir().'/'.$id);
 
         return true;
     }
 
-    public function discard(string $file): bool
+    public function discard(string $id): bool
     {
-        if (! in_array($file, self::FILES, true) || ! is_file(self::reviewPath($file))) {
+        if (! preg_match(self::ID, $id) || ! is_file(self::reviewDir().'/'.$id)) {
             return false;
         }
-        unlink(self::reviewPath($file));
+        unlink(self::reviewDir().'/'.$id);
 
         return true;
     }
 
-    public static function reviewPath(string $file): string
+    public static function reviewDir(): string
     {
-        return storage_path('app/ai-chat/peer-review/'.$file);
+        return storage_path('app/ai-chat/peer-review');
     }
 
-    private function ensureDir(): void
+    /** Write to a temp file in the same folder, then rename, so a reader never sees a half-written file. */
+    private static function atomicWrite(string $path, string $content): void
     {
-        $dir = dirname(self::reviewPath('x'));
+        $dir = dirname($path);
         if (! is_dir($dir)) {
             mkdir($dir, 0775, true);
         }
+        $tmp = $path.'.'.bin2hex(random_bytes(4)).'.tmp';
+        file_put_contents($tmp, $content);
+        rename($tmp, $path);
     }
 }

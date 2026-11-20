@@ -40,9 +40,9 @@
         }
     }
 
-    async function decidePeerReview(file, action) {
+    async function decidePeerReview(id, action) {
         try {
-            await fetch(`${API_BASE}/peer-review/${encodeURIComponent(file)}/${action}`, { method: 'POST', headers: { Accept: 'application/json' } });
+            await fetch(`${API_BASE}/peer-review/${encodeURIComponent(id)}/${action}`, { method: 'POST', headers: { Accept: 'application/json' } });
         } finally {
             loadPeerReview();
         }
@@ -301,8 +301,8 @@
 
         import('marked')
             .then((mod) => {
-                marked = mod.marked;
-                marked.use({ gfm: true, breaks: true, renderer: safeRenderer(mod) });
+                // its own instance: the shared `marked` singleton belongs to every package, and this panel must never load off-site images
+                marked = new mod.Marked({ gfm: true, breaks: true, renderer: safeRenderer(mod, { remoteImages: false }) });
                 markedReady = true;
                 // rendered markdown makes messages taller; rescroll unless the user scrolled up themselves
                 if (!hasUserScrolled) tick().then(scrollToBottom);
@@ -710,12 +710,12 @@
                     on:input={autoGrow}
                 ></textarea>
             </div>
-            {#each hasBody ? peerReview : [] as item (item.file)}
+            {#each hasBody ? peerReview : [] as item (item.id)}
                 <Alert variant="warn" title={$t('aiChat.peerReviewTitle', { file: item.file })}>
                     <p>{$t('aiChat.peerReviewBody')}</p>
                     <CodeBlock code={item.proposed} language="markdown" />
-                    <Button size="sm" variant="primary" on:click={() => decidePeerReview(item.file, 'accept')}>{$t('aiChat.peerReviewAccept')}</Button>
-                    <Button size="sm" variant="ghost" on:click={() => decidePeerReview(item.file, 'discard')}>{$t('aiChat.peerReviewDiscard')}</Button>
+                    <Button size="sm" variant="primary" on:click={() => decidePeerReview(item.id, 'accept')}>{$t('aiChat.peerReviewAccept')}</Button>
+                    <Button size="sm" variant="ghost" on:click={() => decidePeerReview(item.id, 'discard')}>{$t('aiChat.peerReviewDiscard')}</Button>
                 </Alert>
             {/each}
             {#if hasBody && peerDataSessions.has($chatState.activeSessionId)}

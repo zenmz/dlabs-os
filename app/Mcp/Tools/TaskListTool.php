@@ -2,13 +2,15 @@
 
 namespace App\Mcp\Tools;
 
-use App\AgentMesh\Policy\Defaults;
+use App\AgentMesh\Answering\PeerProvenance;
 use App\Models\WorkspaceTask;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
+#[IsReadOnly]
 class TaskListTool extends Tool
 {
     protected string $name = 'task.list';
@@ -45,9 +47,7 @@ class TaskListTool extends Tool
             ->orderBy('created_at', 'desc')
             ->limit($limit)
             ->get();
-        if ($tasks->contains(fn (WorkspaceTask $t) => isset($t->metadata['p2p_task_ref']) || isset($t->metadata['p2p_provenance']) || isset($t->metadata['p2p_shared_board']))) {
-            Defaults::taint()->markTainted();
-        }
+        PeerProvenance::markIfCarried($tasks);
 
         return Response::json([
             'tasks' => $tasks,

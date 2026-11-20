@@ -13,8 +13,10 @@ use App\Widgets\AiChat\Support\DesktopAsciiRenderer;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 /** Live desktop state read server-side, so it works without recent chat activity; one tool for windows and widgets alike. */
+#[IsReadOnly]
 class GetDesktopContextTool extends Tool
 {
     protected string $name = 'get_desktop_context';

@@ -5,6 +5,7 @@ namespace App\Widgets\AiChat\Mcp\Tools;
 use App\AgentMesh\Answering\UntrustedText;
 use App\AgentMesh\Policy\AgentPolicy;
 use App\AgentMesh\Policy\Defaults;
+use App\Mcp\Attributes\AllowedWithPeerData;
 use App\Services\P2pAgentService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -12,6 +13,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
 /** AI↔AI path (not DChat): blocks until the contact's assistant answers or times out. */
+#[AllowedWithPeerData]
 class AskPeerAgentTool extends Tool
 {
     /** Replaced by the agent-mesh tools while agent_mesh.enabled is on; checked per request. */

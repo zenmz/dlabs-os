@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\AgentMesh\Answering\PeerProvenance;
 use App\Contracts\InstalledSurfaces;
 use App\Contracts\ProjectDomainResolver;
 use App\Events\P2pInboundEvent;
@@ -98,6 +99,8 @@ class AppServiceProvider extends ServiceProvider
     {
         View::share('_sidebarServices', []);
         View::share('_sidebarPhpVersions', []);
+
+        PeerProvenance::register();
 
         // Core-owned MCP tools: desktop preferences and widget grid layout writes are kernel concerns.
         $this->app->make(McpToolRegistry::class)->register([

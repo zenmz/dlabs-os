@@ -12,8 +12,10 @@ use Illuminate\Database\Eloquent\Collection;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 /** Searches old conversations across sessions in `ai_chat_messages`: SQL narrows candidates per token, PHP ranks them. */
+#[IsReadOnly]
 class RecallTool extends Tool
 {
     protected string $name = 'recall';

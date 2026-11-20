@@ -2,13 +2,16 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Answering\PeerProvenance;
 use App\Models\WorkspaceWorkflow;
 use App\Models\WorkspaceWorkflowArtifact;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
+#[IsReadOnly]
 class WorkflowListArtifactsTool extends Tool
 {
     protected string $name = 'workflow.list_artifacts';
@@ -34,6 +37,7 @@ class WorkflowListArtifactsTool extends Tool
             return Response::error("Workflow with UUID '{$uuid}' not found.");
         }
 
+        PeerProvenance::markIfCarried([$workflow]);
         $artifacts = $workflow->artifacts()->latest()->get()->map(function (WorkspaceWorkflowArtifact $art) {
             return [
                 'uuid' => $art->uuid,

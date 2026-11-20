@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Mcp\Attributes\AllowedWithPeerData;
 use App\Services\Workflow\WorkflowStateMachine;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
@@ -9,6 +10,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 use Throwable;
 
+#[AllowedWithPeerData]
 class WorkflowCreateTool extends Tool
 {
     protected string $name = 'workflow.create';

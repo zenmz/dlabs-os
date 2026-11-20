@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Mcp\Attributes\AllowedWithPeerData;
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
 use App\Services\P2pAgentService;
@@ -13,6 +14,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 use Throwable;
 
+#[AllowedWithPeerData]
 class WorkflowAdvanceTool extends Tool
 {
     protected string $name = 'workflow.advance';
