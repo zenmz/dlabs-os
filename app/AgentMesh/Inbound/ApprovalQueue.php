@@ -139,6 +139,25 @@ class ApprovalQueue
         return $done;
     }
 
+    /** Ends approved actions that waited too long for the answerer as `unavailable`; called by the sweeper. */
+    public function expireWaiting(int $limit = 50): int
+    {
+        $done = 0;
+        $rows = AgentInbound::query()->where('state', 'approved_waiting')
+            ->where(fn ($q) => $q->where('attempts', '>=', InboundRequests::WAIT_ATTEMPTS)->orWhere('waiting_since', '<', now()->subHours(InboundRequests::WAIT_HOURS)))
+            ->orderBy('id')->limit($limit)->get();
+        foreach ($rows as $row) {
+            $claimed = DB::table('agent_inbound')->where('id', $row->id)->where('state', 'approved_waiting')
+                ->update(['state' => 'deciding', 'updated_at' => now()]);
+            if ($claimed === 1) {
+                $this->finish($row->refresh(), 'unavailable', null, 'approved');
+                $done++;
+            }
+        }
+
+        return $done;
+    }
+
     private function run(AgentInbound $row): array
     {
         if ($this->registry->capability($row->capability) === null) {
@@ -149,7 +168,7 @@ class ApprovalQueue
         try {
             $result = $this->registry->invoke($row->capability, $this->inbound->argsFor($row), $this->inbound->callerFor($row), $row->corr_id);
         } catch (AnswererUnavailable) {
-            $row->update(['state' => 'approved_waiting', 'attempts' => $row->attempts + 1]);
+            $row->update(['state' => 'approved_waiting', 'attempts' => $row->attempts + 1, 'waiting_since' => $row->waiting_since ?? now()]);
 
             return ['status' => 'approved_waiting'];
         }

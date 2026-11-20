@@ -58,6 +58,8 @@ return [
         // Laravel MCP server (routes/ai.php) injected into the daemon's mcp_servers each turn; loopback to the Octane port, guarded by VerifyMcpToken.
         'mcp_url' => env('AICHAT_MCP_URL', 'http://127.0.0.1:5758/mcp/dlabs'),
         'mcp_token' => env('AICHAT_MCP_TOKEN', ''),
+        // Same variable aichatd reads as the per-turn cap of isolated sessions; reserved against the contact cap before each agent answer.
+        'isolated_max_budget_usd' => (float) env('AICHATD_ISOLATED_MAX_BUDGET_USD', 0.05),
     ],
 
 ];

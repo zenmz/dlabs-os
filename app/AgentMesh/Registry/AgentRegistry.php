@@ -4,6 +4,7 @@ namespace App\AgentMesh\Registry;
 
 use App\AgentMesh\Events\AgentResultReceived;
 use App\AgentMesh\Policy\AnswererUnavailable;
+use App\AgentMesh\Policy\AnswerFailed;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -112,6 +113,8 @@ class AgentRegistry
             $out = ($capability->handler)(new AgentCall($capability, $args, $caller, $corrId, $question));
         } catch (AnswererUnavailable $e) {
             throw $e;
+        } catch (AnswerFailed $e) {
+            return new AgentResult($e->reason !== null ? 'denied' : 'failed', $corrId, ['summary' => 'The answer could not be completed.', 'final' => true, 'cost' => $e->cost], $e->reason);
         } catch (Throwable $e) {
             report($e);
 

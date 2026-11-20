@@ -3,6 +3,8 @@
 use App\AgentMesh\Contracts\ContactBudget;
 use App\AgentMesh\Contracts\IsolatedAnswerer;
 use App\AgentMesh\Policy\AnswererUnavailable;
+use App\AgentMesh\Policy\AnswerFailed;
+use App\AgentMesh\RefusalReason;
 use App\Services\AiConfigService;
 use App\Widgets\AiChat\Services\AiChatService;
 use Illuminate\Support\Facades\Cache;
@@ -36,17 +38,62 @@ it('answers a peer from the isolated route with the contact persona, the scope, 
         ->and((float) Cache::get(AiChatService::contactDailyCostCacheKey()))->toBe(0.02);
 });
 
-it('throws AnswererUnavailable when the daemon is unreachable or failing on its side', function (int $status) {
+it('throws AnswererUnavailable only when the daemon is unreachable, lacks the route, or lacks the CLI', function (int $status) {
     Http::fake(['aichatd.test/*' => Http::response(['error' => 'down'], $status)]);
 
     aiChatAgentAsk();
-})->with([503, 500, 404])->throws(AnswererUnavailable::class);
+})->with([503, 404, 405])->throws(AnswererUnavailable::class);
 
-it('throws a plain failure for a CLI error, not AnswererUnavailable', function () {
-    Http::fake(['aichatd.test/*' => Http::response(['error' => 'budget exceeded'], 422)]);
+it('throws a plain, retryable failure for daemon errors and mode conflicts', function (int $status) {
+    Http::fake(['aichatd.test/*' => Http::response(['error' => 'boom'], $status)]);
 
-    expect(fn () => aiChatAgentAsk())->toThrow(RuntimeException::class)
-        ->and(fn () => aiChatAgentAsk())->not->toThrow(AnswererUnavailable::class);
+    try {
+        aiChatAgentAsk();
+        $this->fail('no exception');
+    } catch (RuntimeException $e) {
+        expect($e)->not->toBeInstanceOf(AnswererUnavailable::class)->not->toBeInstanceOf(AnswerFailed::class);
+    }
+})->with([500, 409, 422]);
+
+it('charges a failed turn to the contact cap and makes a per-turn budget overrun final', function () {
+    Http::fake(['aichatd.test/*' => Http::response(['error' => 'budget', 'cost_usd' => 0.05, 'budget_exceeded' => true], 422)]);
+
+    try {
+        aiChatAgentAsk();
+        $this->fail('no exception');
+    } catch (AnswerFailed $e) {
+        expect($e->reason)->toBeNull()->and($e->cost)->toBe(0.05);
+    }
+    expect((float) Cache::get(AiChatService::contactDailyCostCacheKey()))->toBe(0.05)
+        ->and((float) Cache::get(AiChatService::contactReservedCacheKey(), 0))->toBe(0.0);
+});
+
+it('reserves one turn of budget before calling the daemon and refuses with budget when it would overrun the cap', function () {
+    $cap = (float) app(AiChatService::class)->guardConfig()['contact_daily_cost_cap'];
+    Cache::put(AiChatService::contactDailyCostCacheKey(), $cap - AiChatService::agentTurnReserve() / 2);
+    Http::fake(['aichatd.test/*' => Http::response(['reply' => 'x', 'cost_usd' => 0.0])]);
+
+    try {
+        aiChatAgentAsk();
+        $this->fail('no exception');
+    } catch (AnswerFailed $e) {
+        expect($e->reason)->toBe(RefusalReason::Budget);
+    }
+    Http::assertNothingSent();
+    expect(app(ContactBudget::class)->exhausted())->toBeTrue();
+});
+
+it('counts an in-flight answer against the cap while it runs', function () {
+    $cap = (float) app(AiChatService::class)->guardConfig()['contact_daily_cost_cap'];
+    Cache::put(AiChatService::contactDailyCostCacheKey(), $cap - AiChatService::agentTurnReserve() * 1.5);
+    Http::fake(['aichatd.test/*' => function () {
+        expect(app(ContactBudget::class)->exhausted())->toBeTrue();
+
+        return Http::response(['reply' => str_repeat('a', AiChatService::AGENT_ANSWER_MAX + 50), 'cost_usd' => 0.01]);
+    }]);
+
+    expect(mb_strlen(aiChatAgentAsk()['text']))->toBe(AiChatService::AGENT_ANSWER_MAX)
+        ->and((float) Cache::get(AiChatService::contactReservedCacheKey()))->toBe(0.0);
 });
 
 it('reports the contact budget as exhausted once the daily contact cost reaches the cap', function () {

@@ -2,6 +2,7 @@
 
 namespace App\AgentMesh\Policy;
 
+use App\AgentMesh\Answering\ScopedTokens;
 use App\AgentMesh\ProjectRef;
 use Illuminate\Support\Facades\DB;
 
@@ -15,6 +16,7 @@ class PrivateProjects
                 ['project_key' => $project->key()],
                 ['created_at' => now(), 'updated_at' => now()],
             );
+            app(ScopedTokens::class)->revokeProject($project);
 
             return;
         }

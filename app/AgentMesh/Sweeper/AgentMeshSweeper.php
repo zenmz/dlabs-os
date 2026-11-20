@@ -40,6 +40,7 @@ class AgentMeshSweeper
             'expired' => fn () => $this->approvals->expire(),
             'retried_reads' => fn () => $this->inbound->retryQueued(),
             'retried_actions' => fn () => $this->approvals->retryApproved(),
+            'waits_expired' => fn () => $this->inbound->expireWaiting() + $this->approvals->expireWaiting(),
             'async_expired' => fn () => $this->approvals->expireAsync((int) config('agent_mesh.async_max_minutes', 240))
                 + $this->registry->expireLocal((int) config('agent_mesh.async_max_minutes', 240)),
             'resent' => fn () => $this->resendUnsent(),

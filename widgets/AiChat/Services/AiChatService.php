@@ -3,6 +3,8 @@
 namespace App\Widgets\AiChat\Services;
 
 use App\AgentMesh\Policy\AnswererUnavailable;
+use App\AgentMesh\Policy\AnswerFailed;
+use App\AgentMesh\RefusalReason;
 use App\Models\Project;
 use App\Models\Setting;
 use App\Services\AiConfigService;
@@ -10,6 +12,7 @@ use App\Support\AichatdTransport;
 use App\Widgets\AiChat\Exceptions\ContactAnswerRefused;
 use App\Widgets\AiChat\Models\AiChatMessage;
 use App\Widgets\AiChat\Models\AiChatSession;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
@@ -22,6 +25,8 @@ class AiChatService
     public const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
     public const CONTACT_QUESTION_MAX = 4000;
+
+    public const AGENT_ANSWER_MAX = 8000;
 
     // Aliases accepted by the aichatd daemon (forwarded as `--model`); label/desc are shown by AiChat.svelte.
     public const MODELS = [
@@ -193,9 +198,53 @@ class AiChatService
             $fields['scoped_mcp'] = ['url' => (string) $context['mcp']['url'], 'token' => (string) $context['mcp']['token']];
         }
 
-        $out = $this->runTurn($this->config->get(), 'p2p-agent:'.$sessionKey, self::wrapContactQuestion($question), 'isolated-messages', $fields, contact: true, mesh: true);
+        $reserve = self::agentTurnReserve();
+        $this->reserveContactBudget($reserve);
+        try {
+            $out = $this->runTurn($this->config->get(), 'p2p-agent:'.$sessionKey, self::wrapContactQuestion($question), 'isolated-messages', $fields, contact: true, mesh: true);
+        } finally {
+            $this->withContactBudgetLock(fn () => Cache::put(self::contactReservedCacheKey(), max(0.0, (float) Cache::get(self::contactReservedCacheKey(), 0) - $reserve), now()->addHour()));
+        }
 
-        return ['text' => $out['reply'], 'cost' => (float) $out['cost_usd']];
+        return ['text' => mb_substr($out['reply'], 0, self::AGENT_ANSWER_MAX), 'cost' => (float) $out['cost_usd']];
+    }
+
+    /** True when one more agent answer could overrun the contact cap: spent + in-flight reservations + one turn's maximum. */
+    public function contactBudgetExhausted(): bool
+    {
+        $cap = (float) $this->guardConfig()['contact_daily_cost_cap'];
+
+        return $cap <= 0 || (float) Cache::get(self::contactDailyCostCacheKey(), 0) + (float) Cache::get(self::contactReservedCacheKey(), 0) + self::agentTurnReserve() > $cap;
+    }
+
+    public static function agentTurnReserve(): float
+    {
+        return max(0.0, (float) config('services.aichatd.isolated_max_budget_usd', 0.05));
+    }
+
+    public static function contactReservedCacheKey(): string
+    {
+        return self::contactDailyCostCacheKey().':reserved';
+    }
+
+    /** @throws AnswerFailed when the reservation would overrun the cap (the peer gets `denied` / budget) */
+    private function reserveContactBudget(float $reserve): void
+    {
+        $this->withContactBudgetLock(function () use ($reserve) {
+            if ($this->contactBudgetExhausted()) {
+                throw new AnswerFailed('The contact budget for today is used up.', RefusalReason::Budget);
+            }
+            Cache::put(self::contactReservedCacheKey(), (float) Cache::get(self::contactReservedCacheKey(), 0) + $reserve, now()->addHour());
+        });
+    }
+
+    private function withContactBudgetLock(\Closure $fn): void
+    {
+        try {
+            Cache::lock('ai-chat:contact-budget', 10)->block(5, $fn);
+        } catch (LockTimeoutException) {
+            throw new AnswererUnavailable('The contact budget is busy.');
+        }
     }
 
     /** First char is never `/`, stray `@` is neutralized, and a random per-message marker stops the contact closing the data block. */
@@ -287,11 +336,17 @@ class AiChatService
             ]);
         }
 
-        if ($mesh && (in_array($response->status(), [404, 405, 409], true) || $response->serverError())) {
+        if ($response->failed()) {
+            $this->recordFailedCost((float) $response->json('cost_usd', 0), $contact);
+        }
+        if ($mesh && in_array($response->status(), [404, 405, 503], true)) {
             throw new AnswererUnavailable('aichatd cannot answer now (HTTP '.$response->status().').');
         }
         if ($mesh && $response->failed()) {
-            throw new RuntimeException(self::describeDaemonError((string) $response->json('error')));
+            $error = self::describeDaemonError((string) $response->json('error'));
+            throw $response->json('budget_exceeded') === true
+                ? new AnswerFailed($error, null, (float) $response->json('cost_usd', 0))
+                : new RuntimeException($error);
         }
 
         if ($contact && in_array($response->status(), [404, 405], true)) {
@@ -540,6 +595,15 @@ class AiChatService
     }
 
     // Records one successful message: session counters + daily cost accumulator.
+    /** A failed turn can still have spent money (e.g. the per-turn budget ran out); it counts against the same cap. */
+    private function recordFailedCost(float $cost, bool $contact): void
+    {
+        $key = $contact ? self::contactDailyCostCacheKey() : self::dailyCostCacheKey();
+        if ($cost > 0) {
+            Cache::put($key, (float) Cache::get($key, 0) + $cost, now()->endOfDay());
+        }
+    }
+
     private function recordUsage(AiChatSession $session, float $cost, string $costKey): void
     {
         $session->forceFill([

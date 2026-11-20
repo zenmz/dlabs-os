@@ -60,8 +60,9 @@ The widget binds core's `IsolatedAnswerer` (`Services/AgentAnswerer`) and `Conta
 
 - Session id `p2p-agent:` + the core session key (one per sender, project, and thread or capability), so the `p2p-*` exclusions above apply (not recalled, not reachable from `api/ai-chat/{session}/message`).
 - Route `isolated-messages` with the contact persona plus the capability scope, the question wrapped by `wrapContactQuestion()`, and, when the capability has scoped tools, `scoped_mcp` pointing at core's `/mcp/agent` with a per-session token. Nothing else (no `dlabs` MCP, memory, or tools).
-- Cost goes to the contact daily cap; `AgentContactBudget::exhausted()` is that cap (≤ 0 closes it). Rate limits for peers are core's (`AgentPolicy`).
-- Daemon unreachable, `404`/`405`/`409`, or `5xx` → `AnswererUnavailable`, so core keeps the request queued; a CLI error (`422`) or AI disabled → a plain failure, which core retries and finally answers `unavailable`.
+- Cost goes to the contact daily cap, also for failed turns (the daemon reports `cost_usd` on `422`). Before each turn one turn's maximum (`services.aichatd.isolated_max_budget_usd`, the same `AICHATD_ISOLATED_MAX_BUDGET_USD` the daemon reads) is reserved under a cache lock and released after; `AgentContactBudget::exhausted()` is true when spent + reserved + one turn would pass the cap (≤ 0 closes it), and a reservation that would pass it throws `AnswerFailed` with `budget`. For `p2p-agent:` sessions core's `MeshRateLimits` replace the `guardContact()` rate limits.
+- Daemon unreachable, `404`/`405` (old daemon), or `503` (no CLI) → `AnswererUnavailable`, so core keeps the request queued (bounded by core's wait caps). A per-turn budget overrun (`budget_exceeded`) → `AnswerFailed`, final. `409`, `500`, other `422`, or AI disabled → a plain failure, which core retries up to its failed-attempt limit and then answers `unavailable`.
+- The answer text is capped at `AiChatService::AGENT_ANSWER_MAX` (8000 characters) before it goes to the peer.
 
 ## Owner assistant on the agent mesh
 

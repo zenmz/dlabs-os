@@ -14,6 +14,7 @@ return new class extends Migration
             $table->string('session_key', 64)->index();
             $table->string('capability', 128);
             $table->string('sender', 64);
+            $table->string('project_key', 64)->index();
             $table->json('project_ref');
             $table->string('thread_id', 64)->nullable();
             $table->string('repo_path', 1024)->nullable();
