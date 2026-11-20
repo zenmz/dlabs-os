@@ -159,7 +159,7 @@
     "agents.repos.unbind": "Remove",
     "agents.repos.unbound": "Repository folder removed.",
     "agents.presence.label": "You appear {state}",
-    "agents.presence.auto": "Automatic",
+    "agents.presence.change": "Change in Calendar",
     "agents.presence.online": "online",
     "agents.presence.away": "away",
     "agents.presence.busy": "busy",

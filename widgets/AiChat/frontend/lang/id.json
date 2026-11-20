@@ -159,7 +159,7 @@
     "agents.repos.unbind": "Hapus",
     "agents.repos.unbound": "Folder repositori dihapus.",
     "agents.presence.label": "Kamu tampil {state}",
-    "agents.presence.auto": "Otomatis",
+    "agents.presence.change": "Ubah di Kalender",
     "agents.presence.online": "online",
     "agents.presence.away": "sedang pergi",
     "agents.presence.busy": "sibuk",

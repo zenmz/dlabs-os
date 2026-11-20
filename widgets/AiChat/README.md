@@ -89,7 +89,7 @@ Window surface `ai-chat-agents` (`frontend/agents/`), opened from the panel's **
 - **Audit log**: `GET api/agent-mesh/audit` in a sortable `DataGrid`, filtered by member, capability, decision, and text; a row menu sets the contact's `deny` override.
 - **Repositories**: per shared project the roster's repo hint, the confirmed folder or a suggestion, Confirm / Remove (`api/agent-mesh/repo-bindings`).
 
-The toolbar shows the node's presence and a switch for the manual state (Automatic clears it; `api/agent-mesh/presence`). Peer text is shown through `PeerText.svelte` as plain text marked as data. The views poll every 10 s while the window is visible. Core agent-mesh URLs are platform endpoints, so they are not under `ctx.apiBase`.
+The toolbar shows the node's presence (`GET api/agent-mesh/presence`) with a link to DCalendar, which owns the presence switch. Peer text is shown through `PeerText.svelte` as plain text marked as data. The views poll every 10 s while the window is visible. Core agent-mesh URLs are platform endpoints, so they are not under `ctx.apiBase`.
 
 ## History search (`recall`)
 

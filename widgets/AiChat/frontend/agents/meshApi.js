@@ -37,7 +37,6 @@ export function createMeshApi(apiBase) {
         bindRepo: (projectRef, path) => call(`${MESH}/repo-bindings`, { method: 'PUT', body: { project_ref: projectRef, path } }),
         unbindRepo: (projectRef) => call(`${MESH}/repo-bindings`, { method: 'DELETE', body: { project_ref: projectRef } }),
         presence: () => call(`${MESH}/presence`),
-        setPresence: (status) => call(`${MESH}/presence`, { method: 'PUT', body: { status } }),
     };
 }
 

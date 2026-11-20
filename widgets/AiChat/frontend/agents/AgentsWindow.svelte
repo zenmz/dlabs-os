@@ -1,6 +1,6 @@
 <script>
     import { onMount, onDestroy } from 'svelte';
-    import { Tabs, SegmentedControl, Toolbar, Content } from '@dlabsos/ui';
+    import { Tabs, Toolbar, Content, Button, StatusDot } from '@dlabsos/ui';
     import ApprovalsView from './ApprovalsView.svelte';
     import RequestsView from './RequestsView.svelte';
     import ThreadsView from './ThreadsView.svelte';
@@ -24,7 +24,6 @@
     let audit = [];
     let repos = [];
     let presence = null;
-    let presenceValue = 'auto';
     let timer = null;
     let loading = false;
 
@@ -35,10 +34,7 @@
         { value: 'audit', label: $t('agents.tab.audit') },
         { value: 'repos', label: $t('agents.tab.repos'), badge: repos.filter((r) => r.repo_hint && !r.bound).length || undefined },
     ];
-    $: presenceOptions = [
-        { value: 'auto', label: $t('agents.presence.auto') },
-        ...['online', 'away', 'busy', 'focus'].map((s) => ({ value: s, label: $t(`agents.presence.${s}`) })),
-    ];
+    const PRESENCE_DOT = { online: 'running', away: 'neutral', busy: 'warn', focus: 'stopped' };
 
     async function settle(promise, fallback) {
         try {
@@ -55,18 +51,14 @@
             settle(api.queue(), queue), settle(api.proposals(), proposals), settle(api.requests(), requests),
             settle(api.threads(), threads), settle(api.audit(), audit), settle(api.repos(), repos), settle(api.presence(), presence),
         ]);
-        presenceValue = presence?.manual?.status ?? 'auto';
         loading = false;
     }
 
-    async function changePresence(e) {
-        const value = e.detail;
-        try {
-            presence = await api.setPresence(value === 'auto' ? null : value);
-        } catch (err) {
-            ctx.ui.toast({ message: err.message, variant: 'danger' });
+    // DCalendar owns the presence switch; this window only shows the state and links there.
+    function openPresence() {
+        if (!ctx.openIntent?.({ slug: 'dcalendar' })) {
+            ctx.openWindow({ pluginSlug: 'dcalendar' });
         }
-        presenceValue = presence?.manual?.status ?? 'auto';
     }
 
     function tick() {
@@ -88,8 +80,11 @@
     <Toolbar>
         <Tabs {tabs} bind:active />
         <svelte:fragment slot="end">
-            <span class="presence-label">{$t('agents.presence.label', { state: $t(`agents.presence.${presence?.presence ?? 'online'}`) })}</span>
-            <SegmentedControl options={presenceOptions} bind:value={presenceValue} size="sm" on:change={changePresence} />
+            {#if presence}
+                <StatusDot state={PRESENCE_DOT[presence.presence] ?? 'neutral'} />
+                <span class="presence-label">{$t('agents.presence.label', { state: $t(`agents.presence.${presence.presence}`) })}</span>
+                <Button variant="ghost" size="sm" on:click={openPresence}>{$t('agents.presence.change')}</Button>
+            {/if}
         </svelte:fragment>
     </Toolbar>
     <Content>
