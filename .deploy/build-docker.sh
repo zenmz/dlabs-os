@@ -1,29 +1,24 @@
 #!/usr/bin/env bash
-# Bangun image DLabsOS di satu docker context, opsional dorong ke registry Gitea.
+# Build the DLabsOS image in one docker context, optionally pushing to the Gitea registry.
 #
-# Tiga tag, dan hanya yang terakhir diulang saat kode berubah:
-#   dlabsos-base:local     lapisan OS (PHP + ekstensi + supervisor), tanpa source
+# Three tags; only the last is rebuilt when code changes:
+#   dlabsos-base:local     OS layer (PHP + extensions + supervisor), no source
 #   dlabsos-builder:local  base + Go/Rust/Python/composer
-#   dlabsos:latest         hasil
-# Dua yang pertama dibangun hanya kalau belum ada di mesin ini; `--toolchain` memaksa
-# keduanya dibangun ulang, dipakai saat versi PHP/Go/Rust diganti.
-# Dependency project TIDAK dibekukan jadi image; ia tinggal di cache mount BuildKit.
+#   dlabsos:latest         the result
+# The first two build only if missing; `--toolchain` forces both (use when PHP/Go/Rust change).
+# Project dependencies live in BuildKit cache mounts, not in an image.
 #
-# Mesin lain TIDAK perlu membangun ulang: registry menyimpan hasil untuk ditarik.
-# Yang didorong ke registry adalah build linux/amd64 dari runner CI; Mac (arm64)
-# membangun lokal untuk dirinya sendiri. Melayani dua arsitektur dari satu build
-# berarti emulasi, dan mengompilasi Rust di QEMU jauh lebih mahal daripada
-# membangun native di dua tempat.
+# Other machines pull from the registry instead of rebuilding. The pushed image is the CI
+# runner's linux/amd64 build; a Mac (arm64) builds locally, since serving two architectures
+# from one build means emulation and Rust under QEMU is far costlier than building natively.
 #
-# Pakai:
-#   .deploy/build-docker.sh                      # build lokal
+# Usage:
+#   .deploy/build-docker.sh                      # local build
 #   .deploy/build-docker.sh --context homelab --push
-#   .deploy/build-docker.sh --toolchain          # bangun ulang base + builder dulu
+#   .deploy/build-docker.sh --toolchain          # rebuild base + builder first
 #
-# Skrip ini tak menyentuh kredensial. Jalur terbitnya CI
-# (.gitea/workflows/build-image.yml, ADR-020), yang login sendiri dengan token run;
-# `--push` dari mesin sendiri menuntut `docker login git.dlabs.id` dijalankan manusia
-# lebih dulu.
+# This script never touches credentials. CI publishes via .gitea/workflows/build-image.yml with
+# its run token; `--push` from your own machine needs a prior human `docker login git.dlabs.id`.
 
 set -euo pipefail
 
@@ -40,7 +35,7 @@ while [ $# -gt 0 ]; do
     --context) CTX="$2"; shift 2 ;;
     --push)    PUSH=1; shift ;;
     --toolchain) TOOLCHAIN=1; shift ;;
-    *) echo "Argumen tak dikenal: $1" >&2; exit 1 ;;
+    *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
 
@@ -54,25 +49,25 @@ ada() {
 }
 
 if [ "$TOOLCHAIN" = 1 ] || ! ada dlabsos-base:local || ! ada dlabsos-builder:local; then
-  log "Image base — lapisan OS (context: ${CTX:-local})"
+  log "Base image: OS layer (context: ${CTX:-local})"
   docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-base:local \
     -f .deploy/docker/Dockerfile.base .deploy/docker
 
-  log "Image builder — base + toolchain (context: ${CTX:-local})"
+  log "Builder image: base + toolchain (context: ${CTX:-local})"
   docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-builder:local \
     -f .deploy/docker/Dockerfile.builder .deploy/docker
 fi
 
-log "Image DLabsOS (context: ${CTX:-local})"
+log "DLabsOS image (context: ${CTX:-local})"
 docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos:latest -f Dockerfile .
 
 if [ "$PUSH" = 1 ]; then
   TAG="$(git rev-parse --short HEAD)"
-  log "Dorong ke ${REGISTRY} (:latest dan :${TAG})"
+  log "Pushing to ${REGISTRY} (:latest dan :${TAG})"
   for t in latest "$TAG"; do
     docker ${ctx_flag[@]+"${ctx_flag[@]}"} tag dlabsos:latest "${REGISTRY}:${t}"
     docker ${ctx_flag[@]+"${ctx_flag[@]}"} push "${REGISTRY}:${t}"
   done
 fi
 
-log "Selesai"
+log "Done"

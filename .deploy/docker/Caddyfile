@@ -1,51 +1,47 @@
-# Reverse proxy TLS satu-origin untuk DLabsOS (aktifkan call WebRTC di akses REMOTE).
+# Single-origin TLS reverse proxy for DLabsOS (enables WebRTC calls over REMOTE access).
 #
-# Masalah yang dipecahkan: getUserMedia/getDisplayMedia HANYA jalan di secure context
-# (HTTPS atau localhost). Akses remote via http://IP:port = insecure → call mati. Halaman
-# HTTPS pun tak boleh fetch daemon http:// (mixed content), sedangkan browser fetch p2pd
-# (:3040) & metricsd (:3030) LANGSUNG. Solusi: Caddy jadi SATU front TLS yang mem-proxy
-# app + daemon di bawah satu origin → secure context + tanpa mixed-content + tanpa CORS.
+# getUserMedia/getDisplayMedia only work in a secure context (HTTPS or localhost), an HTTPS page
+# cannot fetch http:// daemons (mixed content), and the browser fetches p2pd (:3040) and metricsd
+# (:3030) DIRECTLY. Caddy is the single TLS front proxying app + daemons under one origin:
+# secure context, no mixed content, no CORS.
 #
-# Dijalankan lewat binary `frankenphp` (embed Caddy) sbg program supervisor `caddy`
-# (lihat supervisord.conf). Dipakai via overlay docker-compose.https.yml (opt-in) yang
-# mem-map port host ke :5443 & set daemon base RELATIF (/__p2pd, /__metricsd).
+# Run by the `frankenphp` binary (embeds Caddy) as supervisor program `caddy` (see supervisord.conf),
+# via the opt-in docker-compose.https.yml overlay, which maps host ports to :5443 and sets
+# RELATIVE daemon bases (/__p2pd, /__metricsd).
 #
-# TLS: `tls internal` = CA internal Caddy (self-signed). Untuk uji otomatis/mesin lain,
-# percayai CA-nya (root.crt Caddy) atau terima cert sekali; untuk verifikasi call cepat
-# tanpa cert, pakai tunnel port peer ke http://localhost (localhost = secure context juga).
+# `tls internal` = Caddy's internal (self-signed) CA: trust its root.crt or accept the cert once.
+# For a quick call check without certs, tunnel the peer port to http://localhost (also a secure context).
 {
 	auto_https disable_redirects
-	# Semua sertifikat dari CA internal Caddy (cocok untuk IP/host tanpa domain publik).
+	# All certs from Caddy's internal CA (fits IPs/hosts without a public domain).
 	local_certs
 	admin off
-	# Akses by-IP TAK mengirim SNI (RFC 6066: SNI hanya untuk hostname) → tanpa ini Caddy
-	# gagal memilih cert saat ClientHello kosong-SNI ('tlsv1 internal error'). default_sni
-	# memaksa pakai cert PUBLIC_HOST saat SNI absen. WAJIB untuk akses https by-IP.
+	# Access by IP sends no SNI (RFC 6066), and without this Caddy fails to pick a cert
+	# ('tlsv1 internal error'). default_sni forces the PUBLIC_HOST cert when SNI is absent.
 	default_sni {$PUBLIC_HOST:localhost}
 }
 
-# Alamat site = host akses (PUBLIC_HOST, bisa IP) supaya CA internal Caddy menerbitkan
-# sertifikat dgn SAN yang cocok — TANPA ini, akses by-IP gagal handshake (tlsv1 internal
-# error) karena cert catch-all tak punya SAN IP. Default localhost utk mode lokal.
+# Site address = access host (PUBLIC_HOST, may be an IP) so the internal CA issues a cert with a
+# matching SAN; a catch-all cert has no IP SAN and by-IP handshakes fail. Defaults to localhost.
 {$PUBLIC_HOST:localhost}:5443 {
 	tls internal
 
-	# Daemon P2P (p2pd) — strip prefix, teruskan ke daemon lokal. flush_interval -1 wajib
-	# supaya SSE /__p2pd/events tak di-buffer (streaming realtime).
+	# p2pd: strip the prefix and forward to the local daemon. flush_interval -1 keeps SSE
+	# /__p2pd/events unbuffered.
 	handle_path /__p2pd/* {
 		reverse_proxy 127.0.0.1:3040 {
 			flush_interval -1
 		}
 	}
 
-	# Metrics daemon (metricsd) — SSE juga, flush langsung.
+	# metricsd: SSE too, flush immediately.
 	handle_path /__metricsd/* {
 		reverse_proxy 127.0.0.1:3030 {
 			flush_interval -1
 		}
 	}
 
-	# Sisanya = app Laravel (Octane FrankenPHP internal, tetap plain http di loopback).
+	# Everything else is the Laravel app (Octane FrankenPHP, plain http on loopback).
 	handle {
 		reverse_proxy 127.0.0.1:5758
 	}

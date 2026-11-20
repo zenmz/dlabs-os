@@ -1,42 +1,42 @@
-# {Plugin|Widget}: {Nama} (`{slug}`)
+# {Plugin|Widget}: {Name} (`{slug}`)
 
-{Satu-dua kalimat: apa fungsi paket ini bagi user.} README ini = **dokumen paket** (ikut
-`{plugin|widget}:pack`, berdiri sendiri saat di-share). Untuk *cara kerja sistem
-{plugin|widget} secara umum* (kontrak mount/unmount atau mountSurface, `ctx`, lifecycle
-pack/install) lihat kontrak platform:
-[`docs/00-reference/50-workspace/{10-plugins|20-widgets}.md`](../../docs/00-reference/50-workspace/10-plugins.md) — **jangan diduplikasi di sini**.
+{One or two sentences: what this package does for the user.} This README is the **package
+document** (it ships with `{plugin|widget}:pack` and stands alone when shared). For *how the
+{plugin|widget} system works in general* (mount/unmount or mountSurface contract, `ctx`,
+pack/install lifecycle) see the platform contract:
+[`docs/00-reference/50-workspace/{10-plugins|20-widgets}.md`](../../docs/00-reference/50-workspace/10-plugins.md). **Do not duplicate it here.**
 
-> Kernel docs TIDAK mengenumerasi paket konkret — katalog = filesystem manifest + README paket
-> ini (aturan: `docs/00-naming-convention.md`). Jadi semua detail isi paket tinggal di sini.
+> Core docs do NOT enumerate concrete packages: the catalog is the filesystem manifests plus
+> each package README. All package detail lives here.
 
-## Peta paket
+## Package map
 
-| Folder | Isi |
+| Folder | Contents |
 |---|---|
-| akar paket | Backend Laravel datar + `manifest.json` (+ `{Nama}ServiceProvider` kalau ada backend) |
-| `frontend/` | Frontend Svelte (kontrak `mount`/`unmount` atau `mountSurface`/`unmountSurface`) |
-| `Tests/` (opsional) | Test PHP paket — dijalankan host lewat `composer test` |
-| `{paket}/daemon/{slugDaemon}/` (opsional) | Source daemon kalau paket punya blok `"daemon"` di manifest |
+| package root | Flat Laravel backend + `manifest.json` (+ `{Name}ServiceProvider` if there is a backend) |
+| `frontend/` | Svelte frontend (`mount`/`unmount` or `mountSurface`/`unmountSurface` contract) |
+| `Tests/` (optional) | Package PHP tests, run by the host via `composer test` |
+| `{package}/daemon/{daemonSlug}/` (optional) | Daemon source when the manifest has a `"daemon"` block |
 
 ## Backend
 
-{Ringkas ServiceProvider, routes, controllers, models, migrations, services. Hapus section ini
-kalau paket frontend-only.}
+{Summarize ServiceProvider, routes, controllers, models, migrations, services. Remove this
+section for frontend-only packages.}
 
 ## Frontend
 
-{Ringkas entry `main.js` + komponen utama.}
+{Summarize the `main.js` entry and main components.}
 
-## MCP tools (opsional)
+## MCP tools (optional)
 
-{Daftar tool yang disumbang paket ini + tipe (READ/AKSI/DESTRUKTIF) + guardrail. Hapus kalau
-tak menyumbang tool. Kontrak umum: `docs/00-reference/50-workspace/50-mcp-tools.md`.}
+{Tools this package contributes + type (READ/ACTION/DESTRUCTIVE) + guardrails. Remove if it
+contributes none. General contract: `docs/00-reference/50-workspace/50-mcp-tools.md`.}
 
-## Batas dependency
+## Dependency boundary
 
-{Dependency ke inti (harus wajar & satu-arah). Inti 0-dependency balik ke paket — sebut acid
-test: hapus folder paket → core tetap boot.}
+{Dependencies on the core (reasonable and one-way). The core has zero dependency back on the
+package; state the acid test: delete the package folder and the core still boots.}
 
-## Lihat juga
+## See also
 
-- Kontrak platform: [`docs/00-reference/50-workspace/10-plugins.md`](../../docs/00-reference/50-workspace/10-plugins.md) / [`20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md)
+- Platform contract: [`docs/00-reference/50-workspace/10-plugins.md`](../../docs/00-reference/50-workspace/10-plugins.md) / [`20-widgets.md`](../../docs/00-reference/50-workspace/20-widgets.md)

@@ -1,11 +1,10 @@
-# Konteks build container UJI — kecualikan artefak besar/host-spesifik supaya
-# build cepat & tak membawa state Mac production ke dalam image.
+# Test container build context: exclude large/host-specific artifacts so builds are fast
+# and production Mac state stays out of the image.
 .git
 node_modules
 vendor
-# Manifest hasil discovery host (bisa memuat provider paket DEV mis. Laravel Pail)
-# — image ini --no-dev, jadi cache basi itu → "Class PailServiceProvider not found".
-# Dir-nya dibuat ulang di Dockerfile; entrypoint `package:discover` regen bersih.
+# Host discovery manifest may list dev providers (e.g. Pail); the image is --no-dev, so the
+# stale cache fails with "Class PailServiceProvider not found". Recreated in the Dockerfile.
 bootstrap/cache
 public/build
 frankenphp
@@ -21,33 +20,24 @@ tests
 .gitea
 *.md
 
-# Artefak build daemon (dibangun ulang di image, jangan bawa hasil build host —
-# beda arch/libc & bisa gigabytes, lihat .deploy/docker/).
+# Daemon build artifacts (rebuilt in the image; host builds differ in arch/libc and can be GBs).
 daemons/*/target
 daemons/**/__pycache__
 daemons/*/.venv
 
-# .dlabs/ memuat kredensial & data kasus klien (ADR-015) dan artefak uji multi-GB di
-# php-source-loader/ — tak satu pun Dockerfile menyalinnya, jadi seluruh pohonnya
-# ditahan di luar konteks: image tak boleh jadi jalan kredensial itu menyeberang, dan
-# konteksnya dikirim lewat SSH tiap build di mesin jauh.
+# .dlabs/ holds credentials, client case data and multi-GB test artifacts; no Dockerfile copies
+# it, and the context is sent over SSH on remote builds.
 .dlabs
 
-# ── konteks worker jauh DMigrasi ────────────────────────────────────────────────
-# `plugins/DMigrasi/daemon/dmigrasi/worker-jauh/Dockerfile.jauh` memakai AKAR REPO
-# sebagai context: satu image memuat biner Go (paket DMigrasi) dan biner Rust (kernel
-# P2P), dan sejak daemon ikut paketnya, akar satu-satunya induk bersama kedua pohon itu.
-# Docker hanya membaca `.dockerignore` di akar context, jadi aturannya tinggal di sini.
-#
-# Aturan yang menentukan daftar ini: yang TIDAK disalin Dockerfile mana pun tak boleh
-# menyeberang — konteksnya dikirim lewat SSH tiap kali image dibangun di VPS.
+# DMigrasi remote worker context: `worker-jauh/Dockerfile.jauh` uses the REPO ROOT as context
+# (one image with the Go and Rust binaries), and Docker only reads the root .dockerignore.
+# Anything no Dockerfile copies must stay out; the context is sent over SSH on VPS builds.
 daemons/p2p/fixture
 daemons/p2p/presence-worker
 plugins/DMigrasi/daemon/dmigrasi/skrip
 plugins/DMigrasi/daemon/dmigrasi/fixture
 plugins/DMigrasi/daemon/dmigrasi/dmigrasid-linux
 plugins/DMigrasi/daemon/dmigrasi/worker-jauh
-# ...kecuali pembungkus vpnc-script, yang memang disalin Dockerfile.jauh. Negasi ini
-# harus tetap SESUDAH baris di atasnya: urutan menentukan di .dockerignore.
+# Except the vpnc-script wrapper that Dockerfile.jauh copies; must stay AFTER the line above (order matters).
 !plugins/DMigrasi/daemon/dmigrasi/worker-jauh/vpnc-split.sh
 storage/dmigrasi

@@ -1,28 +1,20 @@
 *.log
 .DS_Store
-# bin/ menampung artefak build per-mesin (metricsd), tapi install.sh sumber — di repo
-# lama ia lolos karena sudah terlacak sebelum baris ini ada, dan itu tak menyeberang
-# ke clone baru: repo core hasil salin isi kehilangan installer-nya diam-diam.
+# bin/ holds per-machine build artifacts (metricsd), but install.sh is source.
 /bin/*
 !/bin/install.sh
-# Artefak build & runtime daemon (binary, venv, socket, sqlite) — di-generate DaemonManager,
-# per-mesin. Source daemon tracked di dalam paketnya ({paket}/daemon/{slug}/) atau di
-# daemons/{slug}/ untuk daemon core; ini hasil buildnya (tidak).
+# Daemon build + runtime artifacts (binary, venv, socket, sqlite), generated per machine by DaemonManager.
 /storage/daemons/
-# Transisi: artefak daemon di lokasi LAMA (sebelum pindah ke storage/daemons/). Masih ditulis
-# daemon Supervisor lama sampai swap ke launchd tuntas — jangan sampai ter-commit. Boleh dihapus
-# setelah `supervisorctl stop metricsd aichatd` + swap ke `php artisan daemon:sync`.
+# Legacy daemon artifact locations, still written by the old Supervisor daemons.
 /storage/metrics.sqlite
 /storage/metrics.sqlite-shm
 /storage/metrics.sqlite-wal
 /storage/aichatd.sock
-# Snapshot backup DB (dibuat sebelum migrasi/fase besar) — per-mesin, bukan artefak repo.
+# DB backup snapshots, per-machine.
 /storage/backups/
-# KeyVault DMarket (app/Licensing/KeyVault) — envelope/attempts-tracker berisi ciphertext +
-# metadata sensitif, per-mesin, tidak boleh ter-commit sama sekali.
+# DMarket KeyVault envelope/attempts tracker: ciphertext + sensitive metadata, never commit.
 /storage/licensing/
-# Envelope master & tracker percobaan gagal DVault — sekelas storage/licensing/:
-# per-mesin, dan tak boleh ikut ter-commit oleh `git add` yang ceroboh.
+# DVault master envelope and failed-attempt tracker, same class as storage/licensing/.
 /storage/dvault/
 .playwright-mcp/
 /*.png
@@ -54,36 +46,32 @@ Homestead.json
 Homestead.yaml
 Thumbs.db
 
-# Data runtime Caddy (autosave.json, instance.uuid, locks) — dibuat frankenphp saat jalan.
-# SENGAJA `/caddy`, bukan `**/caddy`: pola lama ikut menelan deploy/caddy/Caddyfile yang
-# justru config in-repo (dipakai `--caddyfile=` di plist launchd).
+# Caddy runtime data (autosave.json, instance.uuid, locks) created by frankenphp.
+# `/caddy`, not `**/caddy`, so deploy/caddy/Caddyfile (in-repo config) stays tracked.
 /caddy
 frankenphp
 frankenphp-worker.php
 
-# FrankenPHP binary (diunduh octane:install, bukan source)
+# FrankenPHP binary (downloaded by octane:install)
 /frankenphp
 
 
-# Kerja-kasus klien: dokumen, kredensial, dan state daemon DMigrasi per proyek. Repo ini
-# dibagikan — ADR-015 memisahkan data klien dari kode, dan direktori penuh yang diabaikan
-# adalah satu-satunya bentuk yang tak bisa bocor lewat berkas baru yang belum terpikirkan.
+# Client case work: documents, credentials and per-project DMigrasi daemon state.
+# Ignoring whole directories keeps new files from leaking (docs/00-reference/10-structure.md).
 /.dlabs/
 /storage/dmigrasi/
 /storage/.env.bak*
 /.mig-script/
 /.mig-script.zip
 
-# Paket custom punya repo sendiri di org dlabs-os (ADR-013/016/044). Core hanya
-# mengirim paket bawaan — yang ditandai `"protected": true` di manifest; selebihnya
-# folder di sini ADALAH clone repo paketnya sendiri, jadi core tak mencatatnya sama
-# sekali dan perubahannya muncul di `git status` repo paket masing-masing.
+# Custom packages have their own repos (docs/00-reference/10-structure.md). The core ships only
+# built-in (`"protected": true`) packages; other folders here ARE clones of their own repos.
 /plugins/*
 !/plugins/DChat
 !/plugins/DMarket
 !/plugins/DSystem
 
-# Binary dan config RoadRunner lokal untuk Octane.
+# Local RoadRunner binary and config for Octane.
 /rr
 /rr.exe
 /.rr.yaml

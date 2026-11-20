@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Periksa komposisi satu artefak rilis. Dipakai CI dan bisa dijalankan tangan:
+# Check the composition of a release artifact. Used by CI and runnable by hand:
 #
 #   .deploy/periksa-artefak.sh storage/app/bundles/dlabsos-core-v1-linux-amd64.tar.gz
 #
-# Yang diperiksa hanya hal yang absennya SENYAP — engine, binary daemon, aset ter-build,
-# node_modules. Artefak yang kehilangan salah satunya tetap terpasang tanpa galat, lalu
-# gagal di mesin pemakai, jauh dari sini.
+# Checks only what fails SILENTLY when missing (engine, daemon binaries, built assets,
+# node_modules): such an artifact installs without error and breaks on the user's machine.
 set -euo pipefail
 
-ARSIP="${1:?pakai: periksa-artefak.sh <artefak.tar.gz|artefak.zip>}"
+ARSIP="${1:?usage: periksa-artefak.sh <artifact.tar.gz|artifact.zip>}"
 BASE="$(basename "$ARSIP")"
 NAMA="${BASE%%.tar.*}"; NAMA="${NAMA%.zip}"
 
@@ -21,7 +20,7 @@ esac
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-echo "Artefak: $BASE  ($(du -h "$ARSIP" | cut -f1), os=$OS)"
+echo "Artifact: $BASE  ($(du -h "$ARSIP" | cut -f1), os=$OS)"
 
 if [ "$OS" = windows ]; then
     unzip -Z1 "$ARSIP" > "$TMP/isi.txt"
@@ -29,11 +28,11 @@ else
     tar tf "$ARSIP" > "$TMP/isi.txt"
 fi
 
-gagal() { echo "  GAGAL: $*" >&2; exit 1; }
-ada()   { grep -q "/${1}\$" "$TMP/isi.txt" || gagal "hilang dari artefak: $1"; }
+gagal() { echo "  FAIL: $*" >&2; exit 1; }
+ada()   { grep -q "/${1}\$" "$TMP/isi.txt" || gagal "missing from artifact: $1"; }
 
-# --- yang wajib ada, per-OS ---------------------------------------------------
-# Windows tak dapat FrankenPHP (ADR-049): yang dibawa PHP resmi Windows + rr.exe.
+# --- required, per OS ---------------------------------------------------------
+# Windows has no FrankenPHP: it ships official Windows PHP + rr.exe (docs/00-reference/75-native-release.md).
 if [ "$OS" = windows ]; then
     for w in runtime/php.exe runtime/node.exe runtime/npm.cmd runtime/php.cmd \
              runtime/composer.phar rr.exe install.ps1; do ada "$w"; done
@@ -50,17 +49,16 @@ for w in public/build/manifest.json storage/daemons/drunner/units.d/app-http.jso
     ada "$w"
 done
 
-grep -q '/vendor/autoload.php$' "$TMP/isi.txt" || gagal "hilang: vendor/"
-grep -q '/node_modules/'        "$TMP/isi.txt" || gagal "hilang: node_modules/"
-echo "  ok  berkas wajib"
+grep -q '/vendor/autoload.php$' "$TMP/isi.txt" || gagal "missing: vendor/"
+grep -q '/node_modules/'        "$TMP/isi.txt" || gagal "missing: node_modules/"
+echo "  ok  required files"
 
-# --- engine harus platform yang benar -----------------------------------------
-# Saat perakitan berjalan di container dengan pohon kerja di-mount, binary milik mesin host
-# (Mach-O di Mac) ada di akar repo dan bisa terpilih tanpa satu keluhan pun. `core:bundle`
-# sudah memilih engine dengan MENJALANKANNYA; ini lapisan kedua yang membaca hasilnya.
-# Byte pertama dibaca lewat berkas sementara, BUKAN lewat `| head -c`: head menutup pipa
-# begitu kenyang, tar/unzip kena SIGPIPE, dan di bawah `pipefail` itu menggagalkan
-# pemeriksaan yang sebenarnya lulus.
+# --- engine must match the platform -------------------------------------------
+# When bundling in a container with the working tree mounted, a host binary (Mach-O on a Mac)
+# in the repo root can be picked silently. `core:bundle` already picks by RUNNING the engine;
+# this is a second layer reading the result.
+# The magic bytes go through a temp file, NOT `| head -c`: head closes the pipe early, tar/unzip
+# get SIGPIPE, and under `pipefail` that fails a check that actually passed.
 magic() {
     if [ "$OS" = windows ]; then unzip -p "$ARSIP" "$NAMA/$1" > "$TMP/bin" 2>/dev/null || true
     else tar -xOf "$ARSIP" "$NAMA/$1" > "$TMP/bin" 2>/dev/null || true; fi
@@ -68,40 +66,38 @@ magic() {
 }
 
 case "$OS" in
-    linux)   [ "$(magic frankenphp)" = "7f454c46" ] || gagal "engine bukan ELF" ;;
-    darwin)  case "$(magic frankenphp)" in cffaedfe|cefaedfe|cafebabe) ;; *) gagal "engine bukan Mach-O" ;; esac ;;
-    windows) [ "$(magic rr.exe | cut -c1-4)" = "4d5a" ] || gagal "rr.exe bukan PE" ;;
+    linux)   [ "$(magic frankenphp)" = "7f454c46" ] || gagal "engine is not ELF" ;;
+    darwin)  case "$(magic frankenphp)" in cffaedfe|cefaedfe|cafebabe) ;; *) gagal "engine is not Mach-O" ;; esac ;;
+    windows) [ "$(magic rr.exe | cut -c1-4)" = "4d5a" ] || gagal "rr.exe is not PE" ;;
 esac
-echo "  ok  engine platform benar"
+echo "  ok  engine matches platform"
 
-# --- yang TIDAK boleh ikut ----------------------------------------------------
-# Direktori build lahir di staging SESUDAH pohon disalin, jadi daftar kecuali penyalinan tak
-# pernah melihatnya. `bootstrap/cache/.gitignore` sah — yang dilarang manifest discovery.
+# --- must NOT ship ------------------------------------------------------------
+# Build dirs appear in staging AFTER the tree is copied, so the copy exclusions never see them.
+# `bootstrap/cache/.gitignore` is fine; discovery manifests are not.
 grep -qE '/target/|/bootstrap/cache/.+\.php$' "$TMP/isi.txt" \
-    && { grep -E '/target/|/bootstrap/cache/.+\.php$' "$TMP/isi.txt" | head >&2; gagal "artefak memuat sisa build"; } || true
+    && { grep -E '/target/|/bootstrap/cache/.+\.php$' "$TMP/isi.txt" | head >&2; gagal "artifact contains build leftovers"; } || true
 
-# venv Python terikat path absolut mesin perakit; shebang-nya menunjuk folder yang tak ada
-# di mesin pemakai, dan itu tak bergejala sebagai galat pemasangan.
-grep -q '/\.venv/' "$TMP/isi.txt" && gagal "artefak memuat virtualenv Python" || true
+# A Python venv is bound to the build machine's absolute paths; its shebangs point at folders missing on the user's machine.
+grep -q '/\.venv/' "$TMP/isi.txt" && gagal "artifact contains a Python virtualenv" || true
 
-# ADR-038. vendor/ & node_modules/ dikecualikan: paket pihak ketiga membawa tests/-nya
-# sendiri dan bukan suite yang bisa dijalankan siapa pun di sini.
+# Repo tests must not ship (docs/00-reference/72-container-image.md). vendor/ and node_modules/ are excluded:
+# third-party packages carry their own tests/.
 MILIK_REPO="$(grep -vE '/(vendor|node_modules)/' "$TMP/isi.txt" || true)"
 printf '%s' "$MILIK_REPO" | grep -qE '/(tests|Tests)/' \
-    && { printf '%s' "$MILIK_REPO" | grep -E '/(tests|Tests)/' | head >&2; gagal "artefak memuat test milik repo"; } || true
+    && { printf '%s' "$MILIK_REPO" | grep -E '/(tests|Tests)/' | head >&2; gagal "artifact contains repo tests"; } || true
 
-# Paket non-bawaan. Diikat ke AKAR artefak: tanpa jangkar, node_modules/@xyflow/svelte/dist/
-# plugins/* ikut terbaca sebagai paket.
+# Non-built-in packages. Anchored at the artifact ROOT, else node_modules/@xyflow/svelte/dist/plugins/* reads as a package.
 TERBAWA="$(grep -oE "^[^/]+/(plugins|widgets)/[^/]+/" "$TMP/isi.txt" | sort -u || true)"
 if printf '%s\n' "$TERBAWA" | grep -vE '/(DChat|DMarket|DSystem|AiChat|Greeting|Metrics)/$' | grep -q .; then
     printf '%s\n' "$TERBAWA" | grep -vE '/(DChat|DMarket|DSystem|AiChat|Greeting|Metrics)/$' >&2
-    gagal "paket non-bawaan lolos ke artefak"
+    gagal "non-built-in package leaked into the artifact"
 fi
-echo "  ok  tak ada yang menyelinap"
+echo "  ok  nothing leaked"
 
-# --- MANIFEST harus menyebut sasaran yang benar -------------------------------
+# --- MANIFEST must name the right target --------------------------------------
 if [ "$OS" = windows ]; then MAN="$(unzip -p "$ARSIP" "$NAMA/MANIFEST.json")"; else MAN="$(tar -xOf "$ARSIP" "$NAMA/MANIFEST.json")"; fi
-echo "$MAN" | grep -q "\"os\": \"$OS\"" || gagal "MANIFEST.json tak menyebut os=$OS"
-echo "  ok  MANIFEST sesuai sasaran"
+echo "$MAN" | grep -q "\"os\": \"$OS\"" || gagal "MANIFEST.json does not state os=$OS"
+echo "  ok  MANIFEST matches target"
 
-echo "  LULUS"
+echo "  PASS"

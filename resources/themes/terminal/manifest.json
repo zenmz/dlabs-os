@@ -3,7 +3,7 @@
     "slug": "terminal",
     "name": "Terminal",
     "version": "1.0.0",
-    "description": "Fosfor hijau di atas hitam — mono, siku, flat. Skin maksimal.",
+    "description": "Phosphor green on black: mono, square, flat. The maximal skin.",
     "author": "DLabs",
     "swatch": ["#00e676", "#0a0f0a", "#d0ffd8"]
 }

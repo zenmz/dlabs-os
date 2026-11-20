@@ -4,14 +4,9 @@
          bootstrap="vendor/autoload.php"
          colors="true"
 >
-    <!-- DUA suite, dan keduanya harus saling lepas. Sempat ada `Unit`/`Feature` di sini yang
-         memayungi path yang sama: PHPUnit menolak memasukkan satu berkas ke dua suite, memuntahkan
-         238 "Test Runner Triggered Warning", dan KELUAR DENGAN KODE 1 — sementara ringkasannya
-         tetap menulis 1856 lulus, 0 gagal. `composer test` jadi tak pernah bisa menyatakan berhasil,
-         dan kode keluarnya berhenti berarti apa-apa persis di tempat CI membacanya.
-
-         Lingkup kerja sehari-hari: sentuh inti -> `Core`, sentuh satu paket -> jalankan path Tests
-         paket itu (mis. `php artisan test plugins/DMarket/Tests`). Tanpa argumen = keduanya. -->
+    <!-- Two suites that must stay disjoint: PHPUnit rejects a file in two suites and exits with
+         code 1 even when every test passes. Core change -> `Core`; one package -> run that
+         package's Tests path (e.g. `php artisan test plugins/DMarket/Tests`). No argument = both. -->
     <testsuites>
         <testsuite name="Core">
             <directory>tests/Unit</directory>
@@ -30,12 +25,9 @@
         </include>
     </source>
     <php>
-        <!-- 128M bawaan php.ini Homebrew sudah tak cukup: tiap tes mem-boot ulang
-             aplikasi (termasuk routes seluruh plugin) dan sisanya menumpuk sepanjang
-             suite, jadi ambangnya tertembus di tengah jalan tanpa ada kebocoran di
-             tes mana pun. Diset di sini, bukan di script composer: `artisan test`
-             menjalankan pest sebagai PROSES BARU, sehingga `php -d` di pemanggilnya
-             tak ikut terbawa. -->
+        <!-- Homebrew's 128M default is not enough: every test reboots the app (all plugin routes)
+             and memory accumulates over the suite. Set here, not in the composer script:
+             `artisan test` runs pest as a NEW PROCESS, so the caller's `php -d` is lost. -->
         <ini name="memory_limit" value="512M"/>
         <env name="APP_ENV" value="testing"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>

@@ -12,10 +12,7 @@
         <string>/Users/dlabs/projects/server.test/artisan</string>
         <string>octane:start</string>
         <string>--server=frankenphp</string>
-        <!-- --host TIDAK dipakai frankenphp (Octane menyusun alamat site sendiri sebagai
-             "http://:$port"), jadi alamat listen sebenarnya ditentukan directive `bind` di
-             --caddyfile di bawah. Dibiarkan tertulis karena Octane memakainya untuk cek
-             ketersediaan port sebelum start. -->
+        <!-- frankenphp ignores --host (the listen address comes from `bind` in --caddyfile); Octane still uses it for the port availability check. -->
         <string>--host=127.0.0.1</string>
         <string>--port=5758</string>
         <string>--admin-port=2019</string>
@@ -33,8 +30,7 @@
         <string>/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>PHPRC</key>
         <string>/Users/dlabs/projects/server.test/php.ini</string>
-        <!-- Alamat listen Caddy (dibaca deploy/caddy/Caddyfile). Default 127.0.0.1 kalau
-             tak di-set; isi 0.0.0.0 HANYA saat perlu uji dari mesin lain, lalu kembalikan. -->
+        <!-- Caddy listen address (read by deploy/caddy/Caddyfile); defaults to 127.0.0.1. Use 0.0.0.0 ONLY for cross-machine tests, then revert. -->
         <key>OCTANE_BIND_HOST</key>
         <string>127.0.0.1</string>
     </dict>

@@ -1,134 +1,133 @@
 # DLabsOS
 
-Desktop personal **single-user** di browser: window manager Svelte di `/`, dengan app
-(plugin) dan surface (widget) yang bisa dipasang dan dicopot satu per satu. Control plane-nya
-Laravel di localhost macOS.
+A **single-user** personal desktop in the browser: a Svelte window manager at `/`, with apps
+(plugins) and surfaces (widgets) that can be installed and removed one by one. The control
+plane is Laravel on a localhost macOS machine.
 
-> Bukan multi-tenant. Bukan remote. Localhost, satu mesin, satu user — tak ada auth,
-> RBAC, atau tenancy, dan itu keputusan (ADR-001), bukan kekurangan.
+> Not multi-tenant. Not remote. Localhost, one machine, one user. There is no auth, RBAC or
+> tenancy by design, not by omission (see [`docs/00-reference/00-architecture.md`](docs/00-reference/00-architecture.md)).
 
 ---
 
-## Isi repo ini
+## What is in this repo
 
-Repo ini **core**: kernel desktop + paket bawaan. Paket bawaan ditandai `"protected": true`
-di manifestnya — ia dikirim bersama core dan jadi jalur pemulihan, jadi tak bisa dicopot.
+This repo is the **core**: the desktop kernel plus the built-in packages. Built-in packages are
+marked `"protected": true` in their manifest. They ship with the core and are the recovery path,
+so they cannot be uninstalled.
 
-**Paket custom punya repo sendiri** di org [`dlabs-os`](https://git.dlabs.id/dlabs-os), satu
-repo per paket. Isi repo = isi folder terpasang = isi `.zip`-nya, jadi memasangnya untuk
-dikembangkan cukup:
+**Custom packages have their own repo** in the [`dlabs-os`](https://git.dlabs.id/dlabs-os) org,
+one repo per package. Repo content = installed folder content = `.zip` content, so installing
+one for development is:
 
 ```bash
-git clone git@git.dlabs.id:dlabs-os/{Nama}.git plugins/{Nama}
+git clone git@git.dlabs.id:dlabs-os/{Name}.git plugins/{Name}
 npm run build && php artisan octane:reload
 ```
 
-Nama foldernya **wajib** sama dengan nama repo: namespace PSR-4 diturunkan dari nama folder,
-dan salahnya senyap — paket terbaca di manifest tapi providernya tak pernah jalan. Untuk mesin
-pemakai (bukan pengembang), jalurnya `plugin:pack` → `.zip` → `plugin:install`.
+The folder name **must** match the repo name: the PSR-4 namespace is derived from it, and a
+mismatch fails silently (the manifest is read but the provider never runs). On an end-user
+machine the path is `plugin:pack` → `.zip` → `plugin:install`.
 
-Daftar app yang terpasang **tidak** ditulis di dokumen mana pun: katalognya filesystem
-(`plugins/*/manifest.json`), dan itu ditegakkan `tests/Feature/DocsBoundaryTest.php`.
+The list of installed apps is **not** written in any document: the catalog is the filesystem
+(`plugins/*/manifest.json`), enforced by `tests/Feature/DocsBoundaryTest.php`.
 
 ---
 
 ## Stack
 
-- **Backend**: Laravel 13 (PHP 8.3+), Octane/FrankenPHP di `:5758`, SQLite (`database/database.sqlite`)
-- **Frontend**: Svelte 5 island architecture (bukan Inertia) + Tailwind CSS 4, Vite
-- **Test**: Pest 4 — `tests/` untuk inti, `plugins/*/Tests/` untuk paket
-- **Daemon**: semua dijalankan `drunnerd` (Go, `daemons/drunner/`), yang memindai manifest
-  sendiri sehingga paket yang dipasang menyala tanpa langkah manual. Kernel P2P `p2pd`
-  (Rust + iroh, `daemons/p2p/`) selalu hidup. Daemon milik paket tinggal **di dalam
-  paketnya** (`{paket}/daemon/{slugDaemon}/`); artefak build per-mesin di
-  `storage/daemons/{slug}/`.
+- **Backend**: Laravel 13 (PHP 8.3+), Octane/FrankenPHP on `:5758`, SQLite (`database/database.sqlite`)
+- **Frontend**: Svelte 5 island architecture (not Inertia) + Tailwind CSS 4, Vite
+- **Tests**: Pest 4. `tests/` for the core, `plugins/*/Tests/` for packages
+- **Daemons**: all run by `drunnerd` (Go, `daemons/drunner/`), which scans manifests itself so
+  installed packages start without manual steps. The P2P kernel `p2pd` (Rust + iroh,
+  `daemons/p2p/`) is always on. A package's daemon lives **inside the package**
+  (`{package}/daemon/{slug}/`); per-machine build artifacts go to `storage/daemons/{slug}/`.
 
 ---
 
-## Quick Start
+## Quick start
 
-Clone bersih, sekali saja:
+Fresh clone, once:
 
 ```bash
 composer install && npm install
-cp .env.example .env && php artisan key:generate   # tanpa ini seluruh test berbunyi
+cp .env.example .env && php artisan key:generate   # without this every test fails with
                                                    # "No application encryption key"
 touch database/database.sqlite && php artisan migrate
 ```
 
-Sesudah itu:
+Then:
 
 ```bash
-composer run dev   # artisan serve + queue:listen + pail + vite, satu jendela
-composer test      # Pest — inti + seluruh paket terpasang
-npm run build      # wajib bersih setiap kali menyentuh Svelte/CSS
+composer run dev   # artisan serve + queue:listen + pail + vite, one window
+composer test      # Pest: core + every installed package
+npm run build      # must be clean after any Svelte/CSS change
 ```
 
-Sesudah `npm run build` di mesin yang memakai Octane: `php artisan octane:reload`, kalau
-tidak halamannya kosong.
+After `npm run build` on a machine running Octane, run `php artisan octane:reload`, otherwise
+the page renders blank.
 
-### Fresh install dari sumber (mesin pengembang, macOS)
+### Fresh install from source (developer machine, macOS)
 
 ```bash
 ./bin/install.sh
 ```
 
-Script idempotent: pasang Homebrew packages, bootstrap Laravel, layani dirinya lewat launchd,
-dan tulis entry `/etc/hosts`. Ia merakit dari sumber — `composer install`, `npm install`, lalu
-kompilasi tiap daemon — jadi ia menuntut toolchain lengkap dan waktu.
+The script is idempotent: it installs Homebrew packages, bootstraps Laravel, serves the app via
+launchd and writes the `/etc/hosts` entry. It builds from source (`composer install`,
+`npm install`, then compiles every daemon), so it needs the full toolchain and time.
 
-> ⚠️ Di mesin yang sudah jalan production: **jangan** jalankan `install.sh` tanpa review —
-> ia idempotent tapi menyentuh service sistem.
+> Warning: on a machine already running in production, do **not** run `install.sh` without
+> review. It is idempotent but touches system services.
 
-### Memasang di mesin lain
+### Installing on another machine
 
-Jangan pakai jalur di atas. Ada dua artefak yang sudah membawa dependency-nya:
+Do not use the path above. Two artifacts already carry their dependencies:
 
 ```bash
-php artisan core:bundle          # rakit artefak native untuk OS mesin ini
-docker pull git.dlabs.id/dlabs-os/core:latest   # atau jalur container
+php artisan core:bundle          # build the native artifact for this machine's OS
+docker pull git.dlabs.id/dlabs-os/core:latest   # or the container path
 ```
 
-Artefak native unpack → `./install.sh` → jalan, tanpa satu pun langkah build. Detailnya di
-[`docs/00-reference/75-rilis-native.md`](docs/00-reference/75-rilis-native.md).
+The native artifact is unpacked, then `./install.sh` runs it, with no build step. Details in
+[`docs/00-reference/75-native-release.md`](docs/00-reference/75-native-release.md).
 
 ---
 
-## Struktur Kode
+## Code layout
 
 ```
-app/                       # Inti, 0-dependency ke paket (ADR-003). Hanya yang dibutuhkan
-                           # setiap node: Licensing/, KeyVault/, Commerce/, Mcp/, Support/
-resources/js/kernel/       # Shell desktop Svelte: desktop/ (window manager, dock, dialog),
-                           # components/ (pustaka UI @dlabsos/ui), lib/, license/, p2p/
-plugins/{Nama}/            # Satu folder per app dock — PHP datar + manifest.json + frontend/
-                           # (+ daemon/, config/, Tests/, docs/). Isi folder = isi .zip = isi repo
-widgets/{Nama}/            # Idem untuk surface desktop persisten
-daemons/                   # HANYA daemon core: drunner/ (runner) dan p2p/ (kernel P2P)
-storage/daemons/{slug}/    # Artefak build+runtime daemon — gitignored, per-mesin
-deploy/                    # plist launchd + service.sh
+app/                       # Core, zero dependency on packages. Only what every node needs:
+                           # Licensing/, KeyVault/, Commerce/, Mcp/, Support/
+resources/js/kernel/       # Svelte desktop shell: desktop/ (window manager, dock, dialogs),
+                           # components/ (@dlabsos/ui library), lib/, license/, p2p/
+plugins/{Name}/            # One folder per dock app: flat PHP + manifest.json + frontend/
+                           # (+ daemon/, config/, Tests/, docs/). Folder = .zip = repo
+widgets/{Name}/            # Same for persistent desktop surfaces
+daemons/                   # Core daemons ONLY: drunner/ (runner) and p2p/ (P2P kernel)
+storage/daemons/{slug}/    # Daemon build + runtime artifacts, gitignored, per-machine
+deploy/                    # launchd plists + service.sh
 ```
 
 ---
 
-## Catatan Infra
+## Infra notes
 
-- **Supervisor via Homebrew**, bukan system — `/opt/homebrew/opt/supervisor/bin/supervisorctl`.
-  Ia dipakai proses per-project, bukan daemon DLabsOS; daemon dipegang `drunnerd`.
-- **Sudoers pre-configured** di `/etc/sudoers.d/server-manager` untuk `sudo -n`.
-- **Control plane tak bergantung pada service yang ia kelola** (ADR-004): SQLite + session/cache
-  file + queue database, bukan Redis/MariaDB. Panel yang mati bersama service yang sedang
-  diperbaiki tak bisa dipakai memperbaikinya.
+- **Supervisor via Homebrew**, not system: `/opt/homebrew/opt/supervisor/bin/supervisorctl`.
+  It runs per-project processes, not DLabsOS daemons; daemons are owned by `drunnerd`.
+- **Sudoers is pre-configured** at `/etc/sudoers.d/server-manager` for `sudo -n`.
+- **The control plane does not depend on the services it manages**: SQLite + file
+  session/cache + database queue, not Redis/MariaDB. A panel that dies with the service being
+  repaired cannot be used to repair it.
 
 ---
 
-## Dokumentasi Lanjutan
+## Further documentation
 
-Mulai dari [`docs/README.md`](docs/README.md) — index dokumentasi core, lengkap dengan
-urutan bacanya. Keputusan arsitektur platform (dan alternatif yang sudah ditolak) ada di
-[`docs/ADR.md`](docs/ADR.md); baca sebelum mengusulkan perubahan arsitektur.
+Start at [`docs/README.md`](docs/README.md), the index of core documentation with its reading
+order. Read it before proposing architecture changes.
 
-Dokumen milik paket **tidak** ada di `docs/` core: ia tinggal di repo paketnya
-(`plugins/{Nama}/docs/`, README paket), bersama register pekerjaan terbukanya. Pekerjaan
-terbuka core dan paket bawaan ada di `.dlabs/handovers/pending-work.yml` — lokal mesin ini,
-tak berversi.
+Package documentation is **not** in the core `docs/`: it lives in the package repo
+(`plugins/{Name}/docs/`, package README) along with its open-work register. Open work for the
+core and built-in packages is in `.dlabs/handovers/pending-work.yml`, local to this machine and
+unversioned.

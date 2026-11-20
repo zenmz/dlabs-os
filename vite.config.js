@@ -6,8 +6,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { globSync } from 'fs';
 import path from 'node:path';
 
-// Tiap plugin workspace punya entry Svelte sendiri di plugins/{Nama}/frontend/main.js
-// supaya Vite men-split masing-masing jadi chunk terpisah (lazy-loaded per window).
+// Each plugin has its own entry (plugins/{Name}/frontend/main.js) so Vite splits it into a lazy chunk.
 // globSync yields backslash paths on Windows, and Vite keys the manifest by this literal.
 const pluginEntries = globSync('plugins/*/frontend/main.js').map((p) => p.split(path.sep).join('/'));
 
@@ -36,18 +35,14 @@ export default defineConfig({
     ],
     resolve: {
         alias: {
-            // Design system bawaan DLabsOS — kontrak platform yang stabil lintas
-            // instalasi (plugin/widget di-pack sebagai source lalu di-compile ulang
-            // oleh host tujuan, jadi alias ini WAJIB ada di tiap host). Lihat
-            // docs/00-reference/50-workspace/30-design-system.md.
+            // Stable platform contract: packages are packed as source and recompiled on the
+            // target host, so these aliases must exist on every host.
+            // See docs/00-reference/50-workspace/30-design-system.md.
             '@dlabsos/ui': path.resolve(import.meta.dirname, 'resources/js/kernel/components/ui'),
             '@dlabsos/shared': path.resolve(import.meta.dirname, 'resources/js/kernel/components'),
-            // Paket tinggal di luar resources/ sejak tiap plugin/widget jadi satu folder,
-            // jadi jalur relatif ke kernel tak lagi mungkin — dan paket yang bisa dipindah
-            // memang tak boleh tahu di mana kernel duduk.
+            // Packages live outside resources/ and must not know where the kernel sits.
             '@dlabsos/kernel': path.resolve(import.meta.dirname, 'resources/js/kernel'),
-            // Runtime i18n — dipakai plugin/widget lewat `ctx.t`/`ctx.i18n`, tapi
-            // juga bisa diimpor langsung (mis. store non-Svelte) tanpa jalur relatif.
+            // i18n runtime; packages use `ctx.t`/`ctx.i18n`, non-Svelte stores can import it directly.
             '@dlabsos/i18n': path.resolve(import.meta.dirname, 'resources/js/kernel/lib/i18n'),
         },
     },

@@ -1,19 +1,13 @@
-/* Mickey — skin "accent overlay" (pola Radix).
-   Cuma override token BRAND (biru→merah, hijau→kuning). Luminance surface/panel/
-   text TIDAK disentuh — tetap diurus mode light/dark, jadi Mickey otomatis punya
-   wujud terang & gelap tanpa palet dobel. Token semantik (--dlabsos-danger) sengaja
-   dibiarkan supaya error tetap terbaca sebagai "salah".
-
-   Dimuat runtime lewat <link> oleh skinStore.js; menang atas token base/mode karena
-   selektor body[data-skin] (0,1,1) + urutan sumber setelah app.css. */
+/* Mickey: "accent overlay" skin. Overrides only BRAND tokens (blue->red, green->yellow);
+   surface/panel/text luminance stays with light/dark mode, and --dlabsos-danger is kept so errors still read as errors.
+   Loaded at runtime via <link> by skinStore.js; wins over base/mode tokens by selector specificity + source order after app.css. */
 body[data-skin='mickey'] {
-    /* Aksen utama → merah Mickey. --dlabsos-blue-rgb dipakai turunan (surface-hover,
-       focus ring, badge) via rgb(var(...)/α), jadi semua ikut merah otomatis. */
+    /* Primary accent -> Mickey red; derived tokens (surface-hover, focus ring, badge) follow via --dlabsos-blue-rgb. */
     --dlabsos-blue: #e52521;
     --dlabsos-blue-rgb: 229 37 33;
     --dlabsos-blue-light: #ff6a63;
 
-    /* Aksen sekunder / status "ok" → kuning sarung tangan. */
+    /* Secondary accent / "ok" status -> glove yellow. */
     --dlabsos-green: #f2b807;
     --dlabsos-green-rgb: 242 184 7;
 }

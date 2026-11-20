@@ -1,11 +1,8 @@
-/* Terminal — skin MAKSIMAL: menyentuh semua keluarga token (warna + radius + font +
-   shadow) sekaligus. Ini sekaligus uji override paling galak: apa pun yang tak ikut
-   berubah = hardcode (bukan token). Efeknya gelap-mandiri (define bg/text sendiri),
-   jadi praktis mode-agnostic. --dlabsos-danger dijaga (semantik error).
-
-   Dimuat runtime lewat <link> oleh skinStore.js. */
+/* Terminal: maximal skin touching every token family (color, radius, font, shadow); anything
+   that does not change is hardcoded, not a token. Dark by itself (own bg/text), so mode-agnostic.
+   --dlabsos-danger is kept. Loaded at runtime via <link> by skinStore.js. */
 body[data-skin='terminal'] {
-    /* Warna — fosfor hijau. */
+    /* Color: phosphor green. */
     --dlabsos-blue: #00e676;
     --dlabsos-blue-rgb: 0 230 118;
     --dlabsos-blue-light: #66ffa6;
@@ -27,24 +24,21 @@ body[data-skin='terminal'] {
     --dlabsos-surface-border: rgb(0 230 118 / 0.22);
     --dlabsos-divider: rgb(0 230 118 / 0.18);
 
-    /* Radius — siku TOTAL (brutalist). Termasuk radius-full: pil, avatar, & status
-       dot pun ikut siku — identitas Terminal. (Beda dari default/Mickey yang jaga
-       lingkaran; skin lain boleh tetap membiarkan radius-full.) */
+    /* Radius: fully square, including radius-full (pills, avatars, status dots). */
     --dlabsos-radius-sm: 0;
     --dlabsos-radius-md: 0;
     --dlabsos-radius-lg: 0;
     --dlabsos-radius-xl: 0;
     --dlabsos-radius-full: 0;
 
-    /* Shadow — flat. */
+    /* Shadow: flat. */
     --dlabsos-shadow-sm: none;
     --dlabsos-shadow-md: none;
     --dlabsos-shadow-lg: none;
     --dlabsos-window-shadow: 0 0 0 1px rgb(0 230 118 / 0.3);
     --dlabsos-window-shadow-focused: 0 0 0 1px rgb(0 230 118 / 0.5);
 
-    /* Font — mono untuk seluruh UI (langsung, bukan lewat token; komponen yang
-       hardcode font-family akan menolak = ketahuan). */
+    /* Font: mono for the whole UI, set directly (components hardcoding font-family will resist and show). */
     font-family: var(--font-mono);
 
     color-scheme: dark;

@@ -1,21 +1,20 @@
-# Overlay HTTPS satu-origin (OPT-IN) — tumpuk di atas docker-compose.yml untuk mengaktifkan
-# secure context supaya CALL WebRTC (voice/video/screen) jalan lewat akses REMOTE (bukan cuma
-# localhost). Tanpa overlay ini, compose tetap mode http-direct seperti biasa (uji messaging).
+# Single-origin HTTPS overlay (OPT-IN): stack on docker-compose.yml to get a secure context so
+# WebRTC CALLS (voice/video/screen) work over REMOTE access, not just localhost. Without it,
+# compose stays http-direct (messaging tests).
 #
-# Cara pakai (contoh homelab/VPS — PUBLIC_HOST wajib = IP host Docker):
+# Usage (homelab/VPS example; PUBLIC_HOST must be the Docker host IP):
 #   PUBLIC_HOST=192.168.112.105 docker --context homelab \
 #     compose -f docker-compose.yml -f docker-compose.https.yml up -d
-# Lalu buka di browser: https://192.168.112.105:15443 (peer-a), :15444 (peer-b), dst.
-# (Sertifikat CA internal Caddy → terima peringatan sekali / percayai root.crt Caddy.)
+# Then open https://192.168.112.105:15443 (peer-a), :15444 (peer-b), ...
+# (Caddy's internal CA: accept the warning once or trust Caddy's root.crt.)
 #
-# Kenapa daemon base jadi RELATIF (/__p2pd): browser fetch daemon LANGSUNG; dgn Caddy jadi
-# satu origin TLS, path relatif menyelesaikan ke origin halaman (https Caddy) → tak ada
-# mixed-content & tak ada CORS. Port http-direct (15758 dst) tetap ter-map tapi JANGAN
-# dipakai di mode ini (daemon base relatif tak nyambung ke Octane langsung).
+# The daemon base becomes RELATIVE (/__p2pd) because the browser fetches the daemon directly:
+# behind Caddy's single TLS origin a relative path resolves to the page origin, so there is no
+# mixed content and no CORS. The http-direct ports (15758 ...) stay mapped but must NOT be used
+# in this mode.
 
-# PUBLIC_HOST diteruskan ke ENV container (bukan cuma interpolasi) supaya Caddy
-# (program `caddy`) memakainya sbg alamat site → CA internal menerbitkan cert ber-SAN
-# host itu (termasuk IP), sehingga akses https by-IP handshake sukses.
+# PUBLIC_HOST is passed into the container ENV (not just interpolated) so Caddy uses it as the
+# site address: the internal CA issues a cert with that host (including an IP) in the SAN.
 services:
   peer-a:
     ports:

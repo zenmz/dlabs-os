@@ -1,13 +1,6 @@
-/* Tetapkan urutan cascade layer SEBELUM @import (CSS mengizinkan @layer statement
-   sebelum @import). Ini HARUS statement pertama yang menamai layer supaya urutannya
-   yang menang — kalau ditaruh SETELAH @import, statement internal Tailwind duluan dan
-   `dlabsos-base` malah ditempel paling akhir (jadi prioritas tertinggi — salah).
-   Sisipkan `dlabsos-base` DI ANTARA base(preflight) & components: menang atas preflight
-   lewat urutan layer, tetap kalah dari utility/components (& <style> scoped unlayered).
-   `dlabsos.components` (CSS scoped komponen @dlabsos/ui, dibungkus @layer di tiap <style>)
-   WAJIB dideklarasikan di sini juga — sebelum `utilities` — supaya utility Tailwind
-   (mis. class="w-full" dioper ke <Button>) menang atas CSS komponen. Kalau tak disebut,
-   layer ini ter-append paling akhir (prioritas tertinggi) & utility malah kalah. */
+/* Declare the cascade layer order BEFORE @import (it must be the first statement naming the layers, else Tailwind's own statements win and `dlabsos-base` lands last = highest priority).
+   `dlabsos-base` sits BETWEEN base(preflight) and components: it beats preflight by layer order but loses to utilities/components and unlayered scoped <style>.
+   `dlabsos.components` (scoped @dlabsos/ui CSS, wrapped in @layer per <style>) must be declared here too, before `utilities`, so Tailwind utilities (e.g. class="w-full" passed to <Button>) beat component CSS. */
 @layer theme, base, dlabsos-base, components, dlabsos.components, utilities;
 
 @import 'tailwindcss';
@@ -16,18 +9,10 @@
 @source '../../storage/framework/views/*.php';
 @source '../**/*.blade.php';
 @source '../**/*.js';
-/* Paket hidup di luar resources/ sejak tiap plugin/widget jadi satu folder;
-   tanpa dua baris ini, kelas utility yang cuma dipakai paket lenyap dari bundle
-   tanpa satu pun galat build. */
+/* Packages live outside resources/; without these two lines utility classes used only by packages vanish from the bundle with no build error. */
 @source '../../plugins/**/*.{js,svelte}';
 @source '../../widgets/**/*.{js,svelte}';
 
-/* =================================================================
-   Design tokens (Tailwind v4 theme extension)
-   ----------------------------------------------------------------
-   Semantic colors map to Tailwind palette so we have ONE source of
-   truth. Components below reference semantic intent, not raw hues.
-   ================================================================= */
 @theme {
     --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji',
         'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
@@ -36,11 +21,7 @@
 
 @layer base {
     body {
-        /* Warna teks dasar diikat ke token --dlabsos-text (bukan hardcode
-           text-slate-800) supaya FLIP di dark mode. Elemen yang mewarisi warna
-           body — mis. bubble pesan dchat — dulu tetap slate-800 gelap di dark
-           mode → teks tak terlihat (gelap di atas gelap). Token light #1e293b
-           ≈ slate-800, jadi light mode praktis tak berubah. */
+        /* Base text color is bound to --dlabsos-text (not hardcoded slate-800) so it FLIPS in dark mode; elements inheriting body color would otherwise stay dark on dark. */
         @apply antialiased;
         color: var(--dlabsos-text);
         background:
@@ -51,18 +32,9 @@
         background-attachment: fixed;
     }
 
-    /* =================================================================
-       Theme dLabs — palet light/dark design system DLabsOS. Warna brand
-       disample dari resources/assets/logo-*.png: biru #2088C3, hijau #5CD313.
-       Token --dlabsos-* didefinisikan di <body> (baseline GLOBAL design system,
-       bukan digembok ke shell .desktop-body) & di-switch light/dark via atribut
-       data-theme di <body> dari themeStore.js. Lihat
-       docs/00-reference/50-workspace/30-design-system.md.
-       ================================================================= */
-    /* Kursor grab/grabbing buat modal dialog plugin yang draggable — lihat
-       resources/js/desktop/draggableDialog.js. Global (bukan scoped Svelte)
-       karena class-nya ditambah manual lewat classList di action, dipakai
-       lintas plugin. */
+    /* dLabs theme: light/dark design-system palette. Brand colors sampled from resources/assets/logo-*.png (blue #2088C3, green #5CD313).
+       --dlabsos-* tokens are defined on <body> (global baseline) and switched via data-theme from themeStore.js. See docs/00-reference/50-workspace/30-design-system.md. */
+    /* Grab/grabbing cursors for draggable plugin dialogs; global because the class is added via classList in the action, across plugins. */
     .dlabsos-draggable-dialog {
         cursor: grab;
     }
@@ -76,11 +48,9 @@
         overflow: clip;
     }
 
-    /* Token design system: di body polos = baseline global (tak tergantung shell).
-       Modul boleh override dgn redefinisi --dlabsos-* di container-nya sendiri. */
+    /* Design-system tokens: on a bare body this is the global baseline; modules may override --dlabsos-* in their own container. */
     body {
-        /* Warna brand disinkronkan dari logo dlabs (resources/assets/logo-light.png,
-           sampling pixel): biru huruf D = #2088c0, hijau aksen = #58d010. */
+        /* Brand colors sampled from the dlabs logo: D blue = #2088c0, accent green = #58d010. */
         --dlabsos-blue: #2088c0;
         --dlabsos-blue-rgb: 32 136 192;
         --dlabsos-blue-light: #4fa8da;
@@ -96,9 +66,7 @@
 
         --dlabsos-surface: rgb(255 255 255 / 0.62);
         --dlabsos-surface-strong: rgb(255 255 255 / 1);
-        /* Sama seperti dark mode: harus cukup opak supaya --dlabsos-text tetap
-           kontras terlepas dari kecerahan foto background di belakangnya
-           (dulu 0.16 — nyaris tembus, teks jadi tidak terbaca di light mode). */
+        /* Opaque enough to keep --dlabsos-text readable over any background photo. */
         --dlabsos-surface-soft: rgb(255 255 255 / 0.6);
         --dlabsos-surface-hover: rgb(var(--dlabsos-blue-rgb) / 0.12);
         --dlabsos-hover-bg: rgb(var(--dlabsos-blue-rgb) / 0.08);
@@ -108,43 +76,28 @@
         --dlabsos-input-bg-solid: rgb(255 255 255 / 0.8);
 
         --dlabsos-text: #1e293b;
-        /* Slate-500 (#64748b) cuma dapat kontras ~4.76:1 vs putih — pas di
-           batas minimum AA, dan di atas widget glass (background tembus
-           pandang, bukan putih solid) kerasa terlalu pucat buat dibaca.
-           Slate-600 kasih ~7.58:1, jauh lebih legible. */
+        /* Slate-500 gives only ~4.76:1 on white and reads too pale over translucent glass widgets; slate-600 gives ~7.58:1. */
         --dlabsos-text-muted: #475569;
         --dlabsos-text-dim: #64748b;
         --dlabsos-text-on-accent: #ffffff;
 
-        /* Permukaan konten (tabel, card, code) — opak; di-override semi-transparan di window
-           tak fokus (WindowChrome). Varian *-solid tak pernah di-override: untuk elemen mengambang. */
+        /* Content surfaces (table, card, code) are opaque; overridden semi-transparent in unfocused windows (WindowChrome). *-solid variants are never overridden, for floating elements. */
         --dlabsos-panel-bg: #ffffff;
         --dlabsos-panel-bg-muted: #f8fafc;
         --dlabsos-panel-bg-solid: #ffffff;
         --dlabsos-panel-bg-muted-solid: #f8fafc;
         --dlabsos-panel-border: rgb(226 232 240 / 1);
         --dlabsos-panel-border-strong: rgb(203 213 225 / 1);
-        /* Alias --dlabsos-panel-border: garis di ATAS PERMUKAAN SOLID (tabel,
-           DataGrid) butuh warna opak berkontras, BUKAN putih-transparan
-           --dlabsos-divider (yang didesain utk chrome/glass — di atas panel
-           solid putih hasilnya identik warna, garis 100% tak kelihatan). */
+        /* Borders on SOLID surfaces (table, DataGrid) need an opaque contrasting color; the translucent --dlabsos-divider (for chrome/glass) is invisible there. */
         --dlabsos-divider-solid: var(--dlabsos-panel-border);
 
-        /* Dipakai DialogHost.svelte (dialog/modal milik core, ctx.ui) —
-           nilai sama di light/dark, ini refactor struktural bukan restyle. */
+        /* Used by DialogHost.svelte (core dialogs, ctx.ui); same in light/dark. */
         --dlabsos-overlay-backdrop: rgb(15 23 42 / 0.35);
         --dlabsos-danger: #dc2626;
         --dlabsos-danger-rgb: 220 38 38;
 
-        /* =============================================================
-           Skala token non-warna (2026-07-18) — spacing/radius/font-size/
-           shadow. Ditambahkan supaya komponen fondasi @dlabsos/ui punya
-           sumber tunggal untuk jarak/sudut/bayangan (bukan angka literal
-           tersebar). Nilai disamakan dengan angka yang SUDAH dipakai atom
-           lama biar migrasi bertahap terasa native. Spacing/radius/fs sama
-           di light & dark (tak perlu di-override); shadow di-override di
-           blok dark (lebih pekat). Aditif — tak mengubah atom lama.
-           ============================================================= */
+        /* Non-color token scales (spacing/radius/font-size/shadow): one source for @dlabsos/ui foundation components, matching values the old atoms already use.
+           Same in light and dark except shadow, overridden in the dark block. */
         --dlabsos-space-1: 0.25rem;
         --dlabsos-space-2: 0.4rem;
         --dlabsos-space-3: 0.6rem;
@@ -152,19 +105,17 @@
         --dlabsos-space-5: 1rem;
         --dlabsos-space-6: 1.5rem;
 
-        /* Skala tinggi kontrol form standar (Input, Button, Select, PickerButton, dll)
-           agar sejajar presisi saat diletakkan berdampingan di toolbar/form. */
+        /* Standard form control heights (Input, Button, Select, PickerButton, ...) so they align side by side in toolbars/forms. */
         --dlabsos-control-h-sm: 1.65rem;
         --dlabsos-control-h-md: 2rem;
         --dlabsos-control-h-lg: 2.4rem;
-        /* Affordance internal komponen padat (aksi baris, ×, chevron) — bukan kontrol toolbar/form. */
+        /* Internal affordances of dense components (row actions, x, chevron), not toolbar/form controls. */
         --dlabsos-affordance-size: 1.25rem;
 
         --dlabsos-radius-sm: 0.3rem;
         --dlabsos-radius-md: 0.5rem;
         --dlabsos-radius-lg: 0.8rem;
-        /* Sudut besar untuk window/dialog (di atas lg). Bukan lingkaran — beda dari
-           radius-full. Skin boleh nol-kan (Terminal) untuk tampilan siku. */
+        /* Large corner for window/dialog (above lg), not a circle unlike radius-full. Skins may zero it (Terminal). */
         --dlabsos-radius-xl: 1rem;
         --dlabsos-radius-full: 9999px;
 
@@ -173,15 +124,12 @@
         --dlabsos-fs-md: 0.8rem;
         --dlabsos-fs-lg: 0.95rem;
         --dlabsos-fs-xl: 1.15rem;
-        /* Ukuran DISPLAY (2026-07-19) — di atas skala UI biasa (mentok xl 1.15rem),
-           untuk teks pahlawan/hero: jam raksasa lock screen, sapaan "Hello" wizard.
-           Bukan buat teks UI biasa. Sama di light & dark. */
+        /* DISPLAY sizes above the normal UI scale (xl tops at 1.15rem): hero text such as the lock screen clock and the wizard greeting. */
         --dlabsos-fs-2xl: 1.6rem;
         --dlabsos-fs-3xl: 2.4rem;
         --dlabsos-fs-display: 4.5rem;
 
-        /* Skala WEIGHT font — menstandarkan angka weight yang sebelumnya ad-hoc
-           (600/700 tersebar). Aditif; atom lama tak berubah. */
+        /* Font WEIGHT scale, standardizing previously ad-hoc 600/700. */
         --dlabsos-fw-light: 300;
         --dlabsos-fw-regular: 400;
         --dlabsos-fw-medium: 500;
@@ -192,12 +140,11 @@
         --dlabsos-shadow-md: 0 8px 20px -8px rgb(15 23 42 / 0.25);
         --dlabsos-shadow-lg: 0 20px 40px -12px rgb(15 23 42 / 0.5);
 
-        /* Kontrol window ala macOS (traffic light). Token biar tweakable; sama di
-           light & dark (identitas universal) — override di blok dark bila perlu. */
+        /* macOS-style window controls (traffic lights); same in light and dark, override in the dark block if needed. */
         --dlabsos-window-close: #ff5f57;
         --dlabsos-window-min: #febc2e;
         --dlabsos-window-max: #28c840;
-        /* Shadow frame window (composite: hairline + elevasi besar), theme-aware. */
+        /* Window frame shadow (hairline + large elevation), theme-aware. */
         --dlabsos-window-shadow: 0 1px 2px rgb(15 23 42 / 0.06), 0 20px 40px -12px rgb(30 41 59 / 0.25);
         --dlabsos-window-shadow-focused: 0 2px 4px rgb(15 23 42 / 0.1), 0 24px 48px -12px rgb(30 41 59 / 0.35);
 
@@ -214,17 +161,9 @@
         --dlabsos-orange-rgb: 251 146 60;
         --dlabsos-status-muted: #99a7b8;
 
-        /* Base warna dinaikkan opacity-nya (bukan cuma diganti gelap) —
-           sebelumnya --dlabsos-surface-soft masih pakai tint PUTIH di alpha
-           rendah (0.07) di dark mode, jadi nyaris tidak menggelapkan apa pun
-           di belakangnya (foto/blur nembus hampir polos) → teks terang di
-           atasnya jadi nyaris tanpa kontras. Sekarang semua tint dark pakai
-           warna gelap dengan alpha cukup tinggi supaya kontras terjamin
-           independen dari kecerahan foto di belakangnya. */
+        /* Base colors have raised opacity: a low-alpha WHITE tint barely darkened the background in dark mode, leaving light text without contrast. Dark tints now use dark colors with enough alpha, independent of the photo behind. */
         --dlabsos-surface: rgb(20 27 37 / 0.72);
-        /* Opak penuh (samakan dgn light /1) — permukaan window/widget SAAT FOKUS.
-           0.97 dulu menyisakan 3% tembus → konten window di belakang bleed samar
-           di dark; fokus semestinya solid. Unfokus tetap pakai --dlabsos-surface. */
+        /* Fully opaque (same as light /1) for FOCUSED window/widget surfaces; 0.97 let content behind bleed through. Unfocused keeps --dlabsos-surface. */
         --dlabsos-surface-strong: rgb(18 24 33 / 1);
         --dlabsos-surface-soft: rgb(16 22 30 / 0.6);
         --dlabsos-surface-hover: rgb(var(--dlabsos-blue-rgb) / 0.22);
@@ -243,9 +182,7 @@
         --dlabsos-panel-bg-muted: #1a212b;
         --dlabsos-panel-bg-solid: #141a22;
         --dlabsos-panel-bg-muted-solid: #1a212b;
-        /* Lebih tinggi dari --dlabsos-surface-border (0.18) — panel-bg SOLID
-           (bukan glass), jadi butuh border lebih tegas biar kepisah jelas
-           dari backdrop di belakangnya, bukan cuma garis nyaris tak kelihatan. */
+        /* Higher than --dlabsos-surface-border (0.18): SOLID (not glass) panel-bg needs a firmer border to separate from the backdrop. */
         --dlabsos-panel-border: rgb(255 255 255 / 0.28);
         --dlabsos-panel-border-strong: rgb(255 255 255 / 0.42);
         --dlabsos-divider-solid: var(--dlabsos-panel-border);
@@ -254,25 +191,19 @@
         --dlabsos-danger: #dc2626;
         --dlabsos-danger-rgb: 220 38 38;
 
-        /* Shadow lebih pekat di dark supaya elevasi tetap terbaca di atas
-           permukaan gelap (spacing/radius/fs diwarisi dari body, tak perlu
-           di-redefinisi). */
+        /* Heavier shadow in dark so elevation stays readable (spacing/radius/fs are inherited from body). */
         --dlabsos-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
         --dlabsos-shadow-md: 0 8px 20px -8px rgb(0 0 0 / 0.55);
         --dlabsos-shadow-lg: 0 20px 40px -12px rgb(0 0 0 / 0.7);
 
-        /* Elevasi window lebih pekat di dark (dot warna traffic-light diwarisi body). */
+        /* Heavier window elevation in dark (traffic-light dot colors inherited from body). */
         --dlabsos-window-shadow: 0 1px 2px rgb(0 0 0 / 0.35), 0 20px 40px -12px rgb(0 0 0 / 0.6);
         --dlabsos-window-shadow-focused: 0 2px 4px rgb(0 0 0 / 0.45), 0 24px 48px -12px rgb(0 0 0 / 0.7);
 
         color-scheme: dark;
     }
 
-    /* Transisi tema HALUS se-OS. Kelas `theme-transition` dipasang SEMENTARA oleh
-       themeStore.js saat user ganti dark↔light (dilepas ~450ms setelahnya), jadi
-       hanya momen pergantian yang beranimasi — bukan tiap interaksi (tak ada biaya
-       transisi permanen). Hanya properti warna/bayangan (BUKAN transform) supaya
-       drag/resize/animasi lain tak ikut berat. */
+    /* Smooth OS-wide theme transition. `theme-transition` is attached TEMPORARILY by themeStore.js on dark<->light switch (removed ~450ms later), so only the switch animates. Color/shadow properties only (not transform) to keep drag/resize light. */
     body.theme-transition,
     body.theme-transition * {
         transition:
@@ -284,11 +215,7 @@
             box-shadow 0.35s ease !important;
     }
 
-    /* .dlabsos-btn* DIPINDAH ke <style> scoped Button.svelte (Fase 2 nativisasi
-       2026-07-20). Tombol bergaya kini HANYA lewat komponen <Button variant=…>;
-       native <button> sengaja netral. Field dialog plugin (dynamic <svelte:component>
-       di DialogHost) memakai <Button>, bukan class global. .dlabsos-modal-* di bawah
-       tetap global (layout footer/error dialog, bukan tombol). */
+    /* .dlabsos-btn* lives in the scoped <style> of Button.svelte: styled buttons come ONLY from <Button variant=...>, native <button> stays neutral. .dlabsos-modal-* below stays global (dialog footer/error layout, not buttons). */
 
     .dlabsos-modal-actions {
         display: flex;
@@ -303,11 +230,7 @@
         margin: 0 0 0.4rem;
     }
 
-    /* Frame konten untuk dialog chrome:false — wrapper core (.dlabsos-modal-bare)
-       me-reset background/border/padding/width jadi transparan & seukuran konten,
-       jadi panel yang butuh tampilan berbingkai (mis. Kelola Nginx/Supervisor)
-       memakai class ini untuk menyediakan bg opak + border + padding sendiri.
-       Lebar default 46rem; override via style/inline kalau perlu. */
+    /* Content frame for chrome:false dialogs: the core wrapper (.dlabsos-modal-bare) resets background/border/padding/width, so panels needing a framed look supply their own opaque bg + border + padding with this class. Default width 46rem; override inline. */
     .dlabsos-dialog-frame {
         box-sizing: border-box;
         width: 46rem;
@@ -322,13 +245,7 @@
     }
 }
 
-/* =================================================================
-   BASELINE ELEMEN NATIVE — layer sendiri (dlabsos-base), di antara
-   base(preflight) & components. Menang atas preflight lewat URUTAN
-   LAYER, jadi selektor boleh :where() (spesifisitas 0) seragam;
-   utility/components/scoped tetap menang. (Refactor 2026-07-20:
-   sebelumnya numpang @layer base + juggling spesifisitas rapuh.)
-   ================================================================= */
+/* NATIVE ELEMENT BASELINE in its own layer (dlabsos-base) between base(preflight) and components. Beats preflight by LAYER ORDER, so selectors may be :where() (specificity 0); utilities/components/scoped still win. */
 @layer dlabsos-base {
     input,
     select,
@@ -336,10 +253,7 @@
         @apply transition-colors duration-150;
     }
 
-    /* Focus ring ala macOS (HIG): satu cincin aksen halus di sekeliling kontrol
-       fokus — pakai warna brand --dlabsos-blue, BUKAN indigo warisan admin lama
-       yang menumpuk jadi seperti border ganda. box-shadow (bukan border width)
-       supaya tak ada geser layout. */
+    /* macOS-style (HIG) focus ring: one soft ring in the brand --dlabsos-blue around the focused control. box-shadow, not border width, so layout does not shift. */
     input:focus,
     select:focus,
     textarea:focus {
@@ -353,9 +267,7 @@
         @apply transition-colors duration-150;
     }
 
-    /* Native button baseline: inline / nowrap secara default.
-       Gunakan class .wrap / .whitespace-normal atau custom CSS pada tombol jika menginginkan text-wrapping.
-       Spesifisitas 0,0,0 (:where) agar custom CSS/utility langsung menang tanpa resistensi. */
+    /* Native button baseline: inline/nowrap by default; use .wrap / .whitespace-normal or custom CSS for wrapping. Specificity 0,0,0 (:where) so custom CSS/utilities win without resistance. */
     :where(button) {
         white-space: nowrap;
     }
@@ -374,33 +286,14 @@
         font-family: var(--font-mono);
     }
 
-    /* =================================================================
-       BASELINE NATIVE (Fase 0 nativisasi design system, 2026-07-20)
-       ----------------------------------------------------------------
-       Tujuan: HTML polos (<input>, <table>, <h1>, dst) langsung bergaya
-       dlabsos TANPA class .dlabsos-*. Lihat
-       docs/00-reference/50-workspace/30-design-system.md.
+    /* NATIVE BASELINE: plain HTML (<input>, <table>, <h1>, ...) is styled as dlabsos WITHOUT .dlabsos-* classes. See docs/00-reference/50-workspace/30-design-system.md.
 
-       Aturan spesifisitas:
-       - Kontrol form ditulis dgn :where(...) (spesifisitas 0,0,0) supaya
-         class .dlabsos-input/.dlabsos-select lama (& utility Tailwind /
-         <style> scoped komponen) OTOMATIS menang tanpa !important. Ini
-         strategi opt-out tunggal — JANGAN pakai rantai :not() yang rapuh.
-       - Tipografi (heading/p/list/hr) pakai element selector biasa
-         (spesifisitas 0,0,1) KARENA harus mengalahkan preflight Tailwind
-         yang mereset margin/font heading (element selector juga). Menang
-         via source-order (blok ini setelah @import 'tailwindcss'). Opt-out
-         untuk chrome desktop lewat .chrome-reset (class > element).
-       ================================================================= */
+       Specificity rules:
+       - Form controls use :where(...) (0,0,0) so legacy .dlabsos-input/.dlabsos-select, Tailwind utilities and scoped <style> win without !important. Single opt-out strategy: do NOT use fragile :not() chains.
+       - Typography (heading/p/list/hr) uses plain element selectors (0,0,1) because it must beat Tailwind preflight's margin/font resets; wins via source order (after @import 'tailwindcss'). Desktop chrome opts out via .chrome-reset (class > element). */
 
-    /* --- Kontrol form: input teks / select / textarea (tanpa width:100%,
-       lebar = intrinsik; full-width lewat komponen Field / util w-full) --- */
-    /* Kontrol form. Kini di @layer dlabsos-base → MENANG atas preflight lewat urutan
-       layer, bukan spesifisitas. Selektor :where() (0,0,0) seragam dgn table/tipografi.
-       Rantai :not() dipertahankan HANYA untuk fungsi (mengecualikan checkbox/radio/
-       range/file/… dari tampilan kotak field), bukan lagi demi spesifisitas. Utility
-       (.w-full), class komponen, & <style> scoped tetap menang. Radius = radius-md
-       meniru kebulatan field macOS. */
+    /* Form controls: text input / select / textarea (no width:100%, intrinsic width; full-width via Field / w-full) */
+    /* Form controls in @layer dlabsos-base: beat preflight by layer order, :where() (0,0,0) like table/typography. The :not() chain stays ONLY for function (excluding checkbox/radio/range/file/... from the field box look). Utilities (.w-full), component classes and scoped <style> still win. radius-md mimics macOS field rounding. */
     :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']), select, textarea) {
         box-sizing: border-box;
         background: var(--dlabsos-input-bg);
@@ -436,7 +329,7 @@
         cursor: not-allowed;
     }
 
-    /* Chevron bawaan select (inline SVG netral). */
+    /* Default select chevron (neutral inline SVG). */
     select {
         appearance: none;
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
@@ -445,7 +338,7 @@
         padding-right: 1.75rem;
     }
 
-    /* Checkbox / radio / range — hanya accent-color brand (bukan box look). */
+    /* Checkbox / radio / range: brand accent-color only (no box look). */
     :where(input[type='checkbox'], input[type='radio']) {
         accent-color: var(--dlabsos-blue);
     }
@@ -454,8 +347,7 @@
         cursor: pointer;
     }
 
-    /* --- Tipografi konten. Di @layer dlabsos-base → menang atas preflight via urutan
-       layer; selektor :where() (0,0,0) seragam, opt-out .chrome-reset (0,1,0) menang. --- */
+    /* Content typography in @layer dlabsos-base: beats preflight by layer order; :where() (0,0,0) throughout, opt-out .chrome-reset (0,1,0) wins. */
     :where(h1, h2, h3, h4, h5, h6) {
         color: var(--dlabsos-text);
         font-weight: var(--dlabsos-fw-semibold);
@@ -492,16 +384,10 @@
         margin: var(--dlabsos-space-4) 0;
     }
 
-    /* Tabel polos — bergaya seperti .dlabsos-table.
-       border-collapse: SEPARATE + border-spacing 0 adalah SYARAT border-radius:
-       spec mengabaikan radius saat border-collapse:collapse. Aman di sini karena
-       :where(th,td) hanya punya border-bottom — tak ada garis bertumpuk yang
-       tadinya di-merge oleh collapse, jadi tak ada risiko garis dobel.
+    /* Plain table, styled like .dlabsos-table.
+       border-collapse: SEPARATE + border-spacing 0 is REQUIRED for border-radius (the spec ignores radius under collapse); safe because :where(th,td) only has border-bottom, so no doubled lines.
 
-       Prinsip bingkai: milik <table> bila tabel TIDAK scroll vertikal; milik
-       kontainer scroll (mis. .dproject-tablewrap) bila ada overflow + sticky
-       header — kalau bingkai di tabel yang di-scroll, border-top ikut ter-scroll
-       keluar layar dan tepi atas kehilangan garis. */
+       Frame ownership: the <table> if it does NOT scroll vertically; the scroll container (e.g. .dproject-tablewrap) when there is overflow + sticky header, else border-top scrolls out of view. */
     :where(table) {
         width: 100%;
         border-collapse: separate;
@@ -514,10 +400,7 @@
     :where(th, td) {
         padding: var(--dlabsos-space-2) var(--dlabsos-space-3);
         text-align: left;
-        /* --dlabsos-divider-solid, bukan --dlabsos-divider: tabel duduk di atas
-           panel SOLID (mis. .dproject-tablewrap), bukan glass — divider biasa
-           (putih-transparan) jadi identik warna dgn panel putih di light theme,
-           garisnya 100% tak kelihatan. */
+        /* --dlabsos-divider-solid, not --dlabsos-divider: tables sit on SOLID panels, where the translucent divider is invisible in the light theme. */
         border-bottom: 1px solid var(--dlabsos-divider-solid);
     }
     :where(th) {
@@ -530,7 +413,7 @@
     :where(tbody tr:hover) { background: var(--dlabsos-surface-hover); }
     :where(tr:last-child td) { border-bottom: none; }
 
-    /* Sorotan baris untuk rowClass Table/DataGrid; pada td supaya tampil di atas hover tr. */
+    /* Row highlight for Table/DataGrid rowClass; on td so it shows above tr hover. */
     :where(tr.is-selected) > td { background: rgb(var(--dlabsos-blue-rgb) / 0.10); }
     :where(tr.is-active) > td { background: rgb(var(--dlabsos-blue-rgb) / 0.08); }
     :where(tr.is-muted) { color: var(--dlabsos-text-muted); }
@@ -540,23 +423,18 @@
         outline-offset: -2px;
     }
 
-    /* <table> tak meng-clip anaknya (sengaja tanpa overflow:hidden — overflow
-       pada display:table tak konsisten lintas engine). Jadi background sel
-       sudut (row hover di baris terakhir, thead ber-background di komponen)
-       harus dibulatkan manual supaya tak menonjol keluar bingkai.
-       -1px = tebal border tabel, biar kurva dalam & luar konsentris. */
+    /* <table> does not clip children (no overflow:hidden; inconsistent on display:table), so corner cell backgrounds (last-row hover, thead background) are rounded manually. -1px = table border width, keeping inner and outer curves concentric. */
     :where(thead tr:first-child th:first-child) { border-top-left-radius: calc(var(--dlabsos-radius-md) - 1px); }
     :where(thead tr:first-child th:last-child) { border-top-right-radius: calc(var(--dlabsos-radius-md) - 1px); }
     :where(tbody tr:last-child td:first-child) { border-bottom-left-radius: calc(var(--dlabsos-radius-md) - 1px); }
     :where(tbody tr:last-child td:last-child) { border-bottom-right-radius: calc(var(--dlabsos-radius-md) - 1px); }
 
-    /* State invalid untuk kontrol form polos (mis. class:is-invalid dari komponen
-       yg render <input> telanjang). .is-invalid (0,1,0) menang atas baseline. */
+    /* Invalid state for plain form controls (e.g. class:is-invalid from components rendering a bare <input>); .is-invalid (0,1,0) beats the baseline. */
     :where(input, select, textarea).is-invalid {
         border-color: rgb(var(--dlabsos-danger-rgb) / 0.6);
     }
 
-    /* code/kbd inline (font-family sudah diset di atas) — beri bg/padding halus. */
+    /* Inline code/kbd (font-family set above): subtle bg/padding. */
     :where(code) {
         background: var(--dlabsos-panel-bg-muted);
         border-radius: var(--dlabsos-radius-sm);
@@ -587,8 +465,7 @@
         overflow: auto;
     }
 
-    /* --- Link: netral global (aman utk anchor-as-nav/button), berwarna hanya
-       di dalam konten prosa .dlabsos-content --- */
+    /* Links: neutral globally (safe for anchor-as-nav/button), colored only inside .dlabsos-content prose */
     :where(.dlabsos-content a) {
         color: var(--dlabsos-blue);
         text-decoration: none;
@@ -597,14 +474,12 @@
         text-decoration: underline;
     }
 
-    /* --- Utility opt-out --- */
-    /* Reset ritme tipografi utk chrome desktop (toolbar/dock/statusbar/title yang
-       memakai tag heading/p nyata namun butuh layout flex tanpa margin). Pasang di
-       container chrome terdampak. class > element → menang atas baseline di atas. */
+    /* Opt-out utilities */
+    /* Resets typographic rhythm for desktop chrome (toolbar/dock/statusbar/title using real heading/p tags but needing flex without margins). class > element beats the baseline above. */
     .chrome-reset :where(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote) {
         margin: 0;
     }
-    /* Matikan focus-ring native utk kontrol yang sengaja flat (mis. field cmdk). */
+    /* Turns off the native focus ring for intentionally flat controls (e.g. the cmdk field). */
     .no-focus-ring:focus {
         box-shadow: none;
         border-color: transparent;
@@ -613,27 +488,10 @@
 
 @layer components {
 
-    /* =================================================================
-       LAPISAN UTILITY DLabsOS — atom .dlabsos-* GLOBAL yang tersisa
-       ----------------------------------------------------------------
-       Setelah nativisasi (Fase 1-3, 2026-07-20), yang tinggal di sini HANYA
-       atom utility teks/layout lintas-plugin yang TAK punya padanan tag native
-       dan dipakai LANGSUNG sebagai class di banyak tempat: badge, tag,
-       section-title, muted, empty, status-dot/text, row-kv, list, nav-item,
-       menu-item, field, sidebar, toolbar, statusbar, split, stack, grid, spin,
-       content, check, vlist. Lapisan utility DS yang sehat (analog utility
-       Tailwind), sengaja tetap global.
+    /* DLabsOS UTILITY LAYER: the remaining GLOBAL .dlabsos-* atoms, cross-plugin text/layout utilities with no native tag equivalent, used directly as classes: badge, tag, section-title, muted, empty, status-dot/text, row-kv, list, nav-item, menu-item, field, sidebar, toolbar, statusbar, split, stack, grid, spin, content, check, vlist.
+       Complex STRUCTURAL components (card/alert/tabs/datagrid/tree/wizard/calendar/scheduler/richtext/combobox/...) live in their own scoped <style>; buttons are <Button>; form controls and typography are the native baseline. */
 
-       Komponen STRUKTURAL kompleks (card/alert/tabs/datagrid/tree/wizard/
-       calendar/scheduler/richtext/combobox/dll) TIDAK lagi di sini — CSS-nya
-       pindah ke <style> scoped di komponennya masing-masing (self-contained).
-       Tombol = komponen <Button>. Kontrol form & tipografi = baseline native
-       @layer base. Semua theme-aware via token --dlabsos-*.
-       ================================================================= */
-
-    /* Layout dua-kolom (sidebar + konten). position:relative dipertahankan sebagai
-       jangkar untuk elemen absolute milik plugin di dalamnya — .dlabsos-statusbar
-       sudah tidak ada (status bar kini footer chrome window, bukan overlay). */
+    /* Two-column layout (sidebar + content). position:relative anchors plugin absolute elements. */
     .dlabsos-split {
         display: flex;
         height: 100%;
@@ -651,27 +509,22 @@
         padding: 0.75rem;
     }
 
-    /* Sidebar + nav item (pola dwebenv WorkspaceSwitcher / macOS Settings) */
+    /* Sidebar + nav item (dwebenv WorkspaceSwitcher / macOS Settings pattern) */
     .dlabsos-sidebar {
-        /* Lebar default; ditimpa inline (px) oleh Sidebar.svelte begitu user
-           menyeret pegangan atau ada lebar tersimpan di Setting sidebar_widths. */
+        /* Default width; overridden inline (px) by Sidebar.svelte once the user drags the handle or a width is saved in the sidebar_widths Setting. */
         width: 12rem;
         flex-shrink: 0;
         overflow-y: auto;
         overscroll-behavior: contain;
         padding: 0.6rem;
-        /* Solid, bukan putih-transparan: begitu tepi ini bisa diseret ia jadi
-           afordans, dan garis putih 40% praktis tak terlihat di atas panel
-           terang (alasan yang sama dengan divider titlebar window). */
+        /* Solid, not translucent white: now that this edge is draggable it is an affordance, and a 40% white line is invisible on light panels. */
         border-right: 1px solid var(--dlabsos-divider-solid);
         display: flex;
         flex-direction: column;
         gap: 0.1rem;
     }
 
-    /* Pegangan seret lebar sidebar — flex-sibling <aside> (bukan anaknya, biar
-       tidak ikut menggulung), hit-area 0.5rem tapi netral secara visual sampai
-       di-hover. Pola sama dengan .dwebenv-resize-handle. */
+    /* Sidebar width drag handle: a flex sibling of <aside> (not a child, so it does not scroll), 0.5rem hit area, visually neutral until hover. */
     .dlabsos-sidebar-resizer {
         flex-shrink: 0;
         width: 0.5rem;
@@ -697,8 +550,6 @@
         width: 2px;
     }
 
-    /* .dlabsos-sidebar-title DIHAPUS bersama prop `title` <Sidebar> — judul app
-       sudah ada di titlebar window, sidebar langsung mulai dari menunya. */
 
     .dlabsos-nav-item {
         display: flex;
@@ -724,13 +575,13 @@
         color: var(--dlabsos-blue);
     }
 
-    /* Terpilih "kuat" (solid biru) — utk domain-tree / workspace item terpilih. */
+    /* "Strong" selected state (solid blue) for domain-tree / workspace items. */
     .dlabsos-nav-item.is-selected {
         background: var(--dlabsos-blue);
         color: #fff;
     }
 
-    /* Label mengisi sisa ruang + ellipsis; slot trailing (badge/tag) di kanan. */
+    /* Label fills the remaining space with ellipsis; trailing slot (badge/tag) on the right. */
     .dlabsos-nav-item-label {
         flex: 1;
         min-width: 0;
@@ -739,7 +590,7 @@
         white-space: nowrap;
     }
 
-    /* Grup baris ber-border + baris (ikon + judul/desc + trailing) */
+    /* Bordered row group + rows (icon + title/desc + trailing) */
     .dlabsos-list {
         border: 1px solid var(--dlabsos-panel-border);
         border-radius: 0.5rem;
@@ -793,10 +644,7 @@
         white-space: nowrap;
     }
 
-    /* Kontrol form (Select/Input) di slot `trailing` Row (pola baris ala macOS
-       Settings) TIDAK boleh ikut width:100% bawaannya — itu bikin dia berebut
-       lebar dgn kolom judul/deskripsi (row-main) sampai saling menimpa. Biarkan
-       dia selebar kontennya, dibatasi max-width. */
+    /* Form controls (Select/Input) in a Row `trailing` slot must not take their default width:100%, or they fight the title/description column (row-main). Keep content width, capped by max-width. */
     .dlabsos-row > select,
     .dlabsos-row > input {
         width: auto;
@@ -804,7 +652,7 @@
         flex-shrink: 0;
     }
 
-    /* Atom lepas */
+    /* Standalone atoms */
     .dlabsos-badge {
         font-size: 0.6rem;
         font-weight: 700;
@@ -859,10 +707,7 @@
         color: var(--dlabsos-text-on-accent);
     }
 
-    /* Wrapper "input berikon" (search pill dkk) — ring fokus pindah ke wrapper
-       via :focus-within, input di dalamnya telanjang (lihat Input.svelte).
-       Menyatukan pola yang sebelumnya ditulis ulang per plugin (search box,
-       compose dialog, git graph). */
+    /* "Input with icon" wrapper (search pill etc.): the focus ring moves to the wrapper via :focus-within and the inner input is bare (see Input.svelte). */
     .dlabsos-input-icon {
         box-sizing: border-box;
         display: flex;
@@ -909,13 +754,7 @@
         border-color: transparent;
     }
 
-    /* Tombol "clear" bawaan WebKit pada <input type="search">. Sampai 2026-08-22
-       tak ada satu pun aturan untuknya di repo ini, jadi ia muncul apa adanya:
-       glyph "×" biru gaya sistem yang menempel di ujung kanan field, tak ikut
-       token/tema mana pun dan tak sejajar dengan ikon kiri milik .dlabsos-input-icon.
-       Terlihat mencolok begitu search dipakai sebagai elemen besar (header
-       Launchpad). Dimatikan GLOBAL — kalau sebuah field butuh tombol bersihkan,
-       gambar sendiri pakai <Button variant="ghost"> supaya ikut bahasa desain. */
+    /* WebKit's native clear button on <input type="search"> is disabled GLOBALLY: it is a system-blue glyph outside every token/theme. A field needing one draws its own with <Button variant="ghost">. */
     input[type='search']::-webkit-search-cancel-button,
     input[type='search']::-webkit-search-decoration {
         appearance: none;
@@ -941,7 +780,7 @@
         padding: 0.4rem 0.1rem;
     }
 
-    /* inline-flex: kotak block-level melebar seukuran sel, dan rotate() memutar ikon mengelilingi titik tengah kotak itu. */
+    /* inline-flex: a block-level box stretches to the cell width and rotate() would pivot around its center. */
     .dlabsos-spin {
         display: inline-flex;
         vertical-align: middle;
@@ -954,7 +793,7 @@
         }
     }
 
-    /* Status dot — indikator titik semantik (ganti .status-dot admin lama). */
+    /* Status dot: semantic dot indicator. */
     .dlabsos-status-dot {
         display: inline-block;
         width: 0.5rem;
@@ -978,7 +817,7 @@
         50% { opacity: 0.4; }
     }
 
-    /* Status text — teks status berwarna (running/stopped/dll). */
+    /* Status text: colored status text (running/stopped/...). */
     .dlabsos-status-text {
         font-size: 0.72rem;
         font-weight: 600;
@@ -991,7 +830,7 @@
     .dlabsos-status-text.is-warn { color: var(--dlabsos-warn); }
     .dlabsos-status-text.is-neutral { color: var(--dlabsos-status-muted); }
 
-    /* Tag/pill netral (lowercase, radius penuh) — beda dari .dlabsos-badge (uppercase). */
+    /* Neutral tag/pill (lowercase, full radius), unlike the uppercase .dlabsos-badge. */
     .dlabsos-tag {
         display: inline-flex;
         align-items: center;
@@ -1004,7 +843,7 @@
         color: var(--dlabsos-text-muted);
     }
 
-    /* Baris key<->value (varian .dlabsos-row utk info-list). */
+    /* Key<->value row (.dlabsos-row variant for info lists). */
     .dlabsos-row-kv {
         display: flex;
         align-items: center;
@@ -1021,24 +860,15 @@
         text-align: right;
     }
 
-    /* =================================================================
-       Atom komponen fondasi (2026-07-18) — di-backing komponen Svelte
-       @dlabsos/ui (primitives/layout/feedback). Semua theme-aware via
-       token --dlabsos-* (termasuk skala space/radius/fs/shadow baru),
-       nol warna hardcode. Aditif — tak menyentuh atom lama di atas.
-       ================================================================= */
+    /* Foundation component atoms backing the @dlabsos/ui Svelte components (primitives/layout/feedback); theme-aware via --dlabsos-* tokens, no hardcoded colors. */
 
-    /* Grid system — layout responsif (template/gap diisi komponen via inline
-       style dari token). auto-fit + minmax bikin kolom reflow sendiri saat lebar
-       berubah, jadi susunan tidak statis. */
+    /* Grid system: responsive layout (template/gap filled by the component via inline style). auto-fit + minmax reflows columns on width changes. */
     .dlabsos-grid { display: grid; }
     .dlabsos-stack { display: flex; }
 
-    /* Form controls (.dlabsos-input/select/textarea) DISERAP ke baseline native
-       :where(input/select/textarea) di @layer base (Fase 1 nativisasi 2026-07-20).
-       Full-width kini lewat komponen Field / util w-full, bukan bawaan class. */
+    /* Form controls (.dlabsos-input/select/textarea) are absorbed into the native :where(input/select/textarea) baseline; full-width comes from Field / w-full. */
 
-    /* Checkbox / radio — label + kontrol sebaris. */
+    /* Checkbox / radio: label + control inline. */
     .dlabsos-check {
         display: inline-flex;
         align-items: center;
@@ -1051,17 +881,12 @@
     .dlabsos-check.is-disabled { opacity: 0.5; cursor: not-allowed; }
 
     /* Toggle switch. */
-    /* Slider (range). */
-    /* .dlabsos-slider DISERAP ke :where(input[type=range]) native; lebar penuh
-       ditangani komponen Slider (scoped). */
+    /* .dlabsos-slider is absorbed into native :where(input[type=range]); full width is handled by the scoped Slider component. */
 
-    /* Stepper (numeric ±) — komposisi tombol ikon + input tengah. */
-    /* Field wrapper — label + kontrol + hint/error. */
+    /* Stepper (numeric +/-): icon buttons + center input. */
+    /* Field wrapper: label + control + hint/error. */
     .dlabsos-field { display: flex; flex-direction: column; gap: var(--dlabsos-space-1); }
-    /* flex (tanpa gap) supaya konten slot `label-end` (tooltip, penghitung, nilai
-       rata-kanan via margin-left:auto) bisa sebaris rapi dengan teks label — spacing
-       antar item diatur margin masing-masing (mis. .dl-info-tip-trigger, .dlabsos-field-req),
-       jadi label satu-teks & marker `*` tetap nempel seperti sebelumnya. */
+    /* flex without gap so `label-end` slot content (tooltip, counter, right-aligned value via margin-left:auto) sits inline with the label text; item spacing comes from each item's own margin. */
     .dlabsos-field-label {
         display: flex;
         align-items: center;
@@ -1073,10 +898,10 @@
     .dlabsos-field-hint { font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); }
     .dlabsos-field-error { font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-danger); }
 
-    /* --- Layout / containers --- */
-    /* Card — permukaan solid ber-border (header/body/footer via slot). */
-    /* Tabs — bar tab horizontal + underline aktif. */
-    /* Toolbar — baris aksi (start/center/end). */
+    /* Layout / containers */
+    /* Card: bordered solid surface (header/body/footer via slots). */
+    /* Tabs: horizontal tab bar + active underline. */
+    /* Toolbar: action row (start/center/end). */
     .dlabsos-toolbar {
         display: flex;
         align-items: center;
@@ -1087,17 +912,16 @@
     }
     .dlabsos-toolbar-spacer { flex: 1; }
 
-    /* Table — .dlabsos-table DISERAP ke baseline native :where(table/th/td)
-       (termasuk header uppercase + row hover). */
+    /* Table: .dlabsos-table is absorbed into the native :where(table/th/td) baseline (including uppercase header + row hover). */
 
-    /* Elemen mengambang selalu opak: set ulang token supaya turunannya tak ikut kaca window tak fokus. */
+    /* Floating elements are always opaque: reset the tokens so descendants do not inherit the unfocused window glass. */
     :where(.dlabsos-menu, .dlabsos-modal, .dlabsos-dialog-frame, .dlabsos-cmdk, .dlabsos-floating, .dlabsos-popover-content, .dlabsos-tooltip-content) {
         --dlabsos-panel-bg: var(--dlabsos-panel-bg-solid);
         --dlabsos-panel-bg-muted: var(--dlabsos-panel-bg-muted-solid);
         --dlabsos-input-bg: var(--dlabsos-input-bg-solid);
     }
 
-    /* Menu / dropdown — daftar aksi mengambang. */
+    /* Menu / dropdown: floating action list. */
     .dlabsos-menu {
         background: var(--dlabsos-panel-bg);
         border: 1px solid var(--dlabsos-panel-border);
@@ -1123,51 +947,30 @@
     .dlabsos-menu-item svg { flex-shrink: 0; }
     .dlabsos-menu-item:hover { background: var(--dlabsos-surface-hover); }
     .dlabsos-menu-item.is-danger { color: var(--dlabsos-danger); }
-    /* Judul non-interaktif (mis. nama app/section) — tebal, tak ber-hover. */
+    /* Non-interactive heading (e.g. app/section name): bold, no hover. */
     .dlabsos-menu-item.is-header { cursor: default; font-weight: var(--dlabsos-fw-semibold); }
     .dlabsos-menu-item.is-header:hover { background: transparent; }
-    /* Terpilih "kuat" (solid biru), beda dari hover tint — pola sama .dlabsos-nav-item.is-selected.
-       :hover (Menu button) & [data-highlighted] (ContextMenu bits-ui) dikunci solid keduanya. */
+    /* "Strong" selected state (solid blue), unlike the hover tint, same as .dlabsos-nav-item.is-selected. :hover (Menu button) and [data-highlighted] (ContextMenu bits-ui) are both pinned solid. */
     .dlabsos-menu-item.is-selected,
     .dlabsos-menu-item.is-selected:hover,
     .dlabsos-menu-item.is-selected[data-highlighted] { background: var(--dlabsos-blue); color: #fff; }
-    /* Chevron penunjuk submenu — didorong ke kanan. */
+    /* Submenu chevron, pushed right. */
     .dlabsos-menu-chevron { margin-left: auto; }
-    /* SubTrigger yg submenunya sedang terbuka tetap ter-highlight. */
+    /* A SubTrigger whose submenu is open stays highlighted. */
     .dlabsos-menu-item[data-state='open'] { background: var(--dlabsos-surface-hover); }
     .dlabsos-menu-sep { height: 1px; background: var(--dlabsos-divider); margin: var(--dlabsos-space-1) 0; }
 
-    /* Dock context menu (klik-kanan icon dock, gaya macOS) — kelas TERPISAH dari
-       .dlabsos-menu (bukan reuse) karena butuh translucent-blur + radius besar +
-       nubbin, spesifik utk 1 use-case dock (lihat kernel/desktop/DockContextMenu.svelte).
+    /* Dock context menu (right-click on a dock icon, macOS style): SEPARATE classes from .dlabsos-menu because it needs translucent blur + large radius + nubbin, specific to the dock (see kernel/desktop/DockContextMenu.svelte).
 
-       ".dockmenu-shell" = Content ASLI bits-ui (cuma urus focus-ring/animasi
-       buka-tutup, transparan, tanpa chrome visual — dipakai main Content DAN
-       SubContent). Untuk MAIN menu, visual (background/blur/border/clip-path
-       moncong) DIPISAH dari layer interaktif (item list) via 2 elemen
-       BERSAUDARA: ".dockmenu-backdrop" (absolute, pointer-events:none, murni
-       dekorasi + clip-path) di belakang ".dockmenu-items" (isi asli, TANPA
-       clip-path sama sekali) di depan — supaya clip-path (yg secara spec CSS
-       memengaruhi hit-testing, area di luar shape tak menerima pointer event)
-       tak pernah bisa mengganggu klik/hover item apa pun, apa pun akar masalah
-       browser-nya. SubContent submenu tak perlu moncong/split, cukup
-       ".dockmenu-visual" langsung (background/border) + ".dockmenu-items"
-       (padding/layout) di elemen yg sama. */
+       ".dockmenu-shell" is the real bits-ui Content (focus ring/open-close animation only, transparent, used by the main Content AND SubContent). For the MAIN menu the visuals (background/blur/border/nubbin clip-path) are split from the interactive layer (item list) into two SIBLING elements: ".dockmenu-backdrop" (absolute, pointer-events:none, decoration + clip-path) behind ".dockmenu-items" (no clip-path at all) in front, so clip-path (which affects hit-testing per spec) can never interfere with clicking/hovering items. SubContent needs no nubbin/split: ".dockmenu-visual" (background/border) + ".dockmenu-items" (padding/layout) on the same element. */
     .dockmenu-shell {
-        /* bits-ui expose var beda nama per varian Content (context-menu vs sub
-           menu) — nested var() sbg fallback supaya class yg sama bisa dipakai
-           utk keduanya. */
+        /* bits-ui exposes differently named vars per Content variant (context-menu vs sub menu); nested var() fallback lets one class serve both. */
         transform-origin: var(--bits-context-menu-content-transform-origin, var(--bits-menu-content-transform-origin, left center));
         transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1), transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
     }
-    /* Tanpa ini outline focus-ring default browser (kotak biru tebal) nongol
-       mengelilingi Content begitu ia menerima focus (bits-ui otomatis fokus
-       Content saat terbuka) — dulu tumpang-tindih visual dgn nubbin/border. */
+    /* Without this the browser's default focus outline appears around Content when it receives focus (bits-ui auto-focuses it on open), overlapping the nubbin/border. */
     .dockmenu-shell:focus, .dockmenu-shell:focus-visible { outline: none; }
-    /* Muncul/hilang smooth (fade+scale) meniru transisi tooltip DockIcon,
-       bukan pop instan — data-starting-style/data-ending-style dipasang bits-ui
-       sendiri persis 1 frame sebelum mount/unmount, dirancang utk dikaitkan ke
-       `transition` di atas (lihat getDataTransitionAttrs di bits-ui). */
+    /* Fade+scale in/out like the DockIcon tooltip instead of popping; bits-ui sets data-starting-style/data-ending-style one frame before mount/unmount, meant to pair with the `transition` above. */
     .dockmenu-shell[data-starting-style], .dockmenu-shell[data-ending-style] {
         opacity: 0;
         transform: scale(0.95);
@@ -1180,18 +983,12 @@
         border-radius: var(--dlabsos-radius-lg);
         box-shadow: var(--dlabsos-shadow-md);
     }
-    /* Lapisan dekoratif murni (moncong via clip-path bind:clientWidth/Height di
-       DockContextMenu.svelte) — pointer-events:none supaya TIDAK PERNAH ikut
-       menu hit-testing, terlepas dari bentuk clip-path apa pun di atasnya. */
+    /* Pure decoration layer (nubbin via clip-path, bind:clientWidth/Height in DockContextMenu.svelte); pointer-events:none so it NEVER takes part in menu hit-testing. */
     .dockmenu-backdrop {
         position: absolute;
         inset: 0;
         pointer-events: none;
-        /* Clip-path (R=8) satu-satunya sumber bentuk sudut di sini — border-radius
-           var(--dlabsos-radius-lg) yg diwarisi .dockmenu-visual (dipakai jg oleh
-           SubContent tanpa clip-path) akan bentrok di sudut kanan (dua radius beda
-           aktif bareng), sementara sudut kiri "aman" krn keburu didominasi potongan
-           nubbin — makanya kiri/kanan sempat terlihat beda radius. */
+        /* The clip-path (R=8) is the only source of corner shape here: the border-radius var(--dlabsos-radius-lg) inherited from .dockmenu-visual (also used by SubContent without clip-path) would clash on the right corners, while the left ones are dominated by the nubbin cut. */
         border-radius: 0;
     }
     .dockmenu-items {
@@ -1199,9 +996,7 @@
         padding: var(--dlabsos-space-1);
         min-width: 12rem;
     }
-    /* Ruang ekstra di kiri utk moncong (main menu) — clip-path backdrop tak
-       bisa melukis di luar box, body-nya digeser lewat padding di layer items
-       supaya konten (icon/teks) tak ketutup area moncong. */
+    /* Extra left room for the nubbin (main menu): the backdrop clip-path cannot paint outside its box, so the body is shifted via padding on the items layer so content is not covered. */
     .dockmenu-items.dockmenu-arrow-left { padding-left: calc(var(--dlabsos-space-1) + 8px); }
     .dockmenu-item {
         display: flex;
@@ -1221,7 +1016,7 @@
     .dockmenu-item[data-highlighted] { background: var(--dlabsos-surface-hover); outline: none; }
     .dockmenu-item.is-header { color: var(--dlabsos-text); cursor: default; font-weight: var(--dlabsos-fw-semibold); }
     .dockmenu-item svg { flex-shrink: 0; }
-    /* Terpilih "kuat" (solid biru), beda dari hover tint — pola sama dgn .dlabsos-nav-item.is-selected. */
+    /* "Strong" selected state (solid blue), unlike the hover tint, same as .dlabsos-nav-item.is-selected. */
     .dockmenu-item.is-selected,
     .dockmenu-item.is-selected[data-highlighted] {
         background: var(--dlabsos-blue);
@@ -1231,39 +1026,17 @@
     .dockmenu-item[data-state='open'] { background: var(--dlabsos-surface-hover); }
     .dockmenu-chevron { margin-left: auto; flex-shrink: 0; }
     .dockmenu-sep { height: 1px; background: var(--dlabsos-divider); margin: var(--dlabsos-space-1) 0; }
-    /* Klik-kanan icon dock menonaktifkan tooltip nama app (bukan tampil bertumpuk
-       di atas menu context). Tooltip kini di-portal ke <body> (bukan lagi
-       descendant .dockmenu-trigger), jadi suppress-nya via STATE, bukan CSS:
-       DockContextMenu.svelte bind:open menu → diteruskan sbg prop `menuOpen` ke
-       DockIcon → gate `tipOpen`. (Mengandalkan mouseleave TIDAK cukup: untuk
-       ikon yg menunya aktif, bits-ui memaksa trigger pointer-events:auto
-       sehingga mouseleave tak terkirim & hovered tetap true.) */
-    /* Icon yg lagi dibuka menu-nya harus tetap "membesar" SELAMA menu terbuka,
-       bukan cuma selagi kursor betul-betul di atasnya (begitu kursor pindah ke
-       area menu, :hover asli lepas) — dipaksa via data-state='open' supaya
-       stabil, independen dari posisi kursor riil. */
+    /* Right-click on a dock icon disables the app name tooltip. The tooltip is portaled to <body>, so suppression goes through STATE, not CSS: DockContextMenu.svelte bind:open -> prop `menuOpen` on DockIcon -> `tipOpen` gate. (mouseleave is not enough: bits-ui forces pointer-events:auto on the open trigger, so mouseleave is never sent.) */
+    /* The icon whose menu is open stays enlarged WHILE it is open, not only while the cursor is on it; forced via data-state='open', independent of the real cursor position. */
     .dockmenu-trigger[data-state='open'] .desktop-dock-icon {
         transform: translateX(6px) scale(1.06);
     }
-    /* bits-ui ContextMenu.Trigger memaksa `pointer-events: auto` inline pada
-       SETIAP trigger (bukan cuma yg lagi terbuka) — supaya user tetap bisa
-       klik-kanan icon lain sambil menu lain terbuka. Kita justru mau
-       sebaliknya: selagi ada menu dock manapun yg terbuka, icon LAIN harus
-       terkunci total (tak bisa hover/tooltip/membesar). !important perlu utk
-       menang lawan inline style tsb; :has() membaca status open dari trigger
-       manapun dalam .desktop-dock, lalu kunci semua trigger yg TIDAK open. */
+    /* bits-ui ContextMenu.Trigger forces inline `pointer-events: auto` on EVERY trigger; we want the opposite: while any dock menu is open, OTHER icons are fully locked (no hover/tooltip/enlarge). !important beats the inline style; :has() reads the open state of any trigger in .desktop-dock and locks every trigger that is NOT open. */
     .desktop-dock:has(.dockmenu-trigger[data-state='open']) .dockmenu-trigger:not([data-state='open']) {
         pointer-events: none !important;
     }
 
-    /* Tooltip nama app di dock (kernel/desktop/DockIcon.svelte). Di-portal ke
-       <body> lewat bits-ui Tooltip (anchor ke ikon via [data-dock-slug]) supaya
-       TIDAK kepotong overflow dock saat mode scroll — karena itu style-nya harus
-       GLOBAL (scoped Svelte tak menjangkau konten yg di-portal), bukan lagi
-       scoped di DockIcon. Nubbin/moncong pakai teknik clip-path yg sama dgn
-       .dockmenu-* (dihitung dari clientWidth/Height di DockIcon). ".docktip-shell"
-       = Content asli bits-ui (transisi buka/tutup), ".docktip" = badan visual
-       (bg/blur + clip-path), non-interaktif. */
+    /* Dock app name tooltip (kernel/desktop/DockIcon.svelte). Portaled to <body> via the bits-ui Tooltip (anchored via [data-dock-slug]) so it is not clipped by dock overflow in scroll mode, hence GLOBAL styles (scoped Svelte does not reach portaled content). Nubbin uses the same clip-path technique as .dockmenu-*. ".docktip-shell" = the real bits-ui Content (open/close transition), ".docktip" = non-interactive visual body (bg/blur + clip-path). */
     .docktip-shell {
         transform-origin: var(--bits-tooltip-content-transform-origin, left center);
         transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1), transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -1271,9 +1044,7 @@
         z-index: 60;
     }
     .docktip-shell:focus, .docktip-shell:focus-visible { outline: none; }
-    /* data-starting-style/data-ending-style dipasang bits-ui 1 frame sebelum
-       mount/unmount — dikaitkan ke `transition` di atas utk fade+scale halus
-       (bukan pop instan), konsisten dgn .dockmenu-shell. */
+    /* data-starting-style/data-ending-style are set by bits-ui one frame before mount/unmount, paired with the `transition` above for a soft fade+scale, like .dockmenu-shell. */
     .docktip-shell[data-starting-style], .docktip-shell[data-ending-style] {
         opacity: 0;
         transform: scale(0.95);
@@ -1286,81 +1057,61 @@
         color: var(--dlabsos-text);
         background: var(--dlabsos-surface);
         backdrop-filter: blur(4px) saturate(180%);
-        /* padding-left ekstra = ruang moncong (body clip-path digeser ke kanan
-           sejauh TAIL_LEN); harus sinkron dgn geometri clip-path di DockIcon. */
+        /* Extra padding-left = nubbin room (clip-path body shifted right by TAIL_LEN); must match the clip-path geometry in DockIcon. */
         padding: 0.35rem 0.75rem 0.35rem 1.25rem;
         box-shadow: 0 6px 16px -6px rgb(30 41 59 / 0.3);
     }
 
-    /* --- Feedback --- */
+    /* Feedback */
     /* ProgressBar. */
-    /* =================================================================
-       Atom komponen fondasi — gelombang 2 (2026-07-18). Kiblat taksonomi
-       HTML native + Visual Studio + Xcode. Semua theme-aware via token.
-       ================================================================= */
+    /* Foundation component atoms, wave 2: HTML native + Visual Studio + Xcode taxonomy; theme-aware via tokens. */
 
-    /* Divider — garis pemisah (HTML <hr> / Xcode separator). */
-    /* .dlabsos-divider-line DISERAP: <hr> polos bergaya dari baseline native;
-       varian vertical pindah ke <style> scoped komponen Divider. */
+    /* Divider: separator line (HTML <hr> / Xcode separator). */
+    /* .dlabsos-divider-line is absorbed: plain <hr> is styled by the native baseline; the vertical variant moved to the scoped Divider component. */
 
-    /* Alert / banner inline — info/success/warn/danger. */
-    /* EmptyState — placeholder kosong (ikon + judul + aksi). */
-    /* SegmentedControl — pemilih bergaya iOS/macOS/Xcode (radio visual). */
-    /* Kbd — hint tombol keyboard. */
-    /* .dlabsos-kbd DISERAP ke baseline native :where(kbd) (keycap). */
+    /* Alert / inline banner: info/success/warn/danger. */
+    /* EmptyState: empty placeholder (icon + title + action). */
+    /* SegmentedControl: iOS/macOS/Xcode style picker (visual radio). */
+    /* Kbd: keyboard key hint. */
+    /* .dlabsos-kbd is absorbed into the native :where(kbd) baseline (keycap). */
 
-    /* Chip — tag dengan tombol hapus opsional. */
-    /* Accordion — disclosure (HTML <details> / Xcode disclosure triangle). */
-    /* TreeView — navigator hierarkis (VS Solution Explorer / Xcode navigator). */
-    /* =================================================================
-       Atom komponen fondasi — gelombang 3 (2026-07-18). Roadmap → nyata:
-       Toast, Popover, Breadcrumb, Pagination, DatePicker, FileDropzone,
-       Avatar, Skeleton, Meter, CodeBlock, PropertyGrid, SplitPane,
-       CommandPalette. Theme-aware via token.
-       ================================================================= */
+    /* Chip: tag with optional remove button. */
+    /* Accordion: disclosure (HTML <details> / Xcode disclosure triangle). */
+    /* TreeView: hierarchical navigator (VS Solution Explorer / Xcode navigator). */
+    /* Foundation component atoms, wave 3: Toast, Popover, Breadcrumb, Pagination, DatePicker, FileDropzone, Avatar, Skeleton, Meter, CodeBlock, PropertyGrid, SplitPane, CommandPalette. */
 
-    /* Toast: presenter di ToastHost.svelte (svelte-sonner, styling override token
-       di sana). Tak ada atom .dlabsos-toast* lagi — Sonner punya DOM sendiri. */
+    /* Toast: presented by ToastHost.svelte (svelte-sonner, token styling overrides there); no .dlabsos-toast* atoms, Sonner owns its DOM. */
 
-    /* Popover (di atas bits-ui) — panel mengambang non-modal. */
+    /* Popover (on bits-ui): non-modal floating panel. */
     /* Breadcrumb. */
     /* Pagination. */
     /* FileDropzone. */
     /* Avatar. */
     /* Skeleton. */
-    /* Meter — indikator skalar dengan ambang (HTML <meter>). */
+    /* Meter: scalar indicator with thresholds (HTML <meter>). */
     /* CodeBlock. */
-    /* PropertyGrid — reuse baris key↔value (VS Properties / Xcode Inspector). */
-    /* SplitPane — dua pane + pegangan seret. */
+    /* PropertyGrid: reuses the key<->value row (VS Properties / Xcode Inspector). */
+    /* SplitPane: two panes + drag handle. */
     /* CommandPalette. */
-    /* Input telanjang di dalam komposit — tak dapat focus ring global. */
-    /* =================================================================
-       Atom komponen fondasi — gelombang 4 (2026-07-18). DataGrid, CodeEditor,
-       ContextMenu(primitive), ToolWindow, Wizard, ColorPicker, Rating, Timeline.
-       ================================================================= */
+    /* Bare input inside a composite: gets no global focus ring. */
+    /* Foundation component atoms, wave 4: DataGrid, CodeEditor, ContextMenu (primitive), ToolWindow, Wizard, ColorPicker, Rating, Timeline. */
 
-    /* DataGrid — Table + header sortable/sticky + kolom resizable. */
-    /* CodeEditor — textarea mono + gutter nomor baris. */
-    /* ContextMenu (primitive) memakai .dlabsos-menu lewat bits-ui (portal ke body).
-       bits-ui menandai item ter-highlight (hover/keyboard) dgn [data-highlighted];
-       samakan tampilannya dgn :hover, dan buang outline default. */
+    /* DataGrid: Table + sortable/sticky header + resizable columns. */
+    /* CodeEditor: mono textarea + line number gutter. */
+    /* ContextMenu (primitive) uses .dlabsos-menu via bits-ui (portaled to body); bits-ui marks hovered/keyboard items with [data-highlighted], styled like :hover with the default outline removed. */
     .dlabsos-menu:focus-visible { outline: none; }
     .dlabsos-menu-item[data-highlighted] { background: var(--dlabsos-surface-hover); outline: none; }
 
-    /* ToolWindow — panel titel collapsible ala VS tool window. */
-    /* Wizard — indikator langkah horizontal. */
-    /* ColorPicker — swatch + input hex. */
-    /* Rating — bintang. */
-    /* Timeline — daftar kejadian dengan konektor. */
-    /* =================================================================
-       Atom komponen fondasi — gelombang 5 (2026-07-18, berbasis library):
-       CodeEditor (CodeMirror), Carousel (embla), VirtualList (tanstack),
-       RichTextEditor (tiptap), DockPanel (hand-roll). Semua di-theme token.
-       ================================================================= */
+    /* ToolWindow: collapsible title panel, VS tool window style. */
+    /* Wizard: horizontal step indicator. */
+    /* ColorPicker: swatch + hex input. */
+    /* Rating: stars. */
+    /* Timeline: event list with connectors. */
+    /* Foundation component atoms, wave 5 (library-based): CodeEditor (CodeMirror), Carousel (embla), VirtualList (tanstack), RichTextEditor (tiptap), DockPanel (hand-rolled). */
 
-    /* CodeEditor — wrapper CodeMirror. */
+    /* CodeEditor: CodeMirror wrapper. */
     /* Carousel (embla). */
-    /* VirtualList (tanstack) — viewport scroll + spacer tinggi total. */
+    /* VirtualList (tanstack): scroll viewport + total-height spacer. */
     .dlabsos-vlist {
         overflow-y: auto;
         overscroll-behavior: contain;
@@ -1372,37 +1123,26 @@
     .dlabsos-vlist-row { position: absolute; top: 0; left: 0; width: 100%; }
 
     /* RichTextEditor (tiptap). */
-    /* Tipografi ProseMirror — Tailwind preflight menghapus list-style/heading/margin,
-       jadi harus dikembalikan eksplisit di dalam editor. Selektor biasa (BUKAN
-       :global() — ini app.css, bukan Svelte scoped). */
-    /* DockPanel — grup tab tool-window (hand-roll ringkas). */
-    /* =================================================================
-       Atom komponen fondasi — gelombang 6 (2026-07-18): DataGridVirtual,
-       Combobox (bits-ui), DateRangePicker, Kanban (svelte-dnd-action).
-       ================================================================= */
+    /* ProseMirror typography: Tailwind preflight strips list-style/heading/margin, so restore them explicitly inside the editor. Plain selectors (NOT :global(); this is app.css, not Svelte scoped). */
+    /* DockPanel: tool-window tab group (compact, hand-rolled). */
+    /* Foundation component atoms, wave 6: DataGridVirtual, Combobox (bits-ui), DateRangePicker, Kanban (svelte-dnd-action). */
 
-    /* DataGridVirtual — header grid + body virtualized (div-based). */
-    /* Combobox (bits-ui) — input + trigger + daftar (pakai .dlabsos-menu). */
-    /* DateRangePicker — dua input tanggal. */
+    /* DataGridVirtual: grid header + virtualized body (div-based). */
+    /* Combobox (bits-ui): input + trigger + list (uses .dlabsos-menu). */
+    /* DateRangePicker: two date inputs. */
     /* Kanban (svelte-dnd-action). */
-    /* =================================================================
-       Atom komponen fondasi — gelombang 7 (2026-07-18): Chart (apexcharts),
-       Calendar, FloatingPanel, tabel RichText.
-       ================================================================= */
+    /* Foundation component atoms, wave 7: Chart (apexcharts), Calendar, FloatingPanel, RichText table. */
 
-    /* Chart — wrapper apexcharts (warna diambil dari token via getComputedStyle). */
-    /* Calendar — tampilan bulan. */
-    /* FloatingPanel — kartu mengambang draggable + resizable. */
-    /* Tabel di dalam RichText (Tiptap). */
-    /* =================================================================
-       Atom komponen fondasi — gelombang 8 (2026-07-18): DockLayout (docking
-       multi-zona), Scheduler (minggu/hari), Mention (Tiptap).
-       ================================================================= */
+    /* Chart: apexcharts wrapper (colors read from tokens via getComputedStyle). */
+    /* Calendar: month view. */
+    /* FloatingPanel: draggable + resizable floating card. */
+    /* Table inside RichText (Tiptap). */
+    /* Foundation component atoms, wave 8: DockLayout (multi-zone docking), Scheduler (week/day), Mention (Tiptap). */
 
-    /* DockLayout — beberapa zona ber-tab, tab bisa diseret antar zona. */
-    /* Outline fokus/keyboard-drag (svelte-dnd-action) di-theme, bukan biru default. */
-    /* Scheduler — tampilan minggu/hari dengan slot jam. */
-    /* Mention (Tiptap) — chip di konten + popup suggestion. */
+    /* DockLayout: several tabbed zones, tabs draggable between zones. */
+    /* Focus/keyboard-drag outline (svelte-dnd-action) is themed, not default blue. */
+    /* Scheduler: week/day view with hour slots. */
+    /* Mention (Tiptap): in-content chip + suggestion popup. */
 }
 
 /* Reduced motion */

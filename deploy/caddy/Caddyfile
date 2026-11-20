@@ -1,21 +1,14 @@
-# Caddyfile project — SALINAN vendor/laravel/octane/src/Commands/stubs/Caddyfile
-# dengan SATU tambahan: directive `bind` di blok site.
+# Project Caddyfile: a COPY of vendor/laravel/octane/src/Commands/stubs/Caddyfile with ONE
+# addition, the `bind` directive in the site block. Reconcile with upstream on every laravel/octane upgrade.
 #
-# Kenapa perlu: `octane:start --host=127.0.0.1` TIDAK berpengaruh untuk server frankenphp.
-# Octane menyusun alamat site-nya sendiri sebagai "http://:$port" tanpa host (lihat
-# StartFrankenPhpCommand::handle()), jadi Caddy bind ke SEMUA interface — workspace ini
-# (yang berisi terminal PTY, file explorer, dan aksi git) sebenarnya terbuka di LAN, dan
-# yang menahannya cuma Application Firewall macOS. `bind` mengubah alamat listener TANPA
-# menyentuh host matching, jadi http://server.test:5758 tetap dilayani seperti biasa —
-# beda dari mengganti site address jadi http://127.0.0.1:5758, yang justru akan menolak
-# Host `server.test`.
+# `octane:start --host=127.0.0.1` has no effect for frankenphp: Octane builds the site address as
+# "http://:$port" (StartFrankenPhpCommand::handle()), so Caddy binds ALL interfaces and this
+# workspace (PTY terminal, file explorer, git actions) would be open on the LAN. `bind` changes
+# the listener without touching host matching, so http://server.test:5758 still works.
 #
-# Buka ke jaringan HANYA kalau memang perlu (mis. uji lintas-mesin): set OCTANE_BIND_HOST
-# di blok EnvironmentVariables deploy/launchd/com.dlabs.server-test.plist lalu
-# `deploy/service.sh restart`. Tanpa env itu, default-nya localhost.
-#
-# Dipakai lewat argumen `--caddyfile=` di plist. Karena ini salinan, rekonsiliasi isinya
-# dengan stub upstream tiap kali laravel/octane di-upgrade.
+# Expose to the network ONLY when needed: set OCTANE_BIND_HOST in the EnvironmentVariables of
+# deploy/launchd/com.dlabs.server-test.plist, then `deploy/service.sh restart`.
+# Used via `--caddyfile=` in the plist.
 
 {
 	{$CADDY_GLOBAL_OPTIONS}

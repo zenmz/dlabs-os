@@ -1,24 +1,17 @@
 #!/usr/bin/env bash
-# Entrypoint container desktop-lengkap (P2P testing). Reimplementasi bagian
-# Laravel-setup dari bin/install.sh secara Linux-native, sama pola dengan
-# docker/entrypoint.sh (uji-install) — beda: di sini juga siapkan dir daemon
-# (identity p2pd persist di volume) & wajibkan P2P_ALLOW_ORIGIN terisi sebelum
-# supervisord start p2pd (lihat supervisord.conf).
+# Full-desktop container entrypoint (P2P testing): a Linux-native version of the Laravel setup in
+# bin/install.sh. Also prepares daemon dirs (p2pd identity persists in a volume) and requires
+# P2P_ALLOW_ORIGIN before supervisord starts p2pd (see supervisord.conf).
 set -euo pipefail
 
-# Image base biasanya TIDAK datang dengan /etc/machine-id terisi (beda dari host
-# Linux asli yang selalu punya ini sejak install) — tanpa ini,
-# `App\KeyVault\MachineId\LinuxMachineId::current()` gagal
-# "Gagal membaca machine-id dari /etc/machine-id", bikin `key:generate`/root
-# ceremony/unlock APAPUN gagal duluan sebelum sempat coba apa-apa.
+# The base image usually has no populated /etc/machine-id, and without it
+# `App\KeyVault\MachineId\LinuxMachineId::current()` fails, breaking key:generate and every
+# root ceremony/unlock.
 #
-# Nilainya disimpan di /app/storage (named volume), BUKAN cuma di /etc/machine-id:
-# /etc ada di writable layer container, jadi recreate apa pun — termasuk
-# `up --force-recreate` yang tak menyentuh volume — melahirkan nilai baru. Semua
-# envelope KeyVault (root share, operational-signer, buyer) di-wrap machine-bound ke
-# nilai ini; sesudah berganti, key-key itu tak bisa di-unlock lagi dan errornya
-# berbunyi seperti passphrase salah padahal benar. DLABSOS_MACHINE_ID mengesampingkan
-# keduanya, untuk mesin yang nilainya mau dipegang dari luar.
+# The value is stored in /app/storage (named volume), not just /etc/machine-id: /etc is in the
+# container's writable layer, so any recreate (even `up --force-recreate`) would mint a new one.
+# All KeyVault envelopes are machine-bound to it; after a change they cannot be unlocked and the
+# error looks like a wrong passphrase. DLABSOS_MACHINE_ID overrides both.
 MACHINE_ID_STORE=/app/storage/machine-id
 mkdir -p /app/storage
 
@@ -26,9 +19,7 @@ if [[ -n "${DLABSOS_MACHINE_ID:-}" ]]; then
     printf '%s\n' "$DLABSOS_MACHINE_ID" > "$MACHINE_ID_STORE"
 elif [[ ! -s "$MACHINE_ID_STORE" ]]; then
     if [[ -s /etc/machine-id ]]; then
-        # Container yang sudah hidup sebelum penyimpanan ini ada: pungut nilai yang
-        # sedang dipakai alih-alih menerbitkan yang baru — menerbitkan yang baru di
-        # sini persis membunuh key yang ingin kita selamatkan.
+        # Container older than this store: adopt the value in use, since minting a new one would kill the keys.
         cp /etc/machine-id "$MACHINE_ID_STORE"
     else
         (command -v dbus-uuidgen >/dev/null 2>&1 && dbus-uuidgen) > "$MACHINE_ID_STORE" \
@@ -37,13 +28,13 @@ elif [[ ! -s "$MACHINE_ID_STORE" ]]; then
 fi
 
 cp "$MACHINE_ID_STORE" /etc/machine-id
-echo "[entrypoint] machine-id: $(cat /etc/machine-id) (dari $MACHINE_ID_STORE)"
+echo "[entrypoint] machine-id: $(cat /etc/machine-id) (from $MACHINE_ID_STORE)"
 
 cd /app
 
 if [[ ! -f .env ]]; then
     cp .deploy/docker/.env.docker .env
-    echo "[entrypoint] .env dibuat dari .deploy/docker/.env.docker"
+    echo "[entrypoint] .env created from .deploy/docker/.env.docker"
 fi
 
 if ! grep -q '^APP_KEY=base64:' .env; then
@@ -58,21 +49,18 @@ touch database/database.sqlite
 php artisan migrate --force
 php artisan config:clear
 
-# RootPolicy genesis: tanpanya `root_keys` kosong dan ingest event root-authored
-# fail-closed — node sehat, tapi tak satu pun cert bisa diverifikasi sehingga tak
-# satu pun lisensi bisa mendarat. Yang ditanam hanya PUBLIC key + threshold.
-# Idempoten dan exit 0 saat tak ada genesis, jadi `set -e` di atas tak menjatuhkan
-# instalasi yang memang belum punya root (lihat LicenseRootPolicySeedCommand).
+# Genesis RootPolicy: without it `root_keys` is empty and root-authored events fail closed (no cert
+# verifies, no license lands). Seeds only PUBLIC keys + threshold; idempotent, exit 0 when there is
+# no genesis (see LicenseRootPolicySeedCommand).
 php artisan license:root-policy:seed
 
 mkdir -p storage/daemons/p2p storage/daemons/metrics storage/daemons/ai-chat
 chown -R www-data:www-data database storage bootstrap/cache
 
-# P2P_ALLOW_ORIGIN wajib diisi via compose (host:port Laravel container ini yang
-# dipakai browser) — browser fetch p2pd LANGSUNG (bukan lewat Laravel), jadi CORS
-# p2pd harus tahu origin persisnya. Default p2pd sendiri cuma cocok utk :5758.
-: "${P2P_ALLOW_ORIGIN:?P2P_ALLOW_ORIGIN wajib diisi di compose, mis. http://localhost:15758,http://127.0.0.1:15758}"
+# P2P_ALLOW_ORIGIN must come from compose (the host:port the browser uses): the browser fetches
+# p2pd directly, so its CORS needs the exact origin; the p2pd default only fits :5758.
+: "${P2P_ALLOW_ORIGIN:?P2P_ALLOW_ORIGIN must be set in compose, e.g. http://localhost:15758,http://127.0.0.1:15758}"
 export P2P_ALLOW_ORIGIN
 
-echo "[entrypoint] siap — menyalakan supervisord (octane :5758 + queue + p2pd :3040)"
+echo "[entrypoint] ready, starting supervisord (octane :5758 + queue + p2pd :3040)"
 exec /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf

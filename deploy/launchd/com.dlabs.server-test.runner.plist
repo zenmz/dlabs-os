@@ -29,28 +29,15 @@
     <true/>
 
     <!--
-      KeepAlive di sini POLOS (selalu), berbeda dari plist per-daemon yang
-      memakai dict {Crashed: true, SuccessfulExit: false}.
-
-      Sebabnya: yang di bawah runner ini adalah seluruh daemon DLabsOS. Kalau
-      runner keluar dengan kode 0 — mis. seseorang mengirim SIGTERM — plist
-      bergaya SuccessfulExit:false TIDAK akan membangkitkannya, dan mesin
-      tertinggal tanpa pengawas tanpa satu pun tanda. Menghentikan runner
-      dilakukan lewat `launchctl bootout gui/$(id -u)/com.dlabs.server-test.runner`,
-      yang memang tidak dilawan KeepAlive.
-
-      Konsekuensi yang harus disadari: `kill` biasa pada drunnerd tak akan
-      menghentikannya lama-lama. Itu disengaja.
+      Plain KeepAlive (always), unlike per-daemon plists with {Crashed, SuccessfulExit:false}:
+      every DLabsOS daemon runs under this runner, and an exit 0 (e.g. SIGTERM) must not leave
+      the machine unsupervised. Stop it with `launchctl bootout gui/$(id -u)/com.dlabs.server-test.runner`;
+      a plain `kill` on drunnerd will not keep it down, by design.
     -->
     <key>KeepAlive</key>
     <true/>
 
-    <!--
-      Lebih panjang dari 5 detik milik plist daemon. Runner yang gagal menyala
-      karena kuncinya masih dipegang instans sebelumnya keluar dengan kode 3,
-      dan kunci itu baru dinyatakan basi sesudah 15 detik — throttle yang lebih
-      pendek cuma menghasilkan percobaan yang pasti gagal.
-    -->
+    <!-- Longer than the 5s of daemon plists: a runner blocked by the previous instance's lock exits 3, and the lock only goes stale after 15s. -->
     <key>ThrottleInterval</key>
     <integer>10</integer>
 

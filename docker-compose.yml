@@ -1,28 +1,25 @@
-# Compose deploy multi-peer DLabsOS: menjalankan >1 instance sekaligus, untuk uji
-# P2P/DChat lintas peer maupun deploy nyata ke homelab/VPS. Peer-a/b/c/d di Docker,
-# plus HOST LOKAL (daemon p2p native, lihat docs/00-reference/50-workspace/70-p2p/)
-# bisa jadi node tambahan. Detail: .deploy/docker/README.md.
+# Multi-peer DLabsOS compose: runs several instances for cross-peer P2P/DChat tests and real
+# homelab/VPS deploys. The local host (native p2p daemon, docs/00-reference/50-workspace/70-p2p/)
+# can act as an extra node. Details: .deploy/docker/README.md.
 #
-# Image toolchain dibangun sekali sebelum compose up (lihat .deploy/docker/README.md):
+# Build the toolchain image once before `compose up` (see .deploy/docker/README.md):
 #   docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
-# Lalu: docker compose build && docker compose up
+# Then: docker compose build && docker compose up
 #
-# Iterasi harian (ganti kode lalu tes ulang): ULANGI HANYA `compose build`. Dependency
-# tinggal di cache mount BuildKit, jadi tak ada unduhan ulang selama lockfile tetap.
+# Daily iteration: re-run only `compose build`. Dependencies live in BuildKit cache mounts.
 #
-# Browser: peer-a → http://localhost:15758, peer-b → http://localhost:15759
-# (keduanya `localhost`, jadi secure context — camera/mic call jalan, lihat README).
+# Browser: peer-a -> http://localhost:15758, peer-b -> http://localhost:15759
+# (both `localhost`, so a secure context and camera/mic calls work).
 #
-# Akses REMOTE (mis. container jalan di homelab, browser di mesin lain): set
-# PUBLIC_HOST ke IP host Docker-nya SEBELUM `up`, mis.
+# REMOTE access (e.g. container on a homelab, browser elsewhere): set PUBLIC_HOST to the Docker
+# host IP BEFORE `up`:
 #   PUBLIC_HOST=192.168.112.105 docker --context homelab compose -f docker-compose.yml up -d
-# Wajib — tanpa ini P2P_DAEMON_BASE_PUBLIC tetap 127.0.0.1 (browser fetch daemon P2P
-# LANGSUNG, bukan lewat Laravel, ke alamat sendiri yang kosong, bukan ke host Docker).
-# Call kamera/mic/voice TAK jalan lewat rute http-direct remote ini (bukan secure context,
-# plain HTTP non-localhost) — cukup buat uji messaging/status online. Untuk CALL lewat akses
-# remote, tumpuk overlay HTTPS satu-origin (secure context): tambahkan
+# Required: otherwise P2P_DAEMON_BASE_PUBLIC stays 127.0.0.1 and the browser, which fetches the
+# P2P daemon directly (not via Laravel), hits its own empty loopback.
+# Calls (camera/mic/voice) do not work over this plain-HTTP remote route (no secure context);
+# it only suits messaging/presence tests. For calls, add the single-origin HTTPS overlay:
 #   -f docker-compose.https.yml
-# lalu buka https://${PUBLIC_HOST}:15443 dst (lihat docker-compose.https.yml).
+# then open https://${PUBLIC_HOST}:15443 etc. (see docker-compose.https.yml).
 
 x-desktop-build: &desktop-build
   context: .
@@ -32,34 +29,30 @@ x-desktop-common: &desktop-common
   image: dlabsos:latest
   restart: unless-stopped
 
-# Ambang ghost-pruning kontak (liveness) — SENGAJA lewat env, bukan config.json:
-# `P2pService::writeDaemonConfig()` menulis ULANG config.json dengan tepat empat kunci,
-# jadi apa pun yang ditaruh di sana akan terhapus diam-diam tiap boot `p2p:listen`.
-# Kosong = pakai default konservatif daemon (TTL 24 jam, grace 6 jam, streak 3, hide on).
-# Untuk MEMBUKTIKAN pruning dalam hitungan menit (bukan sehari):
+# Contact ghost-pruning (liveness) thresholds, via env on purpose: `P2pService::writeDaemonConfig()`
+# rewrites config.json with exactly four keys on every `p2p:listen` boot, erasing anything else.
+# Empty = daemon defaults (TTL 24h, grace 6h, streak 3, hide on). To prove pruning in minutes:
 #   P2P_LIVENESS_TTL_MS=120000 P2P_LIVENESS_GRACE_MS=120000 P2P_LIVENESS_FAIL_STREAK=2 \
 #     docker compose up -d
-# Kill switch tanpa redeploy binary: P2P_LIVENESS_HIDE=0 (bukti tetap dikumpulkan,
-# tak ada yang disembunyikan).
+# Kill switch without redeploying the binary: P2P_LIVENESS_HIDE=0 (evidence still collected,
+# nothing hidden).
 x-liveness-env: &liveness-env
   P2P_LIVENESS_TTL_MS: ${P2P_LIVENESS_TTL_MS:-}
   P2P_LIVENESS_GRACE_MS: ${P2P_LIVENESS_GRACE_MS:-}
   P2P_LIVENESS_FAIL_STREAK: ${P2P_LIVENESS_FAIL_STREAK:-}
   P2P_LIVENESS_HIDE: ${P2P_LIVENESS_HIDE:-}
 
-# Gerbang lisensi core — kosong (default) = TIDAK diarmir, sama seperti host macOS.
-# Diarmir hanya di harness ini, dan hanya saat memang sedang menguji aktivasi:
+# Core license gate: empty (default) = NOT armed, same as the macOS host. Arm it only when
+# testing activation:
 #   LICENSING_CORE_GATE=true docker compose up -d
-# Mengarmirnya memulai jam trial 30 hari yang sungguhan di node itu dan menutup
-# seluruh permukaan di luar `recovery_surfaces` (dmarket*, dsystem, dchat, metrics) —
-# termasuk app yang sedang kita uji kirim. Karena itu ia saklar per-run, bukan nilai
-# tetap di berkas ini. `core_gate` di mesin host TIDAK ikut tersentuh (ADR-904).
+# Arming starts a real 30-day trial clock on that node and closes every surface outside
+# `recovery_surfaces` (dmarket*, dsystem, dchat, metrics), including the app under test, so it
+# is a per-run switch, not a fixed value here. The host machine's `core_gate` is untouched.
 x-licensing-env: &licensing-env
   LICENSING_CORE_GATE: ${LICENSING_CORE_GATE:-}
-  # RootPolicy genesis (JSON array {key_id,pubkey}) — PUBLIC key saja, jadi aman
-  # lewat env. `entrypoint.sh` memanggil `license:root-policy:seed` yang
-  # menanamkannya ke Setting; kosong = node boot tanpa root terkonfigurasi dan
-  # ingest event root-authored fail-closed (tak satu pun cert terverifikasi).
+  # Genesis RootPolicy (JSON array {key_id,pubkey}), public keys only so safe via env.
+  # `entrypoint.sh` seeds it into Setting via `license:root-policy:seed`; empty = no root
+  # configured and root-authored events fail closed (no cert verifies).
   LICENSING_ROOT_KEYS: ${LICENSING_ROOT_KEYS:-}
   LICENSING_ROOT_THRESHOLD: ${LICENSING_ROOT_THRESHOLD:-}
   LICENSING_ROOT_EPOCH: ${LICENSING_ROOT_EPOCH:-}
@@ -68,45 +61,39 @@ services:
   peer-a:
     <<: *desktop-common
     build: *desktop-build
-    # network_mode:host DICOBA lalu DIBATALKAN (lihat git log) — di Docker Desktop
-    # macOS, VM Linux internal punya network namespace sendiri; host mode di situ
-    # TIDAK ter-forward ke localhost Mac tanpa fitur beta "Enable host networking"
-    # (Settings > Resources > Network) aktif — tanpa itu container jadi tak bisa
-    # diakses browser sama sekali. Balik ke bridge+ports: (selalu jalan di semua
-    # setup Docker Desktop) + sysctl matikan IPv6 (lihat catatan di bawah).
+    # Not network_mode:host: on Docker Desktop macOS the host network is not forwarded to the
+    # Mac's localhost without the beta "Enable host networking" feature, leaving the container
+    # unreachable. Bridge + ports works everywhere.
     ports:
       - "15758:5758"
       - "13040:3040"
       - "13030:3030"
     sysctls:
-      # iroh pkarr/relay discovery salah pilih AAAA duluan lalu gagal ("Network is
-      # unreachable") di bridge network default Docker (tak ada rute IPv6) — matikan
-      # IPv6 di stack container supaya resolver hanya kembalikan A record (IPv4).
+      # iroh pkarr/relay discovery picks AAAA first and fails ("Network is unreachable") on
+      # Docker's default bridge (no IPv6 route); disabling IPv6 leaves only A records.
       - net.ipv6.conf.all.disable_ipv6=1
     environment:
       <<: [*liveness-env, *licensing-env]
       APP_URL: http://${PUBLIC_HOST:-localhost}:15758
-      # P2P_DAEMON_BASE SENGAJA tidak di-set — default config/p2p.php sudah pas
-      # (127.0.0.1:3040, port di DALAM container, dipakai Laravel sendiri via Http::).
-      # P2P_DAEMON_BASE_PUBLIC beda: itu yang dikirim ke BROWSER (fetch langsung ke
-      # daemon, bukan lewat Laravel) — wajib alamat yang BENAR-BENAR dijangkau browser
-      # (host-mapped port; PUBLIC_HOST override utk akses remote, lihat catatan atas).
+      # P2P_DAEMON_BASE is left unset: the config/p2p.php default (127.0.0.1:3040 inside the
+      # container) is what Laravel itself uses. P2P_DAEMON_BASE_PUBLIC is what the BROWSER
+      # fetches directly, so it must be an address the browser can reach (host-mapped port;
+      # PUBLIC_HOST overrides it for remote access).
       P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13040
       P2P_ALLOW_ORIGIN: http://localhost:15758,http://127.0.0.1:15758,http://${PUBLIC_HOST:-127.0.0.1}:15758
-      # Base metricsd utk browser (widget System Monitor) — port host per-peer, sama
-      # pola P2P_DAEMON_BASE_PUBLIC. Origin CORS-nya reuse P2P_ALLOW_ORIGIN di daemon.
+      # metricsd base for the browser (System Monitor widget): per-peer host port, same pattern
+      # as P2P_DAEMON_BASE_PUBLIC. Its CORS origin reuses P2P_ALLOW_ORIGIN in the daemon.
       METRICS_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13030
-      # Satu pool presence dgn host lokal — WAJIB seragam supaya node lintas-jaringan
-      # (host macOS ↔ container homelab) saling temu (mDNS tak lintas jaringan). Container
-      # fresh default ke presence.dlabs.id; override ke self-host yang sama dgn host lokal.
+      # Same presence pool as the local host, required so cross-network nodes (macOS host <->
+      # homelab container) find each other (mDNS does not cross networks). A fresh container
+      # defaults to presence.dlabs.id; override to the same self-host as the local host.
       P2P_PRESENCE_URL: ${P2P_PRESENCE_URL:-http://dietnyaman.co.id:8084}
     volumes:
       - peer-a-db:/app/database
       - peer-a-storage:/app/storage
 
   peer-b:
-    # Sengaja tanpa `build:` — image sama persis dgn peer-a (tag dlabsos:latest),
-    # `docker compose build` cukup sekali (lewat peer-a), peer-b tinggal pakai tag-nya.
+    # No `build:` on purpose: same image as peer-a (dlabsos:latest), built once via peer-a.
     <<: *desktop-common
     ports:
       - "15759:5758"
@@ -126,7 +113,7 @@ services:
       - peer-b-storage:/app/storage
 
   peer-c:
-    # Peer ketiga (uji topologi 3-node + lintas-jaringan). Image sama (tag dlabsos:latest).
+    # Third peer (3-node and cross-network topology tests). Same image.
     <<: *desktop-common
     ports:
       - "15760:5758"
@@ -146,7 +133,7 @@ services:
       - peer-c-storage:/app/storage
 
   peer-d:
-    # Peer keempat (uji 4-node: grup 3-4 anggota + byte file offline pull). Image sama.
+    # Fourth peer (4-node tests: 3-4 member groups, offline file byte pull). Same image.
     <<: *desktop-common
     ports:
       - "15761:5758"

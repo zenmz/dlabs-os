@@ -1,11 +1,10 @@
-# Bangun image DLabsOS di runner sendiri, lalu dorong ke registry Gitea.
+# Build the DLabsOS image on our own runner and push it to the Gitea registry.
 #
-# Build TIDAK lagi berangkat dari laptop: cache BuildKit — satu-satunya alasan
-# build kedua hitungan menit, bukan puluhan menit — melekat pada mesin yang
-# membangun, jadi mesin itu harus tetap yang sama. Runner di VPS memenuhi itu
-# sekaligus membuat hasilnya linux/amd64 native, bukan emulasi.
+# Not built from a laptop: the BuildKit cache (why a second build takes minutes, not tens of
+# minutes) sticks to the building machine, so it must stay the same one. The VPS runner does
+# that and yields a native linux/amd64 image, not an emulated one.
 #
-# Runner: act_runner label `vps-amd64`, mode host (lihat docs/00-reference/70-docker-test-harness.md).
+# Runner: act_runner label `vps-amd64`, host mode (docs/00-reference/72-container-image.md).
 
 name: build-image
 
@@ -16,12 +15,11 @@ on:
   workflow_dispatch:
     inputs:
       toolchain:
-        description: 'Bangun ulang image base + builder (hanya saat versi PHP/Go/Rust diganti)'
+        description: 'Rebuild the base + builder images (only when the PHP/Go/Rust version changes)'
         type: boolean
         default: false
 
-# Dua build Rust berbarengan di 2 vCPU hanya saling melambatkan; yang berjalan
-# dibiarkan selesai supaya cache-nya tersimpan, bukan dibatalkan di tengah.
+# Two concurrent Rust builds on 2 vCPU only slow each other; let the running one finish so its cache is saved.
 concurrency:
   group: build-image-${{ gitea.ref }}
   cancel-in-progress: false
@@ -31,16 +29,14 @@ jobs:
     runs-on: vps-amd64
     timeout-minutes: 300
     steps:
-      # Checkout core saja sudah cukup: image ini memang core-only (ADR-019), dan
-      # paket non-bawaan tak lagi tercatat di repo core sama sekali (ADR-044) —
-      # sisanya dibuang lagi oleh `package:prune-noncore`.
+      # A core-only checkout is enough: the image is core-only and non-built-in packages are not
+      # tracked in the core repo (docs/00-reference/72-container-image.md); `package:prune-noncore` drops the rest.
       - uses: actions/checkout@v4
 
-      # Tanpa flag, base+builder dibangun hanya kalau belum ada di runner — isinya
-      # berubah cuma saat versi PHP/Go/Rust diganti, dan itu dipicu manual.
-      # Nilainya dibandingkan sebagai string, bukan dipakai langsung sebagai kondisi:
-      # `github.event.inputs.*` selalu string, dan "false" itu truthy di ekspresi.
-      - name: Bangun image
+      # Without the flag, base+builder build only if missing on the runner (they change only with
+      # the PHP/Go/Rust version, triggered manually). Compared as a string because
+      # `github.event.inputs.*` is always a string and "false" is truthy in expressions.
+      - name: Build image
         run: |
           if [ "${{ github.event.inputs.toolchain }}" = "true" ]; then
             .deploy/build-docker.sh --toolchain
@@ -48,7 +44,7 @@ jobs:
             .deploy/build-docker.sh
           fi
 
-      - name: Pastikan tak ada paket non-core yang lolos
+      - name: Ensure no non-core package leaked
         run: |
           docker run --rm --entrypoint sh dlabsos:latest -c '
             bocor=""
@@ -56,21 +52,19 @@ jobs:
               grep -q "\"protected\"[[:space:]]*:[[:space:]]*true" "$m" || bocor="$bocor $m"
             done
             if [ -n "$bocor" ]; then
-              echo "Paket non-core lolos ke image:$bocor" >&2
+              echo "Non-core package leaked into the image:$bocor" >&2
               exit 1
             fi
-            echo "Image core bersih:" $(ls -d plugins/* widgets/*)
+            echo "Core image is clean:" $(ls -d plugins/* widgets/*)
           '
 
-      # Token ephemeral run DITOLAK registry instance ini (`docker login` → unauthorized),
-      # jadi REGISTRY_TOKEN wajib: secret org berisi token ber-scope write:package.
-      # Ia tetap dipakai lewat fallback supaya instance yang menerima token run tak
-      # menuntut secret sama sekali.
+      # This registry instance REJECTS the ephemeral run token (`docker login` -> unauthorized), so
+      # REGISTRY_TOKEN is required: an org secret with a write:package token. The fallback stays so an
+      # instance accepting the run token needs no secret.
       #
-      # Push tag v* = rilis yang disengaja, ditandai nama tag itu sendiri (bukan
-      # short-SHA) — short-SHA commit yang sama sudah terbit lewat build main
-      # sebelumnya, jadi tag & short-SHA tak pernah didorong bersamaan (ADR-034).
-      - name: Dorong ke registry
+      # A v* tag push is a deliberate release, tagged by the tag name (not short-SHA): that commit's
+      # short-SHA already shipped via the earlier main build, so tag and short-SHA are never pushed together.
+      - name: Push to registry
         env:
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
           RUN_TOKEN: ${{ secrets.GITEA_TOKEN }}

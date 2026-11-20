@@ -1,68 +1,61 @@
-# Shortcut Docker multi-peer DLabsOS (.deploy/docker/, docker-compose.yml) — bukan
-# dependency repo, sekadar pembungkus perintah docker compose. Lihat .deploy/docker/README.md.
-# Menjalankan >1 instance DLabsOS sekaligus (peer-a/b/c/d): uji P2P/DChat lintas
-# peer, uji alur install → wizard "Welcome" → lock screen, dan deploy nyata ke
-# homelab/VPS (PUBLIC_HOST=<ip> docker --context <ctx> compose up -d).
+# Docker multi-peer shortcuts (.deploy/docker/, docker-compose.yml): thin wrappers around
+# `docker compose`. See .deploy/docker/README.md.
+# Runs several DLabsOS instances (peer-a/b/c/d) for P2P/DChat tests, install -> welcome wizard
+# -> lock screen tests, and real deploys (PUBLIC_HOST=<ip> docker --context <ctx> compose up -d).
 
 .PHONY: toolchain build up down fresh logs shell push bundle bundler bundle-matriks
 
-# Image base + builder — sekali, atau tiap versi PHP/Go/Rust berganti. Builder turun
-# dari base, jadi urutannya wajib base dulu.
+# Base + builder images: once, or when the PHP/Go/Rust version changes. Builder derives from base.
 toolchain:
 	docker build -t dlabsos-base:local    -f .deploy/docker/Dockerfile.base    .deploy/docker
 	docker build -t dlabsos-builder:local -f .deploy/docker/Dockerfile.builder .deploy/docker
 
-# Bangun image (peer-a saja perlu build: peer lain reuse tag dlabsos:latest).
+# Build the image (only peer-a builds; the others reuse the dlabsos:latest tag).
 build:
 	docker compose build
 
-# Jalankan semua peer (peer-a → http://localhost:15758, peer-b → :15759, dst).
+# Start all peers (peer-a -> http://localhost:15758, peer-b -> :15759, ...).
 up:
 	docker compose up
 
-# Hentikan & hapus container (volume tetap).
+# Stop and remove containers (volumes kept).
 down:
 	docker compose down
 
-# Reset TOTAL semua peer: hapus container + volume (DB+identity P2P fresh) lalu
-# jalankan lagi dari nol — WAJIB tiap ganti kode daemon (lihat .deploy/docker/README.md
-# gotcha "rebuild image saja TAK cukup").
+# Full reset: remove containers + volumes (fresh DB + P2P identity), then start over.
+# Required after any daemon code change (see the gotcha in .deploy/docker/README.md).
 fresh:
 	docker compose down -v
 	docker compose up --build
 
-# Ikuti log semua peer.
+# Follow all peer logs.
 logs:
 	docker compose logs -f
 
-# Shell ke peer-a (ganti nama service kalau mau peer lain: docker compose exec peer-b bash).
+# Shell into peer-a (use another service name for other peers).
 shell:
 	docker compose exec peer-a bash
 
-# Dorong hasil build ke registry Gitea supaya mesin lain menarik, bukan membangun ulang.
+# Push the build to the Gitea registry so other machines pull instead of rebuilding.
 push:
 	.deploy/build-docker.sh --push
 
-# Artefak rilis NATIVE untuk mesin ini (darwin-arm64 di Mac). Bukan image: jalur
-# pemasangan tanpa container, lihat docs/00-reference/75-rilis-native.md. Tak ada
-# runner Mac di CI, jadi artefak darwin diterbitkan dari sini; linux-amd64 dibangun
-# .gitea/workflows/build-bundle.yml.
+# NATIVE release artifact for this machine (darwin-arm64 on Mac), the container-free install
+# path (docs/00-reference/75-native-release.md). CI has no Mac runner, so darwin is published
+# from here; linux-amd64 is built by .gitea/workflows/build-bundle.yml.
 bundle:
 	php artisan core:bundle
 
-# Image bundler — berdiri sendiri, BUKAN turunan base/builder (ADR-048). Bullseye dipilih
-# karena lantai glibc artefak ditentukan mesin yang membangunnya. Sekali saja, atau tiap
-# versi toolchain di dalamnya berganti.
+# Bundler image: standalone, NOT derived from base/builder (docs/00-reference/75-native-release.md).
+# Bullseye sets the glibc floor of the artifact. Once, or when its toolchain changes.
 bundler:
 	docker build -t dlabsos-bundler:local -f .deploy/docker/Dockerfile.bundler .deploy/docker
 
-# Artefak rilis yang bisa dirakit dari Linux: native + dua sasaran lintas-arch. Sama dengan
-# yang dijalankan CI pada tag. darwin TIDAK ada di sini — macOS tak punya jalur cross-compile
-# yang sah, jadi ia diterbitkan `make bundle` dari mesin Mac (ADR-053).
+# Release artifacts buildable on Linux: native + cross-arch targets, same as CI on tags.
+# darwin is not here: macOS has no valid cross-compile path, use `make bundle` on a Mac.
 #
-# Staging di /tmp DALAM container: core:bundle menolak staging yang berada di dalam
-# base_path(), dan /app adalah mount pohon kerja. Cache unduhan runtime di volume supaya
-# rakitan berikutnya tak menarik ulang ratusan MB engine.
+# Staging is /tmp INSIDE the container because core:bundle rejects staging under base_path()
+# and /app is the working-tree mount. Runtime downloads are cached in volumes.
 bundle-matriks: bundler
 	mkdir -p storage/app/bundles
 	docker run --rm \
