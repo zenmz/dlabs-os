@@ -86,6 +86,18 @@ class InboundRequests
             return;
         }
 
+        // the asker has already given up: say so instead of dropping, so it is not left guessing
+        if ($request['expired']) {
+            $this->policy->auditRefusal([
+                'sender' => $sender, 'kind' => $kind, 'project' => $request['project'], 'thread_id' => $request['thread_id'],
+                'corr_id' => $request['corr_id'], 'message_id' => $messageId, 'capability' => $request['capability'],
+                'decision' => 'rejected', 'reason' => RefusalReason::Expired,
+            ]);
+            $this->replies->sendWithoutRow($sender, AgentMessages::ACTION_RESULT, $request['corr_id'], ['status' => 'rejected', 'reason' => RefusalReason::Expired->value, 'summary' => '']);
+
+            return;
+        }
+
         $early = $this->policy->preflight($sender);
         if ($early !== null) {
             $this->policy->auditRefusal([
@@ -512,22 +524,26 @@ class InboundRequests
     }
 
     /**
-     * A deadline must lie between now (minus clock skew) and the longest one an asker can send (plus skew); anything
-     * else is malformed, and out-of-range values would not survive the datetime column.
+     * A deadline must be a positive integer no later than the longest one an asker can send (plus clock skew);
+     * anything else is malformed, and out-of-range values would not survive the datetime column.
      */
     private static function deadlineInRange(mixed $deadline): bool
     {
         if (! is_int($deadline)) {
             return false;
         }
-        $now = now()->getTimestamp();
-        $max = $now + 86400 * ApprovalQueue::EXPIRY_DAYS + 60 * Capability::ASYNC_MAX_MINUTES
+        $max = now()->getTimestamp() + 86400 * ApprovalQueue::EXPIRY_DAYS + 60 * Capability::ASYNC_MAX_MINUTES
             + 3600 * (self::WAIT_HOURS + AgentMessages::DELIVERY_GRACE_HOURS) + self::CLOCK_SKEW_SECONDS;
 
-        return $deadline >= $now - self::CLOCK_SKEW_SECONDS && $deadline <= $max;
+        return $deadline >= 1 && $deadline <= $max;
     }
 
-    /** @return array{corr_id: string, capability: string, project: ProjectRef, question: ?string, args: array, thread_id: ?string, turn: ?int, deadline: ?int}|null */
+    private static function deadlinePassed(?int $deadline): bool
+    {
+        return $deadline !== null && $deadline < now()->getTimestamp() - self::CLOCK_SKEW_SECONDS;
+    }
+
+    /** @return array{corr_id: string, capability: string, project: ProjectRef, question: ?string, args: array, thread_id: ?string, turn: ?int, deadline: ?int, expired: bool}|null */
     private function parse(string $kind, mixed $data): ?array
     {
         if (! is_array($data)) {
@@ -571,6 +587,7 @@ class InboundRequests
             'thread_id' => $threadId,
             'turn' => $turn,
             'deadline' => $deadline,
+            'expired' => self::deadlinePassed($deadline),
         ];
     }
 

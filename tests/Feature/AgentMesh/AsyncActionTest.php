@@ -319,7 +319,6 @@ it('drops a deadline outside the range an asker can send, before it reaches the 
 })->with([
     'max int' => [PHP_INT_MAX],
     'year 10000' => [253402300800],
-    'already past' => [fn () => now()->subHour()->timestamp],
     'beyond the longest window' => [fn () => now()->addDays(60)->timestamp],
 ]);
 
@@ -353,4 +352,11 @@ it('replaces only its own local expiry, and only once', function () {
 
     expect(AgentOutbound::find($mine->corrId))->status->toBe('done')->expired_locally->toBeFalse()
         ->and(AgentOutbound::find($theirs->corrId)->status)->toBe('failed');
+});
+
+it('answers rejected / expired to a request whose deadline already passed, without storing it', function () {
+    agentMeshAsyRequestWithDeadline(fn () => now()->subHour()->timestamp);
+
+    expect(AgentInbound::count())->toBe(0)
+        ->and(agentMeshAsyResults()[0])->toMatchArray(['status' => 'rejected', 'reason' => 'expired']);
 });

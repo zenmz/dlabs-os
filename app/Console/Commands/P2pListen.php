@@ -6,8 +6,13 @@ use App\Events\P2pInboundEvent;
 use App\Models\Setting;
 use App\Services\P2pService;
 use Illuminate\Console\Command;
+use Illuminate\Database\QueryException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PDOException;
 use Throwable;
 
 /** Resident process: streams p2pd SSE `/events` and dispatches each as P2pInboundEvent, so AI paths react without an open tab. */
@@ -23,6 +28,8 @@ class P2pListen extends Command
     private float $laggedDrainTerakhir = 0.0;
 
     public const MAX_ITEM_FAILURES = 5;
+
+    public const PARK_AFTER_MINUTES = 60;
 
     public function handle(P2pService $p2p): int
     {
@@ -92,7 +99,7 @@ class P2pListen extends Command
                 ]));
             } catch (Throwable $e) {
                 $this->warn("p2p:listen — failed to process mailbox item {$app}/{$id}: ".$e->getMessage());
-                if (! $this->parkAfterRepeatedFailure($p2p, $app, $id, $e)) {
+                if (! $this->parkAfterRepeatedFailure($item, $app, $id, $e)) {
                     continue;
                 }
             }
@@ -105,19 +112,48 @@ class P2pListen extends Command
         }
     }
 
-    /** Listeners rethrow transient errors so the item is replayed; after MAX_ITEM_FAILURES it is reported and acked instead of replaying forever. */
-    private function parkAfterRepeatedFailure(P2pService $p2p, string $app, string $id, Throwable $e): bool
+    /**
+     * Listeners rethrow transient errors so the item is replayed. One that keeps failing for at least
+     * PARK_AFTER_MINUTES and MAX_ITEM_FAILURES drains is moved to `p2p_mailbox_dead_letters` and acked, so it stops
+     * replaying; database and connection errors never park, since they mean this node, not the item, is broken.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    private function parkAfterRepeatedFailure(array $item, string $app, string $id, Throwable $e): bool
     {
+        if ($e instanceof QueryException || $e instanceof PDOException || $e instanceof ConnectionException) {
+            return false;
+        }
         $key = 'p2p:listen:failures:'.hash('sha256', $app.'/'.$id);
-        $failures = (int) Cache::get($key, 0) + 1;
-        if ($failures < self::MAX_ITEM_FAILURES) {
-            Cache::put($key, $failures, now()->addDay());
+        $seen = (array) Cache::get($key, []);
+        $failures = (int) ($seen['failures'] ?? 0) + 1;
+        $first = (int) ($seen['first'] ?? now()->getTimestamp());
+        if ($failures < self::MAX_ITEM_FAILURES || $first > now()->subMinutes(self::PARK_AFTER_MINUTES)->getTimestamp()) {
+            Cache::put($key, ['failures' => $failures, 'first' => $first], now()->addDays(7));
+
+            return false;
+        }
+        try {
+            DB::table('p2p_mailbox_dead_letters')->insert([
+                'app' => $app,
+                'item_id' => $id,
+                'msg_type' => isset($item['msg_type']) ? mb_substr((string) $item['msg_type'], 0, 64) : null,
+                'sender' => isset($item['sender']) ? mb_substr((string) $item['sender'], 0, 64) : null,
+                'payload' => isset($item['payload']) ? (string) $item['payload'] : null,
+                'error' => mb_substr($e::class.': '.$e->getMessage(), 0, 2000),
+                'failures' => $failures,
+                'first_failed_at' => Carbon::createFromTimestamp($first),
+                'parked_at' => now(),
+            ]);
+        } catch (Throwable $storeFailed) {
+            // without the dead letter the item must stay in the inbox, or it would be lost
+            report($storeFailed);
 
             return false;
         }
         Cache::forget($key);
         report($e);
-        $this->error("p2p:listen — parked mailbox item {$app}/{$id} after {$failures} failures.");
+        $this->error("p2p:listen — parked mailbox item {$app}/{$id} in p2p_mailbox_dead_letters after {$failures} failures.");
 
         return true;
     }

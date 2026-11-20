@@ -56,7 +56,7 @@ Default Laravel auth schema. **Unused** (no login). Columns: `id`, `name`, `emai
 
 ## Core tables: agent mesh
 
-`agent_rosters`, `agent_audit_log`, `agent_contact_overrides`, `agent_private_projects`, `agent_outbound`, `agent_peer_cards`, `agent_inbound`, `agent_approvals`, `agent_threads`, `agent_thread_turns`, `agent_repo_bindings`, `agent_task_inbox`, `agent_task_outbox`, `agent_local_calls`, `agent_scoped_tokens` (`app/AgentMesh/`, on every node). Contract and keys: [`50-workspace/70-p2p/70-agent-mesh.md`](50-workspace/70-p2p/70-agent-mesh.md).
+`agent_rosters`, `agent_audit_log`, `agent_contact_overrides`, `agent_private_projects`, `agent_outbound`, `agent_peer_cards`, `agent_inbound`, `agent_approvals`, `agent_threads`, `agent_thread_turns`, `agent_repo_bindings`, `agent_task_inbox`, `agent_task_outbox`, `agent_local_calls`, `agent_scoped_tokens`, `p2p_mailbox_dead_letters` (`p2p:listen` parked mailbox items) (`app/AgentMesh/`, on every node). Contract and keys: [`50-workspace/70-p2p/70-agent-mesh.md`](50-workspace/70-p2p/70-agent-mesh.md).
 
 ## Core tables: license & commerce
 
