@@ -11,4 +11,5 @@ return [
     'invalid_time' => 'That is not a valid time.',
     'confirmation_gone' => 'This proposal was already decided or has expired.',
     'unknown_cursor' => 'That page cursor is not a known request.',
+    'review_gone' => 'There is no pending change for that file.',
 ];

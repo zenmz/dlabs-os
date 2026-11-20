@@ -17,6 +17,9 @@ Route::prefix('api/ai-chat')->name('api.ai-chat.')->middleware('browser.origin')
     Route::get('/agent/confirmations', [AgentConfirmationController::class, 'index'])->name('agent.confirmations');
     Route::post('/agent/confirmations/{id}/approve', [AgentConfirmationController::class, 'approve'])->name('agent.confirmations.approve');
     Route::post('/agent/confirmations/{id}/reject', [AgentConfirmationController::class, 'reject'])->name('agent.confirmations.reject');
+    Route::get('/peer-review', [AiChatController::class, 'peerReview'])->name('peer-review');
+    Route::post('/peer-review/{file}/accept', [AiChatController::class, 'acceptPeerReview'])->name('peer-review.accept');
+    Route::post('/peer-review/{file}/discard', [AiChatController::class, 'discardPeerReview'])->name('peer-review.discard');
     Route::get('/{session}/state', [AiChatController::class, 'sessionState'])->name('session.state');
     Route::post('/{session}/message', [AiChatController::class, 'sendMessage'])->name('message');
 });

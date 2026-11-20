@@ -40,6 +40,8 @@ class MessageRequest(BaseModel):
     # optional overrides of the assistant defaults (WORKSPACE_DIR + Read/Write/Edit)
     cwd: str | None = None
     tools: list[str] | None = None
+    # owner sessions: Laravel's state endpoint, asked by the write guard before every file write
+    peer_state_url: str | None = None
 
 
 class ScopedMcp(BaseModel):
@@ -91,6 +93,12 @@ async def healthz() -> dict:
 
 @app.post("/v1/sessions/{claude_session_id}/messages")
 async def send_message(claude_session_id: str, body: MessageRequest) -> dict:
+    peer_state = None
+    if body.peer_state_url is not None:
+        try:
+            peer_state = claude_client.peer_state_url(body.peer_state_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     return await _run(
         claude_session_id,
         body.text,
@@ -102,6 +110,7 @@ async def send_message(claude_session_id: str, body: MessageRequest) -> dict:
         mcp_servers=body.mcp_servers,
         cwd=body.cwd,
         tools=body.tools,
+        peer_state=peer_state,
     )
 
 

@@ -7,7 +7,7 @@
     import { appendMessage, chatState, createSession, deleteSession, clearSessions, selectSession, setEffort, setModel } from './chatStore.js';
     import ClaudeLogo from './ClaudeLogo.svelte';
     import ContextUsageChart from './ContextUsageChart.svelte';
-    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge, Muted } from '@dlabsos/ui';
+    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge, Muted, Alert, CodeBlock } from '@dlabsos/ui';
     import InfoTooltip from '@dlabsos/kernel/components/InfoTooltip.svelte';
     import { safeRenderer, escapeHtml } from '@dlabsos/kernel/lib/markdown.js';
     import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
@@ -28,6 +28,27 @@
     // sessions whose chat already holds member data; the server enforces the rule, this only explains it
     let peerDataSessions = new Set();
     let checkedSession = null;
+    // MEMORY.md / PERSONA.md changes held back because member data entered the chat during that turn
+    let peerReview = [];
+
+    async function loadPeerReview() {
+        try {
+            const res = await fetch(`${API_BASE}/peer-review`, { headers: { Accept: 'application/json' } });
+            peerReview = res.ok ? ((await res.json()).items ?? []) : peerReview;
+        } catch {
+            // shown on the next check
+        }
+    }
+
+    async function decidePeerReview(file, action) {
+        try {
+            await fetch(`${API_BASE}/peer-review/${encodeURIComponent(file)}/${action}`, { method: 'POST', headers: { Accept: 'application/json' } });
+        } finally {
+            loadPeerReview();
+        }
+    }
+
+    onMount(loadPeerReview);
 
     $: if ($chatState.activeSessionId && $chatState.activeSessionId !== checkedSession) loadSessionState($chatState.activeSessionId);
 
@@ -425,7 +446,10 @@
             if (!res.ok) {
                 throw new Error(data?.message || $t('aiChat.requestFailed', { status: res.status }));
             }
-            if (data.peer_data) peerDataSessions = new Set([...peerDataSessions, sessionId]);
+            if (data.peer_data) {
+                peerDataSessions = new Set([...peerDataSessions, sessionId]);
+                loadPeerReview();
+            }
             appendMessage(sessionId, {
                 role: 'ai',
                 text: data.reply || $t('aiChat.emptyReply'),
@@ -686,6 +710,14 @@
                     on:input={autoGrow}
                 ></textarea>
             </div>
+            {#each peerReview as item (item.file)}
+                <Alert variant="warn" title={$t('aiChat.peerReviewTitle', { file: item.file })}>
+                    <p>{$t('aiChat.peerReviewBody')}</p>
+                    <CodeBlock code={item.proposed} language="markdown" />
+                    <Button size="sm" variant="primary" on:click={() => decidePeerReview(item.file, 'accept')}>{$t('aiChat.peerReviewAccept')}</Button>
+                    <Button size="sm" variant="ghost" on:click={() => decidePeerReview(item.file, 'discard')}>{$t('aiChat.peerReviewDiscard')}</Button>
+                </Alert>
+            {/each}
             {#if hasBody && peerDataSessions.has($chatState.activeSessionId)}
                 <Muted as="p">{$t('aiChat.peerDataNote')}</Muted>
             {/if}

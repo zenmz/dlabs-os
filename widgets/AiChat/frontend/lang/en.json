@@ -172,5 +172,9 @@
     "agents.approvals.alreadyDecided": "This was already decided, here or in another window.",
     "aiChat.peerDataNote": "This chat contains data from members: your assistant asks you before it sends anything to them, and it can no longer edit memory or files. Start a new chat for those.",
     "agents.approvals.kind.thread_open": "Thread to open",
-    "agents.approvals.maxTurns": "Turn limit"
+    "agents.approvals.maxTurns": "Turn limit",
+    "aiChat.peerReviewTitle": "{file} change held back",
+    "aiChat.peerReviewBody": "Your assistant changed this file in a turn where it read data from other people, so the change was undone. Keep it only if you wrote or checked it yourself.",
+    "aiChat.peerReviewAccept": "Keep this change",
+    "aiChat.peerReviewDiscard": "Discard"
 }

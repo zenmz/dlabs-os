@@ -29,6 +29,17 @@ class AiChatService
 
     public const AGENT_ANSWER_MAX = 8000;
 
+    /** Loopback URL of this session's state on the host and port of /mcp/dlabs; null when that is not a loopback URL. */
+    public static function peerStateUrl(string $sessionId): ?string
+    {
+        $parts = parse_url((string) config('services.aichatd.mcp_url', ''));
+        if (! is_array($parts) || ($parts['scheme'] ?? '') !== 'http' || ! in_array($parts['host'] ?? '', ['127.0.0.1', 'localhost', '[::1]'], true)) {
+            return null;
+        }
+
+        return 'http://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '').'/api/ai-chat/'.rawurlencode($sessionId).'/state';
+    }
+
     /** Built-in tools of an owner session once its chat holds member data: read only. */
     public const PEER_DATA_TOOLS = ['Read'];
 
@@ -147,14 +158,23 @@ class AiChatService
         $config = $this->config->get();
         $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
 
-        // a chat holding member data loses Write/Edit, so that text cannot reach MEMORY.md, PERSONA.md, or files a clean chat reads
+        // a chat holding member data loses Write/Edit; inside the turn that brings it in, the daemon's write guard asks peer_state_url before each write
         $peerData = AgentTurnTaint::sessionHasPeerData($sessionId);
-        $out = $this->runTurn($config, $sessionId, $text, 'messages', [
-            'model' => $model !== '' ? $model : null,
-            'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
-            'append_prompt' => $this->buildAppendPrompt($config),
-            'mcp_servers' => $this->buildMcpServers($config, $sessionId),
-        ] + ($peerData ? ['tools' => self::PEER_DATA_TOOLS] : []), contact: false);
+        $stateUrl = self::peerStateUrl($sessionId);
+        $review = app(PeerReview::class);
+        $before = $peerData ? null : $review->snapshot();
+        try {
+            $out = $this->runTurn($config, $sessionId, $text, 'messages', [
+                'model' => $model !== '' ? $model : null,
+                'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
+                'append_prompt' => $this->buildAppendPrompt($config),
+                'mcp_servers' => $this->buildMcpServers($config, $sessionId),
+            ] + ($peerData || $stateUrl === null ? ['tools' => self::PEER_DATA_TOOLS] : ['peer_state_url' => $stateUrl]), contact: false);
+        } finally {
+            if ($before !== null && AgentTurnTaint::sessionHasPeerData($sessionId)) {
+                $review->guard($before);
+            }
+        }
 
         return $out + ['peer_data' => AgentTurnTaint::sessionHasPeerData($sessionId)];
     }

@@ -27,6 +27,7 @@ class SessionEntry:
     tools: tuple[str, ...] | None = None
     # isolated sessions: the scoped MCP server they were built with; a new token forces a reconnect
     mcp_key: str | None = None
+    peer_state: str | None = None
     isolated: bool = False
     # distinguishes a reconnect (must resume) from a brand-new session (new session_id)
     ever_connected: bool = False
@@ -50,6 +51,7 @@ class SessionManager:
         cwd: str | None = None,
         tools: list[str] | None = None,
         isolated: bool = False,
+        peer_state: str | None = None,
     ) -> SessionEntry:
         tools_key = tuple(tools) if tools is not None else None
         mcp_key = repr(sorted((mcp_servers or {}).items())) if isolated else None
@@ -80,6 +82,7 @@ class SessionManager:
                 or cwd != entry.cwd
                 or tools_key != entry.tools
                 or (isolated and mcp_key != entry.mcp_key)
+                or peer_state != entry.peer_state
             ):
                 stale_client = entry.client
                 entry.client = None
@@ -102,6 +105,7 @@ class SessionManager:
                     cwd=cwd,
                     tools_key=tools_key,
                     isolated=isolated,
+                    peer_state=peer_state,
                 )
                 entry.mcp_key = mcp_key
             entry.last_used = time.monotonic()
@@ -121,6 +125,7 @@ class SessionManager:
         cwd: str | None,
         tools_key: tuple[str, ...] | None,
         isolated: bool = False,
+        peer_state: str | None = None,
     ) -> None:
         entry.client = await claude_client.new_client(
             started=started,
@@ -133,7 +138,9 @@ class SessionManager:
             tools=list(tools_key) if tools_key is not None else None,
             isolated=isolated,
             auth_env=auth.env(),
+            peer_state=peer_state,
         )
+        entry.peer_state = peer_state
         entry.model = model
         entry.effort = effort
         entry.cwd = cwd
@@ -153,6 +160,7 @@ class SessionManager:
         cwd: str | None,
         tools: list[str] | None,
         isolated: bool = False,
+        peer_state: str | None = None,
     ) -> None:
         """Reconnect the session client under the current auth mode. Caller must hold entry.lock (not reentrant)."""
         stale_client = entry.client
@@ -173,6 +181,7 @@ class SessionManager:
             cwd=cwd,
             tools_key=tuple(tools) if tools is not None else None,
             isolated=isolated,
+            peer_state=peer_state,
         )
 
     async def invalidate_all(self) -> int:
