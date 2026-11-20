@@ -139,7 +139,7 @@ Mailbox `app = "dagent"`, alongside the legacy `query`/`reply`/`task_handover*`:
 |---|---|
 | `agent.card` | `{agent, capabilities[{id, mode, model}]}` |
 | `agent.ask` | `{corr_id, thread_id?, turn?, capability, project_ref, question, args}` |
-| `agent.answer` | `{corr_id, thread_id?, turn?, status: answered\|denied\|unavailable\|pending_approval\|closed, reason?, text, sources}` |
+| `agent.answer` | `{corr_id, thread_id?, turn?, status: answered\|denied\|unavailable\|pending_approval\|closed, reason?, text, sources, data?}`; `data` (JSON object, ≤ 64 KB) is carried only for `model: false` capabilities, so structured results (free/busy blocks, schedules) reach the asker without a model |
 | `agent.action_request` | `{corr_id, thread_id?, capability, project_ref, args}` |
 | `agent.action_result` | `{corr_id, status: done\|rejected\|failed\|unavailable, reason?, summary, artifacts}` |
 | `agent.thread_open` | see §3.6 |
