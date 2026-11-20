@@ -46,7 +46,7 @@
     $: viewOptions = ['day', 'week', 'month'].map((v) => ({ value: v, label: $t(`view.${v}`) }));
     $: weekdayNames = weekdayLabels($locale, weekStart).map((label, i) => ({ day: (weekStart + i) % 7, label }));
     $: scheduled = view !== 'month' && dates.length ? toScheduler(occurrences, dates, tz) : { events: [], allDayEvents: [] };
-    $: monthChips = view === 'month' && dates.length ? toMonth(occurrences, dates, tz) : [];
+    $: monthChips = view === 'month' && dates.length ? toMonth(occurrences, dates, tz, $locale) : [];
     $: workHours = dates.map((d) => {
         const h = prefs?.working_hours?.[String(weekday(d))];
         return h ? { start: timeToHour(h.start), end: timeToHour(h.end) } : null;

@@ -62,6 +62,8 @@ test('month chips: timed on the start date with a time, all-day on each date', (
     const chips = toMonth([
         timed('2026-11-24T03:00:00Z', '2026-11-24T04:00:00Z', { title: 'Review' }),
         { all_day: true, start_date: '2026-11-20', end_date: '2026-11-22', title: 'Trip', show_as: 'busy' },
-    ], dates, 'Asia/Jakarta');
+    ], dates, 'Asia/Jakarta', 'en-GB');
     assert.deepEqual(chips.map((c) => [c.date, c.label]), [['2026-11-20', 'Trip'], ['2026-11-21', 'Trip'], ['2026-11-24', '10:00 Review']]);
+    const us = toMonth([timed('2026-11-24T06:30:00Z', '2026-11-24T07:00:00Z', { title: 'Demo' })], dates, 'Asia/Jakarta', 'en-US');
+    assert.match(us[0].label, /^01:30\sPM Demo$/);
 });

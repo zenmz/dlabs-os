@@ -58,9 +58,11 @@ export function toScheduler(occurrences, dates, tz) {
     return { events, allDayEvents };
 }
 
-export function toMonth(occurrences, dates, tz) {
+// Chip times follow the locale like the Today card does; sorting still uses the zone-local 24 h time.
+export function toMonth(occurrences, dates, tz, locale = undefined) {
     const out = [];
     const set = new Set(dates);
+    const timeFmt = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', timeZone: tz });
     for (const occ of occurrences) {
         const variant = VARIANT[occ.show_as] ?? 'info';
         if (occ.all_day) {
@@ -70,7 +72,7 @@ export function toMonth(occurrences, dates, tz) {
             continue;
         }
         const s = zoned(occ.start, tz);
-        if (set.has(s.date)) out.push({ date: s.date, label: `${s.time} ${occ.title}`, variant, occ, sortKey: s.time });
+        if (set.has(s.date)) out.push({ date: s.date, label: `${timeFmt.format(new Date(occ.start))} ${occ.title}`, variant, occ, sortKey: s.time });
     }
     return out.sort((a, b) => (a.date === b.date ? (a.sortKey ?? '') .localeCompare(b.sortKey ?? '') : a.date.localeCompare(b.date)));
 }

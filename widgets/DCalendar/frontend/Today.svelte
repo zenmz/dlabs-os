@@ -111,6 +111,8 @@
         stopLoop = startReminderLoop({
             request,
             notify,
+            // events changed in another tab or by the API reach the card at the next poll
+            onPoll: reload,
             onMissed: (reminders) => ctx.ui.dialog({ title: $t('missed.title'), component: MissedDialog, props: { t, reminders, describe: reminderBody } }),
         });
     });

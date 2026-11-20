@@ -17,7 +17,7 @@ export function earlyRetryDelay(dueIso, localNow, skew, floor = RETRY_EARLY_MS) 
     return Math.max(Date.parse(dueIso) - (localNow + skew), floor);
 }
 
-export function startReminderLoop({ request, notify, onMissed, onError = () => {} }) {
+export function startReminderLoop({ request, notify, onMissed, onPoll = () => {}, onError = () => {} }) {
     const timers = new Map();
     const fired = new Set();
     let stopped = false;
@@ -107,6 +107,7 @@ export function startReminderLoop({ request, notify, onMissed, onError = () => {
     const interval = setInterval(() => {
         refresh();
         checkMissed();
+        onPoll();
     }, POLL_MS);
     window.addEventListener(CHANGED_EVENT, refresh);
     refresh();
