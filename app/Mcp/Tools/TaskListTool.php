@@ -45,7 +45,7 @@ class TaskListTool extends Tool
             ->orderBy('created_at', 'desc')
             ->limit($limit)
             ->get();
-        if ($tasks->contains(fn (WorkspaceTask $t) => isset($t->metadata['p2p_task_ref']) || isset($t->metadata['p2p_provenance']))) {
+        if ($tasks->contains(fn (WorkspaceTask $t) => isset($t->metadata['p2p_task_ref']) || isset($t->metadata['p2p_provenance']) || isset($t->metadata['p2p_shared_board']))) {
             Defaults::taint()->markTainted();
         }
 

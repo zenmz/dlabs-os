@@ -29,6 +29,7 @@ export function createMeshApi(apiBase) {
             const q = new URLSearchParams(Object.entries(filters).filter(([, v]) => v));
             return call(`${MESH}/audit?${q}`).then((d) => d.items ?? []);
         },
+        denied: () => call(`${MESH}/overrides`).then((d) => d.denied ?? []),
         deny: (endpointId, deny) => call(`${MESH}/overrides/${encodeURIComponent(endpointId)}`, { method: 'PUT', body: { deny } }),
         threads: () => call(`${MESH}/threads`).then((d) => d.items ?? []),
         thread: (id) => call(`${MESH}/threads/${id}`),

@@ -233,13 +233,13 @@ class ApprovalQueue
         return $count;
     }
 
-    /** Moves the row out of `pending_approval` atomically, so a double click runs the action once. */
     /** The asker stops waiting at the `deadline` it sent, so nothing may start or keep running past it. */
     private function pastDeadline(AgentInbound $row): bool
     {
         return $row->deadline_at !== null && $row->deadline_at->isPast();
     }
 
+    /** Moves the row out of `pending_approval` atomically, so a double click runs the action once. */
     private function claim(string $sender, string $corrId): ?AgentInbound
     {
         $claimed = DB::table('agent_inbound')

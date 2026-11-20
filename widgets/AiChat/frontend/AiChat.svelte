@@ -27,6 +27,20 @@
 
     // sessions whose chat already holds member data; the server enforces the rule, this only explains it
     let peerDataSessions = new Set();
+    let checkedSession = null;
+
+    $: if ($chatState.activeSessionId && $chatState.activeSessionId !== checkedSession) loadSessionState($chatState.activeSessionId);
+
+    async function loadSessionState(sessionId) {
+        checkedSession = sessionId;
+        try {
+            const res = await fetch(`${API_BASE}/${encodeURIComponent(sessionId)}/state`, { headers: { Accept: 'application/json' } });
+            const data = res.ok ? await res.json() : null;
+            if (data?.peer_data) peerDataSessions = new Set([...peerDataSessions, sessionId]);
+        } catch {
+            // the note appears with the next reply instead
+        }
+    }
 
     function openAgents(tab = 'approvals') {
         ctx.openWindow({ pluginSlug: 'ai-chat-agents', title: $t('aiChat.agents'), width: 960, height: 640, args: { tab } });

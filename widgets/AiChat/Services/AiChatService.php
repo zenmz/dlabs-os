@@ -29,6 +29,9 @@ class AiChatService
 
     public const AGENT_ANSWER_MAX = 8000;
 
+    /** Built-in tools of an owner session once its chat holds member data: read only. */
+    public const PEER_DATA_TOOLS = ['Read'];
+
     // Aliases accepted by the aichatd daemon (forwarded as `--model`); label/desc are shown by AiChat.svelte.
     public const MODELS = [
         ['id' => 'fable', 'name' => 'Fable 5', 'desc' => 'For your toughest challenges'],
@@ -144,12 +147,14 @@ class AiChatService
         $config = $this->config->get();
         $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
 
+        // a chat holding member data loses Write/Edit, so that text cannot reach MEMORY.md, PERSONA.md, or files a clean chat reads
+        $peerData = AgentTurnTaint::sessionHasPeerData($sessionId);
         $out = $this->runTurn($config, $sessionId, $text, 'messages', [
             'model' => $model !== '' ? $model : null,
             'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
             'append_prompt' => $this->buildAppendPrompt($config),
             'mcp_servers' => $this->buildMcpServers($config, $sessionId),
-        ], contact: false);
+        ] + ($peerData ? ['tools' => self::PEER_DATA_TOOLS] : []), contact: false);
 
         return $out + ['peer_data' => AgentTurnTaint::sessionHasPeerData($sessionId)];
     }

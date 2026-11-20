@@ -60,7 +60,13 @@ class AgentMeshController
             $query->where('thread_id', $request->query('thread_id'));
         }
         // cursor: the last corr_id of the previous page; pages stay stable while new requests arrive
-        $before = is_string($request->query('before_id')) ? AgentOutbound::query()->find($request->query('before_id')) : null;
+        $before = null;
+        if ($request->query('before_id') !== null) {
+            $before = is_string($request->query('before_id')) ? AgentOutbound::query()->find($request->query('before_id')) : null;
+            if ($before === null) {
+                return ApiMessage::error('agent_mesh.unknown_cursor');
+            }
+        }
         if ($before !== null) {
             $query->where(fn ($q) => $q->where('created_at', '<', $before->created_at)
                 ->orWhere(fn ($q) => $q->where('created_at', $before->created_at)->where('corr_id', '<', $before->corr_id)));
@@ -80,6 +86,12 @@ class AgentMeshController
             'created_at' => $row->created_at?->toISOString(),
             'answered_at' => $row->answered_at?->toISOString(),
         ])->values()]);
+    }
+
+    /** Contacts the owner denied, so the audit log can offer Deny or Allow per row. */
+    public function overrides(ContactOverrides $overrides): JsonResponse
+    {
+        return response()->json(['denied' => $overrides->blocked()]);
     }
 
     public function audit(Request $request, AgentAuditLog $audit): JsonResponse

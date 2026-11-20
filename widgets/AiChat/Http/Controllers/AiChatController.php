@@ -3,6 +3,7 @@
 namespace App\Widgets\AiChat\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Widgets\AiChat\Services\AgentTurnTaint;
 use App\Widgets\AiChat\Services\AiChatService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -58,6 +59,12 @@ class AiChatController extends Controller
         $aiChat->writePersona((string) ($validated['content'] ?? ''));
 
         return response()->json(['content' => $aiChat->readPersona()]);
+    }
+
+    /** What the panel shows for a session on load: whether the chat holds member data (no Write/Edit, sends to members confirmed). */
+    public function sessionState(string $session)
+    {
+        return response()->json(['peer_data' => ! str_starts_with($session, 'p2p-') && AgentTurnTaint::sessionHasPeerData($session)]);
     }
 
     public function sendMessage(Request $request, string $session, AiChatService $aiChat)

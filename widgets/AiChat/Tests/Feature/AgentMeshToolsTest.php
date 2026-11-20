@@ -531,3 +531,25 @@ it('taints the chat when the desktop context carries a plugin window title set f
     $installed = collect(app(PluginManager::class)->all())->pluck('slug')->contains('dchat');
     expect(AgentTurnTaint::sessionHasPeerData('owner-session-1'))->toBe($installed);
 });
+
+it('invites only current members when a held thread_open is approved, and refuses when none is left', function () {
+    $first = aiChatMeshTool(AgentAskPeerTool::class, ['person' => 'Rifan', 'capability' => 'tracker.activity', 'question' => 'q1']);
+    aiChatMeshAnswer($first['corr_id'], 'busy');
+    aiChatMeshTool(AgentResultsTool::class, []);
+    aiChatMeshCard(AICHAT_MESH_RINA);
+    $both = aiChatMeshTool(AgentThreadTool::class, ['op' => 'open', 'topic' => 'Both', 'participants' => [['person' => 'Rifan', 'agent' => 'tracker'], ['person' => 'Rina', 'agent' => 'tracker']]]);
+    $rinaOnly = aiChatMeshTool(AgentThreadTool::class, ['op' => 'open', 'topic' => 'Rina only', 'participants' => [['person' => 'Rina', 'agent' => 'tracker']]]);
+    app(ProjectRoster::class)->receive(AICHAT_MESH_RIFAN, [
+        'project_ref' => aiChatMeshProject()->toArray(), 'version' => 2, 'title' => 'Login revamp', 'repo_hint' => null,
+        'members' => [['endpoint_id' => AICHAT_MESH_SELF, 'display_name' => 'Owner'], ['endpoint_id' => AICHAT_MESH_RIFAN, 'display_name' => 'Rifan']],
+    ]);
+
+    $this->postJson("/api/ai-chat/agent/confirmations/{$both['confirmation_id']}/approve")->assertOk()
+        ->assertJsonPath('confirmation.result.status', 'done')
+        ->assertJsonPath('confirmation.result.result.data.dropped', ['tracker@'.AICHAT_MESH_RINA]);
+    expect(AgentThread::query()->where('topic', 'Both')->first()->participants)->toBe(['tracker@'.AICHAT_MESH_RIFAN]);
+
+    $this->postJson("/api/ai-chat/agent/confirmations/{$rinaOnly['confirmation_id']}/approve")->assertOk()
+        ->assertJsonPath('confirmation.result.status', 'rejected');
+    expect(AgentThread::query()->where('topic', 'Rina only')->exists())->toBeFalse();
+});

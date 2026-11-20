@@ -16,11 +16,11 @@ class AgentOutbound extends Model
 
     protected $fillable = [
         'corr_id', 'recipient', 'kind', 'capability', 'project_key', 'project_ref', 'thread_id', 'turn',
-        'status', 'reason', 'result', 'answered_at', 'deadline_at',
+        'status', 'reason', 'result', 'answered_at', 'deadline_at', 'expired_locally',
     ];
 
     protected function casts(): array
     {
-        return ['project_ref' => 'array', 'result' => 'array', 'turn' => 'integer', 'answered_at' => 'datetime', 'deadline_at' => 'datetime'];
+        return ['project_ref' => 'array', 'result' => 'array', 'turn' => 'integer', 'answered_at' => 'datetime', 'deadline_at' => 'datetime', 'expired_locally' => 'boolean'];
     }
 }

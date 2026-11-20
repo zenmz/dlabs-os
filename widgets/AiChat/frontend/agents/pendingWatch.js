@@ -14,9 +14,10 @@ export function watchPending(apiBase, onNew) {
     let first = true;
     let timer = null;
     let inFlight = false;
+    let stopped = false;
 
     async function poll() {
-        if (inFlight || (typeof document !== 'undefined' && document.visibilityState !== 'visible' && !first)) return;
+        if (stopped || inFlight || (typeof document !== 'undefined' && document.visibilityState !== 'visible' && !first)) return;
         inFlight = true;
         try {
             await pollOnce();
@@ -34,7 +35,14 @@ export function watchPending(apiBase, onNew) {
             if (e.status === 404) stop();
             return;
         }
-        const queue = await api.queue().catch(() => []);
+        let queue;
+        try {
+            queue = await api.queue();
+        } catch {
+            // without the queue the waiting set is unknown; keep what was seen so nothing is announced twice
+            return;
+        }
+        if (stopped) return;
         const keys = [...proposals.map((p) => `p:${p.id}`), ...queue.map((q) => `q:${q.sender}:${q.corr_id}`)];
         const fresh = keys.filter((k) => !seen.has(k));
         // keep only what is still waiting, so the set does not grow for the life of the panel
@@ -46,6 +54,7 @@ export function watchPending(apiBase, onNew) {
     }
 
     function stop() {
+        stopped = true;
         clearInterval(timer);
         timer = null;
     }

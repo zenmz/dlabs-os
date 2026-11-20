@@ -7,6 +7,7 @@ use App\AgentMesh\Mesh\AgentMeshClient;
 use App\AgentMesh\Mesh\PeerCards;
 use App\AgentMesh\Models\AgentAuditEntry;
 use App\AgentMesh\Models\AgentOutbound;
+use App\AgentMesh\Policy\ContactOverrides;
 use App\AgentMesh\ProjectRef;
 use App\AgentMesh\Registry\AgentCard;
 use App\AgentMesh\Registry\AgentRegistry;
@@ -370,4 +371,14 @@ it('pages the outbound list with a before_id cursor and caps the page size', fun
 
 it('rejects a cross-site request to the outbound list', function () {
     $this->withHeaders(['Sec-Fetch-Site' => 'cross-site'])->getJson('/api/agent-mesh/requests')->assertForbidden();
+});
+
+it('answers 422 for an unknown before_id cursor', function () {
+    $this->getJson('/api/agent-mesh/requests?before_id=nope-nope-nope')->assertStatus(422);
+});
+
+it('lists the denied contacts for the audit log menu', function () {
+    app(ContactOverrides::class)->deny(AGENT_MESH_MSG_PEER);
+
+    $this->getJson('/api/agent-mesh/overrides')->assertOk()->assertJsonPath('denied', [AGENT_MESH_MSG_PEER]);
 });

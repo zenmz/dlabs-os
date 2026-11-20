@@ -6,6 +6,7 @@ use App\AgentMesh\Policy\AnswererUnavailable;
 use App\AgentMesh\Policy\AnswerFailed;
 use App\AgentMesh\RefusalReason;
 use App\Services\AiConfigService;
+use App\Widgets\AiChat\Models\AiChatSession;
 use App\Widgets\AiChat\Services\AgentTurnTaint;
 use App\Widgets\AiChat\Services\AiChatService;
 use Illuminate\Support\Facades\Cache;
@@ -118,4 +119,20 @@ it('gives the owner session dlabs MCP server its session header and reports whet
 
     app(AgentTurnTaint::class)->markTainted();
     expect(app(AiChatService::class)->sendMessage('owner-chat-1', 'again')['peer_data'])->toBeTrue();
+});
+
+it('runs a chat that holds member data without Write and Edit, and reports it on session load', function () {
+    Http::fake(['aichatd.test/v1/sessions/*/messages' => Http::response(['reply' => 'ok', 'cost_usd' => 0.0])]);
+
+    app(AiChatService::class)->sendMessage('owner-chat-2', 'hello');
+    expect(Http::recorded()->last()[0]->data())->not->toHaveKey('tools');
+    $this->getJson('/api/ai-chat/owner-chat-2/state')->assertOk()->assertJsonPath('peer_data', false);
+
+    AiChatSession::query()->whereKey('owner-chat-2')->update(['peer_data_at' => now()]);
+    app(AiChatService::class)->sendMessage('owner-chat-2', 'again');
+
+    expect(Http::recorded()->last()[0]['tools'])->toBe(AiChatService::PEER_DATA_TOOLS)
+        ->and(AiChatService::PEER_DATA_TOOLS)->not->toContain('Write')->not->toContain('Edit');
+    $this->getJson('/api/ai-chat/owner-chat-2/state')->assertOk()->assertJsonPath('peer_data', true);
+    $this->getJson('/api/ai-chat/p2p-agent:x/state')->assertOk()->assertJsonPath('peer_data', false);
 });

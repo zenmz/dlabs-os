@@ -112,9 +112,21 @@ class AgentConfirmations
         $project = $row->project_ref !== null ? ProjectRef::fromArray($row->project_ref) : null;
 
         if ($row->kind === 'thread_open') {
-            $thread = app(AgentThreads::class)->open($project, (array) ($row->args['participants'] ?? []), (string) $row->question, (array) ($row->args['caps'] ?? []));
+            // the roster may have changed since the proposal; only current members are invited
+            $shown = (array) ($row->args['participants'] ?? []);
+            $current = array_values(array_filter($shown, function ($p) use ($project) {
+                $endpoint = is_string($p) ? substr($p, (int) strrpos($p, '@') + 1) : '';
 
-            return new AgentResult('done', $thread->thread_id, ['summary' => 'Thread opened.', 'data' => ['id' => $thread->id, 'thread_id' => $thread->thread_id]]);
+                return $endpoint === $project->creator || $this->roster->isMember($endpoint, $project);
+            }));
+            if ($current === []) {
+                return new AgentResult('rejected', (string) $row->id, ['summary' => 'No participant is still a member of the project.'], RefusalReason::NotMember);
+            }
+            $thread = app(AgentThreads::class)->open($project, $current, (string) $row->question, (array) ($row->args['caps'] ?? []));
+
+            return new AgentResult('done', $thread->thread_id, ['summary' => 'Thread opened.', 'data' => [
+                'id' => $thread->id, 'thread_id' => $thread->thread_id, 'dropped' => array_values(array_diff($shown, $current)),
+            ]]);
         }
 
         return match (true) {

@@ -221,7 +221,8 @@ class TaskController extends Controller
             'priority' => $data['priority'] ?? 'medium',
             'due_date' => $data['due_date'] ?? null,
             'tags' => $data['tags'] ?? null,
-            'metadata' => $data['metadata'] ?? null,
+            // written through the shared board by a peer: the owner assistant treats its text as member-written
+            'metadata' => ['p2p_shared_board' => true] + ($data['metadata'] ?? []),
         ];
 
         if ($fields['status'] === 'done') {

@@ -256,12 +256,12 @@ it('dispatches the owner-side result only after the surrounding transaction comm
     Event::assertDispatchedTimes(AgentResultReceived::class, 1);
 });
 
-function agentMeshAsyRequestWithDeadline(int $deadline): void
+function agentMeshAsyRequestWithDeadline(int|Closure $deadline): void
 {
     event(new P2pInboundEvent([
         'type' => 'mailbox', 'app' => 'dagent', 'msg_type' => 'agent.action_request', 'sender' => AGENT_MESH_ASY_PEER, 'id' => 'm-dl',
         'payload' => json_encode([
-            'corr_id' => 'corr-async-1', 'capability' => 'code.audit_repo', 'deadline' => $deadline,
+            'corr_id' => 'corr-async-1', 'capability' => 'code.audit_repo', 'deadline' => $deadline instanceof Closure ? $deadline() : $deadline,
             'project_ref' => (new ProjectRef('tracker', 'p', AGENT_MESH_ASY_SELF))->toArray(), 'args' => (object) [],
         ]),
     ]));
@@ -310,4 +310,47 @@ it('applies a done that arrives after the asker expired the request, and audits 
     expect(AgentOutbound::find($sent->corrId))->status->toBe('done')->reason->toBeNull()
         ->and(AgentAuditEntry::query()->where('corr_id', $sent->corrId)->value('decision'))->toBe('late_result');
     Event::assertDispatched(AgentResultReceived::class, fn ($e) => $e->corrId === $sent->corrId && $e->status === 'done');
+});
+
+it('drops a deadline outside the range an asker can send, before it reaches the datetime column', function (int $deadline) {
+    agentMeshAsyRequestWithDeadline($deadline);
+
+    expect(AgentInbound::count())->toBe(0);
+})->with([
+    'max int' => [PHP_INT_MAX],
+    'year 10000' => [253402300800],
+    'already past' => [fn () => now()->subHour()->timestamp],
+    'beyond the longest window' => [fn () => now()->addDays(60)->timestamp],
+]);
+
+it('accepts the longest deadline an asker can send', function () {
+    agentMeshAsyRequestWithDeadline(AgentMessages::actionDeadline(Capability::ASYNC_MAX_MINUTES)->timestamp);
+
+    expect(AgentInbound::count())->toBe(1)->and(AgentInbound::first()->deadline_at)->not->toBeNull();
+});
+
+it('replaces only its own local expiry, and only once', function () {
+    event(new P2pInboundEvent([
+        'type' => 'mailbox', 'app' => 'dagent', 'msg_type' => 'agent.card', 'sender' => AGENT_MESH_ASY_PEER, 'id' => 'card-4',
+        'payload' => json_encode(['agent' => 'cal', 'capabilities' => [['id' => 'cal.propose_slot', 'mode' => 'action', 'model' => false, 'async_max_minutes' => 60]]]),
+    ]));
+    $client = app(AgentMeshClient::class);
+    $mine = $client->requestAction(AGENT_MESH_ASY_PEER, 'cal.propose_slot', new ProjectRef('tracker', 'p', AGENT_MESH_ASY_SELF));
+    $theirs = $client->requestAction(AGENT_MESH_ASY_PEER, 'cal.propose_slot', new ProjectRef('tracker', 'p', AGENT_MESH_ASY_SELF));
+    $result = fn (string $corr, string $status, string $id) => event(new P2pInboundEvent([
+        'type' => 'mailbox', 'app' => 'dagent', 'msg_type' => 'agent.action_result', 'sender' => AGENT_MESH_ASY_PEER, 'id' => $id,
+        'payload' => json_encode(['corr_id' => $corr, 'status' => $status] + ($status === 'failed' ? ['reason' => 'expired'] : [])),
+    ]));
+
+    $result($theirs->corrId, 'failed', 'r-1');
+    $this->travelTo(AgentOutbound::find($mine->corrId)->deadline_at->copy()->addMinute());
+    $client->expireOutbound();
+    expect(AgentOutbound::find($mine->corrId)->expired_locally)->toBeTrue();
+
+    $result($mine->corrId, 'done', 'r-2');
+    $result($mine->corrId, 'rejected', 'r-3');
+    $result($theirs->corrId, 'done', 'r-4');
+
+    expect(AgentOutbound::find($mine->corrId))->status->toBe('done')->expired_locally->toBeFalse()
+        ->and(AgentOutbound::find($theirs->corrId)->status)->toBe('failed');
 });

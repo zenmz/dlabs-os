@@ -10,4 +10,5 @@ return [
     'invalid_presence' => 'Itu bukan status kehadiran.',
     'invalid_time' => 'Itu bukan waktu yang sah.',
     'confirmation_gone' => 'Usulan ini sudah diputuskan atau sudah kedaluwarsa.',
+    'unknown_cursor' => 'Kursor halaman itu bukan permintaan yang dikenal.',
 ];

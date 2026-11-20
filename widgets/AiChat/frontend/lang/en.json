@@ -170,7 +170,7 @@
     "agents.approvals.kind.thread_ask": "Thread question to send",
     "agents.approvals.afterPeerData": "Written after your assistant read data from a member; check it before it leaves this computer.",
     "agents.approvals.alreadyDecided": "This was already decided, here or in another window.",
-    "aiChat.peerDataNote": "This chat contains data from members, so your assistant asks you before it sends anything to them. Start a new chat to ask freely again.",
+    "aiChat.peerDataNote": "This chat contains data from members: your assistant asks you before it sends anything to them, and it can no longer edit memory or files. Start a new chat for those.",
     "agents.approvals.kind.thread_open": "Thread to open",
     "agents.approvals.maxTurns": "Turn limit"
 }

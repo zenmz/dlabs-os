@@ -16,6 +16,15 @@
     let seenDecisions = new Set();
     let request = 0;
     let timer = null;
+    let denied = new Set();
+
+    async function loadDenied() {
+        try {
+            denied = new Set(await api.denied());
+        } catch {
+            // keep the last known set
+        }
+    }
 
     const t = ctx.t;
     const TONE = { allowed: 'success', answered: 'success', denied: 'danger', dropped: 'neutral', queued: 'warn' };
@@ -52,7 +61,8 @@
     }
 
     onMount(() => {
-        timer = setInterval(() => document.visibilityState === 'visible' && load(), POLL_MS);
+        loadDenied();
+        timer = setInterval(() => document.visibilityState === 'visible' && (load(), loadDenied()), POLL_MS);
     });
     onDestroy(() => {
         request++;
@@ -83,6 +93,7 @@
             ctx.ui.toast({ message: e.message, variant: 'danger' });
         }
         load();
+        loadDenied();
     }
 </script>
 
@@ -114,10 +125,9 @@
                 {:else if column.key === 'cost'}
                     {row.cost ? Number(row.cost).toFixed(4) : ''}
                 {:else if column.key === 'menu'}
-                    <DropdownMenu items={[
-                        { label: $t('agents.audit.deny'), danger: true, onSelect: () => setDeny(row.sender, true) },
-                        { label: $t('agents.audit.allow'), onSelect: () => setDeny(row.sender, false) },
-                    ]} align="end">
+                    <DropdownMenu items={denied.has(row.sender)
+                        ? [{ label: $t('agents.audit.allow'), onSelect: () => setDeny(row.sender, false) }]
+                        : [{ label: $t('agents.audit.deny'), danger: true, onSelect: () => setDeny(row.sender, true) }]} align="end">
                         <Button slot="trigger" as="span" variant="ghost" size="sm" iconOnly icon="more-horizontal" aria-label={$t('agents.audit.rowMenu')} />
                     </DropdownMenu>
                 {:else}

@@ -73,9 +73,8 @@ class HandleAgentReply
             }
             if ($row->answered_at !== null) {
                 // our own deadline ended it as expired; the peer's real outcome still wins and is audited
-                if ($row->kind === 'action' && $type === AgentMessages::ACTION_RESULT && $row->status === 'failed'
-                    && $row->reason === RefusalReason::Expired->value && $status !== 'pending_approval') {
-                    $row->update(['status' => $status, 'reason' => $reason, 'result' => $result, 'answered_at' => now()]);
+                if ($row->expired_locally && $row->kind === 'action' && $type === AgentMessages::ACTION_RESULT && $status !== 'pending_approval') {
+                    $row->update(['status' => $status, 'reason' => $reason, 'result' => $result, 'answered_at' => now(), 'expired_locally' => false]);
 
                     return 'late';
                 }

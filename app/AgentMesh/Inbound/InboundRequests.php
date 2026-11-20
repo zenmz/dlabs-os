@@ -17,6 +17,7 @@ use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Registry\Caller;
+use App\AgentMesh\Registry\Capability;
 use App\AgentMesh\Threads\AgentThreads;
 use App\AgentMesh\Threads\ThreadMaterials;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -39,6 +40,8 @@ class InboundRequests
     public const WAIT_ATTEMPTS = 60;
 
     public const WAIT_HOURS = 6;
+
+    public const CLOCK_SKEW_SECONDS = 300;
 
     public function __construct(
         private AgentPolicy $policy,
@@ -139,7 +142,7 @@ class InboundRequests
                 'question' => $request['question'],
                 'args' => $request['args'],
                 'args_hash' => self::argsHash($request['args']),
-                'deadline_at' => $request['deadline'] !== null ? Carbon::createFromTimestamp($request['deadline']) : null,
+                'deadline_at' => $request['deadline'] !== null ? Carbon::createFromTimestamp($request['deadline'], 'UTC') : null,
                 'state' => $verdict === 'held' ? 'held' : 'received',
             ]);
         } catch (UniqueConstraintViolationException) {
@@ -508,6 +511,22 @@ class InboundRequests
         return hash('sha256', (string) json_encode($sorted));
     }
 
+    /**
+     * A deadline must lie between now (minus clock skew) and the longest one an asker can send (plus skew); anything
+     * else is malformed, and out-of-range values would not survive the datetime column.
+     */
+    private static function deadlineInRange(mixed $deadline): bool
+    {
+        if (! is_int($deadline)) {
+            return false;
+        }
+        $now = now()->getTimestamp();
+        $max = $now + 86400 * ApprovalQueue::EXPIRY_DAYS + 60 * Capability::ASYNC_MAX_MINUTES
+            + 3600 * (self::WAIT_HOURS + AgentMessages::DELIVERY_GRACE_HOURS) + self::CLOCK_SKEW_SECONDS;
+
+        return $deadline >= $now - self::CLOCK_SKEW_SECONDS && $deadline <= $max;
+    }
+
     /** @return array{corr_id: string, capability: string, project: ProjectRef, question: ?string, args: array, thread_id: ?string, turn: ?int, deadline: ?int}|null */
     private function parse(string $kind, mixed $data): ?array
     {
@@ -528,7 +547,7 @@ class InboundRequests
             || $project === null || ! is_array($args)
             || ($threadId !== null && (! is_string($threadId) || ! preg_match('/^[A-Za-z0-9-]{8,64}$/', $threadId)))
             || ($turn !== null && (! is_int($turn) || $turn < 1))
-            || ($deadline !== null && (! is_int($deadline) || $deadline < 1))) {
+            || ($deadline !== null && ! self::deadlineInRange($deadline))) {
             return null;
         }
         if ($kind === 'ask' && (! is_string($question) || ! mb_check_encoding($question, 'UTF-8'))) {

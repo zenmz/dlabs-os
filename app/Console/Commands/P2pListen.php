@@ -6,6 +6,7 @@ use App\Events\P2pInboundEvent;
 use App\Models\Setting;
 use App\Services\P2pService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Throwable;
 
@@ -20,6 +21,8 @@ class P2pListen extends Command
     private const LAGGED_DRAIN_MIN_GAP = 5.0;
 
     private float $laggedDrainTerakhir = 0.0;
+
+    public const MAX_ITEM_FAILURES = 5;
 
     public function handle(P2pService $p2p): int
     {
@@ -89,8 +92,9 @@ class P2pListen extends Command
                 ]));
             } catch (Throwable $e) {
                 $this->warn("p2p:listen — failed to process mailbox item {$app}/{$id}: ".$e->getMessage());
-
-                continue;
+                if (! $this->parkAfterRepeatedFailure($p2p, $app, $id, $e)) {
+                    continue;
+                }
             }
             $this->ackMailbox($p2p, $app, $id);
             $n++;
@@ -99,6 +103,23 @@ class P2pListen extends Command
         if ($n > 0) {
             $this->info("p2p:listen — {$n} pending mailbox items replayed from the daemon inbox.");
         }
+    }
+
+    /** Listeners rethrow transient errors so the item is replayed; after MAX_ITEM_FAILURES it is reported and acked instead of replaying forever. */
+    private function parkAfterRepeatedFailure(P2pService $p2p, string $app, string $id, Throwable $e): bool
+    {
+        $key = 'p2p:listen:failures:'.hash('sha256', $app.'/'.$id);
+        $failures = (int) Cache::get($key, 0) + 1;
+        if ($failures < self::MAX_ITEM_FAILURES) {
+            Cache::put($key, $failures, now()->addDay());
+
+            return false;
+        }
+        Cache::forget($key);
+        report($e);
+        $this->error("p2p:listen — parked mailbox item {$app}/{$id} after {$failures} failures.");
+
+        return true;
     }
 
     /** Also called on the SSE path: the daemon stores every item, and without acks each reconnect replays the backlog. */

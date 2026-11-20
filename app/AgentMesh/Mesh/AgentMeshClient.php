@@ -78,12 +78,9 @@ class AgentMeshClient
     }
 
     /**
-     * Ends action requests the peer never finished as `failed` / `expired`: after the peer's approval window plus the
-     * capability's async limit from its card. Called by the sweeper; the peer's own expiry normally answers first.
-     */
-    /**
      * Ends action requests still unanswered at their `deadline` (the same instant the responder stops at) as
-     * `failed` / `expired`; called by the sweeper. A later final answer from the peer still replaces it.
+     * `failed` / `expired`, marked `expired_locally`; called by the sweeper. A final answer from the peer that still
+     * arrives replaces it once, so consumers can see `failed` and then the real outcome for the same corr_id.
      */
     public function expireOutbound(int $limit = 100): int
     {
@@ -92,7 +89,7 @@ class AgentMeshClient
             ->orderBy('deadline_at')->limit($limit)->get();
         foreach ($rows as $row) {
             $claimed = AgentOutbound::query()->where('corr_id', $row->corr_id)->whereNull('answered_at')
-                ->update(['status' => 'failed', 'reason' => RefusalReason::Expired->value, 'answered_at' => now(), 'updated_at' => now()]);
+                ->update(['status' => 'failed', 'reason' => RefusalReason::Expired->value, 'expired_locally' => true, 'answered_at' => now(), 'updated_at' => now()]);
             if ($claimed !== 1) {
                 continue;
             }
