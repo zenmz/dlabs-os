@@ -5,4 +5,7 @@ return [
     'project_not_shared' => 'This event can only be shared with a project you are a member of.',
     'invalid_occurrence' => 'Choose which occurrence to change.',
     'range_too_long' => 'A calendar range can span at most :days days.',
+    'invalid_recurrence' => 'This repeat pattern is not valid.',
+    'reminder_after_start' => 'A reminder for a timed event must be at or before its start.',
+    'all_day_scope' => 'Switching between all-day and timed applies to the whole series, not one occurrence.',
 ];

@@ -12,6 +12,8 @@ class ReminderScheduler
 {
     public const MAX_OFFSET_MINUTES = 40320;
 
+    public const MIN_ALL_DAY_OFFSET = -1440;
+
     public const MISSED_LOOKBACK_HOURS = 24;
 
     // A claim slightly early still counts: the browser timer and the server clock are not in lockstep.

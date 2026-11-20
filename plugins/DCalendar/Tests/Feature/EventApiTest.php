@@ -129,3 +129,82 @@ test('an invalid recurrence is rejected', function () {
     $this->postJson(DCAL_API.'/events', dcalPayload(['recurrence' => ['freq' => 'weekly', 'byday' => ['XX']]]))->assertUnprocessable();
     $this->postJson(DCAL_API.'/events', dcalPayload(['recurrence' => ['freq' => 'daily', 'count' => 3, 'until' => '2026-12-01']]))->assertUnprocessable();
 });
+
+test('review: a title-only edit of all events from a moved occurrence does not shift the series', function () {
+    $rule = ['freq' => 'daily'];
+    $this->postJson(DCAL_API.'/events', dcalPayload(['start' => '2026-11-23T09:00', 'end' => '2026-11-23T10:00', 'recurrence' => $rule]))->assertCreated();
+    $e = Event::sole();
+    $this->putJson(DCAL_API."/events/{$e->id}", dcalPayload(['start' => '2026-11-25T13:00', 'end' => '2026-11-25T14:00', 'recurrence' => $rule, 'scope' => 'this', 'original_start' => '2026-11-25T02:00:00Z']))->assertOk();
+
+    $this->putJson(DCAL_API."/events/{$e->id}", dcalPayload(['title' => 'Renamed', 'start' => '2026-11-25T13:00', 'end' => '2026-11-25T14:00', 'recurrence' => $rule, 'scope' => 'all', 'original_start' => '2026-11-25T02:00:00Z']))->assertOk();
+
+    $first = dcalWeek()[0];
+    expect($first['start'])->toBe('2026-11-23T02:00:00Z')->and($first['title'])->toBe('Renamed');
+});
+
+test('review: editing following after a split shows the right end date and no duplicate', function () {
+    $rule = ['freq' => 'daily'];
+    $this->postJson(DCAL_API.'/events', dcalPayload(['start' => '2026-11-23T09:00', 'end' => '2026-11-23T10:00', 'recurrence' => $rule]))->assertCreated();
+    $e = Event::sole();
+    $this->putJson(DCAL_API."/events/{$e->id}", dcalPayload(['title' => 'Later', 'start' => '2026-11-25T09:00', 'end' => '2026-11-25T10:00', 'recurrence' => $rule, 'scope' => 'following', 'original_start' => '2026-11-25T02:00:00Z']))->assertOk();
+
+    $head = collect(dcalWeek())->firstWhere('title', 'Standup');
+    expect($head['recurrence']['until'])->toBe('2026-11-24');
+
+    // saving the head unchanged (as the dialog would) must not bring back 25 Nov
+    $this->putJson(DCAL_API."/events/{$e->id}", dcalPayload(['start' => '2026-11-23T09:00', 'end' => '2026-11-23T10:00', 'recurrence' => $head['recurrence'], 'scope' => 'all', 'original_start' => '2026-11-23T02:00:00Z']))->assertOk();
+    $on25 = collect(dcalWeek())->filter(fn ($o) => str_starts_with($o['start'], '2026-11-25'));
+    expect($on25->pluck('title')->all())->toBe(['Later']);
+});
+
+test('review: a numbered weekday with a weekly rule is a 422, not a 500', function () {
+    $this->postJson(DCAL_API.'/events', dcalPayload(['recurrence' => ['freq' => 'weekly', 'byday' => ['1MO']]]))
+        ->assertUnprocessable()->assertJsonValidationErrors('recurrence');
+});
+
+test('review: one broken stored rule does not break the list', function () {
+    $this->postJson(DCAL_API.'/events', dcalPayload())->assertCreated();
+    $this->postJson(DCAL_API.'/events', dcalPayload(['title' => 'Bad', 'recurrence' => ['freq' => 'daily']]))->assertCreated();
+    Event::where('title', 'Bad')->update(['rrule' => 'FREQ=WEEKLY;BYDAY=1MO']);
+
+    expect(array_column(dcalWeek(), 'title'))->toBe(['Standup']);
+});
+
+test('review: editing following keeps the total COUNT across both parts', function () {
+    $rule = ['freq' => 'daily', 'count' => 5];
+    $this->postJson(DCAL_API.'/events', dcalPayload(['start' => '2026-11-23T09:00', 'end' => '2026-11-23T10:00', 'recurrence' => $rule]))->assertCreated();
+    $e = Event::sole();
+
+    $this->putJson(DCAL_API."/events/{$e->id}", dcalPayload(['title' => 'Later', 'start' => '2026-11-25T09:00', 'end' => '2026-11-25T10:00', 'recurrence' => $rule, 'scope' => 'following', 'original_start' => '2026-11-25T02:00:00Z']))->assertOk();
+
+    expect(dcalWeek('2026-11-20T00:00:00Z', '2026-12-10T00:00:00Z'))->toHaveCount(5);
+});
+
+test('review: moving all events from Monday to Tuesday keeps a weekly pattern on Tuesdays', function () {
+    $rule = ['freq' => 'weekly', 'byday' => ['MO']];
+    $this->postJson(DCAL_API.'/events', dcalPayload(['start' => '2026-11-23T09:00', 'end' => '2026-11-23T10:00', 'recurrence' => $rule]))->assertCreated();
+    $e = Event::sole();
+
+    $this->putJson(DCAL_API."/events/{$e->id}", dcalPayload(['start' => '2026-11-24T09:00', 'end' => '2026-11-24T10:00', 'recurrence' => $rule, 'scope' => 'all', 'original_start' => '2026-11-23T02:00:00Z']))->assertOk();
+
+    expect(array_column(dcalWeek('2026-11-22T17:00:00Z', '2026-12-06T17:00:00Z'), 'start'))->toBe(['2026-11-24T02:00:00Z', '2026-12-01T02:00:00Z'])
+        ->and($e->fresh()->rrule)->toBe('FREQ=WEEKLY;BYDAY=TU');
+});
+
+test('review: switching one occurrence between all-day and timed is refused', function () {
+    $this->postJson(DCAL_API.'/events', dcalPayload(['start' => '2026-11-23T09:00', 'end' => '2026-11-23T10:00', 'recurrence' => ['freq' => 'daily']]))->assertCreated();
+
+    $this->putJson(DCAL_API.'/events/'.Event::sole()->id, ['title' => 'X', 'all_day' => true, 'tzid' => 'Asia/Jakarta', 'start_date' => '2026-11-24', 'end_date' => '2026-11-24', 'scope' => 'this', 'original_start' => '2026-11-24T02:00:00Z'])
+        ->assertUnprocessable()->assertJsonValidationErrors('all_day');
+});
+
+test('review: an occurrence key that is not part of the series is refused', function () {
+    $this->postJson(DCAL_API.'/events', dcalPayload(['start' => '2026-11-23T09:00', 'end' => '2026-11-23T10:00', 'recurrence' => ['freq' => 'daily']]))->assertCreated();
+
+    $this->deleteJson(DCAL_API.'/events/'.Event::sole()->id, ['scope' => 'this', 'original_start' => '2026-11-24T05:00:00Z'])
+        ->assertUnprocessable()->assertJsonValidationErrors('original_start');
+});
+
+test('review: a timed reminder after the start is refused', function () {
+    $this->postJson(DCAL_API.'/events', dcalPayload(['reminders' => [-30]]))->assertUnprocessable()->assertJsonValidationErrors('reminders');
+});

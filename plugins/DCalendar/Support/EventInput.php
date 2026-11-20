@@ -5,6 +5,7 @@ namespace App\Plugins\DCalendar\Support;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 
 /** Validates an event payload from the dialog and turns it into model attributes (UTC instants, exclusive end dates). */
 class EventInput
@@ -36,7 +37,7 @@ class EventInput
             'recurrence.count' => ['nullable', 'integer', 'between:1,1000', 'prohibits:recurrence.until'],
             'recurrence.until' => ['nullable', 'date_format:Y-m-d'],
             'reminders' => ['sometimes', 'array', 'max:5'],
-            'reminders.*' => ['integer', 'between:-1440,40320'],
+            'reminders.*' => ['integer', 'between:'.ReminderScheduler::MIN_ALL_DAY_OFFSET.','.ReminderScheduler::MAX_OFFSET_MINUTES],
         ];
     }
 
@@ -84,13 +85,21 @@ class EventInput
             $attributes['project_creator'] = $data['project_ref']['creator'];
         }
 
-        $attributes['rrule'] = empty($data['recurrence'])
-            ? null
-            : Recurrence::toRrule($data['recurrence'], $allDay, $data['tzid']);
+        try {
+            $attributes['rrule'] = empty($data['recurrence'])
+                ? null
+                : Recurrence::toRrule($data['recurrence'], $allDay, $data['tzid']);
+        } catch (InvalidArgumentException) {
+            throw ValidationException::withMessages(['recurrence' => __('dcalendar::errors.invalid_recurrence')]);
+        }
 
         $reminders = array_key_exists('reminders', $data)
             ? array_values(array_unique(array_map('intval', $data['reminders'])))
             : null;
+        // a negative offset (after midnight) only makes sense for all-day events
+        if (! $allDay && $reminders !== null && min([0, ...$reminders]) < 0) {
+            throw ValidationException::withMessages(['reminders' => __('dcalendar::errors.reminder_after_start')]);
+        }
 
         return ['attributes' => $attributes, 'reminders' => $reminders];
     }

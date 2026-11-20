@@ -18,8 +18,12 @@
 
     let prefs = null;
     let projects = [];
+    const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+    const validDate = (d) => typeof d === 'string' && DATE_RE.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`));
+
     let view = ['day', 'week', 'month'].includes(ctx.args?.view) ? ctx.args.view : 'week';
-    let anchor = typeof ctx.args?.date === 'string' ? ctx.args.date : null;
+    let anchor = validDate(ctx.args?.date) ? ctx.args.date : null;
+    let offArgs;
     let occurrences = [];
     let loading = false;
     let loadError = '';
@@ -38,6 +42,7 @@
     $: dates = anchor && prefs ? visibleDates(view, view === 'month' ? monthAnchor ?? anchor : anchor, weekStart) : [];
     $: if (dates.length) load(dates);
     $: syncMini(anchor);
+    $: navBase = view === 'month' ? monthAnchor ?? anchor : anchor;
     $: viewOptions = ['day', 'week', 'month'].map((v) => ({ value: v, label: $t(`view.${v}`) }));
     $: weekdayNames = weekdayLabels($locale, weekStart).map((label, i) => ({ day: (weekStart + i) % 7, label }));
     $: scheduled = view !== 'month' && dates.length ? toScheduler(occurrences, dates, tz) : { events: [], allDayEvents: [] };
@@ -149,14 +154,15 @@
         };
     }
 
-    async function askScope(title) {
-        return ctx.ui.dialog({ title, component: ScopeDialog, props: { t }, width: '22rem' });
+    async function askScope(title, props = {}) {
+        return ctx.ui.dialog({ title, component: ScopeDialog, props: { t, ...props }, width: '22rem' });
     }
 
     async function saveOccurrence(occ, payload) {
         let scope = 'all';
         if (occ.recurring) {
-            scope = await askScope($t('scope.editTitle'));
+            // all-day vs timed is a series property, so "this event" is not offered for that change
+            scope = await askScope($t('scope.editTitle'), { allowThis: payload.all_day === occ.all_day });
             if (!scope) return false;
         }
         await api.update(occ.event_id, { ...payload, scope, original_start: occ.original_start });
@@ -166,7 +172,7 @@
     async function deleteOccurrence(occ) {
         let scope = 'all';
         if (occ.recurring) {
-            scope = await askScope($t('scope.deleteTitle'));
+            scope = await askScope($t('scope.deleteTitle'), { confirmLabel: $t('action.delete') });
             if (!scope) return false;
         } else if (!(await ctx.ui.confirm({ message: $t('confirm.delete', { title: occ.title }), confirmLabel: $t('action.delete') }))) {
             return false;
@@ -251,9 +257,9 @@
     }
 
     onMount(async () => {
-        ctx.window?.onArgs?.((args) => {
+        offArgs = ctx.window?.onArgs?.((args) => {
             if (['day', 'week', 'month'].includes(args?.view)) view = args.view;
-            if (typeof args?.date === 'string') navigate(args.date);
+            if (validDate(args?.date)) navigate(args.date);
         });
         try {
             [prefs, projects] = await Promise.all([api.preferences(), api.projects()]);
@@ -264,15 +270,18 @@
         navigate(anchor ?? today(prefs.timezone || browserZone()));
         timer = setInterval(() => (nowTick = Date.now()), 60000);
     });
-    onDestroy(() => clearInterval(timer));
+    onDestroy(() => {
+        clearInterval(timer);
+        offArgs?.();
+    });
 </script>
 
 <div class="dcalendar-root">
     <Toolbar>
-        <Button on:click={() => navigate(todayDate)}>{$t('toolbar.today')}</Button>
+        <Button disabled={!anchor} on:click={() => navigate(todayDate)}>{$t('toolbar.today')}</Button>
         <ButtonGroup>
-            <Button iconOnly icon="chevron-left" aria-label={$t('toolbar.prev')} on:click={() => navigate(step(view, anchor, -1))} />
-            <Button iconOnly icon="chevron-right" aria-label={$t('toolbar.next')} on:click={() => navigate(step(view, anchor, 1))} />
+            <Button iconOnly icon="chevron-left" aria-label={$t('toolbar.prev')} disabled={!anchor} on:click={() => navigate(step(view, navBase, -1))} />
+            <Button iconOnly icon="chevron-right" aria-label={$t('toolbar.next')} disabled={!anchor} on:click={() => navigate(step(view, navBase, 1))} />
         </ButtonGroup>
         <SegmentedControl value={view} options={viewOptions} on:change={(e) => setView(e.detail)} />
         <svelte:fragment slot="end">

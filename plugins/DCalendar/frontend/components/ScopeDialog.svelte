@@ -3,20 +3,23 @@
     import { Button, Radio } from '@dlabsos/ui';
 
     export let t;
+    export let allowThis = true;
+    export let confirmLabel = '';
     export let close = () => {};
 
-    let scope = 'this';
+    $: choices = allowThis ? ['this', 'following', 'all'] : ['following', 'all'];
+    let scope = allowThis ? 'this' : 'following';
 </script>
 
 <div class="dcalendar-scope">
-    {#each ['this', 'following', 'all'] as value}
+    {#each choices as value}
         <Radio bind:group={scope} {value} label={$t(`scope.${value}`)} />
     {/each}
 </div>
 
 <div class="dlabsos-modal-actions">
     <Button on:click={() => close(false)}>{$t('action.cancel')}</Button>
-    <Button type="submit" variant="primary" on:click={() => close(scope)}>{$t('action.save')}</Button>
+    <Button type="submit" variant="primary" on:click={() => close(scope)}>{confirmLabel || $t('action.save')}</Button>
 </div>
 
 <style>

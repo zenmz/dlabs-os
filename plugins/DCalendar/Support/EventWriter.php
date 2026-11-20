@@ -67,6 +67,9 @@ class EventWriter
 
     private function updateThis(Event $event, array $a, string $originalStart): Event
     {
+        if ($a['all_day'] !== $event->all_day) {
+            throw ValidationException::withMessages(['all_day' => __('dcalendar::errors.all_day_scope')]);
+        }
         $event->exceptions()->updateOrCreate(['original_start' => $originalStart], [
             'cancelled' => false,
             'title' => $a['title'],
@@ -86,33 +89,52 @@ class EventWriter
         if ($this->isFirst($event, $originalStart)) {
             return $this->updateAll($event, $a, $reminders, $originalStart);
         }
-        $this->truncateBefore($event, $originalStart);
+        $split = $this->expander->startFromKey($event, $originalStart);
+        $oldRule = $event->rrule;
+        $before = $this->expander->countBefore($event, $split);
 
+        // an unchanged COUNT means "N in total", so the tail keeps only what the head did not use
+        $oldCount = Recurrence::parse($oldRule)['COUNT'] ?? null;
+        if ($a['rrule'] !== null && $oldCount !== null && (Recurrence::parse($a['rrule'])['COUNT'] ?? null) === $oldCount) {
+            $a['rrule'] = Recurrence::withCount($a['rrule'], max(1, (int) $oldCount - $before));
+        }
+
+        $this->truncateBefore($event, $originalStart);
         $next = Event::create($a);
         $this->syncReminders($next, $reminders ?? $event->reminders->pluck('offset_minutes')->all());
 
         return $next;
     }
 
-    // The payload carries the edited occurrence's times; the series moves by the same delta so its first date stays put.
+    // The payload carries the displayed times of the edited occurrence; the series moves by the same delta, so a title-only edit moves nothing.
     private function updateAll(Event $event, array $a, ?array $reminders, ?string $originalStart): Event
     {
         $before = [$event->rrule, $event->all_day, $event->starts_at, $event->ends_at, $event->start_date, $event->end_date];
 
         if ($event->rrule && $originalStart !== null && $a['all_day'] === $event->all_day) {
-            $occurrence = $this->expander->startFromKey($event, $originalStart);
+            $shownStart = $this->expander->displayedStart($event, $originalStart);
+            $shownLength = (int) $shownStart->diffInSeconds($this->expander->displayedEnd($event, $originalStart));
+            $ruleUnchanged = $a['rrule'] === $event->rrule;
+
             if ($event->all_day) {
                 $newStart = CarbonImmutable::createFromFormat('!Y-m-d', $a['start_date'], 'UTC');
-                $days = (int) $occurrence->diffInDays($newStart, false);
-                $length = (int) $newStart->diffInDays(CarbonImmutable::createFromFormat('!Y-m-d', $a['end_date'], 'UTC'));
+                $newLength = (int) $newStart->diffInSeconds(CarbonImmutable::createFromFormat('!Y-m-d', $a['end_date'], 'UTC'));
+                $days = (int) $shownStart->diffInDays($newStart, false);
+                $length = $newLength === $shownLength ? $this->expander->lengthSeconds($event) : $newLength;
                 $start = $event->start_date->addDays($days);
                 $a['start_date'] = $start->toDateString();
-                $a['end_date'] = $start->addDays($length)->toDateString();
+                $a['end_date'] = $start->addSeconds($length)->toDateString();
             } else {
-                $delta = (int) $occurrence->diffInSeconds($a['starts_at'], false);
-                $length = (int) $a['starts_at']->diffInSeconds($a['ends_at']);
+                $delta = (int) $shownStart->diffInSeconds($a['starts_at'], false);
+                $newLength = (int) $a['starts_at']->diffInSeconds($a['ends_at']);
+                $length = $newLength === $shownLength ? $this->expander->lengthSeconds($event) : $newLength;
+                $days = (int) CarbonImmutable::parse($shownStart->setTimezone($event->tzid)->toDateString())
+                    ->diffInDays(CarbonImmutable::parse($a['starts_at']->setTimezone($event->tzid)->toDateString()), false);
                 $a['starts_at'] = $event->starts_at->addSeconds($delta);
                 $a['ends_at'] = $a['starts_at']->addSeconds($length);
+            }
+            if ($ruleUnchanged) {
+                $a['rrule'] = Recurrence::shiftDays($event->rrule, $days);
             }
         }
 
@@ -132,7 +154,7 @@ class EventWriter
     private function truncateBefore(Event $event, string $originalStart): void
     {
         $split = $this->expander->startFromKey($event, $originalStart);
-        $event->rrule = Recurrence::truncate($event->rrule, $split, $event->all_day);
+        $event->rrule = Recurrence::truncate($event->rrule, $split, $event->all_day, $event->tzid);
         $event->save();
         $event->exceptions()->where('original_start', '>=', $originalStart)->delete();
     }
@@ -147,12 +169,12 @@ class EventWriter
         if ($scope === 'all' && $originalStart === null) {
             return;
         }
-        $valid = $originalStart !== null && (
+        $wellFormed = $originalStart !== null && (
             $event->all_day
                 ? (bool) preg_match('/^\d{4}-\d{2}-\d{2}$/', $originalStart)
                 : (bool) preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', $originalStart)
         );
-        if (! $valid) {
+        if (! $wellFormed || ! $this->expander->isOccurrence($event, $originalStart)) {
             throw ValidationException::withMessages(['original_start' => __('dcalendar::errors.invalid_occurrence')]);
         }
     }

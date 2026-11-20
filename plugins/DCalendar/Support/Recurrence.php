@@ -3,7 +3,11 @@
 namespace App\Plugins\DCalendar\Support;
 
 use Carbon\CarbonImmutable;
+use DateTimeImmutable;
+use DateTimeZone;
 use InvalidArgumentException;
+use RRule\RRule;
+use Throwable;
 
 /** Converts the dialog's structured recurrence to the stored RRULE subset and back. */
 class Recurrence
@@ -11,6 +15,8 @@ class Recurrence
     public const FREQS = ['daily', 'weekly', 'monthly', 'yearly'];
 
     public const BYDAY_PATTERN = '/^(-1|[1-4])?(MO|TU|WE|TH|FR|SA|SU)$/';
+
+    public const WEEKDAYS = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 
     /** @param array{freq:string, interval?:int, byday?:string[], bymonthday?:int, count?:int, until?:string} $r */
     public static function toRrule(array $r, bool $allDay, string $tzid): string
@@ -43,7 +49,51 @@ class Recurrence
             $parts[] = 'UNTIL='.self::untilValue($r['until'], $allDay, $tzid);
         }
 
-        return implode(';', $parts);
+        $rule = implode(';', $parts);
+        self::assertValid($rule);
+
+        return $rule;
+    }
+
+    /** The RRULE library is the judge of combinations the field rules cannot see (e.g. numbered BYDAY with WEEKLY). */
+    public static function assertValid(string $rrule): void
+    {
+        try {
+            new RRule([...self::parse($rrule), 'DTSTART' => new DateTimeImmutable('2026-01-01 00:00:00', new DateTimeZone('UTC'))]);
+        } catch (Throwable $e) {
+            throw new InvalidArgumentException('rrule: '.$e->getMessage(), 0, $e);
+        }
+    }
+
+    /** Moves weekday and month-day parts by a day delta, so dragging a whole series to another day keeps its pattern. */
+    public static function shiftDays(string $rrule, int $days): string
+    {
+        if ($days === 0) {
+            return $rrule;
+        }
+        $map = self::parse($rrule);
+        if (isset($map['BYDAY'])) {
+            $map['BYDAY'] = implode(',', array_map(function ($code) use ($days) {
+                preg_match(self::BYDAY_PATTERN, $code, $m);
+                $index = array_search($m[2], self::WEEKDAYS, true);
+
+                return $m[1].self::WEEKDAYS[(($index + $days) % 7 + 7) % 7];
+            }, explode(',', $map['BYDAY'])));
+        }
+        if (isset($map['BYMONTHDAY'])) {
+            $map['BYMONTHDAY'] = (string) (((int) $map['BYMONTHDAY'] - 1 + $days) % 31 + 31) % 31 + 1;
+        }
+
+        return self::build($map);
+    }
+
+    public static function withCount(string $rrule, int $count): string
+    {
+        $map = self::parse($rrule);
+        unset($map['UNTIL']);
+        $map['COUNT'] = (string) $count;
+
+        return self::build($map);
     }
 
     public static function fromRrule(?string $rrule, bool $allDay, string $tzid): ?array
@@ -69,15 +119,20 @@ class Recurrence
         return $out;
     }
 
-    /** Ends the rule just before `$before` (UTC instant, or date for all-day); COUNT is dropped because UNTIL now bounds it. */
-    public static function truncate(string $rrule, CarbonImmutable $before, bool $allDay): string
+    // Ends at the close of the local day before the split: the dialog shows UNTIL as a local date, so an instant inside the split day would read back as that day and re-include it.
+    public static function truncate(string $rrule, CarbonImmutable $splitStart, bool $allDay, string $tzid): string
     {
         $map = self::parse($rrule);
         unset($map['COUNT'], $map['UNTIL']);
         $map['UNTIL'] = $allDay
-            ? $before->subDay()->format('Ymd')
-            : $before->utc()->subSecond()->format('Ymd\THis\Z');
+            ? $splitStart->subDay()->format('Ymd')
+            : $splitStart->setTimezone($tzid)->subDay()->endOfDay()->utc()->format('Ymd\THis\Z');
 
+        return self::build($map);
+    }
+
+    private static function build(array $map): string
+    {
         return implode(';', array_map(fn ($k, $v) => "$k=$v", array_keys($map), $map));
     }
 
