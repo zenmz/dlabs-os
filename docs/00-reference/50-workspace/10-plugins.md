@@ -14,7 +14,7 @@ Every `main.js` **must** export `mount(container, ctx)` and `unmount(container)`
 | `window` | `setStatus`/`clearStatus`, `inspector.*`, `onArgs`, `close`, `setArgs`, `setTitle` ([chrome](00-desktop-kernel.md#window-chrome-footer--inspector-ctxwindow)); plugins draw no status bar/detail panel. |
 | `args` | Plain data from the opener, `null` if none. |
 | `openWindow(opts)` | Open another plugin's window; plain-data `args` + `instanceKey` for multi-instance. |
-| `openIntent(intent)` | Open an `open_intent {slug, args}` (e.g. from a ScheduleSource item): kernel slugs (`core.tasks` opens the task dialog on `args.task`) or a plugin slug (its window with `args`); `false` when malformed (`kernel/lib/openIntent.js`). |
+| `openIntent(intent)` | Open an `open_intent {slug, args}` (e.g. from a ScheduleSource item): kernel slugs (`core.tasks` opens the task dialog on `args.task`) or an installed plugin or widget window slug (its window with `args`); `false` when malformed or not installed (`kernel/lib/openIntent.js`, `desktop/intentStore.js`). |
 | `p2p` | Shared SDK ([`70-p2p/`](70-p2p/README.md)). |
 | `license` | `{ status, require, refresh, onChange, openMarket }` ([`60-licensing/`](../60-licensing/README.md)); manifest `license.required` is gated BEFORE `mount()`. |
 | `t` / `i18n` | `scopedT(slug)`; `{ locale, availableLocales, setLocale }` ([`90-i18n.md`](90-i18n.md)). |
