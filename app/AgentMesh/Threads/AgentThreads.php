@@ -124,6 +124,34 @@ class AgentThreads
     }
 
     /**
+     * On a participant's node: asks the opener back with `thread.ask` in the thread with local id `$id`, with this
+     * node's own rising turn number. Returns `pending` with the corr_id; the answer arrives as `AgentResultReceived`.
+     * A waiting, closed, or capped thread answers `closed` locally.
+     *
+     * @param  array<string, mixed>  $args
+     */
+    public function askOpener(int $id, string $question, array $args = []): AgentResult
+    {
+        $thread = AgentThread::query()->find($id);
+        if ($thread === null || $thread->role !== 'participant' || $thread->state !== 'live') {
+            return new AgentResult('closed', (string) Str::uuid());
+        }
+        if (($reason = $this->capReason($thread)) !== null) {
+            $this->close($thread, $reason);
+
+            return new AgentResult('closed', (string) Str::uuid());
+        }
+
+        $turn = (int) DB::table('agent_thread_turns')->where('agent_thread_id', $thread->id)->where('direction', 'out')->max('turn') + 1;
+        $result = $this->client->askThreadOpener($thread->opener, $thread->projectRef(), $question, $args, $thread->thread_id, $turn);
+        if ($result->status === 'pending') {
+            $this->recordTurn($thread, $turn, $thread->opener, 'out', self::THREAD_ASK, 'pending', $question);
+        }
+
+        return $result;
+    }
+
+    /**
      * Accepts `agent.thread_open` from a peer; the opener must be in the project roster and this node a participant.
      *
      * @return 'stored'|'malformed'|'not_member'|'not_participant'|'rate'|'duplicate'
