@@ -96,5 +96,6 @@
     "sources.title": "Dari aplikasi lain",
     "sources.unavailable": "Sedang tidak tersedia",
     "sources.slow": "Masih memuat…",
-    "sources.notInstalled": "Aplikasi untuk item ini tidak terpasang."
+    "sources.notInstalled": "Aplikasi untuk item ini tidak terpasang.",
+    "sources.coreTask": "Ini tugas dari Tugas & Agenda (menu desktop); buka di sana."
 }

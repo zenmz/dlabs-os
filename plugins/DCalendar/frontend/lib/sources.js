@@ -41,14 +41,18 @@ export function toOccurrence(sourceId, item) {
 // Where a click on a source item goes: an explicit plugin in open_intent, else the package that owns the source id.
 export function openTarget(occ) {
     const intent = occ.item?.open_intent ?? {};
-    return { pluginSlug: intent.plugin ?? occ.source.split('.')[0], args: intent.args ?? intent };
+    return { pluginSlug: intent.plugin ?? intent.slug ?? occ.source.split('.')[0], args: intent.args ?? intent };
 }
+
+// Core task deadlines have no window yet (the kernel's Tasks & Agenda dialog is not routable), so callers say where to find them.
+export const CORE_TASKS = 'core.tasks';
 
 let manifests = null;
 
 // openWindow needs the target's title and size, which only its manifest knows; one fetch per page.
 export async function openSourceItem(ctx, occ) {
     const target = openTarget(occ);
+    if (target.pluginSlug === CORE_TASKS) return CORE_TASKS;
     manifests ??= fetch('/api/plugins', { headers: { Accept: 'application/json' } }).then((r) => (r.ok ? r.json() : [])).catch(() => []);
     const m = (await manifests).find((x) => x.slug === target.pluginSlug);
     if (!m) return false;

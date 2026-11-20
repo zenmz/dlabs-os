@@ -96,5 +96,6 @@
     "sources.title": "From other apps",
     "sources.unavailable": "Unavailable right now",
     "sources.slow": "Still loading…",
-    "sources.notInstalled": "The app for this item is not installed."
+    "sources.notInstalled": "The app for this item is not installed.",
+    "sources.coreTask": "This is a task from Tasks & Agenda (desktop menu); open it there."
 }

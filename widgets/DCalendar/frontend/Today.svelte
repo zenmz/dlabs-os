@@ -7,7 +7,7 @@
     import { CHANGED_EVENT, startReminderLoop } from './lib/reminderLoop.js';
     import MissedDialog from './MissedDialog.svelte';
     import StatusSwitch from '../../../plugins/DCalendar/frontend/components/StatusSwitch.svelte';
-    import { listSources, openSourceItem, sourceItems, toOccurrence } from '../../../plugins/DCalendar/frontend/lib/sources.js';
+    import { CORE_TASKS, listSources, openSourceItem, sourceItems, toOccurrence } from '../../../plugins/DCalendar/frontend/lib/sources.js';
 
     export let ctx;
 
@@ -178,7 +178,7 @@
                     <div class="dcalendar-today-list">
                         {#each allDay as occ (occ.id)}
                             {#if occ.source}
-                                <button type="button" class="dcalendar-today-source" on:click={() => openSourceItem(ctx, occ)}>
+                                <button type="button" class="dcalendar-today-source" on:click={() => openSourceItem(ctx, occ).then((res) => res === CORE_TASKS && ctx.ui.toast($t('coreTask')))}>
                                     <span class="dcalendar-today-next-title">{occ.title}</span>
                                     <Badge variant="warn">{$t('due')}</Badge>
                                 </button>

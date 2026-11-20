@@ -10,7 +10,7 @@
     import ScopeDialog from './components/ScopeDialog.svelte';
     import SettingsDialog from './components/SettingsDialog.svelte';
     import StatusSwitch from './components/StatusSwitch.svelte';
-    import { SLOW_MS, listSources, openSourceItem, sourceItems, toOccurrence } from './lib/sources.js';
+    import { CORE_TASKS, SLOW_MS, listSources, openSourceItem, sourceItems, toOccurrence } from './lib/sources.js';
 
     export let ctx;
 
@@ -113,7 +113,10 @@
 
     function openOccurrence(occ) {
         if (occ.source) {
-            openSourceItem(ctx, occ).then((ok) => ok || ctx.ui.toast({ message: $t('sources.notInstalled'), variant: 'warn' }));
+            openSourceItem(ctx, occ).then((res) => {
+                if (res === CORE_TASKS) ctx.ui.toast($t('sources.coreTask'));
+                else if (!res) ctx.ui.toast({ message: $t('sources.notInstalled'), variant: 'warn' });
+            });
             return;
         }
         openDialog(formFromOccurrence(occ), occ);

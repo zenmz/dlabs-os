@@ -26,5 +26,6 @@
     "source.manualUntil": "Set by you until {time}",
     "source.calendar": "From your calendar",
     "source.calendarUntil": "From your calendar until {time}",
-    "due": "Due"
+    "due": "Due",
+    "coreTask": "This is a task from Tasks & Agenda (desktop menu); open it there."
 }

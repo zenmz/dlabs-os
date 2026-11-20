@@ -26,5 +26,6 @@
     "source.manualUntil": "Diatur Anda sampai {time}",
     "source.calendar": "Dari kalender",
     "source.calendarUntil": "Dari kalender sampai {time}",
-    "due": "Tenggat"
+    "due": "Tenggat",
+    "coreTask": "Ini tugas dari Tugas & Agenda (menu desktop); buka di sana."
 }

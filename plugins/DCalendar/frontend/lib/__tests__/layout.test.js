@@ -81,3 +81,9 @@ test('source items become read-only occurrences that open their package', async 
     const span = toOccurrence('dcode.schedule', { ref: 's:2', title: 'Sprint', all_day: true, starts_at: '2026-11-23', ends_at: '2026-11-27', open_intent: {} });
     assert.deepEqual([span.start_date, span.end_date], ['2026-11-23', '2026-11-28']);
 });
+
+test('core task deadlines map to the core.tasks target, not a plugin', async () => {
+    const { openTarget, toOccurrence, CORE_TASKS } = await import('../sources.js');
+    const task = toOccurrence('core.tasks', { ref: 'workspace-task:7', title: 'Pay rent', all_day: true, due_date: '2026-11-24', status: 'todo', open_intent: { slug: 'core.tasks', args: { task: 7 } } });
+    assert.deepEqual(openTarget(task), { pluginSlug: CORE_TASKS, args: { task: 7 } });
+});
