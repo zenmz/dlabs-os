@@ -10,6 +10,8 @@
     import ScopeDialog from './components/ScopeDialog.svelte';
     import SettingsDialog from './components/SettingsDialog.svelte';
     import StatusSwitch from './components/StatusSwitch.svelte';
+    import ProposalDialog from './components/ProposalDialog.svelte';
+    import { swallow } from '@dlabsos/kernel/lib/log.js';
     import { CORE_TASKS, SLOW_MS, listSources, openSourceItem, sourceItems, toOccurrence } from './lib/sources.js';
 
     export let ctx;
@@ -31,6 +33,9 @@
     let sourceOccs = {};
     let sourceState = {};
     let sourceSeq = 0;
+    let proposals = [];
+    const PROPOSAL_POLL_MS = 60000;
+    let proposalTimer;
     let loading = false;
     let loadError = '';
     let loadSeq = 0;
@@ -120,6 +125,43 @@
             return;
         }
         openDialog(formFromOccurrence(occ), occ);
+    }
+
+    async function loadProposals() {
+        try {
+            proposals = await api.proposals();
+        } catch (e) {
+            proposals = [];
+            swallow('dcalendar', 'could not load meeting proposals')(e);
+        }
+    }
+
+    function openProposal(p) {
+        const timeFmt = new Intl.DateTimeFormat($locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: tz });
+        ctx.ui.dialog({
+            title: p.title,
+            component: ProposalDialog,
+            props: {
+                t, proposal: p, timeFmt,
+                // the list refreshes even on failure: an expired proposal must leave the sidebar too
+                onAccept: async (index, share) => {
+                    try {
+                        await api.acceptProposal(p.id, index, share);
+                        ctx.ui.toast($t('proposals.accepted'));
+                        reload();
+                    } finally {
+                        loadProposals();
+                    }
+                },
+                onDecline: async () => {
+                    try {
+                        await api.declineProposal(p.id);
+                    } finally {
+                        loadProposals();
+                    }
+                },
+            },
+        });
     }
 
     async function load(range) {
@@ -327,13 +369,16 @@
         }
         // the server needs the zone for working hours in free/busy answers; it cannot see the browser itself
         if (!prefs.timezone && prefs.detected_timezone !== browserZone()) {
-            api.savePreferences({ detected_timezone: browserZone() }).then((p) => (prefs = p)).catch(() => {});
+            api.savePreferences({ detected_timezone: browserZone() }).then((p) => (prefs = p)).catch(swallow('dcalendar', 'could not record the browser time zone'));
         }
         navigate(anchor ?? today(prefs.timezone || browserZone()));
         timer = setInterval(() => (nowTick = Date.now()), 60000);
+        loadProposals();
+        proposalTimer = setInterval(loadProposals, PROPOSAL_POLL_MS);
     });
     onDestroy(() => {
         clearInterval(timer);
+        clearInterval(proposalTimer);
         offArgs?.();
     });
 </script>
@@ -358,6 +403,12 @@
         <Sidebar key="dcalendar">
             {#if miniYear !== undefined}
                 <Calendar bind:year={miniYear} bind:month={miniMonth} today={todayDate} {weekStart} maxEvents={0} on:selectDay={(e) => navigate(e.detail)} />
+            {/if}
+            {#if proposals.length}
+                <SectionTitle text={$t('proposals.title')} />
+                {#each proposals as p (p.id)}
+                    <Button wrap on:click={() => openProposal(p)}>{p.title}</Button>
+                {/each}
             {/if}
             {#if sources.length}
                 <SectionTitle text={$t('sources.title')} />

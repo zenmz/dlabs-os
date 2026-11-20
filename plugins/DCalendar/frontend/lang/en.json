@@ -97,5 +97,12 @@
     "sources.unavailable": "Unavailable right now",
     "sources.slow": "Still loading…",
     "sources.notInstalled": "The app for this item is not installed.",
-    "sources.coreTask": "This is a task from Tasks & Agenda (desktop menu); open it there."
+    "sources.coreTask": "This is a task from Tasks & Agenda (desktop menu); open it there.",
+    "proposals.title": "Meeting proposals",
+    "proposals.from": "A project member proposes {minutes} minutes. Pick a slot or decline; they only learn the slot you choose.",
+    "proposals.conflict": "Clashes",
+    "proposals.share": "Show the title to project members",
+    "proposals.accept": "Accept slot",
+    "proposals.decline": "Decline",
+    "proposals.accepted": "Meeting added"
 }
