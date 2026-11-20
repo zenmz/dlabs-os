@@ -35,7 +35,7 @@ export const taskCrdtBridge = {
         try {
             await docHandle.join();
         } catch {
-            // p2pd mungkin sedang offline/tidak siap, degrade graceful
+            // p2pd may be offline or not ready; degrade gracefully
         }
 
         unsubscribe = docHandle.subscribe((change) => {
@@ -57,7 +57,7 @@ export const taskCrdtBridge = {
                     ? JSON.parse(change.value)
                     : change.value;
 
-                // Anti-echo: abaikan perubahan yang dipancarkan oleh node ini sendiri
+                // Anti-echo: ignore changes emitted by this node itself
                 if (data.updated_by && data.updated_by === localNodeId) {
                     return;
                 }
@@ -66,7 +66,7 @@ export const taskCrdtBridge = {
                     onRemoteChange(data);
                 }
             } catch {
-                // Abaikan parsing error payload asing
+                // Ignore parse errors from foreign payloads
             }
         });
 
@@ -93,7 +93,7 @@ export const taskCrdtBridge = {
         try {
             await docHandle.put(`task:${uuid}`, JSON.stringify(payload));
         } catch {
-            // Non-fatal jika daemon p2pd offline
+            // Non-fatal if the p2pd daemon is offline
         }
     },
 

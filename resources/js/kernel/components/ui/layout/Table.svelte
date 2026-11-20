@@ -1,11 +1,11 @@
 <!--
-  Table — grid data sederhana. Membungkus atom .dlabsos-table* (app.css).
-  `columns` = array { key, label, align?, width?, title?, cellClass?(row) }. `rows` = array
-  objek. Slot `cell` (let:row let:column) untuk render sel kustom; default = row[column.key].
-  `rowKey` (string | fn) = key {#each}; `rowClass(row, i)` = kelas <tr> (is-selected / is-active /
-  is-muted bergaya di baseline). `interactiveRows` = tr fokus + Enter/Space. Event `rowclick` /
-  `rowdblclick` {row, index, event}. Slot `empty` (baris colspan) & `row` (ganti seluruh <tr>).
-  `sticky` + `maxHeight` = wrapper scroll dengan header lengket. @dlabsos/ui.
+  Table — simple data grid wrapping .dlabsos-table* (app.css).
+    `columns` = array { key, label, align?, width?, title?, cellClass?(row) }; `rows` = array of objects.
+    Slot `cell` (let:row let:column) for custom cells; default = row[column.key].
+    `rowKey` (string | fn) = {#each} key; `rowClass(row, i)` = <tr> class (is-selected / is-active / is-muted).
+    `interactiveRows` = focusable tr + Enter/Space. Events `rowclick` / `rowdblclick` {row, index, event}.
+    Slots `empty` (colspan row) & `row` (replaces the whole <tr>).
+    `sticky` + `maxHeight` = scroll wrapper with sticky header. @dlabsos/ui.
 -->
 <script>
     import { createEventDispatcher } from 'svelte';
@@ -116,7 +116,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* Bingkai pindah ke wrapper: border-top tabel yang di-scroll ikut keluar layar. */
+        /* Border moves to the wrapper: a scrolled table's border-top would scroll out of view. */
         .dlabsos-table-wrap {
             overflow: auto;
             border: 1px solid var(--dlabsos-panel-border);

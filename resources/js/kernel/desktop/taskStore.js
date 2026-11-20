@@ -34,7 +34,7 @@ export const taskState = {
                 loading: false,
             }));
 
-            // Inisialisasi jembatan CRDT setelah data awal termuat
+            // Initialise the CRDT bridge after the initial data loads
             this.initCrdt();
         } catch (e) {
             store.update((s) => ({ ...s, loading: false, error: e.message }));
@@ -85,7 +85,7 @@ export const taskState = {
             };
         });
 
-        // Rekonsiliasi background ke SQLite lokal
+        // Background reconciliation to local SQLite
         try {
             await fetch('/api/tasks/sync-remote', {
                 method: 'POST',
@@ -96,7 +96,7 @@ export const taskState = {
                 body: JSON.stringify(remoteTask),
             });
         } catch {
-            // Rekonsiliasi disk gagal non-fatal
+            // Disk reconciliation failure is non-fatal
         }
     },
 
@@ -140,7 +140,7 @@ export const taskState = {
                 },
             }));
 
-            // Siarkan perubahan ke Automerge doc
+            // Broadcast the change to the Automerge doc
             taskCrdtBridge.broadcastTask(newTask);
 
             return newTask;
@@ -175,7 +175,7 @@ export const taskState = {
                 };
             });
 
-            // Siarkan ke CRDT
+            // Broadcast to CRDT
             taskCrdtBridge.broadcastTask(updated);
         } catch (e) {
             store.update((s) => ({ ...s, error: e.message }));
@@ -211,7 +211,7 @@ export const taskState = {
                 };
             });
 
-            // Siarkan pergerakan kolom ke CRDT
+            // Broadcast the column move to CRDT
             taskCrdtBridge.broadcastTask(updated);
         } catch (e) {
             store.update((s) => ({ ...s, error: e.message }));
@@ -246,7 +246,7 @@ export const taskState = {
                 };
             });
 
-            // Siarkan penghapusan ke CRDT
+            // Broadcast the deletion to CRDT
             if (targetUuid) {
                 taskCrdtBridge.broadcastDelete(targetUuid);
             }

@@ -21,14 +21,8 @@
     }
 
     /**
-     * Tombol footer mana yang jadi tombol default form (yang di-klik browser
-     * saat user menekan Enter di sebuah input).
-     *
-     * Default diturunkan dari `variant` supaya 71 call site `ctx.ui.dialog` yang
-     * sudah ada langsung kebagian Enter tanpa disentuh satu per satu — aksi
-     * utama di repo ini selalu `primary` (simpan/kirim) atau `danger` (hapus).
-     * Bisa ditimpa eksplisit lewat `action.submit`. Kalau ada lebih dari satu,
-     * yang PERTAMA di urutan DOM yang menang — persis aturan HTML.
+     * Which footer button is the form's default (clicked by the browser on Enter in an input).
+     * Derived from `variant` so existing `ctx.ui.dialog` call sites get Enter unchanged; override via `action.submit`. The first in DOM order wins.
      */
     function actionType(action) {
         if (action.submit != null) return action.submit ? 'submit' : 'button';
@@ -59,8 +53,7 @@
             {/if}
             <div class="dlabsos-modal-actions">
                 <Button on:click={() => settle(entry, false)}>{$t('dialog.cancel')}</Button>
-                <!-- type="submit" → Enter di kolom kata konfirmasi langsung
-                     mengonfirmasi, dan tetap terblokir selagi tombolnya disabled. -->
+                <!-- type="submit": Enter in the confirmation-word field confirms, and stays blocked while disabled. -->
                 <Button
                     variant="danger"
                     type="submit"
@@ -126,8 +119,5 @@
         color: var(--dlabsos-text-muted);
     }
 
-    /* .dlabsos-btn* / .dlabsos-input / .dlabsos-modal-actions global (app.css) —
-       dipakai juga oleh komponen field milik plugin yang dirender lewat
-       <svelte:component> di atas untuk footer/tombolnya sendiri. Overlay/panel
-       shell kini di komponen Modal (@dlabsos/ui). */
+    /* .dlabsos-btn* / .dlabsos-input / .dlabsos-modal-actions are global (app.css); plugin field components rendered via <svelte:component> use them for their own footer/buttons. */
 </style>

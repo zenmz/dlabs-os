@@ -1,16 +1,10 @@
-// PiP (picture-in-picture) mengambang milik core — plugin TIDAK membangun overlay/drag/
-// posisi sendiri, cukup `ctx.ui.pip.show(component, props)`/`ctx.ui.pip.hide()`
-// (di-wire di Window.svelte lewat pipFor()). PipHost.svelte (dirender sekali oleh
-// Desktop.svelte) yang benar-benar merender chrome (posisi, drag, tombol sembunyikan)
-// dan memiliki tiap entri. Beda dari dialogStore.js: PiP PERSISTEN & imperatif (plugin
-// yang kontrol kapan tampil/hilang, mis. selama call video aktif & window blur), bukan
-// one-shot berbasis Promise seperti dialog/confirm.
+// Core-owned floating PiP: plugins call `ctx.ui.pip.show(component, props)`/`hide()`, wired in Window.svelte via pipFor(); PipHost.svelte renders the chrome.
+// Unlike dialogStore.js, PiP is persistent and imperative (the plugin controls when it shows).
 import { writable } from 'svelte/store';
 
 export const pips = writable([]); // [{ windowId, component, props }]
 
-/** Dibuat oleh Window.svelte per plugin window (`pipFor(win.id)`), diekspos ke plugin
- *  lewat `ctx.ui.pip`. Satu window cuma boleh punya SATU pip aktif (show menggantikan). */
+/** Created by Window.svelte per plugin window and exposed as `ctx.ui.pip`; one active pip per window (show replaces). */
 export function pipFor(windowId) {
     return {
         show(component, props = {}) {
@@ -22,7 +16,7 @@ export function pipFor(windowId) {
     };
 }
 
-/** Dipanggil Window.svelte di onDestroy — window ditutup → PiP miliknya ikut hilang. */
+/** Called by Window.svelte on destroy so the window's PiP goes with it. */
 export function clearPipForWindow(windowId) {
     pips.update((list) => list.filter((p) => p.windowId !== windowId));
 }

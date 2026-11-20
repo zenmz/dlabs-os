@@ -1,10 +1,8 @@
 import { writable } from 'svelte/store';
 import { swallow, warn } from '../lib/log.js';
 
-// Kunci layar (PIN) — kunci layar UX ala macOS, bukan auth (lihat LockService.php).
-// State awal dibaca dari window.__DLABS_BOOT__ (di-inline DesktopController) supaya
-// gerbang render Desktop.svelte tahu kondisi lock SEBELUM fetch apa pun — hindari
-// flash desktop di belakang lock.
+// Screen lock (PIN) — a macOS-style UX lock, not auth (see LockService.php). Initial state comes from
+// window.__DLABS_BOOT__ so Desktop.svelte's render gate knows the lock state before any fetch (no desktop flash).
 
 const boot = (typeof window !== 'undefined' && window.__DLABS_BOOT__) || {};
 
@@ -13,8 +11,7 @@ export const idleMinutes = writable(Number(boot.idleMinutes) || 0);
 export const pinLength = writable(Number(boot.pinLength) || 6);
 export const displayName = writable(boot.displayName || '');
 
-// Mulai TERKUNCI pada tiap fresh page-load bila PIN aktif (analogi macOS
-// reboot → login). Unlock hanya lewat verifikasi PIN yang benar.
+// Starts LOCKED on every fresh page load when a PIN is active; unlock only via a correct PIN.
 export const locked = writable(!!boot.lockEnabled);
 
 export function lock() {
@@ -25,26 +22,20 @@ export function unlock() {
     locked.set(false);
 }
 
-// Fire-and-forget: tiap kali `locked` berubah (manual lock/unlock ATAU idle
-// auto-lock di bawah), lapor ke server — satu-satunya sinyal "user di depan
-// desktop" yang dipakai proxy AI HUMAN→AI (lihat P2pService::isAway()).
+// Fire-and-forget: report every `locked` change to the server — the only "user at the desktop" signal for the HUMAN→AI proxy (see P2pService::isAway()).
 if (typeof window !== 'undefined') {
     locked.subscribe((v) => {
         fetch('/api/lock/presence', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             body: JSON.stringify({ state: v ? 'locked' : 'unlocked' }),
-        }).catch(swallow('lockStore', 'gagal mengirim sinyal presence lock'));
+        }).catch(swallow('lockStore', 'failed to send lock presence signal'));
     });
 }
 
-// Verifikasi PIN ke backend (endpoint di-throttle 5/menit). Mengembalikan
-// { ok, throttled, offline } — throttled true kalau kena 429 (terlalu banyak
-// percobaan). `offline` true kalau jawaban server sama sekali tak bisa dipercaya
-// (network error, HTTP non-2xx selain 429, atau body bukan JSON) — BEDA dari
-// `ok:false` biasa (server memang menjawab PIN-nya salah). Tanpa pembeda ini,
-// server yang sedang reload/down bikin PIN yang BENAR terlihat "salah" di
-// LockScreen — persis titik paling sensitif untuk pesan yang menyesatkan.
+// Verify the PIN against the backend (endpoint throttled 5/min). Returns { ok, throttled, offline }:
+// throttled = HTTP 429; offline = the server's answer cannot be trusted (network error, non-2xx other than 429,
+// non-JSON body), distinct from a plain `ok:false` (wrong PIN) so a reloading server never shows a CORRECT PIN as wrong.
 export async function verifyPin(pin) {
     let res;
     try {
@@ -54,14 +45,14 @@ export async function verifyPin(pin) {
             body: JSON.stringify({ pin }),
         });
     } catch (e) {
-        warn('lockStore', 'gagal menghubungi server saat verifikasi PIN', e);
+        warn('lockStore', 'failed to reach the server during PIN verification', e);
         return { ok: false, throttled: false, offline: true };
     }
 
     if (res.status === 429) return { ok: false, throttled: true, offline: false };
 
     if (!res.ok) {
-        warn('lockStore', `verifikasi PIN gagal — server balas ${res.status}`);
+        warn('lockStore', `PIN verification failed — server replied ${res.status}`);
         return { ok: false, throttled: false, offline: true };
     }
 
@@ -74,9 +65,8 @@ export async function verifyPin(pin) {
     return { ok: !!data.ok, throttled: false, offline: false };
 }
 
-// --- Idle auto-lock ---------------------------------------------------------
-// Setelah `idleMinutes` menit tanpa aktivitas, layar terkunci sendiri (skip
-// bila 0/mati atau PIN belum aktif). Timer tidak di-arm saat sudah terkunci.
+// --- Idle auto-lock ---
+// Locks after `idleMinutes` without activity (skipped when 0/off or no PIN); the timer is not armed while locked.
 if (typeof window !== 'undefined') {
     let enabled = !!boot.lockEnabled;
     let idleMs = (Number(boot.idleMinutes) || 0) * 60000;

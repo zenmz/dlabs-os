@@ -1,13 +1,4 @@
-<!--
-  DataGrid — Table tingkat lanjut: header sortable + sticky + kolom resizable.
-  Membungkus atom .dlabsos-datagrid*. columns = { key, label, sortable?, align?,
-  width?, title?, cellClass?(row), sortValue?(row), compare?(a, b) }. rows = objek.
-  Slot `cell` (let:row let:column) untuk render kustom; slot `empty` (baris colspan) &
-  `row` (let:row let:index, ganti seluruh <tr>). Sort internal (klik/Enter di header →
-  asc/desc/none), bisa di-bind lewat `sortKey`/`sortDir` ('asc'|'desc'|null) + event `sortchange`;
-  `nullsLast` menaruh kosong di bawah, `tieBreak(a, b)` memutus nilai sama. Props baris & event
-  rowclick/rowdblclick sama dengan Table. Untuk data besar pakai DataGridVirtual. @dlabsos/ui.
--->
+<!-- Advanced Table: sortable sticky headers and resizable columns, with cell/empty/row slots and bindable sortKey/sortDir. Use DataGridVirtual for large data. -->
 <script>
     import { createEventDispatcher } from 'svelte';
     import { trackedClass } from '../../../lib/trackedClass.svelte.js';
@@ -41,7 +32,7 @@
         dispatch('sortchange', { key: sortKey, dir: sortDir });
     }
 
-    // sortKey/sortDir lewat argumen: panggilan fungsi di template legacy tidak melacak variabel yang dibaca di dalamnya.
+    // sortKey/sortDir are passed as arguments: legacy-template function calls do not track variables read inside.
     function ariaSort(col, key, dir) {
         if (!col.sortable) return null;
         if (key !== col.key || !dir) return 'none';
@@ -153,8 +144,7 @@
 <style>
     @layer dlabsos.components {
         /* DataGrid — Table + header sortable/sticky + kolom resizable. */
-        /* Bingkai luar: tabel jadi satu blok utuh, bukan garis-garis menggantung.
-           Radius + overflow:auto sekaligus meng-clip sudut header/baris terakhir. */
+        /* Outer frame with radius + overflow:auto, which also clips the header/last-row corners. */
         .dlabsos-datagrid-wrap {
             overflow: auto;
             max-height: 100%;
@@ -164,10 +154,7 @@
         .dlabsos-datagrid {
             width: 100%;
             border-collapse: collapse;
-            /* Netralkan bingkai baseline :where(table) — tanpa ini ada border
-               kedua persis di dalam border wrapper. Layer dlabsos.components
-               menang atas dlabsos-base, tapi HANYA untuk properti yang ditulis
-               di sini. Pola sama dgn DataGridVirtual yg menetralkan anaknya. */
+            /* Neutralize the baseline :where(table) frame to avoid a double border; dlabsos.components beats dlabsos-base only for properties set here. */
             border: none;
             border-radius: 0;
             font-size: var(--dlabsos-fs-sm);
@@ -198,16 +185,11 @@
         .dlabsos-datagrid-sort { display: inline-flex; vertical-align: middle; margin-left: 0.2rem; opacity: 0.7; }
         .dlabsos-datagrid td {
             padding: var(--dlabsos-space-2) var(--dlabsos-space-3);
-            /* --dlabsos-divider-solid: DataGrid duduk di atas panel SOLID, bukan
-               glass — --dlabsos-divider (putih-transparan) jadi tak kelihatan
-               di light theme. Sama alasan dgn baseline <table> di app.css. */
+            /* --dlabsos-divider-solid: the grid sits on a SOLID panel, where the transparent divider is invisible in light theme. */
             border-bottom: 1px solid var(--dlabsos-divider-solid);
         }
         .dlabsos-datagrid tbody tr:hover { background: var(--dlabsos-surface-hover); }
-        /* Baris terakhir tanpa garis: kalau tidak, garis sel dempet 0px dgn
-           border bawah wrapper → terlihat sebagai garis tebal/dobel. Baseline
-           :where(tr:last-child td) tak menolong: kalah layer dari rule td
-           di atas (dlabsos-base < dlabsos.components). */
+        /* No line on the last row, or its cell border doubles with the wrapper border; the baseline rule loses on layer order. */
         .dlabsos-datagrid tbody tr:last-child td { border-bottom: none; }
         .dlabsos-datagrid-resizer {
             position: absolute;

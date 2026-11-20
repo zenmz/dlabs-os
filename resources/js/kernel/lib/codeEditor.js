@@ -1,4 +1,4 @@
-// Bagian murni CodeEditor: pemetaan diagnostics, tokenizer stream mermaid/dbml, dan sumber completions; tanpa DOM agar bisa diuji di node --test.
+// Pure CodeEditor parts: diagnostics mapping, mermaid/dbml stream tokenizers and completion sources; no DOM so node --test can cover it.
 import { findClusterBreak } from '@codemirror/state';
 import { insertCompletionText, pickedCompletion } from '@codemirror/autocomplete';
 
@@ -8,23 +8,23 @@ const toInt = (n) => (Number.isFinite(Number(n)) && n !== null && n !== '' ? Mat
 
 const clamp = (n, lo, hi) => Math.min(Math.max(n, lo), hi);
 
-/** CodeMirror memecah baris pada \r\n, \r, dan \n lalu menyimpannya sebagai \n; pembanding nilai luar wajib dinormalkan sama agar CRLF tak terbaca sebagai perubahan. */
+/** CodeMirror splits lines on \r\n, \r and \n and stores \n; external values must be normalised the same way so CRLF is not read as a change. */
 export const normalizeEol = (text) => String(text ?? '').replace(/\r\n?/g, '\n');
 
 const isHigh = (code) => code >= 0xd800 && code <= 0xdbff;
 const isLow = (code) => code >= 0xdc00 && code <= 0xdfff;
 
-// Kolom dihitung dalam unit UTF-16, jadi bisa jatuh di antara pasangan surrogate; offset digeser agar tak membelah karakter.
+// Columns count UTF-16 units and can land between surrogate pairs; the offset is shifted so a character is not split.
 function snap(text, off, forward) {
     if (off <= 0 || off >= text.length || !isLow(text.charCodeAt(off)) || !isHigh(text.charCodeAt(off - 1))) return off;
     return forward ? off + 1 : off - 1;
 }
 
 /**
- * Baris/kolom 1-based → offset dokumen; di luar dokumen dijepit ke tepi terdekat.
+ * 1-based line/column → document offset; out-of-range values clamp to the nearest edge.
  *
- * @param {{lines: number, line: (n: number) => {from: number, to: number, text?: string}}} doc `Text` CodeMirror atau yang setara
- * @returns {number|null} null bila `line` bukan angka
+ * @param {{lines: number, line: (n: number) => {from: number, to: number, text?: string}}} doc CodeMirror `Text` or equivalent
+ * @returns {number|null} null when `line` is not a number
  */
 export function positionOf(doc, line, column) {
     const n = toInt(line);
@@ -43,9 +43,9 @@ function endOf(doc, line, column) {
 }
 
 /**
- * Item `{line, column?, endLine?, endColumn?, severity, message}` → diagnostic CodeMirror `{from, to, severity, message}` terurut.
- * Kolom 1-based dalam unit UTF-16, `endColumn` eksklusif. Tanpa kolom: seluruh baris. Hanya kolom awal: satu karakter (grapheme utuh).
- * Item tanpa `line` dibuang karena tak punya tempat di editor.
+ * Items `{line, column?, endLine?, endColumn?, severity, message}` → sorted CodeMirror diagnostics `{from, to, severity, message}`.
+ * Columns are 1-based UTF-16 units, `endColumn` exclusive. No column: whole line. Start column only: one full grapheme.
+ * Items without `line` are dropped (no place in the editor).
  */
 export function mapDiagnostics(doc, items) {
     if (!Array.isArray(items)) return [];
@@ -67,7 +67,7 @@ export function mapDiagnostics(doc, items) {
         if (item.source) mapped.source = String(item.source);
         out.push({ mapped, index });
     });
-    // Urut stabil per posisi; urutan asal jadi penentu terakhir agar galat bertumpuk tak bertukar tempat tiap render.
+    // Stable sort by position; original order is the final tiebreak so stacked errors do not swap places each render.
     out.sort((a, b) => a.mapped.from - b.mapped.from || a.mapped.to - b.mapped.to || a.index - b.index);
     return out.map((o) => o.mapped);
 }
@@ -179,7 +179,7 @@ function dbmlTripleString(stream, state) {
 
 export const dbmlStreamParser = Object.freeze({
     name: 'dbml',
-    // Kedalaman disimpan sebagai angka, bukan tumpukan: state disalin per baris, jadi tumpukan yang tumbuh per `{` membuat memori kuadratik.
+    // Depth is stored as a number, not a stack: state is copied per line, so a stack growing per `{` makes memory quadratic.
     startState: () => ({ comment: false, tripleString: false, depth: 0, outer: null, pending: null, settings: 0, lineWord: 0 }),
     copyState: (s) => ({ ...s }),
     token(stream, state) {
@@ -280,12 +280,12 @@ const MAX_TEXT = 200;
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
- * Pemicu completions → RegExp yang berlabuh di akhir teks sebelum kursor; null bila tak valid.
- * RegExp selalu dibungkus `(?:…)$` agar alternasi ikut berlabuh. String = awalan literal, query = karakter non-spasi sesudahnya.
+ * Completion trigger → RegExp anchored at the end of the text before the cursor; null when invalid.
+ * The RegExp is always wrapped in `(?:…)$` so alternation is anchored too. String = literal prefix, query = following non-space characters.
  */
 export function compileTrigger(trigger) {
     if (trigger instanceof RegExp) {
-        // Flag g/y membuat exec() bergantung pada lastIndex sisa panggilan sebelumnya.
+        // The g/y flags make exec() depend on lastIndex left over from earlier calls.
         const flags = trigger.flags.replace(/[gy]/g, '');
         return new RegExp(`(?:${trigger.source})$`, flags);
     }
@@ -293,7 +293,7 @@ export function compileTrigger(trigger) {
     return null;
 }
 
-/** Cocokkan pemicu pada teks sebelum kursor → `{ from, query }` (from = indeks awal teks pemicu; query = grup pertama yang terisi, atau seluruh cocokan). */
+/** Match the trigger against the text before the cursor → `{ from, query }` (from = start index of the trigger text; query = first filled group, or the whole match). */
 export function matchTrigger(before, re) {
     if (!re) return null;
     const m = re.exec(String(before ?? ''));
@@ -307,7 +307,7 @@ const kindClass = (kind) =>
         .filter((k) => /^[A-Za-z][\w-]*$/.test(k))
         .join(' ');
 
-// Karakter kontrol dan penimpa arah bidi dibuang agar label tak bisa menyamarkan urutan teks yang tampil.
+// Control characters and bidi overrides are stripped so a label cannot disguise the displayed text order.
 const UNSAFE_TEXT = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu;
 
 export function cleanText(value) {
@@ -319,7 +319,7 @@ export function cleanText(value) {
 
 const CLOSERS = /^[)\]}>"'`]+$/;
 
-/** Panjang penutup sesudah kursor yang ikut ditelan: awalan terpanjang `after` yang hanya berisi penutup dan menjadi akhiran `insert`. */
+/** Length of the closer after the cursor to swallow: the longest prefix of `after` made only of closers that is a suffix of `insert`. */
 export function closerOverlap(insert, after) {
     for (let n = Math.min(after.length, insert.length); n > 0; n--) {
         const s = after.slice(0, n);
@@ -328,7 +328,7 @@ export function closerOverlap(insert, after) {
     return 0;
 }
 
-/** `apply` yang menelan penutup otomatis (closeBrackets) sesudah kursor bila `insert` sudah memuat penutup yang sama. */
+/** `apply` that swallows the auto-closed closer (closeBrackets) after the cursor when `insert` already contains the same closer. */
 export function swallowingApply(insert) {
     return (view, completion, from, to) => {
         const k = closerOverlap(insert, view.state.sliceDoc(to, to + insert.length));
@@ -337,8 +337,8 @@ export function swallowingApply(insert) {
 }
 
 /**
- * Hasil sumber `[{label, detail?, insert, kind?}]` → opsi CodeMirror `{label, detail?, apply, type?}` (maks. 200 item).
- * Item tanpa label dibuang; `insert` kosong jatuh ke label; `kind` disaring jadi nama kelas aman karena dipakai di `cm-completionIcon-*`.
+ * Source results `[{label, detail?, insert, kind?}]` → CodeMirror options `{label, detail?, apply, type?}` (max 200 items).
+ * Items without a label are dropped; empty `insert` falls back to the label; `kind` is sanitised into a safe class name because it feeds `cm-completionIcon-*`.
  */
 export function toCompletionOptions(items) {
     if (!Array.isArray(items)) return [];
@@ -378,8 +378,8 @@ function wait(ms, signal) {
 }
 
 /**
- * Pelari kueri "hanya yang terbaru": tiap `run` membatalkan kueri sebelumnya lewat AbortController.
- * Hasil `null` = basi, dibatalkan, atau sumber gagal; galat sumber ditelan agar editor tetap hidup.
+ * "Latest only" query runner: each `run` aborts the previous query via AbortController.
+ * A `null` result = stale, aborted, or source failed; source errors are swallowed so the editor stays alive.
  */
 export function createQueryRunner() {
     let active = null;
@@ -397,7 +397,7 @@ export function createQueryRunner() {
         try {
             if (debounceMs > 0) await wait(debounceMs, controller.signal);
             if (controller.signal.aborted) return null;
-            // Sumber yang mengabaikan signal tak boleh menahan kueri; pembatalan langsung menyelesaikan dengan null.
+            // A source ignoring the signal must not hold the query; abort settles it with null right away.
             const aborted = new Promise((resolve) => controller.signal.addEventListener('abort', () => resolve(null), { once: true }));
             const items = await Promise.race([source(query, { signal: controller.signal }), aborted]);
             return controller.signal.aborted ? null : items;
@@ -412,8 +412,8 @@ export function createQueryRunner() {
 }
 
 /**
- * CompletionSource CodeMirror di atas konfigurasi `completions` yang dibaca ulang tiap kueri, jadi prop baru tak perlu reconfigure.
- * `filter: false` karena rentang mencakup teks pemicu; penyaringan & urutan jadi tanggung jawab `source`.
+ * CodeMirror CompletionSource over the `completions` config, re-read on every query so new props need no reconfigure.
+ * `filter: false` because the range includes the trigger text; filtering and ordering are the `source`'s job.
  */
 export function createCompletionSource(getConfig, runner = createQueryRunner()) {
     let compiled = { trigger: undefined, re: null };

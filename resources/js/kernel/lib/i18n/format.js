@@ -1,9 +1,6 @@
-// Inti resolusi i18n — bebas dependensi (tidak import svelte/store) supaya bisa
-// diuji langsung dengan `node --test` tanpa environment Svelte. index.js/catalogs.js
-// yang menjembatani ke store; modul ini murni fungsi (key, params, katalog) → string.
+// i18n resolution core, dependency-free (no svelte/store) so `node --test` can run it; pure (key, params, catalogs) -> string.
 
-// Interpolasi `{name}` — placeholder yang tak ada di params dibiarkan apa adanya
-// (bukan dihapus) supaya template yang salah ketik kelihatan, bukan senyap hilang.
+// `{name}` interpolation: placeholders missing from params stay as-is so typos in templates are visible.
 export function interpolate(template, params) {
     if (!params) return template;
     return template.replace(/\{(\w+)\}/g, (match, name) =>
@@ -11,17 +8,13 @@ export function interpolate(template, params) {
     );
 }
 
-// Plural minimal: `params.count` menentukan suffix `_one`/`_other`. Bukan ICU
-// penuh (tak ada `_zero`/`_few`/dst) — cukup untuk EN, diperluas kalau locale
-// lain butuh lebih dari dua bentuk.
+// Minimal plural: `params.count` selects the `_one`/`_other` suffix; not full ICU (no `_zero`/`_few`).
 export function pluralKey(key, params) {
     if (!params || typeof params.count !== 'number') return key;
     return params.count === 1 ? `${key}_one` : `${key}_other`;
 }
 
-// `catalogs` berbentuk { [locale]: { [ns]: { [key]: string } } }. Resolusi:
-// ns:key pada activeLocale (plural dulu, lalu bentuk polos) → ns:key pada
-// fallbackLocale (plural dulu, lalu polos) → key mentah (dev: dibungkus ⟦⟧).
+// `catalogs` = { [locale]: { [ns]: { [key]: string } } }. Resolution: ns:key in activeLocale (plural, then plain) -> fallbackLocale -> raw key (dev: wrapped in ⟦⟧).
 export function resolveMessage({ key, ns, params, catalogs, activeLocale, fallbackLocale, dev = false }) {
     const candidateKeys = typeof params?.count === 'number' ? [pluralKey(key, params), key] : [key];
 

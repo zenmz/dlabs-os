@@ -1,29 +1,4 @@
-<!--
-  WindowChrome — bingkai visual jendela desktop ala macOS: frame glass + titlebar
-  traffic-light (close/min/max) + area body. PRESENTASI murni: geometri (posisi/
-  ukuran/z-order), drag, resize, dan minimize/genie tetap milik pemanggil
-  (windowStore di kernel). Root mengisi parent (position:absolute; inset:0) — taruh
-  dalam kontainer ber-posisi yang mengatur left/top/width/height/transform.
-
-  Props: `title`, `focused` (menyalakan gaya window aktif). Isi lewat <slot />
-  (pemanggil menyediakan elemen body sendiri sebagai flex-child — jadi mount-point
-  tetap dimiliki & di-`bind:this` pemanggil, bebas dari timing binding lintas
-  komponen). Emit: `close`, `minimize`, `fullscreen` (tombol hijau ●),
-  `zoom` (double-click titlebar), dan `titlepointerdown` (detail = PointerEvent)
-  untuk memulai drag di pemanggil.
-
-  CHROME TAMBAHAN (footer + inspector kanan) — isinya milik plugin lewat
-  `ctx.window.*` (windowChromeStore.js), bingkainya milik sini:
-  - `status`    = null | { state, left: item[], right: item[] } → baris footer.
-    Keduanya flex-child, BUKAN overlay: body window menyusut, jadi baris terakhir
-    konten tak mungkin tertutup (cacat `.dlabsos-statusbar` lama yang absolute).
-    `status` null = footer tak dirender sama sekali.
-  - `inspector` = null | { title, el } → panel kanan; `el` elemen detached yang
-    dibuat store dan disisipkan di sini, tempat plugin me-mount komponennya.
-  Geometri inspector (lebar, lipat) tetap milik pemanggil — sama seperti geometri
-  window: sini cuma emit `inspectorresize` / `inspectorcollapse` / `inspectorclose`.
-  Companion "OS window" untuk FloatingPanel (kartu float). @dlabsos/ui.
--->
+<!-- Glass window frame with titlebar and body; geometry, drag and minimize stay with the caller. Footer and right inspector content come from ctx.window.* -->
 <script>
     import { createEventDispatcher, onDestroy } from 'svelte';
     import { t } from '../../../lib/i18n/index.js';
@@ -41,27 +16,20 @@
 
     const dispatch = createEventDispatcher();
 
-    // Sisipkan elemen kontainer milik store ke dalam bingkai. Lewat action, bukan
-    // {@html} atau bind — elemen sudah punya isi hasil mount plugin dan TIDAK boleh
-    // dibuat ulang oleh Svelte.
+    // Mount the store-owned container via action: Svelte must not recreate its plugin-mounted content.
     function graft(node, el) {
         if (el) node.appendChild(el);
         return {
             update(next) {
                 if (next && next !== node.firstChild) node.replaceChildren(next);
             },
-            // Sengaja tidak menghapus `el` saat destroy: pemiliknya store, dan panel
-            // bisa dibongkar-pasang (mis. window pindah space) tanpa isi plugin hilang.
+            // Keep `el` on destroy: the store owns it so panels can be re-parented without losing plugin content.
             destroy() {},
         };
     }
 
     let resizing = false;
-    // Pelepas listener seretan yang sedang berjalan. Disimpan di level komponen
-    // supaya seretan bisa DIBATALKAN dari luar (komponen dihancurkan) — tanpa ini,
-    // menutup window di tengah seretan meninggalkan listener hidup DAN membuat
-    // `gestureActive` nyangkut `true`, yang diam-diam membuang semua broadcast
-    // window-layout dari tab lain untuk sisa umur halaman.
+    // Held at component level so a drag can be cancelled on destroy; otherwise `gestureActive` sticks `true` and window-layout broadcasts are dropped.
     let stopResizing = null;
 
     function onResizeDown(event) {
@@ -69,86 +37,61 @@
         resizing = true;
         const handle = event.currentTarget;
         const pointerId = event.pointerId;
-        // Pointer capture: menjamin pointerup/pointercancel SAMPAI ke pegangan ini
-        // walau tombol dilepas di luar jendela browser (di atas desktop OS) — kasus
-        // yang tanpa capture membuat seretan menggantung selamanya.
+        // Capture guarantees pointerup/pointercancel reach the handle even when released outside the browser window.
         let captured = true;
         try {
             handle.setPointerCapture(pointerId);
         } catch {
             captured = false;
         }
-        // Tanpa capture, pegangan cuma selebar 5px — event di luar itu tak akan
-        // pernah sampai ke elemennya dan seretan tak punya akhir. Jadi kalau capture
-        // ditolak, dengarkan di `window` (jangkauan penuh) alih-alih di pegangan.
+        // The handle is only 5px wide; without capture, listen on `window` instead.
         const bus = captured ? handle : window;
         const startX = event.clientX;
-        // Lebar TERUKUR, bukan prop `inspectorWidth` — kalau belum pernah diseret
-        // nilainya null dan seretan harus mulai dari lebar default yang sedang tampil.
+        // Measured width, not `inspectorWidth`: it is null until first dragged.
         const startWidth = event.currentTarget.nextElementSibling?.getBoundingClientRect().width ?? 320;
         let lastWidth = startWidth;
 
         function onMove(e) {
-            // Panel di KANAN: geser ke kiri = melebar, jadi deltanya dibalik.
+            // Panel is on the right: dragging left widens it, so the delta is inverted.
             lastWidth = startWidth + (startX - e.clientX);
             dispatch('inspectorresize', { width: lastWidth, commit: false });
         }
 
-        // Satu jalur akhir untuk SEMUA cara seretan berakhir (pointerup, pointercancel,
-        // atau komponen dihancurkan). `commit: true` wajib tetap terkirim walau
-        // seretan dibatalkan — itulah yang melepas `gestureActive`.
+        // Single exit path for every way a drag ends; `commit: true` must still fire on cancel to release `gestureActive`.
         const stop = () => {
-            // Identitas, bukan sekadar null-check: kalau pointer kedua memulai
-            // seretan baru, closure lama tak boleh menjalankan pembersihan milik
-            // closure baru (dan meninggalkan listener seretan pertama hidup).
+            // Identity check: a newer drag must not have its listeners cleaned up by the old closure.
             if (stopResizing !== stop) return;
             stopResizing = null;
             resizing = false;
             try {
                 handle.releasePointerCapture(pointerId);
             } catch {
-                // Sudah lepas sendiri (mis. pointercancel) — abaikan.
+                // Already released (e.g. pointercancel).
             }
             bus.removeEventListener('pointermove', onMove);
             bus.removeEventListener('pointerup', onEnd);
             bus.removeEventListener('pointercancel', onEnd);
             bus.removeEventListener('lostpointercapture', onEnd);
-            // Commit ke server SEKALI di sini, bukan tiap pointermove (pola sama
-            // drag/resize window & Sidebar).
+            // Commit once on end, not on every pointermove.
             dispatch('inspectorresize', { width: lastWidth, commit: true });
         };
         stopResizing = stop;
 
-        // SENGAJA tidak menghitung ulang lebar dari koordinat event penutup:
-        // `lastWidth` sudah dijaga onMove dan persis sama dengan yang DIRENDER.
-        // Menghitung ulang dari `pointerup` pernah membuat nilai yang di-commit
-        // berbeda dari yang tampil di layar (pointerup bisa membawa clientX yang
-        // sama dengan pointerdown), sehingga panel melompat balik ke lebar lama
-        // setelah reload.
+        // Use `lastWidth` from onMove, not the closing event coordinates, so the committed width matches what is rendered.
         function onEnd() {
             stop();
         }
 
-        // Dengan capture aktif, `bus` = pegangan dan semua event pointer dialihkan
-        // ke sini ke mana pun kursor bergerak (lihat fallback `window` di atas).
+        // With capture active, all pointer events are redirected to the handle.
         bus.addEventListener('pointermove', onMove);
         bus.addEventListener('pointerup', onEnd);
-        // pointercancel: pointer direbut sistem/gesture OS. Tanpa ini seretan
-        // menggantung selamanya karena pointerup tak pernah datang.
+        // pointercancel: the OS took the pointer; pointerup will never arrive.
         bus.addEventListener('pointercancel', onEnd);
-        // lostpointercapture: capture lepas karena pegangannya DIBUANG dari DOM —
-        // terjadi kalau panel ditutup/dilipat di tengah seretan (mis. pilihan
-        // batal sendiri karena data masuk). Tanpa ini pointerup tak pernah sampai
-        // ke elemen yang sudah lepas, dan `gestureActive` nyangkut `true` —
-        // membuang semua broadcast window-layout untuk sisa umur halaman.
+        // lostpointercapture: the handle was removed from the DOM mid-drag, so pointerup never arrives and `gestureActive` would stick.
         bus.addEventListener('lostpointercapture', onEnd);
     }
 
-    /**
-     * Jaring pengaman terakhir: pegangan hidup di dalam `{#if}`, jadi ia bisa
-     * dibongkar tanpa WindowChrome ikut hancur — `onDestroy` komponen saja TIDAK
-     * menangkap kasus itu. Action ini terikat pada elemen pegangannya sendiri.
-     */
+    /** Safety net: the handle lives in an `{#if}` and can be removed without the component being destroyed. */
     function resizeGuard() {
         return { destroy: () => stopResizing?.() };
     }
@@ -187,9 +130,7 @@
 
         {#if inspector}
             {#if !inspectorCollapsed}
-                <!-- Pegangan seret = SIBLING <aside>, bukan anaknya: kalau di dalam
-                     panel yang overflow-y:auto, ia ikut menggulung bersama isi
-                     (pelajaran yang sama sudah dicatat di Sidebar.svelte). -->
+                <!-- Drag handle is a sibling <aside>, not a child, so it does not scroll with the panel content. -->
                 <!-- svelte-ignore a11y-no-static-element-interactions -->
                 <div
                     class="dlabsos-window-inspector-resizer"
@@ -217,8 +158,7 @@
                     <div class="dlabsos-window-inspector-body" use:graft={inspector.el}></div>
                 </aside>
             {:else}
-                <!-- Terlipat: sisakan lidah tipis di tepi, kalau tidak panel yang
-                     dilipat mustahil dibuka lagi tanpa memilih ulang item. -->
+                <!-- Collapsed: keep a thin edge strip so the panel can be reopened. -->
                 <button
                     class="dlabsos-window-inspector-tab"
                     on:click={() => dispatch('inspectorcollapse', false)}
@@ -261,7 +201,7 @@
         box-shadow: var(--dlabsos-window-shadow-focused);
     }
 
-    /* Card, code, dan kontrol ikut kaca di window tak fokus; fokus & fullscreen tetap opak. Elemen mengambang memakai token *-solid. */
+    /* Card, code and controls follow the glass on unfocused windows; focused and fullscreen stay opaque. Floating elements use *-solid tokens. */
     :global(.desktop-window:not(.is-fullscreen)) .dlabsos-window:not(.is-focused) {
         --dlabsos-panel-bg: rgb(255 255 255 / 0.55);
         --dlabsos-panel-bg-muted: rgb(248 250 252 / 0.45);
@@ -279,9 +219,7 @@
         align-items: center;
         gap: 0.6rem;
         padding: 0.6rem 0.85rem;
-        /* Solid, bukan --dlabsos-divider (putih 50%, token untuk chrome glass):
-           window yang fokus berlatar --dlabsos-surface-strong = putih opak di
-           light mode, jadi garis putih-di-atas-putih hilang sama sekali. */
+        /* Solid, not --dlabsos-divider: the focused window is opaque white in light mode, so a white line vanishes. */
         border-bottom: 1px solid var(--dlabsos-divider-solid);
         cursor: grab;
         user-select: none;
@@ -332,8 +270,7 @@
         transform: translateX(-0.9rem);
     }
 
-    /* Baris utama: body plugin + panel inspector bersebelahan. `min-height: 0`
-       wajib — tanpa itu flex-child setinggi isinya dan footer terdorong keluar. */
+    /* `min-height: 0` is required or the footer is pushed out. */
     .dlabsos-window-main {
         display: flex;
         flex: 1;
@@ -344,17 +281,13 @@
     /* ---- Inspector (panel kanan) ---- */
 
     .dlabsos-window-inspector {
-        /* Lebar default; ditimpa inline (px) begitu user menyeret atau ada lebar
-           tersimpan di window_layout. flex:none supaya ia tidak ikut menyusut saat
-           konten body melebar. */
+        /* Default width; overridden inline once dragged or restored from window_layout. */
         width: 20rem;
         flex: none;
         display: flex;
         flex-direction: column;
         min-height: 0;
-        /* Solid, bukan --dlabsos-divider (putih 50%): alasan sama dengan titlebar &
-           sidebar — garis putih di atas panel terang praktis tak terlihat, padahal
-           tepi ini adalah afordans seret. */
+        /* Solid, not --dlabsos-divider, for the same reason as the titlebar; this edge is the drag affordance. */
         border-left: 1px solid var(--dlabsos-divider-solid);
     }
 
@@ -398,8 +331,7 @@
         color: var(--dlabsos-text);
     }
 
-    /* Pemilik scroll panel. Body window sendiri `overflow: clip` (bukan scroll
-       container), jadi scroll HARUS dimiliki elemen di dalam sini. */
+    /* Scroll owner: the window body is `overflow: clip`, so scrolling must live here. */
     .dlabsos-window-inspector-body {
         flex: 1;
         min-height: 0;
@@ -440,11 +372,7 @@
         color: var(--dlabsos-text);
     }
 
-    /* ---- Footer (status bar) ----
-       Flex-child, BUKAN position:absolute seperti `.dlabsos-statusbar` lama — itulah
-       sebabnya body menyusut dan baris terakhir konten tak lagi tertutup. Latarnya
-       sengaja transparan (ikut lapisan glass `.dlabsos-window`, sama seperti
-       titlebar) supaya tidak perlu di-override per plugin dan tetap ikut skin. */
+    /* ---- Footer (status bar): flex-child so the body shrinks; transparent to follow the glass layer and skin. ---- */
     .dlabsos-window-footer {
         display: flex;
         align-items: center;
@@ -464,9 +392,7 @@
         min-width: 0;
     }
 
-    /* Gaya item sendiri ada di WindowFooterItems.svelte (scoped di sana).
-       `state` mewarnai seluruh baris & menurun ke item — mewarisi semantik
-       StatusBar lama. */
+    /* Item styles live in WindowFooterItems.svelte; `state` colors the whole row and cascades to items. */
     .dlabsos-window-footer.is-done { color: var(--dlabsos-green); }
     .dlabsos-window-footer.is-failed { color: var(--dlabsos-danger); }
 </style>

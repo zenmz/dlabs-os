@@ -1,13 +1,4 @@
-<!--
-  LockScreen — kunci layar UX ala macOS Sonoma. Menutup seluruh layar (bukan
-  overlay transparan di atas konten hidup); desktop di belakangnya belum di-boot
-  saat terkunci (gerbang di Desktop.svelte). Layout: jam besar di top-center,
-  blok user (avatar + nama + PinInput) di bawah-tengah, wallpaper (reuse
-  backgroundStore) dim+blur di belakang.
-
-  Kejujuran: ini gerbang privasi ala kunci-layar, bukan auth sungguhan — lihat
-  App\Services\LockService.
--->
+<!-- LockScreen: full-screen macOS-style lock; the desktop behind is not booted while locked. A privacy gate, not real auth (see App\Services\LockService). -->
 <script>
     import { onMount, onDestroy, tick } from 'svelte';
     import { t, fmt } from '@dlabsos/i18n';
@@ -26,7 +17,7 @@
     $: wallpaper = $background?.full ?? DEFAULT_PHOTO_URL;
     $: name = $displayName || 'DLabsOS';
 
-    // Jam — diperbarui tiap 30 dtk (cukup untuk tampilan menit).
+    // Clock refreshed every 30s (enough for minute display).
     let now = new Date();
     let clockTimer;
     $: timeStr = $fmt.time(now, { timeStyle: undefined, hour: '2-digit', minute: '2-digit', hour12: false });
@@ -42,7 +33,7 @@
         if (ok) {
             unlocking = true;
             await tick();
-            // Fade singkat sebelum desktop di-boot (transisi blur → jernih macOS).
+            // Brief fade before the desktop boots (macOS blur-to-clear).
             setTimeout(unlock, 320);
             return;
         }
@@ -54,8 +45,7 @@
                 : $t('lock.error.wrongPin');
         pin = '';
         if (authEl) shake(authEl);
-        // Kembalikan fokus ke kotak pertama supaya user bisa langsung ketik ulang
-        // (tanpa ini, setelah PIN salah fokus hilang & harus klik dulu).
+        // Refocus the first box so the user can retype right after a wrong PIN.
         pinComponent?.focus();
     }
 
@@ -132,7 +122,7 @@
         transform: scale(1.08);
     }
 
-    /* Scrim gelap tipis supaya teks putih & PIN selalu kontras di atas wallpaper apa pun. */
+    /* Thin dark scrim keeps white text and PIN contrasty over any wallpaper. */
     .lock-scrim {
         position: absolute;
         inset: 0;
@@ -152,7 +142,7 @@
         opacity: 0.92;
     }
 
-    /* Jam raksasa ala macOS Sonoma — skala viewport, mentok besar-kecilnya. */
+    /* Huge clock, viewport-scaled and clamped. */
     .lock-time {
         font-size: clamp(5rem, 11vw, 8.5rem);
         font-weight: var(--dlabsos-fw-light);
@@ -160,7 +150,7 @@
         letter-spacing: -0.02em;
     }
 
-    /* Blok auth compact di bawah-tengah (macOS Sonoma), ruang tengah sengaja lega. */
+    /* Compact auth block bottom-center; the middle stays open. */
     .lock-auth {
         position: relative;
         margin-top: auto;
@@ -177,7 +167,7 @@
         text-shadow: 0 1px 10px rgb(0 0 0 / 0.4);
     }
 
-    /* Jarak ekstra nama → kotak PIN (macOS beri ruang jelas sebelum entri). */
+    /* Extra gap between name and PIN box. */
     .lock-pin {
         margin-top: var(--dlabsos-space-3);
     }

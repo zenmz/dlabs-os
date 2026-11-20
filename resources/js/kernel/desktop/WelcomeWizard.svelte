@@ -1,11 +1,4 @@
-<!--
-  WelcomeWizard — first-run onboarding ala macOS Setup Assistant. Dua fase:
-  (1) intro "Hello" — sapaan besar berganti bahasa dengan swoosh SVG yang
-  digambar GSAP (efek tulisan tangan); (2) langkah setup (Nama → PIN → Tampilan)
-  memakai komponen Wizard sebagai indikator. Tampil menggantikan desktop saat
-  onboarding belum selesai (gerbang di Desktop.svelte). Warna lewat token
-  --dlabsos-*, hormati tema light/dark.
--->
+<!-- WelcomeWizard: first-run onboarding in two phases, an animated "Hello" intro, then setup steps (Name, PIN, Appearance). -->
 <script>
     import { onMount, onDestroy, tick } from 'svelte';
     import { get } from 'svelte/store';
@@ -23,9 +16,7 @@
     const reduceMotion =
         typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    // --- Parallax mouse: latar (jauh) geser sedikit, konten (dekat) geser lebih.
-    // Ease menuju target tiap frame supaya halus, bukan patah. Nonaktif kalau
-    // user minta kurangi gerak.
+    // Parallax: background shifts less than content; eased per frame, disabled under reduced motion.
     let bgX = 0, bgY = 0, contentX = 0, contentY = 0;
     let targetX = 0, targetY = 0;
     let parallaxRaf = 0;
@@ -36,8 +27,7 @@
     }
 
     function parallaxTick() {
-        // Latar jauh: amplitudo kecil (±~5px). Konten dekat: lebih besar (±~13px),
-        // dijaga kecil supaya geserannya tetap halus.
+        // Background amplitude is small (±~5px), content larger (±~13px).
         bgX += (targetX * 10 - bgX) * 0.06;
         bgY += (targetY * 10 - bgY) * 0.06;
         contentX += (targetX * 26 - contentX) * 0.08;
@@ -45,10 +35,7 @@
         parallaxRaf = requestAnimationFrame(parallaxTick);
     }
 
-    // --- Simulasi tema: intro auto-cycle terang↔gelap tiap ~3.5s (showcase),
-    // langsung set body[data-theme] TANPA persist. Transisi CSS (base backdrop,
-    // logo, teks) bikin pergantian halus. Berhenti saat masuk langkah / unmount,
-    // lalu kembalikan ke tema asli.
+    // Theme demo: intro cycles light/dark every ~3.5s by setting body[data-theme] without persisting.
     let themeDemoTimer;
     let demoTheme;
 
@@ -64,28 +51,28 @@
     function stopThemeDemo() {
         clearInterval(themeDemoTimer);
         themeDemoTimer = null;
-        // Kembalikan ke tema asli (preferensi user), bukan sisa demo.
+        // Restore the user's theme, not the demo leftover.
         document.body.dataset.theme = get(resolvedTheme);
     }
 
-    // Sapaan multi-bahasa (macOS "Hello").
+    // Multi-language greetings.
     const greetings = ['Halo', 'Hello', 'Bonjour', 'こんにちは', '안녕하세요', 'Hola', 'Ciao', 'Olá'];
     let greetingIndex = 0;
     let greetingTimer;
     let swooshPath;
 
     let phase = 'hello'; // 'hello' | 'steps'
-    // Metadata langkah ala macOS Setup Assistant: ikon glyph + judul + deskripsi.
+    // Step metadata: glyph icon + title + description.
     $: STEPS = [
         { icon: 'user', title: $t('welcomeWizard.step1.title'), desc: $t('welcomeWizard.step1.desc') },
         { icon: 'lock', title: $t('welcomeWizard.step2.title'), desc: $t('welcomeWizard.step2.desc') },
         { icon: 'palette', title: $t('welcomeWizard.step3.title'), desc: $t('welcomeWizard.step3.desc') },
     ];
     let current = 0;
-    let dir = 1; // arah transisi slide: 1 maju, -1 mundur
-    let stepsEl; // root <form> langkah — dipakai untuk cari [data-autofocus]/tombol submit
+    let dir = 1; // slide direction: 1 forward, -1 back
+    let stepsEl; // steps <form> root, used to find [data-autofocus]/submit button
 
-    // Data form.
+    // Form data.
     let displayName = '';
     let workspaceName = '';
     let usePin = false;
@@ -100,16 +87,14 @@
         { value: 'auto', label: $t('welcomeWizard.theme.auto') },
     ];
 
-    // Event `change` hanya dipancarkan saat user memilih (bukan mount) → preview
-    // tema langsung, tanpa pola bind+reaktif yang ikut jalan saat inisialisasi.
+    // `change` fires only on user choice (not mount), so the theme previews immediately.
     function pickTheme(event) {
         themeChoice = event.detail;
         setTheme(themeChoice);
     }
 
     function startSteps() {
-        // Berhenti showcase tema begitu masuk pengaturan — langkah pakai tema asli
-        // supaya user tenang mengisi (dan step "Tampilan" jadi pilihan sadar).
+        // Stop the theme showcase so the steps use the real theme.
         stopThemeDemo();
         phase = 'steps';
     }
@@ -122,8 +107,7 @@
         if (current > 0) { dir = -1; current -= 1; }
     }
 
-    // Transisi slide+fade antar langkah (arah mengikuti maju/mundur). Nonaktif
-    // bila user minta kurangi gerak.
+    // Slide+fade between steps; fade only under reduced motion.
     function slideIn(node) {
         if (reduceMotion) return fade(node, { duration: 200 });
         return fly(node, { x: dir * 42, duration: 320, easing: cubicOut, opacity: 0 });
@@ -133,16 +117,10 @@
         return fly(node, { x: dir * -42, duration: 240, easing: cubicOut, opacity: 0 });
     }
 
-    // PIN wizard selalu tepat 6 digit (konsisten dengan copy "6 digit" &
-    // LockSettingsDialog) — meski backend menerima 4..6.
+    // The PIN is always exactly 6 digits (matches the "6 digit" copy and LockSettingsDialog) though the backend accepts 4..6.
     $: canFinish = !usePin || pin.length === 6;
 
-    // WelcomeWizard bukan Modal kernel (full-screen sendiri, bukan lewat
-    // ctx.ui.dialog) jadi tak kebagian autofocus/implicit-submission Modal
-    // otomatis — direplikasi manual di sini dgn mekanisme SAMA
-    // ([data-autofocus], fallback ke tombol submit pertama) biar konsisten.
-    // Dipanggil tiap `current` berganti supaya Enter tetap bisa dipakai
-    // berantai lintas langkah tanpa menyentuh mouse.
+    // Not a kernel Modal, so autofocus/implicit submission is replicated here ([data-autofocus], else first submit button) on every step change.
     async function focusStep() {
         await tick();
         if (!stepsEl) return;
@@ -152,9 +130,7 @@
     }
     $: if (phase === 'steps') focusStep(current);
 
-    // Satu <form> membungkus seluruh `.ww-steps` — submit menuju next()/finish()
-    // sesuai langkah AKTIF saat ini, jadi Enter di langkah terakhir menyelesaikan
-    // wizard (bukan "melompat" ke langkah yang tak ada).
+    // One <form> wraps all steps; submit goes to next()/finish() for the ACTIVE step.
     function onStepSubmit() {
         if (current < STEPS.length - 1) next();
         else finish();
@@ -170,13 +146,13 @@
                 workspaceName: workspaceName.trim(),
                 pin: usePin ? pin : null,
             });
-            // Sinkronkan store lock supaya context menu & gerbang tahu PIN aktif.
+            // Sync the lock store so the context menu and gates know the PIN is active.
             displayNameStore.set(displayName.trim());
             if (usePin) {
                 pinEnabled.set(true);
                 pinLength.set(pin.length);
             }
-            // onboarded=true (di completeOnboarding) mengganti gerbang → desktop.
+            // onboarded=true (in completeOnboarding) swaps the gate to the desktop.
         } catch {
             error = $t('welcomeWizard.error.saveFailed');
             submitting = false;
@@ -193,7 +169,7 @@
             window.addEventListener('pointermove', onParallaxMove, { passive: true });
             parallaxRaf = requestAnimationFrame(parallaxTick);
         }
-        startThemeDemo(); // showcase tema selama intro
+        startThemeDemo();
     });
 
     onDestroy(() => {
@@ -257,8 +233,7 @@
                                 <div class="ww-center">
                                     <Toggle bind:checked={usePin} label={$t('welcomeWizard.step2.pinToggle')} />
                                     {#if usePin}
-                                        <!-- autofocus bawaan PinInput (bukan data-autofocus — toggle bukan
-                                             target fokus yang baik, lihat exclusion checkbox/radio di Modal). -->
+                                        <!-- PinInput autofocus, not data-autofocus: a toggle is a poor focus target (see Modal exclusions). -->
                                         <div class="ww-pin"><PinInput bind:value={pin} length={6} masked autofocus /></div>
                                     {/if}
                                 </div>
@@ -293,11 +268,11 @@
         position: fixed;
         inset: 0;
         z-index: 4000;
-        overflow: hidden; /* lapisan parallax dibuat lebih besar dari viewport */
+        overflow: hidden; /* parallax layer is larger than the viewport */
         display: flex;
         align-items: center;
         justify-content: center;
-        /* Latar = BrandBackdrop (aurora brand) di belakang; .ww sendiri transparan. */
+        /* BrandBackdrop sits behind; .ww itself is transparent. */
         color: var(--dlabsos-text);
         opacity: 1;
         transition: opacity 0.32s ease;
@@ -308,8 +283,7 @@
         pointer-events: none;
     }
 
-    /* Lapisan latar parallax: dibuat lebih besar dari viewport (inset negatif)
-       supaya geseran parallax tak pernah menyingkap tepi. */
+    /* Larger than the viewport (negative inset) so parallax never exposes edges. */
     .ww-bg {
         position: absolute;
         inset: -32px;
@@ -317,7 +291,7 @@
         will-change: transform;
     }
 
-    /* Konten di atas aurora (lapisan "dekat" — geser lebih banyak dari latar). */
+    /* Content above the aurora (the "near" layer). */
     .ww-content {
         position: relative;
         z-index: 1;
@@ -328,7 +302,7 @@
         will-change: transform;
     }
 
-    /* Transisi warna halus saat tema berganti (dipakai showcase auto light/dark). */
+    /* Smooth colour transition on theme change (theme showcase). */
     .ww-greeting,
     .ww-sub,
     .ww-title,
@@ -336,7 +310,6 @@
         transition: color 0.9s ease;
     }
 
-    /* --- Intro Hello --- */
     .ww-hello {
         display: flex;
         flex-direction: column;
@@ -369,11 +342,9 @@
         to { opacity: 1; transform: translateY(0); }
     }
 
-    /* --- Langkah ala macOS Setup Assistant: full-screen, tanpa kartu/stepper,
-       ikon glyph + judul + kolom terpusat, Continue di tengah bawah. --- */
+    /* Steps: full-screen, no card/stepper. */
     .ww-steps {
-        /* .ww-steps kini <form> (implicit submission Enter) — nol-kan margin
-           bawaan UA supaya tak menggeser posisi tengah, sama seperti Modal core. */
+        /* Now a <form>: reset the UA margin so centering is unaffected. */
         margin: 0;
         width: 33rem;
         max-width: calc(100vw - 3rem);
@@ -383,8 +354,7 @@
         gap: var(--dlabsos-space-6);
     }
 
-    /* Panggung: tinggi tetap supaya CTA tak melompat saat pane in/out overlap
-       (kedua pane absolut selama transisi slide). */
+    /* Fixed height so the CTA does not jump while both panes overlap during the slide. */
     .ww-stage {
         position: relative;
         width: 100%;
@@ -401,7 +371,6 @@
         gap: var(--dlabsos-space-4);
     }
 
-    /* Ikon glyph brand di lingkaran lembut (SF-symbol-ish). */
     .ww-step-icon {
         width: 4.4rem;
         height: 4.4rem;
@@ -428,7 +397,7 @@
         line-height: 1.5;
     }
 
-    /* Kolom field terpusat; label tetap rata-kiri (macOS HIG). */
+    /* Centered field column; labels stay left-aligned. */
     .ww-fields {
         width: 100%;
         max-width: 24rem;
@@ -456,7 +425,6 @@
         justify-content: center;
     }
 
-    /* Kembali: chevron halus pojok kiri-atas layar (di luar parallax). */
     .ww-back {
         position: absolute;
         top: 1.5rem;

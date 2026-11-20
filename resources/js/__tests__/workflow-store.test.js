@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { get } from 'svelte/store';
 import { workflowState } from '../kernel/desktop/workflowStore.js';
 
-test('workflowStore initial state memiliki struktur default yang valid', () => {
+test('workflowStore initial state has a valid default structure', () => {
     const s = get(workflowState);
     assert.deepEqual(s.workflows, []);
     assert.equal(s.activeWorkflow, null);
@@ -11,14 +11,14 @@ test('workflowStore initial state memiliki struktur default yang valid', () => {
     assert.equal(s.isDialogOpen, false);
 });
 
-test('workflowStore closeDialog mereset activeWorkflow dan menutup dialog', () => {
+test('workflowStore closeDialog resets activeWorkflow and closes the dialog', () => {
     workflowState.closeDialog();
     const s = get(workflowState);
     assert.equal(s.isDialogOpen, false);
     assert.equal(s.activeWorkflow, null);
 });
 
-test('workflowStore load memuat daftar workflow dari backend', async () => {
+test('workflowStore load loads the workflow list from the backend', async () => {
     const originalFetch = global.fetch;
     global.fetch = async (url) => {
         if (url === '/api/workspace/workflows') {
@@ -47,7 +47,7 @@ test('workflowStore load memuat daftar workflow dari backend', async () => {
     }
 });
 
-test('workflowStore openWorkflow memuat detail alur kerja dan membuka dialog', async () => {
+test('workflowStore openWorkflow loads workflow detail and opens the dialog', async () => {
     const originalFetch = global.fetch;
     global.fetch = async (url) => {
         if (url === '/api/workspace/workflows/wf-123') {

@@ -1,34 +1,33 @@
 <!--
-  Scheduler — tampilan minggu/hari dengan slot jam & event terposisi (bukan sekadar
-  Calendar bulanan). Membungkus atom .dlabsos-scheduler*. days = label kolom (mis.
-  Sen..Jum; untuk "hari" cukup satu). events = [{ day (index kolom), start, end (jam
-  desimal, mis. 9.5), label, variant? }]. Rentang jam startHour..endHour. Emit
-  'selectEvent'. @dlabsos/ui.
+  Scheduler — week/day view with hour slots and positioned events (not a monthly Calendar). Wraps .dlabsos-scheduler*.
+  days = column labels (default Mon..Fri); events = [{ day (column index), start, end (decimal hours, e.g. 9.5), label, variant? }]; emits 'selectEvent'. @dlabsos/ui.
 -->
 <script>
     import { createEventDispatcher } from 'svelte';
+    import { t as tr } from '../../../lib/i18n/index.js';
 
-    export let days = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum'];
+    export let days = null;
     export let startHour = 7;
     export let endHour = 20;
     export let events = [];
-    const slotRem = 2.4; // samakan dengan tinggi .dlabsos-scheduler-slot di app.css
+    const slotRem = 2.4; // matches .dlabsos-scheduler-slot height in app.css
 
     const dispatch = createEventDispatcher();
     $: hours = Array.from({ length: endHour - startHour }, (_, i) => startHour + i);
-    $: template = `3rem repeat(${days.length}, 1fr)`;
+    $: dayList = days ?? ['mon', 'tue', 'wed', 'thu', 'fri'].map((d) => $tr(`ui.scheduler.day.${d}`));
+    $: template = `3rem repeat(${dayList.length}, 1fr)`;
 </script>
 
 <div class="dlabsos-scheduler">
     <div class="dlabsos-scheduler-head" style="grid-template-columns:{template}">
         <div class="dlabsos-scheduler-corner"></div>
-        {#each days as d}<div class="dlabsos-scheduler-daylabel">{d}</div>{/each}
+        {#each dayList as d}<div class="dlabsos-scheduler-daylabel">{d}</div>{/each}
     </div>
     <div class="dlabsos-scheduler-body" style="grid-template-columns:{template}">
         <div class="dlabsos-scheduler-gutter">
             {#each hours as h}<div class="dlabsos-scheduler-hour">{h}:00</div>{/each}
         </div>
-        {#each days as _, di}
+        {#each dayList as _, di}
             <div class="dlabsos-scheduler-col">
                 {#each hours as _h}<div class="dlabsos-scheduler-slot"></div>{/each}
                 {#each events.filter((e) => e.day === di) as ev}
@@ -49,7 +48,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* Scheduler — tampilan minggu/hari dengan slot jam. */
+        /* Scheduler — week/day view with hour slots. */
         .dlabsos-scheduler {
             border: 1px solid var(--dlabsos-panel-border);
             border-radius: var(--dlabsos-radius-md);
@@ -93,8 +92,7 @@
             overflow: hidden;
             cursor: pointer;
         }
-        /* Kelas varian dipasang via interpolasi `is-{ev.variant}` (tak literal di
-           template) — :global() supaya Svelte tak memangkasnya. */
+        /* The variant class is applied via interpolation `is-{ev.variant}` (not literal in the template), so :global() keeps Svelte from pruning it. */
         .dlabsos-scheduler-event:global(.is-success) { background: rgb(var(--dlabsos-green-rgb) / 0.18); border-left-color: var(--dlabsos-green); }
         .dlabsos-scheduler-event:global(.is-danger) { background: rgb(var(--dlabsos-danger-rgb) / 0.18); border-left-color: var(--dlabsos-danger); }
         .dlabsos-scheduler-event:global(.is-warn) { background: rgb(var(--dlabsos-warn-rgb) / 0.18); border-left-color: var(--dlabsos-warn); }

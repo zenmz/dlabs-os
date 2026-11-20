@@ -1,6 +1,4 @@
-// Menerjemahkan respons error backend berkontrak { message, key?, params? }
-// (lihat app/Support/ApiMessage.php) — `key` berbentuk 'ns::path.to.key' untuk
-// paket, atau 'path.to.key' polos (ns default 'kernel') untuk pesan core.
+// Translates backend error responses { message, key?, params? } (see app/Support/ApiMessage.php); `key` is 'ns::path.to.key' for packages or plain 'path.to.key' (ns 'kernel') for core.
 import { tSync } from './i18n/index.js';
 
 export function translateApiError(response) {

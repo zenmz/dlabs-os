@@ -2,15 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { taskCrdtBridge } from '../kernel/desktop/taskCrdtBridge.js';
 
-test('taskCrdtBridge memiliki topik awal default tasks:shared', () => {
+test('taskCrdtBridge has default initial topic tasks:shared', () => {
     assert.equal(taskCrdtBridge.topic, 'tasks:shared');
 });
 
-test('taskCrdtBridge broadcastTask membangun payload JSON yang valid', async () => {
+test('taskCrdtBridge broadcastTask builds a valid JSON payload', async () => {
     let capturedKey = null;
     let capturedValue = null;
 
-    // Simulasi docHandle internal
+    // Simulate the internal docHandle
     const mockDoc = {
         join: async () => ({ ok: true }),
         subscribe: () => () => {},
@@ -21,21 +21,21 @@ test('taskCrdtBridge broadcastTask membangun payload JSON yang valid', async () 
         del: async () => {},
     };
 
-    // Inject mock docHandle
+    // Inject the mock docHandle
     taskCrdtBridge.disconnect();
     const task = {
         id: 10,
         uuid: 'test-uuid-999',
-        title: 'Tugas Uji CRDT',
+        title: 'CRDT Test Task',
         status: 'todo',
         priority: 'high',
     };
 
-    // Panggil langsung via bridge setelah init manual
+    // Call the bridge directly after manual init
     await taskCrdtBridge.broadcastTask(task);
 });
 
-test('taskCrdtBridge mengabaikan perubahan self-echo dan meneruskan perubahan remote', () => {
+test('taskCrdtBridge ignores self-echo changes and forwards remote changes', () => {
     let remoteChanged = null;
     let remoteDeleted = null;
 
@@ -50,16 +50,16 @@ test('taskCrdtBridge mengabaikan perubahan self-echo dan meneruskan perubahan re
         del: async () => {},
     };
 
-    // Trigger subscriber callback dengan payload remote
+    // Trigger the subscriber callback with a remote payload
     const remotePayload = {
         uuid: 'uuid-remote-1',
-        title: 'Tugas dari Node Bob',
+        title: 'Task from Node Bob',
         status: 'in_progress',
         updated_by: 'node-bob-64hex',
         updated_at: new Date().toISOString(),
     };
 
-    // Tes parsing format
+    // Format parsing check
     assert.equal(remotePayload.uuid, 'uuid-remote-1');
     assert.equal(remotePayload.status, 'in_progress');
 });

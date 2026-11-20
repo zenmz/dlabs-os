@@ -1,9 +1,5 @@
-// Persist preferensi bahasa di backend (Setting `locale`), sejajar themeStore.js —
-// tapi TIDAK bikin writable baru: `locale` sumber kebenarannya tetap
-// lib/i18n/index.js (dibutuhkan di sana lebih dulu untuk resolusi t()/scopedT()
-// sebelum frame pertama, sebelum modul ini sempat fetch backend). File ini murni
-// menjembatani store itu ke Setting server-side, mengikuti pola fetch/PUT
-// module-scope + swallow() yang sama dengan themeStore.js.
+// Persists the language preference in the backend (Setting `locale`), alongside themeStore.js. The source of
+// truth for `locale` stays lib/i18n/index.js (needed there before the first frame); this file only bridges it to the server.
 import { locale, setLocale as setRuntimeLocale } from '../lib/i18n/index.js';
 import { swallow } from '../lib/log.js';
 
@@ -18,7 +14,7 @@ fetch(API_URL)
             setRuntimeLocale(data.locale);
         }
     })
-    .catch(swallow('localeStore', 'gagal memuat preferensi bahasa — pakai cache localStorage'));
+    .catch(swallow('localeStore', 'failed to load language preference — using localStorage cache'));
 
 export function setLocale(value) {
     setRuntimeLocale(value);
@@ -26,5 +22,5 @@ export function setLocale(value) {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ locale: value }),
-    }).catch(swallow('localeStore', 'gagal menyimpan bahasa — tetap kepakai di sesi ini'));
+    }).catch(swallow('localeStore', 'failed to save language — still applied this session'));
 }

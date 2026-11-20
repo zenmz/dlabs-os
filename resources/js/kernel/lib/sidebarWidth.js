@@ -1,13 +1,5 @@
-// Lebar sidebar primitive <Sidebar> (@dlabsos/ui), disimpan server-side lewat
-// Setting (key sidebar_widths) alih-alih localStorage — konsisten dengan store
-// kernel lain (widget_layout, window_layout) dan bisa dibaca/ditulis dari luar
-// browser. Bentuk data: { [key]: px }, key = slug plugin pemakai.
-//
-// Sengaja ditaruh di kernel/lib/ (bukan kernel/desktop/) supaya @dlabsos/ui
-// tidak bergantung pada lapisan desktop, dan supaya cache di bawah ini tetap
-// SATU instance dibagi semua island (kebijakan modul singleton repo ini) —
-// kalau tidak, tiap plugin akan menembak GET-nya sendiri dan PUT terakhir
-// menimpa lebar plugin lain.
+// <Sidebar> widths stored server-side via Setting (sidebar_widths), shape { [key]: px } keyed by plugin slug.
+// Lives in kernel/lib/ so @dlabsos/ui avoids the desktop layer and the cache stays one shared instance.
 
 import { warn } from './log.js';
 
@@ -19,7 +11,7 @@ let loadPromise = null;
 let loaded = false;
 let saveTimer = null;
 
-// Satu GET untuk seluruh desktop: pemanggil ke-2 dst. menunggu promise yang sama.
+// One GET for the whole desktop; later callers await the same promise
 export function loadSidebarWidths() {
     if (!loadPromise) {
         loadPromise = (async () => {
@@ -30,8 +22,7 @@ export function loadSidebarWidths() {
                     widths = data.widths;
                 }
             } catch (e) {
-                // Gagal fetch (mis. offline) — sidebar tampil di lebar default,
-                // cuma lebar tersimpan belum ter-restore. Tidak fatal.
+                // Fetch failed (e.g. offline): default width, non-fatal
                 warn('sidebarWidth', 'gagal memuat lebar sidebar', e);
             }
             loaded = true;
@@ -47,25 +38,20 @@ export function getSidebarWidth(key) {
     return Number.isFinite(value) ? value : null;
 }
 
-// Dipanggil di titik commit (pointerup / reset), bukan tiap pointermove.
-// Debounce tetap ada sebagai jaring pengaman kalau ada beberapa sidebar
-// (window berbeda) di-drag beruntun — PUT selalu mengirim objek penuh, jadi
-// tembakan terakhir sudah memuat semua perubahan sebelumnya.
+// Called at commit points (pointerup / reset); debounce is a safety net, and PUT always sends the full object
 export function saveSidebarWidth(key, px) {
     if (!key) return;
 
     widths = { ...widths, [key]: px };
 
-    // Guard: jangan menulis sebelum GET pertama selesai, kalau tidak nilai
-    // default menimpa lebar tersimpan milik plugin lain yang belum sempat masuk
-    // cache.
+    // Don't write before the first GET finishes, or defaults overwrite stored widths
     if (!loaded) return;
 
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, SAVE_DEBOUNCE_MS);
 }
 
-// Melupakan override sebuah key (double-click handle = balik ke lebar default).
+// Forget a key's override (double-click handle resets to default)
 export function resetSidebarWidth(key) {
     if (!key || !(key in widths)) return;
 
@@ -87,7 +73,7 @@ async function flush() {
             body: JSON.stringify({ widths }),
         });
     } catch (e) {
-        // Gagal simpan — lebar baru tetap kepakai di sesi ini.
+        // Save failed: the new width still applies this session
         warn('sidebarWidth', 'gagal menyimpan lebar sidebar', e);
     }
 }

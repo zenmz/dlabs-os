@@ -1,23 +1,19 @@
 import { writable } from 'svelte/store';
 
-// Onboarding first-run — state awal dari window.__DLABS_BOOT__ (di-inline
-// DesktopController). `onboarded=false` → Desktop.svelte menampilkan
-// WelcomeWizard alih-alih desktop/lock.
+// First-run onboarding — initial state from window.__DLABS_BOOT__; `onboarded=false` makes Desktop.svelte show WelcomeWizard.
 
 const boot = (typeof window !== 'undefined' && window.__DLABS_BOOT__) || {};
 
 export const onboarded = writable(boot.onboarded !== false);
 
-// Simpan preferensi awal (nama + PIN opsional) & tandai onboarding selesai.
-// Tema/background sudah di-set frontend via store masing-masing (setTheme/
-// setBackground), jadi tak dikirim ulang di sini.
+// Save initial preferences (name + optional PIN) and mark onboarding done; theme/background are already set by their stores.
 export async function completeOnboarding({ displayName, workspaceName, pin } = {}) {
     const res = await fetch('/api/onboarding/complete', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ displayName, workspaceName, pin: pin || null }),
     });
-    if (!res.ok) throw new Error('Gagal menyelesaikan onboarding');
+    if (!res.ok) throw new Error('Failed to complete onboarding');
     onboarded.set(true);
     return res.json();
 }

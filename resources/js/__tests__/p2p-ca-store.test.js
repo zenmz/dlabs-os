@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { get } from 'svelte/store';
 import { caState } from '../kernel/p2p/caStore.js';
 
-test('caStore initial state memiliki default valid', () => {
+test('caStore initial state has valid defaults', () => {
     const s = get(caState);
     assert.equal(s.status.is_founder, false);
     assert.equal(s.status.has_member_cert, false);
@@ -11,7 +11,7 @@ test('caStore initial state memiliki default valid', () => {
     assert.equal(s.loading, false);
 });
 
-test('caStore loadStatus memuat status CA dari API', async () => {
+test('caStore loadStatus loads CA status from the API', async () => {
     const originalFetch = global.fetch;
     const mockStatus = {
         is_founder: true,
@@ -40,7 +40,7 @@ test('caStore loadStatus memuat status CA dari API', async () => {
     }
 });
 
-test('caStore addTrustedCa dan issueCert memanggil endpoint dengan benar', async () => {
+test('caStore addTrustedCa and issueCert call the right endpoints', async () => {
     const originalFetch = global.fetch;
     const calls = [];
 
@@ -78,7 +78,7 @@ test('caStore addTrustedCa dan issueCert memanggil endpoint dengan benar', async
     }
 });
 
-test('caStore loadDiagnostics dan compactMailbox bekerja dengan benar', async () => {
+test('caStore loadDiagnostics and compactMailbox work correctly', async () => {
     const originalFetch = global.fetch;
     const mockDiag = {
         outbox_count: 5,

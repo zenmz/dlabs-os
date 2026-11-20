@@ -1,10 +1,4 @@
-<!--
-  CommandPalette — peluncur aksi cepat (paradigma VS Command Palette / ⌘K).
-  Membungkus atom .dlabsos-cmdk*. commands = array { id, label, icon?, hint?,
-  onRun? }. Filter client-side + navigasi keyboard (↑/↓/Enter/Esc). bind:open.
-  Emit 'run' dengan command terpilih. Trigger global (⌘K) diserahkan ke konsumen.
-  @dlabsos/ui.
--->
+<!-- Quick-action launcher (⌘K): commands = { id, label, icon?, hint?, onRun? }, client-side filter, keyboard nav, bind:open; emits 'run'. The global trigger is left to the consumer. -->
 <script>
     import { createEventDispatcher, tick } from 'svelte';
     import { resolveIcon } from '../../icons.js';
@@ -97,7 +91,7 @@
         color: var(--dlabsos-text);
         outline: none;
     }
-    /* Input telanjang di dalam komposit — tak dapat focus ring global. */
+    /* Bare input inside the composite: no global focus ring. */
     .dlabsos-cmdk-input:focus { box-shadow: none; border-color: transparent; border-bottom-color: var(--dlabsos-divider); }
     .dlabsos-cmdk-list { max-height: 18rem; overflow-y: auto; padding: var(--dlabsos-space-1); }
     .dlabsos-cmdk-item {

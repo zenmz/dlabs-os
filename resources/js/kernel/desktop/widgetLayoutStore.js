@@ -1,18 +1,8 @@
 import { get, writable } from 'svelte/store';
 import { warn } from '../lib/log.js';
 
-// Layout grid widget (rail + overlay) disimpan server-side lewat Setting (key
-// widget_layout), bukan localStorage — supaya konsisten kalau workspace diakses
-// dari browser lain, dan supaya bisa dibaca/ditulis lewat MCP tool (server tak
-// bisa baca localStorage browser). Store ini cuma cache in-memory dari nilai
-// itu; loadWidgetLayout() mengisinya saat WidgetHost mount, saveWidgetLayout()
-// menulis balik ke server. Grid virtual 24 kolom x 14 baris membentang seluruh
-// desktop (lihat WidgetHost.svelte).
-//
-// Entry per key: { col, row, colSpan, rowSpan } — colSpan/rowSpan HANYA berbeda
-// dari default manifest kalau widget itu pernah di-resize (lihat minSpanFor).
-// Semua widget render fluid (100%/100% dari .grid-slot) sehingga ukuran render
-// selalu == colSpan/rowSpan tersimpan — ini yang membuat findFreeSlot() akurat.
+// Widget grid layout (rail + overlay) is stored server-side via Setting (key widget_layout) so MCP tools and other browsers see it; this store is an in-memory cache.
+// Entry per key: { col, row, colSpan, rowSpan }; spans differ from the manifest default only after a resize.
 export const GRID_COLS = 24;
 export const GRID_ROWS = 14;
 
@@ -24,15 +14,12 @@ export async function loadWidgetLayout() {
         const data = await res.json();
         widgetLayout.set(data.layout ?? {});
     } catch (e) {
-        // Gagal fetch (mis. offline) — widget tetap tampil di posisi default
-        // (layoutFor jatuh ke fallback), cuma posisi tersimpan belum ter-restore.
-        warn('widgetLayoutStore', 'gagal memuat layout widget', e);
+        // Fetch failed (e.g. offline): widgets keep their default positions.
+        warn('widgetLayoutStore', 'failed to load widget layout', e);
     }
 }
 
-// Merge partial patch ({col,row} dari drag, atau {col,row,colSpan,rowSpan} dari
-// resize) ke entry existing lalu PUT satu objek lengkap — satu fungsi dipakai
-// baik commit drag maupun commit resize.
+// Merge a partial patch (drag or resize) into the existing entry, then PUT the whole object.
 export async function saveWidgetLayout(key, patch) {
     const current = get(widgetLayout);
     const next = { ...current, [key]: { ...current[key], ...patch } };
@@ -44,13 +31,12 @@ export async function saveWidgetLayout(key, patch) {
             body: JSON.stringify({ layout: next }),
         });
     } catch (e) {
-        // Gagal simpan — layout baru tetap kepakai di sesi ini, cuma tidak
-        // ter-persist ke server. Tidak fatal buat UX drag/resize.
-        warn('widgetLayoutStore', 'gagal menyimpan layout widget', e);
+        // Save failed: the new layout still applies this session, just not persisted.
+        warn('widgetLayoutStore', 'failed to save widget layout', e);
     }
 }
 
-// Ukuran DEFAULT (dari manifest `grid`, dipakai widget yang belum pernah di-resize).
+// DEFAULT size (manifest `grid`) for widgets never resized.
 export function spanFor(surface) {
     return {
         colSpan: surface.grid?.colSpan ?? 1,
@@ -58,9 +44,7 @@ export function spanFor(surface) {
     };
 }
 
-// Ukuran MINIMUM saat resize (manifest `grid.minColSpan/minRowSpan`; fallback ke
-// ukuran default sendiri kalau tak dideklarasikan — efeknya widget itu tak
-// dapat resize handle sama sekali, mis. kartu rail metrics).
+// MINIMUM resize size (manifest `grid.minColSpan/minRowSpan`); falls back to the default size, which means no resize handle.
 export function minSpanFor(surface) {
     const def = spanFor(surface);
     return {
@@ -69,23 +53,14 @@ export function minSpanFor(surface) {
     };
 }
 
-// Posisi default widget yang belum pernah di-drag (fallback per-kind), supaya
-// tampilan awal instalasi baru tak berantakan sebelum user mulai menata sendiri.
-// Rail: kolom paling kanan, satu kartu per baris urut `order` + jeda 1 baris
-// antar kartu. Overlay: posisi
-// legacy hardcode per surface id, digeser supaya area-nya tidak bersinggungan
-// dengan rail atau overlay lain (buffer 1 sel). Kombinasi ini membuat kondisi
-// "baru install" (Setting kosong) sudah bebas overlap tanpa perlu findFreeSlot.
+// Default position for widgets never dragged: rail = rightmost column, one card per row in `order` with a 1-row gap; overlay = legacy per-surface positions offset to avoid overlap.
 export const RAIL_ROW_GAP = 1;
 const OVERLAY_DEFAULTS = {
     greeting: { col: 1, row: 0 },
     panel: { col: 7, row: 7 },
 };
 
-// Widget punya posisi TERSIMPAN (pernah di-drag) atau masih pakai fallback
-// default? Dipakai WidgetHost.svelte untuk stacking rail otomatis (posisi
-// default menyusun kartu berurutan berdasar rowSpan manifest) — widget yang
-// sudah pernah di-drag posisinya TIDAK ikut di-restacking otomatis lagi.
+// Has a saved position (was dragged) or still uses the default? Used by WidgetHost.svelte for automatic rail stacking.
 export function hasSavedPosition(key, layout) {
     const saved = layout[key];
     return !!(saved && Number.isFinite(saved.col) && Number.isFinite(saved.row));
@@ -126,13 +101,7 @@ export function rectsOverlap(a, b) {
     );
 }
 
-// Cari (col,row) TERDEKAT dari target yang: (a) dalam batas grid, (b) tidak
-// overlap widget lain (`others`, sudah dikecualikan widget yang sedang
-// di-drag/resize sendiri). Ring search menjauh dari target (jarak Chebyshev
-// 0,1,2,...) — grid kecil (24x14=336 sel) jadi brute-force ring-by-ring murah,
-// tak perlu struktur data rumit. Fallback: kalau grid penuh (tak ketemu slot
-// bebas sama sekali), kembalikan target ter-clamp apa adanya — izinkan overlap
-// sebagai last resort, drpd widget "macet" tak bisa diletakkan di mana pun.
+// Nearest (col,row) to the target inside the grid and not overlapping `others`; falls back to the clamped target (overlap allowed) when the grid is full.
 export function findFreeSlot(target, span, others) {
     const fits = (col, row) => {
         if (col < 0 || row < 0 || col + span.colSpan > GRID_COLS || row + span.rowSpan > GRID_ROWS) {
@@ -146,13 +115,7 @@ export function findFreeSlot(target, span, others) {
         return { col: target.col, row: target.row };
     }
 
-    // Ring Chebyshev cuma menentukan RADIUS pencarian (murah, brute-force per
-    // cincin) — di dalam satu cincin bisa ada banyak kandidat sama-sama valid
-    // (mis. digeser lurus vs digeser diagonal), jadi kumpulkan semua kandidat
-    // valid pada cincin itu dulu, baru pilih yang jarak EUCLIDEAN-nya paling
-    // pendek ke target. Ini yang bikin widget "menempel pas" di tetangga
-    // terdekat (geser lurus) alih-alih meloncat ke arah diagonal yang sama
-    // "level"-nya tapi sebenarnya lebih jauh secara visual.
+    // Ring search bounds the radius; collect all valid candidates in the ring and pick the shortest Euclidean distance so widgets snap to the closest neighbour.
     const maxRadius = GRID_COLS + GRID_ROWS;
     for (let radius = 1; radius <= maxRadius; radius++) {
         let best = null;

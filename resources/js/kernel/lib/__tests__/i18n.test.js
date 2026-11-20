@@ -1,6 +1,4 @@
-// node --test — resolusi i18n (format.js). Dites terpisah dari index.js karena
-// index.js bergantung svelte/store + import.meta.glob (butuh Vite), sedangkan
-// format.js sengaja bebas dependensi — lihat komentar di format.js.
+// node --test: i18n resolution (format.js), tested apart from index.js which needs Vite.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -22,29 +20,29 @@ const catalogs = {
     },
 };
 
-test('interpolate: mengganti {name} dengan params', () => {
+test('interpolate: replaces {name} with params', () => {
     assert.equal(interpolate('Hello, {name}!', { name: 'Dhuta' }), 'Hello, Dhuta!');
 });
 
-test('interpolate: placeholder tanpa param di-biarkan apa adanya, bukan dihapus', () => {
+test('interpolate: placeholder without a param is left as-is, not removed', () => {
     assert.equal(interpolate('Hello, {name}!', {}), 'Hello, {name}!');
 });
 
-test('interpolate: tanpa params sama sekali → template dikembalikan mentah', () => {
+test('interpolate: no params at all returns the raw template', () => {
     assert.equal(interpolate('Hello, {name}!'), 'Hello, {name}!');
 });
 
-test('pluralKey: tanpa params.count → key polos', () => {
+test('pluralKey: no params.count returns the plain key', () => {
     assert.equal(pluralKey('greeting.hello', undefined), 'greeting.hello');
 });
 
-test('pluralKey: count 1 → suffix _one, selain itu _other', () => {
+test('pluralKey: count 1 gets suffix _one, otherwise _other', () => {
     assert.equal(pluralKey('greeting.hello', { count: 1 }), 'greeting.hello_one');
     assert.equal(pluralKey('greeting.hello', { count: 3 }), 'greeting.hello_other');
     assert.equal(pluralKey('greeting.hello', { count: 0 }), 'greeting.hello_other');
 });
 
-test('resolveMessage: locale aktif ditemukan langsung', () => {
+test('resolveMessage: active locale is found directly', () => {
     const result = resolveMessage({
         key: 'greeting.hello',
         ns: 'kernel',
@@ -56,7 +54,7 @@ test('resolveMessage: locale aktif ditemukan langsung', () => {
     assert.equal(result, 'Halo, Dhuta!');
 });
 
-test('resolveMessage: locale aktif tak punya key → jatuh ke fallback en', () => {
+test('resolveMessage: active locale lacks the key and falls back to en', () => {
     const result = resolveMessage({
         key: 'only.in.en',
         ns: 'kernel',
@@ -68,7 +66,7 @@ test('resolveMessage: locale aktif tak punya key → jatuh ke fallback en', () =
     assert.equal(result, 'Only in English');
 });
 
-test('resolveMessage: tak ada di locale aktif maupun fallback → key mentah (prod)', () => {
+test('resolveMessage: missing in active and fallback locale returns the raw key (prod)', () => {
     const result = resolveMessage({
         key: 'never.registered',
         ns: 'kernel',
@@ -81,7 +79,7 @@ test('resolveMessage: tak ada di locale aktif maupun fallback → key mentah (pr
     assert.equal(result, 'never.registered');
 });
 
-test('resolveMessage: key tak ditemukan di dev → dibungkus ⟦ns:key⟧', () => {
+test('resolveMessage: key not found in dev is wrapped as ⟦ns:key⟧', () => {
     const result = resolveMessage({
         key: 'never.registered',
         ns: 'kernel',
@@ -94,7 +92,7 @@ test('resolveMessage: key tak ditemukan di dev → dibungkus ⟦ns:key⟧', () =
     assert.equal(result, '⟦kernel:never.registered⟧');
 });
 
-test('resolveMessage: plural memilih _one/_other lewat params.count sebelum key polos', () => {
+test('resolveMessage: plural picks _one/_other via params.count before the plain key', () => {
     const one = resolveMessage({
         key: 'greeting.hello',
         ns: 'kernel',
@@ -115,7 +113,7 @@ test('resolveMessage: plural memilih _one/_other lewat params.count sebelum key 
     assert.equal(other, '5 greetings');
 });
 
-test('resolveMessage: ganti activeLocale menghasilkan terjemahan berbeda untuk key yang sama', () => {
+test('resolveMessage: switching activeLocale gives a different translation for the same key', () => {
     const en = resolveMessage({ key: 'greeting.hello', ns: 'kernel', params: { name: 'X' }, catalogs, activeLocale: 'en', fallbackLocale: 'en' });
     const id = resolveMessage({ key: 'greeting.hello', ns: 'kernel', params: { name: 'X' }, catalogs, activeLocale: 'id', fallbackLocale: 'en' });
     assert.notEqual(en, id);

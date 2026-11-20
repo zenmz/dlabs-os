@@ -4,13 +4,7 @@ import { diagramKindOf } from '../../../lib/diagram.js';
 
 const hydrated = new WeakSet();
 
-/**
- * Menghidrasi placeholder `data-dlabsos-diagram` hasil markdown.js jadi DiagramView.
- * Panggil ulang setelah `{@html}` berubah; kembaliannya melepas instance dan memulihkan isi asli placeholder.
- *
- * @param {ParentNode} rootEl
- * @returns {() => void}
- */
+/** Hydrates markdown.js `data-dlabsos-diagram` placeholders into DiagramView; call again after `{@html}` changes. The returned function destroys instances and restores the placeholder content. */
 export function hydrateDiagrams(rootEl) {
     const mounted = [];
     for (const el of rootEl?.querySelectorAll?.('[data-dlabsos-diagram]') ?? []) {

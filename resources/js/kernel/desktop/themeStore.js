@@ -14,17 +14,14 @@ function loadPersisted() {
     }
 }
 
-// Preferensi user: 'light' | 'dark' | 'auto'. Cache localStorage dipakai sbg nilai
-// awal instan (hindari flash tema saat load); backend (Setting `desktop_theme`)
-// tetap sumber kebenaran final, termasuk saat diubah asisten AI lewat tool MCP
-// desktop.set_theme (yang tak bisa menjangkau localStorage browser).
+// Preference: 'light' | 'dark' | 'auto'. The localStorage cache is the instant initial value (avoids theme flash); the backend Setting `desktop_theme` stays the source of truth (the AI assistant changes it via MCP).
 export const theme = writable(loadPersisted());
 
 theme.subscribe((value) => {
     try {
         localStorage.setItem(STORAGE_KEY, value);
     } catch {
-        // localStorage tidak tersedia (private mode dsb) — theme cukup tidak ter-persist.
+        // localStorage unavailable (private mode etc.) — theme is just not persisted.
     }
 });
 
@@ -35,28 +32,19 @@ fetch(API_URL)
             theme.set(data.theme);
         }
     })
-    .catch(swallow('themeStore', 'gagal memuat preferensi tema — pakai cache localStorage'));
+    .catch(swallow('themeStore', 'failed to load theme preference — using localStorage cache'));
 
 const systemPrefersDark = writable(media.matches);
 media.addEventListener('change', (event) => systemPrefersDark.set(event.matches));
 
-// Nilai aktual yang benar-benar dipakai buat styling ('light'/'dark') — 'auto'
-// di-resolve mengikuti preferensi OS lewat prefers-color-scheme, reaktif kalau
-// preferensi sistem berubah saat aplikasi masih terbuka.
+// Value actually used for styling ('light'/'dark'); 'auto' follows prefers-color-scheme reactively.
 export const resolvedTheme = derived(
     [theme, systemPrefersDark],
     ([$theme, $systemPrefersDark]) => ($theme === 'auto' ? ($systemPrefersDark ? 'dark' : 'light') : $theme),
 );
 
-// Semua styling dark/light desktop+plugin digerakkan dari satu atribut ini
-// (lihat body.desktop-body[data-theme] di resources/css/app.css) —
-// plugin yang di-mount di dalam window otomatis mewarisi CSS var yang sama
-// karena tetap berada di dalam <body> yang sama (lihat docs/00-reference/50-workspace/00-desktop-kernel.md).
-//
-// Transisi tema HALUS se-OS: saat pergantian nyata (bukan render awal), pasang
-// kelas `theme-transition` sebentar lalu lepas ~450ms kemudian (lihat app.css) —
-// jadi hanya MOMEN pergantian yang beranimasi, tak ada biaya transisi permanen
-// di tiap interaksi. Dilewati bila user minta kurangi gerak.
+// All desktop+plugin dark/light styling is driven by this one attribute, so mounted plugins inherit the same CSS vars.
+// Smooth theme transition: on a real change (not initial render) add `theme-transition` briefly (~450ms), skipped for reduced motion.
 let themeAnimTimer;
 let firstThemeApply = true;
 const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -82,5 +70,5 @@ export function setTheme(value) {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ theme: value }),
-    }).catch(swallow('themeStore', 'gagal menyimpan tema — tetap kepakai di sesi ini'));
+    }).catch(swallow('themeStore', 'failed to save theme — still applied this session'));
 }

@@ -1,4 +1,4 @@
-// node --test — pemecah teks untuk sorotan <mark> di ListItem.
+// node --test — text splitter for <mark> highlighting in ListItem.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -7,14 +7,14 @@ import { splitHighlight } from '../highlight.js';
 const joined = (parts) => parts.map((p) => p.text).join('');
 const matches = (parts) => parts.filter((p) => p.match).map((p) => p.text);
 
-test('memecah teks tanpa kehilangan karakter dan mempertahankan huruf asli', () => {
+test('splits text without losing characters and keeps original case', () => {
     const parts = splitHighlight('Pasang panel Vendorindo di lantai 3', 'vendorindo');
 
     assert.equal(joined(parts), 'Pasang panel Vendorindo di lantai 3');
     assert.deepEqual(matches(parts), ['Vendorindo']);
 });
 
-test('semua kemunculan tersorot, termasuk di awal dan akhir', () => {
+test('all occurrences are highlighted, including at start and end', () => {
     const parts = splitHighlight('abc x abc', 'abc');
 
     assert.deepEqual(matches(parts), ['abc', 'abc']);
@@ -22,19 +22,19 @@ test('semua kemunculan tersorot, termasuk di awal dan akhir', () => {
     assert.equal(parts.at(-1).match, true);
 });
 
-test('kueri bertanda regex dianggap teks biasa', () => {
+test('regex-like query is treated as plain text', () => {
     assert.deepEqual(matches(splitHighlight('Biaya (revisi) naik', '(revisi)')), ['(revisi)']);
     assert.deepEqual(matches(splitHighlight('Tarif 50% naik', '50%')), ['50%']);
     assert.deepEqual(matches(splitHighlight('Tanpa bintang', '*')), []);
 });
 
-test('tanpa kueri teks kembali utuh sebagai satu potongan', () => {
+test('no query returns the text whole as one piece', () => {
     assert.deepEqual(splitHighlight('Apa saja', ''), [{ text: 'Apa saja', match: false }]);
     assert.deepEqual(splitHighlight('Apa saja', '   '), [{ text: 'Apa saja', match: false }]);
     assert.deepEqual(splitHighlight('Apa saja', null), [{ text: 'Apa saja', match: false }]);
     assert.deepEqual(splitHighlight(null, 'x'), [{ text: '', match: false }]);
 });
 
-test('kueri tanpa kecocokan mengembalikan teks utuh', () => {
+test('query without a match returns the whole text', () => {
     assert.deepEqual(splitHighlight('abc', 'zzz'), [{ text: 'abc', match: false }]);
 });

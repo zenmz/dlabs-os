@@ -1,9 +1,6 @@
 <!--
-  FloatingPanel — kartu mengambang yang bisa diseret (dari header) & di-resize (pojok
-  kanan-bawah). Primitive "float" untuk kebutuhan docking mengambang (DockPanel penuh
-  multi-zona masih roadmap). Membungkus atom .dlabsos-floating*. Diposisikan absolute
-  → letakkan dalam kontainer position:relative. bind:x/y/width/height, bind:open.
-  x/y/width/height dalam px (ruang pointer). @dlabsos/ui.
+  FloatingPanel — floating card draggable (from the header) and resizable (bottom-right corner). Wraps the .dlabsos-floating* atoms.
+  Absolutely positioned: place inside a position:relative container. bind:x/y/width/height, bind:open; x/y/width/height in px.
 -->
 <script>
     import { clampToBounds } from '../../../lib/placement.js';
@@ -18,13 +15,7 @@
 
     let panelEl;
 
-    // Panel bisa diseret sepenuhnya keluar layar dan tak ada cara mengembalikannya
-    // — pegangan seretnya ikut hilang bersama panelnya. Yang dijaga adalah
-    // batas LAYAR, bukan batas kontainer: kontainer bisa jauh lebih kecil dari
-    // panelnya (galeri dkit merender panel 260px di dalam sel 166px), dan
-    // menjepit ke kontainer di kasus itu membuat panel menempel pojok begitu
-    // disentuh. Karena `x`/`y` relatif ke offsetParent, koordinatnya
-    // dikonversi ke ruang viewport, dijepit, lalu dikembalikan.
+    // Keeps the panel from being dragged fully off-screen (its drag handle would vanish). Bounded by the SCREEN, not the container (the container can be smaller than the panel); x/y are offsetParent-relative, so convert to viewport space, clamp, convert back.
     function clampToScreen(nextX, nextY) {
         const origin = panelEl?.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 };
         const fitted = clampToBounds({
@@ -70,7 +61,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* FloatingPanel — kartu mengambang draggable + resizable. */
+        /* Floating card, draggable + resizable. */
         .dlabsos-floating {
             position: absolute;
             display: flex;

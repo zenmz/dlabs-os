@@ -28,7 +28,7 @@
     }
 
     async function handleRestart(slug) {
-        // dialogStore.confirmFor butuh windowId; modal ini fixed overlay tanpa window.
+        // dialogStore.confirmFor needs a windowId; this modal is a fixed overlay without a window.
         if (!confirm($t('daemonHealth.confirmRestart', { slug }))) {
             return;
         }

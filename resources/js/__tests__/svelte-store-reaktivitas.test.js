@@ -1,22 +1,8 @@
-// Runner: `node --test` (bawaan, nol dependency).
-//
-// PENJAGA KELAS BUG, bukan uji unit biasa. Komponen Svelte legacy-mode (`export let`/`$:`)
-// yang membaca store runes lewat CONTEXT/IMPORT tidak ikut render ulang saat store berubah —
-// kodenya benar, state-nya benar, hanya layarnya yang tak pernah menyusul. Itu lolos
-// berbulan-bulan di DChat (lihat plugins/DChat/docs/20260807-*).
-//
-// Dasarnya kode HASIL KOMPILASI, bukan tebak-tebakan regex atas source:
-//   1. `$.untrack(() => handle.x)` — compiler SENGAJA meng-untrack ekspresi template yang
-//      menyentuh state lokal. Kalau isinya handle store, nilainya beku.
-//   2. `$.legacy_pre_effect(deps, body)` (= blok `$:`) yang body-nya menyentuh handle store
-//      sementara deps-nya tidak.
-// Handle yang datang sebagai PROP aman: compiler mengiringinya `$.deep_read_state(handle())`
-// yang berlangganan ke isi store — makanya pembeda di sini adalah handle POLOS (`admin.x`)
-// vs pengakses prop (`admin().x`).
-//
-// Kalau test ini merah: pindahkan komponennya ke runes mode (`$props()`/`$derived`/`$effect`).
-// Ingat `untrack` untuk efek yang MEMANGGIL fungsi baca-tulis state yang sama, kalau tidak
-// efeknya melacak tulisannya sendiri → loop.
+// Runner: `node --test`.
+// Bug-class guard, not a unit test: legacy-mode Svelte components (`export let`/`$:`) that read runes stores via CONTEXT/IMPORT don't re-render when the store changes.
+// Based on compiled output: `$.untrack(() => handle.x)` freezes bare store handles, and `$.legacy_pre_effect(deps, body)` (a `$:` block) whose body touches a handle missing from deps.
+// Plain handles (`admin.x`) are flagged; prop accessors (`admin().x`) are safe since the compiler adds `$.deep_read_state(handle())`.
+// If red: move the component to runes mode (`$props()`/`$derived`/`$effect`), using `untrack` for effects that call read-write state functions to avoid loops.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,10 +13,10 @@ import { compile } from 'svelte/compiler';
 
 const JS_ROOT = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const HANDLE = 'chat|view|admin|reseller|ui|store|hub|market|dwebenv';
-// Handle POLOS saja: `admin().x` (prop) aman karena diiringi deep_read_state.
+// Plain handles only: `admin().x` (prop) is safe because of deep_read_state.
 const TMPL_BEKU = new RegExp(String.raw`\$\.untrack\(\(\) => (${HANDLE})\.([a-zA-Z_]+)`, 'g');
 const PAKAI_HANDLE = new RegExp(String.raw`\b(${HANDLE})\.[a-zA-Z_]+`, 'g');
-// Pengecualian sah ditandai di source: `// svelte-legacy-store-ok: <alasan>`
+// Legitimate exceptions are marked in source: `// svelte-legacy-store-ok: <reason>`
 const IZIN = /svelte-legacy-store-ok:/;
 
 function daftarSvelte(dir, out = []) {
@@ -42,7 +28,7 @@ function daftarSvelte(dir, out = []) {
     return out;
 }
 
-/** Pasangan (deps, body) tiap `$.legacy_pre_effect(...)`, dipotong dgn hitung kurung. */
+/** (deps, body) pair of each `$.legacy_pre_effect(...)`, cut by parenthesis counting. */
 function preEffects(code) {
     const out = [];
     const TANDA = '$.legacy_pre_effect(';
@@ -62,8 +48,7 @@ function preEffects(code) {
     return out;
 }
 
-// Hanya komponen yang benar-benar bisa memegang store yang perlu dikompilasi — sisanya
-// (komponen presentasional) tak mungkin kena, dan kompilasinya mahal.
+// Only components that can hold a store need compiling; presentational ones can't be hit and compiling is expensive.
 const SUMBER_STORE = /\buse[A-Z]\w*\(|from '[^']*\.svelte\.js'/;
 
 function periksa(file) {
@@ -73,21 +58,21 @@ function periksa(file) {
     try {
         code = compile(src, { generate: 'client', filename: file }).js.code;
     } catch {
-        return []; // kegagalan kompilasi bukan urusan penjaga ini — build yang menangkapnya
+        return []; // compile failures are not this guard's concern; the build catches them
     }
 
     const temuan = new Set();
     for (const m of code.matchAll(TMPL_BEKU)) temuan.add(`template beku: ${m[1]}.${m[2]}`);
     for (const [deps, body] of preEffects(code)) {
         for (const m of body.matchAll(PAKAI_HANDLE)) {
-            const polos = !body.includes(`${m[1]}()`); // `admin().x` = prop, aman
+            const polos = !body.includes(`${m[1]}()`); // `admin().x` = prop, safe
             if (polos && !deps.includes(m[1])) temuan.add(`$: beku: ${m[0]}`);
         }
     }
     return [...temuan];
 }
 
-test('tak ada komponen legacy-mode yang membaca store runes secara beku', () => {
+test('no legacy-mode component reads a runes store in a frozen way', () => {
     const rusak = [];
     for (const f of daftarSvelte(JS_ROOT)) {
         const temuan = periksa(f);
@@ -96,8 +81,8 @@ test('tak ada komponen legacy-mode yang membaca store runes secara beku', () => 
     assert.deepEqual(
         rusak,
         [],
-        'Komponen berikut membaca store runes tanpa terlacak (pindahkan ke runes mode, '
-            + 'atau beri komentar `// svelte-legacy-store-ok: <alasan>` kalau memang disengaja):\n  '
+        'These components read runes stores untracked (move them to runes mode, '
+            + 'or add the comment `// svelte-legacy-store-ok: <reason>` if intentional):\n  '
             + rusak.join('\n  '),
     );
 });

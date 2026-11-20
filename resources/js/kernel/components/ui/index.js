@@ -1,14 +1,5 @@
-// Barrel design system bawaan DLabsOS — @dlabsos/ui.
-// Plugin/widget import primitive dari sini (alias @dlabsos/ui, lihat vite.config.js),
-// JANGAN salin CSS-nya sendiri. Kontrak: aditif & backward-compatible (jangan
-// ganti/hapus prop) karena ini API platform yang stabil lintas instalasi.
-//
-// Organisasi file: dibagi per taksonomi UI —
-//   primitives/  form controls (Button, Input, Select, …)
-//   layout/      struktur & kontainer (Sidebar, Card, Tabs, Table, …)
-//   feedback/    indikator (Badge, Spinner, ProgressBar, …)
-// Import konsumen tetap lewat barrel ini (bukan path file), jadi perpindahan
-// file transparan.
+// @dlabsos/ui barrel: plugins/widgets import primitives from here and never copy its CSS.
+// Additive and backward-compatible (stable platform API). Layout: primitives/, layout/, feedback/.
 
 // --- Layout / containers ---
 export { default as Sidebar } from './layout/Sidebar.svelte';
@@ -110,12 +101,12 @@ export { default as DateSeparator } from './feedback/DateSeparator.svelte';
 export { default as DocumentPreview } from './feedback/DocumentPreview.svelte';
 export { hydrateDiagrams } from './feedback/hydrateDiagrams.js';
 
-// --- Brand (komponen identitas DLabsOS, dari kernel/components) ---
+// --- Brand (from kernel/components) ---
 export { default as DlabsLogo } from '../DlabsLogo.svelte';
 export { default as BrandBackdrop } from '../BrandBackdrop.svelte';
 
-// --- Helper (re-export dari @dlabsos/shared demi kenyamanan) ---
+// --- Helper (re-exported from @dlabsos/shared) ---
 export { resolveIcon, ICONS } from '../icons.js';
 
-// --- Diagram (fungsi render di kernel/lib/diagram.js) ---
+// --- Diagram (render functions in kernel/lib/diagram.js) ---
 export { renderDiagramSvg } from '../../lib/diagram.js';

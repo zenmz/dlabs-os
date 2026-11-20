@@ -1,6 +1,6 @@
 export const WINDOW_TITLE_MAX = 200;
 
-/** Judul window yang boleh disimpan, atau `null` bila bukan teks yang tampil (kosong, bukan string). */
+/** Storable window title, or `null` when it is not displayable text (empty, non-string). */
 export function cleanWindowTitle(raw) {
     if (typeof raw !== 'string') return null;
     const title = raw.replace(/\s+/g, ' ').trim().slice(0, WINDOW_TITLE_MAX);

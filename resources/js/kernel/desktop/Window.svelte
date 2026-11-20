@@ -17,28 +17,18 @@
     import { p2p } from '../p2p/client.js';
     import { WindowChrome } from '@dlabsos/ui';
     import { locale, availableLocales, scopedT, ensureCatalog, tSync } from '@dlabsos/i18n';
-    // setLocale PERSIST (bukan runtime-only dari '@dlabsos/i18n') — ctx.i18n.setLocale
-    // yang dipanggil plugin harus ikut ter-simpan ke Setting server-side, sejajar
-    // pemilih tema/bahasa kernel sendiri. Lihat localeStore.js.
+    // Persisted setLocale (not the runtime-only one) so plugin calls reach server-side Setting
     import { setLocale } from './localeStore.js';
     import { get } from 'svelte/store';
 
-    // Window "bawaan" desktop — bukan plugin dock (tidak di app/Plugins/, tidak
-    // muncul di dock/export-import), tapi tetap dibuka lewat mesin window yang sama.
-    // Dipicu langsung via openWindow({ pluginSlug: '<key surface window>' }).
-    // Kini seluruh window bawaan datang dari paket widget (surface kind:'window',
-    // lihat widgetLoader). BUILTIN_LOADERS disisakan sebagai jalur fallback kosong
-    // untuk window yang belum/tidak dijadikan paket widget.
+    // Built-in windows come from widget packages; BUILTIN_LOADERS is an empty fallback
     const BUILTIN_LOADERS = {};
 
     export let win;
 
-    // Isi chrome (footer + inspector) yang sedang di-set plugin lewat ctx.window.
     $: chrome = $windowChromes.find((c) => c.windowId === win.id) ?? null;
 
-    // Seretan tepi inspector: tandai gesture aktif supaya broadcast dari tab lain
-    // tidak menyentak lebar yang sedang ditarik (alasan sama dengan drag/resize
-    // window), dan commit ke server hanya sekali di pointerup.
+    // Mark gesture active so other tabs' broadcasts don't jerk the width; commit once on pointerup
     function onInspectorResize({ width, commit }) {
         setGestureActive(!commit);
         setInspectorChrome(win.id, { width }, { commit });
@@ -47,34 +37,27 @@
     $: topZIndex = Math.max(0, ...$windows.filter((w) => !w.minimized).map((w) => w.zIndex));
     $: isFocused = !win.minimized && win.zIndex === topZIndex;
     $: isFullscreen = win.mode === 'fullscreen';
-    // Sistem Spaces sebagai "halaman" vertikal: urutan [desktop, app1, app2, ...].
-    // Tiap window digeser translateY = (indeks halaman-nya − indeks aktif) × 100vh,
-    // jadi pindah space = animasi slide ala macOS (desktop di atas, app di bawah).
+    // Spaces as vertical pages [desktop, app1, ...]; each window shifts by its page offset
     $: fsIds = $windows
         .filter((w) => w.mode === 'fullscreen' && !w.minimized)
         .map((w) => w.id);
     $: activeIndex = Math.max(0, [null, ...fsIds].indexOf($activeSpaceId));
-    // Window normal/zoom = halaman 0 (desktop). Window full-screen = halaman 1..N.
-    // Bila window ini punya parentWindowId dan parent-nya sedang mode full-screen,
-    // window ini ikut halaman space parent-nya agar tampil langsung di atas parent.
+    // Normal/zoom = page 0; full-screen = 1..N; a child follows its full-screen parent's page
     $: parentWin = win.parentWindowId ? $windows.find((w) => w.id === win.parentWindowId) : null;
     $: myIndex = isFullscreen
         ? fsIds.indexOf(win.id) + 1
         : parentWin && parentWin.mode === 'fullscreen'
             ? fsIds.indexOf(parentWin.id) + 1
             : 0;
-    $: spaceShift = (myIndex - activeIndex) * 100; // satuan vh
-    // Off-screen (bukan halaman aktif & bukan sebelah) → matikan interaksi.
+    $: spaceShift = (myIndex - activeIndex) * 100; // vh
+    // Off-screen pages are inert
     $: spaceInert = spaceShift !== 0;
 
     let bodyEl;
-    // Window bisa dibongkar SELAGI onMount masih menunggu (gerbang lisensi, registry
-    // plugin, import bundle). `applyServerState()` mengganti seluruh daftar window
-    // dengan objek baru, dan {#each} berkunci id membongkar komponen lama begitu
-    // id-nya berganti — jadi ini keadaan biasa, bukan kasus tepi.
+    // Can unmount while onMount still awaits: applyServerState() replaces the window list
     let destroyed = false;
     let pluginModule;
-    // Disimpan sendiri karena `bodyEl` bisa sudah dilepas binding-nya saat onDestroy berjalan.
+    // Kept separately: bodyEl may already be unbound during onDestroy
     let pluginContainer;
     let builtinInstance;
     let widgetBundle;
@@ -86,9 +69,7 @@
     let resizeDir = null;
     let resizeStart = { x: 0, y: 0, width: 0, height: 0, left: 0, top: 0 };
 
-    // Efek "jelly"/genie ala macOS saat minimize-restore: window mengecil ke
-    // arah ikon dock-nya (atau widget yang membukanya, kalau tidak ada di
-    // dock) lewat transform-origin dinamis + scale, bukan langsung hilang.
+    // Genie minimize: shrink toward the dock icon (or opening widget)
     const GENIE_DURATION = 320;
     let prevMinimized = win.minimized;
     let hiddenNow = win.minimized;
@@ -127,12 +108,7 @@
         }
     }
 
-    /**
-     * Gerbang lisensi CORE. Berlaku untuk SEMUA window kecuali permukaan
-     * pemulihan — tanpa pengecualian itu, desktop tanpa lisensi core tak
-     * menyisakan satu pun jalan untuk membeli lisensinya.
-     * Inert selama `core_gate` server masih false.
-     */
+    // CORE license gate; applies to all windows except the recovery surface
     async function coreGateOrNull(slug) {
         if (await isRecoverySurface(slug)) return null;
         if (!(await isCoreGateArmed())) return null;
@@ -140,13 +116,7 @@
         return decision.allowed ? null : decision;
     }
 
-    /**
-     * True kalau pemasangan harus dibatalkan karena komponennya sudah dibongkar.
-     *
-     * SENGAJA memeriksa `destroyed`, bukan `!bodyEl`: `bodyEl` yang hilang padahal
-     * komponennya masih hidup adalah cacat sungguhan, dan guard yang menelan keduanya
-     * mengubahnya jadi window blank tanpa satu pun petunjuk.
-     */
+    // Checks `destroyed`, not `!bodyEl`: a missing bodyEl on a live component is a real defect
     function dibatalkan() {
         return destroyed;
     }
@@ -164,15 +134,14 @@
 
     onMount(async () => {
         try {
-            // 0) Gerbang core mendahului gerbang per-paket: kalau OS-nya sendiri
-            //    tak berlisensi, tak ada gunanya menanyakan lisensi masing-masing.
+            // 0) Core gate comes before per-package gates
             const coreDecision = await coreGateOrNull(win.pluginSlug);
             if (dibatalkan()) return;
             if (coreDecision) {
                 mountLicenseGate(CORE_PRODUCT_ID, coreDecision);
                 return;
             }
-            // 1) Surface window milik paket widget (mis. metrics → 'system-monitor').
+            // 1) Widget package window surface
             const winSurface = findWindowSurface(win.pluginSlug);
             if (winSurface) {
                 const gateDecision = await gateOrNull(winSurface.license);
@@ -195,7 +164,7 @@
                 );
                 return;
             }
-            // 2) Fallback: window bawaan yang belum jadi paket widget.
+            // 2) Fallback: built-in window not yet a widget package
             const builtinLoader = BUILTIN_LOADERS[win.pluginSlug];
             if (builtinLoader) {
                 const mod = await builtinLoader();
@@ -203,18 +172,11 @@
                 builtinInstance = mountComponent(mod.default, { target: bodyEl });
                 return;
             }
-            // 3) Plugin dock — cek gating dari manifest.
-            //    DITUNGGU, bukan dibaca dari cache: `getManifest()` sinkron
-            //    mengembalikan null baik untuk "plugin tak dikenal" maupun
-            //    "registry belum dimuat", dan window bisa mount dari localStorage
-            //    pada tick yang sama saat Desktop.svelte BARU memulai fetch-nya.
-            //    Membaca lebih awal = gerbang lolos tanpa satu pun panggilan.
+            // 3) Dock plugin manifest gating; awaited because getManifest() returns null both for unknown and unloaded registry
             const registrySiap = await pluginRegistry.ready();
             if (dibatalkan()) return;
             if (!registrySiap) {
-                // Tak bisa memutuskan bukan berarti boleh. Kalau daftar manifest
-                // tak terjangkau, kita tak tahu paket ini menuntut lisensi atau
-                // tidak — dan menebak "tidak" persis cara gerbang ini dilewati.
+                // Undecidable must not pass: guessing "not required" is how this gate gets bypassed
                 mountLicenseGate(null, {
                     product_id: null, status: 'absent', allowed: false,
                     reason_code: 'daftar-plugin-tak-terjangkau', trial: null,
@@ -228,11 +190,7 @@
                 mountLicenseGate(pluginManifest?.license?.product_id ?? null, gateDecision);
                 return;
             }
-            // Modul disimpan ke `pluginModule` HANYA setelah gerbang terakhir: onDestroy
-            // memanggil pluginModule.unmount(), dan modul yang tak pernah di-mount tak
-            // punya instance untuk dibongkar.
-            // Dipanggil paralel dengan ensureCatalog() supaya frame pertama plugin tak
-            // menampilkan key mentah tanpa harus menunggu serial setelah bundle selesai.
+            // Set pluginModule only after the last gate (onDestroy unmounts it); loaded in parallel with ensureCatalog()
             const [modul] = await Promise.all([
                 loadPlugin(win.pluginSlug),
                 ensureCatalog(win.pluginSlug, get(locale)),
@@ -243,49 +201,27 @@
             pluginModule.mount(bodyEl, {
                 windowId: win.id,
                 apiBase: `/api/plugins/${win.pluginSlug}`,
-                // Terikat namespace = slug plugin ini — `$t('key')` me-resolve
-                // ke `{slug}:key` tanpa plugin menulis prefiksnya sendiri.
+                // Namespaced to the plugin slug
                 t: scopedT(win.pluginSlug),
                 i18n: { locale, availableLocales, setLocale },
-                // Argumen awal saat window dibuka (mis. dari plugin lain lewat
-                // ctx.openWindow({ pluginSlug, args })). Data polos, ikut persist.
+                // Initial args when the window opens; plain data, persisted
                 args: win.args ?? null,
-                // Plugin boleh membuka window plugin lain (mis. DWebEnv → DCode
-                // terminal di cwd project).
                 windowId: win.id,
                 openWindow: (opts) => openWindow({ parentWindowId: win.id, ...opts }),
-                // Nilai resolved saat mount ('light'/'dark', bukan 'auto'). Untuk
-                // reaktif ikut perubahan tema live, plugin sebaiknya import
-                // `resolvedTheme` store langsung dari '../../kernel/desktop/themeStore.js'
-                // (lihat docs/00-reference/50-workspace/00-desktop-kernel.md) — CSS var
-                // (--dlabsos-*) juga otomatis ke-inherit tanpa plugin perlu baca ctx ini.
+                // Resolved at mount; for live updates plugins should import `resolvedTheme` from themeStore.js
                 theme: $resolvedTheme,
-                // Dialog/modal milik core — plugin panggil ctx.ui.confirm()/ctx.ui.dialog()
-                // alih-alih membangun overlay sendiri. Lihat dialogStore.js + DialogHost.svelte
-                // dan docs/00-reference/50-workspace/00-desktop-kernel.md bagian "Dialog & konfirmasi".
-                // PiP mengambang milik core (video call dsb tetap terlihat saat pindah
-                // window) — plugin panggil ctx.ui.pip.show(component,props)/.hide().
-                // Lihat pipStore.js + PipHost.svelte.
+                // Core dialogs; see dialogStore.js
+                // Core floating PiP; see pipStore.js
                 ui: { confirm: confirmFor(win.id), dialog: openDialogFor(win.id), toast, pip: pipFor(win.id) },
-                // Chrome window milik core — plugin TIDAK menggambar status bar atau
-                // panel detail sendiri lagi: ctx.window.setStatus() mengisi footer,
-                // ctx.window.inspector.open() mengembalikan kontainer panel kanan
-                // (kernel yang mengurus header, tombol tutup, seret, dan lipat).
-                // Lihat windowChromeStore.js + WindowChrome.svelte.
+                // Core window chrome (footer status + inspector); see windowChromeStore.js
                 window: chromeFor(win.id),
-                // Core communication P2P bawaan — plugin (mis. DChat) pakai ctx.p2p
-                // untuk chat/transfer/presence tanpa import internal kernel.
+                // Built-in P2P core communication
                 p2p,
-                // Entitlement lisensi — plugin boleh cek fitur-tier sendiri via
-                // ctx.license.status(). Loader gating (manifest.license.required)
-                // sudah dicek SEBELUM titik ini (lihat gateOrNull di atas).
+                // License entitlement; manifest gating already ran above
                 license: { ...license, openMarket: (pid) => openWindow({ pluginSlug: 'dmarket', args: { product_id: pid } }) },
             });
         } catch (err) {
-            // Pembongkaran di tengah penantian sudah ditangani `dibatalkan()` di atas,
-            // jadi yang sampai ke sini adalah kegagalan muat yang sungguhan. `bodyEl`
-            // tetap diperiksa: kalau ia hilang padahal komponennya hidup, sebab aslinya
-            // harus tetap muncul dan tidak boleh ditelan jadi window blank.
+            // Mid-wait teardown is handled by `dibatalkan()`; anything here is a real load failure, and a missing bodyEl must surface
             if (bodyEl) bodyEl.textContent = tSync('window.loadFailed', { message: err.message });
             else console.error(`[window ${win.pluginSlug}] gagal memuat:`, err);
         }
@@ -293,9 +229,7 @@
 
     onDestroy(() => {
         destroyed = true;
-        // Kalau window ditutup di tengah drag/resize, handler pointermove/pointerup
-        // masih terpasang di `window` — lepas di sini supaya tidak ada listener bocor
-        // (stopDrag/stopResize idempotent, aman dipanggil walau tidak sedang gesture).
+        // Detach window-level drag/resize listeners (stopDrag/stopResize are idempotent)
         stopDrag();
         stopResize();
         closeDialogsForWindow(win.id);
@@ -304,18 +238,13 @@
         if (widgetBundle && widgetSurfaceId) widgetBundle.unmountSurface?.(widgetSurfaceId);
         if (builtinInstance) unmountComponent(builtinInstance);
         if (licenseGateInstance) unmountComponent(licenseGateInstance);
-        // SESUDAH plugin dibongkar, bukan sebelum: plugin lazim memanggil
-        // ctx.window.inspector.close()/clearStatus() di teardown-nya sendiri, dan
-        // kalau chrome sudah dibuang duluan panggilan itu akan menghidupkan kembali
-        // entri untuk window yang sudah tak ada.
+        // After plugin teardown: plugins call inspector.close()/clearStatus() there, and early disposal would revive the entry
         clearChromeForWindow(win.id);
         clearTimeout(genieTimer);
     });
 
     function startDrag(event) {
-        // Full-screen: titlebar tak bisa di-drag (keluar full-screen dulu via
-        // tombol hijau / Cmd+↑ / Esc). Zoom masih boleh — moveWindow otomatis
-        // melepasnya jadi window normal.
+        // Full-screen titlebar is not draggable; zoom is released by moveWindow
         if (isFullscreen) return;
         focusWindow(win.id);
         dragging = true;
@@ -331,15 +260,12 @@
     }
 
     function stopDrag() {
-        // Commit posisi final ke server SEKALI di sini (bukan tiap piksel gerak
-        // di onDrag) — dijaga `wasDragging` supaya panggilan idempotent dari
-        // onDestroy (window ditutup tanpa sedang di-drag) tidak ikut nge-PUT.
+        // Commit once; `wasDragging` keeps the onDestroy call from PUTting
         const wasDragging = dragging;
         dragging = false;
         setGestureActive(false);
         window.removeEventListener('pointermove', onDrag);
-        // pointerup dipasang { once: true } (auto-lepas saat fire normal); lepas
-        // eksplisit juga supaya bersih kalau dipanggil dari onDestroy sebelum fire.
+        // Explicit removal in case this runs from onDestroy before pointerup
         window.removeEventListener('pointerup', stopDrag);
         if (wasDragging) saveWindowLayout();
     }
@@ -380,8 +306,7 @@
     }
 
     function stopResize() {
-        // Sama seperti stopDrag — commit sekali di sini, dijaga `wasResizing`
-        // supaya panggilan idempotent dari onDestroy tidak ikut nge-PUT.
+        // Commit once; `wasResizing` keeps the onDestroy call from PUTting
         const wasResizing = resizing;
         resizing = false;
         setGestureActive(false);
@@ -402,10 +327,7 @@
     style:transform-origin={genieOrigin}
     on:pointerdown={() => focusWindow(win.id)}
 >
-    <!-- Lapisan "slide" sistem Spaces — dipisah dari transform genie/minimize di
-         .desktop-window supaya durasi geser antar-space bisa lebih pelan tanpa ikut
-         memperlambat animasi minimize. Hanya pasang transform saat spaceShift !== 0
-         agar window di space aktif bebas dari ekstra layer transform. -->
+    <!-- Spaces slide layer, separate from the genie transform so its duration can differ; transform only when shifted -->
     <div
         class="desktop-window-slide"
         style:--space-shift="{spaceShift}vh"
@@ -446,20 +368,15 @@
 <style>
     .desktop-window {
         position: absolute;
-        /* desktop-windows-layer (parent) pakai pointer-events:none supaya area
-           kosongnya tidak memblokir widget di belakang — window ini sendiri yang
-           perlu menangkap klik/drag, jadi di-aktifkan lagi di sini. */
+        /* Parent layer is pointer-events:none; re-enable so the window captures clicks/drags */
         pointer-events: auto;
         transform: none;
         opacity: 1;
-        /* Easing dengan sedikit overshoot (angka > 1 di titik ketiga) biar berasa
-           "jelly"/lentur ala genie effect macOS, bukan sekadar scale linear. */
+        /* Overshoot easing for the jelly/genie feel */
         transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 260ms ease;
     }
 
-    /* Lapisan slide antar-space (vertikal). Durasi lebih pelan dari genie biar
-       perpindahan space terasa kalem/mewah ala macOS. transform:none saat di
-       space aktif supaya kontainer scroll di dalam window mendapat fast-path GPU. */
+    /* Vertical space slide; slower than genie; transform:none when active keeps the GPU fast-path */
     .desktop-window-slide {
         position: absolute;
         inset: 0;
@@ -467,9 +384,7 @@
         transition: transform 600ms cubic-bezier(0.33, 0, 0.2, 1);
     }
 
-    /* Bingkai visual (frame glass + titlebar traffic-light + body) ada di
-       komponen WindowChrome (@dlabsos/ui, mengisi inset:0). Div ini murni
-       lapisan geometri/state: posisi, ukuran, z-order, transform genie. */
+    /* Visual frame lives in WindowChrome; this div is geometry/state only */
     .desktop-window.is-genie-collapsed {
         transform: scale(0.04) skewY(8deg);
         opacity: 0;
@@ -480,14 +395,12 @@
         display: none;
     }
 
-    /* Window yang sedang tergeser keluar viewport (bukan halaman space aktif):
-       tetap di DOM & ikut animasi slide, tapi tak menangkap interaksi. */
+    /* Shifted out of the viewport: stays in the DOM but takes no interaction */
     .desktop-window.is-space-inert {
         pointer-events: none;
     }
 
-    /* Full-screen: edge-to-edge tanpa sudut membulat + OPAQUE (bukan kaca tembus
-       pandang) supaya terasa app penuh/space sendiri, bukan overlay di atas desktop. */
+    /* Full-screen: edge-to-edge and opaque, not glass */
     .desktop-window.is-fullscreen :global(.dlabsos-window),
     .desktop-window.is-fullscreen :global(.dlabsos-window.is-focused) {
         border-radius: 0;
@@ -496,29 +409,18 @@
         backdrop-filter: none;
     }
 
-    /* Mount-point isi plugin/widget — flex-child di dalam WindowChrome (kolom).
-       Dimiliki Window (bind:this) supaya siap sebelum onMount, bukan lewat
-       binding lintas komponen. */
-    /* overflow:clip (bukan hidden) — hidden tetap membentuk scroll container yang
-       bisa digeser terprogram (mis. focus-scroll browser saat checkbox di dalamnya
-       diklik), menyebabkan scrollTop-nya ikut bergerak sendiri walau user tak bisa
-       scroll manual, dan desync dari scroll internal plugin (.dlabsos-content) —
-       konten jadi ke-offset ganda & tampak blank. clip menolak scroll sama sekali,
-       memaksa satu-satunya pemilik scroll adalah elemen di dalam plugin. */
+    /* Plugin/widget mount point, owned by Window (bind:this) so it exists before onMount */
+    /* overflow:clip, not hidden: hidden makes a programmatically scrollable container that desyncs from plugin scroll and shows blank content */
     .desktop-window-body {
         flex: 1;
         overflow: clip;
         min-height: 0;
-        /* Sejak inspector jadi kolom sebelah (WindowChrome .dlabsos-window-main =
-           flex ROW), tanpa ini body menolak menyusut di bawah lebar isinya dan
-           panel kanan akan terdorong keluar window. */
+        /* Inspector column is a flex ROW sibling; without this the body won't shrink below its content */
         min-width: 0;
         position: relative;
     }
 
-    /* Indikator muat ringan saat bundle plugin masih di-fetch di onMount — otomatis
-       hilang begitu komponen ter-mount ke bodyEl (tidak lagi :empty), mencegah
-       kesan window nge-blank putih sesaat. */
+    /* Light loading indicator until the component mounts (no longer :empty) */
     .desktop-window-body:empty::after {
         content: '';
         position: absolute;
@@ -533,9 +435,7 @@
         pointer-events: none;
     }
 
-    /* Handle tipis di sepanjang tiap sisi (bukan cuma pojok kanan-bawah), plus
-       handle persegi di tiap sudut yang di-stack di atasnya (z-index lebih
-       tinggi) supaya sudut menang atas edge saat area-nya tumpang tindih. */
+    /* Thin handles on every edge plus corner handles stacked above (higher z-index) so corners win overlaps */
     .resize-edge {
         position: absolute;
         z-index: 1;
@@ -563,10 +463,7 @@
     .resize-edge-e { right: 0; }
     .resize-edge-w { left: 0; }
 
-    /* Handle sudut pakai offset non-negatif (top/left/right/bottom:0) — sibling
-       WindowChrome (overflow:hidden untuk rounded corner) tidak meng-clip handle
-       karena handle bukan anaknya; offset non-negatif juga menjaga hit-area tetap
-       di dalam box window. */
+    /* Corner handles use non-negative offsets so WindowChrome's overflow:hidden does not clip them and hit-areas stay inside the window */
     .resize-corner {
         position: absolute;
         z-index: 2;

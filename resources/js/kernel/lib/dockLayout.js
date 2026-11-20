@@ -1,8 +1,4 @@
-// Penempatan rail dock: berapa besar ikon, berapa kolom, dan kapan menyerah ke
-// scroll — plus comparator sisip untuk drag-reorder. Tinggal di kernel/lib/
-// (bukan di dalam Desktop.svelte) karena salahnya "kelihatan wajar": ikon yang
-// sedikit terlalu kecil atau item yang mendarat satu slot meleset tak menimbulkan
-// error apa pun, jadi ia butuh harness.
+// Dock rail placement (icon size, columns, when to scroll) plus the drag-reorder insert comparator.
 
 export const DOCK_ICON_MAX = 48; // 3rem
 export const DOCK_ICON_MIN = 32; // 2rem
@@ -10,22 +6,18 @@ export const DOCK_GAP_MAX = 13.6; // 0.85rem
 export const DOCK_GAP_MIN = 6; // 0.375rem
 export const DOCK_MAX_COLS = 2;
 
-// Tinggi total rail untuk satu kandidat ukuran. `appCount` dibagi ke `cols`
-// kolom; baris Launchpad & baris DSystem SELALU satu baris penuh (span semua
-// kolom), jadi keduanya dihitung sebagai baris tersendiri, bukan ikut dibagi.
+// Total rail height for one size candidate; Launchpad and DSystem rows always span all columns.
 function railHeight({ appCount, hasSystem, cols, icon, gap }) {
     const appRows = Math.ceil(appCount / cols);
     const rows = 1 + appRows + (hasSystem ? 1 : 0);
-    // Tiap divider menambah satu baris tipis + satu gap ekstra: satu di bawah
-    // Launchpad, satu di atas DSystem.
+    // Each divider adds a thin row plus one extra gap (below Launchpad, above DSystem)
     const dividers = 1 + (hasSystem ? 1 : 0);
     const gaps = Math.max(0, rows + dividers - 1);
 
     return rows * icon + dividers + gaps * gap;
 }
 
-// Interpolasi linear icon+gap antara max↔min supaya pas dengan ruang tersedia.
-// Null kalau ukuran minimum pun masih kelebihan.
+// Linear icon+gap interpolation between max and min; null if even the minimum overflows.
 function fitAtCols({ appCount, hasSystem, cols, available }) {
     const dims = { appCount, hasSystem, cols };
     const maxHeight = railHeight({ ...dims, icon: DOCK_ICON_MAX, gap: DOCK_GAP_MAX });
@@ -44,9 +36,7 @@ function fitAtCols({ appCount, hasSystem, cols, available }) {
     };
 }
 
-// Urutan degradasi: mengecil dulu di satu kolom, baru pecah ke dua kolom, baru
-// scroll. Kolom kedua ditawarkan SESUDAH penyusutan karena rail yang melebar
-// memakan area desktop yang dipakai window & ikon — menyusut lebih murah.
+// Degrade order: shrink in one column, then two columns, then scroll (a wider rail eats desktop area).
 export function computeDockLayout({ appCount, hasSystem, available }) {
     if (appCount <= 0) {
         return { icon: DOCK_ICON_MAX, gap: DOCK_GAP_MAX, cols: 1, scroll: false };
@@ -60,14 +50,8 @@ export function computeDockLayout({ appCount, hasSystem, available }) {
     return { icon: DOCK_ICON_MIN, gap: DOCK_GAP_MIN, cols: DOCK_MAX_COLS, scroll: true };
 }
 
-// Index sisip untuk item yang sedang diseret, dalam URUTAN BACA (baris dulu,
-// baru kolom di dalam baris). Versi lama cuma membandingkan midpoint Y — benar
-// selama rail satu kolom, langsung salah begitu ada kolom kedua karena dua item
-// bertetangga horizontal punya Y yang sama.
-//
-// `rects` = kotak item LAIN (yang diseret sudah dikecualikan pemanggil), dalam
-// urutan render. Toleransi baris = setengah tinggi kotak: dua item dianggap
-// sebaris kalau pusatnya lebih dekat dari itu secara vertikal.
+// Insert index for the dragged item in READING order (rows first); comparing only midpoint Y breaks with two columns.
+// `rects` = the OTHER items in render order; items are on one row when their centers are within half a box height.
 export function insertionIndex(rects, pointer) {
     for (let i = 0; i < rects.length; i++) {
         const rect = rects[i];

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { get } from 'svelte/store';
 import { taskState, filteredTasks } from '../kernel/desktop/taskStore.js';
 
-test('taskStore initial state memiliki struktur default yang valid', () => {
+test('taskStore initial state has a valid default structure', () => {
     const s = get(taskState);
     assert.deepEqual(s.tasks, []);
     assert.equal(s.summary.total, 0);
@@ -11,8 +11,7 @@ test('taskStore initial state memiliki struktur default yang valid', () => {
     assert.equal(s.activeView, 'list');
 });
 
-test('taskStore filter dan search bekerja secara reaktif', () => {
-    // Mock local tasks
+test('taskStore filter and search work reactively', () => {
     taskState.setView('list');
     taskState.setFilter('todo');
 
@@ -23,14 +22,12 @@ test('taskStore filter dan search bekerja secara reaktif', () => {
     s = get(taskState);
     assert.equal(s.search, 'refactor');
 
-    // Reset filter
     taskState.setFilter('all');
     taskState.setSearch('');
     assert.equal(get(taskState).filter, 'all');
 });
 
-test('filteredTasks menyaring berdasarkan status dan teks pencarian', () => {
-    // Setup state
+test('filteredTasks filters by status and search text', () => {
     taskState.setView('list');
     taskState.setFilter('all');
     taskState.setSearch('');
@@ -39,7 +36,7 @@ test('filteredTasks menyaring berdasarkan status dan teks pencarian', () => {
     assert.ok(Array.isArray(initial));
 });
 
-test('taskStore delegate memanggil endpoint delegasi dan mengupdate task', async () => {
+test('taskStore delegate calls the delegation endpoint and updates the task', async () => {
     const originalFetch = global.fetch;
     const mockTask = {
         id: 42,

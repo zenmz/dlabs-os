@@ -1,13 +1,11 @@
-// Registry katalog — terpisah dari index.js supaya Agent B bisa mendaftarkan loader
-// paket (lihat registerCatalogLoader di bawah) tanpa menyentuh file ini atau index.js.
+// Catalog registry, separate from index.js so package loaders can register (see registerCatalogLoader) without touching either file.
 import { writable } from 'svelte/store';
 
-const catalogs = new Map(); // locale -> Map(ns -> messages flat-dot-key)
+const catalogs = new Map(); // locale -> Map(ns -> flat dot-key messages)
 const loaders = new Map(); // `${ns}:${locale}` -> () => Promise<module>
-const pendingLoads = new Map(); // `${ns}:${locale}` -> Promise, jaga ensureCatalog idempotent
+const pendingLoads = new Map(); // keeps ensureCatalog idempotent
 
-// Dibaca kernel `t`/`scopedT`/`availableLocales` lewat `derived` — naik tiap kali
-// katalog baru terdaftar supaya store yang sudah ter-subscribe menghitung ulang.
+// Read by kernel `t`/`scopedT`/`availableLocales` via `derived`; bumped on each registration so subscribed stores recompute.
 export const catalogVersion = writable(0);
 
 function bumpVersion() {
@@ -21,9 +19,7 @@ export function registerCatalog(ns, code, messages) {
     bumpVersion();
 }
 
-// Titik ekstensi untuk Agent B: `pluginLoader.js`/`widgetLoader.js` mendaftarkan
-// `() => import('plugins/{Nama}/frontend/lang/{code}.json')` di sini per paket,
-// tanpa katalog paket pernah di-glob dari kernel.
+// Extension point: pluginLoader/widgetLoader register `() => import('plugins/{Name}/frontend/lang/{code}.json')` per package; the kernel never globs package catalogs.
 export function registerCatalogLoader(ns, code, loader) {
     loaders.set(`${ns}:${code}`, loader);
 }

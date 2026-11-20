@@ -1,7 +1,5 @@
-// Layar penuh browser untuk SELURUH desktop (Fullscreen API) — beda dari
-// toggleZoom/toggleFullscreen di windowStore.js yang cuma mengatur geometri satu
-// window di dalam viewport. Sengaja tidak dipersist: browser menolak masuk
-// fullscreen tanpa gestur user, jadi state tersimpan pasti berbohong saat boot.
+// Browser fullscreen for the WHOLE desktop (Fullscreen API), unlike windowStore's per-window zoom.
+// Not persisted: browsers refuse fullscreen without a user gesture, so stored state would lie at boot.
 import { writable } from 'svelte/store';
 import { toast } from './toastStore.js';
 import { tSync } from '../lib/i18n/index.js';
@@ -28,8 +26,7 @@ function sync() {
     displayFullscreen.set(active);
 }
 
-// Esc yang dipakai browser utk keluar fullscreen tak boleh ikut menutup space —
-// keydown bisa tiba sesudah fullscreenchange, jadi state saja tak cukup.
+// Esc used by the browser to exit fullscreen must not also close a space; keydown can arrive after fullscreenchange
 export function escapeBelongsToFullscreen() {
     return Boolean(currentElement()) || Date.now() - exitedAt < 300;
 }
@@ -42,8 +39,7 @@ if (doc) {
 
 export async function enterDisplayFullscreen() {
     if (!doc || currentElement()) return;
-    // Target wajib documentElement: tooltip/context menu/dialog/toast mem-portal
-    // ke document.body, jadi fullscreen pada elemen turunan membuatnya hilang.
+    // Target must be documentElement: tooltips/menus/dialogs portal to body and would vanish otherwise
     const el = doc.documentElement;
     const request = el.requestFullscreen?.bind(el) || el.webkitRequestFullscreen?.bind(el);
     if (!request) return;

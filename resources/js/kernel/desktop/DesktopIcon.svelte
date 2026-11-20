@@ -1,7 +1,5 @@
 <!--
-  Satu ubin pintasan di area desktop. Murni presentasi + penerus event: seluruh
-  keputusan seleksi/drag ada di DesktopIcons.svelte, karena keduanya butuh tahu
-  tentang ubin LAIN.
+  One shortcut tile on the desktop. Pure presentation + event forwarding: selection/drag decisions live in DesktopIcons.svelte, which knows about the OTHER tiles.
 -->
 <script>
     import { resolveIcon } from '../components/icons.js';
@@ -15,8 +13,7 @@
     $: IconComponent = resolveIcon(app.icon ?? 'app-window');
 </script>
 
-<!-- Dobel-klik (bukan klik tunggal) membuka app: klik tunggal sudah dipakai
-     untuk memilih, persis Finder. -->
+<!-- Double-click (not single) opens the app: single click is for selecting, like Finder. -->
 <div
     class="desktop-icon"
     class:is-selected={selected}
@@ -72,9 +69,7 @@
         flex-shrink: 0;
     }
 
-    /* Label wallpaper bisa mendarat di atas foto terang ATAU gelap, jadi
-       keterbacaannya tak boleh bergantung token teks tema saja — pil gelap
-       tipis di belakangnya yang menjamin kontras di kedua tema. */
+    /* The wallpaper may be light OR dark, so label legibility cannot rely on theme text tokens; a thin dark pill behind it guarantees contrast in both themes. */
     .desktop-icon-label {
         max-width: 100%;
         padding: 0.05rem 0.35rem;

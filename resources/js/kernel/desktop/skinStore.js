@@ -1,15 +1,8 @@
 import { writable } from 'svelte/store';
 import { swallow } from '../lib/log.js';
 
-// SKIN = sumbu tema kustom, ORTOGONAL terhadap mode light/dark/auto (themeStore.js).
-// Mode ngurus terang/gelap; skin cuma override token --dlabsos-* di atasnya
-// (accent overlay, mis. Mickey) atau override lebih luas (mis. Terminal:
-// warna+radius+font+shadow). Nilai 'default' = tanpa skin (cuma base + mode).
-//
-// Beda dari themeStore: skin di-load RUNTIME sebagai file CSS terpasang
-// (resources/themes/{slug}/theme.css) yang di-inject via <link>, BUKAN di-bundle
-// build-time. Jadi install/switch tema instan tanpa `npm run build`. Tema =
-// CSS murni yang override custom properties, tak butuh Svelte/Tailwind compile.
+// Skin = custom theme axis orthogonal to light/dark/auto (themeStore.js): overrides --dlabsos-* tokens on top of the mode.
+// 'default' means no skin. Skins load at runtime as installed CSS (resources/themes/{slug}/theme.css) via <link>, not bundled.
 
 const STORAGE_KEY = 'workspace.skin.v1';
 const API_URL = '/api/desktop-preferences/skin';
@@ -23,8 +16,7 @@ function loadPersisted() {
     }
 }
 
-// Preferensi skin. localStorage = cache instan (anti-flash saat boot), backend
-// (Setting `desktop_skin`) tetap sumber kebenaran final (dipakai lintas sesi).
+// localStorage is an instant cache (anti-flash on boot); the backend Setting `desktop_skin` is the source of truth.
 export const skin = writable(loadPersisted());
 
 let firstApply = true;
@@ -42,9 +34,7 @@ function ensureLink() {
     return link;
 }
 
-// Terapkan skin: set atribut body[data-skin] + swap <link> ke CSS tema. Selektor
-// tema (body[data-skin='x'], spesifisitas 0,1,1) + <link> dimuat SETELAH app.css,
-// jadi override token-nya menang atas definisi base/mode tanpa !important.
+// Apply: set body[data-skin] and swap the theme <link>; it loads after app.css so its tokens win without !important.
 function applySkin(slug) {
     const link = ensureLink();
     const target = slug && slug !== 'default' ? slug : null;
@@ -58,9 +48,7 @@ function applySkin(slug) {
         if (link.getAttribute('href') !== href) link.setAttribute('href', href);
     }
 
-    // Animasi pergantian halus (reuse kelas theme-transition dari app.css) — hanya
-    // saat ganti nyata, bukan render awal. Cuma properti warna/bayangan (radius/font
-    // snap seketika, itu wajar).
+    // Smooth transition (theme-transition class from app.css), only on real changes, not the initial render.
     if (firstApply) {
         firstApply = false;
         return;
@@ -75,18 +63,18 @@ skin.subscribe((value) => {
     try {
         localStorage.setItem(STORAGE_KEY, value);
     } catch {
-        // localStorage tak tersedia — skin cukup tak ter-persist.
+        // localStorage unavailable; the skin just is not persisted.
     }
     applySkin(value);
 });
 
-// Backend = sumber kebenaran final (menimpa cache localStorage saat boot).
+// Backend is the final source of truth (overrides the localStorage cache on boot).
 fetch(API_URL)
     .then((r) => r.json())
     .then((data) => {
         if (typeof data.skin === 'string') skin.set(data.skin);
     })
-    .catch(swallow('skinStore', 'gagal memuat preferensi skin — pakai cache localStorage'));
+    .catch(swallow('skinStore', 'failed to load skin preference; using localStorage cache'));
 
 export function setSkin(value) {
     skin.set(value);
@@ -94,5 +82,5 @@ export function setSkin(value) {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ skin: value }),
-    }).catch(swallow('skinStore', 'gagal menyimpan skin — tetap kepakai di sesi ini'));
+    }).catch(swallow('skinStore', 'failed to save skin; still applied this session'));
 }

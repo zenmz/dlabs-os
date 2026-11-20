@@ -5,8 +5,7 @@
 
     export let onClose = () => {};
 
-    // Bukan <select> — kartu preview visual ala macOS System Settings ▸
-    // Appearance, klik = langsung apply (tidak ada tombol "Terapkan" terpisah).
+    // Visual preview cards (macOS Appearance style); click applies immediately
     const OPTIONS = [
         { value: 'light', key: 'welcomeWizard.theme.light' },
         { value: 'dark', key: 'welcomeWizard.theme.dark' },
@@ -181,7 +180,7 @@
         color: var(--dlabsos-text);
     }
 
-    /* Light: langit terang + window putih. */
+    /* Light: bright sky + white window. */
     .theme-option-light .theme-preview {
         background: linear-gradient(160deg, #eef4fa 0%, #dbe9f3 100%);
     }
@@ -190,7 +189,7 @@
         background: rgb(255 255 255 / 0.75);
     }
 
-    /* Dark: navy gelap ala palet --dlabsos-surface dark mode. */
+    /* Dark: dark navy like the dark-mode --dlabsos-surface palette. */
     .theme-option-dark .theme-preview {
         background: linear-gradient(160deg, #1b2735 0%, #0f1720 100%);
     }
@@ -208,7 +207,7 @@
         background: rgb(255 255 255 / 0.08);
     }
 
-    /* Auto: separuh terang separuh gelap, persis ikon "Auto" macOS. */
+    /* Auto: half light, half dark, like the macOS "Auto" icon. */
     .theme-option-auto .theme-preview {
         background: linear-gradient(90deg, #eef4fa 0%, #eef4fa 50%, #0f1720 50%, #0f1720 100%);
     }

@@ -1,27 +1,15 @@
-// Logging kernel — satu sumber tunggal untuk pola `console.warn('[modul] pesan', err)`
-// yang sebelumnya tersebar ad-hoc (dan sebagian ditelan diam-diam lewat `.catch(() => {})`).
-// Dipakai di store yang menulis/membaca state server-side (window/widget/dock/theme/
-// skin/background/sidebar-layout, p2p) supaya kegagalan tetap meninggalkan jejak yang
-// bisa dicari — TANPA mengganggu user (tidak ada toast; lihat 00-desktop-kernel.md
-// utk kapan boleh eskalasi ke `ctx.ui.toast`).
-//
-// Bukan modul baru dari nol: mengangkat & menyatukan dua salinan identik helper
-// "bungkus callback listener, telan+log exception-nya" yang sebelumnya berdiri
-// sendiri-sendiri di p2p/client.js (`safe()`) dan license/client.js (`notify()`).
+// Kernel logging: the single source for `console.warn('[module] message', err)` so failures of server-side state writes leave a searchable trace without bothering the user (no toast).
 
 export function warn(scope, message, error) {
     console.warn(`[${scope}] ${message}`, error);
 }
 
-// Pengganti `.catch(() => {})` satu-baris: `.catch(swallow('dockStore', 'Gagal simpan urutan dock'))`.
-// Mengembalikan fungsi (bukan langsung memanggil warn) supaya bisa dipasang sebagai
-// argumen `.catch()` tanpa closure tambahan di tiap call-site.
+// Replaces a one-line `.catch(() => {})`; returns a function so it can be passed straight to `.catch()`.
 export function swallow(scope, message) {
     return (error) => warn(scope, message, error);
 }
 
-// Pembungkus callback listener — exception di dalam `fn` tak boleh menjatuhkan
-// pemanggil (dispatcher event/notify), tapi juga tak boleh hilang tanpa jejak.
+// Wraps listener callbacks: an exception in `fn` must not break the caller, nor vanish silently.
 export function safeCall(scope, fn, arg) {
     try {
         fn(arg);

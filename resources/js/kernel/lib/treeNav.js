@@ -1,13 +1,8 @@
-// Helper murni TreeView: meratakan pohon jadi baris terlihat & mencari ancestor.
+// Pure TreeView helpers: flatten a tree into visible rows and find ancestors.
 
 const defaultKids = (node) => (Array.isArray(node?.children) ? node.children : undefined);
 
-/**
- * Baris yang terlihat berurutan (pre-order); anak hanya ikut bila induknya open.
- * `getKids(node)` boleh mengembalikan undefined (belum termuat); `hasKids` opsional
- * untuk node lazy yang anaknya belum diketahui.
- * @returns {{node: any, id: any, level: number, parentId: any, hasKids: boolean}[]}
- */
+/** Visible rows in pre-order; children only when the parent is open. `getKids(node)` may return undefined (not loaded); `hasKids` is optional for lazy nodes. */
 export function flattenVisible(nodes, { getId, getKids = defaultKids, isOpen, hasKids } = {}) {
     const rows = [];
     const walk = (list, level, parentId) => {
@@ -23,7 +18,7 @@ export function flattenVisible(nodes, { getId, getKids = defaultKids, isOpen, ha
     return rows;
 }
 
-/** Id ancestor dari akar sampai induk langsung; [] bila di akar, null bila id tak ditemukan. */
+/** Ancestor ids from the root to the direct parent; [] at the root, null if the id is not found. */
 export function ancestorsOf(nodes, id, { getId, getKids = defaultKids } = {}) {
     const walk = (list, path) => {
         for (const node of list ?? []) {

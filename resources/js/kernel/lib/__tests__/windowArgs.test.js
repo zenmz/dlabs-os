@@ -1,10 +1,10 @@
-// node --test — args baru untuk window yang sudah terbuka (ctx.window.onArgs).
+// node --test — new args for an already open window (ctx.window.onArgs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { cloneWindowArgs, createWindowArgsChannel, restoredWindowArgs } from '../windowArgs.js';
 
-test('args sampai ke listener window itu saja', () => {
+test('args reach only the target window listener', () => {
     const channel = createWindowArgsChannel();
     const a = [];
     const b = [];
@@ -17,7 +17,7 @@ test('args sampai ke listener window itu saja', () => {
     assert.deepEqual(b, []);
 });
 
-test('args yang sama dikirim dua kali tetap sampai dua kali', () => {
+test('the same args sent twice arrive twice', () => {
     const channel = createWindowArgsChannel();
     const got = [];
     channel.subscribe('w1', (args) => got.push(args));
@@ -28,7 +28,7 @@ test('args yang sama dikirim dua kali tetap sampai dua kali', () => {
     assert.equal(got.length, 2);
 });
 
-test('pelepas langganan menghentikan kiriman dan membersihkan entri', () => {
+test('unsubscribe stops delivery and cleans up the entry', () => {
     const channel = createWindowArgsChannel();
     const got = [];
     const off = channel.subscribe('w1', (args) => got.push(args));
@@ -41,7 +41,7 @@ test('pelepas langganan menghentikan kiriman dan membersihkan entri', () => {
     assert.equal(channel.count('w1'), 0);
 });
 
-test('clear membuang semua listener window yang ditutup', () => {
+test('clear drops all listeners of a closed window', () => {
     const channel = createWindowArgsChannel();
     const got = [];
     channel.subscribe('w1', (args) => got.push(args));
@@ -55,7 +55,7 @@ test('clear membuang semua listener window yang ditutup', () => {
     assert.equal(channel.count('w1'), 0);
 });
 
-test('listener yang melempar tak menghalangi listener lain', (t) => {
+test('a throwing listener does not block other listeners', (t) => {
     t.mock.method(console, 'warn', () => {});
     const channel = createWindowArgsChannel();
     const got = [];
@@ -69,7 +69,7 @@ test('listener yang melempar tak menghalangi listener lain', (t) => {
     assert.deepEqual(got, [null]);
 });
 
-test('listener yang melepas diri saat dipanggil tak mengacaukan putaran itu', () => {
+test('a listener that unsubscribes itself while called does not disturb the round', () => {
     const channel = createWindowArgsChannel();
     const got = [];
     const off = channel.subscribe('w1', () => {
@@ -84,14 +84,14 @@ test('listener yang melepas diri saat dipanggil tak mengacaukan putaran itu', ()
     assert.deepEqual(got, ['a', 'b', 'b']);
 });
 
-test('callback bukan fungsi diabaikan', () => {
+test('non-function callbacks are ignored', () => {
     const channel = createWindowArgsChannel();
     const off = channel.subscribe('w1', null);
     assert.equal(channel.count('w1'), 0);
     off();
 });
 
-test('args disalin dan dibekukan, objek pemanggil tak ikut terbagi', () => {
+test('args are copied and frozen, the caller object is not shared', () => {
     const original = { projectUid: 'P', nested: { ids: [1, 2] } };
     const copy = cloneWindowArgs(original);
 
@@ -105,12 +105,12 @@ test('args disalin dan dibekukan, objek pemanggil tak ikut terbagi', () => {
     assert.ok(!Object.isFrozen(original));
 });
 
-test('undefined dan null diteruskan apa adanya', () => {
+test('undefined and null are passed through as-is', () => {
     assert.equal(cloneWindowArgs(undefined), undefined);
     assert.equal(cloneWindowArgs(null), null);
 });
 
-test('hanya objek polos atau array; sisanya ditolak tanpa melempar', (t) => {
+test('only plain objects or arrays; the rest is rejected without throwing', (t) => {
     const warned = t.mock.method(console, 'warn', () => {});
     for (const args of ['abc', 0, false, 42, new Date(), new Map(), new (class Foo {})()]) {
         assert.equal(cloneWindowArgs(args), undefined);
@@ -120,18 +120,18 @@ test('hanya objek polos atau array; sisanya ditolak tanpa melempar', (t) => {
     assert.deepEqual(cloneWindowArgs(Object.assign(Object.create(null), { a: 1 })), { a: 1 });
 });
 
-test('Proxy (pola $state) jatuh ke salinan JSON, bukan dibuang', () => {
+test('Proxy ($state pattern) falls back to a JSON copy instead of being dropped', () => {
     const state = new Proxy({ projectUid: 'P', nested: new Proxy({ ids: [1] }, {}) }, {});
     const copy = cloneWindowArgs(state);
     assert.deepEqual(copy, { projectUid: 'P', nested: { ids: [1] } });
     assert.ok(Object.isFrozen(copy.nested));
 });
 
-test('fungsi di dalam args dibuang seperti saat persist', () => {
+test('functions inside args are dropped as on persist', () => {
     assert.deepEqual(cloneWindowArgs({ a: 1, onDone: () => {} }), { a: 1 });
 });
 
-test('args yang tak bisa diserialisasi sama sekali ditolak', (t) => {
+test('args that cannot be serialized at all are rejected', (t) => {
     const warned = t.mock.method(console, 'warn', () => {});
     const cyclic = { a: () => {} };
     cyclic.self = cyclic;
@@ -139,7 +139,7 @@ test('args yang tak bisa diserialisasi sama sekali ditolak', (t) => {
     assert.equal(warned.mock.callCount(), 1);
 });
 
-test('args dari layout tersimpan disaring dan dibekukan', () => {
+test('args from a stored layout are filtered and frozen', () => {
     const restored = restoredWindowArgs({ projectId: 7, list: [1] });
     assert.ok(Object.isFrozen(restored));
     assert.ok(Object.isFrozen(restored.list));

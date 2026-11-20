@@ -1,4 +1,4 @@
-// node --test — diagnostics atas Text CodeMirror sungguhan, tokenizer atas StringStream, completions atas CompletionContext sungguhan.
+// node --test: diagnostics on a real CodeMirror Text, tokenizers on StringStream, completions on a real CompletionContext.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorState, Text } from '@codemirror/state';
@@ -41,7 +41,7 @@ function tokens(parser, source) {
 
 const styleOf = (list, text) => list.find(([, t]) => t === text)?.[0];
 
-test('positionOf: baris/kolom 1-based, dijepit di luar dokumen, null tanpa baris', () => {
+test('positionOf: 1-based line/column, clamped outside the document, null without a line', () => {
     assert.equal(positionOf(doc, 1, 1), 0);
     assert.equal(positionOf(doc, 2, 3), 16);
     assert.equal(positionOf(doc, 2), 14);
@@ -53,7 +53,7 @@ test('positionOf: baris/kolom 1-based, dijepit di luar dokumen, null tanpa baris
     assert.equal(positionOf(doc, 'x'), null);
 });
 
-test('mapDiagnostics: tanpa kolom satu baris penuh, kolom saja satu karakter, rentang eksplisit', () => {
+test('mapDiagnostics: no column = whole line, column only = one character, explicit range', () => {
     const [whole] = mapDiagnostics(doc, [{ line: 2, message: 'a' }]);
     assert.deepEqual(whole, { from: 14, to: 27, severity: 'error', message: 'a' });
 
@@ -70,7 +70,7 @@ test('mapDiagnostics: tanpa kolom satu baris penuh, kolom saja satu karakter, re
     assert.equal(toEol.to, doc.line(2).to);
 });
 
-test('mapDiagnostics: di luar dokumen dijepit, baris kosong jadi titik, ujung terbalik tak melewati awal', () => {
+test('mapDiagnostics: out-of-document clamped, empty line becomes a point, a reversed end never passes the start', () => {
     const [beyond] = mapDiagnostics(doc, [{ line: 50, column: 4, message: 'x' }]);
     assert.deepEqual([beyond.from, beyond.to], [doc.length, doc.length]);
 
@@ -81,7 +81,7 @@ test('mapDiagnostics: di luar dokumen dijepit, baris kosong jadi titik, ujung te
     assert.deepEqual([eolColumn.from, eolColumn.to], [doc.line(1).to, doc.line(1).to]);
 });
 
-test('mapDiagnostics: severitas tak dikenal jadi error, item tanpa baris dibuang, urut stabil per posisi', () => {
+test('mapDiagnostics: unknown severity becomes error, items without a line dropped, stable order by position', () => {
     const out = mapDiagnostics(doc, [
         { line: 2, column: 3, message: 'kedua', severity: 'fatal' },
         { message: 'tanpa baris' },
@@ -94,7 +94,7 @@ test('mapDiagnostics: severitas tak dikenal jadi error, item tanpa baris dibuang
     assert.deepEqual(mapDiagnostics(doc, null), []);
 });
 
-test('tokenizer mermaid: jenis diagram, kata kunci, arah, panah, komentar, direktif, string', () => {
+test('mermaid tokenizer: diagram type, keywords, direction, arrows, comments, directives, strings', () => {
     const list = tokens(mermaidStreamParser, [
         '%%{init: {"theme": "dark"}}%%',
         'flowchart LR',
@@ -123,13 +123,13 @@ test('tokenizer mermaid: jenis diagram, kata kunci, arah, panah, komentar, direk
     assert.equal(styleOf(list, '['), 'bracket');
 });
 
-test('tokenizer mermaid: direktif multi-baris tetap meta sampai penutupnya', () => {
+test('mermaid tokenizer: multi-line directive stays meta until its closer', () => {
     const list = tokens(mermaidStreamParser, '%%{init:\n  {"theme": "dark"}\n}%%\ngraph TD');
     assert.deepEqual(list.slice(0, 3).map(([s]) => s), ['meta', 'meta', 'meta']);
     assert.equal(styleOf(list, 'graph'), 'keyword');
 });
 
-test('tokenizer dbml: kata kunci, kolom & tipe, setting, string, komentar, relasi', () => {
+test('dbml tokenizer: keywords, columns & types, settings, strings, comments, relations', () => {
     const list = tokens(dbmlStreamParser, [
         '// skema',
         'Table users as U {',
@@ -167,13 +167,13 @@ test('tokenizer dbml: kata kunci, kolom & tipe, setting, string, komentar, relas
     assert.equal(list.filter(([s, t]) => s === 'bracket' && t === '}').length, 3);
 });
 
-test('tokenizer dbml: string tiga-kutip multi-baris tetap string', () => {
+test('dbml tokenizer: multi-line triple-quote string stays a string', () => {
     const list = tokens(dbmlStreamParser, "Note: '''\n  isi\n'''\nTable t {}");
     assert.deepEqual(list.filter(([s]) => s === 'string').map(([, t]) => t), ["'''", 'isi', "'''"]);
     assert.equal(styleOf(list, 'Table'), 'keyword');
 });
 
-test('mapDiagnostics: kolom UTF-16 tak membelah pasangan surrogate', () => {
+test('mapDiagnostics: UTF-16 column does not split a surrogate pair', () => {
     const emoji = Text.of(['x😀y']);
     const [one] = mapDiagnostics(emoji, [{ line: 1, column: 2, message: 'emoji' }]);
     assert.deepEqual([one.from, one.to], [1, 3]);
@@ -188,7 +188,7 @@ test('mapDiagnostics: kolom UTF-16 tak membelah pasangan surrogate', () => {
     assert.equal(positionOf(emoji, 1, 4), 3);
 });
 
-test('normalizeEol: CRLF dan CR jadi LF seperti dokumen CodeMirror', () => {
+test('normalizeEol: CRLF and CR become LF like a CodeMirror document', () => {
     assert.equal(normalizeEol('a\r\nb\rc\nd'), 'a\nb\nc\nd');
     assert.equal(normalizeEol('a\r\nb'), Text.of(['a', 'b']).toString());
     assert.equal(normalizeEol(null), '');
@@ -212,7 +212,7 @@ function stateGrowth(parser, line, count) {
     return { state, kept, mb: (process.memoryUsage().heapUsed - before) / 1048576 };
 }
 
-test('tokenizer: state berukuran tetap walau 200 rb baris `{` tak tertutup (state disalin per baris)', () => {
+test('tokenizer: state stays fixed-size even with 200k unclosed `{` lines (state is copied per line)', () => {
     for (const [parser, line] of [[dbmlStreamParser, '{'], [dbmlStreamParser, 'Table t {'], [mermaidStreamParser, '{']]) {
         const { state, kept, mb } = stateGrowth(parser, line, 200000);
         assert.ok(Object.values(state).every((v) => v === null || typeof v !== 'object'), `${parser.name}: state hanya berisi nilai primitif`);
@@ -224,7 +224,7 @@ test('tokenizer: state berukuran tetap walau 200 rb baris `{` tak tertutup (stat
 
 const WIKI = /\[\[([^\]\n]*)$/;
 
-test('compileTrigger: regex selalu dibungkus berlabuh, flag g/y dibuang, string jadi awalan literal', () => {
+test('compileTrigger: regex always wrapped with anchors, g/y flags dropped, string becomes a literal prefix', () => {
     assert.equal(compileTrigger(WIKI).source, `(?:${WIKI.source})$`);
     const loose = compileTrigger(/@(\w*)/g);
     assert.equal(loose.flags.includes('g'), false);
@@ -238,7 +238,7 @@ test('compileTrigger: regex selalu dibungkus berlabuh, flag g/y dibuang, string 
     assert.equal(matchTrigger('apa saja', null), null);
 });
 
-test('matchTrigger: grup 1 jadi query, tanpa grup seluruh cocokan, stabil dipanggil berulang', () => {
+test('matchTrigger: group 1 becomes the query, no group = whole match, stable across repeated calls', () => {
     const re = compileTrigger(WIKI);
     assert.deepEqual(matchTrigger('lihat [[Spe', re), { from: 6, query: 'Spe' });
     assert.deepEqual(matchTrigger('[[', re), { from: 0, query: '' });
@@ -247,7 +247,7 @@ test('matchTrigger: grup 1 jadi query, tanpa grup seluruh cocokan, stabil dipang
     assert.deepEqual(matchTrigger('tag #ab', compileTrigger(/#\w+$/)), { from: 4, query: '#ab' });
 });
 
-test('matchTrigger: alternasi berlabuh di kedua cabang, query = grup pertama yang terisi, grup opsional', () => {
+test('matchTrigger: alternation anchored in both branches, query = first filled group, optional groups', () => {
     const alt = compileTrigger(/#(\w*)|@(\w*)$/);
     assert.deepEqual(matchTrigger('a #tag', alt), { from: 2, query: 'tag' });
     assert.deepEqual(matchTrigger('a @bu', alt), { from: 2, query: 'bu' });
@@ -258,7 +258,7 @@ test('matchTrigger: alternasi berlabuh di kedua cabang, query = grup pertama yan
     assert.deepEqual(matchTrigger('x :', opt), { from: 2, query: '' });
 });
 
-test('toCompletionOptions: label teks, insert jadi apply, kind disaring, item cacat dibuang', () => {
+test('toCompletionOptions: text label, insert becomes apply, kind filtered, malformed items dropped', () => {
     const out = toCompletionOptions([
         { label: 'Spec A', detail: 'docs/a.md', insert: '[[Spec A]]', kind: 'text' },
         { label: '<b>x</b>', insert: '', kind: 'bad"><img' },
@@ -280,7 +280,7 @@ test('toCompletionOptions: label teks, insert jadi apply, kind disaring, item ca
     assert.deepEqual(toCompletionOptions({ label: 'a' }), []);
 });
 
-test('toCompletionOptions: maks. 200 item, label/detail dipotong 200 karakter tanpa membelah surrogate, kontrol & bidi dibuang', () => {
+test('toCompletionOptions: max 200 items, label/detail cut to 200 chars without splitting surrogates, control & bidi chars removed', () => {
     const many = Array.from({ length: 250 }, (_, i) => ({ label: `n${i}` }));
     assert.equal(toCompletionOptions(many).length, 200);
     const [opt] = toCompletionOptions([{ label: 'a\u202Eb\u2066c\u0007d\ne', detail: 'x'.repeat(300) }]);
@@ -290,7 +290,7 @@ test('toCompletionOptions: maks. 200 item, label/detail dipotong 200 karakter ta
     assert.equal(toCompletionOptions([{ label: '\u202E\u0000' }]).length, 0);
 });
 
-test('closerOverlap: hanya awalan berisi penutup yang juga akhiran insert', () => {
+test('closerOverlap: only a prefix containing the closer that is also a suffix of the insert', () => {
     assert.equal(closerOverlap('[[Note]]', ']] tail'), 2);
     assert.equal(closerOverlap('[[Note]]', '] tail'), 1);
     assert.equal(closerOverlap('Note', ']] tail'), 0);
@@ -313,7 +313,7 @@ const applied = (doc, option, from = 0, to = doc.length, cursor = to) => {
     return view.state.doc.toString();
 };
 
-test('swallowingApply: kasus [[n|]] tail menelan penutup otomatis, tanpa penutup tak menelan apa pun', () => {
+test('swallowingApply: in the [[n|]] case the tail swallows the auto-closer; without a closer it swallows nothing', () => {
     let state = EditorState.create({ doc: 'lihat ', selection: { anchor: 6 } });
     for (let i = 0; i < 2; i++) state = insertBracket(state, '[').state;
     state = state.update({ changes: { from: state.selection.main.head, insert: 'n' }, selection: { anchor: state.selection.main.head + 1 } }).state;
@@ -338,7 +338,7 @@ test('swallowingApply: kasus [[n|]] tail menelan penutup otomatis, tanpa penutup
     assert.equal(view.state.doc.toString(), 'lihat [[Note A]] tail');
 });
 
-test('completionDebounce: bawaan 120ms, negatif/NaN jatuh ke bawaan, dijepit 50–2000ms', () => {
+test('completionDebounce: default 120ms, negative/NaN fall back to default, clamped to 50-2000ms', () => {
     assert.equal(completionDebounce({}), 120);
     assert.equal(completionDebounce(null), 120);
     assert.equal(completionDebounce({ debounceMs: 0 }), 50);
@@ -353,7 +353,7 @@ const deferred = () => {
     return { promise, resolve };
 };
 
-test('createQueryRunner: kueri baru membatalkan yang lama, hasil basi jadi null', async () => {
+test('createQueryRunner: a new query cancels the old one, stale result becomes null', async () => {
     const runner = createQueryRunner();
     const signals = [];
     const gates = [deferred(), deferred()];
@@ -372,7 +372,7 @@ test('createQueryRunner: kueri baru membatalkan yang lama, hasil basi jadi null'
     assert.equal(signals[1].aborted, false);
 });
 
-test('createQueryRunner: debounce membuang kueri yang tersusul tanpa memanggil sumber', async () => {
+test('createQueryRunner: debounce drops superseded queries without calling the source', async () => {
     const runner = createQueryRunner();
     const calls = [];
     const source = async (q) => (calls.push(q), [{ label: q }]);
@@ -383,7 +383,7 @@ test('createQueryRunner: debounce membuang kueri yang tersusul tanpa memanggil s
     assert.deepEqual(calls, ['ab']);
 });
 
-test('createQueryRunner: galat sumber (sinkron/async) → null; sinyal luar batal menyelesaikan kueri meski sumber mengabaikan signal', async () => {
+test('createQueryRunner: source error (sync/async) -> null; an external abort settles the query even if the source ignores the signal', async () => {
     const runner = createQueryRunner();
     assert.equal(await runner.run(() => { throw new Error('x'); }, 'q'), null);
     assert.equal(await runner.run(async () => { throw new Error('x'); }, 'q'), null);
@@ -401,7 +401,7 @@ const contextAt = (text) => {
     return new CompletionContext(state, text.length, false);
 };
 
-test('createCompletionSource: rentang mencakup teks pemicu, filter mati, apply = insert', async () => {
+test('createCompletionSource: range covers the trigger text, filter off, apply = insert', async () => {
     const queries = [];
     const config = {
         trigger: WIKI,
@@ -423,7 +423,7 @@ test('createCompletionSource: rentang mencakup teks pemicu, filter mati, apply =
     assert.equal(queries.length, 1);
 });
 
-test('createCompletionSource: konfigurasi dibaca ulang tiap kueri; null/kosong/galat tak menghasilkan saran', async () => {
+test('createCompletionSource: config re-read on every query; null/empty/error yield no suggestions', async () => {
     let config = { trigger: '@', debounceMs: 0, source: async (q) => [{ label: `u-${q}` }] };
     const source = createCompletionSource(() => config);
     assert.equal((await source(contextAt('hai @bu'))).options[0].label, 'u-bu');
@@ -438,7 +438,7 @@ test('createCompletionSource: konfigurasi dibaca ulang tiap kueri; null/kosong/g
     assert.equal(await source(contextAt('#x')), null);
 });
 
-test('createCompletionSource: kueri yang tersusul kueri baru berakhir null', async () => {
+test('createCompletionSource: a query superseded by a new one ends as null', async () => {
     const gate = deferred();
     let calls = 0;
     const config = {

@@ -1,15 +1,5 @@
-// Runner: `node --test` (bawaan, nol dependency).
-//
-// PENJAGA FAIL-OPEN gerbang core. Gerbang ini satu-satunya mekanisme di repo
-// yang bisa mengunci pemiliknya sendiri dari desktopnya, jadi sifat "kalau
-// ragu, jangan menggerbang" bukan detail implementasi — itu kontraknya.
-//
-// Sejak daftar permukaan pemulihan pindah ke server (config/licensing.php →
-// /api/licenses/status), ada mode gagal BARU yang tak ada sebelumnya: server
-// menjawab `core_gate: true` tapi daftar permukaan pemulihannya hilang/rusak.
-// Kalau itu diperlakukan sebagai "gerbang menyala, tak ada permukaan
-// pemulihan", desktop menutup SEMUANYA termasuk jalan keluarnya — dan
-// satu-satunya pemulihan tinggal mengedit database dari terminal.
+// Runner: `node --test`.
+// FAIL-OPEN guard for the core gate: if the server reports `core_gate: true` but the recovery surface list is missing/broken, the gate must not lock the owner out.
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,7 +19,7 @@ beforeEach(() => {
     resetCoreGateCache();
 });
 
-test('gerbang menyala + daftar pemulihan lengkap: permukaan non-pemulihan tergerbang', async () => {
+test('gate armed + full recovery list: non-recovery surfaces are gated', async () => {
     mockStatus({ core_gate: true, recovery_surfaces: ['dmarket', 'dsystem'] });
 
     assert.equal(await isCoreGateArmed(), true);
@@ -37,62 +27,61 @@ test('gerbang menyala + daftar pemulihan lengkap: permukaan non-pemulihan terger
     assert.equal(await isRecoverySurface('dproject'), false);
 });
 
-test('gerbang mati: tak ada yang tergerbang walau daftar ada', async () => {
+test('gate off: nothing is gated even when the list exists', async () => {
     mockStatus({ core_gate: false, recovery_surfaces: ['dmarket'] });
 
     assert.equal(await isCoreGateArmed(), false);
 });
 
-test('daftar pemulihan hilang padahal gerbang menyala: JANGAN menggerbang', async () => {
+test('recovery list missing while gate armed: do NOT gate', async () => {
     mockStatus({ core_gate: true });
 
-    assert.equal(await isCoreGateArmed(), false, 'gerbang tanpa daftar pemulihan akan menutup jalan keluarnya sendiri');
+    assert.equal(await isCoreGateArmed(), false, 'a gate without a recovery list would close its own way out');
 });
 
-test('server tak menjawab: jangan menggerbang, dan jangan simpan kegagalannya', async () => {
+test('server unreachable: do not gate, and do not cache the failure', async () => {
     globalThis.fetch = async () => {
         throw new Error('offline');
     };
     assert.equal(await isCoreGateArmed(), false);
 
-    // Blip saat boot tak boleh mematikan gerbang sampai tab di-reload —
-    // permintaan berikutnya bertanya lagi.
+    // A boot-time blip must not disable the gate until reload; the next request asks again.
     mockStatus({ core_gate: true, recovery_surfaces: ['dmarket'] });
     assert.equal(await isCoreGateArmed(), true);
 });
 
-test('respons bukan ok (mis. 500): perlakukan seperti tak terjawab', async () => {
+test('non-ok response (e.g. 500): treated as unreachable', async () => {
     mockStatus(null, { ok: false });
 
     assert.equal(await isCoreGateArmed(), false);
     assert.equal(await isRecoverySurface('dmarket'), false);
 });
 
-// --- Surface desktop yang disembunyikan (bukan diganti gerbang satu per satu) ---
+// --- Desktop surfaces hidden (not swapped by the gate one by one) ---
 
 const SLUGS = ['metrics', 'ai-chat', 'greeting'];
-const coreTakBerlisensi = async () => false;
-const coreBerlisensi = async () => true;
+const coreUnlicensed = async () => false;
+const coreLicensed = async () => true;
 
-test('gerbang menyala + core tak berlisensi: surface non-pemulihan disembunyikan', async () => {
+test('gate armed + unlicensed core: non-recovery surfaces are hidden', async () => {
     mockStatus({ core_gate: true, recovery_surfaces: ['dmarket', 'metrics'] });
 
-    const blocked = await surfacesBlockedByCoreGate(SLUGS, coreTakBerlisensi);
+    const blocked = await surfacesBlockedByCoreGate(SLUGS, coreUnlicensed);
 
-    assert.equal(blocked.has('metrics'), false, 'metrics permukaan pemulihan — harus tetap terlihat');
+    assert.equal(blocked.has('metrics'), false, 'metrics is a recovery surface and must stay visible');
     assert.equal(blocked.has('ai-chat'), true);
     assert.equal(blocked.has('greeting'), true);
 });
 
-test('core berlisensi: tak ada yang disembunyikan walau gerbang menyala', async () => {
+test('licensed core: nothing hidden even when the gate is armed', async () => {
     mockStatus({ core_gate: true, recovery_surfaces: ['dmarket'] });
 
-    const blocked = await surfacesBlockedByCoreGate(SLUGS, coreBerlisensi);
+    const blocked = await surfacesBlockedByCoreGate(SLUGS, coreLicensed);
 
     assert.equal(blocked.size, 0);
 });
 
-test('gerbang mati: tak ada yang disembunyikan, dan lisensi tak perlu ditanya', async () => {
+test('gate off: nothing hidden, and the license need not be queried', async () => {
     mockStatus({ core_gate: false, recovery_surfaces: ['dmarket'] });
 
     let ditanya = false;
@@ -102,15 +91,15 @@ test('gerbang mati: tak ada yang disembunyikan, dan lisensi tak perlu ditanya', 
     });
 
     assert.equal(blocked.size, 0);
-    assert.equal(ditanya, false, 'gerbang mati tak boleh memicu pertanyaan lisensi sama sekali');
+    assert.equal(ditanya, false, 'gate off must not trigger a license query at all');
 });
 
-test('server bisu: desktop tampil utuh, bukan kosong', async () => {
+test('server silent: desktop shows in full, not empty', async () => {
     globalThis.fetch = async () => {
         throw new Error('offline');
     };
 
-    const blocked = await surfacesBlockedByCoreGate(SLUGS, coreTakBerlisensi);
+    const blocked = await surfacesBlockedByCoreGate(SLUGS, coreUnlicensed);
 
-    assert.equal(blocked.size, 0, 'gagal bertanya tak boleh mengosongkan desktop');
+    assert.equal(blocked.size, 0, 'a failed query must not empty the desktop');
 });

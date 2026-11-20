@@ -1,6 +1,5 @@
 <!--
-  Divider — garis pemisah (HTML <hr> / Xcode separator). Membungkus atom
-  .dlabsos-divider-line. `vertical` untuk pemisah vertikal (dalam flex row).
+  Divider — separator line (<hr> / Xcode separator) wrapping .dlabsos-divider-line; `vertical` for flex rows.
   @dlabsos/ui.
 -->
 <script>
@@ -15,8 +14,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* Horizontal <hr> sudah bergaya dari baseline native; hanya varian vertical
-           yang perlu style sendiri (native hr tak menutupi pemisah vertikal). */
+        /* Horizontal <hr> is styled by the native baseline; only the vertical variant needs its own style. */
         .is-vertical {
             border-left: 1px solid var(--dlabsos-divider);
             margin: 0 var(--dlabsos-space-3);

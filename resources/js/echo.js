@@ -3,17 +3,11 @@ import Echo from 'laravel-echo';
 import Pusher from 'pusher-js';
 window.Pusher = Pusher;
 
-// Konfigurasi datang dari payload RUNTIME (window.__DLABS_BOOT__, lihat DesktopController),
-// bukan dari import.meta.env.VITE_REVERB_* yang dipanggang saat `npm run build`. Instalasi
-// hasil `core:bundle` memakai aset yang dibangun di mesin perakit sementara kredensial
-// Reverb-nya digenerate di mesin pemakai saat pasang — nilai yang dipanggang tak akan pernah
-// cocok, dan gejalanya bukan galat melainkan sinkronisasi antar-tab yang tak pernah nyambung.
+// Config comes from the RUNTIME payload (window.__DLABS_BOOT__, see DesktopController), not import.meta.env.VITE_REVERB_* baked at `npm run build`: a `core:bundle` install generates Reverb credentials on the user's machine, so baked values would never match and cross-tab sync would silently never connect.
 const reverb = window.__DLABS_BOOT__?.reverb;
 
-// Broadcasting bersifat OPSIONAL. Kalau Reverb tak dikonfigurasi (instalasi dengan
-// BROADCAST_CONNECTION=log, atau harness Docker), JANGAN instantiate Echo — Pusher melempar
-// "You must pass your app key" dan itu meruntuhkan SELURUH boot desktop jadi layar kosong.
-// Konsumen sudah menjaga `window.Echo` boleh undefined (lihat kernel/desktop/windowStore.js).
+// Broadcasting is OPTIONAL: when Reverb is not configured (BROADCAST_CONNECTION=log, Docker harness) do NOT instantiate Echo, since Pusher throws "You must pass your app key" and blanks the whole desktop boot.
+// Consumers already tolerate `window.Echo` being undefined (see kernel/desktop/windowStore.js).
 if (reverb?.key) {
     window.Echo = new Echo({
         broadcaster: 'reverb',

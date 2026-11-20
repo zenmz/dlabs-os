@@ -1,9 +1,4 @@
-// node --test — penempatan lapisan di titik kursor.
-//
-// Cacat yang memicu berkas ini: context menu desktop meluber 130px ke kanan &
-// 107px ke bawah saat diklik dekat pojok. Tak ada error, tak ada warning —
-// menunya cuma ada di luar layar. Angka-angka di bawah memakai ukuran menu
-// sungguhan (160×137) supaya regresinya nyata, bukan abstrak.
+// node --test — placement of layers opened at the cursor point.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -14,20 +9,20 @@ const MENU = { width: 160, height: 137 };
 
 const place = (x, y, box = MENU, viewport = VP) => placeAtPoint({ x, y, ...box, viewport });
 
-test('titik di tengah layar → posisi tidak diubah sama sekali', () => {
+test('point mid-screen -> position is unchanged', () => {
     const p = place(400, 300);
     assert.deepEqual([p.x, p.y], [400, 300]);
     assert.equal(p.maxHeight, null);
 });
 
-test('mepet kanan → flip ke kiri titik klik, bukan sekadar digeser', () => {
-    // Kasus tepi layar: klik 30px dari pojok kanan-bawah.
+test('near right edge -> flips left of the click point instead of just shifting', () => {
+    // Screen-edge case: click 30px from the bottom-right corner.
     const p = place(1570, 772);
     assert.equal(p.x, 1570 - MENU.width, 'dibuka ke kiri titik');
     assert.equal(p.y, 772 - MENU.height, 'dibuka ke atas titik');
 });
 
-test('hasil flip tak pernah keluar viewport', () => {
+test('flip result never leaves the viewport', () => {
     const p = place(1570, 772);
     assert.ok(p.x >= DEFAULT_MARGIN, `x=${p.x}`);
     assert.ok(p.y >= DEFAULT_MARGIN, `y=${p.y}`);
@@ -35,65 +30,61 @@ test('hasil flip tak pernah keluar viewport', () => {
     assert.ok(p.y + MENU.height <= VP.h, `bottom=${p.y + MENU.height}`);
 });
 
-test('tepat di batas muat → tetap arah normal (jangan flip tanpa alasan)', () => {
+test('exactly at the fit limit -> stays in normal direction (no needless flip)', () => {
     const x = VP.w - MENU.width - DEFAULT_MARGIN;
     assert.equal(place(x, 100).x, x);
 });
 
-test('lewat satu piksel dari batas → baru flip', () => {
+test('one pixel past the limit -> flips', () => {
     const x = VP.w - MENU.width - DEFAULT_MARGIN + 1;
     assert.equal(place(x, 100).x, x - MENU.width);
 });
 
-test('flip pun tak muat (titik dekat kiri TAPI kotak terlalu lebar) → clamp ke dalam', () => {
+test('flip does not fit either (point near left but box too wide) -> clamps inside', () => {
     const box = { width: 900, height: 100 };
     const p = place(760, 100, box, { w: 1000, h: 800 });
-    // Normal (760) meluber; flip (760-900 = -140) di luar layar → clamp ke
-    // 1000-900-8 = 92.
+    // Normal (760) overflows; flip (760-900 = -140) is off-screen -> clamp to 1000-900-8 = 92.
     assert.equal(p.x, 1000 - 900 - DEFAULT_MARGIN);
     assert.ok(p.x >= DEFAULT_MARGIN);
 });
 
-test('kotak lebih besar dari viewport → mepet tepi awal, bukan koordinat negatif', () => {
+test('box larger than viewport -> pinned to start edge, not a negative coordinate', () => {
     const box = { width: 300, height: 1200 };
     const p = place(50, 50, box, { w: 200, h: 400 });
     assert.equal(p.x, DEFAULT_MARGIN);
     assert.equal(p.y, DEFAULT_MARGIN);
 });
 
-test('kotak lebih tinggi dari ruang mana pun → maxHeight diisi supaya konsumen bisa scroll', () => {
+test('box taller than any side -> maxHeight is set so the consumer can scroll', () => {
     const box = { width: 160, height: 700 };
     const p = place(400, 400, box, { w: 1000, h: 600 });
     assert.equal(p.maxHeight, 600 - DEFAULT_MARGIN * 2);
 });
 
-test('maxHeight null selama kotaknya masih muat di salah satu sisi titik', () => {
-    // Ruang di ATAS titik (700-8=692) cukup untuk kotak 600 walau ruang di bawah
-    // cuma 92 — jadi tak perlu di-scroll, cukup di-flip.
+test('maxHeight is null while the box fits on one side of the point', () => {
+    // Space ABOVE the point (700-8=692) fits a 600 box though below has only 92 -> flip, no scroll.
     const box = { width: 160, height: 600 };
     const p = place(700, 700, box, { w: 1000, h: 800 });
     assert.equal(p.maxHeight, null);
     assert.equal(p.y, 100);
 });
 
-test('kotak belum terukur (0×0) → titik dipakai apa adanya, tanpa maxHeight', () => {
+test('unmeasured box (0x0) -> point used as-is, no maxHeight', () => {
     const p = place(1570, 772, { width: 0, height: 0 });
     assert.deepEqual([p.x, p.y, p.maxHeight], [1570, 772, null]);
 });
 
-test('viewport hilang/nol tidak melempar & tidak menghasilkan NaN', () => {
+test('missing/zero viewport does not throw and yields no NaN', () => {
     const p = placeAtPoint({ x: 10, y: 10, ...MENU, viewport: undefined });
     assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y));
 });
 
-test('titik negatif (di luar layar) tetap ditarik ke dalam margin', () => {
+test('negative point (off-screen) is still pulled inside the margin', () => {
     const p = place(-50, -50);
     assert.deepEqual([p.x, p.y], [DEFAULT_MARGIN, DEFAULT_MARGIN]);
 });
 
-// clampToBounds — kotak yang DISERET (FloatingPanel, PiP). Beda aturan dari
-// placeAtPoint: tak boleh flip (kotak yang melompat ke sisi seberang di tengah
-// gerakan terasa seperti bug), cuma tak boleh hilang dari layar.
+// clampToBounds — DRAGGED boxes (FloatingPanel, PiP): no flip (jumping sides mid-drag feels like a bug), only never leave the screen.
 const clampArgs = (x, y, box = { width: 240, height: 160 }, bounds = { w: 1600, h: 802 }) => ({
     x,
     y,
@@ -101,34 +92,33 @@ const clampArgs = (x, y, box = { width: 240, height: 160 }, bounds = { w: 1600, 
     bounds,
 });
 
-test('clampToBounds: di dalam batas → tidak diubah', () => {
+test('clampToBounds: inside bounds -> unchanged', () => {
     const p = clampToBounds(clampArgs(300, 200));
     assert.deepEqual([p.x, p.y], [300, 200]);
 });
 
-test('clampToBounds: diseret lewat tepi kanan-bawah → ditahan, TIDAK di-flip', () => {
+test('clampToBounds: dragged past bottom-right edge -> held, NOT flipped', () => {
     const p = clampToBounds(clampArgs(5000, 5000));
     assert.deepEqual([p.x, p.y], [1600 - 240 - DEFAULT_MARGIN, 802 - 160 - DEFAULT_MARGIN]);
 });
 
-test('clampToBounds: diseret lewat tepi kiri-atas → ditahan di margin', () => {
+test('clampToBounds: dragged past top-left edge -> held at margin', () => {
     const p = clampToBounds(clampArgs(-800, -800));
     assert.deepEqual([p.x, p.y], [DEFAULT_MARGIN, DEFAULT_MARGIN]);
 });
 
-test('clampToBounds: batas lebih kecil dari kotak → tepi AWAL yang dipertahankan', () => {
-    // Tepi awal memuat judul & tombol tutup; menahan tepi akhir akan menyembunyikan
-    // justru bagian yang dibutuhkan untuk memindahkan/menutupnya.
+test('clampToBounds: bounds smaller than box -> START edge is kept', () => {
+    // The start edge holds the title and close button; keeping the end edge would hide what is needed to move/close it.
     const p = clampToBounds(clampArgs(400, 400, { width: 240, height: 160 }, { w: 100, h: 100 }));
     assert.deepEqual([p.x, p.y], [DEFAULT_MARGIN, DEFAULT_MARGIN]);
 });
 
-test('clampToBounds: batas bukan viewport (kontainer FloatingPanel)', () => {
+test('clampToBounds: bounds are not the viewport (FloatingPanel container)', () => {
     const p = clampToBounds(clampArgs(900, 900, { width: 320, height: 220 }, { w: 600, h: 400 }));
     assert.deepEqual([p.x, p.y], [600 - 320 - DEFAULT_MARGIN, 400 - 220 - DEFAULT_MARGIN]);
 });
 
-test('clampToBounds: bounds hilang tidak melempar & tidak menghasilkan NaN', () => {
+test('clampToBounds: missing bounds does not throw and yields no NaN', () => {
     const p = clampToBounds({ x: 10, y: 10, width: 100, height: 100, bounds: undefined });
     assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y));
 });

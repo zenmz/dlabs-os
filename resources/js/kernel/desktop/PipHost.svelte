@@ -1,21 +1,16 @@
 <script>
-    // PipHost — presenter desktop-level utk PiP mengambang (lihat pipStore.js). Chrome
-    // (posisi default, drag, tombol sembunyikan) digenerikkan DI SINI, plugin cuma
-    // suplai `component`+`props` sbg konten (mirror DialogHost: core pegang backdrop/
-    // drag/posisi, plugin isi body). Tombol ✕ di sini cuma SEMBUNYIKAN tampilan PiP —
-    // bukan mengakhiri apa pun yang dikandungnya (mis. call TETAP jalan); aksi
-    // "benar-benar mengakhiri" (mis. hang-up) hidup di dalam komponen milik plugin.
+    // PipHost — desktop-level presenter for floating PiP (see pipStore.js). Core owns chrome (default position,
+    // drag, hide button); plugins only supply `component`+`props` (mirrors DialogHost). The ✕ only HIDES the PiP,
+    // it does not end its content (e.g. a call keeps running).
     import { Icon } from '@dlabsos/ui';
     import { t } from '@dlabsos/i18n';
     import { pips, pipFor } from './pipStore.js';
     import { clampToBounds } from '../lib/placement.js';
 
-    let positions = {}; // windowId -> {x, y}, default pojok kanan-bawah bertumpuk
+    let positions = {}; // windowId -> {x, y}, default bottom-right, stacked
     let drag = null; // {windowId, startX, startY, origX, origY}
 
-    // Ukuran kotak PiP: lebar dikunci CSS (.dlabsos-pip{width:240px}), tinggi
-    // tergantung isi plugin — 160 dipakai sebagai perkiraan yang cukup untuk
-    // menahannya di layar (dipakai juga oleh defaultPos sejak awal).
+    // PiP box size: width fixed by CSS (.dlabsos-pip{width:240px}), height depends on plugin content; 160 is a good-enough estimate (also used by defaultPos).
     const PIP_W = 240;
     const PIP_H = 160;
 
@@ -32,22 +27,16 @@
         });
     }
 
-    // PiP `position:fixed` dan default-nya menempel pojok kanan-bawah — jendela
-    // yang dikecilkan meninggalkannya di luar layar tanpa cara memanggilnya
-    // kembali (tombol sembunyikan-nya ikut hilang). Posisinya dijepit ulang tiap
-    // viewport berubah.
+    // PiP is `position:fixed` and defaults to bottom-right — a shrunk window would leave it off-screen with no
+    // way back (its hide button too), so positions are re-clamped on every viewport change.
     function refit() {
         const next = {};
         for (const [id, pos] of Object.entries(positions)) next[id] = fit(pos);
         positions = next;
     }
 
-    // Sinkron `positions` dgn `$pips` aktif tiap kali daftar berubah — REASSIGN penuh
-    // (bukan mutasi nested member) supaya (a) TEMPLATE yang baca `positions[id]`
-    // langsung pasti ter-invalidate (mutasi nested lewat panggilan fungsi di template
-    // TIDAK terlacak Svelte legacy — beda dari DialogHost yang baca objeknya langsung),
-    // dan (b) entri window yang pip-nya sudah hilang (hide/window ditutup) ikut dibuang
-    // — cegah kebocoran + offset stacking (n = jumlah entri) makin menjauh tiap sesi.
+    // Sync `positions` with the active `$pips` on every list change — full REASSIGN (nested mutation via a function
+    // call in the template is not tracked by legacy Svelte) and drops entries of vanished PiPs (stacking offset would drift).
     $: {
         const next = {};
         $pips.forEach((p, i) => { next[p.windowId] = positions[p.windowId] ?? defaultPos(i); });
@@ -85,9 +74,7 @@
     <div class="dlabsos-pip" style="left:{pos.x}px; top:{pos.y}px;">
         <div class="dlabsos-pip-grip" on:pointerdown={(e) => startDrag(e, entry.windowId)}>
             <Icon name="grip-horizontal" size={12} />
-            <!-- Sembunyikan murni, TIDAK mengakhiri konten (call dsb tetap jalan). Belum
-                 ada cara re-summon selain balik fokus ke window lalu blur lagi — batasan
-                 dikenal, lihat catatan di view.svelte.js (createViewStore) plugin DChat. -->
+            <!-- Pure hide, does NOT end content (a call keeps running). No re-summon except refocusing the window then blurring again — known limit, see createViewStore in the DChat plugin's view.svelte.js. -->
             <button
                 class="dlabsos-pip-close"
                 type="button"

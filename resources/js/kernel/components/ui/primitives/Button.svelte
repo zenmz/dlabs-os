@@ -1,38 +1,20 @@
-<!--
-  Button — aksi utama. SATU-SATUNYA sumber gaya tombol di design system (native
-  <button> sengaja dibiarkan netral — lihat app.css). `variant` memilih gaya
-  (primary/secondary/ghost/danger/danger-outline/warn/dashed), `size='sm'`
-  mengecilkan, `iconOnly` membuat tombol ikon persegi, `icon` (komponen Lucide
-  atau string key) dirender di depan label, `loading` menampilkan spinner &
-  men-disable, `wrap` mengizinkan teks multiline (default false / inline nowrap),
-  `pressed` (true/false) menjadikannya tombol toggle ber-`aria-pressed`, dan
-  `as='span'` wajib dipakai di slot `trigger` DropdownMenu/Popover (pemicu bits-ui
-  sudah berupa <button>; tombol di dalam tombol tidak sah).
-  Atribut lain (title/aria-label/…) diteruskan via $$restProps;
-  klik di-forward (on:click). Bagian dari @dlabsos/ui.
-
-  CATATAN: varian dipasang lewat direktif class: eksplisit (bukan string
-  interpolasi) supaya Svelte tidak memangkas selektor scoped sebagai "tak
-  terpakai". Style di <style> scoped — tak ada lagi .dlabsos-btn* global.
--->
+<!-- Button: the single source of button styling in the design system. `variant`, `size`, `iconOnly`, `icon`, `loading`, `wrap`, `pressed` (toggle with aria-pressed); `as="span"` is required in DropdownMenu/Popover `trigger` slots (a button inside a button is invalid). Extra attributes go via $$restProps; click is forwarded. Part of @dlabsos/ui. -->
 <script>
     import { resolveIcon } from '../../icons.js';
     import Spinner from '../feedback/Spinner.svelte';
 
     export let variant = 'default'; // default|primary|secondary|ghost|danger|danger-outline|warn|dashed
-    export let size = 'md'; // 'sm' | 'md' | 'lg' (null diperlakukan sebagai 'md')
+    export let size = 'md'; // 'sm' | 'md' | 'lg' (null is treated as 'md')
     export let icon = null;
     export let iconOnly = false;
     export let type = 'button';
     export let disabled = false;
     export let loading = false;
-    export let wrap = false; // default false (inline/nowrap); set true atau class .wrap / .whitespace-normal untuk multiline
+    export let wrap = false; // false = inline/nowrap; true or class .wrap / .whitespace-normal for multiline
     export let pressed = undefined; // undefined | true | false
     export let as = 'button'; // 'button' | 'span'
 
-    // Passthrough class untuk layout dari pemanggil (mis. margin/width). Digabung,
-    // BUKAN menimpa .dlabsos-btn. Karena tombol dirender di komponen ini, aturan
-    // scoped induk yang menata class ini harus pakai :global(...).
+    // Caller layout class (margin/width), merged with .dlabsos-btn; parent scoped rules styling it need :global(...).
     let klass = '';
     export { klass as class };
 
@@ -161,7 +143,7 @@
         color: var(--dlabsos-text-on-accent);
     }
 
-    /* Danger versi outline (transparan) — beda dari .danger yang solid. */
+    /* Outline (transparent) danger, unlike the solid .danger. */
     .danger-outline {
         border-color: rgb(var(--dlabsos-danger-rgb) / 0.3);
         background: transparent;
@@ -174,7 +156,7 @@
         color: var(--dlabsos-text-on-accent);
     }
 
-    /* Tombol "tambah" bergaris putus-putus. */
+    /* Dashed "add" button. */
     .dashed {
         border-style: dashed;
         border-color: var(--dlabsos-panel-border);
@@ -182,7 +164,7 @@
         color: var(--dlabsos-text-muted);
     }
 
-    /* Tombol ikon persegi (padding 0, ukuran ikut skala kontrol). */
+    /* Square icon button (padding 0, size follows the control scale). */
     .icon-only {
         padding: 0;
         width: var(--dlabsos-control-h-md);

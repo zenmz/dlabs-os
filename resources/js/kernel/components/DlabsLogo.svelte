@@ -1,9 +1,6 @@
 <!--
-  DlabsLogo — wordmark "iDLABS" resmi (resources/assets/logo-*.png). Theme-aware:
-  logo-light (teks slate) di tema terang, logo-dark (teks putih) di tema gelap.
-  Kedua versi ditumpuk & di-CROSSFADE via opacity (bukan display none) mengikuti
-  body[data-theme] → pergantian tema HALUS. `height` = tinggi (rem/px), lebar
-  auto jaga rasio. Import via @dlabsos/shared/DlabsLogo.
+  DlabsLogo — official "iDLABS" wordmark (resources/assets/logo-*.png), theme-aware: light logo on light theme, dark logo on dark.
+  Both versions are stacked and crossfaded via opacity following body[data-theme]. `height` (rem/px), width auto keeps the ratio. Import via @dlabsos/shared/DlabsLogo.
 -->
 <script>
     import logoLight from '../../../assets/logo-light.png';
@@ -31,8 +28,7 @@
         transition: opacity 0.9s ease;
     }
 
-    /* Versi terang di flow (menentukan lebar wrap); versi gelap ditumpuk pas di
-       atasnya (rasio sama), di-crossfade lewat opacity. */
+    /* The light version is in flow (sets the wrap width); the dark one is stacked on top and crossfaded via opacity. */
     .dlabs-logo-dark {
         position: absolute;
         inset: 0;

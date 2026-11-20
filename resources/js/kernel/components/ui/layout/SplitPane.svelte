@@ -1,15 +1,13 @@
 <!--
-  SplitPane — dua pane dengan pegangan seret untuk resize (mengangkat pola
-  resizePane.js DWebEnv jadi primitive). Membungkus atom .dlabsos-splitpane*.
-  Slot `start` & `end`. `vertical` mengubah orientasi. bind:size (persen pane
-  pertama, 10–90). @dlabsos/ui.
+  SplitPane — two panes with a drag handle (wraps .dlabsos-splitpane*).
+    Slots `start` & `end`; `vertical` flips orientation; bind:size (percent of the first pane, 10–90).
 -->
 <script>
     import { t as tr } from '../../../lib/i18n/index.js';
     import { createEventDispatcher } from 'svelte';
 
     export let vertical = false;
-    export let size = 50; // persen untuk pane pertama
+    export let size = 50; // percent for the first pane
     export let min = 10;
     export let max = 90;
 
@@ -37,9 +35,7 @@
         dragging = false;
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        // `size` di-bind dua arah; drag sering memutasi objek nested (mis. node
-        // pohon terminal) yang TIDAK memicu reaktivitas pemanggil. Emit di akhir
-        // drag supaya pemanggil bisa commit/persist ukuran final secara eksplisit.
+        // `size` is bound two-way, but drags often mutate nested objects without triggering reactivity; emit at drag end
         dispatch('resizeend', size);
     }
 </script>
@@ -61,7 +57,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* SplitPane — dua pane + pegangan seret. */
+        /* SplitPane: two panes + drag handle. */
         .dlabsos-splitpane { display: flex; width: 100%; height: 100%; }
         .dlabsos-splitpane.is-vertical { flex-direction: column; }
         .dlabsos-splitpane-pane { overflow: auto; min-width: 0; min-height: 0; }
@@ -71,7 +67,7 @@
             background: var(--dlabsos-divider);
             transition: background 0.1s;
         }
-        /* Hit-area drag lebih lebar dari garis 1px biar gampang di-seret. */
+        /* Drag hit-area wider than the 1px line */
         .dlabsos-splitpane-divider::after { content: ''; position: absolute; inset: -3px; }
         .dlabsos-splitpane:not(.is-vertical) > .dlabsos-splitpane-divider { width: 1px; cursor: col-resize; }
         .dlabsos-splitpane.is-vertical > .dlabsos-splitpane-divider { height: 1px; cursor: row-resize; }

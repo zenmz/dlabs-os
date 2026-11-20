@@ -9,22 +9,13 @@
     export let onPointerDown = null;
     export let dragging = false;
     export let glyphSize = 22;
-    // Diteruskan dari DockContextMenu (bind:open): true saat context menu ikon
-    // INI sedang terbuka. Wajib jadi gate tooltip — untuk ikon yg menunya
-    // terbuka, bits-ui memaksa pointer-events:auto pada trigger-nya sehingga
-    // mouseleave TIDAK terkirim (hovered tetap true); tanpa gate ini tooltip
-    // ikut tampil menumpuk di atas context menu-nya sendiri.
+    // Passed from DockContextMenu (bind:open): gates the tooltip because bits-ui forces pointer-events:auto on the trigger while the menu is open, so mouseleave never fires and the tooltip would stack over the menu.
     export let menuOpen = false;
 
     $: IconComponent = resolveIcon(icon);
 
-    // Geometri moncong tooltip (px, root font-size 16px):
-    // R        = radius sudut kotak tooltip
-    // TAIL_W   = setengah tinggi bukaan moncong di sisi kiri body
-    // TAIL_LEN = seberapa jauh ujung moncong menonjol ke kiri
-    // Body tooltip digeser ke kanan sejauh TAIL_LEN (lewat padding-left) supaya
-    // seluruh shape (body + moncong) muat dalam bounding box element sendiri —
-    // clip-path tidak bisa melukis di luar box, jadi box-nya harus cukup lebar.
+    // Tooltip tail geometry (px, root font-size 16px): R = corner radius, TAIL_W = half the tail opening height on the left of the body, TAIL_LEN = how far the tail protrudes left.
+    // The body is shifted right by TAIL_LEN (padding-left) so the whole shape fits its own box, since clip-path cannot paint outside it.
     const R = 8;
     const TAIL_W = 6;
     const TAIL_LEN = 8;
@@ -32,9 +23,7 @@
     let width = 0;
     let height = 0;
 
-    // Body dimulai di x = TAIL_LEN, ujung moncong di x = 0.
-    // Sambungan moncong↔body pakai kurva kubik (bukan garis lurus/sudut tajam)
-    // supaya menyatu halus, persis referensi tooltip dock macOS.
+    // Body starts at x = TAIL_LEN, tail tip at x = 0; cubic curves join tail and body smoothly like the macOS dock tooltip.
     $: bodyLeft = TAIL_LEN;
     $: cy = height / 2;
     $: clipPath = width > 0 && height > 0
@@ -48,15 +37,9 @@
           ` L ${bodyLeft} ${R} Q ${bodyLeft} 0 ${bodyLeft + R} 0 Z')`
         : 'none';
 
-    // Tooltip di-portal ke <body> (bits-ui, anchor ke ikon lewat [data-dock-slug])
-    // supaya TIDAK kepotong overflow dock saat mode scroll (posisi absolute di
-    // dalam .desktop-dock-item kena clip overflow-x:hidden).
-    // Buka/tutup dikendalikan dari hover ikon; `dragging` memaksa tutup. Anchor &
-    // style shell/badan tooltip global ada di resources/css/app.css (.docktip-*).
+    // Tooltip is portaled to <body> (bits-ui, anchored via [data-dock-slug]) so overflow-x:hidden on .desktop-dock-item does not clip it; open/close follows icon hover and `dragging` forces close. Shell styles live in resources/css/app.css (.docktip-*).
     let hovered = false;
-    // Saat menu ikon ini terbuka, reset hovered supaya begitu menu ditutup
-    // tooltip tak "nyangkut" muncul (mouseleave mungkin tak terkirim selagi
-    // body pointer-events:none) — tunggu gerak mouse berikutnya.
+    // Reset hovered while this icon's menu is open so the tooltip does not stick after close (mouseleave may not fire while body pointer-events:none).
     $: if (menuOpen) hovered = false;
     $: tipOpen = hovered && !dragging && !menuOpen && !!slug;
 </script>
@@ -75,10 +58,7 @@
 </div>
 
 {#if slug}
-    <!-- disableHoverableContent: open dikendalikan PENUH dari hover ikon (bukan
-         hover konten), jadi konten tooltip harus benar-benar pointer-events:none
-         — tanpa ini bits-ui memasang pointer-events:auto inline pada konten
-         (hoverable) yang bisa menangkap pointer & menimpa .docktip-shell. -->
+    <!-- disableHoverableContent: open follows the icon hover only, so the content must be pointer-events:none or bits-ui's inline pointer-events:auto would catch the pointer and override .docktip-shell. -->
     <Tooltip.Provider disableHoverableContent>
         <Tooltip.Root open={tipOpen}>
             <Tooltip.Portal>
@@ -119,7 +99,7 @@
         border-radius: var(--dlabsos-radius-lg);
         border: 1px solid var(--dlabsos-surface-border);
         background: var(--dlabsos-surface-soft);
-        /* tanpa backdrop-filter: puluhan blur kecil di atas background parallax membuat raster scroll window telat */
+        /* no backdrop-filter: dozens of small blurs over the parallax background make window scroll raster late */
         box-shadow: 0 8px 20px -8px rgb(30 41 59 / 0.35);
         color: var(--dlabsos-text);
         cursor: pointer;
@@ -131,9 +111,7 @@
         box-shadow: 0 10px 26px -8px rgb(30 41 59 / 0.45);
     }
 
-    /* Selagi di-drag reorder — icon terangkat & tooltip disembunyikan (lewat
-       state `dragging` → tipOpen=false) supaya tidak menutupi ikon lain yang
-       sedang slide ke slot barunya. */
+    /* While drag-reordering the icon lifts and the tooltip hides (`dragging` → tipOpen=false) so it does not cover icons sliding into place. */
     .desktop-dock-item.is-dragging .desktop-dock-icon {
         cursor: grabbing;
         transform: scale(1.1);

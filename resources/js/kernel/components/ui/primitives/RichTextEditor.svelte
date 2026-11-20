@@ -1,9 +1,4 @@
-<!--
-  RichTextEditor — editor teks kaya di atas Tiptap. Selain StarterKit (bold/italic/
-  strike/heading/list/quote) kini juga: link, gambar (via URL), dan tabel. Membungkus
-  atom .dlabsos-richtext*. Toolbar aktif-state ikut seleksi. bind:value (HTML). Ekstensi
-  lanjutan (mention, slash-command) masih roadmap. @dlabsos/ui.
--->
+<!-- Rich text editor on Tiptap: StarterKit plus link, image (via URL) and table. bind:value is HTML. -->
 <script>
     import { t as tr } from '../../../lib/i18n/index.js';
     import { onMount, onDestroy, createEventDispatcher } from 'svelte';
@@ -19,7 +14,7 @@
     import TableIcon from '@lucide/svelte/icons/table';
 
     export let value = '<p></p>';
-    export let mentions = []; // string[] — kalau diisi, aktifkan @mention
+    export let mentions = []; // if set, enables @mention
     const dispatch = createEventDispatcher();
 
     let el;
@@ -27,8 +22,7 @@
     let active = {};
     let destroyed = false;
 
-    // Suggestion popup self-contained (tanpa tippy) — di-append ke body, diposisikan
-    // di clientRect kursor. Dipakai ekstensi Mention.
+    // Self-contained suggestion popup (no tippy), appended to body at the caret clientRect; used by Mention.
     function makeSuggestion() {
         return {
             items: ({ query }) => mentions.filter((m) => m.toLowerCase().includes(query.toLowerCase())).slice(0, 6),
@@ -87,8 +81,7 @@
     }
 
     onMount(async () => {
-        // Tiptap di-load lazy (dynamic import, pola sama seperti Chart.svelte →
-        // apexcharts) supaya lib editor berat tidak ikut bundle boot kernel.
+        // Tiptap is lazy-loaded (like Chart.svelte -> apexcharts) to keep the heavy lib out of the kernel boot bundle.
         const [{ Editor }, { default: StarterKit }, { Link }, { Image }, { Table, TableRow, TableCell, TableHeader }, { Mention }] =
             await Promise.all([
                 import('@tiptap/core'),
@@ -159,7 +152,7 @@
 
 <style>
     @layer dlabsos.components {
-    /* Wrapper + toolbar + tombol ada di template ini → selektor scoped biasa. */
+    /* Wrapper, toolbar and buttons are in this template, so plain scoped selectors. */
     .dlabsos-richtext {
         border: 1px solid var(--dlabsos-panel-border);
         border-radius: var(--dlabsos-radius-md);
@@ -190,10 +183,7 @@
     .dlabsos-richtext-tbtn:hover { background: var(--dlabsos-surface-hover); color: var(--dlabsos-text); }
     .dlabsos-richtext-tbtn.is-active { background: rgb(var(--dlabsos-blue-rgb) / 0.15); color: var(--dlabsos-blue); }
 
-    /* Tipografi ProseMirror — Tailwind preflight menghapus list-style/heading/margin,
-       jadi harus dikembalikan eksplisit di dalam editor. `.ProseMirror` dan seluruh
-       turunannya di-generate tiptap (di luar template) → :global; awalan
-       `.dlabsos-richtext` tetap scoped karena wrapper ada di template. */
+    /* ProseMirror typography: Tailwind preflight strips list/heading styles. Tiptap generates the content, hence :global. */
     .dlabsos-richtext :global(.ProseMirror) {
         padding: var(--dlabsos-space-4);
         min-height: 7rem;
@@ -234,8 +224,7 @@
     .dlabsos-richtext :global(.ProseMirror th) { background: var(--dlabsos-panel-bg-muted); font-weight: 600; }
     .dlabsos-richtext :global(.ProseMirror img) { max-width: 100%; border-radius: var(--dlabsos-radius-sm); }
 
-    /* Mention (Tiptap) — chip node di konten (di luar template) + popup suggestion
-       yang di-append ke <body> lewat makeSuggestion() → keduanya :global. */
+    /* Mention chip nodes and the suggestion popup are appended outside the template, hence :global. */
     :global(.dlabsos-mention) {
         background: rgb(var(--dlabsos-blue-rgb) / 0.15);
         color: var(--dlabsos-blue);

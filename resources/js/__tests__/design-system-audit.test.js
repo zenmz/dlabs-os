@@ -6,7 +6,7 @@ import path from 'node:path';
 describe('Design System Standard & DKit Compliance', () => {
     const rootDir = process.cwd();
 
-    it('@dlabsos/ui mengekspor komponen standar lengkap termasuk komponen baru', () => {
+    it('@dlabsos/ui exports the full standard component set including new components', () => {
         const indexPath = path.join(rootDir, 'resources/js/kernel/components/ui/index.js');
         const content = fs.readFileSync(indexPath, 'utf8');
 
@@ -28,7 +28,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(content, /export \{ default as StatusDot \} from '\.\/feedback\/StatusDot\.svelte'/);
     });
 
-    it('Tabs.svelte mendukung variant pills, size sm, icon, dan counter badge', () => {
+    it('Tabs.svelte supports pills variant, size sm, icon, and counter badge', () => {
         const tabsPath = path.join(rootDir, 'resources/js/kernel/components/ui/layout/Tabs.svelte');
         const content = fs.readFileSync(tabsPath, 'utf8');
 
@@ -39,7 +39,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(content, /dlabsos-tab-badge/);
     });
 
-    it('Tabs.svelte mendukung variant document dengan close, reorder, dan slot tab', () => {
+    it('Tabs.svelte supports document variant with close, reorder, and tab slot', () => {
         const content = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/layout/Tabs.svelte'), 'utf8');
 
         assert.match(content, /'document'/);
@@ -49,7 +49,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(content, /<slot name="tabActions"/);
     });
 
-    it('barrel mengekspor ListBox dan ListItem, dan keduanya ada di katalog DKit', () => {
+    it('barrel exports ListBox and ListItem, and both are in the DKit catalog', () => {
         const barrel = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/index.js'), 'utf8');
         const layoutCat = fs.readFileSync(path.join(rootDir, 'plugins/DKit/frontend/catalog/layout.js'), 'utf8');
 
@@ -59,7 +59,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(layoutCat, /id: 'listitem'/);
     });
 
-    it('Card.svelte mendukung clickable dan selected states dengan hover effect', () => {
+    it('Card.svelte supports clickable and selected states with hover effect', () => {
         const cardPath = path.join(rootDir, 'resources/js/kernel/components/ui/layout/Card.svelte');
         const content = fs.readFileSync(cardPath, 'utf8');
 
@@ -69,7 +69,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(content, /is-selected/);
     });
 
-    it('DKit mengkatalogkan ButtonGroup, PickerButton, dan DropdownMenu', () => {
+    it('DKit catalogs ButtonGroup, PickerButton, and DropdownMenu', () => {
         const formsCat = fs.readFileSync(path.join(rootDir, 'plugins/DKit/frontend/catalog/forms.js'), 'utf8');
         const feedbackCat = fs.readFileSync(path.join(rootDir, 'plugins/DKit/frontend/catalog/feedback.js'), 'utf8');
         const previewPanel = fs.readFileSync(path.join(rootDir, 'plugins/DKit/frontend/components/PreviewPanel.svelte'), 'utf8');
@@ -80,7 +80,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(previewPanel, /Standar Spasi, Tombol &amp; Kontrol Plugin/);
     });
 
-    it('Seluruh entri katalog DKit memiliki id yang unik lintas kategori (mencegah each_key_duplicate)', () => {
+    it('all DKit catalog entries have unique ids across categories (prevents each_key_duplicate)', () => {
         const catDir = path.join(rootDir, 'plugins/DKit/frontend/catalog');
         const catFiles = ['overview.js', 'forms.js', 'layout.js', 'feedback.js', 'brand.js', 'kernel.js', 'roadmap.js'];
         const ids = [];
@@ -95,23 +95,23 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.deepEqual(dupes, [], `Ditemukan duplikat id katalog DKit: ${dupes.join(', ')}`);
     });
 
-    it('DAndroid telah terintegrasi dengan Toolbar, Tabs, PickerButton, dan DropdownMenu standar', () => {
+    it('DAndroid is integrated with the standard Toolbar, Tabs, PickerButton, and DropdownMenu', () => {
         const dandroidPath = path.join(rootDir, 'plugins/DAndroid/frontend/App.svelte');
         const content = fs.readFileSync(dandroidPath, 'utf8');
 
-        // Harus mengimpor komponen standar
+        // Must import the standard components
         assert.match(content, /import \{[^}]*Toolbar[^}]*\} from '@dlabsos\/ui'/);
         assert.match(content, /import \{[^}]*Tabs[^}]*\} from '@dlabsos\/ui'/);
         assert.match(content, /import \{[^}]*PickerButton[^}]*\} from '@dlabsos\/ui'/);
         assert.match(content, /import \{[^}]*DropdownMenu[^}]*\} from '@dlabsos\/ui'/);
 
-        // Tidak boleh lagi ada kelas custom topbar kuno
+        // The legacy custom topbar classes must be gone
         assert.doesNotMatch(content, /class="nav-tab"/);
         assert.doesNotMatch(content, /class="btn-device-switch"/);
         assert.doesNotMatch(content, /class="device-dropdown-menu"/);
     });
 
-    it('DAndroid memakai primitive @dlabsos/ui: tanpa kontrol mentah, hex, size sm, {@html}, atau dialog native', () => {
+    it('DAndroid uses @dlabsos/ui primitives: no raw controls, hex, size sm, {@html}, or native dialogs', () => {
         const dir = path.join(rootDir, 'plugins/DAndroid/frontend');
         const files = ['App.svelte', ...fs.readdirSync(path.join(dir, 'components')).filter((f) => f.endsWith('.svelte')).map((f) => `components/${f}`)];
         for (const rel of files) {
@@ -141,7 +141,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.doesNotMatch(templateContent, /<button type="button" class="dspec-tpl-card"/);
     });
 
-    it('DNetAdmin RouterSelfCards menggunakan Card dan StatusDot standar', () => {
+    it('DNetAdmin RouterSelfCards uses standard Card and StatusDot', () => {
         const routerPath = path.join(rootDir, 'plugins/DNetAdmin/frontend/components/RouterSelfCards.svelte');
         const content = fs.readFileSync(routerPath, 'utf8');
 
@@ -149,7 +149,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(content, /<StatusDot/);
         assert.doesNotMatch(content, /class="dnetadmin-dot"/);
     });
-    it('Button, Input, SegmentedControl, Badge, dan Meter punya prop tambalan', () => {
+    it('Button, Input, SegmentedControl, Badge, and Meter have a patch prop', () => {
         const read = (rel) => fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui', rel), 'utf8');
         const button = read('primitives/Button.svelte');
         assert.match(button, /export let pressed = undefined/);
@@ -162,7 +162,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(read('feedback/Meter.svelte'), /export let segments = null/);
     });
 
-    it('komponen media & transkrip ter-export dan ada di katalog DKit', () => {
+    it('media & transcript components are exported and in the DKit catalog', () => {
         const barrel = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/index.js'), 'utf8');
         const catalog = ['forms.js', 'feedback.js']
             .map((f) => fs.readFileSync(path.join(rootDir, 'plugins/DKit/frontend/catalog', f), 'utf8'))
@@ -181,7 +181,7 @@ describe('Design System Standard & DKit Compliance', () => {
         }
     });
 
-    it('library media berat hanya dimuat lazy, tidak diimpor statis', () => {
+    it('heavy media libraries are only loaded lazily, never imported statically', () => {
         const files = [
             'resources/js/kernel/components/ui/primitives/MediaPlayer.svelte',
             'resources/js/kernel/components/ui/feedback/MediaViewer.svelte',
@@ -196,7 +196,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(player, /iconUrl: plyrSprite/, 'sprite plyr harus dari bundle, bukan cdn.plyr.io');
     });
 
-    it('VirtualList mendukung dynamic, anchor end, lanes, dan event reach', () => {
+    it('VirtualList supports dynamic, anchor end, lanes, and reach events', () => {
         const content = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/layout/VirtualList.svelte'), 'utf8');
         assert.match(content, /export let dynamic = false/);
         assert.match(content, /export let getKey = null/);
@@ -208,7 +208,7 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(content, /export (async )?function scrollToEnd/);
     });
 
-    it('Token kontrol, tema, dan ukuran Modal terstandarisasi', () => {
+    it('Modal control, theme, and size tokens are standardized', () => {
         const appCss = fs.readFileSync(path.join(rootDir, 'resources/css/app.css'), 'utf8');
         assert.match(appCss, /--dlabsos-control-h-sm:/);
         assert.match(appCss, /--dlabsos-control-h-md:\s*2rem;/);

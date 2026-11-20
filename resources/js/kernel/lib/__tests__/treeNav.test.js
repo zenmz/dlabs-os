@@ -1,4 +1,4 @@
-// node --test — perataan pohon & pencarian ancestor untuk TreeView.
+// node --test — tree flattening and ancestor lookup for TreeView.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -12,13 +12,13 @@ const tree = [
 const getId = (n) => n.id;
 const ids = (rows) => rows.map((r) => r.id);
 
-test('semua tertutup → hanya baris akar', () => {
+test('all closed → root rows only', () => {
     const rows = flattenVisible(tree, { getId, isOpen: () => false });
     assert.deepEqual(ids(rows), ['a', 'b', 'c']);
     assert.deepEqual(rows.map((r) => r.hasKids), [true, false, false]);
 });
 
-test('open ikut turun dengan level & parentId yang benar', () => {
+test('open nodes descend with correct level & parentId', () => {
     const open = { a: true, a1: true };
     const rows = flattenVisible(tree, { getId, isOpen: (n) => !!open[n.id] });
     assert.deepEqual(ids(rows), ['a', 'a1', 'a1x', 'a2', 'b', 'c']);
@@ -26,12 +26,12 @@ test('open ikut turun dengan level & parentId yang benar', () => {
     assert.deepEqual(rows.map((r) => r.parentId), [undefined, 'a', 'a1', 'a', undefined, undefined]);
 });
 
-test('anak induk tertutup tidak muncul walau cucunya open', () => {
+test('children of a closed parent are hidden even if grandchildren are open', () => {
     const rows = flattenVisible(tree, { getId, isOpen: (n) => n.id === 'a1' });
     assert.deepEqual(ids(rows), ['a', 'b', 'c']);
 });
 
-test('node lazy: hasKids dari opsi, anak belum termuat tidak dirender', () => {
+test('lazy node: hasKids from options, unloaded children are not rendered', () => {
     const lazy = [{ id: 'd', type: 'dir' }];
     const rows = flattenVisible(lazy, {
         getId,
@@ -42,7 +42,7 @@ test('node lazy: hasKids dari opsi, anak belum termuat tidak dirender', () => {
     assert.deepEqual(rows.map((r) => [r.id, r.hasKids]), [['d', true]]);
 });
 
-test('getKids kustom (cache) dipakai menggantikan node.children', () => {
+test('custom getKids (cache) replaces node.children', () => {
     const cache = { d: [{ id: 'd1' }] };
     const rows = flattenVisible([{ id: 'd' }], {
         getId,
@@ -53,17 +53,17 @@ test('getKids kustom (cache) dipakai menggantikan node.children', () => {
     assert.deepEqual(ids(rows), ['d', 'd1']);
 });
 
-test('ancestorsOf: urutan akar → induk', () => {
+test('ancestorsOf: root → parent order', () => {
     assert.deepEqual(ancestorsOf(tree, 'a1x', { getId }), ['a', 'a1']);
     assert.deepEqual(ancestorsOf(tree, 'a2', { getId }), ['a']);
 });
 
-test('ancestorsOf: akar → [], tak ditemukan → null', () => {
+test('ancestorsOf: root → [], not found → null', () => {
     assert.deepEqual(ancestorsOf(tree, 'c', { getId }), []);
     assert.equal(ancestorsOf(tree, 'zzz', { getId }), null);
 });
 
-test('ancestorsOf: hanya menelusuri anak yang diketahui lewat getKids', () => {
+test('ancestorsOf: only walks children known through getKids', () => {
     const cache = {};
     assert.equal(ancestorsOf([{ id: 'd' }], 'd1', { getId, getKids: (n) => cache[n.id] }), null);
     cache.d = [{ id: 'd1' }];

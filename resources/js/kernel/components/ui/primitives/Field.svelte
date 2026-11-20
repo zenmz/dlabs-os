@@ -1,14 +1,10 @@
-<!--
-  Field — pembungkus label + kontrol + hint/error (pola form-row). Membungkus atom
-  .dlabsos-field* (app.css). Taruh kontrol (Input/Select/dll) di slot default.
-  `for` menyambungkan <label> ke id kontrol. @dlabsos/ui.
--->
+<!-- Label + control + hint/error wrapper (form-row pattern); `for` links the <label> to the control id. -->
 <script>
     export let label = '';
     export let hint = '';
     export let error = '';
     export let required = false;
-    export let forId = undefined; // dipetakan ke <label for>
+    export let forId = undefined; // maps to <label for>
 </script>
 
 <div class="dlabsos-field">

@@ -1,15 +1,4 @@
-<!--
-  BrandBackdrop — latar "aurora" khas DLabsOS yang MENGALIR (bukan polos/putih).
-  Empat cahaya: dua warna brand dari mark logo (biru #2088c0 + hijau #58d010)
-  plus dua semburat iridescent (cyan + pink) yang mengecho wallpaper default
-  desktop. Tiap cahaya morph (translate 2D + scale + denyut opacity) → gerak
-  organik seperti gradient cair macOS.
-
-  Base tema dibuat DUA LAPIS (terang & gelap) yang saling crossfade opacity via
-  body[data-theme] → pergantian tema HALUS (bukan swap gradien mendadak; gradien
-  tak bisa di-transition, opacity bisa). Theme-aware, hormati prefers-reduced-motion.
-  Import via @dlabsos/shared/BrandBackdrop.
--->
+<!-- Flowing DLabsOS aurora backdrop: four morphing glows (brand blue/green, cyan, pink). -->
 <div class="brand-backdrop" aria-hidden="true">
     <div class="bb-base bb-base-light"></div>
     <div class="bb-base bb-base-dark"></div>
@@ -28,7 +17,7 @@
         background: #dfeaf6; /* fallback sebelum lapisan base termuat */
     }
 
-    /* Dua base gradien saling crossfade saat tema berganti (halus). */
+    /* Two gradient bases crossfade on theme change. */
     .bb-base {
         position: absolute;
         inset: 0;

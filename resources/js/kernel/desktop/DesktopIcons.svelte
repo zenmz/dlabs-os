@@ -1,15 +1,4 @@
-<!--
-  Layer pintasan app di area desktop: render ubin, seleksi (klik, modifier,
-  rubber band), dan seret banyak sekaligus dengan snap ke grid.
-
-  Dirender DI DALAM .desktop-backdrop supaya ikut translateY saat pindah Space —
-  di luar itu, ikon akan menggantung di atas app full-screen. Ia duduk di bawah
-  .desktop-widget-grid (z-index 1) supaya widget menang saat berhimpit.
-
-  Perhitungan grid yang bisa gagal senyap (sel bebas terdekat, rubber band,
-  Rapikan) ada di ../lib/desktopIcons.js dan bertes — di sini tinggal jembatan
-  DOM-nya.
--->
+<!-- Desktop app shortcut layer: tiles, selection (click, modifier, rubber band) and multi-drag with grid snap; grid maths lives in ../lib/desktopIcons.js. Rendered inside .desktop-backdrop so it follows Space translateY. -->
 <script>
     import { ContextMenu } from '@dlabsos/ui';
     import { t } from '@dlabsos/i18n';
@@ -28,9 +17,7 @@
     export let inDock = new Set();
     export let onToggleDock = () => {};
     export let taskbarHeight = 0;
-    // Lebar yang disisakan untuk rail dock di tepi kiri. Diukur dari rail
-    // sungguhan oleh Desktop.svelte, bukan konstanta — rail melebar jadi dua
-    // kolom saat penuh, dan ikon yang memakai angka tetap akan tertimbun.
+    // Width reserved for the left dock rail, measured by Desktop.svelte (the rail widens to two columns when full).
     export let railWidth = 0;
 
     let layerEl;
@@ -39,11 +26,10 @@
 
     $: metrics = gridMetrics({ width: viewportW, height: viewportH, top: taskbarHeight, left: railWidth });
     $: bySlug = new Map(apps.map((a) => [a.slug, a]));
-    // Pintasan yang app-nya sudah tak ada (plugin di-uninstall di tab lain)
-    // dilewati di sini juga, bukan cuma dipangkas server saat uninstall.
+    // Skip shortcuts whose app is gone (plugin uninstalled in another tab).
     $: tiles = $desktopIcons.filter((item) => bySlug.has(item.slug));
 
-    // Jepit ulang saat ruang menyusut supaya ikon tak terdampar di luar layar.
+    // Re-clamp when space shrinks so icons never end up offscreen.
     $: if (metrics.cols && tiles.length) clampIconsToGrid(metrics);
 
     const DRAG_THRESHOLD = 5;
@@ -54,9 +40,7 @@
 
     let band = null;
 
-    // Offset preview selagi seret: ubin digeser secara visual dulu, posisi final
-    // baru dihitung & disimpan saat pointerup. Tanpa ini tiap pointermove akan
-    // menembakkan PUT.
+    // Visual drag offset; the final position is computed and saved on pointerup to avoid a PUT per pointermove.
     function previewCell(item) {
         if (!dragging || !$selectedIcons.has(item.slug)) return item;
 
@@ -82,9 +66,7 @@
         if (additive) {
             toggle(item.slug);
         } else if (!$selectedIcons.has(item.slug)) {
-            // Menyeret ubin yang belum terpilih memindah ubin ITU saja — kalau
-            // seleksi lama dibiarkan, seretan tak sengaja akan memindahkan ikon
-            // yang tak terlihat sedang terpilih.
+            // Dragging an unselected tile moves only that tile.
             selectOnly(item.slug);
         }
 
@@ -105,9 +87,7 @@
             dragging = true;
         }
 
-        // Delta dihitung dari sel di bawah pointer SEKARANG relatif sel awal
-        // ubin yang dipegang — bukan akumulasi gerakan — supaya tak melenceng
-        // pelan-pelan saat pointer keluar-masuk grid.
+        // Delta from the cell under the pointer vs. the grabbed tile's start cell, not accumulated motion, to avoid drift.
         const cell = pointToCell({ x: event.clientX, y: event.clientY }, metrics);
         dragDelta = { col: cell.col - dragStart.col, row: cell.row - dragStart.row };
     }
@@ -124,8 +104,7 @@
         dragging = false;
     }
 
-    // Rubber band hanya dimulai kalau pointer mendarat di layer itu sendiri
-    // (area kosong), bukan di atas ubin.
+    // Rubber band starts only when the pointer lands on the layer itself (empty area).
     function onLayerPointerDown(event) {
         if (event.button !== 0 || event.target !== layerEl) return;
 
@@ -147,10 +126,7 @@
         band = null;
     }
 
-    // Escape dengan ikon terpilih = batalkan seleksi. Fase BUBBLE di window, dan
-    // tanpa stopPropagation: overlay seperti Launchpad menghentikan Escape-nya
-    // sendiri sebelum sampai ke sini, jadi listener fase-capture akan menelan
-    // Escape milik mereka dan panelnya tak bisa ditutup.
+    // Escape with selected icons clears selection; bubble phase without stopPropagation so overlays like Launchpad can swallow their own Escape.
     function onKeydown(event) {
         if (event.key !== 'Escape' || $selectedIcons.size === 0) return;
         selectedIcons.set(new Set());
@@ -213,20 +189,14 @@
 </div>
 
 <style>
-    /* Di bawah .desktop-widget-grid (z-index 1). Layer-nya sendiri menangkap
-       pointer supaya rubber band di wallpaper kosong bisa dimulai; ia tidak
-       menghalangi widget/window yang duduk di z-index lebih tinggi, dan tidak
-       menghentikan bubbling sehingga klik-kanan wallpaper tetap sampai ke
-       handler .desktop. */
+    /* Layer captures the pointer for rubber band on empty wallpaper; bubbling is kept so right-click reaches .desktop. */
     .desktop-icons-layer {
         position: absolute;
         inset: 0;
         z-index: 0;
     }
 
-    /* Pembungkus ContextMenu dibuat lenyap dari layout: kalau tidak, tiap ubin
-       menyisakan div setinggi nol yang ikut jadi target pointer, dan pengecekan
-       "pointer mendarat di area kosong" (event.target === layerEl) meleset. */
+    /* Wrapper is removed from layout; otherwise a zero-height div per tile becomes a pointer target and breaks the empty-area check. */
     .desktop-icons-layer :global(.desktop-icon-trigger) {
         display: contents;
     }

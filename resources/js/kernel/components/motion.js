@@ -1,31 +1,25 @@
-// Preset motion bersama DLabsOS — easing & durasi standar di atas GSAP, supaya
-// animasi lock screen, wizard, dan komponen mendatang konsisten (bukan angka
-// easing/durasi tersebar ad-hoc). Import lewat alias @dlabsos/shared/motion.
-//
-//   import { gsap, dur, ease, shake, drawStroke } from '@dlabsos/shared/motion';
-//
-// Kontrak: aditif & backward-compatible seperti design system lain.
+// Shared motion presets (standard easing & durations on GSAP); import via alias @dlabsos/shared/motion.
 
 import { gsap } from 'gsap';
 
 export { gsap };
 
-// Durasi standar (detik) — selaras nuansa macOS: cepat & halus, bukan lamban.
+// Standard durations (seconds).
 export const dur = {
     fast: 0.18,
     base: 0.3,
     slow: 0.5,
-    intro: 1.1, // animasi hero "Hello"
+    intro: 1.1, // "Hello" hero animation
 };
 
-// Easing standar (string GSAP).
+// Standard easings (GSAP strings).
 export const ease = {
     out: 'power3.out',
     inOut: 'power2.inOut',
     back: 'back.out(1.6)',
 };
 
-// Getar horizontal singkat — dipakai saat PIN salah (lock screen / wizard).
+// Short horizontal shake, used on a wrong PIN.
 export function shake(node, { intensity = 8 } = {}) {
     return gsap.fromTo(
         node,
@@ -34,9 +28,7 @@ export function shake(node, { intensity = 8 } = {}) {
     );
 }
 
-// Gambar path SVG dari kosong → penuh (efek tulisan tangan). `node` = elemen
-// <path> (atau array path) yang stroke-nya mau digambar. Mengandalkan
-// stroke-dasharray/offset = panjang path, jadi tak butuh plugin DrawSVG.
+// Draws an SVG path from empty to full (handwriting effect) via stroke-dasharray/offset; `node` is a <path> or an array of paths.
 export function drawStroke(node, { duration = dur.intro, delay = 0, ease: e = ease.inOut } = {}) {
     const paths = Array.isArray(node) ? node : [node];
     const tl = gsap.timeline();

@@ -1,4 +1,4 @@
-// Kelas dari fungsi konsumen (rowClass/cellClass) dihitung di $effect supaya state yang dibacanya ikut dilacak; ekspresi template komponen legacy membungkus panggilan fungsi dengan untrack.
+// Consumer class functions (rowClass/cellClass) run in $effect so the state they read is tracked; legacy template expressions wrap calls in untrack.
 export function trackedClass(node, params) {
     let current = $state.raw(params);
     let applied = [];

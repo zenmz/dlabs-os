@@ -3,8 +3,7 @@ import { swallow, warn } from '../lib/log.js';
 import { cloneWindowArgs, createWindowArgsChannel, restoredWindowArgs } from '../lib/windowArgs.js';
 import { createSerialSaver } from '../lib/serialSave.js';
 import { cleanWindowTitle } from '../lib/windowTitle.js';
-// Inisialisasi window.Echo (broadcaster Reverb) — modul ini side-effect-only,
-// dipakai di bawah untuk sinkronisasi realtime antar tab/desktop.
+// Side-effect import: initialises window.Echo for realtime sync.
 import '../../echo.js';
 import { VIEWPORT_MARGIN, clampInside as clampInsideAt, clampPosition as clampPositionAt } from './windowGeometry.js';
 
@@ -13,15 +12,9 @@ const STORAGE_SPACE_KEY = 'workspace.activeSpace.v1';
 const API_URL = '/api/window-layout';
 const MIN_WIDTH = 260;
 const MIN_HEIGHT = 180;
-// Jarak window "zoom" (double-click titlebar) dari tepi. Dempet: hanya sisakan
-// gap kecil dari dock di kiri; sisi atas/kanan/bawah mepet tepi layar.
 const ZOOM_GAP = 8;
 
-// `crypto.randomUUID()` cuma tersedia di secure context (https / http://localhost).
-// App ini diakses via http://server.test:5758 (hostname custom, BUKAN "localhost") —
-// origin dianggap insecure oleh browser, jadi `randomUUID` hilang meski `crypto`
-// sendiri ada. `crypto.getRandomValues()` tetap tersedia di context insecure, jadi
-// dipakai sebagai fallback manual RFC4122 v4.
+// crypto.randomUUID is missing on insecure origins (custom hostname over http); getRandomValues still works.
 function randomId() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
         return crypto.randomUUID();
@@ -39,26 +32,19 @@ function viewportSize() {
     return { w: window.innerWidth, h: window.innerHeight };
 }
 
-// Window baru lahir utuh di dalam layar.
 function clampInside(win) {
     const { w, h } = viewportSize();
     return clampInsideAt(win, w, h);
 }
 
-// Window boleh keluar sebagian dari layar selama titlebar tetap teraih.
 function clampPosition(win) {
     const { w, h } = viewportSize();
     return clampPositionAt(win, w, h);
 }
 
-// Ukuran dikecilkan ke viewport supaya window 1100px tetap terpakai di layar sempit; posisi lewat `clamp`.
-// reqWidth/reqHeight = ukuran yang DIMINTA user (boleh > viewport); width/height =
-// versi ter-render yang di-clamp. Menyimpan req bikin clamp-viewport TIDAK lossy:
-// saat browser dilebarkan lagi, window pulih ke ukuran semula (bukan kekunci di
-// ukuran menyusut). Window lama tanpa req → req diambil dari ukuran saat ini.
+// req* keep the size the user asked for so viewport clamping is not lossy when the browser widens again.
 function fitToViewport(win, clamp = clampPosition) {
-    // Window yang sedang zoom/full-screen selalu mengisi ulang mengikuti viewport
-    // (bukan sekadar di-clamp) — jadi tetap pas saat browser diperbesar/diperkecil.
+    // Zoomed/full-screen windows re-fill the viewport instead of just clamping.
     if (win.mode === 'fullscreen') {
         const r = fullscreenRect();
         return { ...win, ...r, reqWidth: r.width, reqHeight: r.height };
@@ -77,14 +63,11 @@ function fitToViewport(win, clamp = clampPosition) {
     return clamp({ ...win, reqWidth, reqHeight, width, height });
 }
 
-// Rect "zoom" (double-click titlebar): isi area desktop TAPI sisakan dock kiri
-// tetap terlihat. Mengukur elemen dock live supaya offset kiri akurat (pola sama
-// computeGenieOrigin di Window.svelte); fallback 96px kalau dock belum di DOM.
+// Fallback offset applies when the dock is not in the DOM yet.
 function zoomRect() {
     const { w: vw, h: vh } = viewportSize();
     const dock = typeof document !== 'undefined' ? document.querySelector('.desktop-dock') : null;
     const x = dock ? Math.round(dock.getBoundingClientRect().right + ZOOM_GAP) : 88;
-    // Mepet: atas/kanan/bawah nempel tepi layar, cuma kiri yang sisakan dock.
     return {
         x,
         y: 0,
@@ -93,7 +76,6 @@ function zoomRect() {
     };
 }
 
-// Rect "full-screen" (tombol hijau): edge-to-edge total, keluar dari desktop.
 function fullscreenRect() {
     const { w: vw, h: vh } = viewportSize();
     return { x: 0, y: 0, width: vw, height: vh };
@@ -109,9 +91,6 @@ function loadPersisted() {
     }
 }
 
-// Space aktif dipersist sebagai windowUid (id window itu sendiri) — bukan lagi
-// indeks array. `id` window sekarang UUID stabil sepanjang hidup window (lihat
-// openWindow/hydrate di bawah), jadi bisa dipakai langsung tanpa terjemahan.
 function loadPersistedSpaceId() {
     try {
         const raw = localStorage.getItem(STORAGE_SPACE_KEY);
@@ -122,26 +101,19 @@ function loadPersistedSpaceId() {
     }
 }
 
-// Validasi space tersimpan masih menunjuk window full-screen yang benar-benar ada
-// di list (kalau tidak, anggap desktop biasa).
+// Drop a stored space that no longer points at an existing full-screen window.
 function validSpaceId(list, id) {
     const w = id ? list.find((x) => x.id === id) : null;
     return w && w.mode === 'fullscreen' ? w.id : null;
 }
 
-// Geometri chrome window (footer + inspector) yang IKUT PERSIST — beda dari isinya,
-// yang transient dan hidup di windowChromeStore.js. Disimpan per WINDOW, bukan per
-// plugin: dua window dari plugin yang sama boleh punya lebar inspector berbeda
-// (karena itu tidak memakai lib/sidebarWidth.js yang berkunci slug plugin).
+// Per-window (not per-plugin) chrome geometry, so two windows of one plugin can differ.
 const INSPECTOR_MIN = 240;
 const INSPECTOR_MAX = 640;
-// null = plugin belum pernah mengusulkan lebar & user belum pernah menyeret; panel
-// memakai lebar default dari CSS. Dibedakan dari angka supaya usulan `width` plugin
-// di open() tidak pernah menimpa lebar hasil seretan user.
+// null = never proposed nor dragged; a plugin proposal must not overwrite a user-dragged width.
 function normalizeChrome(chrome) {
     return {
-        // Dibulatkan: seretan pointer menghasilkan pecahan piksel, dan angka
-        // pecahan itu ikut ter-persist & terkirim tiap PUT tanpa memberi apa pun.
+        // Round: pointer drags yield fractional pixels that would be persisted.
         inspectorWidth: Number.isFinite(chrome?.inspectorWidth)
             ? Math.round(Math.min(INSPECTOR_MAX, Math.max(INSPECTOR_MIN, chrome.inspectorWidth)))
             : null,
@@ -149,8 +121,7 @@ function normalizeChrome(chrome) {
     };
 }
 
-// Layout tersimpan bisa saja dibuat di layar lebih besar / posisi lain — clamp
-// ulang saat load supaya tak ada window yang restore ke luar layar.
+// Re-clamp on load: the layout may come from a larger screen.
 const initial = loadPersisted().map((w) => fitToViewport(w)).map((w) => ({
     ...w,
     parentWindowId: w.parentWindowId ?? null,
@@ -168,42 +139,28 @@ recomputeCounters(initial);
 
 export const windows = writable(initial);
 
-// "Space" aktif di sistem scrolling full-screen. `null` = desktop biasa (semua
-// window normal/zoom tampil, window full-screen disembunyikan). Nilai `id` =
-// satu window full-screen ditampilkan penuh, sisanya disembunyikan. Urutan space
-// = [null, ...(window full-screen non-minimized, urut id)] — desktop selalu di
-// "paling atas". Nilai awal dipulihkan dari cache localStorage (anti-flash);
-// server meng-override sesudah fetch (lihat hydration di bawah).
+// Active full-screen space; null = regular desktop. Seeded from localStorage (anti-flash), overridden by the server.
 export const activeSpaceId = writable(validSpaceId(initial, loadPersistedSpaceId()));
 
 windows.subscribe((list) => {
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
     } catch {
-        // localStorage tidak tersedia (private mode dsb) — layout cukup tidak ter-persist.
+        // localStorage unavailable (private mode) — layout just won't persist.
     }
 });
 
-// Cache windowUid space aktif ke localStorage tiap berubah (anti-flash saat reload).
 activeSpaceId.subscribe((id) => {
     try {
         localStorage.setItem(STORAGE_SPACE_KEY, JSON.stringify(id ?? null));
     } catch {
-        // localStorage tak tersedia — abaikan.
+        // localStorage unavailable — ignore.
     }
 });
 
-// Terapkan state window dari server (bentuk respons GET/PUT window-layout, atau
-// payload event broadcast realtime — sama persis) ke store lokal. Dipakai baik
-// oleh hydrate awal di bawah maupun handler broadcast Reverb (lihat subscription
-// window.Echo.channel('window-layout') di bagian bawah file ini).
 export function applyServerState(data) {
     if (!Array.isArray(data.windows)) return;
-    // Migrasi lunak: layout tersimpan dari SEBELUM windowUid ada (skema id-by-index
-    // lama) tidak punya field ini — generate sekali di sini supaya tidak semua window
-    // jatuh ke id yang sama (undefined → Svelte each_key_duplicate). `healed` dipakai
-    // untuk langsung nge-PUT balik id yang baru digenerate, supaya sesi/tab lain tidak
-    // masing-masing menggenerate id acak berbeda untuk window yang sama.
+    // Soft migration: layouts saved before windowUid existed get an id once, and `healed` writes it back so tabs don't diverge.
     let healed = false;
     const hydrated = data.windows.map((w) => fitToViewport({
         id: w.windowUid ?? (() => { healed = true; return randomId(); })(),
@@ -224,43 +181,26 @@ export function applyServerState(data) {
     }));
     recomputeCounters(hydrated);
     windows.set(hydrated);
-    // Pulihkan space aktif terakhir dari server (windowUid langsung, bukan indeks).
     activeSpaceId.set(validSpaceId(hydrated, data.activeSpace ?? null));
-    // Sembuhkan data lama: tulis balik windowUid yang baru digenerate supaya PUT
-    // berikutnya (dan tab lain via broadcast) tidak lagi menghadapi window tanpa id.
     if (healed) saveWindowLayout();
 }
 
-// Identitas tab ini — dikirim tiap PUT sebagai `originId` supaya event broadcast
-// realtime yang dipantulkan balik server bisa diabaikan oleh tab pengirimnya
-// sendiri (tab ini sudah apply perubahan secara optimistic secara lokal).
+// Sent as originId on every PUT so this tab can ignore its own broadcast echo.
 export const clientId = randomId();
 
-// True selama drag/resize berlangsung (di-set dari Window.svelte startDrag/
-// startResize..stopDrag/stopResize). Broadcast masuk dari tab lain DITUNDA
-// selama ini — kalau langsung di-apply, posisi window yang sedang ditarik user
-// akan "disentak" balik oleh state lama tiap event masuk. Broadcast berikutnya
-// otomatis menyusul begitu gesture commit (stopDrag/stopResize memanggil
-// saveWindowLayout, yang balik memicu event ini di semua tab lain).
+// Incoming broadcasts are deferred during drag/resize so an in-progress gesture isn't snapped back; the commit re-triggers sync.
 let gestureActive = false;
 export function setGestureActive(active) {
     gestureActive = active;
 }
 
-// Server (Setting `window_layout`) adalah sumber kebenaran FINAL — localStorage di
-// atas cuma cache anti-flash biar render awal instan (pola sama themeStore.js).
-// Window dibuka plugin/widget mana pun bisa dibaca kapan saja lewat MCP
-// get_desktop_context tanpa bergantung snapshot yang menumpang pesan chat.
+// The server is the final source of truth; localStorage is only an anti-flash cache.
 fetch(API_URL)
     .then((r) => r.json())
     .then((data) => applyServerState(data))
     .catch(swallow('windowStore', 'gagal memuat window-layout — pakai cache localStorage'));
 
-// Sinkronisasi realtime antar tab/desktop — channel publik (bukan private, project
-// ini single-user/no-auth). Server memancarkan event ini tiap commit window_layout
-// (lihat WindowLayoutUpdated::dispatch di WindowLayoutController::update &
-// WindowLayout::remove). Tab pengirim mengabaikan gemanya sendiri via originId;
-// tab lain langsung rehydrate lewat applyServerState yang sama dipakai load awal.
+// Public channel on purpose (single-user, no auth); the sender ignores its own echo via originId.
 if (typeof window !== 'undefined' && typeof window.Echo !== 'undefined') {
     window.Echo.channel('window-layout').listen('.window-layout.updated', (data) => {
         if (data.originId && data.originId === clientId) return;
@@ -269,10 +209,7 @@ if (typeof window !== 'undefined' && typeof window.Echo !== 'undefined') {
     });
 }
 
-// Kirim state window LENGKAP saat ini ke server — dipanggil di titik commit
-// (buka/tutup/fokus/minimize/restore, dan pointerup drag/resize di Window.svelte),
-// BUKAN di dalam moveWindow/resizeWindow (dipanggil terus-menerus saat drag,
-// akan membanjiri network kalau ikut nge-PUT tiap piksel gerak).
+// Called at commit points only, never per pixel in moveWindow/resizeWindow.
 
 export function buildWindowLayoutPayload() {
     return {
@@ -293,8 +230,7 @@ export function buildWindowLayoutPayload() {
             restore: w.restore ?? null,
             chrome: w.chrome ?? null,
         })),
-        // windowUid window yang jadi space aktif (null = desktop) — biar reload/pindah
-        // browser balik ke tampilan full-screen yang sama.
+        // Active space windowUid (null = desktop), so reload restores the same full-screen view.
         activeSpace: get(activeSpaceId),
         viewport: (({ w, h }) => ({ width: w, height: h }))(viewportSize()),
         originId: clientId,
@@ -309,16 +245,12 @@ export const saveWindowLayout = createSerialSaver(async () => {
             body: JSON.stringify(buildWindowLayoutPayload()),
         });
     } catch (e) {
-        // Gagal simpan — state lokal tetap kepakai di sesi ini, cuma tak ter-persist ke server.
+        // Save failed — local state stays in use, just not persisted to the server.
         warn('windowStore', 'gagal menyimpan window-layout', e);
     }
 });
 
-// Flush terakhir saat tab ditutup/reload — `saveWindowLayout()` biasa pakai
-// `fetch` tanpa `keepalive`, bisa terputus kalau browser keburu unload di
-// tengah request (server lalu menyimpan state basi, memicu ketidakcocokan
-// id/pluginSlug saat window lain di-hydrate berikutnya). `keepalive` menjamin
-// request tetap terkirim walau halaman sudah dibongkar.
+// keepalive lets the final flush survive page unload, which a plain fetch does not.
 if (typeof window !== 'undefined') {
     window.addEventListener('beforeunload', () => {
         try {
@@ -329,7 +261,7 @@ if (typeof window !== 'undefined') {
                 keepalive: true,
             });
         } catch (e) {
-            // Abaikan — upaya terakhir saja, bukan jaminan.
+            // Best effort only.
             warn('windowStore', 'flush beforeunload window-layout gagal', e);
         }
     });
@@ -337,7 +269,7 @@ if (typeof window !== 'undefined') {
 
 const windowArgs = createWindowArgsChannel();
 
-/** Langganan args baru untuk window `id` yang sudah hidup (dipakai `ctx.window.onArgs`); kembalikan pelepasnya. */
+/** Subscribes to new args for a live window `id` (used by `ctx.window.onArgs`); returns the unsubscribe. */
 export function onWindowArgs(id, callback) {
     return windowArgs.subscribe(id, callback);
 }
@@ -346,7 +278,7 @@ export function clearWindowArgListeners(id) {
     windowArgs.clear(id);
 }
 
-/** Ganti args window `id` tanpa memfokuskan dan tanpa memanggil `onArgs`; `false` (tanpa simpan layout) bila window tak ada atau args ditolak `cloneWindowArgs`. */
+/** Replaces window `id` args without focusing or calling `onArgs`; `false` (no layout save) if the window is missing or `cloneWindowArgs` rejects the args. */
 export function setWindowArgs(id, rawArgs) {
     if (!get(windows).some((w) => w.id === id)) return false;
     const args = cloneWindowArgs(rawArgs);
@@ -356,7 +288,7 @@ export function setWindowArgs(id, rawArgs) {
     return true;
 }
 
-/** Ganti judul window `id` (chrome & taskbar, ikut persist); `false` bila window tak ada atau judulnya ditolak `cleanWindowTitle`. */
+/** Renames window `id` (chrome and taskbar, persisted); `false` if the window is missing or `cleanWindowTitle` rejects the title. */
 export function setWindowTitle(id, rawTitle) {
     const title = cleanWindowTitle(rawTitle);
     const current = get(windows).find((w) => w.id === id);
@@ -369,17 +301,12 @@ export function setWindowTitle(id, rawTitle) {
 
 export function openWindow({ pluginSlug, title, width = 480, height = 360, args: rawArgs, instanceKey, parentWindowId = null }) {
     const args = cloneWindowArgs(rawArgs);
-    // Dedup: default satu window per plugin/widget (klik ulang = fokus/restore).
-    // Kalau `instanceKey` diberikan, dedup pakai pluginSlug+instanceKey → plugin
-    // bisa punya BANYAK window sekaligus dengan konteks berbeda (mis. terminal
-    // per-project, instanceKey = id project). `args` (data polos) diteruskan ke
-    // mount() plugin lewat ctx dan ikut persist di localStorage; window yang sudah
-    // ada menerima args barunya lewat ctx.window.onArgs (args lama diganti, bukan digabung).
+    // Dedup: one window per plugin/widget by default; `instanceKey` allows several windows with different context. A live window receives new args via ctx.window.onArgs (replaced, not merged).
     const existing = get(windows).find(
         (w) => w.pluginSlug === pluginSlug && (w.instanceKey ?? null) === (instanceKey ?? null),
     );
     if (existing) {
-        // `undefined` = pemanggil tak membawa args (klik dock); `null` sah sebagai "kosongkan".
+        // `undefined` = caller passed no args (dock click); `null` is a valid "clear".
         if (args !== undefined) {
             windows.update((list) => list.map((w) => (w.id === existing.id ? { ...w, args } : w)));
         }
@@ -390,18 +317,14 @@ export function openWindow({ pluginSlug, title, width = 480, height = 360, args:
 
     const parent = parentWindowId ? get(windows).find((w) => w.id === parentWindowId) : null;
     if (parent && parent.mode === 'fullscreen') {
-        // Tetap di space parent agar child window langsung terlihat di atas app full-screen
+        // Stay in the parent space so the child shows above the full-screen app.
         activeSpaceId.set(parent.id);
     } else {
-        // Window baru selalu lahir "normal" di desktop biasa — kalau lagi di sebuah
-        // full-screen space, balik dulu ke desktop supaya window baru terlihat.
+        // New windows are always normal; leave any full-screen space so it is visible.
         activeSpaceId.set(null);
     }
 
-    // UUID stabil sepanjang hidup window — TIDAK PERNAH di-reassign (beda dari
-    // skema id-by-index lama yang bisa membuat Svelte keyed-each salah reuse
-    // instance Window saat urutan array berubah antara render dari cache vs
-    // hydrate server; lihat catatan di applyServerState()).
+    // Stable UUID for the window's lifetime, never reassigned (keyed each would reuse the wrong instance otherwise).
     const id = randomId();
     const z = nextZ++;
     windows.update((list) => {
@@ -412,8 +335,7 @@ export function openWindow({ pluginSlug, title, width = 480, height = 360, args:
             fitted = fitToViewport({ x: initialX, y: initialY, width, height }, clampInside);
         } else {
             const cascade = (list.length % 6) * 24;
-            // Ukuran manifest bisa lebih besar dari layar → fitToViewport yang
-            // menentukan ukuran & posisi final yang benar-benar muat.
+            // The manifest size may exceed the screen; fitToViewport decides the final size.
             fitted = fitToViewport({ x: 80 + cascade, y: 60 + cascade, width, height }, clampInside);
         }
         return [
@@ -438,22 +360,16 @@ export function openWindow({ pluginSlug, title, width = 480, height = 360, args:
     return id;
 }
 
-/**
- * Ubah geometri chrome window (lebar / lipat inspector).
- *
- * `opts.onlyIfUnset` = usulan, bukan perintah: dipakai `inspector.open({ width })`
- * supaya lebar bawaan plugin TIDAK menimpa lebar yang pernah diseret user.
- * `opts.commit` = tulis ke server sekarang; dilewati selama pointermove seretan
- * (commit sekali di pointerup saja, pola sama drag/resize window).
- */
+/** Changes window chrome geometry (inspector width/fold).
+ * `opts.onlyIfUnset` makes a plugin width a proposal that never overwrites a user-dragged width.
+ * `opts.commit` writes to the server now; skipped during pointermove, committed once on pointerup. */
 export function setInspectorChrome(id, changes, opts = {}) {
     let changed = false;
     windows.update((list) => list.map((w) => {
         if (w.id !== id) return w;
         const chrome = normalizeChrome(w.chrome);
         if (opts.onlyIfUnset && chrome.inspectorWidth !== null) return w;
-        // `in`, bukan `??` — `width: null` adalah perintah SAH "balik ke lebar
-        // default" (dobel-klik pegangan), bukan "tidak diubah".
+        // `in`, not `??`: `width: null` is a valid "reset to default width".
         const next = normalizeChrome({
             inspectorWidth: 'width' in changes ? changes.width : chrome.inspectorWidth,
             inspectorCollapsed: 'collapsed' in changes ? changes.collapsed : chrome.inspectorCollapsed,
@@ -462,11 +378,7 @@ export function setInspectorChrome(id, changes, opts = {}) {
         changed = true;
         return { ...w, chrome: next };
     }));
-    // `commit: true` = titik commit gestur (pointerup), WAJIB menyimpan walau
-    // panggilan ini sendiri tak mengubah apa-apa: nilai finalnya sudah lebih dulu
-    // ditulis oleh pointermove terakhir (commit:false), jadi kalau penyimpanan
-    // digantungkan pada `changed`, seretan tak pernah sampai ke server sama sekali
-    // dan lebarnya cuma hidup di localStorage.
+    // A gesture commit must save even if this call changed nothing: the final value was already written by the last pointermove.
     if (opts.commit === true || (changed && opts.commit !== false)) saveWindowLayout();
 }
 
@@ -476,8 +388,7 @@ export function closeWindow(id) {
     const parentId = targetWin?.parentWindowId ?? null;
     const parent = parentId ? list.find((w) => w.id === parentId) : null;
 
-    // Kalau yang ditutup sedang jadi space aktif:
-    // jika punya parent yang fullscreen, balik ke space parent; jika tidak, balik ke desktop biasa.
+    // If the closed window was the active space: go to its fullscreen parent's space, else the desktop.
     if (get(activeSpaceId) === id) {
         if (parent && parent.mode === 'fullscreen') {
             activeSpaceId.set(parent.id);
@@ -490,7 +401,7 @@ export function closeWindow(id) {
     windowArgs.clear(id);
     saveWindowLayout();
 
-    // Refokus parent window bila ada & tidak diminimize
+    // Refocus the parent if present and not minimized
     if (parentId && parent && !parent.minimized) {
         focusWindow(parentId);
         if (parent.mode === 'fullscreen') {
@@ -516,30 +427,16 @@ export function focusWindow(id) {
     saveWindowLayout();
 }
 
-/**
- * Store<boolean> reaktif: apakah window `id` sedang FOKUS di dalam desktop —
- * paling atas (zIndex tertinggi antar window non-minimized) & tidak diminimize.
- * Definisinya sengaja sama dengan `topZIndex`/`is-active` di Desktop.svelte supaya
- * satu sumber kebenaran. Dipakai plugin (mis. DChat) untuk perilaku JUJUR "hanya
- * berlaku saat window benar-benar dilihat" — read-receipt, garis belum-dibaca.
- * Catatan: ini fokus DI DALAM desktop; fokus OS/tab browser (alt-tab keluar,
- * tab disembunyikan) terpisah — cek `document.hasFocus()`/`visibilitychange`
- * di sisi konsumen dan gabungkan keduanya.
- */
+/** Reactive: whether window `id` is focused inside the desktop (topmost non-minimized). Matches `topZIndex`/`is-active` in Desktop.svelte; does not reflect OS/tab focus. */
 export function windowFocused(id) {
     return derived([windows, activeSpaceId], ([$list, $space]) => {
         const me = $list.find((w) => w.id === id);
         if (!me || me.minimized) return false;
-        // Window fullscreen menempati "space"-nya sendiri (bidang vertikal terpisah,
-        // lihat spaceShift di Window.svelte) — hanya benar-benar TERLIHAT saat
-        // space-nya yang aktif. Saat user exitSpace/pindah space, window fullscreen
-        // tetap non-minimized & ber-zIndex tinggi tapi tergeser keluar layar; jadi
-        // JANGAN anggap fokus kecuali space-nya aktif.
+        // A fullscreen window is only visible while its own space is active.
         if (me.mode === 'fullscreen') return $space === id;
-        // Window normal ada di bidang desktop — tersembunyi saat ada space fullscreen
-        // yang sedang aktif.
+        // Normal windows are hidden while a fullscreen space is active.
         if ($space !== null) return false;
-        // Fokus = paling atas antar window desktop (non-fullscreen, non-minimize).
+        // Focus = topmost among desktop windows (non-fullscreen, non-minimized).
         const top = Math.max(
             0,
             ...$list.filter((w) => !w.minimized && w.mode !== 'fullscreen').map((w) => w.zIndex),
@@ -549,7 +446,7 @@ export function windowFocused(id) {
 }
 
 export function moveWindow(id, x, y) {
-    // Drag manual = window jadi "normal" di ukuran/posisi itu (lepas dari zoom).
+    // Manual drag makes the window "normal" at that rect (leaves zoom).
     windows.update((list) => list.map((w) => (w.id === id ? clampPosition({ ...w, x, y, mode: 'normal', restore: null }) : w)));
 }
 
@@ -563,21 +460,16 @@ export function resizeWindow(id, width, height) {
     );
 }
 
-// Resize dari sisi/sudut manapun (dir berisi kombinasi 'n'/'s'/'e'/'w', mis. 'nw').
-// Beda dari resizeWindow (yang cuma nambah width/height dari pojok kanan-bawah):
-// sisi kiri/atas ikut menggeser x/y supaya sisi yang TIDAK di-drag tetap diam di
-// tempat — clamping ke MIN_WIDTH/MIN_HEIGHT juga menyesuaikan x/y biar window tidak
-// "meloncat" saat mentok ukuran minimum sambil drag dari kiri/atas.
+// Resize from any edge/corner (dir combines n/s/e/w); left/top edges shift x/y so the opposite edge stays put.
 export function resizeWindowFromEdge(id, dir, rect) {
     windows.update((list) =>
         list.map((w) => {
             if (w.id !== id) return w;
             let { x, y, width, height } = rect;
-            // Hanya tepi atas dibatasi (titlebar tak boleh lewat atas layar), dengan tepi
-            // bawah sebagai jangkar; tepi lain boleh melewati viewport.
+            // Only the top edge is bounded (titlebar can't pass the screen top), anchored by the bottom edge.
             if (y < 0) { height += y; y = 0; }
 
-            // Ukuran minimum terakhir — geser jangkar sesuai sisi yang di-drag.
+            // Minimum size reached — shift the anchor according to the dragged side.
             if (width < MIN_WIDTH) {
                 if (dir.includes('w')) x -= MIN_WIDTH - width;
                 width = MIN_WIDTH;
@@ -586,19 +478,17 @@ export function resizeWindowFromEdge(id, dir, rect) {
                 if (dir.includes('n')) y -= MIN_HEIGHT - height;
                 height = MIN_HEIGHT;
             }
-            // Ukuran hasil drag = ukuran yang diminta user; resize manual juga melepas mode zoom.
+            // Manual resize records the requested size and leaves zoom.
             return clampPosition({ ...w, x, y, width, height, reqWidth: width, reqHeight: height, mode: 'normal', restore: null });
         }),
     );
 }
 
-// Snapshot rect "normal" untuk dipulihkan nanti (dipakai saat masuk zoom/fullscreen).
 function snapshotRect(w) {
     return { x: w.x, y: w.y, width: w.width, height: w.height };
 }
 
-// Double-click titlebar. Membesarkan window mengisi area desktop (dock tetap
-// terlihat) — tetap window floating biasa, TIDAK masuk sistem Spaces.
+// Double-click titlebar: fill the desktop area (dock stays visible); a floating window, not a Space.
 export function toggleZoom(id) {
     windows.update((list) =>
         list.map((w) => {
@@ -607,19 +497,19 @@ export function toggleZoom(id) {
                 const r = w.restore ?? snapshotRect(w);
                 return fitToViewport({ ...w, mode: 'normal', restore: null, reqWidth: r.width, reqHeight: r.height, ...r });
             }
-            // Dari normal → simpan restore; dari fullscreen → pertahankan restore lama.
+            // From normal save restore; from fullscreen keep the old restore.
             const restore = w.mode === 'normal' ? snapshotRect(w) : w.restore;
             const r = zoomRect();
             return { ...w, mode: 'zoom', restore, ...r, reqWidth: r.width, reqHeight: r.height };
         }),
     );
-    // Zoom bukan bagian Spaces — pastikan kembali ke desktop biasa.
+    // Zoom is not part of Spaces — return to the regular desktop.
     if (get(activeSpaceId) === id) activeSpaceId.set(null);
     focusWindow(id);
     saveWindowLayout();
 }
 
-// Tombol hijau (●). Full-screen edge-to-edge + masuk sistem scrolling Spaces.
+// Green button: edge-to-edge full-screen and enter the Spaces system.
 export function toggleFullscreen(id) {
     let willEnter = false;
     windows.update((list) =>
@@ -635,16 +525,12 @@ export function toggleFullscreen(id) {
             return { ...w, mode: 'fullscreen', restore, ...r, reqWidth: r.width, reqHeight: r.height };
         }),
     );
-    // Masuk full-screen → langsung tampilkan space-nya; keluar → balik ke desktop.
+    // Entering full-screen shows its space; leaving returns to the desktop.
     activeSpaceId.set(willEnter ? id : null);
     if (willEnter) focusWindow(id);
     saveWindowLayout();
 }
 
-// Urutan space untuk sistem scrolling: [null (desktop), ...window full-screen
-// non-minimized urut kemunculan di array (= urutan dibuka; id sekarang UUID,
-// tidak lagi bisa diurutkan numerik — array `windows` sudah insertion-order).
-// Desktop selalu "paling atas".
 function spaceSequence() {
     const fs = get(windows)
         .filter((w) => w.mode === 'fullscreen' && !w.minimized)
@@ -652,21 +538,20 @@ function spaceSequence() {
     return [null, ...fs];
 }
 
-// Pindah space relatif (+1 = ke bawah/ke app berikutnya, -1 = ke atas/desktop).
 export function goToSpace(dir) {
     const seq = spaceSequence();
-    if (seq.length <= 1) return; // tak ada window full-screen → tak ada yang dipindah
+    if (seq.length <= 1) return; // nothing to switch to
     const cur = get(activeSpaceId);
     let idx = seq.indexOf(cur);
-    if (idx === -1) idx = 0; // space aktif hilang (mis. ditutup) → anggap dari desktop
+    if (idx === -1) idx = 0; // active space gone (e.g. closed) — start from desktop
     const next = Math.min(seq.length - 1, Math.max(0, idx + dir));
     const target = seq[next];
     activeSpaceId.set(target);
-    if (target != null) focusWindow(target); // focusWindow ikut saveWindowLayout
-    else saveWindowLayout(); // balik ke desktop → tetap persist space aktif = null
+    if (target != null) focusWindow(target); // focusWindow also saves layout
+    else saveWindowLayout(); // back to desktop — still persist active space = null
 }
 
-// Keluar dari space, balik ke desktop biasa (dipakai tombol Esc). Persist juga.
+// Leave the space and return to the desktop (Esc).
 export function exitSpace() {
     if (get(activeSpaceId) == null) return;
     activeSpaceId.set(null);
@@ -674,8 +559,7 @@ export function exitSpace() {
 }
 
 export function toggleMinimize(id) {
-    // Minimize window full-screen yang sedang jadi space aktif → balik ke desktop
-    // biasa (kalau tidak, activeSpaceId nyangkut di window tersembunyi).
+    // Minimizing the active full-screen window returns to the desktop (else activeSpaceId sticks to a hidden window).
     if (get(activeSpaceId) === id) activeSpaceId.set(null);
     windows.update((list) => list.map((w) => (w.id === id ? { ...w, minimized: !w.minimized } : w)));
     saveWindowLayout();
@@ -684,7 +568,7 @@ export function toggleMinimize(id) {
 export function restoreWindow(id) {
     focusWindow(id);
     windows.update((list) => list.map((w) => (w.id === id ? { ...w, minimized: false } : w)));
-    // Restore window full-screen → tampilkan kembali space-nya.
+    // Restoring a full-screen window shows its space again.
     const w = get(windows).find((x) => x.id === id);
     if (w?.mode === 'fullscreen') activeSpaceId.set(id);
     saveWindowLayout();
@@ -708,9 +592,7 @@ export function closeAllWindowsForApp(pluginSlug) {
     getWindowsForApp(pluginSlug).forEach((w) => closeWindow(w.id));
 }
 
-// Semua window dijaga tetap muat & utuh saat jendela browser diperkecil —
-// tanpa ini, window besar bisa "tertinggal" di luar layar setelah viewport
-// menyempit. Di-debounce via rAF supaya tak update store tiap frame resize.
+// Keep windows fully reachable when the browser shrinks; debounced via rAF.
 export function clampWindowsToViewport() {
     windows.update((list) => list.map((w) => fitToViewport(w)));
 }

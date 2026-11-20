@@ -1,20 +1,11 @@
 import { license } from './client.js';
 
-/**
- * Gerbang lisensi per-paket dari blok `license` di manifest-nya.
- *
- * Tinggal di modul sendiri supaya aturannya bisa dipakai titik mount di luar
- * Window.svelte tanpa menyeret komponennya.
- *
- * @returns {Promise<object|null>} null = lolos (termasuk manifest tanpa `license`);
- *                                 decision = harus digerbang.
- */
+/** Per-package license gate from the manifest `license` block; returns null to pass (including no `license`), or the gating decision. */
 export async function gateOrNull(licenseManifest) {
     if (!licenseManifest?.required) return null;
     if (!licenseManifest.product_id) {
-        // `required: true` tanpa `product_id` tak bisa digerbangkan dan tak boleh lolos
-        // diam-diam — salah ketik field di manifest jadi pembuka gerbang gratis.
-        console.warn('[license] manifest menuntut lisensi tapi tak menyebut product_id — paket ditolak.');
+        // `required: true` without `product_id` cannot be gated and must not pass silently (a manifest typo would open the gate for free).
+        console.warn('[license] manifest requires a license but names no product_id — package rejected.');
         return { product_id: null, status: 'absent', allowed: false, reason_code: 'manifest-tanpa-product-id', trial: null };
     }
     const decision = await license.require(licenseManifest.product_id);

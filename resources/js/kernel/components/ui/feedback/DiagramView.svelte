@@ -1,9 +1,4 @@
-<!--
-  DiagramView — diagram Mermaid/DBML jadi SVG tersaring (lewat renderDiagramSvg di
-  kernel/lib/diagram.js; mermaid & @dbml/parse dimuat lazy). `kind`: mermaid | dbml.
-  DBML menampilkan tabel detail untuk note/index/enum/default di bawah ERD. Galat
-  parser tampil per baris. Re-render saat tema desktop berganti. @dlabsos/ui.
--->
+<!-- DiagramView: Mermaid/DBML diagram rendered to sanitized SVG via renderDiagramSvg (lazy-loaded); `kind`: mermaid | dbml. Parser errors show per line; re-renders on theme change. @dlabsos/ui. -->
 <script>
     import { onMount, onDestroy } from 'svelte';
     import { renderDiagramSvg } from '../../../lib/diagram.js';
@@ -40,7 +35,7 @@
         details = result.details ?? null;
     }
 
-    // Debounce supaya pratinjau editor tak mengantre satu render per ketukan.
+    // Debounce so editor preview does not queue a render per keystroke.
     function schedule() {
         clearTimeout(timer);
         timer = setTimeout(run, svg ? 150 : 0);

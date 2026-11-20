@@ -1,9 +1,5 @@
 <script>
-    // Komponen UI shared milik core (dipakai lintas plugin lewat import relatif,
-    // mirip pola ctx.ui.dialog/confirm — plugin tidak boleh bikin tooltip sendiri).
-    // Dibangun di atas primitive Tooltip milik bits-ui (sudah dependency core,
-    // dipakai juga oleh DropdownMenu di plugin DWebEnv) supaya positioning &
-    // accessibility (focus, escape, dsb) tidak ditulis ulang manual.
+    // Shared core UI (imported across plugins) on bits-ui Tooltip, so positioning and accessibility aren't hand-written.
     import { Tooltip } from 'bits-ui';
     import CircleHelp from '@lucide/svelte/icons/circle-help';
 
@@ -53,10 +49,7 @@
         line-height: 1.35;
         max-width: 14rem;
         box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
-        /* Konten di-portal ke <body> (lihat Tooltip.Portal di atas), jadi
-           dibandingkan langsung terhadap overlay Modal manapun (mis. Modal
-           Pengaturan zIndex={2100}) — harus lebih tinggi dari zIndex modal
-           tertinggi yang mungkin membungkusnya, bukan cuma 60. */
+        /* Content is portaled to <body> and compared directly against any Modal overlay (e.g. Settings zIndex={2100}), so it must exceed the highest modal z-index. */
         z-index: 9999;
     }
 </style>

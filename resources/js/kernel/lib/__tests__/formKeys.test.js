@@ -1,10 +1,4 @@
-// node --test — semantik tombol form/dialog.
-//
-// Berkas ini satu-satunya penjaga aturan "Enter itu apa" untuk shell dialog
-// kernel DAN empat composer chat. Semua pemanggilnya `.svelte`, yang tak
-// tersentuh harness ini — jadi kalau aturan di sini longgar, tak ada jaring
-// lain di bawahnya. Itu persis kenapa versi ad-hoc sebelumnya bisa berbeda
-// empat cara tanpa ada yang sadar.
+// node --test — form/dialog key semantics.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -18,8 +12,7 @@ import {
     isMultilineTarget,
 } from '../formKeys.js';
 
-// KeyboardEvent palsu seminimal mungkin — yang diuji murni logika pemilahan,
-// bukan DOM. `target` diisi hanya oleh tes yang memang memeriksanya.
+// Minimal fake KeyboardEvent; only the sorting logic is under test
 function ev(overrides = {}) {
     let prevented = false;
     return {
@@ -40,29 +33,29 @@ function ev(overrides = {}) {
     };
 }
 
-test('Enter polos = submit; Shift+Enter tidak', () => {
+test('plain Enter submits; Shift+Enter does not', () => {
     assert.ok(isEnterSubmit(ev()));
     assert.ok(!isEnterSubmit(ev({ shiftKey: true })));
     assert.ok(!isEnterSubmit(ev({ key: 'a' })));
     assert.ok(!isEnterSubmit(ev({ key: 'Escape' })));
 });
 
-test('Enter dengan modifier bukan submit polos — itu jalur Cmd/Ctrl+Enter', () => {
+test('Enter with a modifier is not plain submit (that is the Cmd/Ctrl+Enter path)', () => {
     assert.ok(!isEnterSubmit(ev({ metaKey: true })));
     assert.ok(!isEnterSubmit(ev({ ctrlKey: true })));
     assert.ok(!isEnterSubmit(ev({ altKey: true })));
 });
 
-test('Cmd+Enter (macOS) dan Ctrl+Enter (Windows/Linux) sama-sama dikenali', () => {
+test('Cmd+Enter (macOS) and Ctrl+Enter (Windows/Linux) are both recognized', () => {
     assert.ok(isCommandEnter(ev({ metaKey: true })));
     assert.ok(isCommandEnter(ev({ ctrlKey: true })));
-    // Enter polos bukan command-enter — kalau ini bocor, textarea kehilangan newline.
+    // Plain Enter is not command-enter, otherwise textareas lose newline
     assert.ok(!isCommandEnter(ev()));
     assert.ok(!isCommandEnter(ev({ metaKey: true, key: 's' })));
 });
 
-test('IME: Enter saat menyusun kata TIDAK pernah men-submit', () => {
-    // Dua sentinel yang keduanya muncul di lapangan.
+test('IME: Enter while composing never submits', () => {
+    // Two sentinels seen in the field
     assert.ok(isComposing(ev({ isComposing: true })));
     assert.ok(isComposing(ev({ keyCode: 229 })));
 
@@ -71,18 +64,9 @@ test('IME: Enter saat menyusun kata TIDAK pernah men-submit', () => {
     assert.ok(!isCommandEnter(ev({ metaKey: true, isComposing: true })));
 });
 
-// --- pemilahan target ------------------------------------------------------
+// --- target sorting ------------------------------------------------------
 
-/**
- * Stub Element seminimal mungkin TAPI dengan `closest()` yang benar-benar
- * menelusuri rantai parent dan mencocokkan selector secara EKSAK.
- *
- * Versi sebelumnya memakai `selector.includes(this.tag)`, yang lulus untuk
- * selector salah ketik ('inputx' mengandung 'input') dan menganggap
- * `contenteditable="false"` sebagai editable. Yang justru jadi alasan memakai
- * `closest()` — target bersarang, mis. `<span>` di dalam `[contenteditable]`
- * atau elemen di dalam textarea — malah tak teruji sama sekali.
- */
+/** Minimal Element stub whose `closest()` walks the parent chain and matches selectors exactly. */
 class FakeElement {
     constructor(tag, { contenteditable = null, parent = null } = {}) {
         this.tag = tag;
@@ -112,7 +96,7 @@ class FakeElement {
 
 const el = (tag, opts) => new FakeElement(tag, opts);
 
-test('target multiline (textarea/contenteditable) dikenali terpisah dari input', () => {
+test('multiline targets (textarea/contenteditable) are recognized apart from input', () => {
     globalThis.Element = FakeElement;
     try {
         assert.ok(isMultilineTarget(ev({ target: el('textarea') })));
@@ -121,10 +105,10 @@ test('target multiline (textarea/contenteditable) dikenali terpisah dari input',
 
         assert.ok(!isMultilineTarget(ev({ target: el('input') })));
         assert.ok(!isMultilineTarget(ev({ target: null })));
-        // contenteditable="false" BUKAN editable — ini yang lolos di stub lama.
+        // contenteditable="false" is NOT editable
         assert.ok(!isMultilineTarget(ev({ target: el('div', { contenteditable: 'false' }) })));
 
-        // isEditableTarget lebih luas: input & select ikut terhitung.
+        // isEditableTarget is broader: input and select count too
         assert.ok(isEditableTarget(ev({ target: el('input') })));
         assert.ok(isEditableTarget(ev({ target: el('select') })));
         assert.ok(!isEditableTarget(ev({ target: el('button') })));
@@ -133,22 +117,21 @@ test('target multiline (textarea/contenteditable) dikenali terpisah dari input',
     }
 });
 
-test('target bersarang: yang dilihat adalah leluhurnya, bukan tag target itu sendiri', () => {
+test('nested targets: the ancestor is inspected, not the target tag itself', () => {
     globalThis.Element = FakeElement;
     try {
-        // <span> di dalam [contenteditable] — inilah alasan memakai closest().
+        // <span> inside [contenteditable]
         const editor = el('div', { contenteditable: 'true' });
         const span = el('span', { parent: editor });
         assert.ok(isMultilineTarget(ev({ target: span })));
         assert.ok(isEditableTarget(ev({ target: span })));
 
-        // <span> di dalam <div> biasa: tak ada leluhur yang editable.
+        // <span> inside a plain <div>: no editable ancestor
         const polos = el('span', { parent: el('div') });
         assert.ok(!isMultilineTarget(ev({ target: polos })));
         assert.ok(!isEditableTarget(ev({ target: polos })));
 
-        // Tombol DI DALAM form dialog tetap bukan target editable — kalau ini
-        // salah, Enter di tombol akan diperlakukan sebagai ketikan.
+        // A button inside a dialog form is not an editable target
         const tombol = el('button', { parent: el('form') });
         assert.ok(!isEditableTarget(ev({ target: tombol })));
     } finally {
@@ -156,9 +139,9 @@ test('target bersarang: yang dilihat adalah leluhurnya, bukan tag target itu sen
     }
 });
 
-// --- composer chat ---------------------------------------------------------
+// --- chat composer --------------------------------------------------------
 
-test('composer: Enter kirim (dan menahan newline), Shift+Enter lolos ke textarea', () => {
+test('composer: Enter sends (and holds the newline), Shift+Enter passes through to the textarea', () => {
     const terkirim = [];
     const handle = composerKeydown({ send: () => terkirim.push('kirim') });
 
@@ -173,7 +156,7 @@ test('composer: Enter kirim (dan menahan newline), Shift+Enter lolos ke textarea
     assert.ok(!shift.defaultPrevented, 'Shift+Enter wajib lolos supaya jadi newline');
 });
 
-test('composer: Cmd/Ctrl+Enter juga mengirim, IME tidak', () => {
+test('composer: Cmd/Ctrl+Enter also sends, IME does not', () => {
     const terkirim = [];
     const handle = composerKeydown({ send: () => terkirim.push('kirim') });
 
@@ -186,7 +169,7 @@ test('composer: Cmd/Ctrl+Enter juga mengirim, IME tidak', () => {
     assert.equal(terkirim.length, 2, 'Enter saat komposisi IME = memilih kandidat kata, bukan mengirim');
 });
 
-test('composer: `before` boleh mengklaim Enter (menu mention / slash-command)', () => {
+test('composer: `before` may claim Enter (mention / slash-command menu)', () => {
     const terkirim = [];
     const handle = composerKeydown({
         send: () => terkirim.push('kirim'),
@@ -200,9 +183,9 @@ test('composer: `before` boleh mengklaim Enter (menu mention / slash-command)', 
     assert.deepEqual(terkirim, ['kirim']);
 });
 
-// --- commit on blur --------------------------------------------------------
+// --- commit on blur -------------------------------------------------------
 
-test('commitOnEnter: Enter mem-blur dan menahan implicit submission form induk', () => {
+test('commitOnEnter: Enter blurs and blocks implicit submission of the parent form', () => {
     let terblur = 0;
     const target = { blur: () => (terblur += 1) };
 

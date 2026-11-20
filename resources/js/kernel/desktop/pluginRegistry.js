@@ -1,28 +1,12 @@
-// Registry manifest plugin (dock) — paralel widgetLoader.js, tapi untuk plugin.
-// Kernel butuh akses ke manifest plugin (mis. field `license`) di titik mount
-// (Window.svelte), yang cuma pegang `pluginSlug` string — bukan manifest penuh.
-//
-// `load()` fetch `/api/plugins` sekali (idempoten, dicache module-level) — dipanggil
-// Desktop.svelte saat boot (menggantikan fetch langsung yang sebelumnya cuma
-// disimpan di local state komponen, jadi tak bisa dipakai file lain).
-//
-// PENTING untuk gerbang lisensi: `getManifest()` yang sinkron mengembalikan
-// `null` untuk DUA hal yang sangat berbeda — "plugin tak dikenal" dan "registry
-// belum/gagal dimuat". Window.svelte dulu menerjemahkan dua-duanya jadi LOLOS,
-// jadi satu kegagalan `/api/plugins` (server restart, 500, atau di-block lewat
-// devtools) mematikan seluruh gerbang tanpa jejak. Karena itu ada `ready()`:
-// pemanggil yang menggerbang WAJIB menunggu jawaban yang benar-benar datang
-// dari server, bukan menebak dari cache kosong.
+// Plugin manifest registry (dock), parallel to widgetLoader.js. `getManifest()` returns null both for
+// "unknown plugin" and "registry not loaded/failed", so license-gating callers must await `ready()`
+// instead of guessing from an empty cache.
 
 let manifests = [];
 let loadPromise = null;
 let loaded = false;
 
-/**
- * Fetch & cache daftar manifest plugin. Aman dipanggil berkali-kali.
- * Kegagalan TIDAK di-cache — percobaan berikutnya mencoba lagi, supaya satu
- * blip jaringan saat boot tak mengunci registry kosong seumur tab.
- */
+/** Fetch & cache the plugin manifest list; safe to call repeatedly. Failures are not cached so the next call retries. */
 export function load() {
     if (loadPromise) return loadPromise;
     loadPromise = fetch('/api/plugins')
@@ -36,7 +20,7 @@ export function load() {
             return manifests;
         })
         .catch((e) => {
-            console.warn('[pluginRegistry] daftar manifest gagal dimuat', e);
+            console.warn('[pluginRegistry] failed to load manifest list', e);
             loadPromise = null;
             manifests = [];
             return manifests;
@@ -45,10 +29,8 @@ export function load() {
 }
 
 /**
- * Tunggu registry benar-benar terisi dari server.
- * @returns {Promise<boolean>} false = jawabannya tak pernah datang; pemanggil
- * yang menggerbang harus memperlakukan itu sebagai "tak bisa memutuskan",
- * bukan sebagai "tak ada lisensi yang diminta".
+ * Wait until the registry is actually filled from the server.
+ * @returns {Promise<boolean>} false = no answer ever arrived; gating callers must treat that as "cannot decide", not "no license required".
  */
 export async function ready() {
     if (loaded) return true;
@@ -56,7 +38,7 @@ export async function ready() {
     return loaded;
 }
 
-/** Manifest plugin per slug (sync — baca dari cache, null kalau belum `load()`/tak ketemu). */
+/** Plugin manifest by slug (sync — reads the cache; null if not `load()`ed or not found). */
 export function getManifest(slug) {
     return manifests.find((m) => m?.slug === slug) ?? null;
 }

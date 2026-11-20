@@ -1,8 +1,4 @@
-<!--
-  ButtonGroup — kontainer grup tombol yang menyatu (seperti tool zoom -/1:1/+,
-  pilihan mode, atau cluster aksi toolbar). Menyambungkan border dan meratakan
-  border-radius tombol di tengah. @dlabsos/ui.
--->
+<!-- Joined button group (zoom tool, mode picker, toolbar cluster): merges borders and flattens inner radii. -->
 <script>
     let klass = '';
     export { klass as class };
@@ -21,7 +17,7 @@
             vertical-align: middle;
         }
 
-        /* Sambungkan border dan atur radius anak Button */
+        /* Join borders and set child Button radii */
         .dlabsos-button-group :global(.dlabsos-btn) {
             position: relative;
             border-radius: 0;
@@ -43,7 +39,7 @@
             border-radius: var(--dlabsos-radius-md);
         }
 
-        /* Saat di-hover atau fokus, angkat z-index agar border tidak tertutup sibling */
+        /* Raise z-index on hover/focus so the border is not covered by siblings */
         .dlabsos-button-group :global(.dlabsos-btn:hover),
         .dlabsos-button-group :global(.dlabsos-btn:focus) {
             z-index: 1;

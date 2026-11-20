@@ -1,13 +1,7 @@
 <!--
-  WindowFooterItems — satu sisi (kiri/kanan) isi footer window. INTERNAL WindowChrome,
-  sengaja TIDAK diekspor di ui/index.js: plugin mengisi footer lewat
-  `ctx.window.setStatus()`, bukan dengan merender komponen ini sendiri.
-
-  Dipecah dari WindowChrome semata supaya markup item tidak ditulis dua kali (kiri &
-  kanan identik, cuma perataannya beda) — Svelte melarang {#snippet} berdampingan
-  dengan <slot />, dan WindowChrome wajib mempertahankan <slot /> untuk body window.
-
-  Item = data polos dari windowChromeStore: { text, tone?, icon?, title?, onClick?, spinner? }.
+  WindowFooterItems — one side (left/right) of the window footer. INTERNAL to WindowChrome, not exported from ui/index.js: plugins fill the footer via `ctx.window.setStatus()`.
+  Split out only so item markup isn't written twice ({#snippet} can't sit beside <slot />, which WindowChrome needs).
+  Item = plain data from windowChromeStore: { text, tone?, icon?, title?, onClick?, spinner? }.
 -->
 <script>
     import { ICONS } from '../../icons.js';
@@ -15,9 +9,7 @@
 
     export let items = [];
 
-    // Ikon dirujuk dengan NAMA lewat registry kernel. Sengaja TIDAK memakai
-    // resolveIcon() yang jatuh ke ikon window generik — nama yang salah lebih baik
-    // tak menggambar apa pun daripada memasang ikon acak di chrome.
+    // Icons are referenced by NAME via the kernel registry; deliberately not resolveIcon(), which falls back to a generic window icon — a wrong name should draw nothing.
     const iconOf = (key) => (key ? ICONS[key] ?? null : null);
 </script>
 
@@ -44,8 +36,7 @@
         padding: 0;
         border: none;
         background: transparent;
-        /* `color: inherit` penting: warna `state` (done/failed) diset di footer
-           induk dan harus menurun ke item yang tidak punya tone sendiri. */
+        /* `color: inherit`: the footer's `state` color (done/failed) must reach items without their own tone. */
         color: inherit;
         font: inherit;
         white-space: nowrap;
@@ -53,8 +44,7 @@
 
     .dlabsos-window-footer-item.is-action {
         padding: 0.1rem 0.35rem;
-        /* Margin negatif mengimbangi padding di atas supaya item yang bisa diklik
-           tidak tampak lebih tinggi/renggang dari tetangganya yang teks biasa. */
+        /* Negative margin offsets the padding so clickable items don't look taller than plain text neighbours. */
         margin: -0.1rem -0.35rem;
         border-radius: var(--dlabsos-radius-sm);
         cursor: pointer;

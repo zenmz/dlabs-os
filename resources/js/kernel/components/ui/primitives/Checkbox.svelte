@@ -1,6 +1,6 @@
 <!--
-  Checkbox — kotak centang + label. Membungkus atom .dlabsos-check (app.css).
-  `bind:checked`; `indeterminate` untuk state sebagian. @dlabsos/ui.
+  Checkbox — checkbox + label. Wraps the .dlabsos-check atom (app.css).
+  `bind:checked`; `indeterminate` for partial state. @dlabsos/ui.
 -->
 <script>
     export let checked = false;
@@ -20,7 +20,7 @@
 
 <style>
     @layer dlabsos.components {
-    /* Wrapper label sebaris; accent-color kontrol dari baseline native. */
+        /* Inline label wrapper; control accent-color comes from the native baseline. */
     label {
         display: inline-flex;
         align-items: center;

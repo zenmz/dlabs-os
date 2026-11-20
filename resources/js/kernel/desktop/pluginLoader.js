@@ -1,15 +1,10 @@
-// Registri paket plugin dock — sejajar dengan widgetLoader.js.
-//
-// Segmen path paket adalah nama folder PascalCase, bukan slug, jadi peta
-// slug→bundle dibangun dari manifest (di-glob EAGER; manifest kecil dan
-// dibutuhkan sebelum bundle mana pun boleh di-fetch). main.js tetap LAZY:
-// baru benar-benar diambil saat window plugin dibuka.
+// Dock plugin package registry, parallel to widgetLoader.js.
+// The package path segment is the PascalCase folder name, not the slug, so the slug→bundle map is built from manifests (EAGER glob: small, and needed before any bundle is fetched). main.js stays LAZY.
 import { registerCatalogLoader, tSync } from '@dlabsos/i18n';
 
 const manifestModules = import.meta.glob('../../../../plugins/*/manifest.json', { eager: true });
 const bundleModules = import.meta.glob('../../../../plugins/*/frontend/main.js');
-// Katalog LAZY per locale — hanya loader-nya didaftarkan di sini; ensureCatalog()
-// (Window.svelte) yang memicu import sungguhan saat window plugin itu dibuka.
+// LAZY catalog per locale: only the loader is registered here; ensureCatalog() (Window.svelte) triggers the real import when the plugin window opens.
 const catalogModules = import.meta.glob('../../../../plugins/*/frontend/lang/*.json');
 
 const bySlug = new Map();
@@ -41,12 +36,8 @@ for (const [path, mod] of Object.entries(manifestModules)) {
 }
 
 /**
- * Manifest plugin apa adanya dari filesystem (glob build-time).
- *
- * BEDA dengan pluginRegistry.getManifest() yang bersumber `/api/plugins`: paket
- * `headless` sengaja dilewati PluginManager::all(), jadi ia tak pernah muncul di sana
- * padahal modulnya tetap bisa dimuat. Pemanggil yang butuh manifest paket headless
- * wajib lewat sini.
+ * Plugin manifest as-is from the filesystem (build-time glob).
+ * Unlike pluginRegistry.getManifest() (from `/api/plugins`), `headless` packages are skipped by PluginManager::all() yet remain loadable; callers needing a headless manifest must use this.
  */
 export function pluginManifest(slug) {
     return manifestBySlug.get(slug) ?? null;

@@ -1,32 +1,15 @@
-<!--
-  VirtualList — render ribuan baris tanpa lag (windowing), di atas
-  @tanstack/svelte-virtual. Membungkus atom .dlabsos-vlist*. items = array; render
-  tiap baris via slot `row` (let:item let:index). `estimateSize` tinggi perkiraan
-  baris (px), `height` tinggi viewport (CSS). Ini fondasi untuk DataGrid virtualized.
-
-  Mode lanjutan (semua opsional):
-  - `dynamic`  tinggi baris diukur dari DOM (chat, kartu bervariasi).
-  - `getKey`   (item, index) => kunci stabil; wajib untuk `anchor="end"`.
-  - `anchor="end"` mulai di bawah, posisi bertahan saat item lama di-prepend, dan
-    menempel ke bawah saat item baru di-append ketika user sedang di bawah.
-    `initialIndex` membuka di baris itu (di tengah) alih-alih di tepi. Posisi awal
-    hanya diterapkan sekali; bungkus dengan {#key} bila isi daftar diganti total.
-  - `lanes`/`gap` grid N kolom (galeri). `bare` tanpa border/radius.
-  - event `reachstart`/`reachend` saat scroll mendekati tepi (muat halaman berikut).
-  - method `scrollToIndex(i, opts)` & `scrollToEnd()` lewat bind:this.
-  @dlabsos/ui.
--->
+<!-- Windowed list on @tanstack/svelte-virtual; render rows via the `row` slot (let:item let:index). -->
 <script>
     import { createEventDispatcher, onMount, tick } from 'svelte';
     import { createVirtualizer } from '@tanstack/svelte-virtual';
 
     export let items = [];
-    export let estimateSize = 32; // px per baris
+    export let estimateSize = 32; // px per row
     export let height = '18rem';
     export let overscan = 6;
     export let dynamic = false;
     export let getKey = null;
-    export let anchor = 'start'; // 'start' | 'end'
+    export let anchor = 'start';
     export let lanes = 1;
     export let gap = 0; // px
     export let bare = false;
@@ -69,7 +52,7 @@
             $virtualizer.measure();
         }
         if (anchor === 'end' && countChanged) {
-            // virtual-core menggulir sebelum tinggi spacer baru dirender, jadi browser memotong offset jangkarnya.
+            // virtual-core scrolls before the new spacer height renders, so the browser clamps the anchor offset.
             await tick();
             const offset = $virtualizer.scrollOffset;
             if (viewport && offset != null && Math.abs(viewport.scrollTop - offset) > 1) viewport.scrollTop = offset;

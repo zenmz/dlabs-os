@@ -1,11 +1,4 @@
-<!--
-  Popover — panel mengambang non-modal yang di-anchor ke pemicu (beda dari Menu &
-  dari Dialog modal). Dibangun di atas primitive bits-ui (sudah dependency core;
-  a11y + positioning + click-outside GRATIS, termasuk portal ke <body> + collision
-  detection — konten TIDAK kepotong overflow:hidden/overflow-y:auto ancestor
-  manapun, beda dari popup `position:absolute` bikinan sendiri). Pemicu di slot
-  `trigger`, isi di slot default. bind:open, side, align. @dlabsos/ui.
--->
+<!-- Popover: non-modal floating panel anchored to a trigger (unlike Menu and modal Dialog). Built on bits-ui (a11y, positioning, click-outside, body portal and collision detection for free, never clipped by ancestor overflow). Trigger in slot `trigger`, content in the default slot. bind:open, side, align. @dlabsos/ui. -->
 <script>
     import { Popover } from 'bits-ui';
 
@@ -36,8 +29,7 @@
             cursor: pointer;
         }
 
-        /* Konten dirender via bits-ui Portal (pindah ke <body>) → di luar template
-           komponen ini, jadi selektor harus :global agar tidak dipangkas. */
+        /* Content renders via bits-ui Portal (moved to <body>), outside this component's template, so the selector must be :global. */
         :global(.dlabsos-popover-content) {
             background: var(--dlabsos-panel-bg);
             border: 1px solid var(--dlabsos-panel-border);

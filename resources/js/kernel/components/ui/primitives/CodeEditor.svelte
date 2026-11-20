@@ -1,13 +1,7 @@
-<!--
-  CodeEditor — editor kode dengan syntax-highlight, di atas CodeMirror 6. Tema
-  di-override ke token --dlabsos-* (theme-aware). `language`: php|javascript|json|yaml|
-  markdown|mermaid|dbml (selain itu polos). bind:value dua-arah; `readonly`/`readOnly`;
-  `diagnostics` = garis bawah + marker gutter + tooltip; `completions` = saran async
-  berpemicu; `revealLine`/`insertText`/`getSelection` lewat bind:this. Untuk tampil-saja ringan tanpa CodeMirror pakai <CodeBlock>. @dlabsos/ui.
--->
+<!-- CodeEditor: syntax-highlighting code editor on CodeMirror 6, themed with --dlabsos-* tokens. `language`: php|javascript|json|yaml|markdown|mermaid|dbml (else plain); bind:value, readonly, diagnostics, completions, revealLine/insertText/getSelection via bind:this. For light display-only use <CodeBlock>. -->
 <script context="module">
     const ALIASES = { js: 'javascript', yml: 'yaml', md: 'markdown', mmd: 'mermaid' };
-    // Bahasa yang memakai gaya sorot token --dlabsos-*; bahasa lama tetap di gaya bawaan CodeMirror agar tampilannya tak berubah.
+    // Languages using --dlabsos-* token highlighting; older ones keep the CodeMirror default style.
     const TOKEN_STYLED = new Set(['markdown', 'mermaid', 'dbml']);
 
     const normalize = (l) => {
@@ -15,7 +9,7 @@
         return ALIASES[key] ?? key;
     };
 
-    // Cache tingkat modul: LanguageSupport tak berubah, jadi aman dibagi antar-editor dan tiap paket bahasa hanya dimuat sekali.
+    // Module-level cache: LanguageSupport is immutable, so editors share it and each language pack loads once.
     const cache = new Map();
     const once = (key, load) => {
         if (!cache.has(key)) cache.set(key, load().catch((e) => { cache.delete(key); throw e; }));
@@ -79,7 +73,7 @@
             );
         });
 
-    // Ekstensi lint (gutter + tema token) dibuat sekali per halaman dan dibagi antar-editor, seperti paket bahasa.
+    // Lint extension (gutter + token theme) built once per page and shared across editors.
     const lintSupport = () =>
         once('lint', async () => {
             const [mod, { EditorView }] = await Promise.all([import('@codemirror/lint'), import('codemirror')]);
@@ -152,7 +146,7 @@
     let view;
     let destroyed = false;
 
-    // CodeMirror, bahasa, dan lint dimuat lewat import() supaya tak ikut bundle boot kernel; referensinya disimpan untuk blok reaktif.
+    // CodeMirror, languages and lint load via import() to stay out of the kernel boot bundle; references are kept for reactive blocks.
     let cm = null;
     let lib = null;
     let lint = null;
@@ -185,13 +179,13 @@
         cm = { EditorView, EditorState, EditorSelection };
         lib = pure;
         comps = { lang: new Compartment(), ro: new Compartment(), wrap: new Compartment(), attr: new Compartment(), lint: new Compartment(), complete: new Compartment() };
-        // Sumber dibaca dari prop terkini tiap kueri; dipasang lewat languageData agar menyatu dengan autocompletion() milik basicSetup.
+        // Source is read from current props per query; installed via languageData to merge with basicSetup's autocompletion().
         completionRunner = pure.createQueryRunner();
         const completionSource = pure.createCompletionSource(() => completions, completionRunner);
         completionExt = [EditorState.languageData.of(() => [{ autocomplete: completionSource }]), completionTheme(EditorView)];
         completionOn = isCompletionConfig(completions);
 
-        // Tema CodeMirror pakai var() token kita → ikut light/dark tanpa tema CM terpisah.
+        // CodeMirror theme uses our var() tokens, so light/dark follow without a separate CM theme.
         const theme = EditorView.theme({
             '&': { color: 'var(--dlabsos-text)', backgroundColor: 'var(--dlabsos-input-bg)', fontSize: 'var(--dlabsos-fs-xs)' },
             '.cm-content': { fontFamily: 'var(--font-mono)', caretColor: 'var(--dlabsos-text)' },
@@ -244,7 +238,7 @@
         return !!c && typeof c === 'object' && typeof c.source === 'function' && (c.trigger instanceof RegExp || (typeof c.trigger === 'string' && c.trigger !== ''));
     }
 
-    /** Menyisipkan teks di kursor (menggantikan seleksi aktif), lalu memfokus editor; `select: true` menyeleksi teks sisipan. Dipanggil lewat bind:this; sebelum editor siap diantrekan. */
+    /** Inserts text at the cursor (replacing the selection) and focuses the editor; `select: true` selects the inserted text. Queued until the editor is ready. */
     export function insertText(text, { select = false } = {}) {
         if (!view) {
             pendingInserts.push([text, { select }]);
@@ -263,7 +257,7 @@
         view.focus();
     }
 
-    /** Seleksi utama `{from, to, text}` (offset dokumen UTF-16, akhir baris `\n`); null sebelum editor siap. */
+    /** Primary selection `{from, to, text}` (UTF-16 doc offsets, `\n` line ends); null before the editor is ready. */
     export function getSelection() {
         if (!view) return null;
         const { from, to } = view.state.selection.main;
@@ -278,7 +272,7 @@
         view.dispatch({ effects: comps.complete.reconfigure(on ? completionExt : []) });
     }
 
-    /** Menaruh kursor di baris (dan kolom) 1-based, menggulirnya ke tengah, lalu memfokus editor; dipanggil lewat bind:this. */
+    /** Puts the cursor at a 1-based line (and column), scrolls it to the middle and focuses the editor. */
     export function revealLine(line, column) {
         if (!view) {
             pendingReveal = [line, column];
@@ -303,7 +297,7 @@
     }
 
     async function applyDiagnostics(items) {
-        // Induk yang menulis literal array/objek membuat Svelte legacy memicu blok ini tiap render; array yang sama tak diterapkan ulang.
+        // A parent writing array/object literals re-triggers this block in legacy Svelte; an identical array is not reapplied.
         if (items === applied) return;
         applied = items;
         const seq = ++diagSeq;
@@ -328,15 +322,15 @@
         view.dispatch(lint.lint.setDiagnostics(view.state, lib.mapDiagnostics(view.state.doc, items)));
     }
 
-    // Sinkron nilai eksternal → editor (tanpa loop: kalau sama setelah normalisasi akhir baris, skip). Guard `view` memastikan modul lazy sudah siap.
+    // Sync external value into the editor (skip when equal after line-ending normalization); the `view` guard ensures the lazy module is ready.
     $: if (view) syncValue(value);
     $: if (view) setLanguage(language);
     $: if (view) view.dispatch({ effects: comps.ro.reconfigure(cm.EditorState.readOnly.of(effectiveReadOnly)) });
     $: if (view) view.dispatch({ effects: comps.wrap.reconfigure(wrapExt(lineWrapping)) });
     $: if (view) view.dispatch({ effects: comps.attr.reconfigure(attrExt(label)) });
-    // Diagnostics dipetakan ke dokumen saat ini lewat efek state, jadi kursor, seleksi, dan riwayat undo tak tersentuh.
+    // Diagnostics map onto the current doc via a state effect, leaving cursor, selection and undo history untouched.
     $: if (view) applyDiagnostics(diagnostics);
-    // Hanya peralihan ada/tidaknya completions yang me-reconfigure; isi objek baru cukup dibaca sumber pada kueri berikutnya.
+    // Only toggling the presence of completions reconfigures; new object contents are read by the source on the next query.
     $: if (view) setCompletions(completions);
 </script>
 
@@ -344,13 +338,13 @@
 
 <style>
     @layer dlabsos.components {
-    /* Wrapper CodeMirror ada di template ini → selektor scoped biasa. */
+    /* Wrapper is in this template: plain scoped selector. */
     .dlabsos-codemirror {
         border: 1px solid var(--dlabsos-panel-border);
         border-radius: var(--dlabsos-radius-md);
         overflow: hidden;
     }
-    /* `.cm-editor` di-generate CodeMirror di dalam wrapper (di luar template) → :global. */
+    /* `.cm-editor` is generated by CodeMirror outside the template: :global. */
     .dlabsos-codemirror :global(.cm-editor) { max-height: 22rem; }
     .dlabsos-codemirror.fill { height: 100%; min-height: 0; }
     .dlabsos-codemirror.fill :global(.cm-editor) { height: 100%; max-height: none; }

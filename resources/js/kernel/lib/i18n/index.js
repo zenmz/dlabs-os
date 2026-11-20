@@ -1,10 +1,6 @@
-// Runtime i18n kernel. Ditulis sendiri (bukan svelte-i18n/i18next) karena paket
-// dikirim sebagai source dan di-compile ulang host — dep npm di katalog paket akan
-// memecah kontrak platform. Lihat docs/00-reference/50-workspace/90-i18n.md.
-//
-// Format katalog: OBJEK FLAT dot-key (mis. {"apiError.generic": "..."}), BUKAN
-// object bersarang — resolver di format.js mencari key persis apa adanya, tanpa
-// traversal path. Konsisten di semua katalog (kernel & paket).
+// Kernel i18n runtime. Hand-written (not svelte-i18n/i18next) because packages ship as source and the host
+// recompiles them — an npm dep in a package catalog would break the platform contract.
+// Catalogs are FLAT dot-key objects (e.g. {"apiError.generic": "..."}), not nested; format.js looks keys up verbatim.
 import { derived, get, writable } from 'svelte/store';
 import { resolveMessage } from './format.js';
 import { catalogVersion, ensureCatalog, registerCatalog, registerCatalogLoader, snapshotCatalogs, availableLocalesFromCatalogs } from './catalogs.js';
@@ -21,13 +17,13 @@ function loadInitialLocale() {
         const boot = window.__DLABS_BOOT__?.locale;
         if (typeof boot === 'string' && boot) return boot;
     } catch {
-        // window.__DLABS_BOOT__ tak ada (SSR/test) — lanjut ke fallback berikutnya.
+        // window.__DLABS_BOOT__ missing (SSR/test) — fall through to the next fallback.
     }
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) return raw;
     } catch {
-        // localStorage tidak tersedia (private mode dsb) — pakai fallback default.
+        // localStorage unavailable (private mode etc.) — use the default fallback.
     }
     return FALLBACK_LOCALE;
 }
@@ -38,20 +34,18 @@ locale.subscribe((value) => {
     try {
         localStorage.setItem(STORAGE_KEY, value);
     } catch {
-        // localStorage tidak tersedia — locale cukup tidak ter-persist di cache lokal.
+        // localStorage unavailable — the locale just is not persisted in the local cache.
     }
 });
 
-// Persistensi ke backend (Setting) ada di desktop/localeStore.js, bukan di sini —
-// modul ini cuma sumber kebenaran runtime; localeStore.js menjembatani ke server.
+// Backend persistence (Setting) lives in desktop/localeStore.js; this module is only the runtime source of truth.
 export function setLocale(code) {
     locale.set(code);
 }
 
 export const availableLocales = derived(catalogVersion, () => availableLocalesFromCatalogs(KERNEL_NS));
 
-// Katalog kernel kecil, eager — dibutuhkan sebelum frame pertama render (beda dari
-// katalog paket yang lazy lewat registerCatalogLoader/ensureCatalog di catalogs.js).
+// Small kernel catalog, eager — needed before the first render (package catalogs are lazy via registerCatalogLoader/ensureCatalog in catalogs.js).
 const kernelCatalogModules = import.meta.glob('../../lang/*.json', { eager: true });
 for (const path in kernelCatalogModules) {
     const match = path.match(/([a-zA-Z0-9-]+)\.json$/);
@@ -76,7 +70,7 @@ export function scopedT(ns) {
     return derived([locale, catalogVersion], ([$locale]) => (key, params) => translate(ns, key, params, $locale));
 }
 
-// Untuk modul non-Svelte (store `.js`, lib) yang tak bisa `{$t(...)}` di template.
+// For non-Svelte modules (`.js` stores, libs) that cannot use `{$t(...)}` in a template.
 export function tSync(key, params, ns = KERNEL_NS) {
     return translate(ns, key, params, get(locale));
 }

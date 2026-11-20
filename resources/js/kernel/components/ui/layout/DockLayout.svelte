@@ -1,9 +1,8 @@
 <!--
-  DockLayout — docking multi-zona (versi ringkas VS): beberapa zona bersebelahan,
-  tiap zona punya tab; tab bisa DISERET antar zona (svelte-dnd-action, type sama).
-  Untuk panel mengambang pakai <FloatingPanel>. Membungkus atom .dlabsos-docklayout*.
-  zones = [{ id, title, items: [{ id, title }] }] (item WAJIB punya id). bind:zones,
-  emit 'change'. Konten panel via slot default (let:panel). @dlabsos/ui.
+  DockLayout — multi-zone docking: tabs can be dragged between zones (svelte-dnd-action, same type).
+    For floating panels use <FloatingPanel>. Wraps .dlabsos-docklayout*.
+    zones = [{ id, title, items: [{ id, title }] }] (items MUST have id). bind:zones, emits 'change'.
+    Panel content via the default slot (let:panel). @dlabsos/ui.
 -->
 <script>
     import { t as tr } from '../../../lib/i18n/index.js';
@@ -15,7 +14,7 @@
 
     const dispatch = createEventDispatcher();
     let active = {}; // zoneId -> panelId
-    // Highlight drop-target di-theme (default svelte-dnd-action = outline kuning).
+    // Drop-target highlight is themed (svelte-dnd-action default is a yellow outline)
     const dropTargetStyle = { outline: '2px dashed rgb(var(--dlabsos-blue-rgb) / 0.6)', 'border-radius': '0.4rem' };
 
     function setItems(zoneId, items) {
@@ -63,7 +62,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* DockLayout — beberapa zona ber-tab, tab bisa diseret antar zona. */
+        /* DockLayout: tabbed zones, tabs draggable between zones. */
         .dlabsos-docklayout { display: flex; gap: var(--dlabsos-space-2); height: 100%; align-items: stretch; }
         .dlabsos-docklayout-zone {
             flex: 1;
@@ -100,7 +99,7 @@
         .dlabsos-docklayout-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .dlabsos-docklayout-tab:active { cursor: grabbing; }
         .dlabsos-docklayout-tab.is-active { background: var(--dlabsos-panel-bg); color: var(--dlabsos-text); }
-        /* Outline fokus/keyboard-drag (svelte-dnd-action) di-theme, bukan biru default. */
+        /* Themed focus/keyboard-drag outline instead of the default blue */
         .dlabsos-docklayout-tab:focus-visible {
             outline: 2px solid rgb(var(--dlabsos-blue-rgb) / 0.5);
             outline-offset: 1px;

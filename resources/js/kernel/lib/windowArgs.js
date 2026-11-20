@@ -1,4 +1,4 @@
-// Saluran args untuk window yang SUDAH hidup: window baru membaca ctx.args saat mount, yang lama menerima lewat ctx.window.onArgs.
+// Args channel for ALREADY-live windows: a new window reads ctx.args on mount, an existing one receives via ctx.window.onArgs.
 import { safeCall, warn } from './log.js';
 
 function deepFreeze(value) {
@@ -9,7 +9,7 @@ function deepFreeze(value) {
     return value;
 }
 
-// $state proxy lolos di sini: prototipenya tetap Object.prototype / Array.
+// A $state proxy passes here: its prototype is still Object.prototype / Array.
 function isPlainContainer(value) {
     if (Array.isArray(value)) return true;
     if (!value || typeof value !== 'object') return false;
@@ -17,7 +17,7 @@ function isPlainContainer(value) {
     return proto === Object.prototype || proto === null;
 }
 
-/** Salinan beku args pemanggil; `undefined` = ditolak (bukan objek polos/array, atau tak bisa diserialisasi) tanpa melempar. */
+/** Frozen copy of the caller's args; `undefined` = rejected (not a plain object/array, or not serialisable) without throwing. */
 export function cloneWindowArgs(args) {
     if (args === undefined || args === null) return args;
     if (!isPlainContainer(args)) {
@@ -28,7 +28,7 @@ export function cloneWindowArgs(args) {
     try {
         copy = structuredClone(args);
     } catch {
-        // Proxy ($state) dan fungsi ditolak structuredClone; bentuk JSON sama dengan yang tersimpan saat persist.
+        // Proxies ($state) and functions are rejected by structuredClone; the JSON shape matches what is stored on persist.
         try {
             copy = JSON.parse(JSON.stringify(args));
         } catch (error) {
@@ -39,7 +39,7 @@ export function cloneWindowArgs(args) {
     return deepFreeze(copy);
 }
 
-/** Args dari layout tersimpan (localStorage/server) — sudah hasil parse JSON, cukup disaring & dibekukan. */
+/** Args from a saved layout (localStorage/server) — already JSON-parsed, only needs filtering and freezing. */
 export function restoredWindowArgs(value) {
     return isPlainContainer(value) ? deepFreeze(value) : null;
 }
@@ -48,7 +48,7 @@ export function createWindowArgsChannel() {
     const listeners = new Map();
 
     return {
-        /** @returns {() => void} pelepas langganan */
+        /** @returns {() => void} unsubscribe */
         subscribe(windowId, callback) {
             if (typeof callback !== 'function') return () => {};
             let set = listeners.get(windowId);
@@ -60,7 +60,7 @@ export function createWindowArgsChannel() {
             };
         },
 
-        // Tanpa dedup: args yang sama dikirim lagi berarti "buka lagi", dan itu keputusan penerimanya.
+        // No dedup: the same args sent again mean "open again", which is the receiver's decision.
         deliver(windowId, args) {
             for (const callback of [...(listeners.get(windowId) ?? [])]) safeCall('windowArgs', callback, args);
         },

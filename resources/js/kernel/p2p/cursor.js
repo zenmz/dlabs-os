@@ -1,24 +1,4 @@
-/**
- * cursor.js — helper GENERIK opsional buat plugin hitung "N item baru sejak terakhir
- * dilihat" di pipa `feed` (kernel P2P, daemons/p2p). Bukan bagian dari client.js:
- * plugin yang tak pernah import file ini sama sekali tak terpengaruh, kontrak
- * `p2p.feed()/doc()/mailbox()` tak berubah.
- *
- * Kenapa cuma `feed`: tiap event feed punya `seq` monoton (lihat client.js feed().
- * inventory/heads), jadi diff "N baru" presisi & murah. `doc()` cuma snapshot
- * key→value tanpa versi per-entry (tak bisa hitung presisi); `mailbox()` tak punya
- * endpoint riwayat/inbox (cuma live-listener + status outbox). Keduanya di luar
- * scope modul ini.
- *
- * Twin PHP (plugin server-side yang mau pola sama, mis. lewat Setting bukan
- * localStorage):
- *   $cursor = Setting::where('key', "p2p_cursor:{$plugin}:{$namespace}")->value('value');
- *   $lastSeq = $cursor['lastSeq'] ?? 0;
- *   Setting::updateOrCreate(
- *       ['key' => "p2p_cursor:{$plugin}:{$namespace}"],
- *       ['value' => ['lastSeq' => $seq, 'at' => now()->timestamp]],
- *   );
- */
+/** Optional generic helper for plugins to count "N new items since last seen" on a P2P `feed` (uses the monotonic `seq` of feed events). */
 
 const inMemoryFallback = new Map();
 
@@ -57,9 +37,9 @@ function maxSeq(events) {
 
 /**
  * @param {object} opts
- * @param {string} opts.plugin slug plugin pemanggil (mis. 'arisan') — namespacing localStorage.
- * @param {string} opts.namespace pembeda dalam plugin (mis. feed_id atau grup logis).
- * @param {object} opts.feedHandle handle hasil `ctx.p2p.feed(app)` milik plugin sendiri.
+ * @param {string} opts.plugin calling plugin slug (e.g. 'arisan') — localStorage namespacing.
+ * @param {string} opts.namespace discriminator within the plugin (e.g. feed_id or a logical group).
+ * @param {object} opts.feedHandle handle from the plugin's own `ctx.p2p.feed(app)`.
  * @returns handle { check, markSeen, peek, clear }
  */
 export function feedCursor({ plugin, namespace, feedHandle }) {
@@ -72,7 +52,7 @@ export function feedCursor({ plugin, namespace, feedHandle }) {
 
     return {
         /**
-         * Read-only: bandingkan seq terkini feed dengan cursor tersimpan.
+         * Read-only: compares the feed's current seq with the stored cursor.
          * @returns {Promise<{newCount:number, lastSeq:number, currentSeq:number, isFirstView:boolean}>}
          */
         async check(feed_id) {
@@ -88,18 +68,18 @@ export function feedCursor({ plugin, namespace, feedHandle }) {
             };
         },
 
-        /** Tandai sudah dilihat sampai `seq` (atau seq terkini kalau tak diberikan). */
+        /** Marks as seen up to `seq` (or the current seq if omitted). */
         async markSeen(feed_id, seq) {
             const lastSeq = seq ?? (await currentSeq(feed_id));
             writeCursor(key, { lastSeq, at: Date.now() });
         },
 
-        /** Cursor tersimpan mentah, tanpa fetch ke daemon. */
+        /** Raw stored cursor, without fetching from the daemon. */
         peek() {
             return readCursor(key);
         },
 
-        /** Hapus cursor tersimpan (mis. saat plugin di-uninstall/reset). */
+        /** Clears the stored cursor (e.g. when the plugin is uninstalled/reset). */
         clear() {
             removeCursor(key);
         },

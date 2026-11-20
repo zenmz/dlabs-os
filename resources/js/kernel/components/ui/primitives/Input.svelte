@@ -1,22 +1,4 @@
-<!--
-  Input — field teks satu baris. Look datang dari baseline native (:where(input…)
-  di app.css) — komponen ini hanya menambah lebar penuh + varian invalid/sm lewat
-  <style> scoped. `bind:value` two-way; `invalid` border danger; `size='sm'`
-  mengecilkan. Event di-forward (input/change/keydown/focus/blur), atribut lain
-  (name/required/autocomplete/inputmode/data-*) diteruskan via $$restProps —
-  ini prasyarat semantik <form> native, jangan dihapus.
-
-  `icon` (opsional) — string key (resolveIcon) atau komponen Lucide. Kalau diisi,
-  input dibungkus atom `.dlabsos-input-icon` (app.css): input jadi telanjang,
-  ring fokus pindah ke wrapper via :focus-within. Menyatukan pola "search pill"
-  yang sebelumnya ditulis ulang per plugin. Tanpa `icon`, DOM persis seperti
-  sebelumnya (tak ada wrapper) — nol regresi untuk konsumen lama.
-
-  `variant='bare'` — tanpa border/latar, font mewarisi induk (judul dokumen yang
-  disunting di tempat); fokus tetap terlihat lewat latar redup + outline.
-
-  `bind:el` — elemen <input> itu sendiri (mis. jadi `keyTarget` ListBox). @dlabsos/ui.
--->
+<!-- Input: single-line text field; look comes from the native baseline, this adds full width plus invalid/sm variants. `bind:value`, `invalid`, `size`, `icon` (registry key or Lucide component; wraps in `.dlabsos-input-icon`), `variant="bare"`, `bind:el`; other attributes pass via $$restProps (needed for native <form> semantics). @dlabsos/ui. -->
 <script>
     import { resolveIcon } from '../../icons.js';
 
@@ -27,7 +9,7 @@
     export let invalid = false;
     export let size = 'md'; // 'sm' | 'md' | 'lg'
     export let id = undefined;
-    export let icon = null; // string key atau komponen Lucide
+    export let icon = null; // string key or Lucide component
     export let variant = 'default'; // default | bare
     export let el = null;
 

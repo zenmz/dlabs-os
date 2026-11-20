@@ -1,9 +1,9 @@
 <script>
     import { onMount, onDestroy } from 'svelte';
+    import { t } from '@dlabsos/i18n';
     import { background, DEFAULT_PHOTO_URL } from './backgroundStore.js';
 
-    // Foto background: default gradient iridescent (tema AI/future), atau hasil
-    // pilihan user lewat klik kanan → Ubah Background (persist di backgroundStore).
+    // Default is an iridescent gradient, or the user's pick via right-click > Change Background (persisted in backgroundStore).
     $: photoUrl = $background?.full ?? DEFAULT_PHOTO_URL;
     $: credit = $background;
 
@@ -72,7 +72,7 @@
         target="_blank"
         rel="noopener noreferrer"
     >
-        Foto oleh {credit.photographer} di Unsplash
+        {$t('background.photoCredit', { photographer: credit.photographer })}
     </a>
 {/if}
 
@@ -86,9 +86,7 @@
         background: linear-gradient(180deg, #eef1fb 0%, #eaf2f4 100%);
     }
 
-    /* Fallback gradient (dipakai kalau foto Unsplash gagal load, mis. offline)
-       ikut gelap di dark mode — tanpa ini fallback-nya tetap terang meski
-       seluruh chrome sudah gelap. */
+    /* Fallback gradient (used when the Unsplash photo fails to load) also goes dark in dark mode. */
     :global(body.desktop-body[data-theme='dark']) .desktop-background {
         background: linear-gradient(180deg, #0f1720 0%, #0a0e14 100%);
     }

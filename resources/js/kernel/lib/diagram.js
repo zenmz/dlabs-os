@@ -9,7 +9,7 @@ export const diagramKindOf = (lang) => {
     return DIAGRAM_KINDS.includes(word) ? word : null;
 };
 
-// Sumber diagram ditulis anggota lain (termasuk klien), jadi kunci yang melonggarkan render dikunci dari direktif %%{init}%%.
+// Diagram sources are written by other members (including clients), so settings that loosen rendering are locked out of the %%{init}%% directive.
 export const MERMAID_CONFIG = Object.freeze({
     startOnLoad: false,
     securityLevel: 'strict',
@@ -31,11 +31,7 @@ export const isExternalLink = (href) => isSafeHref(href) && /^(https?:|mailto:)/
 
 export const isFragmentRef = (value) => String(value ?? '').trim().startsWith('#');
 
-/**
- * Menyisakan rule `<style>` mermaid yang selektornya ter-scope ke `#{svgId}`, plus `@keyframes`.
- *
- * @param {{cssRules: Iterable<CSSRule>}} sheet stylesheet yang sudah diurai (`CSSStyleSheet`)
- */
+/** Keeps mermaid `<style>` rules whose selectors are scoped to `#{svgId}`, plus `@keyframes`. */
 export function scopedCssText(sheet, svgId) {
     const prefix = `#${svgId}`;
     const scoped = (selector) => selector === prefix || (selector.startsWith(prefix) && /^[\s.:[>+~]/.test(selector.slice(prefix.length)));
@@ -47,7 +43,7 @@ export function scopedCssText(sheet, svgId) {
     return kept.join('\n');
 }
 
-// Backslash dibuang dulu: escape CSS (`u\72l(`) bisa menyelundupkan url() remote melewati pola di bawahnya.
+// Strip backslashes first: CSS escapes (`u\72l(`) could smuggle a remote url() past the patterns below.
 export const stripExternalCssUrls = (css) =>
     String(css ?? '')
         .replace(/\\/g, '')
@@ -97,7 +93,7 @@ function mergePartials(table, partialsByName) {
     }
     while (ownIndex < own.length) sequence.push({ field: own[ownIndex++], own: true });
 
-    // Kolom milik tabel menang atas partial; antar-partial yang disuntik belakangan menang (aturan DBML).
+    // Table columns win over partials; among injected partials the later wins (DBML rule).
     const byName = new Map();
     for (const entry of sequence) {
         const existing = byName.get(entry.field.name);
@@ -114,12 +110,7 @@ function mergePartials(table, partialsByName) {
     };
 }
 
-/**
- * Sumber DBML → struktur ternormalisasi lewat `@dbml/parse` (tanpa DOM).
- *
- * @param {{Compiler: Function, MemoryProjectLayout: Function, DEFAULT_ENTRY: object}} dbmlParse modul `@dbml/parse`
- * @returns {{db: object} | {error: {message: string, line?: number, column?: number}}}
- */
+/** DBML source to normalized structure via `@dbml/parse` (no DOM). */
 export function parseDbml(dbmlParse, source) {
     const { Compiler, MemoryProjectLayout, DEFAULT_ENTRY } = dbmlParse;
     let raw;
@@ -207,12 +198,7 @@ export function parseDbml(dbmlParse, source) {
     };
 }
 
-/**
- * DBML → Mermaid `erDiagram` tanpa DOM; yang tak muat di erDiagram dikembalikan sebagai `details`.
- *
- * @param {object} dbmlParse modul `@dbml/parse`
- * @returns {{text: string, details: object} | {error: {message: string, line?: number, column?: number}}}
- */
+/** DBML to Mermaid `erDiagram` without DOM; what does not fit erDiagram is returned as `details`. */
 export function dbmlToMermaid(dbmlParse, source) {
     const parsed = parseDbml(dbmlParse, source);
     if (parsed.error) return parsed;
@@ -290,7 +276,7 @@ export function dbmlToMermaid(dbmlParse, source) {
         const columnsOf = (entity, names) => entity.fields.filter((f) => names.includes(f.name));
         const markFk = (entity, names) => columnsOf(entity, names).forEach((f) => (f.fk = true));
         const allPk = (entity, names) => names.every((n) => entity.fields.find((f) => f.name === n)?.pk);
-        // Sisi "satu" boleh kosong (`|o`) bila kolom FK di seberangnya boleh NULL.
+        // The "one" side may be optional (`|o`) when the FK column on the other side is nullable.
         const optional = (entity, names) => columnsOf(entity, names).some((f) => !f.notNull && !f.pk);
 
         let shape;
@@ -338,7 +324,7 @@ export function dbmlToMermaid(dbmlParse, source) {
 function mermaidError(e, kind) {
     const message = String(e?.message ?? e);
     const line = e?.hash?.loc?.first_line ?? Number(message.match(/\bline (\d+)/i)?.[1]);
-    // Baris erDiagram hasil konversi tak bermakna bagi penyunting DBML.
+    // Converted erDiagram lines are meaningless to the DBML editor.
     return kind === 'mermaid' && Number.isInteger(line) && line > 0 ? { message, line } : { message };
 }
 
@@ -419,7 +405,7 @@ const THEME_TOKENS = Object.freeze({
     attributeBackgroundColorEven: '--dlabsos-panel-bg-muted',
 });
 
-// Mermaid (khroma) menolak var()/color-mix/oklch, jadi tiap token diratakan ke hex lewat satu piksel canvas.
+// Mermaid (khroma) rejects var()/color-mix/oklch, so each token is flattened to hex via one canvas pixel.
 function themeVariablesFromTokens(body, dark) {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
@@ -457,17 +443,14 @@ function themeVariablesFromTokens(body, dark) {
 
 export const PRINT_FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif';
 
-/**
- * Konfigurasi `mermaid.initialize` untuk satu render. `print`: tema terang tetap tanpa token workspace, untuk artefak cetak yang
- * dibuka di luar workspace (mode gelap panel tak boleh ikut ke PDF klien).
- */
+/** `mermaid.initialize` config for one render. `print`: fixed light theme without workspace tokens, for artifacts opened outside the workspace. */
 export function mermaidThemeConfig({ print = false, dark = false, fontFamily = 'sans-serif', themeVariables = null } = {}) {
     const vars = print ? null : themeVariables;
     const font = print ? PRINT_FONT_FAMILY : fontFamily;
     const theme = vars ? 'base' : !print && dark ? 'dark' : 'neutral';
     return {
         ...MERMAID_CONFIG,
-        // Tema cetak dikunci dari direktif %%{init}%% di sumber diagram, supaya artefak klien selalu terang.
+        // The print theme is locked against the %%{init}%% directive so client artifacts are always light.
         secure: print ? [...MERMAID_CONFIG.secure, 'theme', 'darkMode'] : [...MERMAID_CONFIG.secure],
         theme,
         fontFamily: font,
@@ -489,7 +472,7 @@ function applyMermaidConfig(mermaid, print = false) {
 
 const pageToken = Math.random().toString(36).slice(2, 8);
 
-// Mermaid menghapus elemen ber-id `{id}`, `d{id}`, dan `i{id}` di halaman sebelum render, jadi id dijamin belum terpakai.
+// Mermaid removes elements with id `{id}`, `d{id}` and `i{id}` before rendering, so the id must be unused.
 function renderId(id) {
     const base = `${id ? `d-${String(id).replace(/[^A-Za-z0-9_-]/g, '-')}` : 'dlabsos-diagram'}-${pageToken}`;
     const taken = (candidate) => typeof document !== 'undefined' && ['', 'd', 'i'].some((p) => document.getElementById(`${p}${candidate}`));
@@ -499,7 +482,7 @@ function renderId(id) {
     return candidate;
 }
 
-// Mermaid mengunduh gambar node `@{ img: … }` di DOM sementaranya SEBELUM SVG bisa disaring.
+// Mermaid downloads `@{ img: … }` node images in its temporary DOM BEFORE the SVG can be sanitized.
 export const hasExternalImage = (source) => /@\{/.test(String(source ?? '')) && /\bimg["']?\s*:/i.test(String(source ?? ''));
 
 const tooLarge = () => ({ error: { code: 'too_large', limit: MAX_TEXT_SIZE, message: `Diagram text exceeds ${MAX_TEXT_SIZE} characters` } });
@@ -536,16 +519,10 @@ async function renderNow(kind, source, id, theme) {
     return details ? { svg: clean, details } : { svg: clean };
 }
 
-/** Penyaring SVG yang sama dengan `renderDiagramSvg`, untuk SVG yang sudah ada (mis. pra-render ekspor). */
+/** Same SVG sanitizer as `renderDiagramSvg`, for an existing SVG (e.g. export pre-render). */
 export const sanitizeDiagramSvg = async (svg, svgId) => (await loadPurifier())(String(svg ?? ''), svgId);
 
-/**
- * Diagram → SVG tersaring; panggilan diantrekan karena konfigurasi dan render mermaid berlaku untuk seluruh halaman.
- *
- * @param {{kind: 'mermaid'|'dbml', source: string, id?: string, theme?: 'workspace'|'print'}} input `id` jadi awalan id SVG (`d-{id}-{n}`);
- *   `theme: 'print'` memakai tema terang tetap (ekspor), bawaannya mengikuti tema workspace
- * @returns {Promise<{svg: string, details?: object} | {error: {message: string, line?: number, column?: number, code?: string}}>}
- */
+/** Diagram to sanitized SVG; calls are queued because mermaid config and rendering are page-global. `id` prefixes the SVG id; `theme: 'print'` uses the fixed light theme. */
 export function renderDiagramSvg({ kind, source, id, theme = 'workspace' } = {}) {
     const job = queue.then(() =>
         renderNow(kind, String(source ?? ''), id, theme).catch((e) =>

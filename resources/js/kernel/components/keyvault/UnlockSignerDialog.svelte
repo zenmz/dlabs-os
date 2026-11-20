@@ -1,39 +1,24 @@
 <!--
-  UnlockSignerDialog — dialog body shared kernel (ctx.ui.dialog, chrome:true),
-  superset dari 5 salinan identik/mirip di plugin dmarket-* (catalog,
-  order-approval, release-publishing, reseller-admin = 4 salinan persis dgn
-  props admin+kind; dmarket-reseller = varian 1-signer tanpa kind/certId).
-
-  Props-only (bukan store+kind mentah) karena bentuk store TAK seragam lintas
-  plugin:
-  - varian admin (catalog/order-approval/release-publishing/reseller-admin):
-    store.signer[kind] = { unlocked, unlocking, certId }, unlock lewat
-    store.unlockSigner(kind, passphrase).
-  - varian dmarket-reseller: store.signer = { unlocked, unlocking } (flat,
-    tanpa kind/certId), unlock lewat store.unlockSigner(passphrase) — tak ada
-    parameter kind sama sekali.
-  Dua bentuk itu tak bisa didamaikan tanpa introspeksi store scara implisit,
-  jadi komponen ini terima `signer` (state ternormalisasi) + `onUnlock`
-  (callback passphrase-only) dari host — host yg resolve store.signer[kind]
-  vs store.signer & bungkus unlockSigner-nya. Ini juga cocok dgn constraint
-  dialog di-mount di portal ctx.ui.dialog DI LUAR context tree (getContext tak
-  menjangkaunya di sana).
+  UnlockSignerDialog: shared kernel dialog body (ctx.ui.dialog, chrome:true), superset of the dmarket-* plugin copies.
+  Props-only because the store shape differs across plugins: admin variants use store.signer[kind] = { unlocked, unlocking, certId } with store.unlockSigner(kind, passphrase); the reseller variant uses a flat store.signer with store.unlockSigner(passphrase).
+  The host resolves the store and passes a normalized `signer` + passphrase-only `onUnlock`; this also fits the dialog being mounted in a portal outside the context tree.
 -->
 <script>
     import { Button, Input, Checkbox, Field } from '@dlabsos/ui';
+    import { t } from '@dlabsos/i18n';
 
-    export let signer; // { unlocked, unlocking, certId? } — certId opsional (varian reseller tak punya)
-    export let kind = 'operational'; // 'operational' | 'release' — cuma dipakai saat signer.certId ada
-    export let title = ''; // override label; kosong = derive dari certId/kind
-    export let description = ''; // teks pengganti meta cert (dipakai varian reseller)
-    export let checkboxLabel = 'Ingat sampai idle 15 menit';
+    export let signer; // { unlocked, unlocking, certId? } — certId optional (the reseller variant has none)
+    export let kind = 'operational'; // 'operational' | 'release' — only used when signer.certId exists
+    export let title = ''; // label override; empty = derived from certId/kind
+    export let description = ''; // replacement for the cert meta text (reseller variant)
+    export let checkboxLabel = '';
     export let onUnlock; // async (passphrase) => void
     export let close;
 
     let passphrase = '';
     let remember = true;
 
-    $: resolvedTitle = title || (signer?.certId ? (kind === 'release' ? 'Release Signer' : 'Operational Signer') : 'Signer');
+    $: resolvedTitle = title || (signer?.certId ? (kind === 'release' ? $t('unlockSigner.releaseSigner') : $t('unlockSigner.operationalSigner')) : $t('unlockSigner.signer'));
 
     async function submit() {
         if (!passphrase.trim() || signer.unlocking) return;
@@ -43,26 +28,26 @@
 </script>
 
 <div class="dl-unlock">
-    <p class="dl-unlock-title">⚿ Unlock {resolvedTitle}</p>
+    <p class="dl-unlock-title">⚿ {$t('unlockSigner.unlock')} {resolvedTitle}</p>
 
     {#if signer?.certId}
         <dl class="dl-unlock-meta">
-            <div><dt>Cert</dt><dd>{signer.certId} ({kind})</dd></div>
-            <div><dt>Mesin</dt><dd>machine-id terikat (✓ cocok)</dd></div>
+            <div><dt>{$t('unlockSigner.cert')}</dt><dd>{signer.certId} ({kind})</dd></div>
+            <div><dt>{$t('unlockSigner.machine')}</dt><dd>{$t('unlockSigner.machineBound')}</dd></div>
         </dl>
     {:else if description}
         <p class="dl-unlock-desc">{description}</p>
     {/if}
 
-    <Field label="Passphrase" hint="min. 14 karakter / 5 kata diceware">
+    <Field label={$t('unlockSigner.passphrase')} hint={$t('unlockSigner.passphraseHint')}>
         <Input type="password" bind:value={passphrase} placeholder="••••••••••••••" data-autofocus />
     </Field>
 
-    <Checkbox bind:checked={remember} label={checkboxLabel} />
+    <Checkbox bind:checked={remember} label={checkboxLabel || $t('unlockSigner.remember')} />
 
     <div class="dl-unlock-actions">
-        <Button type="button" on:click={() => close(false)}>Batal</Button>
-        <Button type="submit" variant="primary" loading={signer.unlocking} disabled={!passphrase.trim()} on:click={submit}>Unlock</Button>
+        <Button type="button" on:click={() => close(false)}>{$t('dialog.cancel')}</Button>
+        <Button type="submit" variant="primary" loading={signer.unlocking} disabled={!passphrase.trim()} on:click={submit}>{$t('unlockSigner.unlock')}</Button>
     </div>
 </div>
 

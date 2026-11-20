@@ -1,7 +1,4 @@
-<!--
-  Radio — tombol radio + label. Membungkus atom .dlabsos-check (app.css). Pakai
-  `bind:group` bersama `value` seperti radio native Svelte. @dlabsos/ui.
--->
+<!-- Radio: radio button + label wrapping the .dlabsos-check atom (app.css); use `bind:group` with `value` like a native Svelte radio. @dlabsos/ui. -->
 <script>
     export let group = undefined;
     export let value = undefined;
@@ -17,7 +14,7 @@
 
 <style>
     @layer dlabsos.components {
-    /* Wrapper label sebaris; accent-color kontrol dari baseline native. */
+    /* Inline label wrapper; control accent-color comes from the native baseline. */
     label {
         display: inline-flex;
         align-items: center;

@@ -1,14 +1,10 @@
 import { writable } from 'svelte/store';
 import { warn } from '../lib/log.js';
 
-// Keadaan dock disimpan server-side lewat Setting (key dock_order & dock_hidden),
-// bukan localStorage — supaya konsisten kalau workspace diakses dari browser lain.
-// Store ini cuma cache in-memory dari nilai itu; loadDock() mengisinya saat
-// Desktop.svelte mount, save*() menulis balik ke server.
+// Dock state is stored server-side via Setting (dock_order & dock_hidden), not localStorage, so it is consistent across browsers; this store is an in-memory cache.
 export const dockOrder = writable([]);
 
-// Slug yang DICABUT user dari rail. Opt-out, bukan whitelist: plugin yang baru
-// di-install harus muncul sendiri di dock tanpa langkah tambahan.
+// Slugs REMOVED by the user from the rail; opt-out so newly installed plugins appear without extra steps.
 export const dockHidden = writable([]);
 
 const ENDPOINT = '/api/dock-order';
@@ -20,24 +16,22 @@ export async function loadDock() {
         dockOrder.set(data.order ?? []);
         dockHidden.set(data.hidden ?? []);
     } catch (e) {
-        // Gagal fetch (mis. offline) — dock tetap tampil pakai urutan default
-        // (urutan asli dari /api/plugins), cuma reorder belum ter-restore.
-        warn('dockStore', 'gagal memuat keadaan dock', e);
+        // On fetch failure the dock keeps the default order (as from /api/plugins); only the reorder is not restored.
+        warn('dockStore', 'failed to load dock state', e);
     }
 }
 
 export async function saveDockOrder(order) {
     dockOrder.set(order);
-    await put({ order }, 'gagal menyimpan urutan dock');
+    await put({ order }, 'failed to save dock order');
 }
 
 export async function saveDockHidden(hidden) {
     dockHidden.set(hidden);
-    await put({ hidden }, 'gagal menyimpan daftar dock tersembunyi');
+    await put({ hidden }, 'failed to save hidden dock list');
 }
 
-// PUT mengirim HANYA field yang berubah — controller menulis per-field, jadi
-// reorder tak ikut mengosongkan daftar tersembunyi (dan sebaliknya).
+// PUT sends ONLY changed fields; the controller writes per field so reorder does not clear the hidden list.
 async function put(payload, message) {
     try {
         await fetch(ENDPOINT, {
@@ -46,19 +40,12 @@ async function put(payload, message) {
             body: JSON.stringify(payload),
         });
     } catch (e) {
-        // Gagal simpan — nilai baru tetap kepakai di sesi ini, cuma tidak
-        // ter-persist ke server. Tidak fatal buat UX.
+        // Save failure: the new value stays for this session but is not persisted; not fatal for UX.
         warn('dockStore', message, e);
     }
 }
 
-// Urutkan `apps` (dari /api/plugins) sesuai `order` (array slug tersimpan).
-// App yang belum ada di `order` (plugin baru/belum pernah di-reorder) ditaruh
-// di akhir sesuai urutan asli. Slug di `order` yang app-nya sudah tidak ada
-// (plugin di-uninstall) otomatis hilang karena cuma app yang ada yang di-map.
-// Slug duplikat di `order` (seharusnya tidak mungkin lewat endpoint yang sudah
-// validasi `distinct`, tapi dijaga di sini juga — kalau tidak, {#each ... (app.slug)}
-// di Desktop.svelte bisa dapat key ganda) di-dedup, kemunculan pertama menang.
+// Orders `apps` by the stored `order` slugs; apps missing from `order` go last, stale slugs vanish, duplicate slugs dedupe (first wins) so keyed {#each} in Desktop.svelte never gets duplicate keys.
 export function orderApps(apps, order) {
     const bySlug = new Map(apps.map((app) => [app.slug, app]));
     const knownSlugs = new Set();

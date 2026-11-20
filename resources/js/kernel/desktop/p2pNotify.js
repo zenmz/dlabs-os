@@ -1,11 +1,5 @@
-// Notifier OS lintas-shell untuk pesan DChat masuk — AKTIF selama tab workspace hidup,
-// LEPAS dari apakah window DChat sedang terbuka/fokus. Menutup sisi "notifikasi sampai"
-// (WS-A): saat tab di-background, pengguna tetap ditepuk lewat Notification OS.
-//
-// Batas: modul presentasi murni. Keandalan/persistensi pesan TETAP di jalur lain —
-// dual-carry mailbox + fold ke doc oleh `p2p:listen` (server-side, selalu hidup). Di sini
-// cuma dengar event `mailbox` app 'dchat' (payload sudah didekripsi daemon) & tampilkan
-// notifikasi bila tab tak terlihat. Tidak menyentuh semantik chat (kernel buta-domain).
+// OS notifier for incoming DChat messages while the workspace tab lives, independent of the DChat window.
+// Presentation only: delivery/persistence stay in `p2p:listen`; kernel stays domain-blind.
 import p2p from '../p2p/client.js';
 
 let permission = typeof Notification !== 'undefined' ? Notification.permission : 'denied';
@@ -15,15 +9,14 @@ export function initP2pNotify() {
     if (started || typeof Notification === 'undefined') return;
     started = true;
 
-    // Minta izin sekali (best-effort; sebagian browser butuh gesture — kalau ditolak,
-    // diam saja, tak ada notifikasi OS tapi jalur pesan tetap jalan).
+    // Ask permission once (best-effort; some browsers need a gesture)
     if (permission === 'default') {
         Notification.requestPermission().then((p) => { permission = p; }).catch(() => {});
     }
 
     p2p.mailbox('dchat').on((e) => {
         if (e.type !== 'msg') return;
-        if (!document.hidden) return;          // tab fokus → biarkan UI in-app yang urus
+        if (!document.hidden) return;          // focused tab: in-app UI handles it
         if (permission !== 'granted') return;
         const text = e.payload && typeof e.payload === 'object' ? e.payload.text : '';
         try {
@@ -32,6 +25,6 @@ export function initP2pNotify() {
                 tag: 'dchat-message',
             });
             n.onclick = () => { window.focus(); n.close(); };
-        } catch (_) { /* abaikan kegagalan notifikasi */ }
+        } catch (_) { /* notification failure ignored */ }
     });
 }

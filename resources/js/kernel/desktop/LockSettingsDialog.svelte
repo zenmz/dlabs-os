@@ -1,9 +1,4 @@
-<!--
-  LockSettingsDialog — atur PIN kunci layar (set/ubah/matikan) + idle auto-lock,
-  di luar wizard onboarding. Dibuka dari context menu desktop → "Pengaturan PIN…".
-  Memakai Modal + PinInput + Select dari @dlabsos/ui; setelah aksi sukses,
-  memperbarui store lockStore supaya gerbang render & context menu ikut sinkron.
--->
+<!-- LockSettingsDialog: set/change/disable the screen-lock PIN + idle auto-lock, outside the onboarding wizard. Opened from the desktop context menu → "PIN Settings…". Updates lockStore after success so the render gate and context menu stay in sync. -->
 <script>
     import { Modal, Button, Select, Field, PinInput } from '@dlabsos/ui';
     import { t } from '@dlabsos/i18n';
@@ -11,8 +6,7 @@
 
     export let onClose = () => {};
 
-    // PIN baru selalu 6 digit (kuat & konsisten dengan wizard); PIN lama mengikuti
-    // panjang yang tersimpan ($pinLength).
+    // A new PIN is always 6 digits (strong, consistent with the wizard); the old PIN follows the stored length ($pinLength).
     const NEW_LENGTH = 6;
 
     let current = '';
@@ -79,12 +73,7 @@
     }
 </script>
 
-<!-- formShell={false}: panel ini memuat DUA aksi mandiri (ganti PIN, simpan
-     durasi idle) yang masing-masing pantas punya Enter sendiri. Satu form
-     sepanjang panel cuma bisa punya satu tombol default, jadi shell-nya dimatikan
-     dan tiap aksi memakai <form> sendiri yang bersaudara (bukan bersarang).
-     Tombol "Ubah PIN" duduk di footer, jauh dari field-nya — dihubungkan lewat
-     atribut `form` (fitur HTML biasa), bukan dengan memindah DOM. -->
+<!-- formShell={false}: this panel holds TWO independent actions (change PIN, save idle duration) that each deserve their own Enter; one form can have only one default button, so each action uses its own sibling <form>. The "Change PIN" button sits in the footer and is linked via the `form` attribute. -->
 <Modal width="26rem" label={$t('lockSettings.title')} formShell={false} on:backdrop={onClose}>
     <h2 class="lsd-title">{$t('lockSettings.title')}</h2>
 
@@ -120,14 +109,11 @@
 
     <div class="dlabsos-modal-actions">
         {#if $pinEnabled}
-            <!-- Mematikan PIN itu aksi destruktif yang tak punya field sendiri —
-                 tetap klik sadar, jangan pernah jadi tombol default Enter. -->
+            <!-- Disabling the PIN is destructive and has no field of its own; it must be a deliberate click, never the default Enter button. -->
             <Button type="button" variant="danger-outline" on:click={disablePin} disabled={busy || current.length < 4}>{$t('lockSettings.disablePin')}</Button>
         {/if}
         <Button type="button" variant="ghost" on:click={onClose}>{$t('lockSettings.close')}</Button>
-        <!-- `form="lsd-pin-form"`: tombol ini berada di footer, di LUAR form field
-             PIN, jadi ia diikat lewat atribut `form` — dengan begitu Enter di kotak
-             PIN memicu tepat tombol ini, bukan "Simpan" milik baris idle. -->
+        <!-- `form="lsd-pin-form"`: this footer button lives outside the PIN form, so Enter in the PIN box triggers exactly this button, not the idle row's "Save". -->
         <Button
             type="submit"
             form="lsd-pin-form"
@@ -145,8 +131,7 @@
         font-weight: var(--dlabsos-fw-semibold);
     }
 
-    /* Jarak vertikal antar-Field — .dlabsos-field cuma mengatur gap label→kontrol,
-       tak ada spasi antar row, jadi PIN & label idle kepepet tanpa ini. */
+    /* Vertical spacing between Fields; .dlabsos-field only sets the label→control gap. */
     .lsd-fields {
         display: flex;
         flex-direction: column;
@@ -154,10 +139,7 @@
         margin-bottom: var(--dlabsos-space-4);
     }
 
-    /* Kedua <form> di dalam .lsd-fields murni pengelompokan SEMANTIK (biar tiap
-       aksi punya tombol default Enter sendiri) — `display: contents` menjaga
-       anak-anaknya tetap jadi item flex .lsd-fields, jadi jarak antar-Field tak
-       berubah. Asosiasi form tak bergantung pada layout, jadi ini aman. */
+    /* Both <form>s inside .lsd-fields are purely semantic grouping (each action gets its own default Enter button); `display: contents` keeps children as flex items so spacing is unchanged. */
     .lsd-fields > form {
         display: contents;
     }

@@ -1,9 +1,7 @@
 <!--
-  Kanban — papan kolom drag-and-drop (task board), di atas svelte-dnd-action. Kartu
-  bisa diseret dalam & antar kolom. Membungkus atom .dlabsos-kanban*. columns =
-  [{ id, title, items: [{ id, ... }] }] (item WAJIB punya id unik). bind:columns,
-  emit 'change' saat drop. Render kartu via slot `card` (let:item); slot opsional `footer`
-  (let:column) di kaki tiap kolom, mis. tambah-cepat. @dlabsos/ui.
+  Kanban — drag-and-drop column board (task board) on svelte-dnd-action; cards drag within and across columns. Wraps the .dlabsos-kanban* atoms.
+  columns = [{ id, title, items: [{ id, ... }] }] (items MUST have a unique id). bind:columns, emits 'change' on drop.
+  Cards render via slot `card` (let:item); optional slot `footer` (let:column) at each column's foot, e.g. quick-add. @dlabsos/ui.
 -->
 <script>
     import { dndzone } from 'svelte-dnd-action';
@@ -13,7 +11,7 @@
     export let flipDurationMs = 150;
 
     const dispatch = createEventDispatcher();
-    // Highlight drop-target di-theme (default svelte-dnd-action = outline kuning).
+    // Drop-target highlight is themed (svelte-dnd-action's default is a yellow outline).
     const dropTargetStyle = { outline: '2px dashed rgb(var(--dlabsos-blue-rgb) / 0.6)', 'border-radius': 'var(--dlabsos-radius-sm)' };
 
     function setItems(colId, items) {
@@ -56,7 +54,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* Kanban (svelte-dnd-action). (.dlabsos-badge = utility global) */
+        /* Kanban (svelte-dnd-action). (.dlabsos-badge = global utility) */
         .dlabsos-kanban { display: flex; gap: var(--dlabsos-space-3); overflow-x: auto; align-items: flex-start; }
         .dlabsos-kanban-col {
             flex: 0 0 14rem;
@@ -99,7 +97,7 @@
             box-shadow: var(--dlabsos-shadow-sm);
         }
         .dlabsos-kanban-card:active { cursor: grabbing; }
-        /* Outline fokus/keyboard-drag (svelte-dnd-action) di-theme, bukan biru default. */
+        /* Focus/keyboard-drag outline (svelte-dnd-action) is themed, not the default blue. */
         .dlabsos-kanban-card:focus-visible {
             outline: 2px solid rgb(var(--dlabsos-blue-rgb) / 0.5);
             outline-offset: 1px;

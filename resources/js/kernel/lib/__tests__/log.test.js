@@ -1,7 +1,4 @@
-// node --test — helper log kernel. Yang dijaga: format pesan konsisten
-// `[scope] pesan`, dan `swallow()`/`safeCall()` betul-betul TIDAK melempar ulang
-// (itu tujuannya dipakai di .catch()/pembungkus listener — kalau ia rethrow,
-// pemanggilnya balik jadi unhandled rejection / exception, meniadakan gunanya).
+// node --test: kernel log helper. Guards the `[scope] message` format and that `swallow()`/`safeCall()` never rethrow.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -19,44 +16,44 @@ function captureConsoleWarn() {
     };
 }
 
-test('warn() menulis console.warn dengan format [scope] pesan + error', () => {
+test('warn() writes console.warn in [scope] message + error format', () => {
     const capture = captureConsoleWarn();
     try {
         const err = new Error('boom');
-        warn('dockStore', 'gagal menyimpan urutan dock', err);
+        warn('dockStore', 'failed to save dock order', err);
         assert.equal(capture.calls.length, 1);
-        assert.equal(capture.calls[0][0], '[dockStore] gagal menyimpan urutan dock');
+        assert.equal(capture.calls[0][0], '[dockStore] failed to save dock order');
         assert.equal(capture.calls[0][1], err);
     } finally {
         capture.restore();
     }
 });
 
-test('swallow() mengembalikan fungsi (bukan langsung memanggil warn)', () => {
+test('swallow() returns a function (does not call warn directly)', () => {
     const capture = captureConsoleWarn();
     try {
-        const handler = swallow('themeStore', 'gagal memuat tema');
+        const handler = swallow('themeStore', 'failed to load theme');
         assert.equal(typeof handler, 'function');
-        assert.equal(capture.calls.length, 0, 'belum boleh log sebelum handler dipanggil');
+        assert.equal(capture.calls.length, 0, 'must not log before the handler is called');
     } finally {
         capture.restore();
     }
 });
 
-test('swallow() cocok dipasang di .catch() dan tidak melempar ulang', async () => {
+test('swallow() fits in .catch() and does not rethrow', async () => {
     const capture = captureConsoleWarn();
     try {
         const err = new Error('network down');
-        await Promise.reject(err).catch(swallow('backgroundStore', 'gagal menyimpan background'));
+        await Promise.reject(err).catch(swallow('backgroundStore', 'failed to save background'));
         assert.equal(capture.calls.length, 1);
-        assert.equal(capture.calls[0][0], '[backgroundStore] gagal menyimpan background');
+        assert.equal(capture.calls[0][0], '[backgroundStore] failed to save background');
         assert.equal(capture.calls[0][1], err);
     } finally {
         capture.restore();
     }
 });
 
-test('safeCall() menjalankan fn dan tidak melempar ulang saat fn melempar', () => {
+test('safeCall() runs fn and does not rethrow when fn throws', () => {
     const capture = captureConsoleWarn();
     try {
         let ran = false;
@@ -74,7 +71,7 @@ test('safeCall() menjalankan fn dan tidak melempar ulang saat fn melempar', () =
     }
 });
 
-test('safeCall() meneruskan arg ke fn dan tak melapor apa pun saat fn sukses', () => {
+test('safeCall() forwards args to fn and reports nothing when fn succeeds', () => {
     const capture = captureConsoleWarn();
     try {
         let received = null;

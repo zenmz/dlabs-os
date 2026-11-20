@@ -1,14 +1,4 @@
-// Svelte action buat bikin modal dialog plugin bisa di-drag ke mana saja —
-// dipakai lintas plugin (dtabula/dwebenv dsb) lewat import relatif ke
-// '../../kernel/components/draggableDialog.js', konsisten dengan pola themeStore.js
-// (lihat docs/00-reference/50-workspace/00-desktop-kernel.md): file di resources/js/kernel/
-// dianggap selalu ada di instalasi manapun, aman diimpor plugin meski plugin
-// itu sendiri di-export/import terpisah.
-//
-// Tampilan awal dialog tetap di tengah (di-render lewat flex centering di
-// overlay-nya seperti biasa) — drag baru "mengunci" posisi ke fixed left/top
-// begitu user mulai menggeser, jadi transisinya mulus dari posisi tengah,
-// bukan lompat.
+// Svelte action making plugin modal dialogs draggable; starts centered, then locks to fixed left/top on first drag.
 export function draggableDialog(node) {
     let dragging = false;
     let startX = 0;
@@ -17,8 +7,7 @@ export function draggableDialog(node) {
     let originY = 0;
 
     function onPointerDown(event) {
-        // Jangan mulai drag kalau klik kena elemen interaktif (tombol, input,
-        // dsb) di dalam dialog — biar form/tombol di dalamnya tetap normal.
+        // Ignore drags starting on interactive elements inside the dialog
         if (event.target.closest('button, input, select, textarea, a, label')) return;
 
         dragging = true;

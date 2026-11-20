@@ -12,13 +12,11 @@
     export let onOpenSystemHealth = () => {};
     export let onChangeBackground = () => {};
     export let onChangeTheme = () => {};
-    // onLock null = PIN belum aktif → item "Kunci" disembunyikan (tak ada gunanya
-    // mengunci kalau belum ada PIN untuk membukanya).
+    // onLock null = PIN not active yet → the "Lock" item is hidden.
     export let onLock = null;
     export let onLockSettings = () => {};
     export let onArrangeIcons = () => {};
 
-    // Backdrop menangkap klik-luar → tutup; onSelect tiap item jalankan aksi lalu tutup.
     $: items = [
         { label: $t('desktopMenu.applications'), onSelect: () => { onOpenLaunchpad(); onClose(); } },
         { label: $t('desktopMenu.tasks'), onSelect: () => { onOpenTasks(); onClose(); } },
@@ -31,21 +29,9 @@
         { label: $t('desktopMenu.pinSettings'), onSelect: () => { onLockSettings(); onClose(); } },
     ];
 
-    // Penempatan tepi layar. Menu dirender dulu di titik klik untuk DIUKUR
-    // (`visibility:hidden`, jadi tak ada kedip), baru dipindah ke posisi yang
-    // benar-benar muat. Tanpa ini, klik kanan dekat pojok kanan-bawah menaruh
-    // hampir seluruh menu di luar viewport — terukur 130px ke kanan & 107px ke
-    // bawah untuk menu 160×137.
-    //
-    // Ukuran dibaca via bind:clientWidth/clientHeight (bukan getBoundingClientRect
-    // di onMount) supaya ikut menyesuaikan kalau daftar item berubah — item
-    // "Kunci" muncul/hilang mengikuti status PIN.
-    //
-    // Yang diukur adalah pembungkus DALAM, bukan elemen yang diberi `max-height`.
-    // Kalau yang diukur elemen yang sama, hasilnya umpan-balik: max-height
-    // memotong tinggi → pengukuran mengecil → max-height dilepas → tinggi kembali
-    // → berosilasi selamanya. Anak dari container ber-overflow tetap setinggi
-    // aslinya, jadi pengukurannya stabil.
+    // Screen-edge placement: the menu first renders at the click point to be MEASURED (`visibility:hidden`, no flicker), then moves to a position that fits.
+    // Size comes from bind:clientWidth/clientHeight so it follows item list changes ("Lock" appears/disappears with PIN state).
+    // Measure the INNER wrapper, not the element with `max-height`: measuring the same element makes max-height and the measurement feed back and oscillate forever.
     let menuWidth = 0;
     let menuHeight = 0;
     let viewportW = typeof window !== 'undefined' ? window.innerWidth : 0;
@@ -85,7 +71,7 @@
         z-index: 1000;
     }
 
-    /* Posisi menu dihitung placeAtPoint(); look panel + item dari atom .dlabsos-menu (@dlabsos/ui). */
+    /* Menu position is computed by placeAtPoint(); panel look + items come from the .dlabsos-menu atom (@dlabsos/ui). */
     .context-menu-anchor {
         position: absolute;
     }

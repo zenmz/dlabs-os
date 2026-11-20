@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { get } from 'svelte/store';
 import { agentState } from '../kernel/p2p/agentStore.js';
 
-test('agentStore initial state memiliki default terdefinisi', () => {
+test('agentStore initial state has defined defaults', () => {
     const s = get(agentState);
     assert.equal(s.profile, null);
     assert.deepEqual(s.peerAgents, []);
     assert.equal(s.loading, false);
 });
 
-test('agentStore loadProfile memuat profil dari API', async () => {
+test('agentStore loadProfile loads the profile from the API', async () => {
     const originalFetch = global.fetch;
     const mockProfile = {
         name: 'Antigravity Architect',
@@ -37,7 +37,7 @@ test('agentStore loadProfile memuat profil dari API', async () => {
     }
 });
 
-test('agentStore loadPeerAgents memuat daftar agen peer', async () => {
+test('agentStore loadPeerAgents loads the peer agent list', async () => {
     const originalFetch = global.fetch;
     const mockAgents = [
         {

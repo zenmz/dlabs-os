@@ -1,17 +1,4 @@
-<!--
-  Dock — bar horizontal bergaya dock desktop (glass + hover-lift + active pill).
-  Selaras dengan dock kernel (desktop/DockIcon.svelte) tapi untuk item BER-LABEL di
-  dalam satu window — tab/section switcher yang "berasa" seperti dock, bukan tab
-  garis-bawah biasa. @dlabsos/ui.
-
-  Props:
-    items  = [{ key, label, icon?, removable? }] — `icon` komponen Svelte (mis. lucide).
-    active = key item yang aktif.
-  Events:
-    select (detail=key) saat item diklik; remove (detail=key) saat × item diklik.
-  Slot:
-    trailing — aksi ekstra di ujung kanan dock (mis. tombol "+").
--->
+<!-- Horizontal dock-style bar for labelled items inside one window (like desktop/DockIcon.svelte, but section switching). -->
 <script>
     import { createEventDispatcher } from 'svelte';
     import X from '@lucide/svelte/icons/x';
@@ -90,13 +77,12 @@
         white-space: nowrap;
     }
 
-    /* Item removable: label geser sedikit supaya × tak menempel teks. */
+    /* Removable item: label shifts slightly so the x doesn't touch the text. */
     .dlabsos-dock-item:has(.dlabsos-dock-x) .dlabsos-dock-btn {
         padding-right: 0.35rem;
     }
 
-    /* Hover-lift ala dock — versi horizontal: item NAIK, bukan geser samping
-       (dock kernel vertikal pakai translateX; di sini sumbunya tegak). */
+    /* Dock-style hover lift, horizontal version: the item rises instead of sliding sideways. */
     .dlabsos-dock-item:hover {
         transform: translateY(-2px);
     }
@@ -104,7 +90,7 @@
         color: var(--dlabsos-text);
     }
 
-    /* Active: pill terisi + shadow, seperti segmen aktif / ikon dock terpilih. */
+    /* Active: filled pill + shadow. */
     .dlabsos-dock-item.is-active {
         background: var(--dlabsos-panel-bg);
         box-shadow: var(--dlabsos-shadow-sm);

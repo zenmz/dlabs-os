@@ -1,17 +1,14 @@
-// Pintasan app di area desktop. Disimpan server-side lewat Setting
-// (key desktop_icons) tanpa cache localStorage — mengikuti dockStore, bukan
-// backgroundStore: susunan ikon tak menyebabkan flash yang perlu ditambal, dan
-// satu sumber kebenaran lebih murah daripada dua yang harus direkonsiliasi.
+// Desktop app shortcuts, stored server-side via Setting (key desktop_icons) with no localStorage cache, following dockStore.
 import { get, writable } from 'svelte/store';
 import { warn } from '../lib/log.js';
 import { arrangeAll, findFreeCell, firstFreeCell, gridMetrics } from '../lib/desktopIcons.js';
 
 const ENDPOINT = '/api/desktop-icons';
 
-// [{ slug, col, row }] — kolom dihitung dari tepi KANAN layar (lihat lib/desktopIcons.js).
+// [{ slug, col, row }]; col counts from the screen's RIGHT edge (see lib/desktopIcons.js).
 export const desktopIcons = writable([]);
 
-// Seleksi tidak ikut persist: ia keadaan sesi, bukan preferensi.
+// Selection is session state and is not persisted.
 export const selectedIcons = writable(new Set());
 
 export async function loadDesktopIcons() {
@@ -20,7 +17,7 @@ export async function loadDesktopIcons() {
         const data = await res.json();
         desktopIcons.set(Array.isArray(data.items) ? data.items : []);
     } catch (e) {
-        warn('desktopIconStore', 'gagal memuat ikon desktop', e);
+        warn('desktopIconStore', 'failed to load desktop icons', e);
     }
 }
 
@@ -34,8 +31,8 @@ export async function saveDesktopIcons(items) {
             body: JSON.stringify({ items }),
         });
     } catch (e) {
-        // Gagal simpan — susunan baru tetap kepakai di sesi ini.
-        warn('desktopIconStore', 'gagal menyimpan ikon desktop', e);
+        // Save failed: the new arrangement still applies this session.
+        warn('desktopIconStore', 'failed to save desktop icons', e);
     }
 }
 
@@ -63,11 +60,7 @@ export function arrangeIcons(metrics) {
     saveDesktopIcons(arrangeAll(get(desktopIcons), metrics));
 }
 
-// Sel yang sudah tak ada lagi setelah viewport mengecil akan menaruh ikon di
-// luar layar — jepit saat metrics berubah. Menjepit saja bisa menumpuk beberapa
-// ikon di baris/kolom terakhir yang sama, jadi yang terjepit dicarikan sel bebas
-// terdekat. Hanya menulis kalau benar-benar ada yang bergeser, supaya resize
-// biasa tak menembakkan PUT terus-menerus.
+// Clamp on metrics change so icons never sit offscreen; clamped icons get the nearest free cell, and a write happens only if something moved.
 export function clampIconsToGrid(metrics) {
     const items = get(desktopIcons);
     const taken = new Set();

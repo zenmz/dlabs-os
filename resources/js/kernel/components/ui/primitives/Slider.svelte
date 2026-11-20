@@ -1,6 +1,5 @@
 <!--
-  Slider — input range. Membungkus atom .dlabsos-slider (app.css). `bind:value`
-  dengan min/max/step. @dlabsos/ui.
+  Slider — range input. Wraps the .dlabsos-slider atom (app.css). `bind:value` with min/max/step. @dlabsos/ui.
 -->
 <script>
     export let value = 0;
@@ -25,8 +24,7 @@
 
 <style>
     @layer dlabsos.components {
-    /* accent-color brand & cursor sudah dari baseline native :where(input[type=range]);
-       komponen hanya menambah lebar penuh. */
+    /* accent-color and cursor come from the native baseline :where(input[type=range]); the component only adds full width. */
     input {
         width: 100%;
     }

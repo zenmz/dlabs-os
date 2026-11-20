@@ -1,8 +1,7 @@
 <!--
-  Calendar — tampilan bulan dengan event (bukan sekadar date picker). Membungkus
-  atom .dlabsos-calendar*. events = [{ date:'YYYY-MM-DD', label, variant? }]. Nav
-  prev/next bulan. bind:year / bind:month (0-based). Emit 'selectDay' saat sel
-  diklik. @dlabsos/ui.
+  Calendar — month view with events (not just a date picker); wraps .dlabsos-calendar*.
+    events = [{ date:'YYYY-MM-DD', label, variant? }]. Prev/next month nav.
+    bind:year / bind:month (0-based). Emits 'selectDay' on cell click. @dlabsos/ui.
 -->
 <script>
     import { t as tr } from '../../../lib/i18n/index.js';
@@ -23,7 +22,7 @@
     const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const todayIso = iso(now);
 
-    // 6 minggu × 7 hari mulai dari Minggu sebelum tanggal 1.
+    // 6 weeks × 7 days starting from the Sunday before the 1st.
     $: cells = (() => {
         const first = new Date(year, month, 1);
         const start = new Date(year, month, 1 - first.getDay());
@@ -73,7 +72,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* Calendar — tampilan bulan. */
+        /* Calendar: month view. */
         .dlabsos-calendar {
             border: 1px solid var(--dlabsos-panel-border);
             border-radius: var(--dlabsos-radius-md);
@@ -139,8 +138,7 @@
             text-overflow: ellipsis;
             white-space: nowrap;
         }
-        /* Kelas varian dipasang via interpolasi `is-{ev.variant}` (tak literal di
-           template) — :global() supaya Svelte tak memangkasnya. */
+        /* Variant classes come from interpolation (`is-{ev.variant}`), so :global() stops Svelte pruning them */
         .dlabsos-calendar-event:global(.is-success) { background: rgb(var(--dlabsos-green-rgb) / 0.15); color: var(--dlabsos-green); }
         .dlabsos-calendar-event:global(.is-danger) { background: rgb(var(--dlabsos-danger-rgb) / 0.15); color: var(--dlabsos-danger); }
         .dlabsos-calendar-event:global(.is-warn) { background: rgb(var(--dlabsos-warn-rgb) / 0.15); color: var(--dlabsos-warn); }

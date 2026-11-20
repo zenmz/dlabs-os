@@ -1,50 +1,34 @@
-// Logika murni Launchpad ("Applications") — kategori, pencarian, navigasi grid.
-//
-// Sengaja dipisah dari `desktop/Launchpad.svelte`: repo ini tak punya harness
-// test komponen Svelte (`npm run test:js` cuma `node --test` atas modul JS
-// murni), jadi apa pun yang bisa salah secara diam-diam — kategori tak dikenal,
-// peringkat hasil cari, index seleksi yang lompat ke baris tak ada — harus
-// hidup di sini supaya ada yang menjaganya. Polanya meniru
-// `plugins/dkit/catalog/index.js` (`filterCatalog`).
+// Pure Launchpad logic — categories, search, grid navigation; kept apart from the Svelte component so `node --test` can cover it.
 
 import { resolveDescription } from './packageText.js';
 
-// Kategori yang dikenal. `key` = nilai field `category` di manifest.json plugin,
-// `label` = teks tab. Urutan di sini = urutan tab tampil.
+// `key` = manifest.json `category` value, `label` = tab text; order = tab order.
 export const CATEGORIES = [
-    { key: 'productivity', label: 'Produktivitas' },
-    { key: 'development', label: 'Pengembangan' },
-    { key: 'communication', label: 'Komunikasi' },
+    { key: 'productivity', label: 'Productivity' },
+    { key: 'development', label: 'Development' },
+    { key: 'communication', label: 'Communication' },
     { key: 'marketplace', label: 'Marketplace' },
-    { key: 'system', label: 'Sistem' },
-    { key: 'other', label: 'Lainnya' },
+    { key: 'system', label: 'System' },
+    { key: 'other', label: 'Other' },
 ];
 
-export const ALL_CATEGORY = { key: 'all', label: 'Semua' };
+export const ALL_CATEGORY = { key: 'all', label: 'All' };
 
 const KNOWN = new Set(CATEGORIES.map((c) => c.key));
 
-/**
- * Kategori sebuah app. Manifest plugin pihak ketiga boleh tak punya `category`
- * (atau menulis nilai yang tak dikenal) — itu bukan error, cuma jatuh ke
- * 'other'. Jangan diperketat: plugin di-install dari .zip luar.
- */
+/** App category; unknown or missing manifest values fall back to 'other' (plugins come from third-party zips, do not tighten). */
 export function categoryOf(app) {
     const key = typeof app?.category === 'string' ? app.category.trim().toLowerCase() : '';
     return KNOWN.has(key) ? key : 'other';
 }
 
-/**
- * Tab yang layak ditampilkan: 'Semua' + kategori yang benar-benar terisi.
- * Kalau seluruh app jatuh ke satu kategori, deret tab tak ada gunanya —
- * pemanggil boleh menyembunyikannya saat panjangnya <= 2.
- */
+/** Tabs worth showing: 'All' + filled categories; callers may hide them when length <= 2. */
 export function availableCategories(apps) {
     const filled = new Set((apps ?? []).map(categoryOf));
     return [ALL_CATEGORY, ...CATEGORIES.filter((c) => filled.has(c.key))];
 }
 
-// Peringkat kecocokan: makin kecil makin di atas. -1 = tidak cocok sama sekali.
+// Match rank: lower sorts first; -1 = no match.
 function rank(app, q, activeLocale) {
     const name = String(app?.name ?? '').toLowerCase();
     const slug = String(app?.slug ?? '').toLowerCase();
@@ -57,21 +41,10 @@ function rank(app, q, activeLocale) {
 }
 
 /**
- * Saring + urutkan daftar app.
- *
- * Query kosong: urutan masukan DIPERTAHANKAN apa adanya — pemanggil sudah
- * melewatkannya lewat `orderApps()` (dockStore.js) supaya urutan Launchpad
- * sama dengan dock. Jangan diurutkan ulang di sini.
- *
- * Query terisi: peringkat prefix-nama > substring-nama > deskripsi, lalu
- * **nama terpendek menang**. Tiebreak panjang itu yang membuat "mark"
- * menaruh *DMarket* di atas *DMarket Governance* — tanpa itu urutan dock yang
- * memutuskan, dan hasil teratas (yang dibuka Enter) jadi app yang paling tak
- * spesifik. Urutan masukan tinggal jadi tiebreak terakhir supaya sort tetap
- * deterministik untuk nama sama panjang.
- *
- * @param {string} [activeLocale]  locale aktif untuk resolusi `manifest.description`
- *   terlokalkan (lihat packageText.js); default 'en' kalau pemanggil tak menyertakan.
+ * Filter + sort apps. Empty query keeps input order (already `orderApps()` order, same as the dock).
+ * With a query: name-prefix > name-substring > description, then shortest name wins (so 'mark' puts
+ * DMarket above DMarket Governance), then input order as the last tiebreak.
+ * @param {string} [activeLocale] locale used to resolve a localised `manifest.description` (see packageText.js); defaults to 'en'.
  */
 export function filterApps(apps, query, categoryKey = 'all', activeLocale) {
     const list = apps ?? [];
@@ -88,21 +61,11 @@ export function filterApps(apps, query, categoryKey = 'all', activeLocale) {
         .map((x) => x.app);
 }
 
-/**
- * Index seleksi berikutnya untuk navigasi panah di grid `cols` kolom.
- *
- * Clamp di tepi, TIDAK wrap: wrap di grid dua dimensi bikin seleksi melompat
- * ke sisi berlawanan dan user kehilangan jejak. Baris terakhir yang tak penuh
- * ditangani lewat clamp `total - 1` — ArrowDown dari kolom 5 baris kedua ke
- * baris ketiga yang cuma berisi 2 item mendarat di item terakhir, bukan di
- * index yang tak ada.
- *
- * @returns {number} index baru, atau `index` kalau tombolnya bukan navigasi.
- */
+/** Next selection index for arrow navigation in a `cols`-column grid; clamps at the edges (no wrap) and returns `index` for non-navigation keys. */
 export function moveSelection(index, key, cols, total) {
     if (total <= 0) return -1;
     const c = Math.max(1, cols | 0);
-    // index -1 (belum ada seleksi) → tombol navigasi apa pun memilih item pertama.
+    // index -1 (no selection) → any navigation key selects the first item.
     if (index < 0) return key === 'End' ? total - 1 : 0;
 
     const clamp = (i) => Math.min(total - 1, Math.max(0, i));
@@ -113,8 +76,7 @@ export function moveSelection(index, key, cols, total) {
         case 'ArrowLeft':
             return clamp(index - 1);
         case 'ArrowDown':
-            // Sudah di baris terakhir → jangan pindah (bukan clamp ke item
-            // terakhir; itu bikin kursor geser ke samping tanpa diminta).
+            // Already on the last row → stay (clamping to the last item would shift the cursor sideways).
             return index + c > total - 1 ? index : index + c;
         case 'ArrowUp':
             return index - c < 0 ? index : index - c;
@@ -127,35 +89,23 @@ export function moveSelection(index, key, cols, total) {
     }
 }
 
-/** Tombol yang ditangani `moveSelection` — pemanggil pakai ini untuk `preventDefault`. */
+/** Keys handled by `moveSelection` — callers use this for `preventDefault`. */
 export function isGridNavKey(key) {
     return ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key);
 }
 
 /**
- * Apakah tombol navigasi ini milik KURSOR TEKS di kolom search, bukan milik grid?
- *
- * Fokus sengaja tetap tinggal di kolom search selagi panah menggeser sorotan di
- * grid, jadi dua konsumen berebut tombol yang sama. Aturan yang dipakai =
- * aturan tepi caret: selama caret masih punya teks untuk dijelajahi ke arah
- * itu, teks yang menang; begitu mentok di ujung, grid yang ambil alih.
- *
- * Versi pertama memakai aturan yang jauh lebih kasar ("ada query → semua ←/→
- * milik teks"), dan akibatnya ←/→ TIDAK PERNAH bisa menggeser sorotan begitu
- * user mengetik satu huruf — cacat yang baru ketahuan saat dijalankan, bukan
- * dari membaca kode.
- *
- * ↑/↓ tak pernah milik teks: kolomnya satu baris.
- *
+ * Whether this navigation key belongs to the TEXT CARET in the search field rather than the grid.
+ * Focus stays in the field while arrows move the grid highlight: text wins while the caret still has
+ * text to traverse in that direction, the grid takes over at the edge. Up/Down never belong to text.
  * @param {string} key
- * @param {{selectionStart:number|null, selectionEnd:number|null, length:number}|null} caret
- *        null = fokus bukan di kolom teks.
+ * @param {{selectionStart:number|null, selectionEnd:number|null, length:number}|null} caret null = focus not in the text field.
  */
 export function caretOwnsKey(key, caret) {
     if (!caret) return false;
     const start = caret.selectionStart ?? 0;
     const end = caret.selectionEnd ?? start;
-    // Ada teks tersorot → biarkan tombol apa pun mengurus seleksi teks itu dulu.
+    // Selected text → let any key handle that selection first.
     if (start !== end) return key === 'ArrowLeft' || key === 'ArrowRight' || key === 'Home' || key === 'End';
     if (key === 'ArrowLeft' || key === 'Home') return start > 0;
     if (key === 'ArrowRight' || key === 'End') return end < caret.length;

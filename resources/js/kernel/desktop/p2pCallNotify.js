@@ -1,39 +1,28 @@
-// Notifier panggilan masuk lintas-shell — AKTIF selama tab workspace hidup, LEPAS dari
-// apakah window DChat sedang terbuka. Listener call yang cuma di-wire di dalam window
-// DChat (App.svelte) mati begitu window ditutup, sehingga offer yang datang saat itu
-// tak ada yang dengar. Di sini kita dengar event 'signal' di level kernel: kalau window
-// DChat SEDANG terbuka, plugin yang urus (no-op di sini); kalau TERTUTUP, tampilkan
-// Notification OS + simpan offer sbg PENDING, lalu App.svelte men-drain offer itu saat
-// window dibuka (takePendingCallOffer) → onCallSignal menyambung panggilan.
-//
-// Batas realistis: signaling WebRTC (offer/ICE) butuh KEDUA peer online — ini wajar untuk
-// panggilan live; fitur ini bukan "simpan panggilan untuk nanti", cuma memastikan offer
-// yang datang saat window tutup tetap kedengaran. ICE yang datang sebelum window mount bisa
-// terlewat (sama seperti perilaku saat window blur sebelumnya) — diterima untuk v1.
+// Cross-shell incoming-call notifier, active while the workspace tab lives regardless of the DChat window.
+// If the DChat window is open the plugin handles the offer; otherwise show an OS Notification and keep the offer pending for App.svelte to drain (takePendingCallOffer).
+// ICE arriving before the window mounts may be missed.
 import { get } from 'svelte/store';
 import p2p from '../p2p/client.js';
 import { warn } from '../lib/log.js';
+import { tSync } from '../lib/i18n/index.js';
 import { isCallHandlerWindow } from '../lib/callWindow.js';
 import { windows, openWindow } from './windowStore.js';
 
 const DCHAT_SLUG = 'dchat';
-const OFFER_TTL_MS = 30000; // selaras RING_TIMEOUT_MS di CallPanel.svelte
+const OFFER_TTL_MS = 30000; // matches RING_TIMEOUT_MS in CallPanel.svelte
 
 let permission = typeof Notification !== 'undefined' ? Notification.permission : 'denied';
 let started = false;
 
-// Offer yang menunggu di-drain oleh App.svelte saat window DChat dibuka dari notifikasi.
+// Offer waiting for App.svelte to drain when the DChat window opens from the notification.
 let pending = null; // { evt: {from, data}, at: epochMs }
 
-/** Apakah window utama DChat sedang ada (terbuka/minimized = plugin masih mounted → dia yang urus). */
+/** Whether the main DChat window exists (open/minimized = plugin still mounted and handles it). */
 function dchatWindowOpen() {
     try { return get(windows).some((w) => isCallHandlerWindow(w, DCHAT_SLUG)); } catch (_) { return false; }
 }
 
-/**
- * Ambil (dan bersihkan) offer panggilan yang tertunda, atau null kalau tak ada/kedaluwarsa.
- * Dipanggil App.svelte saat mount supaya panggilan tersambung setelah window dibuka.
- */
+/** Takes (and clears) the pending call offer, or null if none/expired. */
 export function takePendingCallOffer() {
     if (!pending) return null;
     const fresh = Date.now() - pending.at < OFFER_TTL_MS;
@@ -52,27 +41,27 @@ export function initP2pCallNotify() {
 
     p2p.on('signal', (evt) => {
         const data = evt?.data || {};
-        if (data.t !== 'offer') return;        // cuma offer yg relevan untuk "ada panggilan masuk"
-        if (dchatWindowOpen()) return;         // window ada → plugin onCallSignal yg urus
+        if (data.t !== 'offer') return; // only offers mean "incoming call"
+        if (dchatWindowOpen()) return; // window exists: the plugin's onCallSignal handles it
 
-        pending = { evt, at: Date.now() };     // simpan supaya App bisa drain saat dibuka
+        pending = { evt, at: Date.now() }; // keep so App can drain it when opened
 
         if (typeof Notification === 'undefined' || permission !== 'granted') {
-            // Tanpa izin OS-notif, tetap buka window supaya prompt Terima/Tolak muncul.
-            try { openWindow({ pluginSlug: DCHAT_SLUG }); } catch (e) { warn('p2pCallNotify', 'gagal membuka window DChat utk offer masuk', e); }
+            // Without OS notification permission, still open the window so the Accept/Decline prompt shows.
+            try { openWindow({ pluginSlug: DCHAT_SLUG }); } catch (e) { warn('p2pCallNotify', 'failed to open DChat window for incoming offer', e); }
             return;
         }
         try {
-            const kindLabel = data.kind === 'screen' ? 'membagikan layar' : data.kind === 'voice' ? 'panggilan suara' : 'panggilan video';
-            const n = new Notification('DChat — panggilan masuk', {
-                body: `Seseorang memulai ${kindLabel}. Klik untuk menjawab.`,
+            const kindLabel = tSync(data.kind === 'screen' ? 'p2pCallNotify.kind.screen' : data.kind === 'voice' ? 'p2pCallNotify.kind.voice' : 'p2pCallNotify.kind.video');
+            const n = new Notification(tSync('p2pCallNotify.title'), {
+                body: tSync('p2pCallNotify.body', { kind: kindLabel }),
                 tag: 'dchat-call',
             });
             n.onclick = () => {
                 window.focus();
-                try { openWindow({ pluginSlug: DCHAT_SLUG }); } catch (e) { warn('p2pCallNotify', 'gagal membuka window DChat dari klik notifikasi', e); }
+                try { openWindow({ pluginSlug: DCHAT_SLUG }); } catch (e) { warn('p2pCallNotify', 'failed to open DChat window from notification click', e); }
                 n.close();
             };
-        } catch (_) { /* fallback: tetap buka window */ try { openWindow({ pluginSlug: DCHAT_SLUG }); } catch (__) {} }
+        } catch (_) { /* fallback: open the window anyway */ try { openWindow({ pluginSlug: DCHAT_SLUG }); } catch (__) {} }
     });
 }

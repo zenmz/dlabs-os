@@ -1,10 +1,4 @@
-<!--
-  Chart — grafik reusable (line/area/bar/donut) di atas apexcharts (sudah dependency,
-  dipakai widget metrics). Warna/teks/grid diambil dari token --dlabsos-* lewat
-  getComputedStyle, dan re-render otomatis saat tema desktop berganti (MutationObserver
-  di body[data-theme]) — jadi self-contained tanpa import kernel. `series`: untuk
-  line/area/bar = [{name,data}]; untuk donut = number[] + `labels`. @dlabsos/ui.
--->
+<!-- Chart: reusable line/area/bar/donut chart on apexcharts. Colors/text/grid come from --dlabsos-* tokens via getComputedStyle and re-render on theme change (MutationObserver on body[data-theme]). `series`: [{name,data}] for line/area/bar; number[] + `labels` for donut. @dlabsos/ui. -->
 <script>
     import { onMount, onDestroy } from 'svelte';
 
@@ -32,9 +26,7 @@
             cssVar('--dlabsos-danger', '#dc2626'),
         ];
         const dark = document.body.dataset.theme === 'dark';
-        // `grid` di-deep-merge (bukan ikut spread `...restOptions` di bawah) supaya
-        // caller bisa menambah opsi grid (mis. xaxis.lines.show) tanpa kehilangan
-        // borderColor/strokeDashArray default.
+        // `grid` is deep-merged (not part of the `...restOptions` spread) so callers can add grid options (e.g. xaxis.lines.show) without losing the default borderColor/strokeDashArray.
         const { grid: gridOverride, ...restOptions } = options;
         return {
             chart: { type, height, toolbar: { show: false }, fontFamily: 'inherit', background: 'transparent' },
@@ -66,10 +58,7 @@
         chart?.destroy();
     });
 
-    // Update saat data/props berubah. Referensi eksplisit ke tiap prop di sini
-    // WAJIB — Svelte hanya melacak identifier yang tertulis langsung di statement
-    // reaktif, bukan yang dipakai di dalam body build(), jadi tanpa baris ini
-    // perubahan `series` (mis. live update per-tick) tidak pernah memicu re-render.
+    // Update on data/props change. Each prop must be referenced explicitly: Svelte only tracks identifiers written directly in the reactive statement, not those used inside build(), so `series` changes (e.g. per-tick live updates) would never re-render.
     $: if (chart && ready) { series; categories; labels; type; height; options; chart.updateOptions(build(), false, true); }
 </script>
 
@@ -77,7 +66,7 @@
 
 <style>
     @layer dlabsos.components {
-    /* Chart — wrapper apexcharts (warna diambil dari token via getComputedStyle). */
+    /* Chart: apexcharts wrapper (colors read from tokens via getComputedStyle). */
     .dlabsos-chart { width: 100%; }
     }
 </style>

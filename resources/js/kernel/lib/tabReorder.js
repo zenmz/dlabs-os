@@ -1,4 +1,4 @@
-/** Indeks sisip item yang diseret di antara item lain; `mids` = titik tengah (sumbu X) item lain berurutan. */
+/** Insert index of the dragged item among the others; `mids` = X-axis midpoints of the other items, in order. */
 export function insertIndex(mids, pointerX) {
     for (let i = 0; i < mids.length; i++) {
         if (pointerX < mids[i]) return i;
@@ -6,7 +6,7 @@ export function insertIndex(mids, pointerX) {
     return mids.length;
 }
 
-/** Salinan `list` dengan elemen di `from` dipindah ke `to`. */
+/** Copy of `list` with the element at `from` moved to `to`. */
 export function moveItem(list, from, to) {
     if (from === to || from < 0 || from >= list.length) return list.slice();
     const next = list.slice();
@@ -15,7 +15,7 @@ export function moveItem(list, from, to) {
     return next;
 }
 
-/** True kalau pergeseran pointer sudah melewati ambang sebelum drag dianggap dimulai. */
+/** True once the pointer moved past the threshold before a drag counts as started. */
 export function passedThreshold(startX, currentX, threshold = 6) {
     return Math.abs(currentX - startX) >= threshold;
 }

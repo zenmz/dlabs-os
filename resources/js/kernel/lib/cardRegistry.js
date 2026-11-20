@@ -1,4 +1,4 @@
-// Registry kartu chat (ADR-123): paket menyumbang kind lewat frontend/cards.js, perender kartu tak pernah meng-import paketnya.
+// Chat card registry: packages contribute kinds via frontend/cards.js; the card renderer never imports packages.
 import { get } from 'svelte/store';
 import { ensureCatalog, locale, scopedT, tSync } from './i18n/index.js';
 import { hasCatalog } from './i18n/catalogs.js';
@@ -6,14 +6,14 @@ import { getManifest } from '../desktop/pluginRegistry.js';
 import { license } from '../license/client.js';
 import { cardLicenseBlocked, createCardRegistry, loadCardModules, ownerOf as kindOwner, watchCardLicense } from './cardRegistryCore.js';
 
-// Lazy per paket: cards.js yang melempar saat dievaluasi hanya kehilangan kartunya sendiri, bukan memecah modul perender.
+// Lazy per package: a cards.js that throws on evaluation only loses its own cards, not the renderer module.
 const cardLoaders = import.meta.glob('../../../../plugins/*/frontend/cards.js');
 const manifests = import.meta.glob('../../../../plugins/*/manifest.json', { eager: true });
 
 let registry = createCardRegistry({ cards: {}, manifests, getManifest });
 let loading = null;
 
-/** Muat semua `cards.js` sekali; sebelum selesai `kinds()`/`resolve()` kosong. */
+/** Loads all `cards.js` once; `kinds()`/`resolve()` are empty until done. */
 export function ready() {
     loading ??= loadCardModules(cardLoaders)
         .then((cards) => {
@@ -41,26 +41,26 @@ export function ensureOwnerCatalog(kind) {
     return slug ? ensureCatalog(slug, get(locale)) : Promise.resolve();
 }
 
-/** `true` bila lisensi pemilik belum mengizinkan; masa coba yang belum dimulai juga terhitung terkunci, dimulai dari window pemiliknya. */
+/** `true` when the owner's license doesn't allow it; a trial that hasn't started counts as locked, and starts from the owner's window. */
 export function ownerLicenseBlocked(kind) {
     const slug = ownerOf(kind);
     return slug ? cardLicenseBlocked(getManifest(slug)?.license, license.status) : Promise.resolve(false);
 }
 
-/** Panggil `callback` tiap kali keputusan lisensi pemilik kind berubah; mengembalikan pelepas. */
+/** Calls `callback` whenever the owner's license decision for a kind changes; returns an unsubscribe. */
 export function onOwnerLicenseChange(kind, callback) {
     const slug = ownerOf(kind);
     return slug ? watchCardLicense(getManifest(slug)?.license, license.onChange, callback) : () => {};
 }
 
-/** Label kind dalam bahasa aktif, atau `null` bila kind tak ter-resolve atau katalog pemiliknya belum dimuat. */
+/** Kind label in the active language, or `null` if the kind doesn't resolve or its owner's catalog isn't loaded. */
 export function labelFor(kind) {
     const entry = resolve(kind);
     if (!entry || !hasCatalog(entry.slug, get(locale))) return null;
     return tSync(entry.label, {}, entry.slug);
 }
 
-/** Prop renderer kartu: `t` dan `apiBase` milik paket pemilik, bukan milik jendela yang merender. */
+/** Card renderer props: `t` and `apiBase` belong to the owning package, not the rendering window. */
 export function rendererProps(kind, { ref, peer = null }) {
     const slug = ownerOf(kind);
     return { kind, ref, peer, t: scopedT(slug), apiBase: `/api/plugins/${slug}` };

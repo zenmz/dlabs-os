@@ -48,9 +48,8 @@
     let taskbarHeight = 0;
     let dockListEl;
 
-    // Urutan degradasi rail (mengecil -> 2 kolom -> scroll) ada di
-    // ../lib/dockLayout.js bersama test-nya; di sini tinggal ruang tersedianya.
-    const DOCK_EDGE_MARGIN = 40; // buffer aman atas+bawah di luar taskbar
+    // Rail degradation order lives in ../lib/dockLayout.js.
+    const DOCK_EDGE_MARGIN = 40;
     const DOCK_FADE_SIZE = '1.25rem';
 
     let dockViewportHeight = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -74,15 +73,10 @@
         return `linear-gradient(to bottom, transparent 0, black ${topStop}, black ${bottomStop}, transparent 100%)`;
     }
 
-    // Selagi drag reorder berlangsung, urutan "draft" ini yang dipakai buat
-    // render (bukan $dockOrder langsung) — supaya ikon lain bisa slide preview
-    // real-time sebelum urutan final di-commit & disimpan saat pointerup.
+    // Draft order drives rendering during a drag so other icons preview-slide before the commit on pointerup.
     let draftOrder = null;
     let dragSlug = null;
-    // Posisi ikon yang di-drag, dihitung ULANG tiap pointermove langsung dari
-    // posisi pointer saat ini relatif ke dockListEl (bukan akumulasi delta
-    // sejak drag mulai) — supaya tidak "lompat" ketika slot flex-nya sendiri
-    // ikut bergeser akibat reorderDraft() menyisipkannya ke index lain.
+    // Recomputed from the pointer on every pointermove (not accumulated deltas) so the icon doesn't jump when its flex slot shifts.
     let dragPosX = 0;
     let dragPosY = 0;
     let dragRaf = 0;
@@ -91,14 +85,9 @@
 
     $: topZIndex = Math.max(0, ...$windows.filter((w) => !w.minimized).map((w) => w.zIndex));
 
-    // Sistem Spaces (full-screen). `inSpace` = sedang menampilkan sebuah app
-    // full-screen (bukan desktop biasa). `hasFullscreen` = ada minimal satu app
-    // full-screen (syarat scroll/Cmd bisa memindah space).
+    // inSpace: a full-screen app is showing; hasFullscreen: at least one exists.
     $: inSpace = $activeSpaceId !== null;
-    // Indeks halaman space aktif ([desktop, app1, app2, ...]). Backdrop desktop
-    // (wallpaper + widget) ikut digeser translateY = -activeIndex*100vh supaya
-    // SELURUH desktop meluncur pergi saat masuk full-screen — bukan cuma window-nya
-    // (kalau backdrop diam, app full-screen terlihat seperti overlay di atas desktop statis).
+    // Backdrop translates with activeIndex so the whole desktop slides away, not just the window.
     $: fsIds = $windows
         .filter((w) => w.mode === 'fullscreen' && !w.minimized)
         .map((w) => w.id);
@@ -107,20 +96,15 @@
     $: if ($activeSpaceId !== undefined && typeof window !== 'undefined') {
         window.scrollTo(0, 0);
     }
-    // Dock auto-hide saat di full-screen; muncul lagi (peek) saat pointer nempel
-    // tepi kiri layar — feel macOS full-screen ("dock di luar desktop").
+    // Dock auto-hides in full-screen and peeks when the pointer touches the left edge.
     let dockPeek = false;
 
-    // DSystem = plugin bawaan (Pusat Sistem). Dipisah dari plugin biasa supaya
-    // bisa di-pin paling bawah dock, di bawah divider — konvensi "aplikasi sistem
-    // selalu di dasar". Tidak ikut drag-reorder — selalu statis di bawah divider.
+    // DSystem is pinned below the divider and excluded from drag-reorder.
     $: baseUserApps = apps.filter((a) => a.slug !== 'dsystem');
     $: userApps = orderApps(baseUserApps, draftOrder ?? $dockOrder);
     $: systemApp = apps.find((a) => a.slug === 'dsystem');
 
-    // Yang dirender rail = seluruh app MINUS yang dicabut user. Launchpad tetap
-    // menerima daftar penuh (userApps), jadi app yang dicabut masih bisa
-    // ditemukan & dipasang kembali dari sana.
+    // Rail excludes user-removed apps; Launchpad gets the full list so they can be re-added.
     $: dockApps = userApps.filter((app) => !$dockHidden.includes(app.slug));
     $: inDock = new Set([...dockApps.map((a) => a.slug), ...(systemApp ? [systemApp.slug] : [])]);
 
@@ -136,12 +120,10 @@
     $: dockScrollMode = dockLayout.scroll;
     $: dockGlyphSize = Math.max(14, Math.round(22 * (dockIconSize / DOCK_ICON_MAX)));
     $: dockMaskImage = buildDockMaskImage(dockScrollMode, canScrollUp, canScrollDown);
-    // Recompute fade state tiap kali daftar app / mode scroll berubah — DOM
-    // (scrollHeight/clientHeight) baru akurat setelah render berikutnya.
+    // DOM sizes are only accurate after the next render.
     $: if (dockListEl) { dockApps; systemApp; dockScrollMode; dockCols; tick().then(onDockScroll); }
 
-    // Keanggotaan dock. DSystem dijaga di sini DAN di controller — ia satu-satunya
-    // pintu masuk Pusat Sistem dari rail.
+    // DSystem is guarded here and in the controller: it is the only way into System Center from the rail.
     function toggleDock(app) {
         if (app.slug === 'dsystem') return;
 
@@ -152,11 +134,7 @@
         saveDockHidden(hidden);
     }
 
-    // Ruang yang disisakan ikon desktop untuk rail = tepi kanan rail, diukur dari
-    // DOM alih-alih dihitung ulang dari dockIconSize/dockCols: rail punya gutter
-    // dan margin negatif sendiri saat mode scroll, jadi rumus tandingan akan
-    // meleset persis di keadaan paling padat. Diukur SESUDAH render (tick) —
-    // sebelum itu rect masih memuat ukuran rail yang lama.
+    // Measured from the DOM after render (tick): the rail has its own gutter and negative margin in scroll mode, so a formula would drift.
     let railWidth = 0;
     $: measureRail(dockIconSize, dockCols, dockScrollMode, dockApps);
 
@@ -180,38 +158,26 @@
         addIcon(app.slug, desktopGridMetrics());
     }
 
-    // Drag reorder dock — tekan-tahan lalu geser (bukan drag-handle terpisah):
-    // klik singkat tanpa lewat threshold tetap buka app seperti biasa (event
-    // click native di tombol DockIcon jalan normal), baru dianggap "drag" kalau
-    // pointer bergerak melewati DRAG_THRESHOLD sebelum dilepas.
-    // data-dock-slug juga dipasang DockIcon.svelte sendiri (dipakai Window.svelte
-    // buat target efek genie minimize) — query reorder di bawah SELALU discope
-    // via descendant selector '.desktop-dock-flip [data-dock-slug]' supaya cuma
-    // kena elemen milik user-app yang draggable, bukan wrapper-nya sendiri, dan
-    // bukan ikon dsystem (dirender di luar .desktop-dock-flip, statis/tidak ikut drag).
+    // Press-and-hold drag; a short click below DRAG_THRESHOLD still opens the app.
     const DOCK_ITEM_SELECTOR = '.desktop-dock-flip [data-dock-slug]';
 
     function onDockPointerDown(event, slug) {
         if (event.button !== 0) return;
-        // Satu drag aktif dalam satu waktu — pointer kedua (multi-touch) diabaikan
-        // supaya tidak berebut state global dragSlug/draftOrder yang sama.
+        // One active drag at a time; a second pointer (multi-touch) is ignored.
         if (dragSlug !== null) return;
 
         const startX = event.clientX;
         const startY = event.clientY;
         let thresholdPassed = false;
         let lastPointer = { x: startX, y: startY };
-        // Offset dari titik pointerdown ke pojok kiri-atas item — dipakai supaya
-        // item tidak "meloncat" ke bawah kursor, posisinya tetap sesuai titik
-        // yang dipegang saat drag mulai.
+        // Offset from pointerdown to the item's top-left so the item doesn't jump under the cursor.
         let grabOffsetX = 0;
         let grabOffsetY = 0;
 
         function updateDragPosition(clientX, clientY) {
             const listRect = dockListEl.getBoundingClientRect();
             dragPosX = clientX - listRect.left - grabOffsetX;
-            // + scrollTop: style:top item di-drag itu relatif ke konten dock yang
-            // bisa ter-scroll (mode shrink-lalu-scroll), bukan ke viewport-nya.
+            // + scrollTop: item top is relative to the scrollable dock content, not the viewport.
             dragPosY = clientY - listRect.top - grabOffsetY + dockListEl.scrollTop;
         }
 
@@ -231,8 +197,7 @@
             lastPointer = { x: moveEvent.clientX, y: moveEvent.clientY };
 
             if (!thresholdPassed) {
-                // Ambang dihitung 2D: di rail dua kolom, geser mendatar ke kolom
-                // sebelah adalah drag yang sah — ambang sumbu-Y saja menahannya.
+                // 2D threshold: horizontal moves to the neighbouring column are valid in the two-column rail.
                 const moved = Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY);
                 if (moved < DRAG_THRESHOLD) return;
                 beginDrag();
@@ -243,9 +208,7 @@
             dragRaf = requestAnimationFrame(() => reorderDraft(slug, lastPointer));
         }
 
-        // Ditembak juga oleh 'click' (capture, sekali) supaya klik native yang
-        // otomatis muncul setelah pointerup TIDAK ikut membuka app — tanpa ini,
-        // tiap selesai drag-reorder app di bawah kursor bakal ikut kebuka.
+        // Also fired by 'click' (capture, once) so the native click after pointerup doesn't open the app.
         function suppressGhostClick(clickEvent) {
             clickEvent.preventDefault();
             clickEvent.stopPropagation();
@@ -261,23 +224,17 @@
             cleanup();
             if (!thresholdPassed) return;
 
-            // Flush reorder rAF yang mungkin masih pending supaya posisi drop
-            // terakhir (persis saat pointerup) tidak hilang.
+            // Flush a pending reorder rAF so the final drop position isn't lost.
             cancelAnimationFrame(dragRaf);
             reorderDraft(slug, lastPointer);
 
             const finalOrder = draftOrder;
             dragSlug = null;
             draftOrder = null;
-            // Slug yang dicabut dari rail tak punya posisi di layar; taruh di
-            // ekor supaya urutannya tetap tersimpan utuh & tak hilang dari
-            // dock_order hanya karena sedang tersembunyi.
+            // Slugs removed from the rail go to the tail so dock_order stays intact.
             saveDockOrder([...finalOrder, ...$dockHidden.filter((s) => !finalOrder.includes(s))]);
 
-            // Kalau 'click' beneran tidak pernah muncul (mis. input touch/pen
-            // yang tidak selalu men-sintesis click setelah pointerup), lepas
-            // sendiri setelah sesaat — supaya tidak nyangkut & menelan klik
-            // user berikutnya yang sama sekali tidak terkait drag ini.
+            // Release after a moment if 'click' never arrives (touch/pen), so it doesn't swallow the next unrelated click.
             window.addEventListener('click', suppressGhostClick, { capture: true, once: true });
             setTimeout(() => window.removeEventListener('click', suppressGhostClick, { capture: true }), 300);
         }
@@ -287,11 +244,7 @@
         window.addEventListener('pointercancel', onEnd, { once: true });
     }
 
-    // Hitung ulang posisi slug yang di-drag di dalam draftOrder. Kotak item LAIN
-    // diukur langsung dari DOM lewat data-dock-slug (bukan dari state) supaya
-    // selalu sinkron dengan hasil render {#each} sebelumnya; index sisipnya
-    // ditentukan insertionIndex() yang membandingkan X *dan* Y dalam urutan baca,
-    // jadi ia benar di rail satu kolom maupun dua kolom.
+    // Other items are measured from the DOM and insertionIndex() compares X and Y in reading order, so it works for one or two columns.
     function reorderDraft(slug, pointer) {
         if (!dockListEl || !draftOrder) return;
 
@@ -310,10 +263,7 @@
     }
 
     function openContextMenu(event) {
-        // Context menu "Ubah Background…" cuma relevan kalau klik kanan kena
-        // desktop background kosong — kalau target-nya window, dock, taskbar,
-        // atau widget rail, biarkan (context menu default browser / komponen
-        // lain yang urus, jangan paksa munculkan menu ubah background di sana).
+        // The background menu only applies when the right-click hits the empty desktop background.
         if (event.target.closest('.desktop-window, .desktop-dock, .desktop-taskbar, .desktop-widget-grid, .desktop-icon')) {
             return;
         }
@@ -369,8 +319,7 @@
         lockSettingsOpen = false;
     }
 
-    // Launchpad ("Applications") — empat pintu masuk: ikon dock, hotkey,
-    // klik-kanan desktop, dan hot corner kiri-bawah.
+    // Launchpad entry points: dock icon, hotkey, desktop right-click, hot corner.
     function openLaunchpad() {
         cancelHotCorner();
         launchpadOpen = true;
@@ -380,14 +329,8 @@
         launchpadOpen = false;
     }
 
-    // Hot corner KANAN-bawah. Butuh jeda ~250ms supaya pointer yang cuma LEWAT
-    // tak membuka panel tanpa diminta.
-    //
-    // Bukan sudut kiri-bawah: dock hidup di tepi kiri dan TUMBUH ke bawah
-    // mengikuti jumlah plugin (tingginya bisa mencapai viewport-20px), sementara
-    // pil penanda duduk di viewport-32px — dengan 17 plugin sisanya tinggal 14px,
-    // dua plugin lagi sudah saling tindih. Sudut kanan-bawah kosong di layout
-    // ini (dock kiri, taskbar atas), jadi aman dipakai.
+    // Bottom-right hot corner with a ~250ms delay so a passing pointer doesn't open the panel.
+    // Not bottom-left: the dock grows down the left edge and collides with the marker pill at ~17 plugins.
     const HOT_CORNER_SIZE = 8;
     const HOT_CORNER_NEAR = 120;
     const HOT_CORNER_DELAY = 250;
@@ -403,15 +346,12 @@
     }
 
     function updateHotCorner(event) {
-        // Listener global ini hidup juga saat lock screen / wizard menutupi
-        // desktop (markup-nya yang di-gate, bukan komponennya) — jangan sampai
-        // hot corner membuka Launchpad di balik layar kunci.
+        // This listener also runs behind the lock screen/wizard; the hot corner must not open Launchpad there.
         if (launchpadOpen || $locked || !$onboarded) return cancelHotCorner();
         const inCorner =
             event.clientX >= window.innerWidth - HOT_CORNER_SIZE &&
             event.clientY >= window.innerHeight - HOT_CORNER_SIZE;
-        // Zona "dekat" jauh lebih besar dari zona pemicu — cuma untuk memunculkan
-        // pil penanda, supaya hot corner-nya bisa ditemukan mata, bukan dihafal.
+        // The 'near' zone is larger than the trigger zone and only reveals the marker pill.
         hotCornerNear =
             event.clientX >= window.innerWidth - HOT_CORNER_NEAR &&
             event.clientY >= window.innerHeight - HOT_CORNER_NEAR;
@@ -425,49 +365,39 @@
     }
 
     function onWheel(event) {
-        // meta/ctrl + scroll bawah → munculkan taskbar. Perpindahan space TIDAK
-        // pakai scroll (biar tak bentrok dengan gulir konten) — pakai keyboard.
+        // meta/ctrl + scroll down reveals the taskbar; space switching uses the keyboard, not scroll.
         if (!(event.metaKey || event.ctrlKey)) return;
         if (event.deltaY > 0) taskbarVisible = true;
     }
 
     function onKeyDown(event) {
-        // Launchpad: F4 (tombol Launchpad di keyboard Apple) atau Cmd+Shift+A
-        // ("Applications", meniru Finder). Cmd+Space sengaja dihindari — direbut
-        // Spotlight macOS sebelum sampai ke browser. Dicek SEBELUM guard
-        // isEditableTarget supaya tetap jalan saat fokus ada di kolom teks
-        // sebuah plugin; kombinasinya tak bertabrakan dengan pengetikan.
+        // Launchpad: F4 or Cmd+Shift+A (Cmd+Space is taken by Spotlight). Checked before the isEditableTarget guard so it works in text fields.
         if (event.key === 'F4' || (event.metaKey && event.shiftKey && (event.key === 'a' || event.key === 'A'))) {
             if ($locked || !$onboarded) return;
             event.preventDefault();
             launchpadOpen = !launchpadOpen;
             return;
         }
-        // Layar penuh browser (bukan zoom/space level window). Sama seperti
-        // Launchpad, dicek sebelum guard isEditableTarget — F11 & Cmd+Shift+F
-        // bukan karakter yang diketik.
+        // Browser fullscreen: F11 or Cmd+Shift+F; checked before isEditableTarget like Launchpad.
         if (event.key === 'F11' || (event.metaKey && event.shiftKey && (event.key === 'f' || event.key === 'F'))) {
             if ($locked || !$onboarded) return;
             event.preventDefault();
             toggleDisplayFullscreen();
             return;
         }
-        // Selagi Launchpad terbuka, keyboard sepenuhnya miliknya (Escape ditelan
-        // Modal, panah/Enter oleh panel) — jangan ada shortcut desktop yang ikut
-        // menyala di belakangnya.
+        // While Launchpad is open it owns the keyboard.
         if (launchpadOpen) return;
         if (isEditableTarget(event)) return;
-        // Cmd+↓ / Cmd+↑ = pindah space (cadangan andal selain scroll).
+        // Cmd+Down / Cmd+Up switches space.
         if (event.metaKey && event.key === 'ArrowDown') { event.preventDefault(); goToSpace(1); }
         else if (event.metaKey && event.key === 'ArrowUp') { event.preventDefault(); goToSpace(-1); }
-        // Esc yang dipakai browser utk keluar layar penuh jangan sekaligus
-        // menutup space — satu tekan, satu efek.
+        // Esc used by the browser to exit fullscreen must not also close the space.
         else if (event.key === 'Escape' && escapeBelongsToFullscreen()) { return; }
-        // Esc di sebuah space → balik ke desktop biasa.
+        // Esc in a space returns to the desktop.
         else if (event.key === 'Escape' && $activeSpaceId !== null) { exitSpace(); }
     }
 
-    // Reveal dock saat pointer menempel tepi kiri (hanya relevan saat full-screen).
+    // Reveal the dock when the pointer touches the left edge (full-screen only).
     function onPointerMove(event) {
         updateHotCorner(event);
         if ($activeSpaceId === null) { if (dockPeek) dockPeek = false; return; }
@@ -485,9 +415,7 @@
         }
     }
 
-    // Boot desktop (fetch plugin + dock) hanya dijalankan saat sudah onboarded &
-    // TIDAK terkunci — supaya konten desktop tak di-load/terlihat di belakang
-    // wizard/lock screen (privasi + hemat). Sekali boot, tak diulang.
+    // Boot only once onboarded and unlocked so desktop content isn't loaded behind the wizard/lock screen.
     let booted = false;
     let isLocked = true;
     let isOnboarded = false;
@@ -529,12 +457,12 @@
 
     function selectFromTaskbar(win) {
         if (win.minimized) {
-            restoreWindow(win.id); // sudah masuk space kalau window full-screen
+            restoreWindow(win.id);
         } else if (win.mode === 'fullscreen') {
-            activeSpaceId.set(win.id); // pindah ke space-nya, bukan sekadar fokus
+            activeSpaceId.set(win.id); // switch to its space
             focusWindow(win.id);
         } else {
-            activeSpaceId.set(null); // window biasa → pastikan di desktop
+            activeSpaceId.set(null);
             focusWindow(win.id);
         }
         taskbarVisible = false;
@@ -547,10 +475,7 @@
     <LockScreen />
 {:else}
 <div class="desktop" on:contextmenu={openContextMenu}>
-    <!-- Backdrop desktop = "space" halaman-0: wallpaper + widget. Digeser vertikal
-         bareng window normal saat pindah ke full-screen, jadi transisinya benar-benar
-         "pindah space" (bukan overlay di atas desktop diam). transform di sini juga
-         jadi containing block untuk Background/WidgetHost yang position:fixed. -->
+    <!-- Backdrop = space page 0 (wallpaper + widgets); it shifts with windows so switching reads as a space change. -->
     <div
         class="desktop-backdrop"
         style:--space-shift="{desktopShift}vh"
@@ -558,9 +483,7 @@
     >
         <Background />
 
-        <!-- Pintasan app di area desktop. Di DALAM backdrop supaya ikut meluncur
-             saat pindah space, dan sebelum WidgetHost supaya widget menang saat
-             berhimpit. -->
+        <!-- Desktop app shortcuts: inside the backdrop so they slide with it, before WidgetHost so widgets win on overlap. -->
         <DesktopIcons
             apps={[...userApps, ...(systemApp ? [systemApp] : [])]}
             onLaunch={launch}
@@ -570,9 +493,7 @@
             {railWidth}
         />
 
-        <!-- Semua surface widget dari paket (resources/js/widgets/*) — rail (metrics),
-             overlay (greeting, ai-chat), window (system-monitor) — di-mount via
-             WidgetHost. Kernel desktop tak lagi hard-import fitur konkret apa pun. -->
+        <!-- All package widget surfaces (rail, overlay, window), mounted via WidgetHost. -->
         <WidgetHost />
     </div>
 
@@ -620,10 +541,8 @@
     <PipHost />
 
     {#if launchpadOpen}
-        <!-- Sengaja di luar .desktop-backdrop: backdrop ikut translateY saat
-             pindah space, dan panel yang ikut terseret akan keluar viewport. -->
-        <!-- Daftar PENUH, bukan `dockApps`: app yang dicabut dari rail harus tetap
-             bisa ditemukan di sini — itu satu-satunya jalan memasangnya kembali. -->
+        <!-- Outside .desktop-backdrop: it translates on space change and would drag the panel out of the viewport. -->
+        <!-- Full list, not `dockApps`: removed apps are re-added from here. -->
         <Launchpad
             apps={[...userApps, ...(systemApp ? [systemApp] : [])]}
             onLaunch={launch}
@@ -634,9 +553,7 @@
         />
     {/if}
 
-    <!-- Penanda hot corner kanan-bawah: muncul samar saat pointer mendekat, biar
-         pintu masuk ini bisa ditemukan mata dan bukan cuma dihafal. Ikut sembunyi
-         saat berada di full-screen space, sama seperti dock. -->
+    <!-- Bottom-right hot corner marker: faint on approach, hidden in a full-screen space like the dock. -->
     <button
         class="desktop-hotcorner"
         class:is-near={hotCornerNear && !launchpadOpen && !inSpace}
@@ -683,10 +600,7 @@
         style:mask-image={dockMaskImage}
         style:-webkit-mask-image={dockMaskImage}
     >
-        <!-- Ikon Launchpad: di-pin di puncak dock, DI LUAR .desktop-dock-flip —
-             jadi tak ikut drag-reorder dan tak masuk dock_order. Slug 'launchpad'
-             bukan slug plugin mana pun, jadi aman dipakai anchor tooltip tanpa
-             bentrok dengan target genie minimize (Window.svelte). -->
+        <!-- Launchpad icon: pinned atop the dock outside .desktop-dock-flip, so no drag-reorder and not in dock_order. -->
         <DockIcon
             icon="layout-grid"
             name="Applications"
@@ -728,8 +642,7 @@
             <span class="desktop-dock-empty">{$t('dock.empty')}</span>
         {/if}
 
-        <!-- Kelompok sistem: layar penuh + pengaturan berbagi SATU divider —
-             keduanya kontrol desktop, bukan app yang bisa di-reorder. -->
+        <!-- System group: fullscreen + settings share one divider; they are desktop controls, not reorderable apps. -->
         {#if displayFullscreenSupported || systemApp}
             <div class="desktop-dock-divider"></div>
             <div class="desktop-dock-system">
@@ -760,9 +673,7 @@
         overflow: clip;
     }
 
-    /* Backdrop desktop (wallpaper + widget) sebagai halaman-0 sistem Spaces.
-       Ikut meluncur vertikal saat pindah space — samakan easing dgn window
-       (.desktop-window) supaya bergerak sinkron. */
+    /* Backdrop as space page 0; same easing as .desktop-window so they move in sync. */
     .desktop-backdrop {
         position: absolute;
         inset: 0;
@@ -773,22 +684,14 @@
     .desktop-windows-layer {
         position: fixed;
         inset: 0;
-        /* Window "space" yang tidak aktif digeser keluar viewport (translateY
-           ±100vh) untuk transisi slide — clip di sini supaya tak bikin scroll. */
+        /* Inactive space windows slide off-viewport; clip to avoid scroll. */
         overflow: clip;
-        /* Di atas desktop-widgets-rail — window.svelte sendiri mengatur urutan
-           antar-window lewat z-index inline per win.zIndex, tapi itu di-scope
-           di dalam stacking context layer ini. Layer ini sendiri full-viewport
-           tapi kebanyakan areanya kosong — pointer-events:none di sini, lalu
-           .desktop-window (Window.svelte) pasang pointer-events:auto sendiri,
-           supaya area kosong tidak memblokir klik/hover ke widget di belakangnya. */
+        /* Window z-order is set inline inside this stacking context; pointer-events:none keeps empty areas from blocking widgets, .desktop-window re-enables it. */
         pointer-events: none;
         z-index: 5;
     }
 
-    /* Grid, bukan flex-column: begitu satu kolom tak muat lagi (computeDockLayout
-       di ../lib/dockLayout.js), --dock-cols jadi 2 dan ikon mengalir ke kolom
-       kedua. Divider, ikon Launchpad, dan DSystem tetap satu baris penuh. */
+    /* Grid so a second column appears when one doesn't fit (computeDockLayout); divider, Launchpad icon and DSystem span a full row. */
     .desktop-dock {
         position: fixed;
         top: 50%;
@@ -803,11 +706,7 @@
         transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
     }
 
-    /* Anak langsung rail yang BUKAN ubin app: ikon Launchpad (.desktop-dock-item,
-       dirender DockIcon tanpa pembungkus), kedua divider, pembungkus menu milik
-       DSystem (.dockmenu-trigger — ubin app punya pembungkus .desktop-dock-flip
-       sendiri, jadi selector anak-langsung ini tak mengenainya), dan teks
-       "Dock kosong". Semuanya satu baris penuh. */
+    /* Direct rail children that aren't app tiles span a full row. */
     .desktop-dock > :global(.desktop-dock-item),
     .desktop-dock > :global(.dockmenu-trigger),
     .desktop-dock-divider,
@@ -815,21 +714,13 @@
         grid-column: 1 / -1;
     }
 
-    /* Shrink-lalu-scroll: kalau icon+gap di ukuran minimum masih kelebihan
-       (computeDockLayout di script), dock jadi scrollable dengan mask-image
-       (bukan overlay warna) sebagai fade hint di ujung yang masih ada konten. */
+    /* Shrink-then-scroll: when min icon+gap still overflows, the dock scrolls with a mask-image fade at the ends. */
     .desktop-dock.is-scrolling {
         overflow-y: auto;
         overflow-x: hidden;
-        /* Scrollbar disembunyikan — fade-mask atas/bawah (mask-image) sudah jadi
-           afordansi "masih ada konten", persis dock macOS. Scrollbar `thin` 4px
-           memakan lebar konten dan, dikombinasikan dengan overflow-x:hidden,
-           memotong tepi kanan ikon rata. Scroll tetap jalan via wheel/drag. */
+        /* Scrollbar hidden: the fade mask signals more content, and a thin scrollbar would clip icon edges. */
         scrollbar-width: none;
-        /* Gutter horizontal supaya hover translateX(6px) + box-shadow ikon tak
-           kepotong overflow-x:hidden; margin negatif meniadakannya dari layout
-           sehingga posisi visual dock TIDAK bergeser saat masuk/keluar mode
-           scroll (left: 1.25rem tetap, ikon tetap di tempat). */
+        /* Horizontal gutter keeps hover translateX + box-shadow from clipping; the negative margin keeps the dock's visual position unchanged. */
         padding-inline: 0.75rem;
         margin-inline: -0.75rem;
     }
@@ -838,8 +729,7 @@
         display: none;
     }
 
-    /* Full-screen (di dalam sebuah Space): dock geser keluar tepi kiri; muncul
-       lagi saat pointer menempel tepi (is-peek) — feel macOS full-screen. */
+    /* Full-screen space: dock slides off the left edge and returns on is-peek. */
     .desktop-dock.is-space {
         transform: translate(calc(-100% - 1.25rem), -50%);
         opacity: 0;
@@ -852,10 +742,7 @@
         pointer-events: auto;
     }
 
-    /* Selagi di-drag, ikon dilepas dari flex flow (position:absolute, relatif
-       ke .desktop-dock yang jadi containing block-nya lewat transform) supaya
-       posisinya murni ditentukan style:left/top yang mengikuti pointer —
-       tidak lagi ikut serta di flex layout / animate:flip milik sibling. */
+    /* While dragging, the icon leaves the flow (absolute within .desktop-dock) so style:left/top follow the pointer. */
     .desktop-dock-flip.is-dragging {
         position: absolute;
         z-index: 20;
@@ -868,15 +755,14 @@
         max-width: 4.5rem;
     }
 
-    /* Pemisah antara plugin user (atas) dan aplikasi sistem bawaan / DSystem (bawah). */
+    /* Divider between user plugins (above) and system apps (below). */
     .desktop-dock-divider {
         width: 1.5rem;
         height: 1px;
         background: var(--dlabsos-surface-border);
     }
 
-    /* Kelompok sistem ikut kolom dock (bukan satu baris penuh seperti item pinned
-       lain) — wadahnya yang memenuhi baris, isinya berdampingan seperti ubin app. */
+    /* System group follows the dock columns; the wrapper fills the row, children sit side by side. */
     .desktop-dock-system {
         grid-column: 1 / -1;
         display: grid;
@@ -885,9 +771,7 @@
         gap: var(--dock-gap, 0.85rem);
     }
 
-    /* Hot corner kiri-bawah → Launchpad. Selalu ada di DOM (dan bisa diklik
-       langsung), tapi nyaris tak terlihat sampai pointer mendekat — pintu masuk
-       tanpa jejak visual sama saja dengan tidak ada. */
+    /* Bottom-right hot corner to Launchpad; always in the DOM but nearly invisible until the pointer approaches. */
     .desktop-hotcorner {
         position: fixed;
         right: var(--dlabsos-space-4);
@@ -912,8 +796,7 @@
         transform: none;
     }
 
-    /* Keyboard: pil ini juga jadi target Tab yang sah, jadi ia harus terlihat
-       saat ter-fokus meski pointer tak pernah mendekat. */
+    /* Also a valid Tab target, so it must be visible when focused. */
     .desktop-hotcorner:focus-visible {
         opacity: 1;
         pointer-events: auto;

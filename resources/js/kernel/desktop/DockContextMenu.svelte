@@ -1,13 +1,7 @@
 <!--
-  Context menu klik-kanan icon dock, gaya macOS (checkmark app, nubbin menunjuk
-  ke icon). Dibungkus langsung di atas bits-ui `ContextMenu` (bukan lewat wrapper
-  dkit feedback/ContextMenu.svelte — kontraknya terlalu sederhana untuk
-  checked/nubbin dock ini, dan kebutuhan ini spesifik untuk 1 use-case sehingga
-  tidak dibebankan ke primitive dkit umum yang dipakai banyak plugin lain).
-
-  customAnchor via selector `[data-dock-slug]` (dipasang DockIcon.svelte) supaya
-  menu selalu nongol di kanan ICON, bukan mengikuti titik klik seperti context
-  menu native.
+  Right-click context menu for dock icons, macOS style (app checkmark, nubbin pointing at the icon).
+  Wraps bits-ui `ContextMenu` directly: the dock-specific checked/nubbin needs don't belong in the shared dkit primitive.
+  customAnchor via `[data-dock-slug]` (set by DockIcon.svelte) keeps the menu to the right of the ICON, not the click point.
 -->
 <script>
     import { ContextMenu } from 'bits-ui';
@@ -19,22 +13,14 @@
     import { openWindow, focusAllWindowsForApp, hideAllWindowsForApp, closeAllWindowsForApp } from './windowStore.js';
 
     export let app;
-    // DSystem tak menawarkan "Cabut dari Dock" — ia satu-satunya pintu masuk
-    // Pusat Sistem dari rail. Server menolaknya juga (DockOrder::PINNED_SLUGS).
+    // DSystem offers no "Remove from Dock": it is the only entry to System Center from the rail (the server rejects it too).
     export let onRemoveFromDock = null;
     export let onAddToDesktop = null;
 
-    // Diekspos ke slot ({menuOpen}) supaya DockIcon bisa men-suppress tooltip
-    // nama app selagi menu ikon ini terbuka — trigger tetap pointer-events:auto
-    // untuk ikon aktif, jadi mouseleave tak terkirim & tooltip akan menumpuk di
-    // atas menu kalau tidak digate eksplisit.
+    // Exposed to the slot ({menuOpen}) so DockIcon can suppress its name tooltip while this menu is open.
     let menuOpen = false;
 
-    // Geometri moncong — copy PERSIS dari DockIcon.svelte (tooltip nama app),
-    // bukan derivasi baru: constant (R/TAIL_W/TAIL_LEN) dan formula clip-path
-    // sama persis, supaya proporsi nubbin menu ini konsisten dgn nubbin tooltip
-    // yg sudah dianggap pas. Tinggi box beda jauh dari tooltip, tapi nubbin
-    // sengaja tetap sama kecilnya — bukan ukuran box yg menentukan besar nubbin.
+    // Nubbin geometry copied exactly from DockIcon.svelte (tooltip) so the proportions stay consistent.
     const R = 8;
     const TAIL_W = 6;
     const TAIL_LEN = 8;
@@ -71,12 +57,7 @@
         <slot {menuOpen} />
     </ContextMenu.Trigger>
     <ContextMenu.Portal>
-        <!-- preventScroll default (true) SENGAJA dipertahankan — bits-ui memasang
-             `document.body.style.pointerEvents = 'none'` global selagi menu terbuka, yg justru
-             DIINGINKAN di sini: icon dock lain harus terkunci (tak bisa di-hover/tooltip/membesar)
-             selama menu terbuka. Icon yg lagi dibuka menunya sendiri tetap "membesar" via CSS
-             `[data-state='open']` (app.css), bukan lewat :hover asli — jadi tak bergantung
-             pointer-events sama sekali. -->
+        <!-- Keep preventScroll (true): bits-ui sets body pointer-events none while open, which locks the other dock icons on purpose. -->
         <ContextMenu.Content
             class="dockmenu-shell"
             customAnchor={`[data-dock-slug="${app.slug}"]`}

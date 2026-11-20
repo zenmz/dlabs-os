@@ -1,11 +1,9 @@
 <!--
-  TreeView — navigator hierarkis (VS Solution Explorer / Xcode navigator).
-  Membungkus atom .dlabsos-tree*. `nodes` = array { id, label, icon?, children?, muted?, tone? }.
-  Dirender datar dari baris terlihat (lib/treeNav.js). bind:selectedId untuk seleksi,
-  bind:expanded ({[id]: bool}) & bind:childrenCache ({[id]: node[]}) untuk state bersama/persist.
-  Anak lazy lewat getChildren(node). Event: select (node), activate (node leaf/Enter),
-  expandchange ({id, open, node}). Slot: icon, label, actions, trailing, loading, empty.
-  @dlabsos/ui.
+  TreeView — hierarchical navigator (VS Solution Explorer / Xcode navigator). Wraps the .dlabsos-tree* atoms.
+  `nodes` = array { id, label, icon?, children?, muted?, tone? }, rendered flat from visible rows (lib/treeNav.js).
+  bind:selectedId for selection; bind:expanded ({[id]: bool}) and bind:childrenCache ({[id]: node[]}) for shared/persisted state.
+  Lazy children via getChildren(node). Events: select (node), activate (leaf node/Enter), expandchange ({id, open, node}).
+  Slots: icon, label, actions, trailing, loading, empty. @dlabsos/ui.
 -->
 <script>
     import { createEventDispatcher, tick } from 'svelte';
@@ -46,7 +44,7 @@
         return { kidsOf, open, rows: flattenVisible(list, { getId: idOf, getKids: kidsOf, isOpen: open, hasKids: expandable }) };
     }
 
-    // Prop fungsi/opsi disebut eksplisit supaya ikut jadi dependensi reaktif (build() membacanya dari scope).
+    // Function/option props are named explicitly so they become reactive dependencies (build() reads them from scope).
     $: view = (defaultExpanded, hasChildren, getChildren, getId, idKey, build(nodes, expanded, childrenCache));
     $: flat = view.rows;
     $: tabId = [focusId, selectedId].find((id) => id !== undefined && flat.some((r) => r.id === id)) ?? flat[0]?.id;
@@ -65,7 +63,7 @@
         loadingIds = { ...loadingIds, [id]: false };
     }
 
-    // Folder yang open tapi anaknya belum ada (state hasil restore / defaultExpanded) dimuat otomatis.
+    // Folders that are open but have no children yet (restored state / defaultExpanded) load automatically.
     $: if (getChildren) for (const r of flat) if (r.hasKids && view.open(r.node)) ensureLoaded(r.node);
 
     async function setOpen(row, open) {
@@ -189,7 +187,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* TreeView — navigator hierarkis (VS Solution Explorer / Xcode navigator). */
+        /* TreeView — hierarchical navigator (VS Solution Explorer / Xcode navigator). */
         .dlabsos-tree { --dlabsos-tree-row-h: 1.6rem; font-size: var(--dlabsos-fs-sm); }
         .dlabsos-tree-node {
             position: relative;
@@ -220,7 +218,7 @@
         .dlabsos-tree-icon.tone-danger { color: var(--dlabsos-danger); }
         .dlabsos-tree-icon.tone-success { color: var(--dlabsos-green); }
         .dlabsos-tree-icon.tone-accent { color: var(--dlabsos-blue); }
-        /* Overlay di tepi kanan: muncul lewat opacity, tak pernah mengubah tinggi/lebar baris. */
+        /* Overlay on the right edge: appears via opacity, never changes row height/width. */
         .dlabsos-tree-actions {
             position: absolute;
             top: 0;

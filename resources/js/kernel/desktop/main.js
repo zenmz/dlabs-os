@@ -10,9 +10,9 @@ mount(Desktop, {
     target: document.getElementById('desktop'),
 });
 
-// Notifikasi OS pesan DChat masuk saat tab di-background — lepas dari window DChat (WS-A).
+// OS notification for incoming DChat messages while the tab is in background, independent of the DChat window (WS-A).
 initP2pNotify();
-// Notifikasi panggilan masuk saat window DChat tertutup — listener call kernel-level.
+// OS notification for incoming calls while the DChat window is closed; kernel-level call listener.
 initP2pCallNotify();
-// Notifikasi assignment task DProject masuk — lepas dari window DProject terbuka.
+// OS notification for incoming DProject task assignments, independent of an open DProject window.
 initP2pDProjectNotify();

@@ -1,24 +1,4 @@
-<!--
-  Tabs — bar tab horizontal. Membungkus atom .dlabsos-tabs/.dlabsos-tab (app.css).
-  `tabs` = array string ATAU { value, label, icon?, badge?, closable?, dirty?, iconColor?, title?, closeLabel? }.
-  `bind:active` menyimpan value tab terpilih. `variant`: 'underline' (default) | 'pills' | 'document'.
-  `size`: null | 'sm'. Panel konten diurus konsumen (mis. {#if active === 'x'}). @dlabsos/ui.
-
-  document: tab datar ala editor (garis biru inset di atas saat aktif, dipisah border-right), strip scroll horizontal, lebar maks 200px.
-  - Tutup: event `close` (detail = value). Komponen TIDAK menghapus tab; konsumen yang mengubah `tabs`,
-    jadi veto async (konfirmasi dirty/shutdown) tetap di tangan konsumen. Klik tengah ikut menutup
-    (`closeOnMiddleClick`), begitu juga Delete saat tab terfokus. `dirty` tampil sebagai titik yang
-    berubah jadi × saat hover.
-  - Reorder: `reorderable` + event `reorder` ({ order, from, to }), dikirim sekali saat pointerup.
-    Selama drag urutan draft dipakai visual; konsumen harus langsung memperbarui `tabs` sesuai `order`.
-  - Event `contextmenu` ({ value, event }); menu-nya diurus konsumen.
-  - Slot: `tabActions` (let:tab, di dalam tab), `end` (di ujung strip, ikut scroll), `trailing` (di luar strip).
-
-  Keyboard: tab hanya dipindah FOKUS-nya dengan ←/→/Home/End (melingkar); aktivasi tetap lewat
-  Enter/Space atau klik, bukan otomatis. Alasannya, aktivasi biasanya memuat panel berat atau
-  memicu efek samping konsumen. Roving tabindex hanya di variant document; varian lain tetap
-  memasukkan tiap tab ke urutan Tab seperti sebelumnya.
--->
+<!-- Horizontal tab bar. `tabs` = strings or { value, label, icon?, badge?, closable?, dirty?, iconColor?, title?, closeLabel? }; `bind:active` holds the selected value. -->
 <script>
     import { createEventDispatcher, onDestroy, tick } from 'svelte';
     import { flip } from 'svelte/animate';
@@ -28,8 +8,8 @@
 
     export let tabs = [];
     export let active = undefined;
-    export let variant = 'underline'; // underline | pills | document
-    export let size = null; // null | 'sm'
+    export let variant = 'underline';
+    export let size = null;
     export let reorderable = false;
     export let closeOnMiddleClick = true;
 
@@ -295,7 +275,7 @@
 
 <style>
     @layer dlabsos.components {
-        /* Tabs — bar tab horizontal */
+        /* Horizontal tab bar */
         .dlabsos-tabs {
             display: flex;
             align-items: center;
@@ -362,7 +342,7 @@
             border-color: rgb(var(--dlabsos-blue-rgb) / 0.25);
         }
 
-        /* Variant: Pills (misal navigasi toolbar / sub-header) */
+        /* Variant: pills */
         .variant-pills {
             border-bottom: none;
             gap: 0.25rem;
@@ -391,7 +371,7 @@
             font-weight: 600;
         }
 
-        /* Variant: Document (strip tab ala editor; bisa ditutup, di-drag, di-scroll) */
+        /* Variant: document (editor-style strip; closable, draggable, scrollable) */
         .variant-document {
             align-items: stretch;
         }
@@ -437,7 +417,7 @@
             color: var(--dlabsos-text);
         }
 
-        /* Padding vertikal hanya di label: × dan aksi di sebelahnya terpusat dan tak menambah tinggi tab. */
+        /* Vertical padding only on the label so the x and adjacent actions stay centered without adding tab height. */
         .variant-document .dlabsos-tab-label {
             padding-block: var(--dlabsos-space-2);
             line-height: 1.25;
@@ -451,7 +431,7 @@
             padding-inline: var(--dlabsos-space-1);
         }
 
-        /* Tombol + dan cari di strip dokumen ikut ringkas; tombol md 32px membuat seluruh strip setinggi itu. */
+        /* The + and search buttons in the document strip stay compact; a 32px md button would make the whole strip that tall. */
         .variant-document .dlabsos-tabs-end :global(.dlabsos-btn),
         .variant-document .dlabsos-tabs-trailing :global(.dlabsos-btn) {
             min-height: 0;

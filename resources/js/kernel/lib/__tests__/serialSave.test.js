@@ -1,4 +1,4 @@
-// node --test — penyimpanan layout window tak boleh saling salip di server.
+// node --test — window layout saves must not overtake each other on the server.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -18,7 +18,7 @@ function deferredSender(read) {
     return { send, sent, finishNext };
 }
 
-test('simpan kedua menunggu yang pertama selesai, lalu mengirim state terbaru', async () => {
+test('the second save waits for the first, then sends the latest state', async () => {
     let state = ['dproject'];
     const sender = deferredSender(() => [...state]);
     const save = createSerialSaver(sender.send);
@@ -33,7 +33,7 @@ test('simpan kedua menunggu yang pertama selesai, lalu mengirim state terbaru', 
     await sender.finishNext();
 });
 
-test('banyak simpan selama satu kiriman berjalan dilebur jadi satu kiriman susulan', async () => {
+test('many saves during one in-flight request merge into one follow-up request', async () => {
     let n = 0;
     const sender = deferredSender(() => ++n);
     const save = createSerialSaver(sender.send);
@@ -48,7 +48,7 @@ test('banyak simpan selama satu kiriman berjalan dilebur jadi satu kiriman susul
     assert.deepEqual(sender.sent, [1, 2]);
 });
 
-test('kiriman gagal tak mengunci penyimpan', async () => {
+test('a failed request does not lock the saver', async () => {
     let calls = 0;
     const save = createSerialSaver(async () => {
         calls += 1;

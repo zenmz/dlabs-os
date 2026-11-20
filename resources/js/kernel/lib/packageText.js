@@ -1,9 +1,5 @@
-// Resolusi `manifest.description` untuk UI — dipakai baik oleh render Pusat Sistem
-// maupun pencocokan Launchpad (lib/launchpad.js), supaya keduanya melihat teks yang
-// SAMA. Bukan store, dan SENGAJA tidak import `lib/i18n/index.js` (top-level
-// `import.meta.glob`, butuh Vite) — launchpad.js dites lewat `node --test`, jadi
-// modul ini cuma bergantung catalogs.js (bebas Vite) dan menerima locale aktif
-// sebagai parameter dari pemanggil (Svelte: `$locale` dari '@dlabsos/i18n').
+// Resolves `manifest.description` for the UI, shared by System Center and Launchpad matching so both see the same text.
+// Deliberately avoids lib/i18n/index.js (import.meta.glob needs Vite; launchpad.js is tested via `node --test`) and takes the active locale as a parameter.
 import { snapshotCatalogs } from './i18n/catalogs.js';
 
 const KEY = 'manifest.description';
@@ -11,10 +7,9 @@ const FALLBACK_LOCALE = 'en';
 
 /**
  * @param {{ description?: string }} manifest
- * @param {string} ns  namespace katalog paket (slug plugin/widget)
- * @param {string} [activeLocale]  locale aktif; default 'en' untuk pemanggil non-reaktif.
- * @returns {string} deskripsi terlokalkan kalau katalog `ns` punya key
- *   `manifest.description`, jatuh ke `manifest.description` mentah kalau tidak.
+ * @param {string} ns  package catalog namespace (plugin/widget slug)
+ * @param {string} [activeLocale]  active locale; defaults to 'en' for non-reactive callers.
+ * @returns {string} localized description if catalog `ns` has the key `manifest.description`, else the raw `manifest.description`.
  */
 export function resolveDescription(manifest, ns, activeLocale = FALLBACK_LOCALE) {
     const catalogs = snapshotCatalogs();

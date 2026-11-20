@@ -1,8 +1,4 @@
-<!--
-  Combobox — Select dengan pencarian/filter, di atas bits-ui Combobox (portal + a11y
-  + keyboard). Membungkus atom .dlabsos-combobox* + daftar pakai .dlabsos-menu.
-  options = string[] | {value,label}[]. bind:value. Emit 'change'. @dlabsos/ui.
--->
+<!-- Combobox: searchable Select on bits-ui Combobox. options = string[] | {value,label}[]; bind:value; emits change. @dlabsos/ui. -->
 <script>
     import { Combobox } from 'bits-ui';
     import { createEventDispatcher } from 'svelte';
@@ -45,10 +41,9 @@
 
 <style>
     @layer dlabsos.components {
-    /* Wrapper ada di template komponen ini → selektor scoped biasa. */
+    /* Wrapper is in this template: plain scoped selector. */
     .dlabsos-combobox { position: relative; display: flex; align-items: center; }
-    /* Input, trigger, dan content dirender oleh komponen bits-ui (bukan elemen di
-       template ini; content bahkan via Portal) → :global agar tidak dipangkas. */
+    /* Rendered by bits-ui (content via Portal), not this template: :global so it is not pruned. */
     :global(.dlabsos-combobox-input) { padding-right: 1.9rem; }
     .dlabsos-combobox.sm :global(.dlabsos-combobox-input) {
         height: var(--dlabsos-control-h-sm);

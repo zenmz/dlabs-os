@@ -1,20 +1,13 @@
-// Registry paket widget — paralel dengan pluginLoader.js, tapi untuk SURFACE
-// desktop persisten (kartu rail, panel overlay, window), bukan app dock.
-//
-// - manifest.json di-glob EAGER: kernel butuh daftar surface (kind/order/title)
-//   untuk menata rail/overlay TANPA harus mengeksekusi bundle widget dulu.
-// - main.js di-glob LAZY: baru di-fetch saat surface benar-benar di-mount
-//   (rail/overlay saat load desktop; window saat openWindow).
+// Widget package registry, parallel to pluginLoader.js but for persistent desktop surfaces.
+// manifest.json is globbed eagerly (kernel lays out rail/overlay without running bundles); main.js lazily.
 import { registerCatalogLoader, tSync } from '@dlabsos/i18n';
 
 const manifestModules = import.meta.glob('../../../../widgets/*/manifest.json', { eager: true });
 const bundleModules = import.meta.glob('../../../../widgets/*/frontend/main.js');
-// Katalog LAZY per locale — loader saja yang didaftarkan di sini; ensureCatalog()
-// (WidgetHost/Window.svelte) memicu import sungguhan saat surface-nya dimount.
+// Lazy per-locale catalogs; ensureCatalog() triggers the real import when the surface mounts.
 const catalogModules = import.meta.glob('../../../../widgets/*/frontend/lang/*.json');
 
-// Segmen path adalah nama folder PascalCase paket, bukan slug — dipakai untuk
-// menemukan bundle-nya, sedangkan slug selalu datang dari manifest.
+// Path segment is the package PascalCase folder name, not the slug; the slug always comes from the manifest.
 function folderFromPath(path) {
     return path.match(/\/widgets\/([^/]+)\//)?.[1] ?? null;
 }
@@ -41,8 +34,8 @@ for (const [path, mod] of Object.entries(manifestModules)) {
 }
 
 /**
- * Daftar SEMUA surface dari semua paket widget, di-flatten + di-tag `slug`.
- * Tiap surface: { id, kind: 'rail'|'overlay'|'window', order?, title?, width?, height?, slug, widgetName, license? }.
+ * All surfaces of all widget packages, flattened and tagged with `slug`.
+ * Surface: { id, kind: 'rail'|'overlay'|'window', order?, title?, width?, height?, slug, widgetName, license? }.
  * @returns {Array<object>}
  */
 export function listWidgetSurfaces() {
@@ -61,12 +54,9 @@ export function listWidgetSurfaces() {
                 ...surface,
                 slug,
                 widgetName: manifest.name ?? slug,
-                // apiBase level-manifest ikut di tiap surface — dipakai kernel saat
-                // membangun ctx (widget backend seperti ai-chat: '/api/ai-chat').
+                // Manifest-level apiBase is copied to each surface; the kernel uses it to build ctx.
                 apiBase: manifest.apiBase ?? null,
-                // Field opsional { product_id, required, trial:{days} } — dipakai loader
-                // gating kernel (lihat docs/00-reference/60-licensing/README.md). null kalau
-                // widget tak punya manifest.license (free, default).
+                // Optional { product_id, required, trial:{days} } used by kernel gating; null when the widget has no manifest.license.
                 license: manifest.license ?? null,
             });
         }
@@ -76,8 +66,7 @@ export function listWidgetSurfaces() {
 }
 
 /**
- * Surface bertipe 'window' dengan id = `key` (dipakai Window.svelte menggantikan
- * BUILTIN_LOADERS — window dibuka via openWindow({ pluginSlug: key })).
+ * Surface of kind 'window' with id = `key`, opened via openWindow({ pluginSlug: key }).
  * @returns {object|null}
  */
 export function findWindowSurface(key) {
@@ -85,9 +74,7 @@ export function findWindowSurface(key) {
 }
 
 /**
- * Lazy-load bundle widget. ES module cache menjamin pemanggilan berulang untuk
- * slug yang sama mengembalikan instance modul yang SAMA — jadi state level-modul
- * (mis. metricsStore singleton) tetap tunggal walau di-mount di banyak surface.
+ * Lazy-load a widget bundle; the ES module cache returns the same instance per slug, so module-level state stays singleton.
  * @returns {Promise<{ surfaces: Array, mountSurface: Function, unmountSurface: Function }>}
  */
 export function loadWidget(slug) {

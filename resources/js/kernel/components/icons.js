@@ -1,7 +1,4 @@
-// Map key icon semantik (disimpan di manifest.json plugin / dipakai widget) ke
-// komponen Lucide — satu sumber kebenaran biar icon dock & widget konsisten,
-// bukan campuran emoji lintas platform. Key baru: tambahkan di sini + di
-// manifest.json plugin terkait.
+// Maps semantic icon keys (in plugin manifest.json / widgets) to Lucide components, so dock and widget icons stay consistent.
 import Database from '@lucide/svelte/icons/database';
 import Globe from '@lucide/svelte/icons/globe';
 import Puzzle from '@lucide/svelte/icons/puzzle';
@@ -100,8 +97,7 @@ import Eye from '@lucide/svelte/icons/eye';
 import EyeOff from '@lucide/svelte/icons/eye-off';
 import FolderPlus from '@lucide/svelte/icons/folder-plus';
 import CalendarCheck from '@lucide/svelte/icons/calendar-check';
-// Dipakai item footer window (ctx.window.setStatus merujuk ikon DENGAN NAMA lewat
-// registry ini, bukan dengan mengoper komponen).
+// Footer items (ctx.window.setStatus) refer to icons by NAME through this registry.
 import CircleX from '@lucide/svelte/icons/circle-x';
 import CircleCheck from '@lucide/svelte/icons/circle-check';
 import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -204,12 +200,9 @@ export const ICONS = {
     'eye-off': EyeOff,
     'folder-plus': FolderPlus,
     'calendar-check': CalendarCheck,
-    // Dipakai manifest DCode — sebelum ini tak ada di peta, jadi diam-diam
-    // jatuh ke AppWindow (nyaris tak kelihatan di dock 22px, mencolok di
-    // grid Launchpad 30px).
+    // Used by the DCode manifest; missing here it silently fell back to AppWindow.
     code: Code,
-    // Dipakai panel "Koneksi Claude Code" di widget AiChat: saklar aktif, path binary CLI,
-    // dan status daemon.
+    // Used by the "Claude Code connection" panel in the AiChat widget.
     power: Power,
     terminal: Terminal,
     activity: Activity,

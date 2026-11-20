@@ -1,14 +1,4 @@
-<!--
-  PinInput — entri PIN/OTP segmented (satu kotak per digit). Membungkus atom
-  .dlabsos-input (app.css) per kotak + layout scoped. Auto-advance saat digit
-  diketik, backspace mundur & hapus, paste tersebar ke semua kotak, `masked`
-  menyembunyikan digit jadi titik. Hanya menerima angka.
-
-  Props: `value` (bind, string angka), `length` (default 4), `masked`,
-  `disabled`, `invalid`, `autofocus`, `size` ('sm' | 'md', default 'md').
-  Event: `input` (detail=value) tiap perubahan, `complete` (detail=value)
-  saat semua kotak terisi. @dlabsos/ui.
--->
+<!-- Segmented PIN/OTP entry, one box per digit; digits only. Props: value (bind), length, masked, disabled, invalid, autofocus, size. Events: input, complete. -->
 <script>
     import { t as tr } from '../../../lib/i18n/index.js';
     import { createEventDispatcher, tick } from 'svelte';
@@ -26,8 +16,7 @@
 
     let inputs = [];
 
-    // Selalu turunkan tampilan tiap kotak dari `value` (single source of truth) —
-    // digit ke-i, atau kosong. Panjang dipotong/di-pad mengikuti `length`.
+    // Derive each box from `value` (single source of truth); length is truncated/padded to `length`.
     $: digits = Array.from({ length }, (_, i) => value[i] ?? '');
 
     function commit(next) {
@@ -51,11 +40,11 @@
     function onInput(event, index) {
         const raw = event.target.value.replace(/\D/g, '');
         if (!raw) {
-            // Field dikosongkan (mis. hapus lewat select+delete) — buang digit di slot ini.
+            // Field was cleared (e.g. select+delete); drop the digit in this slot.
             commit(value.slice(0, index) + value.slice(index + 1));
             return;
         }
-        // Ambil digit terakhir yang diketik (kalau user mengetik di atas isi lama).
+        // Take the last typed digit (user typed over an existing one).
         const char = raw[raw.length - 1];
         const next = (value.slice(0, index) + char + value.slice(index + 1)).slice(0, length);
         commit(next);
@@ -78,11 +67,7 @@
             event.preventDefault();
             focusBox(index + 1);
         } else if (event.key === 'Enter' && value.length === length && !isComposing(event)) {
-            // `complete` biasanya terkirim otomatis saat digit terakhir diketik.
-            // Enter di sini untuk kasus "sudah penuh tapi ditolak": user
-            // membetulkan satu digit lalu menekan Enter untuk mencoba lagi.
-            // SENGAJA tanpa preventDefault — kalau PinInput berada di dalam
-            // <form>, implicit submission-nya tetap harus jalan.
+            // Enter covers the full-but-rejected case: the user fixes a digit and retries. No preventDefault so an enclosing <form> still submits.
             dispatch('complete', value);
         }
     }

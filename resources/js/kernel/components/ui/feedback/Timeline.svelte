@@ -1,8 +1,7 @@
 <!--
-  Timeline — daftar kejadian berurut waktu dengan konektor (activity log). Membungkus
-  atom .dlabsos-timeline*. items = { title, time?, variant?('default'|'success'|
-  'danger'|'muted'), description? }. Slot `item` (let:item) untuk konten kustom.
-  @dlabsos/ui.
+  Timeline — time-ordered event list with connectors (activity log). Wraps the .dlabsos-timeline* atoms.
+  items = { title, time?, variant?('default'|'success'|'danger'|'muted'), description? }.
+  Slot `item` (let:item) for custom content. @dlabsos/ui.
 -->
 <script>
     export let items = [];
@@ -33,7 +32,7 @@
 
 <style>
     @layer dlabsos.components {
-    /* Timeline — daftar kejadian dengan konektor. (.dlabsos-muted = utility global) */
+    /* Timeline — event list with connector. (.dlabsos-muted = global utility) */
     .dlabsos-timeline { display: flex; flex-direction: column; }
     .dlabsos-timeline-item { display: flex; gap: var(--dlabsos-space-3); }
     .dlabsos-timeline-rail { display: flex; flex-direction: column; align-items: center; }
