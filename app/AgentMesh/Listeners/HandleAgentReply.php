@@ -6,6 +6,7 @@ use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Events\AgentResultReceived;
 use App\AgentMesh\Mesh\AgentMessages;
 use App\AgentMesh\Models\AgentOutbound;
+use App\AgentMesh\Policy\MeshRateLimits;
 use App\AgentMesh\RefusalReason;
 use App\Events\P2pInboundEvent;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +19,10 @@ class HandleAgentReply
 
     public const SOURCE_MAX_CHARS = 500;
 
-    public function __construct(private AgentAuditLog $audit) {}
+    public function __construct(
+        private AgentAuditLog $audit,
+        private MeshRateLimits $limits,
+    ) {}
 
     public function handle(P2pInboundEvent $event): void
     {
@@ -101,6 +105,10 @@ class HandleAgentReply
 
     private function drop(string $sender, string $cause, ?string $messageId): void
     {
+        if (! $this->limits->auditDrop($sender)) {
+            return;
+        }
+
         $this->audit->record([
             'sender' => mb_substr($sender, 0, 64),
             'kind' => 'reply',

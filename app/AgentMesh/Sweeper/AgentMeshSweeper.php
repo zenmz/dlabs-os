@@ -1,0 +1,59 @@
+<?php
+
+namespace App\AgentMesh\Sweeper;
+
+use App\AgentMesh\Audit\AgentAuditLog;
+use App\AgentMesh\Inbound\ApprovalQueue;
+use App\AgentMesh\Inbound\InboundRequests;
+use App\AgentMesh\Inbound\ReplySender;
+use App\AgentMesh\Models\AgentInbound;
+use App\AgentMesh\Policy\ApprovalTokens;
+use Throwable;
+
+/** Periodic housekeeping: retries, expiry, stuck decisions, unsent replies, and log retention. */
+class AgentMeshSweeper
+{
+    public function __construct(
+        private InboundRequests $inbound,
+        private ApprovalQueue $approvals,
+        private ApprovalTokens $tokens,
+        private ReplySender $replies,
+        private AgentAuditLog $audit,
+    ) {}
+
+    /** @return array<string, int> */
+    public function tick(): array
+    {
+        $counts = [];
+        foreach ([
+            'recovered' => fn () => $this->approvals->recoverStuck(),
+            'expired' => fn () => $this->approvals->expire(),
+            'retried_reads' => fn () => $this->inbound->retryQueued(),
+            'retried_actions' => fn () => $this->approvals->retryApproved(),
+            'resent' => fn () => $this->resendUnsent(),
+            'tokens_pruned' => fn () => $this->tokens->prune(),
+            'audit_pruned' => fn () => $this->audit->prune(),
+        ] as $name => $step) {
+            try {
+                $counts[$name] = (int) $step();
+            } catch (Throwable $e) {
+                report($e);
+                $counts[$name] = -1;
+            }
+        }
+
+        return $counts;
+    }
+
+    public function resendUnsent(int $limit = 50): int
+    {
+        $sent = 0;
+        $rows = AgentInbound::query()->whereNotNull('reply')->whereNull('reply_sent_at')
+            ->where('updated_at', '<', now()->subMinute())->orderBy('id')->limit($limit)->get();
+        foreach ($rows as $row) {
+            $sent += $this->replies->resend($row) ? 1 : 0;
+        }
+
+        return $sent;
+    }
+}

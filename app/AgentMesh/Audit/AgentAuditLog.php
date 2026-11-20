@@ -74,6 +74,18 @@ class AgentAuditLog
             ->first()?->update($changes);
     }
 
+    /** Retention: entries older than `$days`, then the oldest beyond `$maxRows`; entries carrying an owner decision are kept. */
+    public function prune(int $days = 90, int $maxRows = 100_000): int
+    {
+        $deleted = AgentAuditEntry::query()->whereNull('owner_decision')->where('at', '<', now()->subDays($days))->delete();
+        $cutoff = AgentAuditEntry::query()->whereNull('owner_decision')->orderByDesc('id')->skip($maxRows)->value('id');
+        if ($cutoff !== null) {
+            $deleted += AgentAuditEntry::query()->whereNull('owner_decision')->where('id', '<=', $cutoff)->delete();
+        }
+
+        return $deleted;
+    }
+
     /**
      * @param  array{sender?: string, capability?: string, decision?: string, thread_id?: string}  $filters
      * @return Collection<int, AgentAuditEntry>

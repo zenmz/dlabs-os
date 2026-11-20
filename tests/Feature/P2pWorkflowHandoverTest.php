@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\AgentMesh\Policy\AgentPolicy;
 use App\Events\P2pInboundEvent;
 use App\Models\WorkspaceTask;
 use App\Services\P2pAgentService;
@@ -23,6 +24,7 @@ class P2pWorkflowHandoverTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->app->instance(AgentPolicy::class, Mockery::mock(AgentPolicy::class, ['decideLegacy' => null]));
         $this->selfEndpoint = str_repeat('a', 64);
         $this->peerEndpoint = str_repeat('b', 64);
     }

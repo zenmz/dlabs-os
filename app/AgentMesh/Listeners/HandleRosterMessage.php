@@ -3,6 +3,7 @@
 namespace App\AgentMesh\Listeners;
 
 use App\AgentMesh\Audit\AgentAuditLog;
+use App\AgentMesh\Policy\MeshRateLimits;
 use App\AgentMesh\Roster\ProjectRoster;
 use App\Events\P2pInboundEvent;
 use Illuminate\Database\QueryException;
@@ -15,6 +16,7 @@ class HandleRosterMessage
     public function __construct(
         private ProjectRoster $roster,
         private AgentAuditLog $audit,
+        private MeshRateLimits $limits,
     ) {}
 
     public function handle(P2pInboundEvent $event): void
@@ -43,7 +45,7 @@ class HandleRosterMessage
             $outcome = 'malformed';
         }
 
-        if ($outcome === 'stored' || $outcome === 'stale') {
+        if ($outcome === 'stored' || $outcome === 'stale' || ! $this->limits->auditDrop($sender)) {
             return;
         }
 

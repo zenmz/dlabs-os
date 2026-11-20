@@ -2,6 +2,7 @@
 
 namespace App\AgentMesh\Registry;
 
+use App\AgentMesh\Policy\AnswererUnavailable;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
@@ -54,6 +55,7 @@ class AgentRegistry
 
     /**
      * Runs a capability on this node. The peer path calls this only after AgentPolicy allowed the request.
+     * `AnswererUnavailable` propagates so the caller keeps the request queued instead of reporting it failed.
      *
      * @param  array<string, mixed>  $args
      */
@@ -67,6 +69,8 @@ class AgentRegistry
 
         try {
             $out = ($capability->handler)(new AgentCall($capability, $args, $caller, $corrId, $question));
+        } catch (AnswererUnavailable $e) {
+            throw $e;
         } catch (Throwable $e) {
             report($e);
 
@@ -78,6 +82,6 @@ class AgentRegistry
         }
         $done = $capability->mode === 'action' ? 'done' : 'answered';
 
-        return new AgentResult($done, $corrId, is_array($out) ? $out : ['text' => (string) $out]);
+        return new AgentResult($done, $corrId, is_array($out) ? $out : (is_string($out) ? ['text' => $out] : []));
     }
 }

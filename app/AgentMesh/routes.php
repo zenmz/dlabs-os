@@ -1,0 +1,16 @@
+<?php
+
+use App\AgentMesh\Http\AgentMeshController;
+use Illuminate\Support\Facades\Route;
+
+Route::prefix('api/agent-mesh')->name('api.agent-mesh.')->middleware('browser.origin')->group(function () {
+    Route::get('/queue', [AgentMeshController::class, 'queue'])->name('queue');
+    Route::post('/queue/{corrId}/approve', [AgentMeshController::class, 'approve'])->name('approve');
+    Route::post('/queue/{corrId}/reject', [AgentMeshController::class, 'reject'])->name('reject');
+    Route::get('/audit', [AgentMeshController::class, 'audit'])->name('audit');
+    Route::put('/overrides/{endpointId}', [AgentMeshController::class, 'override'])->name('override');
+    Route::put('/private', [AgentMeshController::class, 'private'])->name('private');
+    Route::get('/repo-bindings', [AgentMeshController::class, 'repoBindings'])->name('repo-bindings');
+    Route::put('/repo-bindings', [AgentMeshController::class, 'confirmRepo'])->name('repo-bindings.confirm');
+    Route::delete('/repo-bindings', [AgentMeshController::class, 'unbindRepo'])->name('repo-bindings.unbind');
+});

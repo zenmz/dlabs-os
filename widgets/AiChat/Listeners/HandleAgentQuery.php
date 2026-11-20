@@ -2,6 +2,7 @@
 
 namespace App\Widgets\AiChat\Listeners;
 
+use App\AgentMesh\Policy\AgentPolicy;
 use App\Events\P2pInboundEvent;
 use App\Services\P2pAgentService;
 use App\Services\P2pService;
@@ -17,10 +18,13 @@ class HandleAgentQuery
 {
     public const GENERIC_ERROR = 'The assistant cannot answer right now.';
 
+    public const REFUSED = 'The assistant answers only members of a shared project.';
+
     public function __construct(
         private AiChatService $aiChat,
         private P2pAgentService $agent,
         private P2pService $p2p,
+        private AgentPolicy $policy,
     ) {}
 
     public static function sessionIdFor(string $sender): string
@@ -52,6 +56,23 @@ class HandleAgentQuery
             return;
         }
         if (! KnownContacts::has($this->p2p, $sender)) {
+            return;
+        }
+
+        $refusal = $this->policy->decideLegacy($sender);
+        if ($refusal !== null) {
+            $this->policy->auditRefusal([
+                'sender' => $sender,
+                'kind' => 'legacy_query',
+                'decision' => 'denied',
+                'reason' => $refusal,
+                'message_id' => 'dagent:'.$id,
+            ]);
+            try {
+                $this->agent->respondTo($sender, $id, self::REFUSED);
+            } catch (Throwable) {
+            }
+
             return;
         }
 
