@@ -2,9 +2,13 @@
 
 namespace App\AgentMesh\Mesh;
 
+use App\AgentMesh\Events\AgentResultReceived;
+use App\AgentMesh\Inbound\ApprovalQueue;
 use App\AgentMesh\Models\AgentOutbound;
 use App\AgentMesh\ProjectRef;
+use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentResult;
+use App\AgentMesh\Registry\Capability;
 use App\Services\P2pService;
 use Illuminate\Support\Str;
 use Throwable;
@@ -56,6 +60,36 @@ class AgentMeshClient
             'project_ref' => $project->toArray(),
             'args' => (object) $args,
         ], $threadId, null);
+    }
+
+    /**
+     * Ends action requests the peer never finished as `failed` / `expired`: after the peer's approval window plus the
+     * capability's async limit from its card. Called by the sweeper; the peer's own expiry normally answers first.
+     */
+    public function expireOutbound(int $limit = 100): int
+    {
+        $count = 0;
+        $rows = AgentOutbound::query()->where('kind', 'action')->whereNull('answered_at')
+            ->where('created_at', '<', now()->subDays(ApprovalQueue::EXPIRY_DAYS))->orderBy('created_at')->limit($limit)->get();
+        foreach ($rows as $row) {
+            $minutes = $this->cards->find($row->recipient, $row->capability)['async_max_minutes'] ?? Capability::defaultAsyncMinutes();
+            if ($row->created_at->gte(now()->subDays(ApprovalQueue::EXPIRY_DAYS)->subMinutes($minutes))) {
+                continue;
+            }
+            $claimed = AgentOutbound::query()->where('corr_id', $row->corr_id)->whereNull('answered_at')
+                ->update(['status' => 'failed', 'reason' => RefusalReason::Expired->value, 'answered_at' => now(), 'updated_at' => now()]);
+            if ($claimed !== 1) {
+                continue;
+            }
+            $count++;
+            try {
+                AgentResultReceived::dispatch($row->corr_id, 'failed', RefusalReason::Expired->value, [], $row->recipient);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+
+        return $count;
     }
 
     private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn, bool $checkCard = true): AgentResult

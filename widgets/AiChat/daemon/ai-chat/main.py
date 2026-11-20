@@ -59,9 +59,22 @@ class IsolatedMessageRequest(BaseModel):
     scoped_mcp: ScopedMcp | None = None
 
 
+class TurnFailed(HTTPException):
+    """A failed turn that still reports what it cost, so Laravel can charge it to the right daily cap."""
+
+    def __init__(self, detail: str, cost_usd: float, budget_exceeded: bool = False):
+        super().__init__(status_code=422, detail=detail)
+        self.cost_usd = cost_usd
+        self.budget_exceeded = budget_exceeded
+
+
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
-    return JSONResponse(status_code=exc.status_code, content={"error": exc.detail})
+    content = {"error": exc.detail}
+    if isinstance(exc, TurnFailed):
+        content["cost_usd"] = exc.cost_usd
+        content["budget_exceeded"] = exc.budget_exceeded
+    return JSONResponse(status_code=exc.status_code, content=content)
 
 
 @app.get("/healthz")
@@ -134,12 +147,13 @@ async def _run(claude_session_id: str, text: str, *, isolated: bool, **opts) -> 
             reply, cost_usd, usage = await claude_client.run_turn(entry.client, text)
         except claude_client.ClaudeTurnError as exc:
             # failed to READ credentials (not wrong ones): retry once with the .env fallback token
-            if auth.is_credential_error(str(exc)) and auth.activate_fallback(str(exc)):
+            if not exc.budget_exceeded and auth.is_credential_error(str(exc)) and auth.activate_fallback(str(exc)):
                 try:
                     await sessions.reconnect_locked(entry, claude_session_id, isolated=isolated, **opts)
                     reply, cost_usd, usage = await claude_client.run_turn(entry.client, text)
+                    cost_usd += exc.cost_usd
                 except claude_client.ClaudeTurnError as retry_exc:
-                    raise HTTPException(status_code=422, detail=str(retry_exc)) from retry_exc
+                    raise TurnFailed(str(retry_exc), exc.cost_usd + retry_exc.cost_usd, retry_exc.budget_exceeded) from retry_exc
                 except Exception as retry_exc:
                     entry.client = None
                     raise HTTPException(
@@ -147,7 +161,7 @@ async def _run(claude_session_id: str, text: str, *, isolated: bool, **opts) -> 
                     ) from retry_exc
             else:
                 # content error: the connection is healthy, keep the client for the next turn
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+                raise TurnFailed(str(exc), exc.cost_usd, exc.budget_exceeded) from exc
         except Exception as exc:
             # connection/subprocess error: drop the client (best effort, under the lock) so the next turn builds a fresh one
             client = entry.client

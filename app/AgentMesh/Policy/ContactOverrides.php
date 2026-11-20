@@ -2,6 +2,7 @@
 
 namespace App\AgentMesh\Policy;
 
+use App\AgentMesh\Answering\ScopedTokens;
 use Illuminate\Support\Facades\DB;
 
 /** The owner's per-contact `deny`; there is deliberately no `allow`. */
@@ -13,6 +14,7 @@ class ContactOverrides
             ['endpoint_id' => $endpointId],
             ['override' => 'deny', 'created_at' => now(), 'updated_at' => now()],
         );
+        app(ScopedTokens::class)->revoke($endpointId);
     }
 
     public function clear(string $endpointId): void

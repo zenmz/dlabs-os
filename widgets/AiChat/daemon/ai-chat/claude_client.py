@@ -11,7 +11,12 @@ import config
 
 
 class ClaudeTurnError(Exception):
-    """The Claude CLI reported an error while processing this chat turn."""
+    """The Claude CLI reported an error while processing this chat turn; the turn may still have cost money."""
+
+    def __init__(self, message: str, cost_usd: float = 0.0, budget_exceeded: bool = False):
+        super().__init__(message)
+        self.cost_usd = cost_usd
+        self.budget_exceeded = budget_exceeded
 
 
 ISOLATED_ENV = {
@@ -155,8 +160,12 @@ async def run_turn(client: ClaudeSDKClient, text: str) -> tuple[str, float, dict
     async for message in client.receive_response():
         if isinstance(message, ResultMessage):
             got_result = True
-            if message.is_error:
-                raise ClaudeTurnError(message.result or "Claude Code CLI reported an error.")
+            if message.is_error or message.subtype.startswith("error"):
+                raise ClaudeTurnError(
+                    message.result or "Claude Code CLI reported an error.",
+                    cost_usd=float(message.total_cost_usd or 0),
+                    budget_exceeded=message.subtype == "error_max_budget_usd",
+                )
             reply = message.result or ""
             cost_usd = float(message.total_cost_usd or 0)
             usage = message.usage or {}

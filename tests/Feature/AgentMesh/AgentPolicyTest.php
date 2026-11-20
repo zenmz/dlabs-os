@@ -11,6 +11,7 @@ use App\AgentMesh\Inbound\ResultFields;
 use App\AgentMesh\Models\AgentAuditEntry;
 use App\AgentMesh\Models\AgentInbound;
 use App\AgentMesh\Policy\AnswererUnavailable;
+use App\AgentMesh\Policy\AnswerFailed;
 use App\AgentMesh\Policy\ApprovalTokens;
 use App\AgentMesh\Policy\ContactOverrides;
 use App\AgentMesh\Policy\GitRemoteRepoResolver;
@@ -18,6 +19,7 @@ use App\AgentMesh\Policy\PolicyGates;
 use App\AgentMesh\Policy\PrivateProjects;
 use App\AgentMesh\Policy\RepoBindings;
 use App\AgentMesh\ProjectRef;
+use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentCard;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\Caller;
@@ -563,4 +565,75 @@ it('carries structured data only for model-free capabilities', function () {
     expect($answers['corr-data-1']['data'])->toBe(['tasks' => [['id' => 1], ['id' => 2]]])
         ->and($answers['corr-data-2'])->not->toHaveKey('data')
         ->and($answers['corr-data-3'])->not->toHaveKey('data');
+});
+
+it('ends a model read whose answer budget ran out at once, without retrying', function () {
+    app()->instance(IsolatedAnswerer::class, Mockery::mock(IsolatedAnswerer::class));
+    $GLOBALS['agentMeshPolTries'] = 0;
+    app(AgentRegistry::class)->register(new AgentCard('tracker', 'Tracker', [
+        new Capability('tracker.summary', 'read', true, 'x', [], function () {
+            $GLOBALS['agentMeshPolTries']++;
+            throw new AnswerFailed('per-turn budget', null, 0.05);
+        }),
+    ]));
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'tracker.summary');
+    app(InboundRequests::class)->retryQueued();
+
+    expect($GLOBALS['agentMeshPolTries'])->toBe(1)
+        ->and(AgentInbound::where('corr_id', 'corr-ask-1')->value('state'))->toBe('unavailable')
+        ->and(agentMeshPolReplied(AGENT_MESH_POL_MEMBER, 'agent.answer', 'unavailable'))->toBeTrue();
+});
+
+it('answers denied with budget when the answerer refuses for the daily cap', function () {
+    app()->instance(IsolatedAnswerer::class, Mockery::mock(IsolatedAnswerer::class));
+    app(AgentRegistry::class)->register(new AgentCard('tracker', 'Tracker', [
+        new Capability('tracker.summary', 'read', true, 'x', [], fn () => throw new AnswerFailed('cap', RefusalReason::Budget)),
+    ]));
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'tracker.summary');
+
+    expect(agentMeshPolReplied(AGENT_MESH_POL_MEMBER, 'agent.answer', 'denied', 'budget'))->toBeTrue();
+});
+
+it('retries a plain model failure only up to the failed-attempt limit', function () {
+    app()->instance(IsolatedAnswerer::class, Mockery::mock(IsolatedAnswerer::class));
+    $GLOBALS['agentMeshPolTries'] = 0;
+    app(AgentRegistry::class)->register(new AgentCard('tracker', 'Tracker', [
+        new Capability('tracker.summary', 'read', true, 'x', [], function () {
+            $GLOBALS['agentMeshPolTries']++;
+            throw new RuntimeException('HTTP 500');
+        }),
+    ]));
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'tracker.summary');
+    foreach (range(1, 5) as $ignored) {
+        app(InboundRequests::class)->retryQueued();
+    }
+
+    expect($GLOBALS['agentMeshPolTries'])->toBe(InboundRequests::FAILED_ATTEMPTS)
+        ->and(agentMeshPolReplied(AGENT_MESH_POL_MEMBER, 'agent.answer', 'unavailable'))->toBeTrue();
+});
+
+it('ends a model read that waited too long or too often for the answerer as unavailable', function () {
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'tracker.summary', 'corr-old');
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'tracker.summary', 'corr-tried');
+    agentMeshPolAsk(AGENT_MESH_POL_MEMBER, 'tracker.summary', 'corr-fresh');
+    AgentInbound::where('corr_id', 'corr-old')->update(['waiting_since' => now()->subHours(InboundRequests::WAIT_HOURS + 1)]);
+    AgentInbound::where('corr_id', 'corr-tried')->update(['attempts' => InboundRequests::WAIT_ATTEMPTS]);
+
+    expect(app(InboundRequests::class)->expireWaiting())->toBe(2)
+        ->and(AgentInbound::where('corr_id', 'corr-old')->value('state'))->toBe('unavailable')
+        ->and(AgentInbound::where('corr_id', 'corr-tried')->value('state'))->toBe('unavailable')
+        ->and(AgentInbound::where('corr_id', 'corr-fresh')->value('state'))->toBe('queued_model');
+});
+
+it('ends an approved action that waited too long for the answerer as unavailable', function () {
+    app(AgentRegistry::class)->register(new AgentCard('tracker', 'Tracker', [
+        new Capability('tracker.plant', 'action', true, 'x', [], fn () => throw new AnswererUnavailable),
+    ]));
+    agentMeshPolAction(AGENT_MESH_POL_MEMBER, 'tracker.plant');
+    app(ApprovalQueue::class)->approve(AGENT_MESH_POL_MEMBER, 'corr-act-1');
+    expect(app(ApprovalQueue::class)->expireWaiting())->toBe(0);
+
+    $this->travel(InboundRequests::WAIT_HOURS + 1)->hours();
+    expect(app(ApprovalQueue::class)->expireWaiting())->toBe(1)
+        ->and(agentMeshPolReplied(AGENT_MESH_POL_MEMBER, 'agent.action_result', 'unavailable'))->toBeTrue();
 });

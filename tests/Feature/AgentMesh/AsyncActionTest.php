@@ -3,8 +3,11 @@
 use App\AgentMesh\AgentMeshServiceProvider;
 use App\AgentMesh\Events\AgentResultReceived;
 use App\AgentMesh\Inbound\ApprovalQueue;
+use App\AgentMesh\Mesh\AgentMeshClient;
+use App\AgentMesh\Mesh\PeerCards;
 use App\AgentMesh\Models\AgentAuditEntry;
 use App\AgentMesh\Models\AgentInbound;
+use App\AgentMesh\Models\AgentOutbound;
 use App\AgentMesh\ProjectRef;
 use App\AgentMesh\Registry\AgentCard;
 use App\AgentMesh\Registry\AgentRegistry;
@@ -16,6 +19,7 @@ use App\AgentMesh\Sweeper\AgentMeshSweeper;
 use App\Events\P2pInboundEvent;
 use App\Services\P2pService;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 
@@ -139,4 +143,105 @@ it('turns a pending result from a read capability into failed', function () {
     ]));
 
     expect(app(AgentRegistry::class)->invoke('code.activity', [], Caller::owner())->status)->toBe('failed');
+});
+
+it('uses the capability async limit, ending past it with failed / expired', function () {
+    app(AgentRegistry::class)->register(new AgentCard('code', 'Code', [
+        new Capability('code.audit_repo', 'action', false, 'x', [], fn ($call) => AgentResult::pending($call->corrId), [], 60 * 24 * 7),
+    ]));
+    agentMeshAsyRequest();
+    app(ApprovalQueue::class)->approve(AGENT_MESH_ASY_PEER, 'corr-async-1');
+    $this->travel(5)->days();
+    app(AgentMeshSweeper::class)->tick();
+    expect(AgentInbound::first()->state)->toBe('running_async');
+
+    $this->travel(2)->days();
+    $this->travel(2)->minutes();
+    app(AgentMeshSweeper::class)->tick();
+    expect(AgentInbound::first()->state)->toBe('failed')
+        ->and(agentMeshAsyResults()[0])->toMatchArray(['status' => 'failed', 'reason' => 'expired']);
+});
+
+it('expires an owner-side pending invoke by its capability limit with reason expired', function () {
+    Event::fake([AgentResultReceived::class]);
+    app(AgentRegistry::class)->register(new AgentCard('code', 'Code', [
+        new Capability('code.audit_repo', 'action', false, 'x', [], fn ($call) => AgentResult::pending($call->corrId), [], 600),
+    ]));
+    app(AgentRegistry::class)->invoke('code.audit_repo', [], Caller::owner(), 'corr-local-3');
+    $this->travel(300)->minutes();
+    expect(app(AgentRegistry::class)->expireLocal())->toBe(0);
+
+    $this->travel(301)->minutes();
+    expect(app(AgentRegistry::class)->expireLocal())->toBe(1);
+    Event::assertDispatched(AgentResultReceived::class, fn ($e) => $e->corrId === 'corr-local-3' && $e->status === 'failed' && $e->reason === 'expired');
+});
+
+it('announces the async limit on action cards and the asker expires its request by it', function () {
+    expect(app(AgentRegistry::class)->capability('code.audit_repo')->announced())->toBe(['id' => 'code.audit_repo', 'mode' => 'action', 'model' => false, 'async_max_minutes' => 240]);
+
+    event(new P2pInboundEvent([
+        'type' => 'mailbox', 'app' => 'dagent', 'msg_type' => 'agent.card', 'sender' => AGENT_MESH_ASY_PEER, 'id' => 'card-1',
+        'payload' => json_encode(['agent' => 'cal', 'capabilities' => [['id' => 'cal.propose_slot', 'mode' => 'action', 'model' => false, 'async_max_minutes' => 60 * 24 * 7]]]),
+    ]));
+    expect(app(PeerCards::class)->find(AGENT_MESH_ASY_PEER, 'cal.propose_slot')['async_max_minutes'])->toBe(10080);
+
+    Event::fake([AgentResultReceived::class]);
+    $sent = app(AgentMeshClient::class)->requestAction(AGENT_MESH_ASY_PEER, 'cal.propose_slot', new ProjectRef('tracker', 'p', AGENT_MESH_ASY_SELF));
+    $this->travel(ApprovalQueue::EXPIRY_DAYS + 6)->days();
+    expect(app(AgentMeshClient::class)->expireOutbound())->toBe(0);
+
+    $this->travel(1)->days();
+    $this->travel(2)->minutes();
+    expect(app(AgentMeshClient::class)->expireOutbound())->toBe(1)
+        ->and(AgentOutbound::find($sent->corrId))->status->toBe('failed')->reason->toBe('expired');
+    Event::assertDispatched(AgentResultReceived::class, fn ($e) => $e->corrId === $sent->corrId && $e->reason === 'expired');
+});
+
+it('drops a card whose async limit is out of range', function () {
+    event(new P2pInboundEvent([
+        'type' => 'mailbox', 'app' => 'dagent', 'msg_type' => 'agent.card', 'sender' => AGENT_MESH_ASY_PEER, 'id' => 'card-2',
+        'payload' => json_encode(['agent' => 'cal', 'capabilities' => [['id' => 'cal.propose_slot', 'mode' => 'action', 'model' => false, 'async_max_minutes' => 0]]]),
+    ]));
+
+    expect(app(PeerCards::class)->find(AGENT_MESH_ASY_PEER, 'cal.propose_slot'))->toBeNull();
+});
+
+it('sends the action result only after the surrounding transaction commits', function () {
+    agentMeshAsyRequest();
+    app(ApprovalQueue::class)->approve(AGENT_MESH_ASY_PEER, 'corr-async-1');
+
+    $inside = null;
+    DB::transaction(function () use (&$inside) {
+        app(ApprovalQueue::class)->complete(AGENT_MESH_ASY_PEER, 'corr-async-1', 'code.audit_repo', new AgentResult('done', 'corr-async-1'));
+        $inside = count(agentMeshAsyResults());
+    });
+
+    expect($inside)->toBe(0)->and(agentMeshAsyResults())->toHaveCount(1);
+});
+
+it('sends nothing when the transaction completing the action rolls back', function () {
+    agentMeshAsyRequest();
+    app(ApprovalQueue::class)->approve(AGENT_MESH_ASY_PEER, 'corr-async-1');
+
+    try {
+        DB::transaction(function () {
+            app(ApprovalQueue::class)->complete(AGENT_MESH_ASY_PEER, 'corr-async-1', 'code.audit_repo', new AgentResult('done', 'corr-async-1'));
+            throw new RuntimeException('rollback');
+        });
+    } catch (RuntimeException) {
+    }
+
+    expect(agentMeshAsyResults())->toBe([])->and(AgentInbound::first()->state)->toBe('running_async');
+});
+
+it('dispatches the owner-side result only after the surrounding transaction commits', function () {
+    Event::fake([AgentResultReceived::class]);
+    app(AgentRegistry::class)->invoke('code.audit_repo', [], Caller::owner(), 'corr-local-4');
+
+    DB::transaction(function () {
+        app(AgentRegistry::class)->complete('corr-local-4', 'code.audit_repo', new AgentResult('done', 'corr-local-4'));
+        Event::assertNotDispatched(AgentResultReceived::class);
+    });
+
+    Event::assertDispatchedTimes(AgentResultReceived::class, 1);
 });

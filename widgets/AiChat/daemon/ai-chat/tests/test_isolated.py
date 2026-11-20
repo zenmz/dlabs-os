@@ -213,6 +213,45 @@ def test_scoped_server_must_be_loopback_agent_endpoint():
         raise AssertionError(f"{url} was accepted")
 
 
+def test_failed_turn_reports_its_cost_and_budget_flag():
+    import asyncio
+
+    from claude_agent_sdk import ResultMessage
+    from fastapi.testclient import TestClient
+
+    import main
+
+    class FakeClient:
+        async def query(self, text):
+            pass
+
+        async def receive_response(self):
+            yield ResultMessage(subtype="error_max_budget_usd", duration_ms=1, duration_api_ms=1, is_error=False,
+                                num_turns=1, session_id="s", total_cost_usd=0.06)
+
+        async def disconnect(self):
+            pass
+
+    try:
+        asyncio.run(claude_client.run_turn(FakeClient(), "x"))
+        raise AssertionError("budget result was accepted")
+    except claude_client.ClaudeTurnError as exc:
+        assert exc.cost_usd == 0.06 and exc.budget_exceeded
+
+    async def fake_new_client(**kwargs):
+        return FakeClient()
+
+    saved = (main.config.CLAUDE_CLI_PATH, main.claude_client.new_client)
+    main.config.CLAUDE_CLI_PATH = "claude"
+    main.claude_client.new_client = fake_new_client
+    try:
+        res = TestClient(main.app).post("/v1/sessions/s-budget/isolated-messages", json={"text": "x"})
+        assert res.status_code == 422
+        assert res.json()["cost_usd"] == 0.06 and res.json()["budget_exceeded"] is True
+    finally:
+        main.config.CLAUDE_CLI_PATH, main.claude_client.new_client = saved
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

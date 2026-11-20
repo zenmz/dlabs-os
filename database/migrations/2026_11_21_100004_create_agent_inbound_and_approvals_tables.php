@@ -27,6 +27,7 @@ return new class extends Migration
             $table->json('reply')->nullable();
             $table->timestamp('reply_sent_at')->nullable();
             $table->unsignedInteger('attempts')->default(0);
+            $table->timestamp('waiting_since')->nullable();
             $table->timestamps();
             $table->unique(['sender', 'corr_id']);
         });

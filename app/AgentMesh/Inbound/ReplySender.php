@@ -5,6 +5,7 @@ namespace App\AgentMesh\Inbound;
 use App\AgentMesh\Mesh\AgentMessages;
 use App\AgentMesh\Models\AgentInbound;
 use App\Services\P2pService;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /** Sends a reply for an inbound request; the reply is also stored on the row so a redelivered request gets it again. */
@@ -20,6 +21,12 @@ class ReplySender
             fn ($v) => $v !== null,
         );
         $row->update(['reply' => ['type' => $type, 'payload' => $payload], 'reply_sent_at' => null]);
+        if (DB::transactionLevel() > 0) {
+            // no mailbox HTTP while holding the SQLite write lock; the sweeper resends if the process dies before commit
+            DB::afterCommit(fn () => $this->resend($row->fresh() ?? $row));
+
+            return true;
+        }
 
         return $this->resend($row);
     }

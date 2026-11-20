@@ -29,12 +29,14 @@ class PeerCards
             $id = is_array($capability) ? ($capability['id'] ?? null) : null;
             $mode = is_array($capability) ? ($capability['mode'] ?? null) : null;
             $model = is_array($capability) ? ($capability['model'] ?? null) : null;
+            $async = is_array($capability) ? ($capability['async_max_minutes'] ?? null) : null;
             if (! is_string($id) || ! str_starts_with($id, $agent.'.') || strlen($id) > 128
                 || ! preg_match('/^[a-z0-9][a-z0-9_-]*\.[a-z0-9_]+$/', $id)
-                || ! in_array($mode, Capability::MODES, true) || ! is_bool($model)) {
+                || ! in_array($mode, Capability::MODES, true) || ! is_bool($model)
+                || ($async !== null && (! is_int($async) || $async < 1 || $async > Capability::ASYNC_MAX_MINUTES))) {
                 return 'malformed';
             }
-            $clean[$id] = ['id' => $id, 'mode' => $mode, 'model' => $model];
+            $clean[$id] = ['id' => $id, 'mode' => $mode, 'model' => $model] + ($mode === 'action' && $async !== null ? ['async_max_minutes' => $async] : []);
         }
 
         if ($clean === []) {
@@ -56,7 +58,7 @@ class PeerCards
         return 'stored';
     }
 
-    /** @return array{id: string, mode: string, model: bool}|null */
+    /** @return array{id: string, mode: string, model: bool, async_max_minutes?: int}|null */
     public function find(string $endpointId, string $capabilityId): ?array
     {
         $agent = explode('.', $capabilityId, 2)[0];

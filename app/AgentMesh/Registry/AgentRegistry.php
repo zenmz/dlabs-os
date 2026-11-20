@@ -4,6 +4,9 @@ namespace App\AgentMesh\Registry;
 
 use App\AgentMesh\Events\AgentResultReceived;
 use App\AgentMesh\Policy\AnswererUnavailable;
+use App\AgentMesh\Policy\AnswerFailed;
+use App\AgentMesh\RefusalReason;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -71,21 +74,27 @@ class AgentRegistry
             return false;
         }
 
-        try {
-            AgentResultReceived::dispatch($corrId, $result->status, $result->reason?->value, $result->result ?? [], 'local');
-        } catch (Throwable $e) {
-            report($e);
-        }
+        DB::afterCommit(function () use ($corrId, $result) {
+            try {
+                AgentResultReceived::dispatch($corrId, $result->status, $result->reason?->value, $result->result ?? [], 'local');
+            } catch (Throwable $e) {
+                report($e);
+            }
+        });
 
         return true;
     }
 
-    /** Fails owner-side calls still pending after `$minutes`; called by the sweeper. */
-    public function expireLocal(int $minutes): int
+    /** Ends owner-side calls pending past their capability's async limit as `failed` / `expired`; called by the sweeper. */
+    public function expireLocal(): int
     {
         $count = 0;
-        foreach (DB::table('agent_local_calls')->whereNull('completed_at')->where('created_at', '<', now()->subMinutes($minutes))->get(['corr_id', 'capability']) as $call) {
-            $count += $this->complete($call->corr_id, $call->capability, new AgentResult('failed', $call->corr_id, ['summary' => 'The action timed out.'])) ? 1 : 0;
+        foreach (DB::table('agent_local_calls')->whereNull('completed_at')->where('created_at', '<', now()->subMinute())->get(['corr_id', 'capability', 'created_at']) as $call) {
+            $minutes = $this->capability($call->capability)?->asyncMinutes() ?? Capability::defaultAsyncMinutes();
+            if (Carbon::parse($call->created_at)->gte(now()->subMinutes($minutes))) {
+                continue;
+            }
+            $count += $this->complete($call->corr_id, $call->capability, new AgentResult('failed', $call->corr_id, ['summary' => 'The action expired.'], RefusalReason::Expired)) ? 1 : 0;
         }
 
         return $count;
@@ -112,6 +121,8 @@ class AgentRegistry
             $out = ($capability->handler)(new AgentCall($capability, $args, $caller, $corrId, $question));
         } catch (AnswererUnavailable $e) {
             throw $e;
+        } catch (AnswerFailed $e) {
+            return new AgentResult($e->reason !== null ? 'denied' : 'failed', $corrId, ['summary' => 'The answer could not be completed.', 'final' => true, 'cost' => $e->cost], $e->reason);
         } catch (Throwable $e) {
             report($e);
 

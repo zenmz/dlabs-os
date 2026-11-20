@@ -34,6 +34,11 @@ class InboundRequests
     /** A handler that keeps failing is answered `unavailable` after this many runs. */
     public const FAILED_ATTEMPTS = 3;
 
+    /** A model read waiting for the answerer ends `unavailable` after this many tries or hours. */
+    public const WAIT_ATTEMPTS = 60;
+
+    public const WAIT_HOURS = 6;
+
     public function __construct(
         private AgentPolicy $policy,
         private AgentRegistry $registry,
@@ -318,7 +323,7 @@ class InboundRequests
         }
 
         if ($capability->model && ! app()->bound(IsolatedAnswerer::class)) {
-            $row->update(['state' => 'queued_model']);
+            $row->update(['state' => 'queued_model', 'waiting_since' => $row->waiting_since ?? now()]);
 
             return;
         }
@@ -337,7 +342,7 @@ class InboundRequests
         try {
             $result = $this->registry->invoke($row->capability, $this->argsFor($row), $this->callerFor($row), $row->corr_id, $row->question);
         } catch (AnswererUnavailable) {
-            $row->update(['state' => 'queued_model', 'attempts' => $row->attempts + 1]);
+            $row->update(['state' => 'queued_model', 'attempts' => $row->attempts + 1, 'waiting_since' => $row->waiting_since ?? now()]);
 
             return;
         }
@@ -357,6 +362,25 @@ class InboundRequests
             }
             $this->answer($row->refresh());
             $done += $row->refresh()->state !== 'queued_model' ? 1 : 0;
+        }
+
+        return $done;
+    }
+
+    /** Ends model reads that waited too long for the answerer as `unavailable`; called by the sweeper. */
+    public function expireWaiting(int $limit = 50): int
+    {
+        $done = 0;
+        $rows = AgentInbound::query()->where('state', 'queued_model')
+            ->where(fn ($q) => $q->where('attempts', '>=', self::WAIT_ATTEMPTS)->orWhere('waiting_since', '<', now()->subHours(self::WAIT_HOURS)))
+            ->orderBy('id')->limit($limit)->get();
+        foreach ($rows as $row) {
+            $claimed = DB::table('agent_inbound')->where('id', $row->id)->where('state', 'queued_model')
+                ->update(['state' => 'answering', 'updated_at' => now()]);
+            if ($claimed === 1) {
+                $this->finishRead($row->refresh(), AgentResult::unavailable($row->corr_id));
+                $done++;
+            }
         }
 
         return $done;
@@ -389,7 +413,7 @@ class InboundRequests
         try {
             $out = ($entry['resolver'])($thread, (string) $row->question);
         } catch (AnswererUnavailable) {
-            $row->update(['state' => 'queued_model', 'attempts' => $row->attempts + 1]);
+            $row->update(['state' => 'queued_model', 'attempts' => $row->attempts + 1, 'waiting_since' => $row->waiting_since ?? now()]);
 
             return;
         } catch (\Throwable $e) {
@@ -424,8 +448,9 @@ class InboundRequests
 
     private function finishRead(AgentInbound $row, AgentResult $result): void
     {
-        if ($result->status === 'pending' || ($result->status === 'failed' && $row->attempts + 1 < self::FAILED_ATTEMPTS)) {
-            $row->update(['state' => 'queued_model', 'attempts' => $row->attempts + 1]);
+        $final = ($result->result['final'] ?? false) === true;
+        if ($result->status === 'pending' || ($result->status === 'failed' && ! $final && $row->attempts + 1 < self::FAILED_ATTEMPTS)) {
+            $row->update(['state' => 'queued_model', 'attempts' => $row->attempts + 1, 'waiting_since' => $row->waiting_since ?? now()]);
 
             return;
         }

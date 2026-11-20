@@ -15,6 +15,7 @@ use App\AgentMesh\Policy\RepoBindings;
 use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
+use App\AgentMesh\Registry\Capability;
 use App\AgentMesh\Roster\ProjectRoster;
 use App\AgentMesh\Threads\AgentThreads;
 use Illuminate\Database\Eloquent\Collection;
@@ -112,13 +113,17 @@ class ApprovalQueue
         return true;
     }
 
-    /** Fails asynchronous actions running longer than `$minutes`; called by the sweeper. */
-    public function expireAsync(int $minutes): int
+    /** Ends asynchronous actions running past their capability's async limit as `failed` / `expired`; called by the sweeper. */
+    public function expireAsync(): int
     {
         $count = 0;
-        $rows = AgentInbound::query()->where('state', 'running_async')->where('updated_at', '<', now()->subMinutes($minutes))->get();
+        $rows = AgentInbound::query()->where('state', 'running_async')->where('updated_at', '<', now()->subMinute())->get();
         foreach ($rows as $row) {
-            $count += $this->complete($row->sender, $row->corr_id, $row->capability, new AgentResult('failed', $row->corr_id, ['summary' => 'The action timed out.'])) ? 1 : 0;
+            $minutes = $this->registry->capability($row->capability)?->asyncMinutes() ?? Capability::defaultAsyncMinutes();
+            if ($row->updated_at->gte(now()->subMinutes($minutes))) {
+                continue;
+            }
+            $count += $this->complete($row->sender, $row->corr_id, $row->capability, new AgentResult('failed', $row->corr_id, ['summary' => 'The action expired.'], RefusalReason::Expired)) ? 1 : 0;
         }
 
         return $count;
@@ -139,6 +144,25 @@ class ApprovalQueue
         return $done;
     }
 
+    /** Ends approved actions that waited too long for the answerer as `unavailable`; called by the sweeper. */
+    public function expireWaiting(int $limit = 50): int
+    {
+        $done = 0;
+        $rows = AgentInbound::query()->where('state', 'approved_waiting')
+            ->where(fn ($q) => $q->where('attempts', '>=', InboundRequests::WAIT_ATTEMPTS)->orWhere('waiting_since', '<', now()->subHours(InboundRequests::WAIT_HOURS)))
+            ->orderBy('id')->limit($limit)->get();
+        foreach ($rows as $row) {
+            $claimed = DB::table('agent_inbound')->where('id', $row->id)->where('state', 'approved_waiting')
+                ->update(['state' => 'deciding', 'updated_at' => now()]);
+            if ($claimed === 1) {
+                $this->finish($row->refresh(), 'unavailable', null, 'approved');
+                $done++;
+            }
+        }
+
+        return $done;
+    }
+
     private function run(AgentInbound $row): array
     {
         if ($this->registry->capability($row->capability) === null) {
@@ -149,7 +173,7 @@ class ApprovalQueue
         try {
             $result = $this->registry->invoke($row->capability, $this->inbound->argsFor($row), $this->inbound->callerFor($row), $row->corr_id);
         } catch (AnswererUnavailable) {
-            $row->update(['state' => 'approved_waiting', 'attempts' => $row->attempts + 1]);
+            $row->update(['state' => 'approved_waiting', 'attempts' => $row->attempts + 1, 'waiting_since' => $row->waiting_since ?? now()]);
 
             return ['status' => 'approved_waiting'];
         }

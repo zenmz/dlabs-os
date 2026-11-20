@@ -2,7 +2,10 @@
 
 namespace App\AgentMesh\Answering;
 
+use App\AgentMesh\Policy\ContactOverrides;
+use App\AgentMesh\Policy\PrivateProjects;
 use App\AgentMesh\ProjectRef;
+use App\AgentMesh\Roster\ProjectRoster;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -19,7 +22,7 @@ class ScopedTokens
     {
         $row = DB::table('agent_scoped_tokens')
             ->where('session_key', $sessionKey)->where('capability', $call->capability)->where('sender', $call->sender)
-            ->where('project_ref', json_encode($call->project->toArray()))->where('expires_at', '>', now())
+            ->where('project_key', $call->project->key())->where('expires_at', '>', now())
             ->get()->first(fn ($r) => $r->repo_path === $call->repoPath && $r->thread_id === $call->threadId);
         if ($row !== null) {
             DB::table('agent_scoped_tokens')->where('token_hash', $row->token_hash)
@@ -35,6 +38,7 @@ class ScopedTokens
             'session_key' => $sessionKey,
             'capability' => $call->capability,
             'sender' => $call->sender,
+            'project_key' => $call->project->key(),
             'project_ref' => json_encode($call->project->toArray()),
             'thread_id' => $call->threadId,
             'repo_path' => $call->repoPath,
@@ -46,12 +50,28 @@ class ScopedTokens
         return $token;
     }
 
+    /** The scope of a live token, only while the sender still shares the project (member, not blocked, not private). */
     public function resolve(string $token): ?ScopedCall
     {
-        $row = DB::table('agent_scoped_tokens')->where('token_hash', hash('sha256', $token))->where('expires_at', '>', now())->first();
+        $row = $token === '' ? null : DB::table('agent_scoped_tokens')->where('token_hash', hash('sha256', $token))->where('expires_at', '>', now())->first();
         $project = $row !== null ? ProjectRef::tryFrom(json_decode($row->project_ref, true)) : null;
+        if ($project === null || ! app(ProjectRoster::class)->isMember($row->sender, $project)
+            || app(ContactOverrides::class)->isBlocked($row->sender) || app(PrivateProjects::class)->isPrivate($project)) {
+            return null;
+        }
 
-        return $project === null ? null : new ScopedCall($row->capability, $row->sender, $project, $row->thread_id, $row->repo_path);
+        return new ScopedCall($row->capability, $row->sender, $project, $row->thread_id, $row->repo_path);
+    }
+
+    public function revoke(string $sender, ?ProjectRef $project = null): int
+    {
+        return DB::table('agent_scoped_tokens')->where('sender', $sender)
+            ->when($project !== null, fn ($q) => $q->where('project_key', $project->key()))->delete();
+    }
+
+    public function revokeProject(ProjectRef $project): int
+    {
+        return DB::table('agent_scoped_tokens')->where('project_key', $project->key())->delete();
     }
 
     public function prune(): int

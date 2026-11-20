@@ -24,6 +24,7 @@ use App\AgentMesh\Listeners\HandleTaskMessage;
 use App\AgentMesh\Listeners\HandleThreadMessage;
 use App\AgentMesh\Listeners\RecordThreadReply;
 use App\AgentMesh\Listeners\ReportCoreTodoStatus;
+use App\AgentMesh\Listeners\RevokeScopedTokensOnRosterChange;
 use App\AgentMesh\Mesh\AgentCardAnnouncer;
 use App\AgentMesh\Mesh\AgentMeshClient;
 use App\AgentMesh\Mesh\PeerCards;
@@ -119,6 +120,7 @@ class AgentMeshServiceProvider extends ServiceProvider
         Event::listen(AgentResultReceived::class, RecordThreadReply::class);
         Event::listen(ThreadClosed::class, CloseHeldTurns::class);
         Event::listen(RosterChanged::class, AnnounceCardsOnRosterChange::class);
+        Event::listen(RosterChanged::class, RevokeScopedTokensOnRosterChange::class);
 
         $this->loadRoutesFrom(__DIR__.'/routes.php');
         $this->loadRoutesFrom(__DIR__.'/routes_mcp.php');

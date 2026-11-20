@@ -8,6 +8,7 @@ use App\AgentMesh\Inbound\ApprovalQueue;
 use App\AgentMesh\Inbound\InboundRequests;
 use App\AgentMesh\Inbound\ReplySender;
 use App\AgentMesh\Mesh\AgentCardAnnouncer;
+use App\AgentMesh\Mesh\AgentMeshClient;
 use App\AgentMesh\Models\AgentInbound;
 use App\AgentMesh\Policy\ApprovalTokens;
 use App\AgentMesh\Registry\AgentRegistry;
@@ -29,6 +30,7 @@ class AgentMeshSweeper
         private AgentRegistry $registry,
         private AgentCardAnnouncer $announcer,
         private ScopedTokens $scoped,
+        private AgentMeshClient $client,
     ) {}
 
     /** @return array<string, int> */
@@ -40,8 +42,8 @@ class AgentMeshSweeper
             'expired' => fn () => $this->approvals->expire(),
             'retried_reads' => fn () => $this->inbound->retryQueued(),
             'retried_actions' => fn () => $this->approvals->retryApproved(),
-            'async_expired' => fn () => $this->approvals->expireAsync((int) config('agent_mesh.async_max_minutes', 240))
-                + $this->registry->expireLocal((int) config('agent_mesh.async_max_minutes', 240)),
+            'waits_expired' => fn () => $this->inbound->expireWaiting() + $this->approvals->expireWaiting(),
+            'async_expired' => fn () => $this->approvals->expireAsync() + $this->registry->expireLocal() + $this->client->expireOutbound(),
             'resent' => fn () => $this->resendUnsent(),
             'threads_closed' => fn () => $this->threads->closeExpired(),
             'held_turns' => fn () => $this->inbound->sweepHeld(),

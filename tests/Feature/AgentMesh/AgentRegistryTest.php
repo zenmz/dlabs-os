@@ -26,7 +26,7 @@ it('lists a registered card with each capability and its mode', function () {
         'agent' => 'tracker',
         'capabilities' => [
             ['id' => 'tracker.member_activity', 'mode' => 'read', 'model' => true],
-            ['id' => 'tracker.plant', 'mode' => 'action', 'model' => false],
+            ['id' => 'tracker.plant', 'mode' => 'action', 'model' => false, 'async_max_minutes' => 240],
         ],
     ]);
 });

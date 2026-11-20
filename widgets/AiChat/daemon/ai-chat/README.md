@@ -74,7 +74,7 @@ Failure (non-2xx):
 ```json
 { "error": "clear error message" }
 ```
-- `422`: invalid body, or the Claude CLI reported an error processing this turn.
+- `422`: invalid body, or the Claude CLI reported an error processing this turn. A failed turn adds `"cost_usd"` (what it still cost) and `"budget_exceeded"` (`true` when the CLI stopped at `--max-budget-usd`, result subtype `error_max_budget_usd`).
 - `409`: session already live in the other mode (isolated vs normal).
 - `503`: `claude` binary not found on the system.
 - `500`: any other unexpected error.
