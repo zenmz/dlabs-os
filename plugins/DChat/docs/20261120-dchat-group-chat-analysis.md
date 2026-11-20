@@ -1,6 +1,6 @@
 # DChat group chat analysis
 
-Risks, optimizations and missing features of group chat (2026-11-20). Stages 1-2 done (section 6); R1-R3, G-F3, G-F5, G-F6 implemented per [`20261120-group-design-phase-3-4.md`](20261120-group-design-phase-3-4.md) section 8. G-F8 waits for the TURN decision. Final behavior: [`../50-groups.md`](../50-groups.md). Continues [`20261120-dchat-optimization-and-features.md`](20261120-dchat-optimization-and-features.md) (F1 and F9 detailed here).
+Risks, optimizations and missing features of group chat (2026-11-20). Stages 1-2 done (section 6); R1-R3, G-F3, G-F5, G-F6 implemented per [`20261120-group-design-phase-3-4.md`](20261120-group-design-phase-3-4.md) section 8 and pushed to `main` in `0b1457f`; not browser-tested yet. G-F8 waits for the TURN decision. Final behavior: [`../50-groups.md`](../50-groups.md). Continues [`20261120-dchat-optimization-and-features.md`](20261120-dchat-optimization-and-features.md) (F1 and F9 detailed here).
 
 Sources read: `frontend/stores/groups.svelte.js`, `lib/groups.js`, `stores/conversations.svelte.js`, `stores/view.svelte.js`, `ThreadHeader.svelte`, `Composer.svelte`, `MessageBubble.svelte`.
 
@@ -74,7 +74,7 @@ Consequence: the group doc grows with messages x members (G-O2), the price of "d
 
 ## 6. Done (2026-11-20)
 
-Not committed; build clean, all JS unit tests pass, no browser test yet.
+Pushed in `0b1457f`; build clean, all JS unit tests pass, no browser test yet.
 
 | # | Result |
 |---|---|

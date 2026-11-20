@@ -1,6 +1,6 @@
 # DChat group design, phase 3-4
 
-Design and implementation record for: node-side storage (1), group admin (2), mailbox (3), leave/rename/photo (4). Risks and features come from [`20261120-dchat-group-chat-analysis.md`](20261120-dchat-group-chat-analysis.md) (R1-R3, G-F3, G-F5, G-F6). Final behavior: [`../50-groups.md`](../50-groups.md). Items 1-4 are implemented (section 8), not committed, not browser-tested (waits for all nodes on the new version). Group call (G-F8) is out: waits for the TURN decision. Design still awaits owner review.
+Design and implementation record for: node-side storage (1), group admin (2), mailbox (3), leave/rename/photo (4). Risks and features come from [`20261120-dchat-group-chat-analysis.md`](20261120-dchat-group-chat-analysis.md) (R1-R3, G-F3, G-F5, G-F6). Final behavior: [`../50-groups.md`](../50-groups.md). Items 1-4 are implemented and pushed to `main` in `0b1457f` (section 8), not browser-tested (waits for all nodes on the new version). Group call (G-F8) is out: waits for the TURN decision. Design still awaits owner review.
 
 Sources: `lib/groups.js`, `stores/groups.svelte.js`, `stores/conversations.svelte.js`, `service.js`, `Listeners/PackageTransferListener.php`, `DChatServiceProvider.php`, core `MailboxMessageFoldListener.php`, `P2pService.php`, kernel `daemons/p2p/src/doc.rs`, `state.rs`.
 
@@ -137,7 +137,7 @@ Needs three nodes (Windows, Mac, a third); without the third, mailbox and admin 
 ## 8. Implemented (2026-11-20)
 
 ### Item 1: node storage
-Not committed, not browser-tested.
+Pushed in `0b1457f`, not browser-tested.
 - Backend: migration `dchat_groups`, model `ChatGroup` (`encrypted:array`), `GroupController` (`GET /groups`, `PUT /groups/{topic}`, `DELETE /groups/{topic}`), error `daemon_unreachable` in `lang/`. Columns `admins`, `avatar`, `left_at` were added with items 2 and 4 so no column sat unused.
 - Frontend: `lib/groups.js` stamps `updatedAt` and notifies the store on every change; new `lib/groupsync.js` holds merge rules and the queue; the group store pushes to the node and merges at boot.
 - Tests: `Tests/Feature/GroupStoreTest.php` (8) and `lib/__tests__/groupsync.test.js` (8). All DChat JS tests (131) pass, build clean, CommentConvention and pint pass.
@@ -151,7 +151,7 @@ Test steps:
 5. Set Network to Offline, create `Uji Grup Antre`, go Online and reload: the group is saved on the node (queue resent) and `dchatv2.groupsync.*` is empty again.
 
 ### Item 2: admin
-Not committed, not browser-tested.
+Pushed in `0b1457f`, not browser-tested.
 - `lib/groupsys.js`: system types `create`, `promote`, `demote`, and `foldMembership` (recompute members and admins from the log, including admin handover to the longest-standing member). `applySys` for old groups ignores types other than `add`/`remove`; otherwise a `promote` in an old group would read as "remove".
 - `lib/groups.js`: new groups get `admins: [creator]`, plus `patchGroup`, `isAdminMode`, `canManage`. `lib/invites.js` carries `admins`.
 - Group store: `createGroup` writes `sys.create` after the group key is registered; `applyLog` replaces one-by-one application for admin groups; add, remove and key rotation check `canManage`; new action `setAdmin`; an invite for a known group is rejected unless from an admin. `sys.remove` is now written **before** the key rotates so the removed member can read it.

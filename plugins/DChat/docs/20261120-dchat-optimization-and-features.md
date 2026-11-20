@@ -2,7 +2,7 @@
 
 Date: 2026-11-20. Read to see which DChat optimizations and features are done, open, or waiting on a decision.
 
-Status as of 2026-11-20: O1, O2, O4, O6, F3, and N3 are implemented (uncommitted, not tested in a browser). The rest is analysis only; details in §6.
+Status as of 2026-11-20: O1, O2, O4, O6, F3, and N3 are implemented and pushed to `main` (`2ced5b8`, `d09c20e`). F1 and F9 were built as part of the group chat work (`0b1457f`); see `20261120-dchat-group-chat-analysis.md`. None of it is tested in a browser yet. The rest is analysis only; details in §6.
 
 Sources: code in `frontend/stores/conversations.svelte.js`, `frontend/service.js`, `frontend/stores/presence.svelte.js`, `frontend/stores/view.svelte.js`, and the findings register `20261119-temuan-awal-dchat.yml`. No new browser measurements; the load figures below are estimated from the code shape.
 
