@@ -19,9 +19,9 @@ class DaemonHealthService
     }
 
     /**
-     * Dapatkan status operasional seluruh daemon dan ringkasan metrik host.
+     * Operational status of every daemon plus host metrics summary.
      *
-     * @return array<string, mixed>
+     * @return@return array<string, mixed>
      */
     public function getDaemonsStatus(): array
     {

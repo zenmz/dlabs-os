@@ -23,9 +23,9 @@ pub const STREAM_ALPN: &[u8] = b"dlabsos/p2p/stream/1";
 const DIAL_TIMEOUT: Duration = Duration::from_secs(15);
 /// An idle handshake would hold a connection-cap slot without using it.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_NAMA: usize = 64;
-const DEFAULT_MAX_KONEKSI: i64 = 32;
-const TOLAKAN_DISIMPAN: usize = 16;
+const MAX_TUNNEL_NAME_LEN: usize = 64;
+const DEFAULT_MAX_CONNECTIONS: i64 = 32;
+const REFUSALS_KEPT: usize = 16;
 const BUF: usize = 16 * 1024;
 
 fn now_ms() -> i64 {
@@ -36,20 +36,20 @@ fn now_ms() -> i64 {
 }
 
 /// What the tunnel needs from its host process; kept narrow so `terowongand` stays minimal.
-pub trait Inang: Clone + Send + Sync + 'static {
+pub trait Host: Clone + Send + Sync + 'static {
     fn endpoint(&self) -> &iroh::Endpoint;
     fn streams(&self) -> &Arc<StreamState>;
 
     /// Contact gate; an `Err` reason is recorded in `tolakan_terakhir`.
     /// Not an independent layer (the `peers` list is): revoking a contact revokes its tunnels.
-    /// A build without a contact directory may always return `Ok` if it says so via [`Inang::lapisan`].
-    fn gerbang_kontak(&self, from: &str) -> impl Future<Output = Result<(), String>> + Send;
+    /// A build without a contact directory may always return `Ok` if it says so via [`Host::layers`].
+    fn contact_gate(&self, from: &str) -> impl Future<Output = Result<(), String>> + Send;
 
     /// Marks the peer alive; a no-op in tunnel-only builds.
-    fn tandai_hidup(&self, from: &str) -> impl Future<Output = ()> + Send;
+    fn note_alive(&self, from: &str) -> impl Future<Output = ()> + Send;
 
     /// Gate layers active in this process, reported in `GET /streams` so builds with different gates are distinguishable.
-    fn lapisan(&self) -> &'static [&'static str];
+    fn layers(&self) -> &'static [&'static str];
 }
 
 #[derive(Deserialize, Serialize, Clone, Default)]
@@ -83,18 +83,18 @@ pub struct Forward {
 }
 
 #[derive(Serialize, Clone)]
-pub struct Cacat {
+pub struct Defect {
     pub sisi: &'static str,
     pub nama: String,
-    pub alasan: String,
+    pub reason: String,
 }
 
 #[derive(Serialize, Clone)]
-pub struct Tolakan {
+pub struct Refusal {
     pub waktu_ms: i64,
     pub peer: String,
     pub nama: String,
-    pub alasan: String,
+    pub reason: String,
 }
 
 #[derive(Default)]
@@ -108,10 +108,10 @@ pub struct Stat {
 pub struct StreamState {
     /// Only entries that passed validation; failures are in `cacat`.
     pub cfg: StreamConfig,
-    pub cacat: Vec<Cacat>,
+    pub cacat: Vec<Defect>,
     pub stat_expose: HashMap<String, Arc<Stat>>,
     pub stat_forward: HashMap<String, Arc<Stat>>,
-    pub tolakan: Mutex<VecDeque<Tolakan>>,
+    pub tolakan: Mutex<VecDeque<Refusal>>,
     /// Reported so an unreadable config is distinguishable from an empty one.
     pub sumber: String,
 }
@@ -125,10 +125,10 @@ impl StreamState {
             Ok(b) => match serde_json::from_slice(&b) {
                 Ok(c) => c,
                 Err(e) => {
-                    cacat.push(Cacat {
+                    cacat.push(Defect {
                         sisi: "berkas",
                         nama: sumber.clone(),
-                        alasan: format!("unparseable: {e}"),
+                        reason: format!("unparseable: {e}"),
                     });
                     StreamConfig::default()
                 }
@@ -138,16 +138,16 @@ impl StreamState {
 
         let mut expose: Vec<Expose> = Vec::new();
         for e in mentah.expose {
-            if let Err(alasan) = periksa_expose(&e, &expose) {
-                cacat.push(Cacat { sisi: "expose", nama: e.nama.clone(), alasan });
+            if let Err(reason) = check_expose(&e, &expose) {
+                cacat.push(Defect { sisi: "expose", nama: e.nama.clone(), reason });
                 continue;
             }
             expose.push(e);
         }
         let mut forward: Vec<Forward> = Vec::new();
         for f in mentah.forward {
-            if let Err(alasan) = periksa_forward(&f, &forward) {
-                cacat.push(Cacat { sisi: "forward", nama: f.nama.clone(), alasan });
+            if let Err(reason) = check_forward(&f, &forward) {
+                cacat.push(Defect { sisi: "forward", nama: f.nama.clone(), reason });
                 continue;
             }
             forward.push(f);
@@ -163,7 +163,7 @@ impl StreamState {
             .collect();
 
         for c in &cacat {
-            warn!(sisi = c.sisi, nama = %c.nama, alasan = %c.alasan, "tunnel entry REJECTED");
+            warn!(sisi = c.sisi, nama = %c.nama, reason = %c.reason, "tunnel entry REJECTED");
         }
         info!(
             expose = expose.len(),
@@ -182,23 +182,23 @@ impl StreamState {
         }
     }
 
-    async fn tolak(&self, peer: &str, nama: &str, alasan: String) {
-        warn!(peer, nama, alasan = %alasan, "tunnel: connection refused");
+    async fn refuse(&self, peer: &str, nama: &str, reason: String) {
+        warn!(peer, nama, reason = %reason, "tunnel: connection refused");
         let mut ring = self.tolakan.lock().await;
-        if ring.len() == TOLAKAN_DISIMPAN {
+        if ring.len() == REFUSALS_KEPT {
             ring.pop_front();
         }
-        ring.push_back(Tolakan {
+        ring.push_back(Refusal {
             waktu_ms: now_ms(),
             peer: peer.to_string(),
             nama: nama.to_string(),
-            alasan,
+            reason,
         });
     }
 }
 
 /// Loopback is enforced here: a single `0.0.0.0` would expose the destination's whole LAN.
-fn alamat_loopback(s: &str) -> Result<SocketAddr, String> {
+fn loopback_addr(s: &str) -> Result<SocketAddr, String> {
     let addr: SocketAddr = s.parse().map_err(|_| format!("address {s:?} unreadable"))?;
     if !addr.ip().is_loopback() {
         return Err(format!("address {s:?} is not loopback"));
@@ -206,9 +206,9 @@ fn alamat_loopback(s: &str) -> Result<SocketAddr, String> {
     Ok(addr)
 }
 
-fn periksa_nama(nama: &str) -> Result<(), String> {
-    if nama.is_empty() || nama.len() > MAX_NAMA {
-        return Err(format!("name must be 1..{MAX_NAMA} characters"));
+fn check_name(nama: &str) -> Result<(), String> {
+    if nama.is_empty() || nama.len() > MAX_TUNNEL_NAME_LEN {
+        return Err(format!("name must be 1..{MAX_TUNNEL_NAME_LEN} characters"));
     }
     if !nama
         .chars()
@@ -219,12 +219,12 @@ fn periksa_nama(nama: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn periksa_expose(e: &Expose, sudah: &[Expose]) -> Result<(), String> {
-    periksa_nama(&e.nama)?;
-    if sudah.iter().any(|x| x.nama == e.nama) {
+fn check_expose(e: &Expose, existing: &[Expose]) -> Result<(), String> {
+    check_name(&e.nama)?;
+    if existing.iter().any(|x| x.nama == e.nama) {
         return Err("duplicate name".into());
     }
-    alamat_loopback(&e.addr)?;
+    loopback_addr(&e.addr)?;
     if e.peers.is_empty() {
         return Err("peers list is empty — nobody may reach it".into());
     }
@@ -235,13 +235,13 @@ fn periksa_expose(e: &Expose, sudah: &[Expose]) -> Result<(), String> {
     Ok(())
 }
 
-fn periksa_forward(f: &Forward, sudah: &[Forward]) -> Result<(), String> {
-    periksa_nama(&f.nama)?;
-    if sudah.iter().any(|x| x.nama == f.nama) {
+fn check_forward(f: &Forward, existing: &[Forward]) -> Result<(), String> {
+    check_name(&f.nama)?;
+    if existing.iter().any(|x| x.nama == f.nama) {
         return Err("nama kembar".into());
     }
-    let listen = alamat_loopback(&f.listen)?;
-    if sudah
+    let listen = loopback_addr(&f.listen)?;
+    if existing
         .iter()
         .any(|x| x.listen.parse::<SocketAddr>().ok() == Some(listen))
     {
@@ -254,32 +254,32 @@ fn periksa_forward(f: &Forward, sudah: &[Forward]) -> Result<(), String> {
 }
 
 #[derive(Clone)]
-pub struct StreamProto<H: Inang> {
-    pub inang: H,
+pub struct StreamProto<H: Host> {
+    pub host: H,
 }
 
-impl<H: Inang> std::fmt::Debug for StreamProto<H> {
+impl<H: Host> std::fmt::Debug for StreamProto<H> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StreamProto").finish_non_exhaustive()
     }
 }
 
-impl<H: Inang> iroh::protocol::ProtocolHandler for StreamProto<H> {
+impl<H: Host> iroh::protocol::ProtocolHandler for StreamProto<H> {
     async fn accept(
         &self,
         conn: iroh::endpoint::Connection,
     ) -> Result<(), iroh::protocol::AcceptError> {
         let from = conn.remote_id().to_string();
-        self.inang.tandai_hidup(&from).await;
-        let st = self.inang.streams().clone();
+        self.host.note_alive(&from).await;
+        let st = self.host.streams().clone();
 
         // Gates are checked per stream, not per connection: config can change in between and the cap is per stream.
         while let Ok((send, recv)) = conn.accept_bi().await {
-            let inang = self.inang.clone();
+            let host = self.host.clone();
             let st = st.clone();
             let from = from.clone();
             tokio::spawn(async move {
-                if let Err(e) = layani(inang, st, from, send, recv).await {
+                if let Err(e) = serve(host, st, from, send, recv).await {
                     warn!(error = %e, "tunnel: stream ended with error");
                 }
             });
@@ -288,30 +288,30 @@ impl<H: Inang> iroh::protocol::ProtocolHandler for StreamProto<H> {
     }
 }
 
-async fn layani<H: Inang>(
-    inang: H,
+async fn serve<H: Host>(
+    host: H,
     st: Arc<StreamState>,
     from: String,
     mut send: iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
 ) -> anyhow::Result<()> {
-    let nama = match tokio::time::timeout(HANDSHAKE_TIMEOUT, baca_nama(&mut recv)).await {
+    let nama = match tokio::time::timeout(HANDSHAKE_TIMEOUT, read_name(&mut recv)).await {
         Ok(Ok(n)) => n,
         Ok(Err(e)) => return Err(e),
         Err(_) => anyhow::bail!("handshake did not finish within {DIAL_TIMEOUT:?}"),
     };
 
     let Some(entri) = st.cfg.expose.iter().find(|e| e.nama == nama).cloned() else {
-        st.tolak(&from, &nama, "name not exposed".into()).await;
-        return tolak(&mut send, "nama tak di-expose").await;
+        st.refuse(&from, &nama, "name not exposed".into()).await;
+        return refuse(&mut send, "nama tak di-expose").await;
     };
     if !entri.peers.iter().any(|p| *p == from) {
-        st.tolak(&from, &nama, "peer not in list".into()).await;
-        return tolak(&mut send, "peer tak ada di daftar").await;
+        st.refuse(&from, &nama, "peer not in list".into()).await;
+        return refuse(&mut send, "peer tak ada di daftar").await;
     }
-    if let Err(alasan) = inang.gerbang_kontak(&from).await {
-        st.tolak(&from, &nama, alasan.clone()).await;
-        return tolak(&mut send, &alasan).await;
+    if let Err(reason) = host.contact_gate(&from).await {
+        st.refuse(&from, &nama, reason.clone()).await;
+        return refuse(&mut send, &reason).await;
     }
 
     let stat = st
@@ -319,25 +319,25 @@ async fn layani<H: Inang>(
         .get(&nama)
         .cloned()
         .unwrap_or_else(|| Arc::new(Stat::default()));
-    let plafon = entri.max_koneksi.unwrap_or(DEFAULT_MAX_KONEKSI);
+    let plafon = entri.max_koneksi.unwrap_or(DEFAULT_MAX_CONNECTIONS);
     // Increment before checking: read-then-increment lets N concurrent streams all pass.
     if stat.hidup.fetch_add(1, Ordering::SeqCst) + 1 > plafon {
         stat.hidup.fetch_sub(1, Ordering::SeqCst);
-        st.tolak(&from, &nama, format!("cap of {plafon} connections is full")).await;
-        return tolak(&mut send, "plafon koneksi penuh").await;
+        st.refuse(&from, &nama, format!("cap of {plafon} connections is full")).await;
+        return refuse(&mut send, "plafon koneksi penuh").await;
     }
-    let _slot = SlotHidup(stat.clone());
+    let _slot = LiveSlot(stat.clone());
 
     let addr = entri.addr.clone();
     let tcp = match tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(&addr)).await {
         Ok(Ok(t)) => t,
         Ok(Err(e)) => {
-            st.tolak(&from, &nama, format!("destination refused: {e}")).await;
-            return tolak(&mut send, "tujuan tak bisa dihubungi").await;
+            st.refuse(&from, &nama, format!("destination refused: {e}")).await;
+            return refuse(&mut send, "tujuan tak bisa dihubungi").await;
         }
         Err(_) => {
-            st.tolak(&from, &nama, "destination did not answer".into()).await;
-            return tolak(&mut send, "tujuan tak bisa dihubungi").await;
+            st.refuse(&from, &nama, "destination did not answer".into()).await;
+            return refuse(&mut send, "tujuan tak bisa dihubungi").await;
         }
     };
 
@@ -346,23 +346,23 @@ async fn layani<H: Inang>(
     info!(peer = %from, nama = %nama, addr = %addr, "tunnel: stream opened");
 
     let (tcp_r, tcp_w) = tcp.into_split();
-    pipa(recv, tcp_w, tcp_r, send, &stat.byte_ke_tujuan, &stat.byte_dari_tujuan).await;
+    pipe(recv, tcp_w, tcp_r, send, &stat.byte_ke_tujuan, &stat.byte_dari_tujuan).await;
     Ok(())
 }
 
-/// Guard that always decrements the live counter, since `layani` has many exit paths.
-struct SlotHidup(Arc<Stat>);
-impl Drop for SlotHidup {
+/// Guard that always decrements the live counter, since `serve` has many exit paths.
+struct LiveSlot(Arc<Stat>);
+impl Drop for LiveSlot {
     fn drop(&mut self) {
         self.0.hidup.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
-async fn baca_nama(recv: &mut iroh::endpoint::RecvStream) -> anyhow::Result<String> {
+async fn read_name(recv: &mut iroh::endpoint::RecvStream) -> anyhow::Result<String> {
     let mut len = [0u8; 1];
     recv.read_exact(&mut len).await?;
     let n = len[0] as usize;
-    if n == 0 || n > MAX_NAMA {
+    if n == 0 || n > MAX_TUNNEL_NAME_LEN {
         anyhow::bail!("name length {n} out of range");
     }
     let mut buf = vec![0u8; n];
@@ -371,17 +371,17 @@ async fn baca_nama(recv: &mut iroh::endpoint::RecvStream) -> anyhow::Result<Stri
 }
 
 /// Replies with the refusal reason instead of dropping the connection silently.
-async fn tolak(send: &mut iroh::endpoint::SendStream, alasan: &str) -> anyhow::Result<()> {
-    let b = alasan.as_bytes();
+async fn refuse(send: &mut iroh::endpoint::SendStream, reason: &str) -> anyhow::Result<()> {
+    let b = reason.as_bytes();
     send.write_all(&[0u8, b.len().min(255) as u8]).await?;
     send.write_all(&b[..b.len().min(255)]).await?;
     let _ = send.finish();
     Ok(())
 }
 
-pub fn spawn_forwarders<H: Inang>(inang: H) {
-    for f in inang.streams().cfg.forward.clone() {
-        let inang = inang.clone();
+pub fn spawn_forwarders<H: Host>(host: H) {
+    for f in host.streams().cfg.forward.clone() {
+        let host = host.clone();
         tokio::spawn(async move {
             let listener = match TcpListener::bind(&f.listen).await {
                 Ok(l) => l,
@@ -394,10 +394,10 @@ pub fn spawn_forwarders<H: Inang>(inang: H) {
             info!(nama = %f.nama, listen = %f.listen, peer = %f.peer, "tunnel: listener ready");
             loop {
                 let Ok((tcp, _)) = listener.accept().await else { continue };
-                let inang = inang.clone();
+                let host = host.clone();
                 let f = f.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = teruskan(inang, f.clone(), tcp).await {
+                    if let Err(e) = forward_conn(host, f.clone(), tcp).await {
                         warn!(nama = %f.nama, error = %e, "tunnel: forwarding failed");
                     }
                 });
@@ -406,9 +406,9 @@ pub fn spawn_forwarders<H: Inang>(inang: H) {
     }
 }
 
-async fn teruskan<H: Inang>(inang: H, f: Forward, tcp: TcpStream) -> anyhow::Result<()> {
+async fn forward_conn<H: Host>(host: H, f: Forward, tcp: TcpStream) -> anyhow::Result<()> {
     let peer: EndpointId = f.peer.parse().map_err(|_| anyhow::anyhow!("peer invalid"))?;
-    let conn = tokio::time::timeout(DIAL_TIMEOUT, inang.endpoint().connect(peer, STREAM_ALPN))
+    let conn = tokio::time::timeout(DIAL_TIMEOUT, host.endpoint().connect(peer, STREAM_ALPN))
         .await
         .map_err(|_| anyhow::anyhow!("dial peer exceeded {DIAL_TIMEOUT:?}"))??;
     let (mut send, mut recv) = conn.open_bi().await?;
@@ -423,7 +423,7 @@ async fn teruskan<H: Inang>(inang: H, f: Forward, tcp: TcpStream) -> anyhow::Res
         .map_err(|_| anyhow::anyhow!("destination did not answer the handshake"))??;
     if status[0] != 1 {
         let mut len = [0u8; 1];
-        let alasan = match recv.read_exact(&mut len).await {
+        let reason = match recv.read_exact(&mut len).await {
             Ok(()) => {
                 let mut buf = vec![0u8; len[0] as usize];
                 recv.read_exact(&mut buf).await.ok();
@@ -431,10 +431,10 @@ async fn teruskan<H: Inang>(inang: H, f: Forward, tcp: TcpStream) -> anyhow::Res
             }
             Err(_) => "(no reason)".into(),
         };
-        anyhow::bail!("rejected by destination: {alasan}");
+        anyhow::bail!("rejected by destination: {reason}");
     }
 
-    let stat = inang
+    let stat = host
         .streams()
         .stat_forward
         .get(&f.nama)
@@ -442,33 +442,33 @@ async fn teruskan<H: Inang>(inang: H, f: Forward, tcp: TcpStream) -> anyhow::Res
         .unwrap_or_else(|| Arc::new(Stat::default()));
     stat.total.fetch_add(1, Ordering::Relaxed);
     stat.hidup.fetch_add(1, Ordering::SeqCst);
-    let _slot = SlotHidup(stat.clone());
+    let _slot = LiveSlot(stat.clone());
 
     let (tcp_r, tcp_w) = tcp.into_split();
-    pipa(recv, tcp_w, tcp_r, send, &stat.byte_dari_tujuan, &stat.byte_ke_tujuan).await;
+    pipe(recv, tcp_w, tcp_r, send, &stat.byte_dari_tujuan, &stat.byte_ke_tujuan).await;
     Ok(())
 }
 
 /// Copies both directions concurrently; one side reaching EOF must not close the other (SSE requests end while responses stream for hours).
-async fn pipa<R1, W1, R2, W2>(
+async fn pipe<R1, W1, R2, W2>(
     r1: R1,
     w1: W1,
     r2: R2,
     w2: W2,
-    hitung1: &AtomicU64,
-    hitung2: &AtomicU64,
+    count1: &AtomicU64,
+    count2: &AtomicU64,
 ) where
     R1: AsyncRead + Unpin,
     W1: AsyncWrite + Unpin,
     R2: AsyncRead + Unpin,
     W2: AsyncWrite + Unpin,
 {
-    let a = salin(r1, w1, hitung1);
-    let b = salin(r2, w2, hitung2);
+    let a = copy_stream(r1, w1, count1);
+    let b = copy_stream(r2, w2, count2);
     tokio::join!(a, b);
 }
 
-async fn salin<R, W>(mut src: R, mut dst: W, hitung: &AtomicU64)
+async fn copy_stream<R, W>(mut src: R, mut dst: W, count: &AtomicU64)
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -478,7 +478,7 @@ where
         match src.read(&mut buf).await {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                hitung.fetch_add(n as u64, Ordering::Relaxed);
+                count.fetch_add(n as u64, Ordering::Relaxed);
                 if dst.write_all(&buf[..n]).await.is_err() {
                     break;
                 }
@@ -489,8 +489,8 @@ where
 }
 
 /// Body of `GET /streams`, including rejected config entries; plain JSON so each binary keeps its own router.
-pub async fn status<H: Inang>(inang: &H) -> serde_json::Value {
-    let st = inang.streams().clone();
+pub async fn status<H: Host>(host: &H) -> serde_json::Value {
+    let st = host.streams().clone();
     let expose: Vec<_> = st
         .cfg
         .expose
@@ -501,7 +501,7 @@ pub async fn status<H: Inang>(inang: &H) -> serde_json::Value {
                 "nama": e.nama,
                 "addr": e.addr,
                 "peers": e.peers.len(),
-                "max_koneksi": e.max_koneksi.unwrap_or(DEFAULT_MAX_KONEKSI),
+                "max_koneksi": e.max_koneksi.unwrap_or(DEFAULT_MAX_CONNECTIONS),
                 "hidup": s.map(|s| s.hidup.load(Ordering::Relaxed)).unwrap_or(0),
                 "total": s.map(|s| s.total.load(Ordering::Relaxed)).unwrap_or(0),
                 "byte_ke_tujuan": s.map(|s| s.byte_ke_tujuan.load(Ordering::Relaxed)).unwrap_or(0),
@@ -529,7 +529,7 @@ pub async fn status<H: Inang>(inang: &H) -> serde_json::Value {
     let tolakan: Vec<_> = st.tolakan.lock().await.iter().cloned().collect();
     json!({
         "sumber": st.sumber,
-        "lapisan": inang.lapisan(),
+        "lapisan": host.layers(),
         "expose": expose,
         "forward": forward,
         "ditolak_saat_muat": st.cacat,
@@ -558,34 +558,34 @@ mod tests {
     #[test]
     fn non_loopback_addr_is_rejected() {
         let p = peer();
-        assert!(periksa_expose(&expose("panel", "0.0.0.0:3033", &[&p]), &[]).is_err());
-        assert!(periksa_expose(&expose("panel", "192.168.1.10:3033", &[&p]), &[]).is_err());
-        assert!(periksa_expose(&expose("panel", "127.0.0.1:3033", &[&p]), &[]).is_ok());
+        assert!(check_expose(&expose("panel", "0.0.0.0:3033", &[&p]), &[]).is_err());
+        assert!(check_expose(&expose("panel", "192.168.1.10:3033", &[&p]), &[]).is_err());
+        assert!(check_expose(&expose("panel", "127.0.0.1:3033", &[&p]), &[]).is_ok());
     }
 
     /// An empty list means zero peers, never all peers.
     #[test]
     fn empty_peers_does_not_mean_all() {
         let e = expose("panel", "127.0.0.1:3033", &[]);
-        assert!(periksa_expose(&e, &[]).is_err());
+        assert!(check_expose(&e, &[]).is_err());
     }
 
     #[test]
     fn non_endpoint_id_peer_is_rejected() {
         let e = expose("panel", "127.0.0.1:3033", &["not-hex"]);
-        assert!(periksa_expose(&e, &[]).is_err());
+        assert!(check_expose(&e, &[]).is_err());
     }
 
     #[test]
     fn duplicate_name_and_listen_are_rejected() {
         let p = peer();
-        let sudah = vec![expose("panel", "127.0.0.1:3033", &[&p])];
-        assert!(periksa_expose(&expose("panel", "127.0.0.1:3034", &[&p]), &sudah).is_err());
+        let existing = vec![expose("panel", "127.0.0.1:3033", &[&p])];
+        assert!(check_expose(&expose("panel", "127.0.0.1:3034", &[&p]), &existing).is_err());
 
         let f1 = Forward { nama: "a".into(), peer: p.clone(), listen: "127.0.0.1:13033".into() };
         let f2 = Forward { nama: "b".into(), peer: p.clone(), listen: "127.0.0.1:13033".into() };
-        assert!(periksa_forward(&f1, &[]).is_ok());
-        assert!(periksa_forward(&f2, &[f1]).is_err());
+        assert!(check_forward(&f1, &[]).is_ok());
+        assert!(check_forward(&f2, &[f1]).is_err());
     }
 
     /// A bad entry must not drop its healthy neighbour, and must be recorded.

@@ -89,17 +89,17 @@ pub(crate) async fn ensure_subscribed(
     // Re-check ownership after the gap: `doc_forget` or a fast-dying reader may have left the topic unowned.
     {
         // Owned: proceed. Superseded: a newer same-mode generation already joined. Gone: subscription torn down.
-        enum Nasib { Milik, Digantikan, Hilang }
-        let nasib = {
+        enum Fate { Owned, Superseded, Gone }
+        let fate = {
             let t = node.topics.lock().await;
             match t.get(topic_hex) {
-                Some((_, _, g)) if *g == generation => Nasib::Milik,
-                Some((_, m, _)) if *m == mode => Nasib::Digantikan,
-                Some(_) => Nasib::Hilang,
-                None => Nasib::Hilang,
+                Some((_, _, g)) if *g == generation => Fate::Owned,
+                Some((_, m, _)) if *m == mode => Fate::Superseded,
+                Some(_) => Fate::Gone,
+                None => Fate::Gone,
             }
         };
-        if !matches!(nasib, Nasib::Milik) {
+        if !matches!(fate, Fate::Owned) {
             // Remove the handle only if it belongs to this generation.
             {
                 let mut readers = node.topic_readers.lock().await;
@@ -110,7 +110,7 @@ pub(crate) async fn ensure_subscribed(
                 }
             }
             handle.abort();
-            if matches!(nasib, Nasib::Digantikan) {
+            if matches!(fate, Fate::Superseded) {
                 warn!(topic = %topic_hex, generation, "reader superseded by a newer generation during setup: this reader cancelled, subscription kept");
                 return Ok(true);
             }
@@ -390,11 +390,11 @@ async fn handle_sentinel(
         .lock()
         .await
         .decide_pull(topic, &s.f, &s.g, now);
-    let tunda = match keputusan {
-        crate::sentinel::PullDecision::Sekarang => 0u64,
+    let delay = match keputusan {
+        crate::sentinel::PullDecision::Now => 0u64,
         // Scheduled, not dropped: with no periodic anti-entropy, the last write before silence would never propagate.
-        crate::sentinel::PullDecision::Nanti(ms) => ms,
-        crate::sentinel::PullDecision::Lewati => return,
+        crate::sentinel::PullDecision::Later(ms) => ms,
+        crate::sentinel::PullDecision::Skip => return,
     };
     let Ok(peer) = s.f.parse::<EndpointId>() else {
         return;
@@ -405,48 +405,48 @@ async fn handle_sentinel(
     let n = node.clone();
     let tp = topic.to_string();
     let from = s.f.clone();
-    let pengantar = delivered_from.to_string();
+    let forwarder = delivered_from.to_string();
     let mut gen = s.g.clone();
     tokio::spawn(async move {
-        if tunda > 0 {
+        if delay > 0 {
             // An empty token bucket means wait again, never cancel: a poke must not be lost.
-            let mut sisa = tunda;
+            let mut remaining = delay;
             loop {
-                tokio::time::sleep(Duration::from_millis(sisa)).await;
-                let lanjut = n.sentinel.lock().await.lanjutkan_tertunda(
+                tokio::time::sleep(Duration::from_millis(remaining)).await;
+                let resume = n.sentinel.lock().await.resume_pending(
                     &tp,
                     &from,
                     &gen,
                     crate::util::now_ms(),
                 );
-                match lanjut {
-                    crate::sentinel::LanjutTarik::Mulai(g) => {
+                match resume {
+                    crate::sentinel::ResumePull::Start(g) => {
                         gen = g;
                         break;
                     }
-                    crate::sentinel::LanjutTarik::Tunggu(ms) => sisa = ms,
+                    crate::sentinel::ResumePull::Wait(ms) => remaining = ms,
                 }
             }
         }
 
-        let mut percobaan = 0usize;
+        let mut attempt = 0usize;
         // Cap for the whole chain, never reset: otherwise unsigned pokes with fresh generations could make us dial the named peer forever without paying a token.
-        const PUTARAN_MAKS: usize = 16;
+        const MAX_ROUNDS: usize = 16;
         let mut putaran = 0usize;
         loop {
             putaran += 1;
-            if putaran > PUTARAN_MAKS {
-                n.sentinel.lock().await.lepaskan(&tp, &from);
-                warn!(topic = %tp, from = %from, round = PUTARAN_MAKS, "poke chain hit the round cap: released");
+            if putaran > MAX_ROUNDS {
+                n.sentinel.lock().await.release(&tp, &from);
+                warn!(topic = %tp, from = %from, round = MAX_ROUNDS, "poke chain hit the round cap: released");
                 break;
             }
             // The final attempt goes to a different peer: retrying a dead writer cannot succeed.
-            let sasaran = if percobaan >= crate::sentinel::PERCOBAAN_PEER_LAIN {
-                match pilih_peer_lain(&n, &tp, &from, &pengantar).await {
+            let sasaran = if attempt >= crate::sentinel::OTHER_PEER_ATTEMPT {
+                match pick_other_peer(&n, &tp, &from, &forwarder).await {
                     Some(p) => p,
                     None => {
-                        // `lepaskan`, not `sukses_tarik`: the latter keeps `inflight`, which would lock this pair for the process lifetime.
-                        n.sentinel.lock().await.lepaskan(&tp, &from);
+                        // `release`, not `pull_ok`: the latter keeps `inflight`, which would lock this pair for the process lifetime.
+                        n.sentinel.lock().await.release(&tp, &from);
                         warn!(topic = %tp, "no other peer for the final poke attempt");
                         break;
                     }
@@ -461,11 +461,11 @@ async fn handle_sentinel(
 
             let hasil = {
                 // Own retry quota taken before `catch_up_slots`, so retry chains cannot starve catch-up and resync.
-                let _retry = if percobaan > 0 {
+                let _retry = if attempt > 0 {
                     match n.retry_slots.clone().acquire_owned().await {
                         Ok(p) => Some(p),
                         Err(_) => {
-                            n.sentinel.lock().await.lepaskan(&tp, &from);
+                            n.sentinel.lock().await.release(&tp, &from);
                             break;
                         }
                     }
@@ -473,11 +473,11 @@ async fn handle_sentinel(
                     None
                 };
                 let Ok(_permit) = n.catch_up_slots.clone().acquire_owned().await else {
-                    n.sentinel.lock().await.lepaskan(&tp, &from);
+                    n.sentinel.lock().await.release(&tp, &from);
                     break;
                 };
                 // The first attempt gets 15s for hole-punching; later ones to the same peer are shorter.
-                let batas = if percobaan == 0 {
+                let batas = if attempt == 0 {
                     CATCH_UP_TIMEOUT
                 } else {
                     RETRY_TIMEOUT
@@ -501,12 +501,12 @@ async fn handle_sentinel(
 
             match galat {
                 None => {
-                    info!(topic = %tp, peer = %sasaran, percobaan, "payload pulled after sentinel poke");
+                    info!(topic = %tp, peer = %sasaran, attempt, "payload pulled after sentinel poke");
                     // A generation that arrived during the pull must be run once more.
-                    match n.sentinel.lock().await.sukses_tarik(&tp, &from, &gen) {
+                    match n.sentinel.lock().await.pull_ok(&tp, &from, &gen) {
                         Some(g) => {
                             gen = g;
-                            percobaan = 0;
+                            attempt = 0;
                         }
                         None => break,
                     }
@@ -516,17 +516,17 @@ async fn handle_sentinel(
                     .await;
                 }
                 Some(e) => {
-                    warn!(topic = %tp, peer = %sasaran, percobaan, error = %e, "pull after poke failed");
+                    warn!(topic = %tp, peer = %sasaran, attempt, error = %e, "pull after poke failed");
                     let rencana =
                         n.sentinel
                             .lock()
                             .await
-                            .gagal_tarik(&tp, &from, &gen, crate::util::now_ms());
+                            .pull_failed(&tp, &from, &gen, crate::util::now_ms());
                     match rencana {
                         Some(r) => {
                             gen = r.gen;
-                            percobaan = r.percobaan;
-                            tokio::time::sleep(Duration::from_millis(r.jeda_ms)).await;
+                            attempt = r.attempt;
+                            tokio::time::sleep(Duration::from_millis(r.delay_ms)).await;
                         }
                         None => break,
                     }
@@ -537,22 +537,22 @@ async fn handle_sentinel(
 }
 
 /// Peers other than the writer to ask for the payload: `delivered_from` first, then online neighbours, then the most recently heard topic members.
-async fn pilih_peer_lain(
+async fn pick_other_peer(
     node: &Node,
     topic: &str,
-    penulis: &str,
-    pengantar: &str,
+    writer: &str,
+    forwarder: &str,
 ) -> Option<EndpointId> {
-    let layak = |id: &str| id != penulis && id != node.self_id && !id.is_empty();
+    let eligible = |id: &str| id != writer && id != node.self_id && !id.is_empty();
 
-    if layak(pengantar) {
-        if let Ok(p) = pengantar.parse::<EndpointId>() {
+    if eligible(forwarder) {
+        if let Ok(p) = forwarder.parse::<EndpointId>() {
             return Some(p);
         }
     }
     if let Some(daring) = node.online_peers.lock().await.get(topic) {
         for id in daring.iter() {
-            if layak(id) {
+            if eligible(id) {
                 if let Ok(p) = id.parse::<EndpointId>() {
                     return Some(p);
                 }
@@ -563,7 +563,7 @@ async fn pilih_peer_lain(
     let mut kandidat: Vec<_> = anggota
         .get(topic)?
         .iter()
-        .filter(|(id, _)| layak(id))
+        .filter(|(id, _)| eligible(id))
         .collect();
     kandidat.sort_by_key(|(_, v)| std::cmp::Reverse(v.last_seen));
     kandidat
@@ -580,9 +580,9 @@ pub(crate) async fn broadcast_sentinel(node: &Node, topic: &str, mode: TopicMode
     };
     let now = crate::util::now_ms();
     match node.sentinel.lock().await.decide_emit(topic, gen, now) {
-        crate::sentinel::EmitDecision::Sekarang => {}
+        crate::sentinel::EmitDecision::Now => {}
         // Braked pokes are scheduled, not dropped.
-        crate::sentinel::EmitDecision::Nanti(ms) => {
+        crate::sentinel::EmitDecision::Later(ms) => {
             let n = node.clone();
             let tp = topic.to_string();
             tokio::spawn(async move {
@@ -591,21 +591,21 @@ pub(crate) async fn broadcast_sentinel(node: &Node, topic: &str, mode: TopicMode
                     .sentinel
                     .lock()
                     .await
-                    .ambil_utang_siar(&tp, crate::util::now_ms())
+                    .take_broadcast_debt(&tp, crate::util::now_ms())
                 else {
                     return;
                 };
-                kirim_sentinel(&n, &tp, smode, &gen).await;
+                send_sentinel(&n, &tp, smode, &gen).await;
             });
             return;
         }
-        crate::sentinel::EmitDecision::Lewati => return,
+        crate::sentinel::EmitDecision::Skip => return,
     }
-    kirim_sentinel(node, topic, smode, gen).await;
+    send_sentinel(node, topic, smode, gen).await;
 }
 
 /// Broadcast a poke unchanged.
-async fn kirim_sentinel(node: &Node, topic: &str, smode: crate::sentinel::SentinelMode, gen: &str) {
+async fn send_sentinel(node: &Node, topic: &str, smode: crate::sentinel::SentinelMode, gen: &str) {
     let harus = match smode {
         crate::sentinel::SentinelMode::Doc => TopicMode::MergeDoc,
         crate::sentinel::SentinelMode::Feed => TopicMode::AppendFeed,
@@ -618,13 +618,13 @@ async fn kirim_sentinel(node: &Node, topic: &str, smode: crate::sentinel::Sentin
         }
     };
     let Some(sender) = sender else {
-        node.sentinel.lock().await.batalkan_siaran(topic);
+        node.sentinel.lock().await.cancel_broadcast(topic);
         debug!(topic = %topic, "poke not broadcast (topic not subscribed in this mode)");
         return;
     };
     let payload = crate::sentinel::encode(smode, topic, &node.self_id, gen, crate::util::now_ms());
     if let Err(e) = sender.broadcast(payload.into()).await {
-        node.sentinel.lock().await.batalkan_siaran(topic);
+        node.sentinel.lock().await.cancel_broadcast(topic);
         warn!(topic = %topic, error = %e, "sentinel poke broadcast failed");
     }
 }
@@ -647,7 +647,7 @@ impl ResyncReason {
 }
 
 /// Re-sync with this topic's neighbours over ALPN instead of gossip.
-pub(crate) async fn resync_topic(node: &Node, topic: &str, mode: TopicMode, alasan: ResyncReason) {
+pub(crate) async fn resync_topic(node: &Node, topic: &str, mode: TopicMode, reason: ResyncReason) {
     if mode == TopicMode::Ephemeral {
         return; // ephemeral has no catch-up
     }
@@ -698,10 +698,10 @@ pub(crate) async fn resync_topic(node: &Node, topic: &str, mode: TopicMode, alas
             match tokio::time::timeout(CATCH_UP_TIMEOUT, fut).await {
                 Ok(Ok(_)) => {}
                 Ok(Err(e)) => {
-                    warn!(topic = %tp, peer = %id, reason = alasan.label(), error = %e, "resync failed")
+                    warn!(topic = %tp, peer = %id, reason = reason.label(), error = %e, "resync failed")
                 }
                 Err(_) => {
-                    warn!(topic = %tp, peer = %id, reason = alasan.label(), "resync timed out after 15s")
+                    warn!(topic = %tp, peer = %id, reason = reason.label(), "resync timed out after 15s")
                 }
             }
         });
@@ -827,7 +827,7 @@ mod sse_tests {
 
     /// A lagging bus must be reported to the subscriber.
     #[tokio::test]
-    async fn pelanggan_tertinggal_dapat_frame_lagged_dan_ikut_terhitung() {
+    async fn lagging_subscriber_gets_lagged_frame_and_is_counted() {
         let (tx, rx) = broadcast::channel::<String>(4);
         let mut stream = BroadcastStream::new(rx);
         for i in 0..10 {
@@ -847,7 +847,7 @@ mod sse_tests {
     }
 
     #[tokio::test]
-    async fn jalur_normal_meneruskan_apa_adanya() {
+    async fn normal_path_forwards_as_is() {
         let (tx, rx) = broadcast::channel::<String>(8);
         let mut stream = BroadcastStream::new(rx);
         tx.send("{\"type\":\"presence\"}".to_string()).unwrap();

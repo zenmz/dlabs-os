@@ -37,7 +37,7 @@ mod wire_tests {
 
     /// Wire is a full snapshot per put, so the size guard in `write_and_broadcast` is reachable by ordinary chats.
     #[test]
-    fn percakapan_biasa_melewati_batas_frame_gossip() {
+    fn ordinary_chat_passes_gossip_frame_limit() {
         let path = std::env::temp_dir().join(format!("p2pd-wire-{}.automerge", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut store = DocStore::load_or_create(&path).expect("create store");
@@ -77,7 +77,7 @@ mod wire_tests {
 
     /// Bytes returned for broadcast equal the bytes written to disk.
     #[test]
-    fn byte_yang_ditulis_sama_dengan_byte_yang_disiarkan() {
+    fn written_bytes_equal_broadcast_bytes() {
         let path = std::env::temp_dir().join(format!("p2pd-save1-{}.automerge", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut store = DocStore::load_or_create(&path).expect("create store");
@@ -95,7 +95,7 @@ mod wire_tests {
 
     /// `key_count()` matches `entries()` without reading values.
     #[test]
-    fn key_count_sepakat_dengan_entries() {
+    fn key_count_agrees_with_entries() {
         let path = std::env::temp_dir().join(format!("p2pd-count-{}.automerge", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut store = DocStore::load_or_create(&path).expect("create store");
@@ -114,7 +114,7 @@ mod wire_tests {
 
     /// Loading a doc must not create its file.
     #[test]
-    fn memuat_doc_tak_membuat_berkasnya() {
+    fn loading_doc_does_not_create_its_file() {
         let path = std::env::temp_dir().join(format!("p2pd-nofile-{}.automerge", std::process::id()));
         let _ = std::fs::remove_file(&path);
 
@@ -135,7 +135,7 @@ mod wire_tests {
 
     /// Gate: a failed merge of a non-automerge sentinel must leave the receiving doc untouched.
     #[test]
-    fn merge_gagal_tak_menerapkan_perubahan_parsial() {
+    fn failed_merge_applies_no_partial_change() {
         let path = std::env::temp_dir().join(format!("p2pd-gate-{}.automerge", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut store = DocStore::load_or_create(&path).expect("create store");
@@ -189,7 +189,7 @@ mod enc_tests {
 
     /// One doc holds messages from several key epochs.
     #[test]
-    fn kunci_lama_tetap_membuka_riwayat_sesudah_rotasi() {
+    fn old_key_still_opens_history_after_rotation() {
         let lama = [1u8; 32];
         let baru = [2u8; 32];
         let sebelum_rotasi = enc_value(&[lama], "pesan lama");
@@ -415,7 +415,7 @@ pub(crate) async fn join_doc(State(node): State<Node>, Json(req): Json<JoinDocRe
     // Clear the forget gate before `ensure_subscribed` (its catch-up would be rejected), inside the `docs` lock shared with `forget`.
     {
         let mut map = node.docs.lock().await;
-        unforget_terkunci(&node, &mut map, &req.topic).await;
+        unforget_locked(&node, &mut map, &req.topic).await;
     }
     let bootstrap: Vec<EndpointId> = req.members.iter().filter_map(|m| m.parse().ok()).collect();
     if let Err(e) = ensure_subscribed(&node, &req.topic, TopicMode::MergeDoc, bootstrap.clone()).await {
@@ -426,7 +426,7 @@ pub(crate) async fn join_doc(State(node): State<Node>, Json(req): Json<JoinDocRe
     {
         let mut map = node.docs.lock().await;
         // Clear the gate again: a `forget` may land during the long await in `ensure_subscribed`.
-        unforget_terkunci(&node, &mut map, &req.topic).await;
+        unforget_locked(&node, &mut map, &req.topic).await;
         match get_or_load(&mut map, &node.docs_dir, &req.topic).and_then(|s| s.save()) {
             Ok(()) => {}
             Err(e) => return bad_request(&e.to_string()),
@@ -539,7 +539,7 @@ pub(crate) struct DocForgetReq {
 }
 
 /// Clears the forget gate for a topic while the caller already holds the `docs` lock (the `&mut HashMap` proves it).
-async fn unforget_terkunci(node: &Node, _map: &mut HashMap<String, DocStore>, topic: &str) {
+async fn unforget_locked(node: &Node, _map: &mut HashMap<String, DocStore>, topic: &str) {
     let mut set = node.forgotten.lock().await;
     if !set.is_empty() {
         set.remove(topic);
@@ -628,7 +628,7 @@ async fn write_and_broadcast(
     let snapshot = {
         let mut map = node.docs.lock().await;
         // Writing to a topic clears its forget gate, inside the `docs` lock so it and `forget` exclude each other.
-        unforget_terkunci(node, &mut map, topic).await;
+        unforget_locked(node, &mut map, topic).await;
         let store = get_or_load(&mut map, &node.docs_dir, topic)?;
         // Drop the half-mutated store while the lock is held so a failed mutation cannot leak ghost keys into later writes.
         if let Err(e) = mutate(store) {

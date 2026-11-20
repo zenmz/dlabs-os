@@ -355,7 +355,7 @@ async fn run(args: Args) -> Result<()> {
         .accept(MAILBOX_ALPN, MailboxProto { node: node.clone() })
         .accept(MAILBOX_RELAY_ALPN, MailboxRelayProto { node: node.clone() })
         .accept(FEED_SYNC_ALPN, FeedSyncProto { node: node.clone() })
-        .accept(STREAM_ALPN, StreamProto { inang: node.clone() })
+        .accept(STREAM_ALPN, StreamProto { host: node.clone() })
         .spawn();
 
     spawn_forwarders(node.clone());

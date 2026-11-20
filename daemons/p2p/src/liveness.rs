@@ -238,12 +238,12 @@ mod tests {
     }
 
     #[test]
-    fn entri_absen_selalu_tampil() {
+    fn absent_entry_always_shown() {
         assert!(!is_stale(None, 999_999, policy()));
     }
 
     #[test]
-    fn dalam_masa_tenggang_tak_pernah_stale() {
+    fn within_grace_never_stale() {
         let e = LivenessEntry {
             first_seen_ms: 1_000,
             last_ok_ms: 0,
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn bukti_hidup_segar_mengalahkan_fail_streak() {
+    fn fresh_liveness_proof_beats_fail_streak() {
         let e = LivenessEntry {
             first_seen_ms: 1,
             last_ok_ms: 10_000,
@@ -266,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn tanpa_bukti_mati_positif_tetap_tampil() {
+    fn without_death_proof_positive_still_shown() {
         // Past grace, no proof of life, but never failed (not probed yet).
         let e = LivenessEntry {
             first_seen_ms: 1,
@@ -281,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn semua_syarat_terpenuhi_baru_stale() {
+    fn stale_only_when_all_conditions_met() {
         let e = LivenessEntry {
             first_seen_ms: 1,
             last_ok_ms: 1_000,
@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn mark_alive_mereset_fail_streak() {
+    fn mark_alive_resets_fail_streak() {
         let mut s = LivenessStore::load_or_create(Path::new("/nonexistent/liveness.json"));
         s.mark_fail("a", 1_000);
         s.mark_fail("a", 2_000);
@@ -305,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn mark_alive_dikoalesir_saat_sehat() {
+    fn mark_alive_coalesced_when_healthy() {
         let mut s = LivenessStore::load_or_create(Path::new("/nonexistent/liveness.json"));
         assert!(s.mark_alive("a", 100_000));
         assert!(!s.mark_alive("a", 100_001), "koalesir dalam COALESCE_MS");
@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn seed_known_idempoten_dan_tak_menimpa() {
+    fn seed_known_idempotent_and_no_overwrite() {
         let mut s = LivenessStore::load_or_create(Path::new("/nonexistent/liveness.json"));
         s.mark_alive("a", 1_000);
         s.seed_known(&["a".into(), "b".into()], 5_000);
@@ -324,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn retain_known_memangkas() {
+    fn retain_known_prunes() {
         let mut s = LivenessStore::load_or_create(Path::new("/nonexistent/liveness.json"));
         s.seed_known(&["a".into(), "b".into(), "c".into()], 1_000);
         s.retain_known(&BTreeSet::from(["a".to_string(), "c".to_string()]));
@@ -333,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_targets_paling_lama_tak_disentuh_duluan() {
+    fn probe_targets_least_recently_touched_first() {
         let mut s = LivenessStore::load_or_create(Path::new("/nonexistent/liveness.json"));
         s.mark_alive("baru", 9_000);
         s.mark_alive("lama", 1_000);
@@ -346,7 +346,7 @@ mod tests {
     }
 
     #[test]
-    fn policy_env_default_konservatif() {
+    fn policy_env_default_conservative() {
         let p = LivenessPolicy::default();
         assert_eq!(p.ttl_ms, 24 * 60 * 60 * 1000);
         assert!(p.hide_enabled);

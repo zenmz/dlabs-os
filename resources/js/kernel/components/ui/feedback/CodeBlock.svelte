@@ -19,7 +19,7 @@
             copied = true;
             setTimeout(() => (copied = false), 1500);
         } catch {
-            /* clipboard tak tersedia — abaikan */
+            /* clipboard unavailable, ignore */
         }
     }
 </script>

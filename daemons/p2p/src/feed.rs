@@ -670,7 +670,7 @@ mod tests {
 
     /// The disk trace is the only way a feed subscription survives a daemon restart, even before any event arrives.
     #[test]
-    fn ensure_feed_membuat_jejak_yang_bisa_dipindai() {
+    fn ensure_feed_creates_scannable_trail() {
         let dir = std::env::temp_dir().join(format!("p2pd-feedlist-{}", std::process::id()));
         std::fs::remove_dir_all(&dir).ok();
         let store = FeedStore::new(dir.clone()).unwrap();

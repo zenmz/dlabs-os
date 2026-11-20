@@ -13,15 +13,15 @@ use axum::{routing::get, Json, Router as AxumRouter};
 use iroh::{protocol::Router, Endpoint, SecretKey};
 use tracing::{info, warn};
 
-use terowongan::{spawn_forwarders, Inang, StreamProto, StreamState, STREAM_ALPN};
+use terowongan::{spawn_forwarders, Host, StreamProto, StreamState, STREAM_ALPN};
 
 #[derive(Clone)]
-struct Terowongan {
+struct TunnelHost {
     endpoint: Endpoint,
     streams: Arc<StreamState>,
 }
 
-impl Inang for Terowongan {
+impl Host for TunnelHost {
     fn endpoint(&self) -> &Endpoint {
         &self.endpoint
     }
@@ -31,13 +31,13 @@ impl Inang for Terowongan {
     }
 
     /// No contact directory here, so the gate always passes; the `peers` list in `streams.json` is the real gate.
-    async fn gerbang_kontak(&self, _from: &str) -> Result<(), String> {
+    async fn contact_gate(&self, _from: &str) -> Result<(), String> {
         Ok(())
     }
 
-    async fn tandai_hidup(&self, _from: &str) {}
+    async fn note_alive(&self, _from: &str) {}
 
-    fn lapisan(&self) -> &'static [&'static str] {
+    fn layers(&self) -> &'static [&'static str] {
         &["peers"]
     }
 }
@@ -51,11 +51,11 @@ struct Args {
 
 impl Args {
     fn parse() -> Self {
-        Self::dari(std::env::args().skip(1))
+        Self::from_args(std::env::args().skip(1))
     }
 
     /// Split from `parse()` so it can be tested.
-    fn dari(argv: impl Iterator<Item = String>) -> Self {
+    fn from_args(argv: impl Iterator<Item = String>) -> Self {
         let mut addr = "127.0.0.1:3041".to_string();
         let mut identity = "identity.key".to_string();
         let mut config = "config.json".to_string();
@@ -207,20 +207,20 @@ async fn main() -> Result<()> {
     let endpoint = builder.bind().await.context("bind iroh endpoint")?;
 
     let streams = Arc::new(StreamState::load(&runtime_dir.join("streams.json")));
-    let inang = Terowongan { endpoint: endpoint.clone(), streams };
+    let host = TunnelHost { endpoint: endpoint.clone(), streams };
 
     // Printed because the operator must copy the pubkey into the panel-side `streams.json`.
     info!(
         endpoint_id = %endpoint.id(),
-        lapisan = ?inang.lapisan(),
+        layers = ?host.layers(),
         "terowongand ready — gates active in this binary"
     );
 
     let _router = Router::builder(endpoint.clone())
-        .accept(STREAM_ALPN, StreamProto { inang: inang.clone() })
+        .accept(STREAM_ALPN, StreamProto { host: host.clone() })
         .spawn();
 
-    spawn_forwarders(inang.clone());
+    spawn_forwarders(host.clone());
 
     let app = AxumRouter::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -238,10 +238,10 @@ async fn main() -> Result<()> {
         .route(
             "/streams",
             get({
-                let inang = inang.clone();
+                let host = host.clone();
                 move || {
-                    let inang = inang.clone();
-                    async move { Json(terowongan::status(&inang).await) }
+                    let host = host.clone();
+                    async move { Json(terowongan::status(&host).await) }
                 }
             }),
         );
@@ -259,7 +259,7 @@ mod tests {
     use super::*;
 
     fn args(v: &[&str]) -> Args {
-        Args::dari(v.iter().map(|s| s.to_string()))
+        Args::from_args(v.iter().map(|s| s.to_string()))
     }
 
     #[test]

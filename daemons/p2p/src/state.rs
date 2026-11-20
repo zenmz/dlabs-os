@@ -192,7 +192,7 @@ mod topic_key_tests {
     }
 
     #[test]
-    fn kunci_terbaru_di_depan_dan_tak_digandakan() {
+    fn newest_key_first_and_not_duplicated() {
         let mut keys = Vec::new();
         push_topic_key(&mut keys, k(1));
         push_topic_key(&mut keys, k(2));
@@ -202,7 +202,7 @@ mod topic_key_tests {
 
     // Trimming must drop the OLDEST: the frontend registers history oldest → newest.
     #[test]
-    fn melewati_batas_membuang_yang_paling_lama() {
+    fn over_limit_drops_oldest() {
         let mut keys = Vec::new();
         for n in 0..(MAX_TOPIC_KEYS as u8 + 5) {
             push_topic_key(&mut keys, k(n));

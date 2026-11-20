@@ -587,7 +587,7 @@ const GHOST_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 const GHOST_PROBE_CONCURRENCY: usize = 8;
 /// Consecutive silent ticks before a peer is dropped. TWO, not one: P2P reachability is asymmetric (an
 /// inbound-only peer behind CGNAT can be alive while our dial back fails). Two ticks = ~10 minutes silent.
-const GHOST_STRIKES_UNTUK_MATI: u8 = 2;
+const GHOST_STRIKES_TO_DEAD: u8 = 2;
 /// Pins whose keepalive succeeded more recently than this count as alive without a probe; ignoring that proof
 /// could contradict `/pins/status` (`connected:true`) with presence (offline).
 const PIN_LIVENESS_FRESH_MS: i64 = 60_000;
@@ -661,7 +661,7 @@ async fn reap_ghost_presence(node: &Node, strikes: &mut std::collections::HashMa
             // inbound-only peers a full streak and hide them the moment the reaper removes them from `online_peers`.
             let n = strikes.entry(kunci).or_insert(0);
             *n = n.saturating_add(1);
-            if *n >= GHOST_STRIKES_UNTUK_MATI {
+            if *n >= GHOST_STRIKES_TO_DEAD {
                 mati.push(id);
             }
         }

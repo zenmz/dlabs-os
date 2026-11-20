@@ -7,19 +7,20 @@ use Tests\TestCase;
 
 class EnglishOnlyConventionTest extends TestCase
 {
-    private const STOPWORDS = '/\b(yang|untuk|dengan|tidak|karena|kalau|supaya|sudah|belum|tetapi|agar|dapat|harus|bisa)\b/u';
+    private const STOPWORDS = '/\b(yang|untuk|dengan|tidak|tak|karena|kalau|jika|supaya|sudah|belum|tetapi|agar|dapat|harus|bisa|dan|atau)\b/u';
 
-    private const COMMENT_OR_TEST_NAME = '/^\s*(\/\/|#(?!\[)|\*|\/\*|<!--)|\b(it|test|describe)\(\s*[\'"`]|function\s+test_/';
+    private const COMMENT_OR_TEST_NAME = '/^\s*(\/\/|#(?!\[)|\*|\/\*|<!--)|\b(it|test|describe)\(\s*[\'"`]|function\s+test_|\bfn\s+\w*_|\bfunc\s+Test/';
+
+    // Quoted literals and code spans may hold contract values (reason codes, fixture ids).
+    private const LITERALS = '/`[^`]*`|"[^"]*"/u';
 
     public function test_code_comments_and_test_names_are_english(): void
     {
-        $this->markTestSkipped('Enabled once the English migration lands.');
-
         $violations = [];
 
         foreach ($this->codeFiles() as $file) {
             foreach (explode("\n", $file->getContents()) as $i => $line) {
-                if (preg_match(self::COMMENT_OR_TEST_NAME, $line) && preg_match(self::STOPWORDS, $line)) {
+                if (preg_match(self::COMMENT_OR_TEST_NAME, $line) && preg_match(self::STOPWORDS, $this->prose($line))) {
                     $violations[] = $file->getRelativePathname().':'.($i + 1).' — '.trim($line);
                 }
             }
@@ -30,19 +31,22 @@ class EnglishOnlyConventionTest extends TestCase
 
     public function test_docs_are_english(): void
     {
-        $this->markTestSkipped('Enabled once the English migration lands.');
-
         $violations = [];
 
         foreach ($this->docFiles() as $path) {
             foreach (explode("\n", file_get_contents($path)) as $i => $line) {
-                if (preg_match_all(self::STOPWORDS, $line) >= 2) {
+                if (preg_match_all(self::STOPWORDS, $this->prose($line)) >= 2) {
                     $violations[] = str_replace(base_path().'/', '', $path).':'.($i + 1);
                 }
             }
         }
 
         $this->assertEmpty($violations, "Indonesian prose in docs:\n".implode("\n", $violations));
+    }
+
+    private function prose(string $line): string
+    {
+        return str_replace('_', ' ', preg_replace(self::LITERALS, '', $line));
     }
 
     /** @return list<string> */

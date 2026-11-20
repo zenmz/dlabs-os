@@ -680,7 +680,7 @@ mod tests {
     const NOW: i64 = 1_800_000_000_000;
 
     #[test]
-    fn meta_roundtrip_pakai_tmp_sendiri_bukan_id_tmp() {
+    fn meta_roundtrip_uses_own_tmp_not_id_tmp() {
         let store = BlobStore::new(tmp_dir("roundtrip")).unwrap();
         let id = put(&store, b"halo");
         store.stamp(&id, BlobOrigin::Remote, NOW);
@@ -695,7 +695,7 @@ mod tests {
     }
 
     #[test]
-    fn origin_naik_ke_local_tak_pernah_turun() {
+    fn origin_upgrades_to_local_never_downgrades() {
         let store = BlobStore::new(tmp_dir("ratchet")).unwrap();
         let id = put(&store, b"byte");
 
@@ -709,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn warisan_diadopsi_dgn_mtime_bukan_epoch_nol() {
+    fn legacy_adopted_with_mtime_not_epoch_zero() {
         let store = BlobStore::new(tmp_dir("warisan")).unwrap();
         let id = put(&store, b"warisan");
         // No `.meta` at all, exactly the pre-feature directory state.
@@ -727,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn warisan_kebal_lru_selama_adopt_grace() {
+    fn legacy_immune_to_lru_during_adopt_grace() {
         let store = BlobStore::new(tmp_dir("adopt")).unwrap();
         let id = put(&store, b"artifact lama");
         assert_eq!(store.adopt_legacy(NOW), 1);
@@ -748,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn evict_lru_melewati_local_pinned_inflight_dan_grace() {
+    fn evict_lru_skips_local_pinned_inflight_and_grace() {
         let store = BlobStore::new(tmp_dir("kebal")).unwrap();
         let lokal = put(&store, b"punya kita sendiri");
         let terpin = put(&store, b"artifact rilis");
@@ -775,7 +775,7 @@ mod tests {
     }
 
     #[test]
-    fn evict_lru_urut_last_access_bukan_received_at() {
+    fn evict_lru_orders_by_last_access_not_received_at() {
         let store = BlobStore::new(tmp_dir("urut")).unwrap();
         let lama_tapi_dibuka = put(&store, b"foto lama yang masih sering dilihat");
         let baru_tapi_didiamkan = put(&store, b"foto agak baru yang tak pernah dibuka");
@@ -799,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn sweep_expired_hormati_pin_dan_ttl_nol_mematikan() {
+    fn sweep_expired_honors_pin_and_zero_ttl_disables() {
         let store = BlobStore::new(tmp_dir("ttl")).unwrap();
         let basi = put(&store, b"sudah lewat ttl");
         let basi_terpin = put(&store, b"lewat ttl tapi dipin");
@@ -822,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn remove_menghapus_mime_dan_meta_tanpa_yatim() {
+    fn remove_deletes_mime_and_meta_without_orphans() {
         let store = BlobStore::new(tmp_dir("remove")).unwrap();
         let id = put(&store, b"tiga berkas");
         store.stamp(&id, BlobOrigin::Remote, NOW);
@@ -835,7 +835,7 @@ mod tests {
     }
 
     #[test]
-    fn sweep_orphan_sidecars_membuang_mime_tanpa_blob() {
+    fn sweep_orphan_sidecars_drops_mime_without_blob() {
         let store = BlobStore::new(tmp_dir("yatim")).unwrap();
         let hidup = put(&store, b"masih ada byte-nya");
         store.stamp(&hidup, BlobOrigin::Remote, NOW);
@@ -850,7 +850,7 @@ mod tests {
     }
 
     #[test]
-    fn plafon_lokal_terpisah_mencegah_evict_churn() {
+    fn separate_local_ceiling_prevents_evict_churn() {
         let store = BlobStore::new(tmp_dir("churn")).unwrap();
         let mut lokal = Vec::new();
         for i in 0..5u8 {
@@ -876,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn total_disk_bytes_menghitung_sidecar_dan_tmp() {
+    fn total_disk_bytes_counts_sidecar_and_tmp() {
         let store = BlobStore::new(tmp_dir("jujur")).unwrap();
         let id = put(&store, &[7u8; 1000]);
         store.stamp(&id, BlobOrigin::Remote, NOW);
@@ -891,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn aritmetika_ambang_raksasa_tak_membungkus() {
+    fn huge_threshold_arithmetic_does_not_wrap() {
         // The release profile has no overflow-checks: a wrapping `lru_key + grace` would pass a blob that should be immune.
         let meta = BlobMeta {
             origin: BlobOrigin::Remote,
@@ -905,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn sweep_stale_tmp_menyapu_pull_dan_custody_tmp_tapi_bukan_meta() {
+    fn sweep_stale_tmp_sweeps_pull_and_custody_tmp_not_meta() {
         let store = BlobStore::new(tmp_dir("tmp")).unwrap();
         let id = put(&store, b"blob asli");
         store.stamp(&id, BlobOrigin::Remote, NOW);
@@ -922,7 +922,7 @@ mod tests {
     }
 
     #[test]
-    fn blob_pin_store_persist_dan_cabut() {
+    fn blob_pin_store_persist_and_remove() {
         let dir = tmp_dir("pinfile");
         let path = dir.join("blob_pins.json");
         let id = id_of(b"artifact");
@@ -941,7 +941,7 @@ mod tests {
     }
 
     #[test]
-    fn pin_menolak_id_tak_valid() {
+    fn pin_rejects_invalid_id() {
         let dir = tmp_dir("pinvalid");
         let mut store = BlobPinStore::load_or_create(dir.join("blob_pins.json"));
         assert!(!store.set("../../etc/passwd", true));
@@ -950,7 +950,7 @@ mod tests {
     }
 
     #[test]
-    fn peta_akses_dibatasi_dan_membuang_yang_tertua() {
+    fn access_map_bounded_and_drops_oldest() {
         let map: AtimeMap = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
         for i in 0..(MAX_ATIME_ENTRIES + 10) {
             note_access(&map, &id_of(&i.to_le_bytes()), NOW + i as i64);

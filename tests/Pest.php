@@ -15,9 +15,7 @@ use Tests\TestCase;
 |
 */
 
-// Paket memegang testnya sendiri (plugins/{Nama}/Tests/), jadi ikatan TestCase harus
-// menyebut direktori itu juga — tanpa ini test Pest gaya-fungsi di dalam paket lahir
-// tanpa aplikasi Laravel, dan gagalnya berbunyi "Target class [config] does not exist".
+// Packages own their tests; without binding these dirs, function-style Pest tests boot without Laravel ("Target class [config] does not exist").
 $featurePaket = array_merge(
     glob(__DIR__.'/../plugins/*/Tests/Feature') ?: [],
     glob(__DIR__.'/../widgets/*/Tests/Feature') ?: [],

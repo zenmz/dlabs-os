@@ -27,7 +27,7 @@ pub(crate) const EMIT_MIN_GAP_MS: i64 = 1_000;
 pub(crate) const PULL_RETRY_BACKOFF_MS: [u64; 3] = [2_000, 8_000, 30_000];
 
 /// Attempt index redirected to ANOTHER peer (0-based: the 4th attempt).
-pub(crate) const PERCOBAAN_PEER_LAIN: usize = 3;
+pub(crate) const OTHER_PEER_ATTEMPT: usize = 3;
 
 /// Cap on dial cost a poke can cause, per node and blind to who delivered it; pokes are unsigned so this bounds abuse.
 pub(crate) const SENTINEL_DIAL_BURST: u32 = 8;
@@ -139,48 +139,48 @@ impl Default for SentinelState {
 
 /// What a deferred pull does when its turn comes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LanjutTarik {
+pub(crate) enum ResumePull {
     /// Start pulling this generation now.
-    Mulai(String),
+    Start(String),
     /// Token bucket empty: wait this many ms and ask again; NOT a cancellation.
-    Tunggu(u64),
+    Wait(u64),
 }
 
 /// Plan for the next attempt after a failed pull.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RencanaUlang {
-    pub(crate) jeda_ms: u64,
-    /// Index of the next attempt (0-based); `PERCOBAAN_PEER_LAIN` = redirect target.
-    pub(crate) percobaan: usize,
+pub(crate) struct RetryPlan {
+    pub(crate) delay_ms: u64,
+    /// Index of the next attempt (0-based); `OTHER_PEER_ATTEMPT` = redirect target.
+    pub(crate) attempt: usize,
     /// Generation to pull; may be NEWER than the one that just failed.
     pub(crate) gen: String,
 }
 
-/// Pull decision; `Nanti` carries the delay in ms.
+/// Pull decision; `Later` carries the delay in ms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PullDecision {
-    Sekarang,
-    Nanti(u64),
-    Lewati,
+    Now,
+    Later(u64),
+    Skip,
 }
 
 /// Broadcast decision, same pattern: throttled means scheduled, not dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum EmitDecision {
-    Sekarang,
-    Nanti(u64),
-    Lewati,
+    Now,
+    Later(u64),
+    Skip,
 }
 
 impl SentinelState {
     /// Decide what to do with one poke.
     /// No layer may drop a poke without a trace: a lost pull self-heals on the next write, so only the LAST write before silence is ever lost, and the kernel has no periodic anti-entropy.
-    /// 1. same generation already pulled -> `Lewati`, no dial;
-    /// 2. a deferred pull exists -> record newest generation, `Lewati`;
-    /// 3. a pull is running -> record generation, `Lewati` (`sukses_tarik` picks it up);
-    /// 4. pulled from that writer recently -> `Nanti(rest of window)`;
-    /// 5. dial token bucket empty -> `Nanti(refill time)`;
-    /// 6. otherwise `Sekarang`.
+    /// 1. same generation already pulled -> `Skip`, no dial;
+    /// 2. a deferred pull exists -> record newest generation, `Skip`;
+    /// 3. a pull is running -> record generation, `Skip` (`pull_ok` picks it up);
+    /// 4. pulled from that writer recently -> `Later(rest of window)`;
+    /// 5. dial token bucket empty -> `Later(refill time)`;
+    /// 6. otherwise `Now`.
     pub(crate) fn decide_pull(
         &mut self,
         topic: &str,
@@ -190,69 +190,69 @@ impl SentinelState {
     ) -> PullDecision {
         let key = (topic.to_string(), from.to_string());
         if self.seen.get(&key).is_some_and(|g| g == gen) {
-            return PullDecision::Lewati;
+            return PullDecision::Skip;
         }
         // Mutual exclusion FIRST: while a retry chain lives `pulled_at` may be stale, and a new poke would otherwise start a second chain.
         if self.inflight.contains(&key) {
-            self.catat_tertunda(key, gen, now_ms);
-            return PullDecision::Lewati;
+            self.record_pending(key, gen, now_ms);
+            return PullDecision::Skip;
         }
         if self.pending.contains_key(&key) {
             // The existing schedule pulls the CURRENT state, so only update its generation; keep the timestamp so back-to-back pokes cannot push it back forever.
-            self.catat_tertunda(key, gen, now_ms);
-            return PullDecision::Lewati;
+            self.record_pending(key, gen, now_ms);
+            return PullDecision::Skip;
         }
         if let Some(last) = self.pulled_at.get(&key) {
             let lewat = now_ms - *last;
             if lewat < PULL_DEBOUNCE_MS {
-                self.catat_tertunda(key, gen, now_ms);
+                self.record_pending(key, gen, now_ms);
                 self.prune();
-                return PullDecision::Nanti((PULL_DEBOUNCE_MS - lewat) as u64);
+                return PullDecision::Later((PULL_DEBOUNCE_MS - lewat) as u64);
             }
         }
-        if let Err(sisa) = self.ambil_token(now_ms) {
-            self.catat_tertunda(key, gen, now_ms);
+        if let Err(remaining) = self.take_token(now_ms) {
+            self.record_pending(key, gen, now_ms);
             self.prune();
-            return PullDecision::Nanti(sisa);
+            return PullDecision::Later(remaining);
         }
-        self.mulai(key, gen, now_ms);
+        self.begin(key, gen, now_ms);
         self.prune();
-        PullDecision::Sekarang
+        PullDecision::Now
     }
 
     /// Called by a DEFERRED pull when its turn comes.
     /// `gen_cadangan` is used if `pending` was pruned; stopping on a pruned entry would silently drop the poke, since `inflight` guards against other tasks.
-    pub(crate) fn lanjutkan_tertunda(
+    pub(crate) fn resume_pending(
         &mut self,
         topic: &str,
         from: &str,
         gen_cadangan: &str,
         now_ms: i64,
-    ) -> LanjutTarik {
+    ) -> ResumePull {
         let key = (topic.to_string(), from.to_string());
         let gen = self
             .pending
             .remove(&key)
             .map(|(g, _)| g)
             .unwrap_or_else(|| gen_cadangan.to_string());
-        if let Err(sisa) = self.ambil_token(now_ms) {
+        if let Err(remaining) = self.take_token(now_ms) {
             // Bucket empty: return the schedule intact and tell the caller to ask again.
-            self.catat_tertunda(key, &gen, now_ms);
-            return LanjutTarik::Tunggu(sisa);
+            self.record_pending(key, &gen, now_ms);
+            return ResumePull::Wait(remaining);
         }
-        self.mulai(key, &gen, now_ms);
-        LanjutTarik::Mulai(gen)
+        self.begin(key, &gen, now_ms);
+        ResumePull::Start(gen)
     }
 
     /// Pull failed or timed out. Returns the next attempt plan, or `None` if this generation's budget is spent and nothing newer waits.
     /// `pending` uses `or_insert` so an older generation never overwrites a newer one; `pulled_at` is updated, not removed; on budget exhaustion `pending` is dropped only if it holds the same generation.
-    pub(crate) fn gagal_tarik(
+    pub(crate) fn pull_failed(
         &mut self,
         topic: &str,
         from: &str,
         gen: &str,
         now_ms: i64,
-    ) -> Option<RencanaUlang> {
+    ) -> Option<RetryPlan> {
         let key = (topic.to_string(), from.to_string());
         let kunci_gen = (topic.to_string(), from.to_string(), gen.to_string());
         self.seen.remove(&key);
@@ -260,29 +260,29 @@ impl SentinelState {
 
         let gagal = self.attempts.entry(kunci_gen.clone()).or_insert(0);
         *gagal += 1;
-        let percobaan = *gagal;
+        let attempt = *gagal;
 
         // A newer generation is waiting: the chain continues for it with its own attempt budget.
         if let Some((g, _)) = self.pending.get(&key) {
             if g != gen {
                 let g = g.clone();
                 self.attempts.remove(&kunci_gen);
-                return Some(RencanaUlang {
-                    jeda_ms: PULL_RETRY_BACKOFF_MS[0],
-                    percobaan: 0,
+                return Some(RetryPlan {
+                    delay_ms: PULL_RETRY_BACKOFF_MS[0],
+                    attempt: 0,
                     gen: g,
                 });
             }
         }
 
-        match PULL_RETRY_BACKOFF_MS.get(percobaan - 1) {
-            Some(jeda) => {
+        match PULL_RETRY_BACKOFF_MS.get(attempt - 1) {
+            Some(gap) => {
                 self.pending
                     .entry(key)
                     .or_insert_with(|| (gen.to_string(), now_ms));
-                Some(RencanaUlang {
-                    jeda_ms: *jeda,
-                    percobaan,
+                Some(RetryPlan {
+                    delay_ms: *gap,
+                    attempt,
                     gen: gen.to_string(),
                 })
             }
@@ -297,7 +297,7 @@ impl SentinelState {
     }
 
     /// Pull succeeded. Returns the generation that arrived meanwhile (if any); the caller must run the chain once more for it.
-    pub(crate) fn sukses_tarik(&mut self, topic: &str, from: &str, gen: &str) -> Option<String> {
+    pub(crate) fn pull_ok(&mut self, topic: &str, from: &str, gen: &str) -> Option<String> {
         let key = (topic.to_string(), from.to_string());
         self.attempts
             .remove(&(topic.to_string(), from.to_string(), gen.to_string()));
@@ -312,8 +312,8 @@ impl SentinelState {
     }
 
     /// Release the pair unconditionally, for exits that are neither success nor budget exhaustion.
-    /// A leaked `inflight` blocks the pair for the process lifetime; `sukses_tarik` here would keep `inflight` when `pending` holds another generation.
-    pub(crate) fn lepaskan(&mut self, topic: &str, from: &str) {
+    /// A leaked `inflight` blocks the pair for the process lifetime; `pull_ok` here would keep `inflight` when `pending` holds another generation.
+    pub(crate) fn release(&mut self, topic: &str, from: &str) {
         let key = (topic.to_string(), from.to_string());
         self.inflight.remove(&key);
         self.pending.remove(&key);
@@ -321,7 +321,7 @@ impl SentinelState {
             .retain(|(t, f, _), _| !(t == topic && f == from));
     }
 
-    fn catat_tertunda(&mut self, key: (String, String), gen: &str, now_ms: i64) {
+    fn record_pending(&mut self, key: (String, String), gen: &str, now_ms: i64) {
         match self.pending.get_mut(&key) {
             Some(slot) => slot.0 = gen.to_string(),
             None => {
@@ -330,14 +330,14 @@ impl SentinelState {
         }
     }
 
-    fn mulai(&mut self, key: (String, String), gen: &str, now_ms: i64) {
+    fn begin(&mut self, key: (String, String), gen: &str, now_ms: i64) {
         self.seen.insert(key.clone(), gen.to_string());
         self.pulled_at.insert(key.clone(), now_ms);
         self.inflight.insert(key);
     }
 
     /// Take one dial token. `Err(rest_ms)` = bucket empty, refilled in that long.
-    fn ambil_token(&mut self, now_ms: i64) -> Result<(), u64> {
+    fn take_token(&mut self, now_ms: i64) -> Result<(), u64> {
         // `last` is clamped forward so it never lags more than a full refill: otherwise after an hour idle every call would compute a full refill while `token_at` advances only 24s, letting a poke storm through hundreds of dials instead of 8.
         let last = *self.token_at.get_or_insert(now_ms);
         let paling_lama = i64::from(SENTINEL_DIAL_BURST) * SENTINEL_DIAL_REFILL_MS;
@@ -368,26 +368,26 @@ impl SentinelState {
                 self.emit_owed.insert(topic.to_string(), gen.to_string());
                 self.prune();
                 return if sudah_terjadwal {
-                    EmitDecision::Lewati // the existing schedule broadcasts the newest generation
+                    EmitDecision::Skip // the existing schedule broadcasts the newest generation
                 } else {
-                    EmitDecision::Nanti((EMIT_MIN_GAP_MS - lewat) as u64)
+                    EmitDecision::Later((EMIT_MIN_GAP_MS - lewat) as u64)
                 };
             }
         }
         self.emitted_at.insert(topic.to_string(), now_ms);
         self.prune();
-        EmitDecision::Sekarang
+        EmitDecision::Now
     }
 
     /// Called by a DEFERRED broadcast when its turn comes.
-    pub(crate) fn ambil_utang_siar(&mut self, topic: &str, now_ms: i64) -> Option<String> {
+    pub(crate) fn take_broadcast_debt(&mut self, topic: &str, now_ms: i64) -> Option<String> {
         let gen = self.emit_owed.remove(topic)?;
         self.emitted_at.insert(topic.to_string(), now_ms);
         Some(gen)
     }
 
     /// Cancel the broadcast record when it never went out (topic missing or broadcast failed).
-    pub(crate) fn batalkan_siaran(&mut self, topic: &str) {
+    pub(crate) fn cancel_broadcast(&mut self, topic: &str) {
         self.emitted_at.remove(topic);
     }
 
@@ -424,24 +424,24 @@ impl SentinelState {
             self.emit_owed.remove(&k);
         }
         if self.pulled_at.len() > MAX_STATE_ENTRIES {
-            if let Some(tertua) = self
+            if let Some(oldest) = self
                 .pulled_at
                 .iter()
                 .min_by_key(|(_, t)| **t)
                 .map(|(k, _)| k.clone())
             {
-                self.pulled_at.remove(&tertua);
-                self.seen.remove(&tertua);
+                self.pulled_at.remove(&oldest);
+                self.seen.remove(&oldest);
             }
         }
         if self.emitted_at.len() > MAX_STATE_ENTRIES {
-            if let Some(tertua) = self
+            if let Some(oldest) = self
                 .emitted_at
                 .iter()
                 .min_by_key(|(_, t)| **t)
                 .map(|(k, _)| k.clone())
             {
-                self.emitted_at.remove(&tertua);
+                self.emitted_at.remove(&oldest);
             }
         }
     }
@@ -452,26 +452,26 @@ mod tests {
     use super::*;
     use crate::fabric::GOSSIP_PAYLOAD_LIMIT;
 
-    fn topik() -> String {
+    fn topic() -> String {
         "a1".repeat(32)
     }
-    fn penulis() -> String {
+    fn writer() -> String {
         "b2".repeat(32)
     }
 
     #[test]
     fn roundtrip_encode_parse() {
-        let b = encode(SentinelMode::Doc, &topik(), &penulis(), "0123456789abcdef", 1000);
-        let s = parse(&b, SentinelMode::Doc, &topik(), 1200).expect("must parse");
+        let b = encode(SentinelMode::Doc, &topic(), &writer(), "0123456789abcdef", 1000);
+        let s = parse(&b, SentinelMode::Doc, &topic(), 1200).expect("must parse");
         assert_eq!(s.v, 1);
-        assert_eq!(s.f, penulis());
+        assert_eq!(s.f, writer());
         assert_eq!(s.g, "0123456789abcdef");
     }
 
     #[test]
-    fn muat_jauh_di_bawah_batas_frame() {
+    fn payload_far_below_frame_limit() {
         // Worst-case size: 64-hex topic + 64-hex endpoint + 16-hex generation.
-        let b = encode(SentinelMode::Feed, &topik(), &penulis(), "0123456789abcdef", 1_786_000_000_000);
+        let b = encode(SentinelMode::Feed, &topic(), &writer(), "0123456789abcdef", 1_786_000_000_000);
         assert!(b.len() <= SENTINEL_MAX, "sentinel {} byte", b.len());
         assert!(
             b.len() < GOSSIP_PAYLOAD_LIMIT / 4,
@@ -481,8 +481,8 @@ mod tests {
     }
 
     #[test]
-    fn peer_lama_menjatuhkannya_dengan_bersih() {
-        let b = encode(SentinelMode::Doc, &topik(), &penulis(), "abc", 1000);
+    fn old_peer_drops_it_cleanly() {
+        let b = encode(SentinelMode::Doc, &topic(), &writer(), "abc", 1000);
         // Old MergeDoc path: not a valid automerge chunk.
         assert!(
             automerge::AutoCommit::load(&b).is_err(),
@@ -493,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn muatan_sah_tak_pernah_terbaca_sentinel() {
+    fn valid_payload_never_read_as_sentinel() {
         // A REAL automerge snapshot.
         let mut doc = automerge::AutoCommit::new();
         {
@@ -508,9 +508,9 @@ mod tests {
     }
 
     #[test]
-    fn penolakan_yang_tak_butuh_keadaan_node() {
-        let t = topik();
-        let ok = encode(SentinelMode::Doc, &t, &penulis(), "abc", 1000);
+    fn rejection_needs_no_node_state() {
+        let t = topic();
+        let ok = encode(SentinelMode::Doc, &t, &writer(), "abc", 1000);
         assert!(parse(&ok, SentinelMode::Doc, &t, 1000).is_some());
 
         // mode differs from the local reader
@@ -529,22 +529,22 @@ mod tests {
         let palsu = encode(SentinelMode::Doc, &t, "pendek", "abc", 1000);
         assert!(parse(&palsu, SentinelMode::Doc, &t, 1000).is_none());
         // too long
-        let gemuk = encode(SentinelMode::Doc, &"d4".repeat(400), &penulis(), "abc", 1000);
+        let gemuk = encode(SentinelMode::Doc, &"d4".repeat(400), &writer(), "abc", 1000);
         assert!(parse(&gemuk, SentinelMode::Doc, &"d4".repeat(400), 1000).is_none());
         // not a sentinel at all
         assert!(parse(b"{}", SentinelMode::Doc, &t, 1000).is_none());
     }
 
     #[test]
-    fn dedupe_generasi_memangkas_salinan_kembar() {
+    fn dedupe_generations_prunes_twin_copies() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
         // Plumtree delivers the same copy via several neighbours: zero extra dials.
         for i in 1..8 {
             assert_eq!(
                 st.decide_pull(&t, &f, "gen-1", i * 10),
-                PullDecision::Lewati,
+                PullDecision::Skip,
                 "duplicate copies must not pull"
             );
         }
@@ -552,47 +552,47 @@ mod tests {
 
     /// A debounced poke must be RESCHEDULED, not dropped; plumtree duplicates arrive within milliseconds.
     #[test]
-    fn colekan_yang_kena_debounce_dijadwalkan_bukan_dibuang() {
+    fn debounced_nudge_is_scheduled_not_dropped() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
         // The pull is DONE, so the debounce window matters only now; while running, `inflight` holds it back.
-        assert_eq!(st.sukses_tarik(&t, &f, "gen-1"), None);
+        assert_eq!(st.pull_ok(&t, &f, "gen-1"), None);
 
         // A DIFFERENT generation inside the debounce window is scheduled with the rest of the window.
         let d = st.decide_pull(&t, &f, "gen-2", 1000);
-        assert_eq!(d, PullDecision::Nanti((PULL_DEBOUNCE_MS - 1000) as u64));
+        assert_eq!(d, PullDecision::Later((PULL_DEBOUNCE_MS - 1000) as u64));
 
         // Further pokes while the schedule lives only update its generation: one schedule per pair.
-        assert_eq!(st.decide_pull(&t, &f, "gen-3", 1100), PullDecision::Lewati);
+        assert_eq!(st.decide_pull(&t, &f, "gen-3", 1100), PullDecision::Skip);
 
         // When its turn comes, the NEWEST collected generation is pulled.
         assert_eq!(
-            st.lanjutkan_tertunda(&t, &f, "gen-2", PULL_DEBOUNCE_MS),
-            LanjutTarik::Mulai("gen-3".to_string())
+            st.resume_pending(&t, &f, "gen-2", PULL_DEBOUNCE_MS),
+            ResumePull::Start("gen-3".to_string())
         );
     }
 
     /// A FAILED pull is rescheduled with backoff and the last attempt is redirected to another peer.
     #[test]
-    fn tarikan_gagal_dijadwalkan_ulang_sampai_peer_lain() {
+    fn failed_pull_rescheduled_until_other_peer() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
 
-        let mut jeda = vec![];
-        let mut percobaan = vec![];
+        let mut gap = vec![];
+        let mut attempt = vec![];
         let mut now = 100;
-        while let Some(r) = st.gagal_tarik(&t, &f, "gen-1", now) {
-            jeda.push(r.jeda_ms);
-            percobaan.push(r.percobaan);
-            now += r.jeda_ms as i64 + 10;
+        while let Some(r) = st.pull_failed(&t, &f, "gen-1", now) {
+            gap.push(r.delay_ms);
+            attempt.push(r.attempt);
+            now += r.delay_ms as i64 + 10;
             assert_eq!(r.gen, "gen-1");
         }
-        assert_eq!(jeda, PULL_RETRY_BACKOFF_MS.to_vec(), "backoff rises stepwise");
+        assert_eq!(gap, PULL_RETRY_BACKOFF_MS.to_vec(), "backoff rises stepwise");
         assert_eq!(
-            percobaan,
-            vec![1, 2, PERCOBAAN_PEER_LAIN],
+            attempt,
+            vec![1, 2, OTHER_PEER_ATTEMPT],
             "last attempt redirected to another peer"
         );
         // Chain over: bookkeeping is clean, future pokes start from zero.
@@ -600,148 +600,148 @@ mod tests {
         assert!(!st.pending.contains_key(&(t.clone(), f.clone())));
         assert_eq!(
             st.decide_pull(&t, &f, "gen-1", now + PULL_DEBOUNCE_MS),
-            PullDecision::Sekarang
+            PullDecision::Now
         );
     }
 
     /// A failure must not open the dial door before backoff runs: a new-generation poke must attach to the existing schedule, not start a concurrent dial.
     #[test]
-    fn gagal_tarik_tak_membuka_dial_sebelum_backoff() {
+    fn pull_failed_does_not_dial_before_backoff() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
-        assert!(st.gagal_tarik(&t, &f, "gen-1", 100).is_some());
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
+        assert!(st.pull_failed(&t, &f, "gen-1", 100).is_some());
         assert_eq!(
             st.decide_pull(&t, &f, "gen-2", 110),
-            PullDecision::Lewati,
+            PullDecision::Skip,
             "a new generation attaches to the existing schedule instead of dialing"
         );
         assert_eq!(
             st.decide_pull(&t, &f, "gen-3", 10_000),
-            PullDecision::Lewati,
+            PullDecision::Skip,
             "even past the debounce, a live chain keeps its exclusion"
         );
     }
 
     /// A newer generation must not be overwritten by an older one that just failed (`or_insert`), and the chain must SWITCH to it.
     #[test]
-    fn gagal_tarik_beralih_ke_generasi_lebih_baru() {
+    fn pull_failed_switches_to_newer_generation() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
         // A gen-2 poke arrives while the gen-1 dial runs.
-        assert_eq!(st.decide_pull(&t, &f, "gen-2", 50), PullDecision::Lewati);
-        let r = st.gagal_tarik(&t, &f, "gen-1", 100).expect("chain continues");
+        assert_eq!(st.decide_pull(&t, &f, "gen-2", 50), PullDecision::Skip);
+        let r = st.pull_failed(&t, &f, "gen-1", 100).expect("chain continues");
         assert_eq!(r.gen, "gen-2", "the newest generation is chased");
-        assert_eq!(r.percobaan, 0, "a new generation gets its own attempt budget");
+        assert_eq!(r.attempt, 0, "a new generation gets its own attempt budget");
     }
 
     /// Worst invariant violation: an exhausted chain must not drop a NEWER `pending` (the last write before silence).
     #[test]
-    fn rantai_berakhir_tak_membuang_pending_yang_lebih_baru() {
+    fn chain_end_keeps_newer_pending() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
         let mut now = 100;
         // Exhaust the gen-1 budget.
         for _ in 0..PULL_RETRY_BACKOFF_MS.len() {
-            let r = st.gagal_tarik(&t, &f, "gen-1", now).expect("budget remains");
-            now += r.jeda_ms as i64;
+            let r = st.pull_failed(&t, &f, "gen-1", now).expect("budget remains");
+            now += r.delay_ms as i64;
         }
         // A new poke arrives just before the last attempt fails.
-        assert_eq!(st.decide_pull(&t, &f, "gen-9", now), PullDecision::Lewati);
+        assert_eq!(st.decide_pull(&t, &f, "gen-9", now), PullDecision::Skip);
         let r = st
-            .gagal_tarik(&t, &f, "gen-1", now + 1)
+            .pull_failed(&t, &f, "gen-1", now + 1)
             .expect("something newer exists: the chain MUST continue, not end");
         assert_eq!(r.gen, "gen-9");
     }
 
     /// Success must not swallow a poke that arrived during the pull; it may represent a write after the snapshot.
     #[test]
-    fn sukses_mengembalikan_generasi_yang_menyusul() {
+    fn success_returns_catching_up_generation() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
-        assert_eq!(st.decide_pull(&t, &f, "gen-2", 50), PullDecision::Lewati);
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
+        assert_eq!(st.decide_pull(&t, &f, "gen-2", 50), PullDecision::Skip);
         assert_eq!(
-            st.sukses_tarik(&t, &f, "gen-1").as_deref(),
+            st.pull_ok(&t, &f, "gen-1").as_deref(),
             Some("gen-2"),
             "the one that arrived meanwhile must run once more"
         );
         // The second round finished with nothing behind it: the chain may end clean.
-        assert_eq!(st.sukses_tarik(&t, &f, "gen-2"), None);
+        assert_eq!(st.pull_ok(&t, &f, "gen-2"), None);
         assert!(!st.inflight.contains(&(t.clone(), f.clone())));
         assert!(!st.pending.contains_key(&(t, f)));
     }
 
     /// `inflight` is the mutual exclusion and must survive `prune` evicting `seen`/`pulled_at` mid-dial.
     #[test]
-    fn inflight_mencegah_task_kedua_walau_penanda_hilang() {
+    fn inflight_blocks_second_task_even_if_marker_lost() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
         st.seen.remove(&(t.clone(), f.clone()));
         st.pulled_at.remove(&(t.clone(), f.clone()));
         assert_eq!(
             st.decide_pull(&t, &f, "gen-2", 60_000),
-            PullDecision::Lewati,
-            "without inflight this would be Sekarang: two chains hammering the same door"
+            PullDecision::Skip,
+            "without inflight this would be Now: two chains hammering the same door"
         );
     }
 
     /// Token bucket protects OUR dial slots; an empty bucket schedules, never drops.
     #[test]
-    fn ember_token_menjadwalkan_bukan_membuang() {
+    fn token_bucket_schedules_not_drops() {
         let mut st = SentinelState::default();
-        let t = topik();
+        let t = topic();
         // Exhaust the burst with distinct writers (each pair has its own debounce quota).
         for i in 0..SENTINEL_DIAL_BURST {
             assert_eq!(
                 st.decide_pull(&t, &format!("{i:064x}"), "g", 0),
-                PullDecision::Sekarang
+                PullDecision::Now
             );
         }
         let habis = st.decide_pull(&t, &"ff".repeat(32), "g", 0);
         assert!(
-            matches!(habis, PullDecision::Nanti(ms) if ms > 0),
-            "an empty bucket must SCHEDULE, not Lewati: got {habis:?}"
+            matches!(habis, PullDecision::Later(ms) if ms > 0),
+            "an empty bucket must SCHEDULE, not Skip: got {habis:?}"
         );
         // And the schedule is actually recorded, not just a returned number.
         assert!(st.pending.contains_key(&(t.clone(), "ff".repeat(32))));
 
         // After the refill time passes, the deferred pull may run.
-        let lanjut = st.lanjutkan_tertunda(&t, &"ff".repeat(32), "g", SENTINEL_DIAL_REFILL_MS + 1);
-        assert_eq!(lanjut, LanjutTarik::Mulai("g".to_string()));
+        let resume = st.resume_pending(&t, &"ff".repeat(32), "g", SENTINEL_DIAL_REFILL_MS + 1);
+        assert_eq!(resume, ResumePull::Start("g".to_string()));
     }
 
-    /// A leaked `inflight` locks the `(topic, writer)` pair forever, so non-success exits must use `lepaskan`, unconditionally.
+    /// A leaked `inflight` locks the `(topic, writer)` pair forever, so non-success exits must use `release`, unconditionally.
     #[test]
-    fn lepaskan_membuka_kunci_walau_ada_generasi_menunggu() {
+    fn release_unlocks_even_with_generation_waiting() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
-        assert_eq!(st.decide_pull(&t, &f, "gen-2", 50), PullDecision::Lewati);
-        // The trap: `sukses_tarik` here HOLDS the lock.
-        assert_eq!(st.sukses_tarik(&t, &f, "gen-1").as_deref(), Some("gen-2"));
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
+        assert_eq!(st.decide_pull(&t, &f, "gen-2", 50), PullDecision::Skip);
+        // The trap: `pull_ok` here HOLDS the lock.
+        assert_eq!(st.pull_ok(&t, &f, "gen-1").as_deref(), Some("gen-2"));
         assert!(st.inflight.contains(&(t.clone(), f.clone())));
 
-        st.lepaskan(&t, &f);
+        st.release(&t, &f);
         assert!(!st.inflight.contains(&(t.clone(), f.clone())));
         assert_eq!(
             st.decide_pull(&t, &f, "gen-3", 60_000),
-            PullDecision::Sekarang,
+            PullDecision::Now,
             "after release this pair must be pullable again"
         );
     }
 
     /// The bucket must not overflow through a silently truncating `as u32` on a very long gap (release has no `overflow-checks`).
     #[test]
-    fn ember_tak_jebol_saat_jeda_ekstrem() {
+    fn bucket_does_not_overflow_on_extreme_gap() {
         let mut st = SentinelState::default();
-        let t = topik();
-        assert_eq!(st.decide_pull(&t, &penulis(), "g", 0), PullDecision::Sekarang);
+        let t = topic();
+        assert_eq!(st.decide_pull(&t, &writer(), "g", 0), PullDecision::Now);
         // A time jump whose quotient far exceeds u32::MAX.
-        assert!(st.ambil_token(i64::MAX / 2).is_ok());
+        assert!(st.take_token(i64::MAX / 2).is_ok());
         assert!(
             st.tokens < SENTINEL_DIAL_BURST,
             "after taking one token the bucket must not stay full (={})",
@@ -752,16 +752,16 @@ mod tests {
 
     /// After a long idle the bucket must not fully refill on EVERY call: `token_at` advances only `naik * REFILL` while the clock jumped an hour. A single-take test is blind to this.
     #[test]
-    fn ember_tak_terisi_ulang_penuh_tiap_panggilan_sesudah_diam() {
+    fn bucket_not_fully_refilled_every_call_after_idle() {
         let mut st = SentinelState::default();
         // Drain the bucket, then idle for a long time.
         for _ in 0..SENTINEL_DIAL_BURST {
-            st.ambil_token(0).expect("initial burst");
+            st.take_token(0).expect("initial burst");
         }
-        let sejam = 3_600_000i64;
+        let one_hour = 3_600_000i64;
         let mut lolos = 0;
         for _ in 0..200 {
-            if st.ambil_token(sejam).is_ok() {
+            if st.take_token(one_hour).is_ok() {
                 lolos += 1;
             }
         }
@@ -773,91 +773,91 @@ mod tests {
 
     /// A `pending` entry evicted by `prune` must not stop the chain; the caller uses its own fallback generation.
     #[test]
-    fn pending_terusir_tak_menghentikan_rantai() {
+    fn evicted_pending_does_not_stop_chain() {
         let mut st = SentinelState::default();
-        let (t, f) = (topik(), penulis());
-        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Sekarang);
-        assert_eq!(st.decide_pull(&t, &f, "gen-2", 10), PullDecision::Lewati);
+        let (t, f) = (topic(), writer());
+        assert_eq!(st.decide_pull(&t, &f, "gen-1", 0), PullDecision::Now);
+        assert_eq!(st.decide_pull(&t, &f, "gen-2", 10), PullDecision::Skip);
         st.pending.remove(&(t.clone(), f.clone())); // as if evicted by prune
         assert_eq!(
-            st.lanjutkan_tertunda(&t, &f, "gen-2", 20),
-            LanjutTarik::Mulai("gen-2".to_string()),
+            st.resume_pending(&t, &f, "gen-2", 20),
+            ResumePull::Start("gen-2".to_string()),
             "a missing schedule is no reason to stop"
         );
     }
 
     /// `prune` evicts the OLDEST schedule, not an arbitrary key.
     #[test]
-    fn prune_mengusir_jadwal_tertua() {
+    fn prune_evicts_oldest_schedule() {
         let mut st = SentinelState::default();
-        let t = topik();
+        let t = topic();
         for i in 0..(MAX_STATE_ENTRIES + 20) {
             st.pending
                 .insert((t.clone(), format!("{i:064x}")), ("g".into(), i as i64));
         }
-        let tertua = (t.clone(), format!("{:064x}", 0));
+        let oldest = (t.clone(), format!("{:064x}", 0));
         let termuda = (t.clone(), format!("{:064x}", MAX_STATE_ENTRIES + 19));
         st.prune();
         assert!(st.pending.len() <= MAX_STATE_ENTRIES);
-        assert!(!st.pending.contains_key(&tertua), "the oldest must go");
+        assert!(!st.pending.contains_key(&oldest), "the oldest must go");
         assert!(st.pending.contains_key(&termuda), "the youngest must stay");
     }
 
     #[test]
-    fn penulis_berbeda_tak_saling_menahan() {
+    fn different_writers_do_not_hold_each_other() {
         let mut st = SentinelState::default();
-        let t = topik();
-        assert_eq!(st.decide_pull(&t, &penulis(), "g", 0), PullDecision::Sekarang);
+        let t = topic();
+        assert_eq!(st.decide_pull(&t, &writer(), "g", 0), PullDecision::Now);
         assert_eq!(
             st.decide_pull(&t, &"e5".repeat(32), "g", 1),
-            PullDecision::Sekarang,
+            PullDecision::Now,
             "another writer has its own quota"
         );
     }
 
     #[test]
-    fn rem_sisi_penulis_menahan_burst_tanpa_menelan_yang_terakhir() {
+    fn writer_side_brake_holds_burst_without_swallowing_last() {
         let mut st = SentinelState::default();
-        let t = topik();
-        assert_eq!(st.decide_emit(&t, "g1", 0), EmitDecision::Sekarang);
+        let t = topic();
+        assert_eq!(st.decide_emit(&t, "g1", 0), EmitDecision::Now);
         // Second write inside the brake window: SCHEDULED, not lost.
         assert_eq!(
             st.decide_emit(&t, "g2", 200),
-            EmitDecision::Nanti((EMIT_MIN_GAP_MS - 200) as u64)
+            EmitDecision::Later((EMIT_MIN_GAP_MS - 200) as u64)
         );
         // Third write while the schedule lives only updates its generation.
-        assert_eq!(st.decide_emit(&t, "g3", 300), EmitDecision::Lewati);
+        assert_eq!(st.decide_emit(&t, "g3", 300), EmitDecision::Skip);
         assert_eq!(
-            st.ambil_utang_siar(&t, EMIT_MIN_GAP_MS).as_deref(),
+            st.take_broadcast_debt(&t, EMIT_MIN_GAP_MS).as_deref(),
             Some("g3"),
             "the LATEST generation is broadcast, not the oldest"
         );
-        assert!(st.ambil_utang_siar(&t, EMIT_MIN_GAP_MS).is_none());
+        assert!(st.take_broadcast_debt(&t, EMIT_MIN_GAP_MS).is_none());
         assert_eq!(
             st.decide_emit(&"f6".repeat(32), "g", 0),
-            EmitDecision::Sekarang,
+            EmitDecision::Now,
             "another topic is not braked"
         );
     }
 
     /// A broadcast that never happened (topic not subscribed / broadcast failed) must not consume the 1s brake window.
     #[test]
-    fn siaran_yang_batal_tak_memakan_jendela() {
+    fn cancelled_broadcast_does_not_use_window() {
         let mut st = SentinelState::default();
-        let t = topik();
-        assert_eq!(st.decide_emit(&t, "g1", 0), EmitDecision::Sekarang);
-        st.batalkan_siaran(&t);
-        assert_eq!(st.decide_emit(&t, "g2", 10), EmitDecision::Sekarang);
+        let t = topic();
+        assert_eq!(st.decide_emit(&t, "g1", 0), EmitDecision::Now);
+        st.cancel_broadcast(&t);
+        assert_eq!(st.decide_emit(&t, "g2", 10), EmitDecision::Now);
     }
 
     #[test]
-    fn pembukuan_tak_tumbuh_selamanya() {
+    fn bookkeeping_does_not_grow_forever() {
         let mut st = SentinelState::default();
         for i in 0..(MAX_STATE_ENTRIES + 50) {
-            st.decide_pull(&topik(), &format!("{i:064x}"), "g", i as i64);
+            st.decide_pull(&topic(), &format!("{i:064x}"), "g", i as i64);
             st.decide_emit(&format!("{i:064x}"), "g", i as i64);
             // Also grow the deferred path: one writer with back-to-back pokes.
-            st.decide_pull(&topik(), &format!("{i:064x}"), "g2", i as i64);
+            st.decide_pull(&topic(), &format!("{i:064x}"), "g2", i as i64);
         }
         assert!(st.pulled_at.len() <= MAX_STATE_ENTRIES + 1);
         assert!(st.seen.len() <= MAX_STATE_ENTRIES + 1);

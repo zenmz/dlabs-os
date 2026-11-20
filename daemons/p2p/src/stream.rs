@@ -9,7 +9,7 @@ pub(crate) use terowongan::{spawn_forwarders, StreamState, STREAM_ALPN};
 
 pub(crate) type StreamProto = terowongan::StreamProto<Node>;
 
-impl terowongan::Inang for Node {
+impl terowongan::Host for Node {
     fn endpoint(&self) -> &iroh::Endpoint {
         &self.endpoint
     }
@@ -18,7 +18,7 @@ impl terowongan::Inang for Node {
         &self.streams
     }
 
-    async fn gerbang_kontak(&self, from: &str) -> Result<(), String> {
+    async fn contact_gate(&self, from: &str) -> Result<(), String> {
         if self.contacts.lock().await.is_known(from) {
             Ok(())
         } else {
@@ -26,11 +26,11 @@ impl terowongan::Inang for Node {
         }
     }
 
-    async fn tandai_hidup(&self, from: &str) {
+    async fn note_alive(&self, from: &str) {
         crate::liveness::mark_alive(self, from).await;
     }
 
-    fn lapisan(&self) -> &'static [&'static str] {
+    fn layers(&self) -> &'static [&'static str] {
         &["peers", "kontak"]
     }
 }
