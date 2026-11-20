@@ -6,6 +6,17 @@ const RETRY_EARLY_MS = 5000;
 
 const keyOf = (r) => `${r.event_id}|${r.occurrence_start}|${r.offset_minutes}`;
 
+// Server clock minus local clock, from a server ISO timestamp; null when unparseable.
+export function skewFrom(serverIso, localNow) {
+    const t = Date.parse(serverIso ?? '');
+    return Number.isNaN(t) ? null : t - localNow;
+}
+
+// Delay before retrying a claim the server judged early: its due time on the server clock, never sooner than the floor.
+export function earlyRetryDelay(dueIso, localNow, skew, floor = RETRY_EARLY_MS) {
+    return Math.max(Date.parse(dueIso) - (localNow + skew), floor);
+}
+
 export function startReminderLoop({ request, notify, onMissed, onError = () => {} }) {
     const timers = new Map();
     const fired = new Set();
@@ -16,8 +27,8 @@ export function startReminderLoop({ request, notify, onMissed, onError = () => {
 
     const serverNow = () => Date.now() + skew;
     const learnSkew = (iso) => {
-        const t = Date.parse(iso ?? '');
-        if (!Number.isNaN(t)) skew = t - Date.now();
+        const s = skewFrom(iso, Date.now());
+        if (s !== null) skew = s;
     };
     function arm(r) {
         const key = keyOf(r);
@@ -41,9 +52,9 @@ export function startReminderLoop({ request, notify, onMissed, onError = () => {
             if (res.claimed) {
                 notify(r);
             } else if (res.reason === 'early') {
+                if (stopped) return;
                 fired.delete(key);
-                const delay = Date.parse(r.due_at) - serverNow();
-                timers.set(key, setTimeout(() => fire(r), Math.max(delay, RETRY_EARLY_MS)));
+                timers.set(key, setTimeout(() => fire(r), earlyRetryDelay(r.due_at, Date.now(), skew)));
             }
         } catch (e) {
             fired.delete(key);
