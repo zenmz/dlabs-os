@@ -4,12 +4,19 @@ namespace App\Widgets\AiChat;
 
 use App\AgentMesh\Contracts\ContactBudget;
 use App\AgentMesh\Contracts\IsolatedAnswerer;
+use App\AgentMesh\Policy\AgentPolicy;
 use App\Events\P2pInboundEvent;
 use App\Events\PluginChanged;
 use App\Support\McpToolRegistry;
 use App\Widgets\AiChat\Listeners\HandleAgentQuery;
 use App\Widgets\AiChat\Listeners\HandleDelegateProxyReply;
 use App\Widgets\AiChat\Listeners\InvalidateSessionsOnPluginChange;
+use App\Widgets\AiChat\Mcp\Tools\Agent\AgentAskPeerTool;
+use App\Widgets\AiChat\Mcp\Tools\Agent\AgentInvokeTool;
+use App\Widgets\AiChat\Mcp\Tools\Agent\AgentListTool;
+use App\Widgets\AiChat\Mcp\Tools\Agent\AgentRequestActionTool;
+use App\Widgets\AiChat\Mcp\Tools\Agent\AgentResultsTool;
+use App\Widgets\AiChat\Mcp\Tools\Agent\AgentThreadTool;
 use App\Widgets\AiChat\Mcp\Tools\AskPeerAgentTool;
 use App\Widgets\AiChat\Mcp\Tools\GetDesktopContextTool;
 use App\Widgets\AiChat\Mcp\Tools\RecallTool;
@@ -35,8 +42,19 @@ class AiChatServiceProvider extends ServiceProvider
         $this->app->make(McpToolRegistry::class)->register([
             RecallTool::class,
             GetDesktopContextTool::class,
-            AskPeerAgentTool::class,
         ]);
+        if (! AgentPolicy::enabled()) {
+            $this->app->make(McpToolRegistry::class)->register([AskPeerAgentTool::class]);
+        } else {
+            $this->app->make(McpToolRegistry::class)->register([
+                AgentListTool::class,
+                AgentInvokeTool::class,
+                AgentAskPeerTool::class,
+                AgentRequestActionTool::class,
+                AgentResultsTool::class,
+                AgentThreadTool::class,
+            ]);
+        }
 
         // Core stays free of widget dependencies: it emits PluginChanged, this widget reacts.
         Event::listen(PluginChanged::class, InvalidateSessionsOnPluginChange::class);

@@ -9,4 +9,5 @@ return [
     'invalid_path' => 'That path is not a directory on this machine.',
     'invalid_presence' => 'That is not a presence status.',
     'invalid_time' => 'That is not a valid time.',
+    'confirmation_gone' => 'This proposal was already decided or has expired.',
 ];

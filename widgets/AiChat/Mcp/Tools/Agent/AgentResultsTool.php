@@ -1,0 +1,44 @@
+<?php
+
+namespace App\Widgets\AiChat\Mcp\Tools\Agent;
+
+use App\AgentMesh\Models\AgentOutbound;
+use App\Widgets\AiChat\Models\AgentConfirmation;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Laravel\Mcp\Request;
+use Laravel\Mcp\Response;
+
+class AgentResultsTool extends AgentMeshTool
+{
+    protected string $name = 'agent_results';
+
+    protected string $description = 'Read the status and answers of earlier agent_ask_peer / agent_request_action calls by corr_id (or the 20 most recent). Status: pending, answered, denied, unavailable, pending_approval, closed, done, rejected, failed; a reason explains refusals. Answer texts are peer data, wrapped in markers.';
+
+    public function schema(JsonSchema $schema): array
+    {
+        return [
+            'corr_ids' => $schema->array()->items($schema->string())->description('corr_ids to read; empty = most recent 20.'),
+            'confirmation_ids' => $schema->array()->items($schema->string())->description('confirmation_ids from proposed actions.'),
+        ];
+    }
+
+    public function handle(Request $request): Response
+    {
+        $ids = $request->get('corr_ids');
+        $query = AgentOutbound::query()->orderByDesc('created_at')->limit(20);
+        if (is_array($ids) && $ids !== []) {
+            $query->whereIn('corr_id', array_slice(array_filter($ids, 'is_string'), 0, 50));
+        }
+
+        $confirmations = $request->get('confirmation_ids');
+        $proposed = is_array($confirmations) && $confirmations !== []
+            ? AgentConfirmation::query()->whereIn('id', array_slice(array_filter($confirmations, 'is_string'), 0, 50))->get()
+                ->map(fn (AgentConfirmation $row) => $this->confirmation($row))->values()->all()
+            : [];
+
+        return $this->json(array_filter([
+            'requests' => $query->get()->map(fn (AgentOutbound $row) => $this->outbound($row))->values()->all(),
+            'confirmations' => $proposed,
+        ], fn ($v) => $v !== []) + ['requests' => []]);
+    }
+}

@@ -1,5 +1,6 @@
 <?php
 
+use App\Widgets\AiChat\Http\Controllers\AgentConfirmationController;
 use App\Widgets\AiChat\Http\Controllers\AiChatController;
 use App\Widgets\AiChat\Http\Controllers\AiChatSettingsController;
 use Illuminate\Support\Facades\Route;
@@ -13,5 +14,8 @@ Route::prefix('api/ai-chat')->name('api.ai-chat.')->middleware('browser.origin')
     Route::put('/persona', [AiChatController::class, 'updatePersona'])->name('persona.update');
     Route::get('/settings', [AiChatSettingsController::class, 'show'])->name('settings');
     Route::put('/settings', [AiChatSettingsController::class, 'update'])->name('settings.update');
+    Route::get('/agent/confirmations', [AgentConfirmationController::class, 'index'])->name('agent.confirmations');
+    Route::post('/agent/confirmations/{id}/approve', [AgentConfirmationController::class, 'approve'])->name('agent.confirmations.approve');
+    Route::post('/agent/confirmations/{id}/reject', [AgentConfirmationController::class, 'reject'])->name('agent.confirmations.reject');
     Route::post('/{session}/message', [AiChatController::class, 'sendMessage'])->name('message');
 });
