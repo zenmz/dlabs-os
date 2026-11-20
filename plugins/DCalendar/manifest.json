@@ -1,0 +1,19 @@
+{
+    "slug": "dcalendar",
+    "name": "DCalendar",
+    "backend": "DCalendar",
+    "version": "1.0.0",
+    "compat": {
+        "min_kernel": "1.6.0"
+    },
+    "description": "Personal calendar: events, recurrence, reminders, working hours, and free/busy for project members.",
+    "icon": "calendar-days",
+    "category": "productivity",
+    "width": 1100,
+    "height": 720,
+    "protected": true,
+    "i18n": {
+        "default": "en",
+        "available": ["en", "id"]
+    }
+}

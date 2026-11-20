@@ -19,6 +19,7 @@
         "neuron-core/neuron-ai": "^3.15",
         "nikic/php-parser": "^5.7",
         "predis/predis": "^2.2",
+        "rlanvin/php-rrule": "^3.0",
         "symfony/yaml": "^8.1"
     },
     "require-dev": {
