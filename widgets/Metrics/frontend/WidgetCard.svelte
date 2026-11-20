@@ -1,14 +1,6 @@
 <script>
-    // Card glass dasar dipakai bareng oleh semua widget di rail kanan-atas
-    // (CPUWidget/StorageWidget/MemoryWidget). Efek hover (tilt + kilauan +
-    // cursor pointer) sama di semua card. onClick opsional — kalau diberikan,
-    // seluruh card jadi tombol beneran (role="button", buka window dsb, ala
-    // CPUWidget). Tanpa onClick, card tetap terasa interaktif secara visual
-    // tapi aksinya cuma di tombol kecil di dalam (mis. "Release"/"Free Up").
     export let onClick = null;
-    // Dipakai sebagai fallback target genie effect (lihat Window.svelte) untuk
-    // window yang dibuka dari widget ini tapi tidak punya ikon dock sendiri
-    // (mis. System Monitor dibuka dari CPUWidget, bukan dari dock).
+    // genie-effect fallback target for windows opened from this card that have no dock icon
     export let sourceId = null;
 
     function onKeydown(e) {
@@ -31,13 +23,7 @@
 <style>
     .widget-card {
         position: relative;
-        /* Fluid width+height (bukan lagi width:19rem fixed / tinggi auto) —
-           mengisi PERSIS colSpan×rowSpan yang direservasi grid (`.grid-slot`
-           stretch, WidgetHost.svelte), sama seperti AiChat/Greeting. Flex
-           column supaya konten anak (dirender via <slot/>) bisa mendorong
-           elemen paling bawahnya sendiri ke tepi kartu lewat `margin-top:auto`
-           (lihat CPUWidget/StorageWidget/MemoryWidget) — kartu jadi valid di
-           rowSpan berapa pun tanpa dead-space atau overflow. */
+        /* fills the grid-slot exactly; flex column lets children push their last element down with margin-top:auto */
         width: 100%;
         height: 100%;
         box-sizing: border-box;
@@ -46,8 +32,6 @@
         padding: 1.1rem 1.15rem 1rem;
         border-radius: 1.1rem;
         border: 1px solid var(--dlabsos-surface-border);
-        /* Opacity kecil — biar blur-nya yang dominan kelihatan,
-           bukan warna solid putih di atasnya. */
         background: var(--dlabsos-surface-soft);
         overflow: hidden;
         transform: perspective(700px) rotateX(0deg) rotateY(0deg) translateY(0) scale(1);
@@ -55,20 +39,13 @@
         transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
         backdrop-filter: blur(4px) saturate(180%);
         box-shadow: 0 8px 20px -8px rgb(30 41 59 / 0.35);
-        /* Layer GPU sendiri buat transform — kalau tidak, browser bisa
-           promote/demote layer tiap frame pas hover mulai/berhenti, dan itu
-           yang bikin animasinya kerasa patah-patah, bukan mulus. */
+        /* own GPU layer so hover start/stop does not re-promote it every frame */
         will-change: transform;
-        /* Cursor pointer di semua card, klik-able atau tidak — biar konsisten
-           dengan efek tilt+kilauan yang sekarang juga berlaku di semua card. */
+        /* pointer on every card, clickable or not, to match the hover effects */
         cursor: pointer;
     }
 
-    /* Shadow yang membesar saat hover dipisah dari box-shadow dasar (elemen
-       sendiri, transisi opacity) — interpolasi box-shadow langsung itu berat
-       (repaint tiap frame, tidak di-composite GPU), kalau jalan bareng
-       transform 3D + backdrop-filter hasilnya patah-patah. Opacity murah dan
-       jalan di GPU, jadi tetap mulus meski bareng animasi lain. */
+    /* separate element animating opacity: transitioning box-shadow directly repaints every frame and stutters with 3D transform + backdrop-filter */
     .widget-card::after {
         content: '';
         position: absolute;
@@ -80,7 +57,7 @@
         pointer-events: none;
     }
 
-    /* Kilauan glass yang menyapu dari kiri ke kanan saat hover — semua card, klik-able atau tidak. */
+    /* glass sheen sweeping left to right on hover */
     .widget-card::before {
         content: '';
         position: absolute;

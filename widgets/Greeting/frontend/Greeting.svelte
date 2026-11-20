@@ -1,14 +1,12 @@
 <script>
     import { onDestroy, onMount } from 'svelte';
 
-    // ctx dari kernel (widgetContext) — dipakai untuk apiBase backend widget ini.
     export let ctx = null;
 
-    // Nama pemilik dari onboarding wizard (Setting `user_display_name`),
-    // di-inline ke window.__DLABS_BOOT__ oleh DesktopController. Fallback "Om"
-    // kalau belum diisi (mis. onboarding dilewati).
+    const t = ctx.t;
+
     const boot = (typeof window !== 'undefined' && window.__DLABS_BOOT__) || {};
-    const OWNER_NAME = (boot.displayName || '').trim() || 'Om';
+    $: ownerName = (boot.displayName || '').trim() || $t('greeting.defaultName');
 
     const API_BASE = ctx?.apiBase || '/api/greeting';
 
@@ -18,8 +16,6 @@
     let now = new Date();
     let timer;
 
-    // Pantun harian di-generate AI (backend api/greeting), di-cache sehari. Null bila
-    // AI mati/gagal → baris pantun disembunyikan (tak ada daftar statis fallback).
     let quip = '';
     let refreshing = false;
 
@@ -33,7 +29,7 @@
             const data = await res.json().catch(() => ({}));
             quip = (data.quip || '').trim();
         } catch {
-            /* diamkan — pantun sekadar hiasan, jangan ganggu desktop kalau gagal */
+            // decorative; failure must not disturb the desktop
         }
     }
 
@@ -45,7 +41,6 @@
     }
 
     onMount(async () => {
-        // Detik ikut ditampilkan (kecil di sebelah jam) — tick tiap 1 detik.
         timer = setInterval(() => { now = new Date(); }, 1_000);
         await loadQuip('GET', '/quip');
         if (!quip) {
@@ -59,16 +54,12 @@
     $: secLabel = String(now.getSeconds()).padStart(2, '0');
 </script>
 
-<!-- Teks mengambang langsung di atas wallpaper (background clear, tanpa material)
-     — legibilitas mengandalkan text-shadow saja. Konten center vertikal+horizontal;
-     komponen yang tak muat saat kartu pendek disembunyikan (lihat @container di
-     style), bukan overflow. Dekoratif, jadi pointer-events:none. -->
 <div class="greeting">
     <div class="greeting-clock">
         <span class="greeting-hm">{hmLabel}</span><span class="greeting-sec">{secLabel}</span>
     </div>
     <p class="greeting-date">{dateLabel}</p>
-    <h1 class="greeting-title">Halo, {OWNER_NAME}!</h1>
+    <h1 class="greeting-title">{$t('greeting.hello', { name: ownerName })}</h1>
     {#if quip}
         <div class="greeting-quip-row">
             <p class="greeting-quip">{quip}</p>
@@ -77,8 +68,8 @@
                 class:is-spin={refreshing}
                 on:click={refresh}
                 disabled={refreshing}
-                title="Pantun anyar"
-                aria-label="Pantun anyar"
+                title={$t('greeting.newQuip')}
+                aria-label={$t('greeting.newQuip')}
             >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M21 12a9 9 0 1 1-2.64-6.36" />
@@ -92,36 +83,26 @@
 <style>
     .greeting {
         position: relative;
-        /* Fluid (bukan lagi max-width:27rem) — mengisi persis area yang
-           direservasi grid, supaya deteksi tabrakan akurat & resize berefek. */
         width: 100%;
         height: 100%;
         box-sizing: border-box;
         padding: 0.9rem 1.4rem 1.1rem;
         pointer-events: none;
-        /* Semua teks rata tengah horizontal (jam, tanggal, judul, pantun), tapi
-           tetap menumpuk dari ATAS kartu (bukan center vertikal). */
         display: flex;
         flex-direction: column;
         justify-content: flex-start;
         align-items: center;
         text-align: center;
-        /* Ikut token tema (gelap saat light, terang saat dark). Tanpa material
-           di belakang (background clear/transparan sesuai permintaan) — teks
-           mengandalkan text-shadow saja untuk legibilitas di atas wallpaper. */
+        /* no backdrop material: text-shadow alone keeps it legible over the wallpaper */
         color: var(--dlabsos-text);
         text-shadow: 0 1px 8px rgb(0 0 0 / 0.25);
         overflow: hidden;
-        /* container-type:size — anak-anak bisa ikut UKURAN kartu ini (cqw/cqh
-           untuk font, @container untuk sembunyikan komponen saat ruang sempit),
-           bukan viewport. Kartu sudah punya ukuran definit dari grid slot. */
+        /* children size against this card (cqw/cqh, @container), not the viewport */
         container-type: size;
         container-name: greeting;
     }
 
-    /* Jam raksasa ala macOS — Instrument Sans (var(--font-sans)) weight tipis,
-       tabular-nums biar tiap angka selebar sama (jam tak "goyang" saat detik
-       ganti), tracking negatif biar angka menyatu rapat & elegan. */
+    /* tabular-nums keeps the clock from jittering when the seconds change */
     .greeting-clock {
         display: flex;
         align-items: baseline;
@@ -134,13 +115,11 @@
     }
 
     .greeting-hm {
-        /* cqw — ukuran ikut LEBAR kartu (bukan viewport 5vw), di-clamp min/max. */
         font-size: clamp(2.2rem, 22cqw, 3.5rem);
         font-weight: var(--dlabsos-fw-light);
         letter-spacing: -0.02em;
     }
 
-    /* Detik lebih kecil & redup — hadir tapi tak mencuri perhatian dari jam. */
     .greeting-sec {
         font-size: clamp(1rem, 9cqw, 1.4rem);
         font-weight: var(--dlabsos-fw-regular);
@@ -180,8 +159,7 @@
         text-wrap: balance;
     }
 
-    /* Tombol refresh pantun — greeting-nya pointer-events:none (dekoratif), jadi
-       tombol ini di-opt-in auto. Subtle: redup, jelas saat hover. */
+    /* the card is pointer-events:none, so the button opts back in */
     .greeting-refresh {
         pointer-events: auto;
         flex-shrink: 0;
@@ -212,11 +190,7 @@
         to { transform: rotate(360deg); }
     }
 
-    /* Saat kartu dipendekkan (rowSpan kecil / di-resize), komponen yang tak muat
-       DISEMBUNYIKAN (display:none) berurutan dari yang paling tak esensial —
-       pantun → judul → tanggal — BUKAN overflow/terpotong. Jam selalu tampil.
-       Ambang berdasar TINGGI kartu (container query), jadi otomatis menyesuaikan
-       apa pun ukuran viewport. */
+    /* hide least essential parts first (quip, title, date) instead of overflowing; clock stays */
     @container greeting (max-height: 11rem) {
         .greeting-quip-row { display: none; }
     }

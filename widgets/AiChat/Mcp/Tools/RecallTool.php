@@ -11,48 +11,31 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
-/**
- * Cari kembali obrolan lama lintas sesi dari tabel `ai_chat_messages`.
- *
- * Dulu ini `where('content','like','%'.$query.'%')` + `latest()->limit(5)`, dan tiga hal di
- * situ salah sekaligus: query dua kata cuma cocok kalau kedua kata berdampingan persis (mode
- * gagal paling sering untuk "yang dulu kita bahas soal X Y"), hasilnya diurut TERBARU alih-alih
- * paling relevan, dan potongannya diambil dari awal pesan sehingga kata yang dicari sering tak
- * ikut terlihat. Yang diperbaiki karena itu bukan mesin pencariannya (FTS5 ditolak sadar —
- * lihat `RecallQuery`) melainkan cara mencocokkan, memeringkat, dan memotong.
- *
- * Kandidat disaring di SQL (LIKE per token, murah & pakai index yang ada), peringkat dihitung
- * di PHP karena skornya butuh logika yang tak jelas/murah diungkapkan di SQLite dan jumlah
- * kandidatnya kecil.
- */
+/** Searches old conversations across sessions in `ai_chat_messages`: SQL narrows candidates per token, PHP ranks them. */
 class RecallTool extends Tool
 {
     protected string $name = 'recall';
 
-    protected string $description = 'Cari kembali obrolan LAMA dengan user (lintas semua sesi chat, bukan cuma sesi ini) berdasarkan kata kunci. Semua kata yang kamu kirim harus muncul di pesan yang sama, jadi kirimlah 2-3 kata kunci topik (bukan kalimat panjang); pakai "tanda kutip" untuk frasa persis. Pakai saat user merujuk sesuatu "yang kemarin/dulu kita bahas" yang tidak ada di percakapan berjalan.';
+    protected string $description = 'Search OLD conversations with the user by keyword (across all chat sessions, not just this one). Every word you send must appear in the same message, so send 2-3 topic keywords (not a long sentence); use "quotes" for exact phrases. Use when the user refers to something "we discussed yesterday/earlier" that is not in the current conversation.';
 
-    /** Batas hasil yang boleh diminta model. */
     private const LIMIT_DEFAULT = 5;
 
     private const LIMIT_MAX = 20;
 
-    /**
-     * Maksimal hasil dari SATU sesi. Tanpa ini, satu obrolan panjang yang menyebut kata itu
-     * berkali-kali memakan seluruh jatah hasil, dan recall lintas-sesi kehilangan gunanya.
-     */
+    /** Max results from ONE session, so a long chat cannot eat the whole quota. */
     private const PER_SESSION_CAP = 2;
 
-    /** Baris kandidat yang ditarik ke PHP sebelum diperingkat. */
+    /** Candidate rows pulled into PHP before ranking. */
     private const CANDIDATE_LIMIT = 200;
 
     public function schema(JsonSchema $schema): array
     {
         return [
             'query' => $schema->string()
-                ->description('Kata kunci yang dicari di isi pesan lama. Semua kata harus muncul di pesan yang sama; pakai "tanda kutip" untuk frasa persis.')
+                ->description('Keywords to search for in old messages. All words must appear in the same message; use "quotes" for exact phrases.')
                 ->required(),
             'limit' => $schema->integer()
-                ->description('Jumlah hasil maksimum (default 5, maksimal 20).'),
+                ->description('Maximum number of results (default 5, max 20).'),
         ];
     }
 
@@ -61,95 +44,87 @@ class RecallTool extends Tool
         $tokens = RecallQuery::tokens((string) $request->get('query'));
 
         if ($tokens === []) {
-            return Response::text('Query kosong — kirim minimal satu kata kunci (2 huruf atau lebih).');
+            return Response::text('Empty query — send at least one keyword (2 letters or more).');
         }
 
         $limit = max(1, min(self::LIMIT_MAX, (int) ($request->get('limit') ?: self::LIMIT_DEFAULT)));
 
-        // Semua token harus ada (AND). Ini yang membuat "gerbang core" menemukan pesan yang
-        // menyebut keduanya berjauhan — hal yang mustahil dengan satu LIKE atas query utuh.
-        $kandidat = $this->candidates($tokens, ketat: true);
-        $longgar = false;
+        // All tokens must match (AND), so far-apart words in one message are found.
+        $candidateRows = $this->candidates($tokens, strict: true);
+        $loose = false;
 
-        if ($kandidat->isEmpty() && count($tokens) > 1) {
-            // Jangan pulang dengan tangan kosong kalau salah satu kata sekadar meleset. Tapi
-            // hasil longgar HARUS diberi tahu: asisten yang mengira ini kecocokan penuh akan
-            // menjawab user dengan keyakinan yang tak dimiliki datanya.
-            $kandidat = $this->candidates($tokens, ketat: false);
-            $longgar = true;
+        if ($candidateRows->isEmpty() && count($tokens) > 1) {
+            // Loose fallback must be flagged, or the assistant would answer with unearned confidence.
+            $candidateRows = $this->candidates($tokens, strict: false);
+            $loose = true;
         }
 
-        if ($kandidat->isEmpty()) {
-            return Response::text("Tidak ada obrolan lama yang cocok dengan '".implode(' ', $tokens)."'.");
+        if ($candidateRows->isEmpty()) {
+            return Response::text("No old conversation matches '".implode(' ', $tokens)."'.");
         }
 
-        $sekarang = time();
-        $berperingkat = $kandidat
-            ->map(function (AiChatMessage $m) use ($tokens, $sekarang) {
-                $umur = (int) floor(($sekarang - strtotime((string) $m->created_at)) / 86400);
-                $m->setAttribute('recall_score', RecallQuery::score((string) $m->content, (string) $m->role, $tokens, $umur));
+        $now = time();
+        $ranked = $candidateRows
+            ->map(function (AiChatMessage $m) use ($tokens, $now) {
+                $age = (int) floor(($now - strtotime((string) $m->created_at)) / 86400);
+                $m->setAttribute('recall_score', RecallQuery::score((string) $m->content, (string) $m->role, $tokens, $age));
 
                 return $m;
             })
             ->filter(fn (AiChatMessage $m) => $m->getAttribute('recall_score') > 0)
             ->sortByDesc(fn (AiChatMessage $m) => $m->getAttribute('recall_score'));
 
-        // Pemilihan dilakukan satu per satu (bukan pipeline collection) karena dua batasnya
-        // saling bergantung: jatah per-sesi, DAN penolakan pesan yang sudah ikut tampil sebagai
-        // tetangga hasil lain. Tanpa yang kedua, satu tanya-jawab yang cocok di kedua sisinya
-        // memakan dua slot untuk isi yang sama — terbukti di data nyata: "resource komputer"
-        // mengembalikan pertanyaan user dan jawaban asisten dari percakapan yang sama, masing-
-        // masing dengan yang satunya sebagai tetangga.
-        $terpilih = collect();
-        $perSesi = [];
-        $tercakup = [];
-        foreach ($berperingkat as $m) {
-            if ($terpilih->count() >= $limit) {
+        // Selected one by one: the per-session cap and skipping messages already shown as a neighbour depend on each other.
+        $selected = collect();
+        $perSession = [];
+        $covered = [];
+        foreach ($ranked as $m) {
+            if ($selected->count() >= $limit) {
                 break;
             }
-            if (in_array($m->id, $tercakup, true)) {
+            if (in_array($m->id, $covered, true)) {
                 continue;
             }
-            $sesi = (string) $m->session_id;
-            if (($perSesi[$sesi] ?? 0) >= self::PER_SESSION_CAP) {
+            $sessionId = (string) $m->session_id;
+            if (($perSession[$sessionId] ?? 0) >= self::PER_SESSION_CAP) {
                 continue;
             }
 
-            $tetangga = $this->neighbour($m);
-            $m->setRelation('recallNeighbour', $tetangga);
-            $terpilih->push($m);
-            $perSesi[$sesi] = ($perSesi[$sesi] ?? 0) + 1;
-            $tercakup[] = $m->id;
-            if ($tetangga !== null) {
-                $tercakup[] = $tetangga->id;
+            $neighbour = $this->neighbour($m);
+            $m->setRelation('recallNeighbour', $neighbour);
+            $selected->push($m);
+            $perSession[$sessionId] = ($perSession[$sessionId] ?? 0) + 1;
+            $covered[] = $m->id;
+            if ($neighbour !== null) {
+                $covered[] = $neighbour->id;
             }
         }
 
-        if ($terpilih->isEmpty()) {
-            return Response::text("Tidak ada obrolan lama yang cocok dengan '".implode(' ', $tokens)."'.");
+        if ($selected->isEmpty()) {
+            return Response::text("No old conversation matches '".implode(' ', $tokens)."'.");
         }
 
-        $blok = $terpilih->map(fn (AiChatMessage $m) => $this->render($m, $tokens))->implode("\n\n");
+        $block = $selected->map(fn (AiChatMessage $m) => $this->render($m, $tokens))->implode("\n\n");
 
-        $kepala = $longgar
-            ? "Tidak ada pesan yang memuat SEMUA kata itu. Berikut yang memuat sebagian saja — perlakukan sebagai petunjuk lemah, bukan jawaban:\n\n"
+        $head = $loose
+            ? "No message contains ALL those words. These contain only some — treat them as a weak hint, not an answer:\n\n"
             : '';
 
-        return Response::text($kepala.$blok);
+        return Response::text($head.$block);
     }
 
     /**
      * @param  string[]  $tokens
      * @return Collection<int, AiChatMessage>
      */
-    private function candidates(array $tokens, bool $ketat): Collection
+    private function candidates(array $tokens, bool $strict): Collection
     {
         return AiChatMessage::query()
-            // Transkrip jalur kontak P2P bukan obrolan dengan user, dan isinya dikendalikan kontak.
+            // P2P contact transcripts are not chats with the user and their content is contact-controlled.
             ->where('session_id', 'not like', 'p2p-%')
-            ->where(function (Builder $q) use ($tokens, $ketat) {
+            ->where(function (Builder $q) use ($tokens, $strict) {
                 foreach ($tokens as $token) {
-                    $ketat
+                    $strict
                         ? $q->where('content', 'like', '%'.$token.'%')
                         : $q->orWhere('content', 'like', '%'.$token.'%');
                 }
@@ -160,31 +135,28 @@ class RecallTool extends Tool
     }
 
     /**
-     * Satu blok hasil + SATU pesan tetangga dalam sesi yang sama. Tetangga itu penting:
-     * jawaban asisten yang cocok tanpa pertanyaan yang memicunya sering tak bisa ditafsirkan,
-     * dan sebaliknya pertanyaan user tanpa jawabannya tak memberi tahu apa yang diputuskan.
+     * One result block plus ONE neighbouring message of the same session for context.
      *
      * @param  string[]  $tokens
      */
     private function render(AiChatMessage $m, array $tokens): string
     {
-        $speaker = $m->role === 'user' ? 'User' : 'Asisten';
-        $waktu = (string) $m->created_at;
-        $relatif = $m->created_at?->diffForHumans() ?? '';
+        $speaker = $m->role === 'user' ? 'User' : 'Assistant';
+        $time = (string) $m->created_at;
+        $relative = $m->created_at?->diffForHumans() ?? '';
 
-        $teks = "[{$waktu} · {$relatif} · sesi {$m->session_id} · {$speaker}]\n"
+        $text = "[{$time} · {$relative} · session {$m->session_id} · {$speaker}]\n"
             .RecallQuery::snippet((string) $m->content, $tokens);
 
-        // Tetangganya sudah diambil saat seleksi (dipakai juga untuk menolak duplikasi
-        // percakapan), jadi jangan query ulang di sini.
-        $tetangga = $m->relationLoaded('recallNeighbour') ? $m->getRelation('recallNeighbour') : $this->neighbour($m);
-        if ($tetangga !== null) {
-            $labelTetangga = $tetangga->role === 'user' ? 'User' : 'Asisten';
-            $arah = $tetangga->id < $m->id ? 'sebelumnya' : 'lanjutannya';
-            $teks .= "\n  ↳ {$arah} ({$labelTetangga}): ".RecallQuery::snippet((string) $tetangga->content, $tokens, 80);
+        // Neighbour was already fetched during selection.
+        $neighbour = $m->relationLoaded('recallNeighbour') ? $m->getRelation('recallNeighbour') : $this->neighbour($m);
+        if ($neighbour !== null) {
+            $neighbourLabel = $neighbour->role === 'user' ? 'User' : 'Assistant';
+            $direction = $neighbour->id < $m->id ? 'previous' : 'next';
+            $text .= "\n  ↳ {$direction} ({$neighbourLabel}): ".RecallQuery::snippet((string) $neighbour->content, $tokens, 80);
         }
 
-        return $teks;
+        return $text;
     }
 
     private function neighbour(AiChatMessage $m): ?AiChatMessage

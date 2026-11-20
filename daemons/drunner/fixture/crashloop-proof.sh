@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
-# Pembuktian: unit yang rusak permanen BERHENTI dicoba, dan berhentinya punya
-# nama yang bisa dibaca.
+# Proof: a permanently broken unit STOPS being retried, and stopping has a readable
+# name.
 #
-# launchd merestart selamanya. Unit yang tak pernah bisa menyala di sana
-# terlihat persis sama dengan unit yang sehat — keduanya "ada di daftar" — dan
-# satu-satunya jejaknya adalah berkas log yang tumbuh diam-diam. Yang dituntut
-# di sini: sesudah N percobaan dalam satu jendela, unit masuk keadaan crashloop
-# dan runner BERHENTI, bukan terus mencoba lebih pelan.
+# launchd restarts forever. A unit that can never start looks exactly like a healthy one
+# there — both are "in the list" — and its only trace is a log file growing silently.
+# What is demanded here: after N attempts within one window the unit enters the
+# crashloop state and the runner STOPS, instead of trying ever more slowly.
 
 . "$(cd "$(dirname "$0")" && pwd)/env.sh"
 pastikan_bin
@@ -29,10 +28,10 @@ unit_json "$R" runtuh '{
   "crashloop":{"restarts":3,"window":"60s"}
 }'
 
-# KONTROL: unit yang SAMA persis, hanya ambang crashloop-nya dilonggarkan.
-# Tanpa ia, "masuk crashloop" juga akan hijau pada implementasi yang menyerah
-# pada percobaan pertama — dan yang teruji lalu bukan ambangnya, melainkan
-# bahwa unitnya memang gagal.
+# CONTROL: the EXACT same unit, only its crashloop threshold loosened.
+# Without it, "entered crashloop" is also green on an implementation that gives up on
+# the first attempt — and what is then tested is not the threshold but the fact that the
+# unit does fail.
 unit_json "$R" runtuh-longgar '{
   "program":["{SOURCE}/runtuh-longgar"],
   "restart":"on-failure",
@@ -44,48 +43,48 @@ nyalakan_runner "$R" "$RT" || exit 1
 "$BIN" ambil-alih --root "$R" --runtime-dir "$RT" --addr "127.0.0.1:$PORT" runtuh > /dev/null 2>&1
 "$BIN" ambil-alih --root "$R" --runtime-dir "$RT" --addr "127.0.0.1:$PORT" runtuh-longgar > /dev/null 2>&1
 
-echo "== unit rusak berhenti dicoba"
+echo "== a broken unit stops being retried"
 if tunggu_status runtuh crashloop 20; then
   echo "   ok    status = crashloop"
 else
-  echo "   GAGAL status = $(status_unit runtuh), seharusnya crashloop"
+  echo "   FAIL  status = $(status_unit runtuh), expected crashloop"
   GAGAL=$((GAGAL + 1))
 fi
 
 N1=$(restart_unit runtuh)
-lebih_dari "percobaan sebelum menyerah" "$N1" 2
+lebih_dari "attempts before giving up" "$N1" 2
 
-# Yang membedakan "berhenti" dari "mencoba lebih pelan": angkanya tak boleh
-# bergerak lagi. Backoff maksimum unit ini 200ms, jadi 5 detik diam berarti
-# benar-benar berhenti, bukan kebetulan belum sempat.
+# What tells "stopped" from "retrying more slowly": the number must not move again. This
+# unit's maximum backoff is 200ms, so 5 idle seconds mean it really stopped, not that it
+# merely hasn't gotten around to it.
 sleep 5
 N2=$(restart_unit runtuh)
-cek "percobaan berhenti bertambah" "$N2" "$N1"
+cek "attempts stopped growing" "$N2" "$N1"
 
 LOG=$(cat "$R/storage/logs/drunner/runtuh-error.log" 2>/dev/null)
-memuat "sebabnya tertulis di log unit"        "$LOG" "crashloop"
-memuat "cara memulihkannya ikut disebut"      "$LOG" "drunnerd start runtuh"
-memuat "sebab terbaca lewat API"              "$(api GET /units/runtuh)" "crashloop"
+memuat "the cause is written in the unit log"   "$LOG" "crashloop"
+memuat "how to recover is mentioned too"        "$LOG" "drunnerd start runtuh"
+memuat "the cause is readable through the API"  "$(api GET /units/runtuh)" "crashloop"
 
 echo
-echo "== KONTROL: ambang longgar TIDAK masuk crashloop"
+echo "== CONTROL: a loose threshold does NOT enter crashloop"
 ST=$(status_unit runtuh-longgar)
 NL=$(restart_unit runtuh-longgar)
 if [ "$ST" = "crashloop" ]; then
-  echo "   GAGAL runtuh-longgar masuk crashloop padahal ambangnya 500"
+  echo "   FAIL  runtuh-longgar entered crashloop although its threshold is 500"
   GAGAL=$((GAGAL + 1))
 else
-  echo "   ok    runtuh-longgar tidak crashloop (status $ST)"
+  echo "   ok    runtuh-longgar is not crashlooping (status $ST)"
 fi
-lebih_dari "runtuh-longgar masih dicoba berulang" "$NL" "$N2"
+lebih_dari "runtuh-longgar is still retried repeatedly" "$NL" "$N2"
 
 echo
-echo "== dihidupkan lagi dengan tangan"
-# Unit crashloop harus bisa dibangunkan tanpa merestart runner: kalau tidak,
-# satu unit rusak menyandera enam daemon lain sampai ada yang me-reboot runner.
+echo "== brought back up by hand"
+# A crashloop unit must be revivable without restarting the runner: otherwise one broken
+# unit holds six other daemons hostage until someone reboots the runner.
 api POST "/units/runtuh/start" > /dev/null
 sleep 1
 N3=$(restart_unit runtuh)
-lebih_dari "dicoba lagi sesudah start manual" "$N3" "$N2"
+lebih_dari "retried again after a manual start" "$N3" "$N2"
 
 ringkas_hasil

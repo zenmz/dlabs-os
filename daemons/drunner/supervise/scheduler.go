@@ -156,7 +156,7 @@ func (s *Scheduler) Now(slug string) error {
 	s.mu.Unlock()
 
 	if !ada {
-		return fmt.Errorf("%s tidak scheduled", slug)
+		return fmt.Errorf("%s is not scheduled", slug)
 	}
 	s.trigger(t, "diminta operator")
 	return nil
@@ -168,7 +168,7 @@ func (s *Scheduler) trigger(t *scheduled, sebab string) {
 		switch t.j.Overlap {
 		case schedule.OverlapSkip:
 			t.sedang.Unlock()
-			t.p.record(logbook.Keluar, "drunner: run dilewati — yang sebelumnya masih running (overlap=skip)")
+			t.p.record(logbook.Keluar, "drunner: run skipped — the previous one is still running (overlap=skip)")
 			return
 		case schedule.OverlapAntre:
 			// The queue stops at one. An unbounded queue is a memory leak disguised as a
@@ -176,12 +176,12 @@ func (s *Scheduler) trigger(t *scheduled, sebab string) {
 			// what piles up can never drain. What is dropped IS REPORTED.
 			if t.antre {
 				t.sedang.Unlock()
-				t.p.record(logbook.Keluar, "drunner: run dibuang — satu sudah mengantre (overlap=queue)")
+				t.p.record(logbook.Keluar, "drunner: run dropped — one is already queued (overlap=queue)")
 				return
 			}
 			t.antre = true
 			t.sedang.Unlock()
-			t.p.record(logbook.Keluar, "drunner: run mengantre — yang sebelumnya masih running (overlap=queue)")
+			t.p.record(logbook.Keluar, "drunner: run queued — the previous one is still running (overlap=queue)")
 			return
 		}
 	}
@@ -218,7 +218,7 @@ func (s *Scheduler) runOne(ctx context.Context, t *scheduled, nomor int, sebab s
 	}()
 
 	slug := t.p.Unit().Slug
-	log.Printf("menjalankan %s (run #%d, %s)", slug, nomor, sebab)
+	log.Printf("starting %s (run #%d, %s)", slug, nomor, sebab)
 	t.p.runOnce(ctx, t.j.Tenggat, sebab)
 }
 
@@ -254,11 +254,11 @@ func (p *Watcher) runOnce(induk context.Context, tenggat time.Duration, sebab st
 
 	pid, cmd, _, err := p.launch()
 	if err != nil {
-		p.record(logbook.Galat, "drunner: failed menjalankan: "+err.Error())
+		p.record(logbook.Galat, "drunner: failed to start: "+err.Error())
 		if riwayatID != 0 {
-			p.store.CloseHistory(riwayatID, -1, "", "failed dijalankan: "+err.Error())
+			p.store.CloseHistory(riwayatID, -1, "", "failed to start: "+err.Error())
 		}
-		p.storeResult(mulai, -1, "", "failed dijalankan: "+err.Error())
+		p.storeResult(mulai, -1, "", "failed to start: "+err.Error())
 		return
 	}
 
@@ -273,7 +273,7 @@ func (p *Watcher) runOnce(induk context.Context, tenggat time.Duration, sebab st
 	// was cancelled the cause was the timeout; if the parent was cancelled too, the runner
 	// is stopping and that is no fault of the unit's.
 	if ctx.Err() != nil && induk.Err() == nil {
-		catatan = fmt.Sprintf("tenggat %s terlampaui — dihentikan", tenggat)
+		catatan = fmt.Sprintf("deadline %s exceeded — stopped", tenggat)
 		p.record(logbook.Galat, "drunner: "+catatan)
 	}
 

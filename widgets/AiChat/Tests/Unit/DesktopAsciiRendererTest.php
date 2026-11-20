@@ -7,7 +7,7 @@ use Tests\TestCase;
 
 class DesktopAsciiRendererTest extends TestCase
 {
-    public function test_window_tunggal_digambar_sebagai_kotak(): void
+    public function test_single_window_is_drawn_as_a_box(): void
     {
         $diagram = DesktopAsciiRenderer::render(
             [['title' => 'Metrics', 'x' => 0, 'y' => 0, 'width' => 400, 'height' => 200, 'zIndex' => 1, 'minimized' => false]],
@@ -19,7 +19,7 @@ class DesktopAsciiRendererTest extends TestCase
         $this->assertStringContainsString('Metrics', $lines[0]);
     }
 
-    public function test_window_z_lebih_tinggi_menimpa_area_overlap(): void
+    public function test_higher_z_window_overwrites_overlap(): void
     {
         $diagram = DesktopAsciiRenderer::render(
             [
@@ -32,7 +32,7 @@ class DesktopAsciiRendererTest extends TestCase
         $this->assertStringContainsString('Front', $diagram);
     }
 
-    public function test_window_minimized_dikecualikan_dari_diagram(): void
+    public function test_minimized_window_is_excluded_from_diagram(): void
     {
         $diagram = DesktopAsciiRenderer::render(
             [['title' => 'Hidden', 'x' => 0, 'y' => 0, 'width' => 400, 'height' => 200, 'zIndex' => 1, 'minimized' => true]],
@@ -42,12 +42,12 @@ class DesktopAsciiRendererTest extends TestCase
         $this->assertSame('', $diagram);
     }
 
-    public function test_daftar_window_kosong_menghasilkan_string_kosong(): void
+    public function test_empty_window_list_yields_empty_string(): void
     {
         $this->assertSame('', DesktopAsciiRenderer::render([], ['width' => 800, 'height' => 400]));
     }
 
-    public function test_render_full_menyertakan_widget_di_kanvas_yang_sama(): void
+    public function test_render_full_includes_widgets_on_the_same_canvas(): void
     {
         $diagram = DesktopAsciiRenderer::renderFull(
             [],
@@ -58,7 +58,7 @@ class DesktopAsciiRendererTest extends TestCase
         $this->assertStringContainsString('CPU', $diagram);
     }
 
-    public function test_render_full_window_menimpa_widget_yang_tumpang_tindih(): void
+    public function test_render_full_window_overwrites_overlapping_widget(): void
     {
         $diagram = DesktopAsciiRenderer::renderFull(
             [['title' => 'DWebEnv', 'x' => 0, 'y' => 0, 'width' => 800, 'height' => 400, 'zIndex' => 9, 'minimized' => false]],
@@ -71,7 +71,7 @@ class DesktopAsciiRendererTest extends TestCase
         $this->assertStringNotContainsString('AiChat', $diagram);
     }
 
-    public function test_render_full_widget_tetap_tampil_kalau_tak_ada_window(): void
+    public function test_render_full_widget_still_shown_without_windows(): void
     {
         $diagram = DesktopAsciiRenderer::renderFull(
             [],
@@ -83,12 +83,9 @@ class DesktopAsciiRendererTest extends TestCase
         $this->assertStringContainsString('Greeting', $diagram);
     }
 
-    public function test_render_full_widget_bersebelahan_tak_saling_menimpa_border(): void
+    public function test_render_full_adjacent_widgets_do_not_overwrite_borders(): void
     {
-        // Dua widget yang row-nya persis nempel (A berakhir di row2, B mulai di row2) —
-        // border bawah A dan border atas B harus tetap dua baris terpisah, bukan
-        // dibulatkan ke baris yang sama lalu saling menimpa (bug: kelihatan numpuk
-        // padahal cuma bersebelahan).
+        // Touching widgets must keep two separate border rows instead of rounding onto one.
         $diagram = DesktopAsciiRenderer::renderFull(
             [],
             [
@@ -106,12 +103,9 @@ class DesktopAsciiRendererTest extends TestCase
         $this->assertStringStartsWith('┌', $lines[2]);
     }
 
-    public function test_window_menempel_tepi_kanan_kanvas_tak_keluar_batas(): void
+    public function test_window_at_right_canvas_edge_stays_in_bounds(): void
     {
-        // x=780,width=20 pada viewport 800×400, kanvas default 60×20 → left ke-clamp
-        // persis di gridWidth-1 (59). Bug lama: clamp($candidate, $left+1, $gridWidth-1)
-        // dipanggil dgn min(60) > max(59), hasilnya $right melebihi indeks kanvas yang
-        // valid (baris jadi 61 karakter, bukan 60).
+        // x=780,width=20 on an 800×400 viewport: left clamps to gridWidth-1; rows must stay 60 chars.
         $diagram = DesktopAsciiRenderer::render(
             [['title' => 'Edge', 'x' => 780, 'y' => 0, 'width' => 20, 'height' => 200, 'zIndex' => 1, 'minimized' => false]],
             ['width' => 800, 'height' => 400],
@@ -122,11 +116,9 @@ class DesktopAsciiRendererTest extends TestCase
         }
     }
 
-    public function test_window_menempel_tepi_bawah_kanvas_tak_keluar_batas(): void
+    public function test_window_at_bottom_canvas_edge_stays_in_bounds(): void
     {
-        // y=380,height=20 pada viewport 800×400, kanvas default 60×20 → top ke-clamp
-        // persis di gridHeight-1 (19). Bug lama menghasilkan baris ke-21 (bogus,
-        // di luar kanvas 20 baris yang dideklarasikan).
+        // y=380,height=20 on an 800×400 viewport: top clamps to gridHeight-1; no row beyond the 20 declared.
         $diagram = DesktopAsciiRenderer::render(
             [['title' => 'Edge', 'x' => 0, 'y' => 380, 'width' => 100, 'height' => 20, 'zIndex' => 1, 'minimized' => false]],
             ['width' => 800, 'height' => 400],

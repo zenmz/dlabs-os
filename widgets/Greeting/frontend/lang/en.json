@@ -1,0 +1,5 @@
+{
+    "greeting.hello": "Hello, {name}!",
+    "greeting.defaultName": "friend",
+    "greeting.newQuip": "New rhyme"
+}

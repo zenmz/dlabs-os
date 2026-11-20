@@ -68,7 +68,7 @@ CREATE INDEX IF NOT EXISTS idx_riwayat_slug ON riwayat (slug, id DESC);
 
 func Open(runtimeDir string) (*Store, error) {
 	if err := os.MkdirAll(runtimeDir, 0o700); err != nil {
-		return nil, fmt.Errorf("siapkan runtime dir: %w", err)
+		return nil, fmt.Errorf("prepare runtime dir: %w", err)
 	}
 	path := filepath.Join(runtimeDir, "runner.sqlite")
 
@@ -76,7 +76,7 @@ func Open(runtimeDir string) (*Store, error) {
 		"&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", path)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("buka state: %w", err)
+		return nil, fmt.Errorf("open state: %w", err)
 	}
 	// SQLite has a single writer; a larger pool merely turns serialisation into
 	// SQLITE_BUSY.
@@ -92,7 +92,7 @@ func Open(runtimeDir string) (*Store, error) {
 	}
 	if _, err := db.Exec(`INSERT INTO kunci (id) VALUES (1) ON CONFLICT (id) DO NOTHING`); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("siapkan baris kunci: %w", err)
+		return nil, fmt.Errorf("prepare lock row: %w", err)
 	}
 
 	for _, p := range []string{path, path + "-wal", path + "-shm"} {

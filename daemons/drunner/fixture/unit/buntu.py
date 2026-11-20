@@ -1,12 +1,12 @@
-"""Unit fixture: melayani /healthz lalu BERHENTI menjawab tanpa mati.
+"""Fixture unit: serves /healthz then STOPS answering without dying.
 
-Yang ditirukan di sini adalah daemon yang deadlock atau kehabisan pool: PID-nya
-tetap ada, jadi satu-satunya yang bisa menemukannya adalah health check.
+It imitates a daemon that deadlocks or exhausts its pool: the PID stays, so only the
+health check can find it.
 
-BUNTU_PULIH_DETIK > 0 mengubahnya jadi kasus kedua: buntu SEMENTARA, lalu
-melayani lagi selamanya. Itulah bentuk yang diambil mesin yang baru bangun tidur
-dan daemon yang menyalip bind port sesudah restart — dan unit seperti ini TIDAK
-boleh dibunuh.
+BUNTU_PULIH_DETIK > 0 turns it into the second case: stuck TEMPORARILY, then serving
+again forever. That is the shape of a machine that has just woken from sleep, or of a
+daemon that lost the race to bind its port after a restart — and such a unit must NOT
+be killed.
 """
 import os
 import socket
@@ -42,7 +42,7 @@ def layani(s, sampai):
 
 
 srv = buka()
-print(f"buntu: melayani di {PORT}, akan berhenti menjawab setelah {SEHAT_DETIK}s", flush=True)
+print(f"buntu: serving on {PORT}, will stop answering after {SEHAT_DETIK}s", flush=True)
 layani(srv, time.time() + SEHAT_DETIK)
 
 # Listener ditutup, proses TIDAK. Dari luar: PID hidup, port menolak koneksi.

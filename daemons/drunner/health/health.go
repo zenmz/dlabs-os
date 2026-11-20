@@ -79,7 +79,7 @@ func Check(ctx context.Context, s *unit.Health) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("jenis health %q tak dikenal", s.Jenis)
+	return fmt.Errorf("unknown health type %q", s.Jenis)
 }
 
 func summarize(s string) string {

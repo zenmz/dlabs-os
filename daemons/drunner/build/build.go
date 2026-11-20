@@ -36,7 +36,7 @@ func Build(ctx context.Context, akar string, u unit.Unit, paksa bool) (Result, e
 	runtime := filepath.Join(akar, "storage", "daemons", u.Slug)
 
 	if err := os.MkdirAll(runtime, 0o755); err != nil {
-		return Result{}, fmt.Errorf("siapkan runtime dir: %w", err)
+		return Result{}, fmt.Errorf("prepare runtime dir: %w", err)
 	}
 
 	// A unit with no build steps needs no source folder at all, and demanding one would
@@ -45,16 +45,16 @@ func Build(ctx context.Context, akar string, u unit.Unit, paksa bool) (Result, e
 	// to build. Checked first because the source check below exists to give a clear error
 	// for a build that WILL actually run — not as a precondition for running a process.
 	if len(u.Build) == 0 {
-		return Result{Dijalankan: false, Alasan: "tak ada langkah build"}, nil
+		return Result{Dijalankan: false, Alasan: "no build steps"}, nil
 	}
 
 	if st, err := os.Stat(source); err != nil || !st.IsDir() {
-		return Result{}, fmt.Errorf("source daemon tak ditemukan: %s", source)
+		return Result{}, fmt.Errorf("daemon source not found: %s", source)
 	}
 
 	if !paksa && u.Ready != "" {
 		if _, err := os.Stat(u.Ready); err == nil {
-			return Result{Dijalankan: false, Alasan: "artefak sudah ada: " + u.Ready}, nil
+			return Result{Dijalankan: false, Alasan: "artifact already exists: " + u.Ready}, nil
 		}
 	}
 
@@ -67,7 +67,7 @@ func Build(ctx context.Context, akar string, u unit.Unit, paksa bool) (Result, e
 		out, err := cmd.CombinedOutput()
 		batal()
 		if err != nil {
-			return Result{Dijalankan: true}, fmt.Errorf("build %s failed pada %q:\n%s", u.Slug, c, strings.TrimSpace(string(out)))
+			return Result{Dijalankan: true}, fmt.Errorf("build %s failed at %q:\n%s", u.Slug, c, strings.TrimSpace(string(out)))
 		}
 	}
 

@@ -53,14 +53,14 @@ func LoadOrCreateToken(path string) (string, error) {
 	}
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
-		return "", fmt.Errorf("bangkitkan token: %w", err)
+		return "", fmt.Errorf("generate token: %w", err)
 	}
 	tok := hex.EncodeToString(raw[:])
 	if err := os.WriteFile(path, []byte(tok), 0o600); err != nil {
-		return "", fmt.Errorf("tulis token: %w", err)
+		return "", fmt.Errorf("write token: %w", err)
 	}
 	if err := lockSecretFile(path); err != nil {
-		return "", fmt.Errorf("kunci izin token: %w", err)
+		return "", fmt.Errorf("lock token permissions: %w", err)
 	}
 	return tok, nil
 }
@@ -97,7 +97,7 @@ func (s *Server) guarded(h http.HandlerFunc) http.Handler {
 			diberi = r.URL.Query().Get("token")
 		}
 		if subtle.ConstantTimeCompare([]byte(diberi), []byte(s.token)) != 1 {
-			http.Error(w, "token salah", http.StatusUnauthorized)
+			http.Error(w, "wrong token", http.StatusUnauthorized)
 			return
 		}
 		h(w, r)
@@ -107,7 +107,7 @@ func (s *Server) guarded(h http.HandlerFunc) http.Handler {
 func (s *Server) corsFor(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if asal := r.Header.Get("Origin"); asal != "" && !s.origin[asal] {
-			http.Error(w, "Origin "+asal+" tak ada di --allow-origin", http.StatusForbidden)
+			http.Error(w, "Origin "+asal+" is not in --allow-origin", http.StatusForbidden)
 			return
 		}
 		s.writeCORS(w, r)
@@ -143,7 +143,7 @@ func (s *Server) oneUnit(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	p, ada := s.runner.Watcher(slug)
 	if !ada {
-		http.Error(w, "unit tak dikenal", http.StatusNotFound)
+		http.Error(w, "unknown unit", http.StatusNotFound)
 		return
 	}
 	sendJSON(w, http.StatusOK, p.Summary())
@@ -153,7 +153,7 @@ func (s *Server) unitLog(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	l, ada := s.runner.UnitLogs(slug)
 	if !ada {
-		http.Error(w, "unit tak dikenal", http.StatusNotFound)
+		http.Error(w, "unknown unit", http.StatusNotFound)
 		return
 	}
 	n, _ := strconv.Atoi(r.URL.Query().Get("tail"))
@@ -166,7 +166,7 @@ func (s *Server) unitLog(w http.ResponseWriter, r *http.Request) {
 func (s *Server) unitHistory(w http.ResponseWriter, r *http.Request) {
 	slug := r.PathValue("slug")
 	if _, ada := s.runner.Watcher(slug); !ada {
-		http.Error(w, "unit tak dikenal: "+slug, http.StatusNotFound)
+		http.Error(w, "unknown unit: "+slug, http.StatusNotFound)
 		return
 	}
 	n := 20
@@ -196,7 +196,7 @@ func (s *Server) unitAction(w http.ResponseWriter, r *http.Request) {
 	case "run":
 		err = s.runner.Spawn(slug)
 	default:
-		http.Error(w, "aksi tak dikenal: "+aksi, http.StatusBadRequest)
+		http.Error(w, "unknown action: "+aksi, http.StatusBadRequest)
 		return
 	}
 	if err != nil {
@@ -218,7 +218,7 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
 func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		http.Error(w, "streaming tak didukung", http.StatusInternalServerError)
+		http.Error(w, "streaming not supported", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -244,7 +244,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				// A lagging viewer is dropped, and told WHY. A silent disconnect reads
 				// like a daemon that died.
 				writeEvent(w, "putus", map[string]string{
-					"sebab": "viewer tertinggal — sambung ulang lalu tarik riwayat lewat /units/{slug}/logs",
+					"sebab": "viewer fell behind — reconnect then pull history through /units/{slug}/logs",
 				})
 				fl.Flush()
 				return

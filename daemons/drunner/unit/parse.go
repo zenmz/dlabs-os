@@ -64,7 +64,7 @@ func FromManifest(akar, pathManifest string, asal Origin, isi []byte) []Unit {
 			Slug:         folder,
 			Origin:       asal,
 			PathManifest: pathManifest,
-			Broken:       fmt.Sprintf("manifest tak bisa diurai: %v", err),
+			Broken:       fmt.Sprintf("manifest cannot be parsed: %v", err),
 		}}
 	}
 
@@ -83,7 +83,7 @@ func FromManifest(akar, pathManifest string, asal Origin, isi []byte) []Unit {
 	} else if m["daemon"] != nil {
 		hasil = append(hasil, Unit{
 			Slug: folder, Origin: asal, PathManifest: pathManifest,
-			Broken: "field \"daemon\" ada tapi bukan objek",
+			Broken: "field \"daemon\" exists but is not an object",
 		})
 	}
 
@@ -93,7 +93,7 @@ func FromManifest(akar, pathManifest string, asal Origin, isi []byte) []Unit {
 		if !ok {
 			hasil = append(hasil, Unit{
 				Slug: fmt.Sprintf("%s#daemons[%d]", folder, i), Origin: asal, PathManifest: pathManifest,
-				Broken: "entri \"daemons\" bukan objek",
+				Broken: "entry of \"daemons\" is not an object",
 			})
 			continue
 		}
@@ -102,7 +102,7 @@ func FromManifest(akar, pathManifest string, asal Origin, isi []byte) []Unit {
 		if nama == "" {
 			hasil = append(hasil, Unit{
 				Slug: fmt.Sprintf("%s#daemons[%d]", folder, i), Origin: asal, PathManifest: pathManifest,
-				Broken: "entri \"daemons\" tanpa field \"name\" — namanya adalah slug-nya",
+				Broken: "entry of \"daemons\" without a \"name\" field — its name is its slug",
 			})
 			continue
 		}
@@ -158,7 +158,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 	// with arguments that make no sense.
 	readCount(b, "port", 1, &u.Port, tolak)
 	if u.Port > 65535 {
-		tolak("port %d di luar jangkauan (1-65535)", u.Port)
+		tolak("port %d outside range (1-65535)", u.Port)
 		u.Port = 0
 	}
 	if u.Port > 0 {
@@ -209,7 +209,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 	}
 
 	if len(u.Program) == 0 {
-		tolak("field \"program\" kosong — tak ada yang bisa dijalankan")
+		tolak("field \"program\" is empty — nothing can be run")
 	}
 
 	// --- fields new to DRunner ---
@@ -219,13 +219,13 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 		case TipeService, TipeOneshot:
 			u.Kind = Kind(s)
 		default:
-			tolak("type %q tak dikenal (service|oneshot)", s)
+			tolak("type %q unknown (service|oneshot)", s)
 		}
 	}
 	if v, ada := b["enabled"]; ada {
 		bo, ok := v.(bool)
 		if !ok {
-			tolak("enabled harus true/false")
+			tolak("enabled must be true/false")
 		} else {
 			u.Aktif = bo
 		}
@@ -235,7 +235,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 		case RestartSelalu, RestartSaatGagal, RestartTidak:
 			u.Restart = Restart(s)
 		default:
-			tolak("restart %q tak dikenal (always|on-failure|never)", s)
+			tolak("restart %q unknown (always|on-failure|never)", s)
 		}
 	}
 	if bo, ok := mapFrom(b["backoff"]); ok {
@@ -245,9 +245,9 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 			f, ok := numberFrom(v)
 			switch {
 			case !ok:
-				tolak("backoff.factor bukan angka")
+				tolak("backoff.factor is not a number")
 			case f < 1:
-				tolak("backoff.factor %v < 1 — jeda yang MENGECIL tiap percobaan membuat unit rusak dicoba makin cepat", f)
+				tolak("backoff.factor %v < 1 — a delay that SHRINKS on every attempt makes a broken unit retry faster", f)
 			default:
 				u.Backoff.Faktor = f
 			}
@@ -257,7 +257,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 		if v, ada := cl["restarts"]; ada {
 			n, ok := numberFrom(v)
 			if !ok || n < 1 {
-				tolak("crashloop.restarts harus angka >= 1")
+				tolak("crashloop.restarts must be a number >= 1")
 			} else {
 				u.CrashLoop.Restart = int(n)
 			}
@@ -266,7 +266,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 	}
 	for _, r := range textList(b["requires"]) {
 		if r == slug {
-			tolak("requires memuat dirinya sendiri")
+			tolak("requires contains itself")
 			continue
 		}
 		u.Butuh = append(u.Butuh, r)
@@ -274,7 +274,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 	if s := textFrom(b["stop_signal"]); s != "" {
 		sig, ok := signalFor(s)
 		if !ok {
-			tolak("stop_signal %q tak dikenal", s)
+			tolak("stop_signal %q unknown", s)
 		} else {
 			u.SinyalStop = sig
 		}
@@ -293,7 +293,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 		if v, ada := lg["keep"]; ada {
 			n, ok := numberFrom(v)
 			if !ok || n < 0 {
-				tolak("log.keep harus angka >= 0")
+				tolak("log.keep must be a number >= 0")
 			} else {
 				u.Log.Simpan = int(n)
 			}
@@ -304,7 +304,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 
 	if j, ok := mapFrom(b["schedule"]); ok {
 		if u.Kind != TipeOneshot {
-			tolak("schedule hanya berlaku untuk type: oneshot")
+			tolak("schedule only applies to type: oneshot")
 		} else if terurai, err := schedule.Parse(j); err != nil {
 			tolak("%s", err)
 		} else {
@@ -312,7 +312,7 @@ func fromBlock(akar, slug string, asal Origin, pathManifest string, b map[string
 		}
 	}
 	if u.Kind == TipeOneshot && u.Schedule == nil {
-		tolak("type: oneshot tanpa schedule yang sah — tak ada yang akan menjalankannya")
+		tolak("type: oneshot without a valid schedule — nothing will ever run it")
 	}
 
 	if len(salah) > 0 {
@@ -346,7 +346,7 @@ func readHealth(v any, tok map[string]string, tolak func(string, ...any)) *Healt
 
 	h, ok := mapFrom(v)
 	if !ok {
-		tolak("health bukan string maupun objek")
+		tolak("health is neither a string nor an object")
 		return nil
 	}
 
@@ -355,19 +355,19 @@ func readHealth(v any, tok map[string]string, tolak func(string, ...any)) *Healt
 		s.Jenis = SehatHTTP
 		s.URL = substitute(textFrom(h["url"]), tok)
 		if s.URL == "" {
-			tolak("health type http tanpa url")
+			tolak("health type http without url")
 		}
 	case SehatTCP:
 		s.Jenis = SehatTCP
 		s.Alamat = substitute(textFrom(h["addr"]), tok)
 		if s.Alamat == "" {
-			tolak("health type tcp tanpa addr")
+			tolak("health type tcp without addr")
 		}
 	case SehatUnix:
 		s.Jenis = SehatUnix
 		s.Alamat = substitute(textFrom(h["path"]), tok)
 		if s.Alamat == "" {
-			tolak("health type unix tanpa path")
+			tolak("health type unix without path")
 		}
 	case SehatExec:
 		s.Jenis = SehatExec
@@ -375,10 +375,10 @@ func readHealth(v any, tok map[string]string, tolak func(string, ...any)) *Healt
 			s.Perintah = append(s.Perintah, substitute(a, tok))
 		}
 		if len(s.Perintah) == 0 {
-			tolak("health type exec tanpa command")
+			tolak("health type exec without command")
 		}
 	default:
-		tolak("health.type %q tak dikenal (http|tcp|unix|exec)", textFrom(h["type"]))
+		tolak("health.type %q unknown (http|tcp|unix|exec)", textFrom(h["type"]))
 		return nil
 	}
 
@@ -392,7 +392,7 @@ func readHealth(v any, tok map[string]string, tolak func(string, ...any)) *Healt
 		case GagalRestart, GagalLapor:
 			s.OnFailure = OnFailure(g)
 		default:
-			tolak("health.on_fail %q tak dikenal (restart|report)", g)
+			tolak("health.on_fail %q unknown (restart|report)", g)
 		}
 	}
 	return s
@@ -464,16 +464,16 @@ func readDuration(m map[string]any, kunci string, ke *time.Duration, tolak func(
 	}
 	s := textFrom(v)
 	if s == "" {
-		tolak("%s harus string durasi (mis. \"10s\", \"5m\")", kunci)
+		tolak("%s must be a duration string (e.g. \"10s\", \"5m\")", kunci)
 		return
 	}
 	d, err := time.ParseDuration(s)
 	if err != nil {
-		tolak("%s %q bukan durasi yang sah", kunci, s)
+		tolak("%s %q is not a valid duration", kunci, s)
 		return
 	}
 	if d <= 0 {
-		tolak("%s harus lebih dari nol", kunci)
+		tolak("%s must be greater than zero", kunci)
 		return
 	}
 	*ke = d
@@ -490,11 +490,11 @@ func readCount(m map[string]any, kunci string, min int, ke *int, tolak func(stri
 	n, ok := numberFrom(v)
 	switch {
 	case !ok:
-		tolak("%s bukan angka", kunci)
+		tolak("%s is not a number", kunci)
 	case n != math.Trunc(n):
-		tolak("%s harus bilangan rounded, bukan %v", kunci, n)
+		tolak("%s must be an integer, not %v", kunci, n)
 	case int(n) < min:
-		tolak("%s harus angka >= %d", kunci, min)
+		tolak("%s must be a number >= %d", kunci, min)
 	default:
 		*ke = int(n)
 	}
@@ -506,7 +506,7 @@ func size(v any) (int64, error) {
 	}
 	s := strings.TrimSpace(strings.ToUpper(textFrom(v)))
 	if s == "" {
-		return 0, fmt.Errorf("kosong")
+		return 0, fmt.Errorf("empty")
 	}
 	kali := int64(1)
 	switch {
@@ -521,10 +521,10 @@ func size(v any) (int64, error) {
 	}
 	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 	if err != nil {
-		return 0, fmt.Errorf("%q bukan size yang sah", textFrom(v))
+		return 0, fmt.Errorf("%q is not a valid size", textFrom(v))
 	}
 	if n <= 0 {
-		return 0, fmt.Errorf("harus lebih dari nol")
+		return 0, fmt.Errorf("must be greater than zero")
 	}
 	return n * kali, nil
 }

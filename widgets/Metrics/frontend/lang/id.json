@@ -1,0 +1,17 @@
+{
+    "metrics.status.waiting": "Menunggu…",
+    "metrics.status.high": "Tinggi",
+    "metrics.status.busy": "Sibuk",
+    "metrics.status.optimal": "Optimal",
+    "metrics.detectingCpu": "Mendeteksi CPU…",
+    "metrics.detectingRam": "Mendeteksi RAM…",
+    "metrics.comingSoon": "Segera hadir",
+    "metrics.cores": "{count} core",
+    "metrics.utilization": "Utilization",
+    "metrics.perCore": "Per core",
+    "metrics.live": "live",
+    "metrics.offline": "offline",
+    "metrics.waitingPerCore": "Menunggu data per core…",
+    "metrics.used": "terpakai",
+    "metrics.available": "tersedia"
+}

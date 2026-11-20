@@ -4,14 +4,15 @@
     import { formatGB, statusFor } from './metricsFormat.js';
     import { Chart, ProgressBar } from '@dlabsos/ui';
 
+    export let ctx;
+
+    const t = ctx.t;
+
     const MAX_POINTS = 60;
 
     const RADIUS = 50;
     const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-    // Nilai live dibaca dari metricsStore (satu koneksi SSE dipakai bareng kartu
-    // rail + window ini, supaya window tak perlu buka EventSource sendiri dan
-    // dobel koneksi ke daemon).
     let cpu = null;
     let perCpu = [];
     let history = [];
@@ -35,16 +36,12 @@
     $: ramStatus = statusFor(ramPct);
     $: diskStatus = statusFor(diskPct);
 
-    // Riwayat CPU (sparkline) dipelihara lokal di window ini dari nilai store —
-    // store sengaja tidak menyimpan history (hemat memori untuk kartu rail).
-    // Preload 60 titik awal via satu GET /history (bukan stream persisten).
+    // the store keeps no history (saves memory for the rail cards), so the sparkline is kept here
     function pushHistory(value) {
         history = [...history, value].slice(-MAX_POINTS);
     }
 
     function loadHistory() {
-        // Base yang sama dgn store (resolved sekali) — di Docker multi-peer ini port
-        // host per-peer, bukan 127.0.0.1:3030 di dalam container.
         resolveDaemonBase()
             .then((base) => fetch(base + '/history'))
             .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
@@ -55,11 +52,7 @@
             .catch(() => {});
     }
 
-    // Window ini sengaja selalu gelap (lihat token override di .sysmon), jadi
-    // warna chart dikunci lewat `options` alih-alih token tema global. `colorStops`
-    // eksplisit (bukan mengandalkan resolusi otomatis dari `colors`) — <Chart> fondasi
-    // memanggil updateOptions() tiap tick SSE, dan tanpa colorStops eksplisit stop
-    // pertama gradien kadang jatuh ke hitam alih-alih indigo pada update berulang.
+    // explicit colorStops: <Chart> calls updateOptions() on every tick and the first gradient stop otherwise falls back to black
     const historyChartOptions = {
         colors: ['#818cf8'],
         fill: {
@@ -82,9 +75,7 @@
         metrics.start();
         loadHistory();
 
-        // Live: satu subscription ke store bersama. Append ke sparkline hanya saat
-        // nilai CPU benar-benar berubah, supaya tidak dobel saat store update field
-        // lain (ram/disk) di sample yang sama.
+        // append only when CPU changed, so ram/disk updates in the same sample do not duplicate points
         unsub = metrics.subscribe((s) => {
             const prevCpu = cpu;
             online = s.online;
@@ -108,10 +99,10 @@
     <div class="sysmon-top">
         <div class="sysmon-heading">
             <h2>Processor</h2>
-            <p class="sysmon-subtitle">{model ?? 'Mendeteksi CPU…'}{cores ? ` · ${cores} core` : ''}</p>
+            <p class="sysmon-subtitle">{model ?? $t('metrics.detectingCpu')}{cores ? ` · ${$t('metrics.cores', { count: cores })}` : ''}</p>
             <div class="sysmon-status">
                 <span class="sysmon-status-dot" style:background={status.color}></span>
-                <span class="sysmon-status-label" style:color={status.color}>{status.label}</span>
+                <span class="sysmon-status-label" style:color={status.color}>{$t(status.labelKey)}</span>
             </div>
         </div>
 
@@ -137,7 +128,7 @@
             </svg>
             <div class="sysmon-gauge-center">
                 <span class="sysmon-gauge-value">{cpu !== null ? cpu.toFixed(0) : '—'}%</span>
-                <span class="sysmon-gauge-caption">Utilization</span>
+                <span class="sysmon-gauge-caption">{$t('metrics.utilization')}</span>
             </div>
         </div>
     </div>
@@ -147,8 +138,8 @@
     </div>
 
     <div class="sysmon-cores-label">
-        <span>Per core</span>
-        <span class="sysmon-online" class:is-online={online}>{online ? 'live' : 'offline'}</span>
+        <span>{$t('metrics.perCore')}</span>
+        <span class="sysmon-online" class:is-online={online}>{online ? $t('metrics.live') : $t('metrics.offline')}</span>
     </div>
 
     <div class="sysmon-cores">
@@ -162,7 +153,7 @@
             </div>
         {/each}
         {#if perCpu.length === 0}
-            <p class="sysmon-cores-empty">Menunggu data per core…</p>
+            <p class="sysmon-cores-empty">{$t('metrics.waitingPerCore')}</p>
         {/if}
     </div>
 
@@ -178,7 +169,7 @@
                 <ProgressBar value={ramPct !== null ? Math.min(ramPct, 100) : 0} />
             </div>
             <div class="sysmon-res-meta">
-                <span>{ram ? formatGB(ram.used) : '—'} / {ram ? formatGB(ram.total) : '—'} GB terpakai</span>
+                <span>{ram ? formatGB(ram.used) : '—'} / {ram ? formatGB(ram.total) : '—'} GB {$t('metrics.used')}</span>
                 <span>Swap {swap ? formatGB(swap.used) : '—'} GB</span>
             </div>
         </section>
@@ -194,8 +185,8 @@
                 <ProgressBar value={diskPct !== null ? Math.min(diskPct, 100) : 0} />
             </div>
             <div class="sysmon-res-meta">
-                <span>{disk ? formatGB(disk.used) : '—'} / {disk ? formatGB(disk.total) : '—'} GB terpakai</span>
-                <span>{disk ? formatGB(disk.total - disk.used) : '—'} GB tersedia</span>
+                <span>{disk ? formatGB(disk.used) : '—'} / {disk ? formatGB(disk.total) : '—'} GB {$t('metrics.used')}</span>
+                <span>{disk ? formatGB(disk.total - disk.used) : '—'} GB {$t('metrics.available')}</span>
             </div>
         </section>
     </div>
@@ -203,15 +194,11 @@
 
 <style>
     .sysmon {
-        /* Window ini sengaja selalu gelap terlepas dari tema desktop — token
-           di-override lokal di sini supaya <ProgressBar>/<Chart> fondasi di
-           dalamnya ikut warna gelap yang konsisten (bukan ikut tema global). */
+        /* always dark regardless of desktop theme: tokens overridden locally for the foundation <ProgressBar>/<Chart> */
         --dlabsos-text: #f8fafc;
         --dlabsos-text-muted: #94a3b8;
         --dlabsos-divider: rgba(255, 255, 255, 0.08);
-        /* Track <ProgressBar> (RAM/Storage/per-core) pakai token ini —
-           tanpa override ini track ikut tema desktop (bisa terang kalau
-           light mode), kontras jelek di panel yang sengaja selalu gelap. */
+        /* <ProgressBar> track token; without it the track follows the desktop theme and clashes with the dark panel */
         --dlabsos-panel-border: rgba(255, 255, 255, 0.08);
 
         min-height: 100%;

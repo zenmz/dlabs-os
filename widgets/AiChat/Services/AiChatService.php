@@ -22,36 +22,23 @@ class AiChatService
 
     public const CONTACT_QUESTION_MAX = 4000;
 
-    // Alias model yang diterima daemon aichatd (diteruskan sebagai `--model` ke Claude
-    // Code CLI lewat Claude Agent SDK). Label/desc dipakai UI (AiChat.svelte) — meniru
-    // selector model Claude Desktop.
+    // Aliases accepted by the aichatd daemon (forwarded as `--model`); label/desc are shown by AiChat.svelte.
     public const MODELS = [
-        ['id' => 'fable', 'name' => 'Fable 5', 'desc' => 'Untuk tantangan terberat Anda'],
-        ['id' => 'opus', 'name' => 'Opus 4.8', 'desc' => 'Untuk tugas kompleks'],
-        ['id' => 'sonnet', 'name' => 'Sonnet 5', 'desc' => 'Paling efisien untuk tugas sehari-hari'],
-        ['id' => 'haiku', 'name' => 'Haiku 4.5', 'desc' => 'Tercepat untuk jawaban cepat'],
+        ['id' => 'fable', 'name' => 'Fable 5', 'desc' => 'For your toughest challenges'],
+        ['id' => 'opus', 'name' => 'Opus 4.8', 'desc' => 'For complex tasks'],
+        ['id' => 'sonnet', 'name' => 'Sonnet 5', 'desc' => 'Most efficient for everyday tasks'],
+        ['id' => 'haiku', 'name' => 'Haiku 4.5', 'desc' => 'Fastest for quick answers'],
     ];
 
-    // Command bawaan CLI yang sudah dicek jalan di mode headless (`-p`) dan
-    // aman dipanggil (info cepat, bukan skill/agentic task penuh). Banyak
-    // command TUI lain ("/status", "/memory", dst) tidak tersedia headless,
-    // dan command yang namanya sama dengan skill ("/init", dst) sebenarnya
-    // menjalankan task penuh — sengaja tidak dimasukkan ke daftar ini.
+    // CLI built-ins verified in headless mode (`-p`) and safe (quick info); skill-named commands run full tasks and are excluded.
     private const BUILTIN_COMMANDS = [
-        ['id' => 'context', 'name' => 'context', 'desc' => 'Lihat pemakaian context window sesi ini', 'source' => 'Bawaan'],
-        ['id' => 'cost', 'name' => 'cost', 'desc' => 'Lihat pemakaian kuota/limit subscription', 'source' => 'Bawaan'],
+        ['id' => 'context', 'name' => 'context', 'desc' => 'Show context window usage of this session', 'source' => 'Built-in'],
+        ['id' => 'cost', 'name' => 'cost', 'desc' => 'Show subscription quota/limit usage', 'source' => 'Built-in'],
     ];
 
     public function __construct(private AiConfigService $config) {}
 
-    /**
-     * Daftar command "/" yang bisa diketik user — gabungan command bawaan
-     * (di atas) + skill yang ditemukan di project (.claude/skills), user
-     * (~/.claude/skills), dan plugin terpasang. Skill "Built-in" Claude Code
-     * sendiri (verify, simplify, dll) tidak bisa di-discover dari filesystem
-     * (dibundel di dalam CLI) — sengaja tidak diikutsertakan, biar tidak ada
-     * yang tampil di UI tapi ternyata tidak match dengan yang di-list backend ini.
-     */
+    /** Typed "/" commands: built-ins + skills from the project, the user and installed plugins (CLI-bundled skills cannot be discovered). */
     public function listCommands(): array
     {
         $skills = [];
@@ -62,7 +49,7 @@ class AiChatService
         return array_merge(self::BUILTIN_COMMANDS, $skills);
     }
 
-    /** Windows tidak punya HOME maupun ext-posix; USERPROFILE satu-satunya sumber di sana. */
+    /** Windows has neither HOME nor ext-posix; USERPROFILE is the only source there. */
     private function homeDir(): string
     {
         $home = $_SERVER['HOME'] ?? getenv('HOME') ?: (getenv('USERPROFILE') ?: '');
@@ -119,7 +106,7 @@ class AiChatService
         return $out;
     }
 
-    /** Parse frontmatter YAML sederhana (cuma butuh `name`/`description` single-line) di antara `---`. */
+    /** Minimal frontmatter parse (single-line `name`/`description` between `---`). */
     private function parseSkillFrontmatter(string $file): ?array
     {
         $content = file_get_contents($file);
@@ -144,12 +131,6 @@ class AiChatService
         return ['id' => $name, 'name' => $name, 'desc' => $desc ?? ''];
     }
 
-    /**
-     * Kirim satu giliran chat lewat daemon `aichatd` (proses Python persisten, lihat
-     * daemons/ai-chat/README.md) — bukan exec `claude` CLI langsung. `aichatd` yang pegang
-     * ClaudeSDKClient dan menjaga proses CLI tetap hidup lintas beberapa pesan dalam
-     * satu sesi, jauh lebih cepat daripada spawn proses baru tiap pesan.
-     */
     /** @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}} */
     public function sendMessage(string $sessionId, string $text, ?string $model = null, ?string $effort = null): array
     {
@@ -165,22 +146,21 @@ class AiChatService
     }
 
     /**
-     * Giliran untuk pertanyaan dari kontak P2P (ADR-059) lewat route daemon `isolated-messages`:
-     * persona kontak tetap, tanpa PERSONA.md/MEMORY.md/system_message, tak masuk indeks recall,
-     * biaya dicatat ke cap harian kontak. Model & plafon biaya ditentukan daemon.
+     * Contact turn via the daemon `isolated-messages` route: fixed persona, no PERSONA/MEMORY, not recalled;
+     * cost goes to the contact daily cap.
      *
      * @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}}
      *
-     * @throws ContactAnswerRefused pesannya aman untuk kontak
+     * @throws ContactAnswerRefused message is safe for the contact
      */
     public function answerContact(string $sessionId, string $text): array
     {
         $question = trim($text);
         if ($question === '') {
-            throw new ContactAnswerRefused('Pertanyaan kosong.');
+            throw new ContactAnswerRefused('Empty question.');
         }
         if (mb_strlen($question) > self::CONTACT_QUESTION_MAX) {
-            throw new ContactAnswerRefused('Pertanyaan terlalu panjang (maksimal '.self::CONTACT_QUESTION_MAX.' karakter).');
+            throw new ContactAnswerRefused('Question too long (max '.self::CONTACT_QUESTION_MAX.' characters).');
         }
 
         $this->guardContact($sessionId);
@@ -190,16 +170,12 @@ class AiChatService
         ], contact: true);
     }
 
-    /**
-     * Karakter pertama tak pernah `/` (slash command CLI), `@` yang tak didahului huruf/angka
-     * dinetralkan (CLI membaca `@berkas` walau tanpa tool), dan penanda acak per pesan supaya kontak tak bisa
-     * menutup blok datanya sendiri.
-     */
+    /** First char is never `/`, stray `@` is neutralized, and a random per-message marker stops the contact closing the data block. */
     public static function wrapContactQuestion(string $question): string
     {
         $question = preg_replace('/(?<![\p{L}\p{N}])@/u', '＠', $question);
         if ($question === null) {
-            throw new ContactAnswerRefused('Pertanyaan bukan teks UTF-8 yang sah.');
+            throw new ContactAnswerRefused('Question is not valid UTF-8 text.');
         }
         $tag = bin2hex(random_bytes(6));
 
@@ -210,13 +186,13 @@ class AiChatService
     {
         $persona = trim((string) @file_get_contents(__DIR__.'/../resources/contact-persona.md'));
         if ($persona === '') {
-            throw new RuntimeException('resources/contact-persona.md kosong atau tak terbaca.');
+            throw new RuntimeException('resources/contact-persona.md is empty or unreadable.');
         }
 
         return $persona;
     }
 
-    // Limit kontak dijepit minimal 1 supaya setelan rate pemilik (0 = mati) tak pernah membukanya.
+    // Contact limits are clamped to at least 1 so an owner rate of 0 (off) never opens them.
     private function guardContact(string $sessionId): void
     {
         $guard = $this->guardConfig();
@@ -227,13 +203,13 @@ class AiChatService
 
         foreach ($limits as $key => $max) {
             if (RateLimiter::tooManyAttempts($key, $max)) {
-                throw new ContactAnswerRefused('Terlalu banyak pertanyaan — coba lagi sebentar lagi.');
+                throw new ContactAnswerRefused('Too many questions — try again shortly.');
             }
         }
 
         $costCap = (float) $guard['contact_daily_cost_cap'];
         if ($costCap <= 0 || (float) Cache::get(self::contactDailyCostCacheKey(), 0) >= $costCap) {
-            throw new ContactAnswerRefused('Asisten sedang tak menerima pertanyaan hari ini.');
+            throw new ContactAnswerRefused('The assistant is not accepting questions today.');
         }
 
         foreach (array_keys($limits) as $key) {
@@ -249,7 +225,7 @@ class AiChatService
     {
         if (! ($config['enabled'] ?? false)) {
             throw ValidationException::withMessages([
-                'ai' => 'AI belum diaktifkan. Aktifkan dari halaman AI Config.',
+                'ai' => 'AI is not enabled. Enable it from the AI Config page.',
             ]);
         }
 
@@ -260,10 +236,7 @@ class AiChatService
 
         $timeout = max(1, (int) ($config['timeout'] ?? 600));
 
-        // Satu giliran chat wajar jalan sampai menitan. Batas eksekusi PHP bawaan (30 detik
-        // di server built-in `artisan serve`) memutusnya di tengah jalan, dan user cuma
-        // dapat 500 tanpa penjelasan. Samakan dengan timeout HTTP ke daemon plus kelonggaran,
-        // supaya yang bicara duluan tetap timeout HTTP — pesannya jauh lebih jelas.
+        // A turn can run for minutes; keep PHP's time limit above the daemon HTTP timeout so the clearer HTTP timeout fires first.
         @set_time_limit($timeout + 30);
 
         try {
@@ -276,13 +249,13 @@ class AiChatService
                 ] + $fields);
         } catch (ConnectionException) {
             throw ValidationException::withMessages([
-                'ai' => 'aichatd tidak bisa dihubungi — pastikan daemon jalan (lihat daemons/ai-chat/README.md).',
+                'ai' => 'aichatd is unreachable — make sure the daemon is running (see daemons/ai-chat/README.md).',
             ]);
         }
 
         if ($contact && in_array($response->status(), [404, 405], true)) {
             throw ValidationException::withMessages([
-                'ai' => 'aichatd belum punya route isolated-messages — jalur kontak tertutup sampai daemon diperbarui.',
+                'ai' => 'aichatd has no isolated-messages route yet — the contact path is closed until the daemon is updated.',
             ]);
         }
 
@@ -306,38 +279,29 @@ class AiChatService
         return ['reply' => $reply, 'usage' => $usage, 'cost_usd' => $costUsd];
     }
 
-    /**
-     * Terjemahkan error aichatd sebelum sampai ke UI. Satu kelas error butuh terjemahan:
-     * "Not logged in · Please run /login" dari CLI berarti CLI gagal MEMBACA kredensial
-     * (mis. ACL item Keychain tak lagi mengizinkannya), bukan user belum login — kalimat
-     * aslinya menyesatkan karena login macOS-nya memang aktif. Sisanya lewat apa adanya.
-     */
+    /** "Not logged in" from the CLI means it failed to READ credentials, not that the user is logged out, so say that. */
     public static function describeDaemonError(string $error): string
     {
         if ($error === '') {
-            return 'aichatd gagal memproses pesan.';
+            return 'aichatd failed to process the message.';
         }
 
         foreach (['Not logged in', 'Login expired', 'Please run /login'] as $marker) {
             if (str_contains($error, $marker)) {
-                $sumber = PHP_OS_FAMILY === 'Windows'
-                    ? 'credential store Claude Code di profil user'
-                    : 'login macOS (ACL Keychain)';
+                $source = PHP_OS_FAMILY === 'Windows'
+                    ? 'Claude Code credential store in the user profile'
+                    : 'macOS login (Keychain ACL)';
 
-                return "Claude CLI tidak bisa membaca kredensial {$sumber}. "
-                    .'Jalankan `claude login` di terminal, lalu kirim ulang pesan ini. '
-                    ."Pesan asli dari CLI: {$error}";
+                return "Claude CLI cannot read credentials from the {$source}. "
+                    .'Run `claude login` in a terminal, then resend this message. '
+                    ."Original CLI message: {$error}";
             }
         }
 
         return $error;
     }
 
-    /**
-     * Catat satu giliran (pesan user + balasan asisten) ke ai_chat_messages untuk indeks
-     * recall lintas sesi (dibaca tool dlabsos `recall`). Best-effort — kegagalan log tidak
-     * boleh menggagalkan balasan yang sudah sukses.
-     */
+    /** Best-effort: a logging failure must not fail an already successful reply. */
     private function logTurn(string $sessionId, string $userText, string $reply): void
     {
         try {
@@ -350,12 +314,7 @@ class AiChatService
         }
     }
 
-    /**
-     * Susun teks yang di-APPEND ke system prompt Claude Code di daemon (bukan menimpanya).
-     * Lapisan stabil→volatil: persona (aturan asisten + memori) → system_message opsional
-     * user → isi MEMORY.md (fakta durable tentang user). Dikirim sebagai `append_prompt`.
-     * Return null kalau semua lapisan kosong (biar daemon pakai base Claude Code apa adanya).
-     */
+    /** Text APPENDED to the daemon's system prompt, stable to volatile: persona, optional system_message, MEMORY.md; null when all empty. */
     private function buildAppendPrompt(array $config): ?string
     {
         $parts = [];
@@ -378,18 +337,13 @@ class AiChatService
         return $parts === [] ? null : implode("\n\n", $parts);
     }
 
-    /** PERSONA.md kosong jatuh ke resources/persona.md supaya asisten tetap tahu cara memelihara memorinya. */
+    /** Empty PERSONA.md falls back to resources/persona.md so the assistant still knows how to maintain its memory. */
     private function resolvePersona(): string
     {
         return trim($this->readPersona()) ?: trim((string) @file_get_contents(__DIR__.'/../resources/persona.md'));
     }
 
-    /**
-     * Petakan mcp_endpoints (AiConfigService) → format mcp_servers Claude Agent SDK
-     * ({name: {type:"http", url, headers}}). Selalu sertakan MCP server Laravel sendiri
-     * (`dlabs` — routes/ai.php, tool recall/desktop/plugin) DI DEPAN, lalu endpoint eksternal
-     * user. Token dlabs = AICHAT_MCP_TOKEN (diverifikasi VerifyMcpToken).
-     */
+    /** Maps mcp_endpoints to Claude Agent SDK mcp_servers, with Laravel's own `dlabs` MCP server first. */
     private function buildMcpServers(array $config): ?array
     {
         $servers = [];
@@ -425,7 +379,7 @@ class AiChatService
         return $servers === [] ? null : $servers;
     }
 
-    /** Path folder workspace asisten (cwd daemon) — harus sama dgn WORKSPACE_DIR aichatd. */
+    /** Assistant workspace folder (daemon cwd); must equal aichatd's WORKSPACE_DIR. */
     public static function workspacePath(string $relative = ''): string
     {
         $base = rtrim((string) config('services.aichatd.workspace'), '/');
@@ -433,7 +387,6 @@ class AiChatService
         return $relative === '' ? $base : $base.'/'.ltrim($relative, '/');
     }
 
-    /** Baca isi MEMORY.md (durable facts). Kosong kalau belum ada. */
     public function readMemory(): string
     {
         $path = self::workspacePath('MEMORY.md');
@@ -441,7 +394,6 @@ class AiChatService
         return is_file($path) ? self::stripToolCallLeak((string) file_get_contents($path)) : '';
     }
 
-    /** Tulis MEMORY.md (dipakai UI untuk edit manual oleh user). */
     public function writeMemory(string $content): void
     {
         $dir = self::workspacePath();
@@ -452,12 +404,7 @@ class AiChatService
         file_put_contents(self::workspacePath('MEMORY.md'), $content);
     }
 
-    /**
-     * Baca PERSONA.md (identitas/gaya bicara custom asisten). Kosong kalau belum ada —
-     * buildAppendPrompt() lalu fallback ke resources/persona.md bawaan. File (bukan Setting
-     * DB) SENGAJA dipilih supaya asisten bisa self-edit lewat tool Read/Write/Edit-nya
-     * sendiri saat user minta ganti identitas di chat, sama seperti MEMORY.md.
-     */
+    /** A file (not a DB Setting) so the assistant can self-edit it with its own tools, like MEMORY.md. */
     public function readPersona(): string
     {
         $path = self::workspacePath('PERSONA.md');
@@ -465,22 +412,12 @@ class AiChatService
         return is_file($path) ? self::stripToolCallLeak((string) file_get_contents($path)) : '';
     }
 
-    /**
-     * Buang artefak "</content>", "</parameter>", "</invoke>", "</function_calls>" yang
-     * kadang bocor ke ekor file saat model (terutama Haiku 4.5) self-edit lewat tool
-     * Write/Edit — CLI meng-XML-kan tool call secara internal (format `<invoke
-     * name="Write"><parameter name="content">...</parameter></invoke>`), dan tag penutupnya
-     * kadang ikut ketulis sebagai bagian isi file alih-alih di-strip parser. Bug di sisi
-     * model/CLI, di luar kendali kita (daemon cuma terima balasan akhir, bukan tool-call
-     * mentah) — disaring di sini saat baca supaya UI/system-prompt tidak ikut kebawa,
-     * apa pun model yang menulisnya.
-     */
+    /** Strips closing tool-call tags the model/CLI sometimes leaks into file tails when self-editing. */
     private static function stripToolCallLeak(string $content): string
     {
         return rtrim(preg_replace('/\s*(<\/(?:content|parameter|invoke|function_calls)>\s*)+$/i', '', $content));
     }
 
-    /** Tulis PERSONA.md (dipakai UI panel Pengaturan untuk edit manual oleh user). */
     public function writePersona(string $content): void
     {
         $dir = self::workspacePath();
@@ -491,7 +428,7 @@ class AiChatService
         file_put_contents(self::workspacePath('PERSONA.md'), $content);
     }
 
-    // Akumulator biaya harian sesi pemilik; jalur kontak memakai contactDailyCostCacheKey().
+    // Daily cost accumulator for owner sessions; the contact path uses contactDailyCostCacheKey().
     public static function dailyCostCacheKey(): string
     {
         return 'ai-chat:cost:'.now()->toDateString();
@@ -503,17 +440,8 @@ class AiChatService
     }
 
     /**
-     * Guard anti-spam/anti-biaya-kabur (rate_per_minute, daily_cost_cap) — default dari
-     * config/ai-chat.php (env), bisa dioverride user lewat UI (Setting key 'ai_chat').
-     */
-    /**
-     * Status koneksi ke Claude Code lokal, buat ditampilkan di Pengaturan: daemon aichatd
-     * hidup atau tidak, dan binary `claude` mana yang dipakainya. Sumbernya /healthz daemon
-     * (dia yang benar-benar memanggil CLI), dengan deteksi sisi Laravel (AiConfigService)
-     * sebagai pelengkap kalau daemon sedang mati.
-     *
-     * Best-effort: daemon mati / timeout → daemon_running=false, bukan exception, karena ini
-     * cuma dipakai untuk menampilkan status.
+     * Local Claude Code connection status for Settings: from the daemon's /healthz, with Laravel-side detection as fallback.
+     * Best-effort: a dead daemon yields daemon_running=false, not an exception.
      *
      * @return array{daemon_running: bool, claude_cli: string, auth: string, active_sessions: int}
      */
@@ -538,7 +466,7 @@ class AiChatService
 
         return [
             'daemon_running' => true,
-            // Path versi daemon yang menang — dia yang beneran men-spawn CLI-nya.
+            // The daemon's path wins: it is what actually spawns the CLI.
             'claude_cli' => (string) ($response->json('claude_cli') ?: $status['claude_cli']),
             'auth' => (string) $response->json('auth', ''),
             'active_sessions' => (int) $response->json('active_sessions', 0),
@@ -552,9 +480,7 @@ class AiChatService
         return array_replace([
             'rate_per_minute' => (int) config('ai-chat.rate_per_minute', 12),
             'daily_cost_cap' => (float) config('ai-chat.daily_cost_cap', 5.0),
-            // Mata uang tampilan biaya (cap harian + meta token per pesan) — biaya CLI
-            // sesungguhnya SELALU dihitung & disimpan dalam USD (itu satuan asli Claude
-            // Code CLI); 'idr' cuma konversi tampilan pakai usd_to_idr_rate.
+            // Display-only: cost is always computed and stored in USD.
             'currency' => (string) config('ai-chat.currency', 'usd'),
             'usd_to_idr_rate' => (float) config('ai-chat.usd_to_idr_rate', 16300),
             'contact_rate_per_minute' => (int) config('ai-chat.contact_rate_per_minute', 6),
@@ -572,7 +498,7 @@ class AiChatService
         return $config;
     }
 
-    // Catat 1 pesan sukses: counter sesi + akumulator biaya harian.
+    // Records one successful message: session counters + daily cost accumulator.
     private function recordUsage(AiChatSession $session, float $cost, string $costKey): void
     {
         $session->forceFill([

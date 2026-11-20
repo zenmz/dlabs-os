@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
-# Pembuktian: unit yang ditemukan DIJALANKAN sendiri — tanpa satu pun langkah
-# manual — kecuali ada pihak lain yang masih berwenang menjalankannya.
+# Proof: a discovered unit RUNS by itself — with no manual step at all — unless another
+# party is still entitled to run it.
 #
-# Inilah kontrak yang dijanjikan paket ini: satu paket membawa setup-nya sendiri
-# di manifest, dan runner yang membacanya menjalankannya. Menuntut
-# `ambil-alih` sesudah tiap install berarti daemon yang tak menyala tanpa ada
-# yang tahu kenapa — dan itu kelas kegagalan yang paling mahal di sini, karena
-# tak ada satu pun galat yang muncul darinya.
+# This is the contract this package promises: a package carries its own setup in its
+# manifest, and the runner that reads it runs it. Demanding `ambil-alih` after every
+# install means a daemon that does not start without anyone knowing why — and that is the
+# costliest failure class here, because no error ever comes out of it.
 #
-# Yang membuat pembuktian ini tidak sepele: kaidah bawaan "jalan" HARUS tetap
-# kalah oleh dua hal, dan keduanya tak boleh disamakan satu sama lain —
+# What makes this proof non-trivial: the default rule "run" MUST still lose to two
+# things, and the two must not be conflated with each other —
 #
-#   1. plist launchd yang masih ada  → launchd akan menjalankannya sendiri saat
-#      login berikutnya; dua proses berebut satu port tak berteriak sama sekali
-#   2. unit yang sengaja DILEPAS operator → kehendaknya harus bertahan; kalau
-#      "belum diputuskan" dan "sudah diputuskan tidak" disimpan sebagai nilai
-#      yang sama, `kembalikan` cuma bertahan sampai reload berikutnya
+#   1. a launchd plist that still exists  → launchd will run it itself at the next
+#      login; two processes fighting over one port raise no error at all
+#   2. a unit the operator deliberately RELEASED → that intent must persist; if "not yet
+#      decided" and "decided no" are stored as the same value, `kembalikan` only lasts
+#      until the next reload
 #
-# Dir plist yang dipakai di sini PALSU (--launch-agents-dir). Menguji kaidah ini
-# terhadap ~/Library/LaunchAgents yang sebenarnya berarti mengarang berkas di
-# sebelah plist daemon yang benar-benar hidup di mesin ini.
+# The plist dir used here is FAKE (--launch-agents-dir). Testing this rule against the
+# real ~/Library/LaunchAgents would mean fabricating files next to the plists of daemons
+# that are genuinely live on this machine.
 
 . "$(cd "$(dirname "$0")" && pwd)/env.sh"
 pastikan_bin
@@ -43,8 +42,8 @@ blok_tidur() {
 JSON
 }
 
-# Tiga unit yang sama persis. Satu-satunya beda di antara mereka adalah keadaan
-# di LUAR manifest — dan itu yang membuat skrip ini bisa memisahkan sebabnya.
+# Three identical units. The only difference between them is the state OUTSIDE the
+# manifest — and that is what lets this script separate the causes.
 for u in otomatis berplist dilepas; do
   mkdir -p "$R/daemons/$u"
   cp "$R/daemons/tidur/tidur" "$R/daemons/$u/$u"
@@ -52,7 +51,7 @@ for u in otomatis berplist dilepas; do
   unit_json "$R" "$u" "$(blok_tidur "$u")"
 done
 
-# KONTROL 1: plist launchd untuk slug ini masih ada.
+# CONTROL 1: the launchd plist for this slug still exists.
 cat > "$LA/com.dlabs.server-test.daemon.berplist.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>Label</key>
@@ -61,73 +60,71 @@ PLIST
 
 nyalakan_runner "$R" "$RT" --launch-agents-dir "$LA" || exit 1
 
-echo "== unit yang ditemukan jalan sendiri, tanpa ambil-alih"
-tunggu_status otomatis jalan 15 || { echo "   GAGAL otomatis tak pernah jalan"; GAGAL=$((GAGAL+1)); }
-cek "otomatis dijalankan tanpa satu perintah pun" "$(status_unit otomatis)" "jalan"
-lebih_dari "otomatis punya pid" "$(pid_unit otomatis)" 0
+echo "== a discovered unit runs by itself, without ambil-alih"
+tunggu_status otomatis running 15 || { echo "   FAIL  otomatis never ran"; GAGAL=$((GAGAL+1)); }
+cek "otomatis started without a single command" "$(status_unit otomatis)" "running"
+lebih_dari "otomatis has a pid" "$(pid_unit otomatis)" 0
 
 echo
-echo "== KONTROL 1: yang masih dipegang launchd TIDAK ikut dijalankan"
-cek "berplist ditahan" "$(status_unit berplist)" "diamati"
-cek "berplist tak punya pid" "$(pid_unit berplist)" "0"
+echo "== CONTROL 1: a unit still held by launchd is NOT started"
+cek "berplist is held" "$(status_unit berplist)" "observed"
+cek "berplist has no pid" "$(pid_unit berplist)" "0"
 SEBAB=$(api GET "/units/berplist" | python3 -c "import json,sys;print(json.load(sys.stdin).get('sebab',''))")
-# Sebabnya harus menyebut launchd. "diamati" tanpa alasan mengirim orang
-# memeriksa manifest atas masalah yang letaknya di ~/Library/LaunchAgents.
-memuat "sebabnya menyebut launchd" "$SEBAB" "launchd"
-memuat "sebabnya menyebut jalan keluarnya" "$SEBAB" "ambil-alih berplist"
+# The cause must mention launchd. "observed" with no reason sends people to inspect the
+# manifest for a problem that lives in ~/Library/LaunchAgents.
+memuat "the cause mentions launchd" "$SEBAB" "launchd"
+memuat "the cause mentions the way out" "$SEBAB" "ambil-alih berplist"
 
 echo
-echo "== menghentikan unit BUKAN melepasnya dari runner"
-# Dua baris unit_state yang terlihat sama (dikelola = 0) harus berperilaku
-# berbeda, dan itu satu-satunya alasan kolom kelola_diputuskan ada. `stop`
-# menulis baris untuk menyimpan penanda dimatikan, dan baris itu tak boleh
-# terbaca sebagai pernyataan bahwa runner tak lagi berwenang — kalau terbaca
-# begitu, `start` sesudah `stop` menjawab ok lalu tak menjalankan apa pun, dan
-# sebab yang ditampilkan menyuruh operator mengurus launchd yang tak ada
-# hubungannya dengan apa yang barusan ia lakukan.
+echo "== stopping a unit is NOT releasing it from the runner"
+# Two unit_state rows that look the same (dikelola = 0) must behave differently, and
+# that is the only reason the kelola_diputuskan column exists. `stop` writes a row to
+# keep the disabled marker, and that row must not read as a statement that the runner is
+# no longer in charge — if it did, `start` after `stop` would answer ok and then run
+# nothing, and the cause shown would send the operator to a launchd that has nothing to
+# do with what they just did.
 api POST "/units/otomatis/stop" > /dev/null 2>&1
 sleep 1
-cek "otomatis berhenti sesudah stop" "$(status_unit otomatis)" "dimatikan"
+cek "otomatis stopped after stop" "$(status_unit otomatis)" "disabled"
 api POST "/units/otomatis/start" > /dev/null 2>&1
-tunggu_status otomatis jalan 15 || { echo "   GAGAL otomatis tak bisa dihidupkan lagi sesudah stop"; GAGAL=$((GAGAL+1)); }
-cek "start sesudah stop menghidupkannya lagi" "$(status_unit otomatis)" "jalan"
-cek "dan tanpa sebab yang menahannya" \
+tunggu_status otomatis running 15 || { echo "   FAIL  otomatis could not be revived after stop"; GAGAL=$((GAGAL+1)); }
+cek "start after stop revives it" "$(status_unit otomatis)" "running"
+cek "and with no cause holding it back" \
   "$(api GET "/units/otomatis" | python3 -c "import json,sys;print(json.load(sys.stdin).get('sebab',''))")" ""
 
 echo
-echo "== KONTROL 2: yang sengaja DILEPAS tetap dilepas, walau tak punya plist"
-tunggu_status dilepas jalan 15 || { echo "   GAGAL dilepas tak pernah jalan lebih dulu"; GAGAL=$((GAGAL+1)); }
+echo "== CONTROL 2: a deliberately RELEASED unit stays released, even without a plist"
+tunggu_status dilepas running 15 || { echo "   FAIL  dilepas never ran beforehand"; GAGAL=$((GAGAL+1)); }
 "$BIN" kembalikan --root "$R" --runtime-dir "$RT" --addr "127.0.0.1:$PORT" dilepas > /dev/null 2>&1
 sleep 1
-# "dimatikan", bukan "diamati": `kembalikan` menghentikannya lebih dulu, dan
-# penghentian manual memang ditandai begitu.
-cek "dilepas berhenti sesudah kembalikan" "$(status_unit dilepas)" "dimatikan"
-cek "pid dilepas kosong" "$(pid_unit dilepas)" "0"
+# "disabled", not "observed": `kembalikan` stops it first, and a manual stop is marked
+# that way.
+cek "dilepas stopped after kembalikan" "$(status_unit dilepas)" "disabled"
+cek "dilepas pid is empty" "$(pid_unit dilepas)" "0"
 
-# PINTU MANA YANG SEBENARNYA MENAHANNYA? Ada dua, dan menyamakannya adalah
-# kekeliruan yang dicatat CLAUDE.md §2b: `stop` menulis penanda "dimatikan"
-# yang persisten, DAN catatan "dilepas" ditulis terpisah. Kalau yang diperiksa
-# cuma "masih berhenti sesudah reload", yang terbukti adalah penanda dimatikan
-# — catatan lepasnya bisa saja tak pernah dibaca siapa pun.
+# WHICH DOOR REALLY HOLDS IT? There are two, and conflating them is the mistake
+# recorded in CLAUDE.md §2b: `stop` writes a persistent "disabled" marker, AND a
+# "released" record is written separately. If all that is checked is "still stopped
+# after reload", what is proven is the disabled marker — the released record might
+# never have been read by anyone.
 #
-# `start` mencabut PINTU PERTAMA (SetDimatikan false) lalu mencoba
-# menjalankannya. Yang tersisa untuk menahannya cuma catatan lepas. Ini bukan
-# skenario karangan: `kembalikan` diikuti `daemon:sync` yang menulis ulang
-# plist, dan di antara keduanya ada jendela ketika unit ini tak punya plist
-# sama sekali — persis keadaan yang membuat kaidah otomatis menyalakannya.
+# `start` removes the FIRST DOOR (SetDimatikan false) and then tries to run it. All
+# that remains to hold it is the released record. This is no invented scenario:
+# `kembalikan` is followed by `daemon:sync` which rewrites the plist, and between the
+# two there is a window when this unit has no plist at all — exactly the state that
+# makes the automatic rule start it.
 api POST "/units/dilepas/start" > /dev/null 2>&1
 sleep 2
-cek "start TIDAK menghidupkan unit yang dilepas" "$(status_unit dilepas)" "diamati"
-cek "pid dilepas tetap kosong" "$(pid_unit dilepas)" "0"
+cek "start does NOT revive the released unit" "$(status_unit dilepas)" "observed"
+cek "dilepas pid stays empty" "$(pid_unit dilepas)" "0"
 SEBAB_L=$(api GET "/units/dilepas" | python3 -c "import json,sys;print(json.load(sys.stdin).get('sebab',''))")
-memuat "sebabnya menyebut ia dilepas" "$SEBAB_L" "dilepas dari runner"
+memuat "the cause says it was released" "$SEBAB_L" "released from the runner"
 
-# Dan kehendak itu harus selamat dari reload. Kalau "belum diputuskan" dan
-# "diputuskan tidak" disimpan sebagai nilai yang sama, kaidah otomatis
-# menyalakannya lagi di sini tanpa ada yang memintanya.
+# And that intent must survive a reload. If "not yet decided" and "decided no" are
+# stored as the same value, the automatic rule starts it again here with nobody asking.
 api POST "/reload" > /dev/null 2>&1
 sleep 2
-cek "dilepas TETAP dilepas sesudah reload" "$(status_unit dilepas)" "diamati"
-cek "otomatis tak terganggu reload" "$(status_unit otomatis)" "jalan"
+cek "dilepas STAYS released after reload" "$(status_unit dilepas)" "observed"
+cek "otomatis unaffected by reload" "$(status_unit otomatis)" "running"
 
 ringkas_hasil

@@ -1,10 +1,7 @@
-"""Sumber kredensial CLI `claude`: login macOS (Keychain) sebagai sumber utama, token
-CLAUDE_CODE_OAUTH_TOKEN di .env hanya cadangan saat Keychain tak terbaca CLI.
+"""Credential source for the `claude` CLI: macOS login (Keychain) first, .env CLAUDE_CODE_OAUTH_TOKEN only as fallback.
 
-Peran cadangan itu ditegakkan DI SINI, bukan oleh CLI: precedence bawaan CLI menaruh
-CLAUDE_CODE_OAUTH_TOKEN di atas login Keychain, jadi token yang menempel di env proses akan
-merebut peran sumber utama. Karena itu config.py mem-pop token dari os.environ, dan token
-baru disuntikkan per-koneksi lewat env() setelah activate_fallback().
+The CLI ranks the token above the Keychain login, so config.py pops it from os.environ and
+env() injects it per connection after activate_fallback().
 """
 from __future__ import annotations
 
@@ -17,8 +14,7 @@ import config
 
 logger = logging.getLogger("aichatd.auth")
 
-# Kalimat yang dipakai CLI saat gagal MEMBACA kredensial — beda dari kredensial yang ditolak
-# server. Kasus nyata: ACL item Keychain tak lagi mengizinkan binary CLI mendekripsinya.
+# CLI wording when it fails to READ credentials (e.g. Keychain ACL no longer lets the binary decrypt), as opposed to the server rejecting them
 _CREDENTIAL_ERROR_MARKERS = ("not logged in", "login expired", "please run /login")
 
 _fallback_active = False
@@ -36,13 +32,12 @@ def token_configured() -> bool:
 def mode() -> str:
     if _fallback_active:
         return "fallback_token"
-    # Windows has no Keychain: the CLI uses its own credential store there, and calling it
-    # "keychain" sends people looking for something their machine does not have.
+    # Windows has no Keychain; the CLI uses its own credential store there
     return "cli_login" if os.name == "nt" else "keychain"
 
 
 def env() -> dict[str, str]:
-    """Env tambahan untuk subprocess CLI: identitas user (selalu) + token cadangan (kalau aktif)."""
+    """Extra env for the CLI subprocess: user identity (always) plus the fallback token (when active)."""
     extra = _identity_env()
     if _fallback_active:
         extra["CLAUDE_CODE_OAUTH_TOKEN"] = config.CLAUDE_CODE_OAUTH_TOKEN
@@ -50,27 +45,22 @@ def env() -> dict[str, str]:
 
 
 def _identity_env() -> dict[str, str]:
-    """`claude` mencari kredensial Keychain lewat `security find-generic-password -a <user>`,
-    jadi USER yang kosong membuatnya melapor "Not logged in" walau login macOS-nya sehat.
-    drunnerd membangun env anak dari nol (tanpa os.environ), jadi USER/HOME bisa memang absen."""
+    """`claude` looks up Keychain credentials by USER, so an empty USER makes it report "Not logged in".
+
+    drunnerd builds the child env from scratch, so USER/HOME may genuinely be absent."""
     extra: dict[str, str] = {}
     # Windows uses different variable names; nothing there reads USER/HOME.
-    nama_user, nama_home = ("USERNAME", "USERPROFILE") if os.name == "nt" else ("USER", "HOME")
-    if not os.environ.get(nama_user):
-        extra[nama_user] = _nama_user()
-    if not os.environ.get(nama_home):
-        extra[nama_home] = str(Path.home())
+    user_var, home_var = ("USERNAME", "USERPROFILE") if os.name == "nt" else ("USER", "HOME")
+    if not os.environ.get(user_var):
+        extra[user_var] = _user_name()
+    if not os.environ.get(home_var):
+        extra[home_var] = str(Path.home())
     return extra
 
 
-def _nama_user() -> str:
-    """Nama user proses ini.
-
-    getpass.getuser() jatuh ke modul `pwd` begitu semua env nama user kosong — dan `pwd`
-    tidak ada di Windows, jadi di sana ia melempar ModuleNotFoundError alih-alih memberi
-    nama. Proses anak drunnerd persis kasus itu: env-nya dibangun dari nol, jadi USERNAME
-    memang kosong. Nama folder home dipakai sebagai sumber terakhir.
-    """
+def _user_name() -> str:
+    # getpass falls back to `pwd` when every user env var is empty, and `pwd` does not exist on Windows
+    # (drunnerd children hit exactly that); the home folder name is the last resort
     try:
         return getpass.getuser()
     except Exception:
@@ -78,14 +68,14 @@ def _nama_user() -> str:
 
 
 def activate_fallback(reason: str) -> bool:
-    """False = tak ada yang bisa dilakukan: token cadangan tak diisi, atau sudah aktif."""
+    """False = nothing to do: no fallback token configured, or already active."""
     global _fallback_active
     if _fallback_active or not token_configured():
         return False
     _fallback_active = True
     logger.warning(
-        "Kredensial login CLI tak terbaca (%s) — pindah ke CLAUDE_CODE_OAUTH_TOKEN dari .env. "
-        "Selama ini aktif, login CLI tidak dipakai; pulihkan dengan `claude login` di terminal.",
+        "CLI login credentials unreadable (%s); switching to CLAUDE_CODE_OAUTH_TOKEN from .env. "
+        "The CLI login is unused while this is active; restore it with `claude login` in a terminal.",
         reason,
     )
     return True

@@ -1,9 +1,9 @@
 {
     "slug": "core-self-update",
-    "name": "DLabsOS — pembaruan node dari git",
+    "name": "DLabsOS — node update from git",
     "kind": "core",
     "bundle": false,
-    "description": "Menarik commit baru repo core dan tiap paket ber-repo sendiri, lalu membangun ulang instalasi. `bundle: false` karena pembaruan ini bekerja lewat git sementara artefak `core:bundle` sengaja tak membawa `.git` — di instalasi seperti itu `RepoInventory` kosong dan unit ini jadi cron yang tak punya pegangan (ADR-052 menolak kanal artefak sebagai jalur pembaruan; ADR-054 yang menyaring dropin). Ia ada karena tak ada apa pun yang mengamati commit baru: tanpa unit ini, node yang tak disentuh orang tertinggal diam-diam sampai ada yang login dan menarik tangan. Repo yang menyimpan perubahan belum di-commit, commit belum di-push, atau riwayat yang menyimpang DILEWATI dan dilaporkan — pembaruan tak pernah boleh menghapus kerja pemiliknya. Dijalankan dengan `--terjadwal` supaya ia menghormati saklar pembaruan otomatis; penerapan tangan sengaja melewati saklar itu. Dijadikan unit drunner, bukan entri scheduler Laravel: tak ada satu pun yang menjalankan `schedule:run` di instalasi ini, jadi entri di sana akan jadi jaminan tanpa penegak. `overlap: skip` bukan hiasan — satu siklus memuat `npm run build` yang bisa jauh lebih lama dari selang cron-nya.",
+    "description": "Pulls new commits for the core repo and every package with its own repo, then rebuilds the install. bundle is false because artifacts from core:bundle carry no .git, so RepoInventory would be empty there.",
     "daemon": {
         "name": "core-self-update",
         "type": "oneshot",

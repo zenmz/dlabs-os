@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-var ErrLocked = errors.New("drunnerd lain sedang berjalan")
+var ErrLocked = errors.New("another drunnerd is running")
 
 const (
 	// Detak and UmurBasi follow the same pattern as daemons/dmigrasi: the stale age is a
@@ -55,20 +55,20 @@ func Get(s *Store) (*Lock, error) {
 	var pemilik *string
 	var detak int64
 	if err := tx.QueryRow(`SELECT pemilik, detak_pada FROM kunci WHERE id = 1`).Scan(&pemilik, &detak); err != nil {
-		return nil, fmt.Errorf("baca kunci: %w", err)
+		return nil, fmt.Errorf("read lock: %w", err)
 	}
 
 	if pemilik != nil && *pemilik != "" {
 		if sekarang-detak < int64(UmurBasi.Seconds()) {
-			return nil, fmt.Errorf("%w: dipegang %s (detak %ds lalu)", ErrLocked, *pemilik, sekarang-detak)
+			return nil, fmt.Errorf("%w: held by %s (heartbeat %ds ago)", ErrLocked, *pemilik, sekarang-detak)
 		}
 		// A silent take-over turns "why did this unit restart" into a question with no
 		// trail to follow.
-		log.Printf("kunci basi milik %s diambil alih (detak terakhir %ds lalu)", *pemilik, sekarang-detak)
+		log.Printf("stale lock of %s taken over (last heartbeat %ds ago)", *pemilik, sekarang-detak)
 	}
 
 	if _, err := tx.Exec(`UPDATE kunci SET pemilik = ?, detak_pada = ? WHERE id = 1`, aku, sekarang); err != nil {
-		return nil, fmt.Errorf("ambil kunci: %w", err)
+		return nil, fmt.Errorf("acquire lock: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -95,11 +95,11 @@ func (k *Lock) ticking(ctx context.Context) {
 				`UPDATE kunci SET detak_pada = ? WHERE id = 1 AND pemilik = ?`,
 				time.Now().Unix(), k.pemilik)
 			if err != nil {
-				log.Printf("PERINGATAN: detak kunci failed: %v", err)
+				log.Printf("WARNING: lock heartbeat failed: %v", err)
 				continue
 			}
 			if n, _ := res.RowsAffected(); n == 0 {
-				log.Printf("PERINGATAN: kunci sudah bukan milik kita lagi — berhenti ticking")
+				log.Printf("WARNING: the lock is no longer ours — stopping heartbeat")
 				return
 			}
 		}

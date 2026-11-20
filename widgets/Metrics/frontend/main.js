@@ -1,6 +1,3 @@
-// Paket widget "metrics" — SATU bundle berisi 4 surface: 3 kartu rail
-// (CPU/Storage/Memory) + 1 window detail (System Monitor). Ketiga kartu + window
-// berbagi satu metricsStore (singleton level-modul) → satu koneksi SSE ke daemon.
 import { mount, unmount } from 'svelte';
 import CPUWidget from './CPUWidget.svelte';
 import StorageWidget from './StorageWidget.svelte';
@@ -26,7 +23,7 @@ const instances = new Map();
 export function mountSurface(surfaceId, container, ctx) {
     const Component = COMPONENTS[surfaceId];
     if (!Component) {
-        throw new Error(`Surface "${surfaceId}" tidak dikenal di widget metrics`);
+        throw new Error(`Surface "${surfaceId}" is unknown to the metrics widget`);
     }
     instances.set(surfaceId, mount(Component, { target: container, props: { ctx } }));
 }

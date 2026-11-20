@@ -31,19 +31,19 @@ var (
 func ProcessInfo(pid int) (mulai, perintah string, err error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
 	if err != nil {
-		return "", "", fmt.Errorf("buka proses %d: %w", pid, err)
+		return "", "", fmt.Errorf("open process %d: %w", pid, err)
 	}
 	defer windows.CloseHandle(h)
 
 	var dibuat, keluar, kernel, pengguna windows.Filetime
 	if err := windows.GetProcessTimes(h, &dibuat, &keluar, &kernel, &pengguna); err != nil {
-		return "", "", fmt.Errorf("baca clock proses %d: %w", pid, err)
+		return "", "", fmt.Errorf("read process clock %d: %w", pid, err)
 	}
 
 	buf := make([]uint16, windows.MAX_LONG_PATH)
 	n := uint32(len(buf))
 	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &n); err != nil {
-		return "", "", fmt.Errorf("baca nama proses %d: %w", pid, err)
+		return "", "", fmt.Errorf("read process name %d: %w", pid, err)
 	}
 
 	// Formatted exactly like `ps -o lstart=` so the shared StartTime() need not know whether
@@ -77,7 +77,7 @@ func Alive(pid int) bool {
 // grandchildren down — without it a killed wrapper leaves its child holding the port.
 func Spawn(argv []string, cwd string, env map[string]string, out, errF *os.File) (*exec.Cmd, error) {
 	if len(argv) == 0 {
-		return nil, errors.New("argv kosong")
+		return nil, errors.New("empty argv")
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = cwd

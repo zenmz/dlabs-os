@@ -1,0 +1,5 @@
+{
+    "greeting.hello": "Halo, {name}!",
+    "greeting.defaultName": "Om",
+    "greeting.newQuip": "Pantun anyar"
+}

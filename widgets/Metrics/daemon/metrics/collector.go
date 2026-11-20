@@ -11,24 +11,24 @@ import (
 	"github.com/shirou/gopsutil/v3/mem"
 )
 
-// Sample adalah satu snapshot metrik host pada satu titik waktu.
+// Sample is one host metrics snapshot at a point in time.
 type Sample struct {
 	TS     int64     `json:"ts"` // unix seconds
 	CPU    float64   `json:"cpu_pct"`
-	PerCPU []float64 `json:"per_cpu_pct,omitempty"` // util % tiap core, index = nomor core
+	PerCPU []float64 `json:"per_cpu_pct,omitempty"` // per-core utilization %, index = core number
 	RAM    Usage     `json:"ram"`
 	Swap   Usage     `json:"swap"`
 	Disk   Usage     `json:"disk"`
 }
 
-// Usage dipakai untuk RAM maupun disk (bytes + persen).
+// Usage covers both RAM and disk (bytes + percent).
 type Usage struct {
 	Used  uint64  `json:"used"`
 	Total uint64  `json:"total"`
 	Pct   float64 `json:"pct"`
 }
 
-// Collector menyimpan ring buffer in-memory + pub/sub untuk SSE.
+// Collector keeps an in-memory ring buffer plus pub/sub for SSE.
 type Collector struct {
 	mountpoint string
 	histSize   int
@@ -40,7 +40,7 @@ type Collector struct {
 
 	subMu sync.Mutex
 	subs  map[chan Sample]struct{}
-	wake  chan struct{} // cap 1: sinyal edge 0->1 dari Subscribe ke Run (naik ke cadence cepat)
+	wake  chan struct{} // cap 1: edge 0->1 signal from Subscribe to Run
 }
 
 func NewCollector(mountpoint string, histSize int) *Collector {
@@ -56,15 +56,14 @@ func NewCollector(mountpoint string, histSize int) *Collector {
 	}
 }
 
-// primeCPU mereset baseline delta cpu.Percent. percpu=false dan percpu=true punya
-// state delta terpisah di gopsutil, jadi dua-duanya perlu di-prime supaya pembacaan
-// berikutnya berupa delta atas jendela yang benar (bukan delta atas gap idle).
+// primeCPU resets the cpu.Percent delta baseline; percpu=false and percpu=true keep separate
+// gopsutil state, so both must be primed for the next read to cover the right window.
 func (c *Collector) primeCPU() {
 	_, _ = cpu.Percent(0, false)
 	_, _ = cpu.Percent(0, true)
 }
 
-// subCount mengembalikan jumlah subscriber SSE aktif (dipakai Run untuk memilih cadence).
+// subCount returns the active SSE subscriber count.
 func (c *Collector) subCount() int {
 	c.subMu.Lock()
 	n := len(c.subs)
@@ -72,9 +71,7 @@ func (c *Collector) subCount() int {
 	return n
 }
 
-// sample membaca CPU/RAM/disk sekali. CPU memakai cpu.Percent(0,...) yang
-// menghitung delta sejak pemanggilan sebelumnya (non-blocking) — jadi jendela
-// sampling = jarak antar tick, bukan blocking 1 detik per panggilan.
+// sample reads CPU/RAM/disk once; cpu.Percent(0,...) is non-blocking and returns the delta since the previous call.
 func (c *Collector) sample() Sample {
 	s := Sample{TS: time.Now().Unix()}
 
@@ -99,15 +96,12 @@ func (c *Collector) sample() Sample {
 	return s
 }
 
-// Run menjalankan loop sampling sampai ctx selesai. Cadence adaptif berbasis jumlah
-// subscriber SSE: sampling cepat (interval) saat ada penonton (desktop terbuka), melambat
-// ke idleInterval saat 0 subscriber — hemat wakeup tapi history SQLite tetap terisi kasar.
-// Transisi 0->1 responsif via channel wake (upshift eager); downshift 1->0 lazy di tick
-// berikutnya. persist dipanggil tiap persistEvery (boleh nil kalau tanpa DB).
+// Run samples until ctx is done: fast cadence while SSE subscribers exist, idleInterval otherwise.
+// Upshift is eager via the wake channel; downshift is lazy on the next tick. persist may be nil.
 func (c *Collector) Run(ctx context.Context, interval, idleInterval, persistEvery time.Duration, persist func(Sample)) {
 	c.primeCPU()
 
-	// Mode awal: idle kalau boot tanpa penonton (umumnya benar saat daemon start).
+	// start idle: usually no viewers at daemon boot
 	cur := idleInterval
 	if c.subCount() > 0 {
 		cur = interval
@@ -122,17 +116,16 @@ func (c *Collector) Run(ctx context.Context, interval, idleInterval, persistEver
 			return
 
 		case <-c.wake:
-			// Edge 0->1: browser connect. Guard token basi (subscriber sudah pergi lagi).
+			// edge 0->1: browser connected; guard against a stale token (subscriber already left)
 			if c.subCount() == 0 {
 				continue
 			}
 			if cur != interval {
-				// Re-prime supaya sample cepat pertama = delta ~interval, bukan spike palsu
-				// dari gap idle. Sengaja TIDAK sampling di sini: window CPU ~0 sehabis prime
-				// akan menghasilkan angka sampah — biar tick cepat berikutnya yang bersih.
+				// re-prime so the first fast sample is a ~interval delta, not an idle-gap spike;
+				// do not sample here: the CPU window right after priming would be garbage
 				c.primeCPU()
 				cur = interval
-				ticker.Reset(interval) // hanya goroutine Run yang memanggil Reset
+				ticker.Reset(interval) // only the Run goroutine calls Reset
 			}
 
 		case <-ticker.C:
@@ -143,7 +136,7 @@ func (c *Collector) Run(ctx context.Context, interval, idleInterval, persistEver
 				persist(s)
 				lastPersist = time.Now()
 			}
-			// Pilih cadence berdasarkan penonton saat ini (downshift/upshift lazy).
+			// pick cadence from current viewers
 			want := idleInterval
 			if c.subCount() > 0 {
 				want = interval
@@ -181,7 +174,7 @@ func (c *Collector) History() []Sample {
 	return out
 }
 
-// Subscribe mengembalikan channel yang menerima tiap Sample baru (untuk SSE).
+// Subscribe returns a channel receiving every new Sample (for SSE).
 func (c *Collector) Subscribe() chan Sample {
 	ch := make(chan Sample, 8)
 	c.subMu.Lock()
@@ -189,8 +182,8 @@ func (c *Collector) Subscribe() chan Sample {
 	n := len(c.subs)
 	c.subMu.Unlock()
 	if n == 1 {
-		// Edge 0->1: bangunkan Run agar naik ke cadence cepat tanpa nunggu tick idle.
-		// Non-blocking: kalau token sudah pending, Run akan re-cek subCount() saat konsumsi.
+		// edge 0->1: wake Run to the fast cadence without waiting for an idle tick
+		// non-blocking: if a token is already pending, Run re-checks subCount() on consume
 		select {
 		case c.wake <- struct{}{}:
 		default:
@@ -208,8 +201,7 @@ func (c *Collector) Unsubscribe(ch chan Sample) {
 	c.subMu.Unlock()
 }
 
-// broadcast mengirim sample ke semua subscriber tanpa blocking (drop kalau
-// subscriber lambat — mencegah satu klien lambat menahan loop).
+// broadcast sends to all subscribers without blocking; a slow subscriber drops the sample.
 func (c *Collector) broadcast(s Sample) {
 	c.subMu.Lock()
 	for ch := range c.subs {

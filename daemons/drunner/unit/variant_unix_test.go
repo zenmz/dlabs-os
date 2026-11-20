@@ -11,9 +11,9 @@ func TestWindowsVariantIgnoredOnPosix(t *testing.T) {
 		"program":["{RUNTIME}/xd","-mount","/"],
 		"windows":{"program":["{RUNTIME}/xd.exe","-mount","C:\\"]}}}`)
 	if u.Broken != "" {
-		t.Fatalf("unit rusak: %s", u.Broken)
+		t.Fatalf("broken unit: %s", u.Broken)
 	}
 	if got := u.Program[len(u.Program)-1]; got != "/" {
-		t.Errorf("argumen -mount = %q, mau %q", got, "/")
+		t.Errorf("argumen -mount = %q, want %q", got, "/")
 	}
 }

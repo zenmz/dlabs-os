@@ -19,7 +19,7 @@ func clock(t *testing.T, s string) time.Time {
 	t.Helper()
 	w, err := time.ParseInLocation("2006-01-02 15:04:05", s, time.UTC)
 	if err != nil {
-		t.Fatalf("clock uji %q tak terbaca: %v", s, err)
+		t.Fatalf("test clock %q unreadable: %v", s, err)
 	}
 	return w
 }
@@ -37,7 +37,7 @@ func next(t *testing.T, ekspresi, dari string) string {
 	t.Helper()
 	n := cron(t, ekspresi).Next(clock(t, dari))
 	if n.IsZero() {
-		return "(tak pernah)"
+		return "(never)"
 	}
 	return n.Format("2006-01-02 15:04:05")
 }
@@ -54,15 +54,15 @@ func TestNextCrossesBoundary(t *testing.T) {
 		{"0 0 1 1 *", "2026-06-01 00:00:00", "2027-01-01 00:00:00"},
 		// 29 February: skipped for three years, then fires in the leap year.
 		{"0 0 29 2 *", "2026-03-01 00:00:00", "2028-02-29 00:00:00"},
-		{"0 9 * * 1", "2026-03-01 00:00:00", "2026-03-02 09:00:00"}, // Senin
+		{"0 9 * * 1", "2026-03-01 00:00:00", "2026-03-02 09:00:00"}, // Monday
 		{"15,45 * * * *", "2026-03-01 10:20:00", "2026-03-01 10:45:00"},
 		{"0 8-10 * * *", "2026-03-01 10:30:00", "2026-03-02 08:00:00"},
-		{"0 0 * * 0", "2026-03-02 00:00:00", "2026-03-08 00:00:00"}, // Minggu
-		{"0 0 * * 7", "2026-03-02 00:00:00", "2026-03-08 00:00:00"}, // 7 == Minggu
+		{"0 0 * * 0", "2026-03-02 00:00:00", "2026-03-08 00:00:00"}, // Sunday
+		{"0 0 * * 7", "2026-03-02 00:00:00", "2026-03-08 00:00:00"}, // 7 == Sunday
 	}
 	for _, k := range kasus {
 		if dapat := next(t, k.ekspresi, k.dari); dapat != k.mau {
-			t.Errorf("Next(%q, %s) = %s, mau %s", k.ekspresi, k.dari, dapat, k.mau)
+			t.Errorf("Next(%q, %s) = %s, want %s", k.ekspresi, k.dari, dapat, k.mau)
 		}
 	}
 }
@@ -74,44 +74,44 @@ func TestNextCrossesBoundary(t *testing.T) {
 func TestVixieDayOfMonthOrDayOfWeek(t *testing.T) {
 	// 2026-03-13 is a Friday; 2026-04-13 is a Monday.
 	if dapat := next(t, "0 0 13 * 5", "2026-04-01 00:00:00"); dapat != "2026-04-03 00:00:00" {
-		t.Errorf("Jumat yang bukan tanggal 13 harus menyala, dapat %s", dapat)
+		t.Errorf("a Friday that is not the 13th must fire, got %s", dapat)
 	}
 	if dapat := next(t, "0 0 13 * 5", "2026-04-11 00:00:00"); dapat != "2026-04-13 00:00:00" {
-		t.Errorf("tanggal 13 yang bukan Jumat harus menyala, dapat %s", dapat)
+		t.Errorf("the 13th that is not a Friday must fire, got %s", dapat)
 	}
 	// The control case: when only ONE is restricted there is no OR — the restricted one is
 	// the only thing that applies.
 	if dapat := next(t, "0 0 13 * *", "2026-04-01 00:00:00"); dapat != "2026-04-13 00:00:00" {
-		t.Errorf("tanggal saja: %s", dapat)
+		t.Errorf("day-of-month only: %s", dapat)
 	}
 	if dapat := next(t, "0 0 * * 5", "2026-04-11 00:00:00"); dapat != "2026-04-17 00:00:00" {
-		t.Errorf("hari-pekan saja: %s", dapat)
+		t.Errorf("weekday only: %s", dapat)
 	}
 }
 
 func TestParseCronRejects(t *testing.T) {
 	kasus := []struct{ ekspresi, potongan string }{
-		{"* * * *", "butuh 5 field"},
-		{"* * * * * *", "butuh 5 field"},
-		{"60 * * * *", "di luar jangkauan"},
-		{"* 24 * * *", "di luar jangkauan"},
-		{"* * 0 * *", "di luar jangkauan"},
-		{"* * * 13 *", "di luar jangkauan"},
-		{"* * * * 8", "di luar jangkauan"},
-		{"* * * JAN *", "bukan angka"},
-		{"0 0 * * MON", "bukan angka"},
-		{"*/0 * * * *", "langkah"},
-		{"10-5 * * * *", "terbalik"},
-		{"@daily", "butuh 5 field"},
+		{"* * * *", "needs 5 fields"},
+		{"* * * * * *", "needs 5 fields"},
+		{"60 * * * *", "outside range"},
+		{"* 24 * * *", "outside range"},
+		{"* * 0 * *", "outside range"},
+		{"* * * 13 *", "outside range"},
+		{"* * * * 8", "outside range"},
+		{"* * * JAN *", "not a number"},
+		{"0 0 * * MON", "not a number"},
+		{"*/0 * * * *", "step"},
+		{"10-5 * * * *", "reversed"},
+		{"@daily", "needs 5 fields"},
 	}
 	for _, k := range kasus {
 		_, err := ParseCron(k.ekspresi)
 		if err == nil {
-			t.Errorf("ParseCron(%q) diterima — seharusnya ditolak", k.ekspresi)
+			t.Errorf("ParseCron(%q) accepted — should have been rejected", k.ekspresi)
 			continue
 		}
 		if !strings.Contains(err.Error(), k.potongan) {
-			t.Errorf("ParseCron(%q) galatnya %q, mau memuat %q", k.ekspresi, err, k.potongan)
+			t.Errorf("ParseCron(%q) error %q, want it to contain %q", k.ekspresi, err, k.potongan)
 		}
 	}
 }
@@ -122,14 +122,14 @@ func TestParseCronRejects(t *testing.T) {
 func TestScheduleThatNeverFiresRejected(t *testing.T) {
 	_, err := Parse(map[string]any{"cron": "0 0 30 2 *"})
 	if err == nil {
-		t.Fatal("30 Februari diterima — unitnya akan diam selamanya tanpa sebab")
+		t.Fatal("30 February accepted — the unit would stay silent forever without cause")
 	}
-	if !strings.Contains(err.Error(), "tak pernah menyala") {
-		t.Fatalf("galatnya %q tak menyebutkan sebabnya", err)
+	if !strings.Contains(err.Error(), "never fires") {
+		t.Fatalf("error %q does not state the cause", err)
 	}
 	// The control case: 29 February DOES exist, it is merely rare. It has to be accepted.
 	if _, err := Parse(map[string]any{"cron": "0 0 29 2 *"}); err != nil {
-		t.Fatalf("29 Februari ditolak: %v", err)
+		t.Fatalf("29 February rejected: %v", err)
 	}
 }
 
@@ -139,22 +139,22 @@ func TestParseRejectsUnusableBlock(t *testing.T) {
 		blok     map[string]any
 		potongan string
 	}{
-		{"cron dan every bersamaan", map[string]any{"cron": "* * * * *", "every": "60s"}, "ditulis bersamaan"},
-		{"tanpa keduanya", map[string]any{"overlap": "skip"}, "tak ada yang menentukan"},
-		{"kunci asing", map[string]any{"every": "60s", "interval": "30s"}, "tak dikenal"},
-		{"overlap ngawur", map[string]any{"every": "60s", "overlap": "kadang"}, "tak dikenal"},
-		{"every bukan durasi", map[string]any{"every": "setiap hari"}, "bukan durasi"},
-		{"every terlalu rapat", map[string]any{"every": "100ms"}, "lebih rapat"},
-		{"timeout nol", map[string]any{"every": "60s", "timeout": "0s"}, "lebih dari nol"},
+		{"cron and every together", map[string]any{"cron": "* * * * *", "every": "60s"}, "both set"},
+		{"neither", map[string]any{"overlap": "skip"}, "nothing decides"},
+		{"foreign key", map[string]any{"every": "60s", "interval": "30s"}, "unknown"},
+		{"bogus overlap", map[string]any{"every": "60s", "overlap": "sometimes"}, "unknown"},
+		{"every is not a duration", map[string]any{"every": "every day"}, "not a valid duration"},
+		{"every too tight", map[string]any{"every": "100ms"}, "tighter than"},
+		{"zero timeout", map[string]any{"every": "60s", "timeout": "0s"}, "greater than zero"},
 	}
 	for _, k := range kasus {
 		_, err := Parse(k.blok)
 		if err == nil {
-			t.Errorf("%s: diterima — seharusnya ditolak", k.nama)
+			t.Errorf("%s: accepted — should have been rejected", k.nama)
 			continue
 		}
 		if !strings.Contains(err.Error(), k.potongan) {
-			t.Errorf("%s: galatnya %q, mau memuat %q", k.nama, err, k.potongan)
+			t.Errorf("%s: error %q, want it to contain %q", k.nama, err, k.potongan)
 		}
 	}
 }
@@ -162,16 +162,16 @@ func TestParseRejectsUnusableBlock(t *testing.T) {
 func TestParseDefaults(t *testing.T) {
 	j, err := Parse(map[string]any{"every": "60s"})
 	if err != nil {
-		t.Fatalf("blok minimal ditolak: %v", err)
+		t.Fatalf("minimal block rejected: %v", err)
 	}
 	if j.Overlap != OverlapSkip {
-		t.Errorf("overlap bawaan = %q, mau skip", j.Overlap)
+		t.Errorf("default overlap = %q, want skip", j.Overlap)
 	}
 	if j.Tenggat != TenggatBawaan {
-		t.Errorf("tenggat bawaan = %s, mau %s", j.Tenggat, TenggatBawaan)
+		t.Errorf("default deadline = %s, want %s", j.Tenggat, TenggatBawaan)
 	}
 	if j.Setiap != time.Minute {
-		t.Errorf("setiap = %s, mau 1m", j.Setiap)
+		t.Errorf("setiap = %s, want 1m", j.Setiap)
 	}
 }
 
@@ -189,14 +189,14 @@ func TestDueSuppressesMissedTick(t *testing.T) {
 
 	jalankan, baru := Due(sekarang, tertinggal, j)
 	if !jalankan {
-		t.Fatal("jadwal yang sudah lewat 8 jam tidak dijalankan sama sekali")
+		t.Fatal("a schedule that is 8 hours overdue did not run at all")
 	}
 	if !baru.After(sekarang) {
-		t.Fatalf("jadwal berikutnya %s tidak di depan %s — tick berikutnya akan menyala lagi seketika, dan begitu seterusnya",
+		t.Fatalf("next schedule %s is not ahead of %s — the next tick would fire again immediately, and so on",
 			baru, sekarang)
 	}
 	if selisih := baru.Sub(sekarang); selisih != time.Minute {
-		t.Fatalf("jadwal berikutnya %s sesudah sekarang, mau tepat 1m — ia harus dihitung dari SEKARANG, bukan dari jadwal yang terlewat",
+		t.Fatalf("next schedule %s after now, want exactly 1m — it must be computed from NOW, not from the missed schedule",
 			selisih)
 	}
 
@@ -215,7 +215,7 @@ func TestDueSuppressesMissedTick(t *testing.T) {
 		break
 	}
 	if n != 1 {
-		t.Fatalf("tick yang tertinggal menyala %d kali dalam satu saat yang sama, mau 1", n)
+		t.Fatalf("a lagging tick fired %d times at the same moment, want 1", n)
 	}
 }
 
@@ -229,7 +229,7 @@ func TestDueNotYet(t *testing.T) {
 		t.Fatal("menyala sebelum waktunya")
 	}
 	if !baru.Equal(nanti) {
-		t.Fatalf("jadwal bergeser jadi %s padahal belum menyala — jadwal yang bergeser tiap tick tak pernah tercapai", baru)
+		t.Fatalf("schedule shifted to %s without firing — a schedule that moves on every tick is never reached", baru)
 	}
 }
 
@@ -242,21 +242,21 @@ func TestRegistrationDoesNotFireImmediately(t *testing.T) {
 
 	jalankan, baru := Due(sekarang, time.Time{}, j)
 	if jalankan {
-		t.Fatal("unit menyala pada saat didaftarkan")
+		t.Fatal("unit fired at the moment it was registered")
 	}
 	if !baru.After(sekarang) {
-		t.Fatalf("jadwal pertama %s tidak di depan %s", baru, sekarang)
+		t.Fatalf("first schedule %s is not ahead of %s", baru, sekarang)
 	}
 }
 
 func TestGap(t *testing.T) {
 	j, _ := Parse(map[string]any{"every": "5m"})
 	if d := j.Gap(clock(t, "2026-03-01 08:00:00")); d != 5*time.Minute {
-		t.Errorf("jarak every = %s, mau 5m", d)
+		t.Errorf("every spacing = %s, want 5m", d)
 	}
 	c, _ := Parse(map[string]any{"cron": "*/10 * * * *"})
 	if d := c.Gap(clock(t, "2026-03-01 08:00:00")); d != 10*time.Minute {
-		t.Errorf("jarak cron = %s, mau 10m", d)
+		t.Errorf("cron spacing = %s, want 10m", d)
 	}
 }
 
@@ -273,10 +273,10 @@ func TestStringStableAndSensitive(t *testing.T) {
 	}
 	c, _ := Parse(map[string]any{"cron": "*/5 * * * *", "overlap": "queue", "timeout": "5m"})
 	if a.String() == c.String() {
-		t.Fatal("overlap berubah tapi String() sama — jadwal barunya tak akan pernah terpasang")
+		t.Fatal("overlap changed but String() is the same — the new schedule would never be installed")
 	}
 	d, _ := Parse(map[string]any{"cron": "*/6 * * * *", "overlap": "skip", "timeout": "5m"})
 	if a.String() == d.String() {
-		t.Fatal("ekspresi cron berubah tapi String() sama")
+		t.Fatal("cron expression changed but String() is the same")
 	}
 }

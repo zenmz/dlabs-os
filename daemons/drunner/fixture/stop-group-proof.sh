@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Pembuktian: menghentikan unit berarti menghentikan SELURUH pohon prosesnya,
-# dan unit yang mengabaikan SIGTERM tetap berhenti — tidak menggantung.
+# Proof: stopping a unit means stopping its WHOLE process tree, and a unit that ignores
+# SIGTERM still stops — it does not hang.
 #
-# Kenapa ini yang pertama dibuktikan: bentuk yang berbahaya bukan karangan.
-# Manifest ai-chat di repo ini menjalankan /bin/sh -c "rm -f …; exec …", dan
-# proses per-project DWebEnv dibungkus /bin/zsh -lc '<nvm init>; …'. Membunuh
-# PID pembungkusnya meninggalkan anaknya hidup — masih memegang port atau
-# socket — dan spawn berikutnya gagal bind. Gejalanya terbaca seperti "daemon
-# ini rusak", bukan seperti "yang lama belum mati".
+# Why this is proven first: the dangerous shape is not invented. The ai-chat manifest in
+# this repo runs /bin/sh -c "rm -f …; exec …", and DWebEnv's per-project processes are
+# wrapped in /bin/zsh -lc '<nvm init>; …'. Killing the wrapper's PID leaves its child
+# alive — still holding a port or socket — and the next spawn fails to bind. The symptom
+# reads like "this daemon is broken", not like "the old one has not died yet".
 
 . "$(cd "$(dirname "$0")" && pwd)/env.sh"
 pastikan_bin
@@ -26,60 +25,60 @@ siapkan_rt "$RT"
 unit_json "$R" beranak '{"program":["{SOURCE}/beranak"],"stop_timeout":"5s"}'
 unit_json "$R" bandel  '{"program":["{SOURCE}/bandel"],"stop_timeout":"3s"}'
 
-echo "== KONTROL: fixture-nya memang berbahaya"
-# Tanpa bagian ini, "anak ikut mati" bisa saja lulus karena anaknya memang tak
-# pernah selamat dari kematian induknya — dan yang teruji lalu bukan penjaganya.
+echo "== CONTROL: the fixture really is dangerous"
+# Without this part, "the child dies too" could pass simply because the child never
+# survives its parent's death anyway — and what is tested is then not the safeguard.
 pkill -f "$PENANDA" 2>/dev/null; sleep 0.3
 "$R/daemons/beranak/beranak" > "$DIR/kontrol.log" 2>&1 &
 KONTROL=$!
 sleep 1
-cek "anak hidup sesudah induk kontrol menyala" "$(anak_hidup)" "1"
+cek "child alive after the control parent started" "$(anak_hidup)" "1"
 kill -TERM "$KONTROL" 2>/dev/null
 wait "$KONTROL" 2>/dev/null
 sleep 0.5
-cek "anak MASIH hidup sesudah induk saja di-TERM (inilah bahayanya)" "$(anak_hidup)" "1"
+cek "child STILL alive after only the parent is TERMed (this is the danger)" "$(anak_hidup)" "1"
 pkill -f "$PENANDA" 2>/dev/null; sleep 0.3
-cek "anak kontrol dibersihkan" "$(anak_hidup)" "0"
+cek "control child cleaned up" "$(anak_hidup)" "0"
 
 echo
-echo "== runner: anak ikut mati"
+echo "== runner: the child dies too"
 nyalakan_runner "$R" "$RT" || exit 1
 "$BIN" ambil-alih --root "$R" --runtime-dir "$RT" --addr "127.0.0.1:$PORT" beranak > "$DIR/ambil.log" 2>&1
-tunggu_status beranak jalan 10 || { echo "   GAGAL beranak tak pernah jalan"; cat "$DIR/ambil.log"; GAGAL=$((GAGAL+1)); }
+tunggu_status beranak running 10 || { echo "   FAIL  beranak never ran"; cat "$DIR/ambil.log"; GAGAL=$((GAGAL+1)); }
 sleep 1
-cek "anak hidup selagi unit jalan" "$(anak_hidup)" "1"
+cek "child alive while the unit runs" "$(anak_hidup)" "1"
 
 api POST "/units/beranak/stop" > /dev/null
 sleep 1
-cek "status sesudah stop" "$(status_unit beranak)" "dimatikan"
-cek "anak IKUT MATI sesudah unit dihentikan" "$(anak_hidup)" "0"
+cek "status after stop" "$(status_unit beranak)" "disabled"
+cek "child DIES after the unit is stopped" "$(anak_hidup)" "0"
 
 echo
-echo "== unit bandel: naik ke SIGKILL, tidak menggantung"
+echo "== stubborn unit: escalates to SIGKILL, does not hang"
 "$BIN" ambil-alih --root "$R" --runtime-dir "$RT" --addr "127.0.0.1:$PORT" bandel > /dev/null 2>&1
-tunggu_status bandel jalan 10 || { echo "   GAGAL bandel tak pernah jalan"; GAGAL=$((GAGAL+1)); }
+tunggu_status bandel running 10 || { echo "   FAIL  bandel never ran"; GAGAL=$((GAGAL+1)); }
 PID_BANDEL=$(pid_unit bandel)
-lebih_dari "pid bandel" "$PID_BANDEL" 0
+lebih_dari "bandel pid" "$PID_BANDEL" 0
 
 MULAI=$(date +%s)
 api POST "/units/bandel/stop" > /dev/null
 SELESAI=$(date +%s)
 LAMA=$((SELESAI - MULAI))
 
-# Dua sisi, dan keduanya perlu: terlalu cepat berarti eskalasinya tak pernah
-# menunggu sinyal halus bekerja; terlalu lama berarti ia menggantung.
-lebih_dari "lama berhenti (detik)" "$LAMA" 2
-kurang_dari "lama berhenti (detik)" "$LAMA" 15
+# Two sides, and both are needed: too fast means the escalation never waited for the
+# gentle signal to work; too slow means it hangs.
+lebih_dari "time to stop (seconds)" "$LAMA" 2
+kurang_dari "time to stop (seconds)" "$LAMA" 15
 
 sleep 0.5
 if kill -0 "$PID_BANDEL" 2>/dev/null; then
-  echo "   GAGAL proses bandel $PID_BANDEL MASIH hidup sesudah stop"
+  echo "   FAIL  stubborn process $PID_BANDEL is STILL alive after stop"
   GAGAL=$((GAGAL + 1))
 else
-  echo "   ok    proses bandel benar-benar hilang"
+  echo "   ok    stubborn process is really gone"
 fi
 
 LOGB=$(cat "$R/storage/logs/drunner/bandel-error.log" 2>/dev/null)
-memuat "eskalasi ke SIGKILL dicatat, bukan didiamkan" "$LOGB" "SIGKILL"
+memuat "escalation to SIGKILL is recorded, not kept quiet" "$LOGB" "SIGKILL"
 
 ringkas_hasil

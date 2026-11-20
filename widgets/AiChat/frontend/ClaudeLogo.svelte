@@ -1,6 +1,4 @@
 <script>
-    // Logo resmi Claude dari paket simple-icons (sudah jadi dependency
-    // project) — bukan digambar ulang manual, biar akurat brand mark-nya.
     export let size = '1rem';
 </script>
 

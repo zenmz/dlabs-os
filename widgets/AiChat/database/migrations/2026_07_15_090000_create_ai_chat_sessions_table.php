@@ -9,9 +9,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('ai_chat_sessions', function (Blueprint $table) {
-            // id = session id dari chatStore.js sisi frontend (bukan auto-increment),
-            // supaya satu obrolan di riwayat lokal user tetap konsisten map ke satu
-            // Claude session di server, biar --resume nyambung.
+            // id comes from the frontend chatStore.js so one local chat maps to one Claude session (--resume).
             $table->string('id')->primary();
             $table->uuid('claude_session_id');
             $table->boolean('started')->default(false);

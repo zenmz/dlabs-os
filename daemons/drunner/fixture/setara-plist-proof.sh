@@ -1,27 +1,25 @@
 #!/usr/bin/env bash
-# Kontrol pembanding utama: discovery Go harus SETIA pada DaemonManager PHP.
+# Main comparison control: Go discovery must be FAITHFUL to the PHP DaemonManager.
 #
-# Yang dibuktikan di sini bukan "drunnerd bisa membaca manifest". Itu terlalu
-# mudah untuk hijau: sebuah pembaca yang salah menyubstitusi token, salah
-# menentukan slug, atau lupa memasang PATH runtime tetap akan menghasilkan
-# daftar yang terlihat masuk akal. Yang dituntut adalah argv, cwd, dan env-nya
-# COCOK PERSIS dengan yang akan dijalankan PHP untuk slug yang sama.
+# What is proven here is not "drunnerd can read manifests". That is too easy to get green:
+# a reader that substitutes tokens wrongly, picks the wrong slug, or forgets to install
+# the fixed runtime PATH would still produce a list that looks plausible. What is demanded
+# is that its argv, cwd, and env MATCH EXACTLY what PHP would run for the same slug.
 #
-# Kenapa kesetiaan itu masih penting padahal runner yang menjalankan daemon di
-# mesin ini: di mesin TANPA drunnerd — instalasi baru, CI, image Docker — plist
-# yang dirender PHP itulah yang menjalankan daemonnya. Dua pembaca atas satu
-# manifest yang menyimpang berarti daemon yang sama berjalan berbeda tergantung
-# siapa yang menyalakannya, dan tak ada yang membandingkan keduanya.
+# Why that fidelity still matters although the runner runs the daemons on this machine:
+# on a machine WITHOUT drunnerd — a fresh install, CI, a Docker image — the plist that PHP
+# renders is what runs the daemon. Two readers of one manifest that diverge mean the same
+# daemon runs differently depending on who started it, and nobody compares the two.
 #
-# Pembandingnya DaemonManager::rencana() — fungsi yang sama yang dipakai
-# renderPlist, bukan tiruan empat baris substitusi yang ditulis ulang di sini.
-# Tiruan akan hijau selamanya, termasuk saat renderPlist menyimpang darinya.
+# The comparison is DaemonManager::rencana() — the same function renderPlist uses, not a
+# four-line imitation of the substitution rewritten here. An imitation would stay green
+# forever, including when renderPlist diverges from it.
 #
-# BATAS YANG DINYATAKAN:
-#   - Skrip ini READ-ONLY. Ia tidak menjalankan satu daemon pun, tidak menyentuh
-#     launchd, dan tidak menulis apa pun di luar $TMP.
-#   - Ia membandingkan RENCANA, bukan proses. Bahwa argv-nya sama tidak berarti
-#     programnya ada, bisa dijalankan, atau berhasil menyala.
+# STATED LIMITS:
+#   - This script is READ-ONLY. It runs no daemon, does not touch launchd, and writes
+#     nothing outside $TMP.
+#   - It compares the PLAN, not the processes. That the argv is the same does not mean
+#     the program exists, can run, or will start successfully.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -34,7 +32,7 @@ DIPERIKSA=0
 cek() {
   if [ "$2" = "$3" ]; then echo "   ok    $1"
   else
-    echo "   GAGAL $1"
+    echo "   FAIL  $1"
     echo "         go : $2"
     echo "         php: $3"
     GAGAL=$((GAGAL + 1))
@@ -42,20 +40,20 @@ cek() {
 }
 
 if [ ! -x "$BIN" ]; then
-  echo "GAGAL: binary tak ada di $BIN — build dulu:"
+  echo "FAIL: binary not found at $BIN — build it first:"
   echo "  cd $ROOT/daemons/drunner && go build -o $BIN ."
   exit 1
 fi
 
 rm -rf "$TMP"; mkdir -p "$TMP"
 
-echo "== discovery Go"
+echo "== Go discovery"
 "$BIN" status --luring --json --root "$ROOT" > "$TMP/go.json" || {
-  echo "GAGAL: drunnerd status --luring tak bisa dijalankan"; exit 1; }
+  echo "FAIL: drunnerd status --luring could not run"; exit 1; }
 
-echo "== rencana PHP"
-# Laravel di-bootstrap langsung, bukan lewat sebuah artisan command: perbandingan
-# ini tak boleh menuntut permukaan API baru di aplikasi supaya bisa berjalan.
+echo "== PHP plan"
+# Laravel is bootstrapped directly, not through an artisan command: this comparison must
+# not demand a new API surface in the application just to be able to run.
 php -d error_reporting=E_ALL -r '
 $root = $argv[1];
 require $root."/vendor/autoload.php";
@@ -68,30 +66,29 @@ foreach ($m->discover() as $slug => $config) {
 }
 echo json_encode($out);
 ' "$ROOT" > "$TMP/php.json" 2> "$TMP/php.err" || {
-  echo "GAGAL: DaemonManager tak bisa dipanggil:"; cat "$TMP/php.err"; exit 1; }
+  echo "FAIL: DaemonManager could not be called:"; cat "$TMP/php.err"; exit 1; }
 
 JUMLAH_GO=$(python3 -c "import json;print(len(json.load(open('$TMP/go.json'))['unit']))")
 JUMLAH_PHP=$(python3 -c "import json;print(len(json.load(open('$TMP/php.json'))))")
-echo "   go: $JUMLAH_GO unit · php: $JUMLAH_PHP daemon"
+echo "   go: $JUMLAH_GO units · php: $JUMLAH_PHP daemons"
 if [ "$JUMLAH_GO" -lt 1 ] || [ "$JUMLAH_PHP" -lt 1 ]; then
-  echo "GAGAL: salah satu pembaca menemukan nol — pembandingan di bawah akan lulus tanpa menguji apa pun"
+  echo "FAIL: one of the readers found zero — the comparison below would pass without testing anything"
   exit 1
 fi
 
 echo
-echo "== himpunan slug-nya sendiri harus sama"
-# Ini bagian yang tak boleh dilewat: slug PAKET yang cuma dilihat SATU pembaca
-# berarti daemon yang menyala di satu mesin dan tidak di mesin lain. Membandingkan
-# hanya irisan keduanya akan diam-diam menyembunyikan itu.
+echo "== the slug set itself must be the same"
+# This part must not be skipped: a PACKAGE slug seen by only ONE reader means a daemon
+# that starts on one machine and not on another. Comparing only the intersection of the
+# two would silently hide that.
 #
-# Yang dikecualikan cuma dropin `units.d` (asal repo/runtime): PHP memang tak
-# pernah memindainya, dan itu bukan penyimpangan melainkan definisi — dropin
-# adalah unit milik RUNNER, bukan paket, jadi tak ada plist yang perlu dirender
-# untuknya. Menuntut PHP melihatnya berarti menuntut launchd menjalankan sesuatu
-# yang justru ada karena runner-lah yang menjalankannya.
+# Only the `units.d` dropins (origin repo/runtime) are excluded: PHP never scanned them,
+# and that is not a divergence but a definition — a dropin is a unit owned by the RUNNER,
+# not by a package, so there is no plist to render for it. Demanding that PHP see it would
+# mean demanding launchd run something that exists precisely because the runner runs it.
 #
-# Dikecualikan, bukan disembunyikan: jumlah & namanya dicetak di bawah. Pengecualian
-# yang tak terlihat adalah cara sebuah penjaga berhenti menjaga tanpa ada yang sadar.
+# Excluded, not hidden: their count & names are printed below. An invisible exclusion is
+# how a guard stops guarding without anyone noticing.
 SLUG_GO=$(python3 -c "
 import json
 BERSAMA = {'widget', 'plugin', 'core'}
@@ -107,21 +104,21 @@ import json
 print(' '.join(sorted(json.load(open('$TMP/php.json')))))")
 
 if [ -n "$SLUG_DROPIN" ]; then
-  echo "   abai dropin units.d (hanya dilihat runner, memang tak berplist): $SLUG_DROPIN"
+  echo "   ignoring units.d dropins (seen only by the runner, never have a plist): $SLUG_DROPIN"
 fi
 if [ -z "$SLUG_GO" ]; then
-  echo "GAGAL: nol unit paket di sisi Go — pembandingan di bawah akan lulus tanpa menguji apa pun"
+  echo "FAIL: zero package units on the Go side — the comparison below would pass without testing anything"
   exit 1
 fi
-cek "himpunan slug" "$SLUG_GO" "$SLUG_PHP"
+cek "slug set" "$SLUG_GO" "$SLUG_PHP"
 
 echo
-echo "== banding argv, cwd, dan env tiap slug"
+echo "== compare argv, cwd, and env per slug"
 for slug in $SLUG_GO; do
   ADA_PHP=$(python3 -c "
 import json;print('ya' if '$slug' in json.load(open('$TMP/php.json')) else 'tidak')")
   if [ "$ADA_PHP" != "ya" ]; then
-    echo "   GAGAL $slug hanya dilihat Go — PHP tak akan pernah merender plist-nya"
+    echo "   FAIL  $slug seen only by Go — PHP would never render its plist"
     GAGAL=$((GAGAL + 1))
     continue
   fi
@@ -142,31 +139,31 @@ print(v if isinstance(v,str) else json.dumps(v, sort_keys=True))")
 done
 
 echo
-echo "== slug yang mudah salah"
-# Slug blok "daemon" tunggal datang dari manifest.slug, BUKAN daemon.name.
-# Kalau suatu saat ada yang "memperbaiki" ini jadi membaca name, seluruh
-# artefak di mesin ini (storage/daemons/<slug>) jadi tak ketemu — dan gejalanya
-# bukan galat, melainkan unit baru bernama dmigrasid yang runtime dir-nya kosong.
+echo "== slugs that are easy to get wrong"
+# The slug of a single "daemon" block comes from manifest.slug, NOT daemon.name. If
+# someone ever "fixes" this to read name, every artifact on this machine
+# (storage/daemons/<slug>) becomes unfindable — and the symptom is not an error but a
+# new unit named dmigrasid with an empty runtime dir.
 punya() { python3 -c "
 import json,sys
 print('ya' if any(u['slug']=='$1' for u in json.load(open('$TMP/go.json'))['unit']) else 'tidak')"; }
-cek "slug dmigrasi ada (bukan dmigrasid)" "$(punya dmigrasi)" "ya"
-cek "slug dmigrasid TIDAK ada"            "$(punya dmigrasid)" "tidak"
-cek "slug dcode ada (bukan termd)"        "$(punya dcode)" "ya"
-cek "slug termd TIDAK ada"                "$(punya termd)" "tidak"
-# Entri array daemons[] justru berslug dari name-nya sendiri.
-cek "slug dcode-agent ada (dari daemons[].name)" "$(punya dcode-agent)" "ya"
+cek "slug dmigrasi exists (not dmigrasid)" "$(punya dmigrasi)" "ya"
+cek "slug dmigrasid does NOT exist"        "$(punya dmigrasid)" "tidak"
+cek "slug dcode exists (not termd)"        "$(punya dcode)" "ya"
+cek "slug termd does NOT exist"            "$(punya termd)" "tidak"
+# The entries of the daemons[] array take their slug from their own name.
+cek "slug dcode-agent exists (from daemons[].name)" "$(punya dcode-agent)" "ya"
 
 echo
 echo "==================================================================="
-echo "diperiksa : $DIPERIKSA slug"
+echo "checked   : $DIPERIKSA slug(s)"
 if [ "$DIPERIKSA" -eq 0 ]; then
-  echo "GAGAL: nol slug diperiksa — skrip ini tak menguji apa pun."
+  echo "FAIL: zero slugs checked — this script tests nothing."
   exit 1
 fi
 if [ "$GAGAL" -eq 0 ]; then
-  echo "HASIL: hijau"
+  echo "RESULT: green"
   exit 0
 fi
-echo "HASIL: $GAGAL pemeriksaan GAGAL"
+echo "RESULT: $GAGAL check(s) FAILED"
 exit 1

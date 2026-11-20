@@ -1,4 +1,4 @@
 #!/bin/sh
-# Unit BUNTU: hidup terus, tapi berhenti menjawab. Inilah kegagalan yang tak
-# bisa dilihat launchd sama sekali — prosesnya ada, jadi dari luar ia sehat.
+# BUNTU unit: stays alive but stops answering. This is the failure launchd cannot see at
+# all — the process exists, so from the outside it is healthy.
 exec python3 "$(dirname "$0")/buntu.py"

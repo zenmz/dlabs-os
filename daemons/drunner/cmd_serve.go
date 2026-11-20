@@ -23,11 +23,11 @@ import (
 func cmdServe(args []string) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	u := commonFlags(fs)
-	dirLog := fs.String("log-dir", "", "direktori log unit (bawaan: {ROOT}/storage/logs/drunner)")
+	dirLog := fs.String("log-dir", "", "unit log directory (default: {ROOT}/storage/logs/drunner)")
 	jedaPindai := fs.Duration("jeda-pindai", defaultScanInterval(),
-		"selang pemindaian manifest (0 = mati; perubahan hanya berlaku lewat reload)")
+		"manifest scan interval (0 = off; changes then only apply through reload)")
 	origins := fs.String("allow-origin", "http://server.test:5758,http://localhost:5758,http://127.0.0.1:5758",
-		"daftar Origin yang boleh, dipisah koma")
+		"allowed Origins, comma-separated")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -45,13 +45,13 @@ func cmdServe(args []string) int {
 	// Reporting the ceiling is half the point of raising it, so a platform without one says so
 	// rather than printing "0 -> 0", which reads as a limit that was found and left alone.
 	if !supervise.FileLimitApplies {
-		log.Printf("batas deskriptor berkas: tak ada padanan per-proses di %s — dilewati", runtime.GOOS)
+		log.Printf("file descriptor limit: no per-process equivalent on %s — skipped", runtime.GOOS)
 	} else if lama, baru, err := supervise.RaiseFileLimit(); err != nil {
-		log.Printf("PERINGATAN: batas deskriptor berkas tetap %d — %v. Daemon yang "+
-			"membuka banyak koneksi sekaligus akan mati saat menyala, dan yang "+
-			"terbaca cuma `crashloop`", lama, err)
+		log.Printf("WARNING: file descriptor limit stays at %d — %v. A daemon that "+
+			"opens many connections at once will die on startup, and all that "+
+			"shows is `crashloop`", lama, err)
 	} else {
-		log.Printf("batas deskriptor berkas: %d -> %d (diwarisi seluruh unit)", lama, baru)
+		log.Printf("file descriptor limit: %d -> %d (inherited by every unit)", lama, baru)
 	}
 
 	store, err := state.Open(runtimeDir)
@@ -89,17 +89,17 @@ func cmdServe(args []string) int {
 
 	diadopsi, dilupakan := runner.RemainingAdoptions()
 	if len(diadopsi) > 0 {
-		log.Printf("proses diadopsi kembali: %s", strings.Join(diadopsi, ", "))
+		log.Printf("processes re-adopted: %s", strings.Join(diadopsi, ", "))
 	}
 	if len(dilupakan) > 0 {
 		// Reported, not swallowed: a discarded record means the runner lost track of
 		// something, and that has to be readable afterwards.
-		log.Printf("catatan proses dibuang (tak lolos verifikasi, prosesnya TIDAK disentuh): %s",
+		log.Printf("process records discarded (failed verification, the process is NOT touched): %s",
 			strings.Join(dilupakan, ", "))
 	}
 
 	for _, r := range runner.Found().Broken() {
-		log.Printf("PERINGATAN: unit %s tidak dijalankan — %s", r.Slug, r.Broken)
+		log.Printf("WARNING: unit %s not started — %s", r.Slug, r.Broken)
 	}
 
 	runner.StartAll(ctx)
@@ -113,7 +113,7 @@ func cmdServe(args []string) int {
 			running++
 		}
 	}
-	log.Printf("drunnerd %s siap di %s — %d unit running, %d ditahan",
+	log.Printf("drunnerd %s ready at %s — %d units running, %d held",
 		version, *u.alamat, running, diamati)
 
 	go runner.Scan(ctx, *jedaPindai)
@@ -133,10 +133,10 @@ func cmdServe(args []string) int {
 		}
 	}
 
-	log.Printf("drunnerd berhenti — menghentikan unit dalam urutan terbalik")
+	log.Printf("drunnerd stopping — stopping units in reverse order")
 	runner.StopAll()
 	if n, err := store.PruneHistory(200); err == nil && n > 0 {
-		log.Printf("riwayat dipangkas: %d baris dibuang", n)
+		log.Printf("history pruned: %d rows removed", n)
 	}
 	return exitOK
 }
@@ -148,7 +148,7 @@ func defaultScanInterval() time.Duration {
 		if d, err := time.ParseDuration(v); err == nil {
 			return d
 		}
-		log.Printf("PERINGATAN: DRUNNER_JEDA_PINDAI=%q bukan durasi yang sah — memakai bawaan", v)
+		log.Printf("WARNING: DRUNNER_JEDA_PINDAI=%q is not a valid duration — using default", v)
 	}
 	return 5 * time.Second
 }

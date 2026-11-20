@@ -21,12 +21,12 @@ import (
 func cmdTakeOver(args []string) int {
 	fs := flag.NewFlagSet("ambil-alih", flag.ContinueOnError)
 	u := commonFlags(fs)
-	kering := fs.Bool("dry-run", false, "tampilkan yang akan dikerjakan, jangan kerjakan")
+	kering := fs.Bool("dry-run", false, "show what would be done, without doing it")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return failed("sebutkan satu unit: drunnerd ambil-alih <unit>")
+		return failed("name exactly one unit: drunnerd ambil-alih <unit>")
 	}
 	slug := fs.Arg(0)
 
@@ -41,10 +41,10 @@ func cmdTakeOver(args []string) int {
 	}
 	x, ada := hasil.Find(slug)
 	if !ada {
-		return failed("unit %q tak ditemukan di manifest mana pun", slug)
+		return failed("unit %q not found in any manifest", slug)
 	}
 	if !x.Valid() {
-		return failed("unit %q rusak, tak boleh diambil alih: %s", slug, x.Broken)
+		return failed("unit %q is broken and cannot be taken over: %s", slug, x.Broken)
 	}
 
 	label := supervise.PrefixLabel + slug
@@ -54,12 +54,12 @@ func cmdTakeOver(args []string) int {
 	fmt.Printf("unit    : %s (%s)\n", slug, x.Origin)
 	fmt.Printf("program : %s\n", strings.Join(x.Program, " "))
 	if adaPlist {
-		fmt.Printf("launchd : %s akan di-bootout, plist-nya dihapus\n", label)
+		fmt.Printf("launchd : %s will be booted out, its plist deleted\n", label)
 	} else {
-		fmt.Printf("launchd : tak ada plist %s — tak ada yang perlu dibongkar\n", label)
+		fmt.Printf("launchd : no plist %s — nothing to tear down\n", label)
 	}
 	if *kering {
-		fmt.Println("\n(dry-run — tak ada yang dikerjakan)")
+		fmt.Println("\n(dry-run — nothing was done)")
 		return exitOK
 	}
 
@@ -68,9 +68,9 @@ func cmdTakeOver(args []string) int {
 		// and that is not a failed take-over.
 		runLaunchctl("bootout", fmt.Sprintf("gui/%d/%s", os.Getuid(), label))
 		if err := os.Remove(plist); err != nil && !os.IsNotExist(err) {
-			return failed("hapus plist: %v", err)
+			return failed("delete plist: %v", err)
 		}
-		fmt.Printf("plist dihapus: %s\n", plist)
+		fmt.Printf("plist deleted: %s\n", plist)
 	}
 
 	store, err := state.Open(runtimeDir)
@@ -79,21 +79,21 @@ func cmdTakeOver(args []string) int {
 	}
 	defer store.Close()
 	if err := store.SetManaged(slug, true); err != nil {
-		return failed("tandai dikelola: %v", err)
+		return failed("mark as managed: %v", err)
 	}
 
 	k, err := clientFrom(u)
 	if err != nil {
-		fmt.Printf("\nditandai dikelola, tapi runner tak bisa dihubungi (%v).\n"+
-			"Unit akan menyala pada `drunnerd serve` berikutnya.\n", err)
+		fmt.Printf("\nmarked as managed, but the runner cannot be reached (%v).\n"+
+			"The unit will start on the next `drunnerd serve`.\n", err)
 		return exitOK
 	}
 	var r supervise.Summary
 	if err := k.call(http.MethodPost, "/units/"+slug+"/start", &r); err != nil {
-		return failed("runner menolak menjalankan: %v", err)
+		return failed("runner refused to start it: %v", err)
 	}
-	fmt.Printf("\n%s sekarang dijalankan runner: %s (pid %d)\n", slug, r.Status, r.PID)
-	fmt.Printf("membatalkan: drunnerd kembalikan %s && php artisan daemon:sync --slug=%s\n", slug, slug)
+	fmt.Printf("\n%s is now run by the runner: %s (pid %d)\n", slug, r.Status, r.PID)
+	fmt.Printf("to undo: drunnerd kembalikan %s && php artisan daemon:sync --slug=%s\n", slug, slug)
 	return exitOK
 }
 
@@ -104,7 +104,7 @@ func cmdHandBack(args []string) int {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return failed("sebutkan satu unit: drunnerd kembalikan <unit>")
+		return failed("name exactly one unit: drunnerd kembalikan <unit>")
 	}
 	slug := fs.Arg(0)
 
@@ -116,7 +116,7 @@ func cmdHandBack(args []string) int {
 	if k, err := clientFrom(u); err == nil {
 		var r supervise.Summary
 		if err := k.call(http.MethodPost, "/units/"+slug+"/stop", &r); err != nil {
-			fmt.Fprintf(os.Stderr, "peringatan: runner tak bisa menghentikan %s: %v\n", slug, err)
+			fmt.Fprintf(os.Stderr, "warning: runner could not stop %s: %v\n", slug, err)
 		}
 	}
 
@@ -129,9 +129,9 @@ func cmdHandBack(args []string) int {
 		return failed("%v", err)
 	}
 
-	fmt.Printf("%s dilepas dari runner.\n\n"+
-		"Plist launchd-nya BELUM dipulihkan — runner sengaja tidak menulis plist,\n"+
-		"supaya hanya ada satu yang berwenang atas berkas itu. Pulihkan dengan:\n\n"+
+	fmt.Printf("%s released from the runner.\n\n"+
+		"Its launchd plist is NOT restored — the runner deliberately never writes plists,\n"+
+		"so that exactly one party owns that file. Restore it with:\n\n"+
 		"    php artisan daemon:sync --slug=%s\n", slug, slug)
 	return exitOK
 }

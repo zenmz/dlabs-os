@@ -16,13 +16,13 @@ const manifestVariant = `{"slug":"x","daemon":{
 func TestWindowsVariantOverridesPerField(t *testing.T) {
 	u := oneUnit(t, manifestVariant)
 	if u.Broken != "" {
-		t.Fatalf("unit rusak: %s", u.Broken)
+		t.Fatalf("broken unit: %s", u.Broken)
 	}
 	if got := u.Program[len(u.Program)-1]; got != `C:\` {
-		t.Errorf("argumen -mount = %q, mau %q", got, `C:\`)
+		t.Errorf("argumen -mount = %q, want %q", got, `C:\`)
 	}
 	if got := u.Program[0]; !hasSuffix(got, "xd.exe") {
-		t.Errorf("program[0] = %q, mau berakhiran xd.exe", got)
+		t.Errorf("program[0] = %q, want suffix xd.exe", got)
 	}
 }
 
@@ -31,10 +31,10 @@ func TestWindowsVariantOverridesPerField(t *testing.T) {
 func TestWindowsVariantLeavesIdentityAlone(t *testing.T) {
 	u := oneUnit(t, manifestVariant)
 	if u.Nama != "xd" {
-		t.Errorf("nama = %q, mau tetap %q", u.Nama, "xd")
+		t.Errorf("nama = %q, want unchanged %q", u.Nama, "xd")
 	}
 	if u.Slug != "x" {
-		t.Errorf("slug = %q, mau tetap %q", u.Slug, "x")
+		t.Errorf("slug = %q, want unchanged %q", u.Slug, "x")
 	}
 }
 

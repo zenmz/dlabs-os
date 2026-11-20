@@ -39,20 +39,20 @@ func Jumped(j Delay, interval, tenggat time.Duration) (bool, string) {
 	}
 
 	if batas := interval + tenggat + toleransi; j.AntarProbe > batas {
-		return true, fmt.Sprintf("jarak antar-probe %s (jadwal %s, batas %s)",
+		return true, fmt.Sprintf("probe spacing %s (schedule %s, limit %s)",
 			rounded(j.AntarProbe), rounded(interval), rounded(batas))
 	}
 	// Frozen MID-REQUEST: the gap looks normal but the probe itself is hours old. This is
 	// the shape that best matches the production error "context deadline exceeded" — the
 	// deadline blew precisely because the machine stood still.
 	if batas := tenggat + toleransi; j.LamaProbe > batas {
-		return true, fmt.Sprintf("satu probe berlangsung %s (tenggat %s, batas %s)",
+		return true, fmt.Sprintf("one probe took %s (deadline %s, limit %s)",
 			rounded(j.LamaProbe), rounded(tenggat), rounded(batas))
 	}
 	// The wall clock moved backwards (an NTP correction on wake). Indistinguishable from a
 	// freeze, and the safe response is the same.
 	if j.AntarProbe < -toleransi {
-		return true, fmt.Sprintf("jam dinding mundur %s", rounded(-j.AntarProbe))
+		return true, fmt.Sprintf("wall clock went back %s", rounded(-j.AntarProbe))
 	}
 	return false, ""
 }

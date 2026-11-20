@@ -12,16 +12,10 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
-/**
- * Sisi PENJAWAB: mailbox `dagent`/`query` dari kontak dijawab `AiChatService::answerContact`
- * (sesi terisolasi, ADR-059) lalu dibalas via mailbox `dagent`/`reply` ke `sender` frame —
- * identitas yang diverifikasi daemon P2P, bukan `from` di payload yang bisa diisi siapa saja.
- * `sender` di luar direktori kontak dibuang tanpa balasan. Session id diturunkan dari `sender`,
- * jadi tiap kontak punya transkrip sendiri.
- */
+/** Replies to the frame `sender` (verified by the P2P daemon), never to the spoofable payload `from`. */
 class HandleAgentQuery
 {
-    public const GENERIC_ERROR = 'Asisten tak bisa menjawab saat ini.';
+    public const GENERIC_ERROR = 'The assistant cannot answer right now.';
 
     public function __construct(
         private AiChatService $aiChat,
@@ -43,7 +37,6 @@ class HandleAgentQuery
             return;
         }
 
-        // payload mailbox = string opaque (json_encode dari sisi pengirim).
         $data = json_decode((string) ($event['payload'] ?? ''), true);
         if (! is_array($data)) {
             return;
@@ -67,7 +60,7 @@ class HandleAgentQuery
         } catch (ContactAnswerRefused $e) {
             $answer = $e->getMessage();
         } catch (ValidationException $e) {
-            Log::warning('ai-chat: pertanyaan kontak tak terjawab: '.collect($e->errors())->flatten()->first());
+            Log::warning('ai-chat: contact question unanswered: '.collect($e->errors())->flatten()->first());
             $answer = self::GENERIC_ERROR;
         } catch (Throwable $e) {
             report($e);
@@ -77,7 +70,7 @@ class HandleAgentQuery
         try {
             $this->agent->respondTo($sender, $id, $answer);
         } catch (Throwable) {
-            // Peer penanya mungkin sudah offline/timeout — best-effort, tak ada retry.
+            // Asking peer may be offline or timed out; best-effort, no retry.
         }
     }
 }

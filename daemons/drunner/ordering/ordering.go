@@ -66,7 +66,7 @@ func Order(unit []unit.Unit) (urut []string, hilang map[string][]string, err err
 					break
 				}
 			}
-			return fmt.Errorf("requires membentuk lingkaran: %s -> %s", strings.Join(jalur[mulai:], " -> "), s)
+			return fmt.Errorf("requires forms a cycle: %s -> %s", strings.Join(jalur[mulai:], " -> "), s)
 		}
 
 		tanda[s] = dikunjungi

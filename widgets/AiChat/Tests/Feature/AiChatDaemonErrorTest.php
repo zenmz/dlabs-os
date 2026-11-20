@@ -5,26 +5,23 @@ namespace App\Widgets\AiChat\Tests\Feature;
 use App\Widgets\AiChat\Services\AiChatService;
 use Tests\TestCase;
 
-/**
- * Terjemahan error aichatd sebelum sampai ke UI. Murni fungsi — tak menyentuh socket
- * daemon maupun Claude CLI, sama seperti AiChatGuardTest.
- */
+/** Pure function: touches neither the daemon socket nor the Claude CLI. */
 class AiChatDaemonErrorTest extends TestCase
 {
-    public function test_error_kredensial_dijelaskan_bukan_diteruskan_mentah(): void
+    public function test_credential_error_is_explained_not_passed_through_raw(): void
     {
-        $pesan = AiChatService::describeDaemonError('Not logged in · Please run /login');
+        $message = AiChatService::describeDaemonError('Not logged in · Please run /login');
 
-        $this->assertStringContainsString('claude login', $pesan);
-        // Sumber kredensial beda per OS: Keychain di macOS, credential store CLI di Windows.
+        $this->assertStringContainsString('claude login', $message);
+        // Credential source differs per OS: Keychain on macOS, the CLI credential store on Windows.
         $this->assertStringContainsString(
             PHP_OS_FAMILY === 'Windows' ? 'credential store' : 'Keychain',
-            $pesan
+            $message
         );
-        $this->assertStringContainsString('Not logged in', $pesan, 'pesan asli CLI tetap dibawa');
+        $this->assertStringContainsString('Not logged in', $message, 'original CLI message is kept');
     }
 
-    public function test_login_expired_ikut_dijelaskan(): void
+    public function test_login_expired_is_explained_too(): void
     {
         $this->assertStringContainsString(
             'claude login',
@@ -32,16 +29,16 @@ class AiChatDaemonErrorTest extends TestCase
         );
     }
 
-    public function test_error_lain_diteruskan_apa_adanya(): void
+    public function test_other_errors_pass_through_unchanged(): void
     {
         $this->assertSame(
-            'aichatd gagal memproses pesan: broken pipe',
-            AiChatService::describeDaemonError('aichatd gagal memproses pesan: broken pipe')
+            'aichatd failed to process the message: broken pipe',
+            AiChatService::describeDaemonError('aichatd failed to process the message: broken pipe')
         );
     }
 
-    public function test_error_kosong_pakai_pesan_default(): void
+    public function test_empty_error_uses_default_message(): void
     {
-        $this->assertSame('aichatd gagal memproses pesan.', AiChatService::describeDaemonError(''));
+        $this->assertSame('aichatd failed to process the message.', AiChatService::describeDaemonError(''));
     }
 }

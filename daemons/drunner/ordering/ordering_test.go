@@ -37,10 +37,10 @@ func TestPrerequisitesAlwaysComeFirst(t *testing.T) {
 		t.Fatalf("Order: %v", err)
 	}
 	if len(hilang) != 0 {
-		t.Fatalf("ada requires hilang yang tak seharusnya: %v", hilang)
+		t.Fatalf("unexpected missing requires: %v", hilang)
 	}
 	if position(urut, "zebra") > position(urut, "alfa") || position(urut, "alfa") > position(urut, "beta") {
-		t.Fatalf("urutan salah: %v", urut)
+		t.Fatalf("wrong order: %v", urut)
 	}
 }
 
@@ -56,7 +56,7 @@ func TestOrderStableAcrossCalls(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		lagi, _, _ := Order(daftar)
 		if strings.Join(lagi, ",") != strings.Join(pertama, ",") {
-			t.Fatalf("urutan berubah antar-pemanggilan: %v vs %v", pertama, lagi)
+			t.Fatalf("order changed between calls: %v vs %v", pertama, lagi)
 		}
 	}
 }
@@ -70,14 +70,14 @@ func TestCycleRejectedAndItsPathNamed(t *testing.T) {
 		unitWith("c", "a"),
 	})
 	if err == nil {
-		t.Fatal("lingkaran tidak terdeteksi")
+		t.Fatal("cycle not detected")
 	}
 	if !strings.Contains(err.Error(), "->") {
-		t.Fatalf("jalur lingkaran tak disebut: %v", err)
+		t.Fatalf("cycle path not mentioned: %v", err)
 	}
 	for _, s := range []string{"a", "b", "c"} {
 		if !strings.Contains(err.Error(), s) {
-			t.Fatalf("anggota lingkaran %q tak disebut: %v", s, err)
+			t.Fatalf("cycle member %q not mentioned: %v", s, err)
 		}
 	}
 }
@@ -88,13 +88,13 @@ func TestDependencyOnUnknownUnitReportedNotFatal(t *testing.T) {
 	// order that is not guaranteed reads as though it were.
 	urut, hilang, err := Order([]unit.Unit{unitWith("a", "hantu"), unitWith("b")})
 	if err != nil {
-		t.Fatalf("Order failed padahal cuma dependensi hilang: %v", err)
+		t.Fatalf("Order failed although only a dependency is missing: %v", err)
 	}
 	if len(urut) != 2 {
-		t.Fatalf("unit tak semuanya dijadwalkan: %v", urut)
+		t.Fatalf("not every unit was ordered: %v", urut)
 	}
 	if got := hilang["a"]; len(got) != 1 || got[0] != "hantu" {
-		t.Fatalf("dependensi hilang tak dilaporkan: %v", hilang)
+		t.Fatalf("missing dependency not reported: %v", hilang)
 	}
 }
 

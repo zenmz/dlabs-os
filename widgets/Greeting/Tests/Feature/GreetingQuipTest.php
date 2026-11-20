@@ -20,9 +20,9 @@ class GreetingQuipTest extends TestCase
         $this->app->instance(AiOneShotService::class, $mock);
     }
 
-    public function test_quip_get_bebas_efek_samping_dan_mengembalikan_null_saat_cache_kosong(): void
+    public function test_quip_get_has_no_side_effects_and_returns_null_on_empty_cache(): void
     {
-        // GET murni read-only: tak memanggil AI dan tak menulis database (ADR-125).
+        // GET is read-only: no AI call, no DB write
         $mock = Mockery::mock(AiOneShotService::class);
         $mock->shouldNotReceive('prompt');
         $this->app->instance(AiOneShotService::class, $mock);
@@ -34,7 +34,7 @@ class GreetingQuipTest extends TestCase
         $this->assertNull(Setting::where('key', 'greeting_daily_quip')->value('value'));
     }
 
-    public function test_quip_di_generate_via_post_lalu_di_cache_per_tanggal(): void
+    public function test_quip_is_generated_via_post_then_cached_per_date(): void
     {
         $this->fakeAi('Kopi soko Jowo, semangat soko Om!');
 
@@ -47,24 +47,24 @@ class GreetingQuipTest extends TestCase
         $this->assertSame('Kopi soko Jowo, semangat soko Om!', $cached['text']);
     }
 
-    public function test_quip_pakai_cache_hari_ini_tanpa_generate_ulang(): void
+    public function test_quip_uses_todays_cache_without_regenerating(): void
     {
         Setting::updateOrCreate(
             ['key' => 'greeting_daily_quip'],
-            ['value' => ['date' => Carbon::now()->toDateString(), 'text' => 'Pantun kemarin masih segar']]
+            ['value' => ['date' => Carbon::now()->toDateString(), 'text' => 'Yesterday rhyme still fresh']]
         );
 
-        // prompt() TAK boleh dipanggil kalau cache hari ini sudah ada.
+        // prompt() must not run when today's cache exists
         $mock = Mockery::mock(AiOneShotService::class);
         $mock->shouldNotReceive('prompt');
         $this->app->instance(AiOneShotService::class, $mock);
 
         $this->getJson(route('api.greeting.quip'))
             ->assertOk()
-            ->assertJson(['quip' => 'Pantun kemarin masih segar']);
+            ->assertJson(['quip' => 'Yesterday rhyme still fresh']);
     }
 
-    public function test_refresh_menimpa_cache(): void
+    public function test_refresh_overwrites_cache(): void
     {
         Setting::updateOrCreate(
             ['key' => 'greeting_daily_quip'],
@@ -80,7 +80,7 @@ class GreetingQuipTest extends TestCase
         $this->assertSame('Anyar tenan iki', $cached['text']);
     }
 
-    public function test_ai_mati_balas_null_dan_tidak_nge_cache(): void
+    public function test_ai_down_returns_null_and_does_not_cache(): void
     {
         $this->fakeAi(null);
 

@@ -21,22 +21,22 @@ func TestJumped(t *testing.T) {
 		j    Delay
 		mau  bool
 	}{
-		{"irama normalized", Delay{AntarProbe: 15 * time.Second, LamaProbe: time.Millisecond}, false},
-		{"jitter sedikit di atas interval", Delay{AntarProbe: 18 * time.Second, LamaProbe: time.Millisecond}, false},
-		{"tepat di batas belum lompat", Delay{AntarProbe: 35 * time.Second, LamaProbe: time.Millisecond}, false},
-		{"tidur semalam", Delay{AntarProbe: 32652 * time.Second, LamaProbe: 3 * time.Second}, true},
-		{"beku di tengah probe", Delay{AntarProbe: 15 * time.Second, LamaProbe: 9 * time.Hour}, true},
-		{"jam dinding mundur", Delay{AntarProbe: -5 * time.Minute, LamaProbe: time.Millisecond}, true},
-		{"probe pertama tak punya pembanding", Delay{AntarProbe: 0, LamaProbe: time.Millisecond}, false},
+		{"normal cadence", Delay{AntarProbe: 15 * time.Second, LamaProbe: time.Millisecond}, false},
+		{"slight jitter above the interval", Delay{AntarProbe: 18 * time.Second, LamaProbe: time.Millisecond}, false},
+		{"exactly at the limit is not yet a jump", Delay{AntarProbe: 35 * time.Second, LamaProbe: time.Millisecond}, false},
+		{"slept overnight", Delay{AntarProbe: 32652 * time.Second, LamaProbe: 3 * time.Second}, true},
+		{"frozen in the middle of a probe", Delay{AntarProbe: 15 * time.Second, LamaProbe: 9 * time.Hour}, true},
+		{"wall clock went back", Delay{AntarProbe: -5 * time.Minute, LamaProbe: time.Millisecond}, true},
+		{"first probe has nothing to compare with", Delay{AntarProbe: 0, LamaProbe: time.Millisecond}, false},
 	}
 	for _, k := range kasus {
 		t.Run(k.nama, func(t *testing.T) {
 			got, sebab := Jumped(k.j, interval, tenggat)
 			if got != k.mau {
-				t.Fatalf("Jumped(%+v) = %v, mau %v", k.j, got, k.mau)
+				t.Fatalf("Jumped(%+v) = %v, want %v", k.j, got, k.mau)
 			}
 			if got && sebab == "" {
-				t.Fatal("lompatan tanpa alasan — angkanya tak akan pernah sampai ke log")
+				t.Fatal("jump without reason — the figures would never reach the log")
 			}
 		})
 	}
@@ -48,11 +48,11 @@ func TestJumped(t *testing.T) {
 func TestJumpedToleranceFloor(t *testing.T) {
 	j := Delay{AntarProbe: 3 * time.Second, LamaProbe: time.Millisecond}
 	if lompat, _ := Jumped(j, time.Second, time.Second); lompat {
-		t.Fatal("jarak 3s pada interval 1s dianggap lompatan — lantai toleransi 2s tak berlaku")
+		t.Fatal("a 3s gap at a 1s interval counted as a jump — the 2s tolerance floor was not applied")
 	}
 	j.AntarProbe = 5 * time.Second
 	if lompat, _ := Jumped(j, time.Second, time.Second); !lompat {
-		t.Fatal("jarak 5s pada interval 1s (batas 4s) seharusnya lompatan")
+		t.Fatal("a 5s gap at a 1s interval (limit 4s) should be a jump")
 	}
 }
 
@@ -64,10 +64,10 @@ func TestScorerAccumulatesToThreshold(t *testing.T) {
 	for i, mau := range []Action{AksiBelumCukup, AksiBelumCukup, AksiTindak} {
 		aksi, n, _ := p.Value(true, normalized())
 		if aksi != mau {
-			t.Fatalf("kegagalan ke-%d: aksi %v, mau %v", i+1, aksi, mau)
+			t.Fatalf("failure #%d: action %v, want %v", i+1, aksi, mau)
 		}
 		if n != i+1 {
-			t.Fatalf("kegagalan ke-%d: rentetan %d, mau %d", i+1, n, i+1)
+			t.Fatalf("failure #%d: streak %d, want %d", i+1, n, i+1)
 		}
 	}
 }
@@ -81,11 +81,11 @@ func TestScorerSuccessResetsStreak(t *testing.T) {
 	p.Value(true, normalized())
 	p.Value(true, normalized())
 	if aksi, _, _ := p.Value(false, normalized()); aksi != AksiSehat {
-		t.Fatalf("probe berhasil mestinya AksiSehat, dapat %v", aksi)
+		t.Fatalf("a successful probe should be AksiSehat, got %v", aksi)
 	}
 	for i := 0; i < 2; i++ {
 		if aksi, _, _ := p.Value(true, normalized()); aksi == AksiTindak {
-			t.Fatalf("bertindak pada kegagalan ke-%d sesudah rentetan dinolkan — penghitungnya kumulatif, bukan berturut-turut", i+1)
+			t.Fatalf("acted on failure #%d after the streak was reset — the counter is cumulative, not consecutive", i+1)
 		}
 	}
 }
@@ -97,14 +97,14 @@ func TestScorerJumpResetsStreak(t *testing.T) {
 	p.Value(true, normalized())
 	aksi, _, sebab := p.Value(true, lompat)
 	if aksi != AksiAbaikan {
-		t.Fatalf("kegagalan sesudah lompatan: aksi %v, mau AksiAbaikan", aksi)
+		t.Fatalf("failure after a jump: action %v, want AksiAbaikan", aksi)
 	}
 	if sebab == "" {
-		t.Fatal("pengampunan tanpa alasan — tak ada yang bisa memeriksanya di log")
+		t.Fatal("forgiveness without reason — nothing to check it against in the log")
 	}
 	for i := 0; i < 2; i++ {
 		if aksi, _, _ := p.Value(true, normalized()); aksi == AksiTindak {
-			t.Fatalf("bertindak pada kegagalan ke-%d sesudah lompatan menolkan rentetan", i+1)
+			t.Fatalf("acted on failure #%d after a jump reset the streak", i+1)
 		}
 	}
 }
@@ -114,7 +114,7 @@ func TestScorerJumpResetsStreak(t *testing.T) {
 func TestScorerSuccessDuringJumpStillCounts(t *testing.T) {
 	p := &Scorer{Interval: interval, Tenggat: tenggat, Ambang: 3}
 	if aksi, _, _ := p.Value(false, Delay{AntarProbe: 9 * time.Hour}); aksi != AksiSehat {
-		t.Fatalf("probe berhasil di seberang lompatan: aksi %v, mau AksiSehat", aksi)
+		t.Fatalf("successful probe across a jump: action %v, want AksiSehat", aksi)
 	}
 }
 
@@ -123,6 +123,6 @@ func TestScorerSuccessDuringJumpStillCounts(t *testing.T) {
 func TestScorerZeroThresholdMeansOne(t *testing.T) {
 	p := &Scorer{Interval: interval, Tenggat: tenggat}
 	if aksi, _, _ := p.Value(true, normalized()); aksi != AksiTindak {
-		t.Fatalf("ambang 0: aksi %v, mau AksiTindak (berlaku seperti 1)", aksi)
+		t.Fatalf("threshold 0: action %v, want AksiTindak (behaves like 1)", aksi)
 	}
 }

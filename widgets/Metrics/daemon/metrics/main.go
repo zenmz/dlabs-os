@@ -25,12 +25,10 @@ func main() {
 	dbPath := flag.String("db", "storage/metrics.sqlite", "sqlite path for persistence")
 	persistEvery := flag.Duration("persist-interval", 15*time.Second, "DB write cadence")
 	retention := flag.Duration("retention", 168*time.Hour, "data retention window")
-	allowOrigin := flag.String("allow-origin", "http://server.test:5758,http://localhost:5758,http://127.0.0.1:5758", "comma-separated CORS origins yang diizinkan (workspace)")
+	allowOrigin := flag.String("allow-origin", "http://server.test:5758,http://localhost:5758,http://127.0.0.1:5758", "comma-separated allowed CORS origins (workspace)")
 	flag.Parse()
 
-	// Allowlist origin: metricsd bind 127.0.0.1 tapi diakses cross-origin oleh
-	// browser dari halaman workspace. Sebelumnya "*" — artinya situs web APA PUN
-	// yang dibuka user bisa fetch CPU/RAM/disk host. Batasi ke origin workspace.
+	// metricsd binds 127.0.0.1 but browsers reach it cross-origin; "*" would let any site read host metrics
 	for _, o := range strings.Split(*allowOrigin, ",") {
 		if o = strings.TrimSpace(o); o != "" {
 			allowedOrigins[o] = true
@@ -65,15 +63,13 @@ func main() {
 		fmt.Fprintln(w, "ok")
 	}))
 
-	// Fail-loud kalau port sudah dipakai (listen eksplisit sebelum Serve).
+	// listen explicitly before Serve so a taken port fails loudly
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatalf("metricsd: cannot listen on %s: %v", *addr, err)
 	}
 
-	// ReadHeaderTimeout membatasi waktu baca header request (mitigasi slowloris).
-	// WriteTimeout SENGAJA tidak di-set (0) — /stream adalah SSE long-lived; timeout
-	// tulis akan memutus stream metrik.
+	// WriteTimeout stays 0: /stream is long-lived SSE and a write timeout would cut it
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 
 	go func() {
@@ -92,12 +88,10 @@ func main() {
 	log.Println("metricsd: stopped")
 }
 
-// allowedOrigins diisi dari flag -allow-origin saat startup (origin workspace).
+// allowedOrigins is filled from -allow-origin at startup.
 var allowedOrigins = map[string]bool{}
 
-// withCORS me-reflect Origin request hanya bila ada di allowlist workspace.
-// Origin lain (situs web sembarang) tidak mendapat header CORS → browser blokir
-// pembacaan response, jadi metrik host tak bocor ke halaman pihak ketiga.
+// withCORS reflects Origin only when allowlisted, so other sites cannot read the response.
 func withCORS(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); origin != "" && allowedOrigins[origin] {
@@ -113,8 +107,7 @@ func withCORS(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// HostInfo adalah metadata statis (bukan sample per-detik) — model CPU dan
-// jumlah core, dibaca sekali dan di-cache untuk umur proses daemon.
+// HostInfo is static host metadata, read once and cached for the daemon's lifetime.
 type HostInfo struct {
 	Model string `json:"model"`
 	Cores int    `json:"cores"`
@@ -148,13 +141,13 @@ func handleHistory(c *Collector, store *Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 
-		// Tanpa range → ring buffer in-memory (live, resolusi penuh).
+		// no range: live in-memory ring buffer
 		if q.Get("range") == "" {
 			writeJSON(w, c.History())
 			return
 		}
 
-		// Dengan range → query dari SQLite + downsample per step.
+		// range: SQLite query downsampled per step
 		rng, err := time.ParseDuration(q.Get("range"))
 		if err != nil {
 			http.Error(w, `{"error":"bad range"}`, http.StatusBadRequest)
@@ -189,7 +182,7 @@ func handleStream(c *Collector) http.HandlerFunc {
 		ch := c.Subscribe()
 		defer c.Unsubscribe(ch)
 
-		// Kirim snapshot terkini segera supaya klien tidak menunggu tick pertama.
+		// send the latest snapshot right away so the client does not wait for the first tick
 		if s, ok := c.Latest(); ok {
 			writeSSE(w, s)
 			fl.Flush()

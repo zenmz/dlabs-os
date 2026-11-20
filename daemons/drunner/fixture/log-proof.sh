@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
-# Pembuktian: log unit berotasi, batas simpannya ditegakkan, dan aliran barisnya
-# TIDAK berhenti sesudah rotasi.
+# Proof: the unit log rotates, its retention limit is enforced, and its line stream does
+# NOT stop after rotation.
 #
-# Yang gampang lolos di sini adalah yang terakhir. Rotasi copy-truncate membuat
-# berkasnya menyusut mendadak, dan pembaca yang menyimpan posisi baca akan
-# selamanya menunggu di posisi yang lebih besar dari ukuran berkas — log berhenti
-# mengalir tanpa satu galat pun, dan panel yang menampilkannya terlihat seperti
-# unit yang berhenti bekerja.
+# The last one is the easy one to miss. copy-truncate rotation makes the file shrink
+# suddenly, and a reader that keeps its read position waits forever at a position larger
+# than the file size — the log stops flowing without a single error, and the panel
+# showing it looks like a unit that stopped working.
 #
-# BATAS YANG DINYATAKAN: copy-truncate punya balapan yang tak bisa dihilangkan —
-# baris yang ditulis anak antara penyalinan dan pemotongan hilang. Itu harga
-# dari fd berkas yang diwarisi, dan fd berkas dipilih karena pipe tak selamat
-# dari adopsi. Skrip ini karena itu TIDAK menuntut "nol baris hilang"; yang
-# dituntut adalah isi lama tersimpan, berkas utama tak tumbuh tanpa batas, dan
-# aliran barisnya pulih.
+# STATED LIMIT: copy-truncate has a race that cannot be removed — lines the child writes
+# between the copy and the truncation are lost. That is the price of the inherited file
+# fd, and a file fd was chosen because pipes do not survive adoption. This script
+# therefore does NOT demand "zero lines lost"; what it demands is that old content is
+# kept, the main file does not grow without bound, and the line stream recovers.
 
 . "$(cd "$(dirname "$0")" && pwd)/env.sh"
 pastikan_bin
@@ -33,46 +31,46 @@ unit_json "$R" cerewet '{
 }'
 "$BIN" ambil-alih --root "$R" --runtime-dir "$RT" --addr "127.0.0.1:$PORT" cerewet > /dev/null 2>&1
 nyalakan_runner "$R" "$RT" || exit 1
-tunggu_status cerewet jalan 10 || { echo "   GAGAL cerewet tak jalan"; GAGAL=$((GAGAL+1)); }
+tunggu_status cerewet running 10 || { echo "   FAIL  cerewet not running"; GAGAL=$((GAGAL+1)); }
 
-echo "== baris sampai ke berkas dan ke API"
+echo "== lines reach the file and the API"
 sleep 3
 BARIS_API=$(api GET "/units/cerewet/logs?tail=5" | python3 -c "
 import json,sys
 print(len(json.load(sys.stdin)['baris']))")
-lebih_dari "baris terbaca lewat API" "$BARIS_API" 0
-memuat "isinya memang dari unit" "$(api GET "/units/cerewet/logs?tail=5")" "cerewet"
+lebih_dari "lines readable through the API" "$BARIS_API" 0
+memuat "the content really comes from the unit" "$(api GET "/units/cerewet/logs?tail=5")" "cerewet"
 
 echo
-echo "== rotasi terjadi dan batas simpan ditegakkan"
-# Pemeriksa ukuran berjalan tiap 5 detik; empat putaran sudah cukup untuk
-# melewati ambang 4KB berkali-kali.
+echo "== rotation happens and the retention limit is enforced"
+# The size checker runs every 5 seconds; four rounds are enough to cross the 4KB
+# threshold many times.
 sleep 22
 
 if [ -f "$LOGDIR/cerewet.log.1" ]; then
-  echo "   ok    berkas rotasi .1 ada"
+  echo "   ok    rotation file .1 exists"
 else
-  echo "   GAGAL .1 tak pernah dibuat — rotasinya tak pernah jalan, dan pemeriksaan di bawah tak menguji apa pun"
+  echo "   FAIL  .1 was never created — rotation never ran, and the checks below test nothing"
   GAGAL=$((GAGAL + 1))
   ringkas_hasil
 fi
 
 if [ -f "$LOGDIR/cerewet.log.3" ]; then
-  echo "   GAGAL .3 ada padahal keep=2 — batas simpan tak ditegakkan, disk akan penuh diam-diam"
+  echo "   FAIL  .3 exists although keep=2 — the retention limit is not enforced, the disk would fill silently"
   GAGAL=$((GAGAL + 1))
 else
-  echo "   ok    .3 tidak ada (keep=2 ditegakkan)"
+  echo "   ok    .3 does not exist (keep=2 enforced)"
 fi
 
 UKURAN=$(wc -c < "$LOGDIR/cerewet.log" | tr -d ' ')
-# Berkas utama boleh melewati ambang sedikit di antara dua pemeriksaan; yang
-# tak boleh adalah tumbuh tanpa batas. 20x ambang sudah jauh di luar itu.
-kurang_dari "ukuran berkas utama (byte)" "$UKURAN" 81920
+# The main file may exceed the threshold slightly between two checks; what it must not
+# do is grow without bound. 20x the threshold is far beyond that.
+kurang_dari "main file size (bytes)" "$UKURAN" 81920
 
 echo
-echo "== aliran baris PULIH sesudah rotasi"
-# Inilah yang paling mudah lolos: pembaca yang tak menangani pemotongan berhenti
-# memancarkan baris selamanya, tanpa galat.
+echo "== the line stream RECOVERS after rotation"
+# This is the one that slips through most easily: a reader that does not handle
+# truncation stops emitting lines forever, without an error.
 TERAKHIR_1=$(api GET "/units/cerewet/logs?tail=1" | python3 -c "
 import json,sys
 b=json.load(sys.stdin)['baris']
@@ -84,20 +82,20 @@ b=json.load(sys.stdin)['baris']
 print(b[-1]['teks'] if b else '')")
 
 if [ -z "$TERAKHIR_2" ]; then
-  echo "   GAGAL tak ada baris sama sekali sesudah rotasi"
+  echo "   FAIL  no lines at all after rotation"
   GAGAL=$((GAGAL + 1))
 elif [ "$TERAKHIR_1" = "$TERAKHIR_2" ]; then
-  echo "   GAGAL baris berhenti mengalir sesudah rotasi (masih '$TERAKHIR_2')"
+  echo "   FAIL  lines stopped flowing after rotation (still '$TERAKHIR_2')"
   GAGAL=$((GAGAL + 1))
 else
-  echo "   ok    baris terus mengalir sesudah rotasi"
+  echo "   ok    lines keep flowing after rotation"
 fi
 
 echo
-echo "== SSE menyiarkan baris yang sama"
+echo "== SSE broadcasts the same lines"
 TOK=$(cat "$RT/token")
 SSE=$(curl -fsS --max-time 4 -H "X-Drunner-Token: $TOK" "http://127.0.0.1:$PORT/stream" 2>/dev/null | head -c 4000)
-memuat "peristiwa keadaan dikirim lebih dulu" "$SSE" "event: keadaan"
-memuat "baris log ikut disiarkan"             "$SSE" "event: log"
+memuat "the state event is sent first" "$SSE" "event: keadaan"
+memuat "log lines are broadcast too"   "$SSE" "event: log"
 
 ringkas_hasil

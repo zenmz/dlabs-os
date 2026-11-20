@@ -9,9 +9,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('ai_chat_messages', function (Blueprint $table) {
-            // Log episodic tiap giliran chat (user + balasan asisten). Dibaca tool `recall`
-            // dlabsos (daemons/ai-chat/mcp_tools.py) langsung dari SQLite untuk cari obrolan
-            // lama lintas sesi. Bukan sumber kebenaran transcript CLI — ini indeks untuk recall.
+            // Episodic log of each turn, read by the `recall` tool to search past chats across sessions.
             $table->id();
             $table->string('session_id');
             $table->string('role'); // 'user' | 'assistant'

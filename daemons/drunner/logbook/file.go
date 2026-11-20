@@ -43,7 +43,7 @@ func OpenLogFile(path string) (*LogFile, error) {
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		return nil, fmt.Errorf("buka log %s: %w", path, err)
+		return nil, fmt.Errorf("open log %s: %w", path, err)
 	}
 	return &LogFile{path: path, f: f}, nil
 }

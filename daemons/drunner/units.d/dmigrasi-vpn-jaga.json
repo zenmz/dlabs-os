@@ -1,8 +1,8 @@
 {
     "slug": "dmigrasi-vpn-jaga",
-    "name": "DMigrasi — penjaga sesi VPN mesin jauh",
+    "name": "DMigrasi — remote VPN session keeper",
     "kind": "core",
-    "description": "Menyambungkan ulang sesi VPN mesin jauh yang hilang, dan menjeda pipeline yang bergantung padanya selama sesinya belum kembali. Ia ada karena credential VPN tinggal di panel: mesin jauh tak menyimpan apa pun, jadi sesi yang putus — atau VPS yang baru reboot — TIDAK pulih sendiri. Tanpa unit ini, `dmigrasi:vpn-jaga` adalah perintah yang lengkap, teruji, dan tak pernah dipanggil siapa pun; VPN yang putus semalam menghasilkan ribuan entri DLQ berkelas jaringan yang harus dibersihkan tangan. Dijadikan unit drunner, bukan entri scheduler Laravel: tak ada satu pun yang menjalankan `schedule:run` di instalasi ini, jadi entri di sana akan jadi jaminan tanpa penegak.",
+    "description": "Reconnects dropped remote-machine VPN sessions and pauses dependent pipelines until the session is back. VPN credentials live in the panel, so a dropped session or rebooted VPS does not recover on its own.",
     "daemon": {
         "name": "dmigrasi-vpn-jaga",
         "type": "oneshot",

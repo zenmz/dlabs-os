@@ -212,8 +212,8 @@ func (p *Watcher) running(ctx context.Context, selesai chan struct{}) {
 
 		pid, cmd, diadopsi, err := p.launch()
 		if err != nil {
-			p.log.Record(logbook.Galat, "drunner: failed menjalankan: "+err.Error())
-			p.set(Mati, 0, "failed dijalankan: "+err.Error())
+			p.log.Record(logbook.Galat, "drunner: failed to start: "+err.Error())
+			p.set(Mati, 0, "failed to start: "+err.Error())
 			if !p.mayRetry(ctx) {
 				return
 			}
@@ -238,7 +238,7 @@ func (p *Watcher) running(ctx context.Context, selesai chan struct{}) {
 		p.pid, p.mulaiPada, p.sebab = pid, mulai, ""
 		p.status = Build
 		if diadopsi {
-			p.log.Record(logbook.Keluar, fmt.Sprintf("drunner: proses %d diadopsi (runner menyala ulang, unit tidak)", pid))
+			p.log.Record(logbook.Keluar, fmt.Sprintf("drunner: proses %d adopted (runner restarted, unit did not)", pid))
 		}
 		p.mu.Unlock()
 
@@ -266,12 +266,12 @@ func (p *Watcher) running(ctx context.Context, selesai chan struct{}) {
 		p.mu.Unlock()
 
 		if ctx.Err() != nil {
-			p.set(Mati, 0, "dihentikan")
+			p.set(Mati, 0, "stopped")
 			return
 		}
 
 		if !p.needsRestart(kode, signalFor) {
-			p.set(Mati, 0, fmt.Sprintf("selesai dengan kode %d", kode))
+			p.set(Mati, 0, fmt.Sprintf("exited with code %d", kode))
 			return
 		}
 		if !p.mayRetry(ctx) {
@@ -354,7 +354,7 @@ func (p *Watcher) wait(ctx context.Context, pid int, cmd *exec.Cmd) (kode int, s
 		dipaksa := StopProcess(pid, p.u.SinyalStop, p.u.TenggatStop)
 		if dipaksa {
 			p.log.Record(logbook.Galat, fmt.Sprintf(
-				"drunner: %s tak berhenti dalam %s sesudah %v — dinaikkan ke SIGKILL",
+				"drunner: %s did not stop within %s after %v — escalated to SIGKILL",
 				p.u.Slug, p.u.TenggatStop, p.u.SinyalStop))
 		}
 		<-selesai
@@ -401,7 +401,7 @@ func (p *Watcher) mayRetry(ctx context.Context) bool {
 
 	n, err := p.store.RestartsSince(u.Slug, time.Now().Add(-u.CrashLoop.Jendela))
 	if err == nil && n >= u.CrashLoop.Restart {
-		pesan := fmt.Sprintf("%d kali dijalankan dalam %s — berhenti dicoba (crashloop). Perbaiki lalu: drunnerd start %s",
+		pesan := fmt.Sprintf("started %d times within %s — giving up (crashloop). Fix it, then: drunnerd start %s",
 			n, u.CrashLoop.Jendela, u.Slug)
 		p.log.Record(logbook.Galat, "drunner: "+pesan)
 		p.set(CrashLoop, 0, pesan)
@@ -413,7 +413,7 @@ func (p *Watcher) mayRetry(ctx context.Context) bool {
 	case <-time.After(jeda):
 		return ctx.Err() == nil
 	case <-ctx.Done():
-		p.set(Mati, 0, "dihentikan")
+		p.set(Mati, 0, "stopped")
 		return false
 	}
 }
@@ -479,7 +479,7 @@ func (p *Watcher) watchHealth(ctx context.Context, pid int, mulai time.Time) {
 			// failure ever actually happened.
 			if pulihDari > 0 {
 				p.log.Record(logbook.Galat, fmt.Sprintf(
-					"drunner: health %s pulih sesudah %d kegagalan berturut", slug, pulihDari))
+					"drunner: health %s recovered after %d consecutive failures", slug, pulihDari))
 			}
 			p.promoteToRunning("ok")
 
@@ -493,16 +493,16 @@ func (p *Watcher) watchHealth(ctx context.Context, pid int, mulai time.Time) {
 			// drown its unit log.
 			if n == 1 {
 				p.log.Record(logbook.Galat, fmt.Sprintf(
-					"drunner: health %s failed (%v) — 1/%d, unit dibiarkan running",
+					"drunner: health %s failed (%v) — 1/%d, unit left running",
 					slug, err, ambang))
 			}
 
 		case health.AksiAbaikan:
 			p.log.Record(logbook.Galat, fmt.Sprintf(
-				"drunner: health %s DILEWATI: %s — proses atau mesin tampak baru saja beku; "+
-					"rentetan dinolkan dan tenggang %s dipasang ulang", slug, alasan, s.Tenggang))
+				"drunner: health %s SKIPPED: %s — the process or machine appears to have just frozen; "+
+					"streak reset and grace %s re-applied", slug, alasan, s.Tenggang))
 			p.mu.Lock()
-			p.sehatKata = "dilewati: " + alasan
+			p.sehatKata = "skipped: " + alasan
 			p.sehatGagal = 0
 			p.mu.Unlock()
 
@@ -536,12 +536,12 @@ func (p *Watcher) watchHealth(ctx context.Context, pid int, mulai time.Time) {
 			// at a glance: a genuinely stuck daemon shows a gap matching its schedule, a
 			// frozen machine does not.
 			p.log.Record(logbook.Galat, fmt.Sprintf(
-				"drunner: health %s failed %dx berturut (%v) padahal proses %d masih hidup — "+
-					"dihentikan untuk dijalankan ulang; jarak antar-probe %s",
+				"drunner: health %s failed %dx in a row (%v) while process %d is still alive — "+
+					"stopped to be restarted; probe spacing %s",
 				slug, n, err, pid, j.AntarProbe.Round(time.Millisecond)))
 			p.mu.Lock()
 			p.paksaRestart = true
-			p.sebab = fmt.Sprintf("health failed %dx berturut: %v", n, err)
+			p.sebab = fmt.Sprintf("health failed %dx in a row: %v", n, err)
 			p.sehatGagal = n
 			p.mu.Unlock()
 			StopProcess(pid, p.u.SinyalStop, p.u.TenggatStop)

@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
-# Pembuktian: runner yang mati mendadak tidak menjatuhkan unit di bawahnya, dan
-# runner penggantinya MENGADOPSI proses yang masih hidup — bukan menduplikasi,
-# bukan pula membunuhnya.
+# Proof: a runner that dies abruptly does not take its units down, and the replacement
+# runner ADOPTS the still-living processes — neither duplicating nor killing them.
 #
-# Ini tumpuan seluruh rencana "satu launchd". Begitu tujuh daemon bergantung
-# pada satu runner, `kill -9` pada runner itu punya tiga akhir yang mungkin:
-# (a) semua ikut mati — lebih buruk daripada keadaan sekarang; (b) semua
-# terduplikasi — metricsd kedua berebut port 3030 dan yang kalah crash-loop;
-# (c) diadopsi. Hanya (c) yang boleh, dan bedanya tak terlihat dari membaca
-# kode: ketiganya sama-sama "runner menyala lagi dan statusnya jalan".
+# This carries the whole "one launchd" plan. Once seven daemons depend on one runner,
+# `kill -9` on that runner has three possible endings: (a) everything dies with it —
+# worse than today; (b) everything is duplicated — a second metricsd fights for port
+# 3030 and the loser crash-loops; (c) adoption. Only (c) is acceptable, and the
+# difference is invisible from reading the code: all three look like "runner is back
+# and status is running".
 #
-# BATAS YANG DINYATAKAN: skrip ini membuktikan adopsi lewat PID yang sama, umur
-# proses yang tak ter-reset, dan jumlah proses yang tetap satu. Ia TIDAK
-# membuktikan bahwa unit itu tak kehilangan koneksi klien selama runner mati —
-# runner memang tak berada di jalur data unit mana pun.
+# STATED LIMIT: this script proves adoption through the same PID, a process age that did
+# not reset, and a process count that stays one. It does NOT prove that the unit kept
+# its client connections while the runner was down — the runner is on no unit's data path.
 
 . "$(cd "$(dirname "$0")" && pwd)/env.sh"
 pastikan_bin
@@ -33,63 +31,62 @@ siapkan_root "$R"
 siapkan_rt "$RT"
 unit_json "$R" tidur '{"program":["{SOURCE}/tidur"],"stop_timeout":"5s"}'
 
-echo "== putaran pertama: unit dijalankan runner"
+echo "== first round: unit started by the runner"
 nyalakan_runner "$R" "$RT" || exit 1
 "$BIN" ambil-alih --root "$R" --runtime-dir "$RT" --addr "127.0.0.1:$PORT" tidur > /dev/null 2>&1
-tunggu_status tidur jalan 10 || { echo "   GAGAL tidur tak pernah jalan"; GAGAL=$((GAGAL+1)); }
+tunggu_status tidur running 10 || { echo "   FAIL  tidur never ran"; GAGAL=$((GAGAL+1)); }
 
 PID_AWAL=$(pid_unit tidur)
-lebih_dari "pid awal" "$PID_AWAL" 0
-cek "jumlah proses tidur" "$(jumlah_tidur)" "1"
+lebih_dari "initial pid" "$PID_AWAL" 0
+cek "tidur process count" "$(jumlah_tidur)" "1"
 
 echo
-echo "== runner di-SIGKILL: unit TIDAK boleh ikut mati"
+echo "== runner SIGKILLed: the unit must NOT die with it"
 RPID=$RUNNER_PID
 kill -9 "$RPID" 2>/dev/null
 wait "$RPID" 2>/dev/null
 RUNNER_PID=""
 sleep 1
 if kill -0 "$PID_AWAL" 2>/dev/null; then
-  echo "   ok    unit selamat dari matinya runner (pid $PID_AWAL)"
+  echo "   ok    unit survived the runner's death (pid $PID_AWAL)"
 else
-  echo "   GAGAL unit ikut mati bersama runner — inilah yang tak boleh terjadi"
+  echo "   FAIL  unit died with the runner — this is what must never happen"
   GAGAL=$((GAGAL + 1))
 fi
 
 echo
-echo "== instans kedua yang buru-buru DITOLAK, tidak menumpuk proses"
-# Runner yang di-SIGKILL tak sempat melepas kunci. Yang menggantikannya harus
-# KELUAR, bukan menunggu dan bukan pula memaksa: dua runner yang sama-sama
-# merasa berhak akan men-spawn salinan kedua tiap unit.
+echo "== a hurried second instance is REFUSED, not piled on"
+# The SIGKILLed runner never released its lock. Its replacement must EXIT, neither
+# waiting nor forcing: two runners that both feel entitled would spawn a second copy of
+# every unit.
 "$BIN" serve --root "$R" --runtime-dir "$RT" --addr "127.0.0.1:$PORT" \
     --log-dir "$R/storage/logs/drunner" > "$DIR/tolak.log" 2>&1
 KODE=$?
-cek "exit code instans kedua" "$KODE" "3"
-memuat "sebab penolakan disebut" "$(cat "$DIR/tolak.log")" "drunnerd lain sedang berjalan"
-cek "jumlah proses tidur tetap" "$(jumlah_tidur)" "1"
+cek "second instance exit code" "$KODE" "3"
+memuat "refusal reason is stated" "$(cat "$DIR/tolak.log")" "another drunnerd is running"
+cek "tidur process count unchanged" "$(jumlah_tidur)" "1"
 
 echo
-echo "== sesudah kunci basi: adopsi, bukan duplikasi"
-# Menunggu, bukan menghapus kunci. Menghapusnya di uji berarti menguji jalur
-# yang tak pernah dijalani produksi — di sana tak ada yang menghapus apa pun.
+echo "== after the stale lock: adoption, not duplication"
+# Wait, don't delete the lock. Deleting it in the test would exercise a path production
+# never takes — nothing there deletes anything.
 sleep 16
 nyalakan_runner "$R" "$RT" || exit 1
-tunggu_status tidur jalan 10 || { echo "   GAGAL tidur tak jalan sesudah runner kembali"; GAGAL=$((GAGAL+1)); }
+tunggu_status tidur running 10 || { echo "   FAIL  tidur not running after the runner came back"; GAGAL=$((GAGAL+1)); }
 
 PID_SESUDAH=$(pid_unit tidur)
-cek "pid SAMA (diadopsi, bukan di-spawn ulang)" "$PID_SESUDAH" "$PID_AWAL"
-cek "jumlah proses tidur tetap satu"            "$(jumlah_tidur)" "1"
-memuat "adopsi dicatat di log unit" "$(cat "$R/storage/logs/drunner/tidur.log")" "diadopsi"
+cek "SAME pid (adopted, not re-spawned)" "$PID_SESUDAH" "$PID_AWAL"
+cek "tidur process count still one"      "$(jumlah_tidur)" "1"
+memuat "adoption recorded in the unit log" "$(cat "$R/storage/logs/drunner/tidur.log")" "adopted"
 
 echo
-echo "== KONTROL: catatan yang tak lolos verifikasi TIDAK diadopsi & TIDAK dibunuh"
-# Tanpa bagian ini, "adopsi berhasil" juga akan hijau pada implementasi yang
-# mengadopsi PID apa pun yang kebetulan masih hidup — dan implementasi seperti
-# itu akan mengadopsi (lalu membunuh) proses milik orang lain begitu nomor PID
-# didaur ulang sistem.
-# Runner di-SIGKILL lagi, BUKAN dihentikan rapi: penghentian rapi ikut
-# menghentikan unitnya dan menghapus catatan prosesnya, sehingga tak ada yang
-# tersisa untuk disabotase — dan kontrolnya lalu "lulus" tanpa menguji apa pun.
+echo "== CONTROL: a record that fails verification is NOT adopted & NOT killed"
+# Without this part, "adoption succeeded" is also green on an implementation that adopts
+# any PID that happens to be alive — and such an implementation would adopt (then kill)
+# someone else's process once the OS recycles the PID number.
+# The runner is SIGKILLed again, NOT stopped cleanly: a clean stop also stops the unit
+# and deletes its process record, leaving nothing to sabotage — and the control would
+# "pass" without testing anything.
 RPID=$RUNNER_PID
 kill -9 "$RPID" 2>/dev/null
 wait "$RPID" 2>/dev/null
@@ -98,36 +95,36 @@ sleep 1
 
 SEBELUM=$(sqlite3 "$RT/runner.sqlite" "SELECT mulai_pada FROM proses WHERE slug='tidur';" 2>/dev/null)
 if [ -z "$SEBELUM" ]; then
-  echo "   GAGAL tak ada catatan proses untuk disabotase — kontrol ini tak menguji apa pun"
-  echo "         (sqlite3 ada? catatan terhapus? periksa dulu sebelum percaya hasil di atas)"
+  echo "   FAIL  no process record to sabotage — this control tests nothing"
+  echo "         (is sqlite3 installed? record deleted? check before trusting the results above)"
   GAGAL=$((GAGAL + 1))
   ringkas_hasil
 fi
 
 sqlite3 "$RT/runner.sqlite" \
   "UPDATE proses SET mulai_pada = 'Thu Jan  1 00:00:00 1970' WHERE slug = 'tidur';" 2>/dev/null
-cek "waktu start dipalsukan" \
+cek "start time forged" \
   "$(sqlite3 "$RT/runner.sqlite" "SELECT mulai_pada FROM proses WHERE slug='tidur';" 2>/dev/null)" \
   "Thu Jan  1 00:00:00 1970"
 
 sleep 16
 nyalakan_runner "$R" "$RT" || exit 1
-tunggu_status tidur jalan 10 || { echo "   GAGAL tidur tak jalan"; GAGAL=$((GAGAL+1)); }
+tunggu_status tidur running 10 || { echo "   FAIL  tidur not running"; GAGAL=$((GAGAL+1)); }
 
 PID_KONTROL=$(pid_unit tidur)
 if [ "$PID_KONTROL" = "$PID_AWAL" ]; then
-  echo "   GAGAL pid $PID_KONTROL diadopsi padahal verifikasinya harus gagal"
+  echo "   FAIL  pid $PID_KONTROL adopted although its verification must fail"
   GAGAL=$((GAGAL + 1))
 else
-  echo "   ok    pid berbeda ($PID_KONTROL != $PID_AWAL) — catatan busuk tidak diadopsi"
+  echo "   ok    different pid ($PID_KONTROL != $PID_AWAL) — the rotten record is not adopted"
 fi
 if kill -0 "$PID_AWAL" 2>/dev/null; then
-  echo "   ok    proses lama TIDAK dibunuh (pid $PID_AWAL) — runner tak menembak yang bukan miliknya"
+  echo "   ok    old process NOT killed (pid $PID_AWAL) — the runner does not shoot what is not its own"
 else
-  echo "   GAGAL proses lama dibunuh padahal runner tak bisa membuktikan itu miliknya"
+  echo "   FAIL  old process killed although the runner cannot prove it is its own"
   GAGAL=$((GAGAL + 1))
 fi
-memuat "catatan yang dibuang dilaporkan" "$(cat "$RT/serve.log")" "catatan proses dibuang"
+memuat "discarded record is reported" "$(cat "$RT/serve.log")" "process records discarded"
 
 kill -9 "$PID_AWAL" 2>/dev/null
 

@@ -1,5 +1,4 @@
-"""Pool session in-memory: satu ClaudeSDKClient persisten per claude_session_id, reuse
-lintas beberapa giliran chat alih-alih spawn ulang proses CLI tiap pesan."""
+"""In-memory session pool: one persistent ClaudeSDKClient per claude_session_id, reused across chat turns."""
 from __future__ import annotations
 
 import asyncio
@@ -13,7 +12,7 @@ import config
 
 
 class SessionModeConflict(Exception):
-    """Sesi ini sudah hidup dalam mode lain (isolated vs biasa) di proses ini."""
+    """The session is already live in the other mode (isolated vs regular) in this process."""
 
 
 @dataclass
@@ -21,19 +20,13 @@ class SessionEntry:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     client: Optional["claude_client.ClaudeSDKClient"] = None
     last_used: float = field(default_factory=time.monotonic)
-    # model/effort yang dipakai membangun `client` saat ini — dibandingkan tiap
-    # request baru (lihat get_or_create) supaya ganti model/effort di UI mid-chat
-    # memicu reconnect, bukan diam-diam diabaikan (ClaudeAgentOptions cuma berlaku
-    # saat connect, `client.query()` tak bisa override model per-giliran).
+    # options the current `client` was built with; options only apply at connect, so a change forces a reconnect
     model: str | None = None
     effort: str | None = None
     cwd: str | None = None
     tools: tuple[str, ...] | None = None
     isolated: bool = False
-    # True setelah client PERTAMA berhasil connect di proses ini — dipakai
-    # membedakan "reconnect gara-gara ganti model" (harus resume) dari "sesi
-    # benar-benar baru" (session_id baru), independen dari nilai model/effort
-    # itu sendiri (yang bisa saja None di percobaan pertama).
+    # distinguishes a reconnect (must resume) from a brand-new session (new session_id)
     ever_connected: bool = False
 
 
@@ -61,30 +54,23 @@ class SessionManager:
         async with self._map_lock:
             entry = self._sessions.get(claude_session_id)
             if entry is None:
-                # Cap jumlah sesi: sebelum menambah sesi baru, buang LRU yang tak aktif
-                # supaya proses CLI tak menumpuk tanpa batas.
+                # evict idle LRU sessions first so CLI processes do not pile up
                 to_disconnect = self._make_room_locked()
                 entry = SessionEntry(isolated=isolated)
                 self._sessions[claude_session_id] = entry
 
-        # Disconnect korban LRU di LUAR _map_lock (disconnect async, jangan tahan map lock).
+        # disconnect LRU victims outside _map_lock
         for client in to_disconnect:
             try:
                 await client.disconnect()
             except Exception:
                 pass
 
-        # Lock per-sesi (bukan lock global) — request ke sesi LAIN tidak ikut menunggu
-        # koneksi/eksekusi sesi ini. Request KEDUA ke sesi yang SAMA (double-submit) akan
-        # menunggu di sini sampai request pertama selesai, bukan di-reject.
+        # per-session lock: other sessions do not wait; a double-submit to the same session queues here
         async with entry.lock:
             if entry.isolated != isolated:
                 raise SessionModeConflict(claude_session_id)
-            # Model/effort/cwd/tools beda dari yang dipakai client existing → reconnect (bukan
-            # buat sesi baru): disconnect client lama, sambung ulang dgn resume=claude_session_id
-            # supaya transcript tetap nyambung, tapi opsi baru kepakai. Tanpa ini, ganti
-            # model/effort/cwd di UI selagi chat jalan diam-diam diabaikan (client lama tetap
-            # dipakai apa adanya — ClaudeAgentOptions cuma berlaku saat connect).
+            # changed options: reconnect with resume=claude_session_id so the transcript continues under the new options
             if entry.client is not None and (
                 model != entry.model
                 or effort != entry.effort
@@ -99,16 +85,11 @@ class SessionManager:
                     pass
 
             if entry.client is None:
-                # mcp_servers disusun Laravel (AiChatService::buildMcpServers): server MCP
-                # Laravel sendiri (`dlabs` — recall/desktop/tool plugin) + endpoint eksternal
-                # user. CATATAN lifecycle: mcp_servers/append_prompt hanya dipakai saat client
-                # PERTAMA dibuat — perubahan konfigurasi/plugin baru berlaku di sesi baru atau
-                # setelah invalidate() (lihat POST /v1/invalidate).
+                # mcp_servers/append_prompt only apply when the client is first built; changes take effect in a new session or after invalidate()
                 await self._connect_locked(
                     entry,
                     claude_session_id,
-                    # Reconnect (client lama sudah pernah query di proses ini) HARUS resume,
-                    # bukan session_id baru — walau `started` yang dikirim Laravel kebetulan False.
+                    # a reconnect must resume even if Laravel sent started=False
                     started=started or entry.ever_connected,
                     model=model,
                     effort=effort,
@@ -168,8 +149,7 @@ class SessionManager:
         tools: list[str] | None,
         isolated: bool = False,
     ) -> None:
-        """Sambung ulang client sesi ini dengan mode auth yang berlaku SEKARANG. Pemanggil
-        wajib sudah memegang entry.lock — entry.lock bukan lock reentrant."""
+        """Reconnect the session client under the current auth mode. Caller must hold entry.lock (not reentrant)."""
         stale_client = entry.client
         entry.client = None
         if stale_client is not None:
@@ -191,13 +171,9 @@ class SessionManager:
         )
 
     async def invalidate_all(self) -> int:
-        """Disconnect semua client cached (tanpa membuang mapping sesi). Turn berikutnya tiap
-        sesi otomatis rebuild client (dengan resume=claude_session_id → transcript aman) →
-        reconnect ke MCP server Laravel → daftar tool fresh. Dipakai saat plugin di-install/
-        uninstall supaya tool baru langsung kepakai di sesi yang sudah hidup.
+        """Disconnect all cached clients; each session rebuilds on its next turn (resume keeps the transcript).
 
-        Sesi yang sedang menjalankan turn (entry.lock terkunci) DILEWATI — turn aktif tetap
-        pakai client-nya; invalidasi berlaku di turn berikutnya.
+        Sessions mid-turn (entry.lock held) are skipped; invalidation applies on their next turn.
         """
         to_disconnect: list = []
         async with self._map_lock:
@@ -216,13 +192,9 @@ class SessionManager:
         return len(to_disconnect)
 
     def _make_room_locked(self) -> list:
-        """Evict sesi LRU (last_used terlama) yang TAK aktif sampai ada ruang di bawah cap.
-        HARUS dipanggil selagi memegang self._map_lock. Sinkron (tanpa await) supaya aman
-        di bawah lock; kembalikan daftar client untuk di-disconnect pemanggil di luar lock.
+        """Evict idle LRU sessions until under the cap; returns clients for the caller to disconnect.
 
-        Sesi yang sedang dipakai (entry.lock.locked()) TIDAK dievict — kalau semua sesi aktif,
-        cap bisa terlampaui sementara (pilihan sadar: lebih baik lewat cap daripada memutus
-        turn yang sedang jalan)."""
+        Must be called holding self._map_lock. Active sessions are never evicted, so the cap can be exceeded."""
         clients: list = []
         while len(self._sessions) >= config.MAX_SESSIONS:
             candidates = [
@@ -243,9 +215,7 @@ class SessionManager:
             entry = self._sessions.get(claude_session_id)
             if entry is None:
                 return
-            # Jangan evict sesi yang sedang dipakai — turn aktif memegang entry.lock.
-            # last_used kini diperbarui di AKHIR turn (main.send_message), jadi turn panjang
-            # tak akan dianggap stale; ini jaring pengaman untuk race sisa.
+            # never evict a session mid-turn (it holds entry.lock)
             if entry.lock.locked():
                 return
             self._sessions.pop(claude_session_id, None)
@@ -276,7 +246,7 @@ class SessionManager:
             try:
                 await self._sweep_idle()
             except Exception:
-                pass  # eviction loop tidak boleh mati gara-gara satu error
+                pass  # one error must not kill the eviction loop
 
     def start_eviction_loop(self) -> None:
         if config.IDLE_TTL_SECONDS > 0:

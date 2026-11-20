@@ -6,6 +6,10 @@
     import WidgetCard from './WidgetCard.svelte';
     import { Button } from '@dlabsos/ui';
 
+    export let ctx;
+
+    const t = ctx.t;
+
     const SEGMENTS = 8;
 
     $: ram = $metrics.ram;
@@ -21,7 +25,7 @@
     <div class="mw-top">
         <div class="mw-info">
             <h3 class="mw-title">Memory</h3>
-            <p class="mw-subtitle">{ram ? formatGB(ram.total) + ' GB Physical' : 'Mendeteksi RAM…'}</p>
+            <p class="mw-subtitle">{ram ? formatGB(ram.total) + ' GB Physical' : $t('metrics.detectingRam')}</p>
         </div>
         <span class="mw-icon" aria-hidden="true"><MemoryStick size={20} strokeWidth={1.75} /></span>
     </div>
@@ -49,7 +53,7 @@
         </dl>
 
         <div class="mw-footer">
-            <Button type="button" variant="secondary" size="sm" title="Segera hadir" disabled>Free Up</Button>
+            <Button type="button" variant="secondary" size="sm" title={$t('metrics.comingSoon')} disabled>Free Up</Button>
         </div>
     </div>
 </WidgetCard>
@@ -74,9 +78,7 @@
         line-height: 1.2;
     }
 
-    /* Total RAM fisik sebagai subtitle di bawah judul (mirror pola "Apple M1"
-       di CPUWidget) — sifat statis hardware, bukan angka yang berubah cepat
-       seperti Memory Used/Swap, jadi cocok jadi label spek, bukan baris stat. */
+    /* static hardware spec, so a subtitle rather than a stat row */
     .mw-subtitle {
         margin: 0.15rem 0 0;
         font-size: 0.72rem;
@@ -103,12 +105,7 @@
         transition: background 0.4s ease;
     }
 
-    /* Wadah scroll: stats + footer (tombol Free Up) IKUT scroll bareng, bukan
-       footer fixed di bawah. flex:1 + min-height:0 + overflow-y:auto — ambil
-       sisa ruang WidgetCard (flex column, height:100%) dan scroll internal
-       kalau isinya lebih tinggi dari ruang tersedia (kartu rowSpan kecil).
-       min-height:0 wajib supaya flex item BOLEH lebih pendek dari kontennya
-       (default min-height:auto mencegah scroll). */
+    /* stats + footer scroll together; min-height:0 lets the flex item shrink below its content */
     .mw-scroll {
         flex: 1;
         min-height: 0;
@@ -144,9 +141,7 @@
     .mw-footer {
         display: flex;
         justify-content: flex-end;
-        /* margin-top:auto — di dalam .mw-scroll (flex column), footer terdorong
-           ke bawah selama masih ada ruang; begitu isi melebihi ruang, ia ikut
-           ter-scroll bareng daftar stat (bukan fixed di bawah kartu). */
+        /* pushed to the bottom while there is room, scrolls with the stats otherwise */
         margin-top: auto;
         padding-top: 0.6rem;
     }

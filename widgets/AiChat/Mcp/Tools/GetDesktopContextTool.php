@@ -12,21 +12,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
-/**
- * Keadaan desktop DLabsOS user SEKARANG: plugin terpasang, project, window (plugin/widget)
- * yang sedang terbuka, dan layout grid widget rail/overlay (kartu Metrics, panel ai-chat, dll).
- * Semuanya dibaca live dari server (Setting) — window TIDAK lagi bergantung snapshot yang
- * menumpang pesan chat, jadi tool ini bisa dipanggil kapan saja tanpa perlu aktivitas chat
- * baru-baru ini. Satu-satunya tool "keadaan desktop" — sengaja tak dipecah jadi tool terpisah
- * per jenis surface (window vs widget) supaya asisten tak perlu tahu dua tool berbeda utk satu
- * pertanyaan yang sama secara konsep. Dipanggil on-demand oleh asisten (tak membebani prompt
- * tiap turn).
- */
+/** Live desktop state read server-side, so it works without recent chat activity; one tool for windows and widgets alike. */
 class GetDesktopContextTool extends Tool
 {
     protected string $name = 'get_desktop_context';
 
-    protected string $description = 'Ambil konteks desktop DLabsOS user saat ini: plugin terpasang, project, window (plugin/widget) yang sedang terbuka (posisi/ukuran), layout grid widget rail/overlay (posisi kartu Metrics, panel ai-chat, greeting, dll), dan 3 diagram ASCII tata letak (`diagrams.windows` khusus window/plugin, `diagrams.widgets` khusus widget rail/overlay, `diagrams.full` gabungan window+widget+dock plugin belum dibuka). Panggil saat user menyinggung "desktop", "project", "window", "widget", "plugin", "posisi"/"tata letak", atau saat kamu butuh tahu keadaan workspace-nya untuk menjawab tepat.';
+    protected string $description = 'Get the current DLabsOS desktop context: installed plugins, projects, open windows (plugin/widget) with position/size, the rail/overlay widget grid layout (Metrics cards, ai-chat panel, greeting, etc.), and 3 ASCII layout diagrams (`diagrams.windows` for windows/plugins only, `diagrams.widgets` for rail/overlay widgets only, `diagrams.full` combining windows + widgets + not-yet-opened plugins in the dock). Call when the user mentions "desktop", "project", "window", "widget", "plugin", "position"/"layout", or when you need the workspace state to answer accurately.';
 
     public function handle(Request $request, PluginManager $plugins): Response
     {
@@ -65,11 +56,7 @@ class GetDesktopContextTool extends Tool
         return Response::json(array_filter($context, fn ($v) => $v !== null && $v !== []));
     }
 
-    /**
-     * Window (dibuka plugin ATAU widget) dibaca langsung dari Setting
-     * `window_layout` — sumber kebenaran server-side, tak lagi bergantung
-     * snapshot yang menumpang pesan chat (lihat WindowLayout, windowStore.js).
-     */
+    /** Windows (plugin or widget) come from the server-side `window_layout` Setting. */
     private function buildBrowserContext(): array
     {
         $stored = Setting::where('key', WindowLayout::SETTING_KEY)->value('value') ?? [];
@@ -100,18 +87,7 @@ class GetDesktopContextTool extends Tool
         ], fn ($v) => $v !== null);
     }
 
-    /**
-     * 3 diagram ASCII terpisah, tiap satu jawab pertanyaan spasial yang beda:
-     * - `windows` — cuma window (plugin) yang terbuka, murni piksel, gampang dibaca
-     *   kalau pertanyaannya soal tumpang-tindih window saja.
-     * - `widgets` — cuma widget rail/overlay (grid), lepas dari window supaya bentuk
-     *   asli tata letak grid-nya kelihatan tanpa ketutup window.
-     * - `full` — gabungan window+widget di satu kanvas yang sama (lihat
-     *   DesktopAsciiRenderer::renderFull, widget selalu di layer bawah window),
-     *   ditutup baris dock: plugin terpasang yang BELUM punya window terbuka.
-     *   Dock cuma daftar teks (bukan kotak berposisi) karena tak ada data posisi
-     *   dock/taskbar yang dikembalikan MCP — jangan mengarang koordinatnya.
-     */
+    /** Dock is a text list, not positioned boxes: MCP returns no dock position data, so none is invented. */
     private function buildDiagrams(array $browser, array $widgetsData, array $pluginList): array
     {
         $windows = $browser['windows'] ?? [];
@@ -124,7 +100,7 @@ class GetDesktopContextTool extends Tool
             $openSlugs = collect($windows)->pluck('app')->filter()->unique();
             $dockOnly = collect($pluginList)->pluck('slug')->filter()->diff($openSlugs)->values();
             if ($dockOnly->isNotEmpty()) {
-                $full .= "\n[dock, belum dibuka: {$dockOnly->implode(', ')}]";
+                $full .= "\n[dock, not opened: {$dockOnly->implode(', ')}]";
             }
         }
 

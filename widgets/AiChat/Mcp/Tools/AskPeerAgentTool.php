@@ -8,18 +8,12 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
-/**
- * Jalur AI↔AI (bukan DChat) — tanya asisten AI milik kontak P2P lain, mis. "cek
- * pekerjaan Rifan". Kirim lewat kanal `/agent/*` daemon (topic terpisah dari DChat,
- * tak pernah masuk inbox manusia manapun — lihat `daemons/p2p/src/agentproto/`),
- * BLOCKING sampai jawaban masuk atau timeout (asisten kontak itu menjawab dari
- * konteks lokalnya sendiri, bukan data terpusat kita).
- */
+/** AI↔AI path (not DChat): blocks until the contact's assistant answers or times out. */
 class AskPeerAgentTool extends Tool
 {
     protected string $name = 'ask_peer_agent';
 
-    protected string $description = 'Tanya asisten AI milik SATU kontak P2P lain (nama atau endpoint_id) — dipakai saat user minta cek status/pekerjaan/info dari orang lain, mis. "cek pekerjaan Rifan". BUKAN untuk chat DChat biasa — ini kanal terpisah antar-asisten, jawabannya berdasar konteks lokal asisten tujuan.';
+    protected string $description = 'Ask the AI assistant of ONE other P2P contact (name or endpoint_id) — use when the user asks to check the status of another person/work/info, e.g. "check Rifan\'s work". NOT for regular DChat messages — this is a separate assistant-to-assistant channel, answered from the local context.';
 
     public function __construct(private P2pAgentService $agent) {}
 
@@ -27,10 +21,10 @@ class AskPeerAgentTool extends Tool
     {
         return [
             'contact' => $schema->string()
-                ->description('Nama kontak (cocok sebagian, case-insensitive) atau endpoint_id lengkap.')
+                ->description('Contact name (partial, case-insensitive match) or full endpoint_id.')
                 ->required(),
             'question' => $schema->string()
-                ->description('Pertanyaan yang dikirim ke asisten AI kontak tsb.')
+                ->description('Question sent to that contact AI assistant.')
                 ->required(),
         ];
     }
@@ -40,12 +34,12 @@ class AskPeerAgentTool extends Tool
         $contact = trim((string) $request->get('contact'));
         $question = trim((string) $request->get('question'));
         if ($contact === '' || $question === '') {
-            return Response::text('contact dan question wajib diisi.');
+            return Response::text('contact and question are required.');
         }
 
         $resolved = $this->agent->resolveContact($contact);
         if ($resolved === null) {
-            return Response::text("Tidak ketemu kontak yang cocok dengan '{$contact}'.");
+            return Response::text("No contact found matching '{$contact}'.");
         }
 
         $ask = $this->agent->ask($resolved['endpoint_id'], $question);
@@ -54,7 +48,7 @@ class AskPeerAgentTool extends Tool
         if ($answer === null) {
             $name = $resolved['name'] ?? $resolved['endpoint_id'];
 
-            return Response::text("Asisten {$name} tidak merespons (timeout/offline).");
+            return Response::text("{$name}'s assistant did not respond (timeout/offline).");
         }
 
         return Response::text($answer);

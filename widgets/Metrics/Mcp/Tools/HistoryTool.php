@@ -9,24 +9,19 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 use Throwable;
 
-/**
- * READ. Histori metrics dari daemon metricsd (`GET http://127.0.0.1:3030/history`). Tanpa
- * `range` → ring buffer in-memory (live, resolusi penuh, ~120 sample terakhir). Dengan
- * `range` → query SQLite (downsample per `step`), cocok untuk rentang lebih panjang.
- */
 class HistoryTool extends Tool
 {
     private const DAEMON_URL = 'http://127.0.0.1:3030/history';
 
     protected string $name = 'metrics.history';
 
-    protected string $description = 'Histori metrics sistem (CPU/RAM/disk) dari daemon metricsd. Tanpa argumen: ~120 sample terakhir (live, resolusi penuh). Dengan range (mis. "1h", "24h") + step opsional (mis. "5m"): query dari penyimpanan jangka panjang, di-downsample. Pakai saat user tanya tren pemakaian, bukan cuma angka sekarang (pakai metrics.snapshot untuk itu).';
+    protected string $description = 'System metrics history (CPU/RAM/disk) from the metricsd daemon. No arguments: the last ~120 samples (live, full resolution). With range (e.g. "1h", "24h") and optional step (e.g. "5m"): queried from long-term storage and downsampled. Use when the user asks about usage trends, not just the current value (use metrics.snapshot for that).';
 
     public function schema(JsonSchema $schema): array
     {
         return [
-            'range' => $schema->string()->description('Durasi Go, mis. "1h", "24h", "7d". Kosongkan untuk ring buffer live.'),
-            'step' => $schema->string()->description('Interval downsample, mis. "1m", "5m". Default 1 menit, cuma dipakai kalau range diisi.'),
+            'range' => $schema->string()->description('Go duration, e.g. "1h", "24h", "7d". Leave empty for the live ring buffer.'),
+            'step' => $schema->string()->description('Downsample interval, e.g. "1m", "5m". Defaults to 1 minute, only used when range is set.'),
         ];
     }
 
@@ -43,11 +38,11 @@ class HistoryTool extends Tool
         try {
             $response = Http::timeout(5)->get(self::DAEMON_URL, $query);
         } catch (Throwable $e) {
-            return Response::error('Daemon metricsd tidak bisa dihubungi: '.$e->getMessage());
+            return Response::error('Cannot reach the metricsd daemon: '.$e->getMessage());
         }
 
         if (! $response->successful()) {
-            return Response::error("Daemon metricsd balas status {$response->status()}: ".$response->body());
+            return Response::error("The metricsd daemon replied with status {$response->status()}: ".$response->body());
         }
 
         return Response::json($response->json());

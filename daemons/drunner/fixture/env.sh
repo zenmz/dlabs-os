@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Perkakas bersama skrip pembuktian drunner.
+# Shared helpers for the drunner proof scripts.
 #
-# Seluruh pembuktian berjalan di AKAR PALSU di bawah $TMP — bukan di repo ini.
-# Sebabnya bukan kerapian: repo ini punya tujuh daemon yang benar-benar hidup, dan
-# sebuah skrip uji yang men-discover manifest asli lalu menjalankannya akan
-# menyalakan salinan kedua metricsd yang berebut port 3030 dengan yang asli. Akar
-# palsu membuat itu mustahil, bukan sekadar tidak terjadi.
+# Every proof runs in a FAKE ROOT under $TMP, never in this repo: this repo has seven
+# genuinely live daemons, and a test script that discovers the real manifests and runs
+# them would start a second metricsd fighting the real one over port 3030. A fake root
+# makes that impossible rather than merely unlikely.
 
 set -uo pipefail
 
@@ -18,33 +17,33 @@ GAGAL=0
 
 cek() {
   if [ "$2" = "$3" ]; then echo "   ok    $1 = $2"
-  else echo "   GAGAL $1 = $2 (seharusnya $3)"; GAGAL=$((GAGAL + 1)); fi
+  else echo "   FAIL  $1 = $2 (expected $3)"; GAGAL=$((GAGAL + 1)); fi
 }
 lebih_dari() {
   if [ "${2:-0}" -gt "$3" ]; then echo "   ok    $1 = $2 (> $3)"
-  else echo "   GAGAL $1 = ${2:-0} (seharusnya > $3)"; GAGAL=$((GAGAL + 1)); fi
+  else echo "   FAIL  $1 = ${2:-0} (expected > $3)"; GAGAL=$((GAGAL + 1)); fi
 }
 kurang_dari() {
   if [ "${2:-0}" -lt "$3" ]; then echo "   ok    $1 = $2 (< $3)"
-  else echo "   GAGAL $1 = ${2:-0} (seharusnya < $3)"; GAGAL=$((GAGAL + 1)); fi
+  else echo "   FAIL  $1 = ${2:-0} (expected < $3)"; GAGAL=$((GAGAL + 1)); fi
 }
 memuat() {
-  # -F dan -- keduanya perlu: pola seperti "->" akan dibaca grep sebagai opsi,
-  # dan skrip yang gagal seperti itu MELAPOR MERAH atas kode yang benar.
+  # both -F and -- are needed: a pattern like "->" is read by grep as an option, and a
+  # script that fails that way REPORTS RED on correct code.
   if printf '%s' "$2" | grep -qF -- "$3"; then echo "   ok    $1"
-  else echo "   GAGAL $1 — tak memuat '$3': $(printf '%s' "$2" | head -c 300)"; GAGAL=$((GAGAL + 1)); fi
+  else echo "   FAIL  $1 — does not contain '$3': $(printf '%s' "$2" | head -c 300)"; GAGAL=$((GAGAL + 1)); fi
 }
 
 pastikan_bin() {
   if [ ! -x "$BIN" ]; then
-    echo "GAGAL: binary tak ada di $BIN"
+    echo "FAIL: binary not found at $BIN"
     echo "  cd $ROOT_ASLI/daemons/drunner && go build -o $BIN ."
     exit 1
   fi
 }
 
-# siapkan_root <dir> — membangun akar repo palsu berisi penanda yang dicari
-# AkarRepo, lalu direktori unit fixture.
+# siapkan_root <dir> — builds a fake repo root holding the markers AkarRepo looks for,
+# then the fixture unit directory.
 siapkan_root() {
   local R="$1"
   rm -rf "$R"
@@ -61,20 +60,20 @@ siapkan_root() {
   cp "$F/unit/buntu.py" "$R/daemons/buntu/buntu.py"
 }
 
-# siapkan_rt <dir> — runtime dir yang BENAR-BENAR kosong.
+# siapkan_rt <dir> — a runtime dir that is TRULY empty.
 #
-# Wajib dipanggil tiap skrip. Penghitung crash-loop sengaja dibaca dari riwayat
-# yang PERSISTEN — penghitung di memori mengulang dari nol tiap runner restart,
-# sehingga unit yang rusak permanen tak pernah dinyatakan crashloop selama
-# runner-nya juga ikut gelisah. Konsekuensinya untuk pengujian: runtime dir yang
-# diwarisi putaran sebelumnya membuat ambang tercapai pada percobaan pertama,
-# dan skripnya lalu mengukur sisa kemarin, bukan kode hari ini.
+# Every script must call it. The crash-loop counter is deliberately read from the
+# PERSISTENT history — an in-memory counter restarts from zero on every runner restart,
+# so a permanently broken unit would never be declared crashloop while its runner is
+# restless too. Consequence for testing: a runtime dir inherited from an earlier run makes
+# the threshold hit on the first attempt, and the script then measures yesterday's
+# leftovers instead of today's code.
 siapkan_rt() {
   rm -rf "$1"
   mkdir -p "$1"
 }
 
-# unit_json <root> <slug> <isi-json-blok-daemon>
+# unit_json <root> <slug> <daemon-block-json>
 unit_json() {
   local R="$1" slug="$2" blok="$3"
   cat > "$R/daemons/drunner/units.d/$slug.json" <<JSON
@@ -82,7 +81,7 @@ unit_json() {
 JSON
 }
 
-# nyalakan_runner <root> <runtime> [flag tambahan...]
+# nyalakan_runner <root> <runtime> [extra flags...]
 nyalakan_runner() {
   local R="$1" RT="$2"; shift 2
   "$BIN" serve --root "$R" --runtime-dir "$RT" --addr "127.0.0.1:$PORT" \
@@ -92,7 +91,7 @@ nyalakan_runner() {
     if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then return 0; fi
     sleep 0.2
   done
-  echo "GAGAL: runner tak menyala. Log:"; cat "$RT/serve.log"
+  echo "FAIL: runner did not start. Log:"; cat "$RT/serve.log"
   return 1
 }
 
@@ -111,9 +110,9 @@ api() {
 
 # status_unit <slug>
 #
-# Diam saat unitnya belum ada: tunggu_status memanggilnya berulang-ulang atas
-# unit yang memang baru akan muncul, dan galat curl yang tercetak di sana
-# terbaca persis seperti kegagalan skripnya.
+# Silent while the unit does not exist yet: tunggu_status calls it repeatedly on a unit
+# that is about to appear, and a curl error printed there reads exactly like a failure
+# of the script itself.
 status_unit() {
   api GET "/units/$1" 2>/dev/null | python3 -c "import json,sys;print(json.load(sys.stdin)['status'])" 2>/dev/null
 }
@@ -126,7 +125,7 @@ restart_unit() {
   api GET "/units/$1" | python3 -c "import json,sys;print(json.load(sys.stdin).get('restart') or 0)" 2>/dev/null
 }
 
-# tunggu_status <slug> <status> <detik>
+# tunggu_status <slug> <status> <seconds>
 tunggu_status() {
   local batas=$(( $3 * 5 ))
   for _ in $(seq 1 $batas); do
@@ -139,7 +138,7 @@ tunggu_status() {
 ringkas_hasil() {
   echo
   echo "==================================================================="
-  if [ "$GAGAL" -eq 0 ]; then echo "HASIL: hijau"; exit 0; fi
-  echo "HASIL: $GAGAL pemeriksaan GAGAL"
+  if [ "$GAGAL" -eq 0 ]; then echo "RESULT: green"; exit 0; fi
+  echo "RESULT: $GAGAL check(s) FAILED"
   exit 1
 }

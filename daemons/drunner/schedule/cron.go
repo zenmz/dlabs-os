@@ -32,7 +32,7 @@ type Cron struct {
 func ParseCron(s string) (Cron, error) {
 	f := strings.Fields(strings.TrimSpace(s))
 	if len(f) != 5 {
-		return Cron{}, fmt.Errorf("butuh 5 field (menit jam tanggal bulan hari-pekan), dapat %d: %q", len(f), s)
+		return Cron{}, fmt.Errorf("needs 5 fields (minute hour day month weekday), got %d: %q", len(f), s)
 	}
 
 	c := Cron{asli: strings.Join(f, " "), tglAll: f[2] == "*", pknAll: f[4] == "*"}
@@ -65,14 +65,14 @@ func ParseCron(s string) (Cron, error) {
 // or "a-b/k".
 func parseField(teks string, min, max int, set func(int)) error {
 	if teks == "" {
-		return fmt.Errorf("kosong")
+		return fmt.Errorf("empty")
 	}
 	for _, bagian := range strings.Split(teks, ",") {
 		langkah := 1
 		if i := strings.Index(bagian, "/"); i >= 0 {
 			n, err := strconv.Atoi(bagian[i+1:])
 			if err != nil || n < 1 {
-				return fmt.Errorf("langkah %q pada %q harus bilangan rounded >= 1", bagian[i+1:], bagian)
+				return fmt.Errorf("step %q in %q must be an integer >= 1", bagian[i+1:], bagian)
 			}
 			langkah = n
 			bagian = bagian[:i]
@@ -86,22 +86,22 @@ func parseField(teks string, min, max int, set func(int)) error {
 			a, err1 := strconv.Atoi(p[0])
 			b, err2 := strconv.Atoi(p[1])
 			if err1 != nil || err2 != nil {
-				return fmt.Errorf("jangkauan %q bukan angka (nama seperti JAN/MON tidak diterima)", bagian)
+				return fmt.Errorf("range %q is not a number (names like JAN/MON are not accepted)", bagian)
 			}
 			if a > b {
-				return fmt.Errorf("jangkauan %q terbalik", bagian)
+				return fmt.Errorf("range %q is reversed", bagian)
 			}
 			awal, akhir = a, b
 		default:
 			n, err := strconv.Atoi(bagian)
 			if err != nil {
-				return fmt.Errorf("%q bukan angka (nama seperti JAN/MON tidak diterima)", bagian)
+				return fmt.Errorf("%q is not a number (names like JAN/MON are not accepted)", bagian)
 			}
 			awal, akhir = n, n
 		}
 
 		if awal < min || akhir > max {
-			return fmt.Errorf("%q di luar jangkauan %d-%d", bagian, min, max)
+			return fmt.Errorf("%q outside range %d-%d", bagian, min, max)
 		}
 		for n := awal; n <= akhir; n += langkah {
 			set(n)

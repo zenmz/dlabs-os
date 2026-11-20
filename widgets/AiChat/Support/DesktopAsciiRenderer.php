@@ -2,11 +2,7 @@
 
 namespace App\Widgets\AiChat\Support;
 
-/**
- * Render daftar window (posisi/ukuran pixel) jadi diagram kotak ASCII skala-turun,
- * supaya asisten AI bisa "melihat" tata letak sekilas tanpa mental-math dari koordinat.
- * Dipanggil GetDesktopContextTool, bukan bagian kontrak publik lain.
- */
+/** Renders windows as a scaled-down ASCII box diagram so the assistant can see the layout. */
 class DesktopAsciiRenderer
 {
     public static function render(array $windows, ?array $viewport = null, int $gridWidth = 60, int $gridHeight = 20): string
@@ -15,14 +11,11 @@ class DesktopAsciiRenderer
     }
 
     /**
-     * Sama seperti render(), tapi menyertakan widget rail/overlay (grid col/row) di
-     * kanvas yang sama — dikonversi ke ruang piksel yang sama dgn window (grid →
-     * fraksi viewport) supaya bisa dibandingkan langsung. Widget SELALU digambar di
-     * bawah window (layer desktop, zIndex sentinel di bawah window manapun) karena
-     * window adalah app aktif yang menutupi permukaan desktop di baliknya.
+     * Like render(), but also draws grid widgets, converted to the window pixel space and always
+     * layered below windows.
      *
      * @param  array  $widgets  map/list entry {title?, col, row, colSpan, rowSpan}
-     * @param  array|null  $gridDims  {cols, rows} dimensi grid widget (WidgetLayout::GRID_*)
+     * @param  array|null  $gridDims  {cols, rows} widget grid dimensions (WidgetLayout::GRID_*)
      */
     public static function renderFull(array $windows, array $widgets = [], ?array $gridDims = null, ?array $viewport = null, int $gridWidth = 60, int $gridHeight = 20): string
     {
@@ -55,8 +48,7 @@ class DesktopAsciiRenderer
 
         $canvas = array_fill(0, $gridHeight, array_fill(0, $gridWidth, ' '));
 
-        // Urutan gambar = urutan stack asli (z rendah dulu) supaya window/widget z lebih
-        // tinggi menimpa cell overlap-nya, meniru window opaque yang menutupi.
+        // Low z first so higher windows overwrite overlapping cells.
         usort($all, fn ($a, $b) => ($a['zIndex'] ?? 0) <=> ($b['zIndex'] ?? 0));
 
         foreach ($all as $item) {
@@ -74,15 +66,12 @@ class DesktopAsciiRenderer
             return [(float) $width, (float) $height];
         }
 
-        // Tak ada window terbuka (jadi tak ada viewport tersimpan) tapi ada widget mau
-        // digambar — pakai dimensi grid widget itu sendiri sbg "viewport" virtual supaya
-        // posisi widget tak terdistorsi (skala 1:1, bukan dibagi 0/1).
+        // No windows but widgets to draw: use the widget grid itself as a virtual 1:1 viewport.
         if ($windows === [] && $gridDims) {
             return [(float) max(1, $gridDims['cols'] ?? 24), (float) max(1, $gridDims['rows'] ?? 14)];
         }
 
-        // Viewport tak dikirim (mis. data lama) — fallback ke bounding box window itu
-        // sendiri supaya diagram tetap proporsional relatif satu sama lain.
+        // No viewport sent: fall back to the windows' bounding box.
         $maxX = 0;
         $maxY = 0;
         foreach ($windows as $window) {
@@ -104,19 +93,11 @@ class DesktopAsciiRenderer
         $left = self::clamp((int) round($x * $scaleX), 0, $gridWidth - 1);
         $top = self::clamp((int) round($y * $scaleY), 0, $gridHeight - 1);
 
-        // Kanan/bawah dihitung dari posisi UJUNG absolut (x+width, y+height), bukan
-        // left+round(width) — supaya dua rect yang bersebelahan persis (mis. widget grid
-        // yang row-nya nempel, row cell A berakhir persis di row cell B mulai) tak pernah
-        // dibulatkan ke baris/kolom yang sama secara independen dan saling menimpa border,
-        // seolah numpuk padahal cuma nempel.
+        // Right/bottom come from the absolute end edge so adjacent rects are never rounded onto the same cell.
         $right = self::clamp((int) round(($x + ($window['width'] ?? 0)) * $scaleX) - 1, 0, $gridWidth - 1);
         $bottom = self::clamp((int) round(($y + ($window['height'] ?? 0)) * $scaleY) - 1, 0, $gridHeight - 1);
 
-        // Kalau window/widget menempel persis di kolom/baris TERAKHIR kanvas, $left/$top
-        // sudah di-clamp ke gridWidth-1/gridHeight-1 duluan — geser left/top mundur (bukan
-        // paksa right/bottom ke depan) supaya kotak tak pernah keluar indeks array kanvas
-        // yang valid (dulu clamp($candidate, $left+1, $gridWidth-1) bisa dipanggil dgn
-        // min > max saat $left == $gridWidth-1, hasilnya $right melebihi $gridWidth-1).
+        // $left/$top were clamped first; shift them back instead of pushing right/bottom out of the canvas.
         if ($right <= $left) {
             $left = max(0, $right - 1);
             $right = min($gridWidth - 1, $left + 1);

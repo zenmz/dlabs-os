@@ -99,7 +99,7 @@ func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 	if errUrut != nil {
 		// A requires cycle does NOT stop the runner: units not involved still have to be
 		// served. It is reported, and the ones involved are not started.
-		log.Printf("PERINGATAN: %v", errUrut)
+		log.Printf("WARNING: %v", errUrut)
 	}
 
 	r.mu.Lock()
@@ -117,7 +117,7 @@ func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 		if !ada {
 			l, err := r.unitLog(u)
 			if err != nil {
-				log.Printf("PERINGATAN: log %s: %v", u.Slug, err)
+				log.Printf("WARNING: log %s: %v", u.Slug, err)
 				continue
 			}
 			l.Watch(u.Log.UkuranMaks, u.Log.Simpan)
@@ -165,7 +165,7 @@ func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 		if _, masih := baru[slug]; masih {
 			continue
 		}
-		log.Printf("unit %s hilang dari manifest — dihentikan (artefak tak disentuh)", slug)
+		log.Printf("unit %s gone from manifests — stopped (artifact untouched)", slug)
 		r.penjadwal.Release(slug)
 		p.Stop()
 		r.closeLog(slug)
@@ -214,7 +214,7 @@ func (r *Runner) LoadFrom(ctx context.Context, temuan discovery.Result) {
 // jeda <= 0 disables the scanner entirely.
 func (r *Runner) Scan(ctx context.Context, jeda time.Duration) {
 	if jeda <= 0 {
-		log.Printf("pemindai manifest dimatikan — perubahan hanya berlaku lewat reload")
+		log.Printf("manifest scanner disabled — changes only apply through reload")
 		return
 	}
 
@@ -233,7 +233,7 @@ func (r *Runner) Scan(ctx context.Context, jeda time.Duration) {
 		case <-t.C:
 			temuan, err := discovery.Discover(r.akar)
 			if err != nil {
-				log.Printf("PERINGATAN: pemindai manifest: %v", err)
+				log.Printf("WARNING: manifest scanner: %v", err)
 				continue
 			}
 			cap := discovery.Stamp(temuan)
@@ -248,10 +248,10 @@ func (r *Runner) Scan(ctx context.Context, jeda time.Duration) {
 				// Logged, not swallowed. From outside, this hold-back has the same shape
 				// as "the scanner is not working", and without this line there is no way
 				// to tell the two apart — including for a script trying to prove it.
-				log.Printf("perubahan manifest ditahan — menunggu pembacaan kedua")
+				log.Printf("manifest change held — waiting for a second read")
 				continue
 			}
-			log.Printf("manifest berubah — memuat ulang")
+			log.Printf("manifest changed — reloading")
 			r.LoadFrom(ctx, temuan)
 		}
 	}
@@ -319,7 +319,7 @@ func slugOrder(m map[string]bool) []string {
 func (r *Runner) RemainingAdoptions() (diadopsi []string, dilupakan []string) {
 	catatan, err := r.store.AllProcesses()
 	if err != nil {
-		log.Printf("PERINGATAN: baca catatan proses: %v", err)
+		log.Printf("WARNING: read process records: %v", err)
 		return nil, nil
 	}
 
@@ -337,7 +337,7 @@ func (r *Runner) RemainingAdoptions() (diadopsi []string, dilupakan []string) {
 		// the process, as always, is left alone.
 		if ada && p.Unit().Kind == unit.TipeOneshot {
 			_ = r.store.ForgetProcess(c.Slug)
-			dilupakan = append(dilupakan, c.Slug+" (run scheduled, tak diadopsi)")
+			dilupakan = append(dilupakan, c.Slug+" (scheduled run, not adopted)")
 			continue
 		}
 		if !ada || !IsOurs(c.PID, c.MulaiPada, c.ArgvSidik) {
@@ -364,7 +364,7 @@ func (r *Runner) StartAll(ctx context.Context) {
 
 	pesanan, _, err := ordering.Order(temuan.Valid())
 	if err != nil {
-		log.Printf("PERINGATAN: %v — unit dijalankan menurut abjad", err)
+		log.Printf("WARNING: %v — units started in alphabetical order", err)
 		for slug := range pengawas {
 			pesanan = append(pesanan, slug)
 		}
@@ -425,10 +425,10 @@ func (r *Runner) startOne(ctx context.Context, p *Watcher) {
 			}
 			return
 		} else if hasil.Dijalankan {
-			log.Printf("%s: build dijalankan", u.Slug)
+			log.Printf("%s: build ran", u.Slug)
 		}
 		r.penjadwal.Register(p, *u.Schedule)
-		log.Printf("menjadwalkan %s (%s)", u.Slug, u.Schedule)
+		log.Printf("scheduling %s (%s)", u.Slug, u.Schedule)
 		return
 	}
 
@@ -439,14 +439,14 @@ func (r *Runner) startOne(ctx context.Context, p *Watcher) {
 		}
 		return
 	} else if hasil.Dijalankan {
-		log.Printf("%s: build dijalankan", u.Slug)
+		log.Printf("%s: build ran", u.Slug)
 	}
 
 	// Recorded before the spawn, and for EVERY unit. Previously the only trace on the
 	// runner's stdout was the "build ran" line, which never appears for a unit with no build
 	// steps — so the units people question most often (units.d dropins) were precisely the
 	// ones leaving the least trace.
-	log.Printf("menjalankan %s", u.Slug)
+	log.Printf("starting %s", u.Slug)
 	p.Begin()
 }
 
@@ -475,10 +475,10 @@ func (r *Runner) mayRun(slug string) (bool, string) {
 func MayRun(st *state.Store, slug string) (bool, string) {
 	kelola, tercatat, _ := st.ManagedRecorded(slug)
 	if tercatat && !kelola {
-		return false, "dilepas dari runner (`drunnerd ambil-alih " + slug + "` untuk mengambilnya lagi)"
+		return false, "released from the runner (`drunnerd ambil-alih " + slug + "` to take it back)"
 	}
 	if !tercatat && PlistExists(slug) {
-		return false, "masih dipegang launchd (`drunnerd ambil-alih " + slug + "` untuk memindahkannya)"
+		return false, "still held by launchd (`drunnerd ambil-alih " + slug + "` to move it)"
 	}
 	return true, ""
 }
@@ -575,7 +575,7 @@ func (r *Runner) UnitLogs(slug string) (*logbook.UnitLog, bool) {
 func (r *Runner) Start(ctx context.Context, slug string) error {
 	p, ada := r.Watcher(slug)
 	if !ada {
-		return fmt.Errorf("unit %q tak dikenal", slug)
+		return fmt.Errorf("unknown unit %q", slug)
 	}
 	if err := r.store.SetDisabled(slug, false); err != nil {
 		return err
@@ -587,7 +587,7 @@ func (r *Runner) Start(ctx context.Context, slug string) error {
 func (r *Runner) Stop(slug string) error {
 	p, ada := r.Watcher(slug)
 	if !ada {
-		return fmt.Errorf("unit %q tak dikenal", slug)
+		return fmt.Errorf("unknown unit %q", slug)
 	}
 	if err := r.store.SetDisabled(slug, true); err != nil {
 		return err
@@ -607,10 +607,10 @@ func (r *Runner) Stop(slug string) error {
 // expensive surprise.
 func (r *Runner) Spawn(slug string) error {
 	if _, ada := r.Watcher(slug); !ada {
-		return fmt.Errorf("unit %q tak dikenal", slug)
+		return fmt.Errorf("unknown unit %q", slug)
 	}
 	if mati, _ := r.store.Disabled(slug); mati {
-		return fmt.Errorf("unit %q sedang dimatikan — `drunnerd start %s` dulu", slug, slug)
+		return fmt.Errorf("unit %q is disabled — run `drunnerd start %s` first", slug, slug)
 	}
 	return r.penjadwal.Now(slug)
 }
@@ -647,7 +647,7 @@ func (r *Runner) History(slug string, batas int) ([]RunSummary, error) {
 func (r *Runner) Restart(ctx context.Context, slug string) error {
 	p, ada := r.Watcher(slug)
 	if !ada {
-		return fmt.Errorf("unit %q tak dikenal", slug)
+		return fmt.Errorf("unknown unit %q", slug)
 	}
 	p.Stop()
 	if err := r.store.SetDisabled(slug, false); err != nil {

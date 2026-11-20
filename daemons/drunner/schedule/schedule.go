@@ -58,7 +58,7 @@ func Parse(m map[string]any) (Schedule, error) {
 	}
 	if len(asing) > 0 {
 		sort.Strings(asing)
-		return j, fmt.Errorf("schedule memuat kunci yang tak dikenal: %s (yang dikenal: cron, every, overlap, timeout)",
+		return j, fmt.Errorf("schedule has unknown key: %s (known: cron, every, overlap, timeout)",
 			strings.Join(asing, ", "))
 	}
 
@@ -66,13 +66,13 @@ func Parse(m map[string]any) (Schedule, error) {
 	_, adaSetiap := m["every"]
 	switch {
 	case adaCron && adaSetiap:
-		return j, fmt.Errorf("schedule.cron dan schedule.every ditulis bersamaan — salah satunya pasti tak dipakai")
+		return j, fmt.Errorf("schedule.cron and schedule.every both set — one of them would be unused")
 	case !adaCron && !adaSetiap:
-		return j, fmt.Errorf("schedule tanpa cron maupun every — tak ada yang menentukan kapan ia running")
+		return j, fmt.Errorf("schedule with neither cron nor every — nothing decides when it runs")
 	case adaCron:
 		s, _ := m["cron"].(string)
 		if strings.TrimSpace(s) == "" {
-			return j, fmt.Errorf("schedule.cron harus string ekspresi cron 5 field")
+			return j, fmt.Errorf("schedule.cron must be a 5-field cron expression string")
 		}
 		c, err := ParseCron(s)
 		if err != nil {
@@ -83,20 +83,20 @@ func Parse(m map[string]any) (Schedule, error) {
 		// raises not one error — and whoever wrote it is entitled to believe the schedule
 		// applies.
 		if c.Next(testEpoch).IsZero() {
-			return j, fmt.Errorf("schedule.cron %q tak pernah menyala — tak ada tanggal yang memenuhinya", c.String())
+			return j, fmt.Errorf("schedule.cron %q never fires — no date satisfies it", c.String())
 		}
 		j.Cron = &c
 	default:
 		s, _ := m["every"].(string)
 		d, err := time.ParseDuration(strings.TrimSpace(s))
 		if err != nil {
-			return j, fmt.Errorf("schedule.every %q bukan durasi yang sah (mis. \"60s\", \"5m\")", s)
+			return j, fmt.Errorf("schedule.every %q is not a valid duration (e.g. \"60s\", \"5m\")", s)
 		}
 		// The lower bound is the scheduler's tick interval. Below that it cannot be
 		// honoured, and a schedule that cannot be honoured is better rejected than run
 		// approximately and believed.
 		if d < time.Second {
-			return j, fmt.Errorf("schedule.every %s lebih rapat dari satu detik — penjadwal ticking tiap detik", d)
+			return j, fmt.Errorf("schedule.every %s is tighter than one second — the scheduler ticks once per second", d)
 		}
 		j.Setiap = d
 	}
@@ -107,7 +107,7 @@ func Parse(m map[string]any) (Schedule, error) {
 		case OverlapSkip, OverlapAntre, OverlapParalel:
 			j.Overlap = Overlap(s)
 		default:
-			return j, fmt.Errorf("schedule.overlap %q tak dikenal (skip|queue|parallel)", s)
+			return j, fmt.Errorf("schedule.overlap %q unknown (skip|queue|parallel)", s)
 		}
 	}
 
@@ -115,10 +115,10 @@ func Parse(m map[string]any) (Schedule, error) {
 		s, _ := v.(string)
 		d, err := time.ParseDuration(strings.TrimSpace(s))
 		if err != nil {
-			return j, fmt.Errorf("schedule.timeout %q bukan durasi yang sah", s)
+			return j, fmt.Errorf("schedule.timeout %q is not a valid duration", s)
 		}
 		if d <= 0 {
-			return j, fmt.Errorf("schedule.timeout harus lebih dari nol")
+			return j, fmt.Errorf("schedule.timeout must be greater than zero")
 		}
 		j.Tenggat = d
 	}
@@ -164,7 +164,7 @@ func (j Schedule) String() string {
 	case j.Cron != nil:
 		kapan = "cron " + j.Cron.String()
 	case j.Setiap > 0:
-		kapan = "tiap " + j.Setiap.String()
+		kapan = "every " + j.Setiap.String()
 	default:
 		kapan = "?"
 	}

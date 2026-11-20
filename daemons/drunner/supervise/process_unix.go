@@ -31,7 +31,7 @@ func ProcessInfo(pid int) (mulai, perintah string, err error) {
 		return "", "", err
 	}
 	if mulai == "" {
-		return "", "", errors.New("proses tak ada")
+		return "", "", errors.New("process does not exist")
 	}
 	return mulai, perintah, nil
 }
@@ -53,7 +53,7 @@ func Alive(pid int) bool {
 // has not died yet".
 func Spawn(argv []string, cwd string, env map[string]string, out, errF *os.File) (*exec.Cmd, error) {
 	if len(argv) == 0 {
-		return nil, errors.New("argv kosong")
+		return nil, errors.New("empty argv")
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = cwd

@@ -43,7 +43,7 @@ const FileLimitApplies = true
 func RaiseFileLimit() (lama, baru uint64, err error) {
 	var r syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &r); err != nil {
-		return 0, 0, fmt.Errorf("baca RLIMIT_NOFILE: %w", err)
+		return 0, 0, fmt.Errorf("read RLIMIT_NOFILE: %w", err)
 	}
 	lama = r.Cur
 
@@ -59,13 +59,13 @@ func RaiseFileLimit() (lama, baru uint64, err error) {
 
 	r.Cur = target
 	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &r); err != nil {
-		return lama, lama, fmt.Errorf("naikkan RLIMIT_NOFILE ke %d: %w", target, err)
+		return lama, lama, fmt.Errorf("raise RLIMIT_NOFILE to %d: %w", target, err)
 	}
 
 	// Read BACK, not assumed from the value just written: the kernel may grant less than
 	// asked, and the number reported has to be the number in force.
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &r); err != nil {
-		return lama, lama, fmt.Errorf("baca ulang RLIMIT_NOFILE: %w", err)
+		return lama, lama, fmt.Errorf("re-read RLIMIT_NOFILE: %w", err)
 	}
 	return lama, r.Cur, nil
 }

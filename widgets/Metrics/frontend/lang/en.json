@@ -1,0 +1,17 @@
+{
+    "metrics.status.waiting": "Waiting…",
+    "metrics.status.high": "High",
+    "metrics.status.busy": "Busy",
+    "metrics.status.optimal": "Optimal",
+    "metrics.detectingCpu": "Detecting CPU…",
+    "metrics.detectingRam": "Detecting RAM…",
+    "metrics.comingSoon": "Coming soon",
+    "metrics.cores": "{count} cores",
+    "metrics.utilization": "Utilization",
+    "metrics.perCore": "Per core",
+    "metrics.live": "live",
+    "metrics.offline": "offline",
+    "metrics.waitingPerCore": "Waiting for per-core data…",
+    "metrics.used": "used",
+    "metrics.available": "available"
+}

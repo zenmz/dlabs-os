@@ -13,19 +13,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
-/**
- * Jalur HUMAN→AI (opsional, toggle manual): pesan DChat masuk dari kontak lain, dan
- * pemilik node ini sedang away + toggle "biarkan asistenku menjawab" aktif → asisten AI
- * lokal membalas ATAS NAMA pemilik, tetap di dokumen DChat yang sama (sisi A tak perlu
- * tahu bedanya) — tag `origin: ai_proxy` supaya UI bisa tampilkan beda dari balasan
- * manusia asli.
- *
- * DChat kini = dokumen CRDT (bukan lagi event `message` daemon lama). Pesan
- * masuk = event SSE `change` dengan key `msg:{author}:{ts}` pada topik doc percakapan;
- * balasan ditulis lewat `P2pService::docPut()`. Dijawab `AiChatService::answerContact`
- * (sesi terisolasi, ADR-059) dengan session id per-topic `p2p-delegate:{topic}`, terpisah dari
- * sesi pribadi AI Chat pemilik. Author di luar direktori kontak tak dijawab.
- */
+/** HUMAN→AI path: while the owner is away with delegation on, the local assistant replies in their name (tagged `origin: ai_proxy`). */
 class HandleDelegateProxyReply
 {
     public function __construct(
@@ -43,14 +31,11 @@ class HandleDelegateProxyReply
 
         $topic = (string) ($event['topic'] ?? '');
         $key = (string) ($event['key'] ?? '');
-        // Hanya pesan DChat: key `msg:{author}:{ts}`. Entri doc lain (receipt, meta,
-        // reaction) diabaikan. TODO(dchat-delegate): konfirmasi konvensi key/value
-        // final saat FE DChat sudah migrasi ke model dokumen (belum saat migrasi ini).
+        // Only `msg:{author}:{ts}` entries; other doc entries (receipt, meta, reaction) are ignored.
         if ($topic === '' || ! str_starts_with($key, 'msg:')) {
             return;
         }
 
-        // value doc = string (json). Bentuk: { text, origin? , ... }.
         $value = $event['value'] ?? null;
         if (is_string($value)) {
             $value = json_decode($value, true);
@@ -59,12 +44,12 @@ class HandleDelegateProxyReply
             return;
         }
 
-        // Cegah loop: jangan balas pesan yang asalnya sendiri sudah proxy AI.
+        // Avoid reply loops with our own proxied messages.
         if (($value['origin'] ?? 'human') === 'ai_proxy') {
             return;
         }
 
-        // Author dari key `msg:{author}:{ts}` — jangan balas pesan sendiri.
+        // Never answer our own messages.
         $author = explode(':', $key)[1] ?? '';
         $text = (string) ($value['text'] ?? '');
         if ($text === '' || $author === '' || $author === $this->selfId()) {
@@ -83,13 +68,13 @@ class HandleDelegateProxyReply
         } catch (ContactAnswerRefused) {
             return;
         } catch (ValidationException $e) {
-            Log::warning('ai-chat: proksi DChat tak terjawab: '.collect($e->errors())->flatten()->first());
+            Log::warning('ai-chat: DChat proxy unanswered: '.collect($e->errors())->flatten()->first());
 
             return;
         } catch (Throwable $e) {
             report($e);
 
-            return; // best-effort — diam kalau asisten gagal, jangan ganggu percakapan
+            return; // best-effort: stay silent when the assistant fails
         }
         if (trim($reply) === '') {
             return;
@@ -101,12 +86,11 @@ class HandleDelegateProxyReply
                 'origin' => 'ai_proxy',
             ]);
         } catch (Throwable) {
-            // peer offline/daemon gagal — best-effort, tak ada retry di jalur proxy ini
+            // peer offline or daemon failed; best-effort, no retry
         }
     }
 
-    // Static: proses `p2p:listen` long-running, identitas daemon tak pernah berubah
-    // selama proses hidup — hindari 1 HTTP call ekstra per pesan masuk.
+    // Static: the long-running listener's daemon identity never changes, so skip an HTTP call per message.
     private static ?string $selfIdCache = null;
 
     private function selfId(): string

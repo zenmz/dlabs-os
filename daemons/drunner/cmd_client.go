@@ -29,7 +29,7 @@ func clientFrom(u *common) (*client, error) {
 	}
 	b, err := os.ReadFile(filepath.Join(runtimeDir, "token"))
 	if err != nil {
-		return nil, fmt.Errorf("token tak terbaca (%s) — runner belum pernah dijalankan?", filepath.Join(runtimeDir, "token"))
+		return nil, fmt.Errorf("token unreadable (%s) — has the runner ever been started?", filepath.Join(runtimeDir, "token"))
 	}
 	return &client{alamat: *u.alamat, token: strings.TrimSpace(string(b))}, nil
 }
@@ -44,7 +44,7 @@ func (k *client) call(metode, jalur string, keluar any) error {
 	c := &http.Client{Timeout: 30 * time.Second}
 	resp, err := c.Do(req)
 	if err != nil {
-		return fmt.Errorf("runner tak menjawab di %s: %w", k.alamat, err)
+		return fmt.Errorf("runner not answering at %s: %w", k.alamat, err)
 	}
 	defer resp.Body.Close()
 
@@ -63,9 +63,9 @@ func (k *client) call(metode, jalur string, keluar any) error {
 func cmdStatus(args []string) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	u := commonFlags(fs)
-	sebagaiJSON := fs.Bool("json", false, "keluarkan JSON mentah")
+	sebagaiJSON := fs.Bool("json", false, "print raw JSON")
 	luring := fs.Bool("luring", false,
-		"jangan hubungi runner — laporkan hasil pembacaan manifest saja (argv, cwd, env setelah substitusi token)")
+		"do not contact the runner — report manifest discovery only (argv, cwd, env after token substitution)")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -102,8 +102,8 @@ func cmdStatus(args []string) int {
 		if e3 != nil {
 			return failed("%v", e3)
 		}
-		fmt.Fprintf(os.Stderr, "runner tidak berjalan (%v)\n"+
-			"yang di bawah ini hasil pembacaan manifest saja, BUKAN keadaan proses:\n\n", err)
+		fmt.Fprintf(os.Stderr, "runner is not running (%v)\n"+
+			"what follows is manifest discovery only, NOT process state:\n\n", err)
 		for _, x := range hasil.Unit {
 			st := "?"
 			if !x.Valid() {
@@ -124,7 +124,7 @@ func cmdStatus(args []string) int {
 		return exitOK
 	}
 
-	fmt.Printf("%-14s %-8s %-10s %8s %8s %8s  %s\n", "UNIT", "ASAL", "STATUS", "PID", "UPTIME", "RESTART", "CATATAN")
+	fmt.Printf("%-14s %-8s %-10s %8s %8s %8s  %s\n", "UNIT", "ORIGIN", "STATUS", "PID", "UPTIME", "RESTART", "NOTE")
 	for _, r := range balasan.Unit {
 		catatan := r.Sebab
 		if catatan == "" && r.Health != "" && r.Health != "ok" {
@@ -148,7 +148,7 @@ func cmdStatus(args []string) int {
 	}
 
 	if len(balasan.RequiresHilang) > 0 {
-		fmt.Println("\nrequires yang menunjuk unit tak dikenal:")
+		fmt.Println("\nrequires pointing at unknown units:")
 		for slug, daftar := range balasan.RequiresHilang {
 			fmt.Printf("  %s -> %s\n", slug, strings.Join(daftar, ", "))
 		}
@@ -166,12 +166,12 @@ func summarizeSchedule(r supervise.Summary) string {
 		if sisa < 0 {
 			sisa = 0
 		}
-		bagian = append(bagian, "berikutnya "+sisa.String())
+		bagian = append(bagian, "next in "+sisa.String())
 	}
 	if h := r.RunTerakhir; h != nil {
-		hasil := fmt.Sprintf("terakhir kode %d", h.Kode)
+		hasil := fmt.Sprintf("last code %d", h.Kode)
 		if h.Sinyal != "" {
-			hasil = "terakhir sinyal " + h.Sinyal
+			hasil = "last signal " + h.Sinyal
 		}
 		if h.Sebab != "" {
 			hasil += " (" + h.Sebab + ")"
@@ -221,7 +221,7 @@ func offlineStatus(u *common, sebagaiJSON bool) int {
 	for _, b := range out {
 		fmt.Printf("%-14s %-8s %s\n", b.Slug, b.Origin, summarizeArgv(b.Program))
 		if b.Broken != "" {
-			fmt.Printf("%-14s %-8s RUSAK: %s\n", "", "", b.Broken)
+			fmt.Printf("%-14s %-8s BROKEN: %s\n", "", "", b.Broken)
 		}
 	}
 	return exitOK
@@ -239,12 +239,12 @@ func scheduleText(u unit.Unit) string {
 func cmdHistory(args []string) int {
 	fs := flag.NewFlagSet("riwayat", flag.ContinueOnError)
 	u := commonFlags(fs)
-	n := fs.Int("n", 20, "berapa baris terakhir")
+	n := fs.Int("n", 20, "how many of the latest rows")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return failed("sebutkan satu unit: drunnerd riwayat <unit>")
+		return failed("name exactly one unit: drunnerd riwayat <unit>")
 	}
 
 	k, err := clientFrom(u)
@@ -258,11 +258,11 @@ func cmdHistory(args []string) int {
 		return failed("%v", err)
 	}
 	if len(balasan.History) == 0 {
-		fmt.Println("belum pernah dijalankan")
+		fmt.Println("never run")
 		return exitOK
 	}
 
-	fmt.Printf("%-20s %10s %6s  %s\n", "MULAI", "DURASI", "KODE", "CATATAN")
+	fmt.Printf("%-20s %10s %6s  %s\n", "START", "DURATION", "CODE", "NOTE")
 	for _, r := range balasan.History {
 		mulai := time.Unix(r.MulaiUnix, 0).Format("2006-01-02 15:04:05")
 		durasi, kode := "-", "-"
@@ -289,7 +289,7 @@ func cmdAction(aksi string, args []string) int {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return failed("sebutkan satu unit: drunnerd %s <unit>", aksi)
+		return failed("name exactly one unit: drunnerd %s <unit>", aksi)
 	}
 	slug := fs.Arg(0)
 
@@ -317,12 +317,12 @@ func cmdAction(aksi string, args []string) int {
 func cmdLogs(args []string) int {
 	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
 	u := commonFlags(fs)
-	n := fs.Int("n", 200, "berapa baris terakhir")
+	n := fs.Int("n", 200, "how many of the latest lines")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	if fs.NArg() != 1 {
-		return failed("sebutkan satu unit: drunnerd logs <unit>")
+		return failed("name exactly one unit: drunnerd logs <unit>")
 	}
 
 	k, err := clientFrom(u)
@@ -369,7 +369,7 @@ func cmdReload(args []string) int {
 	if err := k.call(http.MethodPost, "/reload", &balasan); err != nil {
 		return failed("%v", err)
 	}
-	fmt.Printf("reload selesai — %d unit\n", len(balasan.Unit))
+	fmt.Printf("reload done — %d units\n", len(balasan.Unit))
 	return exitOK
 }
 

@@ -1,4 +1,4 @@
-"""Konfigurasi aichatd: load env (.env di folder ini) + resolve path binary `claude`."""
+"""aichatd configuration: loads .env from this folder and resolves the `claude` binary path."""
 from __future__ import annotations
 
 import logging
@@ -13,43 +13,25 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-# cwd untuk sesi Claude Agent SDK — root repo Laravel (server.test), bukan daemons/ai-chat/ sendiri.
-# Konsisten dengan Process::path(base_path()) yang dipakai AiChatService lama: asisten ini
-# "hidup" di root DLabsOS, bukan di-scope ke project tertentu.
-#
-# Daemon kini tinggal di daemons/ai-chat/ (dua level di bawah root), jadi BASE_DIR.parent saja
-# akan menunjuk ke daemons/ — salah. Utamakan env LARAVEL_ROOT yang di-set plist launchd
-# (eksplisit, tahan pindah folder), fallback ke dua level naik.
+# LARAVEL_ROOT (set by the runner) wins; the fallback walks two levels up from the daemon folder
 LARAVEL_ROOT = Path(os.environ.get("LARAVEL_ROOT") or BASE_DIR.parent.parent)
 
-# Folder "rumah" asisten — SATU workspace khusus yang jadi cwd sesi Claude Agent SDK
-# (bukan lagi root repo Laravel). Di sini asisten menyimpan MEMORY.md/IDENTITY.md + scratch
-# file miliknya sendiri, terpisah dari kode repo.
-#
-# HARUS di luar repo server.test (bukan storage/app/...) — Claude Code CLI meresolve
-# "project" untuk AutoMem/CLAUDE.md dengan jalan ke atas dari cwd sampai ketemu root git
-# terdekat, BUKAN dari cwd literal. Kalau workspace ini masih nested di dalam repo, CLI
-# selalu ketemu .git server.test dan menarik CLAUDE.md + AutoMem repo ini (punya sesi coding
-# lain, tidak relevan) ke SETIAP giliran chat asisten. Flag --setting-sources=user tidak
-# mencegah ini — itu bukan yang mengontrol resolusi project root.
-# Overridable lewat env AICHAT_WORKSPACE bila mau taruh di lokasi lain (tetap harus di luar
-# repo mana pun demi konsistensi perilaku ini).
+# Assistant home (cwd of the SDK session, holds MEMORY.md/IDENTITY.md). Must live outside any git repo:
+# the CLI resolves the project root by walking up from cwd to the nearest .git, which would pull that
+# repo's CLAUDE.md + AutoMem into every chat turn; --setting-sources=user does not prevent it.
 WORKSPACE_DIR = Path(
     os.environ.get("AICHAT_WORKSPACE") or (Path.home() / ".dlabsos/ai-chat/workspace")
 )
 WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
 
-# Path DB Laravel — dipakai tool `recall` (dlabsos MCP) untuk cari transcript lintas sesi
-# langsung dari SQLite (read-only), tanpa callback ke Laravel (hindari worker Octane kedua).
+# read-only SQLite access for the `recall` tool, avoiding a callback into Laravel (a second Octane worker)
 DATABASE_PATH = Path(
     os.environ.get("AICHAT_DATABASE") or (LARAVEL_ROOT / "database/database.sqlite")
 )
 
 CLAUDE_CODE_OAUTH_TOKEN = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
 
-# Idle TTL untuk eviction sesi. Env kosong/tidak diset → pakai default 1800s (bukan 0,
-# yang diam-diam mematikan eviction — footgun lama `... or "0"`). Env harus di-set eksplisit
-# ke "0" untuk sengaja menonaktifkan eviction; kalau begitu, log warning supaya jelas.
+# empty/unset uses the default; eviction is disabled only by setting "0" explicitly
 _IDLE_TTL_DEFAULT = 1800
 _raw_idle_ttl = os.environ.get("AICHATD_IDLE_TTL_SECONDS", "").strip()
 if _raw_idle_ttl == "":
@@ -59,16 +41,15 @@ else:
         IDLE_TTL_SECONDS = int(_raw_idle_ttl)
     except ValueError:
         logger.warning(
-            "AICHATD_IDLE_TTL_SECONDS=%r bukan integer valid — fallback ke default %ds.",
+            "AICHATD_IDLE_TTL_SECONDS=%r is not a valid integer; falling back to default %ds.",
             _raw_idle_ttl,
             _IDLE_TTL_DEFAULT,
         )
         IDLE_TTL_SECONDS = _IDLE_TTL_DEFAULT
 if IDLE_TTL_SECONDS <= 0:
-    logger.warning("AICHATD_IDLE_TTL_SECONDS<=0 — eviction sesi idle DINONAKTIFKAN.")
+    logger.warning("AICHATD_IDLE_TTL_SECONDS<=0: idle session eviction DISABLED.")
 
-# Cap jumlah sesi hidup bersamaan. Lewat batas → evict LRU (last_used terlama) sebelum
-# menambah sesi baru. Env kosong/invalid → default.
+# cap on concurrent sessions; beyond it the LRU session is evicted first
 _MAX_SESSIONS_DEFAULT = 20
 _raw_max_sessions = os.environ.get("AICHATD_MAX_SESSIONS", "").strip()
 if _raw_max_sessions == "":
@@ -78,7 +59,7 @@ else:
         MAX_SESSIONS = int(_raw_max_sessions)
     except ValueError:
         logger.warning(
-            "AICHATD_MAX_SESSIONS=%r bukan integer valid — fallback ke default %d.",
+            "AICHATD_MAX_SESSIONS=%r is not a valid integer; falling back to default %d.",
             _raw_max_sessions,
             _MAX_SESSIONS_DEFAULT,
         )
@@ -89,11 +70,11 @@ def _env_float(name: str, default: float) -> float:
     try:
         return float(raw) if raw else default
     except ValueError:
-        logger.warning("%s=%r bukan angka valid — fallback ke default %s.", name, raw, default)
+        logger.warning("%s=%r is not a valid number; falling back to default %s.", name, raw, default)
         return default
 
 
-# Sesi isolated (penjawab kontak P2P): model & --max-budget-usd ditentukan daemon, bukan request.
+# isolated sessions (P2P contact answerer): the daemon, not the request, picks model and --max-budget-usd
 ISOLATED_MODEL = os.environ.get("AICHATD_ISOLATED_MODEL", "").strip() or "haiku"
 ISOLATED_MAX_BUDGET_USD = _env_float("AICHATD_ISOLATED_MAX_BUDGET_USD", 0.05)
 
@@ -141,8 +122,7 @@ def _fnm_bin_dirs() -> list[str]:
 
 
 def resolve_claude_cli_path() -> str | None:
-    """Cari binary `claude` — replikasi ringan AiConfigService::binaryPath()/detectBinary()
-    (app/Services/AiConfigService.php) di sisi Python."""
+    """Find the `claude` binary; a light Python mirror of AiConfigService::binaryPath()/detectBinary()."""
     override = os.environ.get("CLAUDE_CLI_PATH", "").strip()
     if override and Path(override).is_file() and os.access(override, os.X_OK):
         return override
@@ -155,8 +135,8 @@ def resolve_claude_cli_path() -> str | None:
         return found
 
     for directory in search_dirs:
-        for nama in _CLI_NAMES:
-            candidate = Path(directory) / nama
+        for name in _CLI_NAMES:
+            candidate = Path(directory) / name
             if candidate.is_file() and os.access(candidate, os.X_OK):
                 return str(candidate)
 

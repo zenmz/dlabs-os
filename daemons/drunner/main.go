@@ -62,7 +62,7 @@ func run(args []string) int {
 		usage()
 		return exitOK
 	default:
-		fmt.Fprintf(os.Stderr, "drunnerd: subcommand tak dikenal: %q\n\n", sub)
+		fmt.Fprintf(os.Stderr, "drunnerd: unknown subcommand: %q\n\n", sub)
 		usage()
 		return exitUsage
 	}
@@ -100,24 +100,24 @@ func commonFlags(fs *flag.FlagSet) *common {
 	}
 
 	u := &common{
-		akar: fs.String("root", akarBawaan, "akar repo (tempat artisan & daemons/ berada)"),
+		akar: fs.String("root", akarBawaan, "repo root (where artisan and daemons/ live)"),
 		alamat: fs.String("addr", defaultEnv("DRUNNER_ADDR", "127.0.0.1:3034"),
-			"alamat HTTP runner"),
+			"runner HTTP address"),
 	}
 	u.runtimeDir = fs.String("runtime-dir", os.Getenv("DRUNNER_RUNTIME_DIR"),
-		"direktori state & token (bawaan: {ROOT}/storage/daemons/drunner)")
+		"state and token directory (default: {ROOT}/storage/daemons/drunner)")
 	// Exists so the proof scripts can exercise the "do not run a unit still held by
 	// launchd" rule without touching this machine's ~/Library/LaunchAgents — that folder
 	// holds plists for daemons that are genuinely live.
 	u.dirPlist = fs.String("launch-agents-dir", os.Getenv("DRUNNER_LAUNCH_AGENTS_DIR"),
-		"direktori plist launchd (bawaan: ~/Library/LaunchAgents)")
+		"launchd plist directory (default: ~/Library/LaunchAgents)")
 	return u
 }
 
 func (u *common) resolve() (akar, runtimeDir string, err error) {
 	akar = *u.akar
 	if akar == "" {
-		return "", "", fmt.Errorf("akar repo tak ditemukan — sebutkan dengan --root")
+		return "", "", fmt.Errorf("repo root not found — pass --root")
 	}
 	if a, err := filepath.Abs(akar); err == nil {
 		akar = a
@@ -140,50 +140,50 @@ func defaultEnv(kunci, bawaan string) string {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `drunnerd — runner proses DLabsOS
+	fmt.Fprint(os.Stderr, `drunnerd — DLabsOS process runner
 
-Pemakaian:
+Usage:
   drunnerd <subcommand> [flag]
 
-Subcommand:
-  serve         Spawn runner: temukan unit, jalankan dan awasi, pindai
-                manifest secara berkala, sajikan HTTP + SSE. Hanya SATU instans
-                yang boleh berjalan; yang kedua keluar dengan kode 3, tidak
-                menunggu.
+Subcommands:
+  serve         Start the runner: discover units, run and watch them, rescan
+                manifests periodically, serve HTTP + SSE. Only ONE instance may
+                run; a second one exits with code 3 without waiting.
 
-  status        Tampilkan unit beserta keadaannya. Bekerja juga saat runner
-                tidak berjalan — yang ditampilkan lalu hasil discovery saja,
-                dan itu dikatakan, bukan disamarkan jadi "semua mati".
+  status        Show units and their state. Also works while the runner is not
+                running — it then shows discovery results only, and says so
+                instead of disguising it as "everything is down".
 
   start|stop|restart <unit>
-                Ubah keadaan satu unit lewat runner yang sedang berjalan.
+                Change the state of one unit through the running runner.
 
-  run <unit>    Spawn unit oneshot sekarang, di luar jadwalnya. Schedule
-                berikutnya TIDAK bergeser karenanya.
+  run <unit>    Start a oneshot unit now, outside its schedule. The next
+                schedule does NOT shift because of it.
 
-  logs <unit>   Tarik baris terakhir log unit.
+  logs <unit>   Fetch the last lines of a unit's log.
   riwayat <unit>
-                History penjalanan unit: mulai, durasi, exit code, sebab.
-  reload        Discover ulang manifest sekarang juga, tanpa menunggu pemindai
-                berkala. Unit yang sidiknya tak berubah TIDAK direstart.
+                Run history of a unit: start, duration, exit code, cause.
+  reload        Re-discover manifests right now, without waiting for the
+                periodic scanner. Units whose fingerprint did not change are
+                NOT restarted.
 
-  doctor        Check manifest tanpa menjalankan apa pun: unit rusak, slug
-                bentrok, requires yang menunjuk unit tak dikenal, lingkaran
-                requires, serta tabrakan port dan socket.
+  doctor        Check manifests without running anything: broken units, slug
+                clashes, requires pointing at unknown units, requires cycles,
+                and port and socket collisions.
 
   ambil-alih <unit>
-                Pindahkan satu unit dari launchd ke runner: bootout plist
-                lamanya, hapus plist-nya, lalu jalankan di sini.
+                Move a unit from launchd to the runner: boot out its old
+                plist, delete the plist, then run it here.
   kembalikan <unit>
-                Kebalikannya. Plist-nya dipulihkan dengan:
+                The reverse. Restore its plist with:
                 php artisan daemon:sync --slug=<unit>
 
-Flag common:
-  --root         akar repo (bawaan: diturunkan dari path executable)
-  --runtime-dir  state & token (bawaan: {ROOT}/storage/daemons/drunner)
-  --addr         alamat HTTP runner (bawaan: 127.0.0.1:3034)
-  --jeda-pindai  selang pemindaian manifest (bawaan: 5s; 0 mematikannya)
+Common flags:
+  --root         repo root (default: derived from the executable path)
+  --runtime-dir  state and token (default: {ROOT}/storage/daemons/drunner)
+  --addr         runner HTTP address (default: 127.0.0.1:3034)
+  --jeda-pindai  manifest scan interval (default: 5s; 0 disables it)
 
-Spawn "drunnerd <subcommand> -h" untuk flag masing-masing.
+Run "drunnerd <subcommand> -h" for each subcommand's flags.
 `)
 }

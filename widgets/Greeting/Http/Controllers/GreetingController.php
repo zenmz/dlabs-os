@@ -7,17 +7,10 @@ use App\Models\Setting;
 use App\Services\AiOneShotService;
 use Illuminate\Support\Carbon;
 
-/**
- * Pantun harian widget greeting — di-generate AI (lewat core AiOneShotService,
- * bukan widget ai-chat langsung) lalu di-cache sehari di Setting `greeting_daily_quip`.
- * Bila AI mati/gagal → quip null; frontend menyembunyikan baris pantun (tak ada
- * daftar statis fallback). Personal: mengikuti `user_display_name` dari onboarding.
- */
 class GreetingController extends Controller
 {
     private const CACHE_KEY = 'greeting_daily_quip';
 
-    /** Pantun hari ini dari cache — murni read-only tanpa efek samping (ADR-125). */
     public function quip()
     {
         $cached = Setting::where('key', self::CACHE_KEY)->value('value');
@@ -28,16 +21,12 @@ class GreetingController extends Controller
         return response()->json(['quip' => null]);
     }
 
-    /** Paksa / trigger generate pantun baru via AI (POST eksplisit), simpan cache hari ini. */
     public function refreshQuip(AiOneShotService $ai)
     {
         return response()->json(['quip' => $this->generate($ai)]);
     }
 
-    /**
-     * Generate via AI + cache. Null bila AI mati/gagal — TAK di-cache, biar percobaan
-     * berikutnya coba lagi saat AI hidup.
-     */
+    // a failed generation is not cached so the next attempt retries
     private function generate(AiOneShotService $ai): ?string
     {
         $text = $ai->prompt($this->buildPrompt());
@@ -57,9 +46,9 @@ class GreetingController extends Controller
     private function buildPrompt(): string
     {
         $name = trim((string) (Setting::where('key', 'user_display_name')->value('value') ?? '')) ?: 'Bos';
-        $hari = Carbon::now()->locale('id')->isoFormat('dddd, D MMMM YYYY');
+        $day = Carbon::now()->locale('id')->isoFormat('dddd, D MMMM YYYY');
 
-        return "Gawéa SIJI pantun/parikan utawa guyonan receh cendhak (1-2 larik) kanggo nyemangati {$name} dina iki ({$hari}). "
+        return "Gawéa SIJI pantun/parikan utawa guyonan receh cendhak (1-2 larik) kanggo nyemangati {$name} dina iki ({$day}). "
             .'PENTING banget soal basa: nganggo dialek AREK Jawa Timur-an (Suroboyo/Malang) sing kenthel lan cair, DUDU basa Jawa halus Solo/Jogja. '
             .'Nganggoa tembung/partikel khas arek koyo: rek, cak, arek, gak/gak usah, ojok, koen/kon, ambek, lapo, ndang, kate, gari, matoh, sip, sakjane, ta, seh. '
             .'AJA nganggo tembung halus/kraton koyo: ing, kang, ojo, sampun, badhe, monggo, dalem. '

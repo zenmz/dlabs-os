@@ -1,28 +1,28 @@
 #!/usr/bin/env bash
-# Pembuktian: probe yang jaraknya MUSTAHIL tidak dipakai untuk membunuh unit.
+# Proof: a probe whose spacing is IMPOSSIBLE is not used to kill a unit.
 #
-# Kejadian yang melahirkannya nyata. `metrics` direstart 23 kali dalam 24 jam,
-# semuanya bersebab "context deadline exceeded" atas endpoint yang menjawab
-# dalam 0,5 ms. Jarak antar-restart di riwayat: 32.652 dan 40.348 detik —
-# panjang mesin tidur semalam. Yang gagal bukan daemonnya, melainkan
-# pengukurannya: runner membaca hasil probe yang dibuat oleh proses yang beku.
+# The incident that gave birth to it was real. `metrics` was restarted 23 times in 24
+# hours, all caused by "context deadline exceeded" on an endpoint that answers in 0.5 ms.
+# The gaps between restarts in the history: 32,652 and 40,348 seconds — the length of an
+# overnight sleep. What failed was not the daemon but the measurement: the runner read
+# the result of a probe made by a frozen process.
 #
-# CARA MENIRUKANNYA DI SINI: `kill -STOP` ke runner DAN unitnya, lalu `CONT`.
+# HOW IT IS IMITATED HERE: `kill -STOP` to the runner AND its unit, then `CONT`.
 #
-# APA YANG TIDAK DITIRUKAN — dan karena itu tidak dibuktikan skrip ini:
+# WHAT IS NOT IMITATED — and therefore not proven by this script:
 #
-#   | hal                      | kill -STOP        | sleep macOS sungguhan   |
+#   | thing                    | kill -STOP        | real macOS sleep        |
 #   |--------------------------|-------------------|-------------------------|
-#   | jam dinding maju         | ya                | ya                      |
-#   | jam monotonik            | IKUT maju         | berhenti                |
-#   | stack jaringan           | utuh              | diruntuhkan             |
-#   | koneksi idle di pool     | tetap sah         | jadi bangkai            |
-#   | jam dinding di-step NTP  | tidak             | bisa                    |
+#   | wall clock advances      | yes               | yes                     |
+#   | monotonic clock          | ADVANCES too      | stops                   |
+#   | network stack            | intact            | torn down               |
+#   | idle pooled connections  | stay valid        | become corpses          |
+#   | wall clock stepped by NTP| no                | can                     |
 #
-# Baris kedua itulah alasan keputusannya TIDAK boleh bersandar pada divergensi
-# dinding-vs-monotonik: predikat seperti itu tak akan pernah bisa dibuktikan di
-# sini. Baris keempat ditangani DisableKeepAlives di sehat/sehat.go, yang juga
-# tak dibuktikan skrip mana pun dan dinyatakan begitu.
+# The second row is why the decision must NOT lean on wall-vs-monotonic divergence: such
+# a predicate could never be proven here. The fourth row is handled by
+# DisableKeepAlives in health/health.go, which no script proves either, and that is
+# stated.
 
 . "$(cd "$(dirname "$0")" && pwd)/env.sh"
 pastikan_bin
@@ -30,8 +30,8 @@ pastikan_bin
 DIR="${DIR:-/tmp/drunner-lompat}"
 R="$DIR/root"; RT="$DIR/rt"
 
-# CONT sebelum apa pun: SIGTERM ke proses yang masih STOP tak pernah terkirim,
-# dan skripnya akan menggantung di `wait` sampai ada yang membunuhnya tangan.
+# CONT before anything else: a SIGTERM to a process that is still STOPped is never
+# delivered, and the script would hang on `wait` until someone kills it by hand.
 bersihkan() {
   kill -CONT "${RUNNER_PID:-0}" 2>/dev/null
   pkill -CONT -f "$R/daemons/" 2>/dev/null
@@ -50,13 +50,13 @@ klon_buntu() {
   chmod +x "$R/daemons/$1/$1"
 }
 
-# health type HTTP, bukan TCP. Socket yang sedang listen tetap menyelesaikan
-# handshake TCP walau prosesnya di-STOP (backlog dikerjakan kernel), jadi probe
-# TCP akan SUKSES selama pembekuan dan skrip ini tak menguji apa pun.
+# health type HTTP, not TCP. A listening socket still completes the TCP handshake even
+# if its process is STOPped (the kernel services the backlog), so a TCP probe would
+# SUCCEED during the freeze and this script would test nothing.
 #
-# failures: 1 juga disengaja. Dengan ambang bawaan 3, hijau-nya skrip ini akan
-# berarti "ambangnya bekerja", bukan "detektor lompatannya bekerja" — persis
-# kekeliruan yang dicatat CLAUDE.md §2b.
+# failures: 1 is deliberate too. With the default threshold of 3, this script being green
+# would mean "the threshold works", not "the jump detector works" — exactly the mistake
+# recorded in CLAUDE.md §2b.
 unit_lompat() {
   local slug="$1" port="$2" sehat_detik="$3"
   klon_buntu "$slug"
@@ -74,16 +74,15 @@ JSON
 )"
 }
 
-# lompat melayani sepanjang uji; satu-satunya kegagalannya adalah yang diukur
-# saat beku.
+# lompat serves throughout the test; its only failure is the one measured while frozen.
 unit_lompat lompat "$((PORT_BUNTU + 10))" 3600
 
-# KONTROL PEMBANDING: ikut dibekukan, ikut diampuni, tapi benar-benar berhenti
-# menjawab jauh SESUDAH semuanya reda. Ia HARUS direstart.
+# COMPARISON CONTROL: frozen along, forgiven along, but really stops answering long
+# AFTER everything has calmed down. It MUST be restarted.
 #
-# Tanpa kontrol ini, implementasi yang sekadar mematikan health check untuk
-# selamanya sesudah lompatan pertama akan hijau sempurna — dan cacat seperti itu
-# tak menimbulkan satu galat pun, cuma daemon buntu yang tak pernah dipulihkan.
+# Without this control, an implementation that merely turns the health check off forever
+# after the first jump would be perfectly green — and such a defect raises no error at
+# all, only a stuck daemon that is never recovered.
 unit_lompat lompat-mati "$((PORT_BUNTU + 11))" 32
 
 for u in lompat lompat-mati; do
@@ -91,19 +90,19 @@ for u in lompat lompat-mati; do
 done
 nyalakan_runner "$R" "$RT" || exit 1
 
-echo "== kedua unit sehat dulu"
-tunggu_status lompat jalan 20 || { echo "   GAGAL lompat tak pernah jalan"; GAGAL=$((GAGAL+1)); }
-tunggu_status lompat-mati jalan 20 || { echo "   GAGAL lompat-mati tak pernah jalan"; GAGAL=$((GAGAL+1)); }
+echo "== both units healthy first"
+tunggu_status lompat running 20 || { echo "   FAIL  lompat never ran"; GAGAL=$((GAGAL+1)); }
+tunggu_status lompat-mati running 20 || { echo "   FAIL  lompat-mati never ran"; GAGAL=$((GAGAL+1)); }
 PID_L=$(pid_unit lompat)
 PID_M=$(pid_unit lompat-mati)
-lebih_dari "pid lompat" "$PID_L" 0
+lebih_dari "lompat pid" "$PID_L" 0
 
 echo
-echo "== membekukan runner DAN unitnya 12 detik"
-# Runner di-CONT lebih dulu supaya ia sempat memprobe unit yang masih beku:
-# galatnya jadi "context deadline exceeded", persis bentuk yang muncul di
-# produksi. Unit menyusul di dalam tenggang 6 detik yang dipasang ulang runner
-# sesudah lompatan, sehingga probe berikutnya menemukannya sudah menjawab lagi.
+echo "== freezing the runner AND its unit for 12 seconds"
+# The runner is CONTed first so it gets to probe the unit while it is still frozen: the
+# error becomes "context deadline exceeded", exactly the shape seen in production. The
+# unit follows within the 6-second grace the runner re-applies after the jump, so the
+# next probe finds it answering again.
 kill -STOP "$RUNNER_PID" "$PID_L" "$PID_M"
 sleep 12
 kill -CONT "$RUNNER_PID"
@@ -112,28 +111,28 @@ kill -CONT "$PID_L" "$PID_M"
 sleep 8
 
 echo
-echo "== unit yang sehat tidak dibunuh oleh probe yang jaraknya mustahil"
-cek "lompat tak pernah dijalankan ulang" "$(restart_unit lompat)" "0"
-cek "pid lompat tak berubah" "$(pid_unit lompat)" "$PID_L"
-cek "lompat kembali dinyatakan sehat" "$(status_unit lompat)" "jalan"
+echo "== a healthy unit is not killed by a probe with impossible spacing"
+cek "lompat was never restarted" "$(restart_unit lompat)" "0"
+cek "lompat pid unchanged" "$(pid_unit lompat)" "$PID_L"
+cek "lompat declared healthy again" "$(status_unit lompat)" "running"
 
-# Bukti bahwa yang menyelamatkannya memang detektor lompatan, bukan kebetulan
-# tak ada satu pun probe yang gagal. Dengan failures:1, kegagalan yang tak
+# Proof that what saved it really is the jump detector, not the coincidence that no
+# probe failed at all. With failures:1, an unforgiven failure WILL kill it.
 # diampuni PASTI membunuhnya.
 LOG_L=$(cat "$R/storage/logs/drunner/lompat-error.log" 2>/dev/null)
-memuat "probe yang jaraknya mustahil dilewati" "$LOG_L" "DILEWATI"
-memuat "angka jaraknya ikut dicatat" "$LOG_L" "jadwal 2s"
+memuat "the probe with impossible spacing was skipped" "$LOG_L" "SKIPPED"
+memuat "the spacing figure is recorded too" "$LOG_L" "schedule 2s"
 
 echo
-echo "== KONTROL: pengampunan berbatas — unit yang benar-benar buntu tetap dipulihkan"
-# lompat-mati berhenti menjawab pada detik ke-32, jauh sesudah tenggang 6 detik
-# yang dipasang ulang berakhir.
+echo "== CONTROL: forgiveness is bounded — a truly stuck unit is still recovered"
+# lompat-mati stops answering at second 32, long after the re-applied 6-second grace
+# ends.
 for _ in $(seq 1 40); do
   [ "$(restart_unit lompat-mati)" != "0" ] && break
   sleep 1
 done
-lebih_dari "lompat-mati dijalankan ulang" "$(restart_unit lompat-mati)" "0"
+lebih_dari "lompat-mati was restarted" "$(restart_unit lompat-mati)" "0"
 LOG_M=$(cat "$R/storage/logs/drunner/lompat-mati-error.log" 2>/dev/null)
-memuat "sebabnya health, bukan proses mati" "$LOG_M" "masih hidup"
+memuat "the cause is health, not a dead process" "$LOG_M" "still alive"
 
 ringkas_hasil

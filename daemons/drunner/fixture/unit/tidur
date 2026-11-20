@@ -1,9 +1,9 @@
 #!/bin/sh
-# Unit yang PATUH: menerima SIGTERM lalu keluar bersih.
-trap 'echo "tidur: TERM diterima, keluar bersih"; exit 0' TERM
+# A COMPLIANT unit: accepts SIGTERM then exits cleanly.
+trap 'echo "tidur: TERM received, exiting cleanly"; exit 0' TERM
 i=0
 while :; do
   i=$((i + 1))
-  echo "tidur hidup $i"
+  echo "tidur alive $i"
   sleep 1 & wait $!
 done

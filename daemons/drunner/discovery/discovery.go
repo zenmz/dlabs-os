@@ -56,7 +56,7 @@ func Discover(akar string) (Result, error) {
 					Slug:         unit.FallbackName(b, s.Origin),
 					Origin:       s.Origin,
 					PathManifest: b,
-					Broken:       fmt.Sprintf("manifest tak terbaca: %v", err),
+					Broken:       fmt.Sprintf("manifest unreadable: %v", err),
 				})
 				continue
 			}
@@ -81,7 +81,7 @@ func Discover(akar string) (Result, error) {
 		}
 		for _, i := range idx {
 			semua[i].Broken = join(semua[i].Broken,
-				fmt.Sprintf("slug %q dideklarasikan %d manifest sekaligus (%v) — tak satu pun dijalankan sampai bentrokannya diselesaikan",
+				fmt.Sprintf("slug %q declared by %d manifests at once (%v) — none of them runs until the clash is resolved",
 					slug, len(idx), path))
 		}
 	}

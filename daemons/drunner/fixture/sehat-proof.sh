@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Pembuktian: unit yang HIDUP tapi berhenti menjawab tetap dipulihkan.
+# Proof: a unit that is ALIVE but stops answering is still recovered.
 #
-# Inilah kelas kegagalan yang tak bisa dilihat launchd sama sekali. Prosesnya
-# ada, jadi dari luar ia sehat: `launchctl list` menampilkannya, KeepAlive
-# tidak terpicu, dan tak ada satu pun angka yang berubah. Enam manifest di repo
-# ini sudah menuliskan field `health` sejak lama dan sampai sekarang tak ada
-# satu baris pun yang membacanya — jadi janji itu belum pernah ditepati.
+# This is the failure class launchd cannot see at all. The process exists, so from the
+# outside it is healthy: `launchctl list` shows it, KeepAlive does not trigger, and not a
+# single number changes. Six manifests in this repo have written a `health` field for a
+# long time and until now not one line read it — so that promise was never kept.
 #
-# BATAS YANG DINYATAKAN: yang dibuktikan adalah endpoint-nya berhenti menjawab
-# lalu unitnya dijalankan ulang. Health check tak bisa membuktikan unit
-# mengerjakan pekerjaannya dengan benar; ia cuma tahu pintunya masih dibuka.
+# STATED LIMIT: what is proven is that the endpoint stops answering and then the unit is
+# restarted. A health check cannot prove a unit does its work correctly; it only knows
+# the door is still open.
 
 . "$(cd "$(dirname "$0")" && pwd)/env.sh"
 pastikan_bin
@@ -22,7 +21,7 @@ trap 'matikan_runner; pkill -f "$R/daemons/" 2>/dev/null' EXIT
 siapkan_root "$R"
 siapkan_rt "$RT"
 
-# buntu menjawab 4 detik lalu menutup listener-nya TANPA mati.
+# buntu answers for 4 seconds then closes its listener WITHOUT dying.
 unit_json "$R" buntu "$(cat <<JSON
 {
   "program":["{SOURCE}/buntu"],
@@ -36,7 +35,7 @@ unit_json "$R" buntu "$(cat <<JSON
 JSON
 )"
 
-# klon_buntu <slug> — unit fixture buntu dengan nama lain.
+# klon_buntu <slug> — the buntu fixture unit under another name.
 klon_buntu() {
   mkdir -p "$R/daemons/$1"
   cp "$R/daemons/buntu/buntu" "$R/daemons/$1/$1"
@@ -44,10 +43,10 @@ klon_buntu() {
   chmod +x "$R/daemons/$1/$1"
 }
 
-# KONTROL: unit yang sama persis, hanya tenggangnya sepanjang seluruh uji.
-# Tanpa ia, "unit buntu direstart" juga akan hijau pada implementasi yang
-# merestart apa saja setiap interval — dan tenggang yang tak berlaku berarti
-# tiap daemon yang butuh waktu bangun akan dibunuh sebelum sempat siap.
+# CONTROL: the exact same unit, only its grace spans the whole test.
+# Without it, "the buntu unit is restarted" is also green on an implementation that
+# restarts anything every interval — and a grace that does not apply means every daemon
+# that needs time to wake up would be killed before it gets ready.
 klon_buntu buntu-tenggang
 unit_json "$R" buntu-tenggang "$(cat <<JSON
 {
@@ -60,9 +59,9 @@ unit_json "$R" buntu-tenggang "$(cat <<JSON
 JSON
 )"
 
-# Buntu SEMENTARA: berhenti menjawab 3 detik lalu melayani lagi. Dengan ambang
-# bawaan 3 dan interval 2 detik, rentetannya tak pernah sampai — unit ini TIDAK
-# boleh disentuh. Inilah bentuk yang diambil mesin yang baru bangun tidur.
+# TEMPORARILY stuck: stops answering for 3 seconds then serves again. With the default
+# threshold of 3 and a 2 second interval, the streak is never reached — this unit must
+# NOT be touched. This is the shape a machine that has just woken from sleep takes.
 klon_buntu buntu-pulih
 unit_json "$R" buntu-pulih "$(cat <<JSON
 {
@@ -77,11 +76,10 @@ unit_json "$R" buntu-pulih "$(cat <<JSON
 JSON
 )"
 
-# KONTROL PEMBANDING: identik persis dengan buntu-pulih, hanya ambangnya 1.
-# Ia HARUS direstart. Tanpanya, "buntu-pulih tak direstart" juga hijau pada
-# implementasi yang health check-nya diam-diam berhenti berjalan sama sekali —
-# dengan pasangan ini, satu-satunya beda antara yang selamat dan yang dibunuh
-# adalah angka ambangnya.
+# COMPARISON CONTROL: exactly identical to buntu-pulih, only its threshold is 1.
+# It MUST be restarted. Without it, "buntu-pulih is not restarted" is also green on an
+# implementation whose health check silently stopped running altogether — with this
+# pair, the only difference between the survivor and the killed one is the threshold.
 klon_buntu buntu-pulih-ambang1
 unit_json "$R" buntu-pulih-ambang1 "$(cat <<JSON
 {
@@ -101,67 +99,67 @@ for u in buntu buntu-tenggang buntu-pulih buntu-pulih-ambang1; do
 done
 nyalakan_runner "$R" "$RT" || exit 1
 
-echo "== unit sehat dulu"
-tunggu_status buntu jalan 15 || { echo "   GAGAL buntu tak pernah jalan"; GAGAL=$((GAGAL+1)); }
+echo "== healthy units first"
+tunggu_status buntu running 15 || { echo "   FAIL  buntu never ran"; GAGAL=$((GAGAL+1)); }
 PID_AWAL=$(pid_unit buntu)
-tunggu_status buntu-pulih jalan 15 || { echo "   GAGAL buntu-pulih tak pernah jalan"; GAGAL=$((GAGAL+1)); }
+tunggu_status buntu-pulih running 15 || { echo "   FAIL  buntu-pulih never ran"; GAGAL=$((GAGAL+1)); }
 PID_PULIH_AWAL=$(pid_unit buntu-pulih)
-lebih_dari "pid awal" "$PID_AWAL" 0
+lebih_dari "initial pid" "$PID_AWAL" 0
 N_AWAL=$(restart_unit buntu)
 
 echo
-echo "== sesudah berhenti menjawab: dipulihkan meski PID-nya hidup"
-# 4 detik jendela sehat + tenggang + 3 putaran pemeriksaan @2s, dan untuk unit
-# yang pulih: 3 detik buntu lalu melayani lagi.
+echo "== after it stops answering: recovered even though the PID is alive"
+# 4 seconds of healthy window + grace + 3 check rounds @2s, and for the recovering
+# unit: 3 seconds stuck then serving again.
 sleep 20
 N_SESUDAH=$(restart_unit buntu)
-lebih_dari "unit dijalankan ulang" "$N_SESUDAH" "$N_AWAL"
+lebih_dari "unit restarted" "$N_SESUDAH" "$N_AWAL"
 
 PID_SESUDAH=$(pid_unit buntu)
 if [ "$PID_SESUDAH" = "$PID_AWAL" ]; then
-  echo "   GAGAL pid tak berubah ($PID_AWAL) — unit buntu tak pernah benar-benar diganti"
+  echo "   FAIL  pid unchanged ($PID_AWAL) — the buntu unit was never really replaced"
   GAGAL=$((GAGAL + 1))
 else
-  echo "   ok    pid berganti ($PID_AWAL -> $PID_SESUDAH)"
+  echo "   ok    pid changed ($PID_AWAL -> $PID_SESUDAH)"
 fi
 
 LOG=$(cat "$R/storage/logs/drunner/buntu-error.log" 2>/dev/null)
-memuat "sebabnya disebut health, bukan 'proses mati'" "$LOG" "health"
-memuat "ditegaskan prosesnya masih hidup saat dihentikan" "$LOG" "masih hidup"
+memuat "the cause names health, not 'process died'" "$LOG" "health"
+memuat "it is stated that the process was still alive when stopped" "$LOG" "still alive"
 
 echo
-echo "== KONTROL: dalam tenggang, unit yang belum menjawab TIDAK dibunuh"
+echo "== CONTROL: within the grace, a unit that has not answered yet is NOT killed"
 PID_T1=$(pid_unit buntu-tenggang)
 sleep 3
 ST=$(status_unit buntu-tenggang)
 NT=$(restart_unit buntu-tenggang)
 PID_T2=$(pid_unit buntu-tenggang)
 
-# "bangun", bukan "jalan": selama tenggang belum lewat, kesehatannya memang
-# BELUM terbukti, dan mengakuinya lebih jujur daripada melaporkan "jalan" atas
-# sesuatu yang belum diperiksa siapa pun. Yang dituntut kontrol ini bukan
-# labelnya, melainkan bahwa prosesnya tidak diganggu.
-cek "buntu-tenggang belum dinyatakan sehat (masih dalam tenggang)" "$ST" "bangun"
-cek "buntu-tenggang tak pernah dijalankan ulang" "$NT" "0"
-cek "pid buntu-tenggang tak berubah" "$PID_T2" "$PID_T1"
+# "starting", not "running": while the grace has not passed, its health is genuinely
+# NOT yet proven, and admitting that is more honest than reporting "running" for
+# something nobody has checked. What this control demands is not the label, but that
+# the process is left alone.
+cek "buntu-tenggang not yet declared healthy (still in grace)" "$ST" "starting"
+cek "buntu-tenggang was never restarted" "$NT" "0"
+cek "buntu-tenggang pid unchanged" "$PID_T2" "$PID_T1"
 
 echo
-echo "== unit yang PULIH sebelum ambang tidak dibunuh"
-cek "buntu-pulih tak pernah dijalankan ulang" "$(restart_unit buntu-pulih)" "0"
-cek "buntu-pulih kembali dinyatakan sehat" "$(status_unit buntu-pulih)" "jalan"
-cek "pid buntu-pulih tak berubah" "$(pid_unit buntu-pulih)" "$PID_PULIH_AWAL"
+echo "== a unit that RECOVERS before the threshold is not killed"
+cek "buntu-pulih was never restarted" "$(restart_unit buntu-pulih)" "0"
+cek "buntu-pulih declared healthy again" "$(status_unit buntu-pulih)" "running"
+cek "buntu-pulih pid unchanged" "$(pid_unit buntu-pulih)" "$PID_PULIH_AWAL"
 
-# Yang paling mudah lolos tanpa ini: nol probe kebetulan jatuh di jendela mati,
-# lalu "tak direstart" jadi hijau yang tak membuktikan apa pun. Bukti bahwa
-# kegagalan BENAR-BENAR terjadi diambil dari log — sesudah sehatKata kembali
-# "ok", tak ada jejak lain yang tersisa untuk diperiksa.
+# What slips through most easily without this: zero probes happen to land in the dead
+# window, and "not restarted" turns into a green that proves nothing. The proof that a
+# failure REALLY happened is taken from the log — once sehatKata returns to "ok", no
+# other trace is left to check.
 LOG_P=$(cat "$R/storage/logs/drunner/buntu-pulih-error.log" 2>/dev/null)
-memuat "kegagalan sub-ambang benar-benar terjadi" "$LOG_P" "1/3"
-memuat "unit dibiarkan jalan, bukan dihentikan" "$LOG_P" "unit dibiarkan jalan"
-memuat "pemulihannya disebut" "$LOG_P" "pulih sesudah"
+memuat "a sub-threshold failure really happened" "$LOG_P" "1/3"
+memuat "the unit was left running, not stopped" "$LOG_P" "unit left running"
+memuat "the recovery is stated" "$LOG_P" "recovered after"
 
 echo
-echo "== KONTROL: unit yang sama persis dengan ambang 1 TETAP dibunuh"
-lebih_dari "buntu-pulih-ambang1 dijalankan ulang" "$(restart_unit buntu-pulih-ambang1)" "0"
+echo "== CONTROL: the exact same unit with threshold 1 IS killed"
+lebih_dari "buntu-pulih-ambang1 restarted" "$(restart_unit buntu-pulih-ambang1)" "0"
 
 ringkas_hasil

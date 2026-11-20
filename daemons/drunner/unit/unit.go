@@ -159,7 +159,7 @@ func (u Unit) Valid() bool { return u.Broken == "" }
 
 func (u Unit) String() string {
 	if u.Broken != "" {
-		return fmt.Sprintf("%s (rusak: %s)", u.Slug, u.Broken)
+		return fmt.Sprintf("%s (broken: %s)", u.Slug, u.Broken)
 	}
 	return u.Slug
 }

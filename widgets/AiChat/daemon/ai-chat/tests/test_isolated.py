@@ -1,4 +1,4 @@
-"""Mode isolated (ADR-059): jalan dengan pytest maupun `python tests/test_isolated.py`."""
+"""Isolated mode: runs under pytest or as `python tests/test_isolated.py`."""
 from __future__ import annotations
 
 import atexit
@@ -10,7 +10,7 @@ from pathlib import Path
 
 DAEMON_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(DAEMON_DIR))
-# config.py membuat WORKSPACE_DIR saat di-import; arahkan ke temp supaya rumah asisten asli tak tersentuh.
+# config.py creates WORKSPACE_DIR on import; point it at a temp dir so the real assistant home is untouched
 _TMP = tempfile.mkdtemp(prefix="aichatd-isolated-")
 atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
 os.environ["AICHAT_WORKSPACE"] = str(Path(_TMP) / "workspace")
@@ -26,7 +26,7 @@ def _options(**overrides):
         claude_session_id="00000000-0000-0000-0000-000000000001",
         model=None,
         effort=None,
-        append_prompt="persona kontak",
+        append_prompt="contact persona",
         mcp_servers={"dlabs": {"type": "http", "url": "http://127.0.0.1/mcp"}},
         cwd=str(Path(_TMP) / "repo"),
         tools=["Read", "Bash"],
@@ -37,7 +37,7 @@ def _options(**overrides):
 
 
 def _argv(opts) -> list[str]:
-    transport = SubprocessCLITransport(prompt="halo", options=opts)
+    transport = SubprocessCLITransport(prompt="hello", options=opts)
     transport._cli_path = "claude"
     return transport._build_command()
 
@@ -48,9 +48,9 @@ def _value_after(argv: list[str], flag: str) -> str:
 
 def test_isolated_options():
     contact = config.WORKSPACE_DIR.parent / "contact"
-    (contact / "sisa").mkdir(parents=True, exist_ok=True)
-    (contact / "sisa" / "rahasia.txt").write_text("x")
-    (contact / "catatan.md").write_text("x")
+    (contact / "leftover").mkdir(parents=True, exist_ok=True)
+    (contact / "leftover" / "secret.txt").write_text("x")
+    (contact / "notes.md").write_text("x")
 
     opts = _options(isolated=True, model="opus", effort="max")
 
@@ -88,7 +88,7 @@ def test_isolated_argv():
     assert not any(a.startswith("--setting-sources=") and a != "--setting-sources=" for a in argv)
 
 
-def test_default_tetap_asisten_user():
+def test_default_stays_user_assistant():
     opts = _options()
     argv = _argv(opts)
 
@@ -114,17 +114,17 @@ def _rejects(request_cls, **fields) -> bool:
     return False
 
 
-def test_request_menolak_field_tak_dikenal():
+def test_request_rejects_unknown_fields():
     from main import IsolatedMessageRequest, MessageRequest
 
     assert _rejects(MessageRequest, text="x", isolated=True)
     assert _rejects(MessageRequest, text="x", strict_mcp=True)
     assert IsolatedMessageRequest(text="x", started=True, append_prompt="p").started is True
     for field in ("model", "effort", "tools", "cwd", "mcp_servers", "isolated"):
-        assert _rejects(IsolatedMessageRequest, text="x", **{field: "nilai"}), field
+        assert _rejects(IsolatedMessageRequest, text="x", **{field: "value"}), field
 
 
-def test_sesi_tak_bisa_berganti_mode():
+def test_session_cannot_switch_mode():
     import asyncio
 
     import session_manager
@@ -142,9 +142,9 @@ def test_sesi_tak_bisa_berganti_mode():
         try:
             manager = session_manager.SessionManager()
             common = dict(started=False, model=None, effort=None, append_prompt=None)
-            await manager.get_or_create("sesi-1", isolated=True, **common)
+            await manager.get_or_create("session-1", isolated=True, **common)
             try:
-                await manager.get_or_create("sesi-1", isolated=False, **common)
+                await manager.get_or_create("session-1", isolated=False, **common)
             except session_manager.SessionModeConflict:
                 return True
             return False
@@ -154,7 +154,7 @@ def test_sesi_tak_bisa_berganti_mode():
     assert asyncio.run(scenario())
 
 
-def test_route_isolated_dan_409_saat_mode_berbeda():
+def test_isolated_route_and_409_on_mode_mismatch():
     from fastapi.testclient import TestClient
 
     import main
@@ -170,7 +170,7 @@ def test_route_isolated_dan_409_saat_mode_berbeda():
         return FakeClient()
 
     async def fake_run_turn(client, text):
-        return "jawaban", 0.0, {}
+        return "answer", 0.0, {}
 
     saved = (main.config.CLAUDE_CLI_PATH, main.claude_client.new_client, main.claude_client.run_turn)
     main.config.CLAUDE_CLI_PATH = "claude"
@@ -182,7 +182,7 @@ def test_route_isolated_dan_409_saat_mode_berbeda():
         assert http.post("/v1/sessions/s-x/isolated-messages", json={"text": "x", "model": "opus"}).status_code == 422
 
         ok = http.post("/v1/sessions/s-iso/isolated-messages", json={"text": "x", "append_prompt": "p"})
-        assert ok.status_code == 200 and ok.json()["reply"] == "jawaban"
+        assert ok.status_code == 200 and ok.json()["reply"] == "answer"
         assert captured[-1]["isolated"] is True
         assert captured[-1]["mcp_servers"] is None and captured[-1]["tools"] is None
 

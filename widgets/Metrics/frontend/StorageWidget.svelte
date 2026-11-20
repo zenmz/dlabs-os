@@ -6,6 +6,10 @@
     import WidgetCard from './WidgetCard.svelte';
     import { ProgressBar, Button } from '@dlabsos/ui';
 
+    export let ctx;
+
+    const t = ctx.t;
+
     $: disk = $metrics.disk;
     $: pct = disk?.pct ?? null;
     $: availableGB = disk ? formatGB(disk.total - disk.used) : '—';
@@ -31,7 +35,7 @@
 
     <div class="sw-footer">
         <span class="sw-footer-label">Local Disk · {totalGB} GB</span>
-        <Button type="button" variant="secondary" size="sm" title="Segera hadir" disabled>Release</Button>
+        <Button type="button" variant="secondary" size="sm" title={$t('metrics.comingSoon')} disabled>Release</Button>
     </div>
 </WidgetCard>
 
@@ -72,7 +76,6 @@
         margin-top: 1rem;
     }
 
-    /* Gradient biru→hijau khas dlabs, sama seperti Processor. */
     .sw-bar-wrap :global(.dlabsos-progress-fill) {
         background: linear-gradient(90deg, var(--dlabsos-blue), var(--dlabsos-green));
     }
@@ -87,9 +90,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        /* auto: menyerap SISA ruang vertikal WidgetCard (flex column, height:100%)
-           dan mengempis sampai 0 kalau ruang sempit — footer menempel ke tepi
-           bawah kartu TANPA overflow, jarak ke konten di atasnya yang adaptif. */
+        /* absorbs leftover height so the footer sticks to the card bottom without overflow */
         margin-top: auto;
     }
 

@@ -4,11 +4,11 @@
     import { statusFor } from './metricsFormat.js';
     import WidgetCard from './WidgetCard.svelte';
 
-    // ctx dari kernel (buildWidgetCtx) — { openWindow, theme, ui, apiBase }.
     export let ctx;
 
-    // Surface window milik paket ini (metrics), dibuka via ctx.openWindow —
-    // pluginSlug harus cocok dengan id surface kind:'window' di manifest/main.js.
+    const t = ctx.t;
+
+    // pluginSlug must match the kind:'window' surface id in main.js
     const DETAIL_WINDOW = { pluginSlug: 'system-monitor', title: 'System Monitor', width: 460, height: 680 };
 
     const RADIUS = 26;
@@ -32,13 +32,13 @@
     <div class="wm-top">
         <div class="wm-info">
             <h3 class="wm-title">Processor</h3>
-            <p class="wm-subtitle">{$metrics.model ?? 'Mendeteksi CPU…'}</p>
+            <p class="wm-subtitle">{$metrics.model ?? $t('metrics.detectingCpu')}</p>
         </div>
 
         <div class="wm-side">
             <div class="wm-status">
                 <span class="wm-status-dot" class:is-online={$metrics.online} style:background={status.color}></span>
-                <span class="wm-status-label" style:--status-color={status.color}>{status.label}</span>
+                <span class="wm-status-label" style:--status-color={status.color}>{$t(status.labelKey)}</span>
             </div>
 
             <div class="wm-gauge">
@@ -72,12 +72,7 @@
 <style>
     .wm-top {
         display: flex;
-        /* flex-start — judul & sisi (status+gauge) menempel ke ATAS kartu,
-           tidak center vertikal. .wm-top sendiri flex:1 mengisi seluruh sisa
-           ruang WidgetCard (dari padding-top sampai padding-bottom) supaya
-           .wm-side punya tinggi acuan definit (height:100% di bawah bisa
-           mengembang). min-height:0 supaya boleh mengecil juga kalau rowSpan
-           kartu kecil. */
+        /* .wm-top fills the card so .wm-side has a definite height reference; min-height:0 lets it shrink */
         align-items: flex-start;
         gap: 0.5rem;
         flex: 1;
@@ -90,12 +85,7 @@
     }
 
     .wm-side {
-        /* Wadah status+gauge. height:100% mengembang ikut tinggi .wm-top (=sisa
-           ruang kartu), tapi DI-CAP max-height supaya gauge tidak jadi raksasa
-           di kartu tinggi — inilah "mengembang tapi dibatasi max". Karena
-           .wm-top align-items:flex-start, box ini menempel di atas. align-items:
-           center di dalam sini bikin .wm-status center vertikal relatif ke
-           .wm-gauge (yang mengisi tinggi penuh box ini). */
+        /* grows with .wm-top but is capped so the gauge does not balloon on tall cards */
         display: flex;
         align-items: center;
         gap: 0.6rem;
@@ -141,25 +131,18 @@
     .wm-status-label {
         font-size: 0.75rem;
         font-weight: 600;
-        /* --status-color (dari statusFor()) sering kurang kontras dipakai
-           langsung sebagai warna teks di atas kartu glass — campur ke arah
-           --dlabsos-text (gelap di tema terang, terang di tema gelap) supaya
-           tetap terbaca di kedua tema, tanpa mengubah token warna semantik
-           global (dot tetap pakai warna murni, cuma teksnya yang dikontraskan). */
+        /* mix toward the text token so the label stays readable on both themes */
         color: color-mix(in srgb, var(--status-color) 60%, var(--dlabsos-text) 40%);
     }
 
     .wm-gauge {
         position: relative;
-        /* Isi tinggi penuh .wm-side (yang sudah mengembang + di-cap max-height
-           di sana). width:auto + aspect-ratio:1 menghitung lebar dari tinggi
-           final ini — gauge tetap bundar sempurna di ukuran berapa pun. */
+        /* width derives from the final height, keeping the gauge round */
         height: 100%;
         width: auto;
         aspect-ratio: 1;
         flex-shrink: 0;
-        /* container query utk ukuran font %  — supaya teks ikut mengecil/
-           membesar proporsional terhadap ukuran gauge sungguhan, bukan rem tetap. */
+        /* font sizes track the gauge via container units */
         container-type: size;
     }
 

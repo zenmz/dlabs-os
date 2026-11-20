@@ -29,7 +29,7 @@ func TestRaiseFileLimitRaisesALowOne(t *testing.T) {
 	rendah := asli
 	rendah.Cur = 256
 	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &rendah); err != nil {
-		t.Skipf("tak bisa menurunkan batas untuk menyiapkan uji: %v", err)
+		t.Skipf("cannot lower the limit to set up the test: %v", err)
 	}
 
 	lama, baru, err := RaiseFileLimit()
@@ -37,7 +37,7 @@ func TestRaiseFileLimitRaisesALowOne(t *testing.T) {
 		t.Fatalf("RaiseFileLimit: %v", err)
 	}
 	if lama != 256 {
-		t.Fatalf("batas lama dilaporkan %d, seharusnya 256", lama)
+		t.Fatalf("old limit reported as %d, should be 256", lama)
 	}
 
 	diharap := DesiredFileLimit
@@ -45,12 +45,12 @@ func TestRaiseFileLimitRaisesALowOne(t *testing.T) {
 		diharap = asli.Max
 	}
 	if baru != diharap {
-		t.Fatalf("batas baru %d, seharusnya %d", baru, diharap)
+		t.Fatalf("new limit %d, should be %d", baru, diharap)
 	}
 
 	// What comes back has to be the number IN FORCE, not the number requested.
 	if berlaku := readLimit(t); berlaku.Cur != baru {
-		t.Fatalf("dilaporkan %d tapi yang berlaku %d", baru, berlaku.Cur)
+		t.Fatalf("reported %d but effective %d", baru, berlaku.Cur)
 	}
 }
 
@@ -61,14 +61,14 @@ func TestRaiseFileLimitRaisesALowOne(t *testing.T) {
 func TestRaiseFileLimitDoesNotLowerAHighOne(t *testing.T) {
 	asli := readLimit(t)
 	if asli.Max <= DesiredFileLimit {
-		t.Skip("batas keras tak menyisakan ruang di atas nilai yang diinginkan")
+		t.Skip("the hard limit leaves no room above the wanted value")
 	}
 	t.Cleanup(func() { _ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &asli) })
 
 	tinggi := asli
 	tinggi.Cur = DesiredFileLimit + 1024
 	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &tinggi); err != nil {
-		t.Skipf("tak bisa menaikkan batas untuk menyiapkan uji: %v", err)
+		t.Skipf("cannot raise the limit to set up the test: %v", err)
 	}
 
 	lama, baru, err := RaiseFileLimit()
@@ -76,7 +76,7 @@ func TestRaiseFileLimitDoesNotLowerAHighOne(t *testing.T) {
 		t.Fatalf("RaiseFileLimit: %v", err)
 	}
 	if lama != tinggi.Cur || baru != tinggi.Cur {
-		t.Fatalf("batas %d diubah jadi %d — yang sudah cukup tak boleh disentuh", lama, baru)
+		t.Fatalf("limit %d changed to %d — one that is already enough must not be touched", lama, baru)
 	}
 }
 
@@ -93,7 +93,7 @@ func TestRaiseFileLimitClampsToHardLimit(t *testing.T) {
 	sempit.Cur = 256
 	sempit.Max = 512
 	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &sempit); err != nil {
-		t.Skipf("tak bisa mempersempit batas keras: %v", err)
+		t.Skipf("cannot narrow the hard limit: %v", err)
 	}
 
 	lama, baru, err := RaiseFileLimit()
@@ -101,6 +101,6 @@ func TestRaiseFileLimitClampsToHardLimit(t *testing.T) {
 		t.Fatalf("RaiseFileLimit: %v", err)
 	}
 	if lama != 256 || baru != 512 {
-		t.Fatalf("dari %d ke %d, seharusnya 256 ke 512 (batas keras)", lama, baru)
+		t.Fatalf("from %d to %d, should be 256 to 512 (hard limit)", lama, baru)
 	}
 }

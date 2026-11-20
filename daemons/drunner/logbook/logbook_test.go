@@ -19,7 +19,7 @@ func testFile(t *testing.T) *LogFile {
 	t.Helper()
 	b, err := OpenLogFile(filepath.Join(t.TempDir(), "uji.log"))
 	if err != nil {
-		t.Fatalf("buka berkas: %v", err)
+		t.Fatalf("open file: %v", err)
 	}
 	t.Cleanup(func() { b.CloseAll() })
 	return b
@@ -27,7 +27,7 @@ func testFile(t *testing.T) *LogFile {
 
 func TestRotationKeepsOldContentAndEmptiesTheNew(t *testing.T) {
 	b := testFile(t)
-	fmt.Fprintln(b.File(), "baris lama")
+	fmt.Fprintln(b.File(), "old line")
 
 	if _, err := b.Rotate(3); err != nil {
 		t.Fatalf("rotasi: %v", err)
@@ -35,13 +35,13 @@ func TestRotationKeepsOldContentAndEmptiesTheNew(t *testing.T) {
 
 	lama, err := os.ReadFile(b.Path() + ".1")
 	if err != nil {
-		t.Fatalf("berkas .1 tak dibuat: %v", err)
+		t.Fatalf("file .1 was not created: %v", err)
 	}
-	if !strings.Contains(string(lama), "baris lama") {
-		t.Fatalf(".1 tak memuat isi lama: %q", lama)
+	if !strings.Contains(string(lama), "old line") {
+		t.Fatalf(".1 does not hold the old content: %q", lama)
 	}
 	if b.Size() != 0 {
-		t.Fatalf("berkas utama tidak dipotong: %d byte", b.Size())
+		t.Fatalf("main file was not truncated: %d bytes", b.Size())
 	}
 }
 
@@ -54,33 +54,33 @@ func TestWritesAfterRotationStillLand(t *testing.T) {
 	if _, err := b.Rotate(2); err != nil {
 		t.Fatalf("rotasi: %v", err)
 	}
-	fmt.Fprintln(b.File(), "sesudah rotasi")
+	fmt.Fprintln(b.File(), "after rotation")
 
 	isi, _ := os.ReadFile(b.Path())
-	if !strings.Contains(string(isi), "sesudah rotasi") {
-		t.Fatalf("penulisan sesudah rotasi hilang: %q", isi)
+	if !strings.Contains(string(isi), "after rotation") {
+		t.Fatalf("write after rotation lost: %q", isi)
 	}
 	if len(isi) > 100 {
-		t.Fatalf("berkas membesar lagi seukuran isi lama (%d byte) — offset tak ikut turun", len(isi))
+		t.Fatalf("file grew back to the size of the old content (%d bytes) — the offset did not drop", len(isi))
 	}
 }
 
 func TestRetentionLimitEnforcedAndOldestDropped(t *testing.T) {
 	b := testFile(t)
 	for i := 1; i <= 5; i++ {
-		fmt.Fprintf(b.File(), "putaran %d\n", i)
+		fmt.Fprintf(b.File(), "round %d\n", i)
 		if _, err := b.Rotate(2); err != nil {
 			t.Fatalf("rotasi %d: %v", i, err)
 		}
 	}
 	if _, err := os.Stat(b.Path() + ".3"); err == nil {
-		t.Fatal("berkas .3 ada padahal keep=2 — disk akan penuh diam-diam")
+		t.Fatal("file .3 exists although keep=2 — the disk would fill silently")
 	}
 	// And what remains has to be the NEWEST, not the oldest: a rotation that keeps the first
 	// copy forever is the same as not rotating at all.
 	isi, _ := os.ReadFile(b.Path() + ".1")
-	if !strings.Contains(string(isi), "putaran 5") {
-		t.Fatalf(".1 bukan yang terbaru: %q", isi)
+	if !strings.Contains(string(isi), "round 5") {
+		t.Fatalf(".1 is not the newest: %q", isi)
 	}
 }
 
@@ -102,7 +102,7 @@ func TestTailRecoversFromExternalTruncationViaSize(t *testing.T) {
 
 	got := e.Read()
 	if len(got) != 1 || got[0] != "pendek" {
-		t.Fatalf("pemotongan dari luar tak terdeteksi: %v", got)
+		t.Fatalf("external truncation not detected: %v", got)
 	}
 }
 
@@ -129,7 +129,7 @@ func TestTailRecoversAfterFileTruncated(t *testing.T) {
 
 	got := e.Read()
 	if len(got) != 1 || got[0] != "sesudah" {
-		t.Fatalf("ekor tak pulih sesudah pemotongan: %v", got)
+		t.Fatalf("tail did not recover after truncation: %v", got)
 	}
 }
 
@@ -139,11 +139,11 @@ func TestTailHoldsBackIncompleteLine(t *testing.T) {
 
 	fmt.Fprint(b.File(), "seten")
 	if got := e.Read(); len(got) != 0 {
-		t.Fatalf("baris tanpa newline sudah dipancarkan: %v", got)
+		t.Fatalf("line without newline was already emitted: %v", got)
 	}
 	fmt.Fprint(b.File(), "gah\n")
 	if got := e.Read(); len(got) != 1 || got[0] != "setengah" {
-		t.Fatalf("baris tak disambung: %v", got)
+		t.Fatalf("line was not joined: %v", got)
 	}
 }
 
@@ -154,19 +154,19 @@ func TestRingReturnsNewestInOrder(t *testing.T) {
 	}
 	got := c.Get(0)
 	if len(got) != 3 {
-		t.Fatalf("muat cincin tak ditegakkan: %d", len(got))
+		t.Fatalf("ring capacity not enforced: %d", len(got))
 	}
 	if got[0].Teks != "3" || got[2].Teks != "5" {
-		t.Fatalf("urutan/isi salah: %v %v %v", got[0].Teks, got[1].Teks, got[2].Teks)
+		t.Fatalf("wrong order/content: %v %v %v", got[0].Teks, got[1].Teks, got[2].Teks)
 	}
 }
 
 func TestPartlyFilledRingReturnsNoEmptyLines(t *testing.T) {
 	c := NewRing(10)
-	c.Add(Line{Teks: "satu"})
+	c.Add(Line{Teks: "one"})
 	got := c.Get(5)
-	if len(got) != 1 || got[0].Teks != "satu" {
-		t.Fatalf("cincin setengah isi = %v", got)
+	if len(got) != 1 || got[0].Teks != "one" {
+		t.Fatalf("half-full ring = %v", got)
 	}
 }
 
@@ -187,7 +187,7 @@ func TestLaggingViewerClosed_NotBlockingBroadcaster(t *testing.T) {
 	select {
 	case <-selesai:
 	case <-time.After(3 * time.Second):
-		t.Fatal("penyiar memblokir pada viewer yang tak membaca — satu panel lambat menghentikan seluruh runner")
+		t.Fatal("broadcaster blocked on a viewer that does not read — one slow panel would stall the whole runner")
 	}
 
 	// A lagging channel has to be CLOSED, so its reader knows it was cut off rather than

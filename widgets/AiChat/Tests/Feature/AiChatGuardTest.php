@@ -8,19 +8,12 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
 
-/**
- * Guard widget AI Chat (rate limit + cost cap). Keduanya menolak 429 SEBELUM
- * job di-dispatch, jadi test tak menyentuh Claude CLI / queue worker.
- *
- * RefreshDatabase: guard sekarang baca override dari tabel `settings` (lihat
- * AiChatService::guardConfig(), bisa diedit user lewat panel Pengaturan) —
- * bukan cuma config() lagi.
- */
+/** Both guards reject with 429 before any job is dispatched, so no Claude CLI or queue worker is touched. */
 class AiChatGuardTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_menolak_429_saat_rate_limit_terlampaui(): void
+    public function test_rejects_429_when_rate_limit_exceeded(): void
     {
         config(['ai-chat.rate_per_minute' => 12]);
         $session = 'sess-rate';
@@ -34,19 +27,19 @@ class AiChatGuardTest extends TestCase
             ->assertJsonStructure(['message']);
     }
 
-    public function test_menolak_429_saat_cost_cap_harian_tercapai(): void
+    public function test_rejects_429_when_daily_cost_cap_reached(): void
     {
         config(['ai-chat.daily_cost_cap' => 5.0]);
         Cache::put(AiChatService::dailyCostCacheKey(), 5.0, now()->endOfDay());
 
         $this->postJson(route('api.ai-chat.message', ['session' => 'sess-cost']), ['text' => 'halo'])
             ->assertStatus(429)
-            ->assertJsonPath('message', fn ($m) => str_contains($m, 'harian'));
+            ->assertJsonPath('message', fn ($m) => str_contains($m, 'Daily'));
     }
 
-    public function test_meloloskan_validasi_saat_di_bawah_semua_guard(): void
+    public function test_passes_through_to_validation_when_below_all_guards(): void
     {
-        // text kosong → 422 (validasi jalan, guard tidak menghalangi request valid).
+        // Empty text → 422: validation runs, guards do not block a valid request.
         $this->postJson(route('api.ai-chat.message', ['session' => 'sess-ok']), ['text' => ''])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['text']);

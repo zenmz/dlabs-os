@@ -36,21 +36,21 @@ func TestOldHistorySurvivesColumnRename(t *testing.T) {
 
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
-		t.Fatalf("buka db lama: %v", err)
+		t.Fatalf("open old db: %v", err)
 	}
 	if _, err := db.Exec(oldHistorySchema); err != nil {
-		t.Fatalf("pasang skema lama: %v", err)
+		t.Fatalf("install old schema: %v", err)
 	}
 	if _, err := db.Exec(
 		`INSERT INTO riwayat (slug, mulai_pada, sinyal, sebab) VALUES (?, ?, ?, ?)`,
 		"metrics", 1000, "SIGTERM", "dihentikan operator"); err != nil {
-		t.Fatalf("isi baris lama: %v", err)
+		t.Fatalf("fill old row: %v", err)
 	}
 	db.Close()
 
 	store, err := Open(dir)
 	if err != nil {
-		t.Fatalf("Open atas db lama gagal — migrasi tak jalan: %v", err)
+		t.Fatalf("Open on the old db failed — migration did not run: %v", err)
 	}
 	defer store.Close()
 
@@ -62,10 +62,10 @@ func TestOldHistorySurvivesColumnRename(t *testing.T) {
 		t.Fatalf("LastHistory sesudah migrasi: %v", err)
 	}
 	if len(riwayat) != 1 {
-		t.Fatalf("mau 1 baris riwayat yang terbawa, dapat %d", len(riwayat))
+		t.Fatalf("want 1 history row carried over, got %d", len(riwayat))
 	}
 	if riwayat[0].Sinyal != "SIGTERM" {
-		t.Errorf("sinyal baris lama = %q, mau %q — isinya hilang saat rename", riwayat[0].Sinyal, "SIGTERM")
+		t.Errorf("signal of the old row = %q, want %q — content lost on rename", riwayat[0].Sinyal, "SIGTERM")
 	}
 
 	// And new writes have to land in that same column.
@@ -83,7 +83,7 @@ func TestOldHistorySurvivesColumnRename(t *testing.T) {
 func TestMigrationDoesNotFailAFreshDatabase(t *testing.T) {
 	store, err := Open(t.TempDir())
 	if err != nil {
-		t.Fatalf("Open db baru: %v", err)
+		t.Fatalf("Open new db: %v", err)
 	}
 	defer store.Close()
 

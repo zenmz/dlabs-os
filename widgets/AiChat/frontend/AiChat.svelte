@@ -2,6 +2,7 @@
     import { onMount, tick } from 'svelte';
     import { fly } from 'svelte/transition';
     import { cubicOut } from 'svelte/easing';
+    import { get } from 'svelte/store';
     import { appendMessage, chatState, createSession, deleteSession, clearSessions, selectSession, setEffort, setModel } from './chatStore.js';
     import ClaudeLogo from './ClaudeLogo.svelte';
     import ContextUsageChart from './ContextUsageChart.svelte';
@@ -10,37 +11,24 @@
     import { safeRenderer, escapeHtml } from '@dlabsos/kernel/lib/markdown.js';
     import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
 
-    // ctx dari kernel (buildWidgetCtx) — { openWindow, theme, ui, apiBase }.
-    // AiChat memutus import langsung ke internal kernel (dialogStore) & hardcode
-    // URL API demi portabilitas paket: dialog lewat ctx.ui, base URL lewat ctx.apiBase.
+    // no direct kernel imports and no hardcoded API URL, for package portability: dialogs via ctx.ui, base URL via ctx.apiBase
     export let ctx;
 
-    // Konfirmasi/dialog milik core — ctx.ui.confirm sudah di-scope ke surface ini
-    // (cleanup otomatis). Base URL backend widget ai-chat: '/api/ai-chat'.
+    const t = ctx.t;
     const confirm = ctx.ui.confirm;
     const API_BASE = ctx.apiBase;
 
-    // marked di-load lazy (dynamic import di onMount) supaya lib parser markdown
-    // tidak ikut bundle boot kernel. Sampai siap, pesan ditampilkan sebagai teks
-    // mentah ter-escape (fallback di renderMarkdown), lalu di-render ulang begitu
-    // markedReady menyala (dilewatkan sebagai argumen ke renderMarkdown di
-    // template supaya Svelte men-track perubahannya).
+    // marked loads lazily to stay out of the kernel boot bundle; until ready, messages render as escaped raw text.
+    // markedReady is passed into renderMarkdown in the template so Svelte tracks it.
     let marked = null;
     let markedReady = false;
 
-    // {@html renderMarkdown(...)} & extractContextChart(...) dipanggil INLINE di
-    // template blok #each — tiap keystroke (draft berubah) blok itu dievaluasi
-    // ulang untuk SEMUA pesan. Cache keyed-by-text bikin parse/ekstraksi cuma
-    // sekali per teks pesan, bukan tiap ketikan.
+    // the template calls these inline inside #each, so they re-run for ALL messages on every keystroke; cache by text
     const mdCache = new Map();
     const chartCache = new Map();
 
-    // Balasan Claude Code CLI (mis. /context) sering berupa markdown (heading,
-    // tabel) — di-render apa adanya, TAPI HTML mentah dari model tidak
-    // dipercaya begitu saja (single-user/localhost, tapi tetap defense-in-depth
-    // murah). Aturannya di kernel/lib/markdown.js: tag asing tampil sebagai teks
-    // harfiah, tak pernah dieksekusi dan tak pernah dibuang — membuangnya ikut
-    // menelan kalimat di sekitarnya (marked melahap blok HTML sampai batas blok).
+    // raw HTML from the model is not trusted: foreign tags show as literal text (kernel/lib/markdown.js),
+    // never stripped, since stripping swallows surrounding sentences
     function renderMarkdown(text, ready = markedReady) {
         const key = text ?? '';
         if (!ready || !marked) return escapeHtml(key);
@@ -50,10 +38,7 @@
         return html;
     }
 
-    // Balasan /context punya tabel "Estimated usage by category" — daripada
-    // ditampilkan sebagai tabel markdown mentah (susah dibaca sekilas), tabel
-    // itu diekstrak lalu divisualisasikan pakai ContextUsageChart, sisa teks
-    // (heading Model/Tokens, tabel Memory Files/Skills) tetap markdown biasa.
+    // the /context reply's "Estimated usage by category" table is extracted and drawn with ContextUsageChart
     function extractContextChart(text) {
         const key = text ?? '';
         if (chartCache.has(key)) return chartCache.get(key);
@@ -66,7 +51,7 @@
         const match = /### Estimated usage by category\n\n((?:\|.*\n?)+)/.exec(text ?? '');
         if (!match) return null;
 
-        const lines = match[1].trim().split('\n').slice(2); // buang baris header + separator "---"
+        const lines = match[1].trim().split('\n').slice(2); // drop the header and "---" separator rows
         const data = lines
             .map((line) => {
                 const cells = line.split('|').map((c) => c.trim()).filter((c) => c !== '');
@@ -86,33 +71,25 @@
         };
     }
 
-    const EFFORT_LABELS = { low: 'Rendah', medium: 'Sedang', high: 'Tinggi', xhigh: 'Sangat Tinggi', max: 'Maks' };
     const DEFAULT_EFFORT = 'medium';
     const DEFAULT_MODEL = 'haiku';
 
     let rootEl;
     let inputEl;
     let bodyEl;
-    // true begitu user men-scroll NAIK menjauh dari dasar — dipakai supaya
-    // auto-scroll-ke-bawah (mis. setelah markdown lazy ter-render saat restore)
-    // tak menyeret paksa user yang lagi baca pesan lama.
+    // true once the user scrolls up, so auto-scroll-to-bottom does not drag them away from old messages
     let hasUserScrolled = false;
     let focused = false;
     let view = 'chat'; // 'chat' | 'history'
     let draft = '';
 
-    // Memory — MEMORY.md yang dipelihara asisten (fakta durable tentang user). Section
-    // di panel Pengaturan, dimuat saat modal dibuka & disimpan bareng tombol Simpan
-    // utama (lihat saveSettings) — bukan tombol simpan sendiri.
+    // MEMORY.md maintained by the assistant; loaded when the modal opens and saved with the main Save button
     let memoryContent = '';
     let memoryDraft = '';
     let memoryLoading = false;
     $: memoryDirty = memoryDraft !== memoryContent;
 
-    // Persona — PERSONA.md (identitas/gaya bicara custom asisten), file workspace
-    // (bukan Setting DB) supaya asisten bisa self-edit lewat tool file-nya sendiri saat
-    // user minta ganti identitas di chat. Kosong = pakai identitas dasar bawaan. Sama
-    // seperti Memory: disimpan bareng tombol Simpan utama di panel Pengaturan.
+    // PERSONA.md lives in the workspace (not a DB Setting) so the assistant can edit it itself; empty = default identity
     let personaContent = '';
     let personaDraft = '';
     let personaLoading = false;
@@ -120,32 +97,25 @@
     let sending = false;
     let isMultiline = false;
     let singleLineHeight = 0;
-    let lastInputHeight = null; // tinggi px terakhir yg diterapkan (utk transisi mulus autoGrow)
-    // Fallback sinkron dengan AiChatService::MODELS/EFFORT_LEVELS (backend) —
-    // dipakai sebagai isi awal supaya pill/menu model tidak kosong sesaat
-    // kalau panel difokuskan sebelum fetch /api/ai-chat/models selesai.
-    // Fetch di onMount tetap jalan untuk tetap sinkron kalau backend berubah.
+    let lastInputHeight = null; // last applied height in px, for a smooth autoGrow transition
+    // initial fallback mirroring AiChatService::MODELS/EFFORT_LEVELS so the model menu is not empty before /models answers
     let models = [
-        { id: 'fable', name: 'Fable 5', desc: 'Untuk tantangan terberat Anda' },
-        { id: 'opus', name: 'Opus 4.8', desc: 'Untuk tugas kompleks' },
-        { id: 'sonnet', name: 'Sonnet 5', desc: 'Paling efisien untuk tugas sehari-hari' },
-        { id: 'haiku', name: 'Haiku 4.5', desc: 'Tercepat untuk jawaban cepat' },
+        { id: 'fable', name: 'Fable 5', desc: get(t)('aiChat.model.fable') },
+        { id: 'opus', name: 'Opus 4.8', desc: get(t)('aiChat.model.opus') },
+        { id: 'sonnet', name: 'Sonnet 5', desc: get(t)('aiChat.model.sonnet') },
+        { id: 'haiku', name: 'Haiku 4.5', desc: get(t)('aiChat.model.haiku') },
     ];
     let efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
     let modelMenuOpen = false;
     let modelMenuView = 'main'; // 'main' | 'effort'
     let modelTriggerEl;
 
-    // Daftar "/" command (command bawaan CLI yang aman dipanggil headless +
-    // skill project/user/plugin yang ditemukan AiChatService::listCommands()) —
-    // dipakai buat dropdown autocomplete waktu user ngetik "/" di textarea.
+    // "/" commands (headless-safe CLI built-ins plus skills from AiChatService::listCommands()) for the autocomplete dropdown
     let commands = [];
     let commandActiveIndex = 0;
     let commandMenuDismissed = false;
 
-    // Panel Pengaturan (rate limit, cost cap, provider/model default, persona) —
-    // dimuat dari GET /api/ai-chat/settings, diedit di `settingsDraft` (salinan
-    // terpisah dari `settingsData` supaya "Batal" bisa buang perubahan tanpa refetch).
+    // edited in `settingsDraft`, a copy of `settingsData`, so Cancel discards changes without refetching
     const PROVIDER_OPTIONS = [
         { value: 'claude', label: 'Claude Code' },
         { value: 'codex', label: 'Codex' },
@@ -158,13 +128,10 @@
     let settingsDraft = null;
     $: modelOptions = settingsDraft?.providers?.[settingsDraft.default_provider]?.models ?? [];
 
-    // Preferensi tampilan biaya (currency/kurs) — dimuat ambient di onMount (bukan cuma
-    // waktu panel Pengaturan dibuka) supaya meta token/biaya di tiap bubble pesan (lihat
-    // formatCost, dipakai di template #each pesan) sudah bisa format Rp sejak awal.
+    // loaded on mount (not only when Settings opens) so per-message costs can format as Rp from the start
     let usagePrefs = { currency: 'usd', usd_to_idr_rate: 16300 };
 
-    // `prefs` default ke usagePrefs (tersimpan) — dioverride settingsDraft di modal
-    // Pengaturan supaya ganti currency langsung kepreview sebelum disimpan.
+    // prefs defaults to the saved usagePrefs; the settings modal passes settingsDraft to preview before saving
     function formatCost(usd, prefs = usagePrefs) {
         const n = Number(usd) || 0;
         if (prefs.currency === 'idr') {
@@ -199,7 +166,7 @@
                 providers: data.providers,
             };
         } catch {
-            settingsError = 'Gagal memuat pengaturan.';
+            settingsError = $t('aiChat.settingsLoadFailed');
         } finally {
             settingsLoading = false;
         }
@@ -211,8 +178,7 @@
         settingsOpen = false;
     }
 
-    // Ganti provider di draft → ikut lompat ke default_model provider itu, supaya
-    // select model tidak nyangkut nilai model provider sebelumnya.
+    // switch to the new provider's default model so the select does not keep the previous provider's value
     function onProviderChange() {
         settingsDraft.default_model = settingsDraft.providers?.[settingsDraft.default_provider]?.default_model ?? '';
     }
@@ -233,14 +199,11 @@
             }),
         });
         const data = await res.json().catch(() => null);
-        if (!res.ok) throw new Error(data?.message || `Request gagal (${res.status})`);
+        if (!res.ok) throw new Error(data?.message || $t('aiChat.requestFailed', { status: res.status }));
         settingsData = data;
         usagePrefs = { currency: data.currency, usd_to_idr_rate: data.usd_to_idr_rate };
     }
 
-    // Simpan Memory/Persona SEKALIAN lewat tombol "Simpan" utama (kalau ada draft
-    // yang belum tersimpan) — user tidak perlu tombol simpan terpisah tiap section,
-    // satu klik "Simpan" di footer beresin semuanya.
     async function saveMemoryRequest() {
         const res = await fetch(`${API_BASE}/memory`, {
             method: 'PUT',
@@ -273,9 +236,9 @@
             if (personaDirty) tasks.push(savePersonaRequest());
             await Promise.all(tasks);
             settingsOpen = false;
-            ctx.ui?.toast?.('Pengaturan asisten tersimpan');
+            ctx.ui?.toast?.($t('aiChat.settingsSaved'));
         } catch (error) {
-            settingsError = error.message || 'Gagal menyimpan pengaturan.';
+            settingsError = error.message || $t('aiChat.settingsSaveFailed');
         } finally {
             settingsSaving = false;
         }
@@ -284,20 +247,15 @@
     onMount(() => {
         if (inputEl) singleLineHeight = inputEl.scrollHeight;
 
-        // Restore: begitu panel di-mount ulang (window reload) & sesi tersimpan
-        // (localStorage) punya pesan, langsung ke pesan terakhir.
+        // restore: jump to the last message after a remount
         tick().then(scrollToBottom);
 
         import('marked')
             .then((mod) => {
                 marked = mod.marked;
                 marked.use({ gfm: true, breaks: true, renderer: safeRenderer(mod) });
-                markedReady = true; // trigger re-render pesan (lihat renderMarkdown di template)
-                // marked di-load lazy → tinggi tiap pesan bertambah setelah
-                // markdown benar-benar ter-render; tanpa scroll ulang di sini,
-                // posisi berhenti di tinggi PRA-render (teks mentah) sehingga
-                // kelihatan tak mentok ke pesan terakhir. Skip kalau user sudah
-                // scroll naik sendiri (jangan seret paksa).
+                markedReady = true;
+                // rendered markdown makes messages taller; rescroll unless the user scrolled up themselves
                 if (!hasUserScrolled) tick().then(scrollToBottom);
             })
             .catch(() => {});
@@ -328,28 +286,28 @@
     $: sessions = $chatState.sessions;
     $: activeSession = sessions.find((s) => s.id === $chatState.activeSessionId) ?? null;
     $: selectedModelInfo = models.find((m) => m.id === $chatState.model) ?? null;
-    $: selectedEffortLabel = EFFORT_LABELS[$chatState.effort] ?? $chatState.effort;
-    // Menu command aktif selama draft masih persis "/" + nama command yang
-    // lagi diketik (belum ada spasi) — begitu user lanjut ngetik argumen
-    // (ada spasi), dianggap sudah selesai memilih command, menu tertutup.
+    $: effortLabels = {
+        low: $t('aiChat.effort.low'),
+        medium: $t('aiChat.effort.medium'),
+        high: $t('aiChat.effort.high'),
+        xhigh: $t('aiChat.effort.xhigh'),
+        max: $t('aiChat.effort.max'),
+    };
+    $: selectedEffortLabel = effortLabels[$chatState.effort] ?? $chatState.effort;
+    // the menu stays open while the draft is exactly "/" + a command name; a space means the command is chosen
     $: commandMatch = /^\/([a-zA-Z0-9_-]*)$/.exec(draft);
     $: commandQuery = commandMatch ? commandMatch[1].toLowerCase() : null;
     $: filteredCommands =
         commandQuery === null ? [] : commands.filter((c) => c.name.toLowerCase().includes(commandQuery)).slice(0, 8);
     $: showCommandMenu = focused && commandQuery !== null && filteredCommands.length > 0 && !commandMenuDismissed;
-    // Panel dianggap "punya isi" (dan boleh dirender) kalau sedang fokus,
-    // atau kalau sesi aktif sudah punya pesan — supaya riwayat obrolan tetap
-    // kelihatan (meski transparan/ambient) waktu kotak chat kehilangan fokus.
+    // render the body while focused or when the active session has messages, so history stays visible (ambient) after blur
     $: hasBody = focused || (activeSession && activeSession.messages.length > 0);
 
     function scrollToBottom() {
         if (bodyEl) bodyEl.scrollTop = bodyEl.scrollHeight;
     }
 
-    // Lacak apakah user sudah scroll naik (menjauh dari dasar) — >40px dari
-    // bawah dianggap "lagi baca ke atas", jadi auto-scroll restore tak memaksa
-    // turun. scrollToBottom() sendiri memicu handler ini & mereset ke false
-    // (posisi mentok bawah), jadi konsisten.
+    // more than 40px from the bottom counts as reading upward
     function onBodyScroll() {
         if (!bodyEl) return;
         hasUserScrolled = bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight > 40;
@@ -360,15 +318,8 @@
     }
 
     async function handleFocusIn() {
-        // "focusin" bubble ke rootEl setiap kali fokus pindah ke elemen mana pun
-        // DI DALAM panel (termasuk klik tombol di view Riwayat, mis. "Hapus
-        // semua") — bukan cuma waktu panel pertama kali dibuka. Reset view ke
-        // 'chat' HARUS cuma terjadi sekali, waktu panel baru transisi dari
-        // blur→fokus, bukan tiap kali fokus berpindah antar elemen di dalamnya.
-        // Sebelumnya reset ini unconditional, jadi klik tombol apa pun di view
-        // Riwayat langsung menghapus tombol itu dari DOM (via view→'chat')
-        // SEBELUM event click-nya sendiri sempat jalan — tombolnya jadi
-        // seakan-akan tidak berfungsi.
+        // focusin bubbles on every focus move inside the panel; reset the view only on the blur->focus transition,
+        // otherwise clicking a History button removes it from the DOM before its click runs
         if (!focused) {
             view = 'chat';
         }
@@ -379,34 +330,24 @@
     }
 
     function handleFocusOut() {
-        // focusout terjadi sebelum focus target baru "settle" di beberapa
-        // browser — tunda satu frame lalu cek activeElement sungguhan,
-        // supaya pindah fokus antar elemen DI DALAM panel (klik tombol
-        // Riwayat/kirim) tidak dianggap "keluar fokus".
+        // focus may not have settled at focusout in some browsers; check activeElement a frame later
         requestAnimationFrame(() => {
             if (rootEl && !rootEl.contains(document.activeElement)) {
                 focused = false;
                 modelMenuOpen = false;
-                // Panel yang ambient (gak fokus) harusnya selalu nampilin
-                // chat, bukan nyangkut di view Riwayat yang ikut jadi pudar —
-                // kalau lagi buka Riwayat terus kehilangan fokus, baliknya ke
-                // chat, sama seperti kondisi ambient normal.
+                // an ambient panel always shows chat, never a faded History view
                 view = 'chat';
             }
         });
     }
 
     function focusInputIfBackground(event) {
-        // Klik di area kosong body/panel (bukan tombol/bubble pesan) —
-        // langsung fokuskan input supaya user bisa ketik di mana pun dia klik.
+        // a click on empty panel space focuses the input
         if (event.target === event.currentTarget) inputEl?.focus();
     }
 
-    // Textarea tumbuh mengikuti isi (sampai batas max-height di CSS), supaya
-    // Shift+Enter (baris baru, lihat handleKeydown) kelihatan hasilnya.
-    // Trik transisi mulus: ukur scrollHeight dgn height:auto (reflow, TANPA paint),
-    // lalu kembalikan ke tinggi lama & set target di rAF berikutnya → CSS
-    // `transition: height` menangkap perubahan lama→baru (bukan loncat ke auto).
+    // measure scrollHeight at height:auto (reflow, no paint), restore the old height, then set the target in the next rAF
+    // so the CSS height transition animates old -> new
     function autoGrow() {
         if (!inputEl) return;
         inputEl.style.height = 'auto';
@@ -454,11 +395,11 @@
             });
             const data = await res.json().catch(() => null);
             if (!res.ok) {
-                throw new Error(data?.message || `Request gagal (${res.status})`);
+                throw new Error(data?.message || $t('aiChat.requestFailed', { status: res.status }));
             }
             appendMessage(sessionId, {
                 role: 'ai',
-                text: data.reply || '(kosong)',
+                text: data.reply || $t('aiChat.emptyReply'),
                 time: Date.now(),
                 usage: data.usage ?? null,
                 costUsd: typeof data.cost_usd === 'number' ? data.cost_usd : null,
@@ -466,7 +407,7 @@
         } catch (error) {
             appendMessage(sessionId, {
                 role: 'ai',
-                text: `⚠️ ${error.message || 'Gagal menghubungi Claude Code CLI.'}`,
+                text: `⚠️ ${error.message || $t('aiChat.connectFailed')}`,
                 time: Date.now(),
             });
         } finally {
@@ -476,9 +417,7 @@
         }
     }
 
-    // Menu slash-command didahulukan lewat `before` composerKeydown — Arrow/Enter/Tab/
-    // Escape dipakai memilih command, bukan mengirim. Kirim (Enter/Cmd-Ctrl+Enter, aman
-    // dari IME) baru ditangani composerKeydown sendiri kalau menu tak menyerap event-nya.
+    // the slash-command menu goes first via `before`: Arrow/Enter/Tab/Escape pick a command instead of sending
     function commandMenuKeydown(event) {
         if (!showCommandMenu) return false;
         if (event.key === 'ArrowDown') {
@@ -527,7 +466,7 @@
             memoryContent = data.content ?? '';
             memoryDraft = memoryContent;
         } catch {
-            // biarkan draft apa adanya kalau gagal fetch
+            // keep the draft as is when the fetch fails
         } finally {
             memoryLoading = false;
         }
@@ -541,7 +480,7 @@
             personaContent = data.content ?? '';
             personaDraft = personaContent;
         } catch {
-            // biarkan draft apa adanya kalau gagal fetch
+            // keep the draft as is when the fetch fails
         } finally {
             personaLoading = false;
         }
@@ -562,8 +501,8 @@
 
     async function clearAllSessions() {
         const ok = await confirm({
-            message: `Hapus semua riwayat obrolan (${sessions.length} sesi)? Tindakan ini tidak bisa dibatalkan.`,
-            confirmLabel: 'Hapus semua',
+            message: $t('aiChat.confirmClear', { count: sessions.length }),
+            confirmLabel: $t('aiChat.clearAll'),
         });
         if (!ok) return;
         clearSessions();
@@ -574,12 +513,8 @@
         modelMenuView = 'main';
     }
 
-    // Svelte membongkar tombol yang barusan diklik tiap kali blok
-    // {#if modelMenuView}/{#if modelMenuOpen} berpindah cabang (mis. klik
-    // "Upaya" menghapus tombolnya sendiri dari DOM). Browser lalu memindah
-    // fokus ke <body>, dan handleFocusOut salah mengira itu klik keluar
-    // panel — seluruh panel jadi kolaps ke ambient. Fix: tiap kali blok itu
-    // berpindah, refocus tombol trigger (elemen yang selalu ada) via tick().
+    // switching the {#if modelMenuView}/{#if modelMenuOpen} branch removes the clicked button, focus falls to <body>
+    // and handleFocusOut would collapse the panel; refocus the always-present trigger instead
     async function refocusTrigger() {
         await tick();
         modelTriggerEl?.focus();
@@ -610,11 +545,11 @@
 
     function relativeTime(ts) {
         const diffMin = Math.round((Date.now() - ts) / 60_000);
-        if (diffMin < 1) return 'baru saja';
-        if (diffMin < 60) return `${diffMin}m lalu`;
+        if (diffMin < 1) return $t('aiChat.time.now');
+        if (diffMin < 60) return $t('aiChat.time.minutes', { count: diffMin });
         const diffHour = Math.round(diffMin / 60);
-        if (diffHour < 24) return `${diffHour}j lalu`;
-        return `${Math.round(diffHour / 24)}h lalu`;
+        if (diffHour < 24) return $t('aiChat.time.hours', { count: diffHour });
+        return $t('aiChat.time.days', { count: Math.round(diffHour / 24) });
     }
 </script>
 
@@ -637,10 +572,10 @@
                                     {/if}
                                 </div>
                                 {#if msg.usage}
-                                    <div class="ai-msg-meta" aria-label="Pemakaian context & biaya pesan ini">
-                                        <span title="Token masuk (prompt/context)">↑{formatTokens(msg.usage.input_tokens)}</span>
-                                        <span title="Token keluar (balasan)">↓{formatTokens(msg.usage.output_tokens)}</span>
-                                        {#if msg.costUsd}<span title="Biaya giliran ini">{formatCost(msg.costUsd)}</span>{/if}
+                                    <div class="ai-msg-meta" aria-label={$t('aiChat.usage.aria')}>
+                                        <span title={$t('aiChat.usage.in')}>↑{formatTokens(msg.usage.input_tokens)}</span>
+                                        <span title={$t('aiChat.usage.out')}>↓{formatTokens(msg.usage.output_tokens)}</span>
+                                        {#if msg.costUsd}<span title={$t('aiChat.usage.cost')}>{formatCost(msg.costUsd)}</span>{/if}
                                     </div>
                                 {/if}
                             {:else}
@@ -648,7 +583,7 @@
                             {/if}
                         {/each}
                         {#if sending}
-                            <div class="ai-msg ai is-typing" aria-label="Sedang mengetik" in:fly={{ y: 8, duration: 220, easing: cubicOut }}>
+                            <div class="ai-msg ai is-typing" aria-label={$t('aiChat.typing')} in:fly={{ y: 8, duration: 220, easing: cubicOut }}>
                                 <span></span><span></span><span></span>
                             </div>
                         {/if}
@@ -657,11 +592,11 @@
             {:else}
                 <div class="ai-body" on:click={focusInputIfBackground}>
                     {#if sessions.length === 0}
-                        <div class="ai-empty"><EmptyState compact>Belum ada riwayat obrolan.</EmptyState></div>
+                        <div class="ai-empty"><EmptyState compact>{$t('aiChat.history.empty')}</EmptyState></div>
                     {:else}
                         <div class="ai-history-header">
-                            <span class="ai-history-count">{sessions.length} sesi</span>
-                            <button type="button" class="ai-history-clear" on:click={clearAllSessions}>Hapus semua</button>
+                            <span class="ai-history-count">{$t('aiChat.history.count', { count: sessions.length })}</span>
+                            <button type="button" class="ai-history-clear" on:click={clearAllSessions}>{$t('aiChat.clearAll')}</button>
                         </div>
                         {#each sessions as s (s.id)}
                             <button
@@ -672,8 +607,8 @@
                             >
                                 <span class="ai-history-dot" class:active={s.id === $chatState.activeSessionId}></span>
                                 <span class="ai-history-text">
-                                    <span class="ai-history-title">{s.title || 'Obrolan baru'}</span>
-                                    <span class="ai-history-preview">{s.messages[s.messages.length - 1]?.text ?? 'Belum ada pesan'}</span>
+                                    <span class="ai-history-title">{s.title || $t('aiChat.newChat')}</span>
+                                    <span class="ai-history-preview">{s.messages[s.messages.length - 1]?.text ?? $t('aiChat.noMessages')}</span>
                                 </span>
                                 <span class="ai-history-time">{relativeTime(s.updatedAt)}</span>
                                 <span
@@ -682,7 +617,7 @@
                                     tabindex="0"
                                     on:click={(e) => removeSession(s.id, e)}
                                     on:keydown={(e) => e.key === 'Enter' && removeSession(s.id, e)}
-                                    aria-label="Hapus sesi"
+                                    aria-label={$t('aiChat.removeSession')}
                                 >✕</span>
                             </button>
                         {/each}
@@ -715,7 +650,7 @@
                 <span class="ai-avatar"><ClaudeLogo size="1rem" /></span>
                 <textarea
                     rows="1"
-                    placeholder={activeSession && activeSession.messages.length > 0 ? 'Ketik pesan...' : 'Ketik aja Om! jangan malu-malu.'}
+                    placeholder={activeSession && activeSession.messages.length > 0 ? $t('aiChat.input.ongoing') : $t('aiChat.input.empty')}
                     bind:value={draft}
                     bind:this={inputEl}
                     on:keydown={handleKeydown}
@@ -725,9 +660,9 @@
             {#if hasBody}
                 <div class="ai-footer-actions">
                     <div class="ai-footer-left">
-                        <button type="button" class="ai-footer-btn" class:is-active={view === 'history'} on:click={openHistory}><Icon name="history" size={14} strokeWidth={1.9} /> Riwayat</button>
-                        <Button variant="ghost" size="sm" icon="plus" on:click={startNewSession}>Obrolan baru</Button>
-                        <Button variant="ghost" size="sm" icon="settings" on:click={openSettings}>Pengaturan</Button>
+                        <button type="button" class="ai-footer-btn" class:is-active={view === 'history'} on:click={openHistory}><Icon name="history" size={14} strokeWidth={1.9} /> {$t('aiChat.history')}</button>
+                        <Button variant="ghost" size="sm" icon="plus" on:click={startNewSession}>{$t('aiChat.newChat')}</Button>
+                        <Button variant="ghost" size="sm" icon="settings" on:click={openSettings}>{$t('aiChat.settings')}</Button>
                     </div>
 
                     <div class="ai-model-select">
@@ -746,7 +681,7 @@
                                                 <span class="ai-model-option-inline">
                                                     <span class="ai-model-option-name">{m.name}</span>
                                                     {#if m.id === DEFAULT_MODEL}
-                                                        <span class="ai-model-tag">Bawaan</span>
+                                                        <span class="ai-model-tag">{$t('aiChat.default')}</span>
                                                     {/if}
                                                 </span>
                                                 <span class="ai-model-option-desc">{m.desc}</span>
@@ -758,21 +693,18 @@
                                     {/each}
                                     <div class="ai-model-divider"></div>
                                     <button type="button" class="ai-model-row" on:click={openEffortView}>
-                                        <span>Upaya</span>
+                                        <span>{$t('aiChat.effort')}</span>
                                         <span class="ai-model-row-value">{selectedEffortLabel} ›</span>
                                     </button>
                                 {:else}
-                                    <button type="button" class="ai-model-row ai-model-back" on:click={backToMainView}>‹ Upaya</button>
-                                    <p class="ai-model-desc">
-                                        Upaya yang lebih tinggi berarti respons yang lebih menyeluruh, tetapi
-                                        membutuhkan waktu lebih lama dan menggunakan batas Anda lebih cepat.
-                                    </p>
+                                    <button type="button" class="ai-model-row ai-model-back" on:click={backToMainView}>‹ {$t('aiChat.effort')}</button>
+                                    <p class="ai-model-desc">{$t('aiChat.effortDesc')}</p>
                                     {#each efforts as e (e)}
                                         <button type="button" class="ai-model-option" on:click={() => pickEffort(e)}>
                                             <span class="ai-model-option-inline">
-                                                <span class="ai-model-option-name">{EFFORT_LABELS[e] ?? e}</span>
+                                                <span class="ai-model-option-name">{effortLabels[e] ?? e}</span>
                                                 {#if e === DEFAULT_EFFORT}
-                                                    <span class="ai-model-tag">Bawaan</span>
+                                                    <span class="ai-model-tag">{$t('aiChat.default')}</span>
                                                 {/if}
                                             </span>
                                             {#if e === $chatState.effort}
@@ -791,48 +723,46 @@
 </div>
 
 {#if settingsOpen}
-    <Modal bare shadow={false} label="Pengaturan asisten" zIndex={2100} on:backdrop={closeSettings}>
-        <!-- Modal dipakai `bare` (lihat komentar CSS .ai-settings) — form dibuat sendiri
-             biar Enter di salah satu field (mis. batas biaya) langsung Simpan. Satu form
-             karena semua field di sini disimpan bareng lewat SATU aksi (saveSettings). -->
+    <Modal bare shadow={false} label={$t('aiChat.settings.title')} zIndex={2100} on:backdrop={closeSettings}>
+        <!-- own form so Enter in any field saves; one form because everything saves through one action -->
         <form class="ai-settings" on:submit|preventDefault={saveSettings}>
             <div class="ai-settings-header">
-                <h2>Pengaturan asisten</h2>
-                <Button type="button" variant="ghost" size="sm" on:click={closeSettings} aria-label="Tutup">✕</Button>
+                <h2>{$t('aiChat.settings.title')}</h2>
+                <Button type="button" variant="ghost" size="sm" on:click={closeSettings} aria-label={$t('aiChat.close')}>✕</Button>
             </div>
 
             {#if settingsLoading}
-                <p class="ai-settings-hint ai-settings-fallback">Memuat…</p>
+                <p class="ai-settings-hint ai-settings-fallback">{$t('aiChat.loading')}</p>
             {:else if settingsDraft}
                 <div class="ai-settings-body">
-                    <h3 class="ai-settings-group-title">Koneksi Claude Code</h3>
+                    <h3 class="ai-settings-group-title">{$t('aiChat.group.connection')}</h3>
                     <SettingsList>
-                        <Row icon="power" title="Aktifkan asisten">
+                        <Row icon="power" title={$t('aiChat.enable')}>
                             <svelte:fragment slot="badges">
-                                <InfoTooltip text="Mati = semua pesan ditolak sebelum sampai ke CLI. Nyalakan setelah status di bawah hijau." />
+                                <InfoTooltip text={$t('aiChat.enableTip')} />
                             </svelte:fragment>
                             <svelte:fragment slot="trailing">
                                 <Toggle bind:checked={settingsDraft.enabled} />
                             </svelte:fragment>
                         </Row>
-                        <Row icon="terminal" title="Claude Code CLI" description={settingsData?.connection?.claude_cli || 'Tidak ditemukan di PATH maupun folder instalasi yang lazim'}>
+                        <Row icon="terminal" title="Claude Code CLI" description={settingsData?.connection?.claude_cli || $t('aiChat.cliMissing')}>
                             <svelte:fragment slot="trailing">
                                 <Badge variant={settingsData?.connection?.claude_detected ? 'success' : 'warn'}>
-                                    {settingsData?.connection?.claude_detected ? 'Terdeteksi' : 'Tidak ada'}
+                                    {settingsData?.connection?.claude_detected ? $t('aiChat.detected') : $t('aiChat.absent')}
                                 </Badge>
                             </svelte:fragment>
                         </Row>
-                        <Row icon="activity" title="Daemon aichatd" description={settingsData?.connection?.daemon_running ? `Jalan — ${settingsData.connection.active_sessions} sesi aktif, auth: ${settingsData.connection.auth || '-'}` : 'Mati — jalankan `php artisan daemon:sync` atau lihat widgets/AiChat/daemon/ai-chat/README.md'}>
+                        <Row icon="activity" title="Daemon aichatd" description={settingsData?.connection?.daemon_running ? $t('aiChat.daemonRunning', { sessions: settingsData.connection.active_sessions, auth: settingsData.connection.auth || '-' }) : $t('aiChat.daemonDown')}>
                             <svelte:fragment slot="trailing">
                                 <Badge variant={settingsData?.connection?.daemon_running ? 'success' : 'warn'}>
-                                    {settingsData?.connection?.daemon_running ? 'Terhubung' : 'Mati'}
+                                    {settingsData?.connection?.daemon_running ? $t('aiChat.connected') : $t('aiChat.stopped')}
                                 </Badge>
                             </svelte:fragment>
                         </Row>
                     </SettingsList>
 
                     {#if settingsData && Number(settingsDraft.daily_cost_cap) > 0}
-                        <Field label="Terpakai hari ini">
+                        <Field label={$t('aiChat.spentToday')}>
                             <span class="ai-usage-value" slot="label-end">
                                 {formatCost(settingsData.spent_today, settingsDraft)} / {formatCost(settingsDraft.daily_cost_cap, settingsDraft)}
                             </span>
@@ -842,11 +772,11 @@
                         </Field>
                     {/if}
 
-                    <h3 class="ai-settings-group-title">Provider & Model</h3>
+                    <h3 class="ai-settings-group-title">{$t('aiChat.group.provider')}</h3>
                     <SettingsList>
-                        <Row icon="bot" title="Provider">
+                        <Row icon="bot" title={$t('aiChat.provider')}>
                             <svelte:fragment slot="badges">
-                                <InfoTooltip text="CLI yang merespons pesan kalau tidak dipilih manual di chat" />
+                                <InfoTooltip text={$t('aiChat.providerTip')} />
                             </svelte:fragment>
                             <svelte:fragment slot="trailing">
                                 <Select
@@ -857,56 +787,56 @@
                                 />
                             </svelte:fragment>
                         </Row>
-                        <Row icon="bot" title="Model default">
+                        <Row icon="bot" title={$t('aiChat.defaultModel')}>
                             <svelte:fragment slot="badges">
-                                <InfoTooltip text="Dipakai kalau tidak dipilih manual di chat" />
+                                <InfoTooltip text={$t('aiChat.defaultModelTip')} />
                             </svelte:fragment>
                             <svelte:fragment slot="trailing">
                                 {#if modelOptions.length}
                                     <Select size="sm" options={modelOptions} bind:value={settingsDraft.default_model} />
                                 {:else}
-                                    <Input size="sm" placeholder="mis. sonnet" bind:value={settingsDraft.default_model} />
+                                    <Input size="sm" placeholder={$t('aiChat.modelPlaceholder')} bind:value={settingsDraft.default_model} />
                                 {/if}
                             </svelte:fragment>
                         </Row>
                     </SettingsList>
 
-                    <Field label="Instruksi tambahan">
+                    <Field label={$t('aiChat.extra')}>
                         <svelte:fragment slot="label-end">
-                            <InfoTooltip text="Digabung ke system prompt tiap obrolan baru — kosongkan kalau tidak perlu. Untuk ganti identitas/gaya bicara asisten, pakai bagian Persona di bawah." />
+                            <InfoTooltip text={$t('aiChat.extraTip')} />
                         </svelte:fragment>
-                        <Textarea rows={3} placeholder="mis. selalu jawab singkat & pakai bahasa Jawa Timuran" bind:value={settingsDraft.system_message} />
+                        <Textarea rows={3} placeholder={$t('aiChat.extraPlaceholder')} bind:value={settingsDraft.system_message} />
                     </Field>
 
-                    <Field label="Memory" hint={memoryDirty ? 'Belum tersimpan — ikut kesimpan pas klik Simpan di bawah' : ''}>
+                    <Field label={$t('aiChat.memory')} hint={memoryDirty ? $t('aiChat.unsaved') : ''}>
                         <svelte:fragment slot="label-end">
-                            <InfoTooltip text="Fakta durable yang diingat asisten tentangmu. Asisten memperbaruinya sendiri saat mengobrol — kamu juga bisa mengeditnya langsung di sini." />
+                            <InfoTooltip text={$t('aiChat.memoryTip')} />
                         </svelte:fragment>
                         <Textarea
                             rows={6}
                             bind:value={memoryDraft}
-                            placeholder={memoryLoading ? 'Memuat…' : 'Belum ada memory. Asisten akan mengisinya seiring waktu.'}
+                            placeholder={memoryLoading ? $t('aiChat.loading') : $t('aiChat.memoryEmpty')}
                             disabled={memoryLoading}
                         />
                     </Field>
 
-                    <Field label="Persona" hint={personaDirty ? 'Belum tersimpan — ikut kesimpan pas klik Simpan di bawah' : ''}>
+                    <Field label={$t('aiChat.persona')} hint={personaDirty ? $t('aiChat.unsaved') : ''}>
                         <svelte:fragment slot="label-end">
-                            <InfoTooltip text="Identitas & gaya bicara custom asisten (PERSONA.md). Kosong = pakai identitas dasar bawaan. Bisa diminta lewat chat (&quot;ganti personamu jadi...&quot;) — asisten akan menulis ke sini sendiri — atau diedit manual di sini." />
+                            <InfoTooltip text={$t('aiChat.personaTip')} />
                         </svelte:fragment>
                         <Textarea
                             rows={6}
                             bind:value={personaDraft}
-                            placeholder={personaLoading ? 'Memuat…' : 'Kosong — pakai identitas dasar bawaan.'}
+                            placeholder={personaLoading ? $t('aiChat.loading') : $t('aiChat.personaEmpty')}
                             disabled={personaLoading}
                         />
                     </Field>
 
-                    <h3 class="ai-settings-group-title">Biaya & Batas</h3>
+                    <h3 class="ai-settings-group-title">{$t('aiChat.group.cost')}</h3>
                     <SettingsList>
-                        <Row icon="dollar-sign" title="Mata uang tampilan">
+                        <Row icon="dollar-sign" title={$t('aiChat.currency')}>
                             <svelte:fragment slot="badges">
-                                <InfoTooltip text="Biaya CLI selalu dihitung dalam USD — ini cuma konversi tampilan" />
+                                <InfoTooltip text={$t('aiChat.currencyTip')} />
                             </svelte:fragment>
                             <svelte:fragment slot="trailing">
                                 <Select
@@ -917,26 +847,26 @@
                             </svelte:fragment>
                         </Row>
                         {#if settingsDraft.currency === 'idr'}
-                            <Row icon="dollar-sign" title="Kurs USD → IDR">
+                            <Row icon="dollar-sign" title={$t('aiChat.rate')}>
                                 <svelte:fragment slot="badges">
-                                    <InfoTooltip text="Dipakai buat konversi tampilan biaya ke Rupiah" />
+                                    <InfoTooltip text={$t('aiChat.rateTip')} />
                                 </svelte:fragment>
                                 <svelte:fragment slot="trailing">
                                     <Input size="sm" type="number" min="1" step="50" bind:value={settingsDraft.usd_to_idr_rate} />
                                 </svelte:fragment>
                             </Row>
                         {/if}
-                        <Row icon="dollar-sign" title="Batas biaya harian (USD)">
+                        <Row icon="dollar-sign" title={$t('aiChat.dailyCap')}>
                             <svelte:fragment slot="badges">
-                                <InfoTooltip text="Tolak pesan baru kalau biaya CLI hari ini mencapai batas · 0 = nonaktif" />
+                                <InfoTooltip text={$t('aiChat.dailyCapTip')} />
                             </svelte:fragment>
                             <svelte:fragment slot="trailing">
                                 <Input size="sm" type="number" min="0" step="0.5" bind:value={settingsDraft.daily_cost_cap} />
                             </svelte:fragment>
                         </Row>
-                        <Row icon="gauge" title="Batas pesan / menit">
+                        <Row icon="gauge" title={$t('aiChat.rpm')}>
                             <svelte:fragment slot="badges">
-                                <InfoTooltip text="Anti-spam pengiriman beruntun per sesi · 0 = nonaktif" />
+                                <InfoTooltip text={$t('aiChat.rpmTip')} />
                             </svelte:fragment>
                             <svelte:fragment slot="trailing">
                                 <Input size="sm" type="number" min="0" step="1" bind:value={settingsDraft.rate_per_minute} />
@@ -950,11 +880,11 @@
                 </div>
 
                 <div class="ai-settings-footer">
-                    <Button type="button" on:click={closeSettings}>Batal</Button>
-                    <Button type="submit" variant="primary" loading={settingsSaving}>Simpan</Button>
+                    <Button type="button" on:click={closeSettings}>{$t('aiChat.cancel')}</Button>
+                    <Button type="submit" variant="primary" loading={settingsSaving}>{$t('aiChat.save')}</Button>
                 </div>
             {:else}
-                <p class="ai-settings-error ai-settings-fallback">{settingsError || 'Gagal memuat pengaturan.'}</p>
+                <p class="ai-settings-error ai-settings-fallback">{settingsError || $t('aiChat.settingsLoadFailed')}</p>
             {/if}
         </form>
     </Modal>
@@ -967,8 +897,7 @@
         display: flex;
         flex-direction: column;
         align-items: center;
-        /* Panel menempel bawah slot (mengikuti posisi lama tengah-bawah), tapi
-           sekarang di dalam wadah fluid (slot grid), bukan viewport penuh. */
+        /* anchored to the slot bottom inside the fluid grid slot */
         justify-content: flex-end;
     }
 
@@ -986,9 +915,7 @@
     }
 
     .ai-panel {
-        /* Fluid — mengisi persis area yang direservasi grid (colSpan/rowSpan),
-           bukan lagi width:min(38rem,...) lepas dari viewport. Resize handle
-           di WidgetHost.svelte yang sekarang mengatur ukurannya. */
+        /* fills the grid slot; sized by the resize handle in WidgetHost.svelte */
         width: 100%;
         max-height: 100%;
         display: flex;
@@ -1001,14 +928,7 @@
         transition: background 0.28s ease, box-shadow 0.28s ease, border-color 0.28s ease, backdrop-filter 0.28s ease;
     }
 
-    /* Kotak chat kehilangan fokus — panel-nya (card di sekitar body/footer-
-       actions) benar-benar transparan (menyatu ke wallpaper), BUKAN cuma
-       waktu ada riwayat pesan. Kalau sesi masih kosong, ai-body malah tidak
-       dirender sama sekali (lihat markup), jadi yang kelihatan cuma pill
-       input polos — tidak ada "card" kosong nempel di baliknya. Kalau ada
-       riwayat pesan, teksnya tetap kelihatan (fade ke atas di .ai-body).
-       Baris input tetap solid & bisa langsung diketik (lihat .ai-input-row
-       di bawah, sengaja tidak ikut mewarisi transparansi panel ini). */
+    /* unfocused: the panel card turns fully transparent; with an empty session only the input pill shows */
     .ai-panel.is-ambient {
         background: transparent;
         border-color: transparent;
@@ -1020,18 +940,13 @@
         flex: 1;
         overflow-y: auto;
         min-height: 8rem;
-        /* top > gap-antar-pesan > bottom — supaya jarak awal panel, antar
-           bubble, dan menuju chatbox punya hierarki yang jelas, bukan
-           sama-sama numpuk jadi satu jarak yang janggal. */
+        /* top > message gap > bottom, for a clear spacing hierarchy */
         padding: 1.1rem 0.9rem 0.5rem;
         display: flex;
         flex-direction: column;
         gap: 0.6rem;
         transition: mask-image 0.28s ease, -webkit-mask-image 0.28s ease;
-        /* Panel dibatasi tinggi (max-height di .ai-panel) supaya gak nabrak
-           keluar layar waktu riwayat panjang, tapi scrollbar-nya sengaja
-           disembunyikan visual — tetap bisa di-scroll (wheel/trackpad),
-           cuma gak ada garis scroll yang keliatan mengganggu. */
+        /* height-capped by .ai-panel; scrollable but with the scrollbar visually hidden */
         scrollbar-width: none;
         -ms-overflow-style: none;
     }
@@ -1040,14 +955,13 @@
         display: none;
     }
 
-    /* Pesan makin ke atas (makin lama) makin transparan waktu ambient —
-       hanya baris paling bawah/terbaru yang tetap jelas terbaca. */
+    /* older messages fade out while ambient; only the newest stays readable */
     .ai-panel.is-ambient .ai-body {
         mask-image: linear-gradient(to top, black 20%, transparent 92%);
         -webkit-mask-image: linear-gradient(to top, black 20%, transparent 92%);
     }
 
-    /* Center-only: warna & font dari <EmptyState compact> (.dlabsos-empty). */
+    /* colors and font come from <EmptyState compact> */
     .ai-empty {
         margin: auto;
     }
@@ -1076,9 +990,7 @@
         border-bottom-right-radius: 0.3rem;
     }
 
-    /* Balasan AI di-render dari markdown (lihat renderMarkdown) — style
-       elemen hasil parse marked supaya konsisten dengan token desain kita,
-       BUKAN niru tampilan box-drawing CLI interaktif. */
+    /* style marked's output with our design tokens */
     .ai-msg-markdown :global(p) {
         margin: 0 0 0.5em;
     }
@@ -1170,8 +1082,7 @@
         table-layout: fixed;
         margin: 0 0 0.5em;
         border-collapse: collapse;
-        /* th/td di bawah sudah punya border 4-sisi sendiri — netralkan bingkai
-           baseline :where(table) biar tepi luar tak jadi 2px. */
+        /* th/td carry their own 4-side borders; neutralise the :where(table) baseline so the outer edge is not 2px */
         border: none;
         font-size: 0.74rem;
     }
@@ -1216,8 +1127,7 @@
         .ai-msg.is-typing span { animation: none; }
     }
 
-    /* Meta pemakaian per pesan AI (token in/out + biaya giliran itu) — baris kecil
-       nempel di bawah bubble, sejajar kiri sama seperti bubble AI itu sendiri. */
+    /* per-message usage line under the AI bubble, left-aligned with it */
     .ai-msg-meta {
         align-self: flex-start;
         display: flex;
@@ -1296,11 +1206,10 @@
         white-space: nowrap;
     }
 
-    /* Baris input SENGAJA tidak ikut style .is-ambient di atas — ini yang
-       harus tetap solid/terbaca & siap diketik kapan pun, fokus atau tidak. */
+    /* deliberately not part of .is-ambient: stays solid and ready to type */
     .ai-input-row {
         display: flex;
-        /* Single-line: avatar & teks sejajar TENGAH (rapi utk 1 baris). */
+        /* single line: avatar and text centered */
         align-items: center;
         gap: 0.5rem;
         padding: 0.4rem 0.75rem 0.4rem 0.6rem;
@@ -1309,8 +1218,7 @@
         border: 1px solid var(--dlabsos-panel-border);
     }
 
-    /* Multi-baris: avatar naik ke ATAS (menandai awal pesan), teks tumbuh ke
-       bawah — avatar tak lagi mengambang di tengah kotak yang memanjang. */
+    /* multi-line: avatar sticks to the top, text grows downward */
     .ai-input-row.is-multiline {
         align-items: flex-start;
     }
@@ -1319,12 +1227,10 @@
         flex: 1;
         resize: none;
         overflow-y: auto;
-        /* Batalkan min-height:4rem dari baseline native <textarea> — input chat ini
-           kompak & auto-grow (tinggi diatur JS), bukan textarea multi-baris biasa. */
+        /* cancel the native textarea min-height:4rem; this input auto-grows via JS */
         min-height: 0;
         max-height: 8rem;
-        /* Tinggi diubah imperatif oleh autoGrow() via rAF; transisi bikin
-           pertumbuhan/penyusutan multi-baris mulus, bukan meloncat. */
+        /* height is set imperatively by autoGrow(); the transition smooths growth/shrink */
         transition: height 0.16s ease-out;
         border: none;
         background: transparent;
@@ -1336,8 +1242,7 @@
         line-height: 1.4;
         color: var(--dlabsos-text);
         padding: 0;
-        /* Sembunyikan scrollbar (yg berkedip saat transisi tinggi) — konten tetap
-           bisa di-scroll via wheel kalau draft melebihi max-height. */
+        /* hide the scrollbar (it flickers during the height transition); wheel scrolling still works */
         scrollbar-width: none; /* Firefox */
     }
     .ai-input-row textarea::-webkit-scrollbar { display: none; } /* WebKit/Chrome */
@@ -1368,8 +1273,7 @@
         gap: 0.4rem;
     }
 
-    /* Sama seperti .ai-body — ikut memudar waktu ambient (out of focus),
-       cuma baris input (.ai-input-row) yang tidak ikut. */
+    /* fades while ambient like .ai-body; only .ai-input-row stays */
     .ai-panel.is-ambient .ai-footer-actions {
         opacity: 0.35;
     }
@@ -1669,21 +1573,12 @@
         border-radius: 0.35rem;
     }
 
-    /* Modal core dipakai dgn `bare` (chrome:false) supaya panel ini yg atur bingkai
-       sendiri — perlu karena modal ini scrollable (banyak field): header (judul+close)
-       & footer (Batal/Simpan) harus tetap kelihatan, cuma `.ai-settings-body` yg discroll.
-       Kalau dibiarkan pakai chrome bawaan Modal (.dlabsos-modal { overflow-y:auto }),
-       SELURUH panel termasuk header/footer ikut scroll bareng konten — pola yg sama
-       dipakai BackgroundPickerDialog (kernel/desktop/) utk masalah yg sama. */
+    /* Modal runs `bare` so this panel owns the frame: header and footer must stay visible and only .ai-settings-body scrolls */
     .ai-settings {
-        /* .ai-settings kini <form> — nol-kan margin bawaan UA (sama pola dgn Modal core). */
+        /* now a <form>: zero the UA margin */
         margin: 0;
         width: min(34rem, calc(100vw - 2rem));
-        /* Lebih kecil dari max-height 85vh milik .dlabsos-modal (chrome Modal core,
-           masih aktif meski `bare` — cuma bg/border/padding yg di-reset) — supaya
-           panel ini SELALU muat di dalam cap-nya & modal luar tidak pernah perlu
-           scroll sendiri (nested scroll = border/judul ikut ke-scroll, lihat komentar
-           di .ai-settings-header). */
+        /* below the 85vh cap of .dlabsos-modal (still active under `bare`) so the outer modal never scrolls on its own */
         max-height: 80vh;
         display: flex;
         flex-direction: column;
@@ -1714,9 +1609,7 @@
         color: var(--dlabsos-text);
     }
 
-    /* Judul grup (pola section-header daftar Settings macOS) — kecil & muted di
-       atas SettingsList. Margin bawah negatif menutup sebagian gap body (space-5)
-       supaya judul menempel ke grupnya, bukan mengambang di tengah. */
+    /* small muted group title above each SettingsList; negative bottom margin pulls it against its group */
     .ai-settings-group-title {
         margin: 0 0 calc(var(--dlabsos-space-4) - var(--dlabsos-space-5));
         padding-left: var(--dlabsos-space-1);
@@ -1726,12 +1619,7 @@
     }
 
     .ai-settings-body {
-        /* flex-basis "auto" (BUKAN flex:1 = flex-basis 0%) — dgn parent yg tingginya
-           "auto dibatasi max-height" (bukan height tetap), flex-basis:0% bikin item
-           ini dihitung mulai dari tinggi 0 lalu gagal tumbuh (flex-grow butuh free
-           space yg tidak ada di container auto-height), hasilnya body collapse ke ~0
-           tinggi & seluruh form di dalamnya kelihatan "hilang". flex-basis:auto pakai
-           tinggi konten sbg basis, baru di-shrink kalau kepentok max-height parent. */
+        /* flex-basis:auto, not flex:1 (0%): under an auto height capped by max-height, 0% starts at zero height and the form collapses */
         flex: 1 1 auto;
         min-height: 0;
         overflow-y: auto;
@@ -1741,11 +1629,7 @@
         padding: 0 var(--dlabsos-space-5) var(--dlabsos-space-5);
     }
 
-    /* Body ini flex-column dgn tinggi dibatasi (max-height) → flex-shrink default
-       memangkas anak yg boleh menyusut biar semua "muat". SettingsList (.dlabsos-list)
-       punya overflow:hidden, jadi min-height-nya otomatis 0 & disusutkan sampai ~2px
-       (Row di dalamnya keklip → "form hilang"). Kunci: anak body TIDAK boleh menyusut,
-       biar tinggi natural & body-nya yg scroll. */
+    /* SettingsList has overflow:hidden (min-height 0) and would shrink to ~2px; children must keep natural height so the body scrolls */
     .ai-settings-body > :global(*) {
         flex-shrink: 0;
     }
@@ -1756,9 +1640,7 @@
         color: var(--dlabsos-text-muted);
     }
 
-    /* Nilai "terpakai / cap" di slot label-end Field — didorong ke ujung kanan
-       baris label (margin-left:auto, .dlabsos-field-label sudah flex). Mono +
-       muted supaya angka enak dibaca sejajar, konsisten dgn meta token lain. */
+    /* pushed to the right end of the label row, mono and muted */
     .ai-usage-value {
         margin-left: auto;
         font-family: var(--font-mono);
@@ -1766,12 +1648,7 @@
         color: var(--dlabsos-text-muted);
     }
 
-    /* Bar biaya pakai gradient biru→hijau seperti bar rail widget metrics
-       (StorageWidget/CPUWidget) — override HANYA di sini. Meter kini komponen scoped
-       DI DALAM @layer dlabsos.components → override plugin ini (unlayered) menang atas
-       SEMUA rule Meter termasuk varian .is-warn/.is-danger, tanpa perlu mendaftar tiap
-       varian atau !important. Ancestor .ai-usage-meter tetap agar override ini hanya
-       kena meter di widget ini (bukan bocor ke Meter plugin lain). */
+    /* blue-to-green like the metrics rail bars; unlayered, so it beats every Meter rule incl. .is-warn/.is-danger, scoped to this widget by the ancestor class */
     .ai-usage-meter :global(.dlabsos-meter-fill) {
         background: linear-gradient(90deg, var(--dlabsos-blue), var(--dlabsos-green));
     }

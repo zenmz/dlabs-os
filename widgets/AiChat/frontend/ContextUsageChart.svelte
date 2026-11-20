@@ -1,14 +1,7 @@
 <script>
-    // Visualisasi kategori "Estimated usage by category" dari balasan /context
-    // (lihat AiChat.svelte::extractContextChart) — satu bar tersegmentasi
-    // proporsional + legenda, gaya sama dengan MemoryWidget/StorageWidget
-    // (bar tersegmentasi), BUKAN niru tampilan kotak-kotak CLI interaktif.
     export let data = []; // [{ category, tokensStr, percent }]
 
-    // 4 warna pertama pakai token tema (theme-aware); design system belum
-    // punya token kategorikal lain jadi sisanya tetap hex tetap (bukan
-    // token, tapi bukan pula "warna acak" - dipilih kontras & berbeda dari
-    // 4 token di atas).
+    // first four follow theme tokens; the design system has no further categorical tokens
     const PALETTE = [
         'var(--dlabsos-blue)',
         'var(--dlabsos-green)',

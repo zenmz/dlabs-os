@@ -47,9 +47,7 @@ class AiChatSettingsController extends Controller
             'providers' => [
                 $provider => [
                     'default_model' => $model !== '' ? $model : ($currentAi['providers'][$provider]['default_model'] ?? ''),
-                    // Preservasi daftar model provider ini — AiConfigService::update()
-                    // menimpa 'models' dengan apa pun yang dikirim di sini (lihat baris
-                    // 34-37 di sana), jadi kirim balik nilai yang sudah ada supaya tidak kepotong.
+                    // AiConfigService::update() overwrites 'models', so send the existing list back.
                     'models' => $currentAi['providers'][$provider]['models'] ?? [],
                 ],
             ],
@@ -63,9 +61,7 @@ class AiChatSettingsController extends Controller
         $guard = $aiChat->guardConfig();
         $ai = $aiConfig->get();
 
-        // Status koneksi ke Claude Code lokal — ikut di setiap payload supaya UI bisa
-        // bilang KENAPA chat tidak jalan (saklar mati, daemon mati, atau CLI tak ketemu)
-        // alih-alih cuma menolak pesan.
+        // Connection status lets the UI say why chat is not working.
         $status = $aiChat->connectionStatus();
         $providers = $aiConfig->providerStatus();
 

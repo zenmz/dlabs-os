@@ -2,28 +2,16 @@
 
 namespace App\Widgets\AiChat\Support;
 
-/**
- * Logika pencarian `recall` yang tak menyentuh database — supaya bisa diuji langsung, dan
- * supaya `RecallTool` tinggal merangkai kandidat + format keluaran.
- *
- * **Kenapa bukan FTS5.** Pada ukuran data saat ini (ratusan pesan, ratusan KB), LIKE atas segitu selesai
- * seketika, jadi FTS5 tak membeli kecepatan apa pun yang terasa — sementara ia menambah tabel
- * virtual, trigger sinkron, dan satu jalur lagi yang harus diingat saat `widget:uninstall
- * --purge`. Yang benar-benar rusak adalah KUALITAS pencariannya, dan itu tak butuh mesin baru:
- * pencocokan per-token, peringkat, dan potongan yang memuat kata yang dicari. Ambang kapan
- * FTS5 layak ditinjau ulang ada di `docs/00-reference/50-workspace/50-mcp-tools.md`.
- */
+/** Database-free `recall` search logic, kept separate so it is directly testable (FTS5 deliberately not used; thresholds in docs/00-reference/50-workspace/50-mcp-tools.md). */
 final class RecallQuery
 {
-    /** Token lebih pendek dari ini dibuang — "di"/"ke"/"ya" cocok di mana-mana, jadi ia bukan sinyal. */
+    /** Shorter tokens are dropped: they match everywhere, so they carry no signal. */
     private const MIN_TOKEN_LENGTH = 2;
 
     /**
-     * Pecah query jadi token pencarian. `"frasa dikutip"` dipertahankan utuh supaya user
-     * (lewat asisten) tetap punya cara meminta kecocokan persis — itu satu-satunya hal yang
-     * hilang saat kita berhenti memperlakukan seluruh query sebagai satu substring.
+     * Quoted phrases are kept whole so exact matches stay requestable.
      *
-     * @return string[] token lowercase, unik, urutan pertama-muncul dipertahankan
+     * @return string[] lowercase unique tokens, in first-seen order
      */
     public static function tokens(string $query): array
     {
@@ -33,7 +21,7 @@ final class RecallQuery
         }
 
         $tokens = [];
-        // Frasa dalam kutip dulu, lalu sisanya dipecah per kata.
+        // Quoted phrases first, then the rest split per word.
         if (preg_match_all('/"([^"]+)"/u', $query, $matches)) {
             foreach ($matches[1] as $phrase) {
                 $phrase = trim($phrase);
@@ -54,22 +42,8 @@ final class RecallQuery
     }
 
     /**
-     * Skor relevansi satu pesan. Tiga aturan yang menentukan urutannya, disusun sengaja:
-     *
-     * 1. CAKUPAN TOKEN mendominasi — pesan yang memuat DUA kata yang dicari selalu di atas
-     *    pesan yang cuma memuat satu, berapa pun kali kata itu diulang. Ini justru inti
-     *    perbaikannya: `recall` lama mustahil menemukan dua kata yang berjauhan.
-     * 2. Pengulangan menambah sedikit saja (akar, bukan linier) — pesan panjang yang kebetulan
-     *    menyebut satu kata sepuluh kali tak boleh mengalahkan pesan yang menyebut keduanya.
-     * 3. Kebaruan cuma PEMECAH SERI, dan bentuknya BONUS TAMBAHAN (maksimal +2), bukan
-     *    pengali. Ini bukan detail gaya: versi pertama memakai pengali dengan lantai 0.5, dan
-     *    tesnya langsung menunjukkan pesan lama bercakupan-dua-token (20,5 × 0,5 = 10,25) KALAH
-     *    dari pesan hari ini bercakupan-satu-token (10,5) — peluruhan itu menelan seluruh jarak
-     *    antar-cakupan, jadi aturan (1) di atas cuma janji kosong. Sebagai bonus aditif kecil,
-     *    beda cakupan (10 poin) selalu lebih besar dari beda usia (maksimum 2 poin).
-     *
-     * Bonus kecil untuk pesan `user`: pertanyaan aslinya biasanya lebih menandai topik
-     * daripada jawaban panjang asisten, dan dari situ tetangganya bisa ditarik.
+     * Token coverage dominates; repeats add only a sqrt bonus; recency is an additive tie-breaker
+     * (max +2, never a multiplier, so a coverage step of 10 always outweighs age).
      *
      * @param  string[]  $tokens
      */
@@ -80,66 +54,61 @@ final class RecallQuery
         }
 
         $haystack = mb_strtolower($content);
-        $cakupan = 0;
-        $ulangan = 0;
+        $coverage = 0;
+        $repeats = 0;
         foreach ($tokens as $token) {
             $hits = mb_substr_count($haystack, $token);
             if ($hits > 0) {
-                $cakupan++;
-                $ulangan += $hits;
+                $coverage++;
+                $repeats += $hits;
             }
         }
 
-        if ($cakupan === 0) {
+        if ($coverage === 0) {
             return 0.0;
         }
 
-        $skor = $cakupan * 10.0 + sqrt(max(0, $ulangan - $cakupan));
+        $score = $coverage * 10.0 + sqrt(max(0, $repeats - $coverage));
 
         if ($role === 'user') {
-            $skor += 0.5;
+            $score += 0.5;
         }
 
-        // Bonus kebaruan: +2 hari ini, meluruh lurus ke 0 pada hari ke-360. Selalu lebih kecil
-        // dari satu langkah cakupan token (10), jadi ia hanya memisahkan hasil yang setara.
-        return $skor + 2.0 * max(0.0, 1.0 - (max(0, $ageDays) / 360));
+        // Recency bonus: +2 today, linear decay to 0 at day 360.
+        return $score + 2.0 * max(0.0, 1.0 - (max(0, $ageDays) / 360));
     }
 
     /**
-     * Potongan di SEKITAR kecocokan pertama, bukan dari awal pesan.
-     *
-     * `Str::limit($content, 500)` yang lama gampang mengembalikan 500 karakter yang tak memuat
-     * satu pun kata yang dicari — asisten lalu menerima konteks yang tak menjawab apa-apa dan
-     * tak punya cara tahu bahwa bagian yang relevan terpotong.
+     * Excerpt around the first match rather than the message start, so the hit stays visible.
      *
      * @param  string[]  $tokens
      */
     public static function snippet(string $content, array $tokens, int $radius = 120): string
     {
         $content = trim(preg_replace('/\s+/u', ' ', $content) ?? $content);
-        $panjang = mb_strlen($content);
-        $maks = $radius * 2;
+        $length = mb_strlen($content);
+        $max = $radius * 2;
 
-        if ($panjang <= $maks) {
+        if ($length <= $max) {
             return $content;
         }
 
-        $posisi = null;
+        $position = null;
         $haystack = mb_strtolower($content);
         foreach ($tokens as $token) {
             $found = mb_strpos($haystack, $token);
-            if ($found !== false && ($posisi === null || $found < $posisi)) {
-                $posisi = $found;
+            if ($found !== false && ($position === null || $found < $position)) {
+                $position = $found;
             }
         }
 
-        if ($posisi === null) {
-            return mb_substr($content, 0, $maks).'…';
+        if ($position === null) {
+            return mb_substr($content, 0, $max).'…';
         }
 
-        $mulai = max(0, $posisi - $radius);
-        $petikan = mb_substr($content, $mulai, $maks);
+        $start = max(0, $position - $radius);
+        $excerpt = mb_substr($content, $start, $max);
 
-        return ($mulai > 0 ? '…' : '').$petikan.($mulai + $maks < $panjang ? '…' : '');
+        return ($start > 0 ? '…' : '').$excerpt.($start + $max < $length ? '…' : '');
     }
 }

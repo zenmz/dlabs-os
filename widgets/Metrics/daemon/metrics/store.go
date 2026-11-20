@@ -8,20 +8,20 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Store membungkus SQLite (WAL) sebagai satu-satunya writer metrik.
+// Store wraps SQLite (WAL) as the single metrics writer.
 type Store struct {
 	db        *sql.DB
 	retention time.Duration
 }
 
 func NewStore(path string, retention time.Duration) (*Store, error) {
-	// WAL + busy_timeout supaya pembaca (Laravel) tidak bentrok dengan writer.
+	// WAL + busy_timeout so the Laravel reader does not collide with the writer
 	dsn := path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
-	// Satu writer saja — batasi koneksi agar konsisten.
+	// single writer: limit connections
 	db.SetMaxOpenConns(1)
 
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS samples (
@@ -52,8 +52,7 @@ func (s *Store) Insert(sm Sample) error {
 	return err
 }
 
-// Query mengembalikan sampel ter-downsample untuk rentang terakhir rangeDur,
-// di-bucket per step memakai AVG (agar range panjang tetap ringan).
+// Query returns samples of the last rangeDur downsampled into per-step AVG buckets.
 func (s *Store) Query(rangeDur, step time.Duration) ([]Sample, error) {
 	from := time.Now().Add(-rangeDur).Unix()
 	stepSec := int64(step.Seconds())
@@ -96,7 +95,7 @@ func (s *Store) Query(rangeDur, step time.Duration) ([]Sample, error) {
 	return out, rows.Err()
 }
 
-// RunRetention menghapus sampel lebih tua dari retention secara periodik.
+// RunRetention periodically deletes samples older than the retention window.
 func (s *Store) RunRetention(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
 	defer t.Stop()

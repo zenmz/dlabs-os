@@ -26,18 +26,14 @@ class AiChatController extends Controller
         return response()->json(['commands' => $aiChat->listCommands()]);
     }
 
-    /** Baca MEMORY.md (fakta durable yang dipelihara asisten) untuk ditampilkan/diedit user. */
     public function memory(AiChatService $aiChat)
     {
         return response()->json(['content' => $aiChat->readMemory()]);
     }
 
-    /** Simpan editan manual user ke MEMORY.md. */
     public function updateMemory(Request $request, AiChatService $aiChat)
     {
-        // 'nullable': middleware ConvertEmptyStringsToNull mengubah content="" (mis. user
-        // mengosongkan MEMORY.md lalu Simpan) jadi null sebelum sampai ke sini — tanpa ini,
-        // rule 'string' menolaknya (422 "must be a string"), Simpan gagal diam-diam di UI.
+        // 'nullable': ConvertEmptyStringsToNull turns an emptied content into null, which 'string' would reject.
         $validated = $request->validate([
             'content' => ['nullable', 'string', 'max:100000'],
         ]);
@@ -47,17 +43,14 @@ class AiChatController extends Controller
         return response()->json(['content' => $aiChat->readMemory()]);
     }
 
-    /** Baca PERSONA.md (identitas/gaya bicara custom asisten) untuk ditampilkan/diedit user. */
     public function persona(AiChatService $aiChat)
     {
         return response()->json(['content' => $aiChat->readPersona()]);
     }
 
-    /** Simpan editan manual user ke PERSONA.md. */
     public function updatePersona(Request $request, AiChatService $aiChat)
     {
-        // 'nullable': sama alasan seperti updateMemory() — ConvertEmptyStringsToNull
-        // mengubah content="" jadi null sebelum validasi.
+        // 'nullable': same reason as updateMemory().
         $validated = $request->validate([
             'content' => ['nullable', 'string', 'max:8000'],
         ]);
@@ -69,9 +62,9 @@ class AiChatController extends Controller
 
     public function sendMessage(Request $request, string $session, AiChatService $aiChat)
     {
-        // Sesi `p2p-*` milik jalur kontak terisolasi; menyambungnya dari sini memberinya tool + memori.
+        // `p2p-*` sessions belong to the isolated contact path; resuming one here would grant it tools + memory.
         if (str_starts_with($session, 'p2p-')) {
-            return response()->json(['message' => 'Sesi ini milik jalur kontak P2P dan tak bisa dibuka dari AI Chat.'], 422);
+            return response()->json(['message' => 'This session belongs to the P2P contact path and cannot be opened from AI Chat.'], 422);
         }
 
         $validated = $request->validate([
@@ -80,28 +73,23 @@ class AiChatController extends Controller
             'effort' => ['nullable', 'string', Rule::in(AiChatService::EFFORT_LEVELS)],
         ]);
 
-        // Guard anti-spam per sesi (single-user — cegah flooding tak sengaja,
-        // bukan kontrol multi-tenant). Default dari config/ai-chat.php, bisa
-        // dioverride user lewat panel Pengaturan (lihat AiChatSettingsController).
+        // Per-session anti-flood guard; defaults from config/ai-chat.php, overridable in settings.
         $guard = $aiChat->guardConfig();
         $perMinute = (int) $guard['rate_per_minute'];
         if ($perMinute > 0 && RateLimiter::tooManyAttempts("ai-chat:{$session}", $perMinute)) {
             $seconds = RateLimiter::availableIn("ai-chat:{$session}");
 
             return response()->json([
-                'message' => "Terlalu banyak pesan — tunggu {$seconds} detik lalu coba lagi.",
+                'message' => "Too many messages — wait {$seconds} seconds and try again.",
             ], 429);
         }
 
-        // Cost cap harian: sekali akumulasi biaya CLI hari ini mencapai cap,
-        // pesan baru ditolak sampai ganti hari. Biaya diakumulasi di
-        // AiChatService setelah tiap balasan sukses.
         $costCap = (float) $guard['daily_cost_cap'];
         if ($costCap > 0) {
             $spentToday = (float) Cache::get(AiChatService::dailyCostCacheKey(), 0);
             if ($spentToday >= $costCap) {
                 return response()->json([
-                    'message' => 'Batas biaya AI harian ($'.number_format($costCap, 2).') tercapai — coba lagi besok.',
+                    'message' => 'Daily AI cost limit ($'.number_format($costCap, 2).') reached — try again tomorrow.',
                 ], 429);
             }
         }
@@ -110,9 +98,7 @@ class AiChatController extends Controller
             RateLimiter::hit("ai-chat:{$session}", 60);
         }
 
-        // Catch manual + format {'message': ...} SENGAJA dipertahankan (bukan andalkan
-        // auto-render exception Laravel) — route ini di luar middleware `web`, dan
-        // fetch() di frontend tidak selalu mengirim header Accept: application/json.
+        // Manual catch: this route is outside `web` and fetch() may omit Accept: application/json.
         try {
             $result = $aiChat->sendMessage($session, $validated['text'], $validated['model'] ?? null, $validated['effort'] ?? null);
 
@@ -124,7 +110,7 @@ class AiChatController extends Controller
         } catch (Throwable $exception) {
             report($exception);
 
-            return response()->json(['message' => 'Terjadi kesalahan tak terduga.'], 500);
+            return response()->json(['message' => 'An unexpected error occurred.'], 500);
         }
     }
 }

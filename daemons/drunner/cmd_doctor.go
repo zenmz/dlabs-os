@@ -36,12 +36,12 @@ func cmdDoctor(args []string) int {
 	}
 
 	masalah := 0
-	fmt.Printf("akar   : %s\n", akar)
-	fmt.Printf("unit   : %d ditemukan (%d sah, %d rusak)\n\n",
+	fmt.Printf("root   : %s\n", akar)
+	fmt.Printf("units  : %d found (%d valid, %d broken)\n\n",
 		len(hasil.Unit), len(hasil.Valid()), len(hasil.Broken()))
 
 	if r := hasil.Broken(); len(r) > 0 {
-		fmt.Println("UNIT RUSAK — tidak akan dijalankan:")
+		fmt.Println("BROKEN UNITS — will not be started:")
 		for _, x := range r {
 			fmt.Printf("  %-16s %s\n", x.Slug, x.Broken)
 			fmt.Printf("  %-16s %s\n", "", x.PathManifest)
@@ -51,10 +51,10 @@ func cmdDoctor(args []string) int {
 	}
 
 	if _, hilang, err := ordering.Order(hasil.Valid()); err != nil {
-		fmt.Printf("LINGKARAN requires: %v\n\n", err)
+		fmt.Printf("requires CYCLE: %v\n\n", err)
 		masalah++
 	} else if len(hilang) > 0 {
-		fmt.Println("requires menunjuk unit yang tak ada (unit tetap dijalankan, urutannya saja yang tak dijamin):")
+		fmt.Println("requires pointing at units that do not exist (the unit still runs, only its order is not guaranteed):")
 		kunci := make([]string, 0, len(hilang))
 		for k := range hilang {
 			kunci = append(kunci, k)
@@ -100,14 +100,14 @@ func cmdDoctor(args []string) int {
 				// Stated per line rather than once in the heading: one collision can
 				// involve a unit that declares its port and a unit whose port was
 				// guessed, and the two do not carry equal weight.
-				tanda = " (sebagian DUGAAN dari argv)"
+				tanda = " (partly GUESSED from argv)"
 			}
 			bentrok = append(bentrok, fmt.Sprintf("  port %s: %s%s", port, strings.Join(uniq, ", "), tanda))
 		}
 	}
 	if len(bentrok) > 0 {
 		sort.Strings(bentrok)
-		fmt.Println("tabrakan port:")
+		fmt.Println("port collisions:")
 		fmt.Println(strings.Join(bentrok, "\n"))
 		fmt.Println()
 		masalah++
@@ -129,21 +129,21 @@ func cmdDoctor(args []string) int {
 	}
 	if len(bentrokSock) > 0 {
 		sort.Strings(bentrokSock)
-		fmt.Println("tabrakan socket:")
+		fmt.Println("socket collisions:")
 		fmt.Println(strings.Join(bentrokSock, "\n"))
 		fmt.Println()
 		masalah++
 	}
 
 	if masalah == 0 {
-		fmt.Println("tak ada masalah yang bisa ditemukan dari manifest.")
-		fmt.Println("BATAS: doctor tidak menjalankan apa pun, jadi ia tak bisa menjawab")
-		fmt.Println("apakah program yang disebut benar-benar bisa berjalan, ia tak")
-		fmt.Println("melihat port yang dipakai proses di luar runner, dan ia tak menilai")
-		fmt.Println("apakah sebuah jadwal masuk akal — hanya apakah ia bisa diurai.")
+		fmt.Println("no problems found in the manifests.")
+		fmt.Println("LIMIT: doctor runs nothing, so it cannot tell whether the named")
+		fmt.Println("program can actually run, it does not see ports used by processes")
+		fmt.Println("outside the runner, and it does not judge whether a schedule makes")
+		fmt.Println("sense — only whether it parses.")
 		return exitOK
 	}
-	fmt.Fprintf(os.Stderr, "%d masalah ditemukan.\n", masalah)
+	fmt.Fprintf(os.Stderr, "%d problems found.\n", masalah)
 	return exitError
 }
 

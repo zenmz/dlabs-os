@@ -22,13 +22,13 @@ func mustSchedule(m map[string]any) schedule.Schedule {
 func sample() Result {
 	return Result{Unit: []unit.Unit{
 		{
-			Slug: "satu", Origin: unit.AsalRepo, PathManifest: "/x/satu.json",
+			Slug: "one", Origin: unit.AsalRepo, PathManifest: "/x/one.json",
 			Program: []string{"/bin/a", "-p", "1"}, Cwd: "/x",
 			Env:    map[string]string{"PATH": "/bin", "A": "1", "B": "2"},
 			Health: &unit.Health{Jenis: unit.SehatHTTP, URL: "http://x/h", Ambang: 3, Interval: time.Second},
 		},
 		{
-			Slug: "dua", Origin: unit.AsalRepo, PathManifest: "/x/dua.json",
+			Slug: "two", Origin: unit.AsalRepo, PathManifest: "/x/two.json",
 			Program: []string{"/bin/b"}, Cwd: "/x",
 			Env:      map[string]string{"PATH": "/bin"},
 			Kind:     unit.TipeOneshot,
@@ -44,7 +44,7 @@ func TestStampStableAcrossCalls(t *testing.T) {
 	pertama := Stamp(sample())
 	for i := 0; i < 200; i++ {
 		if c := Stamp(sample()); c != pertama {
-			t.Fatalf("cap berubah pada pemanggilan ke-%d tanpa satu pun perubahan: %s != %s", i, c, pertama)
+			t.Fatalf("cap changed on call #%d with no change at all: %s != %s", i, c, pertama)
 		}
 	}
 }
@@ -67,10 +67,10 @@ func TestStampChangesWhenPolicyChangesEvenIfFingerprintHolds(t *testing.T) {
 	b.Unit[0].Health.Ambang = 5
 
 	if a.Unit[0].Fingerprint() != b.Unit[0].Fingerprint() {
-		t.Fatalf("prasyarat uji gugur: sidik ikut berubah, jadi uji ini tak menguji apa pun")
+		t.Fatalf("test precondition failed: the fingerprint changed too, so this test checks nothing")
 	}
 	if Stamp(a) == Stamp(b) {
-		t.Fatalf("cap tak berubah saat health.failures berubah — perubahan kebijakan tak akan pernah terpasang")
+		t.Fatalf("cap did not change when health.failures changed — the policy change would never be installed")
 	}
 }
 
@@ -81,8 +81,8 @@ func TestStampChangesWhenPortOrSocketChanges(t *testing.T) {
 	}{
 		{"port", func(u *unit.Unit) { u.Port = 3030 }},
 		{"socket", func(u *unit.Unit) { u.Socket = "/tmp/x.sock" }},
-		{"butuh", func(u *unit.Unit) { u.Butuh = []string{"dua"} }},
-		{"rusak", func(u *unit.Unit) { u.Broken = "manifest tak bisa diurai" }},
+		{"butuh", func(u *unit.Unit) { u.Butuh = []string{"two"} }},
+		{"rusak", func(u *unit.Unit) { u.Broken = "manifest cannot be parsed" }},
 	} {
 		t.Run(k.nama, func(t *testing.T) {
 			a := sample()
@@ -106,10 +106,10 @@ func TestStampChangesWhenScheduleChangesEvenIfFingerprintHolds(t *testing.T) {
 	b.Unit[1].Schedule = &lain
 
 	if a.Unit[1].Fingerprint() != b.Unit[1].Fingerprint() {
-		t.Fatalf("prasyarat uji gugur: sidik ikut berubah, jadi uji ini tak menguji apa pun")
+		t.Fatalf("test precondition failed: the fingerprint changed too, so this test checks nothing")
 	}
 	if Stamp(a) == Stamp(b) {
-		t.Fatalf("cap tak berubah saat ekspresi cron berubah — jadwal barunya tak akan pernah terpasang")
+		t.Fatalf("cap did not change when the cron expression changed — the new schedule would never be installed")
 	}
 }
 
@@ -119,7 +119,7 @@ func TestStampStableEvenWhenUnitHasSchedule(t *testing.T) {
 	pertama := Stamp(sample())
 	for i := 0; i < 200; i++ {
 		if Stamp(sample()) != pertama {
-			t.Fatalf("cap goyah pada unit yang punya blok jadwal")
+			t.Fatalf("cap is unstable on a unit that has a schedule block")
 		}
 	}
 }
@@ -131,19 +131,19 @@ func TestDeciderRejectsStampSeenOnlyOnce(t *testing.T) {
 	p.Install("a")
 
 	if p.Value("a") {
-		t.Fatalf("cap yang sama dengan yang terpasang tak boleh dipasang ulang")
+		t.Fatalf("a cap equal to the installed one must not be installed again")
 	}
 	if p.Value("rusak") {
-		t.Fatalf("cap baru dipasang pada pembacaan PERTAMA — manifest yang tertangkap setengah tertulis akan menghentikan daemon sehat")
+		t.Fatalf("new cap installed on the FIRST read — a manifest caught half-written would stop a healthy daemon")
 	}
 	// The manifest has finished being written; its content is back to what it was.
 	if p.Value("a") {
-		t.Fatalf("kembali ke cap yang sudah terpasang tak boleh memicu apa pun")
+		t.Fatalf("returning to the installed cap must not trigger anything")
 	}
 	// And a pending candidate has to be genuinely dropped rather than merely skipped:
 	// otherwise the next appearance of "broken" passes straight through.
 	if p.Value("rusak") {
-		t.Fatalf("calon lama tidak dibatalkan — cap sekali-muncul lolos di kesempatan berikutnya")
+		t.Fatalf("old candidate not cancelled — a one-off cap slips through next time")
 	}
 }
 
@@ -152,13 +152,13 @@ func TestDeciderAcceptsStampSurvivingTwoReads(t *testing.T) {
 	p.Install("a")
 
 	if p.Value("b") {
-		t.Fatalf("pembacaan pertama tak boleh langsung dipasang")
+		t.Fatalf("first read must not be installed right away")
 	}
 	if !p.Value("b") {
-		t.Fatalf("cap yang bertahan dua pembacaan HARUS dipasang")
+		t.Fatalf("a cap that survives two reads MUST be installed")
 	}
 	if p.Value("b") {
-		t.Fatalf("cap yang sudah terpasang dipasang dua kali")
+		t.Fatalf("an installed cap was installed twice")
 	}
 }
 
@@ -171,7 +171,7 @@ func TestDeciderStillInstallsPersistentBreakage(t *testing.T) {
 
 	p.Value("rusak")
 	if !p.Value("rusak") {
-		t.Fatalf("kerusakan yang bertahan tak pernah dipasang — unitnya tak akan pernah dilaporkan rusak")
+		t.Fatalf("a persistent defect was never installed — the unit would never be reported broken")
 	}
 }
 
@@ -180,9 +180,9 @@ func TestDeciderWithoutInitialPairStillWaits(t *testing.T) {
 	// read still has to wait for confirmation.
 	var p Decider
 	if p.Value("a") {
-		t.Fatalf("penentu kosong memasang pembacaan pertama")
+		t.Fatalf("empty decider installed the first read")
 	}
 	if !p.Value("a") {
-		t.Fatalf("penentu kosong tak pernah memasang apa pun")
+		t.Fatalf("empty decider never installed anything")
 	}
 }

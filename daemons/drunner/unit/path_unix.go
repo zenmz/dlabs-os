@@ -20,8 +20,8 @@ func fallbackPath() string {
 	return "/usr/bin:/bin:/usr/sbin:/sbin"
 }
 
-// RuntimePath menyalin DaemonManager::runtimePath() — konstan, tanpa node/cargo/go.
-// Boleh ditimpa `env.PATH` di manifest, sama seperti di plist.
+// RuntimePath mirrors DaemonManager::runtimePath() — constant, no node/cargo/go.
+// A manifest `env.PATH` may override it, same as in the plist.
 const RuntimePath = "/opt/homebrew/bin:/opt/homebrew/opt/php@8.5/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 func uidToken() string {

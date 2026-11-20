@@ -1,6 +1,4 @@
-// State chat AI mengambang (AiChat.svelte) — pola sama seperti windowStore.js:
-// writable + persist localStorage lewat subscribe. Riwayat sesi & pesan
-// tersimpan per-browser (belum sinkron ke backend — belum ada endpoint AI).
+// Chat state persisted per browser via localStorage (not synced to the backend)
 import { writable, get } from 'svelte/store';
 
 const STORAGE_KEY = 'workspace.chat.v1';
@@ -25,7 +23,7 @@ chatState.subscribe((value) => {
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
     } catch {
-        // localStorage penuh/diblokir — riwayat cukup hidup di memori untuk sesi ini.
+        // localStorage full or blocked: history just lives in memory for this page
     }
 });
 
@@ -34,9 +32,7 @@ function genId() {
 }
 
 export function createSession() {
-    // Sesi aktif yang masih kosong (belum ada pesan) dianggap "masih fresh" —
-    // klik "+ Obrolan baru" berulang tidak boleh numpuk banyak sesi kosong,
-    // cukup pakai ulang yang sudah ada.
+    // reuse an empty active session so repeated "new chat" clicks do not pile up empty ones
     const current = get(chatState);
     const active = current.sessions.find((s) => s.id === current.activeSessionId);
     if (active && active.messages.length === 0) {
@@ -46,7 +42,7 @@ export function createSession() {
     const id = genId();
     chatState.update((state) => ({
         ...state,
-        sessions: [{ id, title: 'Obrolan baru', messages: [], updatedAt: Date.now() }, ...state.sessions],
+        sessions: [{ id, title: '', messages: [], updatedAt: Date.now() }, ...state.sessions],
         activeSessionId: id,
     }));
     return id;

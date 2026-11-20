@@ -1,28 +1,26 @@
 #!/usr/bin/env bash
 #
-# KLAIM: unit `type: oneshot` benar-benar dijalankan menurut `schedule`-nya,
-# kebijakan `overlap` benar-benar mengatur tumpang-tindih, `timeout` benar-benar
-# membunuh run yang buntu BESERTA anaknya, dan tak satu pun dari itu menyeret
-# kebijakan restart milik unit service.
+# CLAIM: a `type: oneshot` unit really runs according to its `schedule`, the `overlap`
+# policy really governs overlap, `timeout` really kills a stuck run TOGETHER WITH its
+# children, and none of that drags in the restart policy of service units.
 #
-# KENAPA PEMBUKTIANNYA TIDAK SEPELE. Hampir tiap klaim di atas punya kembaran
-# yang hijau karena alasan yang salah:
+# WHY THE PROOF IS NOT TRIVIAL. Almost every claim above has a twin that is green for
+# the wrong reason:
 #
-#   - "menyala berulang" hijau juga kalau unitnya dijalankan seperti service
-#     dan direstart terus-menerus oleh kebijakan restart. Kontrolnya: unit
-#     oneshot yang selesai tidak boleh menyala lagi sampai jadwalnya tiba,
-#     dan unit service kembarannya HARUS menyala lagi seketika.
-#   - "overlap=skip melewatkan run" hijau juga kalau penjadwalnya memang tak
-#     pernah memicu apa pun. Kontrolnya: kembaran overlap=parallel dengan
-#     jadwal dan durasi yang sama harus menghasilkan JAUH lebih banyak run.
-#   - "timeout membunuh run buntu" hijau juga kalau anaknya memang tak pernah
-#     selamat dari kematian induknya — sama seperti stop-group-proof.sh, yang
-#     dibuktikan lebih dulu adalah bahwa fixture-nya memang berbahaya.
-#
-# YANG TIDAK BISA DIBUKTIKAN DI SINI, dan karena itu ada di jadwal/jadwal_test.go:
-# penekanan tick yang tertinggal selama mesin tidur. `kill -STOP` membekukan
-# proses tanpa membekukan jam dinding, jadi ia bukan tiruan mesin tidur, dan
-# skrip yang berpura-pura membuktikannya akan hijau tanpa menguji apa pun.
+#   - "fires repeatedly" is also green if the unit is run like a service and restarted
+#     over and over by the restart policy. The control: a oneshot that finishes must not
+#     fire again until its schedule arrives, and its service twin MUST fire again at
+#     once.
+#   - "overlap=skip skips runs" is also green if the scheduler never triggers anything
+#     at all. The control: the overlap=parallel twin with the same schedule and duration
+#     must produce FAR more runs.
+#   - "timeout kills a stuck run" is also green if the child never survives its parent's
+#     death anyway — as with stop-group-proof.sh, what is proven first is that the
+#     fixture really is dangerous.
+# WHAT CANNOT BE PROVEN HERE, and therefore lives in schedule/schedule_test.go:
+# suppression of ticks that lag while the machine sleeps. `kill -STOP` freezes the
+# process without freezing the wall clock, so it is no imitation of a sleeping machine,
+# and a script pretending to prove it would be green without testing anything.
 
 . "$(cd "$(dirname "$0")" && pwd)/env.sh"
 pastikan_bin
@@ -36,9 +34,9 @@ trap 'matikan_runner; pkill -f "$R/daemons/" 2>/dev/null' EXIT
 siapkan_root "$R"; siapkan_rt "$RT"
 rm -rf "$H"; mkdir -p "$H"
 
-# Semua unit memakai program yang sama; yang berbeda cuma kebijakannya. Itu
-# disengaja: perbedaan perilaku yang terukur di bawah harus berasal dari
-# kebijakan, bukan dari program yang kebetulan tak sama.
+# Every unit uses the same program; only the policy differs. That is deliberate: the
+# behavioural difference measured below must come from the policy, not from a program
+# that happens to differ.
 prog() { echo "[\"$R/daemons/hitung/hitung\"]"; }
 
 unit_json "$R" cepat "{
@@ -47,15 +45,15 @@ unit_json "$R" cepat "{
   \"schedule\": {\"every\": \"2s\", \"timeout\": \"30s\"}
 }"
 
-# KONTROL 1: kembaran yang enabled:false. Kalau ia ikut menyala, yang terukur di
-# atas bukan penjadwalan melainkan sesuatu yang menjalankan semua unit.
+# CONTROL 1: the enabled:false twin. If it fires too, what is measured above is not
+# scheduling but something that runs every unit.
 unit_json "$R" padam "{
   \"program\": $(prog), \"type\": \"oneshot\", \"enabled\": false,
   \"env\": {\"DRUNNER_UJI_HITUNG\": \"$H/padam\"},
   \"schedule\": {\"every\": \"2s\"}
 }"
 
-# overlap: tiap run berumur 6 detik, jadwalnya tiap 2 detik.
+# overlap: each run lives 6 seconds, scheduled every 2 seconds.
 unit_json "$R" lewat "{
   \"program\": $(prog), \"type\": \"oneshot\",
   \"env\": {\"DRUNNER_UJI_HITUNG\": \"$H/lewat\", \"DRUNNER_UJI_LAMBAT\": \"6\"},
@@ -72,21 +70,21 @@ unit_json "$R" barengan "{
   \"schedule\": {\"every\": \"2s\", \"overlap\": \"parallel\", \"timeout\": \"60s\"}
 }"
 
-# tenggat: unit beranak, tenggatnya pendek. Anaknya memegang penanda yang bisa
-# dicari pgrep.
+# deadline: a spawning unit with a short deadline. The child holds a marker pgrep can
+# find.
 unit_json "$R" tercekik "{
   \"program\": [\"$R/daemons/beranak/beranak\"], \"type\": \"oneshot\",
   \"schedule\": {\"every\": \"3600s\", \"timeout\": \"3s\"}
 }"
 
-# KONTROL 3: kembaran bertenggat panjang. Ia TIDAK boleh mati.
+# CONTROL 3: the twin with a long deadline. It must NOT die.
 unit_json "$R" lapang "{
   \"program\": [\"$R/daemons/beranak/beranak\"], \"type\": \"oneshot\",
   \"schedule\": {\"every\": \"3600s\", \"timeout\": \"600s\"}
 }"
 
-# KONTROL 2: unit service dengan program yang sama persis. Ia HARUS menyala
-# berulang-ulang oleh kebijakan restart, bukan oleh jadwal.
+# CONTROL 2: a service unit with the exact same program. It MUST fire repeatedly
+# through the restart policy, not through the schedule.
 unit_json "$R" abadi "{
   \"program\": $(prog), \"type\": \"service\", \"restart\": \"always\",
   \"env\": {\"DRUNNER_UJI_HITUNG\": \"$H/abadi\"},
@@ -102,123 +100,122 @@ unit_json "$R" sekali "{
 
 nyalakan_runner "$R" "$RT" || exit 1
 
-# Berkas yang belum ada = nol run, bukan galat. Membiarkan wc menulis ke stderr
-# membuat keluaran skrip terbaca seperti kegagalan padahal nol memang jawabannya.
+# A file that does not exist yet = zero runs, not an error. Letting wc write to stderr
+# makes the script output read like a failure when zero is the right answer.
 hitung_baris_atau_nol() {
   [ -f "$H/$1" ] || { echo 0; return; }
   wc -l < "$H/$1" | tr -d ' '
 }
 
-echo "== unit oneshot menyala menurut jadwalnya, tanpa satu perintah pun"
+echo "== a oneshot unit fires on its schedule, with no command at all"
 sleep 9
 N_CEPAT=$(hitung_baris_atau_nol cepat)
-lebih_dari "unit every:2s menyala berulang dalam 9 detik" "$N_CEPAT" 2
+lebih_dari "every:2s unit fires repeatedly within 9 seconds" "$N_CEPAT" 2
 
-echo "== KONTROL 1: enabled:false tak pernah menyala"
-cek "unit padam tak menghasilkan satu run pun" "$(hitung_baris_atau_nol padam)" "0"
-cek "status unit padam" "$(status_unit padam)" "dimatikan"
+echo "== CONTROL 1: enabled:false never fires"
+cek "the disabled unit produced no run at all" "$(hitung_baris_atau_nol padam)" "0"
+cek "disabled unit status" "$(status_unit padam)" "disabled"
 
-echo "== status melaporkannya sebagai terjadwal, bukan mati"
-cek "status unit terjadwal" "$(status_unit cepat)" "terjadwal"
+echo "== status reports it as scheduled, not dead"
+cek "scheduled unit status" "$(status_unit cepat)" "scheduled"
 BERIKUT=$(api GET /units/cepat | python3 -c 'import json,sys; print(json.load(sys.stdin).get("berikutnya_unix",0))')
-lebih_dari "nyala berikutnya dilaporkan" "$BERIKUT" 0
+lebih_dari "next fire is reported" "$BERIKUT" 0
 
-echo "== KONTROL 2: oneshot yang selesai TIDAK direstart; service kembarannya direstart"
-# Keduanya menjalankan program yang sama dan sama-sama keluar seketika. Yang
-# membedakan cuma tipenya, jadi selisih jumlah run di bawah tak bisa berasal
-# dari apa pun selain kebijakan yang diuji.
+echo "== CONTROL 2: a finished oneshot is NOT restarted; its service twin is"
+# Both run the same program and both exit immediately. Only the type differs, so the
+# difference in run count below can come from nothing but the policy under test.
 N_ABADI=$(hitung_baris_atau_nol abadi)
-lebih_dari "unit service restart:always menyala berulang" "$N_ABADI" 2
+lebih_dari "restart:always service unit fires repeatedly" "$N_ABADI" 2
 N_SEKALI=$(hitung_baris_atau_nol sekali)
-cek "unit oneshot berjadwal 1 jam menyala tepat sekali? (belum, jadwalnya belum tiba)" "$N_SEKALI" "0"
+cek "oneshot unit scheduled hourly fired exactly once? (not yet, its schedule has not arrived)" "$N_SEKALI" "0"
 
-echo "== run manual menjalankan sekarang, dan TIDAK menggeser jadwal"
+echo "== a manual run starts now, and does NOT shift the schedule"
 SEBELUM=$(api GET /units/sekali | python3 -c 'import json,sys; print(json.load(sys.stdin)["berikutnya_unix"])')
 api POST /units/sekali/run >/dev/null
 for _ in $(seq 1 40); do
   [ "$(hitung_baris_atau_nol sekali)" -ge 1 ] && break
   sleep 0.25
 done
-cek "run manual menjalankan unitnya" "$(hitung_baris_atau_nol sekali)" "1"
+cek "manual run started the unit" "$(hitung_baris_atau_nol sekali)" "1"
 SESUDAH=$(api GET /units/sekali | python3 -c 'import json,sys; print(json.load(sys.stdin)["berikutnya_unix"])')
-cek "jadwal berikutnya tidak bergeser oleh run manual" "$SESUDAH" "$SEBELUM"
+cek "next schedule not shifted by the manual run" "$SESUDAH" "$SEBELUM"
 
-echo "== exit code run tercatat di riwayat"
+echo "== the run's exit code is recorded in the history"
 KODE=$(api GET /units/sekali/riwayat | python3 -c '
 import json,sys
 r=[x for x in json.load(sys.stdin)["riwayat"] if x.get("selesai_unix")]
-print(r[0].get("kode") if r else "kosong")')
-cek "exit code 3 tercatat" "$KODE" "3"
+print(r[0].get("kode") if r else "empty")')
+cek "exit code 3 recorded" "$KODE" "3"
 KODE0=$(api GET /units/cepat/riwayat | python3 -c '
 import json,sys
 r=[x for x in json.load(sys.stdin)["riwayat"] if x.get("selesai_unix")]
-print(r[0].get("kode") if r else "kosong")')
-cek "KONTROL: exit code 0 juga tercatat, bukan cuma yang gagal" "$KODE0" "0"
+print(r[0].get("kode") if r else "empty")')
+cek "CONTROL: exit code 0 is recorded too, not only failures" "$KODE0" "0"
 
-echo "== tenggat membunuh run buntu BESERTA anaknya"
-# Dibuktikan dulu bahwa fixture-nya memang berbahaya: induk beranak keluar rapi
-# saat TERM tanpa membunuh anaknya (lihat stop-group-proof.sh). Kalau anaknya
-# memang tak pernah selamat, yang hijau di bawah bukan penjaganya.
+echo "== the deadline kills a stuck run TOGETHER WITH its children"
+# First prove the fixture really is dangerous: the spawning parent exits cleanly on TERM
+# without killing its child (see stop-group-proof.sh). If the child never survives
+# anyway, what is green below is not the safeguard.
 api POST /units/tercekik/run >/dev/null
 sleep 1
 ANAK_AWAL=$(pgrep -f "DRUNNER_ANAK_PENANDA" | wc -l | tr -d ' ')
-lebih_dari "anak benar-benar lahir (prasyarat uji)" "$ANAK_AWAL" 0
+lebih_dari "the child really was born (test precondition)" "$ANAK_AWAL" 0
 sleep 6
 ANAK_AKHIR=$(pgrep -f "DRUNNER_ANAK_PENANDA" | wc -l | tr -d ' ')
-cek "anak ikut mati saat tenggat terlampaui" "$ANAK_AKHIR" "0"
+cek "child died when the deadline was exceeded" "$ANAK_AKHIR" "0"
 SEBAB=$(api GET /units/tercekik | python3 -c 'import json,sys; print(json.load(sys.stdin).get("run_terakhir",{}).get("sebab",""))')
-memuat "sebabnya disebut, bukan cuma matinya" "$SEBAB" "tenggat"
+memuat "the cause is stated, not just the death" "$SEBAB" "deadline"
 
-echo "== KONTROL 3: tenggat panjang TIDAK membunuh apa pun"
+echo "== CONTROL 3: a long deadline does NOT kill anything"
 api POST /units/lapang/run >/dev/null
 sleep 1
 ANAK_LAPANG=$(pgrep -f "DRUNNER_ANAK_PENANDA" | wc -l | tr -d ' ')
-lebih_dari "anak unit bertenggat panjang lahir" "$ANAK_LAPANG" 0
+lebih_dari "child of the long-deadline unit was born" "$ANAK_LAPANG" 0
 sleep 6
-cek "anak unit bertenggat panjang masih hidup" \
+cek "child of the long-deadline unit is still alive" \
     "$(pgrep -f "DRUNNER_ANAK_PENANDA" | wc -l | tr -d ' ' | awk '{print ($1>0)?"hidup":"mati"}')" "hidup"
 pkill -f "DRUNNER_ANAK_PENANDA" 2>/dev/null
 api POST /units/lapang/stop >/dev/null
 
-echo "== overlap: skip melewatkan tick, parallel tidak"
-# Keduanya berjadwal tiap 2 detik dengan run yang berumur 6 detik. skip
-# menghasilkan sekitar satu run per 6 detik; parallel sekitar satu per 2 detik.
+echo "== overlap: skip skips ticks, parallel does not"
+# Both are scheduled every 2 seconds with runs that live 6 seconds. skip produces about
+# one run per 6 seconds; parallel about one per 2 seconds.
 sleep 14
 N_LEWAT=$(hitung_baris_atau_nol lewat)
 N_BARENG=$(hitung_baris_atau_nol barengan)
 echo "   (skip=$N_LEWAT, parallel=$N_BARENG)"
-lebih_dari "overlap=parallel jauh lebih banyak daripada skip" "$N_BARENG" "$((N_LEWAT * 2))"
-kurang_dari "overlap=skip benar-benar melewatkan tick" "$N_LEWAT" "$((N_BARENG))"
-memuat "pelewatan DILAPORKAN, tidak didiamkan" \
-    "$(cat "$R/storage/logs/drunner/lewat.log" 2>/dev/null)" "dilewati"
+lebih_dari "overlap=parallel produces far more than skip" "$N_BARENG" "$((N_LEWAT * 2))"
+kurang_dari "overlap=skip really skips ticks" "$N_LEWAT" "$((N_BARENG))"
+memuat "the skip is REPORTED, not kept quiet" \
+    "$(cat "$R/storage/logs/drunner/lewat.log" 2>/dev/null)" "skipped"
 
-# overlap=queue menahan SATU, sisanya dibuang. Antrean tak berbatas akan
-# menumpuk selamanya pada unit yang tiap run-nya lebih lama dari jadwalnya, dan
-# tumpukan itu tak pernah bisa habis. Yang dibuang harus terbaca di log —
-# batas yang tak dilaporkan tak bisa dibedakan dari batas yang tak ada.
+# overlap=queue holds ONE, the rest are dropped. An unbounded queue would pile up
+# forever on a unit whose every run takes longer than its schedule, and that pile could
+# never drain. What is dropped must be readable in the log — a limit that is not
+# reported cannot be told apart from a limit that does not exist.
 LOG_ANTRE=$(cat "$R/storage/logs/drunner/antre.log" 2>/dev/null)
-memuat "overlap=queue mencatat yang mengantre" "$LOG_ANTRE" "mengantre"
-memuat "overlap=queue mencatat yang DIBUANG karena antrean penuh" "$LOG_ANTRE" "dibuang"
-kurang_dari "overlap=queue tidak menumpuk seperti parallel" \
+memuat "overlap=queue records what is queued" "$LOG_ANTRE" "queued"
+memuat "overlap=queue records what is DROPPED because the queue is full" "$LOG_ANTRE" "dropped"
+kurang_dari "overlap=queue does not pile up like parallel" \
     "$(hitung_baris_atau_nol antre)" "$N_BARENG"
 
-echo "== stop mencabut penjadwalannya; start memasangnya lagi"
+echo "== stop withdraws its scheduling; start installs it again"
 api POST /units/cepat/stop >/dev/null
-cek "status sesudah stop" "$(status_unit cepat)" "dimatikan"
+cek "status after stop" "$(status_unit cepat)" "disabled"
 SEBELUM_STOP=$(hitung_baris_atau_nol cepat)
 sleep 7
-cek "unit yang dihentikan tidak menyala lagi" "$(hitung_baris_atau_nol cepat)" "$SEBELUM_STOP"
+cek "a stopped unit does not fire again" "$(hitung_baris_atau_nol cepat)" "$SEBELUM_STOP"
 
 api POST /units/cepat/start >/dev/null
-tunggu_status cepat terjadwal 5 >/dev/null
+tunggu_status cepat scheduled 5 >/dev/null
 sleep 7
-lebih_dari "start menjadwalkannya lagi" "$(hitung_baris_atau_nol cepat)" "$SEBELUM_STOP"
+lebih_dari "start schedules it again" "$(hitung_baris_atau_nol cepat)" "$SEBELUM_STOP"
 
-echo "== unit yang lenyap dari manifest berhenti dijadwalkan"
+echo "== a unit that vanishes from the manifests stops being scheduled"
 rm -f "$R/daemons/drunner/units.d/cepat.json"
 sleep 8
 SETELAH_HAPUS=$(hitung_baris_atau_nol cepat)
 sleep 7
-cek "dropin yang dihapus berhenti menyala" "$(hitung_baris_atau_nol cepat)" "$SETELAH_HAPUS"
+cek "a deleted dropin stops firing" "$(hitung_baris_atau_nol cepat)" "$SETELAH_HAPUS"
 
 ringkas_hasil
