@@ -50,11 +50,12 @@ Request:
 
 Session that answers P2P contacts (isolated container; policy in [`widgets/AiChat/README.md`](../../README.md#p2p-contact-path-isolated-session-container)). Request is only:
 ```json
-{ "text": "message body", "started": false, "append_prompt": "contact persona" }
+{ "text": "message body", "started": false, "append_prompt": "contact persona",
+  "scoped_mcp": { "url": "http://127.0.0.1:5758/mcp/agent", "token": "…" } }
 ```
-Any other field (`model`, `effort`, `tools`, `cwd`, `mcp_servers`, ...) is rejected `422`. Enforced by the daemon (`claude_client.build_options(isolated=True)`, guarded by `tests/test_isolated.py`):
+`scoped_mcp` is optional (agent-mesh answers for a capability with scoped tools): the URL must be plain `http` on loopback ending in `/mcp/agent` (else `422`); it becomes the session's only MCP server (`scope`, bearer token), with `allowedTools = ["mcp__scope"]`. A new token for the same session reconnects the client. Any other field (`model`, `effort`, `tools`, `cwd`, `mcp_servers`, ...) is rejected `422`. Enforced by the daemon (`claude_client.build_options(isolated=True)`, guarded by `tests/test_isolated.py`):
 
-- `--tools ""` (no built-in tools) and `--strict-mcp-config` without `--mcp-config`, so user-level MCP (`~/.claude.json`, claude.ai connectors) is not loaded.
+- `--tools ""` (no built-in tools) and `--strict-mcp-config`, with no `--mcp-config` except the one `scoped_mcp` server, so user-level MCP (`~/.claude.json`, claude.ai connectors) is not loaded.
 - Empty `--setting-sources=` and empty skills.
 - `--restricted` + `--permission-mode default`; no `--dangerously-skip-permissions`, no `bypassPermissions` (the CLI rejects restricted + bypass). `--restricted` makes the CLI refuse `@file` outside cwd.
 - cwd = `contact/` folder next to `WORKSPACE_DIR` (not the workspace holding `MEMORY.md`/`PERSONA.md`), emptied every time a client is created; client creation fails if the folder cannot be emptied.

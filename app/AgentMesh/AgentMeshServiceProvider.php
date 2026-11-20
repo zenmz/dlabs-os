@@ -2,6 +2,8 @@
 
 namespace App\AgentMesh;
 
+use App\AgentMesh\Answering\ModelAnswers;
+use App\AgentMesh\Answering\ScopedTokens;
 use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Console\AgentAnnounceCommand;
 use App\AgentMesh\Console\AgentSweepCommand;
@@ -76,6 +78,8 @@ class AgentMeshServiceProvider extends ServiceProvider
         $this->app->singleton(PresenceService::class);
         $this->app->singleton(PeerPresence::class);
         $this->app->singleton(ScheduleSources::class);
+        $this->app->singleton(ScopedTokens::class);
+        $this->app->singleton(ModelAnswers::class);
         if (! $this->app->bound(FocusState::class)) {
             $this->app->singleton(FocusState::class, PresenceFocus::class);
         }
@@ -117,6 +121,7 @@ class AgentMeshServiceProvider extends ServiceProvider
         Event::listen(RosterChanged::class, AnnounceCardsOnRosterChange::class);
 
         $this->loadRoutesFrom(__DIR__.'/routes.php');
+        $this->loadRoutesFrom(__DIR__.'/routes_mcp.php');
 
         if ($this->app->runningInConsole()) {
             $this->commands([AgentAnnounceCommand::class, AgentSweepCommand::class]);

@@ -38,6 +38,8 @@ const AGENT_MESH_POL_REPO = 'git@example.test:team/app.git';
 
 beforeEach(function () {
     app()->register(AgentMeshServiceProvider::class);
+    app()->offsetUnset(IsolatedAnswerer::class);
+    app()->offsetUnset(ContactBudget::class);
     config(['p2p.daemon_base' => 'http://p2pd.test']);
     (new ReflectionProperty(P2pService::class, 'endpointIdCache'))->setValue(null, null);
     Http::preventStrayRequests();

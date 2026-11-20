@@ -31,6 +31,8 @@ const AGENT_MESH_THR_OTHER = 'c5000000000000000000000000000000000000000000000000
 
 beforeEach(function () {
     app()->register(AgentMeshServiceProvider::class);
+    app()->offsetUnset(IsolatedAnswerer::class);
+    app()->offsetUnset(ContactBudget::class);
     config(['p2p.daemon_base' => 'http://p2pd.test']);
     (new ReflectionProperty(P2pService::class, 'endpointIdCache'))->setValue(null, null);
     Http::preventStrayRequests();

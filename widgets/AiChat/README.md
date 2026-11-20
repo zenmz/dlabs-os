@@ -54,6 +54,15 @@ Sessions answering P2P contacts run in an isolated session container: no filesys
 - Guard refusals (`Exceptions/ContactAnswerRefused`) are relayed to the contact without logging; AI disabled / daemon unreachable / daemon error → `Log::warning`; other errors → `report()`. For the last two, a `dagent/query` asker only receives "Asisten tak bisa menjawab saat ini."; DChat proxy stays silent.
 - Contact turns are not written to `ai_chat_messages`; `recall` drops `p2p-*` sessions, and route `api/ai-chat/{session}/message` rejects `p2p-*` ids (422).
 
+## Agent-mesh answers for peers
+
+The widget binds core's `IsolatedAnswerer` (`Services/AgentAnswerer`) and `ContactBudget` (`Services/AgentContactBudget`). A `model: true` capability answers a peer through core `ModelAnswers::answer()`, which reaches `AiChatService::answerAgent()`:
+
+- Session id `p2p-agent:` + the core session key (one per sender, project, and thread or capability), so the `p2p-*` exclusions above apply (not recalled, not reachable from `api/ai-chat/{session}/message`).
+- Route `isolated-messages` with the contact persona plus the capability scope, the question wrapped by `wrapContactQuestion()`, and, when the capability has scoped tools, `scoped_mcp` pointing at core's `/mcp/agent` with a per-session token. Nothing else (no `dlabs` MCP, memory, or tools).
+- Cost goes to the contact daily cap; `AgentContactBudget::exhausted()` is that cap (≤ 0 closes it). Rate limits for peers are core's (`AgentPolicy`).
+- Daemon unreachable, `404`/`405`/`409`, or `5xx` → `AnswererUnavailable`, so core keeps the request queued; a CLI error (`422`) or AI disabled → a plain failure, which core retries and finally answers `unavailable`.
+
 ## History search (`recall`)
 
 `recall` uses LIKE, not FTS5 (at hundreds of messages LIKE is instant; FTS5 adds a virtual table, sync triggers, and a `widget:uninstall --purge` path). Quality rules:

@@ -192,6 +192,27 @@ def test_isolated_route_and_409_on_mode_mismatch():
         main.config.CLAUDE_CLI_PATH, main.claude_client.new_client, main.claude_client.run_turn = saved
 
 
+def test_isolated_keeps_only_the_scoped_agent_server():
+    scoped = claude_client.scoped_mcp_server("http://127.0.0.1:5758/mcp/agent", "tok")
+    opts = _options(isolated=True, mcp_servers=scoped)
+    assert list(opts.mcp_servers) == ["scope"]
+    assert opts.mcp_servers["scope"]["headers"]["Authorization"] == "Bearer tok"
+    assert opts.allowed_tools == ["mcp__scope"]
+    assert opts.tools == []
+
+    mixed = _options(isolated=True, mcp_servers={**scoped, "dlabs": {"type": "http", "url": "http://127.0.0.1/mcp/dlabs"}})
+    assert not mixed.mcp_servers and not mixed.allowed_tools
+
+
+def test_scoped_server_must_be_loopback_agent_endpoint():
+    for url in ("http://evil.test/mcp/agent", "https://127.0.0.1/mcp/agent", "http://127.0.0.1:5758/mcp/dlabs"):
+        try:
+            claude_client.scoped_mcp_server(url, "tok")
+        except ValueError:
+            continue
+        raise AssertionError(f"{url} was accepted")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

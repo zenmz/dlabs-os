@@ -2,6 +2,7 @@
 
 namespace App\AgentMesh\Sweeper;
 
+use App\AgentMesh\Answering\ScopedTokens;
 use App\AgentMesh\Audit\AgentAuditLog;
 use App\AgentMesh\Inbound\ApprovalQueue;
 use App\AgentMesh\Inbound\InboundRequests;
@@ -27,6 +28,7 @@ class AgentMeshSweeper
         private AgentAuditLog $audit,
         private AgentRegistry $registry,
         private AgentCardAnnouncer $announcer,
+        private ScopedTokens $scoped,
     ) {}
 
     /** @return array<string, int> */
@@ -45,7 +47,7 @@ class AgentMeshSweeper
             'held_turns' => fn () => $this->inbound->sweepHeld(),
             'handovers_expired' => fn () => $this->tasks->expireHandovers(),
             'cards_announced' => fn () => (int) $this->announcer->announceIfChanged(),
-            'tokens_pruned' => fn () => $this->tokens->prune(),
+            'tokens_pruned' => fn () => $this->tokens->prune() + $this->scoped->prune(),
             'audit_pruned' => fn () => $this->audit->prune(),
         ] as $name => $step) {
             try {
