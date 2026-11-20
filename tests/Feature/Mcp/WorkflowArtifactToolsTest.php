@@ -43,7 +43,7 @@ class WorkflowArtifactToolsTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_tools_terdaftar_di_registry_mcp_core(): void
+    public function test_tools_are_registered_in_core_mcp_registry(): void
     {
         $registry = $this->app->make(McpToolRegistry::class);
         $classes = $registry->toolClasses();

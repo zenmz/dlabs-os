@@ -15,7 +15,7 @@ class WorkspaceTaskTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_task_tools_terdaftar_di_registry_mcp_core(): void
+    public function test_task_tools_are_registered_in_core_mcp_registry(): void
     {
         $registry = $this->app->make(McpToolRegistry::class);
         $classes = $registry->toolClasses();
@@ -105,14 +105,14 @@ class WorkspaceTaskTest extends TestCase
         $this->assertSame('done', $updateData['task']['status']);
     }
 
-    public function test_dsystem_check_repo_update_via_post_dan_get_fallback(): void
+    public function test_dsystem_check_repo_update_via_post_and_get_fallback(): void
     {
-        // POST check endpoint baru
+        // new POST check endpoint
         $responsePost = $this->postJson('/api/plugins/dsystem/updates/core/check');
         $responsePost->assertOk();
         $this->assertArrayHasKey('state', $responsePost->json());
 
-        // GET backward-compatible route
+        // backward-compatible GET route
         $responseGet = $this->getJson('/api/plugins/dsystem/updates/core');
         $responseGet->assertOk();
     }

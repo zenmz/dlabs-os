@@ -25,7 +25,7 @@ class DaemonHealthService
      */
     public function getDaemonsStatus(): array
     {
-        $runnerInstalled = Runner::terpasang();
+        $runnerInstalled = Runner::installed();
         $healthz = Runner::healthz();
         $isOnline = (bool) ($healthz['ok'] ?? false);
 

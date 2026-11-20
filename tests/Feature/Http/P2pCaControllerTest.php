@@ -17,7 +17,7 @@ beforeEach(function () {
     Http::preventStrayRequests();
 });
 
-it('mengambil status CA dari daemon p2p', function () {
+it('fetches CA status from the p2p daemon', function () {
     Http::fake([
         'p2pd.test/ca/status' => Http::response([
             'is_founder' => true,
@@ -40,7 +40,7 @@ it('mengambil status CA dari daemon p2p', function () {
         ]);
 });
 
-it('menerbitkan sertifikat keanggotaan untuk peer', function () {
+it('issues a membership certificate for a peer', function () {
     Http::fake([
         'p2pd.test/ca/issue' => Http::response([
             'cert' => [
@@ -64,13 +64,13 @@ it('menerbitkan sertifikat keanggotaan untuk peer', function () {
         ->assertJsonPath('cert.ca_pubkey', CA_PUBKEY_TEST_A);
 });
 
-it('menolak menerbitkan sertifikat jika member_endpoint_id tidak valid', function () {
+it('refuses to issue a certificate when member_endpoint_id is invalid', function () {
     $this->postJson('/api/p2p/ca/issue', [
         'member_endpoint_id' => 'invalid-not-64-hex',
     ])->assertStatus(422);
 });
 
-it('mengimpor sertifikat keanggotaan ke daemon', function () {
+it('imports a membership certificate into the daemon', function () {
     Http::fake([
         'p2pd.test/ca/import-cert' => Http::response(['ok' => true]),
     ]);
@@ -92,7 +92,7 @@ it('mengimpor sertifikat keanggotaan ke daemon', function () {
     $response->assertOk()->assertJson(['ok' => true]);
 });
 
-it('mengelola daftar CA pubkey tepercaya (list, add, remove)', function () {
+it('manages the trusted CA pubkey list (list, add, remove)', function () {
     Setting::where('key', 'p2p_config')->delete();
 
     // 1. Initial list
@@ -121,7 +121,7 @@ it('mengelola daftar CA pubkey tepercaya (list, add, remove)', function () {
     $finalRes->assertOk()->assertJson(['trusted_ca_pubkeys' => [CA_PUBKEY_TEST_B]]);
 });
 
-it('dapat diakses melalui MCP Tool p2p.ca_status', function () {
+it('is reachable through the p2p.ca_status MCP tool', function () {
     Http::fake([
         'p2pd.test/ca/status' => Http::response([
             'is_founder' => true,

@@ -7,11 +7,7 @@ use App\Licensing\DomainSeparation;
 use PHPUnit\Framework\TestCase;
 use Tests\Unit\Licensing\Concerns\GeneratesTestKeys;
 
-/**
- * Gate G1 (plugins/DMarket/docs/60-decision-register.md):
- * canonical bytes/hash stabil, domain-separation, schema/network rejection,
- * mutation test (1 bit berubah -> verify gagal).
- */
+/** Gate G1: stable canonical bytes/hash, domain separation, schema/network rejection, mutation test (1 bit changed -> verify fails). */
 class CanonicalEncodingTest extends TestCase
 {
     use GeneratesTestKeys;
@@ -24,7 +20,7 @@ class CanonicalEncodingTest extends TestCase
         );
     }
 
-    public function test_canonical_encoding_cocok_golden_vector(): void
+    public function test_canonical_encoding_matches_golden_vector(): void
     {
         foreach ($this->goldenVectors()['canonical_vectors'] as $case) {
             $canonical = Canonical::encode($case['payload']);
@@ -33,7 +29,7 @@ class CanonicalEncodingTest extends TestCase
         }
     }
 
-    public function test_key_object_diurutkan_deterministik_tanpa_peduli_urutan_input(): void
+    public function test_object_keys_sorted_deterministically_regardless_of_input_order(): void
     {
         $a = Canonical::encode(['z' => 1, 'a' => 2, 'm' => 3]);
         $b = Canonical::encode(['m' => 3, 'a' => 2, 'z' => 1]);
@@ -42,17 +38,17 @@ class CanonicalEncodingTest extends TestCase
         $this->assertSame('{"a":2,"m":3,"z":1}', $a);
     }
 
-    public function test_list_array_mempertahankan_urutan_posisi(): void
+    public function test_list_array_keeps_positional_order(): void
     {
         $this->assertSame('[3,1,2]', Canonical::encode([3, 1, 2]));
     }
 
-    public function test_field_null_ditulis_eksplisit_bukan_diomit(): void
+    public function test_null_field_is_written_explicitly_not_omitted(): void
     {
         $this->assertSame('{"a":null}', Canonical::encode(['a' => null]));
     }
 
-    public function test_sign_verify_roundtrip_cocok_golden_vector(): void
+    public function test_sign_verify_roundtrip_matches_golden_vector(): void
     {
         $vector = $this->goldenVectors()['sign_vector'];
 
@@ -63,7 +59,7 @@ class CanonicalEncodingTest extends TestCase
         $this->assertTrue(Canonical::verify($signingBytes, $vector['signature_hex'], $vector['public_key_hex']));
     }
 
-    public function test_domain_separation_mencegah_replay_lintas_object_type(): void
+    public function test_domain_separation_prevents_replay_across_object_types(): void
     {
         $keypair = $this->keypair(1);
         $payload = ['cert_id' => 'x'];
@@ -74,10 +70,10 @@ class CanonicalEncodingTest extends TestCase
         $signature = Canonical::sign($bytesA, $this->seed(1));
 
         $this->assertTrue(Canonical::verify($bytesA, $signature, $keypair['public_hex']));
-        $this->assertFalse(Canonical::verify($bytesB, $signature, $keypair['public_hex']), 'signature object-a tidak boleh valid utk object-b (replay lintas object_type)');
+        $this->assertFalse(Canonical::verify($bytesB, $signature, $keypair['public_hex']), 'signature of object-a must not be valid for object-b (replay across object_type)');
     }
 
-    public function test_domain_separation_mencegah_replay_lintas_network(): void
+    public function test_domain_separation_prevents_replay_across_networks(): void
     {
         $keypair = $this->keypair(2);
         $payload = ['network_id' => 'dlabsos-production-v1'];
@@ -91,7 +87,7 @@ class CanonicalEncodingTest extends TestCase
         $this->assertFalse(Canonical::verify($stagingBytes, $signature, $keypair['public_hex']));
     }
 
-    public function test_mutation_satu_bit_pada_signature_membuat_verify_gagal(): void
+    public function test_one_bit_mutation_in_signature_makes_verify_fail(): void
     {
         $keypair = $this->keypair(3);
         $bytes = Canonical::signingBytes(DomainSeparation::TAG, 'mutation-test', ['a' => 1]);
@@ -105,7 +101,7 @@ class CanonicalEncodingTest extends TestCase
         $this->assertFalse(Canonical::verify($bytes, $tamperedSignature, $keypair['public_hex']));
     }
 
-    public function test_mutation_satu_bit_pada_payload_membuat_verify_gagal(): void
+    public function test_one_bit_mutation_in_payload_makes_verify_fail(): void
     {
         $keypair = $this->keypair(4);
         $bytesOriginal = Canonical::signingBytes(DomainSeparation::TAG, 'mutation-test', ['amount' => 100]);
@@ -117,13 +113,13 @@ class CanonicalEncodingTest extends TestCase
         $this->assertFalse(Canonical::verify($bytesMutated, $signature, $keypair['public_hex']));
     }
 
-    public function test_hex_decode_menolak_string_bukan_hex(): void
+    public function test_hex_decode_rejects_non_hex_string(): void
     {
         $this->expectException(\InvalidArgumentException::class);
         Canonical::hexDecode('not-hex-zzz');
     }
 
-    public function test_unsupported_value_type_ditolak(): void
+    public function test_unsupported_value_type_is_rejected(): void
     {
         $this->expectException(\InvalidArgumentException::class);
         Canonical::encode(['x' => 1.5]);

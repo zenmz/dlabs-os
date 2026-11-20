@@ -6,11 +6,7 @@ use App\Support\PluginPackager;
 use Tests\TestCase;
 use ZipArchive;
 
-/**
- * Isi `.zip` = isi folder paket — kecuali yang tak pernah boleh ikut. Folder paket
- * di mesin pengembang adalah clone repo paketnya sendiri, jadi `export()` yang
- * menyapu apa adanya akan mengirimkan `.git/` ke tiap penerima.
- */
+/** A package folder is a clone of its own repo, so export() must never ship `.git/` and similar. */
 class PluginPackagerExportTest extends TestCase
 {
     private string $root;
@@ -73,13 +69,12 @@ class PluginPackagerExportTest extends TestCase
         return $entries;
     }
 
-    public function test_git_node_modules_dan_ds_store_tak_ikut(): void
+    public function test_git_node_modules_and_ds_store_are_excluded(): void
     {
         $entries = $this->exportEntries();
 
         foreach ($entries as $entry) {
-            // Per segmen, bukan substring: `.gitignore` adalah isi paket yang sah
-            // dan tak boleh ikut tersapu bersama folder `.git`.
+            // Per segment, not substring: `.gitignore` is legitimate package content.
             $segmen = explode('/', rtrim($entry, '/'));
 
             foreach (['.git', 'node_modules', '.DS_Store'] as $terlarang) {
@@ -88,7 +83,7 @@ class PluginPackagerExportTest extends TestCase
         }
     }
 
-    public function test_isi_paket_yang_sah_tetap_utuh(): void
+    public function test_legitimate_package_content_stays_intact(): void
     {
         $entries = $this->exportEntries();
 

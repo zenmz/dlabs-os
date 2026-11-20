@@ -11,11 +11,7 @@ class WidgetLayoutTest extends TestCase
 {
     use RefreshDatabase;
 
-    /**
-     * Ambil grid default surface dari manifest.json asli (bukan hardcode) — nilai
-     * colSpan/rowSpan widget di repo ini bisa berubah kapan saja (bukan fixture
-     * yang dikunci test), jadi expected value harus ikut sumber yang sama dgn resolveAll().
-     */
+    // Reads the default surface grid from the real manifest.json (not hardcoded): widget colSpan/rowSpan may change, so expectations must follow the same source as resolveAll().
     private function manifestGrid(string $slug, string $surfaceId): array
     {
         foreach (glob(base_path('widgets/*/manifest.json')) as $path) {
@@ -31,7 +27,7 @@ class WidgetLayoutTest extends TestCase
         $this->fail("Widget \"{$slug}\" tak ditemukan di widgets/*/manifest.json.");
     }
 
-    public function test_widget_yang_belum_pernah_digeser_dapat_default_penuh(): void
+    public function test_widget_never_moved_gets_full_default(): void
     {
         $grid = $this->manifestGrid('ai-chat', 'panel');
         $layout = WidgetLayout::resolveAll();
@@ -42,7 +38,7 @@ class WidgetLayoutTest extends TestCase
         );
     }
 
-    public function test_override_tersimpan_digabung_dengan_default_colspan_manifest(): void
+    public function test_stored_override_merges_with_manifest_default_colspan(): void
     {
         $grid = $this->manifestGrid('metrics', 'cpu');
 
@@ -58,14 +54,14 @@ class WidgetLayoutTest extends TestCase
         );
     }
 
-    public function test_surface_kind_window_dikecualikan(): void
+    public function test_surface_kind_window_is_excluded(): void
     {
         $layout = WidgetLayout::resolveAll();
 
         $this->assertArrayNotHasKey('metrics:system-monitor', $layout);
     }
 
-    public function test_konstanta_grid_sinkron_dengan_frontend(): void
+    public function test_grid_constants_are_in_sync_with_frontend(): void
     {
         $this->assertSame(24, WidgetLayout::GRID_COLS);
         $this->assertSame(14, WidgetLayout::GRID_ROWS);

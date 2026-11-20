@@ -9,12 +9,12 @@ interface ServiceManager
     public function unitPath(string $slug): string;
 
     /**
-     * Renders (and writes, when $tulis) the descriptor from the plan {program, cwd, env} of DaemonManager::rencana().
+     * Renders (and writes, when $write) the descriptor from the plan {program, cwd, env} of DaemonManager::plan().
      *
-     * @param  array{program: list<string>, cwd: string, env: array<string, string>}  $rencana
+     * @param  array{program: list<string>, cwd: string, env: array<string, string>}  $plan
      * @return array{path: string, changed: bool}
      */
-    public function install(string $slug, array $rencana, bool $tulis = true): array;
+    public function install(string $slug, array $plan, bool $write = true): array;
 
     /** Idempotent load; restarts only when $changed, since sync() calls this blanket on every install/uninstall. */
     public function bootstrap(string $slug, bool $changed = false): void;

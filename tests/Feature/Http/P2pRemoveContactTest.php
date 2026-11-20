@@ -17,7 +17,7 @@ beforeEach(function () {
     ]);
 });
 
-it('menolak hapus kontak diri sendiri dengan 422 tanpa meneruskan ke daemon', function () {
+it('refuses to remove own contact with 422 without forwarding to the daemon', function () {
     $this->deleteJson('/api/p2p/contacts/'.P2P_RM_SELF)
         ->assertStatus(422)
         ->assertJsonPath('key', 'p2p.contact_self_removal');
@@ -25,7 +25,7 @@ it('menolak hapus kontak diri sendiri dengan 422 tanpa meneruskan ke daemon', fu
     Http::assertNotSent(fn (Request $r) => $r->method() === 'DELETE');
 });
 
-it('hapus kontak lain tetap diteruskan ke daemon', function () {
+it('removing another contact is still forwarded to the daemon', function () {
     $this->deleteJson('/api/p2p/contacts/'.P2P_RM_PEER)->assertOk();
 
     Http::assertSent(fn (Request $r) => $r->method() === 'DELETE' && str_ends_with($r->url(), '/crdt/contacts/'.P2P_RM_PEER));

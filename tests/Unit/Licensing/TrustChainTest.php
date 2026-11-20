@@ -30,7 +30,7 @@ class TrustChainTest extends TestCase
         );
     }
 
-    public function test_threshold_2_of_3_lulus_dengan_2_signature_valid(): void
+    public function test_threshold_2_of_3_passes_with_2_valid_signatures(): void
     {
         $policy = $this->rootPolicy(1, [1, 2, 3], 2);
         $bytes = $policy->signingBytes(); // dipakai sbg contoh payload signed generik
@@ -43,7 +43,7 @@ class TrustChainTest extends TestCase
         $this->assertTrue($policy->verifyThresholdSignatures($signatures, $bytes));
     }
 
-    public function test_threshold_gagal_dengan_1_signature_di_bawah_ambang(): void
+    public function test_threshold_fails_with_1_signature_below_the_bar(): void
     {
         $policy = $this->rootPolicy(1, [1, 2, 3], 2);
         $bytes = $policy->signingBytes();
@@ -55,7 +55,7 @@ class TrustChainTest extends TestCase
         $this->assertFalse($policy->verifyThresholdSignatures($signatures, $bytes));
     }
 
-    public function test_signature_duplikat_key_id_sama_tak_dihitung_dua_kali(): void
+    public function test_duplicate_signature_with_same_key_id_not_counted_twice(): void
     {
         $policy = $this->rootPolicy(1, [1, 2, 3], 2);
         $bytes = $policy->signingBytes();
@@ -69,7 +69,7 @@ class TrustChainTest extends TestCase
         $this->assertFalse($policy->verifyThresholdSignatures($signatures, $bytes));
     }
 
-    public function test_signature_dari_key_di_luar_root_keys_diabaikan(): void
+    public function test_signature_from_key_outside_root_keys_is_ignored(): void
     {
         $policy = $this->rootPolicy(1, [1, 2, 3], 2);
         $bytes = $policy->signingBytes();
@@ -83,20 +83,18 @@ class TrustChainTest extends TestCase
         $this->assertFalse($policy->verifyThresholdSignatures($signatures, $bytes));
     }
 
-    public function test_threshold_nol_tidak_lolos_tanpa_signature(): void
+    public function test_zero_threshold_does_not_pass_without_signature(): void
     {
-        // Guard fail-open: threshold<1 -> `count(...) >= 0` selalu true = lolos
-        // tanpa signature apa pun. Harus ditolak.
+        // Fail-open guard: threshold<1 makes `count(...) >= 0` always true, passing without any signature. Must be rejected.
         $policy = $this->rootPolicy(1, [1, 2, 3], 0);
         $bytes = $policy->signingBytes();
 
         $this->assertFalse($policy->verifyThresholdSignatures([], $bytes));
     }
 
-    public function test_dua_key_id_beda_pubkey_sama_tak_penuhi_threshold(): void
+    public function test_two_key_ids_with_same_pubkey_do_not_meet_threshold(): void
     {
-        // rootKeys korup: dua key_id berbeda tapi pubkey SAMA. Satu private key
-        // tak boleh memenuhi threshold 2-of-N. Dedup per-pubkey mencegahnya.
+        // Corrupt rootKeys: two different key_ids with the SAME pubkey. One private key must not satisfy a 2-of-N threshold; per-pubkey dedup prevents it.
         $policy = new RootPolicy(
             networkId: 'dlabsos-production-v1',
             epoch: 1,
@@ -116,11 +114,11 @@ class TrustChainTest extends TestCase
             ['key_id' => 'rB', 'signature' => $sig],
         ];
 
-        // 2 key_id valid, tapi pubkey sama -> dihitung 1 -> di bawah threshold 2.
+        // 2 valid key_ids but the same pubkey -> counted as 1 -> below threshold 2.
         $this->assertFalse($policy->verifyThresholdSignatures($signatures, $bytes));
     }
 
-    public function test_root_rotation_dual_threshold_lulus(): void
+    public function test_root_rotation_dual_threshold_passes(): void
     {
         $oldPolicy = $this->rootPolicy(1, [1, 2, 3], 2);
         $newPolicy = $this->rootPolicy(2, [4, 5, 6], 2);
@@ -151,7 +149,7 @@ class TrustChainTest extends TestCase
         $this->assertTrue(ChainVerifier::verifyRootRotation($oldPolicy, $rotation));
     }
 
-    public function test_root_rotation_gagal_jika_hanya_root_lama_menandatangani(): void
+    public function test_root_rotation_fails_if_only_old_root_signs(): void
     {
         $oldPolicy = $this->rootPolicy(1, [1, 2, 3], 2);
         $newPolicy = $this->rootPolicy(2, [4, 5, 6], 2);
@@ -175,7 +173,7 @@ class TrustChainTest extends TestCase
         $this->assertFalse(ChainVerifier::verifyRootRotation($oldPolicy, $rotation));
     }
 
-    public function test_root_rotation_gagal_jika_epoch_baru_bukan_lanjutan(): void
+    public function test_root_rotation_fails_if_new_epoch_is_not_a_continuation(): void
     {
         $oldPolicy = $this->rootPolicy(1, [1, 2, 3], 2);
         $wrongEpochPolicy = $this->rootPolicy(5, [4, 5, 6], 2); // seharusnya epoch 2
@@ -185,13 +183,8 @@ class TrustChainTest extends TestCase
         $this->assertFalse(ChainVerifier::verifyRootRotation($oldPolicy, $rotation));
     }
 
-    /**
-     * Opsi (a) (lihat docblock `SignerEndpointBinding`) — cuma
-     * `signature_by_signer_key` yang diverifikasi — `signature_by_endpoint_key`
-     * boleh absen (endpoint key hidup di daemon Rust, tak ada jalur runtime
-     * PHP menghasilkannya) tanpa membuat binding invalid.
-     */
-    public function test_signer_endpoint_binding_valid_dgn_signature_signer_key_saja(): void
+    // Option (a): only `signature_by_signer_key` is verified; `signature_by_endpoint_key` may be absent (the endpoint key lives in the Rust daemon).
+    public function test_signer_endpoint_binding_valid_with_signer_key_signature_only(): void
     {
         $signer = $this->keypair(20);
         $endpoint = $this->keypair(21);
@@ -217,8 +210,8 @@ class TrustChainTest extends TestCase
         $this->assertTrue($binding->isFullyValid());
     }
 
-    /** `signature_by_endpoint_key`, kalau diisi (kompat wire lama), TIDAK memengaruhi hasil verifikasi — cuma signer key yang menentukan. */
-    public function test_signer_endpoint_binding_endpoint_key_signature_dipalsukan_tetap_valid(): void
+    /** `signature_by_endpoint_key`, if present (old wire compat), does NOT affect verification; only the signer key decides. */
+    public function test_signer_endpoint_binding_forged_endpoint_key_signature_stays_valid(): void
     {
         $signer = $this->keypair(20);
         $endpoint = $this->keypair(21);
@@ -230,7 +223,7 @@ class TrustChainTest extends TestCase
         );
         $bytes = $template->signingBytes();
 
-        // signature_by_endpoint_key diisi signature dari key PENYERANG -- tak lagi diverifikasi, jadi tak menggagalkan binding.
+        // signature_by_endpoint_key holds the ATTACKER key's signature -- no longer verified, so it does not fail the binding.
         $binding = new SignerEndpointBinding(
             networkId: 'dlabsos-production-v1', bindingId: 'bind-1', signerCertId: 'cert-1',
             signerPubkey: $signer['public_hex'], endpointId: $endpoint['public_hex'],
@@ -243,7 +236,7 @@ class TrustChainTest extends TestCase
         $this->assertTrue($binding->isFullyValid());
     }
 
-    public function test_signer_endpoint_binding_gagal_kalau_signature_signer_key_dipalsukan(): void
+    public function test_signer_endpoint_binding_fails_when_signer_key_signature_is_forged(): void
     {
         $signer = $this->keypair(20);
         $endpoint = $this->keypair(21);

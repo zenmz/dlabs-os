@@ -49,11 +49,8 @@ class RootPolicySeedCommandTest extends TestCase
         ];
     }
 
-    /**
-     * Dipanggil `entrypoint.sh` tiap boot container di bawah `set -e`, jadi
-     * "tak ada genesis" WAJIB exit 0 — instalasi tanpa genesis harus tetap boot.
-     */
-    public function test_tanpa_genesis_keluar_sukses_dan_tak_menulis_apa_pun(): void
+    // entrypoint.sh runs this at every container boot under `set -e`, so "no genesis" must exit 0.
+    public function test_without_genesis_exits_successfully_and_writes_nothing(): void
     {
         $this->artisan('license:root-policy:seed')
             ->expectsOutputToContain('no genesis to seed')
@@ -62,7 +59,7 @@ class RootPolicySeedCommandTest extends TestCase
         $this->assertFalse(Setting::where('key', 'licensing_root_policy')->exists());
     }
 
-    public function test_menanam_genesis_dari_berkas(): void
+    public function test_seeds_genesis_from_file(): void
     {
         $this->artisan('license:root-policy:seed', ['--file' => $this->tulisGenesis($this->genesisSah())])
             ->assertSuccessful();
@@ -75,7 +72,7 @@ class RootPolicySeedCommandTest extends TestCase
         $this->assertSame(self::A, $policy->rootKeys[0]['pubkey']);
     }
 
-    public function test_genesis_dari_config_dipakai_saat_tanpa_berkas(): void
+    public function test_genesis_from_config_used_when_no_file(): void
     {
         config(['licensing.root_policy' => [
             'epoch' => 1,
@@ -90,11 +87,8 @@ class RootPolicySeedCommandTest extends TestCase
         $this->assertSame('root-env', app(RootPolicyStore::class)->current()->rootKeys[0]['key_id']);
     }
 
-    /**
-     * Menimpa diam-diam berarti sebuah instalasi bisa dialihkan ke root LAIN hanya
-     * dengan boot ulang container.
-     */
-    public function test_tidak_menimpa_policy_yang_sudah_tersimpan(): void
+    // Silent overwrite would let a reboot redirect an install to a DIFFERENT root.
+    public function test_does_not_overwrite_stored_policy(): void
     {
         app(RootPolicyStore::class)->save([['key_id' => 'lama', 'pubkey' => self::B]], 1, 9);
 
@@ -105,7 +99,7 @@ class RootPolicySeedCommandTest extends TestCase
         $this->assertSame(9, app(RootPolicyStore::class)->current()->epoch);
     }
 
-    public function test_force_menimpa_policy_yang_sudah_tersimpan(): void
+    public function test_force_overwrites_stored_policy(): void
     {
         app(RootPolicyStore::class)->save([['key_id' => 'lama', 'pubkey' => self::B]], 1, 9);
 
@@ -117,7 +111,7 @@ class RootPolicySeedCommandTest extends TestCase
         $this->assertSame(3, app(RootPolicyStore::class)->current()->epoch);
     }
 
-    public function test_dry_run_tak_menulis_apa_pun(): void
+    public function test_dry_run_writes_nothing(): void
     {
         $this->artisan('license:root-policy:seed', [
             '--file' => $this->tulisGenesis($this->genesisSah()),
@@ -127,11 +121,8 @@ class RootPolicySeedCommandTest extends TestCase
         $this->assertFalse(Setting::where('key', 'licensing_root_policy')->exists());
     }
 
-    /**
-     * Pubkey salah panjang tak akan pernah memverifikasi apa pun, dan gagalnya
-     * muncul jauh kemudian sebagai "cert tak valid" — bukan sebagai salah tempel.
-     */
-    public function test_pubkey_yang_bukan_64_hex_ditolak(): void
+    // A wrong-length pubkey never verifies anything and would only surface later as "invalid cert".
+    public function test_pubkey_that_is_not_64_hex_is_rejected(): void
     {
         $genesis = $this->genesisSah();
         $genesis['root_keys'][1]['pubkey'] = 'terlalu-pendek';
@@ -142,7 +133,7 @@ class RootPolicySeedCommandTest extends TestCase
         $this->assertFalse(Setting::where('key', 'licensing_root_policy')->exists());
     }
 
-    public function test_threshold_di_luar_rentang_ditolak(): void
+    public function test_threshold_out_of_range_is_rejected(): void
     {
         $genesis = $this->genesisSah();
         $genesis['threshold'] = 5;
@@ -153,7 +144,7 @@ class RootPolicySeedCommandTest extends TestCase
         $this->assertFalse(Setting::where('key', 'licensing_root_policy')->exists());
     }
 
-    public function test_pubkey_duplikat_ditolak(): void
+    public function test_duplicate_pubkey_is_rejected(): void
     {
         $genesis = $this->genesisSah();
         $genesis['root_keys'][1]['pubkey'] = self::A;
@@ -164,7 +155,7 @@ class RootPolicySeedCommandTest extends TestCase
         $this->assertFalse(Setting::where('key', 'licensing_root_policy')->exists());
     }
 
-    public function test_berkas_genesis_yang_tak_ada_adalah_galat_keras(): void
+    public function test_missing_genesis_file_is_a_hard_error(): void
     {
         $this->artisan('license:root-policy:seed', ['--file' => '/tmp/tak-ada-genesis-'.uniqid().'.json'])
             ->assertFailed();

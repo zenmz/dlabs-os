@@ -18,7 +18,7 @@ final class ReleaseArtifact
     }
 
     /** Wrapper folder name inside the archive: the artifact name without extension. */
-    public function nama(): string
+    public function name(): string
     {
         $base = basename($this->path);
 
@@ -32,7 +32,7 @@ final class ReleaseArtifact
         return (string) hash_file('sha256', $this->path);
     }
 
-    public function ukuran(): int
+    public function size(): int
     {
         clearstatcache(true, $this->path);
 
@@ -41,13 +41,13 @@ final class ReleaseArtifact
 
     public function manifestHash(): string
     {
-        return hash('sha256', $this->manifestMentah());
+        return hash('sha256', $this->rawManifest());
     }
 
     /** @return array<string, mixed> */
     public function manifest(): array
     {
-        $data = json_decode($this->manifestMentah(), true);
+        $data = json_decode($this->rawManifest(), true);
 
         if (! is_array($data)) {
             throw new RuntimeException("MANIFEST.json in {$this->path} is not readable as JSON.");
@@ -57,18 +57,18 @@ final class ReleaseArtifact
     }
 
     /** Detached signature file next to the artifact. */
-    public function pathTandaTangan(): string
+    public function signaturePath(): string
     {
         return $this->path.'.sig.json';
     }
 
-    private function manifestMentah(): string
+    private function rawManifest(): string
     {
         if ($this->manifestMentah !== null) {
             return $this->manifestMentah;
         }
 
-        $entri = $this->nama().'/MANIFEST.json';
+        $entri = $this->name().'/MANIFEST.json';
 
         if (str_ends_with($this->path, '.zip')) {
             $zip = new ZipArchive;
@@ -87,7 +87,7 @@ final class ReleaseArtifact
             return $this->manifestMentah = $isi;
         }
 
-        $isi = $this->dariTar($entri);
+        $isi = $this->fromTar($entri);
 
         if ($isi === null) {
             throw new RuntimeException("{$entri} is not in {$this->path}.");
@@ -100,7 +100,7 @@ final class ReleaseArtifact
      * Read ONE entry from a tar.gz by scanning headers; PharData would decompress the whole archive into memory (hundreds of MB).
      * Names over 99 chars arrive as a separate GNU longname (`L`) entry, which is handled.
      */
-    private function dariTar(string $entri): ?string
+    private function fromTar(string $entri): ?string
     {
         $gz = gzopen($this->path, 'rb');
 
@@ -124,13 +124,13 @@ final class ReleaseArtifact
                 $tipe = $header[156];
 
                 if ($tipe === 'L') {
-                    $namaPanjang = rtrim($this->bacaTepat($gz, $ukuran, $blok), "\0");
+                    $namaPanjang = rtrim($this->readExact($gz, $ukuran, $blok), "\0");
 
                     continue;
                 }
 
                 if ($nama === $entri) {
-                    return substr($this->bacaTepat($gz, $ukuran, $blok), 0, $ukuran);
+                    return substr($this->readExact($gz, $ukuran, $blok), 0, $ukuran);
                 }
 
                 if ($blok > 0) {
@@ -145,7 +145,7 @@ final class ReleaseArtifact
     }
 
     /** gzread stops at its own internal boundary, so one call may return a short read. */
-    private function bacaTepat($gz, int $ukuran, int $blok): string
+    private function readExact($gz, int $ukuran, int $blok): string
     {
         $isi = '';
 

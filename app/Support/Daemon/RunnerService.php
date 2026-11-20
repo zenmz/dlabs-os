@@ -27,7 +27,7 @@ class RunnerService
         private readonly string $addr = self::DEFAULT_ADDR,
     ) {}
 
-    public function rencana(): array
+    public function plan(): array
     {
         return [
             'program' => [
@@ -58,7 +58,7 @@ class RunnerService
     /**
      * @return array{path: string, changed: bool}
      */
-    public function install(bool $tulis = true): array
+    public function install(bool $write = true): array
     {
         $descriptor = $this->render();
         $path = $this->unitPath();
@@ -66,7 +66,7 @@ class RunnerService
         $existing = is_file($path) ? file_get_contents($path) : null;
         $changed = $existing !== $descriptor;
 
-        if (! $tulis) {
+        if (! $write) {
             return ['path' => $path, 'changed' => $changed];
         }
 
@@ -78,7 +78,7 @@ class RunnerService
         if ($changed) {
             file_put_contents($path, $descriptor);
 
-            if (PHP_OS_FAMILY === 'Linux' && $this->serviceManagerTersedia()) {
+            if (PHP_OS_FAMILY === 'Linux' && $this->serviceManagerAvailable()) {
                 $this->systemctl(['daemon-reload']);
             }
         }
@@ -87,7 +87,7 @@ class RunnerService
     }
 
     /** Whether the OS service manager exists; a Linux container without systemd is normal and must not abort the install. */
-    public function serviceManagerTersedia(): bool
+    public function serviceManagerAvailable(): bool
     {
         $bin = match (PHP_OS_FAMILY) {
             'Windows' => 'schtasks',
@@ -95,15 +95,15 @@ class RunnerService
             default => 'launchctl',
         };
 
-        return BinaryFinder::ada($bin);
+        return BinaryFinder::exists($bin);
     }
 
     /** Command to start the runner by hand when there is no service manager. */
-    public function perintahManual(): string
+    public function manualCommand(): string
     {
         return implode(' ', array_map(
             fn (string $a) => str_contains($a, ' ') ? '"'.$a.'"' : $a,
-            $this->rencana()['program'],
+            $this->plan()['program'],
         ));
     }
 
@@ -150,7 +150,7 @@ class RunnerService
 
     public function render(): string
     {
-        ['program' => $program, 'cwd' => $cwd, 'env' => $env] = $this->rencana();
+        ['program' => $program, 'cwd' => $cwd, 'env' => $env] = $this->plan();
 
         return match (PHP_OS_FAMILY) {
             'Windows' => $this->cmdWrapper($program, $cwd, $env),
@@ -310,20 +310,20 @@ class RunnerService
 
     private function launchctl(array $args, bool $allowFail = false)
     {
-        return $this->jalankan('launchctl', $args, $allowFail);
+        return $this->execute('launchctl', $args, $allowFail);
     }
 
     private function systemctl(array $args, bool $allowFail = false)
     {
-        return $this->jalankan('systemctl', array_merge(['--user'], $args), $allowFail);
+        return $this->execute('systemctl', array_merge(['--user'], $args), $allowFail);
     }
 
     private function schtasks(array $args, bool $allowFail = false)
     {
-        return $this->jalankan('schtasks', $args, $allowFail);
+        return $this->execute('schtasks', $args, $allowFail);
     }
 
-    private function jalankan(string $bin, array $args, bool $allowFail)
+    private function execute(string $bin, array $args, bool $allowFail)
     {
         $result = Process::run(array_merge([$bin], $args));
 

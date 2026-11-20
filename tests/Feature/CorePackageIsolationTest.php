@@ -5,16 +5,10 @@ namespace Tests\Feature;
 use App\Support\ProtectedPackage;
 use Tests\TestCase;
 
-/**
- * Paket bawaan terkirim ke setiap node; paket non-core tidak (ADR-016). Rujukan
- * dari yang pertama ke yang kedua gagal senyap sampai jalurnya benar-benar
- * terlewati di mesin pemakai — `LicenseBundleMailboxListener` sempat membaca
- * konstanta milik DMarketIssuance di luar blok try, jadi satu frame mailbox
- * lisensi cukup untuk menjatuhkan `p2p:listen` di node biasa.
- */
+/** Built-in packages ship to every node, non-core ones do not; references from the former to the latter fail silently on user machines. */
 class CorePackageIsolationTest extends TestCase
 {
-    /** @return list<string> nama folder paket non-protected yang ada di pohon ini */
+    /** names of non-protected package folders in this tree */
     private function nonCore(): array
     {
         $nama = [];
@@ -30,7 +24,7 @@ class CorePackageIsolationTest extends TestCase
         return $nama;
     }
 
-    /** @return list<string> path file PHP milik paket protected */
+    /** PHP file paths owned by protected packages */
     private function berkasCore(): array
     {
         $berkas = [];
@@ -52,18 +46,18 @@ class CorePackageIsolationTest extends TestCase
         return $berkas;
     }
 
-    public function test_paket_bawaan_tak_merujuk_paket_yang_tak_ikut_terkirim(): void
+    public function test_built_in_packages_do_not_reference_packages_that_do_not_ship(): void
     {
         $nonCore = $this->nonCore();
 
         if ($nonCore === []) {
-            $this->markTestSkipped('Pohon ini sudah core — tak ada paket non-core untuk dilanggar.');
+            $this->markTestSkipped('This tree is already core: no non-core package to violate.');
         }
 
         $pelanggaran = [];
 
         foreach ($this->berkasCore() as $path) {
-            // Komentar dilewati: menyebut nama paket lain di penjelasan bukan ketergantungan.
+            // comments are skipped: naming another package in an explanation is not a dependency
             foreach (token_get_all((string) file_get_contents($path)) as $token) {
                 if (is_array($token) && in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
                     continue;

@@ -9,14 +9,14 @@ class DockOrderControllerTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_show_mengembalikan_array_kosong_kalau_belum_ada_data(): void
+    public function test_show_returns_empty_array_when_no_data(): void
     {
         $this->getJson(route('api.dock-order.show'))
             ->assertOk()
             ->assertJson(['order' => [], 'hidden' => []]);
     }
 
-    public function test_update_menyimpan_order_dan_show_mengembalikan_order_yang_sama(): void
+    public function test_update_stores_order_and_show_returns_the_same(): void
     {
         $order = ['dtabula', 'dwebenv', 'dkit'];
 
@@ -29,28 +29,28 @@ class DockOrderControllerTest extends TestCase
             ->assertJson(['order' => $order]);
     }
 
-    public function test_update_menolak_order_bukan_array(): void
+    public function test_update_rejects_non_array_order(): void
     {
         $this->putJson(route('api.dock-order.update'), ['order' => 'bukan-array'])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['order']);
     }
 
-    public function test_update_menolak_order_berisi_elemen_non_string(): void
+    public function test_update_rejects_order_with_non_string_elements(): void
     {
         $this->putJson(route('api.dock-order.update'), ['order' => ['dtabula', 123]])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['order.1']);
     }
 
-    public function test_update_menolak_order_berisi_slug_duplikat(): void
+    public function test_update_rejects_order_with_duplicate_slugs(): void
     {
         $this->putJson(route('api.dock-order.update'), ['order' => ['dtabula', 'dtabula']])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['order.0', 'order.1']);
     }
 
-    public function test_update_menyimpan_daftar_dicabut_dari_dock(): void
+    public function test_update_stores_list_removed_from_dock(): void
     {
         $this->putJson(route('api.dock-order.update'), ['hidden' => ['dkit', 'dtabula']])
             ->assertOk()
@@ -61,10 +61,9 @@ class DockOrderControllerTest extends TestCase
             ->assertJson(['hidden' => ['dkit', 'dtabula']]);
     }
 
-    public function test_update_hidden_tidak_mengosongkan_order_yang_sudah_tersimpan(): void
+    public function test_update_hidden_does_not_clear_stored_order(): void
     {
-        // Dua jalur menulis endpoint yang sama (reorder & cabut). Kalau field yang
-        // tak dikirim ikut ditulis, satu jalur akan menghapus hasil jalur lain.
+        // two paths write the same endpoint (reorder & remove); an unsent field must not be written
         $this->putJson(route('api.dock-order.update'), ['order' => ['dtabula', 'dkit']])->assertOk();
         $this->putJson(route('api.dock-order.update'), ['hidden' => ['dkit']])->assertOk();
 
@@ -73,14 +72,14 @@ class DockOrderControllerTest extends TestCase
             ->assertJson(['order' => ['dtabula', 'dkit'], 'hidden' => ['dkit']]);
     }
 
-    public function test_update_menolak_menyembunyikan_aplikasi_sistem(): void
+    public function test_update_rejects_hiding_system_apps(): void
     {
         $this->putJson(route('api.dock-order.update'), ['hidden' => ['dsystem']])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['hidden.0']);
     }
 
-    public function test_update_menolak_hidden_berisi_slug_duplikat(): void
+    public function test_update_rejects_hidden_with_duplicate_slugs(): void
     {
         $this->putJson(route('api.dock-order.update'), ['hidden' => ['dkit', 'dkit']])
             ->assertStatus(422)

@@ -36,14 +36,14 @@ class CoreGateEnforcementSimulationTest extends TestCase
         return $method->invoke($this->trials(), $record);
     }
 
-    public function test_trial_core_dimulai_otomatis_30_hari_saat_pertama_kali_direquire(): void
+    public function test_core_trial_starts_automatically_for_30_days_on_first_require(): void
     {
-        // Sebelum require: status adalah absent / none
+        // Before require: status is absent / none
         $initialStatus = $this->license()->status(self::CORE);
         $this->assertFalse($initialStatus->allowed);
         $this->assertSame(EntitlementState::Absent->value, $initialStatus->status);
 
-        // Require memicu startIfEligible
+        // Require triggers startIfEligible
         $decision = $this->license()->require(self::CORE);
         $this->assertTrue($decision->allowed);
         $this->assertSame(TrialState::Active->value, $decision->status);
@@ -51,11 +51,11 @@ class CoreGateEnforcementSimulationTest extends TestCase
         $this->assertSame(30, $decision->trial['days_left']);
     }
 
-    public function test_transisi_waktu_masa_coba_hingga_kedaluwarsa(): void
+    public function test_trial_time_transition_until_expiry(): void
     {
         $this->license()->require(self::CORE);
 
-        // Simulasikan hari ke-15 (sisa 15 hari)
+        // Simulate day 15 (15 days left)
         $record = TrialRecord::find(self::CORE);
         $this->assertNotNull($record);
         $record->expires_at = time() + (15 * 86400);
@@ -67,7 +67,7 @@ class CoreGateEnforcementSimulationTest extends TestCase
         $this->assertSame(TrialState::Active->value, $day15->status);
         $this->assertSame(15, $day15->trial['days_left']);
 
-        // Simulasikan kedaluwarsa (expires_at 10 detik di masa lalu)
+        // Simulate expiry (expires_at 10 seconds in the past)
         $record->expires_at = time() - 10;
         $record->mac = $this->macOf($record);
         $record->save();
@@ -77,11 +77,11 @@ class CoreGateEnforcementSimulationTest extends TestCase
         $this->assertSame(TrialState::Expired->value, $expired->status);
     }
 
-    public function test_deteksi_dan_penolakan_manipulasi_jam_mundur(): void
+    public function test_detects_and_rejects_clock_rewind_manipulation(): void
     {
         $this->license()->require(self::CORE);
 
-        // Simulasikan high-water mark pernah mencatat waktu 1 jam di masa depan
+        // Simulate a high-water mark that once recorded a time 1 hour in the future
         $record = TrialRecord::find(self::CORE);
         $record->last_seen_wall_clock = time() + 3600;
         $record->mac = $this->macOf($record);
@@ -91,7 +91,7 @@ class CoreGateEnforcementSimulationTest extends TestCase
         $this->assertTrue($suspicious->trial['clock_suspicious'] ?? false);
     }
 
-    public function test_permukaan_pemulihan_tidak_terdampak_oleh_penguncian_core(): void
+    public function test_recovery_surface_unaffected_by_core_lock(): void
     {
         config(['licensing.core_gate' => true]);
 
@@ -99,22 +99,22 @@ class CoreGateEnforcementSimulationTest extends TestCase
         $simulation = $gate->simulate();
         $recovery = (array) config('licensing.recovery_surfaces');
 
-        // Pastikan tidak ada satupun recovery surface yang masuk ke daftar yang akan diblokir
+        // Ensure no recovery surface is in the list to be blocked
         foreach ($recovery as $slug) {
             $this->assertNotContains($slug, $simulation['slugs']);
         }
 
-        // Endpoint pemulihan dasar tetap melayani request
+        // Basic recovery endpoints still serve requests
         $response = $this->getJson('/api/licenses/status');
         $response->assertOk();
         $response->assertJsonPath('core_gate', true);
     }
 
-    public function test_pemulihan_seketika_setelah_lisensi_sah_aktif(): void
+    public function test_instant_recovery_once_valid_license_is_active(): void
     {
         $this->license()->require(self::CORE);
 
-        // Habiskan masa coba
+        // Exhaust the trial
         $record = TrialRecord::find(self::CORE);
         $record->expires_at = time() - 10;
         $record->mac = $this->macOf($record);
@@ -122,7 +122,7 @@ class CoreGateEnforcementSimulationTest extends TestCase
 
         $this->assertFalse($this->license()->status(self::CORE)->allowed);
 
-        // Simulasikan pendaftaran entitlement sah di LicenseStore
+        // Simulate a valid entitlement registered in LicenseStore
         EntitlementCacheRecord::query()->create([
             'license_id' => 'lic-genesis-core-001',
             'product_id' => self::CORE,
@@ -133,7 +133,7 @@ class CoreGateEnforcementSimulationTest extends TestCase
             'reason_code' => 'genesis_key',
         ]);
 
-        // Gerbang seketika terbuka tanpa masa coba
+        // The gate opens immediately without a trial
         $recovered = $this->license()->require(self::CORE);
         $this->assertTrue($recovered->allowed);
         $this->assertSame(EntitlementState::Active->value, $recovered->status);

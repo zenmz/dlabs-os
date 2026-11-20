@@ -13,7 +13,7 @@ use App\Licensing\License\IssuerEvent;
 use App\Licensing\License\LicensePayload;
 use App\Licensing\Store\CertResolver;
 
-/** Fixture builder dipakai bersama tests/Feature/Licensing/* — pola sama Fase 0/1 (seed deterministik). */
+/** Fixture builder shared by tests/Feature/Licensing/* (deterministic seeds). */
 trait BuildsLicenseFixtures
 {
     protected function seedHex(int $n): string
@@ -46,7 +46,7 @@ trait BuildsLicenseFixtures
         return array_map(fn (int $n) => ['key_id' => "r{$n}", 'signature' => Canonical::sign($signingBytes, $this->seedHex($n))], $rootSeeds);
     }
 
-    /** @param  string[]  $capabilities  nilai Capability::value */
+    /** @param  string[]  $capabilities  Capability::value strings */
     protected function operationalCert(string $certId, int $holderSeed, array $capabilities, int $rootEpoch, array $rootSeeds): OperationalSignerCert
     {
         $template = new OperationalSignerCert(
@@ -91,7 +91,7 @@ trait BuildsLicenseFixtures
         );
     }
 
-    /** AuthorityEvent root-authored action=cert-issue, membungkus cert UTUH (incl. root_signatures). */
+    /** Root-authored AuthorityEvent action=cert-issue wrapping the whole cert (incl. root_signatures). */
     protected function certIssueEvent(
         string $eventId, int $sequence, ?string $prevHash,
         OperationalSignerCert|ResellerCert|ReleaseSignerCert $cert, string $certType, int $rootEpoch, array $rootSeeds,
@@ -113,7 +113,7 @@ trait BuildsLicenseFixtures
         );
     }
 
-    /** AuthorityEvent root-authored action=cert-revoke, payload `{cert_id}` (dibaca CertResolver::isRevoked()). */
+    /** Root-authored AuthorityEvent action=cert-revoke, payload `{cert_id}` (read by CertResolver::isRevoked()). */
     protected function certRevokeEvent(
         string $eventId, string $certId, int $sequence, ?string $prevHash, int $rootEpoch, array $rootSeeds,
     ): AuthorityEvent {
@@ -159,13 +159,7 @@ trait BuildsLicenseFixtures
         return $event->withSignature($event->signWith($this->seedHex($issuerHolderSeed)));
     }
 
-    /**
-     * `$endpoint` opaque (endpoint_id P2P device seller) — opsi (a)
-     * (lihat docblock `SignerEndpointBinding`) berarti ia tak harus
-     * pubkey ed25519 nyata, cuma `signatureBySignerKey` yang diverifikasi.
-     * Boleh `int` (holder seed — dipakai fixture lama yang derive pubkey
-     * lewat `keypair()`) ATAU `string` (endpoint_id opaque langsung).
-     */
+    /** `$endpoint` is opaque; an `int` is a holder seed (pubkey derived via `keypair()`), a `string` is used as the endpoint_id directly. */
     protected function signerEndpointBinding(
         string $bindingId, string $signerCertId, int $signerHolderSeed, int|string $endpoint,
         string $encryptionPubkey, int $notBefore = 1000, int $notAfter = 999999999,

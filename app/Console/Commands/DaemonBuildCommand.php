@@ -21,7 +21,7 @@ class DaemonBuildCommand extends Command
     public function handle(DaemonManager $manager): int
     {
         try {
-            $sasaran = $this->option('target') ? BuildTarget::dari($this->option('target')) : BuildTarget::host();
+            $sasaran = $this->option('target') ? BuildTarget::fromSpec($this->option('target')) : BuildTarget::host();
         } catch (\InvalidArgumentException $e) {
             $this->error($e->getMessage());
 
@@ -55,7 +55,7 @@ class DaemonBuildCommand extends Command
             return self::SUCCESS;
         }
 
-        if (! $sasaran->sama(BuildTarget::host())) {
+        if (! $sasaran->equals(BuildTarget::host())) {
             $this->line("  <comment>target</comment>: {$sasaran} (cross-arch from ".BuildTarget::host().')');
         }
 

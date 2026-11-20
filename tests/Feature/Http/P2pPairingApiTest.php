@@ -39,7 +39,7 @@ class P2pPairingApiTest extends TestCase
         ]);
     }
 
-    public function test_api_create_pairing_session_berhasil(): void
+    public function test_api_create_pairing_session_succeeds(): void
     {
         $response = $this->postJson('/api/p2p/pairing/create', [
             'label' => 'Laptop Pairing',
@@ -73,7 +73,7 @@ class P2pPairingApiTest extends TestCase
                 'status' => 'pending',
             ]);
 
-        // Sesi tidak ada -> 404
+        // Missing session -> 404
         $notFound = $this->getJson('/api/p2p/pairing/session/non-existent-token');
         $notFound->assertStatus(404);
     }
@@ -103,7 +103,7 @@ class P2pPairingApiTest extends TestCase
             ]);
     }
 
-    public function test_api_join_pairing_validasi_gagal_jika_endpoint_id_invalid(): void
+    public function test_api_join_pairing_validation_fails_when_endpoint_id_invalid(): void
     {
         $createRes = $this->postJson('/api/p2p/pairing/create');
         $pin = $createRes->json('pin');
@@ -117,7 +117,7 @@ class P2pPairingApiTest extends TestCase
             ->assertJsonValidationErrors(['endpoint_id']);
     }
 
-    public function test_api_confirm_pairing_approve_dan_reject(): void
+    public function test_api_confirm_pairing_approve_and_reject(): void
     {
         // 1. Approve flow
         $createRes = $this->postJson('/api/p2p/pairing/create');
@@ -173,7 +173,7 @@ class P2pPairingApiTest extends TestCase
         $cancelRes->assertOk()
             ->assertJson(['ok' => true]);
 
-        // Sesi sekarang harus 404
+        // Session must now be 404
         $showRes = $this->getJson('/api/p2p/pairing/session/'.$token);
         $showRes->assertStatus(404);
     }

@@ -4,17 +4,7 @@ namespace Tests\Feature;
 
 use Tests\TestCase;
 
-/**
- * Penjaga katalog i18n (lihat docs/00-reference/50-workspace/90-i18n.md): katalog
- * `frontend/lang/*.json` tiap paket harus JSON valid, locale non-`en` harus punya
- * key set PERSIS SAMA dengan `en.json` (bukan cuma subset) — begitu sebuah paket
- * memilih menambah locale kedua, key yang hilang di salah satu sisi adalah utang
- * terjemahan nyata, bukan "belum sempat" (fallback resolver di format.js membuatnya
- * diam-diam jatuh ke `en` tanpa error). `manifest.i18n.available` (kalau field itu
- * dipakai paket) tak boleh menjanjikan locale yang filenya tak ada. Hanya paket yang
- * SUDAH punya `frontend/lang/` yang diuji — paket lain belum ikut i18n dan itu bukan
- * pelanggaran (lihat CLAUDE.md).
- */
+/** Guards the i18n catalogs: valid JSON, non-`en` locales with exactly the same key set as `en.json`, and `manifest.i18n.available` only naming locales whose files exist. */
 class I18nCatalogTest extends TestCase
 {
     private function catalogDirs(): array
@@ -27,7 +17,7 @@ class I18nCatalogTest extends TestCase
         );
     }
 
-    public function test_katalog_paket_json_valid_dan_flat(): void
+    public function test_package_catalog_is_valid_flat_json(): void
     {
         foreach ($this->catalogDirs() as $dir) {
             foreach (glob("{$dir}/*.json") as $file) {
@@ -37,33 +27,32 @@ class I18nCatalogTest extends TestCase
                 $this->assertSame(
                     JSON_ERROR_NONE,
                     json_last_error(),
-                    "{$file} bukan JSON valid: ".json_last_error_msg(),
+                    "{$file} is not valid JSON: ".json_last_error_msg(),
                 );
 
                 $this->assertIsArray(
                     $decoded,
-                    "{$file} harus berupa objek JSON (katalog flat dot-key).",
+                    "{$file} must be a JSON object (flat dot-key catalog).",
                 );
 
                 foreach ($decoded as $key => $value) {
                     $this->assertIsString(
                         $key,
-                        "{$file}: key katalog harus string, ditemukan key non-string.",
+                        "{$file}: catalog keys must be strings, found a non-string key.",
                     );
                     $this->assertIsNotArray(
                         $value,
-                        "{$file}: key \"{$key}\" bernilai objek/array — katalog wajib flat dot-key "
-                        .'(resolver di format.js mencari key persis apa adanya, tanpa traversal path).',
+                        "{$file}: key \"{$key}\" is an object/array: the catalog must be flat dot-key "
+                        .'(the format.js resolver looks up keys verbatim, with no path traversal).',
                     );
                 }
             }
         }
     }
 
-    public function test_locale_non_en_sama_persis_dengan_en(): void
+    public function test_non_en_locale_matches_en_exactly(): void
     {
-        // Assertion penjaga supaya test ini tak "risky" saat baru satu locale per
-        // paket ada — logiknya tetap jalan begitu locale kedua muncul.
+        // guard assertion so the test is not risky while a package has only one locale
         $this->assertIsArray($this->catalogDirs());
 
         foreach ($this->catalogDirs() as $dir) {
@@ -77,8 +66,8 @@ class I18nCatalogTest extends TestCase
             $enFile = "{$dir}/en.json";
             $this->assertFileExists(
                 $enFile,
-                "{$dir} punya locale ".implode(', ', $codes).' tapi tak punya en.json — '
-                .'en adalah fallback locale kernel (lihat lib/i18n/index.js FALLBACK_LOCALE), wajib ada.',
+                "{$dir} has locale ".implode(', ', $codes).' but no en.json; '
+                .'en is the kernel fallback locale (see lib/i18n/index.js FALLBACK_LOCALE) and is required.',
             );
 
             $enKeys = array_keys(json_decode(file_get_contents($enFile), true) ?? []);
@@ -94,21 +83,21 @@ class I18nCatalogTest extends TestCase
 
                 $this->assertEmpty(
                     $extra,
-                    basename($file)." di {$dir} punya key yang tak ada di en.json: ".implode(', ', $extra)
-                    .'. Key ini tak akan pernah ter-render bila UI fallback ke en, jadi en.json wajib jadi superset.',
+                    basename($file)." in {$dir} has keys missing from en.json: ".implode(', ', $extra)
+                    .'. These keys never render when the UI falls back to en, so en.json must be a superset.',
                 );
 
                 $this->assertEmpty(
                     $missing,
-                    basename($file)." di {$dir} belum menerjemahkan key: ".implode(', ', $missing)
-                    .'. Paket yang sudah memilih menambah locale ini wajib lengkap — key yang bolong '
-                    .'diam-diam jatuh ke en tanpa ada yang sadar.',
+                    basename($file)." in {$dir} has not translated keys: ".implode(', ', $missing)
+                    .'. A package that adds this locale must be complete; missing keys '
+                    .'silently fall back to en unnoticed.',
                 );
             }
         }
     }
 
-    public function test_kernel_lang_locale_lain_sama_persis_dengan_en(): void
+    public function test_kernel_lang_other_locales_match_en_exactly(): void
     {
         $dir = base_path('resources/js/kernel/lang');
         $files = glob("{$dir}/*.json") ?: [];
@@ -126,37 +115,37 @@ class I18nCatalogTest extends TestCase
 
             $this->assertEmpty(
                 $extra,
-                basename($file).' punya key yang tak ada di kernel en.json: '.implode(', ', $extra),
+                basename($file).' has keys missing from kernel en.json: '.implode(', ', $extra),
             );
 
             $this->assertEmpty(
                 $missing,
-                basename($file).' belum menerjemahkan key: '.implode(', ', $missing)
-                .'. Katalog kernel shell wajib lengkap untuk tiap locale yang diklaim tersedia.',
+                basename($file).' has not translated keys: '.implode(', ', $missing)
+                .'. The kernel shell catalog must be complete for every locale claimed as available.',
             );
         }
     }
 
-    public function test_kernel_lang_en_json_valid_tanpa_value_kosong(): void
+    public function test_kernel_lang_en_json_is_valid_without_empty_values(): void
     {
         $file = base_path('resources/js/kernel/lang/en.json');
-        $this->assertFileExists($file, 'Katalog kernel resources/js/kernel/lang/en.json wajib ada.');
+        $this->assertFileExists($file, 'The kernel catalog resources/js/kernel/lang/en.json must exist.');
 
         $decoded = json_decode(file_get_contents($file), true);
 
-        $this->assertSame(JSON_ERROR_NONE, json_last_error(), "{$file} bukan JSON valid: ".json_last_error_msg());
-        $this->assertIsArray($decoded, "{$file} harus berupa objek JSON.");
+        $this->assertSame(JSON_ERROR_NONE, json_last_error(), "{$file} is not valid JSON: ".json_last_error_msg());
+        $this->assertIsArray($decoded, "{$file} must be a JSON object.");
 
         foreach ($decoded as $key => $value) {
             $this->assertNotSame(
                 '',
                 $value,
-                "{$file}: key \"{$key}\" bernilai string kosong — hapus key-nya atau isi terjemahannya.",
+                "{$file}: key \"{$key}\" has an empty string value: remove the key or fill in the translation.",
             );
         }
     }
 
-    public function test_manifest_i18n_available_hanya_menyebut_locale_yang_filenya_ada(): void
+    public function test_manifest_i18n_available_only_names_locales_with_files(): void
     {
         $manifests = array_merge(
             glob(base_path('plugins/*/manifest.json')) ?: [],
@@ -176,8 +165,8 @@ class I18nCatalogTest extends TestCase
             foreach ($available as $code) {
                 $this->assertFileExists(
                     "{$langDir}/{$code}.json",
-                    basename(dirname($manifestFile))." mendeklarasikan manifest.i18n.available berisi \"{$code}\" "
-                    ."tapi {$langDir}/{$code}.json tak ada.",
+                    basename(dirname($manifestFile))." declares manifest.i18n.available containing \"{$code}\" "
+                    ."but {$langDir}/{$code}.json does not exist.",
                 );
             }
         }

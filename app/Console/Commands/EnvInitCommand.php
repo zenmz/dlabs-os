@@ -50,11 +50,11 @@ class EnvInitCommand extends Command
         $bawaan = is_file($contoh) ? (string) file_get_contents($contoh) : '';
 
         foreach ($nilai as $kunci => $baru) {
-            if (self::dikonfigurasi($isi, $bawaan, $kunci)) {
+            if (self::isConfigured($isi, $bawaan, $kunci)) {
                 continue;
             }
 
-            $isi = self::setel($isi, $kunci, $baru);
+            $isi = self::setKey($isi, $kunci, $baru);
             $diisi[] = $kunci;
         }
 
@@ -79,18 +79,18 @@ class EnvInitCommand extends Command
     }
 
     /** Configured = non-empty AND different from `.env.example` (whose values are placeholders). */
-    private static function dikonfigurasi(string $isi, string $bawaan, string $kunci): bool
+    private static function isConfigured(string $isi, string $bawaan, string $kunci): bool
     {
-        $sekarang = self::baca($isi, $kunci);
+        $sekarang = self::readKey($isi, $kunci);
 
         if ($sekarang === '') {
             return false;
         }
 
-        return $sekarang !== self::baca($bawaan, $kunci);
+        return $sekarang !== self::readKey($bawaan, $kunci);
     }
 
-    private static function baca(string $isi, string $kunci): string
+    private static function readKey(string $isi, string $kunci): string
     {
         if (! preg_match('/^'.preg_quote($kunci, '/').'=(.*)$/m', $isi, $m)) {
             return '';
@@ -99,7 +99,7 @@ class EnvInitCommand extends Command
         return trim($m[1], " \t\"'");
     }
 
-    private static function setel(string $isi, string $kunci, string $nilai): string
+    private static function setKey(string $isi, string $kunci, string $nilai): string
     {
         $baris = $kunci.'='.$nilai;
         $pola = '/^'.preg_quote($kunci, '/').'=.*$/m';

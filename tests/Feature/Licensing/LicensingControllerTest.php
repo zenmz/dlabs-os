@@ -11,7 +11,7 @@ class LicensingControllerTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_status_mengembalikan_ringkasan_kosong_saat_store_kosong(): void
+    public function test_status_returns_empty_summary_when_store_empty(): void
     {
         $response = $this->getJson('/api/licenses/status');
 
@@ -25,12 +25,8 @@ class LicensingControllerTest extends TestCase
         ]);
     }
 
-    /**
-     * Daftar permukaan pemulihan hidup di SERVER (config), bukan sebagai
-     * konstanta frontend yang bisa diubah lewat devtools — dan `GateReadiness`
-     * memakai daftar yang sama untuk menghitung dampak pengarmiran.
-     */
-    public function test_status_mengirim_daftar_permukaan_pemulihan_dan_gerbang_masih_mati(): void
+    // The recovery surface list lives on the SERVER (config), not as a devtools-editable frontend constant; GateReadiness uses the same list.
+    public function test_status_sends_recovery_surface_list_and_gate_still_off(): void
     {
         $response = $this->getJson('/api/licenses/status')->assertOk();
 
@@ -39,8 +35,8 @@ class LicensingControllerTest extends TestCase
         $this->assertContains('dmarket', $response->json('recovery_surfaces'));
     }
 
-    /** GET bebas efek samping: status tidak menulis baris snapshot (ADR-125). */
-    public function test_status_bebas_efek_samping_dan_tidak_merekam_snapshot(): void
+    /** Side-effect-free GET: status writes no snapshot row. */
+    public function test_status_is_side_effect_free_and_records_no_snapshot(): void
     {
         $this->getJson('/api/licenses/status')->assertOk();
         $this->getJson('/api/licenses/status')->assertOk();
@@ -49,8 +45,8 @@ class LicensingControllerTest extends TestCase
         $this->assertSame(0, GateSnapshot::query()->count());
     }
 
-    /** Mutasi eksplisit: POST snapshot merekam satu baris per hari secara idempoten. */
-    public function test_snapshot_merekam_satu_snapshot_per_hari(): void
+    /** Explicit mutation: POST snapshot records one row per day, idempotently. */
+    public function test_snapshot_records_one_snapshot_per_day(): void
     {
         $this->postJson('/api/licenses/snapshot')->assertOk();
         $this->postJson('/api/licenses/snapshot')->assertOk();
@@ -59,22 +55,22 @@ class LicensingControllerTest extends TestCase
         $this->assertSame(1, GateSnapshot::query()->count());
     }
 
-    /** Observasi boot: memuat shell desktop merekam snapshot harian. */
-    public function test_desktop_index_merekam_snapshot_saat_boot(): void
+    /** Boot observation: loading the desktop shell records the daily snapshot. */
+    public function test_desktop_index_records_snapshot_on_boot(): void
     {
         $this->get('/')->assertOk();
 
         $this->assertSame(1, GateSnapshot::query()->count());
     }
 
-    public function test_entitlement_absent_saat_belum_ada_cache(): void
+    public function test_entitlement_absent_when_no_cache_yet(): void
     {
         $response = $this->getJson('/api/licenses/entitlements/plugin:foo');
 
         $response->assertOk()->assertJson(['state' => 'absent', 'product_id' => 'plugin:foo']);
     }
 
-    public function test_entitlement_mengembalikan_cache_tersimpan(): void
+    public function test_entitlement_returns_stored_cache(): void
     {
         EntitlementCacheRecord::create([
             'license_id' => 'lic-1', 'product_id' => 'plugin:foo', 'node_pubkey' => 'nodeA',
@@ -86,12 +82,12 @@ class LicensingControllerTest extends TestCase
         $response->assertOk()->assertJson(['license_id' => 'lic-1', 'state' => 'active']);
     }
 
-    public function test_events_wajib_query_param_issuer(): void
+    public function test_events_requires_issuer_query_param(): void
     {
         $this->getJson('/api/licenses/events')->assertStatus(422);
     }
 
-    public function test_events_mengembalikan_array_kosong_utk_issuer_tak_dikenal(): void
+    public function test_events_returns_empty_array_for_unknown_issuer(): void
     {
         $this->getJson('/api/licenses/events?issuer=deadbeef')->assertOk()->assertJson([]);
     }

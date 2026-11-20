@@ -29,7 +29,7 @@ class DaemonHealthServiceTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_get_daemons_status_saat_runner_online(): void
+    public function test_get_daemons_status_when_runner_online(): void
     {
         Http::fake([
             'http://127.0.0.1:3034/healthz' => Http::response(['status' => 'ok', 'unit' => 2], 200),
@@ -73,7 +73,7 @@ class DaemonHealthServiceTest extends TestCase
         $this->assertContains('aichat', $slugs);
     }
 
-    public function test_get_daemons_status_graceful_saat_runner_offline(): void
+    public function test_get_daemons_status_graceful_when_runner_offline(): void
     {
         Http::fake([
             'http://127.0.0.1:3034/healthz' => Http::response(null, 500),
@@ -90,7 +90,7 @@ class DaemonHealthServiceTest extends TestCase
         $this->assertArrayHasKey('disk', $status['system']);
     }
 
-    public function test_restart_daemon_memanggil_action_dan_mencatat_audit_log(): void
+    public function test_restart_daemon_calls_action_and_records_audit_log(): void
     {
         Http::fake([
             'http://127.0.0.1:3034/units/p2p/restart' => Http::response([
@@ -122,7 +122,7 @@ class DaemonHealthServiceTest extends TestCase
         $this->assertSame(5678, $res['pid']);
     }
 
-    public function test_system_metrics_kalkulasi(): void
+    public function test_system_metrics_calculation(): void
     {
         $service = new DaemonHealthService;
         $metrics = $service->getSystemMetrics();

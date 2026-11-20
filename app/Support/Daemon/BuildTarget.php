@@ -27,7 +27,7 @@ class BuildTarget
     }
 
     /** @throws \InvalidArgumentException for an unknown target */
-    public static function dari(string $spesifikasi): self
+    public static function fromSpec(string $spesifikasi): self
     {
         [$os, $arch] = array_pad(explode('-', strtolower(trim($spesifikasi)), 2), 2, '');
 
@@ -38,7 +38,7 @@ class BuildTarget
         return new self($os, $arch);
     }
 
-    public function sama(self $lain): bool
+    public function equals(self $lain): bool
     {
         return $this->os === $lain->os && $this->arch === $lain->arch;
     }
@@ -57,7 +57,7 @@ class BuildTarget
     /** Cargo output dir for `{CARGO_OUT}`: `target/release` natively, `target/{triple}/release` under --target. */
     public function cargoOut(?self $host = null): string
     {
-        return $this->sama($host ?? self::host()) ? 'target/release' : 'target/'.$this->rustTriple().'/release';
+        return $this->equals($host ?? self::host()) ? 'target/release' : 'target/'.$this->rustTriple().'/release';
     }
 
     /** Rust triple; GNU (not MSVC) on Windows because only that builds without the Microsoft toolchain. */
@@ -76,7 +76,7 @@ class BuildTarget
     /** Cross gcc linker name; null when the target builds natively. */
     public function linkerCross(?self $host = null): ?string
     {
-        if ($this->sama($host ?? self::host())) {
+        if ($this->equals($host ?? self::host())) {
             return null;
         }
 
@@ -98,7 +98,7 @@ class BuildTarget
         $host ??= self::host();
         $env = ['GOOS' => $this->os, 'GOARCH' => $this->arch];
 
-        if ($this->sama($host)) {
+        if ($this->equals($host)) {
             return $env;
         }
 

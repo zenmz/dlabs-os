@@ -45,7 +45,7 @@ class LicenseFeedIngestListenerTest extends TestCase
         ];
     }
 
-    public function test_listener_mengabaikan_event_type_selain_feed(): void
+    public function test_listener_ignores_event_type_other_than_feed(): void
     {
         $listener = app(LicenseFeedIngestListener::class);
         $listener->handle(new P2pInboundEvent(['type' => 'message', 'app' => LicenseTopic::APP]));
@@ -53,7 +53,7 @@ class LicenseFeedIngestListenerTest extends TestCase
         $this->assertSame(0, StoredIssuerEvent::query()->count());
     }
 
-    public function test_listener_mengabaikan_app_atau_feed_id_tak_cocok(): void
+    public function test_listener_ignores_mismatched_app_or_feed_id(): void
     {
         $listener = app(LicenseFeedIngestListener::class);
         $listener->handle(new P2pInboundEvent(['type' => 'feed', 'app' => 'bukan-dmarket-license', 'feed_id' => 'x', 'payload' => '']));
@@ -61,7 +61,7 @@ class LicenseFeedIngestListenerTest extends TestCase
         $this->assertSame(0, StoredIssuerEvent::query()->count());
     }
 
-    public function test_listener_ingest_issuer_event_valid_dari_frame_feed(): void
+    public function test_listener_ingests_valid_issuer_event_from_feed_frame(): void
     {
         $this->bootstrapReseller();
 
@@ -75,7 +75,7 @@ class LicenseFeedIngestListenerTest extends TestCase
         $this->assertSame(StoredIssuerEvent::STATUS_VALID, StoredIssuerEvent::find($event->eventHash())->status);
     }
 
-    public function test_listener_reprocess_quarantine_setelah_parent_tiba(): void
+    public function test_listener_reprocesses_quarantine_after_parent_arrives(): void
     {
         $this->bootstrapReseller();
 
@@ -86,11 +86,11 @@ class LicenseFeedIngestListenerTest extends TestCase
 
         $listener = app(LicenseFeedIngestListener::class);
 
-        // Anak duluan -> quarantine.
+        // Child first -> quarantine.
         $listener->handle(new P2pInboundEvent($this->feedFrame(WireCodec::encodeIssuerEvent($event2))));
         $this->assertSame(StoredIssuerEvent::STATUS_QUARANTINED, StoredIssuerEvent::find($event2->eventHash())->status);
 
-        // Induk tiba -> listener otomatis reprocess quarantine di akhir handle().
+        // Parent arrives -> listener reprocesses quarantine at the end of handle().
         $listener->handle(new P2pInboundEvent($this->feedFrame(WireCodec::encodeIssuerEvent($event1))));
 
         $this->assertSame(StoredIssuerEvent::STATUS_VALID, StoredIssuerEvent::find($event1->eventHash())->status);

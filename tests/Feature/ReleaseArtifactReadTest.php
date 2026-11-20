@@ -6,23 +6,13 @@ use App\Support\Release\ReleaseArtifact;
 use Tests\TestCase;
 
 /**
- * Pembaca artefak rilis harus mengambil `MANIFEST.json` dari arsip TANPA memuat arsipnya.
+ * The release artifact reader must take `MANIFEST.json` from the archive WITHOUT loading the archive.
  *
- * Ini lahir dari cacat nyata: versi pertama memakai `PharData`, yang mendekompresi seluruh
- * tar.gz lebih dulu, dan `core:bundle-verify` mati dengan "Allowed memory size exhausted"
- * pada artefak 300 MB pertama yang dicobanya.
- *
- * BATAS YANG DIAKUI: uji di sini menjaga PEMBACAANNYA benar, BUKAN batas memorinya. Penjaga
- * memori sudah dicoba dan dibuang — pada arsip sebesar apa pun yang masih pantas ada di
- * suite, `PharData` tetap lolos, jadi uji itu hijau atas kode yang justru cacat. Yang
- * menangkap kelas ini cuma menjalankan `core:bundle-verify` terhadap artefak sungguhan.
- *
- * Tar dirakit di PHP, bukan dengan memanggil `tar`: `CrossOsConventionTest` menjaga inti
- * tetap jalan di Windows, dan perkakas itu tak dijamin ada di sana.
+ * This guards the correctness of the read, not the memory bound; the tar is built in PHP because `tar` is not guaranteed on Windows.
  */
 class ReleaseArtifactReadTest extends TestCase
 {
-    public function test_manifest_dibaca_dari_tar_gz(): void
+    public function test_manifest_is_read_from_tar_gz(): void
     {
         $isi = '{"versi":"1.2.3","os":"linux","arch":"amd64"}';
         $path = $this->tarGz('dlabsos-core-1.2.3-linux-amd64', [
@@ -40,8 +30,8 @@ class ReleaseArtifactReadTest extends TestCase
         }
     }
 
-    /** Arsip tanpa MANIFEST harus ditolak dengan sebutan berkasnya, bukan lewat manifest kosong. */
-    public function test_arsip_tanpa_manifest_ditolak(): void
+    /** An archive without MANIFEST is rejected naming the file, not via an empty manifest. */
+    public function test_archive_without_manifest_is_rejected(): void
     {
         $path = $this->tarGz('dlabsos-core-1.2.3-linux-amd64', ['lain.txt' => 'halo']);
 
@@ -54,8 +44,8 @@ class ReleaseArtifactReadTest extends TestCase
     }
 
     /**
-     * @param  array<string, string>  $berkas  relatif terhadap $akar
-     * @param  list<array{0: string, 1: string}>  $mentah  path penuh, dipakai untuk nama panjang
+     * @param  array<string, string>  $berkas  relative to $akar
+     * @param  list<array{0: string, 1: string}>  $mentah  full paths, used for long names
      */
     private function tarGz(string $akar, array $berkas, array $mentah = []): string
     {
@@ -77,8 +67,7 @@ class ReleaseArtifactReadTest extends TestCase
 
         $tar .= str_repeat("\0", 1024);
 
-        // Nama arsip HARUS sama dengan folder pembungkusnya: itulah cara ReleaseArtifact
-        // menurunkan path entri, dan artefak nyata memang dirakit begitu.
+        // the archive name MUST equal its wrapping folder: ReleaseArtifact derives entry paths from it
         $path = sys_get_temp_dir().'/'.$akar.'.tar.gz';
         file_put_contents($path, (string) gzencode($tar));
 
@@ -96,8 +85,7 @@ class ReleaseArtifactReadTest extends TestCase
         $h .= $tipe;
         $h = str_pad($h, 512, "\0");
 
-        // Checksum tak dibaca pembacanya, tapi tar yang benar mengisinya — arsip uji yang
-        // tak bisa dibuka `tar` sungguhan akan menyesatkan siapa pun yang memeriksanya.
+        // the reader ignores the checksum, but a real tar fills it; an archive real `tar` cannot open would mislead
         $jumlah = 0;
         for ($i = 0; $i < 512; $i++) {
             $jumlah += ord($h[$i]);

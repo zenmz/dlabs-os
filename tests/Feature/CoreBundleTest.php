@@ -10,35 +10,26 @@ use App\Support\Daemon\SystemdServiceManager;
 use App\Support\PluginLifecycle;
 use Tests\TestCase;
 
-/**
- * Penjaga jalur rilis native — artefak yang dibangun `core:bundle` dan pendaftaran
- * runner yang dipakai installer-nya. Yang diuji di sini semuanya kelas cacat senyap:
- * masing-masing menghasilkan artefak atau instalasi yang terlihat benar dan gagal
- * di mesin orang lain.
- */
+/** Guards the native release path: the artifact built by `core:bundle` and the runner registration its installer uses. */
 class CoreBundleTest extends TestCase
 {
-    /**
-     * Perakitan tak boleh menulis di pohon kerja. Jalur image memangkas paket non-core
-     * dengan MENGHAPUS folder; sejak ADR-044 paket non-bawaan tak tercatat core mana pun,
-     * jadi satu perakitan yang salah arah menghapus pekerjaan yang tak ada di git.
-     */
-    public function test_staging_di_dalam_pohon_kerja_ditolak(): void
+    /** Assembly must not write into the working tree; the image path prunes packages by deleting folders. */
+    public function test_staging_inside_working_tree_is_rejected(): void
     {
         $this->artisan('core:bundle', ['--staging' => base_path('storage/app/staging-uji')])
             ->expectsOutputToContain('Staging directory is inside the working tree')
             ->assertExitCode(1);
     }
 
-    /** Path yang menyamar lewat `..` harus ikut ditolak, bukan cuma yang ditulis polos. */
-    public function test_staging_yang_menyamar_lewat_dotdot_juga_ditolak(): void
+    /** A path disguised with `..` is rejected too. */
+    public function test_staging_disguised_via_dotdot_is_also_rejected(): void
     {
         $this->artisan('core:bundle', ['--staging' => base_path('storage/../storage/app/staging-uji')])
             ->expectsOutputToContain('Staging directory is inside the working tree')
             ->assertExitCode(1);
     }
 
-    public function test_target_diturunkan_dari_mesin_bukan_dari_opsi(): void
+    public function test_target_is_derived_from_machine_not_option(): void
     {
         $host = CoreBundle::host();
 
@@ -46,20 +37,12 @@ class CoreBundleTest extends TestCase
         $this->assertNotSame('', $host['arch']);
         $this->assertStringContainsString(
             $host['os'].'-'.$host['arch'],
-            CoreBundle::namaArtefak('1.2.3'),
+            CoreBundle::artifactName('1.2.3'),
         );
     }
 
-    /**
-     * Descriptor runner TIDAK boleh memakai prefix descriptor daemon.
-     *
-     * Ketiga ServiceManager menurunkan installedSlugs() dari prefix-nya, dan orphan
-     * sweep di DaemonManager::sync() melepas tiap slug yang tak ada di discover().
-     * Runner sengaja tak pernah ada di discover() — ia tak punya blok "daemon" supaya
-     * tak mengawasi dirinya sendiri — jadi prefix yang sama berarti sync() berikutnya
-     * mencabut pengawas seluruh mesin dan melaporkannya sebagai "orphan → dilepas".
-     */
-    public function test_descriptor_runner_di_luar_namespace_daemon(): void
+    /** The runner descriptor must not use the daemon descriptor prefix, or the next DaemonManager::sync() orphan sweep removes it. */
+    public function test_runner_descriptor_is_outside_daemon_namespace(): void
     {
         $nama = basename((new RunnerService)->unitPath());
 
@@ -68,8 +51,8 @@ class CoreBundleTest extends TestCase
         $this->assertStringNotContainsString('_win-tasks', (new RunnerService)->unitPath());
     }
 
-    /** Runner mengawasi SELURUH daemon; keluar dengan kode 0 tak boleh membuatnya tinggal mati. */
-    public function test_runner_dibangkitkan_ulang_walau_keluar_bersih(): void
+    /** The runner supervises every daemon; exiting with code 0 must not leave it dead. */
+    public function test_runner_is_restarted_even_on_clean_exit(): void
     {
         $descriptor = (new RunnerService)->render();
 
@@ -83,22 +66,18 @@ class CoreBundleTest extends TestCase
         }
     }
 
-    /** Path runner diturunkan dari base_path(), bukan ditulis untuk satu mesin. */
-    public function test_rencana_runner_memakai_akar_instalasi_ini(): void
+    /** The runner path is derived from base_path(), not written for one machine. */
+    public function test_runner_plan_uses_this_installation_root(): void
     {
-        $rencana = (new RunnerService)->rencana();
+        $rencana = (new RunnerService)->plan();
 
         $this->assertSame(base_path(), $rencana['cwd']);
         $this->assertContains(base_path(), $rencana['program']);
         $this->assertStringStartsWith(storage_path('daemons/drunner'), $rencana['program'][0]);
     }
 
-    /**
-     * Server Octane diturunkan dari OS, bukan dari .env. Penyimpangan antara flag
-     * `--server=` saat menyalakan dan nilai config ini membuat `octane:reload` memilih
-     * inspector yang salah — worker tak dimuat ulang dan halaman jadi putih.
-     */
-    public function test_server_octane_diturunkan_dari_os(): void
+    /** The Octane server is derived from the OS, not .env; a mismatch with `--server=` makes `octane:reload` pick the wrong inspector. */
+    public function test_octane_server_is_derived_from_os(): void
     {
         $this->assertSame(
             PHP_OS_FAMILY === 'Windows' ? 'roadrunner' : 'frankenphp',
@@ -111,18 +90,14 @@ class CoreBundleTest extends TestCase
         );
     }
 
-    /**
-     * Installer artefak hanya mengonfigurasi. Satu langkah build yang menyelinap ke sana
-     * mengembalikan seluruh ongkos yang artefak ini ada untuk menghapus — dan ia tak akan
-     * gagal, cuma lambat dan menuntut jaringan di mesin yang mungkin tak punya.
-     */
-    public function test_installer_artefak_tak_membangun_apa_pun(): void
+    /** The artifact installer only configures; a build step there would be slow and need network. */
+    public function test_artifact_installer_builds_nothing(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-bundle-uji-'.getmypid();
         @mkdir($staging, 0755, true);
 
         try {
-            (new CoreBundle($staging, fn () => null))->tulisInstaller(5758);
+            (new CoreBundle($staging, fn () => null))->writeInstaller(5758);
 
             foreach (['install.sh', 'install.ps1'] as $berkas) {
                 $isi = (string) file_get_contents($staging.'/'.$berkas);
@@ -139,22 +114,14 @@ class CoreBundleTest extends TestCase
         }
     }
 
-    /**
-     * `install.sh` berjalan di bawah `set -e`, dan di sana `[ … ] && aksi` sebagai
-     * pernyataan berdiri sendiri adalah jebakan: begitu tesnya gagal, status list-nya 1
-     * dan SELURUH pemasangan berhenti di situ — tanpa pesan, di tengah jalan.
-     *
-     * Yang membuatnya berbahaya: bentuk itu benar selama tesnya kebetulan lulus, jadi ia
-     * lolos tiap pengujian yang jalurnya bahagia. Dua kali bentuk ini sudah menyelinap ke
-     * script ini — sekali di deteksi variabel opsional, sekali di loop tunggu runner.
-     */
-    public function test_installer_tak_memakai_bentuk_yang_menjatuhkan_set_e(): void
+    /** A standalone `[ ... ] && action` under `set -e` aborts the whole install silently when the test fails. */
+    public function test_installer_avoids_forms_that_trip_set_e(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-sete-uji-'.getmypid();
         @mkdir($staging, 0755, true);
 
         try {
-            (new CoreBundle($staging, fn () => null))->tulisInstaller(5758);
+            (new CoreBundle($staging, fn () => null))->writeInstaller(5758);
 
             $isi = (string) file_get_contents($staging.'/install.sh');
             $this->assertStringContainsString('set -euo pipefail', $isi);
@@ -180,27 +147,18 @@ class CoreBundleTest extends TestCase
         }
     }
 
-    /**
-     * Shim runtime harus ada dan harus relatif terhadap dirinya sendiri.
-     *
-     * `PluginLifecycle::steps()` memanggil `composer`, `npm`, dan `php` sebagai perintah
-     * telanjang lewat PATH. Instalasi hasil bundle sengaja tak punya satu pun dari sistem,
-     * jadi tanpa shim ini tiap pemasangan paket gagal di langkah pertama. Path absolut yang
-     * tertanam akan membuatnya benar hanya di direktori tempat artefak kebetulan dibongkar
-     * pertama kali.
-     */
-    public function test_shim_runtime_ada_dan_tak_menanam_path_absolut(): void
+    /** The runtime shim must exist and be relative to itself; an embedded absolute path only works where the artifact was first unpacked. */
+    public function test_runtime_shim_exists_and_embeds_no_absolute_path(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-shim-uji-'.getmypid();
         @mkdir($staging, 0755, true);
 
         try {
-            (new CoreBundle($staging, fn () => null))->tanamRuntime([
+            (new CoreBundle($staging, fn () => null))->embedRuntime([
                 'frankenphp' => null, 'node' => null, 'npmLib' => null, 'composer' => null,
             ]);
 
-            // Bentuknya berbeda per OS dan itu memang keharusan: Windows tak punya `sh`,
-            // jadi shim POSIX di sana adalah berkas yang ADA tapi tak pernah bisa dijalankan.
+            // the shape differs per OS: Windows has no `sh`, so a POSIX shim there exists but never runs
             $windows = PHP_OS_FAMILY === 'Windows';
             $akhiran = $windows ? '.cmd' : '';
             $penanda = $windows ? '%~dp0' : '$AKAR';
@@ -211,7 +169,7 @@ class CoreBundleTest extends TestCase
                 $this->assertFileExists($path);
 
                 if (! $windows) {
-                    $this->assertTrue(is_executable($path), "runtime/{$shim} tak bisa dieksekusi.");
+                    $this->assertTrue(is_executable($path), "runtime/{$shim} is not executable.");
                 }
 
                 $isi = (string) file_get_contents($path);
@@ -219,19 +177,12 @@ class CoreBundleTest extends TestCase
                 $this->assertStringNotContainsString($staging, $isi, "runtime/{$shim} menanam path mesin perakit.");
             }
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
-    /**
-     * Langkah composer memakai `--no-scripts`, dan discovery jadi langkah tersendiri.
-     *
-     * Script post-autoload-dump composer adalah `@php artisan package:discover`, dan
-     * composer menurunkan `@php` dari `PHP_BINARY` — yang KOSONG saat PHP berjalan di bawah
-     * `frankenphp php-cli`, yaitu di tiap instalasi hasil bundle. Composer lalu menyusun
-     * perintah cacat dan seluruh pemasangan paket gagal di langkah pertama.
-     */
-    public function test_langkah_composer_tak_menjalankan_script(): void
+    /** The composer step uses `--no-scripts` and discovery is a separate step; composer derives `@php` from an empty PHP_BINARY under `frankenphp php-cli`. */
+    public function test_composer_step_runs_no_scripts(): void
     {
         $cmd = array_column((new PluginLifecycle)->steps(), 'cmd');
 
@@ -242,15 +193,11 @@ class CoreBundleTest extends TestCase
             $this->assertStringContainsString('--no-scripts', $c);
         }
 
-        $this->assertContains('php artisan package:discover', $cmd, 'Discovery hilang sama sekali sesudah script composer dimatikan.');
+        $this->assertContains('php artisan package:discover', $cmd, 'Discovery is gone entirely after composer scripts are disabled.');
     }
 
-    /**
-     * `env:init` mengisi tiap kunci yang wajib ada di instalasi baru — itu yang membuat
-     * pemasangan tak bertanya apa pun. REVERB_* kosong membuat `reverb:start` mati, dan
-     * matinya tak terbaca sebagai galat pemasangan.
-     */
-    public function test_env_init_mengisi_kunci_wajib(): void
+    /** `env:init` fills every required key; an empty REVERB_* kills `reverb:start` silently. */
+    public function test_env_init_fills_required_keys(): void
     {
         $path = sys_get_temp_dir().'/dlabsos-env-uji-'.getmypid();
         @unlink($path);
@@ -274,14 +221,8 @@ class CoreBundleTest extends TestCase
         }
     }
 
-    /**
-     * `env:init` TIDAK pernah menimpa nilai yang sudah dikonfigurasi.
-     *
-     * Installer boleh dijalankan ulang di instalasi yang hidup. Kredensial Reverb baru
-     * memutus tiap tab yang sedang tersambung, dan APP_KEY baru membuat tiap envelope
-     * KeyVault tak bisa dibuka lagi — keduanya tanpa satu pesan galat pun.
-     */
-    public function test_env_init_tak_menimpa_nilai_yang_sudah_ada(): void
+    /** `env:init` never overwrites configured values; new Reverb credentials or APP_KEY would silently break tabs and KeyVault envelopes. */
+    public function test_env_init_does_not_overwrite_existing_values(): void
     {
         $path = sys_get_temp_dir().'/dlabsos-env-idem-'.getmypid();
         @unlink($path);
@@ -293,27 +234,16 @@ class CoreBundleTest extends TestCase
             $this->artisan('env:init', ['--port' => 9999, '--path' => $path])->assertExitCode(0);
             $sesudah = (string) file_get_contents($path);
 
-            $this->assertSame($sebelum, $sesudah, 'env:init mengubah .env yang sudah terkonfigurasi.');
+            $this->assertSame($sebelum, $sesudah, 'env:init changed an already configured .env.');
         } finally {
             @unlink($path);
         }
     }
 
-    /**
-     * `echo.js` tak boleh lagi membaca konfigurasi dari `import.meta.env`.
-     *
-     * Nilai VITE_* dipanggang ke bundle saat `npm run build`. Instalasi hasil bundle memakai
-     * aset yang dibangun di mesin perakit sementara kredensial Reverb-nya digenerate di mesin
-     * pemakai saat pasang — yang dipanggang tak akan pernah cocok, dan gejalanya bukan galat
-     * melainkan sinkronisasi antar-tab yang diam-diam tak pernah nyambung.
-     *
-     * Isi payload-nya sendiri diuji di Tests\Feature\Workspace\BootPayloadTest.
-     */
-    public function test_echo_tak_membaca_konfigurasi_saat_build(): void
+    /** `echo.js` must not read configuration from `import.meta.env`; VITE_* values are baked at build time and never match the installing machine. */
+    public function test_echo_does_not_read_config_at_build_time(): void
     {
-        // Baris komentar dibuang dulu: berkas itu MENJELASKAN kenapa jalur lama ditinggalkan,
-        // dan penjelasannya menyebut nama variabel yang dilarang. Yang diuji apa yang
-        // dieksekusi, bukan apa yang ditulis tentangnya.
+        // comment lines are stripped first: the file explains the abandoned path and names the forbidden variables
         $echo = implode("\n", array_filter(
             preg_split('/\R/', (string) file_get_contents(resource_path('js/echo.js'))) ?: [],
             fn (string $baris) => ! str_starts_with(ltrim($baris), '//'),
@@ -323,45 +253,31 @@ class CoreBundleTest extends TestCase
         $this->assertStringContainsString('__DLABS_BOOT__', $echo);
     }
 
-    /**
-     * Kredensial nyata di `.env.example` dikosongkan sebelum ikut artefak.
-     *
-     * Di repo, access key Unsplash yang berlaku itu satu hal. Di artefak rilis ia jadi
-     * kredensial yang ikut ke tiap mesin yang memasang DLabsOS, dan tak ada yang akan
-     * mencabutnya kembali.
-     */
-    public function test_kredensial_nyata_tak_ikut_env_example_artefak(): void
+    /** Real credentials in `.env.example` are blanked before shipping in the artifact. */
+    public function test_real_credentials_are_not_in_artifact_env_example(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-env-rahasia-'.getmypid();
         @mkdir($staging, 0755, true);
 
         try {
-            (new CoreBundle($staging, fn () => null))->salinPohon();
+            (new CoreBundle($staging, fn () => null))->copyTree();
 
             $contoh = (string) file_get_contents($staging.'/.env.example');
 
             $this->assertMatchesRegularExpression('/^UNSPLASH_ACCESS_KEY=\s*$/m', $contoh);
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
-    /**
-     * Unit HTTP harus membawa `--admin-port`.
-     *
-     * `octane:start --server=frankenphp` tak bisa menurunkannya sendiri dan keluar dengan
-     * "Unable to determine admin port". Yang membuatnya berbahaya: ia SATU-SATUNYA unit yang
-     * menyajikan HTTP, jadi pemasangan tetap melaporkan sukses dan instalasinya diam saja —
-     * gejalanya "tak bisa dibuka", bukan pesan galat. Jalur container sudah menyertakannya
-     * (`.deploy/docker/supervisord.conf`); dropin ini sempat tidak.
-     */
-    public function test_dropin_http_membawa_admin_port(): void
+    /** The HTTP unit must carry `--admin-port`; `octane:start --server=frankenphp` cannot derive it and the install would succeed but serve nothing. */
+    public function test_http_dropin_carries_admin_port(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-adminport-uji-'.getmypid();
         @mkdir($staging.'/storage/daemons/drunner/units.d', 0755, true);
 
         try {
-            (new CoreBundle($staging, fn () => null))->tulisDropinSidecar(5758);
+            (new CoreBundle($staging, fn () => null))->writeDropinSidecar(5758);
 
             $unit = json_decode(
                 (string) file_get_contents($staging.'/storage/daemons/drunner/units.d/app-http.json'),
@@ -373,27 +289,19 @@ class CoreBundleTest extends TestCase
             $this->assertStringContainsString('--admin-port=', $argv);
             $this->assertStringContainsString('--port=5758', $argv);
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
-    /**
-     * Artefak Windows tak boleh membawa jejak POSIX, dan sebaliknya.
-     *
-     * Shim `sh` di artefak Windows adalah berkas yang ADA tapi tak pernah bisa dijalankan —
-     * `PluginLifecycle` akan melaporkan "composer tak ditemukan" di instalasi yang justru
-     * membawanya. Yang menentukan bentuknya SASARAN, bukan mesin perakit; sebelum ini
-     * `tulisShim()` memilih dari `PHP_OS_FAMILY` dan karena itu selalu salah saat merakit
-     * lintas-OS.
-     */
-    public function test_bentuk_shim_mengikuti_sasaran_bukan_mesin_perakit(): void
+    /** A Windows artifact must carry no POSIX traces and vice versa; the shim shape follows the target, not the assembling machine. */
+    public function test_shim_shape_follows_target_not_assembling_machine(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-shim-win-'.getmypid();
         @mkdir($staging, 0755, true);
 
         try {
-            $bundle = new CoreBundle($staging, fn () => null, BuildTarget::dari('windows-amd64'));
-            $bundle->tanamRuntime(['frankenphp' => null, 'node' => null, 'npmLib' => null, 'composer' => null]);
+            $bundle = new CoreBundle($staging, fn () => null, BuildTarget::fromSpec('windows-amd64'));
+            $bundle->embedRuntime(['frankenphp' => null, 'node' => null, 'npmLib' => null, 'composer' => null]);
 
             foreach (['php', 'composer', 'npm', 'npx'] as $nama) {
                 $this->assertFileExists($staging."/runtime/{$nama}.cmd");
@@ -402,29 +310,21 @@ class CoreBundleTest extends TestCase
 
             $this->assertStringContainsString('%~dp0', (string) file_get_contents($staging.'/runtime/php.cmd'));
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
-    /** Nama artefak menyebut SASARAN, bukan mesin yang merakitnya. */
-    public function test_nama_artefak_mengikuti_sasaran(): void
+    /** The artifact name states the target, not the assembling machine. */
+    public function test_artifact_name_follows_target(): void
     {
         $this->assertSame(
             'dlabsos-core-1.2.3-windows-amd64',
-            CoreBundle::namaArtefak('1.2.3', BuildTarget::dari('windows-amd64')),
+            CoreBundle::artifactName('1.2.3', BuildTarget::fromSpec('windows-amd64')),
         );
     }
 
-    /**
-     * Arsip harus bisa dibuka OS yang baru dipasang, tanpa memasang apa pun dulu.
-     *
-     * Diukur di lima OS target (Debian 11, Ubuntu 20.04, Ubuntu 24.04, Rocky 9, Alpine):
-     * `tar` dan `gzip` ada di kelimanya, `zstd` dan `xz` TIDAK ADA di satu pun. Artefak
-     * ber-zstd menuntut pemakainya memasang alat lebih dulu — yaitu menuntut internet,
-     * persis hal yang artefak ini ada untuk menghapus. Kegagalannya pun terjadi di langkah
-     * PERTAMA, sebelum satu baris installer sempat jalan.
-     */
-    public function test_arsip_memakai_format_yang_ada_di_os_polos(): void
+    /** The archive must open on a fresh OS: `tar` and `gzip` exist on all target OSes, `zstd` and `xz` on none. */
+    public function test_archive_uses_formats_available_on_bare_os(): void
     {
         $induk = sys_get_temp_dir().'/dlabsos-arsip-uji-'.getmypid();
         $nama = 'dlabsos-core-uji-'.getmypid();
@@ -434,50 +334,32 @@ class CoreBundleTest extends TestCase
         file_put_contents($staging.'/isi.txt', 'halo');
 
         try {
-            $artefak = (new CoreBundle($staging, fn () => null))->arsipkan($induk.'/keluar', $nama);
+            $artefak = (new CoreBundle($staging, fn () => null))->archive($induk.'/keluar', $nama);
 
             $this->assertStringEndsWith('.tar.gz', $artefak);
             $this->assertFileExists($artefak);
 
-            // gzip sungguhan, bukan sekadar bernama .gz: dua byte pertamanya 1f 8b.
+            // a real gzip, not just named .gz: first two bytes are 1f 8b
             $this->assertSame("\x1f\x8b", file_get_contents($artefak, length: 2));
         } finally {
-            hapusFolderTes($induk);
+            deleteTestDirectory($induk);
         }
     }
 
-    /**
-     * Yang dipangkas dari artefak tak perlu dibangun lebih dulu.
-     *
-     * venv Python tak bisa direlokasi, jadi ia selalu dibuang dari artefak. Membangunnya
-     * saat merakit karena itu pekerjaan yang hasilnya langsung dihapus — dan lebih buruk,
-     * ia BISA GAGAL: image bundler berbasis bullseye membawa Python 3.9 sementara
-     * `claude-agent-sdk` menuntut yang lebih baru, sehingga seluruh perakitan berhenti
-     * karena artefak yang memang tak akan ikut.
-     *
-     * `--slug=ai-chat` dipakai supaya uji ini tak pernah menyentuh daemon lain di mesin ini.
-     */
-    public function test_daemon_python_dilewati_saat_merakit(): void
+    /** What gets pruned from the artifact need not be built first; the Python venv is discarded and building it can fail. `--slug=ai-chat` keeps the test off other daemons. */
+    public function test_python_daemon_is_skipped_when_assembling(): void
     {
         $this->artisan('daemon:build', ['--slug' => ['ai-chat'], '--lewati-runtime' => ['python']])
             ->expectsOutputToContain('skipped (runtime python)')
             ->assertExitCode(0);
     }
 
-    /**
-     * Symlink tak pernah ikut artefak.
-     *
-     * `public/storage` menunjuk path ABSOLUT mesin perakit (dibuat `storage:link`).
-     * Menyalinnya berarti mengikuti tautan ke tempat yang tak ada di mesin lain: di
-     * container dengan pohon kerja di-mount, penyalinannya gagal terang-terangan; di mesin
-     * yang kebetulan punya path yang sama, ia justru berhasil menyalin isi yang salah.
-     * Installer membuatnya ulang dengan `storage:link`.
-     */
-    public function test_symlink_tak_ikut_artefak(): void
+    /** Symlinks never ship in the artifact; `public/storage` points at the assembling machine absolute path. The installer recreates it with `storage:link`. */
+    public function test_symlinks_are_not_in_artifact(): void
     {
         $this->assertTrue(
             is_link(public_path('storage')),
-            'public/storage bukan symlink di mesin ini — uji ini kehilangan maknanya.'
+            'public/storage is not a symlink on this machine, so this test loses its meaning.'
         );
 
         $staging = sys_get_temp_dir().'/dlabsos-symlink-uji-'.getmypid();
@@ -485,58 +367,43 @@ class CoreBundleTest extends TestCase
 
         try {
             $bundle = new CoreBundle($staging, fn () => null);
-            $bundle->salinPohon();
-            $bundle->tulisInstaller(5758);
+            $bundle->copyTree();
+            $bundle->writeInstaller(5758);
 
             $this->assertFileDoesNotExist($staging.'/public/storage');
             $this->assertStringContainsString(
                 'storage:link',
                 (string) file_get_contents($staging.'/install.sh'),
-                'Symlink dibuang tapi installer tak membuatnya ulang — storage publik jadi tak terjangkau.'
+                'The symlink is dropped but the installer does not recreate it, leaving public storage unreachable.'
             );
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
-    /**
-     * Dropin `units.d` milik repo tak ikut artefak.
-     *
-     * Isinya tak dijamin punya pasangan di sana: satu unit memanggil
-     * `php artisan dmigrasi:vpn-jaga`, sementara DMigrasi bukan paket bawaan dan karena
-     * itu tersaring keluar. Unit yatim seperti itu bukan unit yang diam — yang ini
-     * oneshot bercron, jadi ia gagal tiap menit selamanya di mesin pemakai.
-     */
-    public function test_dropin_repo_tak_ikut_artefak(): void
+    /** The repo `units.d` dropins do not ship; an orphan unit calling a non-bundled package command would fail every minute. */
+    public function test_repo_dropins_are_not_in_artifact(): void
     {
         $dropin = glob(base_path('daemons/drunner/units.d/*.json')) ?: [];
-        $this->assertNotEmpty($dropin, 'Tak ada dropin repo — uji ini kehilangan maknanya; periksa lagi jalurnya.');
+        $this->assertNotEmpty($dropin, 'No repo dropin found: this test loses its meaning; recheck the path.');
 
         $staging = sys_get_temp_dir().'/dlabsos-dropin-uji-'.getmypid();
         @mkdir($staging, 0755, true);
 
         try {
-            (new CoreBundle($staging, fn () => null))->salinPohon();
+            (new CoreBundle($staging, fn () => null))->copyTree();
 
             $this->assertDirectoryDoesNotExist(
                 $staging.'/daemons/drunner/units.d',
-                'Dropin repo ikut ke artefak — unit yang plugin-nya tak terbawa akan gagal berulang di mesin pemakai.'
+                'A repo dropin ships in the artifact: a unit whose plugin is missing would fail repeatedly on the user machine.'
             );
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
-    /**
-     * Sisa build yang lahir di staging SESUDAH pohon disalin harus dipangkas.
-     *
-     * Daftar kecuali penyalinan tak bisa menangkapnya — `target/`, `.venv/`, dan
-     * `bootstrap/cache/*.php` belum ada saat pohon disalin, ketiganya dibuat langkah
-     * build yang berjalan sesudahnya. Yang lolos bukan cuma besar: venv memuat path
-     * absolut mesin perakit, dan cache discovery bisa basi terhadap paket yang
-     * benar-benar ada di artefak. Keduanya gagal tanpa galat pemasangan.
-     */
-    public function test_sisa_build_dipangkas_dari_staging(): void
+    /** Build leftovers created in staging after the tree copy (`target/`, `.venv/`, `bootstrap/cache/*.php`) must be pruned. */
+    public function test_build_leftovers_are_pruned_from_staging(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-pangkas-uji-'.getmypid();
 
@@ -555,42 +422,31 @@ class CoreBundleTest extends TestCase
         file_put_contents($staging.'/storage/daemons/p2p/p2pd', 'binary');
 
         try {
-            $dibuang = (new CoreBundle($staging, fn () => null))->pangkasSisaBuild();
+            $dibuang = (new CoreBundle($staging, fn () => null))->pruneBuildLeftovers();
 
             $this->assertDirectoryDoesNotExist($staging.'/storage/daemons/ai-chat/.venv');
             $this->assertDirectoryDoesNotExist($staging.'/daemons/p2p/target');
             $this->assertFileDoesNotExist($staging.'/bootstrap/cache/packages.php');
             $this->assertNotEmpty($dibuang);
 
-            // Yang dipangkas hanya sisa build — binary daemon justru alasan artefak ini ada.
+            // only build leftovers are pruned; the daemon binary is the reason the artifact exists
             $this->assertFileExists($staging.'/storage/daemons/p2p/p2pd');
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
-    /**
-     * `runner:install` WAJIB sebelum `daemon:sync`.
-     *
-     * `daemon:sync` yang berjalan saat runner belum hidup menyimpulkan mesin ini tak
-     * punya runner (tak ada token), lalu menulis satu descriptor per daemon. Sesudah itu
-     * drunnerd menolak menjalankan slug-slug itu — selamanya, sampai `drunnerd ambil-alih`
-     * dijalankan tangan — karena descriptor yang masih ada berarti launchd bisa menyalakan
-     * salinan kedua di login berikutnya. Urutan terbalik tak menghasilkan satu galat pun:
-     * pemasangan tampak sukses dan daemonnya tak pernah menyala.
-     */
-    public function test_installer_memasang_runner_sebelum_menyinkronkan_daemon(): void
+    /** `runner:install` must run before `daemon:sync`; otherwise sync writes one descriptor per daemon and drunnerd refuses those slugs. */
+    public function test_installer_installs_runner_before_syncing_daemons(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-urutan-uji-'.getmypid();
         @mkdir($staging, 0755, true);
 
         try {
-            (new CoreBundle($staging, fn () => null))->tulisInstaller(5758);
+            (new CoreBundle($staging, fn () => null))->writeInstaller(5758);
 
             foreach (['install.sh', 'install.ps1'] as $berkas) {
-                // Baris komentar dibuang lebih dulu: keduanya MENJELASKAN urutan ini, dan
-                // penjelasannya menyebut daemon:sync sebelum runner:install. Yang diuji di
-                // sini apa yang dieksekusi, bukan apa yang ditulis tentangnya.
+                // comment lines are stripped first: they explain the order and mention daemon:sync before runner:install
                 $isi = implode("\n", array_filter(
                     preg_split('/\R/', (string) file_get_contents($staging.'/'.$berkas)) ?: [],
                     fn (string $baris) => ! str_starts_with(ltrim($baris), '#'),
@@ -599,8 +455,8 @@ class CoreBundleTest extends TestCase
                 $runner = strpos($isi, 'runner:install');
                 $sync = strpos($isi, 'daemon:sync');
 
-                $this->assertNotFalse($runner, "{$berkas} tak memasang runner sama sekali.");
-                $this->assertNotFalse($sync, "{$berkas} tak menyinkronkan daemon sama sekali.");
+                $this->assertNotFalse($runner, "{$berkas} does not install the runner at all.");
+                $this->assertNotFalse($sync, "{$berkas} does not sync daemons at all.");
                 $this->assertLessThan($sync, $runner, "{$berkas} menjalankan daemon:sync sebelum runner:install.");
             }
         } finally {
@@ -611,57 +467,39 @@ class CoreBundleTest extends TestCase
         }
     }
 
-    /**
-     * Sidecar Laravel dideklarasikan sebagai dropin runtime di dalam ARTEFAK, bukan di
-     * pohon repo: dropin yang di-commit akan ditemukan drunnerd mesin pengembang dan
-     * menyalakan Octane kedua di samping yang dijalankan launchd — dua proses berebut
-     * satu port, tanpa satu galat pun.
-     */
-    public function test_dropin_sidecar_tak_ada_di_pohon_repo(): void
+    /** The Laravel sidecar is declared as a runtime dropin inside the ARTIFACT, not the repo tree; a committed one would start a second Octane on a developer machine. */
+    public function test_sidecar_dropin_is_not_in_repo_tree(): void
     {
         foreach (['app-http', 'app-queue', 'app-reverb', 'app-p2p-listen'] as $slug) {
             $this->assertFileDoesNotExist(
                 base_path("daemons/drunner/units.d/{$slug}.json"),
-                "Dropin {$slug} ada di pohon repo — drunnerd mesin ini akan menjalankan salinan kedua."
+                "Dropin {$slug} is in the repo tree: this machine drunnerd would run a second copy."
             );
         }
     }
 
-    /**
-     * `core-self-update` menyaring DIRINYA lewat `"bundle": false`, bukan lewat aturan
-     * perintah — buktinya: ia tetap keluar dari artefak meski `update:apply` ADA di daftar
-     * perintah staging. Yang dijaga di sini keputusan ADR-054: pembaruan bekerja lewat git,
-     * artefak tak membawa `.git`, jadi unit itu cron tanpa pegangan di mesin pemakai.
-     */
-    public function test_dropin_bertanda_bundle_false_tak_ikut_meski_perintahnya_ada(): void
+    /** `core-self-update` filters itself via `"bundle": false`, not via the command rule: updates work through git and the artifact has no `.git`. */
+    public function test_dropin_marked_bundle_false_is_excluded_even_if_command_exists(): void
     {
         $this->denganDropinDisalin(['update:apply', 'dmigrasi:vpn-jaga'], function (string $dir) {
             $this->assertFileDoesNotExist($dir.'/core-self-update.json');
             $this->assertFileExists(
                 $dir.'/dmigrasi-vpn-jaga.json',
-                'Penyaring yang bekerja bukan penandanya — kedua dropin hilang karena sebab lain.'
+                'The filter at work is not the marker: both dropins vanished for another reason.'
             );
         });
     }
 
-    /**
-     * Dropin yang memanggil perintah milik paket non-bawaan tersaring karena perintahnya tak
-     * ada di pohon artefak. Yang lolos bukan unit yang mati diam: `dmigrasi-vpn-jaga` oneshot
-     * bercron tiap menit, jadi ia gagal tiap menit selamanya di mesin pemakai.
-     */
-    public function test_dropin_yang_perintahnya_tak_ada_di_staging_tersaring(): void
+    /** A dropin calling a command of a non-bundled package is filtered because the command is absent from the artifact tree. */
+    public function test_dropin_whose_command_is_missing_in_staging_is_filtered(): void
     {
         $this->denganDropinDisalin(['update:apply'], function (string $dir) {
             $this->assertFileDoesNotExist($dir.'/dmigrasi-vpn-jaga.json');
         });
     }
 
-    /**
-     * Dropin yang lolos WAJIB keluar dengan PHP milik artefak. `unit.RuntimePath` drunnerd
-     * adalah PATH tetap bergaya Homebrew, dan instalasi hasil bundle tak punya `php` di
-     * sana — dropin ber-`php` telanjang gagal spawn, bukan menghasilkan galat pemasangan.
-     */
-    public function test_dropin_yang_lolos_memakai_php_artefak(): void
+    /** A surviving dropin must use the artifact PHP; drunnerd `unit.RuntimePath` is a fixed Homebrew-style PATH with no `php`. */
+    public function test_surviving_dropin_uses_artifact_php(): void
     {
         $this->denganDropinDisalin(['dmigrasi:vpn-jaga'], function (string $dir) {
             $unit = json_decode((string) file_get_contents($dir.'/dmigrasi-vpn-jaga.json'), true);
@@ -674,8 +512,8 @@ class CoreBundleTest extends TestCase
         });
     }
 
-    /** Sasaran Windows tak punya FrankenPHP (ADR-049) — php.exe yang dipanggil di sana. */
-    public function test_dropin_sasaran_windows_memakai_php_exe(): void
+    /** The Windows target has no FrankenPHP; php.exe is called there. */
+    public function test_windows_target_dropin_uses_php_exe(): void
     {
         $this->denganDropinDisalin(['dmigrasi:vpn-jaga'], function (string $dir) {
             $unit = json_decode((string) file_get_contents($dir.'/dmigrasi-vpn-jaga.json'), true);
@@ -684,20 +522,14 @@ class CoreBundleTest extends TestCase
                 ['{ROOT}/runtime/php.exe', '{ROOT}/artisan', 'dmigrasi:vpn-jaga'],
                 $unit['daemon']['program'],
             );
-        }, BuildTarget::dari('windows-amd64'));
+        }, BuildTarget::fromSpec('windows-amd64'));
     }
 
-    /**
-     * Pemeriksa keutuhan artefak harus benar-benar MENOLAK berkas yang berubah.
-     *
-     * Dijalankan sungguhan sebagai subproses, bukan dibaca: skrip yang exit 0 apa pun
-     * isinya adalah langkah pemasangan yang terlihat menjaga sesuatu dan tidak menjaga
-     * apa-apa — kelas cacat yang lebih buruk daripada tak punya pemeriksa sama sekali.
-     */
-    public function test_pemeriksa_keutuhan_menolak_berkas_yang_berubah(): void
+    /** The integrity checker must actually REJECT changed files; it is run as a real subprocess, not read. */
+    public function test_integrity_checker_rejects_changed_files(): void
     {
         if (PHP_BINARY === '' || ! is_executable(PHP_BINARY)) {
-            $this->markTestSkipped('Tak ada penafsir PHP yang bisa dipanggil sebagai subproses.');
+            $this->markTestSkipped('No PHP interpreter that can be called as a subprocess.');
         }
 
         $staging = sys_get_temp_dir().'/dlabsos-keutuhan-uji-'.getmypid();
@@ -705,7 +537,7 @@ class CoreBundleTest extends TestCase
 
         try {
             file_put_contents($staging.'/runtime/node', 'binary-palsu');
-            (new CoreBundle($staging, fn () => null))->tulisPemeriksaKeutuhan();
+            (new CoreBundle($staging, fn () => null))->writeIntegrityChecker();
 
             file_put_contents($staging.'/MANIFEST.json', json_encode([
                 'sha256' => ['runtime/node' => hash('sha256', 'binary-palsu')],
@@ -713,15 +545,15 @@ class CoreBundleTest extends TestCase
 
             $skrip = $staging.'/runtime/periksa-keutuhan.php';
 
-            $this->assertSame(0, $this->jalankanSkrip($skrip), 'Artefak yang utuh ditolak.');
+            $this->assertSame(0, $this->jalankanSkrip($skrip), 'An intact artifact was rejected.');
 
             file_put_contents($staging.'/runtime/node', 'binary-palsu-yang-diubah');
-            $this->assertSame(1, $this->jalankanSkrip($skrip), 'Berkas yang berubah lolos pemeriksaan.');
+            $this->assertSame(1, $this->jalankanSkrip($skrip), 'A changed file passed the check.');
 
             unlink($staging.'/runtime/node');
-            $this->assertSame(1, $this->jalankanSkrip($skrip), 'Berkas yang hilang lolos pemeriksaan.');
+            $this->assertSame(1, $this->jalankanSkrip($skrip), 'A missing file passed the check.');
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
@@ -741,44 +573,29 @@ class CoreBundleTest extends TestCase
         return proc_close($proc);
     }
 
-    /**
-     * Artefak tanpa wheel Python harus MENGATAKAN batasnya.
-     *
-     * Daemon Python di artefak tanpa wheel tetap terpasang — ia cuma menuntut jaringan saat
-     * `daemon:sync`. Yang tak boleh adalah kekurangan itu tak terbaca di mana pun: aichatd
-     * nonaktif bawaan, jadi tanpa catatan ini kekurangannya baru terasa saat seseorang
-     * menyalakannya di mesin tanpa jaringan.
-     */
-    public function test_perakit_tanpa_pip_mencatat_daemon_python_butuh_jaringan(): void
+    /** An artifact without a Python wheel must state its limit: the Python daemon then needs network at `daemon:sync`. */
+    public function test_assembler_without_pip_notes_python_daemon_needs_network(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-pywheel-uji-'.getmypid();
         @mkdir($staging, 0755, true);
 
         try {
             $bundle = new CoreBundle($staging, fn () => null);
-            $bundle->salinPohon();
-            $bundle->tanamWheelPython(null);
+            $bundle->copyTree();
+            $bundle->embedPythonWheels(null);
 
             $this->assertDirectoryDoesNotExist($staging.'/runtime/pywheels');
             $this->assertNotEmpty(
-                array_filter($bundle->catatan(), fn (string $c) => str_contains($c, 'need the network')),
-                'Artefak tanpa wheel Python tak menyebut batasnya sama sekali.'
+                array_filter($bundle->notes(), fn (string $c) => str_contains($c, 'need the network')),
+                'An artifact without a Python wheel does not state its limit at all.'
             );
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
-    /**
-     * Penyalinan dropin WAJIB membersihkan cache discovery yang lahir dari boot-nya sendiri.
-     *
-     * Langkah itu mem-boot artisan staging untuk menanyai `artisan list`, dan boot menulis
-     * `bootstrap/cache/packages.php` + `services.php` — SESUDAH `pangkasSisaBuild()` lewat.
-     * Yang lolos adalah hasil discovery mesin perakit, yang bisa basi diam-diam terhadap
-     * paket yang benar-benar ada di artefak. Regresi ini nyata: ia terbit di artefak sungguhan
-     * dan ditangkap `.deploy/periksa-artefak.sh`, bukan oleh pembacaan kode.
-     */
-    public function test_penyalinan_dropin_membersihkan_cache_bootstrap(): void
+    /** Copying dropins must clear the discovery cache created by its own boot, which runs after the build-leftover prune. */
+    public function test_dropin_copy_clears_bootstrap_cache(): void
     {
         $this->denganDropinDisalin(['dmigrasi:vpn-jaga'], function (string $dir) {
             $this->assertSame(
@@ -792,21 +609,14 @@ class CoreBundleTest extends TestCase
         });
     }
 
-    /**
-     * mtime WAJIB bertahan melintasi penyalinan pohon.
-     *
-     * `copy()` menstempel waktu sekarang, dan cargo memutuskan apa yang perlu dikompilasi
-     * ulang dari mtime. Tanpa ini tiap staging tampak seluruhnya baru, jadi cache `target/`
-     * sebesar apa pun tak pernah menghemat satu detik pun — kegagalan yang tak bergejala
-     * selain "rakitan selalu lama".
-     */
-    public function test_mtime_bertahan_saat_pohon_disalin(): void
+    /** mtime must survive the tree copy; cargo decides recompilation from mtime. */
+    public function test_mtime_survives_tree_copy(): void
     {
         $staging = sys_get_temp_dir().'/dlabsos-mtime-uji-'.getmypid();
         @mkdir($staging, 0755, true);
 
         try {
-            (new CoreBundle($staging, fn () => null))->salinPohon();
+            (new CoreBundle($staging, fn () => null))->copyTree();
 
             $sumber = base_path('artisan');
             $salinan = $staging.'/artisan';
@@ -815,48 +625,41 @@ class CoreBundleTest extends TestCase
             $this->assertSame(
                 filemtime($sumber),
                 filemtime($salinan),
-                'mtime tak ikut tersalin — cache kompilasi cargo tak akan pernah kena.'
+                'mtime was not copied: the cargo compile cache would never hit.'
             );
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 
-    /**
-     * Kunci cache kompilasi berubah begitu sasarannya berubah. Isi `target/` untuk triple
-     * Rust yang berbeda tak boleh dipakai ulang, dan yang menjaganya harus nama foldernya —
-     * bukan kepercayaan bahwa cargo akan menyadarinya sendiri.
-     */
-    public function test_kunci_cache_daemon_beda_per_sasaran_dan_rustc(): void
+    /** The compile cache key changes when the target changes; the folder name guards it, not cargo. */
+    public function test_daemon_cache_key_differs_per_target_and_rustc(): void
     {
-        $linux = new CoreBundle('/tmp/x', fn () => null, BuildTarget::dari('linux-amd64'));
-        $windows = new CoreBundle('/tmp/x', fn () => null, BuildTarget::dari('windows-amd64'));
+        $linux = new CoreBundle('/tmp/x', fn () => null, BuildTarget::fromSpec('linux-amd64'));
+        $windows = new CoreBundle('/tmp/x', fn () => null, BuildTarget::fromSpec('windows-amd64'));
 
         $this->assertNotSame(
-            $linux->kunciCacheDaemon('rustc 1.89.0'),
-            $windows->kunciCacheDaemon('rustc 1.89.0'),
+            $linux->daemonCacheKey('rustc 1.89.0'),
+            $windows->daemonCacheKey('rustc 1.89.0'),
         );
 
         $this->assertNotSame(
-            $linux->kunciCacheDaemon('rustc 1.89.0'),
-            $linux->kunciCacheDaemon('rustc 1.90.0'),
+            $linux->daemonCacheKey('rustc 1.89.0'),
+            $linux->daemonCacheKey('rustc 1.90.0'),
         );
 
-        $this->assertStringStartsWith('linux-amd64-', $linux->kunciCacheDaemon('rustc 1.89.0'));
+        $this->assertStringStartsWith('linux-amd64-', $linux->daemonCacheKey('rustc 1.89.0'));
     }
 
     /**
-     * Jalankan `salinDropinRepo()` dengan daftar perintah staging yang dipalsukan.
+     * Run `salinDropinRepo()` with a faked staging command list.
      *
-     * Artisan staging dipalsukan oleh skrip PHP, bukan skrip shell: `CrossOsConventionTest`
-     * menjaga inti tetap jalan di Windows, dan `sh` tak ada di sana.
-     *
-     * @param  list<string>  $perintah  yang akan dilaporkan `artisan list --raw` staging
+     * @param  list<string>  $perintah  what staging `artisan list --raw` would report
      */
     private function denganDropinDisalin(array $perintah, callable $periksa, ?BuildTarget $sasaran = null, ?callable $siapkan = null): void
     {
         if (PHP_BINARY === '' || ! is_executable(PHP_BINARY)) {
-            $this->markTestSkipped('Tak ada penafsir PHP yang bisa dipanggil sebagai subproses.');
+            $this->markTestSkipped('No PHP interpreter that can be called as a subprocess.');
         }
 
         $staging = sys_get_temp_dir().'/dlabsos-dropin-layak-'.getmypid();
@@ -870,11 +673,11 @@ class CoreBundleTest extends TestCase
         }
 
         try {
-            (new CoreBundle($staging, fn () => null, $sasaran))->salinDropinRepo([PHP_BINARY, $stub]);
+            (new CoreBundle($staging, fn () => null, $sasaran))->copyDropinRepo([PHP_BINARY, $stub]);
 
             $periksa($staging.'/storage/daemons/drunner/units.d');
         } finally {
-            hapusFolderTes($staging);
+            deleteTestDirectory($staging);
         }
     }
 }

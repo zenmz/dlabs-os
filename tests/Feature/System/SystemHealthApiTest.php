@@ -33,7 +33,7 @@ class SystemHealthApiTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_api_daemons_list_sukses(): void
+    public function test_api_daemons_list_succeeds(): void
     {
         Http::fake([
             'http://127.0.0.1:3034/healthz' => Http::response(['status' => 'ok', 'unit' => 1], 200),
@@ -63,7 +63,7 @@ class SystemHealthApiTest extends TestCase
             ->assertJsonPath('daemons.0.slug', 'p2p');
     }
 
-    public function test_api_daemon_detail_dan_logs(): void
+    public function test_api_daemon_detail_and_logs(): void
     {
         Http::fake([
             'http://127.0.0.1:3034/units/p2p' => Http::response([
@@ -113,7 +113,7 @@ class SystemHealthApiTest extends TestCase
             ->assertJsonPath('ok', true)
             ->assertJsonPath('result.slug', 'p2p');
 
-        // Pastikan entri jejak audit tercatat di database
+        // Ensure the audit trail entry is recorded in the database
         $this->assertDatabaseHas('workspace_activities', [
             'activity_type' => 'daemon_restarted',
             'entity_type' => 'daemon',

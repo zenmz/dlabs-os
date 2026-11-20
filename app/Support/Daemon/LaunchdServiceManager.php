@@ -15,9 +15,9 @@ class LaunchdServiceManager implements ServiceManager
         return $this->launchAgentsDir().'/'.$this->label($slug).'.plist';
     }
 
-    public function install(string $slug, array $rencana, bool $tulis = true): array
+    public function install(string $slug, array $plan, bool $write = true): array
     {
-        ['program' => $program, 'cwd' => $cwd, 'env' => $env] = $rencana;
+        ['program' => $program, 'cwd' => $cwd, 'env' => $env] = $plan;
 
         $label = $this->label($slug);
         $logDir = storage_path('logs');
@@ -31,7 +31,7 @@ class LaunchdServiceManager implements ServiceManager
         $changed = $existing !== $xml;
 
         // A dry run must leave no plist behind: a stray one for a runner-held daemon is a second copy waiting to start
-        if (! $tulis) {
+        if (! $write) {
             return ['path' => $path, 'changed' => $changed];
         }
 

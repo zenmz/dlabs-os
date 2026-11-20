@@ -166,7 +166,7 @@ class DaemonManager
             }
         }
 
-        $dikelolaRunner = $abaikanRunner ? [] : $this->dikelolaRunner($dryRun);
+        $dikelolaRunner = $abaikanRunner ? [] : $this->runnerManaged($dryRun);
 
         // Windows has no launchd; going on would call a launchctl that does not exist
         if (PHP_OS_FAMILY === 'Windows') {
@@ -237,9 +237,9 @@ class DaemonManager
      *
      * @return array<string, bool>
      */
-    private function dikelolaRunner(bool $dryRun = false): array
+    private function runnerManaged(bool $dryRun = false): array
     {
-        if (! Runner::terpasang()) {
+        if (! Runner::installed()) {
             return [];
         }
 
@@ -249,7 +249,7 @@ class DaemonManager
                 Runner::reload();
             }
 
-            return Runner::dikelola();
+            return Runner::managed();
         } catch (RuntimeException $e) {
             throw new RuntimeException(
                 $e->getMessage()."\n".
@@ -394,7 +394,7 @@ class DaemonManager
      *
      * @return array{program: list<string>, cwd: string, env: array<string, string>}
      */
-    public function rencana(string $slug, ?array $config = null): array
+    public function plan(string $slug, ?array $config = null): array
     {
         $config ??= $this->discover()[$slug] ?? throw new RuntimeException("Daemon \"{$slug}\" is not declared.");
         $tokens = $this->tokens($slug, $config);
@@ -416,12 +416,12 @@ class DaemonManager
     }
 
     /**
-     * @param  bool  $tulis  false = compute only, do not touch the file (--dry-run)
+     * @param  bool  $write  false = compute only, do not touch the file (--dry-run)
      * @return array{path: string, changed: bool}
      */
-    public function renderPlist(string $slug, ?array $config = null, bool $tulis = true): array
+    public function renderPlist(string $slug, ?array $config = null, bool $write = true): array
     {
-        return $this->serviceManager->install($slug, $this->rencana($slug, $config), $tulis);
+        return $this->serviceManager->install($slug, $this->plan($slug, $config), $write);
     }
 
     /** Restarts only when $changed, so a blanket sync() does not bounce unrelated daemons (e.g. p2pd). */

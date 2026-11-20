@@ -7,30 +7,23 @@ use PHPUnit\Framework\TestCase;
 
 class BinaryFinderTest extends TestCase
 {
-    /**
-     * Perkakas yang ADA harus ketemu. Ini yang membedakannya dari `sh -c 'command -v …'`,
-     * yang di Windows selalu gagal dan karena itu melaporkan "tak ada" untuk apa pun.
-     */
-    public function test_menemukan_perkakas_yang_ada_di_path(): void
+    // Existing tools must be found, unlike `sh -c 'command -v …'` which always fails on Windows.
+    public function test_finds_tool_present_on_path(): void
     {
-        $path = BinaryFinder::diPath(PHP_OS_FAMILY === 'Windows' ? 'cmd' : 'sh');
+        $path = BinaryFinder::onPath(PHP_OS_FAMILY === 'Windows' ? 'cmd' : 'sh');
 
-        $this->assertNotNull($path, 'Perkakas dasar OS ini tak ketemu — pemindaian PATH-nya yang salah.');
+        $this->assertNotNull($path, 'A basic OS tool was not found; the PATH scan is wrong.');
         $this->assertFileExists($path);
     }
 
-    public function test_perkakas_yang_tak_ada_mengembalikan_null(): void
+    public function test_missing_tool_returns_null(): void
     {
-        $this->assertNull(BinaryFinder::diPath('perkakas-yang-pasti-tak-ada-'.getmypid()));
-        $this->assertFalse(BinaryFinder::ada('perkakas-yang-pasti-tak-ada-'.getmypid()));
+        $this->assertNull(BinaryFinder::onPath('perkakas-yang-pasti-tak-ada-'.getmypid()));
+        $this->assertFalse(BinaryFinder::exists('perkakas-yang-pasti-tak-ada-'.getmypid()));
     }
 
-    /**
-     * PATH dipecah dengan PATH_SEPARATOR, bukan `:` — di Windows pemisahnya `;`, dan huruf
-     * drive (`C:\…`) sudah memuat titik dua. Memecah dengan `:` di sana membelah tiap entri
-     * jadi potongan yang tak menunjuk folder mana pun.
-     */
-    public function test_path_dipecah_dengan_pemisah_milik_os(): void
+    // PATH is split with PATH_SEPARATOR, not `:`: Windows uses `;` and drive letters already contain a colon.
+    public function test_path_is_split_with_the_os_separator(): void
     {
         $asli = getenv('PATH');
         $dir = sys_get_temp_dir();
@@ -46,7 +39,7 @@ class BinaryFinderTest extends TestCase
 
             $cari = PHP_OS_FAMILY === 'Windows' ? basename($nama, '.cmd') : $nama;
 
-            $this->assertSame($berkas, BinaryFinder::diPath($cari));
+            $this->assertSame($berkas, BinaryFinder::onPath($cari));
         } finally {
             @unlink($berkas ?? '');
             putenv('PATH='.$asli);

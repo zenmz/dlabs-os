@@ -33,7 +33,7 @@ class LicenseServiceTest extends TestCase
         ]);
     }
 
-    public function test_status_absent_ketika_tak_ada_record(): void
+    public function test_status_absent_when_there_is_no_record(): void
     {
         $decision = $this->makeService()->status('plugin:tak-ada');
 
@@ -64,7 +64,7 @@ class LicenseServiceTest extends TestCase
     }
 
     #[DataProvider('notAllowedStates')]
-    public function test_status_selain_active_tidak_allowed(EntitlementState $state): void
+    public function test_status_other_than_active_is_not_allowed(EntitlementState $state): void
     {
         $this->seedEntitlement('plugin:foo', $state);
 
@@ -74,11 +74,8 @@ class LicenseServiceTest extends TestCase
         $this->assertFalse($decision->allowed);
     }
 
-    /**
-     * `allow_trial` tak menyulap trial dari udara: produk yang tak punya
-     * jatah di `licensing.trial_days` (default 0) tetap tertutup.
-     */
-    public function test_require_tetap_absent_untuk_produk_tanpa_jatah_trial(): void
+    // `allow_trial` conjures no trial: a product with no `licensing.trial_days` allowance (default 0) stays closed.
+    public function test_require_stays_absent_for_product_without_trial_allowance(): void
     {
         $decision = $this->makeService()->require('plugin:belum-ada', ['allow_trial' => true]);
 
@@ -86,7 +83,7 @@ class LicenseServiceTest extends TestCase
         $this->assertFalse($decision->allowed);
     }
 
-    public function test_require_allowed_ketika_active(): void
+    public function test_require_allowed_when_active(): void
     {
         $this->seedEntitlement('plugin:foo', EntitlementState::Active);
 

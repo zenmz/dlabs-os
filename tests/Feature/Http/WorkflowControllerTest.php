@@ -10,7 +10,7 @@ class WorkflowControllerTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_mengambil_daftar_workflow_dan_summary(): void
+    public function test_lists_workflows_and_summary(): void
     {
         $stateMachine = app(WorkflowStateMachine::class);
         $stateMachine->createWorkflow('Workflow Satu');
@@ -25,7 +25,7 @@ class WorkflowControllerTest extends TestCase
         $this->assertCount(2, $response->json('workflows'));
     }
 
-    public function test_membuat_workflow_baru_via_post(): void
+    public function test_creates_new_workflow_via_post(): void
     {
         $response = $this->postJson('/api/workspace/workflows', [
             'title' => 'Workflow REST Baru',
@@ -42,7 +42,7 @@ class WorkflowControllerTest extends TestCase
         ]);
     }
 
-    public function test_melihat_detail_workflow_berdasarkan_uuid(): void
+    public function test_shows_workflow_detail_by_uuid(): void
     {
         $stateMachine = app(WorkflowStateMachine::class);
         $workflow = $stateMachine->createWorkflow('Detail Test');
@@ -56,7 +56,7 @@ class WorkflowControllerTest extends TestCase
         $this->assertCount(4, $response->json('workflow.steps'));
     }
 
-    public function test_memajukan_alur_kerja_via_post_advance(): void
+    public function test_advances_workflow_via_post_advance(): void
     {
         $stateMachine = app(WorkflowStateMachine::class);
         $workflow = $stateMachine->createWorkflow('Advance Test');
@@ -75,7 +75,7 @@ class WorkflowControllerTest extends TestCase
         $this->assertSame('backend', $workflow->currentStep()['role']);
     }
 
-    public function test_pause_dan_resume_alur_kerja(): void
+    public function test_pause_and_resume_workflow(): void
     {
         $stateMachine = app(WorkflowStateMachine::class);
         $workflow = $stateMachine->createWorkflow('Control Test');

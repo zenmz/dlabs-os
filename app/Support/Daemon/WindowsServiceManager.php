@@ -18,9 +18,9 @@ class WindowsServiceManager implements ServiceManager
         return $this->wrapperDir().'/'.$slug.'.cmd';
     }
 
-    public function install(string $slug, array $rencana, bool $tulis = true): array
+    public function install(string $slug, array $plan, bool $write = true): array
     {
-        ['program' => $program, 'cwd' => $cwd, 'env' => $env] = $rencana;
+        ['program' => $program, 'cwd' => $cwd, 'env' => $env] = $plan;
 
         $script = $this->wrapperScript($cwd, $env, $program);
 
@@ -28,7 +28,7 @@ class WindowsServiceManager implements ServiceManager
         $existing = is_file($path) ? file_get_contents($path) : null;
         $changed = $existing !== $script;
 
-        if (! $tulis) {
+        if (! $write) {
             return ['path' => $path, 'changed' => $changed];
         }
 

@@ -29,7 +29,7 @@ class TrialServiceTest extends TestCase
         return $this->app->make(TrialService::class);
     }
 
-    public function test_start_membuat_trial_hidup_30_hari(): void
+    public function test_start_creates_a_live_30_day_trial(): void
     {
         $evaluation = $this->trials()->startIfEligible(self::PRODUCT);
 
@@ -38,7 +38,7 @@ class TrialServiceTest extends TestCase
         $this->assertDatabaseCount('license_trials', 1);
     }
 
-    public function test_start_tak_menawarkan_apa_apa_untuk_produk_tanpa_jatah(): void
+    public function test_start_offers_nothing_for_product_without_allowance(): void
     {
         $evaluation = $this->trials()->startIfEligible('produk-tanpa-jatah');
 
@@ -46,14 +46,12 @@ class TrialServiceTest extends TestCase
         $this->assertDatabaseCount('license_trials', 0);
     }
 
-    public function test_start_kedua_tak_memperpanjang_trial(): void
+    public function test_second_start_does_not_extend_trial(): void
     {
         $service = $this->trials();
         $service->startIfEligible(self::PRODUCT);
 
-        // Trial sudah lewat: memanggil start lagi TIDAK boleh memberi jatah baru,
-        // kalau tidak masa coba bisa diperbarui tanpa batas cuma dengan menutup
-        // dan membuka window berkali-kali.
+        // Trial already over: calling start again must NOT grant a new allowance, or closing/reopening a window would renew it forever.
         TrialRecord::query()->update(['expires_at' => time() - 10]);
         $record = TrialRecord::find(self::PRODUCT);
         $record->mac = $this->macOf($record);
@@ -62,7 +60,7 @@ class TrialServiceTest extends TestCase
         $this->assertSame(TrialState::Expired, $service->startIfEligible(self::PRODUCT)->state);
     }
 
-    public function test_trial_habis_jadi_expired(): void
+    public function test_finished_trial_becomes_expired(): void
     {
         $service = $this->trials();
         $service->startIfEligible(self::PRODUCT);
@@ -76,18 +74,13 @@ class TrialServiceTest extends TestCase
         $this->assertSame(TrialState::Expired, $service->evaluate(self::PRODUCT)->state);
     }
 
-    /**
-     * Serangannya: putar jam ke belakang supaya masa coba tak pernah habis.
-     * Perhitungan memakai jam TERTINGGI yang pernah dilihat, jadi memundurkan
-     * jam tak menambah sisa masa sedetik pun — dan tak perlu menolak apa pun.
-     */
-    public function test_memutar_jam_mundur_tak_memperpanjang_masa_coba(): void
+    // Attack: wind the clock back so the trial never ends. Calculation uses the HIGHEST clock ever seen, so rewinding adds no time.
+    public function test_rewinding_clock_does_not_extend_trial(): void
     {
         $service = $this->trials();
         $service->startIfEligible(self::PRODUCT);
 
-        // High-water mark sudah melewati akhir masa coba (trial sebenarnya sudah
-        // habis), lalu jam mesin dimundurkan jauh ke belakang.
+        // High-water mark already past trial end (trial really over), then the machine clock is rewound far back.
         $record = TrialRecord::find(self::PRODUCT);
         $record->last_seen_wall_clock = $record->expires_at + 3600;
         $record->mac = $this->macOf($record);
@@ -100,12 +93,8 @@ class TrialServiceTest extends TestCase
         $this->assertTrue($evaluation->clockSuspicious);
     }
 
-    /**
-     * Lompatan jam ke DEPAN (NTP kacau, VM di-resume, user menyetel tanggal)
-     * lalu dikoreksi tak boleh mengunci masa coba selamanya — dulu itu berarti
-     * satu-satunya pemulihan adalah membuka sqlite.
-     */
-    public function test_jam_sempat_melompat_maju_lalu_dikoreksi_masih_bisa_dipakai(): void
+    // A forward clock jump (bad NTP, resumed VM, user-set date) later corrected must not lock the trial forever.
+    public function test_clock_jumped_forward_then_corrected_is_still_usable(): void
     {
         $service = $this->trials();
         $service->startIfEligible(self::PRODUCT);
@@ -119,10 +108,10 @@ class TrialServiceTest extends TestCase
 
         $this->assertSame(TrialState::Active, $evaluation->state);
         $this->assertTrue($evaluation->allowsAccess());
-        $this->assertTrue($evaluation->clockSuspicious, 'Jamnya tetap harus dilaporkan mencurigakan.');
+        $this->assertTrue($evaluation->clockSuspicious, 'The clock must still be reported as suspicious.');
     }
 
-    public function test_geser_jam_dalam_toleransi_masih_aktif(): void
+    public function test_clock_shift_within_tolerance_stays_active(): void
     {
         $service = $this->trials();
         $service->startIfEligible(self::PRODUCT);
@@ -135,13 +124,12 @@ class TrialServiceTest extends TestCase
         $this->assertSame(TrialState::Active, $service->evaluate(self::PRODUCT)->state);
     }
 
-    public function test_baris_diutak_atik_tanpa_mac_baru_jadi_tampered(): void
+    public function test_row_tampered_without_new_mac_becomes_tampered(): void
     {
         $service = $this->trials();
         $service->startIfEligible(self::PRODUCT);
 
-        // Memperpanjang expires_at langsung di DB (atau menyalin baris dari mesin
-        // lain) tak boleh lolos — MAC-nya mengikat seluruh field penentu.
+        // Extending expires_at directly in the DB (or copying a row from another machine) must not pass; the MAC binds all deciding fields.
         TrialRecord::query()->update(['expires_at' => time() + (999 * 86400)]);
 
         $evaluation = $service->evaluate(self::PRODUCT);
@@ -150,7 +138,7 @@ class TrialServiceTest extends TestCase
         $this->assertFalse($evaluation->allowsAccess());
     }
 
-    public function test_high_water_mark_tak_bisa_dimundurkan_tanpa_merusak_mac(): void
+    public function test_high_water_mark_cannot_be_rewound_without_breaking_mac(): void
     {
         $service = $this->trials();
         $service->startIfEligible(self::PRODUCT);
@@ -160,7 +148,7 @@ class TrialServiceTest extends TestCase
         $this->assertSame(TrialState::Tampered, $service->evaluate(self::PRODUCT)->state);
     }
 
-    public function test_entitlement_aktif_tak_memulai_trial(): void
+    public function test_active_entitlement_does_not_start_trial(): void
     {
         EntitlementCacheRecord::query()->create([
             'license_id' => 'lic-aktif',
@@ -179,7 +167,7 @@ class TrialServiceTest extends TestCase
         $this->assertDatabaseCount('license_trials', 0);
     }
 
-    public function test_require_memulai_trial_dan_membuka_pintu(): void
+    public function test_require_starts_trial_and_opens_the_door(): void
     {
         $decision = $this->app->make(LicenseService::class)->require(self::PRODUCT);
 
@@ -188,7 +176,7 @@ class TrialServiceTest extends TestCase
         $this->assertSame(30, $decision->trial['days_left']);
     }
 
-    public function test_status_tak_pernah_memulai_trial(): void
+    public function test_status_never_starts_a_trial(): void
     {
         $decision = $this->app->make(LicenseService::class)->status(self::PRODUCT);
 
@@ -197,7 +185,7 @@ class TrialServiceTest extends TestCase
         $this->assertDatabaseCount('license_trials', 0);
     }
 
-    public function test_allow_trial_false_menutup_pintu_walau_trial_hidup(): void
+    public function test_allow_trial_false_closes_door_even_with_live_trial(): void
     {
         $service = $this->app->make(LicenseService::class);
         $service->require(self::PRODUCT);
@@ -208,19 +196,13 @@ class TrialServiceTest extends TestCase
         $this->assertSame('trial', $decision->trial['state']);
     }
 
-    /**
-     * Klik ganda pada LicenseGate: dua permintaan sama-sama melihat "belum ada
-     * trial" lalu sama-sama menyisipkan baris ber-primary-key sama. Yang kalah
-     * tak boleh melempar 500.
-     */
-    public function test_start_bersamaan_tak_melempar_saat_baris_didahului_pesaing(): void
+    // Double click on LicenseGate: both requests see "no trial yet" and insert the same primary key; the loser must not 500.
+    public function test_concurrent_start_does_not_throw_when_row_beaten_by_rival(): void
     {
         $service = $this->trials();
         $disisipkan = false;
 
-        // Sisipkan baris pesaing PERSIS sesudah SELECT pencarian lewat, sebelum
-        // INSERT-nya sendiri jalan. Tanpa menyusup di celah itu, testnya cuma
-        // memakai cabang "sudah ada" dan cabang catch-nya tak pernah tersentuh.
+        // Insert the rival row right after the lookup SELECT and before our own INSERT, else the catch branch is never reached.
         DB::listen(function ($query) use (&$disisipkan) {
             if ($disisipkan || ! str_starts_with(strtolower($query->sql), 'select')) {
                 return;
@@ -234,19 +216,19 @@ class TrialServiceTest extends TestCase
 
         $evaluation = $service->startIfEligible(self::PRODUCT);
 
-        $this->assertTrue($disisipkan, 'Pesaing tak pernah tersisip — testnya tak menguji apa pun.');
+        $this->assertTrue($disisipkan, 'The rival was never inserted; the test exercises nothing.');
         $this->assertSame(TrialState::Active, $evaluation->state);
         $this->assertDatabaseCount('license_trials', 1);
     }
 
-    public function test_jatah_dibatasi_30_hari(): void
+    public function test_allowance_is_capped_at_30_days(): void
     {
         config(['licensing.trial_days' => ['default' => 0, self::PRODUCT => 9999]]);
 
         $this->assertSame(TrialService::MAX_TRIAL_DAYS, $this->trials()->trialDaysFor(self::PRODUCT));
     }
 
-    /** MAC ulang sesudah test memodifikasi baris — meniru penulisan sah TrialService. */
+    /** Re-MAC after a test modifies a row, mimicking a legitimate TrialService write. */
     private function macOf(TrialRecord $record): string
     {
         $method = new \ReflectionMethod(TrialService::class, 'macFor');

@@ -6,19 +6,8 @@ use Tests\TestCase;
 
 class RootPolicyEnvDefaultsTest extends TestCase
 {
-    /**
-     * Env yang HADIR tapi KOSONG tak boleh menyabotase root policy.
-     *
-     * `docker-compose.yml` meneruskan `${VAR:-}`, yang menyetel variabel jadi string
-     * kosong — bukan menghilangkannya. Di situ argumen default `env()` terlewat, dan
-     * `(int) ''` = 0: threshold 0 ditolak RootPolicy, sementara `valid_until` 0
-     * berarti policy sudah kedaluwarsa sejak epoch Unix. Keduanya gagal dengan cara
-     * yang tak menyebut env kosong sebagai penyebabnya.
-     *
-     * Dijalankan terhadap berkas config NYATA, bukan config yang di-override —
-     * override justru membuat uji ini buta terhadap kekosongan yang dijaganya.
-     */
-    public function test_env_kosong_jatuh_ke_default_bukan_ke_nol(): void
+    // `${VAR:-}` in docker-compose sets an empty string; run against the REAL config file, since overrides would hide the emptiness.
+    public function test_empty_env_falls_back_to_default_not_zero(): void
     {
         $asli = [
             'LICENSING_ROOT_EPOCH' => getenv('LICENSING_ROOT_EPOCH'),
@@ -37,7 +26,7 @@ class RootPolicyEnvDefaultsTest extends TestCase
 
             $this->assertSame(1, $policy['epoch']);
             $this->assertSame(2, $policy['threshold']);
-            $this->assertNull($policy['valid_until'], 'valid_until 0 berarti policy sudah kedaluwarsa');
+            $this->assertNull($policy['valid_until'], 'valid_until 0 means the policy is already expired');
             $this->assertSame([], $policy['root_keys']);
         } finally {
             foreach ($asli as $kunci => $nilai) {
@@ -46,7 +35,7 @@ class RootPolicyEnvDefaultsTest extends TestCase
         }
     }
 
-    public function test_root_keys_dari_env_json_terbaca(): void
+    public function test_root_keys_from_env_json_are_read(): void
     {
         $asli = getenv('LICENSING_ROOT_KEYS');
         $pubkey = str_repeat('ab', 32);
@@ -62,8 +51,8 @@ class RootPolicyEnvDefaultsTest extends TestCase
         }
     }
 
-    /** JSON rusak wajib jadi `[]` — arah fail-closed, bukan meledak saat boot. */
-    public function test_root_keys_json_rusak_jadi_kosong(): void
+    /** Broken JSON must become `[]` (fail-closed), not blow up at boot. */
+    public function test_root_keys_broken_json_becomes_empty(): void
     {
         $asli = getenv('LICENSING_ROOT_KEYS');
 

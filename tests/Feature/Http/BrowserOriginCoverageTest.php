@@ -48,7 +48,7 @@ class BrowserOriginCoverageTest extends TestCase
         return ['checked' => $checked, 'missing' => $missing, 'tokenRoutes' => $tokenRoutes];
     }
 
-    // Kontrak rute non-browser (10-plugins.md): gerbangnya middleware token milik pemanggil, dikenali dari nama kelas berakhiran `Token` di luar framework.
+    // Non-browser routes are gated by the caller's token middleware, recognised by a non-framework class name ending in `Token`.
     private function guardedByToken(RouteDefinition $route): bool
     {
         $aliases = app(HttpKernel::class)->getMiddlewareAliases() + app('router')->getMiddleware();
@@ -70,16 +70,16 @@ class BrowserOriginCoverageTest extends TestCase
         return false;
     }
 
-    public function test_setiap_rute_api_terdaftar_memasang_penjaga_asal_kecuali_rute_token(): void
+    public function test_every_registered_api_route_has_origin_guard_except_token_routes(): void
     {
         $audit = $this->auditApiRoutes();
 
         $this->assertGreaterThan(0, $audit['checked']);
-        $this->assertSame([], $audit['missing'], 'Rute api/* tanpa `browser.origin` (ADR-125): pasang di grup prefix-nya, '
-            .'atau bila dipanggil daemon/agent, lindungi dengan middleware token (kelas berakhiran `Token`).');
+        $this->assertSame([], $audit['missing'], 'api/* routes without `browser.origin`: add it to the prefix group, '
+            .'or, if called by a daemon/agent, protect with token middleware (class ending in `Token`).');
     }
 
-    public function test_pengecualian_hanya_untuk_middleware_token_di_luar_framework(): void
+    public function test_exemption_only_for_non_framework_token_middleware(): void
     {
         Route::middleware(ProbeAgentToken::class)->get('api/__probe/token', fn () => 'ok');
         Route::middleware('mcp.token')->get('api/__probe/alias-token', fn () => 'ok');
@@ -98,7 +98,7 @@ class BrowserOriginCoverageTest extends TestCase
         $this->assertNotContains('GET|HEAD api/__probe/guarded', $audit['tokenRoutes']);
     }
 
-    public function test_form_lintas_situs_ke_rute_inti_ditolak_sebelum_handler(): void
+    public function test_cross_site_form_to_core_route_is_rejected_before_handler(): void
     {
         $this->call('POST', 'http://'.self::HOST.'/api/onboarding/complete', ['displayName' => 'Penyerang'], [], [], [
             'HTTP_ORIGIN' => 'http://evil.example',
@@ -108,14 +108,14 @@ class BrowserOriginCoverageTest extends TestCase
         $this->assertNull(Setting::where('key', 'onboarding_completed')->value('value'));
     }
 
-    public function test_baca_lintas_situs_ke_rute_inti_ditolak(): void
+    public function test_cross_site_read_of_core_route_is_rejected(): void
     {
         $this->call('GET', 'http://'.self::HOST.'/api/p2p/contacts', [], [], [], [
             'HTTP_ORIGIN' => 'http://evil.example',
         ])->assertForbidden();
     }
 
-    public function test_fetch_same_origin_lewat_http_non_localhost_tetap_lolos(): void
+    public function test_same_origin_fetch_over_non_localhost_http_passes(): void
     {
         $this->call('PUT', 'http://'.self::HOST.'/api/dock-order', [], [], [], [
             'HTTP_ORIGIN' => 'http://'.self::HOST,
@@ -123,7 +123,7 @@ class BrowserOriginCoverageTest extends TestCase
         ], json_encode(['order' => []]))->assertSuccessful();
     }
 
-    public function test_cors_tak_membuka_origin_mana_pun_untuk_api(): void
+    public function test_cors_opens_no_origin_for_api(): void
     {
         $preflight = $this->call('OPTIONS', 'http://'.self::HOST.'/api/dock-order', [], [], [], [
             'HTTP_ORIGIN' => 'http://evil.example',

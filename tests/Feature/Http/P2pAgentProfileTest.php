@@ -15,7 +15,7 @@ beforeEach(function () {
     Http::preventStrayRequests();
 });
 
-it('mengambil profil agen lokal dengan nilai default', function () {
+it('fetches the local agent profile with default values', function () {
     Setting::where('key', 'p2p_agent_profile')->delete();
 
     $this->getJson('/api/p2p/agent-profile')
@@ -27,7 +27,7 @@ it('mengambil profil agen lokal dengan nilai default', function () {
         ]);
 });
 
-it('memperbarui profil agen lokal dan menyimpannya ke setting', function () {
+it('updates the local agent profile and stores it in settings', function () {
     $payload = [
         'name' => 'Antigravity Architect',
         'role' => 'architect',
@@ -44,7 +44,7 @@ it('memperbarui profil agen lokal dan menyimpannya ke setting', function () {
         ->assertJson($payload);
 });
 
-it('mengambil daftar peer agents dari kontak daemon', function () {
+it('fetches the peer agents list from daemon contacts', function () {
     Http::fake([
         'p2pd.test/identity' => Http::response(['endpoint_id' => P2P_TEST_SELF]),
         'p2pd.test/crdt/contacts*' => Http::response([

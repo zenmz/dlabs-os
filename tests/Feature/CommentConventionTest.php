@@ -5,24 +5,16 @@ namespace Tests\Feature;
 use Symfony\Component\Finder\Finder;
 use Tests\TestCase;
 
-/**
- * Penegak "Konvensi komentar kode" (lihat CLAUDE.md): komentar naratif-histori
- * (tanggal sesi debugging + kata kerja "ditemukan/terbukti/ketahuan/dulu/dst" di
- * baris yang sama) dilarang. Heuristiknya sengaja sempit — cuma menangkap co-occurrence
- * tanggal ISO + kata kerja naratif dalam satu baris — supaya rendah false-positive
- * (kata "dulu"/"sebelumnya" sendirian sering berarti "duluan", bukan histori).
- *
- * plugins/DMigrasi/daemon/dmigrasi/ dikecualikan: paket itu punya konvensi sendiri
- * (plugins/DMigrasi/daemon/dmigrasi/CLAUDE.md) yang sengaja menulis mekanisme bug pakai gaya ini.
- */
+/** Bans dated narrative-history comments; DMigrasi's daemon has its own convention. */
 class CommentConventionTest extends TestCase
 {
-    public function test_tidak_ada_komentar_naratif_bertanggal_di_luar_dmigrasi(): void
+    public function test_no_dated_narrative_comments_outside_dmigrasi(): void
     {
         $triggerWords = implode('|', [
             'ditemukan', 'terbukti', 'ketahuan', 'terverifikasi', 'verified',
             'koreksi', 'bugfix', 'fixed:', 'dulu', 'sebelumnya', 'diperbaiki',
             'dipisah', 'dipecah', 'sejak', 'menggantikan', 'digantikan',
+            'found that', 'turned out', 'previously', 'used to', 'was fixed', 'replaced',
         ]);
 
         $pattern = '/(?:(20\d{2}-\d{2}-\d{2})[^\n]{0,60}\b(?:'.$triggerWords.')\b'

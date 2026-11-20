@@ -53,7 +53,8 @@ class P2pConnectPairingTool extends Tool
             try {
                 $caStatus = $this->p2p->caStatus();
                 $caPubkey = $caStatus['ca_pubkey'] ?? null;
-            } catch (Throwable) {}
+            } catch (Throwable) {
+            }
 
             $session = $this->pairingService->joinSession($pinOrToken, [
                 'endpoint_id' => $endpointId,

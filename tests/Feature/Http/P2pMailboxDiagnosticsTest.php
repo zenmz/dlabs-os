@@ -16,7 +16,7 @@ beforeEach(function () {
     Http::preventStrayRequests();
 });
 
-it('mengambil metrik diagnostik mailbox melalui GET /api/p2p/mailbox/diagnostics', function () {
+it('fetches mailbox diagnostic metrics via GET /api/p2p/mailbox/diagnostics', function () {
     Http::fake([
         'p2pd.test/mailbox/status' => Http::response([
             'count' => 3,
@@ -44,17 +44,17 @@ it('mengambil metrik diagnostik mailbox melalui GET /api/p2p/mailbox/diagnostics
         ->assertJsonPath('app_distribution.dchat', 1);
 });
 
-it('menjalankan kompaksi antrean mailbox via POST /api/p2p/mailbox/compact', function () {
+it('runs mailbox queue compaction via POST /api/p2p/mailbox/compact', function () {
     $baseDir = dirname(config('p2p.config_path'));
     $nowMs = (int) (microtime(true) * 1000);
 
-    // Berkas kadaluarsa
+    // Expired file
     File::put($baseDir.'/mailbox/expired.json', json_encode([
         'expires_at' => $nowMs - 10000,
         'wire' => ['app' => 'dagent'],
     ]));
 
-    // Berkas aktif
+    // Active file
     File::put($baseDir.'/mailbox/active.json', json_encode([
         'expires_at' => $nowMs + 100000,
         'wire' => ['app' => 'dagent'],
@@ -85,7 +85,7 @@ it('menjalankan kompaksi antrean mailbox via POST /api/p2p/mailbox/compact', fun
     expect(File::exists($baseDir.'/mailbox/active.json'))->toBeTrue();
 });
 
-it('menjalankan perintah artisan p2p:mailbox-compact', function () {
+it('runs the p2p:mailbox-compact artisan command', function () {
     $this->artisan('p2p:mailbox-compact', ['--dry-run' => true])
         ->assertSuccessful();
 
@@ -93,7 +93,7 @@ it('menjalankan perintah artisan p2p:mailbox-compact', function () {
         ->assertSuccessful();
 });
 
-it('dapat diakses melalui MCP Tool p2p.mailbox_diagnostics', function () {
+it('is reachable through the p2p.mailbox_diagnostics MCP tool', function () {
     Http::fake([
         'p2pd.test/mailbox/status' => Http::response([
             'count' => 1,

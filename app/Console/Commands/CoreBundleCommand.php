@@ -36,18 +36,18 @@ class CoreBundleCommand extends Command
     {
         try {
             $daftar = $this->option('target') ?: [(string) BuildTarget::host()];
-            $sasaran = array_map(BuildTarget::dari(...), $daftar);
+            $sasaran = array_map(BuildTarget::fromSpec(...), $daftar);
         } catch (\InvalidArgumentException $e) {
             $this->error($e->getMessage());
 
             return self::FAILURE;
         }
 
-        $versi = $this->option('versi') ?: $this->versiDariGit();
+        $versi = $this->option('versi') ?: $this->versionFromGit();
 
         // Sequential: all targets share one download cache and one cargo registry.
         foreach ($sasaran as $s) {
-            if (($kode = $this->rakit($s, $versi)) !== self::SUCCESS) {
+            if (($kode = $this->assemble($s, $versi)) !== self::SUCCESS) {
                 return $kode;
             }
         }
@@ -55,14 +55,14 @@ class CoreBundleCommand extends Command
         return self::SUCCESS;
     }
 
-    private function rakit(BuildTarget $sasaran, string $versi): int
+    private function assemble(BuildTarget $sasaran, string $versi): int
     {
-        $nama = CoreBundle::namaArtefak($versi, $sasaran);
+        $nama = CoreBundle::artifactName($versi, $sasaran);
 
         $staging = rtrim($this->option('staging') ?: sys_get_temp_dir().'/dlabsos-bundle', '/');
         $staging .= '/'.$nama;
 
-        if ($this->tersentuhPohonKerja($staging)) {
+        if ($this->touchesWorkingTree($staging)) {
             $this->error('Staging directory is inside the working tree: '.$staging);
             $this->line('  Assembly must not write inside base_path() — choose a --staging outside '.base_path().'.');
 
@@ -73,7 +73,7 @@ class CoreBundleCommand extends Command
         $port = (int) $this->option('port');
 
         $this->newLine();
-        $this->info("Assembling {$nama}".($sasaran->sama(BuildTarget::host()) ? '' : ' — cross-arch from '.BuildTarget::host()));
+        $this->info("Assembling {$nama}".($sasaran->equals(BuildTarget::host()) ? '' : ' — cross-arch from '.BuildTarget::host()));
 
         if (is_dir($staging)) {
             if (! $this->option('no-interaction') && ! confirm("Staging {$staging} already exists — delete it?", default: true)) {
@@ -87,39 +87,39 @@ class CoreBundleCommand extends Command
 
         try {
             $this->line('<info>1/7</info> copy core tree');
-            $berkas = $bundle->salinPohon();
+            $berkas = $bundle->copyTree();
             $this->line("  {$berkas} files");
 
             $this->line('<info>2/7</info> PHP dependencies');
-            $bundle->pasangDependency($this->penafsirPhp(), $this->composer());
+            $bundle->installDependencies($this->phpInterpreter(), $this->composer());
 
             $this->line('<info>3/7</info> frontend assets');
-            $bundle->bangunAset($this->npmCli(), $this->nodeBin());
+            $bundle->buildAssets($this->npmCli(), $this->nodeBin());
 
             $this->line('<info>4/7</info> daemons');
             if ($this->option('tanpa-daemon')) {
                 $this->warn('  skipped (--tanpa-daemon) — this artifact will NOT be installable');
             } else {
-                $bundle->bangunDaemon($this->penafsirPhp(), $this->cacheDaemon($bundle));
-                $bundle->bangunRunner();
-                $bundle->pangkasSisaBuild();
+                $bundle->buildDaemons($this->phpInterpreter(), $this->cacheDaemon($bundle));
+                $bundle->buildRunner();
+                $bundle->pruneBuildLeftovers();
             }
 
             $this->line('<info>5/7</info> engine + runtime');
-            $bundle->tanamWheelPython($this->option('tanpa-wheel-python') ? null : $this->pip());
-            $bundle->tanamRuntime(
-                (new TargetRuntime($sasaran, $this->cacheUnduhan(), fn (string $p) => $this->line($p)))
-                    ->siapkan($this->sumberRuntime()),
+            $bundle->embedPythonWheels($this->option('tanpa-wheel-python') ? null : $this->pip());
+            $bundle->embedRuntime(
+                (new TargetRuntime($sasaran, $this->downloadCache(), fn (string $p) => $this->line($p)))
+                    ->siapkan($this->runtimeSources()),
             );
 
             $this->line('<info>6/7</info> units, installer, manifest');
-            $bundle->tulisDropinSidecar($port);
-            $bundle->salinDropinRepo($this->penafsirPhp());
-            $bundle->tulisInstaller($port);
+            $bundle->writeDropinSidecar($port);
+            $bundle->copyDropinRepo($this->phpInterpreter());
+            $bundle->writeInstaller($port);
             // Before the manifest: its own sha256 is recorded there.
-            $bundle->tulisPemeriksaKeutuhan();
-            $manifest = $bundle->tulisManifest($versi);
-            $bundle->tulisReadme($manifest, $port);
+            $bundle->writeIntegrityChecker();
+            $manifest = $bundle->writeManifest($versi);
+            $bundle->writeReadme($manifest, $port);
 
             $this->line('<info>7/7</info> archive');
             if ($this->option('tanpa-arsip')) {
@@ -128,7 +128,7 @@ class CoreBundleCommand extends Command
                 return self::SUCCESS;
             }
 
-            $artefak = $bundle->arsipkan($out, $nama);
+            $artefak = $bundle->archive($out, $nama);
         } catch (RuntimeException $e) {
             $this->error($e->getMessage());
             $this->line('  Staging kept for inspection: '.$staging);
@@ -141,9 +141,9 @@ class CoreBundleCommand extends Command
         }
 
         $this->newLine();
-        $this->info('Artifact: '.$artefak.' ('.$this->ukuran($artefak).')');
+        $this->info('Artifact: '.$artefak.' ('.$this->formatSize($artefak).')');
 
-        foreach ($bundle->catatan() as $catatan) {
+        foreach ($bundle->notes() as $catatan) {
             $this->warn('  note: '.$catatan);
         }
 
@@ -151,7 +151,7 @@ class CoreBundleCommand extends Command
     }
 
     /** Compares normalized paths so `--staging=/tmp/../repo/x` cannot slip through. */
-    private function tersentuhPohonKerja(string $staging): bool
+    private function touchesWorkingTree(string $staging): bool
     {
         $akar = realpath(base_path());
         $calon = $staging;
@@ -166,7 +166,7 @@ class CoreBundleCommand extends Command
         return $akar !== false && $nyata !== false && ($nyata === $akar || str_starts_with($nyata.'/', $akar.'/'));
     }
 
-    private function versiDariGit(): string
+    private function versionFromGit(): string
     {
         $tag = Process::path(base_path())->run(['git', 'describe', '--tags', '--abbrev=0']);
         if ($tag->successful() && trim($tag->output()) !== '') {
@@ -179,7 +179,7 @@ class CoreBundleCommand extends Command
     }
 
     /** Missing sources are reported by CoreBundle as README notes, not failures. */
-    private function sumberRuntime(): array
+    private function runtimeSources(): array
     {
         $node = $this->nodeBin();
         $npmLib = $node ? dirname(dirname($node)).'/lib/node_modules/npm' : null;
@@ -197,17 +197,17 @@ class CoreBundleCommand extends Command
      *
      * @return list<string>
      */
-    private function penafsirPhp(): array
+    private function phpInterpreter(): array
     {
         if (PHP_BINARY !== '' && is_executable(PHP_BINARY)) {
             return [PHP_BINARY];
         }
 
-        if ($php = $this->cari('php')) {
+        if ($php = $this->findBinary('php')) {
             return [$php];
         }
 
-        if ($fp = ($this->cari('frankenphp') ?: (is_file(base_path('frankenphp')) ? base_path('frankenphp') : null))) {
+        if ($fp = ($this->findBinary('frankenphp') ?: (is_file(base_path('frankenphp')) ? base_path('frankenphp') : null))) {
             return [$fp, 'php-cli'];
         }
 
@@ -217,7 +217,7 @@ class CoreBundleCommand extends Command
     /** Candidates are executed, not just stat'ed: a mounted host binary may be the wrong platform or truncated. */
     private function frankenphp(): ?string
     {
-        foreach ([$this->cari('frankenphp'), base_path('frankenphp')] as $calon) {
+        foreach ([$this->findBinary('frankenphp'), base_path('frankenphp')] as $calon) {
             if ($calon && is_file($calon) && Process::run([$calon, 'version'])->successful()) {
                 return $calon;
             }
@@ -227,7 +227,7 @@ class CoreBundleCommand extends Command
     }
 
     /** Outside the working tree by default, like staging; CI mounts it as a volume. */
-    private function cacheUnduhan(): string
+    private function downloadCache(): string
     {
         return rtrim($this->option('cache') ?: sys_get_temp_dir().'/dlabsos-bundle-cache', '/');
     }
@@ -245,9 +245,9 @@ class CoreBundleCommand extends Command
             return null;
         }
 
-        $akar = rtrim($this->option('cache-daemon') ?: $this->cacheUnduhan().'/target', '/');
+        $akar = rtrim($this->option('cache-daemon') ?: $this->downloadCache().'/target', '/');
 
-        return $akar.'/'.$bundle->kunciCacheDaemon(trim($rustc->output()));
+        return $akar.'/'.$bundle->daemonCacheKey(trim($rustc->output()));
     }
 
     /**
@@ -258,7 +258,7 @@ class CoreBundleCommand extends Command
     private function pip(): ?array
     {
         foreach (['python3', 'python'] as $bin) {
-            if (($path = $this->cari($bin)) && Process::run([$path, '-m', 'pip', '--version'])->successful()) {
+            if (($path = $this->findBinary($bin)) && Process::run([$path, '-m', 'pip', '--version'])->successful()) {
                 return [$path, '-m', 'pip'];
             }
         }
@@ -268,12 +268,12 @@ class CoreBundleCommand extends Command
 
     private function composer(): ?string
     {
-        return $this->cari('composer');
+        return $this->findBinary('composer');
     }
 
     private function nodeBin(): ?string
     {
-        return $this->cari('node');
+        return $this->findBinary('node');
     }
 
     /** npm-cli.js rather than the shell wrapper: it is run as a `node` argument. */
@@ -289,12 +289,12 @@ class CoreBundleCommand extends Command
         return $cli;
     }
 
-    private function cari(string $bin): ?string
+    private function findBinary(string $bin): ?string
     {
-        return BinaryFinder::diPath($bin);
+        return BinaryFinder::onPath($bin);
     }
 
-    private function ukuran(string $path): string
+    private function formatSize(string $path): string
     {
         // filesize() may return the stale pre-archive size from the stat cache.
         clearstatcache(true, $path);

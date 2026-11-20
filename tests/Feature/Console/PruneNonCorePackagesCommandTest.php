@@ -5,11 +5,7 @@ namespace Tests\Feature\Console;
 use Illuminate\Support\Facades\File;
 use Tests\TestCase;
 
-/**
- * Penanda tunggal paket bawaan adalah `"protected": true` (ADR-119/338). Yang
- * dijaga di sini: pemangkasan image core tetap turunan penanda itu, bukan daftar
- * nama yang bisa basi diam-diam seperti daftar daemon di Dockerfile dulu.
- */
+/** The image pruning must stay derived from the `"protected": true` marker, not a name list that can go stale. */
 class PruneNonCorePackagesCommandTest extends TestCase
 {
     private string $akar;
@@ -18,8 +14,7 @@ class PruneNonCorePackagesCommandTest extends TestCase
     {
         parent::setUp();
 
-        // setBasePath sekalian memindahkan storagePath ke bawah akar sementara —
-        // itu yang membuat asersi storage/daemons di sini tak menyentuh storage mesin.
+        // setBasePath also moves storagePath under the temp root, so storage/daemons assertions never touch the real machine.
         $this->akar = sys_get_temp_dir().'/prune-noncore-'.bin2hex(random_bytes(6));
         $this->app->setBasePath($this->akar);
 
@@ -49,7 +44,7 @@ class PruneNonCorePackagesCommandTest extends TestCase
         return is_dir("{$this->akar}/{$jenis}/{$nama}");
     }
 
-    public function test_paket_protected_bertahan_dan_sisanya_dibuang(): void
+    public function test_protected_package_survives_and_the_rest_is_removed(): void
     {
         $this->paket('plugins', 'DMarket', '{"slug":"dmarket","protected":true}');
         $this->paket('plugins', 'DMigrasi', '{"slug":"dmigrasi"}');
@@ -67,7 +62,7 @@ class PruneNonCorePackagesCommandTest extends TestCase
         $this->assertFalse($this->ada('widgets', 'Cuaca'));
     }
 
-    public function test_manifest_hilang_atau_rusak_ikut_dibuang_dan_dilaporkan(): void
+    public function test_missing_or_broken_manifest_is_removed_and_reported(): void
     {
         $this->paket('plugins', 'TanpaManifest', null);
         $this->paket('plugins', 'ManifestRusak', '{ bukan json');
@@ -81,7 +76,7 @@ class PruneNonCorePackagesCommandTest extends TestCase
         $this->assertFalse($this->ada('plugins', 'ManifestRusak'));
     }
 
-    public function test_dry_run_melaporkan_tanpa_menyentuh_disk(): void
+    public function test_dry_run_reports_without_touching_disk(): void
     {
         $this->paket('plugins', 'DMigrasi', '{"slug":"dmigrasi"}');
 
@@ -92,7 +87,7 @@ class PruneNonCorePackagesCommandTest extends TestCase
         $this->assertTrue($this->ada('plugins', 'DMigrasi'));
     }
 
-    public function test_pohon_yang_sudah_core_tidak_melaporkan_apa_apa(): void
+    public function test_tree_already_core_reports_nothing(): void
     {
         $this->paket('plugins', 'DMarket', '{"slug":"dmarket","protected":true}');
 
@@ -103,7 +98,7 @@ class PruneNonCorePackagesCommandTest extends TestCase
         $this->assertTrue($this->ada('plugins', 'DMarket'));
     }
 
-    public function test_artefak_daemon_paket_non_core_ikut_dibuang(): void
+    public function test_non_core_package_daemon_artifacts_are_removed(): void
     {
         $this->paket('plugins', 'DCode', '{"slug":"dcode","daemon":{"program":"termd"},"daemons":[{"name":"dcode-agent"}]}');
         $this->paket('widgets', 'Metrics', '{"slug":"metrics","protected":true,"daemon":{"program":"metricsd"}}');
@@ -117,6 +112,6 @@ class PruneNonCorePackagesCommandTest extends TestCase
 
         $this->assertFalse(is_dir(storage_path('daemons/dcode')));
         $this->assertFalse(is_dir(storage_path('daemons/dcode-agent')));
-        $this->assertTrue(is_dir(storage_path('daemons/metrics')), 'Artefak daemon paket bawaan tak boleh ikut terbuang.');
+        $this->assertTrue(is_dir(storage_path('daemons/metrics')), 'Built-in package daemon artifacts must not be removed.');
     }
 }

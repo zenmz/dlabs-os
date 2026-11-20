@@ -20,7 +20,7 @@ class Runner
     }
 
     /** Whether a runner was ever installed here; distinct from running, since an installed-but-silent runner means we do not know who holds what. */
-    public static function terpasang(): bool
+    public static function installed(): bool
     {
         return (string) self::token() !== '';
     }
@@ -56,7 +56,7 @@ class Runner
      *
      * @throws RuntimeException when the runner is installed but does not answer
      */
-    public static function dikelola(): array
+    public static function managed(): array
     {
         try {
             $res = Http::withHeaders(['X-Drunner-Token' => (string) self::token()])

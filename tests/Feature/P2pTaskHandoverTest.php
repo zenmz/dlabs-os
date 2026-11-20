@@ -25,7 +25,7 @@ beforeEach(function () {
     Http::preventStrayRequests();
 });
 
-it('mendelegasikan tugas lokal ke peer via P2pTaskHandoverService', function () {
+it('delegates a local task to a peer via P2pTaskHandoverService', function () {
     Http::fake([
         'p2pd.test/identity' => Http::response(['endpoint_id' => HANDOVER_SELF]),
         'p2pd.test/crdt/contacts*' => Http::response([
@@ -61,7 +61,7 @@ it('mendelegasikan tugas lokal ke peer via P2pTaskHandoverService', function () 
     });
 });
 
-it('menerima tugas handover dari peer dan mencatat provenance', function () {
+it('receives a handover task from a peer and records provenance', function () {
     Http::fake([
         'p2pd.test/crdt/contacts*' => Http::response([
             'contacts' => [
@@ -105,19 +105,19 @@ it('menerima tugas handover dari peer dan mencatat provenance', function () {
     expect($createdTask->tags)->toContain('p2p', 'handover', 'frontend');
     expect($createdTask->metadata['p2p_provenance']['origin_agent_role'])->toBe('architect');
 
-    // Pastikan ACK dikirim balik ke pengirim
+    // make sure the ACK is sent back to the sender
     Http::assertSent(function (Request $request) {
         return str_contains($request->url(), '/mailbox/send')
             && $request['recipient'] === HANDOVER_PEER
             && $request['type'] === 'task_handover_ack';
     });
 
-    // Uji idempotensi: dispatch kedua kali tidak boleh membuat task baru
+    // idempotency: a second dispatch must not create a new task
     Event::dispatch($event);
     expect(WorkspaceTask::where('metadata->p2p_provenance->handover_id', $handoverId)->count())->toBe(1);
 });
 
-it('menolak handover dari kontak yang tidak dikenal', function () {
+it('rejects handover from an unknown contact', function () {
     Http::fake([
         'p2pd.test/crdt/contacts*' => Http::response([
             'contacts' => [],
@@ -140,7 +140,7 @@ it('menolak handover dari kontak yang tidak dikenal', function () {
     expect(WorkspaceTask::count())->toBe(0);
 });
 
-it('memperbarui status tugas lokal saat menerima task_handover_ack', function () {
+it('updates the local task status on task_handover_ack', function () {
     $handoverId = 'ack-test-uuid-456';
     $task = WorkspaceTask::create([
         'title' => 'Tugas yang didelegasikan',
@@ -172,7 +172,7 @@ it('memperbarui status tugas lokal saat menerima task_handover_ack', function ()
     expect($task->metadata['p2p_delegated']['received_task_id'])->toBe(99);
 });
 
-it('mendelegasikan tugas via endpoint REST API POST /api/tasks/{task}/delegate', function () {
+it('delegates a task via the REST endpoint POST /api/tasks/{task}/delegate', function () {
     Http::fake([
         'p2pd.test/identity' => Http::response(['endpoint_id' => HANDOVER_SELF]),
         'p2pd.test/crdt/contacts*' => Http::response([
@@ -197,7 +197,7 @@ it('mendelegasikan tugas via endpoint REST API POST /api/tasks/{task}/delegate',
     ]);
 });
 
-it('dapat dieksekusi melalui MCP Tool task.delegate_to_peer dan p2p.list_peer_agents', function () {
+it('is executable through MCP tools task.delegate_to_peer and p2p.list_peer_agents', function () {
     Http::fake([
         'p2pd.test/identity' => Http::response(['endpoint_id' => HANDOVER_SELF]),
         'p2pd.test/crdt/contacts*' => Http::response([

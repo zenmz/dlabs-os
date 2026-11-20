@@ -40,7 +40,7 @@ class BundleInspectionTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_bundle_inspector_memvalidasi_bundle_windows_valid(): void
+    public function test_bundle_inspector_validates_valid_windows_bundle(): void
     {
         $inspector = new BundleInspector;
         $report = $inspector->inspect($this->validZip);
@@ -52,7 +52,7 @@ class BundleInspectionTest extends TestCase
         $this->assertNotEmpty($report->passedChecks);
     }
 
-    public function test_bundle_inspector_memvalidasi_bundle_linux_targz_valid(): void
+    public function test_bundle_inspector_validates_valid_linux_targz_bundle(): void
     {
         $inspector = new BundleInspector;
         $report = $inspector->inspect($this->validTarGz);
@@ -62,13 +62,13 @@ class BundleInspectionTest extends TestCase
         $this->assertSame('amd64', $report->targetArch);
         $this->assertEmpty($report->failures);
 
-        // Pastikan magic bytes ELF dan skrip install.sh tercatat
+        // Ensure ELF magic bytes and the install.sh script are recorded
         $passes = collect($report->passedChecks);
         $this->assertTrue($passes->contains(fn ($p) => str_contains($p, 'Linux ELF')));
         $this->assertTrue($passes->contains(fn ($p) => str_contains($p, 'install.sh POSIX shell syntax valid')));
     }
 
-    public function test_bundle_inspector_mendeteksi_kegagalan_kritis(): void
+    public function test_bundle_inspector_detects_critical_failures(): void
     {
         $inspector = new BundleInspector;
         $report = $inspector->inspect($this->corruptZip);
@@ -76,34 +76,34 @@ class BundleInspectionTest extends TestCase
         $this->assertFalse($report->isPassed());
         $failureKeys = collect($report->failures)->pluck('check')->all();
 
-        // Harus mendeteksi magic bytes tidak valid pada binary engine
+        // Must detect invalid magic bytes on the engine binary
         $this->assertContains('magic_invalid', $failureKeys);
 
-        // Harus mendeteksi berkas terlarang target/ dan .venv/
+        // Must detect forbidden target/ and .venv/ files
         $this->assertContains('forbidden_target', $failureKeys);
         $this->assertContains('forbidden_venv', $failureKeys);
 
-        // Harus mendeteksi sintaks powershell rusak
+        // Must detect broken powershell syntax
         $this->assertContains('ps1_syntax_error', $failureKeys);
     }
 
-    public function test_artisan_core_bundle_inspect_command_sukses_dan_gagal(): void
+    public function test_artisan_core_bundle_inspect_command_succeeds_and_fails(): void
     {
-        // Uji command pada zip Windows valid
+        // Run the command on a valid Windows zip
         $this->artisan('core:bundle-inspect', ['artefak' => $this->validZip])
             ->expectsOutputToContain('STATUS: PASSED')
             ->assertSuccessful();
 
-        // Uji command pada tar.gz Linux valid
+        // Run the command on a valid Linux tar.gz
         $this->artisan('core:bundle-inspect', ['artefak' => $this->validTarGz])
             ->expectsOutputToContain('STATUS: PASSED')
             ->assertSuccessful();
 
-        // Uji command format JSON
+        // Run the command with JSON format
         $this->artisan('core:bundle-inspect', ['artefak' => $this->validZip, '--json' => true])
             ->assertSuccessful();
 
-        // Uji command pada berkas korup
+        // Run the command on a corrupt file
         $this->artisan('core:bundle-inspect', ['artefak' => $this->corruptZip])
             ->expectsOutputToContain('STATUS: FAILED')
             ->assertFailed();
@@ -222,13 +222,13 @@ BASH;
 
         $prefix = 'dlabs-core-corrupt-windows-amd64';
 
-        // rr.exe korup (bukan magic MZ 4d5a)
+        // corrupt rr.exe (not MZ magic 4d5a)
         $zip->addFromString("{$prefix}/rr.exe", 'BAD_MAGIC_HEADER');
 
-        // Skrip PowerShell tidak lengkap dan kurung kurawal ganjil
+        // Incomplete PowerShell script with odd curly braces
         $zip->addFromString("{$prefix}/install.ps1", '$ErrorActionPreference = "Stop" { missing close brace');
 
-        // Berkas terlarang
+        // Forbidden files
         $zip->addFromString("{$prefix}/target/release/drunnerd.exe", 'forbidden target artifact');
         $zip->addFromString("{$prefix}/.venv/bin/python", 'forbidden venv binary');
         $zip->addFromString("{$prefix}/tests/Unit/SecretTest.php", '<?php // forbidden repo test');

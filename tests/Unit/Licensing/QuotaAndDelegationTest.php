@@ -16,7 +16,7 @@ use App\Licensing\Verifier\QuotaVerifier;
 use PHPUnit\Framework\TestCase;
 use Tests\Unit\Licensing\Concerns\GeneratesTestKeys;
 
-/** Gate G3 (60-decision-register.md) — quota & delegation. */
+/** Gate G3: quota and delegation. */
 class QuotaAndDelegationTest extends TestCase
 {
     use GeneratesTestKeys;
@@ -45,7 +45,7 @@ class QuotaAndDelegationTest extends TestCase
         );
     }
 
-    public function test_issue_tepat_ke_kuota_diterima(): void
+    public function test_issue_exactly_to_quota_is_accepted(): void
     {
         $cert = $this->resellerCert(baseQuota: 2);
         $event = $this->issuerEvent(sequence: 2, action: IssuerEvent::ACTION_ISSUE, issueCounter: 2);
@@ -53,7 +53,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertTrue(QuotaVerifier::isIssueCounterTransitionValid(1, $event, effectiveQuota: 2));
     }
 
-    public function test_issue_melebihi_kuota_ditolak(): void
+    public function test_issue_exceeding_quota_is_rejected(): void
     {
         $cert = $this->resellerCert(baseQuota: 2);
         $event = $this->issuerEvent(sequence: 3, action: IssuerEvent::ACTION_ISSUE, issueCounter: 3);
@@ -61,7 +61,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertFalse(QuotaVerifier::isIssueCounterTransitionValid(2, $event, effectiveQuota: 2));
     }
 
-    public function test_topup_idempoten_duplicate_ref_tak_dihitung_dua_kali(): void
+    public function test_topup_is_idempotent_duplicate_ref_not_counted_twice(): void
     {
         $cert = $this->resellerCert(baseQuota: 2);
         $topup = new QuotaTopup('topup-1', 'cert-1', 3, 2000, QuotaTopup::REASON_PREPAID_CREDIT);
@@ -69,7 +69,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertSame(5, QuotaVerifier::effectiveQuota($cert, [$topup, $topup, $topup]));
     }
 
-    public function test_topup_berbeda_diakumulasi(): void
+    public function test_distinct_topups_accumulate(): void
     {
         $cert = $this->resellerCert(baseQuota: 2);
         $topupA = new QuotaTopup('topup-a', 'cert-1', 3, 2000, QuotaTopup::REASON_PREPAID_CREDIT);
@@ -78,28 +78,28 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertSame(10, QuotaVerifier::effectiveQuota($cert, [$topupA, $topupB]));
     }
 
-    public function test_renew_tidak_menambah_issue_counter(): void
+    public function test_renew_does_not_increase_issue_counter(): void
     {
         $event = $this->issuerEvent(sequence: 2, action: IssuerEvent::ACTION_RENEW, issueCounter: 1);
 
         $this->assertTrue(QuotaVerifier::isIssueCounterTransitionValid(1, $event, effectiveQuota: 99));
     }
 
-    public function test_migrate_tidak_menambah_issue_counter(): void
+    public function test_migrate_does_not_increase_issue_counter(): void
     {
         $event = $this->issuerEvent(sequence: 2, action: IssuerEvent::ACTION_MIGRATE, issueCounter: 1);
 
         $this->assertTrue(QuotaVerifier::isIssueCounterTransitionValid(1, $event, effectiveQuota: 99));
     }
 
-    public function test_renew_yang_secara_keliru_menambah_issue_counter_ditolak(): void
+    public function test_renew_that_wrongly_increases_issue_counter_is_rejected(): void
     {
         $event = $this->issuerEvent(sequence: 2, action: IssuerEvent::ACTION_RENEW, issueCounter: 2);
 
         $this->assertFalse(QuotaVerifier::isIssueCounterTransitionValid(1, $event, effectiveQuota: 99));
     }
 
-    public function test_product_di_luar_scope_cert_ditolak(): void
+    public function test_product_outside_cert_scope_is_rejected(): void
     {
         $cert = $this->resellerCert(productScope: ['plugin:*']);
 
@@ -108,7 +108,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertFalse($cert->allowsProduct('dlabsos-core'));
     }
 
-    public function test_kind_di_luar_allowed_kinds_ditolak(): void
+    public function test_kind_outside_allowed_kinds_is_rejected(): void
     {
         $cert = $this->resellerCert(allowedKinds: ['lifetime']);
 
@@ -116,7 +116,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertFalse($cert->allowsKind('subscription'));
     }
 
-    public function test_term_subscription_melebihi_max_subscription_days_ditolak(): void
+    public function test_subscription_term_exceeding_max_subscription_days_is_rejected(): void
     {
         $cert = $this->resellerCert(maxSubscriptionDays: 30);
 
@@ -128,7 +128,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertGreaterThan($cert->maxSubscriptionDays, $termInDays);
     }
 
-    public function test_revoke_mode_none_tak_mempengaruhi_issue_counter_manapun(): void
+    public function test_revoke_mode_none_affects_no_issue_counter(): void
     {
         $cascade = new CascadeRevoke('cert-1', CascadeRevoke::MODE_NONE, null, null, 5000, 'policy-change');
 
@@ -136,7 +136,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertFalse($cascade->appliesTo(999));
     }
 
-    public function test_revoke_mode_from_issue_counter_hanya_mempengaruhi_di_atas_ambang(): void
+    public function test_revoke_mode_from_issue_counter_only_affects_above_threshold(): void
     {
         $cascade = new CascadeRevoke('cert-1', CascadeRevoke::MODE_FROM_ISSUE_COUNTER, 10, null, 5000, 'fraud');
 
@@ -145,7 +145,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertTrue($cascade->appliesTo(11));
     }
 
-    public function test_revoke_mode_all_mempengaruhi_semua_issue_counter(): void
+    public function test_revoke_mode_all_affects_all_issue_counters(): void
     {
         $cascade = new CascadeRevoke('cert-1', CascadeRevoke::MODE_ALL, null, null, 5000, 'reseller-terminated');
 
@@ -153,7 +153,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertTrue($cascade->appliesTo(999));
     }
 
-    public function test_reseller_tak_bisa_revoke_any_lisensi_issuer_lain(): void
+    public function test_reseller_cannot_revoke_any_license_of_another_issuer(): void
     {
         $cert = $this->resellerCert();
 
@@ -161,7 +161,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertFalse(ChainVerifier::verifyIssuerAuthorizedForAction($cert, IssuerEvent::ACTION_REVOKE, 2000, revokingOwnIssuance: false));
     }
 
-    public function test_operational_cert_tanpa_capability_license_revoke_any_ditolak(): void
+    public function test_operational_cert_without_license_revoke_any_capability_is_rejected(): void
     {
         $cert = new OperationalSignerCert(
             networkId: 'dlabsos-production-v1', certId: 'op-1', holderPubkey: $this->keypair(11)['public_hex'],
@@ -174,7 +174,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertTrue(ChainVerifier::verifyIssuerAuthorizedForAction($cert, IssuerEvent::ACTION_ISSUE, 2000));
     }
 
-    public function test_operational_cert_tanpa_capability_reseller_issue_tak_bisa_menerbitkan_reseller_cert(): void
+    public function test_operational_cert_without_reseller_issue_capability_cannot_issue_reseller_cert(): void
     {
         $cert = new OperationalSignerCert(
             networkId: 'dlabsos-production-v1', certId: 'op-1', holderPubkey: $this->keypair(11)['public_hex'],
@@ -186,7 +186,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertFalse($cert->hasCapability(Capability::ResellerIssue));
     }
 
-    public function test_cascade_all_tanpa_root_authored_authority_event_ditolak_walau_cert_punya_capability(): void
+    public function test_cascade_all_without_root_authored_authority_event_is_rejected_even_if_cert_has_capability(): void
     {
         $rootPolicy = new RootPolicy(
             networkId: 'dlabsos-production-v1', epoch: 1,
@@ -203,7 +203,7 @@ class QuotaAndDelegationTest extends TestCase
 
         $cascade = new CascadeRevoke('cert-1', CascadeRevoke::MODE_ALL, null, null, 5000, 'fraud');
 
-        // Event ditandatangani signer_cert_id operational (BUKAN root threshold langsung).
+        // Event signed by the operational signer_cert_id (NOT directly by the root threshold).
         $authorityEvent = new AuthorityEvent(
             networkId: 'dlabsos-production-v1', eventId: 'ae-1', action: AuthorityEvent::ACTION_CASCADE_REVOKE,
             authorityId: 'op-1', authorityPubkey: $this->keypair(11)['public_hex'], authoritySequence: 1,
@@ -214,7 +214,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertFalse(ChainVerifier::verifyCascadeAuthorization($cascade, $authorityEvent, $rootPolicy, $operationalCert, 2000));
     }
 
-    public function test_cascade_all_lulus_hanya_lewat_root_threshold_signature_langsung(): void
+    public function test_cascade_all_passes_only_via_direct_root_threshold_signature(): void
     {
         $rootPolicy = new RootPolicy(
             networkId: 'dlabsos-production-v1', epoch: 1,
@@ -246,7 +246,7 @@ class QuotaAndDelegationTest extends TestCase
         $this->assertTrue(ChainVerifier::verifyCascadeAuthorization($cascade, $authorityEvent, $rootPolicy, null, 2000));
     }
 
-    public function test_backdated_event_setelah_revoke_cutoff_tetap_ditolak(): void
+    public function test_backdated_event_after_revoke_cutoff_is_still_rejected(): void
     {
         $lastValidSequence = 5;
 
@@ -255,7 +255,7 @@ class QuotaAndDelegationTest extends TestCase
 
         $this->assertTrue(ChainVerifier::verifyEventNotAfterRevokeCutoff($eventWithinCutoff, $lastValidSequence));
 
-        // Backdated: issued_at dibuat tampak lama, TAPI sequence tetap di atas cutoff -> tetap ditolak.
+        // Backdated: issued_at made to look old, BUT sequence is still above the cutoff -> still rejected.
         $backdated = new IssuerEvent(
             networkId: 'dlabsos-production-v1', eventId: 'ev-backdated',
             issuerPubkey: $this->keypair(10)['public_hex'], issuerCertId: 'cert-1',

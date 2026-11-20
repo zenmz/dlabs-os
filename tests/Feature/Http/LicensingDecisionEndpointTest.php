@@ -11,7 +11,7 @@ class LicensingDecisionEndpointTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_decision_absent_ketika_tak_ada_entitlement(): void
+    public function test_decision_absent_when_no_entitlement(): void
     {
         $this->getJson('/api/licenses/decision/plugin:tak-ada')
             ->assertOk()

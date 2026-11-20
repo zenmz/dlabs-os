@@ -15,7 +15,7 @@ class ScriptSyntaxValidatorTest extends TestCase
         $this->validator = new ScriptSyntaxValidator;
     }
 
-    public function test_powershell_valid_lolos(): void
+    public function test_valid_powershell_passes(): void
     {
         $validScript = <<<'POWERSHELL'
 $ErrorActionPreference = "Stop"
@@ -31,10 +31,10 @@ Write-Host "Selesai!"
 POWERSHELL;
 
         $errors = $this->validator->validatePowerShell($validScript);
-        $this->assertEmpty($errors, 'Skrip PowerShell valid seharusnya tidak menghasilkan error: '.implode(', ', $errors));
+        $this->assertEmpty($errors, 'A valid PowerShell script should produce no errors: '.implode(', ', $errors));
     }
 
-    public function test_powershell_mendeteksi_kurung_tidak_seimbang(): void
+    public function test_powershell_detects_unbalanced_braces(): void
     {
         $broken = <<<'POWERSHELL'
 $ErrorActionPreference = "Stop"
@@ -49,7 +49,7 @@ POWERSHELL;
         $this->assertTrue(collect($errors)->contains(fn ($e) => str_contains($e, 'Unbalanced braces')));
     }
 
-    public function test_powershell_mendeteksi_elemen_wajib_hilang(): void
+    public function test_powershell_detects_missing_required_elements(): void
     {
         $incomplete = <<<'POWERSHELL'
 Write-Host "Instalasi polos tanpa preferensi dan bootstrap"
@@ -63,7 +63,7 @@ POWERSHELL;
         $this->assertTrue(collect($errors)->contains(fn ($e) => str_contains($e, 'runner:install')));
     }
 
-    public function test_posix_shell_valid_dan_invalid(): void
+    public function test_posix_shell_valid_and_invalid(): void
     {
         $valid = <<<'BASH'
 #!/bin/sh
@@ -82,7 +82,7 @@ BASH;
         $this->assertTrue(collect($errors)->contains(fn ($e) => str_contains($e, 'safe mode')));
     }
 
-    public function test_cmd_shim_validasi(): void
+    public function test_cmd_shim_validation(): void
     {
         $valid = '@"%~dp0php.exe" %*';
         $this->assertEmpty($this->validator->validateCmdShim($valid));

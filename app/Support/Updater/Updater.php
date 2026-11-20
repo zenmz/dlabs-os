@@ -119,7 +119,7 @@ class Updater
         $repos = [];
         $changed = [];
 
-        foreach ($this->urutkanCoreTerakhir($this->check($only)) as $status) {
+        foreach ($this->sortCoreLast($this->check($only)) as $status) {
             if ($status['state'] !== self::STATE_BEHIND || $dryRun) {
                 $repos[] = $status;
 
@@ -226,7 +226,7 @@ class Updater
     }
 
     /** @param array<int, array<string, mixed>> $repos */
-    private function urutkanCoreTerakhir(array $repos): array
+    private function sortCoreLast(array $repos): array
     {
         usort($repos, fn ($a, $b) => ($a['name'] === 'core' ? 1 : 0) <=> ($b['name'] === 'core' ? 1 : 0));
 

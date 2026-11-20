@@ -19,7 +19,7 @@ class WorkflowMcpToolsTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_workflow_create_tool_membuat_pipeline(): void
+    public function test_workflow_create_tool_creates_pipeline(): void
     {
         $tool = app(WorkflowCreateTool::class);
         $response = $tool->handle(new McpRequest([
@@ -39,7 +39,7 @@ class WorkflowMcpToolsTest extends TestCase
         ]);
     }
 
-    public function test_workflow_status_tool_menampilkan_stepper(): void
+    public function test_workflow_status_tool_shows_stepper(): void
     {
         $stateMachine = app(WorkflowStateMachine::class);
         $workflow = $stateMachine->createWorkflow('Workflow Status Test');
@@ -55,7 +55,7 @@ class WorkflowMcpToolsTest extends TestCase
         $this->assertStringContainsString('Step 1:', $data['workflow']['stepper_summary']);
     }
 
-    public function test_workflow_advance_tool_memajukan_alur_kerja(): void
+    public function test_workflow_advance_tool_advances_workflow(): void
     {
         $mockP2p = Mockery::mock(P2pService::class);
         $mockAgent = Mockery::mock(P2pAgentService::class);
@@ -86,7 +86,7 @@ class WorkflowMcpToolsTest extends TestCase
         $this->assertSame('backend', $workflow->currentStep()['role']);
     }
 
-    public function test_workflow_list_tool_menampilkan_daftar(): void
+    public function test_workflow_list_tool_shows_list(): void
     {
         $stateMachine = app(WorkflowStateMachine::class);
         $stateMachine->createWorkflow('Workflow Aktif 1');

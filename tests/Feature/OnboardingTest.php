@@ -11,7 +11,7 @@ class OnboardingTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_complete_menyimpan_nama_dan_menandai_selesai(): void
+    public function test_complete_stores_name_and_marks_done(): void
     {
         $this->postJson(route('api.onboarding.complete'), [
             'displayName' => 'Dhuta',
@@ -23,7 +23,7 @@ class OnboardingTest extends TestCase
         $this->assertTrue(Setting::where('key', 'onboarding_completed')->value('value'));
     }
 
-    public function test_complete_dengan_pin_mengaktifkan_lock(): void
+    public function test_complete_with_pin_enables_lock(): void
     {
         $this->postJson(route('api.onboarding.complete'), [
             'displayName' => 'Dhuta',
@@ -34,21 +34,21 @@ class OnboardingTest extends TestCase
         $this->assertTrue(app(LockService::class)->verify('123456'));
     }
 
-    public function test_complete_tanpa_pin_tidak_mengaktifkan_lock(): void
+    public function test_complete_without_pin_does_not_enable_lock(): void
     {
         $this->postJson(route('api.onboarding.complete'), ['displayName' => 'Dhuta'])->assertOk();
 
         $this->assertFalse(app(LockService::class)->isEnabled());
     }
 
-    public function test_complete_menolak_pin_tidak_valid(): void
+    public function test_complete_rejects_invalid_pin(): void
     {
         $this->postJson(route('api.onboarding.complete'), ['pin' => '12'])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['pin']);
     }
 
-    public function test_complete_idempoten(): void
+    public function test_complete_is_idempotent(): void
     {
         $this->postJson(route('api.onboarding.complete'), ['displayName' => 'A'])->assertOk();
         $this->postJson(route('api.onboarding.complete'), ['displayName' => 'B'])->assertOk();

@@ -27,7 +27,7 @@ class P2pWorkflowHandoverTest extends TestCase
         $this->peerEndpoint = str_repeat('b', 64);
     }
 
-    public function test_delegasi_workflow_step_mengirimkan_metadata_alur_kerja(): void
+    public function test_workflow_step_delegation_sends_workflow_metadata(): void
     {
         $mockP2p = Mockery::mock(P2pService::class);
         $mockAgent = Mockery::mock(P2pAgentService::class);
@@ -67,7 +67,7 @@ class P2pWorkflowHandoverTest extends TestCase
         $this->assertSame($this->peerEndpoint, $workflow->steps[0]['assignee_peer_id']);
     }
 
-    public function test_penerima_menyimpan_metadata_workflow_pada_task(): void
+    public function test_receiver_stores_workflow_metadata_on_task(): void
     {
         $mockP2p = Mockery::mock(P2pService::class);
         $mockP2p->shouldReceive('isKnownContact')->with($this->peerEndpoint)->andReturn(true);
@@ -114,7 +114,7 @@ class P2pWorkflowHandoverTest extends TestCase
         $this->assertSame('wf-5555', $task->metadata['p2p_provenance']['workflow']['workflow_uuid']);
     }
 
-    public function test_notifikasi_step_completed_memajukan_alur_kerja_koordinator(): void
+    public function test_step_completed_notification_advances_coordinator_workflow(): void
     {
         $stateMachine = new WorkflowStateMachine;
         $workflow = $stateMachine->createWorkflow('Workflow Estafet');
@@ -171,7 +171,7 @@ class P2pWorkflowHandoverTest extends TestCase
         $this->assertSame(1, $workflow->current_step_index);
         $this->assertSame('backend', $workflow->steps[1]['role']);
 
-        // Karena tak ada peer online yang cocok, dibuatkan task lokal untuk langkah backend
+        // no matching peer is online, so a local task is created for the backend step
         $nextLocalTask = WorkspaceTask::where('workflow_id', $workflow->id)
             ->where('workflow_step_id', $workflow->steps[1]['step_id'])
             ->first();

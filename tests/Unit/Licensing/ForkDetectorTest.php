@@ -7,11 +7,7 @@ use App\Licensing\Verifier\ForkDetector;
 use PHPUnit\Framework\TestCase;
 use Tests\Unit\Licensing\Concerns\GeneratesTestKeys;
 
-/**
- * ForkDetector TIDAK memilih cabang canonical (kontrak kernel feed()) —
- * hanya melaporkan bukti equivocation. Dipakai G3 (fork reseller key
- * dipakai paralel) & G4 (competing successor -> quarantine).
- */
+/** ForkDetector does NOT pick the canonical branch (kernel feed() contract); it only reports equivocation evidence. */
 class ForkDetectorTest extends TestCase
 {
     use GeneratesTestKeys;
@@ -29,7 +25,7 @@ class ForkDetectorTest extends TestCase
         return $event->withSignature($event->signWith($this->seed(10)));
     }
 
-    public function test_chain_linear_tanpa_fork_tak_melaporkan_apa_apa(): void
+    public function test_linear_chain_without_fork_reports_nothing(): void
     {
         $e1 = $this->event(1, str_repeat('aa', 32), null);
         $e2 = $this->event(2, str_repeat('bb', 32), $e1->eventHash());
@@ -38,10 +34,9 @@ class ForkDetectorTest extends TestCase
         $this->assertFalse(ForkDetector::hasFork(ForkDetector::detectIssuerForks([$e1, $e2])));
     }
 
-    public function test_key_dipakai_paralel_dua_mesin_menghasilkan_sequence_sama_hash_beda(): void
+    public function test_key_used_in_parallel_by_two_machines_yields_same_sequence_different_hash(): void
     {
-        // Skenario persis dari 25-reseller-delegation.md: mesin A dan B sama-sama
-        // menerbitkan sequence=18 dgn issue_counter=11 tapi license berbeda.
+        // Exactly the scenario from 25-reseller-delegation.md: machines A and B both issue sequence=18 with issue_counter=11 but different licenses.
         $genesis = $this->event(17, str_repeat('00', 32), null);
 
         $fromMachineA = $this->event(18, str_repeat('aa', 32), $genesis->eventHash(), issueCounter: 11);
@@ -53,7 +48,7 @@ class ForkDetectorTest extends TestCase
         $this->assertNotSame($fromMachineA->eventHash(), $fromMachineB->eventHash());
     }
 
-    public function test_dua_child_menunjuk_prev_hash_sama_terdeteksi_fork(): void
+    public function test_two_children_pointing_at_same_prev_hash_detected_as_fork(): void
     {
         $parent = $this->event(1, str_repeat('11', 32), null);
 
@@ -67,10 +62,9 @@ class ForkDetectorTest extends TestCase
         $this->assertContains('same_prev', $types);
     }
 
-    public function test_fork_detector_tidak_pernah_memilih_cabang_canonical(): void
+    public function test_fork_detector_never_picks_the_canonical_branch(): void
     {
-        // Kontrak: hasil detectIssuerForks() hanya melaporkan BUKTI, bukan keputusan
-        // menang/kalah — pemanggil (LicenseFold/ChainVerifier) yang memutuskan.
+        // Contract: detectIssuerForks() only reports EVIDENCE, not a winner; the caller (LicenseFold/ChainVerifier) decides.
         $parent = $this->event(1, str_repeat('11', 32), null);
         $childA = $this->event(2, str_repeat('aa', 32), $parent->eventHash());
         $childB = $this->event(2, str_repeat('bb', 32), $parent->eventHash());

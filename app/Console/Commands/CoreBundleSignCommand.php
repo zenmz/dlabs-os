@@ -98,7 +98,7 @@ class CoreBundleSignCommand extends Command
             arch: (string) ($manifest['arch'] ?? ''),
             commit: (string) ($manifest['commit'] ?? ''),
             artifactHash: $hash,
-            artifactSize: $artefak->ukuran(),
+            artifactSize: $artefak->size(),
             manifestHash: $artefak->manifestHash(),
             releaseSignerCertId: $certId,
             issuedAt: $now,
@@ -107,11 +107,11 @@ class CoreBundleSignCommand extends Command
         $rilis = $rilis->withSignature($rilis->signWith($key->seedHex()));
 
         file_put_contents(
-            $artefak->pathTandaTangan(),
+            $artefak->signaturePath(),
             json_encode($rilis->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)."\n",
         );
 
-        $this->info('Signed: '.$artefak->pathTandaTangan());
+        $this->info('Signed: '.$artefak->signaturePath());
         $this->line('  release_id: '.$rilis->releaseId);
         $this->line('  sha256    : '.$hash);
 

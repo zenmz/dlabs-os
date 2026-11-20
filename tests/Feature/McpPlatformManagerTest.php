@@ -13,14 +13,14 @@ class McpPlatformManagerTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_desktop_list_packages_tool_terdaftar_di_registry_core(): void
+    public function test_desktop_list_packages_tool_is_registered_in_core_registry(): void
     {
         $registry = $this->app->make(McpToolRegistry::class);
 
         $this->assertContains(DesktopListPackagesTool::class, $registry->toolClasses());
     }
 
-    public function test_desktop_list_packages_tool_mengembalikan_surfaces_terpasang(): void
+    public function test_desktop_list_packages_tool_returns_installed_surfaces(): void
     {
         $tool = $this->app->make(DesktopListPackagesTool::class);
         $surfaces = $this->app->make(InstalledSurfaces::class);
@@ -35,7 +35,7 @@ class McpPlatformManagerTest extends TestCase
         $this->assertSame(count($data['plugins']) + count($data['widgets']), $data['total_installed']);
     }
 
-    public function test_dsystem_mcp_api_mengembalikan_introspeksi_tools_dan_konfigurasi_clients(): void
+    public function test_dsystem_mcp_api_returns_tools_introspection_and_clients_config(): void
     {
         $response = $this->getJson('/api/plugins/dsystem/mcp');
 

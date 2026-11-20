@@ -7,17 +7,10 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
-/**
- * Penjaga atas satu jebakan yang sudah pernah menggigit: helper statisnya SEMPAT
- * bernama `queue()`, dan `Illuminate\Bus\Dispatcher::dispatchToQueue()` memanggil
- * `$job->queue($connection, $job)` kalau job punya method bernama itu — jadi
- * framework menimpa panggilan kita dan meledak "Argument #1 must be of type
- * string, DatabaseQueue given". Suite lama hijau sepenuhnya; yang menemukannya
- * uji hidup lintas-host.
- */
+/** A static helper named `queue()` collides with Dispatcher::dispatchToQueue(), which calls `$job->queue(...)`. */
 class RebuildAssetsJobTest extends TestCase
 {
-    public function test_enqueue_mengantre_job_dan_menandai_status_sebelum_worker_mulai(): void
+    public function test_enqueue_queues_job_and_marks_status_before_worker_starts(): void
     {
         Queue::fake();
         Cache::forget(RebuildAssetsJob::CACHE_KEY);
@@ -31,12 +24,12 @@ class RebuildAssetsJobTest extends TestCase
         $this->assertSame('install plugin:contoh', $status['action']);
     }
 
-    public function test_tak_boleh_punya_method_bernama_queue(): void
+    public function test_must_not_have_a_method_named_queue(): void
     {
-        // Bukan gaya-gayaan: nama itu direbut framework (lihat docblock kelas).
+        // The framework hijacks that name.
         $this->assertFalse(
             method_exists(RebuildAssetsJob::class, 'queue'),
-            'Method `queue()` di job akan dipanggil Dispatcher dengan argumen queue, bukan argumen kita.'
+            'A `queue()` method on the job would be called by the Dispatcher with the queue connection, not our arguments.'
         );
     }
 }

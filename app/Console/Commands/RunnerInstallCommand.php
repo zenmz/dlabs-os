@@ -26,8 +26,8 @@ class RunnerInstallCommand extends Command
 
         try {
             return $this->option('uninstall')
-                ? $this->lepas($runner)
-                : $this->pasang($runner);
+                ? $this->uninstall($runner)
+                : $this->install($runner);
         } catch (RuntimeException $e) {
             $this->error($e->getMessage());
 
@@ -35,7 +35,7 @@ class RunnerInstallCommand extends Command
         }
     }
 
-    private function pasang(RunnerService $runner): int
+    private function install(RunnerService $runner): int
     {
         if (! is_file($runner->binaryPath())) {
             $this->error('Runner binary missing: '.$runner->binaryPath());
@@ -45,7 +45,7 @@ class RunnerInstallCommand extends Command
         }
 
         if ($this->option('dry-run')) {
-            $hasil = $runner->install(tulis: false);
+            $hasil = $runner->install(write: false);
             $this->line($runner->render());
             $this->info(($hasil['changed'] ? 'WOULD change' : 'already identical').': '.$hasil['path'].' (dry-run)');
 
@@ -55,11 +55,11 @@ class RunnerInstallCommand extends Command
         $hasil = $runner->install();
 
         // No service manager (e.g. Linux container) is not a failure; print the full manual command instead of staying silent.
-        if (! $runner->serviceManagerTersedia()) {
+        if (! $runner->serviceManagerAvailable()) {
             $this->warn('No service manager on this machine — descriptor written, but the runner is NOT registered.');
             $this->line('  Descriptor: '.$hasil['path']);
             $this->line('  Run the runner yourself:');
-            $this->line('    '.$runner->perintahManual());
+            $this->line('    '.$runner->manualCommand());
 
             return self::SUCCESS;
         }
@@ -71,7 +71,7 @@ class RunnerInstallCommand extends Command
         return self::SUCCESS;
     }
 
-    private function lepas(RunnerService $runner): int
+    private function uninstall(RunnerService $runner): int
     {
         if ($this->option('dry-run')) {
             $this->info('Will be detached: '.$runner->unitPath().' (dry-run)');

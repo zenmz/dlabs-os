@@ -9,7 +9,7 @@ class LicenseGateCheckCommandTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_license_gate_check_menampilkan_tabel_kesiapan(): void
+    public function test_license_gate_check_shows_readiness_table(): void
     {
         $this->artisan('license:gate-check')
             ->expectsOutputToContain('CORE LICENSE GATE READINESS DIAGNOSTICS')
@@ -19,7 +19,7 @@ class LicenseGateCheckCommandTest extends TestCase
             ->assertSuccessful();
     }
 
-    public function test_license_gate_check_dengan_opsi_simulate(): void
+    public function test_license_gate_check_with_simulate_option(): void
     {
         $this->artisan('license:gate-check', ['--simulate' => true])
             ->expectsOutputToContain('Recovery Surfaces:')

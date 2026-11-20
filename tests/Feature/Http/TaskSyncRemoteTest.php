@@ -12,7 +12,7 @@ class TaskSyncRemoteTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_sinkronisasi_remote_membuat_task_baru_jika_belum_ada(): void
+    public function test_remote_sync_creates_new_task_when_missing(): void
     {
         $uuid = (string) Str::uuid();
         $response = $this->postJson('/api/tasks/sync-remote', [
@@ -37,7 +37,7 @@ class TaskSyncRemoteTest extends TestCase
         ]);
     }
 
-    public function test_sinkronisasi_remote_mengupdate_task_yang_ada(): void
+    public function test_remote_sync_updates_existing_task(): void
     {
         $task = WorkspaceTask::create([
             'title' => 'Judul Lama',

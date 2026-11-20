@@ -10,11 +10,7 @@ use App\Licensing\License\LicensePayload;
 use PHPUnit\Framework\TestCase;
 use Tests\Unit\Licensing\Concerns\GeneratesTestKeys;
 
-/**
- * Pencabutan yang hanya diketahui dari feed publik. Payload privatnya tak
- * pernah tiba — yang tiba cuma event ber-`action=revoke` dengan
- * `replaces_commitment` yang menunjuk payload yang memang dipegang node ini.
- */
+/** Revocation known only from the public feed: the private payload never arrived, only an `action=revoke` event whose `replaces_commitment` points at a payload this node holds. */
 class PublicRevocationFoldTest extends TestCase
 {
     use GeneratesTestKeys;
@@ -48,7 +44,7 @@ class PublicRevocationFoldTest extends TestCase
         return $event->withSignature($event->signWith($this->seed(10)));
     }
 
-    public function test_revoke_tanpa_payload_menutup_entitlement(): void
+    public function test_revoke_without_payload_closes_entitlement(): void
     {
         $issue = $this->payload(LicensePayload::TYPE_ISSUE);
         $revoke = $this->payload(LicensePayload::TYPE_REVOKE, replaces: $issue->commitment(), salt: 'bb');
@@ -62,8 +58,8 @@ class PublicRevocationFoldTest extends TestCase
         $this->assertSame(Entitlement::REASON_REVOKED_FEED_ONLY, $fold->reasonCode);
     }
 
-    /** Alasan pencabutan hidup di payload privat; begitu ia tiba, ia menang atas sentinel. */
-    public function test_payload_yang_menyusul_mengganti_alasan_sentinel(): void
+    /** The revocation reason lives in the private payload; once it arrives it wins over the sentinel. */
+    public function test_payload_arriving_later_replaces_sentinel_reason(): void
     {
         $issue = $this->payload(LicensePayload::TYPE_ISSUE);
         $revoke = new LicensePayload(
@@ -82,11 +78,8 @@ class PublicRevocationFoldTest extends TestCase
         $this->assertSame('chargeback', $fold->reasonCode);
     }
 
-    /**
-     * Asimetri yang menjadi alasan perbaikan ini sempit: renew menambah hak,
-     * jadi renew tanpa payload TIDAK BOLEH memperpanjang apa pun.
-     */
-    public function test_renew_tanpa_payload_tak_memperpanjang_masa_berlaku(): void
+    // renew grants rights, so a renew without payload MUST NOT extend anything.
+    public function test_renew_without_payload_does_not_extend_validity(): void
     {
         $issue = $this->payload(LicensePayload::TYPE_ISSUE, kind: LicensePayload::KIND_SUBSCRIPTION, effectiveExpiry: 3000);
         $renew = $this->payload(LicensePayload::TYPE_RENEW, replaces: $issue->commitment(), salt: 'bb',
@@ -103,8 +96,8 @@ class PublicRevocationFoldTest extends TestCase
         $this->assertSame(3000, $fold->effectiveExpiry);
     }
 
-    /** Rantai publik disusuri MELEWATI renew yang payload-nya tak dipegang, supaya revoke di belakangnya tetap terlihat. */
-    public function test_revoke_di_belakang_renew_tanpa_payload_tetap_menutup(): void
+    /** The public chain is walked THROUGH a renew whose payload is not held, so a revoke behind it stays visible. */
+    public function test_revoke_behind_payloadless_renew_still_closes(): void
     {
         $issue = $this->payload(LicensePayload::TYPE_ISSUE);
         $renew = $this->payload(LicensePayload::TYPE_RENEW, replaces: $issue->commitment(), salt: 'bb');
@@ -119,8 +112,8 @@ class PublicRevocationFoldTest extends TestCase
         $this->assertSame(EntitlementState::Revoked, $fold->state);
     }
 
-    /** Event tanpa payload yang BUKAN milik rantai ini tak boleh mencabut apa pun. */
-    public function test_revoke_atas_commitment_asing_tak_menyentuh_lisensi_ini(): void
+    /** An event without payload that is NOT part of this chain must not revoke anything. */
+    public function test_revoke_of_foreign_commitment_does_not_touch_this_license(): void
     {
         $issue = $this->payload(LicensePayload::TYPE_ISSUE);
         $asing = $this->payload(LicensePayload::TYPE_ISSUE, salt: 'dd');
@@ -134,8 +127,8 @@ class PublicRevocationFoldTest extends TestCase
         $this->assertTrue($fold->isActive());
     }
 
-    /** Tanpa payload issue, tak ada syarat yang bisa dibaca — bukan active, bukan revoked. */
-    public function test_rantai_tanpa_payload_issue_tetap_absent(): void
+    /** Without the issue payload no condition is readable: neither active nor revoked. */
+    public function test_chain_without_issue_payload_stays_absent(): void
     {
         $issue = $this->payload(LicensePayload::TYPE_ISSUE);
 

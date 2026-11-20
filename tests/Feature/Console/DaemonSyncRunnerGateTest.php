@@ -8,22 +8,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use RuntimeException;
 use Tests\TestCase;
 
-/**
- * Gerbang yang menghalangi daemon:sync menulis plist untuk daemon yang sudah
- * pindah tuan ke drunner.
- *
- * KELAS CACAT YANG DIJAGA DI SINI TIDAK BERTERIAK. `drunnerd ambil-alih <slug>`
- * membongkar plist slug itu lalu menjalankan daemonnya sendiri; sync yang tetap
- * merender plist untuk slug yang sama menyalakan SALINAN KEDUA — dua metricsd
- * berebut port 3030, dua aichatd berebut satu socket. Tak ada galat yang muncul,
- * dan gejalanya (daemon yang berperilaku aneh) tak pernah menyebut sync sebagai
- * penyebabnya.
- *
- * sync() sungguhan menjalankan build, launchctl, dan menulis ke
- * ~/Library/LaunchAgents — semuanya nyata di mesin ini. Karena itu yang diuji
- * adalah SAMBUNGANNYA: renderPlist/bootstrap dituntut tak pernah dipanggil untuk
- * slug yang dipegang runner.
- */
+/** A daemon handed over to drunner must never get a plist from sync(), or a second copy would start. */
 class DaemonSyncRunnerGateTest extends TestCase
 {
     protected function setUp(): void
@@ -34,7 +19,7 @@ class DaemonSyncRunnerGateTest extends TestCase
         // after the build. Skipped, NOT loosened — the gate stays fully guarded on macOS, the only
         // platform where it can go wrong.
         if (PHP_OS_FAMILY === 'Windows') {
-            $this->markTestSkipped('Gerbang plist khusus launchd; Windows tak punya padanannya.');
+            $this->markTestSkipped('The plist gate is launchd-specific; Windows has no equivalent.');
         }
     }
 
@@ -59,7 +44,7 @@ class DaemonSyncRunnerGateTest extends TestCase
         return $m;
     }
 
-    public function test_slug_yang_dipegang_runner_tak_pernah_sampai_ke_plist(): void
+    public function test_slug_held_by_runner_never_reaches_plist(): void
     {
         $this->tokenPalsu();
         Http::fake([config('services.drunner.url').'/units' => Http::response([
@@ -71,8 +56,7 @@ class DaemonSyncRunnerGateTest extends TestCase
 
         $m = $this->manajer(['metrics' => ['program' => ['x']], 'p2p' => ['program' => ['y']]]);
 
-        // Build TETAP jalan untuk keduanya: artefaknya masih harus ada, dan itu
-        // satu-satunya bagian sync yang masih bermakna bagi unit runner.
+        // Build still runs for both: the artifact must exist for runner units.
         $m->expects($this->exactly(2))->method('build')->willReturn(false);
 
         $m->expects($this->once())->method('renderPlist')
@@ -86,16 +70,8 @@ class DaemonSyncRunnerGateTest extends TestCase
         $this->assertStringNotContainsString('plist skipped', $ringkas['p2p']);
     }
 
-    /**
-     * Urutannya yang diuji, bukan cuma hasilnya.
-     *
-     * Paket yang BARU dipasang belum ada di daftar runner sampai runner diminta
-     * membaca ulang manifest. Kalau PHP bertanya lebih dulu lalu menyimpulkan
-     * slug itu bebas, ia menulis plist untuknya — dan sejak itu runner melihat
-     * plist tersebut dan menolak menjalankannya selamanya. Daemon baru yang tak
-     * pernah menyala, tanpa satu galat pun.
-     */
-    public function test_runner_disuruh_reload_sebelum_ditanya_siapa_memegang_apa(): void
+    // The order is under test: a freshly installed package is unknown to the runner until it reloads manifests.
+    public function test_runner_is_told_to_reload_before_being_asked_who_holds_what(): void
     {
         $this->tokenPalsu();
         $urutan = [];
@@ -113,12 +89,11 @@ class DaemonSyncRunnerGateTest extends TestCase
 
         $this->assertSame(['POST /reload', 'GET /units'], $urutan);
         $this->assertStringContainsString('plist skipped', $ringkas['barusan-dipasang']);
-        // Build tetap jalan: artefaknya harus ada sebelum runner mencoba
-        // menjalankannya.
+        // Build still runs: the artifact must exist before the runner starts it.
         $this->assertStringContainsString('built', $ringkas['barusan-dipasang']);
     }
 
-    public function test_runner_terpasang_tapi_diam_menghentikan_sync(): void
+    public function test_runner_installed_but_silent_stops_sync(): void
     {
         $this->tokenPalsu();
         Http::fake([config('services.drunner.url').'/*' => Http::response('', 500)]);
@@ -127,13 +102,13 @@ class DaemonSyncRunnerGateTest extends TestCase
         $m->method('build')->willReturn(false);
         $m->expects($this->never())->method('renderPlist');
 
-        // Diam-diam melanjutkan adalah persis bahaya yang gerbang ini tutup.
+        // Silently continuing is exactly the danger this gate closes.
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessageMatches('/abaikan-runner/');
         $m->sync();
     }
 
-    public function test_pelarian_abaikan_runner_melanjutkan_tanpa_bertanya(): void
+    public function test_ignore_runner_escape_continues_without_asking(): void
     {
         $this->tokenPalsu();
         Http::fake([config('services.drunner.url').'/*' => Http::response('', 500)]);
@@ -145,11 +120,10 @@ class DaemonSyncRunnerGateTest extends TestCase
         $m->sync(null, false, false, false, true);
     }
 
-    public function test_mesin_tanpa_runner_dilayani_launchd_seperti_sebelumnya(): void
+    public function test_machine_without_runner_is_served_by_launchd_as_before(): void
     {
-        // Instalasi baru, CI, dan image Docker tak punya drunnerd sama sekali;
-        // di sana launchd/Supervisor tetap satu-satunya yang menjalankan daemon.
-        config(['services.drunner.token_path' => sys_get_temp_dir().'/drunner-uji-token-tak-ada-'.getmypid()]);
+        // Fresh installs, CI and Docker images have no drunnerd; launchd/Supervisor stay the only daemon runners there.
+        config(['services.drunner.token_path' => sys_get_temp_dir().'/drunner-test-token-missing-'.getmypid()]);
         Http::fake();
 
         $m = $this->manajer(['metrics' => ['program' => ['x']]]);

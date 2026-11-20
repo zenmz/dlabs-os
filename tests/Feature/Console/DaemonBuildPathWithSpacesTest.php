@@ -5,11 +5,8 @@ namespace Tests\Feature\Console;
 use App\Support\DaemonManager;
 use Tests\TestCase;
 
-/**
- * Perintah build manifest lewat shell dan menulis token path tanpa kutip, jadi path project
- * yang berspasi memotong perintahnya.
- */
-class DaemonBuildPathSpasiTest extends TestCase
+/** Build commands run through the shell with unquoted path tokens, so a project path with spaces must not split them. */
+class DaemonBuildPathWithSpacesTest extends TestCase
 {
     private string $akar;
 
@@ -21,11 +18,11 @@ class DaemonBuildPathSpasiTest extends TestCase
 
     protected function tearDown(): void
     {
-        hapusFolderTes(dirname($this->akar));
+        deleteTestDirectory(dirname($this->akar));
         parent::tearDown();
     }
 
-    public function test_build_jalan_walau_path_project_berspasi(): void
+    public function test_build_runs_when_project_path_has_spaces(): void
     {
         $source = $this->akar.DIRECTORY_SEPARATOR.implode(DIRECTORY_SEPARATOR, ['plugins', 'Paket', 'daemon', 'x']);
         mkdir($source, 0755, true);
@@ -41,7 +38,7 @@ class DaemonBuildPathSpasiTest extends TestCase
         $this->assertFileExists(storage_path('daemons/x/hasil.txt'));
     }
 
-    public function test_token_build_relatif_tapi_token_jalan_tetap_absolut(): void
+    public function test_build_tokens_are_relative_but_run_tokens_stay_absolute(): void
     {
         $source = $this->akar.DIRECTORY_SEPARATOR.implode(DIRECTORY_SEPARATOR, ['plugins', 'Paket', 'daemon', 'x']);
         $this->app->useStoragePath($this->akar.DIRECTORY_SEPARATOR.'storage');
@@ -55,7 +52,7 @@ class DaemonBuildPathSpasiTest extends TestCase
         $this->assertSame(storage_path('daemons/x'), $m->tokens('x')['{RUNTIME}']);
     }
 
-    public function test_path_beda_drive_dibiarkan_absolut(): void
+    public function test_path_on_another_drive_stays_absolute(): void
     {
         if (PHP_OS_FAMILY !== 'Windows') {
             $this->assertSame('../../c', DaemonManager::relativePath('/a/b', '/c'));

@@ -22,45 +22,45 @@ class WindowsServiceManagerTest extends TestCase
     protected function tearDown(): void
     {
         if (is_dir($this->tempDir)) {
-            hapusFolderTes($this->tempDir);
+            deleteTestDirectory($this->tempDir);
         }
         parent::tearDown();
     }
 
-    public function test_unit_path_berakhiran_cmd_di_folder_win_tasks(): void
+    public function test_unit_path_ends_with_cmd_in_win_tasks_folder(): void
     {
         $path = $this->manager->unitPath('p2p');
 
         $this->assertSame(storage_path('daemons/_win-tasks/p2p.cmd'), $path);
     }
 
-    public function test_install_tanpa_tulis_hanya_menghitung_perubahan(): void
+    public function test_install_without_write_only_computes_changes(): void
     {
-        $rencana = [
+        $plan = [
             'program' => ['C:\\runtime\\p2pd.exe', '--addr', '127.0.0.1:3040'],
             'cwd' => 'C:\\dlabsos',
             'env' => ['P2P_PORT' => '3040'],
         ];
 
-        $hasil = $this->manager->install('p2p', $rencana, tulis: false);
+        $hasil = $this->manager->install('p2p', $plan, write: false);
 
         $this->assertTrue($hasil['changed']);
         $this->assertFileDoesNotExist($hasil['path']);
     }
 
-    public function test_install_dengan_tulis_membuat_wrapper_cmd_dan_daftarkan_task(): void
+    public function test_install_with_write_creates_cmd_wrapper_and_registers_task(): void
     {
         Process::fake([
             '*' => Process::result('', 0),
         ]);
 
-        $rencana = [
+        $plan = [
             'program' => ['C:\\runtime\\p2pd.exe', '--addr', '127.0.0.1:3040', 'arg dengan spasi'],
             'cwd' => 'C:\\dlabsos',
             'env' => ['VAR_A' => '123', 'VAR_B' => 'hello'],
         ];
 
-        $hasil = $this->manager->install('p2p', $rencana, tulis: true);
+        $hasil = $this->manager->install('p2p', $plan, write: true);
 
         $this->assertTrue($hasil['changed']);
         $this->assertFileExists($hasil['path']);
@@ -83,7 +83,7 @@ class WindowsServiceManagerTest extends TestCase
         });
     }
 
-    public function test_installed_slugs_membaca_seluruh_cmd_di_folder(): void
+    public function test_installed_slugs_reads_all_cmd_in_folder(): void
     {
         if (! is_dir($this->tempDir)) {
             mkdir($this->tempDir, 0755, true);
@@ -99,7 +99,7 @@ class WindowsServiceManagerTest extends TestCase
         $this->assertSame(['metrics', 'p2p'], $slugs);
     }
 
-    public function test_bootstrap_dan_remove_memanggil_schtasks_yang_sesuai(): void
+    public function test_bootstrap_and_remove_call_the_matching_schtasks(): void
     {
         Process::fake([
             '*' => Process::result('', 0),

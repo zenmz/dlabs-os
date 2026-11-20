@@ -7,16 +7,12 @@ use App\Services\AiConfigService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/**
- * Penemuan binary `claude` — bagian yang paling gampang patah waktu core dipakai lintas OS.
- * Windows memasang CLI sebagai claude.exe/claude.cmd dan tidak punya permission bit POSIX,
- * jadi pencarian nama telanjang + is_executable() di sana selalu nihil.
- */
+/** Windows installs the CLI as claude.exe/claude.cmd and has no POSIX permission bits, so bare-name lookup plus is_executable() finds nothing there. */
 class AiConfigServiceTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_folder_yang_disisir_ikut_ekstensi_windows(): void
+    public function test_searched_folders_follow_windows_extensions(): void
     {
         $paths = app(AiConfigService::class)->providerStatus()['claude']['searched_paths'];
 
@@ -31,7 +27,7 @@ class AiConfigServiceTest extends TestCase
         }
     }
 
-    public function test_binary_path_manual_dipakai_apa_adanya(): void
+    public function test_manual_binary_path_is_used_as_is(): void
     {
         $file = tempnam(sys_get_temp_dir(), 'claude');
         $this->assertNotFalse($file);
@@ -40,7 +36,7 @@ class AiConfigServiceTest extends TestCase
             'providers' => ['claude' => ['binary_path' => $file]],
         ]]);
 
-        // Di POSIX file temp belum punya bit executable — override baru sah setelah di-chmod.
+        // On POSIX a temp file has no executable bit; the override is only valid after chmod.
         if (PHP_OS_FAMILY !== 'Windows') {
             chmod($file, 0o755);
         }

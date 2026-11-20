@@ -36,7 +36,7 @@ class RequireLicenseMiddlewareTest extends TestCase
         ]);
     }
 
-    public function test_lolos_ketika_entitlement_active(): void
+    public function test_passes_when_entitlement_active(): void
     {
         $this->seedEntitlement(EntitlementState::Active);
 
@@ -45,7 +45,7 @@ class RequireLicenseMiddlewareTest extends TestCase
             ->assertJson(['ok' => true]);
     }
 
-    public function test_ditolak_403_ketika_tak_ada_entitlement(): void
+    public function test_rejected_403_when_no_entitlement(): void
     {
         $response = $this->getJson('/__test/license-gated');
 
@@ -69,7 +69,7 @@ class RequireLicenseMiddlewareTest extends TestCase
     }
 
     #[DataProvider('notAllowedStates')]
-    public function test_ditolak_403_utk_status_selain_active(EntitlementState $state): void
+    public function test_rejected_403_for_status_other_than_active(EntitlementState $state): void
     {
         $this->seedEntitlement($state);
 

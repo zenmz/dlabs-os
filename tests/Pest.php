@@ -58,27 +58,19 @@ function something()
     // ..
 }
 
-/**
- * Hapus folder beserta isinya, tanpa memanggil shell.
- *
- * Test dulu memakai `exec('rm -rf ...')` untuk ini. Windows tidak punya `rm`, jadi
- * di sana perintahnya gagal diam-diam ("'rm' is not recognized...") dan folder uji
- * menumpuk sampai test berikutnya ikut terganggu.
- */
-function hapusFolderTes(string $dir): void
+function deleteTestDirectory(string $dir): void
 {
     if (! is_dir($dir)) {
         return;
     }
 
-    $isi = new RecursiveIteratorIterator(
+    $entries = new RecursiveIteratorIterator(
         new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS),
         RecursiveIteratorIterator::CHILD_FIRST
     );
 
-    foreach ($isi as $item) {
-        // is_link() dicek duluan: symlink ke folder lolos isDir() dan menghapusnya
-        // lewat rmdir() akan menembus ke folder tujuan, bukan memutus tautannya.
+    foreach ($entries as $item) {
+        // rmdir() on a symlink to a directory would delete the target's contents
         if (is_link($item->getPathname())) {
             @unlink($item->getPathname());
         } elseif ($item->isDir()) {
@@ -91,37 +83,46 @@ function hapusFolderTes(string $dir): void
     @rmdir($dir);
 }
 
-/** Home user, termasuk di Windows yang tidak punya HOME. Padanan test dari DWebEnvPath::home(). */
-function homeTes(): string
+function testHome(): string
 {
     return $_SERVER['HOME'] ?? getenv('HOME') ?: (getenv('USERPROFILE') ?: sys_get_temp_dir());
 }
 
-/**
- * Jalankan perintah di dalam sebuah folder, tanpa menuliskan `cd` di string perintah.
- *
- * Test dulu memakai `exec("cd {$dir} && git ...")`. Di cmd.exe, `cd` tanpa `/d` TIDAK pindah
- * drive: folder fixture di C:\Temp tak pernah jadi cwd kalau repo ada di drive D:, jadi
- * perintah git-nya jalan di repo server ini sendiri — sempat melahirkan commit liar di repo
- * core. Process::path() memasang cwd lewat API proses, bukan lewat shell, jadi benar di semua
- * OS.
- *
- * Mengembalikan output penuh (stdout digabung stderr), seperti shell_exec.
- */
-function jalankanDiFolder(string $dir, string $perintah): string
+// Process::path() sets cwd via the process API; `cd` in cmd.exe does not switch drives
+function runInDirectory(string $dir, string $command): string
 {
-    $hasil = Process::path($dir)->run($perintah);
+    $result = Process::path($dir)->run($command);
 
-    return $hasil->output().$hasil->errorOutput();
+    return $result->output().$result->errorOutput();
 }
 
-/** Padanan exec(): baris terakhir yang tidak kosong, sudah di-trim. Lihat jalankanDiFolder(). */
-function barisAkhirDiFolder(string $dir, string $perintah): string
+function lastLineInDirectory(string $dir, string $command): string
 {
-    $baris = array_filter(
-        array_map('rtrim', preg_split('/\R/', jalankanDiFolder($dir, $perintah)) ?: []),
-        fn (string $b) => trim($b) !== ''
+    $lines = array_filter(
+        array_map('rtrim', preg_split('/\R/', runInDirectory($dir, $command)) ?: []),
+        fn (string $line) => trim($line) !== ''
     );
 
-    return $baris === [] ? '' : trim((string) end($baris));
+    return $lines === [] ? '' : trim((string) end($lines));
+}
+
+// Old names kept because custom package repos (DCode, DSpec, DVault) still call them.
+function hapusFolderTes(string $dir): void
+{
+    deleteTestDirectory($dir);
+}
+
+function homeTes(): string
+{
+    return testHome();
+}
+
+function jalankanDiFolder(string $dir, string $command): string
+{
+    return runInDirectory($dir, $command);
+}
+
+function barisAkhirDiFolder(string $dir, string $command): string
+{
+    return lastLineInDirectory($dir, $command);
 }

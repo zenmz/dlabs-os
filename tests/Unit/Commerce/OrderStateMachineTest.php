@@ -28,7 +28,7 @@ class OrderStateMachineTest extends TestCase
     }
 
     #[DataProvider('legalTransitions')]
-    public function test_transisi_legal_diterima(OrderStatus $from, OrderStatus $to): void
+    public function test_legal_transition_is_accepted(OrderStatus $from, OrderStatus $to): void
     {
         $license = OrderStateMachine::for(OrderVertical::License);
 
@@ -44,7 +44,7 @@ class OrderStateMachineTest extends TestCase
             'submitted->approved (lompat)' => [OrderStatus::Submitted, OrderStatus::Approved],
             'submitted->payment_reported (lompat)' => [OrderStatus::Submitted, OrderStatus::PaymentReported],
             'accepted->approved (skip payment_reported)' => [OrderStatus::Accepted, OrderStatus::Approved],
-            'approved->approved (bukan idempotency di sini, di LicenseOrderApproval)' => [OrderStatus::Approved, OrderStatus::Approved],
+            'approved->approved (idempotency is not here but in LicenseOrderApproval)' => [OrderStatus::Approved, OrderStatus::Approved],
             'rejected->accepted (terminal)' => [OrderStatus::Rejected, OrderStatus::Accepted],
             'delivered->approved (terminal)' => [OrderStatus::Delivered, OrderStatus::Approved],
             'cancelled->submitted (terminal)' => [OrderStatus::Cancelled, OrderStatus::Submitted],
@@ -52,7 +52,7 @@ class OrderStateMachineTest extends TestCase
     }
 
     #[DataProvider('illegalTransitions')]
-    public function test_transisi_ilegal_ditolak(OrderStatus $from, OrderStatus $to): void
+    public function test_illegal_transition_is_rejected(OrderStatus $from, OrderStatus $to): void
     {
         $license = OrderStateMachine::for(OrderVertical::License);
 
@@ -61,9 +61,7 @@ class OrderStateMachineTest extends TestCase
         $license->assertAllows($from, $to);
     }
 
-    // -----------------------------------------------------------------
-    // Pemisahan vertikal (M0) — alasan state machine ini jadi per-vertikal
-    // -----------------------------------------------------------------
+    // Vertical split (M0): why this state machine is per-vertical
 
     /** @return array<string, array{0: OrderStatus, 1: OrderStatus}> */
     public static function sharedTransitions(): array
@@ -77,18 +75,17 @@ class OrderStateMachineTest extends TestCase
     }
 
     #[DataProvider('sharedTransitions')]
-    public function test_tiga_langkah_pertama_berlaku_di_kedua_vertikal(OrderStatus $from, OrderStatus $to): void
+    public function test_first_three_steps_apply_in_both_verticals(OrderStatus $from, OrderStatus $to): void
     {
         $this->assertTrue(OrderStateMachine::for(OrderVertical::License)->allows($from, $to));
         $this->assertTrue(OrderStateMachine::for(OrderVertical::Marketplace)->allows($from, $to));
     }
 
-    public function test_marketplace_tak_punya_jalan_menuju_approved(): void
+    public function test_marketplace_has_no_path_to_approved(): void
     {
         $marketplace = OrderStateMachine::for(OrderVertical::Marketplace);
 
-        // Inilah yang membuat "order barang fisik tak bisa memicu penerbitan lisensi"
-        // jadi properti struktural, bukan janji yang dijaga kedisiplinan pemanggil.
+        // This makes "a physical-goods order cannot trigger license issuance" a structural property, not caller discipline.
         $this->assertFalse($marketplace->allows(OrderStatus::PaymentReported, OrderStatus::Approved));
         $this->assertFalse($marketplace->allows(OrderStatus::Approved, OrderStatus::Delivered));
 
@@ -97,7 +94,7 @@ class OrderStateMachineTest extends TestCase
         $marketplace->assertAllows(OrderStatus::PaymentReported, OrderStatus::Approved);
     }
 
-    public function test_lisensi_tetap_punya_jalan_menuju_approved(): void
+    public function test_license_still_has_path_to_approved(): void
     {
         $license = OrderStateMachine::for(OrderVertical::License);
 

@@ -27,7 +27,7 @@ class CoreBundleVerifyCommand extends Command
             return self::FAILURE;
         }
 
-        $sig = $artefak->pathTandaTangan();
+        $sig = $artefak->signaturePath();
 
         if (! is_file($sig)) {
             $this->error("Artifact is unsigned — {$sig} does not exist.");
@@ -49,7 +49,7 @@ class CoreBundleVerifyCommand extends Command
         foreach ([
             ['archive sha256', $artefak->hash(), $rilis->artifactHash],
             ['sha256 MANIFEST.json', $manifestHash, $rilis->manifestHash],
-            ['archive size', (string) $artefak->ukuran(), (string) $rilis->artifactSize],
+            ['archive size', (string) $artefak->size(), (string) $rilis->artifactSize],
         ] as [$label, $nyata, $ditandatangani]) {
             if ($nyata !== $ditandatangani) {
                 $this->error("{$label} does not match what was signed.");

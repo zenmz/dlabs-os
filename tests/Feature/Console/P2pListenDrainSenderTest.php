@@ -18,27 +18,9 @@ class P2pListenDrainSenderTest extends TestCase
 {
     use RefreshDatabase;
 
-    /**
-     * Pengurasan inbox WAJIB meneruskan `sender`, sama seperti jalur SSE.
-     *
-     * Tanpa ini, listener yang menggerbangi sesuatu berdasarkan pengirim (kiriman paket DChat:
-     * hanya pengelola boleh memasang paket) melihat frame dari SSE punya `sender` dan
-     * frame dari pengurasan tidak — lalu menolak kiriman yang sah tanpa satu pun
-     * galat, dan hanya pada kiriman yang mendarat saat tak ada pelanggan SSE.
-     *
-     * `drainInbox()` dipanggil lewat refleksi karena `handle()` adalah loop tak
-     * berujung: satu-satunya alternatifnya menambah opsi ke command produksi demi
-     * test.
-     *
-     * DUA PILIHAN YANG MEMBUAT TEST INI TAK LAGI BERGANTUNG KEADAAN. `Event::fake` dipakai
-     * alih-alih mendaftarkan closure sendiri: closure test selalu terdaftar PALING AKHIR di
-     * belakang 19 listener produksi, dan satu di antaranya yang melempar membuat
-     * `drainInbox()` melompat ke item berikutnya — closure-nya tak pernah dipanggil, dan
-     * gejalanya cuma "actual size 0". Keluaran command ditampung `BufferedOutput`, bukan
-     * dibuang ke `NullOutput`: kalau pengurasan gagal membaca inbox ia MEMPERINGATKAN lalu
-     * kembali diam-diam, jadi tanpa ditampung kegagalan jenis itu juga menyamar jadi 0.
-     */
-    public function test_pengurasan_inbox_meneruskan_sender(): void
+    // drainInbox() must forward `sender` like the SSE path, or listeners gating on it reject valid drained items.
+    // Event::fake and a buffered output keep this independent of the 19 production listeners and of silent inbox-read warnings.
+    public function test_inbox_drain_forwards_sender(): void
     {
         $sender = str_repeat('ab', 32);
 
@@ -64,9 +46,9 @@ class P2pListenDrainSenderTest extends TestCase
         $drain->invoke($command, app(P2pService::class));
 
         $this->assertStringNotContainsString(
-            'inbox daemon belum bisa dibaca',
+            'daemon inbox not readable yet',
             $keluaran->fetch(),
-            'Pengurasan gagal membaca inbox — periksa fake HTTP-nya, bukan payload event.'
+            'Draining failed to read the inbox: check the HTTP fake, not the event payload.'
         );
 
         Event::assertDispatched(

@@ -7,15 +7,11 @@ use App\Licensing\DomainSeparation;
 use App\Support\Release\CoreRelease;
 use Tests\TestCase;
 
-/**
- * Penjaga tanda tangan artefak rilis core. Yang diuji di sini bukan kriptografinya —
- * `Canonical` sudah punya penjaganya sendiri — melainkan bahwa tanda tangan ini mengikat
- * BYTE artefak yang benar, dan tak bisa dipakai ulang sebagai objek lain.
- */
+/** Guards the core release artifact signature: it must bind the right artifact BYTES and not be reusable for another object. */
 class CoreReleaseSignatureTest extends TestCase
 {
-    /** Tanda tangan yang sah atas artefak ini harus tetap sah setelah bolak-balik JSON. */
-    public function test_tanda_tangan_bertahan_lewat_serialisasi(): void
+    /** A valid signature over this artifact stays valid after a JSON round trip. */
+    public function test_signature_survives_serialization(): void
     {
         [$pub, $seed] = $this->kunci();
 
@@ -26,11 +22,8 @@ class CoreReleaseSignatureTest extends TestCase
         $this->assertTrue($ulang->signatureValidFor($ulang->signature, $pub));
     }
 
-    /**
-     * Satu byte artefak yang berubah membatalkan tanda tangannya. Ini seluruh gunanya:
-     * mirror yang menukar isi arsip tak boleh bisa memakai ulang tanda tangan lama.
-     */
-    public function test_hash_artefak_yang_berubah_membatalkan_tanda_tangan(): void
+    /** Changing one artifact byte voids its signature; a mirror swapping archive content cannot reuse the old one. */
+    public function test_changed_artifact_hash_voids_signature(): void
     {
         [$pub, $seed] = $this->kunci();
 
@@ -40,11 +33,8 @@ class CoreReleaseSignatureTest extends TestCase
         $this->assertFalse($palsu->signatureValidFor($tanda, $pub));
     }
 
-    /**
-     * MANIFEST.json ikut ditandatangani, bukan cuma arsipnya. Tanpa ini isi manifest bisa
-     * ditukar di dalam arsip yang di-repack tanpa satu pun pemeriksaan berteriak.
-     */
-    public function test_manifest_yang_berubah_membatalkan_tanda_tangan(): void
+    /** MANIFEST.json is signed too, not only the archive. */
+    public function test_changed_manifest_voids_signature(): void
     {
         [$pub, $seed] = $this->kunci();
 
@@ -54,12 +44,8 @@ class CoreReleaseSignatureTest extends TestCase
         $this->assertFalse($palsu->signatureValidFor($tanda, $pub));
     }
 
-    /**
-     * `object_type` artefak core BERBEDA dari rilis paket. Keduanya ditandatangani
-     * release-signer yang sama, jadi tanpa pemisahan ini sebuah tanda tangan artefak core
-     * bisa dibaca ulang sebagai rilis paket di jalur DMarket.
-     */
-    public function test_object_type_terpisah_dari_rilis_paket(): void
+    /** The core artifact `object_type` differs from package releases, so a core signature cannot be reread as a package release. */
+    public function test_object_type_is_separate_from_package_release(): void
     {
         $this->assertSame(DomainSeparation::OBJECT_CORE_RELEASE, $this->rilis()->objectType());
         $this->assertNotSame(DomainSeparation::OBJECT_PACKAGE_RELEASE, $this->rilis()->objectType());

@@ -5,115 +5,91 @@ namespace Tests\Feature;
 use Symfony\Component\Finder\Finder;
 use Tests\TestCase;
 
-/**
- * Penjaga pola yang benar di POSIX tapi diam-diam salah di Windows.
- *
- * Dua pola yang sudah pernah menggigit di repo ini, dan keduanya tidak memunculkan
- * kegagalan yang menunjuk sebabnya:
- *
- * - `exec('rm -rf …')` — Windows tak punya `rm`, jadi perintahnya gagal tanpa suara
- *   ("'rm' is not recognized…") dan folder uji menumpuk sampai test berikutnya ikut
- *   terganggu. Penggantinya `hapusFolderTes()` di tests/Pest.php.
- * - `exec("cd {$dir} && …")` — di `cmd.exe`, `cd` TANPA `/d` tidak pindah drive. Folder
- *   fixture di `C:\Temp` tak pernah jadi cwd kalau repo ada di `D:`, jadi perintahnya
- *   jalan di repo server ini sendiri — sempat melahirkan commit liar di repo core.
- *   Penggantinya `jalankanDiFolder()` / `barisAkhirDiFolder()`.
- * - `sh -c 'command -v …'` — `command -v` hanya ada di shell POSIX; di Windows
- *   `Process::run()` lewat `cmd.exe` dan selalu gagal, sehingga perkakas yang ADA
- *   terbaca sebagai tidak ada. Penggantinya `App\Support\BinaryFinder`.
- *
- * JANGKAUANNYA CORE SAJA (`app/`, `tests/`). Test milik paket tinggal di repo paketnya
- * masing-masing (ADR-013), jadi berkas ini tak bisa — dan tak boleh — menegakkan aturan
- * di sana; per 2026-09-13 DCode, DWallet, dan DWebEnv masih memuat pola-pola itu.
- */
+/** Guards POSIX-only shell patterns in core (`rm -rf`, `cd` without /d, `command -v`, ':'-joined PATH); package tests live in their own repos. */
 class CrossOsConventionTest extends TestCase
 {
-    public function test_test_core_tak_memanggil_perintah_posix_lewat_shell(): void
+    public function test_core_tests_do_not_call_posix_commands_through_shell(): void
     {
-        $pelanggaran = [];
+        $violations = [];
 
-        foreach ($this->berkas(base_path('tests'), '*.php') as $file) {
-            // tests/Pest.php justru yang MENJELASKAN pola-pola ini di docblock helpernya.
+        foreach ($this->files(base_path('tests'), '*.php') as $file) {
+            // Pest.php documents these patterns in its helpers
             if ($file->getFilename() === 'Pest.php') {
                 continue;
             }
 
-            foreach ($this->baris($file->getRealPath()) as $n => $baris) {
-                if ($this->komentar($baris)) {
+            foreach ($this->lines($file->getRealPath()) as $n => $line) {
+                if ($this->isComment($line)) {
                     continue;
                 }
 
-                if (preg_match('/\b(exec|shell_exec|passthru|system)\s*\(\s*[\'"](rm -rf|cd )/', $baris)
-                    || preg_match('/\b(exec|shell_exec|passthru|system)\s*\(\s*[\'"]cd [\'"]/', $baris)) {
-                    $pelanggaran[] = $file->getRelativePathname().':'.($n + 1).'  '.trim($baris);
+                if (preg_match('/\b(exec|shell_exec|passthru|system)\s*\(\s*[\'"](rm -rf|cd )/', $line)
+                    || preg_match('/\b(exec|shell_exec|passthru|system)\s*\(\s*[\'"]cd [\'"]/', $line)) {
+                    $violations[] = $file->getRelativePathname().':'.($n + 1).'  '.trim($line);
                 }
             }
         }
 
-        $this->assertSame([], $pelanggaran, "Pola shell POSIX di test core — pakai hapusFolderTes()/jalankanDiFolder() dari tests/Pest.php:\n".implode("\n", $pelanggaran));
+        $this->assertSame([], $violations, "POSIX shell pattern in core tests — use deleteTestDirectory()/runInDirectory() from tests/Pest.php:\n".implode("\n", $violations));
     }
 
-    public function test_core_tak_mencari_perkakas_lewat_command_v(): void
+    public function test_core_does_not_look_up_binaries_with_command_v(): void
     {
-        $pelanggaran = [];
+        $violations = [];
 
-        foreach ($this->berkas(base_path('app'), '*.php') as $file) {
-            foreach ($this->baris($file->getRealPath()) as $n => $baris) {
-                if ($this->komentar($baris)) {
+        foreach ($this->files(base_path('app'), '*.php') as $file) {
+            foreach ($this->lines($file->getRealPath()) as $n => $line) {
+                if ($this->isComment($line)) {
                     continue;
                 }
 
-                if (str_contains($baris, 'command -v')) {
-                    $pelanggaran[] = $file->getRelativePathname().':'.($n + 1).'  '.trim($baris);
+                if (str_contains($line, 'command -v')) {
+                    $violations[] = $file->getRelativePathname().':'.($n + 1).'  '.trim($line);
                 }
             }
         }
 
-        $this->assertSame([], $pelanggaran, "`command -v` hanya ada di shell POSIX — pakai App\\Support\\BinaryFinder:\n".implode("\n", $pelanggaran));
+        $this->assertSame([], $violations, "`command -v` exists only in POSIX shells — use App\\Support\\BinaryFinder:\n".implode("\n", $violations));
     }
 
-    public function test_core_tak_menggabungkan_path_dengan_titik_dua(): void
+    public function test_core_does_not_join_path_with_colon(): void
     {
-        $pelanggaran = [];
+        $violations = [];
 
-        foreach ($this->berkas(base_path('app'), '*.php') as $file) {
-            foreach ($this->baris($file->getRealPath()) as $n => $baris) {
-                if ($this->komentar($baris)) {
+        foreach ($this->files(base_path('app'), '*.php') as $file) {
+            foreach ($this->lines($file->getRealPath()) as $n => $line) {
+                if ($this->isComment($line)) {
                     continue;
                 }
 
-                if (preg_match('/implode\s*\(\s*[\'"]:\s*[\'"]\s*,/', $baris)) {
-                    $pelanggaran[] = $file->getRelativePathname().':'.($n + 1).'  '.trim($baris);
+                if (preg_match('/implode\s*\(\s*[\'"]:\s*[\'"]\s*,/', $line)) {
+                    $violations[] = $file->getRelativePathname().':'.($n + 1).'  '.trim($line);
                 }
             }
         }
 
-        $this->assertSame([], $pelanggaran, "Penggabungan PATH wajib memakai PATH_SEPARATOR, bukan ':' (merusak huruf drive Windows C:\\):\n".implode("\n", $pelanggaran));
+        $this->assertSame([], $violations, "PATH must be joined with PATH_SEPARATOR, not ':' (breaks Windows drive letters like C:\\):\n".implode("\n", $violations));
     }
 
-    /**
-     * Baris komentar dilewati. Aturan seperti ini selalu perlu DIJELASKAN, dan
-     * penjelasannya mau tak mau menyebut pola yang dilarang — penjaga yang membaca
-     * komentar akan menandai dokumentasinya sendiri sebagai pelanggaran.
-     */
-    private function komentar(string $baris): bool
+    // Comment lines are skipped: explaining a banned pattern necessarily names it
+    private function isComment(string $line): bool
     {
-        $bersih = ltrim($baris);
+        $trimmed = ltrim($line);
 
-        return $bersih === ''
-            || str_starts_with($bersih, '//')
-            || str_starts_with($bersih, '*')
-            || str_starts_with($bersih, '/*')
-            || str_starts_with($bersih, '#');
+        return $trimmed === ''
+            || str_starts_with($trimmed, '//')
+            || str_starts_with($trimmed, '*')
+            || str_starts_with($trimmed, '/*')
+            || str_starts_with($trimmed, '#');
     }
 
-    private function berkas(string $dir, string $pola): Finder
+    private function files(string $dir, string $pattern): Finder
     {
-        return (new Finder)->files()->in($dir)->name($pola);
+        return (new Finder)->files()->in($dir)->name($pattern);
     }
 
     /** @return list<string> */
-    private function baris(string $path): array
+    private function lines(string $path): array
     {
         return preg_split('/\R/', (string) file_get_contents($path)) ?: [];
     }

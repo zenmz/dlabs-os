@@ -26,14 +26,14 @@ class WindowLayoutControllerTest extends TestCase
         ], $overrides);
     }
 
-    public function test_show_mengembalikan_windows_kosong_kalau_belum_ada_data(): void
+    public function test_show_returns_empty_windows_when_no_data(): void
     {
         $this->getJson(route('api.window-layout.show'))
             ->assertOk()
             ->assertJson(['windows' => []]);
     }
 
-    public function test_update_menyimpan_windows_dan_show_mengembalikan_yang_sama(): void
+    public function test_update_stores_windows_and_show_returns_the_same(): void
     {
         $windows = [$this->sampleWindow(['windowUid' => 'win-abc123'])];
 
@@ -50,21 +50,21 @@ class WindowLayoutControllerTest extends TestCase
             ->assertJsonPath('windows.0.zIndex', 3);
     }
 
-    public function test_update_menolak_window_tanpa_field_wajib(): void
+    public function test_update_rejects_window_without_required_fields(): void
     {
         $this->putJson(route('api.window-layout.update'), ['windows' => [$this->sampleWindow(['x' => null])]])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['windows.0.x']);
     }
 
-    public function test_update_menolak_window_tanpa_window_uid(): void
+    public function test_update_rejects_window_without_window_uid(): void
     {
         $this->putJson(route('api.window-layout.update'), ['windows' => [$this->sampleWindow(['windowUid' => null])]])
             ->assertStatus(422)
             ->assertJsonValidationErrors(['windows.0.windowUid']);
     }
 
-    public function test_update_tidak_menyimpan_origin_id_ke_setting(): void
+    public function test_update_does_not_store_origin_id_in_setting(): void
     {
         $windows = [$this->sampleWindow()];
 
@@ -77,14 +77,8 @@ class WindowLayoutControllerTest extends TestCase
             ->assertJsonMissingPath('originId');
     }
 
-    /**
-     * Geometri chrome window (lebar & lipat panel inspector) harus BERTAHAN melewati
-     * PUT. Ini bukan tes formalitas: validate() cuma mengembalikan key yang
-     * dideklarasikan, jadi kalau rule `windows.*.chrome` lupa ditulis, field-nya
-     * dibuang DIAM-DIAM — tanpa error, tanpa gejala, sampai user sadar lebar
-     * panelnya lupa terus tiap reload.
-     */
-    public function test_update_menyimpan_geometri_chrome_window(): void
+    /** Window chrome geometry must SURVIVE the PUT; a missing `windows.*.chrome` rule would drop the field silently. */
+    public function test_update_stores_window_chrome_geometry(): void
     {
         $windows = [$this->sampleWindow([
             'windowUid' => 'win-chrome',
@@ -101,14 +95,14 @@ class WindowLayoutControllerTest extends TestCase
             ->assertJsonPath('windows.0.chrome.inspectorCollapsed', true);
     }
 
-    public function test_update_menerima_window_tanpa_chrome(): void
+    public function test_update_accepts_window_without_chrome(): void
     {
-        // Layout lama (dibuat sebelum chrome ada) tak boleh ditolak.
+        // an old layout (created before chrome existed) must not be rejected
         $this->putJson(route('api.window-layout.update'), ['windows' => [$this->sampleWindow()]])
             ->assertOk();
     }
 
-    public function test_update_menolak_windows_bukan_array(): void
+    public function test_update_rejects_non_array_windows(): void
     {
         $this->putJson(route('api.window-layout.update'), ['windows' => 'bukan-array'])
             ->assertStatus(422)

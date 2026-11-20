@@ -4,14 +4,10 @@ namespace Tests\Feature;
 
 use Tests\TestCase;
 
-/**
- * Penegak ADR-039. `--testsuite=Core` hanya berarti "OS saja" kalau test paket benar-benar
- * tak tinggal di `tests/`; sebelum berkas ini, batasnya cuma konvensi — dan tiga test milik
- * widget sempat hidup di sini tanpa ada yang merah.
- */
+/** `--testsuite=Core` means "OS only" only if package tests do not live in `tests/`. */
 class TestScopeConventionTest extends TestCase
 {
-    public function test_tests_inti_tidak_menguji_kode_milik_paket(): void
+    public function test_core_tests_do_not_test_package_code(): void
     {
         $pelanggar = [];
 
@@ -30,9 +26,9 @@ class TestScopeConventionTest extends TestCase
         $this->assertSame(
             [],
             $pelanggar,
-            'Test di tests/ core menyentuh kode milik paket. Lingkup test mengikuti yang disentuh '
-            .'(ADR-039): pindahkan ke plugins|widgets/{Nama}/Tests/ supaya `composer test:core` '
-            .'tetap berarti "OS saja".'
+            'A test in core tests/ touches package-owned code. Test scope follows what is touched: '
+            .'move it to plugins|widgets/{Name}/Tests/ so `composer test:core` '
+            .'keeps meaning "OS only".'
         );
     }
 }

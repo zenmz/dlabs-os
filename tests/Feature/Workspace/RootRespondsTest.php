@@ -9,7 +9,7 @@ class RootRespondsTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_rute_akar_menjawab_200(): void
+    public function test_root_route_answers_200(): void
     {
         $response = $this->get('/');
 

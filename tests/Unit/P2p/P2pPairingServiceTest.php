@@ -32,7 +32,7 @@ class P2pPairingServiceTest extends TestCase
         );
     }
 
-    public function test_create_session_menghasilkan_pin_6_digit_dan_qr_payload(): void
+    public function test_create_session_yields_6_digit_pin_and_qr_payload(): void
     {
         Http::fake([
             'p2pd.test/trust/qr/issue' => Http::response(['nonce' => 'nonce12345678', 'expires_at' => 1731456000000]),
@@ -49,14 +49,14 @@ class P2pPairingServiceTest extends TestCase
         $this->assertStringContainsString('pin='.$session['pin'], $session['qr_payload']);
         $this->assertSame(300, $session['expires_in']);
 
-        // Pastikan tersimpan di Cache
+        // Ensure it is stored in Cache
         $stored = $this->pairingService->getSession($session['token']);
         $this->assertNotNull($stored);
         $this->assertSame('pending', $stored['status']);
         $this->assertSame($session['pin'], $stored['pin']);
     }
 
-    public function test_get_session_mengembalikan_null_jika_kedaluwarsa(): void
+    public function test_get_session_returns_null_when_expired(): void
     {
         Http::fake([
             'p2pd.test/trust/qr/issue' => Http::response(['nonce' => 'nonce123', 'expires_at' => 1731456000000]),
@@ -66,7 +66,7 @@ class P2pPairingServiceTest extends TestCase
 
         $session = $this->pairingService->createSession();
 
-        // Manipulasi expires_at ke masa lalu
+        // Move expires_at into the past
         $cached = Cache::get(P2pPairingService::SESSION_PREFIX.$session['token']);
         $cached['expires_at'] = now()->timestamp - 10;
         Cache::put(P2pPairingService::SESSION_PREFIX.$session['token'], $cached, 300);
@@ -75,7 +75,7 @@ class P2pPairingServiceTest extends TestCase
         $this->assertNull($retrieved);
     }
 
-    public function test_join_session_via_pin_berhasil_mengubah_status_ke_requested(): void
+    public function test_join_session_via_pin_succeeds_and_changes_status_to_requested(): void
     {
         Http::fake([
             'p2pd.test/trust/qr/issue' => Http::response(['nonce' => 'nonce123', 'expires_at' => 1731456000000]),
@@ -99,7 +99,7 @@ class P2pPairingServiceTest extends TestCase
         $this->assertSame('MacBook Client', $joined['client']['name']);
     }
 
-    public function test_join_session_menolak_endpoint_id_invalid_dan_mengurangi_attempts(): void
+    public function test_join_session_rejects_invalid_endpoint_id_and_reduces_attempts(): void
     {
         Http::fake([
             'p2pd.test/trust/qr/issue' => Http::response(['nonce' => 'nonce123', 'expires_at' => 1731456000000]),
@@ -115,7 +115,7 @@ class P2pPairingServiceTest extends TestCase
         ]);
     }
 
-    public function test_confirm_session_approve_menambahkan_ca_trust_dan_kontak_tepercaya(): void
+    public function test_confirm_session_approve_adds_ca_trust_and_trusted_contact(): void
     {
         Http::fake([
             'p2pd.test/trust/qr/issue' => Http::response(['nonce' => 'qrnonce999', 'expires_at' => 1731456000000]),
@@ -142,7 +142,7 @@ class P2pPairingServiceTest extends TestCase
         Http::assertSent(fn ($req) => str_contains($req->url(), '/crdt/contacts') && ($req['trusted'] ?? false) === true);
     }
 
-    public function test_confirm_session_reject_mengubah_status_ke_rejected(): void
+    public function test_confirm_session_reject_changes_status_to_rejected(): void
     {
         Http::fake([
             'p2pd.test/trust/qr/issue' => Http::response(['nonce' => 'qrnonce999', 'expires_at' => 1731456000000]),
@@ -162,7 +162,7 @@ class P2pPairingServiceTest extends TestCase
         $this->assertSame('rejected', $confirmed['status']);
     }
 
-    public function test_get_lan_neighbors_menggabungkan_status_kontak(): void
+    public function test_get_lan_neighbors_merges_contact_status(): void
     {
         $idA = '5555555555555555555555555555555555555555555555555555555555555555';
         $idB = '6666666666666666666666666666666666666666666666666666666666666666';

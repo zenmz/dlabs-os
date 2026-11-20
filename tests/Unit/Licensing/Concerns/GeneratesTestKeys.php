@@ -4,7 +4,7 @@ namespace Tests\Unit\Licensing\Concerns;
 
 use App\Licensing\Canonical;
 
-/** Helper deterministik utk seed/keypair ed25519 di test — bukan aman produksi. */
+/** Deterministic ed25519 seed/keypair helper for tests; not production safe. */
 trait GeneratesTestKeys
 {
     protected function seed(int $n): string

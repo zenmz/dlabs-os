@@ -11,7 +11,7 @@ class DockOrderTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_remove_membuang_slug_dan_menjaga_urutan(): void
+    public function test_remove_drops_slug_and_keeps_order(): void
     {
         Setting::create(['key' => DockOrder::SETTING_KEY, 'value' => ['dkit', 'dtabula', 'dwebenv', 'dummy']]);
 
@@ -23,7 +23,7 @@ class DockOrderTest extends TestCase
         );
     }
 
-    public function test_remove_mengembalikan_false_kalau_slug_tak_ada(): void
+    public function test_remove_returns_false_when_slug_missing(): void
     {
         Setting::create(['key' => DockOrder::SETTING_KEY, 'value' => ['dkit', 'dwebenv']]);
 
@@ -32,12 +32,12 @@ class DockOrderTest extends TestCase
         $this->assertSame(['dkit', 'dwebenv'], Setting::where('key', DockOrder::SETTING_KEY)->value('value'));
     }
 
-    public function test_remove_mengembalikan_false_kalau_setting_belum_ada(): void
+    public function test_remove_returns_false_when_setting_missing(): void
     {
         $this->assertFalse(DockOrder::remove('dummy'));
     }
 
-    public function test_remove_hidden_membuang_slug_dari_daftar_dicabut(): void
+    public function test_remove_hidden_drops_slug_from_removed_list(): void
     {
         Setting::create(['key' => DockOrder::HIDDEN_KEY, 'value' => ['dkit', 'dummy']]);
 
@@ -46,7 +46,7 @@ class DockOrderTest extends TestCase
         $this->assertSame(['dkit'], Setting::where('key', DockOrder::HIDDEN_KEY)->value('value'));
     }
 
-    public function test_remove_hidden_tidak_menyentuh_urutan_dock(): void
+    public function test_remove_hidden_does_not_touch_dock_order(): void
     {
         Setting::create(['key' => DockOrder::SETTING_KEY, 'value' => ['dkit', 'dummy']]);
         Setting::create(['key' => DockOrder::HIDDEN_KEY, 'value' => ['dummy']]);
@@ -56,7 +56,7 @@ class DockOrderTest extends TestCase
         $this->assertSame(['dkit', 'dummy'], Setting::where('key', DockOrder::SETTING_KEY)->value('value'));
     }
 
-    public function test_remove_hidden_mengembalikan_false_kalau_setting_belum_ada(): void
+    public function test_remove_hidden_returns_false_when_setting_missing(): void
     {
         $this->assertFalse(DockOrder::removeHidden('dummy'));
     }

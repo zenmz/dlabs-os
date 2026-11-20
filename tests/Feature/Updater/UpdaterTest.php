@@ -10,11 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Process;
 use Tests\TestCase;
 
-/**
- * Diuji terhadap git SUNGGUHAN di direktori sementara, bukan terhadap tiruan: yang
- * sedang dijaga justru keputusan git itu sendiri (apa yang bisa fast-forward, apa yang
- * dianggap menyimpang), dan tiruan cuma akan mengulang dugaan kita tentangnya.
- */
+/** Tested against REAL git in a temp directory: the git decisions (fast-forward vs diverged) are what is guarded. */
 class UpdaterTest extends TestCase
 {
     use RefreshDatabase;
@@ -36,7 +32,7 @@ class UpdaterTest extends TestCase
         parent::tearDown();
     }
 
-    /** Repo asal berisi satu commit, plus satu clone yang melacaknya. */
+    /** Origin repo with one commit, plus a clone tracking it. */
     private function repoDanClone(): array
     {
         $origin = $this->root.'/origin';
@@ -68,8 +64,7 @@ class UpdaterTest extends TestCase
 
     private function updater(string $repo): Updater
     {
-        // Inventaris dibuat mandul: yang sedang diuji adalah keputusan per-repo, dan
-        // memindai instalasi nyata akan menarik seluruh pohon kerja mesin ini ke dalam tes.
+        // Inventory is neutered: per-repo decisions are under test, and scanning the real install would pull this machine's whole working tree into the test.
         return new Updater(new class($repo) extends RepoInventory
         {
             public function __construct(private readonly string $repo) {}
@@ -81,7 +76,7 @@ class UpdaterTest extends TestCase
         });
     }
 
-    public function test_repo_bersih_yang_tertinggal_ditarik(): void
+    public function test_clean_lagging_repo_is_pulled(): void
     {
         [$kerja, $clone] = $this->repoDanClone();
 
@@ -99,7 +94,7 @@ class UpdaterTest extends TestCase
         $this->assertSame("dua\n", file_get_contents($clone.'/README.md'));
     }
 
-    public function test_repo_yang_sudah_mutakhir_tidak_disentuh(): void
+    public function test_up_to_date_repo_is_not_touched(): void
     {
         [, $clone] = $this->repoDanClone();
 
@@ -109,11 +104,8 @@ class UpdaterTest extends TestCase
         $this->assertSame(Updater::STATE_CURRENT, $hasil['repos'][0]['state']);
     }
 
-    /**
-     * Mesin pengembang: perubahan yang belum di-commit harus menahan tarikan, kalau tidak
-     * pembaruan otomatis menghapus kerja pemiliknya dari sebuah cron.
-     */
-    public function test_perubahan_belum_di_commit_menahan_tarikan(): void
+    // Developer machine: uncommitted changes must hold the pull, or auto-update would delete the owner's work from a cron.
+    public function test_uncommitted_changes_hold_the_pull(): void
     {
         [$kerja, $clone] = $this->repoDanClone();
 
@@ -131,7 +123,7 @@ class UpdaterTest extends TestCase
         $this->assertSame("disunting di sini\n", file_get_contents($clone.'/README.md'));
     }
 
-    public function test_commit_lokal_yang_belum_di_push_menahan_tarikan(): void
+    public function test_unpushed_local_commit_holds_the_pull(): void
     {
         [$kerja, $clone] = $this->repoDanClone();
 
@@ -148,8 +140,8 @@ class UpdaterTest extends TestCase
         $this->assertSame('unpushed commits', $hasil['repos'][0]['reason']);
     }
 
-    /** Riwayat yang menyimpang menuntut keputusan orang, bukan merge dari cron. */
-    public function test_riwayat_menyimpang_dilewati_bukan_di_merge(): void
+    /** Diverged history needs a human decision, not a merge from cron. */
+    public function test_diverged_history_is_skipped_not_merged(): void
     {
         [$kerja, $clone] = $this->repoDanClone();
 
@@ -167,12 +159,8 @@ class UpdaterTest extends TestCase
         $this->assertSame('history diverged: cannot fast-forward', $hasil['repos'][0]['reason']);
     }
 
-    /**
-     * Jalur layar: menjawab dari ref yang sudah ada di disk, tanpa menyentuh jaringan.
-     * Yang dijaga di sini bukan kecepatannya, melainkan bahwa jawabannya tetap benar —
-     * termasuk bahwa commit yang belum pernah di-`fetch` memang belum terlihat.
-     */
-    public function test_periksa_tanpa_jaringan_memakai_ref_yang_sudah_ditarik(): void
+    // Screen path: answers from refs already on disk without touching the network; a never-fetched commit is correctly not visible.
+    public function test_offline_check_uses_already_fetched_refs(): void
     {
         [$kerja, $clone] = $this->repoDanClone();
 
@@ -189,7 +177,7 @@ class UpdaterTest extends TestCase
         $this->assertSame(Updater::STATE_BEHIND, $this->updater($clone)->check(fetch: false)[0]['state']);
     }
 
-    public function test_repo_tanpa_upstream_dilewati_dengan_alasannya(): void
+    public function test_repo_without_upstream_is_skipped_with_reason(): void
     {
         [, $clone] = $this->repoDanClone();
 
@@ -201,7 +189,7 @@ class UpdaterTest extends TestCase
         );
     }
 
-    public function test_satu_repo_bisa_diperiksa_sendiri(): void
+    public function test_single_repo_can_be_checked_alone(): void
     {
         [$kerja, $clone] = $this->repoDanClone();
 
@@ -215,15 +203,15 @@ class UpdaterTest extends TestCase
         $this->assertNull($this->updater($clone)->checkOne('entah'));
     }
 
-    /** Kerangka layar tak boleh menyentuh git — itu seluruh sebab ia dipisah. */
-    public function test_daftar_repo_tak_menyentuh_git(): void
+    /** The screen skeleton must not touch git; that is why it is separate. */
+    public function test_repo_list_does_not_touch_git(): void
     {
         [, $clone] = $this->repoDanClone();
 
         $this->assertSame([['name' => 'uji', 'path' => $clone]], $this->updater($clone)->repos());
     }
 
-    public function test_saklar_otomatis_bawaannya_menyala(): void
+    public function test_auto_switch_defaults_to_on(): void
     {
         $this->assertTrue(app(UpdatePolicy::class)->autoEnabled());
 
@@ -232,7 +220,7 @@ class UpdaterTest extends TestCase
         $this->assertFalse(app(UpdatePolicy::class)->autoEnabled());
     }
 
-    public function test_commit_yang_akan_masuk_disebutkan(): void
+    public function test_incoming_commits_are_listed(): void
     {
         [$kerja, $clone] = $this->repoDanClone();
 

@@ -86,12 +86,12 @@ class WorkflowArtifactStorageTest extends TestCase
         $this->assertTrue($artifact->isMarkdown());
         $this->assertFalse($artifact->isDiff());
 
-        // Pastikan berkas benar tersimpan di blob dir
+        // Ensure the file is really stored in the blob dir
         $expectedPath = $this->tempBlobDir.'/'.$artifact->hash;
         $this->assertFileExists($expectedPath);
         $this->assertSame($content, file_get_contents($expectedPath));
 
-        // Verifikasi pembacaan konten dan relasi
+        // Verify content reading and relations
         $this->assertSame($content, $service->readContent($artifact));
         $this->assertSame($workflow->id, $artifact->workflow->id);
         $this->assertSame($task->id, $artifact->task->id);

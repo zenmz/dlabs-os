@@ -87,7 +87,7 @@ class VerifyBrowserOriginTest extends TestCase
     }
 
     #[DataProvider('matrix')]
-    public function test_matriks_header_metode_dan_content_type(string $method, ?string $site, ?string $origin, ?string $contentType, bool $xrw, int $status): void
+    public function test_header_method_and_content_type_matrix(string $method, ?string $site, ?string $origin, ?string $contentType, bool $xrw, int $status): void
     {
         $response = $this->send($method, $site, $origin, $contentType, $xrw);
 
@@ -103,7 +103,7 @@ class VerifyBrowserOriginTest extends TestCase
     }
 
     #[DataProvider('anyHost')]
-    public function test_host_apa_pun_yang_sama_dengan_origin_lolos(string $host): void
+    public function test_any_host_equal_to_origin_passes(string $host): void
     {
         foreach (['POST', 'PUT', 'DELETE'] as $method) {
             $this->send($method, null, 'http://'.$host, 'application/x-www-form-urlencoded', false, $host)->assertOk();
@@ -112,7 +112,7 @@ class VerifyBrowserOriginTest extends TestCase
         }
     }
 
-    public function test_poc_form_post_dari_situs_lain_tanpa_fetch_metadata_ditolak(): void
+    public function test_cross_site_form_post_poc_without_fetch_metadata_is_rejected(): void
     {
         $this->send('POST', null, 'http://evil.example', 'application/x-www-form-urlencoded', false, params: ['name' => 'x'])
             ->assertForbidden()
@@ -121,7 +121,7 @@ class VerifyBrowserOriginTest extends TestCase
         $this->assertSame(0, $this->handlerHits);
     }
 
-    public function test_spoofing_method_lewat_form_tak_sampai_handler(): void
+    public function test_method_spoofing_via_form_never_reaches_handler(): void
     {
         $this->send('POST', null, 'http://evil.example', 'application/x-www-form-urlencoded', false, params: ['_method' => 'DELETE'])->assertForbidden();
         $this->send('POST', null, 'null', 'application/x-www-form-urlencoded', false, params: ['_method' => 'DELETE'])->assertForbidden();
@@ -135,7 +135,7 @@ class VerifyBrowserOriginTest extends TestCase
             ->assertJson(['method' => 'DELETE']);
     }
 
-    public function test_klien_lokal_tanpa_browser_lolos_dengan_penanda(): void
+    public function test_local_non_browser_client_passes_with_marker(): void
     {
         $this->send('POST', null, null, null, false, extra: ['HTTP_X_DLABSOS_REQUEST' => '1'])->assertOk();
         $this->send('DELETE', null, null, 'application/x-www-form-urlencoded', false, extra: ['HTTP_X_DLABSOS_REQUEST' => '1'])->assertOk();
@@ -147,14 +147,14 @@ class VerifyBrowserOriginTest extends TestCase
             ->assertJson(['key' => 'http.request_marker_required']);
     }
 
-    public function test_content_type_sederhana_yang_menyamar_json_ditolak(): void
+    public function test_simple_content_type_posing_as_json_is_rejected(): void
     {
         $this->send('POST', null, null, 'text/plain; x=/json', false)->assertForbidden();
         $this->send('POST', null, null, 'text/plain+json', false)->assertForbidden();
         $this->send('POST', null, null, 'multipart/form-data; boundary=application/json', false)->assertForbidden();
     }
 
-    public function test_normalisasi_origin(): void
+    public function test_origin_normalization(): void
     {
         $this->send('POST', null, 'HTTP://Server.Test:5758', null, false)->assertOk();
         $this->send('POST', null, 'http://server.test', null, false, 'server.test:80')->assertOk();
@@ -171,7 +171,7 @@ class VerifyBrowserOriginTest extends TestCase
         $this->send('POST', null, '', null, false)->assertForbidden();
     }
 
-    public function test_sec_fetch_site_tak_peka_huruf_dan_nilai_asing_ditolak(): void
+    public function test_sec_fetch_site_is_case_insensitive_and_unknown_values_rejected(): void
     {
         $this->send('POST', 'Cross-Site', 'http://'.self::HOST, 'application/json', true)->assertForbidden();
         $this->send('POST', ' SAME-SITE ', 'http://'.self::HOST, 'application/json', true)->assertForbidden();
@@ -179,13 +179,13 @@ class VerifyBrowserOriginTest extends TestCase
         $this->send('POST', 'Same-Origin', 'http://evil.example', null, false)->assertOk();
     }
 
-    public function test_https_di_belakang_proxy_tls_lolos_lewat_fetch_metadata(): void
+    public function test_https_behind_tls_proxy_passes_via_fetch_metadata(): void
     {
         $this->send('POST', 'same-origin', 'https://server.test:15443', 'multipart/form-data; boundary=x', false, 'server.test:15443')->assertOk();
         $this->send('POST', null, 'https://server.test:15443', 'multipart/form-data; boundary=x', false, 'server.test:15443')->assertForbidden();
     }
 
-    public function test_alias_middleware_terdaftar(): void
+    public function test_middleware_alias_is_registered(): void
     {
         $this->call('POST', 'http://'.self::HOST.'/__test/browser-origin-alias', [], [], [], ['HTTP_ORIGIN' => 'http://evil.example'])->assertForbidden();
         $this->call('POST', 'http://'.self::HOST.'/__test/browser-origin-alias', [], [], [], ['HTTP_ORIGIN' => 'http://'.self::HOST])->assertOk();

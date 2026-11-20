@@ -17,13 +17,7 @@ use Mockery;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * `license:catch-up` — koreksi bug WS4 (sama persis `catalog:catch-up`):
- * SEBELUMNYA tak pernah panggil `P2pService::feedSubscribe()` sama sekali,
- * jadi node tak pernah eksplisit subscribe topic LicenseChain (gossip/sync
- * lintas host tak pernah jalan). Command ini tak punya test sebelumnya —
- * ditambah sekaligus dgn perbaikan.
- */
+/** `license:catch-up` must subscribe to the LicenseChain topic explicitly (same as `catalog:catch-up`). */
 class LicenseCatchUpCommandTest extends TestCase
 {
     use BuildsLicenseFixtures;
@@ -40,7 +34,7 @@ class LicenseCatchUpCommandTest extends TestCase
         app(AuthorityIngestPipeline::class)->ingest($event);
     }
 
-    public function test_catch_up_subscribe_dgn_members_dari_kontak_lalu_ingest_issuer_event(): void
+    public function test_catch_up_subscribes_with_members_from_contacts_then_ingests_issuer_event(): void
     {
         $this->bootstrapReseller();
 
@@ -51,7 +45,7 @@ class LicenseCatchUpCommandTest extends TestCase
 
         $p2p = Mockery::mock(P2pService::class);
         $p2p->shouldReceive('listContacts')->once()->andReturn([['endpoint_id' => 'kontak-a']]);
-        // Bug WS4: tanpa members, node subscribe pertama jadi "pulau" permanen di topic ini.
+        // Without members, the first subscribing node becomes a permanent island on this topic.
         $p2p->shouldReceive('feedSubscribe')->once()->with($feedId, ['kontak-a'])->andReturn(['ok' => true]);
         $p2p->shouldReceive('feedInventory')->once()->with($feedId)->andReturn([['event_id' => 'evt-1']]);
         $p2p->shouldReceive('feedGet')->once()->with($feedId, 'evt-1')->andReturn(['payload' => WireCodec::encodeIssuerEvent($event)]);
@@ -62,7 +56,7 @@ class LicenseCatchUpCommandTest extends TestCase
         $this->assertSame(StoredIssuerEvent::STATUS_VALID, StoredIssuerEvent::find($event->eventHash())->status);
     }
 
-    public function test_catch_up_peer_eksplisit_menang_atas_kontak_dikenal(): void
+    public function test_catch_up_explicit_peer_wins_over_known_contacts(): void
     {
         $feedId = LicenseTopic::feedId(DomainSeparation::NETWORK_ID);
 

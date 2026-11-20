@@ -4,105 +4,86 @@ namespace Tests\Feature;
 
 use Tests\TestCase;
 
-/**
- * Penegak aturan "docs mirror boundary kode" (lihat docs/00-naming-convention.md):
- * kernel/platform docs TAK boleh mengenumerasi plugin/widget konkret; katalog = filesystem
- * manifest + README paket. Test ini mekanis supaya sesi berikutnya tak diam-diam
- * mengembalikan enumerasi (yang cepat basi).
- */
+/** Enforces the "docs mirror the code boundary" rule: kernel docs must not enumerate concrete plugins/widgets. */
 class DocsBoundaryTest extends TestCase
 {
-    public function test_setiap_paket_plugin_punya_readme(): void
+    public function test_every_plugin_package_has_readme(): void
     {
         foreach (glob(base_path('plugins/*/manifest.json')) as $manifest) {
             $dir = dirname($manifest);
             $this->assertFileExists(
                 "{$dir}/README.md",
-                'Paket plugin '.basename($dir).' wajib punya README.md (dokumen paket, ikut plugin:pack). '
-                .'Katalog plugin = filesystem + README paket, bukan tabel di docs kernel.'
+                'Plugin package '.basename($dir).' must have a README.md (package document, ships with plugin:pack). '
+                .'The plugin catalog is the filesystem + package README, not a table in kernel docs.'
             );
         }
     }
 
-    public function test_setiap_paket_widget_punya_readme(): void
+    public function test_every_widget_package_has_readme(): void
     {
         foreach (glob(base_path('widgets/*/manifest.json')) as $manifest) {
             $dir = dirname($manifest);
             $this->assertFileExists(
                 "{$dir}/README.md",
-                'Paket widget '.basename($dir).' wajib punya README.md (dokumen paket, ikut widget:pack).'
+                'Widget package '.basename($dir).' must have a README.md (package document, ships with widget:pack).'
             );
         }
     }
 
-    /** @return list<string> seluruh berkas markdown di docs/, rekursif */
-    private function berkasDocs(): array
+    /** @return list<string> all markdown files under docs/, recursive */
+    private function docFiles(): array
     {
-        $berkas = [];
+        $files = [];
 
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(base_path('docs'))) as $f) {
             if ($f->isFile() && $f->getExtension() === 'md') {
-                $berkas[] = $f->getPathname();
+                $files[] = $f->getPathname();
             }
         }
 
-        return $berkas;
+        return $files;
     }
 
-    public function test_docs_core_tidak_memuat_kelas_milik_paket(): void
+    public function test_core_docs_do_not_contain_package_classes(): void
     {
-        foreach ($this->berkasDocs() as $doc) {
-            // ADR.md dikecualikan: register keputusan justru harus bisa menyebut pola yang DITOLAK
-            // ("import kelas paket lain") — melarangnya membuat alasan penolakan itu hilang.
-            if (basename($doc) === 'ADR.md') {
-                continue;
-            }
-
-            preg_match_all('/App\\\\(?:Plugins|Widgets)\\\\[A-Za-z]+/', file_get_contents($doc), $cocok);
+        foreach ($this->docFiles() as $doc) {
+            preg_match_all('/App\\\\(?:Plugins|Widgets)\\\\[A-Za-z]+/', file_get_contents($doc), $matches);
 
             $this->assertSame(
                 [],
-                array_values(array_unique($cocok[0])),
-                str_replace(base_path().'/', '', $doc).' menyebut kelas milik paket. '
-                .'docs/ core cuma memuat kontrak platform (ADR-047); pengetahuan domain paket tinggal '
-                .'di plugins|widgets/{Nama}/docs/ — di sini cukup satu tautan ke sana.'
+                array_values(array_unique($matches[0])),
+                str_replace(base_path().'/', '', $doc).' mentions a package-owned class. '
+                .'Core docs hold only the platform contract; package domain knowledge lives '
+                .'in plugins|widgets/{Name}/docs/, so link there instead.'
             );
         }
     }
 
-    public function test_docs_core_tidak_menunjuk_berkas_kode_milik_paket(): void
+    public function test_core_docs_do_not_point_to_package_code_files(): void
     {
-        // Tautan ke README/docs paket justru pola yang dianjurkan 00-naming-convention.md;
-        // yang dilarang adalah menunjuk berkas KODE-nya, karena itu tanda isinya ikut disalin.
-        foreach ($this->berkasDocs() as $doc) {
-            // ADR.md dikecualikan dengan alasan yang sama seperti di atas: kolom rujukannya
-            // memang menunjuk berkas tempat keputusan itu hidup.
-            if (basename($doc) === 'ADR.md') {
-                continue;
-            }
-
+        // links to package README/docs are the recommended pattern; pointing at their CODE files is not
+        foreach ($this->docFiles() as $doc) {
             preg_match_all(
                 '#\b(?:plugins|widgets)/[A-Za-z]+/(?!docs/|README\.md)[A-Za-z0-9_./-]*\.(?:php|svelte|js|go|rs|py)(?![A-Za-z0-9])#',
                 file_get_contents($doc),
-                $cocok
+                $matches
             );
 
             $this->assertSame(
                 [],
-                array_values(array_unique($cocok[0])),
-                str_replace(base_path().'/', '', $doc).' menunjuk berkas kode milik paket. '
-                .'Tunjuk README atau docs/ paketnya, bukan berkas kodenya (ADR-047).'
+                array_values(array_unique($matches[0])),
+                str_replace(base_path().'/', '', $doc).' points at a package code file. '
+                .'Point at the package README or docs/ instead.'
             );
         }
     }
 
-    public function test_kernel_docs_tidak_mengenumerasi_plugin_widget_konkret(): void
+    public function test_kernel_docs_do_not_enumerate_concrete_plugins_widgets(): void
     {
-        // Penanda tabel enumerasi lama yang sudah dibongkar — kalau muncul lagi berarti
-        // ada yang mengembalikan katalog konkret ke dalam dokumen kontrak platform.
+        // markers of the old, dismantled enumeration tables; their return means a concrete catalog crept back in
         $banned = [
-            'Contoh plugin yang sudah ada',
-            '## Widget bawaan',
+            'Existing plugin examples',
+            '## Built-in widgets',
         ];
 
         foreach (glob(base_path('docs/00-reference/50-workspace/*.md')) as $doc) {
@@ -111,9 +92,9 @@ class DocsBoundaryTest extends TestCase
                 $this->assertStringNotContainsString(
                     $marker,
                     $content,
-                    basename($doc).' memuat penanda enumerasi terlarang "'.$marker.'". '
-                    .'Kernel docs = kontrak platform; katalog plugin/widget di filesystem + README paket '
-                    .'(lihat docs/00-naming-convention.md).'
+                    basename($doc).' contains forbidden enumeration marker "'.$marker.'". '
+                    .'Kernel docs hold the platform contract; the plugin/widget catalog is the filesystem + package README '
+                    .'(see docs/00-naming-convention.md).'
                 );
             }
         }

@@ -5,22 +5,13 @@ namespace Tests\Feature\Workspace;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/**
- * Payload `window.__DLABS_BOOT__` — satu-satunya konfigurasi yang diterima browser
- * sebelum ia fetch apa pun.
- */
+/** The `window.__DLABS_BOOT__` payload: the only configuration the browser gets before fetching anything. */
 class BootPayloadTest extends TestCase
 {
     use RefreshDatabase;
 
-    /**
-     * Konfigurasi Reverb dikirim saat RUNTIME, bukan dipanggang ke bundle.
-     *
-     * Instalasi hasil `core:bundle` memakai aset yang dibangun di mesin perakit, sementara
-     * kredensial Reverb-nya digenerate di mesin pemakai saat pasang. Nilai yang dipanggang
-     * tak akan pernah cocok dengan yang dipakai server.
-     */
-    public function test_payload_membawa_konfigurasi_reverb(): void
+    // Reverb config is sent at RUNTIME, not baked into the bundle: core:bundle assets are built elsewhere than where credentials are generated.
+    public function test_payload_carries_reverb_config(): void
     {
         config([
             'broadcasting.connections.reverb.key' => 'kunci-uji',
@@ -37,10 +28,8 @@ class BootPayloadTest extends TestCase
         $this->assertSame('http', $boot['reverb']['scheme']);
     }
 
-    /**
-     * Secret Reverb tak pernah menyeberang ke browser — hanya app key, yang memang publik.
-     */
-    public function test_secret_reverb_tak_pernah_dikirim_ke_browser(): void
+    /** The Reverb secret never reaches the browser, only the (public) app key. */
+    public function test_reverb_secret_is_never_sent_to_browser(): void
     {
         config([
             'broadcasting.connections.reverb.key' => 'kunci-uji',
@@ -53,13 +42,8 @@ class BootPayloadTest extends TestCase
         $this->assertArrayNotHasKey('secret', $respons->viewData('boot')['reverb']);
     }
 
-    /**
-     * Tanpa kunci, payload-nya `null` — dan itu kontrak, bukan kebetulan: `echo.js` memakai
-     * ketiadaannya untuk TIDAK menginstansiasi Echo sama sekali. Pusher melempar "You must
-     * pass your app key" kalau tetap diinstansiasi, dan itu meruntuhkan seluruh boot desktop
-     * jadi layar kosong.
-     */
-    public function test_tanpa_kunci_payload_reverb_null(): void
+    // Without a key the payload is `null` by contract: echo.js then skips instantiating Echo, which would otherwise throw and blank the desktop.
+    public function test_without_key_reverb_payload_is_null(): void
     {
         config(['broadcasting.connections.reverb.key' => '']);
 

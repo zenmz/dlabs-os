@@ -8,14 +8,7 @@ use App\Support\Updater\Updater;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/**
- * Saklar pembaruan otomatis hanya menggerbang jalur TERJADWAL. Kalau ia juga menggerbang
- * pemanggilan tangan, tombol "Terapkan" di layar akan diam-diam tak melakukan apa pun —
- * dan itu kebalikan dari yang diminta saklar ini.
- *
- * `Updater` diganti tiruan: yang diuji keputusan perintahnya, dan `Updater` sungguhan akan
- * menarik 21 repo mesin ini ke dalam tes.
- */
+/** The auto-update switch gates only the SCHEDULED path; the manual "Apply" button must still work. Updater is mocked. */
 class UpdateApplyCommandTest extends TestCase
 {
     use RefreshDatabase;
@@ -45,7 +38,7 @@ class UpdateApplyCommandTest extends TestCase
         return $jejak;
     }
 
-    public function test_jalur_terjadwal_berhenti_saat_saklar_mati(): void
+    public function test_scheduled_path_stops_when_switch_is_off(): void
     {
         app(UpdatePolicy::class)->setAutoEnabled(false);
         $jejak = $this->rekamPemanggilan();
@@ -57,7 +50,7 @@ class UpdateApplyCommandTest extends TestCase
         $this->assertSame(0, $jejak->applyDipanggil);
     }
 
-    public function test_penerapan_tangan_melewati_saklar_yang_mati(): void
+    public function test_manual_apply_bypasses_the_off_switch(): void
     {
         app(UpdatePolicy::class)->setAutoEnabled(false);
         $jejak = $this->rekamPemanggilan();
@@ -67,7 +60,7 @@ class UpdateApplyCommandTest extends TestCase
         $this->assertSame(1, $jejak->applyDipanggil);
     }
 
-    public function test_jalur_terjadwal_jalan_saat_saklar_menyala(): void
+    public function test_scheduled_path_runs_when_switch_is_on(): void
     {
         $jejak = $this->rekamPemanggilan();
 

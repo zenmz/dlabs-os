@@ -8,11 +8,11 @@ use PHPUnit\Framework\TestCase;
 
 class BuildTargetTest extends TestCase
 {
-    public function test_sasaran_tak_dikenal_ditolak(): void
+    public function test_unknown_target_is_rejected(): void
     {
         foreach (['bukan-os', 'linux', 'linux-mips', 'freebsd-amd64', ''] as $buruk) {
             try {
-                BuildTarget::dari($buruk);
+                BuildTarget::fromSpec($buruk);
                 $this->fail("Sasaran \"{$buruk}\" seharusnya ditolak.");
             } catch (InvalidArgumentException) {
                 $this->addToAssertionCount(1);
@@ -20,36 +20,26 @@ class BuildTargetTest extends TestCase
         }
     }
 
-    /**
-     * `{CARGO_OUT}` HARUS berbeda antara native dan lintas-arch: cargo menaruh hasilnya di
-     * `target/release` saat membangun untuk dirinya sendiri, tapi di `target/{triple}/release`
-     * begitu `--target` dipakai. Menebak salah berarti langkah build "berhasil" lalu artefaknya
-     * tak ada di tempat yang dicari `ready` — dan unit-nya mati dengan build failed.
-     */
-    public function test_cargo_out_mengikuti_native_atau_lintas(): void
+    // `{CARGO_OUT}` must differ between native and cross-arch: cargo uses `target/release` natively but `target/{triple}/release` with `--target`.
+    public function test_cargo_out_follows_native_or_cross(): void
     {
         $host = BuildTarget::host();
 
         $this->assertSame('target/release', $host->cargoOut($host));
 
-        $lain = BuildTarget::dari('windows-amd64');
+        $lain = BuildTarget::fromSpec('windows-amd64');
         $this->assertSame('target/x86_64-pc-windows-gnu/release', $lain->cargoOut($host));
     }
 
-    public function test_exe_hanya_di_windows(): void
+    public function test_exe_only_on_windows(): void
     {
-        $this->assertSame('.exe', BuildTarget::dari('windows-amd64')->exe());
-        $this->assertSame('', BuildTarget::dari('linux-arm64')->exe());
-        $this->assertSame('', BuildTarget::dari('darwin-arm64')->exe());
+        $this->assertSame('.exe', BuildTarget::fromSpec('windows-amd64')->exe());
+        $this->assertSame('', BuildTarget::fromSpec('linux-arm64')->exe());
+        $this->assertSame('', BuildTarget::fromSpec('darwin-arm64')->exe());
     }
 
-    /**
-     * GOOS/GOARCH selalu ikut — itu yang membuat perintah `go build` di manifest
-     * cross-compile tanpa satu huruf pun berubah. CARGO_BUILD_TARGET hanya saat lintas-arch:
-     * menyetelnya untuk sasaran native memindahkan keluaran cargo ke subfolder triple, dan
-     * perintah salin di manifest jadi menunjuk tempat yang salah.
-     */
-    public function test_env_go_selalu_ada_cargo_hanya_saat_lintas(): void
+    // GOOS/GOARCH always apply so manifest `go build` cross-compiles unchanged; CARGO_BUILD_TARGET only when cross-arch, or the copy command points at the wrong place.
+    public function test_go_env_always_present_cargo_only_when_cross(): void
     {
         $host = BuildTarget::host();
 
@@ -58,15 +48,15 @@ class BuildTargetTest extends TestCase
         $this->assertSame($host->arch, $envNative['GOARCH']);
         $this->assertArrayNotHasKey('CARGO_BUILD_TARGET', $envNative);
 
-        $envLintas = BuildTarget::dari('windows-amd64')->env($host);
+        $envLintas = BuildTarget::fromSpec('windows-amd64')->env($host);
         $this->assertSame('windows', $envLintas['GOOS']);
         $this->assertSame('x86_64-pc-windows-gnu', $envLintas['CARGO_BUILD_TARGET']);
         $this->assertSame('x86_64-w64-mingw32-gcc', $envLintas['CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER']);
     }
 
-    public function test_nama_artefak_memuat_sasaran(): void
+    public function test_artifact_name_contains_target(): void
     {
-        $this->assertSame('linux-arm64', (string) BuildTarget::dari('linux-arm64'));
-        $this->assertSame('windows-amd64', (string) BuildTarget::dari('Windows-AMD64'));
+        $this->assertSame('linux-arm64', (string) BuildTarget::fromSpec('linux-arm64'));
+        $this->assertSame('windows-amd64', (string) BuildTarget::fromSpec('Windows-AMD64'));
     }
 }

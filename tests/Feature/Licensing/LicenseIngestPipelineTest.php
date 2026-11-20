@@ -26,12 +26,7 @@ use Illuminate\Support\Facades\Event;
 use Tests\Feature\Licensing\Concerns\BuildsLicenseFixtures;
 use Tests\TestCase;
 
-/**
- * Gate G2 (60-decision-register.md §C) — 10 kriteria, diuji langsung atas
- * ingest pipeline (event sintetis, deterministik) tanpa jaringan P2P nyata
- * (lihat catatan Context di plan Fase 2: semua kriteria G2 adalah properti
- * local store/ingest, bukan mesh gossip lintas node).
- */
+/** Gate G2: the 10 criteria exercised directly on the ingest pipeline with synthetic events, no real P2P network. */
 class LicenseIngestPipelineTest extends TestCase
 {
     use BuildsLicenseFixtures;
@@ -60,7 +55,7 @@ class LicenseIngestPipelineTest extends TestCase
         $this->store = new LicenseStore($this->issuerPipeline, $this->authorityPipeline);
     }
 
-    /** Root langsung terbitkan ResellerCert (genesis authority, sequence=1). */
+    /** Root issues a ResellerCert directly (genesis authority, sequence=1). */
     private function bootstrapResellerCert(string $certId = 'reseller-1', int $holderSeed = 10, int $baseQuota = 5): ResellerCert
     {
         $cert = $this->resellerCert($certId, $holderSeed, $baseQuota, self::ROOT_EPOCH, self::ROOT_SEEDS);
@@ -72,9 +67,9 @@ class LicenseIngestPipelineTest extends TestCase
         return $cert;
     }
 
-    // --- G2 #1: dua reseller append paralel tanpa conflict key -----------
+    // --- G2 #1: two resellers append in parallel without a conflict key ---
 
-    public function test_g2_1_dua_reseller_append_paralel_tanpa_conflict_key(): void
+    public function test_g2_1_two_resellers_append_in_parallel_without_conflict_key(): void
     {
         $certA = $this->bootstrapResellerCert('reseller-A', 10);
         $certB = $this->bootstrapResellerCert('reseller-B', 11);
@@ -94,9 +89,9 @@ class LicenseIngestPipelineTest extends TestCase
         $this->assertSame(2, StoredIssuerEvent::query()->where('status', 'valid')->count());
     }
 
-    // --- G2 #2: urutan ingest acak menghasilkan set event sama ------------
+    // --- G2 #2: random ingest order yields the same event set ---
 
-    public function test_g2_2_urutan_ingest_acak_menghasilkan_set_event_final_sama(): void
+    public function test_g2_2_random_ingest_order_yields_same_final_event_set(): void
     {
         $cert = $this->bootstrapResellerCert();
         $payload1 = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-1');
@@ -104,7 +99,7 @@ class LicenseIngestPipelineTest extends TestCase
         $payload2 = $this->licensePayload(LicensePayload::TYPE_RENEW, 'lic-1', replaces: $payload1->commitment(), salt: 'bb');
         $event2 = $this->issuerEvent(10, 'reseller-1', 2, $event1->eventHash(), IssuerEvent::ACTION_RENEW, 1, $payload2, replaces: $payload1->commitment());
 
-        // Urutan TERBALIK: anak duluan -> quarantine -> reprocess setelah induk masuk.
+        // Reversed order: child first -> quarantine -> reprocess once the parent arrives.
         $this->issuerPipeline->ingest($event2);
         $this->assertSame(StoredIssuerEvent::STATUS_QUARANTINED, StoredIssuerEvent::find($event2->eventHash())->status);
 
@@ -116,15 +111,15 @@ class LicenseIngestPipelineTest extends TestCase
         $this->assertSame(2, StoredIssuerEvent::query()->where('status', 'valid')->count());
     }
 
-    // --- G2 #3: invalid put tak pernah masuk authoritative store, no wire delete ---
+    // --- G2 #3: invalid put never enters the authoritative store, no wire delete ---
 
-    public function test_g2_3_signature_invalid_ditolak_tak_masuk_store(): void
+    public function test_g2_3_invalid_signature_rejected_never_enters_store(): void
     {
         $this->bootstrapResellerCert();
         $payload = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-1');
         $event = $this->issuerEvent(10, 'reseller-1', 1, null, IssuerEvent::ACTION_ISSUE, 1, $payload);
 
-        // Tandatangani dgn key LAIN (bukan holder cert) -> signature invalid.
+        // Signed with ANOTHER key (not the cert holder) -> invalid signature.
         $forged = $event->withSignature($event->signWith($this->seedHex(999)));
 
         $result = $this->issuerPipeline->ingest($forged);
@@ -133,15 +128,15 @@ class LicenseIngestPipelineTest extends TestCase
         $this->assertSame(0, StoredIssuerEvent::query()->count());
     }
 
-    public function test_g2_3_tidak_ada_method_delete_di_store(): void
+    public function test_g2_3_store_has_no_delete_method(): void
     {
         $this->assertFalse(method_exists(LicenseStore::class, 'delete'));
         $this->assertFalse(method_exists(LicenseIngestPipeline::class, 'delete'));
     }
 
-    // --- G2 #4: missing parent/ref -> quarantine -> otomatis valid setelah data datang ---
+    // --- G2 #4: missing parent/ref -> quarantine -> valid once the data arrives ---
 
-    public function test_g2_4_missing_parent_quarantine_lalu_valid_setelah_parent_datang(): void
+    public function test_g2_4_missing_parent_quarantined_then_valid_after_parent_arrives(): void
     {
         $this->bootstrapResellerCert();
         $payload1 = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-1');
@@ -159,16 +154,16 @@ class LicenseIngestPipelineTest extends TestCase
         $this->assertTrue(collect($reprocessed)->contains(fn ($r) => $r->eventHash === $event2->eventHash() && $r->outcome === IngestOutcome::Valid));
     }
 
-    // --- G2 #5: same issuer+sequence dua hash -> fork terdeteksi, tak ada LWW ---
+    // --- G2 #5: same issuer+sequence with two hashes -> fork detected, no LWW ---
 
-    public function test_g2_5_fork_issuer_terdeteksi_dan_kedua_cabang_tetap_valid(): void
+    public function test_g2_5_issuer_fork_detected_and_both_branches_stay_valid(): void
     {
         $this->bootstrapResellerCert();
         $payload1 = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-1');
         $event1 = $this->issuerEvent(10, 'reseller-1', 1, null, IssuerEvent::ACTION_ISSUE, 1, $payload1);
         $this->issuerPipeline->ingest($event1);
 
-        // "Key dipakai paralel": dua mesin sama-sama menerbitkan sequence=2 dgn license berbeda.
+        // Key used in parallel: two machines issue sequence=2 with different licenses.
         $payloadA = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-A', salt: 'bb');
         $eventA = $this->issuerEvent(10, 'reseller-1', 2, $event1->eventHash(), IssuerEvent::ACTION_ISSUE, 2, $payloadA);
         $payloadB = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-B', salt: 'cc');
@@ -182,9 +177,9 @@ class LicenseIngestPipelineTest extends TestCase
         $this->assertContains($this->keypair(10)['public_hex'], $this->store->forkedIssuers());
     }
 
-    // --- G2 #6: governance fork (authority_id+sequence sama, hash beda) terdeteksi ---
+    // --- G2 #6: governance fork (same authority_id+sequence, different hash) detected ---
 
-    public function test_g2_6_governance_fork_terdeteksi(): void
+    public function test_g2_6_governance_fork_detected(): void
     {
         $certA = $this->resellerCert('reseller-fork', 20, 5, self::ROOT_EPOCH, self::ROOT_SEEDS);
         $eventA = $this->certIssueEvent('ae-fork-a', 1, null, $certA, 'reseller', self::ROOT_EPOCH, self::ROOT_SEEDS);
@@ -202,11 +197,11 @@ class LicenseIngestPipelineTest extends TestCase
         $this->assertContains('root:epoch1', $this->store->forkedAuthorities());
     }
 
-    // --- G2 #7: authority genesis; event dari cert belum tiba -> quarantine -> valid setelah cert-issue datang ---
+    // --- G2 #7: authority genesis; event whose cert has not arrived -> quarantine -> valid after cert-issue ---
 
-    public function test_g2_7_authority_genesis_dan_quarantine_menunggu_cert(): void
+    public function test_g2_7_authority_genesis_and_quarantine_wait_for_cert(): void
     {
-        // quota-topup ditandatangani operational admin yg CERT-nya BELUM di-ingest.
+        // quota-topup signed by an operational admin whose CERT has NOT been ingested yet.
         $adminCert = $this->operationalCert('admin-1', 30, [Capability::ResellerTopup->value], self::ROOT_EPOCH, self::ROOT_SEEDS);
         $topup = new QuotaTopup('topup-1', 'reseller-1', 3, 2000, QuotaTopup::REASON_PREPAID_CREDIT);
 
@@ -223,7 +218,7 @@ class LicenseIngestPipelineTest extends TestCase
         $result = $this->authorityPipeline->ingest($topupEvent);
         $this->assertSame(IngestOutcome::Quarantined, $result->outcome);
 
-        // cert admin-1 baru sekarang tiba.
+        // admin-1 cert arrives only now.
         $certEvent = $this->certIssueEvent('ae-cert-admin-1', 1, null, $adminCert, 'operational-signer', self::ROOT_EPOCH, self::ROOT_SEEDS);
         $certResult = $this->authorityPipeline->ingest($certEvent);
         $this->assertSame(IngestOutcome::Valid, $certResult->outcome, $certResult->reason ?? '');
@@ -234,9 +229,9 @@ class LicenseIngestPipelineTest extends TestCase
         $this->assertSame(StoredAuthorityEvent::STATUS_VALID, StoredAuthorityEvent::find($topupEvent->eventHash())->status);
     }
 
-    // --- G2 #8: dua root:epoch aktif tanpa root-rotate penghubung ditolak ---
+    // --- G2 #8: two active root:epoch without a linking root-rotate is rejected ---
 
-    public function test_g2_8_epoch_baru_tanpa_root_rotate_ditolak(): void
+    public function test_g2_8_new_epoch_without_root_rotate_rejected(): void
     {
         $policyEpoch2 = $this->rootPolicy(2, [4, 5, 6], threshold: 2);
         $resolverWithEpoch2 = new StaticRootPolicyResolver([
@@ -245,7 +240,7 @@ class LicenseIngestPipelineTest extends TestCase
         ]);
         $pipelineEpoch2Aware = new AuthorityIngestPipeline($resolverWithEpoch2, $this->certResolver());
 
-        // Coba genesis LANGSUNG di epoch 2 tanpa root-rotate penghubung dari epoch 1.
+        // Try a genesis DIRECTLY at epoch 2 without a root-rotate linking from epoch 1.
         $cert = $this->resellerCert('reseller-epoch2', 40, 5, 2, [4, 5, 6]);
         $event = $this->certIssueEvent('ae-epoch2-direct', 1, null, $cert, 'reseller', 2, [4, 5, 6]);
 
@@ -255,9 +250,9 @@ class LicenseIngestPipelineTest extends TestCase
         $this->assertStringContainsString('epoch', $result->reason);
     }
 
-    // --- G2 #9: rollback local store memicu high-water alarm ---
+    // --- G2 #9: local store rollback triggers the high-water alarm ---
 
-    public function test_g2_9_checkpoint_rollback_memicu_alarm(): void
+    public function test_g2_9_checkpoint_rollback_triggers_alarm(): void
     {
         $this->bootstrapResellerCert();
         $payload1 = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-1');
@@ -268,18 +263,17 @@ class LicenseIngestPipelineTest extends TestCase
         $snapshotAtSeq1 = $builder->snapshot(5000);
         $builder->persistSigned($snapshotAtSeq1, 'reseller-1', 'dummy-signature');
 
-        // Simulasikan store "mundur": checkpoint baru dibangun SEBELUM event1 masuk
-        // (mis. dari backup lama) -> head issuer_1 nol/tak ada, padahal checkpoint
-        // tersimpan sudah punya sequence 1.
+        // Simulate a store that went backwards: checkpoint built BEFORE event1 (e.g. from an old backup),
+        // so issuer_1 has no head while the stored checkpoint already has sequence 1.
         $rolledBackSnapshot = ['generated_at' => 6000, 'issuer_heads' => [], 'authority_heads' => $snapshotAtSeq1['authority_heads'], 'merkle_root_of_events' => 'irrelevant'];
 
         $this->expectException(RollbackDetectedException::class);
         $builder->persistSigned($rolledBackSnapshot, 'reseller-1', 'dummy-signature-2');
     }
 
-    // --- G2 #10: rebuild state dari genesis sama dengan materialized cache ---
+    // --- G2 #10: state rebuilt from genesis equals the materialized cache ---
 
-    public function test_g2_10_rebuild_dari_genesis_sama_dengan_cache_incremental(): void
+    public function test_g2_10_rebuild_from_genesis_equals_incremental_cache(): void
     {
         $this->bootstrapResellerCert();
         $payload1 = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-1');
@@ -290,13 +284,13 @@ class LicenseIngestPipelineTest extends TestCase
         $updater = new EntitlementCacheUpdater;
         $payloads = [$payload1->commitment() => $payload1, $payload2->commitment() => $payload2];
 
-        // Path INKREMENTAL: recompute setelah tiap event masuk.
+        // INCREMENTAL path: recompute after each event.
         $this->issuerPipeline->ingest($event1);
         $incrementalAfter1 = $updater->recompute('lic-1', $payloads, 9000);
         $this->issuerPipeline->ingest($event2);
         $incrementalFinal = $updater->recompute('lic-1', $payloads, 9000);
 
-        // Path REBUILD: hapus cache, recompute SEKALI dari seluruh store (semua event sudah ada).
+        // REBUILD path: drop the cache, recompute ONCE from the whole store (all events present).
         EntitlementCacheRecord::query()->delete();
         $rebuilt = $updater->recompute('lic-1', $payloads, 9000);
 
@@ -305,15 +299,10 @@ class LicenseIngestPipelineTest extends TestCase
         $this->assertSame($incrementalFinal->node_pubkey, $rebuilt->node_pubkey);
     }
 
-    // --- Broadcast entitlement: kabari perubahan, bukan tiap panggilan ------
+    // --- Entitlement broadcast: announce changes, not every call ---
 
-    /**
-     * `recompute()` dijalankan ulang untuk SETIAP event yang masuk. Kalau ia
-     * memancarkan tanpa syarat, satu sesi catch-up yang menelan ratusan event
-     * mengirim ratusan broadcast "tak ada yang berubah" — dan tiap broadcast
-     * membuat tiap tab browser memanggil server lagi.
-     */
-    public function test_broadcast_hanya_saat_entitlement_benar_benar_berubah(): void
+    // recompute() runs per ingested event; an unconditional broadcast would make every browser tab call the server again.
+    public function test_broadcast_only_when_entitlement_really_changes(): void
     {
         $this->bootstrapResellerCert();
         $payload = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-kabar');
@@ -325,17 +314,17 @@ class LicenseIngestPipelineTest extends TestCase
 
         Event::fake([EntitlementChanged::class]);
 
-        // Pertama kali: baris lahir — itu perubahan.
+        // First time: the row is born, which is a change.
         $updater->recompute('lic-kabar', $payloads, 9000);
         Event::assertDispatched(EntitlementChanged::class, 1);
 
-        // Dua panggilan berikutnya menghasilkan keadaan yang persis sama.
+        // The next two calls produce the exact same state.
         $updater->recompute('lic-kabar', $payloads, 9000);
         $updater->recompute('lic-kabar', $payloads, 9000);
         Event::assertDispatched(EntitlementChanged::class, 1);
     }
 
-    public function test_broadcast_menyala_lagi_saat_state_berpindah(): void
+    public function test_broadcast_fires_again_when_state_moves(): void
     {
         $this->bootstrapResellerCert();
         $payload = $this->licensePayload(LicensePayload::TYPE_ISSUE, 'lic-pindah');
@@ -346,8 +335,7 @@ class LicenseIngestPipelineTest extends TestCase
         $payloads = [$payload->commitment() => $payload];
         $updater->recompute('lic-pindah', $payloads, 9000);
 
-        // Keadaan bergeser di luar updater (meniru hasil fold yang berubah karena
-        // event baru), lalu recompute mengembalikannya — harus dikabari.
+        // State shifts outside the updater (mimicking a fold result changed by a new event), then recompute restores it; must be announced.
         EntitlementCacheRecord::query()->where('license_id', 'lic-pindah')->update(['state' => 'revoked']);
 
         Event::fake([EntitlementChanged::class]);

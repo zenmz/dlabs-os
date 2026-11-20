@@ -44,7 +44,7 @@ class PackageRepoGuardTest extends TestCase
         return $dir;
     }
 
-    public function test_folder_biasa_tak_ditahan(): void
+    public function test_plain_folder_is_not_held(): void
     {
         $dir = $this->root.'/Polos';
         mkdir($dir, 0755, true);
@@ -53,14 +53,14 @@ class PackageRepoGuardTest extends TestCase
         $this->assertNull(PackageRepoGuard::pendingWork($dir));
     }
 
-    public function test_perubahan_belum_commit_ditahan(): void
+    public function test_uncommitted_changes_are_held(): void
     {
         $dir = $this->makeRepo('BelumCommit');
 
         $this->assertSame('uncommitted changes', PackageRepoGuard::pendingWork($dir));
     }
 
-    public function test_commit_tanpa_remote_ditahan(): void
+    public function test_commit_without_remote_is_held(): void
     {
         $dir = $this->makeRepo('TanpaRemote');
         $this->git($dir, ['add', '-A']);
@@ -69,7 +69,7 @@ class PackageRepoGuardTest extends TestCase
         $this->assertSame('unpushed commits', PackageRepoGuard::pendingWork($dir));
     }
 
-    public function test_repo_bersih_dan_sudah_di_push_tak_ditahan(): void
+    public function test_clean_pushed_repo_is_not_held(): void
     {
         $bare = $this->root.'/asal.git';
         Process::path($this->root)->run(['git', 'init', '--bare', $bare])->throw();

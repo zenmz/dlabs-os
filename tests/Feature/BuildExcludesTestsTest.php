@@ -4,11 +4,7 @@ namespace Tests\Feature;
 
 use Tests\TestCase;
 
-/**
- * Pengetesan milik lingkungan lokal; build image hanya membungkus hasil. Aturan ini
- * berlaku de facto sejak awal tapi tak ada yang menjaganya — satu `RUN php artisan test`
- * yang diselipkan ke Dockerfile tak akan ditolak apa pun kecuali oleh berkas ini.
- */
+/** Testing belongs to the local environment; the image build only packages the result. */
 class BuildExcludesTestsTest extends TestCase
 {
     private const PERINTAH_UJI = [
@@ -23,7 +19,7 @@ class BuildExcludesTestsTest extends TestCase
         'vitest',
     ];
 
-    /** @return list<string> path berkas yang menyusun jalur build image */
+    /** paths of the files that make up the image build path */
     private function berkasJalurBuild(): array
     {
         $path = array_merge(
@@ -32,15 +28,14 @@ class BuildExcludesTestsTest extends TestCase
             glob(base_path('.gitea/workflows/*.yml')) ?: [],
         );
 
-        // Dokumentasi di samping berkas build boleh menyebut perintah test; yang dijaga
-        // di sini apa yang benar-benar dieksekusi.
+        // docs next to build files may mention test commands; only what is executed matters
         return array_values(array_filter(
             $path,
             fn (string $p) => is_file($p) && ! str_ends_with($p, '.md'),
         ));
     }
 
-    public function test_jalur_build_image_tak_menjalankan_test(): void
+    public function test_image_build_path_does_not_run_tests(): void
     {
         $pelanggaran = [];
 
@@ -60,24 +55,24 @@ class BuildExcludesTestsTest extends TestCase
             }
         }
 
-        $this->assertSame([], $pelanggaran, 'Build image tak boleh menjalankan test: pengetesan hanya di lingkungan lokal, image cuma membungkus hasil. Pemeriksaan komposisi artefak (mis. `ls` paket di image) boleh, suite tidak.');
+        $this->assertSame([], $pelanggaran, 'The image build must not run tests: testing is local, the image only packages the result. Checking artifact composition (e.g. `ls` of packages in the image) is fine, the suite is not.');
     }
 
-    public function test_pohon_test_tak_ikut_ke_konteks_build(): void
+    public function test_tree_is_excluded_from_build_context(): void
     {
         $baris = array_map('trim', explode("\n", (string) file_get_contents(base_path('.dockerignore'))));
 
-        $this->assertContains('tests', $baris, '.dockerignore wajib mengecualikan `tests` — tanpa itu pohon test ikut menyeberang ke image.');
+        $this->assertContains('tests', $baris, '.dockerignore must exclude `tests`, otherwise the test tree crosses into the image.');
     }
 
-    public function test_dependency_dev_tak_dipasang_di_image(): void
+    public function test_dev_dependencies_are_not_installed_in_image(): void
     {
         $dockerfile = (string) file_get_contents(base_path('Dockerfile'));
 
         $this->assertMatchesRegularExpression(
             '/composer install[^\n]*--no-dev/',
             $dockerfile,
-            'Image dibangun tanpa dependency dev (pest/phpunit tak boleh ada di dalamnya).',
+            'The image is built without dev dependencies (pest/phpunit must not be in it).',
         );
     }
 }

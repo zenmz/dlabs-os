@@ -8,7 +8,7 @@ use Tests\TestCase;
 
 class CodeRootRegistryTest extends TestCase
 {
-    public function test_mengagregasi_path_dari_beberapa_sumber_tanpa_duplikat(): void
+    public function test_aggregates_paths_from_several_sources_without_duplicates(): void
     {
         $registry = new CodeRootRegistry;
 
@@ -18,11 +18,8 @@ class CodeRootRegistryTest extends TestCase
         $this->assertSame(['/tmp/satu', '/tmp/dua', '/tmp/tiga'], $registry->paths());
     }
 
-    /**
-     * Satu paket yang tabelnya belum ter-migrasi tak boleh membuat file explorer
-     * kehilangan SELURUH root-nya — sumber yang melempar dilewati, bukan menular.
-     */
-    public function test_sumber_yang_melempar_dilewati_bukan_menjatuhkan_sisanya(): void
+    /** A source that throws is skipped instead of dropping every other root. */
+    public function test_throwing_source_is_skipped_not_dropping_the_rest(): void
     {
         $registry = new CodeRootRegistry;
 
@@ -32,7 +29,7 @@ class CodeRootRegistryTest extends TestCase
         $this->assertSame(['/tmp/sehat'], $registry->paths());
     }
 
-    public function test_path_kosong_diabaikan(): void
+    public function test_empty_path_is_ignored(): void
     {
         $registry = new CodeRootRegistry;
 
@@ -41,7 +38,7 @@ class CodeRootRegistryTest extends TestCase
         $this->assertSame(['/tmp/ada'], $registry->paths());
     }
 
-    public function test_singleton_supaya_provider_paket_mengisi_instance_yang_sama(): void
+    public function test_is_singleton_so_package_providers_fill_the_same_instance(): void
     {
         app(CodeRootRegistry::class)->register('uji', fn () => ['/tmp/uji-singleton']);
 

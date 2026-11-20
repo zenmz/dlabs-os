@@ -43,7 +43,7 @@ class WorkflowStatusTool extends Tool
         }
 
         $steps = $workflow->steps ?? [];
-        $stepper = array_map(function ($s, $idx) use ($workflow) {
+        $stepper = array_map(function ($s, $idx) {
             $icon = match ($s['status']) {
                 'completed' => '[v]',
                 'in_progress' => '[*]',

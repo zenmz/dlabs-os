@@ -10,7 +10,7 @@ use App\Licensing\License\LicensePayload;
 use PHPUnit\Framework\TestCase;
 use Tests\Unit\Licensing\Concerns\GeneratesTestKeys;
 
-/** Gate G4 (60-decision-register.md) — license lifecycle & offline fold. */
+/** Gate G4: license lifecycle and offline fold. */
 class LicenseLifecycleTest extends TestCase
 {
     use GeneratesTestKeys;
@@ -48,7 +48,7 @@ class LicenseLifecycleTest extends TestCase
         return $event->withSignature($event->signWith($this->seed(10)));
     }
 
-    public function test_issue_lifetime_menghasilkan_entitlement_active(): void
+    public function test_issue_lifetime_yields_active_entitlement(): void
     {
         $payload = $this->payload(LicensePayload::TYPE_ISSUE, kind: LicensePayload::KIND_LIFETIME);
         $event = $this->event(1, IssuerEvent::ACTION_ISSUE, $payload->commitment(), null, null);
@@ -59,7 +59,7 @@ class LicenseLifecycleTest extends TestCase
         $this->assertSame(LicensePayload::KIND_LIFETIME, $fold->kind);
     }
 
-    public function test_issue_subscription_aktif_sebelum_expiry(): void
+    public function test_issue_subscription_active_before_expiry(): void
     {
         $payload = $this->payload(LicensePayload::TYPE_ISSUE, kind: LicensePayload::KIND_SUBSCRIPTION, effectiveExpiry: 3000);
         $event = $this->event(1, IssuerEvent::ACTION_ISSUE, $payload->commitment(), null, null);
@@ -69,7 +69,7 @@ class LicenseLifecycleTest extends TestCase
         $this->assertTrue($fold->isActive());
     }
 
-    public function test_subscription_expired_setelah_effective_expiry(): void
+    public function test_subscription_expired_after_effective_expiry(): void
     {
         $payload = $this->payload(LicensePayload::TYPE_ISSUE, kind: LicensePayload::KIND_SUBSCRIPTION, effectiveExpiry: 3000);
         $event = $this->event(1, IssuerEvent::ACTION_ISSUE, $payload->commitment(), null, null);
@@ -79,7 +79,7 @@ class LicenseLifecycleTest extends TestCase
         $this->assertSame(EntitlementState::Expired, $fold->state);
     }
 
-    public function test_renew_sebelum_expiry_memperpanjang_dan_tetap_active(): void
+    public function test_renew_before_expiry_extends_and_stays_active(): void
     {
         $issuePayload = $this->payload(LicensePayload::TYPE_ISSUE, kind: LicensePayload::KIND_SUBSCRIPTION, effectiveExpiry: 3000);
         $issueEvent = $this->event(1, IssuerEvent::ACTION_ISSUE, $issuePayload->commitment(), null, null);
@@ -97,12 +97,12 @@ class LicenseLifecycleTest extends TestCase
         $this->assertSame(EntitlementState::Expired, LicenseFold::fold($chain, now: 5001)->state);
     }
 
-    public function test_renew_setelah_expired_tetap_bisa_mengaktifkan_kembali(): void
+    public function test_renew_after_expiry_can_still_reactivate(): void
     {
         $issuePayload = $this->payload(LicensePayload::TYPE_ISSUE, kind: LicensePayload::KIND_SUBSCRIPTION, effectiveExpiry: 3000);
         $issueEvent = $this->event(1, IssuerEvent::ACTION_ISSUE, $issuePayload->commitment(), null, null);
 
-        // renew dilakukan SETELAH expired (issuedAt > 3000)
+        // renew happens AFTER expiry (issuedAt > 3000)
         $renewPayload = $this->payload(LicensePayload::TYPE_RENEW, kind: LicensePayload::KIND_SUBSCRIPTION, effectiveExpiry: 6000, replaces: $issuePayload->commitment(), issuedAt: 3500, salt: 'bb');
         $renewEvent = $this->event(2, IssuerEvent::ACTION_RENEW, $renewPayload->commitment(), $issueEvent->eventHash(), $issuePayload->commitment());
 
@@ -114,7 +114,7 @@ class LicenseLifecycleTest extends TestCase
         $this->assertTrue(LicenseFold::fold($chain, now: 5000)->isActive());
     }
 
-    public function test_migrate_mengganti_node_pubkey_dan_tetap_active(): void
+    public function test_migrate_replaces_node_pubkey_and_stays_active(): void
     {
         $issuePayload = $this->payload(LicensePayload::TYPE_ISSUE, nodePubkey: 'nodeA');
         $issueEvent = $this->event(1, IssuerEvent::ACTION_ISSUE, $issuePayload->commitment(), null, null);
@@ -133,7 +133,7 @@ class LicenseLifecycleTest extends TestCase
         $this->assertFalse($fold->isValidForNode('nodeA'));
     }
 
-    public function test_revoke_membuat_entitlement_revoked_permanen(): void
+    public function test_revoke_makes_entitlement_permanently_revoked(): void
     {
         $issuePayload = $this->payload(LicensePayload::TYPE_ISSUE);
         $issueEvent = $this->event(1, IssuerEvent::ACTION_ISSUE, $issuePayload->commitment(), null, null);
@@ -151,12 +151,12 @@ class LicenseLifecycleTest extends TestCase
         $this->assertFalse($fold->isActive());
     }
 
-    public function test_competing_successor_tanpa_revoke_menghasilkan_quarantine(): void
+    public function test_competing_successor_without_revoke_yields_quarantine(): void
     {
         $issuePayload = $this->payload(LicensePayload::TYPE_ISSUE);
         $issueEvent = $this->event(1, IssuerEvent::ACTION_ISSUE, $issuePayload->commitment(), null, null);
 
-        // Skenario "key dipakai paralel": dua renew berbeda me-replace commitment yang SAMA.
+        // "Key used in parallel" scenario: two different renews replace the SAME commitment.
         $renewA = $this->payload(LicensePayload::TYPE_RENEW, replaces: $issuePayload->commitment(), issuedAt: 2500, salt: 'bb');
         $renewB = $this->payload(LicensePayload::TYPE_RENEW, replaces: $issuePayload->commitment(), issuedAt: 2500, salt: 'cc');
 
@@ -173,7 +173,7 @@ class LicenseLifecycleTest extends TestCase
         $this->assertSame('license-level-fork', $fold->reasonCode);
     }
 
-    public function test_competing_successor_dengan_revoke_privileged_menang(): void
+    public function test_competing_successor_with_privileged_revoke_wins(): void
     {
         $issuePayload = $this->payload(LicensePayload::TYPE_ISSUE);
         $issueEvent = $this->event(1, IssuerEvent::ACTION_ISSUE, $issuePayload->commitment(), null, null);
@@ -194,7 +194,7 @@ class LicenseLifecycleTest extends TestCase
         $this->assertSame('security', $fold->reasonCode);
     }
 
-    public function test_device_pubkey_mismatch_menolak_entitlement(): void
+    public function test_device_pubkey_mismatch_rejects_entitlement(): void
     {
         $payload = $this->payload(LicensePayload::TYPE_ISSUE, nodePubkey: 'nodeA');
         $event = $this->event(1, IssuerEvent::ACTION_ISSUE, $payload->commitment(), null, null);
@@ -205,17 +205,15 @@ class LicenseLifecycleTest extends TestCase
         $this->assertFalse($fold->isValidForNode('nodeSomeoneElse'));
     }
 
-    public function test_absent_saat_tak_ada_event_issue_sama_sekali(): void
+    public function test_absent_when_there_is_no_issue_event_at_all(): void
     {
         $this->assertSame(EntitlementState::Absent, LicenseFold::fold([], now: 5000)->state);
     }
 
-    public function test_idempotency_event_hash_deterministik_utk_input_identik(): void
+    public function test_idempotency_event_hash_deterministic_for_identical_input(): void
     {
-        // Simulasi crash sebelum/sesudah publish: request diulang dgn field IDENTIK
-        // (request_id sama di layer aplikasi) -> domain menghasilkan event_hash
-        // BYTE-IDENTIK, sehingga journal by-hash otomatis dedupe tanpa menambah
-        // sequence baru (30-license-lifecycle.md, idempotensi by request_id).
+        // Simulates a crash before/after publish: the request repeats with IDENTICAL fields (same request_id at app layer)
+        // -> the domain yields a BYTE-IDENTICAL event_hash, so the by-hash journal dedupes without a new sequence.
         $payload = $this->payload(LicensePayload::TYPE_ISSUE);
 
         $buildEvent = fn () => new IssuerEvent(
@@ -233,7 +231,7 @@ class LicenseLifecycleTest extends TestCase
         $this->assertSame($attempt1->signWith($this->seed(10)), $attempt2->signWith($this->seed(10)));
     }
 
-    public function test_license_bundle_cukup_utk_fold_offline_tanpa_io_luar(): void
+    public function test_license_bundle_suffices_for_offline_fold_without_external_io(): void
     {
         $payload = $this->payload(LicensePayload::TYPE_ISSUE);
         $event = $this->event(1, IssuerEvent::ACTION_ISSUE, $payload->commitment(), null, null);
@@ -244,7 +242,7 @@ class LicenseLifecycleTest extends TestCase
             issuerCertChain: [],
         );
 
-        // priorEvents kosong di kasus ini -> chain cukup [event utama dari bundle].
+        // priorEvents is empty here -> the chain is just [main event from the bundle].
         $chain = [['event' => $bundle->event, 'payload' => $bundle->payload]];
 
         $fold = LicenseFold::fold($chain, now: 5000);
@@ -252,15 +250,10 @@ class LicenseLifecycleTest extends TestCase
         $this->assertTrue($fold->isActive());
     }
 
-    public function test_fold_produk_dlabsos_core_jalan_tanpa_kode_plugin_dmarket_ter_load(): void
+    public function test_dlabsos_core_product_fold_runs_without_dmarket_plugin_code_loaded(): void
     {
-        // `get_declared_classes()` bukan proxy yang sah di sini: Laravel
-        // eager-boot SEMUA provider paket terdaftar
-        // (App\Support\PluginManager::serviceProviderClasses()) di tiap
-        // request/test terlepas fitur apa yang dipakai, jadi kelas paket selalu
-        // ter-declare begitu app boot — bukan karena LicenseFold::fold() di
-        // bawah memicunya. Yang BENAR-BENAR relevan adalah arah dependency KODE
-        // SUMBER, bukan state runtime class table.
+        // get_declared_classes() is not a valid proxy: Laravel eager-boots ALL registered package providers on every boot,
+        // so package classes are always declared. What matters is the SOURCE dependency direction, not the runtime class table.
         $licensingDir = __DIR__.'/../../../app/Licensing';
         $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($licensingDir, \FilesystemIterator::SKIP_DOTS));
 

@@ -28,7 +28,7 @@ class WorkflowArtifactP2pSyncTest extends TestCase
         $this->peerEndpoint = str_repeat('2', 64);
     }
 
-    public function test_delegasi_task_mengirim_payload_artifacts_dan_blob(): void
+    public function test_task_delegation_sends_artifacts_payload_and_blobs(): void
     {
         $mockP2p = Mockery::mock(P2pService::class)->makePartial();
         $mockAgent = Mockery::mock(P2pAgentService::class);
@@ -85,7 +85,7 @@ class WorkflowArtifactP2pSyncTest extends TestCase
         @unlink($dummyBlobPath);
     }
 
-    public function test_penerima_handover_melakukan_blob_pull_dan_mencatat_artifact_lokal(): void
+    public function test_handover_receiver_pulls_blobs_and_records_local_artifact(): void
     {
         $hash = hash('sha256', 'konten yang ditarik');
 

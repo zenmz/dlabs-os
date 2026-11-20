@@ -9,23 +9,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use InvalidArgumentException;
 use Tests\TestCase;
 
-/**
- * Jalur yang membuat OperationalSignerCert menerima `capabilities` dari form
- * (antrean signing-request `dmarket-ops`) dan dari konstruktor cert langsung
- * (CLI ceremony). Sebelum ini form cuma memvalidasi "array of string", jadi
- * nilai seperti `issue`/`renew` (default form lama) lolos sampai cert ikut
- * ditandatangani root — dan baru ketahuan mandul jauh kemudian, saat verifier
- * fail-closed menolaknya dengan pesan yang sama sekali tak menyebut form.
- *
- * Enum `Capability` TERTUTUP; gerbangnya harus di titik masuk, bukan di ujung.
- * Aturan validasinya sendiri kini tinggal di `CertFieldSpec` (kit) supaya satu
- * rumusan dipakai semua pengaju.
- */
+/** The Capability enum is closed; the gate must sit at the entry points (form and cert constructor), not at verification. */
 class CapabilityValidationTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_signing_request_menolak_capability_di_luar_enum(): void
+    public function test_signing_request_rejects_capability_outside_enum(): void
     {
         $this->postJson('/api/plugins/dmarket-ops/requests', [
             'cert_type' => 'operational-signer',
@@ -38,7 +27,7 @@ class CapabilityValidationTest extends TestCase
         ])->assertStatus(422)->assertJsonValidationErrors(['capabilities.0', 'capabilities.1']);
     }
 
-    public function test_signing_request_menerima_capability_kanonik(): void
+    public function test_signing_request_accepts_canonical_capability(): void
     {
         $this->postJson('/api/plugins/dmarket-ops/requests', [
             'cert_type' => 'operational-signer',
@@ -51,12 +40,8 @@ class CapabilityValidationTest extends TestCase
         ])->assertJsonMissingValidationErrors(['capabilities.0', 'capabilities.1']);
     }
 
-    /**
-     * Gerbang sebenarnya ada di konstruktor cert, bukan di form — karena form
-     * BUKAN satu-satunya jalan masuk. CLI ceremony (`--payload-file`) membangun
-     * struct ini langsung, dan justru jalur itulah yang dipakai di produksi.
-     */
-    public function test_konstruktor_cert_menolak_capability_di_luar_enum(): void
+    // The gate lives in the cert constructor because the CLI ceremony builds the struct directly, bypassing the form.
+    public function test_cert_constructor_rejects_capability_outside_enum(): void
     {
         $this->expectException(InvalidArgumentException::class);
 
@@ -67,12 +52,8 @@ class CapabilityValidationTest extends TestCase
         );
     }
 
-    /**
-     * Jalur BACA tak boleh ikut meledak: node yang terlanjur menyimpan cert lama
-     * yang cacat harus memperlakukannya sebagai cert tak dikenal (fail-closed),
-     * bukan mati saat membacanya.
-     */
-    public function test_jalur_baca_memperlakukan_cert_cacat_sebagai_tak_dikenal(): void
+    // The read path must not blow up: a stored legacy defective cert is treated as unknown (fail-closed).
+    public function test_read_path_treats_defective_cert_as_unknown(): void
     {
         $hasil = CertResolver::buildFromPayload(CertResolver::TYPE_OPERATIONAL_SIGNER, [
             'network_id' => 'dlabsos-production-v1', 'cert_id' => '#OSC-Y',
@@ -85,12 +66,8 @@ class CapabilityValidationTest extends TestCase
         $this->assertNull($hasil);
     }
 
-    /**
-     * `allowed_kinds` punya masalah sebentuk: enum tertutup yang dulu cuma
-     * divalidasi sebagai "array". Kind ngawur menghasilkan ResellerCert
-     * bertanda tangan sah yang tak pernah bisa menerbitkan lisensi apa pun.
-     */
-    public function test_ajukan_reseller_menolak_kind_di_luar_daftar(): void
+    // `allowed_kinds` is a closed enum too; a bogus kind would yield a validly signed ResellerCert that can never issue a license.
+    public function test_reseller_request_rejects_kind_outside_list(): void
     {
         $this->postJson('/api/plugins/dmarket-ops/requests', [
             'cert_type' => 'reseller',
@@ -105,8 +82,8 @@ class CapabilityValidationTest extends TestCase
         ])->assertStatus(422)->assertJsonValidationErrors(['allowed_kinds.0']);
     }
 
-    /** Cert type di luar tiga yang dikenal harus ditolak sebelum apa pun digenerate. */
-    public function test_ajukan_menolak_cert_type_tak_dikenal(): void
+    /** A cert type outside the three known ones must be rejected before anything is generated. */
+    public function test_request_rejects_unknown_cert_type(): void
     {
         $this->postJson('/api/plugins/dmarket-ops/requests', [
             'cert_type' => 'cert-karangan',

@@ -105,7 +105,7 @@ class PluginProvisioner
             throw new RuntimeException("Provision script of plugin \"{$slug}\" not found: {$path}");
         }
 
-        if (PHP_OS_FAMILY === 'Windows' && ! BinaryFinder::ada('bash')) {
+        if (PHP_OS_FAMILY === 'Windows' && ! BinaryFinder::exists('bash')) {
             throw new RuntimeException("Provisioning plugin \"{$slug}\" needs bash, which is not on the Windows PATH. Install Git Bash or put bash on PATH.");
         }
 

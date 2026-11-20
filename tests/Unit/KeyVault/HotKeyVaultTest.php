@@ -9,7 +9,7 @@ use App\KeyVault\KeyEnvelope;
 use App\KeyVault\MachineId\MachineIdAdapter;
 use PHPUnit\Framework\TestCase;
 
-/** Gate G5: rewrap mempertahankan pubkey; idle-lock; backoff percobaan gagal. */
+/** Gate G5: rewrap keeps the pubkey; idle-lock; failed-attempt backoff. */
 class HotKeyVaultTest extends TestCase
 {
     private string $tmpDir;
@@ -56,7 +56,7 @@ class HotKeyVaultTest extends TestCase
         );
     }
 
-    public function test_generate_lalu_unlock_mengembalikan_pubkey_sama(): void
+    public function test_generate_then_unlock_returns_same_pubkey(): void
     {
         $vault = $this->vault();
         $envelope = $vault->generate('a passphrase that is long enough');
@@ -66,7 +66,7 @@ class HotKeyVaultTest extends TestCase
         $this->assertSame($envelope->publicKeyHex, $unlocked->publicKeyHex);
     }
 
-    public function test_generate_dua_kali_ditolak(): void
+    public function test_generating_twice_is_rejected(): void
     {
         $vault = $this->vault();
         $vault->generate('a passphrase that is long enough');
@@ -75,7 +75,7 @@ class HotKeyVaultTest extends TestCase
         $vault->generate('a passphrase that is long enough');
     }
 
-    public function test_rewrap_mempertahankan_pubkey(): void
+    public function test_rewrap_keeps_pubkey(): void
     {
         $vault = $this->vault();
         $envelope = $vault->generate('old passphrase long enough here');
@@ -89,7 +89,7 @@ class HotKeyVaultTest extends TestCase
         $this->assertSame($envelope->publicKeyHex, $unlocked->publicKeyHex);
     }
 
-    public function test_unlock_dgn_passphrase_lama_gagal_setelah_rewrap(): void
+    public function test_unlock_with_old_passphrase_fails_after_rewrap(): void
     {
         $vault = $this->vault();
         $vault->generate('old passphrase long enough here');
@@ -99,7 +99,7 @@ class HotKeyVaultTest extends TestCase
         $vault->unlock('old passphrase long enough here', 3000);
     }
 
-    public function test_idle_lock_true_setelah_timeout_default_15_menit(): void
+    public function test_idle_lock_true_after_default_15_minute_timeout(): void
     {
         $vault = $this->vault();
         $vault->generate('a passphrase that is long enough');
@@ -110,7 +110,7 @@ class HotKeyVaultTest extends TestCase
         $this->assertTrue(HotKeyVault::isIdleLocked(1000, 1000 + 900));
     }
 
-    public function test_backoff_setelah_5_kegagalan_beruntun(): void
+    public function test_backoff_after_5_consecutive_failures(): void
     {
         $vault = $this->vault();
         $vault->generate('correct passphrase long enough here');
@@ -119,7 +119,7 @@ class HotKeyVaultTest extends TestCase
             try {
                 $vault->unlock('wrong passphrase attempt number', 1000 + $i);
             } catch (EnvelopeDecryptionException) {
-                // diharapkan
+                // expected
             }
         }
 
@@ -128,7 +128,7 @@ class HotKeyVaultTest extends TestCase
         $vault->unlock('correct passphrase long enough here', 1006);
     }
 
-    public function test_backoff_reset_setelah_unlock_sukses(): void
+    public function test_backoff_resets_after_successful_unlock(): void
     {
         $vault = $this->vault();
         $vault->generate('correct passphrase long enough here');
@@ -137,18 +137,18 @@ class HotKeyVaultTest extends TestCase
             try {
                 $vault->unlock('wrong passphrase attempt number', 1000 + $i);
             } catch (EnvelopeDecryptionException) {
-                // diharapkan, TAPI baru 4x — di bawah ambang backoff (5)
+                // expected, but only 4 times: below the backoff threshold (5)
             }
         }
 
-        // Percobaan ke-5 SUKSES -> counter reset, tidak kena backoff.
+        // 5th attempt SUCCEEDS -> counter resets, no backoff.
         $vault->unlock('correct passphrase long enough here', 1005);
 
         $unlocked = $vault->unlock('correct passphrase long enough here', 1006);
         $this->assertNotNull($unlocked);
     }
 
-    public function test_machine_id_berbeda_gagal_unlock(): void
+    public function test_different_machine_id_fails_unlock(): void
     {
         $vaultA = $this->vault('machine-A');
         $vaultA->generate('a passphrase that is long enough');

@@ -7,14 +7,7 @@ use PHPUnit\Framework\MockObject\MockObject;
 use RuntimeException;
 use Tests\TestCase;
 
-/**
- * `daemon:build` adalah satu-satunya yang menentukan daemon mana yang masuk image
- * Docker. Sebelum ada perintah ini daftarnya disalin tangan ke Dockerfile, dan dua
- * kali basi tanpa ada yang tahu: daemon yang pindah ke dalam paketnya tetap dicari
- * di daemons/, dan daemon paket custom tetap dibangun di image core yang tak
- * mengirim paketnya. Yang dijaga di sini: daftar itu tetap turunan discover(),
- * bukan salinan yang bisa menyimpang.
- */
+/** The daemon list for the image must stay derived from discover(), never a hand-kept copy. */
 class DaemonBuildCommandTest extends TestCase
 {
     /** @return MockObject&DaemonManager */
@@ -30,7 +23,7 @@ class DaemonBuildCommandTest extends TestCase
         return $m;
     }
 
-    public function test_membangun_setiap_slug_yang_dideklarasikan_manifest(): void
+    public function test_builds_every_slug_declared_by_manifests(): void
     {
         $this->manajer([
             'p2p' => ['build' => ['cargo build --release']],
@@ -45,11 +38,9 @@ class DaemonBuildCommandTest extends TestCase
             ->assertSuccessful();
     }
 
-    public function test_unit_tanpa_langkah_build_dilaporkan_dilewati_bukan_gagal(): void
+    public function test_unit_without_build_step_is_reported_skipped_not_failed(): void
     {
-        // Unit oneshot (mis. penjadwal DProject yang menjalankan `php artisan`) tak
-        // punya artefak untuk dibangun. Kalau ia dianggap galat, SATU unit seperti itu
-        // menggagalkan seluruh build image.
+        // Oneshot units have no artifact to build; treating that as an error would fail the whole image build.
         $this->manajer(
             ['dproject-oneshot' => ['program' => ['php', 'artisan', 'x']]],
             ['dproject-oneshot' => false],
@@ -60,7 +51,7 @@ class DaemonBuildCommandTest extends TestCase
             ->assertSuccessful();
     }
 
-    public function test_slug_yang_tak_dideklarasikan_ditolak(): void
+    public function test_undeclared_slug_is_rejected(): void
     {
         $this->manajer(['p2p' => ['build' => ['cargo build --release']]]);
 
@@ -69,15 +60,15 @@ class DaemonBuildCommandTest extends TestCase
             ->assertFailed();
     }
 
-    public function test_build_yang_gagal_menghentikan_perintah(): void
+    public function test_failed_build_stops_the_command(): void
     {
         $m = $this->createPartialMock(DaemonManager::class, ['discover', 'build']);
         $m->method('discover')->willReturn(['p2p' => ['build' => ['cargo build --release']]]);
-        $m->method('build')->willThrowException(new RuntimeException('Build daemon "p2p" gagal'));
+        $m->method('build')->willThrowException(new RuntimeException('Build daemon "p2p" failed'));
         $this->app->instance(DaemonManager::class, $m);
 
         $this->artisan('daemon:build')
-            ->expectsOutputToContain('gagal')
+            ->expectsOutputToContain('failed')
             ->assertFailed();
     }
 }

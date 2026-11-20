@@ -9,13 +9,13 @@ namespace App\Support;
 class BinaryFinder
 {
     /** Full path of a tool on PATH, or null; on Windows CLIs land as `.exe` or npm `.cmd`/`.bat` shims. */
-    public static function diPath(string $nama): ?string
+    public static function onPath(string $nama): ?string
     {
-        foreach (self::direktoriPath() as $dir) {
-            foreach (self::kandidatNama($nama) as $berkas) {
+        foreach (self::pathDirectories() as $dir) {
+            foreach (self::candidateNames($nama) as $berkas) {
                 $path = $dir.DIRECTORY_SEPARATOR.$berkas;
 
-                if (self::bisaDijalankan($path)) {
+                if (self::isExecutable($path)) {
                     return $path;
                 }
             }
@@ -24,13 +24,13 @@ class BinaryFinder
         return null;
     }
 
-    public static function ada(string $nama): bool
+    public static function exists(string $nama): bool
     {
-        return self::diPath($nama) !== null;
+        return self::onPath($nama) !== null;
     }
 
     /** @return list<string> */
-    private static function direktoriPath(): array
+    private static function pathDirectories(): array
     {
         $dirs = [];
 
@@ -46,7 +46,7 @@ class BinaryFinder
     }
 
     /** @return list<string> */
-    private static function kandidatNama(string $nama): array
+    private static function candidateNames(string $nama): array
     {
         return PHP_OS_FAMILY === 'Windows'
             ? [$nama.'.exe', $nama.'.cmd', $nama.'.bat', $nama]
@@ -54,7 +54,7 @@ class BinaryFinder
     }
 
     /** Windows has no POSIX permission bits, so mere file existence decides there. */
-    private static function bisaDijalankan(string $path): bool
+    private static function isExecutable(string $path): bool
     {
         return PHP_OS_FAMILY === 'Windows' ? is_file($path) : is_executable($path);
     }

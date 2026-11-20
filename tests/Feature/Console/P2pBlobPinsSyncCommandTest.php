@@ -8,11 +8,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
-/**
- * `p2p:blob-pins:sync` — jaring pengaman untuk byte yang DB ini andalkan tapi tak pernah lewat
- * titik pin (warisan sebelum fitur ini, dan bukti bayar sisi penjual yang byte-nya baru ditarik
- * FE belakangan). Daemon di-fake; yang diuji orkestrasinya.
- */
+/** Safety net for bytes this DB relies on that never passed the pin point; the daemon is faked. */
 class P2pBlobPinsSyncCommandTest extends TestCase
 {
     use RefreshDatabase;
@@ -46,7 +42,7 @@ class P2pBlobPinsSyncCommandTest extends TestCase
         return $id;
     }
 
-    public function test_bukti_bayar_order_ikut_disematkan(): void
+    public function test_order_payment_proof_is_pinned(): void
     {
         $proof = $this->putBlob('struk transfer');
         OrderRecord::create([
@@ -71,10 +67,9 @@ class P2pBlobPinsSyncCommandTest extends TestCase
             && $r['pinned'] === true);
     }
 
-    public function test_bukti_bayar_tanpa_byte_tak_disematkan(): void
+    public function test_payment_proof_without_bytes_is_not_pinned(): void
     {
-        // Sisi penjual mencatat `proof_blob_id` SEBELUM byte-nya ditarik. Mem-pin id yang belum
-        // ada isinya tak berbahaya, tapi membuat laporan berbohong soal apa yang dijaga.
+        // The seller side records `proof_blob_id` before its bytes are fetched; pinning an empty id makes the report lie.
         OrderRecord::create([
             'order_id' => 'ord-2',
             'role' => 'seller',
@@ -95,7 +90,7 @@ class P2pBlobPinsSyncCommandTest extends TestCase
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/pin') && $r->method() === 'PUT');
     }
 
-    public function test_dry_run_tak_menyentuh_daemon(): void
+    public function test_dry_run_does_not_touch_daemon(): void
     {
         $this->putBlob('apa saja');
         Http::fake();
@@ -105,10 +100,9 @@ class P2pBlobPinsSyncCommandTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_prune_mati_secara_default(): void
+    public function test_prune_is_off_by_default(): void
     {
-        // Pin berlebih dibiarkan: menyisakan pin cuma menahan byte, mencabut pin yang salah
-        // membuat byte hilang permanen.
+        // Extra pins are kept: a leftover pin only holds bytes, a wrong unpin loses them permanently.
         $asing = str_repeat('d', 64);
         Http::fake([
             '*/blobs/pins' => Http::response(['pinned' => [$asing]]),
@@ -124,12 +118,11 @@ class P2pBlobPinsSyncCommandTest extends TestCase
             && $r['pinned'] === false);
     }
 
-    public function test_daemon_mati_tak_melempar(): void
+    public function test_dead_daemon_does_not_throw(): void
     {
-        // Perintah ini jalan dari `p2p:listen` saat boot — p2pd bisa saja belum melayani.
-        // Ia harus gagal diam-diam, bukan membunuh proses residen.
+        // Runs from `p2p:listen` at boot where p2pd may not be serving yet; it must fail quietly.
         $this->putBlob('ada byte');
-        Http::fake(fn () => throw new ConnectionException('daemon mati'));
+        Http::fake(fn () => throw new ConnectionException('daemon down'));
 
         $this->artisan('p2p:blob-pins:sync')->assertSuccessful();
     }

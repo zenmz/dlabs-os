@@ -60,19 +60,19 @@ class CoreBundle
     /** @var list<string> */
     private array $catatan = [];
 
-    private readonly BuildTarget $sasaran;
+    private readonly BuildTarget $target;
 
     public function __construct(
         private readonly string $staging,
         private readonly \Closure $report,
-        ?BuildTarget $sasaran = null,
+        ?BuildTarget $target = null,
     ) {
-        $this->sasaran = $sasaran ?? BuildTarget::host();
+        $this->target = $target ?? BuildTarget::host();
     }
 
-    public function sasaran(): BuildTarget
+    public function target(): BuildTarget
     {
-        return $this->sasaran;
+        return $this->target;
     }
 
     /** OS + arch of this machine, spelled as used in artifact names. */
@@ -95,32 +95,32 @@ class CoreBundle
         ];
     }
 
-    public static function namaArtefak(string $versi, ?BuildTarget $sasaran = null): string
+    public static function artifactName(string $versi, ?BuildTarget $target = null): string
     {
-        $sasaran ??= BuildTarget::host();
+        $target ??= BuildTarget::host();
 
-        return "dlabsos-core-{$versi}-{$sasaran}";
+        return "dlabsos-core-{$versi}-{$target}";
     }
 
     /** @return list<string> boundary notes hit while assembling (go into the artifact README) */
-    public function catatan(): array
+    public function notes(): array
     {
         return $this->catatan;
     }
 
-    public function salinPohon(): int
+    public function copyTree(): int
     {
         $n = 0;
 
         foreach (self::FILES as $file) {
             if (is_file(base_path($file))) {
-                $this->salinBerkas(base_path($file), $this->staging.'/'.$file);
+                $this->copyFile(base_path($file), $this->staging.'/'.$file);
                 $n++;
             }
         }
 
         foreach (self::DIRS as $dir) {
-            $n += $this->salinDirektori(base_path($dir), $this->staging.'/'.$dir, $dir);
+            $n += $this->copyDirectory(base_path($dir), $this->staging.'/'.$dir, $dir);
         }
 
         foreach (['plugins', 'widgets'] as $jenis) {
@@ -131,18 +131,18 @@ class CoreBundle
                 }
 
                 $nama = basename($dir);
-                $n += $this->salinDirektori($dir, $this->staging."/{$jenis}/{$nama}", "{$jenis}/{$nama}");
+                $n += $this->copyDirectory($dir, $this->staging."/{$jenis}/{$nama}", "{$jenis}/{$nama}");
             }
         }
 
-        $this->kerangkaStorage();
-        $this->sanitasiContohEnv();
+        $this->storageSkeleton();
+        $this->sanitizeEnvExample();
 
         return $n;
     }
 
     /** Blank real credentials in the shipped `.env.example` (it holds a live Unsplash key). */
-    private function sanitasiContohEnv(): void
+    private function sanitizeEnvExample(): void
     {
         $path = $this->staging.'/.env.example';
 
@@ -170,7 +170,7 @@ class CoreBundle
     }
 
     /** storage/ is never copied (logs, DB, case data); only the empty skeleton the framework needs is created. */
-    private function kerangkaStorage(): void
+    private function storageSkeleton(): void
     {
         foreach ([
             'storage/app/private',
@@ -192,7 +192,7 @@ class CoreBundle
         }
     }
 
-    private function salinDirektori(string $sumber, string $tujuan, string $relAkar, bool $saring = true): int
+    private function copyDirectory(string $sumber, string $tujuan, string $relAkar, bool $saring = true): int
     {
         if (! is_dir($sumber)) {
             return 0;
@@ -207,7 +207,7 @@ class CoreBundle
         foreach ($items as $item) {
             $rel = substr($item->getPathname(), strlen($sumber) + 1);
 
-            if ($saring && $this->dikecualikan($rel, $relAkar.'/'.$rel)) {
+            if ($saring && $this->isExcluded($rel, $relAkar.'/'.$rel)) {
                 continue;
             }
 
@@ -226,7 +226,7 @@ class CoreBundle
                 continue;
             }
 
-            $this->salinBerkas($item->getPathname(), $dest);
+            $this->copyFile($item->getPathname(), $dest);
             $n++;
         }
 
@@ -234,7 +234,7 @@ class CoreBundle
     }
 
     /** Excluded when any path SEGMENT matches EXCLUDE or the relative path matches exactly; not str_contains. */
-    private function dikecualikan(string $rel, string $relPenuh): bool
+    private function isExcluded(string $rel, string $relPenuh): bool
     {
         foreach (explode('/', $rel) as $segmen) {
             if (in_array($segmen, self::EXCLUDE, true)) {
@@ -257,7 +257,7 @@ class CoreBundle
         return false;
     }
 
-    private function salinBerkas(string $sumber, string $tujuan): void
+    private function copyFile(string $sumber, string $tujuan): void
     {
         $dir = dirname($tujuan);
         if (! is_dir($dir)) {
@@ -279,24 +279,24 @@ class CoreBundle
 
     /**
         /** @param  list<string>  $php  PHP interpreter argv prefix (two elements for `frankenphp php-cli`) */
-    public function pasangDependency(array $php, string $composer): void
+    public function installDependencies(array $php, string $composer): void
     {
         // --no-scripts then discover manually: composer derives `@php` from PHP_BINARY, which is empty under `frankenphp php-cli`.
-        $this->jalankan(
+        $this->run(
             [...$php, $composer, 'install', '--no-dev', '--no-interaction', '--prefer-dist', '--optimize-autoloader', '--no-scripts'],
             'composer install',
         );
 
-        $this->jalankan([...$php, $this->staging.'/artisan', 'package:discover'], 'package:discover');
+        $this->run([...$php, $this->staging.'/artisan', 'package:discover'], 'package:discover');
     }
 
     /** Build with the HOST node first, then swap node_modules to the target's native bindings; keeps the vite fonts cache so user-side builds need no internet. */
-    public function bangunAset(string $npm, string $node): void
+    public function buildAssets(string $npm, string $node): void
     {
-        $this->jalankan([$node, $npm, 'ci', '--no-audit', '--no-fund'], 'npm ci');
-        $this->jalankan([$node, $npm, 'run', 'build'], 'npm run build');
+        $this->run([$node, $npm, 'ci', '--no-audit', '--no-fund'], 'npm ci');
+        $this->run([$node, $npm, 'run', 'build'], 'npm run build');
 
-        if ($this->sasaran->sama(BuildTarget::host())) {
+        if ($this->target->equals(BuildTarget::host())) {
             return;
         }
 
@@ -307,14 +307,14 @@ class CoreBundle
             rename($cacheFont, $simpanan);
         }
 
-        ($this->report)('  swap node_modules to bindings for '.$this->sasaran);
-        $this->hapusDirektori($this->staging.'/node_modules');
+        ($this->report)('  swap node_modules to bindings for '.$this->target);
+        $this->removeDirectory($this->staging.'/node_modules');
 
-        $this->jalankan([
+        $this->run([
             $node, $npm, 'ci', '--no-audit', '--no-fund',
-            '--os='.($this->sasaran->os === 'windows' ? 'win32' : $this->sasaran->os),
-            '--cpu='.($this->sasaran->arch === 'amd64' ? 'x64' : $this->sasaran->arch),
-        ], 'npm ci ('.$this->sasaran.')');
+            '--os='.($this->target->os === 'windows' ? 'win32' : $this->target->os),
+            '--cpu='.($this->target->arch === 'amd64' ? 'x64' : $this->target->arch),
+        ], 'npm ci ('.$this->target.')');
 
         if (is_dir($simpanan)) {
             rename($simpanan, $cacheFont);
@@ -324,18 +324,18 @@ class CoreBundle
     /** Builds each manifest-declared daemon inside staging via its artisan, not this process's DaemonManager. */
     /** @param  list<string>  $php  PHP interpreter argv prefix; see pasangDependency() */
     /** Compile-cache folder name, keyed by target, rustc version and Cargo.lock; a mismatch starts cold. */
-    public function kunciCacheDaemon(string $rustc): string
+    public function daemonCacheKey(string $rustc): string
     {
         $lock = base_path('daemons/p2p/Cargo.lock');
 
-        return $this->sasaran.'-'.substr(hash('sha256', $rustc.'|'.(is_file($lock) ? (string) hash_file('sha256', $lock) : '')), 0, 16);
+        return $this->target.'-'.substr(hash('sha256', $rustc.'|'.(is_file($lock) ? (string) hash_file('sha256', $lock) : '')), 0, 16);
     }
 
     /**
      * @param  list<string>  $php
      * @param  string|null  $cache  persistent `target/` folder for this assembly, or null
      */
-    public function bangunDaemon(array $php, ?string $cache = null): void
+    public function buildDaemons(array $php, ?string $cache = null): void
     {
         // Temporary .env so staging artisan can boot; it must be removed again or every install shares one APP_KEY.
         $env = $this->staging.'/.env';
@@ -345,12 +345,12 @@ class CoreBundle
             copy($this->staging.'/.env.example', $env);
         }
 
-        $this->pasangCacheDaemon($cache);
+        $this->restoreDaemonCache($cache);
 
         try {
             // Python daemons are skipped: their venv does not ship and the bundler image's Python may be too old.
-            $this->jalankan(
-                [...$php, $this->staging.'/artisan', 'daemon:build', '--force', '--lewati-runtime=python', '--target='.$this->sasaran],
+            $this->run(
+                [...$php, $this->staging.'/artisan', 'daemon:build', '--force', '--lewati-runtime=python', '--target='.$this->target],
                 'daemon:build',
             );
         } finally {
@@ -359,12 +359,12 @@ class CoreBundle
             }
 
             // Also restored on build failure: partial results still speed up the next assembly.
-            $this->simpanCacheDaemon($cache);
+            $this->saveDaemonCache($cache);
         }
     }
 
     /** Moves the cached `target/` (daemons/p2p only, hundreds of MB) into staging; moved rather than copied. */
-    private function pasangCacheDaemon(?string $cache): void
+    private function restoreDaemonCache(?string $cache): void
     {
         if ($cache === null || ! is_dir($cache)) {
             return;
@@ -373,7 +373,7 @@ class CoreBundle
         $target = $this->staging.'/daemons/p2p/target';
 
         if (is_dir($target)) {
-            $this->hapusDirektori($target);
+            $this->removeDirectory($target);
         }
 
         if (@rename($cache, $target)) {
@@ -386,7 +386,7 @@ class CoreBundle
     }
 
     /** Return `target/` to the cache; a failed move only makes the next build slower. */
-    private function simpanCacheDaemon(?string $cache): void
+    private function saveDaemonCache(?string $cache): void
     {
         $target = $this->staging.'/daemons/p2p/target';
 
@@ -395,7 +395,7 @@ class CoreBundle
         }
 
         if (is_dir($cache)) {
-            $this->hapusDirektori($cache);
+            $this->removeDirectory($cache);
         }
 
         if (! is_dir(dirname($cache))) {
@@ -408,7 +408,7 @@ class CoreBundle
     }
 
     /** @return list<string> relative paths removed (.venv and bootstrap cache are machine-specific) */
-    public function pangkasSisaBuild(): array
+    public function pruneBuildLeftovers(): array
     {
         $dibuang = [];
 
@@ -420,7 +420,7 @@ class CoreBundle
         );
 
         foreach ($direktori as $dir) {
-            $this->hapusDirektori($dir);
+            $this->removeDirectory($dir);
             $dibuang[] = substr($dir, strlen($this->staging) + 1);
         }
 
@@ -442,7 +442,7 @@ class CoreBundle
         return $dibuang;
     }
 
-    private function hapusDirektori(string $dir): void
+    private function removeDirectory(string $dir): void
     {
         if (! is_dir($dir)) {
             return;
@@ -461,20 +461,20 @@ class CoreBundle
     }
 
     /** drunnerd is built separately: its manifest has no "daemon" block so it is not discovered as a unit. */
-    public function bangunRunner(): void
+    public function buildRunner(): void
     {
-        $keluaran = $this->staging.'/storage/daemons/drunner/drunnerd'.$this->sasaran->exe();
+        $keluaran = $this->staging.'/storage/daemons/drunner/drunnerd'.$this->target->exe();
 
         if (! is_dir(dirname($keluaran))) {
             mkdir(dirname($keluaran), 0755, true);
         }
 
         // GOOS/GOARCH via env like other daemons; drunnerd is pure Go, so cross-arch needs no linker.
-        $this->jalankan(
+        $this->run(
             ['go', 'build', '-o', $keluaran, '.'],
             'go build drunnerd',
             $this->staging.'/daemons/drunner',
-            $this->sasaran->env(),
+            $this->target->env(),
         );
     }
 
@@ -482,7 +482,7 @@ class CoreBundle
     private const PYTHON_ABI = ['3.11', '3.12', '3.13'];
 
     /** @param  list<string>|null  $pip  assembler pip argv, or null when pip is missing */
-    public function tanamWheelPython(?array $pip): void
+    public function embedPythonWheels(?array $pip): void
     {
         $requirements = $this->requirementsPython();
 
@@ -500,7 +500,7 @@ class CoreBundle
         $platform = $this->platformWheel();
 
         if ($platform === []) {
-            $this->catat("No wheel tags for {$this->sasaran}: Python wheels are not included.");
+            $this->catat("No wheel tags for {$this->target}: Python wheels are not included.");
 
             return;
         }
@@ -584,7 +584,7 @@ class CoreBundle
     /** @return list<string> wheel platform tags; manylinux has several spellings and pip matches tags literally */
     private function platformWheel(): array
     {
-        return match ("{$this->sasaran->os}-{$this->sasaran->arch}") {
+        return match ("{$this->target->os}-{$this->target->arch}") {
             'linux-amd64' => ['manylinux2014_x86_64', 'manylinux_2_17_x86_64', 'manylinux_2_28_x86_64'],
             'linux-arm64' => ['manylinux2014_aarch64', 'manylinux_2_17_aarch64', 'manylinux_2_28_aarch64'],
             'darwin-arm64' => ['macosx_11_0_arm64', 'macosx_12_0_arm64'],
@@ -598,7 +598,7 @@ class CoreBundle
      *
      * @param  array{frankenphp: ?string, node: ?string, npmLib: ?string, composer: ?string}  $sumber
      */
-    public function tanamRuntime(array $sumber): void
+    public function embedRuntime(array $sumber): void
     {
         $runtime = $this->staging.'/runtime';
         if (! is_dir($runtime)) {
@@ -607,52 +607,52 @@ class CoreBundle
 
         // Octane looks for the FrankenPHP binary at the install root; moving it makes octane:start download its own copy.
         if ($sumber['frankenphp'] && is_file($sumber['frankenphp'])) {
-            $this->salinBerkas($sumber['frankenphp'], $this->staging.'/frankenphp');
+            $this->copyFile($sumber['frankenphp'], $this->staging.'/frankenphp');
             chmod($this->staging.'/frankenphp', 0755);
-        } elseif ($this->sasaran->os !== 'windows') {
+        } elseif ($this->target->os !== 'windows') {
             $this->catat('FrankenPHP engine NOT included: the install will need a system PHP.');
         }
 
         // Windows ships the official PHP as a whole folder (php.exe needs its DLLs and ext/), plus rr.exe as the Octane server.
         if (($sumber['phpDir'] ?? null) && is_dir($sumber['phpDir'])) {
-            $this->salinDirektori($sumber['phpDir'], $runtime, 'runtime', saring: false);
+            $this->copyDirectory($sumber['phpDir'], $runtime, 'runtime', saring: false);
         }
 
         if (($sumber['rr'] ?? null) && is_file($sumber['rr'])) {
-            $this->salinBerkas($sumber['rr'], $this->staging.'/rr'.$this->sasaran->exe());
-            chmod($this->staging.'/rr'.$this->sasaran->exe(), 0755);
-        } elseif ($this->sasaran->os === 'windows') {
+            $this->copyFile($sumber['rr'], $this->staging.'/rr'.$this->target->exe());
+            chmod($this->staging.'/rr'.$this->target->exe(), 0755);
+        } elseif ($this->target->os === 'windows') {
             $this->catat('rr (RoadRunner) NOT included: Octane has no server in this Windows artifact.');
         }
 
         if ($sumber['node'] && is_file($sumber['node'])) {
-            $this->salinBerkas($sumber['node'], $runtime.'/node'.$this->sasaran->exe());
-            chmod($runtime.'/node'.$this->sasaran->exe(), 0755);
+            $this->copyFile($sumber['node'], $runtime.'/node'.$this->target->exe());
+            chmod($runtime.'/node'.$this->target->exe(), 0755);
         } else {
             $this->catat('node binary NOT included: installing shipped packages will fail on machines without node.');
         }
 
         if ($sumber['npmLib'] && is_dir($sumber['npmLib'])) {
             // No filter: the npm tree contains its own node_modules, which is in the exclusion list.
-            $this->salinDirektori($sumber['npmLib'], $runtime.'/npm-cli', 'runtime/npm-cli', saring: false);
+            $this->copyDirectory($sumber['npmLib'], $runtime.'/npm-cli', 'runtime/npm-cli', saring: false);
         } else {
             $this->catat('npm NOT included: see the node note above.');
         }
 
         if ($sumber['composer'] && is_file($sumber['composer'])) {
-            $this->salinBerkas($sumber['composer'], $runtime.'/composer.phar');
+            $this->copyFile($sumber['composer'], $runtime.'/composer.phar');
         } else {
             $this->catat('composer NOT included: `composer dump-autoload` at package install will need a system composer.');
         }
 
-        $this->tulisShim($runtime);
+        $this->writeShim($runtime);
     }
 
     /** php/composer/npm shims in runtime/: PluginLifecycle runs them as bare PATH commands, which bundled installs lack. */
-    private function tulisShim(string $runtime): void
+    private function writeShim(string $runtime): void
     {
-        if ($this->sasaran->os === 'windows') {
-            $this->tulisShimWindows($runtime);
+        if ($this->target->os === 'windows') {
+            $this->writeWindowsShim($runtime);
 
             return;
         }
@@ -675,7 +675,7 @@ class CoreBundle
     }
 
     /** Windows counterpart: .cmd shims; root derives from %~dp0 and PHP is runtime\php.exe (no FrankenPHP on Windows). */
-    private function tulisShimWindows(string $runtime): void
+    private function writeWindowsShim(string $runtime): void
     {
         $shim = [
             'php' => '"%~dp0php.exe" %*',
@@ -695,19 +695,19 @@ class CoreBundle
     /**
      * @param  array<string, string>  $tambahan
      */
-    public function tulisManifest(string $versi, array $tambahan = []): array
+    public function writeManifest(string $versi, array $tambahan = []): array
     {
         $manifest = array_merge([
             'nama' => 'dlabsos-core',
             'versi' => $versi,
-            'os' => $this->sasaran->os,
-            'arch' => $this->sasaran->arch,
+            'os' => $this->target->os,
+            'arch' => $this->target->arch,
             'commit' => $this->commit(),
             // PHP version the artifact carries, not the assembler's; they differ on cross-arch builds.
-            'php' => $this->sasaran->os === 'windows' ? TargetRuntime::PHP_WINDOWS : TargetRuntime::FRANKENPHP.' (FrankenPHP)',
+            'php' => $this->target->os === 'windows' ? TargetRuntime::PHP_WINDOWS : TargetRuntime::FRANKENPHP.' (FrankenPHP)',
             'dirakit_di' => (string) BuildTarget::host(),
-            'daemon' => $this->daemonTerbawa(),
-            'sha256' => $this->sidikArtefakBesar(),
+            'daemon' => $this->bundledDaemons(),
+            'sha256' => $this->largeArtifactFingerprints(),
             'catatan' => $this->catatan,
         ], $tambahan);
 
@@ -720,7 +720,7 @@ class CoreBundle
     }
 
     /** Daemon binaries actually present in the artifact, read from disk. */
-    private function daemonTerbawa(): array
+    private function bundledDaemons(): array
     {
         $hasil = [];
 
@@ -739,7 +739,7 @@ class CoreBundle
     }
 
     /** sha256 of the files that prove integrity (engine and daemon binaries), not the whole tree. */
-    private function sidikArtefakBesar(): array
+    private function largeArtifactFingerprints(): array
     {
         $sidik = [];
 
@@ -767,15 +767,15 @@ class CoreBundle
     }
 
     /** @return string artifact path */
-    public function arsipkan(string $out, string $nama): string
+    public function archive(string $out, string $nama): string
     {
         if (! is_dir($out)) {
             mkdir($out, 0755, true);
         }
 
         // Archive format follows the TARGET, not the assembler: the Windows zip is built on Linux.
-        if ($this->sasaran->os === 'windows') {
-            return $this->arsipkanZip($out, $nama);
+        if ($this->target->os === 'windows') {
+            return $this->archiveZip($out, $nama);
         }
 
         // gzip, not zstd: tar and gzip exist on fresh Debian/Ubuntu/Rocky/Alpine while zstd and xz do not.
@@ -801,7 +801,7 @@ class CoreBundle
         return $artefak;
     }
 
-    private function arsipkanZip(string $out, string $nama): string
+    private function archiveZip(string $out, string $nama): string
     {
         $artefak = rtrim($out, '/')."/{$nama}.zip";
 
@@ -826,20 +826,20 @@ class CoreBundle
     }
 
     /** Sidecar dropins live in the artifact, not the repo: committed ones would start a second Octane on port 5758 on dev machines. */
-    public function tulisDropinSidecar(int $port): void
+    public function writeDropinSidecar(int $port): void
     {
         $dir = $this->staging.'/storage/daemons/drunner/units.d';
         if (! is_dir($dir)) {
             mkdir($dir, 0755, true);
         }
 
-        $php = [...$this->argvPhpArtefak(), '{ROOT}/artisan'];
+        $php = [...$this->artifactPhpArgv(), '{ROOT}/artisan'];
 
         $unit = [
             'app-http' => [
                 'name' => 'DLabsOS — Octane (HTTP)',
                 // --admin-port required: without it `octane:start --server=frankenphp` exits "Unable to determine admin port" and the unit crashloops.
-                'program' => $this->sasaran->os === 'windows'
+                'program' => $this->target->os === 'windows'
                     ? [...$php, 'octane:start', '--server=roadrunner', '--host=127.0.0.1', '--port='.$port]
                     : [
                         ...$php, 'octane:start', '--server=frankenphp',
@@ -884,7 +884,7 @@ class CoreBundle
      *
      * @param  list<string>  $php  PHP argv for querying staging artisan
      */
-    public function salinDropinRepo(array $php): void
+    public function copyDropinRepo(array $php): void
     {
         $sumber = glob(base_path('daemons/drunner/units.d/*.json')) ?: [];
 
@@ -914,10 +914,10 @@ class CoreBundle
                 continue;
             }
 
-            $perintah = $this->perintahArtisan($dropin['daemon']['program'] ?? []);
+            $perintah = $this->artisanCommand($dropin['daemon']['program'] ?? []);
 
             if ($perintah !== null) {
-                $tersedia ??= $this->perintahArtisanStaging($php);
+                $tersedia ??= $this->stagingArtisanCommand($php);
 
                 if (! in_array($perintah, $tersedia, true)) {
                     $this->catat("Dropin {$nama} not in the artifact: `{$perintah}` is absent from the artifact tree.");
@@ -930,7 +930,7 @@ class CoreBundle
 
             // Rewrite only if present: writing `program` into a dropin without a daemon block creates a broken unit.
             if (isset($dropin['daemon']['program'])) {
-                $dropin['daemon']['program'] = $this->argvArtefak($dropin['daemon']['program']);
+                $dropin['daemon']['program'] = $this->artifactArgv($dropin['daemon']['program']);
             }
 
             file_put_contents(
@@ -939,11 +939,11 @@ class CoreBundle
             );
         }
 
-        $this->bersihkanCacheBootstrap();
+        $this->clearBootstrapCache();
     }
 
     /** Drop discovery caches rewritten by booting staging artisan (runs after pangkasSisaBuild()). */
-    private function bersihkanCacheBootstrap(): void
+    private function clearBootstrapCache(): void
     {
         foreach (glob($this->staging.'/bootstrap/cache/*.php') ?: [] as $berkas) {
             unlink($berkas);
@@ -955,7 +955,7 @@ class CoreBundle
      *
      * @param  array<int, mixed>  $program
      */
-    private function perintahArtisan(array $program): ?string
+    private function artisanCommand(array $program): ?string
     {
         foreach ($program as $i => $arg) {
             if (is_string($arg) && str_ends_with($arg, 'artisan')) {
@@ -976,7 +976,7 @@ class CoreBundle
      * @param  list<string>  $php
      * @return list<string>
      */
-    private function perintahArtisanStaging(array $php): array
+    private function stagingArtisanCommand(array $php): array
     {
         $hasil = Process::path($this->staging)
             ->timeout(DaemonManager::BUILD_TIMEOUT_SECONDS)
@@ -1003,7 +1003,7 @@ class CoreBundle
      * @param  array<int, mixed>  $program
      * @return list<string>
      */
-    private function argvArtefak(array $program): array
+    private function artifactArgv(array $program): array
     {
         $argv = array_values(array_map(strval(...), $program));
 
@@ -1015,7 +1015,7 @@ class CoreBundle
 
         if ($awal === 'php' || $awal === 'php.exe') {
             array_shift($argv);
-            $argv = [...$this->argvPhpArtefak(), ...$argv];
+            $argv = [...$this->artifactPhpArgv(), ...$argv];
         }
 
         return $argv;
@@ -1026,15 +1026,15 @@ class CoreBundle
      *
      * @return list<string>
      */
-    private function argvPhpArtefak(): array
+    private function artifactPhpArgv(): array
     {
-        return $this->sasaran->os === 'windows'
+        return $this->target->os === 'windows'
             ? ['{ROOT}/runtime/php.exe']
             : ['{ROOT}/frankenphp', 'php-cli'];
     }
 
     /** Integrity checker run by the installer first: compares extracted files with MANIFEST.json sha256 (integrity, not provenance); PHP because sha256sum varies per OS. */
-    public function tulisPemeriksaKeutuhan(): void
+    public function writeIntegrityChecker(): void
     {
         $runtime = $this->staging.'/runtime';
 
@@ -1080,7 +1080,7 @@ class CoreBundle
     }
 
     /** Installer shipped with the artifact: configures only, never compiles. */
-    public function tulisInstaller(int $port): void
+    public function writeInstaller(int $port): void
     {
         $sh = <<<SH
         #!/usr/bin/env bash
@@ -1228,7 +1228,7 @@ class CoreBundle
         file_put_contents($this->staging.'/install.ps1', $ps."\n");
     }
 
-    public function tulisReadme(array $manifest, int $port): void
+    public function writeReadme(array $manifest, int $port): void
     {
         $catatan = $this->catatan
             ? "\n".implode("\n", array_map(fn ($c) => "- {$c}", $this->catatan))."\n"
@@ -1312,7 +1312,7 @@ class CoreBundle
         file_put_contents($this->staging.'/README.md', $isi);
     }
 
-    private function jalankan(array $perintah, string $label, ?string $cwd = null, array $env = []): void
+    private function run(array $perintah, string $label, ?string $cwd = null, array $env = []): void
     {
         ($this->report)("  {$label}…");
 

@@ -10,13 +10,8 @@ use Tests\TestCase;
 
 class SetLocaleResilienceTest extends TestCase
 {
-    /**
-     * Middleware ini dipasang GLOBAL, jadi kegagalan membaca Setting menjatuhkan
-     * SETIAP request — bukan cuma yang peduli locale. Terjadi nyata: 13 test
-     * kontrak-HTTP DWebEnv (sengaja tanpa RefreshDatabase, service-nya di-mock)
-     * menjawab 500 dengan galat yang tak menyebut locale sama sekali.
-     */
-    public function test_tabel_settings_yang_tak_ada_tidak_menjatuhkan_request(): void
+    // The middleware is global, so a Setting read failure would otherwise 500 every request.
+    public function test_missing_settings_table_does_not_fail_the_request(): void
     {
         Cache::forget('setting.locale');
         DB::statement('DROP TABLE IF EXISTS settings');

@@ -10,7 +10,7 @@ use App\KeyVault\KeyEnvelope;
 use App\Licensing\Canonical;
 use PHPUnit\Framework\TestCase;
 
-/** Gate G5: key plaintext tak pernah muncul; Argon2id wrong passphrase/machine-id/AAD gagal (mutation test). */
+/** Gate G5: plaintext key never appears; Argon2id wrong passphrase/machine-id/AAD gagal (mutation test). */
 class EnvelopeCodecTest extends TestCase
 {
     private function seal(?string $seedHex = null): array
@@ -28,7 +28,7 @@ class EnvelopeCodecTest extends TestCase
         return [$envelope, $seedHex];
     }
 
-    public function test_seal_open_roundtrip_mengembalikan_seed_yang_sama(): void
+    public function test_seal_open_roundtrip_returns_same_seed(): void
     {
         [$envelope, $seedHex] = $this->seal();
 
@@ -37,18 +37,18 @@ class EnvelopeCodecTest extends TestCase
         $this->assertSame($seedHex, $opened);
     }
 
-    public function test_envelope_json_tidak_pernah_memuat_private_key_plaintext(): void
+    public function test_envelope_json_never_contains_plaintext_private_key(): void
     {
         [$envelope, $seedHex] = $this->seal();
 
         $json = $envelope->toJson();
 
         $this->assertStringNotContainsString($seedHex, $json);
-        // Ciphertext WAJIB beda dari seed mentah (bukti benar-benar terenkripsi, bukan sekadar re-encode).
+        // Ciphertext MUST differ from the raw seed (proves real encryption, not a mere re-encode).
         $this->assertNotSame($seedHex, $envelope->cipher->ciphertextHex);
     }
 
-    public function test_wrong_passphrase_gagal_decrypt(): void
+    public function test_wrong_passphrase_fails_decrypt(): void
     {
         [$envelope] = $this->seal();
 
@@ -56,7 +56,7 @@ class EnvelopeCodecTest extends TestCase
         EnvelopeCodec::open($envelope, 'totally wrong passphrase here', 'darwin', 'machine-abc-123');
     }
 
-    public function test_wrong_machine_id_gagal_decrypt(): void
+    public function test_wrong_machine_id_fails_decrypt(): void
     {
         [$envelope] = $this->seal();
 
@@ -64,7 +64,7 @@ class EnvelopeCodecTest extends TestCase
         EnvelopeCodec::open($envelope, 'correct horse battery staple long', 'darwin', 'different-machine-id');
     }
 
-    public function test_wrong_platform_namespace_gagal_decrypt(): void
+    public function test_wrong_platform_namespace_fails_decrypt(): void
     {
         [$envelope] = $this->seal();
 
@@ -72,7 +72,7 @@ class EnvelopeCodecTest extends TestCase
         EnvelopeCodec::open($envelope, 'correct horse battery staple long', 'linux', 'machine-abc-123');
     }
 
-    public function test_mutasi_aad_key_role_gagal_decrypt(): void
+    public function test_mutated_aad_key_role_fails_decrypt(): void
     {
         [$envelope] = $this->seal();
 
@@ -85,7 +85,7 @@ class EnvelopeCodecTest extends TestCase
         EnvelopeCodec::open($tampered, 'correct horse battery staple long', 'darwin', 'machine-abc-123');
     }
 
-    public function test_mutasi_satu_bit_ciphertext_gagal_decrypt(): void
+    public function test_one_bit_ciphertext_mutation_fails_decrypt(): void
     {
         [$envelope] = $this->seal();
 
@@ -105,14 +105,12 @@ class EnvelopeCodecTest extends TestCase
         EnvelopeCodec::open($tampered, 'correct horse battery staple long', 'darwin', 'machine-abc-123');
     }
 
-    public function test_public_key_mismatch_setelah_decrypt_ditolak(): void
+    public function test_public_key_mismatch_after_decrypt_is_rejected(): void
     {
         [$envelope] = $this->seal();
 
-        // Envelope diklaim public_key BEDA dari yang benar-benar dihasilkan seed —
-        // ciphertext tetap decrypt sukses (AAD juga ikut berubah karena public_key
-        // bagian AAD, jadi ini sebenarnya akan gagal di AAD dulu — buktikan dua-duanya
-        // konsisten saling menjaga).
+        // The envelope claims a public_key DIFFERENT from what the seed produces; AAD includes public_key,
+        // so this actually fails at AAD first (proving both guard each other consistently).
         $tampered = KeyEnvelope::fromArray([
             ...$envelope->toArray(),
             'public_key' => str_repeat('ab', 32),
@@ -122,12 +120,10 @@ class EnvelopeCodecTest extends TestCase
         EnvelopeCodec::open($tampered, 'correct horse battery staple long', 'darwin', 'machine-abc-123');
     }
 
-    public function test_derived_pubkey_safety_net_menolak_meski_aead_decrypt_sukses(): void
+    public function test_derived_pubkey_safety_net_rejects_even_if_aead_decrypt_succeeds(): void
     {
-        // Skenario white-box: seandainya seal() punya bug dan mengenkripsi seed yang
-        // TIDAK cocok dgn public_key yang diklaim envelope — AEAD decrypt sendiri BISA
-        // sukses (AAD/nonce/ciphertext semua konsisten satu sama lain), tapi safety net
-        // "derived public key wajib cocok" di EnvelopeCodec::open() harus tetap menolak.
+        // White-box: if seal() had a bug and encrypted a seed NOT matching the claimed public_key, AEAD decrypt alone
+        // could succeed (AAD/nonce/ciphertext consistent), but the "derived public key must match" net in EnvelopeCodec::open() must still reject.
         $wrongSeedHex = bin2hex(random_bytes(32));
         $claimedPublicKeyHex = Canonical::keypairFromSeed(bin2hex(random_bytes(32)))['public_hex'];
 
@@ -163,7 +159,7 @@ class EnvelopeCodecTest extends TestCase
         EnvelopeCodec::open($forgedEnvelope, $passphrase, $platformNamespace, $machineId);
     }
 
-    public function test_kdf_params_default_sesuai_gate_g5(): void
+    public function test_default_kdf_params_match_gate_g5(): void
     {
         $kdf = KdfParams::generate();
 
