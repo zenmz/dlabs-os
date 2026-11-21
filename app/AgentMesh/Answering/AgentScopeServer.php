@@ -19,6 +19,8 @@ class AgentScopeServer extends Server
     protected function boot(): void
     {
         $call = app()->bound(ScopedCall::class) ? app(ScopedCall::class) : null;
-        $this->tools = $call === null ? [] : (app(AgentRegistry::class)->capability($call->capability)?->tools ?? []);
+        $capability = $call === null ? null : app(AgentRegistry::class)->capability($call->capability);
+        // a token issued before a capability turned owner-only must not keep serving its tools to the peer session
+        $this->tools = $capability === null || $capability->ownerOnly ? [] : $capability->tools;
     }
 }

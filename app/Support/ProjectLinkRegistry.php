@@ -3,14 +3,15 @@
 namespace App\Support;
 
 use App\AgentMesh\Answering\UntrustedText;
+use App\AgentMesh\Policy\AgentPolicy;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\Capability;
 use Throwable;
 
 /**
  * The owner's projects across packages on this node, linked by the real path of their repo (40-agent-mesh.md §3.10).
- * A package registers `provider => fn(): iterable<{uid, title, repo, args}>`, where `args` is what its agent's capabilities
- * take for that project. Links never authorize a peer. A singleton.
+ * A package registers `provider => fn(): iterable<{uid, title, repo, args}>`; `provider` is also its agent id on the card, and `args`
+ * is what that agent's capabilities take for the project (trusted from the package). Links never authorize a peer. A singleton.
  */
 class ProjectLinkRegistry
 {
@@ -63,14 +64,19 @@ class ProjectLinkRegistry
     /** Lines for an assistant scope block naming each linked project and the exact `agent_invoke` call; null when there is none. */
     public function describe(string $provider, string $uid): ?string
     {
+        // the links point at agent_invoke, which exists only while the mesh is on
+        if (class_exists(AgentPolicy::class) && ! AgentPolicy::enabled()) {
+            return null;
+        }
         $linked = $this->linkedTo($provider, $uid);
         if ($linked === []) {
             return null;
         }
-        $lines = ['Linked projects on this node (same repository), reachable with agent_invoke; actions marked owner-only always wait for the owner to confirm:'];
+        $lines = ['Linked projects on this node (same repository), reachable with agent_invoke; every action waits for the owner to confirm:'];
         foreach ($linked as $link) {
             $caps = array_map(fn (array $c) => $c['id'].' ('.$c['mode'].($c['owner_only'] ? ', owner-only' : '').')', $link['capabilities']);
-            $lines[] = '- '.$link['provider'].' "'.UntrustedText::line($link['title'], 80).'": args '.json_encode($link['args'], JSON_UNESCAPED_SLASHES)
+            // the title is JSON-encoded so a quote in a peer-written name cannot fake an args field on this line
+            $lines[] = '- '.$link['provider'].' '.json_encode(UntrustedText::line($link['title'], 80), JSON_UNESCAPED_UNICODE).': args '.json_encode($link['args'], JSON_UNESCAPED_SLASHES)
                 .($caps === [] ? '' : '; capabilities: '.implode(', ', $caps));
         }
 
@@ -87,14 +93,14 @@ class ProjectLinkRegistry
         try {
             $out = [];
             foreach ($list() as $entry) {
-                if (! is_array($entry) || ! is_string($entry['uid'] ?? null)) {
+                if (! is_array($entry) || ! is_string($entry['uid'] ?? null) || (isset($entry['title']) && ! is_string($entry['title']))) {
                     continue;
                 }
                 $repo = is_string($entry['repo'] ?? null) && $entry['repo'] !== '' ? realpath($entry['repo']) : false;
                 $out[] = [
                     'uid' => $entry['uid'],
                     'title' => (string) ($entry['title'] ?? ''),
-                    'repo' => $repo === false ? null : $repo,
+                    'repo' => $repo === false ? null : self::pathKey($repo),
                     'args' => is_array($entry['args'] ?? null) ? $entry['args'] : [],
                 ];
             }
@@ -105,6 +111,12 @@ class ProjectLinkRegistry
 
             return [];
         }
+    }
+
+    /** macOS and Windows file systems ignore case by default, and realpath() keeps the caller's spelling on macOS. */
+    private static function pathKey(string $real): string
+    {
+        return in_array(PHP_OS_FAMILY, ['Darwin', 'Windows'], true) ? mb_strtolower($real) : $real;
     }
 
     /** @return list<array{id: string, mode: string, owner_only: bool, description: string}> */
