@@ -109,7 +109,7 @@ The plist gate never holds anything on machines without launchd. `drunnerd stop`
 
 The runner re-reads all five sources every `--jeda-pindai` (default `5s`, `0` disables), installs new units, reinstalls changed ones, stops vanished ones (**artifacts are never deleted**).
 
-- Restart is decided by a normalized fingerprint (argv, cwd, env). Description edits, whitespace, re-saves interrupt nothing; restart/health/log policy updates in place.
+- Restart is decided by a normalized fingerprint (argv, cwd, env, stop, requires). Description edits, whitespace, re-saves interrupt nothing; restart/health/log policy updates in place.
 - A change must survive **two reads** (editors, `git checkout`, `plugin:install` write non-atomically; a half-written read would stop a healthy daemon). A manifest that stays broken is reported `broken`.
 - Declarations are scanned, not source code. Builds come from `php artisan daemon:sync`, `plugin:install`, `widget:install`.
 - **`daemon:sync` rebuilds the binary but does NOT restart the process** (binary is outside the fingerprint; `--force` only forces a build). Compare binary time with `ps -o lstart= -p $(pgrep -f <name>)`, then `drunnerd restart <slug>`. Restart is never automatic to avoid cutting critical processes mid-operation.
