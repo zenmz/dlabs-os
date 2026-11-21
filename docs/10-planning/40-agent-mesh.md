@@ -1,6 +1,6 @@
 # Agent mesh: per-package agents, personal assistant, cross-peer tasks
 
-Planned platform contracts that let package agents (DProject, DCode, DSpec, ...) talk to each other on one node and across peers, with the AI Chat widget as the owner's personal assistant. Not built yet; read before writing an SRS or code that touches agent-to-agent traffic, task assignment between nodes, or contact-facing AI. Current agent traffic and its gaps: [`../20-research/20261119-p2p-agent-and-dchat-communication.md`](../20-research/20261119-p2p-agent-and-dchat-communication.md). Requirements: SRS `dlabs-os` (`plugins/DSpec/docs/srs/dlabs-os/`), plus each package SRS.
+Platform contracts that let package agents (DProject, DCode, DSpec, ...) talk to each other on one node and across peers, with the AI Chat widget as the owner's personal assistant. Built in `app/AgentMesh/`; read before writing an SRS or code that touches agent-to-agent traffic, task assignment between nodes, or contact-facing AI. Current agent traffic and its gaps: [`../20-research/20261119-p2p-agent-and-dchat-communication.md`](../20-research/20261119-p2p-agent-and-dchat-communication.md). Requirements: SRS `dlabs-os` (`plugins/DSpec/docs/srs/dlabs-os/`), plus each package SRS.
 
 ## 1. Principles
 
@@ -36,6 +36,7 @@ A package registers one agent card in its provider `boot()`:
 - Core registers its own card `core` with `core.presence` (read, `model: false`).
 - Capabilities that change something or start work in another package (e.g. `dspec.audit_request`, `dcode.audit_repo`) are `action`.
 - `invoke(capabilityId, args, caller)` runs a capability on this node. `caller` is `owner` or `{peer: endpoint_id, project_ref, thread_id?}`. It returns `{status, corr_id, result?}`; when a capability has to wait (approval, an offline peer, a queued worker) it returns `status: pending`, and core emits `AgentResultReceived{corr_id, ...}` when the final `agent.answer`/`agent.action_result` arrives, so local callers chain asynchronously.
+- A capability marked `owner_only` exists for the owner's assistant on this node only: it is left out of the announced card, a peer naming it is answered `unavailable` (the same as an absent capability), and `invoke` refuses a peer caller for it. Cross-package writes the owner asks for (create a DProject task from a requirement, a DSpec document from a task, a DCode AI task) are `owner_only` actions, so they always pass the owner confirmation in `agent_invoke`.
 - Cards (agent + capability ids, no data) are announced to every member of every shared project as `dagent/agent.card` on boot and on change. An assistant that finds no card listing a capability on the target answers `unavailable` locally without sending.
 
 ### 3.2 ProjectRoster (membership)
@@ -139,6 +140,13 @@ The owner decides what leaves the node; the AI never does. Answers are built onl
 ### 3.9 Who pays
 
 Each node answers with its own AI Chat daemon and its own local `claude` login, under that node's daily contact budget (separate from the owner's own usage). Exhausting it answers `denied` reason `budget`. `model: false` capabilities never spend it.
+
+### 3.10 Linked projects on one node
+
+The same work often lives in several packages on one node: a DProject project, a DSpec project and the DCode repo all point at one git checkout. `App\Support\ProjectLinkRegistry` lets each package list its local projects with their repo path; `linkedTo(provider, ref)` returns the other packages' projects whose real path is the same, with the capabilities of their agent. Assistant scope blocks list them with the exact `agent_invoke` arguments, so the assistant never guesses a `project_ref`.
+
+- Links are the owner's view of their own disk. They never authorize a peer and never merge rosters (§3.2).
+- A package without the registry, or a project without a repo, simply has no links.
 
 ## 4. Agent mesh messages
 
