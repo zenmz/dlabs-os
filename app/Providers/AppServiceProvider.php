@@ -40,17 +40,18 @@ use App\Mcp\Tools\WorkflowStatusTool;
 use App\Mcp\Tools\WorkspaceAuditLogTool;
 use App\Services\System\DaemonHealthService;
 use App\Services\Workspace\WorkspaceActivityLogger;
+use App\Support\AssistantScopeRegistry;
 use App\Support\CodeRootRegistry;
 use App\Support\Daemon\LaunchdServiceManager;
 use App\Support\Daemon\ServiceManager;
 use App\Support\Daemon\SystemdServiceManager;
 use App\Support\Daemon\WindowsServiceManager;
 use App\Support\ManifestInstalledSurfaces;
-use App\Support\AssistantScopeRegistry;
 use App\Support\McpToolRegistry;
 use App\Support\NullProjectDomainResolver;
 use App\Support\PinnedBlobRegistry;
 use App\Support\PluginManager;
+use App\Support\ProjectLinkRegistry;
 use App\Support\WidgetManager;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\View;
@@ -63,6 +64,7 @@ class AppServiceProvider extends ServiceProvider
         // Bound first so plugin/widget providers can register their MCP tools in boot().
         $this->app->singleton(McpToolRegistry::class);
         $this->app->singleton(AssistantScopeRegistry::class);
+        $this->app->singleton(ProjectLinkRegistry::class);
         $this->app->singleton(PinnedBlobRegistry::class);
         $this->app->singleton(CodeRootRegistry::class);
         $this->app->singleton(WorkspaceActivityLogger::class);

@@ -27,7 +27,7 @@ final readonly class AgentCard
     {
         return [
             'agent' => $this->agent,
-            'capabilities' => array_map(fn (Capability $c) => $c->announced(), $this->capabilities),
+            'capabilities' => array_values(array_map(fn (Capability $c) => $c->announced(), array_filter($this->capabilities, fn (Capability $c) => ! $c->ownerOnly))),
         ];
     }
 }

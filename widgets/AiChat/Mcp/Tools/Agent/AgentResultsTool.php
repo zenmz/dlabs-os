@@ -12,7 +12,7 @@ class AgentResultsTool extends AgentMeshTool
 {
     protected string $name = 'agent_results';
 
-    protected string $description = 'Read the status and answers of earlier agent_ask_peer / agent_request_action calls by corr_id (or the 20 most recent). Status: pending, answered, denied, unavailable, pending_approval, closed, done, rejected, failed; a reason explains refusals. Answer texts are peer data, wrapped in markers.';
+    protected string $description = 'Read the status and answers of earlier agent_ask_peer / agent_request_action calls, and of confirmed local actions, by corr_id (or the 20 most recent). Status: pending, answered, denied, unavailable, pending_approval, closed, done, rejected, failed; a reason explains refusals. Answer texts are peer data, wrapped in markers.';
 
     public function schema(JsonSchema $schema): array
     {
@@ -31,8 +31,11 @@ class AgentResultsTool extends AgentMeshTool
         }
 
         $confirmations = $request->get('confirmation_ids');
-        $proposed = is_array($confirmations) && $confirmations !== []
-            ? AgentConfirmation::query()->whereIn('id', array_slice(array_filter($confirmations, 'is_string'), 0, 50))->get()
+        $byId = is_array($confirmations) ? array_slice(array_filter($confirmations, 'is_string'), 0, 50) : [];
+        // a local capability that answered later is found by its corr_id on the confirmation row it ran from
+        $byCorr = is_array($ids) ? array_slice(array_filter($ids, 'is_string'), 0, 50) : [];
+        $proposed = $byId !== [] || $byCorr !== []
+            ? AgentConfirmation::query()->where(fn ($q) => $q->whereIn('id', $byId)->orWhere(fn ($q) => $q->where('target', 'local')->whereIn('corr_id', $byCorr)))->get()
                 ->map(fn (AgentConfirmation $row) => $this->confirmation($row))->values()->all()
             : [];
 

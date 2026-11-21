@@ -14,10 +14,12 @@ use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Roster\ProjectRoster;
 use App\Mcp\Attributes\AllowedWithPeerData;
+use App\Services\P2pService;
 use App\Widgets\AiChat\Models\AgentConfirmation;
 use App\Widgets\AiChat\Services\AgentConfirmations;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Throwable;
 
 /** Shared helpers for the owner's agent-mesh tools; every peer text is returned wrapped as untrusted data. */
 #[AllowedWithPeerData]
@@ -60,7 +62,11 @@ abstract class AgentMeshTool extends Tool
      */
     protected function member(ProjectRef $project, string $who): array
     {
-        $members = app(ProjectRoster::class)->membersOf($project);
+        $self = self::selfEndpoint();
+        $members = array_values(array_filter(app(ProjectRoster::class)->membersOf($project), fn ($m) => $m['endpoint_id'] !== $self));
+        if ($who === $self) {
+            return ['endpoint' => null, 'error' => 'That is this node; use agent_invoke for its own capabilities.'];
+        }
         if (preg_match('/^[0-9a-f]{64}$/', $who) === 1) {
             return in_array($who, array_column($members, 'endpoint_id'), true) || $who === $project->creator
                 ? ['endpoint' => $who, 'error' => null]
@@ -222,5 +228,14 @@ abstract class AgentMeshTool extends Tool
         }
 
         return $out;
+    }
+
+    protected static function selfEndpoint(): ?string
+    {
+        try {
+            return app(P2pService::class)->endpointId();
+        } catch (Throwable) {
+            return null;
+        }
     }
 }

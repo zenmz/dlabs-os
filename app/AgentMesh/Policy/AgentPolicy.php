@@ -77,7 +77,7 @@ class AgentPolicy
 
         $capability = $this->registry->capability($request->capabilityId);
         $mode = $request->kind === 'ask' ? 'read' : 'action';
-        if ($capability === null || $capability->mode !== $mode) {
+        if ($capability === null || $capability->ownerOnly || $capability->mode !== $mode) {
             return PolicyDecision::unavailable();
         }
 

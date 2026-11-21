@@ -637,3 +637,20 @@ it('ends an approved action that waited too long for the answerer as unavailable
     expect(app(ApprovalQueue::class)->expireWaiting())->toBe(1)
         ->and(agentMeshPolReplied(AGENT_MESH_POL_MEMBER, 'agent.action_result', 'unavailable'))->toBeTrue();
 });
+
+it('answers unavailable to a member naming an owner-only capability and never runs it', function () {
+    app(AgentRegistry::class)->register(new AgentCard('tracker', 'Tracker', [
+        new Capability('tracker.member_activity', 'read', false, 'x', [], fn () => ['text' => 'x']),
+        new Capability('tracker.create_task', 'action', false, 'x', [], function () {
+            $GLOBALS['agentMeshPolRuns'][] = ['tracker.create_task', []];
+
+            return ['summary' => 'made'];
+        }, ownerOnly: true),
+    ]));
+
+    agentMeshPolAction(AGENT_MESH_POL_MEMBER, 'tracker.create_task', 'corr-owner-only');
+
+    expect(agentMeshPolRan('tracker.create_task'))->toBe(0)
+        ->and(AgentInbound::where('corr_id', 'corr-owner-only')->value('state'))->not->toBe('pending_approval')
+        ->and(app(AgentRegistry::class)->cards()['tracker']->announced()['capabilities'])->toBe([['id' => 'tracker.member_activity', 'mode' => 'read', 'model' => false]]);
+});

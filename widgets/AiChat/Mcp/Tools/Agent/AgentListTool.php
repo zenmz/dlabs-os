@@ -21,14 +21,19 @@ class AgentListTool extends AgentMeshTool
         $local = [];
         foreach (app(AgentRegistry::class)->cards() as $card) {
             foreach ($card->capabilities as $capability) {
-                $local[] = ['id' => $capability->id, 'mode' => $capability->mode, 'model' => $capability->model, 'description' => $capability->description];
+                $local[] = ['id' => $capability->id, 'mode' => $capability->mode, 'model' => $capability->model, 'owner_only' => $capability->ownerOnly,
+                    'description' => $capability->description, 'input_schema' => $capability->inputSchema];
             }
         }
 
         $projects = [];
+        $self = self::selfEndpoint();
         foreach (AgentRoster::query()->orderBy('title')->get() as $roster) {
             $members = [];
             foreach ($roster->members as $member) {
+                if ($member['endpoint_id'] === $self) {
+                    continue;
+                }
                 $members[] = [
                     'endpoint_id' => $member['endpoint_id'],
                     'name' => UntrustedText::line((string) ($member['display_name'] ?? '')),

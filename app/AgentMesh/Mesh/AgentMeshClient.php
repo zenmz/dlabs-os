@@ -107,6 +107,9 @@ class AgentMeshClient
     private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn, bool $checkCard = true, ?string $corrId = null, ?\DateTimeInterface $deadline = null): AgentResult
     {
         $corrId ??= (string) Str::uuid();
+        if ($this->isSelf($peer)) {
+            return new AgentResult('failed', $corrId, ['summary' => 'That endpoint is this node; run the local capability instead.']);
+        }
         $card = $checkCard ? $this->cards->find($peer, $capability) : null;
         $mode = $kind === 'ask' ? 'read' : 'action';
         if ($checkCard && ($card === null || $card['mode'] !== $mode)) {
@@ -143,5 +146,14 @@ class AgentMeshClient
         }
 
         return AgentResult::pending($corrId);
+    }
+
+    private function isSelf(string $peer): bool
+    {
+        try {
+            return $peer === $this->p2p->endpointId();
+        } catch (Throwable) {
+            return false;
+        }
     }
 }

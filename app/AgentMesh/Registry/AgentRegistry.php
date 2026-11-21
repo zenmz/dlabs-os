@@ -113,7 +113,7 @@ class AgentRegistry
         }
         $corrId ??= (string) Str::uuid();
         $capability = $this->capability($capabilityId);
-        if ($capability === null) {
+        if ($capability === null || ($capability->ownerOnly && ! $caller->isOwner())) {
             return AgentResult::unavailable($corrId);
         }
 

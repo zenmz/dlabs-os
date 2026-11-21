@@ -1,6 +1,7 @@
 <?php
 
 use App\AgentMesh\AgentMeshServiceProvider;
+use App\AgentMesh\ProjectRef;
 use App\AgentMesh\Registry\AgentCard;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
@@ -97,4 +98,16 @@ it('changes its fingerprint when what peers see changes', function () {
     $registry->register(new AgentCard('tracker', 'Tracker', [agentMeshCapability('tracker.read', model: true)]));
 
     expect($registry->fingerprint())->not->toBe($before);
+});
+
+it('runs an owner-only capability for the owner and answers a peer unavailable', function () {
+    $registry = app(AgentRegistry::class);
+    $registry->register(new AgentCard('tracker', 'Tracker', [
+        new Capability('tracker.create_task', 'action', false, 'x', [], fn () => ['summary' => 'made'], ownerOnly: true),
+    ]));
+    $peer = Caller::peer(str_repeat('b', 64), new ProjectRef('tracker', 'p', str_repeat('a', 64)));
+
+    expect($registry->invoke('tracker.create_task', [], Caller::owner())->status)->toBe('done')
+        ->and($registry->invoke('tracker.create_task', [], $peer)->status)->toBe('unavailable')
+        ->and($registry->cards()['tracker']->announced()['capabilities'])->toBe([]);
 });

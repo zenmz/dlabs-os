@@ -553,3 +553,25 @@ it('invites only current members when a held thread_open is approved, and refuse
         ->assertJsonPath('confirmation.result.status', 'rejected');
     expect(AgentThread::query()->where('topic', 'Rina only')->exists())->toBeFalse();
 });
+
+it('lists each local capability with its input schema and owner-only flag, and never lists this node as a member', function () {
+    app(AgentRegistry::class)->register(new AgentCard('tracker', 'Tracker', [
+        new Capability('tracker.activity', 'read', false, 'What I work on', ['type' => 'object', 'properties' => ['since' => ['type' => 'string']]], fn () => ['text' => 'x']),
+        new Capability('tracker.create_task', 'action', false, 'Create', [], fn () => 'made', ownerOnly: true),
+    ]));
+
+    $list = aiChatMeshTool(AgentListTool::class);
+    $local = collect($list['local'])->keyBy('id');
+
+    expect($local['tracker.activity']['input_schema'])->toBe(['type' => 'object', 'properties' => ['since' => ['type' => 'string']]])
+        ->and($local['tracker.activity']['owner_only'])->toBeFalse()
+        ->and($local['tracker.create_task']['owner_only'])->toBeTrue()
+        ->and(array_column($list['projects'][0]['members'], 'endpoint_id'))->not->toContain(AICHAT_MESH_SELF);
+});
+
+it('never sends a peer request to this node itself', function () {
+    $out = aiChatMeshTool(AgentAskPeerTool::class, ['person' => AICHAT_MESH_SELF, 'capability' => 'tracker.activity', 'question' => 'x']);
+
+    expect($out['status'])->toBe('not_sent')->and(aiChatMeshSent('agent.ask'))->toBe([])
+        ->and(app(AgentMeshClient::class)->ask(AICHAT_MESH_SELF, 'tracker.activity', aiChatMeshProject(), 'x')->status)->toBe('failed');
+});
