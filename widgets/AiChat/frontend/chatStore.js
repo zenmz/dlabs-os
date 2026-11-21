@@ -3,7 +3,7 @@ import { writable, get } from 'svelte/store';
 
 const STORAGE_KEY = 'workspace.chat.v1';
 
-const DEFAULT_STATE = { sessions: [], activeSessionId: null, model: 'haiku', effort: 'medium' };
+const DEFAULT_STATE = { sessions: [], activeSessionId: null, model: null, effort: 'medium' };
 
 function loadPersisted() {
     try {

@@ -195,6 +195,47 @@ async def new_client(**options_kwargs) -> ClaudeSDKClient:
     return await _connect({**options_kwargs, "started": False})
 
 
+def models_from_server_info(info: dict | None) -> list[dict]:
+    """The CLI's own model menu (initialize result), reshaped for Laravel; entries without a value are dropped."""
+    out = []
+    for m in (info or {}).get("models") or []:
+        value = str(m.get("value") or "").strip()
+        if not value:
+            continue
+        out.append({
+            "id": value,
+            "name": str(m.get("displayName") or value),
+            "desc": str(m.get("description") or ""),
+            "efforts": [str(e) for e in m.get("supportedEffortLevels") or []],
+        })
+    return out
+
+
+async def probe_models(auth_env: dict | None = None) -> list[dict]:
+    """Connects a throwaway client without sending a turn, only to read the CLI's model list."""
+    kwargs: dict = {
+        "cwd": str(config.WORKSPACE_DIR),
+        "setting_sources": ["user"],
+        "skills": [],
+        "tools": [],
+        # no MCP servers: the list does not depend on them and they would slow the probe down
+        "strict_mcp_config": True,
+    }
+    if config.CLAUDE_CLI_PATH:
+        kwargs["cli_path"] = config.CLAUDE_CLI_PATH
+    if auth_env:
+        kwargs["env"] = dict(auth_env)
+    client = ClaudeSDKClient(options=ClaudeAgentOptions(**kwargs))
+    try:
+        await client.connect()
+        return models_from_server_info(await client.get_server_info())
+    finally:
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+
+
 async def run_turn(client: ClaudeSDKClient, text: str) -> tuple[str, float, dict]:
     """Send one message and return (reply, cost_usd, usage); `usage` is ResultMessage.usage. Raises ClaudeTurnError on is_error."""
     await client.query(text)

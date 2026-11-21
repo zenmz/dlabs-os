@@ -43,13 +43,7 @@ class AiChatService
     /** Built-in tools of an owner session once its chat holds member data: read only. */
     public const PEER_DATA_TOOLS = ['Read'];
 
-    // Aliases accepted by the aichatd daemon (forwarded as `--model`); label/desc are shown by AiChat.svelte.
-    public const MODELS = [
-        ['id' => 'fable', 'name' => 'Fable 5', 'desc' => 'For your toughest challenges'],
-        ['id' => 'opus', 'name' => 'Opus 4.8', 'desc' => 'For complex tasks'],
-        ['id' => 'sonnet', 'name' => 'Sonnet 5', 'desc' => 'Most efficient for everyday tasks'],
-        ['id' => 'haiku', 'name' => 'Haiku 4.5', 'desc' => 'Fastest for quick answers'],
-    ];
+    private const MODELS_CACHE_KEY = 'ai-chat:models';
 
     // CLI built-ins verified in headless mode (`-p`) and safe (quick info); skill-named commands run full tasks and are excluded.
     private const BUILTIN_COMMANDS = [
@@ -150,6 +144,73 @@ class AiChatService
         }
 
         return ['id' => $name, 'name' => $name, 'desc' => $desc ?? ''];
+    }
+
+    /**
+     * The model menu as the agent platform reports it: the Claude CLI's own list via aichatd, else the models in the AI settings.
+     *
+     * @return array{models: list<array{id: string, name: string, desc: string, efforts: list<string>}>, default_model: string}
+     */
+    public function models(): array
+    {
+        $claude = $this->config->get()['providers']['claude'] ?? [];
+        $models = Cache::get(self::MODELS_CACHE_KEY);
+        if (! is_array($models)) {
+            $models = $this->platformModels();
+            if ($models !== []) {
+                Cache::put(self::MODELS_CACHE_KEY, $models, now()->addMinutes(10));
+            }
+        }
+        if ($models === []) {
+            $models = array_map(
+                fn ($id) => ['id' => (string) $id, 'name' => (string) $id, 'desc' => '', 'efforts' => []],
+                array_values(array_filter((array) ($claude['models'] ?? []), fn ($id) => is_string($id) && trim($id) !== '')),
+            );
+        }
+
+        return ['models' => $models, 'default_model' => trim((string) ($claude['default_model'] ?? ''))];
+    }
+
+    /** A model id the owner may pick, or null (= the platform default) when it is no longer offered. */
+    public function acceptedModel(?string $model): ?string
+    {
+        $model = trim((string) $model);
+        if ($model === '') {
+            return null;
+        }
+        $menu = $this->models();
+
+        return in_array($model, [...array_column($menu['models'], 'id'), $menu['default_model']], true) ? $model : null;
+    }
+
+    /** @return list<array{id: string, name: string, desc: string, efforts: list<string>}> */
+    private function platformModels(): array
+    {
+        try {
+            // the first call spawns the CLI once to read its initialize result
+            $response = AichatdTransport::client()->timeout(20)->connectTimeout(2)->get('/v1/models');
+        } catch (Throwable) {
+            return [];
+        }
+        if (! $response->successful()) {
+            return [];
+        }
+
+        $out = [];
+        foreach ((array) $response->json('models', []) as $m) {
+            $id = is_array($m) ? trim((string) ($m['id'] ?? '')) : '';
+            if ($id === '' || strlen($id) > 100) {
+                continue;
+            }
+            $out[] = [
+                'id' => $id,
+                'name' => (string) ($m['name'] ?? $id),
+                'desc' => (string) ($m['desc'] ?? ''),
+                'efforts' => array_values(array_intersect((array) ($m['efforts'] ?? []), self::EFFORT_LEVELS)),
+            ];
+        }
+
+        return $out;
     }
 
     /** @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}, peer_data: bool} */

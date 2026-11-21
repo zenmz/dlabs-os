@@ -121,7 +121,6 @@
     }
 
     const DEFAULT_EFFORT = 'medium';
-    const DEFAULT_MODEL = 'haiku';
 
     let rootEl;
     let inputEl;
@@ -147,13 +146,9 @@
     let isMultiline = false;
     let singleLineHeight = 0;
     let lastInputHeight = null; // last applied height in px, for a smooth autoGrow transition
-    // initial fallback mirroring AiChatService::MODELS/EFFORT_LEVELS so the model menu is not empty before /models answers
-    let models = [
-        { id: 'fable', name: 'Fable 5', desc: get(t)('aiChat.model.fable') },
-        { id: 'opus', name: 'Opus 4.8', desc: get(t)('aiChat.model.opus') },
-        { id: 'sonnet', name: 'Sonnet 5', desc: get(t)('aiChat.model.sonnet') },
-        { id: 'haiku', name: 'Haiku 4.5', desc: get(t)('aiChat.model.haiku') },
-    ];
+    // filled from /models (the agent platform's own list); empty until it answers
+    let models = [];
+    let defaultModel = '';
     let efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
     let modelMenuOpen = false;
     let modelMenuView = 'main'; // 'main' | 'effort'
@@ -312,7 +307,8 @@
         fetch(`${API_BASE}/models`)
             .then((res) => res.json())
             .then((data) => {
-                if (data.models?.length) models = data.models;
+                if (Array.isArray(data.models)) models = data.models;
+                if (typeof data.default_model === 'string') defaultModel = data.default_model;
                 if (data.efforts?.length) efforts = data.efforts;
             })
             .catch(() => {});
@@ -334,7 +330,10 @@
 
     $: sessions = $chatState.sessions;
     $: activeSession = sessions.find((s) => s.id === $chatState.activeSessionId) ?? null;
-    $: selectedModelInfo = models.find((m) => m.id === $chatState.model) ?? null;
+    // a stored pick the platform no longer offers falls back to its default
+    $: effectiveModel = models.some((m) => m.id === $chatState.model) ? $chatState.model : defaultModel || null;
+    $: selectedModelInfo = models.find((m) => m.id === effectiveModel) ?? null;
+    $: modelEfforts = selectedModelInfo?.efforts?.length ? selectedModelInfo.efforts : efforts;
     $: effortLabels = {
         low: $t('aiChat.effort.low'),
         medium: $t('aiChat.effort.medium'),
@@ -440,7 +439,7 @@
             const res = await fetch(`${API_BASE}/${sessionId}/message`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text, model: $chatState.model, effort: $chatState.effort }),
+                body: JSON.stringify({ text, model: effectiveModel, effort: $chatState.effort }),
             });
             const data = await res.json().catch(() => null);
             if (!res.ok) {
@@ -737,7 +736,7 @@
 
                     <div class="ai-model-select">
                         <button type="button" class="ai-model-trigger" bind:this={modelTriggerEl} on:click={toggleModelMenu} aria-expanded={modelMenuOpen}>
-                            <span class="ai-model-name">{selectedModelInfo?.name ?? $chatState.model}</span>
+                            <span class="ai-model-name">{selectedModelInfo?.name ?? effectiveModel ?? $t('aiChat.default')}</span>
                             <span class="ai-model-effort">{selectedEffortLabel}</span>
                             <span class="ai-model-chevron" class:is-open={modelMenuOpen}><Icon name="chevron-down" size={13} strokeWidth={2} /></span>
                         </button>
@@ -750,13 +749,13 @@
                                             <span class="ai-model-option-text">
                                                 <span class="ai-model-option-inline">
                                                     <span class="ai-model-option-name">{m.name}</span>
-                                                    {#if m.id === DEFAULT_MODEL}
+                                                    {#if m.id === defaultModel}
                                                         <span class="ai-model-tag">{$t('aiChat.default')}</span>
                                                     {/if}
                                                 </span>
                                                 <span class="ai-model-option-desc">{m.desc}</span>
                                             </span>
-                                            {#if m.id === $chatState.model}
+                                            {#if m.id === effectiveModel}
                                                 <span class="ai-model-check">✓</span>
                                             {/if}
                                         </button>
@@ -769,7 +768,7 @@
                                 {:else}
                                     <button type="button" class="ai-model-row ai-model-back" on:click={backToMainView}>‹ {$t('aiChat.effort')}</button>
                                     <p class="ai-model-desc">{$t('aiChat.effortDesc')}</p>
-                                    {#each efforts as e (e)}
+                                    {#each modelEfforts as e (e)}
                                         <button type="button" class="ai-model-option" on:click={() => pickEffort(e)}>
                                             <span class="ai-model-option-inline">
                                                 <span class="ai-model-option-name">{effortLabels[e] ?? e}</span>

@@ -15,12 +15,9 @@ use Throwable;
 
 class AiChatController extends Controller
 {
-    public function models()
+    public function models(AiChatService $aiChat)
     {
-        return response()->json([
-            'models' => AiChatService::MODELS,
-            'efforts' => AiChatService::EFFORT_LEVELS,
-        ]);
+        return response()->json($aiChat->models() + ['efforts' => AiChatService::EFFORT_LEVELS]);
     }
 
     public function commands(AiChatService $aiChat)
@@ -92,7 +89,7 @@ class AiChatController extends Controller
 
         $validated = $request->validate([
             'text' => ['required', 'string', 'max:8000'],
-            'model' => ['nullable', 'string', Rule::in(array_column(AiChatService::MODELS, 'id'))],
+            'model' => ['nullable', 'string', 'max:100'],
             'effort' => ['nullable', 'string', Rule::in(AiChatService::EFFORT_LEVELS)],
         ]);
 
@@ -123,7 +120,7 @@ class AiChatController extends Controller
 
         // Manual catch: this route is outside `web` and fetch() may omit Accept: application/json.
         try {
-            $result = $aiChat->sendMessage($session, $validated['text'], $validated['model'] ?? null, $validated['effort'] ?? null);
+            $result = $aiChat->sendMessage($session, $validated['text'], $aiChat->acceptedModel($validated['model'] ?? null), $validated['effort'] ?? null);
 
             return response()->json($result);
         } catch (ValidationException $exception) {

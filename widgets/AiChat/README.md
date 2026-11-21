@@ -18,6 +18,7 @@ One `panel` surface, `kind: overlay` (`position:fixed`, floating bottom-center o
 |---|---|
 | Route | `api/ai-chat/*` (`routes.php`), controller `Http/Controllers/AiChatController` |
 | Service | `Services/AiChatService`: calls `aichatd` over loopback TCP **synchronously** (no async job, no CLI shell-out). Uses `App\Services\AiConfigService` for AI settings |
+| Model menu | `GET api/ai-chat/models` → `AiChatService::models()`: the Claude CLI's list via `aichatd` `GET /v1/models` (cached 10 min), else `providers.claude.models` from the AI settings; `default_model` is `providers.claude.default_model`. Nothing is hardcoded; a pick no longer offered is sent as the default (`acceptedModel()`) |
 | Model | `Models/AiChatSession` + migration `ai_chat_sessions` (`started` column = session already has a CLI transcript) |
 
 **Dependency boundary:** widget→core only; deleting `widgets/AiChat` leaves core booting.

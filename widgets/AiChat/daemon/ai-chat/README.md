@@ -81,10 +81,16 @@ Failure (non-2xx):
 - `503`: `claude` binary not found on the system.
 - `500`: any other unexpected error.
 
+### `GET /v1/models`
+```json
+{ "models": [ { "id": "opus", "name": "Opus", "desc": "Opus 4.8 · Best for everyday, complex tasks", "efforts": ["low","medium","high","xhigh","max"] } ] }
+```
+The Claude CLI's own model menu, read from its initialize result (`ClaudeSDKClient.get_server_info()["models"]`) by a throwaway client that never sends a turn. Cached in process until `/v1/invalidate` or a restart; an empty answer is not cached. `502` if the CLI could not be started, `503` without a `claude` binary.
+
 ### `GET /healthz`
 ```json
 { "status": "ok", "claude_cli": "/opt/homebrew/bin/claude", "active_sessions": 2,
-  "auth": "keychain", "fallback_token_configured": false, "features": ["isolated"] }
+  "auth": "keychain", "fallback_token_configured": false, "features": ["isolated", "models"] }
 ```
 `features` is informational; the gate for the contact path is the existence of the `isolated-messages` route. `claude_cli` is `null` if the binary was not found at startup: the daemon stays up, but every message POST answers `503`.
 
@@ -92,6 +98,7 @@ Failure (non-2xx):
 
 ```bash
 storage/daemons/ai-chat/.venv/bin/python widgets/AiChat/daemon/ai-chat/tests/test_isolated.py
+storage/daemons/ai-chat/.venv/bin/python widgets/AiChat/daemon/ai-chat/tests/test_models.py
 ```
 Checks isolated-mode CLI options and argv, both route schemas, and the `409` mode conflict with a fake client, without running `claude`. Also runs under `pytest` if installed.
 

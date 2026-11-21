@@ -1,6 +1,7 @@
 """aichatd: persistent Python daemon for the AI Chat widget (Claude Agent SDK), reached only from Laravel over loopback."""
 from __future__ import annotations
 
+import asyncio
 import time
 from contextlib import asynccontextmanager
 
@@ -14,6 +15,8 @@ import config
 from session_manager import SessionManager, SessionModeConflict
 
 sessions = SessionManager()
+_models: list[dict] | None = None
+_models_lock = asyncio.Lock()
 
 
 @asynccontextmanager
@@ -87,8 +90,27 @@ async def healthz() -> dict:
         "active_sessions": sessions.active_count(),
         "auth": auth.mode(),
         "fallback_token_configured": auth.token_configured(),
-        "features": ["isolated"],
+        "features": ["isolated", "models"],
     }
+
+
+@app.get("/v1/models")
+async def models() -> dict:
+    """Model menu as the Claude CLI reports it; cached until /v1/invalidate or a restart."""
+    global _models
+    if not config.CLAUDE_CLI_PATH:
+        raise HTTPException(status_code=503, detail="The claude CLI binary was not found by aichatd.")
+    async with _models_lock:
+        if _models is None:
+            try:
+                found = await claude_client.probe_models(auth.env())
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"aichatd could not read the model list: {exc}") from exc
+            # an empty answer is not cached, so a later call can still find the models
+            if not found:
+                return {"models": []}
+            _models = found
+    return {"models": _models}
 
 
 @app.post("/v1/sessions/{claude_session_id}/messages")
@@ -199,5 +221,7 @@ async def _run(claude_session_id: str, text: str, *, isolated: bool, **opts) -> 
 @app.post("/v1/invalidate")
 async def invalidate() -> dict:
     """Disconnect all cached clients so the next turn rebuilds (fresh MCP tool list); called after plugin install/uninstall."""
+    global _models
+    _models = None
     count = await sessions.invalidate_all()
     return {"invalidated": count}
