@@ -1052,6 +1052,13 @@
         flex-wrap: wrap;
     }
 
+    /* the model button wraps to the left edge of a narrow panel, so its menu opens rightward */
+    .ai-chat.is-embedded .ai-model-menu {
+        right: auto;
+        left: 0;
+        max-width: calc(100vw - 2rem);
+    }
+
     /* unfocused: the panel card turns fully transparent; with an empty session only the input pill shows */
     .ai-panel.is-ambient {
         background: transparent;
