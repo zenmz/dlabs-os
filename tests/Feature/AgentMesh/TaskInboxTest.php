@@ -264,7 +264,9 @@ it('records assignee events on the assigner side and drops stale or unexpected o
 });
 
 it('falls back to the core card when the package handler is removed', function () {
-    $inbox = app(TaskInbox::class);
+    // a fresh inbox has no package handlers, as after the package that registered them is uninstalled
+    $inbox = app()->build(TaskInbox::class);
+    app()->instance(TaskInbox::class, $inbox);
     expect($inbox->handlerFor('code')->slug())->toBe('core');
     agentMeshTskAssign(kind: 'code');
 

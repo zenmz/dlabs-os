@@ -134,7 +134,10 @@ it('reads each schedule source on its own, keeps valid items only, and marks a f
     ]);
     $sources->register('code.broken', 'Broken', fn () => throw new RuntimeException('down'));
 
-    expect(array_column($sources->list(), 'id'))->toBe(['code.broken', 'core.tasks', 'tracker.due'])
+    // installed packages add their own sources; this test checks its own, in the listed order
+    $ids = array_column($sources->list(), 'id');
+    expect(array_values(array_intersect($ids, ['code.broken', 'core.tasks', 'tracker.due'])))->toBe(['code.broken', 'core.tasks', 'tracker.due'])
+        ->and($ids)->toBe(array_values(array_unique($ids)))
         ->and($sources->itemsFrom('tracker.due', '2026-11-01', '2026-12-01')['items'])->toHaveCount(1)
         ->and($sources->itemsFrom('code.broken', '2026-11-01', '2026-12-01')['status'])->toBe('unavailable')
         ->and($sources->itemsFrom('missing.x', 'a', 'b')['status'])->toBe('unavailable');

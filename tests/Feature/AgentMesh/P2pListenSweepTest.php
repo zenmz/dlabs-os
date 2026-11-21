@@ -39,7 +39,10 @@ it('keeps listening when a sweep throws', function () {
 });
 
 it('does not sweep while the agent mesh provider is not registered', function () {
+    // the provider is registered on deployed nodes; drop its binding to stand for a node without it
+    app()->offsetUnset(AgentMeshSweeper::class);
     $command = app(P2pListen::class);
+    $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput));
     agentMeshListenSweep($command);
 
     expect(app()->bound(AgentMeshSweeper::class))->toBeFalse()
