@@ -7,7 +7,7 @@
     import { activeSessionIdFor, appendMessage, chatState, createSession, deleteSession, clearSessions, scopeKey, selectSession, setEffort, setModel } from './chatStore.js';
     import ClaudeLogo from './ClaudeLogo.svelte';
     import ContextUsageChart from './ContextUsageChart.svelte';
-    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge, Muted, Alert, CodeBlock } from '@dlabsos/ui';
+    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge, Alert, CodeBlock } from '@dlabsos/ui';
     import InfoTooltip from '@dlabsos/kernel/components/InfoTooltip.svelte';
     import { safeRenderer, escapeHtml } from '@dlabsos/kernel/lib/markdown.js';
     import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
@@ -32,9 +32,6 @@
     }));
     onDestroy(() => pending.stop());
 
-    // sessions whose chat already holds member data; the server enforces the rule, this only explains it
-    let peerDataSessions = new Set();
-    let checkedSession = null;
     // MEMORY.md / PERSONA.md changes held back because member data entered the chat during that turn
     let peerReview = [];
 
@@ -62,18 +59,6 @@
 
     $: myScope = embedded ? scope : null;
     $: activeId = activeSessionIdFor($chatState, myScope);
-    $: if (activeId && activeId !== checkedSession) loadSessionState(activeId);
-
-    async function loadSessionState(sessionId) {
-        checkedSession = sessionId;
-        try {
-            const res = await fetch(`${API_BASE}/${encodeURIComponent(sessionId)}/state`, { headers: { Accept: 'application/json' } });
-            const data = res.ok ? await res.json() : null;
-            if (data?.peer_data) peerDataSessions = new Set([...peerDataSessions, sessionId]);
-        } catch {
-            // the note appears with the next reply instead
-        }
-    }
 
     function openAgents(tab = 'approvals') {
         ctx.openWindow({ pluginSlug: 'ai-chat-agents', title: $t('aiChat.agents'), width: 960, height: 640, args: { tab } });
@@ -473,10 +458,7 @@
             if (!res.ok) {
                 throw new Error(data?.message || $t('aiChat.requestFailed', { status: res.status }));
             }
-            if (data.peer_data) {
-                peerDataSessions = new Set([...peerDataSessions, sessionId]);
-                if (!embedded) loadPeerReview();
-            }
+            if (data.peer_data && !embedded) loadPeerReview();
             appendMessage(sessionId, {
                 role: 'ai',
                 text: data.reply || $t('aiChat.emptyReply'),
@@ -746,9 +728,6 @@
                     <Button size="sm" variant="ghost" on:click={() => decidePeerReview(item.id, 'discard')}>{$t('aiChat.peerReviewDiscard')}</Button>
                 </Alert>
             {/each}
-            {#if hasBody && peerDataSessions.has(activeId)}
-                <Muted as="p">{$t('aiChat.peerDataNote')}</Muted>
-            {/if}
             {#if hasBody}
                 <div class="ai-footer-actions">
                     <div class="ai-footer-left">
@@ -1031,10 +1010,12 @@
     /* embedded: the host window paints the surface; the chat fills it with the input pinned to the bottom */
     .ai-chat.is-embedded {
         align-items: stretch;
+        min-height: 0;
     }
 
     .ai-chat.is-embedded .ai-panel {
-        height: 100%;
+        flex: 1;
+        min-height: 0;
         max-height: none;
         border: 0;
         border-radius: 0;
@@ -1043,7 +1024,13 @@
         backdrop-filter: none;
     }
 
+    /* only the message list scrolls; the input stays at the bottom however long the chat gets */
+    .ai-chat.is-embedded .ai-body {
+        min-height: 0;
+    }
+
     .ai-chat.is-embedded .ai-footer {
+        flex: none;
         margin-top: auto;
     }
 

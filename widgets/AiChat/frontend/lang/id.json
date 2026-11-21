@@ -166,7 +166,6 @@
     "agents.approvals.kind.thread_ask": "Pertanyaan thread yang akan dikirim",
     "agents.approvals.afterPeerData": "Ditulis sesudah asistenmu membaca data dari anggota; periksa sebelum keluar dari komputer ini.",
     "agents.approvals.alreadyDecided": "Ini sudah diputuskan, di sini atau di jendela lain.",
-    "aiChat.peerDataNote": "Chat ini memuat data dari anggota: asistenmu meminta persetujuanmu sebelum mengirim apa pun kepada mereka, dan tidak bisa lagi mengubah memori atau berkas. Mulai chat baru untuk itu.",
     "agents.approvals.kind.thread_open": "Thread yang akan dibuka",
     "agents.approvals.maxTurns": "Batas giliran",
     "aiChat.peerReviewTitle": "Perubahan {file} ditahan",

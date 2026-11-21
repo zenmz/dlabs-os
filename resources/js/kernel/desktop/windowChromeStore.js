@@ -56,6 +56,8 @@ export function chromeFor(windowId) {
             open({ title = '', width } = {}) {
                 const current = entry(windowId)?.inspector ?? null;
                 const el = current?.el ?? document.createElement('div');
+                // a definite height lets a plugin pin a footer (chat input) with height:100%; taller content still scrolls in the inspector body
+                el.style.height = '100%';
                 el.replaceChildren();
                 if (!current) {
                 // New panel: collapsed is a per-panel user decision, not a lasting preference.
