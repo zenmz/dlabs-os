@@ -3,7 +3,9 @@
 namespace App\Widgets\AiChat\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Widgets\AiChat\Services\AgentTurnTaint;
 use App\Widgets\AiChat\Services\AiChatService;
+use App\Widgets\AiChat\Services\PeerReview;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
@@ -58,6 +60,27 @@ class AiChatController extends Controller
         $aiChat->writePersona((string) ($validated['content'] ?? ''));
 
         return response()->json(['content' => $aiChat->readPersona()]);
+    }
+
+    public function peerReview(PeerReview $review)
+    {
+        return response()->json(['items' => $review->pending()]);
+    }
+
+    public function acceptPeerReview(PeerReview $review, string $id)
+    {
+        return $review->accept($id) ? response()->json(['ok' => true]) : response()->json(['message' => __('agent_mesh.review_gone')], 404);
+    }
+
+    public function discardPeerReview(PeerReview $review, string $id)
+    {
+        return $review->discard($id) ? response()->json(['ok' => true]) : response()->json(['message' => __('agent_mesh.review_gone')], 404);
+    }
+
+    /** What the panel shows for a session on load: whether the chat holds member data (no Write/Edit, sends to members confirmed). */
+    public function sessionState(string $session)
+    {
+        return response()->json(['peer_data' => ! str_starts_with($session, 'p2p-') && AgentTurnTaint::sessionHasPeerData($session)]);
     }
 
     public function sendMessage(Request $request, string $session, AiChatService $aiChat)

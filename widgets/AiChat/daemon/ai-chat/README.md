@@ -70,6 +70,8 @@ Success (200):
 { "reply": "Claude's reply text", "cost_usd": 0.0123 }
 ```
 
+Owner sessions may also send `peer_state_url` on `/messages`: plain `http` on loopback with path `/api/ai-chat/{session}/state` (else `422`). With it the client gets a PreToolUse hook on `Write|Edit|MultiEdit|NotebookEdit` that GETs the URL (2 s timeout) before each write and denies it when `peer_data` is true or the call fails.
+
 Failure (non-2xx):
 ```json
 { "error": "clear error message" }

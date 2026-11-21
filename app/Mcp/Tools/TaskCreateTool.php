@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Mcp\Attributes\AllowedWithPeerData;
 use App\Models\WorkspaceTask;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Carbon;
@@ -9,6 +10,7 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
+#[AllowedWithPeerData]
 class TaskCreateTool extends Tool
 {
     protected string $name = 'task.create';

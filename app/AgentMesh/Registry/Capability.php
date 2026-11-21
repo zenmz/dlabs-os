@@ -18,6 +18,7 @@ final readonly class Capability
      * @param  Closure(AgentCall): (AgentResult|array|string)  $handler
      * @param  list<class-string<Tool>>  $tools  scoped read tools a model answer may use; served only through the per-call agent MCP server
      * @param  int|null  $asyncMaxMinutes  how long a `pending` action may run before it ends `failed` / `expired`; null = agent_mesh.async_max_minutes
+     * @param  bool  $peerContent  results can carry text other members wrote; reading one counts as peer data for the owner's turn
      */
     public function __construct(
         public string $id,
@@ -28,6 +29,7 @@ final readonly class Capability
         public Closure $handler,
         public array $tools = [],
         public ?int $asyncMaxMinutes = null,
+        public bool $peerContent = false,
     ) {
         if (! preg_match('/^[a-z0-9][a-z0-9_-]*\.[a-z0-9_]+$/', $id)) {
             throw new InvalidArgumentException("Capability id must be {agent}.{name}: {$id}");

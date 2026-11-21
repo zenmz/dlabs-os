@@ -2,13 +2,17 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Answering\PeerProvenance;
+use App\Models\WorkspaceWorkflow;
 use App\Models\WorkspaceWorkflowArtifact;
 use App\Services\Workflow\WorkflowArtifactService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
+#[IsReadOnly]
 class WorkflowGetArtifactTool extends Tool
 {
     protected string $name = 'workflow.get_artifact';
@@ -38,6 +42,7 @@ class WorkflowGetArtifactTool extends Tool
             return Response::error("Artifact with identifier '{$id}' not found.");
         }
 
+        PeerProvenance::markIfCarried([WorkspaceWorkflow::find($artifact->workflow_id)]);
         $maxChars = (int) ($request->get('max_chars') ?: 20000);
         $preview = $artifactService->previewArtifact($artifact, $maxChars);
 

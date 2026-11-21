@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
+use Throwable;
 
 class AiChatService
 {
@@ -27,6 +28,20 @@ class AiChatService
     public const CONTACT_QUESTION_MAX = 4000;
 
     public const AGENT_ANSWER_MAX = 8000;
+
+    /** Loopback URL of this session's state on the host and port of /mcp/dlabs; null when that is not a loopback URL. */
+    public static function peerStateUrl(string $sessionId): ?string
+    {
+        $parts = parse_url((string) config('services.aichatd.mcp_url', ''));
+        if (! is_array($parts) || ($parts['scheme'] ?? '') !== 'http' || ! in_array($parts['host'] ?? '', ['127.0.0.1', 'localhost', '[::1]'], true)) {
+            return null;
+        }
+
+        return 'http://'.$parts['host'].(isset($parts['port']) ? ':'.$parts['port'] : '').'/api/ai-chat/'.rawurlencode($sessionId).'/state';
+    }
+
+    /** Built-in tools of an owner session once its chat holds member data: read only. */
+    public const PEER_DATA_TOOLS = ['Read'];
 
     // Aliases accepted by the aichatd daemon (forwarded as `--model`); label/desc are shown by AiChat.svelte.
     public const MODELS = [
@@ -137,18 +152,31 @@ class AiChatService
         return ['id' => $name, 'name' => $name, 'desc' => $desc ?? ''];
     }
 
-    /** @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}} */
+    /** @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}, peer_data: bool} */
     public function sendMessage(string $sessionId, string $text, ?string $model = null, ?string $effort = null): array
     {
         $config = $this->config->get();
         $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
 
-        return $this->runTurn($config, $sessionId, $text, 'messages', [
-            'model' => $model !== '' ? $model : null,
-            'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
-            'append_prompt' => $this->buildAppendPrompt($config),
-            'mcp_servers' => $this->buildMcpServers($config),
-        ], contact: false);
+        // a chat holding member data loses Write/Edit; inside the turn that brings it in, the daemon's write guard asks peer_state_url before each write
+        $peerData = AgentTurnTaint::sessionHasPeerData($sessionId);
+        $stateUrl = self::peerStateUrl($sessionId);
+        $review = app(PeerReview::class);
+        $before = $peerData ? null : $review->snapshot();
+        try {
+            $out = $this->runTurn($config, $sessionId, $text, 'messages', [
+                'model' => $model !== '' ? $model : null,
+                'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
+                'append_prompt' => $this->buildAppendPrompt($config),
+                'mcp_servers' => $this->buildMcpServers($config, $sessionId),
+            ] + ($peerData || $stateUrl === null ? ['tools' => self::PEER_DATA_TOOLS] : ['peer_state_url' => $stateUrl]), contact: false);
+        } finally {
+            if ($before !== null && AgentTurnTaint::sessionHasPeerData($sessionId)) {
+                $review->guard($before);
+            }
+        }
+
+        return $out + ['peer_data' => AgentTurnTaint::sessionHasPeerData($sessionId)];
     }
 
     /**
@@ -198,23 +226,22 @@ class AiChatService
             $fields['scoped_mcp'] = ['url' => (string) $context['mcp']['url'], 'token' => (string) $context['mcp']['token']];
         }
 
-        $reserve = self::agentTurnReserve();
-        $this->reserveContactBudget($reserve);
+        $reservation = $this->reserveContactBudget();
         try {
             $out = $this->runTurn($this->config->get(), 'p2p-agent:'.$sessionKey, self::wrapContactQuestion($question), 'isolated-messages', $fields, contact: true, mesh: true);
         } finally {
-            $this->withContactBudgetLock(fn () => Cache::put(self::contactReservedCacheKey(), max(0.0, (float) Cache::get(self::contactReservedCacheKey(), 0) - $reserve), now()->addHour()));
+            $this->releaseContactBudget($reservation);
         }
 
         return ['text' => mb_substr($out['reply'], 0, self::AGENT_ANSWER_MAX), 'cost' => (float) $out['cost_usd']];
     }
 
-    /** True when one more agent answer could overrun the contact cap: spent + in-flight reservations + one turn's maximum. */
+    /** True when one more agent answer could overrun the contact cap: spent + live reservations + one turn's maximum. */
     public function contactBudgetExhausted(): bool
     {
         $cap = (float) $this->guardConfig()['contact_daily_cost_cap'];
 
-        return $cap <= 0 || (float) Cache::get(self::contactDailyCostCacheKey(), 0) + (float) Cache::get(self::contactReservedCacheKey(), 0) + self::agentTurnReserve() > $cap;
+        return $cap <= 0 || (float) Cache::get(self::contactDailyCostCacheKey(), 0) + self::reservedNow() + self::agentTurnReserve() > $cap;
     }
 
     public static function agentTurnReserve(): float
@@ -227,23 +254,50 @@ class AiChatService
         return self::contactDailyCostCacheKey().':reserved';
     }
 
-    /** @throws AnswerFailed when the reservation would overrun the cap (the peer gets `denied` / budget) */
-    private function reserveContactBudget(float $reserve): void
+    /** Sum of in-flight reservations; each entry expires on its own, so one a crash never released ages out. */
+    public static function reservedNow(): float
     {
-        $this->withContactBudgetLock(function () use ($reserve) {
-            if ($this->contactBudgetExhausted()) {
-                throw new AnswerFailed('The contact budget for today is used up.', RefusalReason::Budget);
-            }
-            Cache::put(self::contactReservedCacheKey(), (float) Cache::get(self::contactReservedCacheKey(), 0) + $reserve, now()->addHour());
-        });
+        $now = now()->getTimestamp();
+
+        return array_sum(array_map(fn ($r) => $r[1] > $now ? (float) $r[0] : 0.0, (array) Cache::get(self::contactReservedCacheKey(), [])));
     }
 
-    private function withContactBudgetLock(\Closure $fn): void
+    /**
+     * @return string reservation id
+     *
+     * @throws AnswerFailed when the reservation would overrun the cap (the peer gets `denied` / budget)
+     */
+    private function reserveContactBudget(): string
     {
+        $id = (string) Str::uuid();
+        $ttl = max(1, (int) ($this->config->get()['timeout'] ?? 600)) + 120;
         try {
-            Cache::lock('ai-chat:contact-budget', 10)->block(5, $fn);
+            Cache::lock('ai-chat:contact-budget', 10)->block(5, function () use ($id, $ttl) {
+                if ($this->contactBudgetExhausted()) {
+                    throw new AnswerFailed('The contact budget for today is used up.', RefusalReason::Budget);
+                }
+                $live = array_filter((array) Cache::get(self::contactReservedCacheKey(), []), fn ($r) => $r[1] > now()->getTimestamp());
+                $live[$id] = [self::agentTurnReserve(), now()->getTimestamp() + $ttl];
+                Cache::put(self::contactReservedCacheKey(), $live, now()->addDay());
+            });
         } catch (LockTimeoutException) {
             throw new AnswererUnavailable('The contact budget is busy.');
+        }
+
+        return $id;
+    }
+
+    /** Best effort and never throws: a failure here must not requeue an answer already paid for; the entry then ages out. */
+    private function releaseContactBudget(string $id): void
+    {
+        try {
+            Cache::lock('ai-chat:contact-budget', 10)->block(5, function () use ($id) {
+                $live = (array) Cache::get(self::contactReservedCacheKey(), []);
+                unset($live[$id]);
+                Cache::put(self::contactReservedCacheKey(), $live, now()->addDay());
+            });
+        } catch (Throwable $e) {
+            report($e);
         }
     }
 
@@ -405,7 +459,7 @@ class AiChatService
                 ['session_id' => $sessionId, 'role' => 'user', 'content' => $userText, 'created_at' => now(), 'updated_at' => now()],
                 ['session_id' => $sessionId, 'role' => 'assistant', 'content' => $reply, 'created_at' => now(), 'updated_at' => now()],
             ]);
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             report($e);
         }
     }
@@ -440,16 +494,16 @@ class AiChatService
     }
 
     /** Maps mcp_endpoints to Claude Agent SDK mcp_servers, with Laravel's own `dlabs` MCP server first. */
-    private function buildMcpServers(array $config): ?array
+    private function buildMcpServers(array $config, string $sessionId): ?array
     {
         $servers = [];
 
         $mcpUrl = (string) config('services.aichatd.mcp_url');
         if ($mcpUrl !== '') {
-            $server = ['type' => 'http', 'url' => $mcpUrl];
+            $server = ['type' => 'http', 'url' => $mcpUrl, 'headers' => [AgentTurnTaint::HEADER => $sessionId]];
             $mcpToken = (string) config('services.aichatd.mcp_token');
             if ($mcpToken !== '') {
-                $server['headers'] = ['Authorization' => 'Bearer '.$mcpToken];
+                $server['headers']['Authorization'] = 'Bearer '.$mcpToken;
             }
             $servers['dlabs'] = $server;
         }

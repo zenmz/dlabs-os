@@ -14,6 +14,7 @@ use App\AgentMesh\Policy\ApprovalTokens;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Tasks\TaskInbox;
 use App\AgentMesh\Threads\AgentThreads;
+use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /** Periodic housekeeping: retries, expiry, stuck decisions, unsent replies, thread wall clocks, and log retention. */
@@ -33,6 +34,8 @@ class AgentMeshSweeper
         private AgentMeshClient $client,
     ) {}
 
+    public const DEAD_LETTER_DAYS = 30;
+
     /** @return array<string, int> */
     public function tick(): array
     {
@@ -51,6 +54,8 @@ class AgentMeshSweeper
             'cards_announced' => fn () => (int) $this->announcer->announceIfChanged(),
             'tokens_pruned' => fn () => $this->tokens->prune() + $this->scoped->prune(),
             'audit_pruned' => fn () => $this->audit->prune(),
+            // parked mailbox items are for diagnosis, not an archive
+            'dead_letters_pruned' => fn () => DB::table('p2p_mailbox_dead_letters')->where('parked_at', '<', now()->subDays(self::DEAD_LETTER_DAYS))->delete(),
         ] as $name => $step) {
             try {
                 $counts[$name] = (int) $step();

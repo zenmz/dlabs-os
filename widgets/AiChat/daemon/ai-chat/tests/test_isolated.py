@@ -252,6 +252,55 @@ def test_failed_turn_reports_its_cost_and_budget_flag():
         main.config.CLAUDE_CLI_PATH, main.claude_client.new_client = saved
 
 
+def test_owner_session_gets_the_write_guard_only_with_a_loopback_state_url():
+    url = claude_client.peer_state_url("http://127.0.0.1:5758/api/ai-chat/chat-1/state")
+    opts = _options(peer_state=url)
+    matchers = opts.hooks["PreToolUse"]
+    assert matchers[0].matcher == claude_client.WRITE_TOOLS
+    assert "MultiEdit" in matchers[0].matcher and "NotebookEdit" in matchers[0].matcher
+    assert not _options().hooks
+    assert not _options(isolated=True, peer_state=url).hooks
+    for bad in ("http://evil.test/api/ai-chat/x/state", "https://127.0.0.1/api/ai-chat/x/state", "http://127.0.0.1/api/ai-chat/x/state/../../memory"):
+        try:
+            claude_client.peer_state_url(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"{bad} was accepted")
+
+
+def test_write_guard_denies_when_the_chat_holds_member_data_or_the_state_is_unknown():
+    import asyncio
+
+    saved = claude_client.fetch_peer_data
+    try:
+        for answer, denied in ((False, False), (True, True), (RuntimeError("down"), True)):
+            def fake(url, answer=answer):
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            claude_client.fetch_peer_data = fake
+            out = asyncio.run(claude_client.write_guard("http://127.0.0.1/api/ai-chat/c/state")({"tool_name": "Write"}, "t-1", None))
+            decision = out.get("hookSpecificOutput", {}).get("permissionDecision")
+            assert (decision == "deny") is denied, (answer, out)
+    finally:
+        claude_client.fetch_peer_data = saved
+
+
+def test_messages_route_rejects_a_non_loopback_state_url():
+    from fastapi.testclient import TestClient
+
+    import main
+
+    saved = main.config.CLAUDE_CLI_PATH
+    main.config.CLAUDE_CLI_PATH = "claude"
+    try:
+        res = TestClient(main.app).post("/v1/sessions/s-own/messages", json={"text": "x", "peer_state_url": "http://evil.test/api/ai-chat/x/state"})
+        assert res.status_code == 422
+    finally:
+        main.config.CLAUDE_CLI_PATH = saved
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

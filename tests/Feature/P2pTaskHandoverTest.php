@@ -1,5 +1,6 @@
 <?php
 
+use App\AgentMesh\Contracts\TurnTaint;
 use App\AgentMesh\Policy\AgentPolicy;
 use App\Events\P2pInboundEvent;
 use App\Mcp\Tools\P2pListPeerAgentsTool;
@@ -200,6 +201,20 @@ it('delegates a task via the REST endpoint POST /api/tasks/{task}/delegate', fun
 });
 
 it('is executable through MCP tools task.delegate_to_peer and p2p.list_peer_agents', function () {
+    app()->instance(TurnTaint::class, new class implements TurnTaint
+    {
+        public function tracked(): bool
+        {
+            return true;
+        }
+
+        public function tainted(): bool
+        {
+            return false;
+        }
+
+        public function markTainted(): void {}
+    });
     Http::fake([
         'p2pd.test/identity' => Http::response(['endpoint_id' => HANDOVER_SELF]),
         'p2pd.test/crdt/contacts*' => Http::response([

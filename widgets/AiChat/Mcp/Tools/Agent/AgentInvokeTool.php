@@ -34,9 +34,24 @@ class AgentInvokeTool extends AgentMeshTool
         }
         $args = is_array($request->get('args')) ? $request->get('args') : [];
         if ($capability->mode === 'action') {
-            return $this->json($this->proposed(app(AgentConfirmations::class)->propose(null, $id, null, $args, (string) $request->get('summary'))));
+            try {
+                $row = app(AgentConfirmations::class)->propose(null, $id, null, $args, (string) $request->get('summary'));
+            } catch (\InvalidArgumentException $e) {
+                return $this->json(['status' => 'not_sent', 'message' => $e->getMessage()]);
+            }
+
+            return $this->json($this->proposed($row));
         }
 
-        return $this->json($this->result($registry->invoke($id, $args, Caller::owner())) + ['capability' => $id]);
+        if ($args !== [] && $this->tainted()) {
+            return $this->json($this->proposeQuestion('read_question', null, $id, null, null, $args));
+        }
+
+        $result = $registry->invoke($id, $args, Caller::owner());
+        if ($this->carriesPeerContent($id, $result->result)) {
+            $this->markTainted();
+        }
+
+        return $this->json($this->result($result) + ['capability' => $id]);
     }
 }

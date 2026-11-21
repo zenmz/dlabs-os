@@ -29,7 +29,7 @@
             await taskState.load();
         }
         if (!hasTask(id)) {
-            toast({ message: $t('tasks.focusMissing'), variant: 'warning' });
+            toast({ message: $t('tasks.focusMissing'), variant: 'warn' });
             return;
         }
         taskState.setView('list');

@@ -2,13 +2,16 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Answering\PeerProvenance;
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
+#[IsReadOnly]
 class WorkflowStatusTool extends Tool
 {
     protected string $name = 'workflow.status';
@@ -41,6 +44,7 @@ class WorkflowStatusTool extends Tool
         if (! $workflow) {
             return Response::error('Workflow not found. Provide a valid workflow_uuid or task_id.');
         }
+        PeerProvenance::markIfCarried([$workflow]);
 
         $steps = $workflow->steps ?? [];
         $stepper = array_map(function ($s, $idx) {

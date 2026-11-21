@@ -7,6 +7,7 @@ use App\AgentMesh\Mesh\AgentMeshClient;
 use App\AgentMesh\Mesh\PeerCards;
 use App\AgentMesh\Models\AgentAuditEntry;
 use App\AgentMesh\Models\AgentOutbound;
+use App\AgentMesh\Policy\ContactOverrides;
 use App\AgentMesh\ProjectRef;
 use App\AgentMesh\Registry\AgentCard;
 use App\AgentMesh\Registry\AgentRegistry;
@@ -15,6 +16,7 @@ use App\AgentMesh\Roster\ProjectRoster;
 use App\Events\P2pInboundEvent;
 use App\Services\P2pService;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 
@@ -312,4 +314,71 @@ it('retries only the peers a previous announcement missed, at most every 10 minu
     expect($announcer->announceIfChanged())->toBeTrue()
         ->and($count(AGENT_MESH_MSG_PEER))->toBe($peerBefore)
         ->and($announcer->announceIfChanged())->toBeFalse();
+});
+
+it('lists what this node asked peers for the owner UI, newest first', function () {
+    agentMeshMsgShare();
+    agentMeshMsgCard();
+    $first = app(AgentMeshClient::class)->ask(AGENT_MESH_MSG_PEER, 'tracker.member_activity', agentMeshMsgProject(), 'q1');
+    $this->travel(1)->seconds();
+    $second = app(AgentMeshClient::class)->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), ['n' => 1]);
+
+    $this->getJson('/api/agent-mesh/requests')->assertOk()
+        ->assertJsonPath('items.0.corr_id', $second->corrId)->assertJsonPath('items.0.kind', 'action')
+        ->assertJsonPath('items.1.corr_id', $first->corrId)->assertJsonPath('items.1.status', 'pending')
+        ->assertJsonPath('items.1.peer', AGENT_MESH_MSG_PEER);
+});
+
+it('sends an action request under a caller-supplied corr_id and refuses a malformed or reused one', function () {
+    agentMeshMsgShare();
+    agentMeshMsgCard();
+    $client = app(AgentMeshClient::class);
+
+    $sent = $client->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), ['n' => 1], null, 'pkg-row-00000001');
+    expect($sent->corrId)->toBe('pkg-row-00000001')->and(AgentOutbound::find('pkg-row-00000001'))->not->toBeNull();
+
+    expect(fn () => $client->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), [], null, 'pkg-row-00000001'))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => $client->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), [], null, 'bad id!'))->toThrow(InvalidArgumentException::class)
+        ->and(AgentOutbound::count())->toBe(1);
+});
+
+it('turns a corr_id taken between the check and the insert into InvalidArgumentException', function () {
+    agentMeshMsgShare();
+    agentMeshMsgCard();
+    AgentOutbound::creating(function (AgentOutbound $row) {
+        DB::table('agent_outbound')->insert(['corr_id' => $row->corr_id, 'recipient' => $row->recipient, 'kind' => 'action', 'capability' => $row->capability,
+            'project_key' => $row->project_key, 'project_ref' => json_encode($row->project_ref), 'status' => 'pending', 'created_at' => now(), 'updated_at' => now()]);
+    });
+
+    app(AgentMeshClient::class)->requestAction(AGENT_MESH_MSG_PEER, 'tracker.plant', agentMeshMsgProject(), [], null, 'pkg-race-0000001');
+})->throws(InvalidArgumentException::class);
+
+it('pages the outbound list with a before_id cursor and caps the page size', function () {
+    agentMeshMsgShare();
+    agentMeshMsgCard();
+    $ids = [];
+    foreach (range(1, 3) as $i) {
+        $ids[] = app(AgentMeshClient::class)->ask(AGENT_MESH_MSG_PEER, 'tracker.member_activity', agentMeshMsgProject(), "q{$i}")->corrId;
+        $this->travel(1)->seconds();
+    }
+
+    $first = $this->getJson('/api/agent-mesh/requests?limit=2')->assertOk()->json('items');
+    expect(array_column($first, 'corr_id'))->toBe([$ids[2], $ids[1]]);
+    $next = $this->getJson('/api/agent-mesh/requests?limit=2&before_id='.$ids[1])->json('items');
+    expect(array_column($next, 'corr_id'))->toBe([$ids[0]]);
+    $this->getJson('/api/agent-mesh/requests?limit=5000')->assertOk()->assertJsonCount(3, 'items');
+});
+
+it('rejects a cross-site request to the outbound list', function () {
+    $this->withHeaders(['Sec-Fetch-Site' => 'cross-site'])->getJson('/api/agent-mesh/requests')->assertForbidden();
+});
+
+it('answers 422 for an unknown before_id cursor', function () {
+    $this->getJson('/api/agent-mesh/requests?before_id=nope-nope-nope')->assertStatus(422);
+});
+
+it('lists the denied contacts for the audit log menu', function () {
+    app(ContactOverrides::class)->deny(AGENT_MESH_MSG_PEER);
+
+    $this->getJson('/api/agent-mesh/overrides')->assertOk()->assertJsonPath('denied', [AGENT_MESH_MSG_PEER]);
 });

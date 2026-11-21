@@ -72,6 +72,13 @@ class HandleAgentReply
                 return 'unmatched';
             }
             if ($row->answered_at !== null) {
+                // our own deadline ended it as expired; the peer's real outcome still wins and is audited
+                if ($row->expired_locally && $row->kind === 'action' && $type === AgentMessages::ACTION_RESULT && $status !== 'pending_approval') {
+                    $row->update(['status' => $status, 'reason' => $reason, 'result' => $result, 'answered_at' => now(), 'expired_locally' => false]);
+
+                    return 'late';
+                }
+
                 return 'duplicate';
             }
             $expected = $status === 'pending_approval' ? 'action' : ($type === AgentMessages::ANSWER ? 'ask' : 'action');
@@ -93,7 +100,11 @@ class HandleAgentReply
         if ($outcome === 'unmatched') {
             $this->drop($sender, 'unmatched', $messageId);
         }
-        if ($outcome !== 'final') {
+        if ($outcome === 'late') {
+            $this->audit->record(['sender' => $sender, 'kind' => 'action', 'corr_id' => $corrId, 'message_id' => $messageId,
+                'decision' => 'late_result', 'reason' => $reason, 'summary' => 'Result arrived after the local deadline: '.$status]);
+        }
+        if (! in_array($outcome, ['final', 'late'], true)) {
             return;
         }
 

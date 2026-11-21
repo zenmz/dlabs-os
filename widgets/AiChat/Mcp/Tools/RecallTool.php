@@ -2,7 +2,9 @@
 
 namespace App\Widgets\AiChat\Mcp\Tools;
 
+use App\AgentMesh\Policy\Defaults;
 use App\Widgets\AiChat\Models\AiChatMessage;
+use App\Widgets\AiChat\Models\AiChatSession;
 use App\Widgets\AiChat\Support\RecallQuery;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Database\Eloquent\Builder;
@@ -10,8 +12,10 @@ use Illuminate\Database\Eloquent\Collection;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 /** Searches old conversations across sessions in `ai_chat_messages`: SQL narrows candidates per token, PHP ranks them. */
+#[IsReadOnly]
 class RecallTool extends Tool
 {
     protected string $name = 'recall';
@@ -102,6 +106,11 @@ class RecallTool extends Tool
 
         if ($selected->isEmpty()) {
             return Response::text("No old conversation matches '".implode(' ', $tokens)."'.");
+        }
+
+        // an old chat that held member data passes that text on to this one
+        if (AiChatSession::query()->whereIn('id', $selected->pluck('session_id')->unique()->all())->whereNotNull('peer_data_at')->exists()) {
+            Defaults::taint()->markTainted();
         }
 
         $block = $selected->map(fn (AiChatMessage $m) => $this->render($m, $tokens))->implode("\n\n");

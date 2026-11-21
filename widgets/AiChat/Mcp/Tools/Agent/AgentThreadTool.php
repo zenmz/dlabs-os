@@ -72,11 +72,15 @@ class AgentThreadTool extends AgentMeshTool
         if ($participants === []) {
             return $this->json(['status' => 'not_sent', 'message' => 'No participant announces that agent.', 'skipped' => $skipped]);
         }
+        $caps = [
+            'max_turns' => max(1, min(20, (int) ($request->get('max_turns') ?? 6))),
+            'max_wall_s' => 60 * max(1, min(240, (int) ($request->get('max_wall_minutes') ?? 30))),
+        ];
+        if ($this->tainted()) {
+            return $this->json($this->proposeQuestion('thread_open', null, 'thread.open', $project, (string) $request->get('topic'), ['participants' => $participants, 'caps' => $caps]) + ['skipped' => $skipped]);
+        }
         try {
-            $thread = $threads->open($project, $participants, (string) $request->get('topic'), [
-                'max_turns' => max(1, min(20, (int) ($request->get('max_turns') ?? 6))),
-                'max_wall_s' => 60 * max(1, min(240, (int) ($request->get('max_wall_minutes') ?? 30))),
-            ]);
+            $thread = $threads->open($project, $participants, (string) $request->get('topic'), $caps);
         } catch (InvalidArgumentException $e) {
             return $this->json(['status' => 'not_sent', 'message' => $e->getMessage()]);
         }
@@ -94,6 +98,14 @@ class AgentThreadTool extends AgentMeshTool
         if ($peer === null) {
             return $this->json(['status' => 'not_sent', 'message' => $error]);
         }
+        $inThread = array_filter((array) $thread->participants, fn ($p) => is_string($p) && str_ends_with($p, '@'.$peer));
+        if ($inThread === []) {
+            return $this->json(['status' => 'not_sent', 'message' => 'That member is not a participant of this thread.']);
+        }
+
+        if ($this->tainted()) {
+            return $this->json($this->proposeQuestion('thread_ask', $peer, (string) $request->get('capability'), $thread->projectRef(), (string) $request->get('question'), [], $thread->thread_id));
+        }
 
         return $this->json($this->result($threads->ask($thread->thread_id, $peer, (string) $request->get('capability'), (string) $request->get('question'))));
     }
@@ -109,6 +121,11 @@ class AgentThreadTool extends AgentMeshTool
                 'text' => $t->direction === 'in' && $t->text !== null ? UntrustedText::wrap($t->text, $t->sender) : $t->text])
             ->all();
 
-        return $this->json(['thread' => ['id' => $thread->id, 'topic' => $thread->topic, 'state' => $thread->state, 'close_reason' => $thread->close_reason, 'turns_used' => $thread->turns, 'max_turns' => $thread->max_turns], 'turns' => $turns]);
+        $topic = UntrustedText::wrap((string) $thread->topic, $thread->opener);
+        if ($thread->role !== 'opener' || array_filter($turns, fn ($t) => $t['direction'] === 'in' && $t['text'] !== null) !== []) {
+            $this->markTainted();
+        }
+
+        return $this->json(['thread' => ['id' => $thread->id, 'topic' => $topic, 'state' => $thread->state, 'close_reason' => $thread->close_reason, 'turns_used' => $thread->turns, 'max_turns' => $thread->max_turns], 'turns' => $turns]);
     }
 }

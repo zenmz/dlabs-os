@@ -4,7 +4,7 @@
     import { loadPlugin } from './pluginLoader.js';
     import { findWindowSurface, loadWidget } from './widgetLoader.js';
     import { buildWidgetCtx } from './widgetContext.js';
-    import { openIntent } from './intentStore.js';
+    import { openIntent, canOpenIntent } from './intentStore.js';
     import { pluginRegistry } from './pluginRegistry.js';
     import { license } from '../license/client.js';
     import { CORE_PRODUCT_ID, isCoreGateArmed, isRecoverySurface } from '../license/restrictedShell.js';
@@ -211,6 +211,7 @@
                 openWindow: (opts) => openWindow({ parentWindowId: win.id, ...opts }),
                 // ScheduleSource `open_intent {slug, args}`, including kernel targets such as `core.tasks`
                 openIntent,
+                canOpenIntent,
                 // Resolved at mount; for live updates plugins should import `resolvedTheme` from themeStore.js
                 theme: $resolvedTheme,
                 // Core dialogs; see dialogStore.js

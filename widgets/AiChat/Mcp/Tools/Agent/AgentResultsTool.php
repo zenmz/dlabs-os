@@ -36,8 +36,13 @@ class AgentResultsTool extends AgentMeshTool
                 ->map(fn (AgentConfirmation $row) => $this->confirmation($row))->values()->all()
             : [];
 
+        $requests = $query->get()->map(fn (AgentOutbound $row) => $this->outbound($row))->values()->all();
+        if (array_filter([...$requests, ...array_column($proposed, 'request')], fn ($r) => isset($r['answer'])) !== []) {
+            $this->markTainted();
+        }
+
         return $this->json(array_filter([
-            'requests' => $query->get()->map(fn (AgentOutbound $row) => $this->outbound($row))->values()->all(),
+            'requests' => $requests,
             'confirmations' => $proposed,
         ], fn ($v) => $v !== []) + ['requests' => []]);
     }

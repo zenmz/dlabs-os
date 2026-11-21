@@ -21,6 +21,8 @@ return new class extends Migration
             $table->string('reason', 32)->nullable();
             $table->json('result')->nullable();
             $table->timestamp('answered_at')->nullable();
+            $table->timestamp('deadline_at')->nullable()->index();
+            $table->boolean('expired_locally')->default(false);
             $table->timestamps();
         });
 

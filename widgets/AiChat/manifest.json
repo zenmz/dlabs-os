@@ -19,6 +19,13 @@
                 "minColSpan": 5,
                 "minRowSpan": 3
             }
+        },
+        {
+            "id": "ai-chat-agents",
+            "kind": "window",
+            "title": "Agents",
+            "width": 960,
+            "height": 640
         }
     ],
     "daemon": {

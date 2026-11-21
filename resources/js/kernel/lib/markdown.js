@@ -19,12 +19,17 @@ export function diagramPlaceholder(kind, text) {
         + `<pre><code class="language-${kind}">${escapeHtml(code)}\n</code></pre></div>\n`;
 }
 
+/** Same-origin image: a relative path, never a scheme or protocol-relative host. */
+export const isSameOriginImage = (href) => /^\/(?!\/)/.test(String(href ?? '').trim());
+
 /**
  * Marked renderer that neutralizes raw HTML (rendered as literal text) and unknown link schemes.
  * `link`/`image` delegate to the default renderer for allowed hrefs so marked's own escaping still applies.
  * @param {object} marked the `marked` module from `import('marked')` (needs `Renderer`)
+ * @param {{remoteImages?: boolean}} [options] `remoteImages: false` renders off-site images as links: loading one would
+ *   tell its host that the text was shown (and anything in the URL), without a click.
  */
-export function safeRenderer(marked) {
+export function safeRenderer(marked, { remoteImages = true } = {}) {
     const base = new marked.Renderer();
     const renderer = new marked.Renderer();
 
@@ -38,7 +43,11 @@ export function safeRenderer(marked) {
     };
 
     renderer.image = function (token) {
-        return isSafeHref(token?.href) ? base.image.call(this, token) : (token?.text ?? '');
+        if (!isSafeHref(token?.href)) return token?.text ?? '';
+        if (!remoteImages && !isSameOriginImage(token?.href)) {
+            return base.link.call(this, { ...token, type: 'link', tokens: [{ type: 'text', raw: token?.text || token?.href, text: token?.text || token?.href }] });
+        }
+        return base.image.call(this, token);
     };
 
     renderer.code = function (token) {

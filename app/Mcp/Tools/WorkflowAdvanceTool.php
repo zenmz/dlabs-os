@@ -2,6 +2,8 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Policy\PeerSendRefused;
+use App\Mcp\Attributes\AllowedWithPeerData;
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
 use App\Services\P2pAgentService;
@@ -13,6 +15,7 @@ use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 use Throwable;
 
+#[AllowedWithPeerData]
 class WorkflowAdvanceTool extends Tool
 {
     protected string $name = 'workflow.advance';
@@ -92,6 +95,9 @@ class WorkflowAdvanceTool extends Tool
                     try {
                         $handoverService->delegateWorkflowStep($workflow, $peer['endpoint_id'], $nextStep['instructions'] ?? null);
                         $delegationStatus = "delegated_to_peer:{$peer['name']}";
+                    } catch (PeerSendRefused $e) {
+                        $delegationStatus = 'assigned_to_local_task';
+                        $delegationNote = $e->getMessage();
                     } catch (Throwable) {
                         $delegationStatus = 'fallback_local_task';
                     }
@@ -110,7 +116,7 @@ class WorkflowAdvanceTool extends Tool
                     'total_steps' => $workflow->totalSteps(),
                     'delegation' => $delegationStatus,
                 ],
-            ]);
+            ] + (isset($delegationNote) ? ['delegation_note' => $delegationNote] : []));
         } catch (Throwable $e) {
             return Response::error($e->getMessage());
         }

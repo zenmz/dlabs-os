@@ -40,6 +40,12 @@ class AgentRequestActionTool extends AgentMeshTool
         }
         $args = is_array($request->get('args')) ? $request->get('args') : [];
 
-        return $this->json($this->proposed(app(AgentConfirmations::class)->propose($peer, $capability, $project, $args, (string) $request->get('summary'))));
+        try {
+            $row = app(AgentConfirmations::class)->propose($peer, $capability, $project, $args, (string) $request->get('summary'));
+        } catch (\InvalidArgumentException $e) {
+            return $this->json(['status' => 'not_sent', 'message' => $e->getMessage()]);
+        }
+
+        return $this->json($this->proposed($row));
     }
 }

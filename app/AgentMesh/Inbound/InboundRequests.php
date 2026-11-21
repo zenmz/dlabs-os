@@ -17,9 +17,11 @@ use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentRegistry;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Registry\Caller;
+use App\AgentMesh\Registry\Capability;
 use App\AgentMesh\Threads\AgentThreads;
 use App\AgentMesh\Threads\ThreadMaterials;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /** Entry point for `agent.ask` and `agent.action_request` from peers: parse, decide, then answer, queue, or refuse. */
@@ -38,6 +40,8 @@ class InboundRequests
     public const WAIT_ATTEMPTS = 60;
 
     public const WAIT_HOURS = 6;
+
+    public const CLOCK_SKEW_SECONDS = 300;
 
     public function __construct(
         private AgentPolicy $policy,
@@ -95,6 +99,18 @@ class InboundRequests
             return;
         }
 
+        // the asker has already given up: say so instead of dropping, after the block and rate checks so it is no free reply channel
+        if ($request['expired']) {
+            $this->policy->auditRefusal([
+                'sender' => $sender, 'kind' => $kind, 'project' => $request['project'], 'thread_id' => $request['thread_id'],
+                'corr_id' => $request['corr_id'], 'message_id' => $messageId, 'capability' => $request['capability'],
+                'decision' => 'rejected', 'reason' => RefusalReason::Expired,
+            ]);
+            $this->replies->sendWithoutRow($sender, AgentMessages::ACTION_RESULT, $request['corr_id'], ['status' => 'rejected', 'reason' => RefusalReason::Expired->value, 'summary' => '']);
+
+            return;
+        }
+
         $verdict = 'answer';
         $thread = null;
         if ($request['thread_id'] !== null) {
@@ -138,6 +154,7 @@ class InboundRequests
                 'question' => $request['question'],
                 'args' => $request['args'],
                 'args_hash' => self::argsHash($request['args']),
+                'deadline_at' => $request['deadline'] !== null ? Carbon::createFromTimestamp($request['deadline'], 'UTC') : null,
                 'state' => $verdict === 'held' ? 'held' : 'received',
             ]);
         } catch (UniqueConstraintViolationException) {
@@ -506,7 +523,27 @@ class InboundRequests
         return hash('sha256', (string) json_encode($sorted));
     }
 
-    /** @return array{corr_id: string, capability: string, project: ProjectRef, question: ?string, args: array, thread_id: ?string, turn: ?int}|null */
+    /**
+     * A deadline must be a positive integer no later than the longest one an asker can send (plus clock skew);
+     * anything else is malformed, and out-of-range values would not survive the datetime column.
+     */
+    private static function deadlineInRange(mixed $deadline): bool
+    {
+        if (! is_int($deadline)) {
+            return false;
+        }
+        $max = now()->getTimestamp() + 86400 * ApprovalQueue::EXPIRY_DAYS + 60 * Capability::ASYNC_MAX_MINUTES
+            + 3600 * (self::WAIT_HOURS + AgentMessages::DELIVERY_GRACE_HOURS) + self::CLOCK_SKEW_SECONDS;
+
+        return $deadline >= 1 && $deadline <= $max;
+    }
+
+    private static function deadlinePassed(?int $deadline): bool
+    {
+        return $deadline !== null && $deadline < now()->getTimestamp() - self::CLOCK_SKEW_SECONDS;
+    }
+
+    /** @return array{corr_id: string, capability: string, project: ProjectRef, question: ?string, args: array, thread_id: ?string, turn: ?int, deadline: ?int, expired: bool}|null */
     private function parse(string $kind, mixed $data): ?array
     {
         if (! is_array($data)) {
@@ -519,12 +556,14 @@ class InboundRequests
         $args = $data['args'] ?? [];
         $threadId = $data['thread_id'] ?? null;
         $turn = $data['turn'] ?? null;
+        $deadline = $kind === 'action' ? ($data['deadline'] ?? null) : null;
 
-        if (! is_string($corrId) || ! preg_match('/^[A-Za-z0-9-]{8,64}$/', $corrId)
+        if (! is_string($corrId) || ! preg_match(AgentMessages::CORR_ID_PATTERN, $corrId)
             || ! is_string($capability) || strlen($capability) > 128
             || $project === null || ! is_array($args)
             || ($threadId !== null && (! is_string($threadId) || ! preg_match('/^[A-Za-z0-9-]{8,64}$/', $threadId)))
-            || ($turn !== null && (! is_int($turn) || $turn < 1))) {
+            || ($turn !== null && (! is_int($turn) || $turn < 1))
+            || ($deadline !== null && ! self::deadlineInRange($deadline))) {
             return null;
         }
         if ($kind === 'ask' && (! is_string($question) || ! mb_check_encoding($question, 'UTF-8'))) {
@@ -547,6 +586,8 @@ class InboundRequests
             'args' => $args,
             'thread_id' => $threadId,
             'turn' => $turn,
+            'deadline' => $deadline,
+            'expired' => self::deadlinePassed($deadline),
         ];
     }
 

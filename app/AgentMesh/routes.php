@@ -11,6 +11,8 @@ Route::prefix('api/agent-mesh')->name('api.agent-mesh.')->middleware('browser.or
     Route::post('/queue/{corrId}/approve', [AgentMeshController::class, 'approve'])->name('approve');
     Route::post('/queue/{corrId}/reject', [AgentMeshController::class, 'reject'])->name('reject');
     Route::get('/audit', [AgentMeshController::class, 'audit'])->name('audit');
+    Route::get('/requests', [AgentMeshController::class, 'requests'])->name('requests');
+    Route::get('/overrides', [AgentMeshController::class, 'overrides'])->name('overrides');
     Route::put('/overrides/{endpointId}', [AgentMeshController::class, 'override'])->name('override');
     Route::put('/private', [AgentMeshController::class, 'private'])->name('private');
     Route::get('/repo-bindings', [AgentMeshController::class, 'repoBindings'])->name('repo-bindings');

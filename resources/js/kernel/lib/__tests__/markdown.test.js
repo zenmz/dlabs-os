@@ -135,3 +135,19 @@ test('isSafeHref: allowlist, and an empty value is not silently treated as safe'
     assert.equal(isSafeHref(null), false);
     assert.equal(isSafeHref(''), false);
 });
+
+test('remoteImages: false renders off-site images as links and keeps same-origin images', async () => {
+    const { Marked } = await import('marked');
+    const quiet = new Marked({ gfm: true, breaks: true, renderer: safeRenderer({ Renderer }, { remoteImages: false }) });
+
+    const remote = quiet.parse('![pixel](https://evil.test/x.png?secret=MEMORY)');
+    assert.ok(!remote.includes('<img'), remote);
+    assert.ok(remote.includes('<a href="https://evil.test/x.png?secret=MEMORY"'), remote);
+    assert.ok(remote.includes('>pixel</a>'), remote);
+
+    assert.ok(!quiet.parse('![](//evil.test/x.png)').includes('<img'));
+    assert.ok(!quiet.parse('![<b>x</b>](https://evil.test/a.png)').includes('<b>'));
+    assert.ok(quiet.parse('![logo](/storage/logo.png)').includes('<img src="/storage/logo.png"'));
+
+    assert.ok(render('![pic](https://example.test/a.png)').includes('<img'), 'other callers keep remote images');
+});

@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Mcp\Attributes\AllowedWithPeerData;
 use App\Models\WorkspaceTask;
 use App\Models\WorkspaceWorkflow;
 use App\Services\Workflow\WorkflowArtifactService;
@@ -10,6 +11,7 @@ use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
 
+#[AllowedWithPeerData]
 class WorkflowAttachArtifactTool extends Tool
 {
     protected string $name = 'workflow.attach_artifact';

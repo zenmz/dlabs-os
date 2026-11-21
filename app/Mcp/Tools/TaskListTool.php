@@ -2,12 +2,15 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Answering\PeerProvenance;
 use App\Models\WorkspaceTask;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
+#[IsReadOnly]
 class TaskListTool extends Tool
 {
     protected string $name = 'task.list';
@@ -44,6 +47,7 @@ class TaskListTool extends Tool
             ->orderBy('created_at', 'desc')
             ->limit($limit)
             ->get();
+        PeerProvenance::markIfCarried($tasks);
 
         return Response::json([
             'tasks' => $tasks,

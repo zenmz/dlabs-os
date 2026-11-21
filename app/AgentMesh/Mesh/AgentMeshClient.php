@@ -3,14 +3,15 @@
 namespace App\AgentMesh\Mesh;
 
 use App\AgentMesh\Events\AgentResultReceived;
-use App\AgentMesh\Inbound\ApprovalQueue;
 use App\AgentMesh\Models\AgentOutbound;
 use App\AgentMesh\ProjectRef;
 use App\AgentMesh\RefusalReason;
 use App\AgentMesh\Registry\AgentResult;
 use App\AgentMesh\Registry\Capability;
 use App\Services\P2pService;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Throwable;
 
 /** Asks a peer's agent; returns `pending` with a `corr_id` at once, the answer arrives as `AgentResultReceived`. */
@@ -51,33 +52,44 @@ class AgentMeshClient
         ], $threadId, $turn, checkCard: false);
     }
 
-    /** @param  array<string, mixed>  $args */
-    public function requestAction(string $peer, string $capability, ProjectRef $project, array $args = [], ?string $threadId = null): AgentResult
+    /**
+     * `$corrId` lets a package store its own row under the id before the request goes out; it must match
+     * `AgentMessages::CORR_ID_PATTERN` and never have been used for a request from this node.
+     *
+     * @param  array<string, mixed>  $args
+     *
+     * @throws InvalidArgumentException for a malformed or reused `$corrId`
+     */
+    public function requestAction(string $peer, string $capability, ProjectRef $project, array $args = [], ?string $threadId = null, ?string $corrId = null): AgentResult
     {
+        if ($corrId !== null && (! preg_match(AgentMessages::CORR_ID_PATTERN, $corrId) || AgentOutbound::query()->whereKey($corrId)->exists())) {
+            throw new InvalidArgumentException('corr_id must be 8-64 letters, digits, or dashes and not used before.');
+        }
+
+        $deadline = AgentMessages::actionDeadline($this->cards->find($peer, $capability)['async_max_minutes'] ?? Capability::defaultAsyncMinutes());
+
         return $this->send('action', $peer, $capability, $project, [
             'thread_id' => $threadId,
             'capability' => $capability,
             'project_ref' => $project->toArray(),
             'args' => (object) $args,
-        ], $threadId, null);
+            'deadline' => $deadline->getTimestamp(),
+        ], $threadId, null, corrId: $corrId, deadline: $deadline);
     }
 
     /**
-     * Ends action requests the peer never finished as `failed` / `expired`: after the peer's approval window plus the
-     * capability's async limit from its card. Called by the sweeper; the peer's own expiry normally answers first.
+     * Ends action requests still unanswered at their `deadline` (the same instant the responder stops at) as
+     * `failed` / `expired`, marked `expired_locally`; called by the sweeper. A final answer from the peer that still
+     * arrives replaces it once, so consumers can see `failed` and then the real outcome for the same corr_id.
      */
     public function expireOutbound(int $limit = 100): int
     {
         $count = 0;
-        $rows = AgentOutbound::query()->where('kind', 'action')->whereNull('answered_at')
-            ->where('created_at', '<', now()->subDays(ApprovalQueue::EXPIRY_DAYS))->orderBy('created_at')->limit($limit)->get();
+        $rows = AgentOutbound::query()->where('kind', 'action')->whereNull('answered_at')->where('deadline_at', '<', now())
+            ->orderBy('deadline_at')->limit($limit)->get();
         foreach ($rows as $row) {
-            $minutes = $this->cards->find($row->recipient, $row->capability)['async_max_minutes'] ?? Capability::defaultAsyncMinutes();
-            if ($row->created_at->gte(now()->subDays(ApprovalQueue::EXPIRY_DAYS)->subMinutes($minutes))) {
-                continue;
-            }
             $claimed = AgentOutbound::query()->where('corr_id', $row->corr_id)->whereNull('answered_at')
-                ->update(['status' => 'failed', 'reason' => RefusalReason::Expired->value, 'answered_at' => now(), 'updated_at' => now()]);
+                ->update(['status' => 'failed', 'reason' => RefusalReason::Expired->value, 'expired_locally' => true, 'answered_at' => now(), 'updated_at' => now()]);
             if ($claimed !== 1) {
                 continue;
             }
@@ -92,26 +104,31 @@ class AgentMeshClient
         return $count;
     }
 
-    private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn, bool $checkCard = true): AgentResult
+    private function send(string $kind, string $peer, string $capability, ProjectRef $project, array $payload, ?string $threadId, ?int $turn, bool $checkCard = true, ?string $corrId = null, ?\DateTimeInterface $deadline = null): AgentResult
     {
-        $corrId = (string) Str::uuid();
+        $corrId ??= (string) Str::uuid();
         $card = $checkCard ? $this->cards->find($peer, $capability) : null;
         $mode = $kind === 'ask' ? 'read' : 'action';
         if ($checkCard && ($card === null || $card['mode'] !== $mode)) {
             return AgentResult::unavailable($corrId);
         }
 
-        AgentOutbound::create([
-            'corr_id' => $corrId,
-            'recipient' => $peer,
-            'kind' => $kind,
-            'capability' => $capability,
-            'project_key' => $project->key(),
-            'project_ref' => $project->toArray(),
-            'thread_id' => $threadId,
-            'turn' => $turn,
-            'status' => 'pending',
-        ]);
+        try {
+            AgentOutbound::create([
+                'corr_id' => $corrId,
+                'recipient' => $peer,
+                'kind' => $kind,
+                'capability' => $capability,
+                'project_key' => $project->key(),
+                'project_ref' => $project->toArray(),
+                'thread_id' => $threadId,
+                'turn' => $turn,
+                'status' => 'pending',
+                'deadline_at' => $deadline,
+            ]);
+        } catch (UniqueConstraintViolationException) {
+            throw new InvalidArgumentException('That corr_id was already used.');
+        }
 
         $payload = array_filter(['corr_id' => $corrId] + $payload, fn ($v) => $v !== null);
         $type = $kind === 'ask' ? AgentMessages::ASK : AgentMessages::ACTION_REQUEST;

@@ -1,6 +1,6 @@
 // The `ctx` contract the kernel gives each widget surface in mountSurface(); it cuts direct widget imports of kernel internals so widgets stay standalone and packable.
 import { openWindow } from './windowStore.js';
-import { openIntent } from './intentStore.js';
+import { openIntent, canOpenIntent } from './intentStore.js';
 import { resolvedTheme } from './themeStore.js';
 import { confirmFor, openDialogFor } from './dialogStore.js';
 import { toast } from './toastStore.js';
@@ -28,6 +28,7 @@ export function buildWidgetCtx({ dialogKey, apiBase = null, windowId = null, slu
         openWindow,
         // Opens a ScheduleSource `open_intent {slug, args}`, including kernel targets such as `core.tasks`.
         openIntent,
+        canOpenIntent,
         // Subscribable store (not a snapshot) for widgets needing theme logic in JS; pure styling can use var(--dlabsos-*) inherited from body[data-theme].
         theme: resolvedTheme,
         // Core dialogs/confirm: widgets call ctx.ui.confirm()/ctx.ui.dialog() instead of building their own overlay (see dialogStore.js).

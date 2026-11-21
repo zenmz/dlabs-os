@@ -29,14 +29,14 @@ export function mountSurface(surfaceId, container, ctx) { /* mount(Component, {t
 export function unmountSurface(surfaceId) { /* unmount stored instance */ }
 ```
 
-`ctx` (`kernel/widgetContext.js`) = `{ args, window, openWindow, openIntent, theme, ui, p2p, license, apiBase, t, i18n }`:
+`ctx` (`kernel/widgetContext.js`) = `{ args, window, openWindow, openIntent, canOpenIntent, theme, ui, p2p, license, apiBase, t, i18n }`:
 
 | Field | Meaning |
 |---|---|
 | `args` | Frozen birth args of a `window` surface; `null` on rail/overlay. |
 | `window` | Window chrome (`setStatus`, `inspector`, `onArgs`, `close`, `setArgs`, `setTitle`), `window` surfaces only ([chrome](00-desktop-kernel.md#window-chrome-footer--inspector-ctxwindow)). |
 | `openWindow(opts)` | Open a window (do not import `windowStore.js`). |
-| `openIntent(intent)` | Open an `open_intent {slug, args}`, kernel targets included (`core.tasks`); same as the plugin ctx. |
+| `openIntent(intent)` / `canOpenIntent(intent)` | Open an `open_intent {slug, args}`, kernel targets included (`core.tasks`), or ask (async) whether it would open; same as the plugin ctx. |
 | `theme` | Subscribable `resolvedTheme`; for styling use `var(--dlabsos-*)`. |
 | `ui` | `{ confirm, dialog }` ([dialogs](00-desktop-kernel.md#dialogs-and-confirmation-ctxui)). |
 | `p2p` | Shared SDK ([`70-p2p/`](70-p2p/README.md)). |

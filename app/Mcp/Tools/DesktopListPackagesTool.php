@@ -6,8 +6,10 @@ use App\Contracts\InstalledSurfaces;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 /** READ. Lists installed plugins and widgets via the `InstalledSurfaces` contract. */
+#[IsReadOnly]
 class DesktopListPackagesTool extends Tool
 {
     protected string $name = 'desktop.list_installed_packages';

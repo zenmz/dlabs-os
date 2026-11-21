@@ -22,6 +22,7 @@ class AiChatSession extends Model
     protected function casts(): array
     {
         return [
+            'peer_data_at' => 'datetime',
             'started' => 'boolean',
             'message_count' => 'integer',
             'total_cost_usd' => 'decimal:4',

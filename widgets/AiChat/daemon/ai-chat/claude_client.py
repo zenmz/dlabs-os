@@ -1,11 +1,15 @@
 """Builds ClaudeAgentOptions and runs one chat turn through ClaudeSDKClient."""
 from __future__ import annotations
 
+import asyncio
+import json
+import re
 import shutil
+import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, ResultMessage
+from claude_agent_sdk import ClaudeAgentOptions, ClaudeSDKClient, HookMatcher, ResultMessage
 
 import config
 
@@ -38,6 +42,47 @@ def scoped_mcp_server(url: str, token: str) -> dict:
     return {SCOPED_SERVER: {"type": "http", "url": url, "headers": {"Authorization": f"Bearer {token}"}}}
 
 
+WRITE_TOOLS = "Write|Edit|MultiEdit|NotebookEdit"
+PEER_STATE_TIMEOUT_S = 2.0
+PEER_STATE_PATH = re.compile(r"^/api/ai-chat/[^/]+/state$")
+
+
+def peer_state_url(url: str) -> str:
+    """Laravel's per-session state endpoint, loopback only; the write guard asks it before every file write."""
+    parsed = urlparse(url)
+    if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost", "::1") or not PEER_STATE_PATH.match(parsed.path):
+        raise ValueError("peer_state_url must be the loopback /api/ai-chat/{session}/state endpoint.")
+    return url
+
+
+def fetch_peer_data(url: str) -> bool:
+    request = urllib.request.Request(url, headers={"Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=PEER_STATE_TIMEOUT_S) as response:
+        return bool(json.load(response).get("peer_data"))
+
+
+def write_guard(url: str):
+    """PreToolUse hook: no file write once the chat holds member data, also inside the turn that brought it in."""
+
+    async def hook(input_data, tool_use_id, context):
+        try:
+            tainted = await asyncio.to_thread(fetch_peer_data, url)
+        except Exception:
+            # unknown state counts as tainted, like Laravel's own rule
+            tainted = True
+        if not tainted:
+            return {}
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "This chat contains data from other people, so it cannot write or edit files. Tell the owner; they can make the change in a new chat.",
+            }
+        }
+
+    return hook
+
+
 def contact_dir() -> Path:
     """Isolated-session working folder, emptied on every use because `@file` references in cwd stay readable."""
     path = config.WORKSPACE_DIR.parent / "contact"
@@ -64,6 +109,7 @@ def build_options(
     tools: list[str] | None = None,
     isolated: bool = False,
     auth_env: dict | None = None,
+    peer_state: str | None = None,
 ) -> ClaudeAgentOptions:
     if isolated:
         cwd = str(contact_dir())
@@ -99,6 +145,8 @@ def build_options(
     if auth_env:
         # injected per connection, not via the process env (see auth.py)
         kwargs["env"] = dict(auth_env)
+    if peer_state and not isolated:
+        kwargs["hooks"] = {"PreToolUse": [HookMatcher(matcher=WRITE_TOOLS, hooks=[write_guard(peer_state)])]}
     if isolated:
         # without strict the CLI still loads user-level MCP (~/.claude.json, claude.ai connectors)
         kwargs["strict_mcp_config"] = True

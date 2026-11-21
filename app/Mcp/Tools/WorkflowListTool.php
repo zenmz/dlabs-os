@@ -2,12 +2,15 @@
 
 namespace App\Mcp\Tools;
 
+use App\AgentMesh\Answering\PeerProvenance;
 use App\Models\WorkspaceWorkflow;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
+#[IsReadOnly]
 class WorkflowListTool extends Tool
 {
     protected string $name = 'workflow.list';
@@ -30,7 +33,9 @@ class WorkflowListTool extends Tool
             $query->where('status', $status);
         }
 
-        $workflows = $query->limit(50)->get()->map(function ($wf) {
+        $rows = $query->limit(50)->get();
+        PeerProvenance::markIfCarried($rows);
+        $workflows = $rows->map(function ($wf) {
             $cur = $wf->currentStep();
 
             return [

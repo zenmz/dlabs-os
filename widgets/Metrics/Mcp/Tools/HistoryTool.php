@@ -7,8 +7,10 @@ use Illuminate\Support\Facades\Http;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\Server\Tool;
+use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 use Throwable;
 
+#[IsReadOnly]
 class HistoryTool extends Tool
 {
     private const DAEMON_URL = 'http://127.0.0.1:3030/history';

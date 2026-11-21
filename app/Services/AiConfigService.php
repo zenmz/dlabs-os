@@ -111,6 +111,10 @@ class AiConfigService
             if ($name === '' && $url === '') {
                 continue;
             }
+            // this node's own MCP servers already join the assistant with its session; a second copy would skip that tracking
+            if (self::isLocalMcpUrl($url)) {
+                continue;
+            }
 
             $normalized[] = [
                 'name' => $name,
@@ -120,6 +124,19 @@ class AiConfigService
         }
 
         return array_values($normalized);
+    }
+
+    public static function isLocalMcpUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (! is_array($parts) || ! str_starts_with((string) ($parts['path'] ?? ''), '/mcp/')) {
+            return false;
+        }
+        $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
+        $appHost = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
+
+        return $host === 'localhost' || $host === '::1' || $host === '0.0.0.0' || str_starts_with($host, '127.') || str_ends_with($host, '.localhost')
+            || ($appHost !== '' && $host === $appHost);
     }
 
     public function normalizeModels(array $models): array

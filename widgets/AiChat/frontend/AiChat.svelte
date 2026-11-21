@@ -1,12 +1,13 @@
 <script>
-    import { onMount, tick } from 'svelte';
+    import { onMount, onDestroy, tick } from 'svelte';
+    import { watchPending } from './agents/pendingWatch.js';
     import { fly } from 'svelte/transition';
     import { cubicOut } from 'svelte/easing';
     import { get } from 'svelte/store';
     import { appendMessage, chatState, createSession, deleteSession, clearSessions, selectSession, setEffort, setModel } from './chatStore.js';
     import ClaudeLogo from './ClaudeLogo.svelte';
     import ContextUsageChart from './ContextUsageChart.svelte';
-    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge } from '@dlabsos/ui';
+    import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge, Muted, Alert, CodeBlock } from '@dlabsos/ui';
     import InfoTooltip from '@dlabsos/kernel/components/InfoTooltip.svelte';
     import { safeRenderer, escapeHtml } from '@dlabsos/kernel/lib/markdown.js';
     import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
@@ -17,6 +18,54 @@
     const t = ctx.t;
     const confirm = ctx.ui.confirm;
     const API_BASE = ctx.apiBase;
+
+    const pending = watchPending(API_BASE, (n) => ctx.ui.toast({
+        message: $t('aiChat.agentsNew', { count: n }),
+        action: { label: $t('aiChat.agentsOpen'), onClick: () => openAgents('approvals') },
+    }));
+    onDestroy(() => pending.stop());
+
+    // sessions whose chat already holds member data; the server enforces the rule, this only explains it
+    let peerDataSessions = new Set();
+    let checkedSession = null;
+    // MEMORY.md / PERSONA.md changes held back because member data entered the chat during that turn
+    let peerReview = [];
+
+    async function loadPeerReview() {
+        try {
+            const res = await fetch(`${API_BASE}/peer-review`, { headers: { Accept: 'application/json' } });
+            peerReview = res.ok ? ((await res.json()).items ?? []) : peerReview;
+        } catch {
+            // shown on the next check
+        }
+    }
+
+    async function decidePeerReview(id, action) {
+        try {
+            await fetch(`${API_BASE}/peer-review/${encodeURIComponent(id)}/${action}`, { method: 'POST', headers: { Accept: 'application/json' } });
+        } finally {
+            loadPeerReview();
+        }
+    }
+
+    onMount(loadPeerReview);
+
+    $: if ($chatState.activeSessionId && $chatState.activeSessionId !== checkedSession) loadSessionState($chatState.activeSessionId);
+
+    async function loadSessionState(sessionId) {
+        checkedSession = sessionId;
+        try {
+            const res = await fetch(`${API_BASE}/${encodeURIComponent(sessionId)}/state`, { headers: { Accept: 'application/json' } });
+            const data = res.ok ? await res.json() : null;
+            if (data?.peer_data) peerDataSessions = new Set([...peerDataSessions, sessionId]);
+        } catch {
+            // the note appears with the next reply instead
+        }
+    }
+
+    function openAgents(tab = 'approvals') {
+        ctx.openWindow({ pluginSlug: 'ai-chat-agents', title: $t('aiChat.agents'), width: 960, height: 640, args: { tab } });
+    }
 
     // marked loads lazily to stay out of the kernel boot bundle; until ready, messages render as escaped raw text.
     // markedReady is passed into renderMarkdown in the template so Svelte tracks it.
@@ -252,8 +301,8 @@
 
         import('marked')
             .then((mod) => {
-                marked = mod.marked;
-                marked.use({ gfm: true, breaks: true, renderer: safeRenderer(mod) });
+                // its own instance: the shared `marked` singleton belongs to every package, and this panel must never load off-site images
+                marked = new mod.Marked({ gfm: true, breaks: true, renderer: safeRenderer(mod, { remoteImages: false }) });
                 markedReady = true;
                 // rendered markdown makes messages taller; rescroll unless the user scrolled up themselves
                 if (!hasUserScrolled) tick().then(scrollToBottom);
@@ -396,6 +445,10 @@
             const data = await res.json().catch(() => null);
             if (!res.ok) {
                 throw new Error(data?.message || $t('aiChat.requestFailed', { status: res.status }));
+            }
+            if (data.peer_data) {
+                peerDataSessions = new Set([...peerDataSessions, sessionId]);
+                loadPeerReview();
             }
             appendMessage(sessionId, {
                 role: 'ai',
@@ -657,12 +710,29 @@
                     on:input={autoGrow}
                 ></textarea>
             </div>
+            {#each hasBody ? peerReview : [] as item (item.id)}
+                <Alert variant="warn" title={$t('aiChat.peerReviewTitle', { file: item.file })}>
+                    <p>{$t('aiChat.peerReviewBody')}</p>
+                    <CodeBlock code={item.proposed} language="markdown" />
+                    <Button size="sm" variant="primary" on:click={() => decidePeerReview(item.id, 'accept')}>{$t('aiChat.peerReviewAccept')}</Button>
+                    <Button size="sm" variant="ghost" on:click={() => decidePeerReview(item.id, 'discard')}>{$t('aiChat.peerReviewDiscard')}</Button>
+                </Alert>
+            {/each}
+            {#if hasBody && peerDataSessions.has($chatState.activeSessionId)}
+                <Muted as="p">{$t('aiChat.peerDataNote')}</Muted>
+            {/if}
             {#if hasBody}
                 <div class="ai-footer-actions">
                     <div class="ai-footer-left">
                         <button type="button" class="ai-footer-btn" class:is-active={view === 'history'} on:click={openHistory}><Icon name="history" size={14} strokeWidth={1.9} /> {$t('aiChat.history')}</button>
                         <Button variant="ghost" size="sm" icon="plus" on:click={startNewSession}>{$t('aiChat.newChat')}</Button>
                         <Button variant="ghost" size="sm" icon="settings" on:click={openSettings}>{$t('aiChat.settings')}</Button>
+                        {#if $pending.enabled}
+                            <Button variant="ghost" size="sm" icon="bot" on:click={() => openAgents()}>
+                                {$t('aiChat.agents')}
+                                {#if $pending.count}<Badge variant="accent">{$pending.count}</Badge>{/if}
+                            </Button>
+                        {/if}
                     </div>
 
                     <div class="ai-model-select">
