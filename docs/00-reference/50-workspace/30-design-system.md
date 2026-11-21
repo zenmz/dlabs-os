@@ -5,6 +5,7 @@ Rules, tokens, and CSS architecture for plugin/widget UI. Components: [`31-ui-co
 ## Rules
 
 - Plugins **must** use `@dlabsos/ui` components and `--dlabsos-*` tokens; no raw `class="dlabsos-*"` (use the wrapper), no rebuilt sidebar/nav/list/row/badge CSS. Forms/tables = plain HTML. Package-specific patterns may use local Svelte-scoped style, still on tokens (no hardcoded colors).
+- Custom packages are gitignored in core, so Tailwind never scans them: a utility class used only by a custom package is not generated. Lay out with `Stack` (`fill`/`scroll`/`pad`), `Grid`, `SplitPane`, and `Content flush` instead of utility classes.
 - Control size is `md`: use `Button`, `Input`, `Select`, `Tabs`, `ButtonGroup`, `StatusDot`, `PinInput`, `CardFrame` **without** `size`. `size="sm"` appears only in DKit examples. Never shrink font/padding via `:global()`. Compact internal affordances (tab ×, `TreeView`/`ListItem` row actions, `Badge variant="count"`) are sized by `--dlabsos-affordance-size` inside the component.
 - `@dlabsos/*` is a peer dependency: not vendored into `plugin:pack`/`widget:pack` zips.
 - Contract is additive and backward compatible: never rename/remove props or atoms other plugins use.

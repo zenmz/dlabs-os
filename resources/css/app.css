@@ -508,6 +508,13 @@
         overscroll-behavior: contain;
         padding: 0.75rem;
     }
+    /* <Content flush>: children own height and scrolling (full-height views with their own scroll areas). */
+    .dlabsos-content.is-flush {
+        display: flex;
+        flex-direction: column;
+        padding: 0;
+        overflow: hidden;
+    }
 
     /* Sidebar + nav item (dwebenv WorkspaceSwitcher / macOS Settings pattern) */
     .dlabsos-sidebar {

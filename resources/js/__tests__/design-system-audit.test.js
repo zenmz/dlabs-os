@@ -142,6 +142,35 @@ describe('Design System Standard & DKit Compliance', () => {
         }
     });
 
+    // SimCard plugins are kit-only by product decision: no scoped CSS at all, layout via Stack/Grid/utility classes.
+    for (const plugin of ['SimCardManager', 'SimCardBackup']) {
+        it(`${plugin} uses only built-in @dlabsos/ui: no <style>, inline style, :global, raw elements, or size sm`, () => {
+            const dir = path.join(rootDir, `plugins/${plugin}/frontend`);
+            const files = ['App.svelte', ...fs.readdirSync(path.join(dir, 'components')).filter((f) => f.endsWith('.svelte')).map((f) => `components/${f}`)];
+            for (const rel of files) {
+                const content = fs.readFileSync(path.join(dir, rel), 'utf8');
+                assert.doesNotMatch(content, /<style\b/, `${rel}: <style>`);
+                assert.doesNotMatch(content, /\sstyle=/, `${rel}: inline style`);
+                assert.doesNotMatch(content, /:global\(/, `${rel}: :global override`);
+                assert.doesNotMatch(content, /<(button|select|table|input|textarea|label|img|ul|ol|li|h[1-6])\b/, `${rel}: raw element`);
+                // No utility/custom classes at all: custom plugins are gitignored in core, so Tailwind never generates their utilities.
+                assert.doesNotMatch(content, /\sclass(=\{|:)/, `${rel}: dynamic class`);
+                assert.doesNotMatch(content, /\sclass="(?!dlabsos-modal-(actions|error)")/, `${rel}: custom/utility class`);
+                // Only the documented modal-form atoms (kernel modal API has no wrapper component for them).
+                assert.doesNotMatch(content, /class="[^"]*\bdlabsos-(?!modal-actions\b|modal-error\b)/, `${rel}: raw dlabsos atom class`);
+                assert.doesNotMatch(content, /size="(sm|xs)"/, `${rel}: size sm (ADR-127)`);
+                assert.doesNotMatch(content, /class="[^"]*\b(bg|text|border|divide|ring)-(white|black|amber|red|green|blue|xs|sm|lg|xl|2xl)\b/, `${rel}: colour/font-size utility`);
+                assert.doesNotMatch(content, /\{@html/, `${rel}: {@html}`);
+                assert.doesNotMatch(content, /(^|[^.\w])(alert|confirm)\(/m, `${rel}: native alert/confirm`);
+                // Svelte compiles an unimported <Component> without error; it only fails at runtime ("X is not defined").
+                const script = content.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1] ?? '';
+                for (const [, tag] of content.matchAll(/<([A-Z]\w*)[\s/>]/g)) {
+                    assert.match(script, new RegExp(`\\b${tag}\\b`), `${rel}: <${tag}> used but not imported`);
+                }
+            }
+        });
+    }
+
     it('DSpec ChartsEditorDialog and TemplateCatalogDialog use standard Tabs, Button, and Card', () => {
         const chartsPath = path.join(rootDir, 'plugins/DSpec/frontend/components/ChartsEditorDialog.svelte');
         const templatePath = path.join(rootDir, 'plugins/DSpec/frontend/components/TemplateCatalogDialog.svelte');

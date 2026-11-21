@@ -5,7 +5,8 @@
   title & description lewat <mark>. Slot default menggantikan blok title/description;
   `trailing` = konten kanan (Tag, tanggal); `actions` = tombol yang muncul saat
   hover/fokus menggantikan meta+trailing, dan kliknya tidak memicu `click` item.
-  `icon` boleh komponen atau string key. Bagian dari @dlabsos/ui.
+  `icon` boleh komponen atau string key. `truncate` membuat title & description
+  masing-masing satu baris berelipsis (tinggi baris tetap; default mati). Bagian dari @dlabsos/ui.
 -->
 <script context="module">
     export const LISTBOX_CONTEXT = 'dlabsos:listbox';
@@ -24,6 +25,7 @@
     export let active = false;
     export let unread = false;
     export let disabled = false;
+    export let truncate = false;
     export let highlight = '';
     export let id = undefined;
 
@@ -54,6 +56,7 @@
     class:is-active={active}
     class:is-unread={unread}
     class:is-disabled={disabled}
+    class:is-truncate={truncate}
     role={inListBox ? 'option' : 'button'}
     tabindex={inListBox || disabled ? -1 : 0}
     aria-selected={inListBox ? selected || active : undefined}
@@ -156,6 +159,14 @@
             color: var(--dlabsos-text-muted);
             font-size: var(--dlabsos-fs-sm);
             overflow-wrap: anywhere;
+        }
+
+        .dlabsos-listitem.is-truncate .dlabsos-listitem-title,
+        .dlabsos-listitem.is-truncate .dlabsos-listitem-desc {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            overflow-wrap: normal;
         }
 
         .dlabsos-listitem mark {
