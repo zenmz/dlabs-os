@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\AgentMesh\Sweeper\AgentMeshSweeper;
 use App\Events\P2pInboundEvent;
 use App\Models\Setting;
 use App\Services\P2pService;
@@ -32,6 +33,11 @@ class P2pListen extends Command
     public const PARK_AFTER_MINUTES = 60;
 
     public const DEAD_LETTER_PAYLOAD_MAX = 65536;
+
+    /** Agent-mesh sweeper cadence (seconds); this resident process is the one place that runs it on every node. */
+    private const SWEEP_EVERY = 60.0;
+
+    private float $lastSweep = 0.0;
 
     public function handle(P2pService $p2p): int
     {
@@ -65,6 +71,7 @@ class P2pListen extends Command
             } catch (Throwable $e) {
                 $this->warn("p2p:listen — SSE connection dropped ({$e->getMessage()}), retrying in {$delay}s");
             }
+            $this->maybeSweep();
             sleep($delay);
             $delay = min($delay * 2, 30);
         }
@@ -188,6 +195,7 @@ class P2pListen extends Command
         $buffer = '';
 
         while (! $body->eof()) {
+            $this->maybeSweep();
             $chunk = $body->read(4096);
             if ($chunk === '') {
                 usleep(20_000); // stream idle: avoid busy-spinning
@@ -248,6 +256,24 @@ class P2pListen extends Command
                     $this->ackMailbox($p2p, $app, $id);
                 }
             }
+        }
+    }
+
+    /** Runs `AgentMeshSweeper::tick()` at most once per SWEEP_EVERY, only when the agent mesh provider is registered. */
+    private function maybeSweep(): void
+    {
+        $now = microtime(true);
+        if ($now - $this->lastSweep < self::SWEEP_EVERY || ! app()->bound(AgentMeshSweeper::class)) {
+            return;
+        }
+        $this->lastSweep = $now;
+        try {
+            $counts = array_filter(app(AgentMeshSweeper::class)->tick());
+            if ($counts !== []) {
+                $this->line('p2p:listen — agent mesh sweep: '.json_encode($counts));
+            }
+        } catch (Throwable $e) {
+            $this->warn('p2p:listen — agent mesh sweep failed: '.$e->getMessage());
         }
     }
 
