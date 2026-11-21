@@ -44,5 +44,6 @@ A node receiving a package runs `PluginLifecycle::steps()` itself and recompiles
 - `dlabsos-base:local` / `dlabsos-builder:local` build only if absent; they change only on PHP/Go/Rust version bumps (`workflow_dispatch` input `toolchain`, default `false`, or `--toolchain`).
 - Runner is **host mode**: `docker build` uses the VPS's daemon and BuildKit cache (second build minutes vs hours; `docker` mode discards the cache).
 - 2 vCPU suffices: a cold build (all daemons incl. `cargo build --release` with LTO) takes 10 minutes. Gitea job timeout defaults to 3 h; runner `timeout` is 6 h.
+- After the push the job deletes local `core:{short-sha}` tags except the two newest (and `latest`); the registry is the copy of record. `:local` base/builder/bundler images and the BuildKit cache are kept.
 - Push needs org secret **`REGISTRY_TOKEN`** (scope `write:package`): Gitea 1.23's per-run token is rejected by its own registry (`docker login` → `unauthorized`). Without it only the last step goes red.
 - From a dev machine, `docker --context homelab` builds much faster than local.
