@@ -82,7 +82,7 @@ ctx.window.inspector.onClose(fn);   // user pressed X (kernel)
 ctx.window.inspector.close();       // programmatic — does NOT fire onClose
 ```
 
-The kernel draws header (title, collapse, close), left-edge drag handle, and collapsed state; the plugin fills the body.
+The kernel draws header (title, collapse, close), left-edge drag handle, and collapsed state; the plugin fills the body. The returned element has the body's full height, so a plugin can lay out with `height: 100%` and its own scroller (a chat that keeps its input at the bottom); content taller than that still scrolls in the inspector body.
 
 - `open()` returns the element **immediately**; it is **idempotent**, but the plugin must `unmount()` its old instance **before** calling it again.
 - The mounted component lives outside the plugin tree: `unmount()` in `onDestroy`.
