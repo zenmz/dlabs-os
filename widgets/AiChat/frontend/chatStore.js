@@ -3,7 +3,8 @@ import { writable, get } from 'svelte/store';
 
 const STORAGE_KEY = 'workspace.chat.v1';
 
-const DEFAULT_STATE = { sessions: [], activeSessionId: null, model: null, effort: 'medium' };
+// activeByScope: the open session per embedded scope; activeSessionId stays the overlay's
+const DEFAULT_STATE = { sessions: [], activeSessionId: null, activeByScope: {}, model: null, effort: 'medium' };
 
 function loadPersisted() {
     try {
@@ -31,37 +32,67 @@ function genId() {
     return `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function createSession() {
+/** Stable key of a scope `{provider, ref}`; null for the overlay's unscoped chats. */
+export function scopeKey(scope) {
+    if (!scope?.provider) return null;
+    const ref = scope.ref ?? {};
+    return `${scope.provider}:${JSON.stringify(Object.keys(ref).sort().map((k) => [k, ref[k]]))}`;
+}
+
+function activeIdFor(state, key) {
+    return key === null ? state.activeSessionId : (state.activeByScope?.[key] ?? null);
+}
+
+function withActive(state, key, id) {
+    return key === null ? { ...state, activeSessionId: id } : { ...state, activeByScope: { ...(state.activeByScope ?? {}), [key]: id } };
+}
+
+export function activeSessionIdFor(state, scope = null) {
+    return activeIdFor(state, scopeKey(scope));
+}
+
+export function createSession(scope = null) {
+    const key = scopeKey(scope);
     // reuse an empty active session so repeated "new chat" clicks do not pile up empty ones
     const current = get(chatState);
-    const active = current.sessions.find((s) => s.id === current.activeSessionId);
+    const active = current.sessions.find((s) => s.id === activeIdFor(current, key));
     if (active && active.messages.length === 0) {
         return active.id;
     }
 
     const id = genId();
-    chatState.update((state) => ({
-        ...state,
-        sessions: [{ id, title: '', messages: [], updatedAt: Date.now() }, ...state.sessions],
-        activeSessionId: id,
-    }));
+    const session = { id, title: '', messages: [], updatedAt: Date.now(), ...(key === null ? {} : { scope }) };
+    chatState.update((state) => withActive({ ...state, sessions: [session, ...state.sessions] }, key, id));
     return id;
 }
 
-export function selectSession(id) {
-    chatState.update((state) => ({ ...state, activeSessionId: id }));
+export function selectSession(id, scope = null) {
+    chatState.update((state) => withActive(state, scopeKey(scope), id));
 }
 
 export function deleteSession(id) {
     chatState.update((state) => {
         const sessions = state.sessions.filter((s) => s.id !== id);
-        const activeSessionId = state.activeSessionId === id ? (sessions[0]?.id ?? null) : state.activeSessionId;
-        return { ...state, sessions, activeSessionId };
+        const activeSessionId = state.activeSessionId === id ? (sessions.find((s) => !s.scope)?.id ?? null) : state.activeSessionId;
+        const activeByScope = Object.fromEntries(Object.entries(state.activeByScope ?? {}).filter(([, v]) => v !== id));
+        return { ...state, sessions, activeSessionId, activeByScope };
     });
 }
 
-export function clearSessions() {
-    chatState.update((state) => ({ ...state, sessions: [], activeSessionId: null }));
+/** Clears every chat, or only those of one scope. */
+export function clearSessions(scope = null) {
+    const key = scopeKey(scope);
+    chatState.update((state) => {
+        if (key === null) return { ...state, sessions: [], activeSessionId: null, activeByScope: {} };
+        const gone = new Set(state.sessions.filter((s) => scopeKey(s.scope) === key).map((s) => s.id));
+        const { [key]: _dropped, ...activeByScope } = state.activeByScope ?? {};
+        return {
+            ...state,
+            sessions: state.sessions.filter((s) => !gone.has(s.id)),
+            activeSessionId: gone.has(state.activeSessionId) ? null : state.activeSessionId,
+            activeByScope,
+        };
+    });
 }
 
 export function setModel(model) {

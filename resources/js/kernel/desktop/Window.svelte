@@ -4,6 +4,7 @@
     import { loadPlugin } from './pluginLoader.js';
     import { findWindowSurface, loadWidget } from './widgetLoader.js';
     import { buildWidgetCtx } from './widgetContext.js';
+    import { assistantFor } from './assistant.js';
     import { openIntent, canOpenIntent } from './intentStore.js';
     import { pluginRegistry } from './pluginRegistry.js';
     import { license } from '../license/client.js';
@@ -223,6 +224,8 @@
                 p2p,
                 // License entitlement; manifest gating already ran above
                 license: { ...license, openMarket: (pid) => openWindow({ pluginSlug: 'dmarket', args: { product_id: pid } }) },
+                // Embedded assistant chat from whichever widget provides it; see desktop/assistant.js
+                assistant: assistantFor(win.id),
             });
         } catch (err) {
             // Mid-wait teardown is handled by `dibatalkan()`; anything here is a real load failure, and a missing bodyEl must surface

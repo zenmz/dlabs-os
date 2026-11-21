@@ -4,11 +4,13 @@ import AgentsWindow from './agents/AgentsWindow.svelte';
 
 export const surfaces = [
     { id: 'panel', kind: 'overlay', order: 1 },
+    { id: 'assistant', kind: 'embed', provides: 'assistant' },
     { id: 'ai-chat-agents', kind: 'window' },
 ];
 
-const COMPONENTS = { panel: AiChat, 'ai-chat-agents': AgentsWindow };
+const COMPONENTS = { panel: AiChat, assistant: AiChat, 'ai-chat-agents': AgentsWindow };
 
+// embeds are keyed by their host element: several windows can each hold one
 const instances = new Map();
 
 export function mountSurface(surfaceId, container, ctx) {
@@ -16,13 +18,15 @@ export function mountSurface(surfaceId, container, ctx) {
     if (!Component) {
         throw new Error(`Surface "${surfaceId}" is unknown to the ai-chat widget`);
     }
-    instances.set(surfaceId, mount(Component, { target: container, props: { ctx } }));
+    const props = surfaceId === 'assistant' ? { ctx, embedded: true, scope: ctx.args?.scope ?? null } : { ctx };
+    instances.set(surfaceId === 'assistant' ? container : surfaceId, mount(Component, { target: container, props }));
 }
 
-export function unmountSurface(surfaceId) {
-    const instance = instances.get(surfaceId);
+export function unmountSurface(surfaceId, container) {
+    const key = surfaceId === 'assistant' ? container : surfaceId;
+    const instance = instances.get(key);
     if (instance) {
         unmount(instance);
-        instances.delete(surfaceId);
+        instances.delete(key);
     }
 }

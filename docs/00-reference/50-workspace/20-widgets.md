@@ -16,7 +16,7 @@ widgets/{Name}/
 └── daemon/{daemonSlug}/              # OPTIONAL
 ```
 
-- `surfaces`: `{ id, kind, order?, title?, width?, height?, grid? }`; `kind` = `rail` (card) · `overlay` (free panel) · `window` (opened via `ctx.openWindow`). `backend` = PascalCase package folder; `apiBase` optional.
+- `surfaces`: `{ id, kind, order?, title?, width?, height?, grid? }`; `kind` = `rail` (card) · `overlay` (free panel) · `window` (opened via `ctx.openWindow`) · `embed` (mounted inside another package's element; `provides: "assistant"` backs the plugin `ctx.assistant`, so `mountSurface(id, container, ctx)` / `unmountSurface(id, container)` may run once per host element, with `ctx.args = {scope, title}`). `backend` = PascalCase package folder; `apiBase` optional.
 - `grid?: { colSpan, rowSpan, minColSpan?, minRowSpan? }` (rail/overlay, default `{1,1}`): default size. `min*` fall back to `colSpan`/`rowSpan`; a widget without `min*` is not resizable (metrics rail cards). Actual position/size is a runtime preference ([grid](#desktop-widget-grid-rail--overlay)).
 - One package may have many surfaces sharing one store (metrics: 3 rail cards + 1 window, one SSE connection).
 - The kernel never hard-imports a widget; discovery is by `manifest.json` scan (`widgetLoader.js`). Catalog = filesystem + `widgets/{Name}/README.md`.
@@ -33,7 +33,7 @@ export function unmountSurface(surfaceId) { /* unmount stored instance */ }
 
 | Field | Meaning |
 |---|---|
-| `args` | Frozen birth args of a `window` surface; `null` on rail/overlay. |
+| `args` | Frozen birth args of a `window` surface, `{scope, title}` of an `embed`; `null` on rail/overlay. |
 | `window` | Window chrome (`setStatus`, `inspector`, `onArgs`, `close`, `setArgs`, `setTitle`), `window` surfaces only ([chrome](00-desktop-kernel.md#window-chrome-footer--inspector-ctxwindow)). |
 | `openWindow(opts)` | Open a window (do not import `windowStore.js`). |
 | `openIntent(intent)` / `canOpenIntent(intent)` | Open an `open_intent {slug, args}`, kernel targets included (`core.tasks`), or ask (async) whether it would open; same as the plugin ctx. |

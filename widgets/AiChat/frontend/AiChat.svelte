@@ -4,7 +4,7 @@
     import { fly } from 'svelte/transition';
     import { cubicOut } from 'svelte/easing';
     import { get } from 'svelte/store';
-    import { appendMessage, chatState, createSession, deleteSession, clearSessions, selectSession, setEffort, setModel } from './chatStore.js';
+    import { activeSessionIdFor, appendMessage, chatState, createSession, deleteSession, clearSessions, scopeKey, selectSession, setEffort, setModel } from './chatStore.js';
     import ClaudeLogo from './ClaudeLogo.svelte';
     import ContextUsageChart from './ContextUsageChart.svelte';
     import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge, Muted, Alert, CodeBlock } from '@dlabsos/ui';
@@ -14,12 +14,16 @@
 
     // no direct kernel imports and no hardcoded API URL, for package portability: dialogs via ctx.ui, base URL via ctx.apiBase
     export let ctx;
+    // embedded: mounted by another app through ctx.assistant, always open, history limited to `scope` ({provider, ref, label})
+    export let embedded = false;
+    export let scope = null;
 
     const t = ctx.t;
     const confirm = ctx.ui.confirm;
     const API_BASE = ctx.apiBase;
 
-    const pending = watchPending(API_BASE, (n) => ctx.ui.toast({
+    // the embedded copy stays quiet: the overlay already announces new items
+    const pending = watchPending(API_BASE, (n) => !embedded && ctx.ui.toast({
         message: $t('aiChat.agentsNew', { count: n }),
         action: { label: $t('aiChat.agentsOpen'), onClick: () => openAgents('approvals') },
     }));
@@ -50,7 +54,9 @@
 
     onMount(loadPeerReview);
 
-    $: if ($chatState.activeSessionId && $chatState.activeSessionId !== checkedSession) loadSessionState($chatState.activeSessionId);
+    $: myScope = embedded ? scope : null;
+    $: activeId = activeSessionIdFor($chatState, myScope);
+    $: if (activeId && activeId !== checkedSession) loadSessionState(activeId);
 
     async function loadSessionState(sessionId) {
         checkedSession = sessionId;
@@ -127,7 +133,7 @@
     let bodyEl;
     // true once the user scrolls up, so auto-scroll-to-bottom does not drag them away from old messages
     let hasUserScrolled = false;
-    let focused = false;
+    let focused = embedded;
     let view = 'chat'; // 'chat' | 'history'
     let draft = '';
 
@@ -328,8 +334,8 @@
             .catch(() => {});
     });
 
-    $: sessions = $chatState.sessions;
-    $: activeSession = sessions.find((s) => s.id === $chatState.activeSessionId) ?? null;
+    $: sessions = embedded ? $chatState.sessions.filter((s) => scopeKey(s.scope) === scopeKey(scope)) : $chatState.sessions;
+    $: activeSession = $chatState.sessions.find((s) => s.id === activeId) ?? null;
     // a stored pick the platform no longer offers falls back to its default
     $: effectiveModel = models.some((m) => m.id === $chatState.model) ? $chatState.model : defaultModel || null;
     $: selectedModelInfo = models.find((m) => m.id === effectiveModel) ?? null;
@@ -362,7 +368,7 @@
     }
 
     function ensureSession() {
-        if (!activeSession) createSession();
+        if (!activeSession) createSession(myScope);
     }
 
     async function handleFocusIn() {
@@ -378,6 +384,7 @@
     }
 
     function handleFocusOut() {
+        if (embedded) return;
         // focus may not have settled at focusout in some browsers; check activeElement a frame later
         requestAnimationFrame(() => {
             if (rootEl && !rootEl.contains(document.activeElement)) {
@@ -426,7 +433,10 @@
         const text = draft.trim();
         if (!text || sending) return;
         ensureSession();
-        const sessionId = $chatState.activeSessionId;
+        const current = get(chatState);
+        const sessionId = activeSessionIdFor(current, myScope);
+        // a scoped chat keeps its scope wherever it is continued, also from the overlay's history
+        const sessionScope = current.sessions.find((s) => s.id === sessionId)?.scope ?? null;
         appendMessage(sessionId, { role: 'user', text, time: Date.now() });
         draft = '';
         sending = true;
@@ -439,7 +449,12 @@
             const res = await fetch(`${API_BASE}/${sessionId}/message`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text, model: effectiveModel, effort: $chatState.effort }),
+                body: JSON.stringify({
+                    text,
+                    model: effectiveModel,
+                    effort: $chatState.effort,
+                    scope: sessionScope ? { provider: sessionScope.provider, ref: sessionScope.ref } : null,
+                }),
             });
             const data = await res.json().catch(() => null);
             if (!res.ok) {
@@ -497,7 +512,7 @@
     const handleKeydown = composerKeydown({ send, before: commandMenuKeydown });
 
     async function startNewSession() {
-        createSession();
+        createSession(myScope);
         view = 'chat';
         focused = true;
         draft = '';
@@ -539,7 +554,7 @@
     }
 
     async function pickSession(id) {
-        selectSession(id);
+        selectSession(id, myScope);
         view = 'chat';
         await tick();
         scrollToBottom();
@@ -557,7 +572,7 @@
             confirmLabel: $t('aiChat.clearAll'),
         });
         if (!ok) return;
-        clearSessions();
+        clearSessions(myScope);
     }
 
     function toggleModelMenu() {
@@ -605,7 +620,7 @@
     }
 </script>
 
-<div class="ai-chat" bind:this={rootEl} on:focusin={handleFocusIn} on:focusout={handleFocusOut}>
+<div class="ai-chat" class:is-embedded={embedded} bind:this={rootEl} on:focusin={handleFocusIn} on:focusout={handleFocusOut}>
     <div class="ai-panel" class:is-ambient={!focused}>
         {#if hasBody}
             {#if view === 'chat'}
@@ -654,12 +669,12 @@
                             <button
                                 type="button"
                                 class="ai-history-row"
-                                class:is-active={s.id === $chatState.activeSessionId}
+                                class:is-active={s.id === activeId}
                                 on:click={() => pickSession(s.id)}
                             >
-                                <span class="ai-history-dot" class:active={s.id === $chatState.activeSessionId}></span>
+                                <span class="ai-history-dot" class:active={s.id === activeId}></span>
                                 <span class="ai-history-text">
-                                    <span class="ai-history-title">{s.title || $t('aiChat.newChat')}</span>
+                                    <span class="ai-history-title">{s.title || $t('aiChat.newChat')}{#if !embedded && s.scope?.label}<span class="ai-model-tag">{s.scope.label}</span>{/if}</span>
                                     <span class="ai-history-preview">{s.messages[s.messages.length - 1]?.text ?? $t('aiChat.noMessages')}</span>
                                 </span>
                                 <span class="ai-history-time">{relativeTime(s.updatedAt)}</span>
@@ -717,7 +732,7 @@
                     <Button size="sm" variant="ghost" on:click={() => decidePeerReview(item.id, 'discard')}>{$t('aiChat.peerReviewDiscard')}</Button>
                 </Alert>
             {/each}
-            {#if hasBody && peerDataSessions.has($chatState.activeSessionId)}
+            {#if hasBody && peerDataSessions.has(activeId)}
                 <Muted as="p">{$t('aiChat.peerDataNote')}</Muted>
             {/if}
             {#if hasBody}
@@ -725,7 +740,9 @@
                     <div class="ai-footer-left">
                         <button type="button" class="ai-footer-btn" class:is-active={view === 'history'} on:click={openHistory}><Icon name="history" size={14} strokeWidth={1.9} /> {$t('aiChat.history')}</button>
                         <Button variant="ghost" size="sm" icon="plus" on:click={startNewSession}>{$t('aiChat.newChat')}</Button>
-                        <Button variant="ghost" size="sm" icon="settings" on:click={openSettings}>{$t('aiChat.settings')}</Button>
+                        {#if !embedded}
+                            <Button variant="ghost" size="sm" icon="settings" on:click={openSettings}>{$t('aiChat.settings')}</Button>
+                        {/if}
                         {#if $pending.enabled}
                             <Button variant="ghost" size="sm" icon="bot" on:click={() => openAgents()}>
                                 {$t('aiChat.agents')}
@@ -995,6 +1012,30 @@
         backdrop-filter: blur(4px) saturate(180%);
         box-shadow: 0 1px 2px rgb(15 23 42 / 0.08), 0 24px 48px -14px rgb(15 23 42 / 0.4);
         transition: background 0.28s ease, box-shadow 0.28s ease, border-color 0.28s ease, backdrop-filter 0.28s ease;
+    }
+
+    /* embedded: the host window paints the surface; the chat fills it with the input pinned to the bottom */
+    .ai-chat.is-embedded {
+        align-items: stretch;
+    }
+
+    .ai-chat.is-embedded .ai-panel {
+        height: 100%;
+        max-height: none;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        backdrop-filter: none;
+    }
+
+    .ai-chat.is-embedded .ai-footer {
+        margin-top: auto;
+    }
+
+    .ai-chat.is-embedded .ai-footer-actions,
+    .ai-chat.is-embedded .ai-footer-left {
+        flex-wrap: wrap;
     }
 
     /* unfocused: the panel card turns fully transparent; with an empty session only the input pill shows */

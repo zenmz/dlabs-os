@@ -18,6 +18,7 @@ Every `main.js` **must** export `mount(container, ctx)` and `unmount(container)`
 | `p2p` | Shared SDK ([`70-p2p/`](70-p2p/README.md)). |
 | `license` | `{ status, require, refresh, onChange, openMarket }` ([`60-licensing/`](../60-licensing/README.md)); manifest `license.required` is gated BEFORE `mount()`. |
 | `t` / `i18n` | `scopedT(slug)`; `{ locale, availableLocales, setLocale }` ([`90-i18n.md`](90-i18n.md)). |
+| `assistant` | `{ available(), mount(el, {scope, title}) → {ready, destroy} }`: the assistant chat of the widget whose `embed` surface `provides: "assistant"`, mounted in `el` (e.g. the inspector body) and confined to `scope {provider, ref, label?}`. Each turn carries the scope; the backend asks `App\Support\AssistantScopeRegistry` (a package registers `provider => fn(array $ref): ?string` in `boot()`) for the context block and answers 422 when it is unknown. `available()` is false without such a widget; `ready` rejects then. |
 
 ### `compat.min_kernel` per feature
 
@@ -30,6 +31,7 @@ Every `main.js` **must** export `mount(container, ctx)` and `unmount(container)`
 | 1.4.0 | `ctx.window.onArgs(cb)` ([semantics](00-desktop-kernel.md#args-for-an-open-window-ctxwindowonargs)) | yes: `ctx.window.onArgs?.(…)` |
 | 1.5.0 | `unmount(container)`, `ctx.window.close()`, `setArgs(args)`, chat card registry ([windows](00-desktop-kernel.md#one-shot-windows-ctxwindowclose-and-unmountcontainer), [cards](00-desktop-kernel.md#chat-card-registry-frontendcardsjs)) | `close?.()` yes; `frontend/cards.js` or registry rendering needs `"1.5.0"` |
 | 1.6.0 | `ctx.window.setTitle(title)` ([title](00-desktop-kernel.md#window-title-ctxwindowsettitle)); `<Kanban>` slot `footer` (`let:column`) | yes: `setTitle?.(…)` |
+| 1.7.0 | `ctx.assistant` (embedded assistant chat with a scope) | yes: `ctx.assistant?.available?.()` |
 
 ## Package layout
 

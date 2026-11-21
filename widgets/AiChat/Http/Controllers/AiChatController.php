@@ -3,6 +3,7 @@
 namespace App\Widgets\AiChat\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Support\AssistantScopeRegistry;
 use App\Widgets\AiChat\Services\AgentTurnTaint;
 use App\Widgets\AiChat\Services\AiChatService;
 use App\Widgets\AiChat\Services\PeerReview;
@@ -91,7 +92,18 @@ class AiChatController extends Controller
             'text' => ['required', 'string', 'max:8000'],
             'model' => ['nullable', 'string', 'max:100'],
             'effort' => ['nullable', 'string', Rule::in(AiChatService::EFFORT_LEVELS)],
+            'scope' => ['nullable', 'array'],
+            'scope.provider' => ['required_with:scope', 'string', 'max:64'],
+            'scope.ref' => ['required_with:scope', 'array'],
         ]);
+
+        $scopeContext = null;
+        if (isset($validated['scope'])) {
+            $scopeContext = app(AssistantScopeRegistry::class)->context($validated['scope']['provider'], $validated['scope']['ref']);
+            if ($scopeContext === null) {
+                return response()->json(['message' => 'The app this chat belongs to is not available, or the item it was opened for no longer exists.'], 422);
+            }
+        }
 
         // Per-session anti-flood guard; defaults from config/ai-chat.php, overridable in settings.
         $guard = $aiChat->guardConfig();
@@ -120,7 +132,7 @@ class AiChatController extends Controller
 
         // Manual catch: this route is outside `web` and fetch() may omit Accept: application/json.
         try {
-            $result = $aiChat->sendMessage($session, $validated['text'], $aiChat->acceptedModel($validated['model'] ?? null), $validated['effort'] ?? null);
+            $result = $aiChat->sendMessage($session, $validated['text'], $aiChat->acceptedModel($validated['model'] ?? null), $validated['effort'] ?? null, $scopeContext);
 
             return response()->json($result);
         } catch (ValidationException $exception) {

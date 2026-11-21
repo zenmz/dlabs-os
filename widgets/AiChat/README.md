@@ -10,6 +10,10 @@ Floating AI chat panel; talks to Claude through the persistent `aichatd` daemon.
 
 One `panel` surface, `kind: overlay` (`position:fixed`, floating bottom-center of the desktop). `apiBase: /api/ai-chat`. Full declaration in `manifest.json`.
 
+## Embedded chat (`ctx.assistant`)
+
+Surface `assistant` (`kind: embed`, `provides: assistant`) mounts the same `AiChat.svelte` with `embedded` and `scope` props; another package opens it with `ctx.assistant.mount(el, {scope: {provider, ref, label}})`. Embedded: always open, no Settings button, no agent toasts (the overlay already shows them), history limited to that scope. Sessions carry `scope` in `chatStore.js` (`activeByScope` holds the open chat per scope, `activeSessionId` stays the overlay's); a scoped chat picked from the overlay history keeps sending its scope. The backend turns `scope` into a context block via core `AssistantScopeRegistry`, put in front of the owner's text for that turn only (`AiChatService::withScope`; the daemon fixes `append_prompt` at connect), while `ai_chat_messages` logs the owner's text alone. Unknown provider or ref: 422 before `aichatd`. Scope adds no tools: the taint rules and the tool set are the same as any chat.
+
 ## Backend
 
 `widgets/AiChat/` (scanned by `WidgetManager`, auto-registered via `AiChatServiceProvider`):

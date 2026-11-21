@@ -18,7 +18,7 @@ return [
     |
     */
 
-    // Kernel versions: 1.3.0 added the `browser.origin` alias, 1.4.0 `ctx.window.onArgs`, 1.5.0 the card registry/`ctx.window.close`/`unmount(container)`, 1.6.0 `ctx.window.setTitle`.
-    'kernel_version' => env('KERNEL_VERSION', '1.6.0'),
+    // Kernel versions: 1.3.0 added the `browser.origin` alias, 1.4.0 `ctx.window.onArgs`, 1.5.0 the card registry/`ctx.window.close`/`unmount(container)`, 1.6.0 `ctx.window.setTitle`, 1.7.0 `ctx.assistant`.
+    'kernel_version' => env('KERNEL_VERSION', '1.7.0'),
 
 ];

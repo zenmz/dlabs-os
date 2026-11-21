@@ -21,6 +21,11 @@
             }
         },
         {
+            "id": "assistant",
+            "kind": "embed",
+            "provides": "assistant"
+        },
+        {
             "id": "ai-chat-agents",
             "kind": "window",
             "title": "Agents",

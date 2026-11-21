@@ -35,7 +35,7 @@ for (const [path, mod] of Object.entries(manifestModules)) {
 
 /**
  * All surfaces of all widget packages, flattened and tagged with `slug`.
- * Surface: { id, kind: 'rail'|'overlay'|'window', order?, title?, width?, height?, slug, widgetName, license? }.
+ * Surface: { id, kind: 'rail'|'overlay'|'window'|'embed', provides?, order?, title?, width?, height?, slug, widgetName, license? }.
  * @returns {Array<object>}
  */
 export function listWidgetSurfaces() {

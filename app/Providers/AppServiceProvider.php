@@ -46,6 +46,7 @@ use App\Support\Daemon\ServiceManager;
 use App\Support\Daemon\SystemdServiceManager;
 use App\Support\Daemon\WindowsServiceManager;
 use App\Support\ManifestInstalledSurfaces;
+use App\Support\AssistantScopeRegistry;
 use App\Support\McpToolRegistry;
 use App\Support\NullProjectDomainResolver;
 use App\Support\PinnedBlobRegistry;
@@ -61,6 +62,7 @@ class AppServiceProvider extends ServiceProvider
     {
         // Bound first so plugin/widget providers can register their MCP tools in boot().
         $this->app->singleton(McpToolRegistry::class);
+        $this->app->singleton(AssistantScopeRegistry::class);
         $this->app->singleton(PinnedBlobRegistry::class);
         $this->app->singleton(CodeRootRegistry::class);
         $this->app->singleton(WorkspaceActivityLogger::class);

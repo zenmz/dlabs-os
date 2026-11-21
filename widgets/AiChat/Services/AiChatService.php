@@ -214,7 +214,7 @@ class AiChatService
     }
 
     /** @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}, peer_data: bool} */
-    public function sendMessage(string $sessionId, string $text, ?string $model = null, ?string $effort = null): array
+    public function sendMessage(string $sessionId, string $text, ?string $model = null, ?string $effort = null, ?string $scopeContext = null): array
     {
         $config = $this->config->get();
         $model = $model ?: ($config['providers']['claude']['default_model'] ?? '');
@@ -225,12 +225,12 @@ class AiChatService
         $review = app(PeerReview::class);
         $before = $peerData ? null : $review->snapshot();
         try {
-            $out = $this->runTurn($config, $sessionId, $text, 'messages', [
+            $out = $this->runTurn($config, $sessionId, self::withScope($text, $scopeContext), 'messages', [
                 'model' => $model !== '' ? $model : null,
                 'effort' => in_array($effort, self::EFFORT_LEVELS, true) ? $effort : null,
                 'append_prompt' => $this->buildAppendPrompt($config),
                 'mcp_servers' => $this->buildMcpServers($config, $sessionId),
-            ] + ($peerData || $stateUrl === null ? ['tools' => self::PEER_DATA_TOOLS] : ['peer_state_url' => $stateUrl]), contact: false);
+            ] + ($peerData || $stateUrl === null ? ['tools' => self::PEER_DATA_TOOLS] : ['peer_state_url' => $stateUrl]), contact: false, logText: $text);
         } finally {
             if ($before !== null && AgentTurnTaint::sessionHasPeerData($sessionId)) {
                 $review->guard($before);
@@ -238,6 +238,16 @@ class AiChatService
         }
 
         return $out + ['peer_data' => AgentTurnTaint::sessionHasPeerData($sessionId)];
+    }
+
+    /** Per turn, not in append_prompt: the daemon fixes the system prompt when it connects, and the open item changes between turns. */
+    public static function withScope(string $text, ?string $scopeContext): string
+    {
+        if ($scopeContext === null) {
+            return $text;
+        }
+
+        return "Context of this chat, from the app window the owner has it open in:\n{$scopeContext}\n\nOwner message:\n{$text}";
     }
 
     /**
@@ -413,7 +423,7 @@ class AiChatService
      * @param  array<string, mixed>  $fields
      * @return array{reply: string, usage: array{input_tokens: int, output_tokens: int}}
      */
-    private function runTurn(array $config, string $sessionId, string $text, string $route, array $fields, bool $contact, bool $mesh = false): array
+    private function runTurn(array $config, string $sessionId, string $text, string $route, array $fields, bool $contact, bool $mesh = false, ?string $logText = null): array
     {
         if ($mesh && ! ($config['enabled'] ?? false)) {
             throw new RuntimeException('AI is not enabled on this node.');
@@ -484,7 +494,7 @@ class AiChatService
         ];
         $this->recordUsage($session, $costUsd, $contact ? self::contactDailyCostCacheKey() : self::dailyCostCacheKey());
         if (! $contact) {
-            $this->logTurn($session->id, $text, $reply);
+            $this->logTurn($session->id, $logText ?? $text, $reply);
         }
 
         return ['reply' => $reply, 'usage' => $usage, 'cost_usd' => $costUsd];
