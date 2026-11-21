@@ -28,7 +28,7 @@ class ProjectLinkRegistry
     {
         foreach ($this->entries($provider) as $entry) {
             if ($entry['uid'] === $uid) {
-                return $entry['repo'];
+                return $entry['real'];
             }
         }
 
@@ -42,7 +42,12 @@ class ProjectLinkRegistry
      */
     public function linkedTo(string $provider, string $uid): array
     {
-        $repo = $this->repoOf($provider, $uid);
+        $repo = null;
+        foreach ($this->entries($provider) as $entry) {
+            if ($entry['uid'] === $uid) {
+                $repo = $entry['repo'];
+            }
+        }
         if ($repo === null) {
             return [];
         }
@@ -52,7 +57,8 @@ class ProjectLinkRegistry
                 continue;
             }
             foreach ($this->entries($other) as $entry) {
-                if ($entry['repo'] === $repo) {
+                // a link without args cannot be called, so it is not offered
+                if ($entry['repo'] === $repo && $entry['args'] !== []) {
                     $out[] = ['provider' => $other, 'uid' => $entry['uid'], 'title' => $entry['title'], 'args' => $entry['args'], 'capabilities' => self::capabilitiesOf($other)];
                 }
             }
@@ -83,7 +89,7 @@ class ProjectLinkRegistry
         return implode("\n", $lines);
     }
 
-    /** @return list<array{uid: string, title: string, repo: ?string, args: array}> */
+    /** @return list<array{uid: string, title: string, repo: ?string, real: ?string, args: array}> */
     private function entries(string $provider): array
     {
         $list = $this->providers[$provider] ?? null;
@@ -101,6 +107,7 @@ class ProjectLinkRegistry
                     'uid' => $entry['uid'],
                     'title' => (string) ($entry['title'] ?? ''),
                     'repo' => $repo === false ? null : self::pathKey($repo),
+                    'real' => $repo === false ? null : $repo,
                     'args' => is_array($entry['args'] ?? null) ? $entry['args'] : [],
                 ];
             }

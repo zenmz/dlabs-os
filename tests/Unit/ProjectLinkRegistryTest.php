@@ -57,3 +57,21 @@ it('encodes a peer-written title so a quote cannot fake an args field, and says 
     config(['agent_mesh.enabled' => false]);
     expect($this->links->describe('tracker', 't1'))->toBeNull();
 });
+
+it('returns the real path spelling for a repo while matching case-insensitively where the file system does', function () {
+    $upper = $this->repo.'/Repo';
+    mkdir($upper);
+    $this->links->register('tracker', fn () => [['uid' => 't1', 'title' => 'x', 'repo' => $upper, 'args' => ['a' => 1]]]);
+    $this->links->register('spec', fn () => [['uid' => 's1', 'title' => 'y', 'repo' => PHP_OS_FAMILY === 'Darwin' ? strtolower($upper) : $upper, 'args' => ['b' => 1]]]);
+
+    expect($this->links->repoOf('tracker', 't1'))->toBe(realpath($upper))
+        ->and(array_column($this->links->linkedTo('tracker', 't1'), 'uid'))->toBe(['s1']);
+    rmdir($upper);
+});
+
+it('does not offer a linked project that has no call args', function () {
+    $this->links->register('tracker', fn () => [['uid' => 't1', 'title' => 'x', 'repo' => $this->repo, 'args' => ['a' => 1]]]);
+    $this->links->register('spec', fn () => [['uid' => 's1', 'title' => 'y', 'repo' => $this->repo, 'args' => []]]);
+
+    expect($this->links->linkedTo('tracker', 't1'))->toBe([]);
+});
