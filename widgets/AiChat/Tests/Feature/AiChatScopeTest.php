@@ -136,4 +136,12 @@ class AiChatScopeTest extends TestCase
         $request->headers->set(AgentTurnTaint::HEADER, 'p2p-agent:x');
         $this->assertNull(app(AssistantScopeRegistry::class)->current());
     }
+
+    public function test_a_chat_with_history_from_a_failed_turn_cannot_take_a_scope(): void
+    {
+        AiChatSession::query()->create(['id' => 's7', 'claude_session_id' => (string) Str::uuid(), 'started' => false, 'message_count' => 2]);
+
+        $this->postJson('/api/ai-chat/s7/message', ['text' => 'x', 'scope' => ['provider' => 'demo', 'ref' => ['id' => 'p1']]])->assertStatus(422);
+        Http::assertNothingSent();
+    }
 }

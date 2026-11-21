@@ -260,7 +260,7 @@ class AiChatService
             return null;
         }
 
-        return $session !== null && $session->started ? false : $requested;
+        return $session !== null && ($session->started || $session->message_count > 0) ? false : $requested;
     }
 
     /** Pins the scope on the session; a block holding member-written text marks the chat like any peer content. */
