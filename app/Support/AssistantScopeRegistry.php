@@ -4,13 +4,13 @@ namespace App\Support;
 
 use Throwable;
 
-/** Context blocks for scoped assistant chats; a package registers `provider => fn(array $ref): ?string` in boot(), the assistant only reads. A singleton. */
+/** Context blocks for scoped assistant chats; a package registers `provider => fn(array $ref, array $focus): ?string` in boot(), the assistant only reads. A singleton. */
 class AssistantScopeRegistry
 {
-    /** @var array<string, callable(array): ?string> */
+    /** @var array<string, callable(array, array): ?string> */
     private array $providers = [];
 
-    /** @param  callable(array): ?string  $context  null when the ref is unknown to the package */
+    /** @param  callable(array, array): ?string  $context  `$focus` is what the owner has selected inside the scope; null when the ref is unknown */
     public function register(string $provider, callable $context): void
     {
         $this->providers[$provider] = $context;
@@ -22,14 +22,14 @@ class AssistantScopeRegistry
     }
 
     /** The block for this scope, or null when the provider or the ref is unknown, or the provider failed. */
-    public function context(string $provider, array $ref): ?string
+    public function context(string $provider, array $ref, array $focus = []): ?string
     {
         $resolve = $this->providers[$provider] ?? null;
         if ($resolve === null) {
             return null;
         }
         try {
-            $block = $resolve($ref);
+            $block = $resolve($ref, $focus);
         } catch (Throwable $e) {
             report($e);
 

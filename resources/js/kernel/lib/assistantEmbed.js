@@ -16,8 +16,8 @@ export function createAssistant({ surfaces, load, buildCtx, allowed = async () =
     return {
         available: () => findAssistantSurface(surfaces()) !== null,
 
-        /** Mounts into `el`; returns at once with `ready` (rejects when unavailable) and an idempotent `destroy()`. */
-        mount(el, { scope = null, title = null } = {}) {
+        /** Mounts into `el`; returns at once with `ready` (rejects when unavailable) and an idempotent `destroy()`. `onTurnEnd` runs after every reply. */
+        mount(el, { scope = null, focus = null, title = null, onTurnEnd = null } = {}) {
             const surface = findAssistantSurface(surfaces());
             let bundle = null;
             let destroyed = false;
@@ -28,7 +28,7 @@ export function createAssistant({ surfaces, load, buildCtx, allowed = async () =
                 const loaded = await load(surface);
                 if (destroyed) return;
                 bundle = loaded;
-                bundle.mountSurface(surface.id, el, buildCtx(surface, { scope, title }));
+                bundle.mountSurface(surface.id, el, buildCtx(surface, { scope, focus, title, onTurnEnd }));
             })();
             // a caller that never awaits `ready` must not leave an unhandled rejection behind
             ready.catch(() => {});

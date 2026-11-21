@@ -14,6 +14,14 @@ it('returns the block of a registered provider', function () {
         ->and($registry->context('demo', ['id' => 2]))->toBeNull();
 });
 
+it('hands the focus to the provider', function () {
+    $registry = new AssistantScopeRegistry;
+    $registry->register('demo', fn (array $ref, array $focus) => 'task '.($focus['task'] ?? '-'));
+
+    expect($registry->context('demo', ['id' => 1], ['task' => 7]))->toBe('task 7')
+        ->and($registry->context('demo', ['id' => 1]))->toBe('task -');
+});
+
 it('answers null for an unknown provider', function () {
     $registry = new AssistantScopeRegistry;
 

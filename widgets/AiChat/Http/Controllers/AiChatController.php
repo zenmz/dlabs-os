@@ -95,11 +95,12 @@ class AiChatController extends Controller
             'scope' => ['nullable', 'array'],
             'scope.provider' => ['required_with:scope', 'string', 'max:64'],
             'scope.ref' => ['required_with:scope', 'array'],
+            'scope.focus' => ['nullable', 'array'],
         ]);
 
         $scopeContext = null;
         if (isset($validated['scope'])) {
-            $scopeContext = app(AssistantScopeRegistry::class)->context($validated['scope']['provider'], $validated['scope']['ref']);
+            $scopeContext = app(AssistantScopeRegistry::class)->context($validated['scope']['provider'], $validated['scope']['ref'], $validated['scope']['focus'] ?? []);
             if ($scopeContext === null) {
                 return response()->json(['message' => 'The app this chat belongs to is not available, or the item it was opened for no longer exists.'], 422);
             }

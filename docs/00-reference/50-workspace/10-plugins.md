@@ -18,7 +18,7 @@ Every `main.js` **must** export `mount(container, ctx)` and `unmount(container)`
 | `p2p` | Shared SDK ([`70-p2p/`](70-p2p/README.md)). |
 | `license` | `{ status, require, refresh, onChange, openMarket }` ([`60-licensing/`](../60-licensing/README.md)); manifest `license.required` is gated BEFORE `mount()`. |
 | `t` / `i18n` | `scopedT(slug)`; `{ locale, availableLocales, setLocale }` ([`90-i18n.md`](90-i18n.md)). |
-| `assistant` | `{ available(), mount(el, {scope, title}) → {ready, destroy} }`: the assistant chat of the widget whose `embed` surface `provides: "assistant"`, mounted in `el` (e.g. the inspector body) and confined to `scope {provider, ref, label?}`. Each turn carries the scope; the backend asks `App\Support\AssistantScopeRegistry` (a package registers `provider => fn(array $ref): ?string` in `boot()`) for the context block and answers 422 when it is unknown. `available()` is false without such a widget; `ready` rejects then. |
+| `assistant` | `{ available(), mount(el, {scope, focus, title, onTurnEnd}) → {ready, destroy} }`: the assistant chat of the widget whose `embed` surface `provides: "assistant"`, mounted in `el` (e.g. the inspector body) and confined to `scope {provider, ref, label?}`; `focus` (e.g. the selected item) rides along each turn without splitting the chat history, `onTurnEnd` runs after each reply so the host can reload. The backend asks `App\Support\AssistantScopeRegistry` (a package registers `provider => fn(array $ref, array $focus): ?string` in `boot()`) for the context block and answers 422 when it is unknown. `available()` is false without such a widget; `ready` rejects then. |
 
 ### `compat.min_kernel` per feature
 

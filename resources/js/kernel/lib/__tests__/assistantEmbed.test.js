@@ -35,7 +35,7 @@ test('mount passes the scope through the widget ctx and destroy unmounts that el
     assert.equal(assistant.available(), true);
     const handle = assistant.mount(el, { scope: { provider: 'p', ref: { uid: 'u' } } });
     await handle.ready;
-    assert.deepEqual(bundle.calls[0], ['mount', 'assistant', el, { args: { scope: { provider: 'p', ref: { uid: 'u' } }, title: null }, slug: 'chat' }]);
+    assert.deepEqual(bundle.calls[0], ['mount', 'assistant', el, { args: { scope: { provider: 'p', ref: { uid: 'u' } }, focus: null, title: null, onTurnEnd: null }, slug: 'chat' }]);
 
     handle.destroy();
     handle.destroy();

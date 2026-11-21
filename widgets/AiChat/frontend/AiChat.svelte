@@ -17,6 +17,9 @@
     // embedded: mounted by another app through ctx.assistant, always open, history limited to `scope` ({provider, ref, label})
     export let embedded = false;
     export let scope = null;
+    // what the host app has selected inside the scope (e.g. a task); sent each turn, not part of the session key
+    export let focus = null;
+    export let onTurnEnd = null;
 
     const t = ctx.t;
     const confirm = ctx.ui.confirm;
@@ -453,7 +456,9 @@
                     text,
                     model: effectiveModel,
                     effort: $chatState.effort,
-                    scope: sessionScope ? { provider: sessionScope.provider, ref: sessionScope.ref } : null,
+                    scope: sessionScope
+                        ? { provider: sessionScope.provider, ref: sessionScope.ref, focus: embedded && scopeKey(sessionScope) === scopeKey(scope) ? focus : null }
+                        : null,
                 }),
             });
             const data = await res.json().catch(() => null);
@@ -481,6 +486,7 @@
             sending = false;
             await tick();
             scrollToBottom();
+            if (embedded) onTurnEnd?.();
         }
     }
 

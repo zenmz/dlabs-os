@@ -18,7 +18,9 @@ export function mountSurface(surfaceId, container, ctx) {
     if (!Component) {
         throw new Error(`Surface "${surfaceId}" is unknown to the ai-chat widget`);
     }
-    const props = surfaceId === 'assistant' ? { ctx, embedded: true, scope: ctx.args?.scope ?? null } : { ctx };
+    const props = surfaceId === 'assistant'
+        ? { ctx, embedded: true, scope: ctx.args?.scope ?? null, focus: ctx.args?.focus ?? null, onTurnEnd: ctx.args?.onTurnEnd ?? null }
+        : { ctx };
     instances.set(surfaceId === 'assistant' ? container : surfaceId, mount(Component, { target: container, props }));
 }
 
