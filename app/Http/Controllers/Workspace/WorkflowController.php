@@ -129,7 +129,12 @@ class WorkflowController extends Controller
                 $targetRole = (string) ($nextStep['role'] ?? 'general');
 
                 $peer = null;
-                $peers = $this->agentService->listPeerAgents();
+                try {
+                    $peers = $this->agentService->listPeerAgents();
+                } catch (Throwable) {
+                    // the step is already advanced; with p2pd down it simply stays local
+                    $peers = [];
+                }
                 foreach ($peers as $p) {
                     if (($p['role'] ?? '') === $targetRole && ($p['online'] ?? false)) {
                         $peer = $p;

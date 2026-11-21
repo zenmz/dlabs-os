@@ -83,7 +83,12 @@ class WorkflowAdvanceTool extends Tool
 
                 // Find an online peer agent with that role
                 $peer = null;
-                $peers = $agentService->listPeerAgents();
+                try {
+                    $peers = $agentService->listPeerAgents();
+                } catch (Throwable) {
+                    // the step is already advanced; with p2pd down it simply stays local
+                    $peers = [];
+                }
                 foreach ($peers as $p) {
                     if (($p['role'] ?? '') === $targetRole && ($p['online'] ?? false)) {
                         $peer = $p;
