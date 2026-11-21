@@ -23,6 +23,8 @@ class AiChatSession extends Model
     {
         return [
             'peer_data_at' => 'datetime',
+            // {provider, ref} fixed at the first scoped send; app tools read it to stay inside that scope
+            'scope' => 'array',
             'started' => 'boolean',
             'message_count' => 'integer',
             'total_cost_usd' => 'decimal:4',

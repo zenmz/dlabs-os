@@ -49,6 +49,7 @@ def test_route_caches_until_invalidate():
     main.config.CLAUDE_CLI_PATH = "claude"
     main.claude_client.probe_models = fake_probe
     main._models = None
+    main._models_empty_until = 0.0
     try:
         http = TestClient(main.app)
         first = http.get("/v1/models").json()["models"]
@@ -64,7 +65,7 @@ def test_route_caches_until_invalidate():
         main._models = None
 
 
-def test_empty_answer_is_not_cached():
+def test_empty_answer_is_held_until_invalidate():
     from fastapi.testclient import TestClient
 
     import main
@@ -79,9 +80,14 @@ def test_empty_answer_is_not_cached():
     main.config.CLAUDE_CLI_PATH = "claude"
     main.claude_client.probe_models = fake_probe
     main._models = None
+    main._models_empty_until = 0.0
     try:
         http = TestClient(main.app)
         assert http.get("/v1/models").json() == {"models": []}
+        http.get("/v1/models")
+        # an empty answer is held for a minute; invalidate clears it
+        assert len(calls) == 1
+        http.post("/v1/invalidate")
         http.get("/v1/models")
         assert len(calls) == 2
     finally:
@@ -101,10 +107,13 @@ def test_probe_failure_is_502():
     main.config.CLAUDE_CLI_PATH = "claude"
     main.claude_client.probe_models = boom
     main._models = None
+    main._models_empty_until = 0.0
     try:
         assert TestClient(main.app).get("/v1/models").status_code == 502
+        assert TestClient(main.app).get("/v1/models").json() == {"models": []}
     finally:
         main.config.CLAUDE_CLI_PATH, main.claude_client.probe_models = saved
+        main._models_empty_until = 0.0
 
 
 if __name__ == "__main__":

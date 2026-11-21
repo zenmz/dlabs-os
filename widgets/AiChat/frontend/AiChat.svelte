@@ -55,7 +55,10 @@
         }
     }
 
-    onMount(loadPeerReview);
+    // held memory changes are reviewed in the overlay; an embed only shows its own chat
+    onMount(() => {
+        if (!embedded) loadPeerReview();
+    });
 
     $: myScope = embedded ? scope : null;
     $: activeId = activeSessionIdFor($chatState, myScope);
@@ -340,9 +343,12 @@
     $: sessions = embedded ? $chatState.sessions.filter((s) => scopeKey(s.scope) === scopeKey(scope)) : $chatState.sessions;
     $: activeSession = $chatState.sessions.find((s) => s.id === activeId) ?? null;
     // a stored pick the platform no longer offers falls back to its default
-    $: effectiveModel = models.some((m) => m.id === $chatState.model) ? $chatState.model : defaultModel || null;
+    // before /models answers (or when it is empty) the stored pick is sent as is and the server decides
+    $: effectiveModel = models.length === 0 ? $chatState.model : models.some((m) => m.id === $chatState.model) ? $chatState.model : defaultModel || null;
     $: selectedModelInfo = models.find((m) => m.id === effectiveModel) ?? null;
     $: modelEfforts = selectedModelInfo?.efforts?.length ? selectedModelInfo.efforts : efforts;
+    // an effort picked under another model is not sent to one that lacks it
+    $: effectiveEffort = modelEfforts.includes($chatState.effort) ? $chatState.effort : modelEfforts.includes(DEFAULT_EFFORT) ? DEFAULT_EFFORT : (modelEfforts[0] ?? null);
     $: effortLabels = {
         low: $t('aiChat.effort.low'),
         medium: $t('aiChat.effort.medium'),
@@ -350,7 +356,7 @@
         xhigh: $t('aiChat.effort.xhigh'),
         max: $t('aiChat.effort.max'),
     };
-    $: selectedEffortLabel = effortLabels[$chatState.effort] ?? $chatState.effort;
+    $: selectedEffortLabel = effortLabels[effectiveEffort] ?? effectiveEffort;
     // the menu stays open while the draft is exactly "/" + a command name; a space means the command is chosen
     $: commandMatch = /^\/([a-zA-Z0-9_-]*)$/.exec(draft);
     $: commandQuery = commandMatch ? commandMatch[1].toLowerCase() : null;
@@ -387,12 +393,14 @@
     }
 
     function handleFocusOut() {
-        if (embedded) return;
         // focus may not have settled at focusout in some browsers; check activeElement a frame later
         requestAnimationFrame(() => {
             if (rootEl && !rootEl.contains(document.activeElement)) {
-                focused = false;
                 modelMenuOpen = false;
+                commandMenuDismissed = true;
+                // an embed stays open; only its menus close
+                if (embedded) return;
+                focused = false;
                 // an ambient panel always shows chat, never a faded History view
                 view = 'chat';
             }
@@ -455,7 +463,7 @@
                 body: JSON.stringify({
                     text,
                     model: effectiveModel,
-                    effort: $chatState.effort,
+                    effort: effectiveEffort,
                     scope: sessionScope
                         ? { provider: sessionScope.provider, ref: sessionScope.ref, focus: embedded && scopeKey(sessionScope) === scopeKey(scope) ? focus : null }
                         : null,
@@ -467,7 +475,7 @@
             }
             if (data.peer_data) {
                 peerDataSessions = new Set([...peerDataSessions, sessionId]);
-                loadPeerReview();
+                if (!embedded) loadPeerReview();
             }
             appendMessage(sessionId, {
                 role: 'ai',
@@ -799,7 +807,7 @@
                                                     <span class="ai-model-tag">{$t('aiChat.default')}</span>
                                                 {/if}
                                             </span>
-                                            {#if e === $chatState.effort}
+                                            {#if e === effectiveEffort}
                                                 <span class="ai-model-check">✓</span>
                                             {/if}
                                         </button>

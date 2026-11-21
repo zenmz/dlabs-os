@@ -36,6 +36,12 @@ class AgentTurnTaint implements TurnTaint
         }
     }
 
+    /** Scope of the assistant chat behind this request (see AiChatSession::scope); null for unscoped, unknown, or contact sessions. */
+    public function scope(): ?array
+    {
+        return $this->session()?->scope;
+    }
+
     public static function sessionHasPeerData(string $sessionId): bool
     {
         return AiChatSession::query()->whereKey($sessionId)->whereNotNull('peer_data_at')->exists();

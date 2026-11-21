@@ -16,7 +16,10 @@ from session_manager import SessionManager, SessionModeConflict
 
 sessions = SessionManager()
 _models: list[dict] | None = None
+_models_empty_until = 0.0
 _models_lock = asyncio.Lock()
+MODELS_PROBE_TIMEOUT_S = 15.0
+MODELS_EMPTY_TTL_S = 60.0
 
 
 @asynccontextmanager
@@ -97,17 +100,21 @@ async def healthz() -> dict:
 @app.get("/v1/models")
 async def models() -> dict:
     """Model menu as the Claude CLI reports it; cached until /v1/invalidate or a restart."""
-    global _models
+    global _models, _models_empty_until
     if not config.CLAUDE_CLI_PATH:
         raise HTTPException(status_code=503, detail="The claude CLI binary was not found by aichatd.")
     async with _models_lock:
         if _models is None:
+            # a failed or empty probe is not retried for a minute, so each caller does not spawn a CLI
+            if time.monotonic() < _models_empty_until:
+                return {"models": []}
             try:
-                found = await claude_client.probe_models(auth.env())
+                found = await asyncio.wait_for(claude_client.probe_models(auth.env()), MODELS_PROBE_TIMEOUT_S)
             except Exception as exc:
-                raise HTTPException(status_code=502, detail=f"aichatd could not read the model list: {exc}") from exc
-            # an empty answer is not cached, so a later call can still find the models
+                _models_empty_until = time.monotonic() + MODELS_EMPTY_TTL_S
+                raise HTTPException(status_code=502, detail=f"aichatd could not read the model list: {exc!r}") from exc
             if not found:
+                _models_empty_until = time.monotonic() + MODELS_EMPTY_TTL_S
                 return {"models": []}
             _models = found
     return {"models": _models}
@@ -221,7 +228,8 @@ async def _run(claude_session_id: str, text: str, *, isolated: bool, **opts) -> 
 @app.post("/v1/invalidate")
 async def invalidate() -> dict:
     """Disconnect all cached clients so the next turn rebuilds (fresh MCP tool list); called after plugin install/uninstall."""
-    global _models
+    global _models, _models_empty_until
     _models = None
+    _models_empty_until = 0.0
     count = await sessions.invalidate_all()
     return {"invalidated": count}

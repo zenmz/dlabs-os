@@ -46,7 +46,7 @@ class AiChatModelsTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_settings_models_are_the_fallback_and_are_not_cached(): void
+    public function test_settings_models_are_the_fallback_and_a_down_daemon_is_not_asked_on_every_send(): void
     {
         $this->fakeDaemon([], 502);
 
@@ -56,7 +56,16 @@ class AiChatModelsTest extends TestCase
         $this->assertSame('sonnet', $menu['models'][0]['name']);
 
         app(AiChatService::class)->models();
-        Http::assertSentCount(2);
+        app(AiChatService::class)->acceptedModel('opus');
+        Http::assertSentCount(1);
+    }
+
+    public function test_the_default_model_needs_no_lookup(): void
+    {
+        $this->fakeDaemon([]);
+
+        $this->assertSame('sonnet', app(AiChatService::class)->acceptedModel('sonnet'));
+        Http::assertNothingSent();
     }
 
     public function test_a_model_no_longer_offered_becomes_the_default(): void

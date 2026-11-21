@@ -56,7 +56,8 @@ export function createSession(scope = null) {
     // reuse an empty active session so repeated "new chat" clicks do not pile up empty ones
     const current = get(chatState);
     const active = current.sessions.find((s) => s.id === activeIdFor(current, key));
-    if (active && active.messages.length === 0) {
+    // the overlay may have an empty project chat open from its history; that one keeps its scope
+    if (active && active.messages.length === 0 && scopeKey(active.scope) === key) {
         return active.id;
     }
 

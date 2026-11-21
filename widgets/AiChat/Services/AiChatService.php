@@ -157,9 +157,8 @@ class AiChatService
         $models = Cache::get(self::MODELS_CACHE_KEY);
         if (! is_array($models)) {
             $models = $this->platformModels();
-            if ($models !== []) {
-                Cache::put(self::MODELS_CACHE_KEY, $models, now()->addMinutes(10));
-            }
+            // an empty answer is kept briefly too, so a down daemon is not asked again on every send
+            Cache::put(self::MODELS_CACHE_KEY, $models, $models === [] ? now()->addMinute() : now()->addMinutes(10));
         }
         if ($models === []) {
             $models = array_map(
@@ -177,6 +176,9 @@ class AiChatService
         $model = trim((string) $model);
         if ($model === '') {
             return null;
+        }
+        if ($model === trim((string) ($this->config->get()['providers']['claude']['default_model'] ?? ''))) {
+            return $model;
         }
         $menu = $this->models();
 
@@ -238,6 +240,46 @@ class AiChatService
         }
 
         return $out + ['peer_data' => AgentTurnTaint::sessionHasPeerData($sessionId)];
+    }
+
+    /**
+     * The session's scope for this send: the stored one (a request may only repeat it), the requested one for a chat that
+     * has none yet, or false when the request names another scope or tries to scope a chat that already ran unscoped.
+     *
+     * @param  array{provider: string, ref: array}|null  $requested
+     * @return array{provider: string, ref: array}|null|false
+     */
+    public function bindScope(string $sessionId, ?array $requested): array|null|false
+    {
+        $session = AiChatSession::query()->find($sessionId);
+        $stored = $session?->scope;
+        if (is_array($stored)) {
+            return $requested === null || self::sameScope($stored, $requested) ? $stored : false;
+        }
+        if ($requested === null) {
+            return null;
+        }
+
+        return $session !== null && $session->started ? false : $requested;
+    }
+
+    /** Pins the scope on the session; a block holding member-written text marks the chat like any peer content. */
+    public function storeScope(string $sessionId, array $scope, bool $peerContent): void
+    {
+        $session = AiChatSession::firstOrCreate(['id' => $sessionId], ['claude_session_id' => (string) Str::uuid(), 'started' => false]);
+        $session->forceFill(['scope' => $scope] + ($peerContent && $session->peer_data_at === null ? ['peer_data_at' => now()] : []))->save();
+    }
+
+    private static function sameScope(array $a, array $b): bool
+    {
+        $norm = function (array $scope): string {
+            $ref = (array) ($scope['ref'] ?? []);
+            ksort($ref);
+
+            return json_encode([(string) ($scope['provider'] ?? ''), $ref]);
+        };
+
+        return $norm($a) === $norm($b);
     }
 
     /** Per turn, not in append_prompt: the daemon fixes the system prompt when it connects, and the open item changes between turns. */

@@ -8,6 +8,7 @@ use App\AgentMesh\Contracts\TurnTaint;
 use App\AgentMesh\Events\AgentResultReceived;
 use App\Events\P2pInboundEvent;
 use App\Events\PluginChanged;
+use App\Support\AssistantScopeRegistry;
 use App\Support\McpToolRegistry;
 use App\Widgets\AiChat\Listeners\HandleAgentQuery;
 use App\Widgets\AiChat\Listeners\HandleDelegateProxyReply;
@@ -57,6 +58,9 @@ class AiChatServiceProvider extends ServiceProvider
             AgentResultsTool::class,
             AgentThreadTool::class,
         ]);
+
+        // App tools ask the core registry which scope the calling chat belongs to; the session header answers it.
+        $this->app->make(AssistantScopeRegistry::class)->resolveCurrentUsing(fn () => app(AgentTurnTaint::class)->scope());
 
         // Core stays free of widget dependencies: it emits PluginChanged, this widget reacts.
         Event::listen(PluginChanged::class, InvalidateSessionsOnPluginChange::class);

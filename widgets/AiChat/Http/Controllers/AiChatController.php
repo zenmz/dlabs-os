@@ -92,18 +92,26 @@ class AiChatController extends Controller
             'text' => ['required', 'string', 'max:8000'],
             'model' => ['nullable', 'string', 'max:100'],
             'effort' => ['nullable', 'string', Rule::in(AiChatService::EFFORT_LEVELS)],
-            'scope' => ['nullable', 'array'],
+            'scope' => ['nullable', 'array:provider,ref,focus'],
             'scope.provider' => ['required_with:scope', 'string', 'max:64'],
             'scope.ref' => ['required_with:scope', 'array'],
             'scope.focus' => ['nullable', 'array'],
         ]);
 
+        // the scope is the session's, fixed at its first scoped send; a request can only repeat it
+        $requested = empty($validated['scope']) ? null : ['provider' => $validated['scope']['provider'], 'ref' => $validated['scope']['ref']];
+        $scope = $aiChat->bindScope($session, $requested);
+        if ($scope === false) {
+            return response()->json(['message' => 'This chat belongs to another app or project. Start a new chat there.'], 422);
+        }
         $scopeContext = null;
-        if (isset($validated['scope'])) {
-            $scopeContext = app(AssistantScopeRegistry::class)->context($validated['scope']['provider'], $validated['scope']['ref'], $validated['scope']['focus'] ?? []);
-            if ($scopeContext === null) {
+        if ($scope !== null) {
+            $block = app(AssistantScopeRegistry::class)->context($scope['provider'], $scope['ref'], $validated['scope']['focus'] ?? []);
+            if ($block === null) {
                 return response()->json(['message' => 'The app this chat belongs to is not available, or the item it was opened for no longer exists.'], 422);
             }
+            $aiChat->storeScope($session, $scope, $block['peer_content']);
+            $scopeContext = $block['text'];
         }
 
         // Per-session anti-flood guard; defaults from config/ai-chat.php, overridable in settings.
