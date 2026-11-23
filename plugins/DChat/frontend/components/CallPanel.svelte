@@ -3,6 +3,7 @@
     import { onMount, onDestroy } from 'svelte';
     import { Button, Icon } from '@dlabsos/ui';
     import * as ringtone from '../lib/ringtone.js';
+    import { isReachableCandidate, waitFirstReachable } from '../lib/callIce.js';
 
     export let t;
     export let p2p;
@@ -45,6 +46,10 @@
     let descSent = false;
     const heldIce = [];
     const ICE_GATHER_TIMEOUT_MS = 3000;
+    const ANSWER_CANDIDATE_TIMEOUT_MS = 1000;
+    const ICE_RESTART_AFTER_MS = 10000;
+    let restartTimer = null;
+    let restarted = false;
 
     $: initial = (peerName || '?').trim().charAt(0).toUpperCase() || '?';
     $: showStage = phase !== 'active' || kind === 'voice';
@@ -102,7 +107,8 @@
                     if (pc && pc.connectionState !== 'connected') fail($t('ui.call.connectionLost'));
                 }, RECONNECT_TIMEOUT_MS);
             } else if (s === 'failed') {
-                fail($t('ui.call.connectionLost'));
+                if (canRestart()) restartIce();
+                else fail($t('ui.call.connectionLost'));
             }
         };
     }
@@ -156,13 +162,46 @@
             await flushIce();
             const desc = await pc.createAnswer();
             await pc.setLocalDescription(desc);
-            await waitIceGathering();
+            await answerWithFirstReachable();
             if (!pc) return;
             await p2p.signal(peer, { t: 'answer', sdp: pc.localDescription });
             releaseHeldIce();
             armConnectTimer();
         } catch (e) {
             fail(mediaErr(e));
+        }
+    }
+
+    // The answerer's checks start at setLocalDescription and bounce off the caller's NAT until the caller pings back,
+    // so the answer goes out with the first public address instead of after full gathering; the rest trickles.
+    async function answerWithFirstReachable() {
+        if (!heldIce.some(isReachableCandidate)) await waitFirstReachable(pc, ANSWER_CANDIDATE_TIMEOUT_MS);
+    }
+
+    function canRestart() {
+        return mode === 'caller' && !restarted && !!pc && phase !== 'active';
+    }
+
+    // One ICE restart from the caller: by now its NAT has already sent to the answerer, so the answerer's new checks get through.
+    async function restartIce() {
+        if (!canRestart()) return;
+        restarted = true;
+        clearTimeout(restartTimer);
+        clearTimeout(reconnectTimer);
+        reconnecting = false;
+        statusText = $t('ui.call.connecting');
+        try {
+            descSent = false;
+            remoteReady = false;
+            pendingIce.length = 0;
+            await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
+            await answerWithFirstReachable();
+            if (!pc) return;
+            await p2p.signal(peer, { t: 'reoffer', sdp: pc.localDescription });
+            releaseHeldIce();
+            armConnectTimer();
+        } catch (_) {
+            fail($t('ui.call.connectionLost'));
         }
     }
 
@@ -201,14 +240,15 @@
             };
             const pairs = [];
             report.forEach((s) => { if (s.type === 'candidate-pair') pairs.push(s.state); });
-            console.warn('[dchat-call]', {
+            console.warn('[dchat-call]', JSON.stringify({
                 mode,
+                restarted,
                 iceConnectionState: target.iceConnectionState,
                 iceGatheringState: target.iceGatheringState,
                 local: count('local-candidate'),
                 remote: count('remote-candidate'),
                 pairs,
-            });
+            }));
         }).catch(() => {});
     }
 
@@ -228,6 +268,7 @@
         reconnecting = false;
         hasRemote = false;
         remoteReady = false;
+        restarted = false;
         pendingIce.length = 0;
         startCaller();
     }
@@ -278,6 +319,21 @@
                 clearTimeout(ringTimer);
                 if (phase === 'ringing') { phase = 'connecting'; statusText = $t('ui.call.connecting'); }
                 armConnectTimer();
+                if (mode === 'caller' && !restarted) {
+                    clearTimeout(restartTimer);
+                    restartTimer = setTimeout(() => { if (phase !== 'active') restartIce(); }, ICE_RESTART_AFTER_MS);
+                }
+            } else if (d.t === 'reoffer' && mode === 'callee') {
+                descSent = false;
+                await pc.setRemoteDescription(d.sdp);
+                remoteReady = true;
+                await flushIce();
+                await pc.setLocalDescription(await pc.createAnswer());
+                await answerWithFirstReachable();
+                if (!pc) return;
+                await p2p.signal(peer, { t: 'answer', sdp: pc.localDescription });
+                releaseHeldIce();
+                armConnectTimer();
             } else if (d.t === 'ice') {
                 if (remoteReady && pc) await pc.addIceCandidate(d.candidate);
                 else pendingIce.push(d.candidate);
@@ -310,6 +366,7 @@
         clearTimeout(ringTimer);
         clearTimeout(connectTimer);
         clearTimeout(reconnectTimer);
+        clearTimeout(restartTimer);
         clearTimeout(endTimer);
         clearInterval(durTimer); durTimer = null;
         clearInterval(qualTimer); qualTimer = null;

@@ -6,9 +6,16 @@ WebRTC calls, ringtone, PiP, secure-context rules, HTTPS/TURN infra. Read when t
 
 Media is WebRTC in the browser; signaling goes over the core signal ALPN, ICE from `/api/p2p/ice`. iroh never carries media.
 
-Signal event `signal`, field `data.t`: `offer{sdp,kind}` (`camera`|`screen`|`voice`) · `answer{sdp}` · `ice{candidate}` · `reject` · `bye`.
+Signal event `signal`, field `data.t`: `offer{sdp,kind}` (`camera`|`screen`|`voice`) · `answer{sdp}` · `ice{candidate}` · `reoffer{sdp}` · `reject` · `bye`.
 
 `CallPanel.svelte` state machine: `incoming` → accept → `connecting` → `active` (+ `ringing` on the caller). Never auto-answers; timeouts (unanswered, connect failure, unrecoverable drop) go to a failed state. `ThreadHeader` (1:1): voice (`phone`), video (`video`), screen share (`monitor-up`, one-way).
+
+**Candidate timing and the one ICE restart.** The answerer starts connectivity checks the moment it sets its local description, and those checks are dropped by the caller's NAT until the caller has sent something to the answerer. So the two sides send different amounts up front:
+
+- The **offer** waits for gathering to finish (max 3 s): the callee has not started anything yet, so bundling every candidate costs nothing.
+- The **answer** goes out with the first public candidate (`srflx`/`relay`, max 1 s, `lib/callIce.js::waitFirstReachable`); the rest trickle as `ice`. Waiting for full gathering here left the answerer's checks hitting a closed NAT for seconds, which made Mac → Windows calls hang in "Connecting" while Windows → Mac connected.
+- The **caller** restarts ICE once if it is not connected 10 s after the answer, or when the connection reports `failed`: `createOffer({iceRestart:true})` sent as `reoffer`, answered with a normal `answer`. By then the caller's NAT has already sent to the answerer, so the new checks get through. `reoffer` is a separate type because `stores/view.svelte.js` rejects any `offer` that arrives during a call; peers without this handler ignore it and the call fails on the normal connect timeout.
+- On failure the panel logs `[dchat-call]` as a JSON string (mode, `restarted`, ICE states, candidate types, pair states) so it can be copied whole.
 
 ## Rules
 
