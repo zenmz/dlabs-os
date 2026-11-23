@@ -10,6 +10,9 @@ workspace = true
 [dependencies]
 dlabs-config = { workspace = true }
 dlabs-legacy = { workspace = true }
+dlabs-db = { workspace = true }
+dlabs-i18n = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite", "runtime-tokio"] }
 axum = { workspace = true }
 tokio = { workspace = true }
 tower-http = { workspace = true }

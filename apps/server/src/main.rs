@@ -148,12 +148,12 @@ async fn main() -> ExitCode {
     let forwarder = Arc::new(LegacyForwarder::new(config.ports.legacy));
     let ownership = Arc::new(OwnershipMap::default_embedded());
 
-    let state = AppState {
+    let state = AppState::new(
         forwarder,
         ownership,
-        legacy_port: config.ports.legacy,
-        force_legacy: config.legacy.force_legacy.clone(),
-    };
+        config.ports.legacy,
+        config.legacy.force_legacy.clone(),
+    );
 
     let app = create_app(state);
 

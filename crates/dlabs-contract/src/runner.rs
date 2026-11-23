@@ -242,9 +242,10 @@ pub struct RustServer {
 
 impl RustServer {
     pub async fn start(
-        _workspace_root: &Path,
+        workspace_root: &Path,
         port: Option<u16>,
         legacy_port: u16,
+        db_pool: Option<DbPool>,
     ) -> Result<Self, ContractError> {
         let port = port.unwrap_or_else(get_ephemeral_port);
         let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}"))
@@ -253,12 +254,17 @@ impl RustServer {
 
         let forwarder = Arc::new(dlabs_legacy::LegacyForwarder::new(legacy_port));
         let ownership = Arc::new(dlabs_legacy::OwnershipMap::default_embedded());
-        let state = dlabs_http::AppState {
+        let mut state = dlabs_http::AppState::new(
             forwarder,
             ownership,
             legacy_port,
-            force_legacy: vec![],
-        };
+            vec![],
+        )
+        .with_workspace_root(workspace_root.to_path_buf());
+
+        if let Some(pool) = db_pool {
+            state = state.with_db_pool(pool);
+        }
 
         let app = dlabs_http::create_app(state);
         let handle = tokio::spawn(async move {
@@ -319,7 +325,8 @@ pub async fn run_cases(
 
     let rust_server = if target == Target::Rust || target == Target::Both {
         let legacy_port = laravel_server.as_ref().map(|s| s.port()).unwrap_or(0);
-        Some(RustServer::start(workspace_root, None, legacy_port).await?)
+        let pool = laravel_server.as_ref().map(|s| s.pool().clone());
+        Some(RustServer::start(workspace_root, None, legacy_port, pool).await?)
     } else {
         None
     };
@@ -453,10 +460,12 @@ async fn execute_case_against_server(
 
     let response = req_builder.send().await.map_err(|e| e.to_string())?;
 
-    // 1. Status check
     let actual_status = response.status().as_u16();
+    let actual_headers = response.headers().clone();
+    let body_bytes = response.bytes().await.map_err(|e| e.to_string())?;
+
+    // 1. Status check
     if actual_status != case.expect.status {
-        let body_bytes = response.bytes().await.unwrap_or_default();
         return Err(format!(
             "Status mismatch: expected {}, got {}. Body: {}",
             case.expect.status,
@@ -465,9 +474,35 @@ async fn execute_case_against_server(
         ));
     }
 
-    // 2. JSON body check
+    // 2. Header assertions
+    if let Some(expected_headers) = &case.expect.headers {
+        for (k, v) in expected_headers {
+            let actual_val = actual_headers
+                .get(k)
+                .and_then(|h| h.to_str().ok())
+                .unwrap_or_default();
+            if !actual_val.contains(v) {
+                return Err(format!(
+                    "Header '{k}' mismatch: expected to contain '{v}', got '{actual_val}'"
+                ));
+            }
+        }
+    }
+
+    // 3. Body contains assertions
+    if let Some(substrings) = &case.expect.body_contains {
+        let body_str = String::from_utf8_lossy(&body_bytes);
+        for sub in substrings {
+            if !body_str.contains(sub) {
+                return Err(format!(
+                    "Expected body to contain '{sub}', but was not found in: {body_str}"
+                ));
+            }
+        }
+    }
+
+    // 4. JSON body check
     if let Some(expected_json) = &case.expect.json {
-        let body_bytes = response.bytes().await.map_err(|e| e.to_string())?;
         let actual_json: Value = serde_json::from_slice(&body_bytes).map_err(|e| {
             format!(
                 "Failed to parse response body as JSON: {e}. Raw body: {}",

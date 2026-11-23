@@ -236,12 +236,12 @@ fn main() -> ExitCode {
 
                 let forwarder = Arc::new(LegacyForwarder::new(config_clone.ports.legacy));
                 let ownership = Arc::new(OwnershipMap::default_embedded());
-                let http_state = AppState {
+                let http_state = AppState::new(
                     forwarder,
                     ownership,
-                    legacy_port: config_clone.ports.legacy,
-                    force_legacy: config_clone.legacy.force_legacy.clone(),
-                };
+                    config_clone.ports.legacy,
+                    config_clone.legacy.force_legacy.clone(),
+                );
 
                 let router = create_app(http_state);
                 let (tx, rx) = tokio::sync::oneshot::channel::<()>();

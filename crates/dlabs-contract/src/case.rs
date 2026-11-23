@@ -39,6 +39,7 @@ pub struct CaseExpect {
     pub status: u16,
     pub headers: Option<HashMap<String, String>>,
     pub json: Option<serde_json::Value>,
+    pub body_contains: Option<Vec<String>>,
     #[serde(default)]
     pub unordered: bool,
     #[serde(default)]

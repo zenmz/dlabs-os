@@ -146,7 +146,7 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-i18n`
 
 ### P1.6 Desktop shell route and boot payload
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.4, P1.5
 - **Read:** `resources/views/workspace/index.blade.php`, `app/Http/Controllers/Workspace/DesktopController.php`, `docs/00-reference/50-workspace/00-desktop-kernel.md`
 - **Do:** serve `/` from Rust: HTML equal to the Blade output (asset tags from the Vite manifest, `window.__DLABS_BOOT__` with identical keys and values), static `public/build` assets with immutable caching for hashed files, `/storage/*` public files.
