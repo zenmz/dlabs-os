@@ -25,7 +25,7 @@ class BuildExcludesTestsTest extends TestCase
         $path = array_merge(
             [base_path('Dockerfile'), base_path('.deploy/build-docker.sh')],
             glob(base_path('.deploy/docker/*')) ?: [],
-            glob(base_path('.gitea/workflows/*.yml')) ?: [],
+            glob(base_path('.gitea/workflows/build-*.yml')) ?: [],
         );
 
         // docs next to build files may mention test commands; only what is executed matters

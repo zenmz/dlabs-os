@@ -1,0 +1,70 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/dlabs-config",
+    "crates/dlabs-http",
+    "crates/dlabs-legacy",
+    "crates/dlabs-supervisor",
+    "crates/dlabs-core",
+    "crates/xtask",
+    "apps/server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["DLabs Team"]
+license = "MIT OR Apache-2.0"
+rust-version = "1.93.1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"
+print_stdout = "deny"
+await_holding_lock = "deny"
+large_futures = "warn"
+
+[workspace.dependencies]
+# Async runtime
+tokio = { version = "1.53.1", features = ["full"] }
+
+# HTTP & Web
+axum = "0.8.9"
+tower-http = { version = "0.7.0", features = ["cors", "trace", "fs"] }
+hyper = { version = "1.11.0", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Database
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio", "tls-rustls"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+toml = "0.8"
+
+# Errors
+thiserror = "2.0"
+anyhow = "1.0"
+
+# Logging & Tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+
+# System
+directories = "6.0"
+sysinfo = "0.33"
+portable-pty = "0.9"
+
+# Internal crates
+dlabs-config = { path = "crates/dlabs-config" }
+dlabs-http = { path = "crates/dlabs-http" }
+dlabs-legacy = { path = "crates/dlabs-legacy" }
+dlabs-supervisor = { path = "crates/dlabs-supervisor" }
+dlabs-core = { path = "crates/dlabs-core" }

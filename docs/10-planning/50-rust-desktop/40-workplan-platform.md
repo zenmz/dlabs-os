@@ -26,7 +26,7 @@ flowchart LR
 ## P0 - Desktop shell around the existing app
 
 ### P0.1 Cargo workspace and toolchain
-- **Status:** todo
+- **Status:** done
 - **Depends on:** -
 - **Read:** [10-target-architecture](10-target-architecture.md#repository-layout), [60-engineering-rules](60-engineering-rules.md)
 - **Do:**

@@ -76,3 +76,7 @@ frankenphp-worker.php
 /rr
 /rr.exe
 /.rr.yaml
+
+# Rust build artifacts
+/target/
+

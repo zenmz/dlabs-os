@@ -3,7 +3,17 @@
 # Runs several DLabsOS instances (peer-a/b/c/d) for P2P/DChat tests, install -> welcome wizard
 # -> lock screen tests, and real deploys (PUBLIC_HOST=<ip> docker --context <ctx> compose up -d).
 
-.PHONY: toolchain build up down fresh logs shell push bundle bundler bundle-matriks
+.PHONY: toolchain build up down fresh logs shell push bundle bundler bundle-matriks rust-check rust-test
+
+# Rust workspace verification and testsuite
+rust-check:
+	cargo fmt --all -- --check
+	cargo clippy --workspace --all-targets -- -D warnings
+	cargo deny check
+
+rust-test:
+	cargo test --workspace
+
 
 # Base + builder images: once, or when the PHP/Go/Rust version changes. Builder derives from base.
 toolchain:
