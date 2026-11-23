@@ -68,7 +68,7 @@ Columns with casts `encrypted` / `encrypted:array` and direct `Crypt::encryptStr
 
 - `crates/dlabs-crypt` implements **both encrypt and decrypt** of this format, without PHP serialization (casts and `encryptString` do not serialize). Values written by `encrypt()` with serialization (`s:N:"...";`) are detected and decoded for the scalar case; anything else is an error naming the column.
 - The format is kept as the at-rest format after the migration, so no data is re-encrypted and `APP_KEY` stays the node data key, moved into the OS keychain by the importer.
-- Known users (re-check during P1.6): core `projects.db_password`, DWebEnv `db_password`, DSpec `key_encrypted` and invite payloads, DChat `keys` (`encrypted:array`), DVault and core direct calls. Sodium-based formats (DSpec envelopes, DVault, KeyVault, licensing) are ported byte-for-byte with test vectors produced by the PHP code (see [50-porting-playbook](50-porting-playbook.md#crypto)).
+- Known users (verified in P1.3): core `projects.db_password`, DChat `chat_groups.keys` (`encrypted:array`), AgentMesh `scoped_tokens.token` (`Crypt::encryptString`/`decryptString`). Sodium-based formats (DSpec envelopes, DVault, KeyVault, licensing) are ported byte-for-byte with test vectors produced by the PHP code (see [50-porting-playbook](50-porting-playbook.md#crypto)).
 
 ## Parity contract tests
 

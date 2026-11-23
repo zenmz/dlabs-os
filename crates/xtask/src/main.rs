@@ -50,6 +50,13 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        "crypto-vectors" => {
+            if let Err(e) = run_crypto_vectors(&args[1..]) {
+                eprintln!("Error generating crypto vectors: {e}");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
         "--help" | "-h" | "help" => {
             print_help();
             ExitCode::SUCCESS
@@ -80,6 +87,9 @@ fn print_help() {
     );
     println!(
         "  dump-schema       Run php artisan migrate:fresh on temp DB and dump schema to legacy.sql"
+    );
+    println!(
+        "  crypto-vectors    Generate Laravel-compatible crypto test vectors into crates/dlabs-crypt"
     );
     println!("  help              Show this help message");
 }
@@ -636,26 +646,7 @@ fn run_dump_schema(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         i += 1;
     }
 
-    let php_bin = php_path.unwrap_or_else(|| {
-        if let Ok(php_env) = std::env::var("PHP_BINARY") {
-            let p = PathBuf::from(php_env);
-            if p.is_file() {
-                return p;
-            }
-        }
-        for candidate in [
-            "/opt/homebrew/opt/php@8.5/bin/php",
-            "/opt/homebrew/bin/php",
-            "/usr/local/bin/php",
-            "/usr/bin/php",
-        ] {
-            let p = PathBuf::from(candidate);
-            if p.is_file() {
-                return p;
-            }
-        }
-        PathBuf::from("php")
-    });
+    let php_bin = resolve_php_bin(php_path);
 
     let artisan = Path::new("artisan");
     if !artisan.is_file() {
@@ -740,4 +731,124 @@ fn run_dump_schema(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let _ = std::fs::remove_file(shm);
 
     Ok(())
+}
+
+fn run_crypto_vectors(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out_path = PathBuf::from("crates/dlabs-crypt/tests/vectors/laravel_vectors.json");
+    let mut php_path: Option<PathBuf> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--output" | "-o" => {
+                if i + 1 < args.len() {
+                    out_path = PathBuf::from(&args[i + 1]);
+                    i += 1;
+                }
+            }
+            "--php" => {
+                if i + 1 < args.len() {
+                    php_path = Some(PathBuf::from(&args[i + 1]));
+                    i += 1;
+                }
+            }
+            "--help" | "-h" => {
+                println!("Usage: cargo xtask crypto-vectors [OPTIONS]");
+                println!();
+                println!("Options:");
+                println!(
+                    "  --output, -o <PATH>  Output path for vectors JSON (default: crates/dlabs-crypt/tests/vectors/laravel_vectors.json)"
+                );
+                println!("  --php <PATH>         PHP binary path override");
+                return Ok(());
+            }
+            other => return Err(format!("Unknown argument: {other}").into()),
+        }
+        i += 1;
+    }
+
+    let php_bin = php_path.unwrap_or_else(|| resolve_php_bin(None));
+    println!(
+        "Generating Laravel crypto test vectors using PHP ({})...",
+        php_bin.display()
+    );
+
+    let php_script = r#"
+require __DIR__ . '/vendor/autoload.php';
+
+$key1 = "base64:" . base64_encode(random_bytes(32));
+$key2 = "base64:" . base64_encode(random_bytes(32));
+$enc1 = new \Illuminate\Encryption\Encrypter(base64_decode(substr($key1, 7)), "aes-256-cbc");
+$enc2 = new \Illuminate\Encryption\Encrypter(base64_decode(substr($key2, 7)), "aes-256-cbc");
+
+$cases = [
+    ["name" => "simple string", "plaintext" => "hello world", "encrypted" => $enc1->encryptString("hello world"), "key" => "primary", "serialized" => false],
+    ["name" => "empty string", "plaintext" => "", "encrypted" => $enc1->encryptString(""), "key" => "primary", "serialized" => false],
+    ["name" => "unicode and emoji", "plaintext" => "Halo dunia! 🚀 Selamat datang ke DLabsOS 🇮🇩", "encrypted" => $enc1->encryptString("Halo dunia! 🚀 Selamat datang ke DLabsOS 🇮🇩"), "key" => "primary", "serialized" => false],
+    ["name" => "json string", "plaintext" => "{\"db\":\"sqlite\",\"user\":\"admin\",\"pass\":\"p@ssword!\"}", "encrypted" => $enc1->encryptString("{\"db\":\"sqlite\",\"user\":\"admin\",\"pass\":\"p@ssword!\"}"), "key" => "primary", "serialized" => false],
+    ["name" => "previous key fallback", "plaintext" => "secret with old key", "encrypted" => $enc2->encryptString("secret with old key"), "key" => "previous", "serialized" => false],
+    ["name" => "serialized string", "plaintext" => "serialized string test", "encrypted" => $enc1->encrypt("serialized string test"), "key" => "primary", "serialized" => true],
+];
+
+$bcrypt = [
+    ["pin" => "1234", "hash" => password_hash("1234", PASSWORD_BCRYPT, ["cost" => 10])],
+    ["pin" => "000000", "hash" => password_hash("000000", PASSWORD_BCRYPT, ["cost" => 12])],
+    ["pin" => "admin-secure-pin-99", "hash" => password_hash("admin-secure-pin-99", PASSWORD_BCRYPT, ["cost" => 10])],
+];
+
+echo json_encode([
+    "primary_key" => $key1,
+    "previous_key" => $key2,
+    "cases" => $cases,
+    "bcrypt" => $bcrypt,
+], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+"#;
+
+    let output = std::process::Command::new(&php_bin)
+        .args(["-r", php_script])
+        .output()?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "PHP vector script failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    std::fs::write(&out_path, &output.stdout)?;
+    println!(
+        "Wrote crypto vectors to {} ({} bytes)",
+        out_path.display(),
+        output.stdout.len()
+    );
+    Ok(())
+}
+
+fn resolve_php_bin(override_path: Option<PathBuf>) -> PathBuf {
+    if let Some(p) = override_path {
+        return p;
+    }
+    if let Ok(php_env) = std::env::var("PHP_BINARY") {
+        let p = PathBuf::from(php_env);
+        if p.is_file() {
+            return p;
+        }
+    }
+    for candidate in [
+        "/opt/homebrew/opt/php@8.5/bin/php",
+        "/opt/homebrew/bin/php",
+        "/usr/local/bin/php",
+        "/usr/bin/php",
+    ] {
+        let p = PathBuf::from(candidate);
+        if p.is_file() {
+            return p;
+        }
+    }
+    PathBuf::from("php")
 }

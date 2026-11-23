@@ -8,6 +8,7 @@ members = [
     "crates/dlabs-core",
     "crates/dlabs-db",
     "crates/dlabs-contract",
+    "crates/dlabs-crypt",
     "crates/xtask",
     "apps/server",
     "apps/desktop",
@@ -84,6 +85,16 @@ tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-updater = "2"
 
+# Crypto
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+hmac = "0.12"
+sha2 = "0.10"
+bcrypt = "0.17"
+subtle = "2.6"
+base64 = "0.22"
+hex = "0.4"
+
 # Internal crates
 dlabs-config = { path = "crates/dlabs-config" }
 dlabs-http = { path = "crates/dlabs-http" }
@@ -92,3 +103,4 @@ dlabs-supervisor = { path = "crates/dlabs-supervisor" }
 dlabs-core = { path = "crates/dlabs-core" }
 dlabs-db = { path = "crates/dlabs-db" }
 dlabs-contract = { path = "crates/dlabs-contract" }
+dlabs-crypt = { path = "crates/dlabs-crypt" }

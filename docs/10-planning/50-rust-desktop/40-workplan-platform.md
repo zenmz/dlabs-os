@@ -122,7 +122,7 @@ flowchart LR
 - **Verify:** `cargo run -p dlabs-contract -- --target laravel tests/contract/kernel`
 
 ### P1.3 Laravel-compatible crypto
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.1
 - **Read:** [30-migration-strategy](30-migration-strategy.md#laravel-encrypted-data), [50-porting-playbook](50-porting-playbook.md#crypto)
 - **Do:** `dlabs-crypt`: Laravel encrypter (encrypt/decrypt, previous keys, serialized-scalar detection), bcrypt `$2y$` verify/hash (PIN lock uses `Hash::make`), `xtask crypto-vectors` that asks PHP to produce vectors into `crates/dlabs-crypt/tests/vectors/*.json`. Re-check the list of encrypted columns and direct `Crypt::` calls and update the migration strategy doc.
