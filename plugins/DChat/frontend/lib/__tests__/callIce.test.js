@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isReachableCandidate, waitFirstReachable } from '../callIce.js';
+import { isReachableCandidate, waitFirstReachable, summarizeCandidates, sdpCandidateLines } from '../callIce.js';
 
 const HOST = 'candidate:1 1 udp 2122260223 8289513b-f952-4b97-ab59-8ab74a085e2b.local 54454 typ host generation 0';
 const SRFLX = 'candidate:2 1 udp 1686052607 103.137.111.221 54454 typ srflx raddr 0.0.0.0 rport 0 generation 0';
@@ -26,6 +26,13 @@ test('only public and relayed candidates count as reachable', () => {
     assert.equal(isReachableCandidate({ candidate: SRFLX }), true);
     assert.equal(isReachableCandidate({ candidate: RELAY }), true);
     assert.equal(isReachableCandidate(null), false);
+});
+
+test('candidate summary counts types and hidden LAN addresses in an SDP', () => {
+    const sdp = ['v=0', `a=${HOST}`, `a=${SRFLX}`, 'a=end-of-candidates', `a=${RELAY}`].join('\r\n');
+    assert.deepEqual(summarizeCandidates(sdpCandidateLines(sdp)), { host: 1, mdns: 1, srflx: 1, relay: 1 });
+    assert.deepEqual(summarizeCandidates(sdpCandidateLines('v=0\r\no=- 1 2 IN IP4 127.0.0.1')), {});
+    assert.deepEqual(summarizeCandidates([HOST, HOST]), { host: 2, mdns: 2 });
 });
 
 test('a host candidate alone does not release the answer, the first public one does', async () => {

@@ -3,7 +3,10 @@
     import { onMount, onDestroy } from 'svelte';
     import { Button, Icon } from '@dlabsos/ui';
     import * as ringtone from '../lib/ringtone.js';
-    import { isReachableCandidate, waitFirstReachable } from '../lib/callIce.js';
+    import { isReachableCandidate, waitFirstReachable, summarizeCandidates, sdpCandidateLines } from '../lib/callIce.js';
+
+    // What reached this side from the peer, so a failed call shows whether candidates ever arrived.
+    const received = { answers: [], trickled: [], errors: [] };
 
     export let t;
     export let p2p;
@@ -194,6 +197,7 @@
             descSent = false;
             remoteReady = false;
             pendingIce.length = 0;
+            await logIceStats(pc, 'before-restart');
             await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
             await answerWithFirstReachable();
             if (!pc) return;
@@ -229,7 +233,7 @@
         }
     }
 
-    function logIceStats(target) {
+    function logIceStats(target, stage) {
         return target.getStats().then((report) => {
             const count = (type) => {
                 const byType = {};
@@ -241,6 +245,7 @@
             const pairs = [];
             report.forEach((s) => { if (s.type === 'candidate-pair') pairs.push(s.state); });
             console.warn('[dchat-call]', JSON.stringify({
+                stage,
                 mode,
                 restarted,
                 iceConnectionState: target.iceConnectionState,
@@ -248,6 +253,11 @@
                 local: count('local-candidate'),
                 remote: count('remote-candidate'),
                 pairs,
+                remoteSdp: summarizeCandidates(sdpCandidateLines(target.remoteDescription?.sdp)),
+                offer: mode === 'callee' ? summarizeCandidates(sdpCandidateLines(offer?.sdp?.sdp)) : undefined,
+                answers: received.answers,
+                trickled: summarizeCandidates(received.trickled),
+                errors: received.errors,
             }));
         }).catch(() => {});
     }
@@ -269,6 +279,9 @@
         hasRemote = false;
         remoteReady = false;
         restarted = false;
+        received.answers.length = 0;
+        received.trickled.length = 0;
+        received.errors.length = 0;
         pendingIce.length = 0;
         startCaller();
     }
@@ -280,7 +293,7 @@
         clearAllTimers();
         const dead = pc;
         try { localStream?.getTracks().forEach((t) => t.stop()); } catch (_) {}
-        if (dead) logIceStats(dead).finally(() => { try { dead.close(); } catch (_) {} });
+        if (dead) logIceStats(dead, 'failed').finally(() => { try { dead.close(); } catch (_) {} });
         pc = null;
         localStream = null;
         hasRemote = false;
@@ -313,6 +326,7 @@
         if (!pc && d.t !== 'ice') return;
         try {
             if (d.t === 'answer') {
+                received.answers.push(summarizeCandidates(sdpCandidateLines(d.sdp?.sdp)));
                 await pc.setRemoteDescription(d.sdp);
                 remoteReady = true;
                 await flushIce();
@@ -335,10 +349,13 @@
                 releaseHeldIce();
                 armConnectTimer();
             } else if (d.t === 'ice') {
+                received.trickled.push(d.candidate?.candidate);
                 if (remoteReady && pc) await pc.addIceCandidate(d.candidate);
                 else pendingIce.push(d.candidate);
             }
-        } catch (_) {}
+        } catch (e) {
+            received.errors.push(`${d.t}: ${e?.name ?? ''} ${e?.message ?? e}`.trim());
+        }
     }
 
     function toggleMic() {
