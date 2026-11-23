@@ -82,7 +82,7 @@ flowchart LR
 - **Verify:** `cargo tauri dev --profile dev` (or equivalent config) and the browser checklist from P0.5 inside the app window.
 
 ### P0.7 Webview compatibility spike
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.6
 - **Read:** [70-decisions-and-risks](70-decisions-and-risks.md#risks)
 - **Do:** inside the app window on macOS (WKWebView) and Windows (WebView2), test and record: boot, window drag/resize, `EventSource` to p2p, WebSocket to realtime and the terminal daemon, `iframe` to code-server, file upload by drag-and-drop, file download (export a document), clipboard read/write, `getUserMedia` (camera, microphone; add `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`), `getDisplayMedia` (screen share), a DChat call between the app and a browser peer, notifications, keyboard shortcuts (Cmd/Ctrl+W, Cmd+Q, Cmd+K) versus the app menu, `window.open` and external links.
