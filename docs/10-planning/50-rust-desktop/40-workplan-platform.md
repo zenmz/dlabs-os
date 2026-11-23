@@ -39,7 +39,7 @@ flowchart LR
 - **Verify:** `cargo build --workspace && make rust-check && (cd daemons/p2p && cargo build)`
 
 ### P0.2 Configuration, data dir, and dev profile
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.1
 - **Read:** [10-target-architecture](10-target-architecture.md#configuration), [60-engineering-rules](60-engineering-rules.md#this-machine-is-production), `docs/00-reference/30-runtime-paths.md`
 - **Do:**

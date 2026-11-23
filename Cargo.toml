@@ -61,6 +61,7 @@ tracing-appender = "0.2"
 directories = "6.0"
 sysinfo = "0.33"
 portable-pty = "0.9"
+tempfile = "3.17"
 
 # Internal crates
 dlabs-config = { path = "crates/dlabs-config" }
