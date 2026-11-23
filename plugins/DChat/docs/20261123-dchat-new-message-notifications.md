@@ -1,6 +1,6 @@
 # DChat: new-message notifications and sound
 
-Status 2026-11-23: phase 1 built, not yet tested in a browser with two nodes. The owner approved phase 1 with every proposal in §7 (Q1 yes, Q2 both on, Q3 phase 1 first, Q4 `localStorage` key, Q5 every message unless muted). Phase 2 not started.
+Status 2026-11-23: phase 1 built and pushed to `main` (`14cdcf7`); a test notification showed on Windows, but the two-node scenarios are not run yet. The owner approved phase 1 with every proposal in §7 (Q1 yes, Q2 both on, Q3 phase 1 first, Q4 `localStorage` key, Q5 every message unless muted). Phase 2 not started.
 
 ## 0. What was built
 

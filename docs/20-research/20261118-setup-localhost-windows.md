@@ -66,7 +66,7 @@ The runner then starts AI Chat, Metrics, and P2P itself. `p2p:listen` and `queue
 
 - Without `p2p:listen`, incoming mailbox messages pile up in the daemon inbox: DChat messages are not saved when the DChat window is closed, the AI assistant does not answer contacts, node-to-node task handovers do not arrive (first start found 31 held DChat messages).
 - `p2p:listen` reconnect-looped on Windows: the `/events` connection dropped after the first `identity` frame ("Unable to read from stream"). Cause: `read_timeout => 0` in `app/Console/Commands/P2pListen.php`, which Guzzle passes to `stream_set_timeout(..., 0, 0)`; on Windows every `fread` on an idle stream then fails. Changed to 60 seconds (safe: the daemon sends an SSE keep-alive every 15 s); verified stable.
-- Two `RebuildAssetsJob` jobs from 2026-09-13 sit in the queue and run once `queue:work` starts; decide to run or drop them first.
+- The two `RebuildAssetsJob` jobs from 2026-09-13 were dropped on 2026-11-23; the queue is empty and `queue:work` can start.
 - To survive closing the terminal, start in the background with output in `storage/logs/`:
 
 ```powershell
