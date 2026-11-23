@@ -9,6 +9,7 @@ members = [
     "crates/dlabs-db",
     "crates/dlabs-contract",
     "crates/dlabs-crypt",
+    "crates/dlabs-i18n",
     "crates/xtask",
     "apps/server",
     "apps/desktop",
@@ -105,3 +106,4 @@ dlabs-core = { path = "crates/dlabs-core" }
 dlabs-db = { path = "crates/dlabs-db" }
 dlabs-contract = { path = "crates/dlabs-contract" }
 dlabs-crypt = { path = "crates/dlabs-crypt" }
+dlabs-i18n = { path = "crates/dlabs-i18n" }
