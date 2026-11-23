@@ -73,4 +73,31 @@ impl HealthCheck {
             }
         }
     }
+
+    /// Polls the health check at `poll_interval` until it succeeds or `max_wait` elapses.
+    pub async fn wait_until_healthy(
+        &self,
+        poll_interval: Duration,
+        max_wait: Duration,
+    ) -> Result<(), SupervisorError> {
+        let start = tokio::time::Instant::now();
+        let mut last_err = None;
+
+        while start.elapsed() < max_wait {
+            match self.check().await {
+                Ok(()) => return Ok(()),
+                Err(err) => {
+                    last_err = Some(err);
+                    tokio::time::sleep(poll_interval).await;
+                }
+            }
+        }
+
+        let err_detail = last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "Unknown timeout".to_string());
+        Err(SupervisorError::HealthCheckFailed(format!(
+            "Health check timed out after {max_wait:?}: {err_detail}"
+        )))
+    }
 }

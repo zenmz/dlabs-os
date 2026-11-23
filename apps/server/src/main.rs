@@ -3,6 +3,7 @@
 #![allow(clippy::print_stdout)]
 
 use dlabs_config::{Config, Profile};
+use dlabs_core::LegacyStack;
 use dlabs_http::{AppState, create_app, run_server};
 use dlabs_legacy::{LegacyForwarder, OwnershipMap};
 use std::path::PathBuf;
@@ -17,10 +18,14 @@ async fn main() -> ExitCode {
     let mut profile_opt: Option<Profile> = None;
     let mut config_path_opt: Option<PathBuf> = None;
     let mut print_config = false;
+    let mut no_sidecars = false;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "--no-sidecars" => {
+                no_sidecars = true;
+            }
             "--profile" => {
                 if i + 1 < args.len() {
                     i += 1;
@@ -71,6 +76,9 @@ async fn main() -> ExitCode {
                 println!("  --profile <dev|production>   Set runtime profile");
                 println!("  --config <path>              Path to custom config.toml");
                 println!("  --print-config               Print resolved configuration and exit");
+                println!(
+                    "  --no-sidecars                Run server without starting supervised sidecars"
+                );
                 println!("  --help, -h                   Show this help message");
                 return ExitCode::SUCCESS;
             }
@@ -101,17 +109,35 @@ async fn main() -> ExitCode {
         .with_env_filter(&config.log_level)
         .try_init();
 
+    // 1. Optionally supervise legacy sidecar stack in sequence
+    let mut legacy_stack: Option<LegacyStack> = None;
+    if !no_sidecars {
+        let legacy_path = config.resolve_legacy_path();
+        let sidecar_logs = config.data_dir.join("logs").join("sidecars");
+        let mut stack = LegacyStack::new(legacy_path, config.ports, sidecar_logs);
+        println!("Starting supervised legacy sidecar stack...");
+        if let Err(e) = stack.start().await {
+            eprintln!("Failed to start legacy sidecars: {e}");
+            return ExitCode::from(1);
+        }
+        legacy_stack = Some(stack);
+    }
+
+    // 2. Bind core gateway listener
     let bind_addr = format!("127.0.0.1:{}", config.ports.core);
     let listener = match TcpListener::bind(&bind_addr).await {
         Ok(l) => l,
         Err(e) => {
             eprintln!("Failed to bind to {bind_addr}: {e}");
+            if let Some(mut stack) = legacy_stack {
+                let _ = stack.stop().await;
+            }
             return ExitCode::from(1);
         }
     };
 
     println!(
-        "DLabsOS server running on http://{} (profile: {})",
+        "DLabsOS core server running on http://{} (profile: {})",
         bind_addr, config.profile
     );
     println!(
@@ -131,11 +157,34 @@ async fn main() -> ExitCode {
 
     let app = create_app(state);
 
-    if let Err(e) = run_server(listener, app).await {
-        eprintln!("Server error: {e}");
-        return ExitCode::from(1);
+    // 3. Graceful shutdown handler
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let _ = tokio::signal::ctrl_c().await;
+        println!("\nShutdown signal received, shutting down gracefully...");
+        let _ = shutdown_tx.send(());
+    });
+
+    let server_task = tokio::spawn(async move { run_server(listener, app).await });
+
+    tokio::select! {
+        res = server_task => {
+            if let Ok(Err(e)) = res {
+                eprintln!("Server error: {e}");
+            }
+        }
+        _ = shutdown_rx => {}
     }
 
+    // 4. Gracefully terminate supervised sidecars in reverse order
+    if let Some(mut stack) = legacy_stack {
+        println!("Stopping supervised legacy sidecars...");
+        if let Err(e) = stack.stop().await {
+            eprintln!("Error stopping sidecars: {e}");
+        }
+    }
+
+    println!("DLabsOS core server shut down cleanly.");
     ExitCode::SUCCESS
 }
 

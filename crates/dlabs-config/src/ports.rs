@@ -4,7 +4,7 @@ use crate::profile::Profile;
 use serde::{Deserialize, Serialize};
 
 /// All network ports utilized across DLabsOS.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PortLayout {
     /// Rust core HTTP gateway (5758, dev: 15758).
     pub core: u16,

@@ -73,6 +73,31 @@ impl Config {
         }
     }
 
+    /// Resolves the path to the legacy Laravel backend.
+    ///
+    /// Priority:
+    /// 1. Explicitly configured `legacy_path`
+    /// 2. Sibling development worktree `../core-rust-dev` (if artisan exists)
+    /// 3. Current directory `.` (if artisan exists)
+    /// 4. Fallback default `../core-rust-dev`
+    pub fn resolve_legacy_path(&self) -> PathBuf {
+        if let Some(ref p) = self.legacy_path {
+            return p.clone();
+        }
+
+        let dev_worktree = Path::new("../core-rust-dev");
+        if dev_worktree.is_dir() && dev_worktree.join("artisan").is_file() {
+            return PathBuf::from("../core-rust-dev");
+        }
+
+        let current = Path::new("artisan");
+        if current.is_file() {
+            return PathBuf::from(".");
+        }
+
+        PathBuf::from("../core-rust-dev")
+    }
+
     /// Loads configuration with optional profile and config file overrides.
     pub fn load(
         profile_override: Option<Profile>,

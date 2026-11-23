@@ -66,7 +66,7 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-legacy -p dlabs-http`
 
 ### P0.5 Legacy stack as supervised sidecars
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.3, P0.4
 - **Read:** `docs/00-reference/30-runtime-paths.md` (Octane, queue, Reverb, p2p-listen, runner sections), `deploy/launchd/`
 - **Do:** `dlabs-core` legacy profile that starts, in order: Octane on the legacy port (FrankenPHP on POSIX, RoadRunner on Windows, same flags as the launchd plist except port), `queue:work database`, `reverb:start`, `p2p:listen`, and `drunnerd` (which keeps running package daemons until P2). Wait for each health check before the next. Use a dev worktree (`git worktree add ../core-rust-dev`) with a copied database and the `.env` from `xtask dev-legacy-env`.

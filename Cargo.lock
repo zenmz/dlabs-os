@@ -194,6 +194,19 @@ dependencies = [
 [[package]]
 name = "dlabs-core"
 version = "0.1.0"
+dependencies = [
+ "dlabs-config",
+ "dlabs-http",
+ "dlabs-legacy",
+ "dlabs-supervisor",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "dlabs-http"
@@ -239,6 +252,7 @@ name = "dlabs-server"
 version = "0.1.0"
 dependencies = [
  "dlabs-config",
+ "dlabs-core",
  "dlabs-http",
  "dlabs-legacy",
  "serde",
