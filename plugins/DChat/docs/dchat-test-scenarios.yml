@@ -679,6 +679,24 @@ skenario:
     status: belum-diuji
     catatan: "Plan: docs/20261123-dchat-delete-for-everyone.md. Old DChat versions keep showing the message (expected)."
 
+  - id: unread-bertahan-reload
+    kategori: fitur-pesan
+    judul: "Unread counts survive a reload and include messages that arrived while the browser was closed"
+    prakondisi: "Two peers are contacts."
+    langkah:
+      - "Receiver: close the DLabsOS tab. Sender: send two messages."
+      - "Receiver: open DLabsOS and DChat, do not open that conversation."
+      - "Reload the page."
+      - "Open the conversation, then reload again."
+    diharapkan:
+      - "Before opening: badge 2 on the conversation and the Unread tab lists it, also after a reload."
+      - "After opening and reloading: 0."
+    jangan_sampai:
+      - "Badge 0 after a reload while the messages were never opened."
+      - "Own messages, system lines or deleted messages counted as unread."
+    status: belum-diuji
+    catatan: "Plan: docs/20261123-dchat-unread-after-reload.md. Checked once on the owner's node (1 unread from 2026-11-22 survived two reloads)."
+
   - id: fitur-notif-setelan
     kategori: fitur-pesan
     judul: "Settings > Notifications: allow button, desktop / sound / preview toggles"

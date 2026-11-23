@@ -227,6 +227,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             invite: m.text ? parseInvite(m.text) : null,
             card: m.text ? parseCard(m.text) : null,
             deletedRaw: m.deleted ? m.author : (m.deletedBy || null),
+            readByMe: m.readByMe,
         };
     }
 
@@ -780,7 +781,19 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             if (conv.kind === 'group') hub.groups.applyLog(conv.topic, sysEvents(loaded));
             settleAll(conv.topic, loaded);
             setList(conv.topic, loaded);
+            restoreUnread(conv.topic, loaded);
         } catch (_) { if (!byTopic.has(conv.topic)) setList(conv.topic, []); }
+    }
+    // Unread lives in memory only, so it is rebuilt from my own `read` receipts each time the history loads.
+    function restoreUnread(topic, list) {
+        if (focus.isViewing(topic, currentTopic)) return;
+        const unread = list.filter((m) => m.author !== myId() && m.readByMe === false && !m.sys && !m.deleted);
+        const prev = metaNow()[topic] || {};
+        writeMeta(topic, {
+            ...prev,
+            unread: unread.length,
+            mentioned: unread.some((m) => mentionsMe(m.text, myId())),
+        });
     }
     // Join a raw topic (used by groups.inviteToGroup for the inviter↔invitee 1:1 topic).
     function ensureJoinedTopic(topic, members) {

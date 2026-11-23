@@ -15,6 +15,7 @@ One per person per message (key `{msg_author}:{msg_ts}:{reactor}` → emoji). Re
 - **`delivered`**: automatic when another's message becomes known (gossip or catch-up). Proof the message is on the recipient's device.
 - **`read`**: fired by `markRead` when the user actually sees the conversation. Best-effort, no retry. One receipt per (topic, author) with the latest `ts`, applied cumulatively.
 - **Groups**: `read` events carry `by`. Status turns blue only when ALL other members read; otherwise `delivered` + "Read N/M".
+- **Unread after reload**: unread counts live in memory, so `restoreUnread()` rebuilds them each time a history loads: messages from others newer than my own `read` receipt for that author (`readByMe` from `crdtHistory`), excluding system lines and deleted messages.
 - **Focus gate**: `windowActive = kernelFocused && browserFocused` (`windowFocused()` space-aware; tab visible and `document.hasFocus()`). While blurred, messages stay unread until `flushRead()` (idempotent). Default `kernelFocused=false`.
 - 1:1 status rises from a real transport ACK: mailbox `delivered` event (topic `mailbox:dchat:{author}:{ts}`). Groups have no ACK and use a connectivity heuristic.
 

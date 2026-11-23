@@ -248,8 +248,17 @@ export async function crdtHistory(p2p, topic, self) {
         for (const reader of rc.read) readUpTo.set(reader, Math.max(readUpTo.get(reader) ?? 0, Number(ts)));
     }
 
+    // My own `read` receipt per author marks what I already saw, so unread counts can be rebuilt after a reload.
+    const myReadUpTo = new Map();
+    for (const [rk, rc] of Object.entries(receipts)) {
+        if (!rc.read.has(myId)) continue;
+        const [author, ts] = rk.split(':');
+        myReadUpTo.set(author, Math.max(myReadUpTo.get(author) ?? 0, Number(ts)));
+    }
+
     const out = [];
     for (const [rk, m] of msgs) {
+        if (m.author !== myId) m.readByMe = m.ts <= (myReadUpTo.get(m.author) ?? 0);
         const rx = reactions[rk];
         if (rx) m.reactions = rx;
         if (deletions[rk]) m.deletedBy = deletions[rk];
