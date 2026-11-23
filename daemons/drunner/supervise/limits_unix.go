@@ -19,27 +19,17 @@ const DesiredFileLimit uint64 = 10240
 const FileLimitApplies = true
 
 // RaiseFileLimit raises the runner's RLIMIT_NOFILE and returns the soft limit before and
-// after.
+// after. Children inherit it at fork.
 //
-// It was born from p2pd dying over and over on restart with errno 24 — EMFILE, a PER
-// PROCESS limit, not a machine-wide quota. The runner gave up with the verdict `crashloop`,
-// one word that points at the daemon's code and not at the descriptor budget holding it.
+// It exists because p2pd died over and over on startup with EMFILE under the runner: launchd
+// starts the runner with a soft limit of 256, and p2pd's startup burst (contact-sync to every
+// peer at once) needs more. Run by hand under `ulimit -n 256` it died the same way; under
+// 4096 it lived.
 //
-// What was proven: that same p2pd, run by hand, died under `ulimit -n 256` with that error
-// and lived under 10240 — at rest it uses ~190 descriptors, so what killed it was the spike
-// on startup (contact-sync to every peer at once), and even 190 sits far too close to 256.
-//
-// What was NOT proven, and therefore must not be written down as the cause: where that 256
-// came from. Ever since, the runner has always started with a soft limit of 10240 — via
-// `kickstart` as well as `bootout`+`bootstrap` — so this function is a no-op on this
-// machine, and the condition that killed p2pd cannot be reproduced. `launchctl limit
-// maxfiles` reports 256, but that is plainly not what applies.
-//
-// The value of this function therefore rests on two things that hold whatever the cause: it
-// lifts the ceiling on a machine that really does hand out a narrow budget, and it PRINTS
-// the ceiling in force. A limit nobody ever states cannot be told apart from a limit that
-// merely happened to suffice — and that is what made the first incident spend its time on
-// the wrong suspect.
+// Setrlimit is called EVEN WHEN the limit already looks high enough. The Go runtime raises its
+// own soft limit at startup and restores the original in every child it spawns, unless the
+// program calls Setrlimit itself. Skipping the call made the runner read 10240 and log
+// "10240 -> 10240" while every daemon still started with 256.
 func RaiseFileLimit() (lama, baru uint64, err error) {
 	var r syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &r); err != nil {
@@ -53,13 +43,12 @@ func RaiseFileLimit() (lama, baru uint64, err error) {
 	if r.Max < target {
 		target = r.Max
 	}
-	if lama >= target {
-		return lama, lama, nil
+	if lama < target {
+		r.Cur = target
 	}
 
-	r.Cur = target
 	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &r); err != nil {
-		return lama, lama, fmt.Errorf("raise RLIMIT_NOFILE to %d: %w", target, err)
+		return lama, lama, fmt.Errorf("set RLIMIT_NOFILE to %d: %w", r.Cur, err)
 	}
 
 	// Read BACK, not assumed from the value just written: the kernel may grant less than
