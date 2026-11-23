@@ -11,3 +11,5 @@ workspace = true
 dlabs-config = { workspace = true }
 anyhow = { workspace = true }
 tempfile = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

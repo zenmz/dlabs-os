@@ -57,6 +57,13 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        "i18n-export" => {
+            if let Err(e) = run_i18n_export(&args[1..]) {
+                eprintln!("Error exporting i18n catalogs: {e}");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
         "--help" | "-h" | "help" => {
             print_help();
             ExitCode::SUCCESS
@@ -90,6 +97,9 @@ fn print_help() {
     );
     println!(
         "  crypto-vectors    Generate Laravel-compatible crypto test vectors into crates/dlabs-crypt"
+    );
+    println!(
+        "  i18n-export       Export PHP backend translation files into JSON catalogs"
     );
     println!("  help              Show this help message");
 }
@@ -826,6 +836,95 @@ echo json_encode([
         out_path.display(),
         output.stdout.len()
     );
+    Ok(())
+}
+
+fn run_i18n_export(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let php_override = args.first().map(PathBuf::from);
+    let php_bin = resolve_php_bin(php_override);
+
+    let catalogs_dir = PathBuf::from("crates/dlabs-i18n/catalogs");
+    std::fs::create_dir_all(&catalogs_dir)?;
+
+    let php_script = r#"
+function flatten(array $array, string $prefix = ''): array {
+    $result = [];
+    foreach ($array as $key => $value) {
+        $fullKey = $prefix === '' ? (string)$key : $prefix . '.' . $key;
+        if (is_array($value)) {
+            $result = array_merge($result, flatten($value, $fullKey));
+        } else {
+            $result[$fullKey] = (string)$value;
+        }
+    }
+    return $result;
+}
+
+$locales = ['en', 'id'];
+$exports = [];
+
+foreach ($locales as $locale) {
+    $catalog = [];
+    // 1. Core translations
+    $coreFiles = glob(__DIR__ . "/lang/{$locale}/*.php") ?: [];
+    foreach ($coreFiles as $file) {
+        $group = basename($file, '.php');
+        $data = require $file;
+        if (is_array($data)) {
+            foreach (flatten($data, $group) as $k => $v) {
+                $catalog[$k] = (string)$v;
+            }
+        }
+    }
+
+    // 2. Plugin translations
+    $pluginFiles = glob(__DIR__ . "/plugins/*/lang/{$locale}/*.php") ?: [];
+    foreach ($pluginFiles as $file) {
+        $parts = explode('/', str_replace('\\', '/', $file));
+        $pluginDir = $parts[count($parts) - 4];
+        $ns = strtolower($pluginDir);
+        $group = basename($file, '.php');
+        $data = require $file;
+        if (is_array($data)) {
+            foreach (flatten($data, "{$ns}::{$group}") as $k => $v) {
+                $catalog[$k] = (string)$v;
+            }
+        }
+    }
+
+    ksort($catalog);
+    $exports[$locale] = $catalog;
+}
+
+echo json_encode($exports, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+"#;
+
+    let output = std::process::Command::new(&php_bin)
+        .args(["-r", php_script])
+        .output()?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "PHP i18n export script failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let obj = parsed.as_object().ok_or("Expected JSON object from PHP export")?;
+
+    for (locale, catalog) in obj {
+        let file_path = catalogs_dir.join(format!("{locale}.json"));
+        let json_str = serde_json::to_string_pretty(catalog)?;
+        std::fs::write(&file_path, format!("{json_str}\n"))?;
+        let count = catalog.as_object().map_or(0, |m| m.len());
+        println!(
+            "Exported {count} keys for locale '{locale}' to {}",
+            file_path.display()
+        );
+    }
+
     Ok(())
 }
 

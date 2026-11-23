@@ -138,7 +138,7 @@ flowchart LR
 - **Verify:** `cargo run -p dlabs-contract -- --target rust tests/contract/kernel/origin-guard`
 
 ### P1.5 i18n
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.1
 - **Read:** `docs/00-reference/50-workspace/90-i18n.md`
 - **Do:** `dlabs-i18n`: load backend catalogs; `xtask i18n-export` converts `lang/{locale}/*.php` and package `lang/` to JSON (PHP stays authoritative until cutover, then the JSON becomes the source); `translate(key, params, locale)` with Laravel `:param` replacement and fallback locale; `ns::key` package namespaces.

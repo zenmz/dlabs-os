@@ -1203,6 +1203,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dlabs-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "dlabs-legacy"
 version = "0.1.0"
 dependencies = [
@@ -6671,6 +6681,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dlabs-config",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
