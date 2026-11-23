@@ -106,7 +106,7 @@ flowchart LR
 ## P1 - Rust core foundation
 
 ### P1.1 Database layer
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.2
 - **Read:** [30-migration-strategy](30-migration-strategy.md#data-ownership-during-the-migration), `docs/00-reference/20-database.md`
 - **Do:** `dlabs-db` with sqlx SQLite pools (WAL, `busy_timeout`, `foreign_keys`), opening the legacy database in legacy mode; `xtask dump-schema` that runs `php artisan migrate:fresh` on a temp file and writes `tests/contract/schema/legacy.sql`; test helper creating a database from that schema plus a fixture SQL; `cargo sqlx prepare` workflow documented and wired into `rust-check`.

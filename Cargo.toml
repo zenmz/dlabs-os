@@ -6,6 +6,7 @@ members = [
     "crates/dlabs-legacy",
     "crates/dlabs-supervisor",
     "crates/dlabs-core",
+    "crates/dlabs-db",
     "crates/xtask",
     "apps/server",
     "apps/desktop",
@@ -86,3 +87,4 @@ dlabs-http = { path = "crates/dlabs-http" }
 dlabs-legacy = { path = "crates/dlabs-legacy" }
 dlabs-supervisor = { path = "crates/dlabs-supervisor" }
 dlabs-core = { path = "crates/dlabs-core" }
+dlabs-db = { path = "crates/dlabs-db" }

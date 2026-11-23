@@ -3,13 +3,22 @@
 # Runs several DLabsOS instances (peer-a/b/c/d) for P2P/DChat tests, install -> welcome wizard
 # -> lock screen tests, and real deploys (PUBLIC_HOST=<ip> docker --context <ctx> compose up -d).
 
-.PHONY: toolchain build up down fresh logs shell push bundle bundler bundle-matriks rust-check rust-test
+.PHONY: toolchain build up down fresh logs shell push bundle bundler bundle-matriks rust-check rust-test sqlx-check
 
 # Rust workspace verification and testsuite
 rust-check:
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
 	cargo deny check
+	@$(MAKE) sqlx-check
+
+sqlx-check:
+	@if command -v cargo-sqlx >/dev/null 2>&1; then \
+		echo "Checking sqlx offline query metadata..."; \
+		cargo sqlx prepare --check --workspace || exit 1; \
+	else \
+		echo "Notice: cargo-sqlx not installed; skipping compile-time offline query check."; \
+	fi
 
 rust-test:
 	cargo test --workspace
