@@ -1,0 +1,74 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use axum::http::StatusCode;
+use dlabs_http::shell::{BootPayload, render_shell_html, render_vite_tags};
+use dlabs_http::static_files::serve_static_file;
+use std::path::PathBuf;
+
+#[test]
+fn test_render_shell_html_matches_blade_template() {
+    let boot = BootPayload {
+        onboarded: true,
+        lock_enabled: false,
+        idle_minutes: 0,
+        pin_length: 6,
+        display_name: "zen".to_string(),
+        locale: "en".to_string(),
+        reverb: None,
+    };
+
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+
+    let html = render_shell_html(&workspace_root, &boot, "http://127.0.0.1:8000");
+
+    assert!(html.contains("<!DOCTYPE html>"));
+    assert!(html.contains("<html lang=\"en\">"));
+    assert!(html.contains("<title>DLabsOS</title>"));
+    assert!(html.contains("<link rel=\"icon\" href=\"/favicon.ico?v=2026071901\" sizes=\"48x48\" type=\"image/x-icon\">"));
+    assert!(html.contains("<body class=\"desktop-body\">"));
+    assert!(html.contains(r#"<script>window.__DLABS_BOOT__ = {"onboarded":true,"lockEnabled":false,"idleMinutes":0,"pinLength":6,"displayName":"zen","locale":"en","reverb":null};</script>"#));
+    assert!(html.contains("<div id=\"desktop\"></div>"));
+}
+
+#[test]
+fn test_render_vite_tags_with_hot_and_manifest() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+
+    let tags = render_vite_tags(&workspace_root, "http://127.0.0.1:8000");
+    assert!(!tags.is_empty());
+    assert!(tags.contains("resources/css/app.css") || tags.contains("/build/assets/app-"));
+}
+
+#[tokio::test]
+async fn test_static_file_serving_and_traversal_prevention() {
+    let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+
+    let build_dir = workspace_root.join("public/build");
+
+    // 1. Existing manifest file
+    let resp = serve_static_file(&build_dir, "manifest.json", false).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // 2. Traversal attempt rejected
+    let resp_traversal = serve_static_file(&build_dir, "../../../Cargo.toml", false).await;
+    assert_eq!(resp_traversal.status(), StatusCode::NOT_FOUND);
+
+    // 3. Non-existent file returns 404
+    let resp_404 = serve_static_file(&build_dir, "non-existent-asset.xyz", false).await;
+    assert_eq!(resp_404.status(), StatusCode::NOT_FOUND);
+}

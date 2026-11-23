@@ -38,12 +38,12 @@ async fn test_health_up_when_legacy_is_healthy() {
 
     let forwarder = Arc::new(LegacyForwarder::new(legacy_addr.port()));
     let ownership = Arc::new(OwnershipMap::default_embedded());
-    let state = AppState {
+    let state = AppState::new(
         forwarder,
         ownership,
-        legacy_port: legacy_addr.port(),
-        force_legacy: vec![],
-    };
+        legacy_addr.port(),
+        vec![],
+    );
 
     let app = create_app(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -76,12 +76,12 @@ async fn test_health_degraded_when_legacy_is_down() {
 
     let forwarder = Arc::new(LegacyForwarder::new(dead_port));
     let ownership = Arc::new(OwnershipMap::default_embedded());
-    let state = AppState {
+    let state = AppState::new(
         forwarder,
         ownership,
-        legacy_port: dead_port,
-        force_legacy: vec![],
-    };
+        dead_port,
+        vec![],
+    );
 
     let app = create_app(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -113,12 +113,12 @@ async fn test_strangler_proxy_fallback_routing() {
 
     let forwarder = Arc::new(LegacyForwarder::new(legacy_addr.port()));
     let ownership = Arc::new(OwnershipMap::default_embedded());
-    let state = AppState {
+    let state = AppState::new(
         forwarder,
         ownership,
-        legacy_port: legacy_addr.port(),
-        force_legacy: vec![],
-    };
+        legacy_addr.port(),
+        vec![],
+    );
 
     let app = create_app(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -148,12 +148,12 @@ async fn test_strangler_proxy_rejects_websocket_upgrade() {
 
     let forwarder = Arc::new(LegacyForwarder::new(legacy_addr.port()));
     let ownership = Arc::new(OwnershipMap::default_embedded());
-    let state = AppState {
+    let state = AppState::new(
         forwarder,
         ownership,
-        legacy_port: legacy_addr.port(),
-        force_legacy: vec![],
-    };
+        legacy_addr.port(),
+        vec![],
+    );
 
     let app = create_app(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

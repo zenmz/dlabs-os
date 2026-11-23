@@ -109,6 +109,7 @@ pub fn record_exchange(
             status: exchange.status,
             headers: None,
             json: clean_res_body,
+            body_contains: None,
             unordered: false,
             db: Vec::new(),
             broadcast: Vec::new(),

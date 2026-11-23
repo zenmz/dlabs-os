@@ -7,8 +7,10 @@ routes = [
     "GET /",
     "GET /storage/**",
     "GET /build/**",
+    "GET /favicon.ico",
+    "GET /robots.txt",
 ]
-state = "legacy"
+state = "rust"
 
 [module.kernel-preferences]
 routes = [

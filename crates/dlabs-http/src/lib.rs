@@ -8,6 +8,8 @@ pub mod registry;
 pub mod request_id;
 pub mod router;
 pub mod server;
+pub mod shell;
+pub mod static_files;
 
 pub use health::{CoreHealth, LegacyHealth, UpResponse, check_health};
 pub use locale::{ResolvedLocale, locale_negotiation_middleware};
@@ -17,3 +19,5 @@ pub use registry::{RegisteredRoute, RouteRegistry};
 pub use request_id::{RequestId, request_id_middleware};
 pub use router::{AppState, create_app};
 pub use server::run_server;
+pub use shell::{BootPayload, ReverbBootConfig, render_shell_html, resolve_boot_payload};
+pub use static_files::serve_static_file;
