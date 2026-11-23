@@ -1,8 +1,11 @@
 //! Application routing and strangler dispatch.
 
 use crate::health::check_health;
+use crate::locale::locale_negotiation_middleware;
+use crate::origin::verify_browser_origin;
+use crate::request_id::request_id_middleware;
 use axum::Router;
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::response::Response;
 use axum::routing::get;
 use dlabs_legacy::{LegacyForwarder, ModuleState, OwnershipMap};
@@ -27,11 +30,15 @@ impl std::fmt::Debug for AppState {
     }
 }
 
-/// Constructs the Axum application router with health check and strangler reverse proxy.
+/// Constructs the Axum application router with health check, origin guard, request tracking, and strangler reverse proxy.
 pub fn create_app(state: AppState) -> Router {
     Router::new()
         .route("/_core/up", get(health_handler))
         .fallback(fallback_handler)
+        .layer(axum::middleware::from_fn(verify_browser_origin))
+        .layer(axum::middleware::from_fn(locale_negotiation_middleware))
+        .layer(axum::middleware::from_fn(request_id_middleware))
+        .layer(DefaultBodyLimit::max(25 * 1024 * 1024))
         .with_state(state)
 }
 

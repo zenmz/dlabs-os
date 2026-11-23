@@ -73,6 +73,7 @@ tempfile = "3.17"
 libc = "0.2"
 url = "2.5"
 regex = "1.10"
+uuid = { version = "1.10", features = ["v4"] }
 
 # Tauri Desktop
 tauri = { version = "2.12.7", features = ["tray-icon", "image-png"] }

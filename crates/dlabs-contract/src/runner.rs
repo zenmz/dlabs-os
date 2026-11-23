@@ -1,6 +1,7 @@
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -104,6 +105,9 @@ impl LaravelServer {
             let schema_sql = std::fs::read_to_string(&schema_path)?;
             template_pool.execute_script(&schema_sql).await?;
         }
+        let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(template_pool.inner())
+            .await;
         template_pool.close().await;
 
         // Copy template to active
@@ -172,6 +176,9 @@ impl LaravelServer {
         fixture_path: Option<&str>,
     ) -> Result<(), ContractError> {
         // Reset active database from template
+        let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(self.db_pool.inner())
+            .await;
         self.db_pool.close().await;
 
         std::fs::copy(self.template_db.path(), self.active_db.path())?;
@@ -226,6 +233,73 @@ impl Drop for LaravelServer {
     }
 }
 
+/// Manages an in-process Rust Axum server with Stranglers and middleware.
+#[derive(Debug)]
+pub struct RustServer {
+    port: u16,
+    _handle: tokio::task::JoinHandle<()>,
+}
+
+impl RustServer {
+    pub async fn start(
+        _workspace_root: &Path,
+        port: Option<u16>,
+        legacy_port: u16,
+    ) -> Result<Self, ContractError> {
+        let port = port.unwrap_or_else(get_ephemeral_port);
+        let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}"))
+            .await
+            .map_err(ContractError::Io)?;
+
+        let forwarder = Arc::new(dlabs_legacy::LegacyForwarder::new(legacy_port));
+        let ownership = Arc::new(dlabs_legacy::OwnershipMap::default_embedded());
+        let state = dlabs_http::AppState {
+            forwarder,
+            ownership,
+            legacy_port,
+            force_legacy: vec![],
+        };
+
+        let app = dlabs_http::create_app(state);
+        let handle = tokio::spawn(async move {
+            let _ = dlabs_http::run_server(listener, app).await;
+        });
+
+        let server = Self {
+            port,
+            _handle: handle,
+        };
+
+        server.wait_until_ready().await?;
+        println!("Started Rust contract test server on port {port}...");
+        Ok(server)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    async fn wait_until_ready(&self) -> Result<(), ContractError> {
+        let client = reqwest::Client::new();
+        let up_url = format!("http://127.0.0.1:{}/_core/up", self.port);
+        let start = Instant::now();
+
+        while start.elapsed() < Duration::from_secs(10) {
+            if let Ok(res) = client.get(&up_url).send().await
+                && res.status().is_success()
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        Err(ContractError::Server(format!(
+            "Timed out waiting for Rust test server on port {}",
+            self.port
+        )))
+    }
+}
+
 /// Runs a list of contract cases against the specified target.
 pub async fn run_cases(
     workspace_root: &Path,
@@ -236,8 +310,16 @@ pub async fn run_cases(
     let mut report = RunReport::default();
     let client = reqwest::Client::new();
 
-    let mut laravel_server = if target == Target::Laravel || target == Target::Both {
-        Some(LaravelServer::start(workspace_root, port).await?)
+    let mut laravel_server =
+        if target == Target::Laravel || target == Target::Both || target == Target::Rust {
+            Some(LaravelServer::start(workspace_root, port).await?)
+        } else {
+            None
+        };
+
+    let rust_server = if target == Target::Rust || target == Target::Both {
+        let legacy_port = laravel_server.as_ref().map(|s| s.port()).unwrap_or(0);
+        Some(RustServer::start(workspace_root, None, legacy_port).await?)
     } else {
         None
     };
@@ -246,7 +328,9 @@ pub async fn run_cases(
         report.total += 1;
         let mut case_passed = true;
 
-        if let Some(server) = &mut laravel_server {
+        if let Some(server) = &mut laravel_server
+            && (target == Target::Laravel || target == Target::Both)
+        {
             server.reset_database(case.fixture.as_deref()).await?;
 
             if let Err(err_msg) =
@@ -262,16 +346,24 @@ pub async fn run_cases(
             }
         }
 
-        if target == Target::Rust || target == Target::Both {
-            // Target Rust stub until core modules switch
-            if target == Target::Rust {
-                // If explicitly running ONLY against Rust, check apps/server
+        if let Some(r_server) = &rust_server
+            && (target == Target::Rust || target == Target::Both)
+        {
+            if let Some(server) = &mut laravel_server {
+                server.reset_database(case.fixture.as_deref()).await?;
+            }
+
+            let pool = laravel_server.as_ref().map(|s| s.pool());
+            if let Some(p) = pool
+                && let Err(err_msg) =
+                    execute_case_against_server(&client, r_server.port(), p, case).await
+            {
                 case_passed = false;
                 report.failures.push(CaseFailure {
                     file: file.clone(),
                     name: case.name.clone(),
                     target: "rust".to_string(),
-                    message: "Rust handlers for this module not yet ported (P1.4+)".to_string(),
+                    message: err_msg,
                 });
             }
         }
@@ -313,18 +405,31 @@ async fn execute_case_against_server(
 
     let mut req_builder = client.request(method, &url);
 
-    // Default origin headers to satisfy VerifyBrowserOrigin
+    let has_origin_override = case.request.headers.keys().any(|k| {
+        let kl = k.to_ascii_lowercase();
+        kl == "sec-fetch-site"
+            || kl == "origin"
+            || kl == "x-requested-with"
+            || kl == "x-dlabsos-request"
+    });
+
     let mut headers = HeaderMap::new();
-    headers.insert(
-        HeaderName::from_static("sec-fetch-site"),
-        HeaderValue::from_static("same-origin"),
-    );
-    headers.insert(
-        HeaderName::from_static("x-requested-with"),
-        HeaderValue::from_static("XMLHttpRequest"),
-    );
+    if !has_origin_override {
+        headers.insert(
+            HeaderName::from_static("sec-fetch-site"),
+            HeaderValue::from_static("same-origin"),
+        );
+        headers.insert(
+            HeaderName::from_static("x-requested-with"),
+            HeaderValue::from_static("XMLHttpRequest"),
+        );
+    }
 
     for (k, v) in &case.request.headers {
+        if v.is_empty() {
+            // Explicit empty value overrides defaults and omits header
+            continue;
+        }
         if let (Ok(h_name), Ok(h_val)) = (
             HeaderName::from_bytes(k.as_bytes()),
             HeaderValue::from_str(v),
@@ -336,7 +441,14 @@ async fn execute_case_against_server(
     req_builder = req_builder.headers(headers);
 
     if let Some(body) = &case.request.body {
-        req_builder = req_builder.json(body);
+        match body {
+            Value::String(s) => {
+                req_builder = req_builder.body(s.clone());
+            }
+            _ => {
+                req_builder = req_builder.json(body);
+            }
+        }
     }
 
     let response = req_builder.send().await.map_err(|e| e.to_string())?;

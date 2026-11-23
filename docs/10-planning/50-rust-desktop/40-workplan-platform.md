@@ -130,7 +130,7 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-crypt`
 
 ### P1.4 HTTP foundations
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.4, P1.2
 - **Read:** [00-current-state](00-current-state.md#contracts-the-new-system-must-keep), `app/Http/Middleware/VerifyBrowserOrigin.php`, `app/Support/ApiMessage.php`
 - **Do:** `ApiError` → `ApiMessage` JSON; Laravel-style `422` validation error body; origin guard with identical rules and keys; locale negotiation; request id + tracing; body limit; route registration helper that also records the route in the ownership table.

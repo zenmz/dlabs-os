@@ -1090,6 +1090,7 @@ dependencies = [
  "anyhow",
  "dlabs-config",
  "dlabs-db",
+ "dlabs-http",
  "dlabs-legacy",
  "regex",
  "reqwest 0.12.28",
@@ -1197,6 +1198,8 @@ dependencies = [
  "tokio",
  "tower-http 0.7.1",
  "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
