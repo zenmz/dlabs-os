@@ -8,6 +8,14 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+/// Legacy migration and strangler proxy settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LegacyConfig {
+    /// List of module names forced to remain on legacy backend regardless of ownership.toml.
+    #[serde(default)]
+    pub force_legacy: Vec<String>,
+}
+
 /// Top-level configuration for DLabsOS.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
@@ -21,6 +29,9 @@ pub struct Config {
     pub log_level: String,
     /// Complete network port layout.
     pub ports: PortLayout,
+    /// Legacy strangler proxy configuration.
+    #[serde(default)]
+    pub legacy: LegacyConfig,
 }
 
 /// Partial configuration representation for file-based deserialization.
@@ -31,6 +42,7 @@ pub struct FileConfig {
     pub legacy_path: Option<PathBuf>,
     pub log_level: Option<String>,
     pub ports: Option<FilePortLayout>,
+    pub legacy: Option<LegacyConfig>,
 }
 
 /// Partial port layout for file-based deserialization.
@@ -86,6 +98,7 @@ impl Config {
             "info".to_string()
         };
         let mut ports = PortLayout::for_profile(profile);
+        let mut legacy = LegacyConfig::default();
 
         let config_path = config_path_override
             .map(Path::to_path_buf)
@@ -103,6 +116,10 @@ impl Config {
                     path: config_path.clone(),
                     source,
                 })?;
+
+            if let Some(l) = file_cfg.legacy {
+                legacy = l;
+            }
 
             if let Some(p) = file_cfg.profile
                 && profile_override.is_none()
@@ -171,12 +188,22 @@ impl Config {
         Self::override_port_from_env("DLABS_PORT_AI_CHAT", &mut ports.ai_chat)?;
         Self::override_port_from_env("DLABS_PORT_CODE_SERVER", &mut ports.code_server)?;
 
+        if let Ok(force_env) = std::env::var("DLABS_FORCE_LEGACY") {
+            let extra: Vec<String> = force_env
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            legacy.force_legacy.extend(extra);
+        }
+
         Ok(Self {
             profile,
             data_dir,
             legacy_path,
             log_level,
             ports,
+            legacy,
         })
     }
 

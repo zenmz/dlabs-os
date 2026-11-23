@@ -1,0 +1,46 @@
+# DLabsOS Strangler Proxy Route Ownership Table
+# Modules declare route patterns and their target migration state: "legacy" | "shadow" | "rust"
+# During P0 all routes are in "legacy" state.
+
+[module.kernel-shell]
+routes = [
+    "GET /",
+    "GET /storage/**",
+    "GET /build/**",
+]
+state = "legacy"
+
+[module.kernel-preferences]
+routes = [
+    "* /api/desktop-preferences/**",
+    "* /api/window-layout/**",
+    "* /api/widget-layout/**",
+    "* /api/sidebar-widths/**",
+    "* /api/dock-order/**",
+    "* /api/desktop-icons/**",
+    "* /api/themes/**",
+    "* /api/greeting/**",
+    "* /api/unsplash/**",
+    "* /api/onboarding/**",
+    "* /api/metrics/**",
+]
+state = "legacy"
+
+[module.kernel-lock]
+routes = [
+    "* /api/lock/**",
+]
+state = "legacy"
+
+[module.kernel-workspace]
+routes = [
+    "* /api/workspace/**",
+    "* /api/tasks/**",
+]
+state = "legacy"
+
+[module.kernel-packages]
+routes = [
+    "* /api/plugins/**",
+]
+state = "legacy"

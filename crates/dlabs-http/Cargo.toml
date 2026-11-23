@@ -8,3 +8,18 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+dlabs-config = { workspace = true }
+dlabs-legacy = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tower-http = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+http-body-util = { workspace = true }
+futures-util = { workspace = true }

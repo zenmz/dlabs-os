@@ -53,6 +53,7 @@ async fn test_health_tcp_check() {
 
     // Drop listener -> connect should fail
     drop(listener);
+    tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(probe.check().await.is_err());
 }
 
@@ -131,13 +132,17 @@ async fn test_child_process_stop_timeout_escalation() {
     #[cfg(unix)]
     {
         let tmp = tempfile::tempdir().unwrap();
-        // Process that explicitly ignores SIGTERM, forcing SIGKILL escalation on timeout
+        let ready_file = tmp.path().join("ready.txt");
+        // Process that explicitly ignores SIGTERM, writes ready file, and sleeps
         let spec = ProcessSpec {
             name: "stubborn-proc".to_string(),
             program: PathBuf::from("python3"),
             args: vec![
                 "-c".to_string(),
-                "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(10)".to_string(),
+                format!(
+                    "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); open('{}', 'w').write('ok'); time.sleep(10)",
+                    ready_file.display()
+                ),
             ],
             env: HashMap::new(),
             cwd: tmp.path().to_path_buf(),
@@ -146,11 +151,21 @@ async fn test_child_process_stop_timeout_escalation() {
         };
 
         let mut proc = ChildProcess::spawn(&spec).unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        // Wait until Python signals ready (meaning signal handler is installed)
+        let mut ready = false;
+        for _ in 0..50 {
+            if ready_file.exists() {
+                ready = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(ready, "Stubborn child process failed to start in time");
         assert!(proc.is_alive());
 
-        // Stop with short timeout (150ms) -> should force kill
-        let forced = proc.stop(Duration::from_millis(150)).await.unwrap();
+        // Stop with short timeout (100ms) -> should force kill
+        let forced = proc.stop(Duration::from_millis(100)).await.unwrap();
         assert!(forced);
         assert!(!proc.is_alive());
     }

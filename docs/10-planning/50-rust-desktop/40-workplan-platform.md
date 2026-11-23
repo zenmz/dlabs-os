@@ -58,7 +58,7 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-supervisor`
 
 ### P0.4 Strangler proxy
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.2
 - **Read:** [30-migration-strategy](30-migration-strategy.md#strangler-proxy)
 - **Do:** axum server on the core port; `dlabs-legacy` forwards everything to the legacy port with streaming bodies, hop-by-hop header stripping, `X-Forwarded-*`, unchanged `Host`/`Origin`; parse `ownership.toml` (all modules `legacy` for now); `force_legacy` override; health endpoint `/_core/up` that reports core and legacy health. WebSocket upgrades are not proxied (Reverb has its own port).

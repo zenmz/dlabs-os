@@ -63,3 +63,26 @@ legacy = 9998
     assert_eq!(cfg.ports.legacy, 9998);
     assert_eq!(cfg.ports.realtime, 8081);
 }
+
+#[test]
+fn test_config_force_legacy() {
+    let tmp = tempfile::tempdir().unwrap();
+    let config_file = tmp.path().join("config.toml");
+    std::fs::write(
+        &config_file,
+        r#"
+[legacy]
+force_legacy = ["package-dnote", "kernel-window-layout"]
+"#,
+    )
+    .unwrap();
+
+    let cfg = Config::load(Some(Profile::Production), Some(&config_file)).unwrap();
+    assert_eq!(
+        cfg.legacy.force_legacy,
+        vec![
+            "package-dnote".to_string(),
+            "kernel-window-layout".to_string()
+        ]
+    );
+}

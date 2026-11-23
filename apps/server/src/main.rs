@@ -3,11 +3,16 @@
 #![allow(clippy::print_stdout)]
 
 use dlabs_config::{Config, Profile};
+use dlabs_http::{AppState, create_app, run_server};
+use dlabs_legacy::{LegacyForwarder, OwnershipMap};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::sync::Arc;
+use tokio::net::TcpListener;
 
-fn main() -> ExitCode {
+#[tokio::main]
+async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let mut profile_opt: Option<Profile> = None;
     let mut config_path_opt: Option<PathBuf> = None;
@@ -92,10 +97,45 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(&config.log_level)
+        .try_init();
+
+    let bind_addr = format!("127.0.0.1:{}", config.ports.core);
+    let listener = match TcpListener::bind(&bind_addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("Failed to bind to {bind_addr}: {e}");
+            return ExitCode::from(1);
+        }
+    };
+
     println!(
-        "Starting DLabsOS server ({}) on 127.0.0.1:{}...",
-        config.profile, config.ports.core
+        "DLabsOS server running on http://{} (profile: {})",
+        bind_addr, config.profile
     );
+    println!(
+        "Strangler proxy forwarding unported routes to legacy backend at 127.0.0.1:{}",
+        config.ports.legacy
+    );
+
+    let forwarder = Arc::new(LegacyForwarder::new(config.ports.legacy));
+    let ownership = Arc::new(OwnershipMap::default_embedded());
+
+    let state = AppState {
+        forwarder,
+        ownership,
+        legacy_port: config.ports.legacy,
+        force_legacy: config.legacy.force_legacy.clone(),
+    };
+
+    let app = create_app(state);
+
+    if let Err(e) = run_server(listener, app).await {
+        eprintln!("Server error: {e}");
+        return ExitCode::from(1);
+    }
+
     ExitCode::SUCCESS
 }
 
@@ -123,4 +163,7 @@ fn print_resolved_config(config: &Config) {
     println!("  Runner:        {}", config.ports.runner);
     println!("  AI Chat:       {}", config.ports.ai_chat);
     println!("  Code Server:   {}", config.ports.code_server);
+    if !config.legacy.force_legacy.is_empty() {
+        println!("  Force Legacy:  {}", config.legacy.force_legacy.join(", "));
+    }
 }
