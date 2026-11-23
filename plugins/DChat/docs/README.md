@@ -31,4 +31,5 @@ YAML artifacts of manual browser testing (not Pest results). Read to reuse the s
 
 - [`20261120-dchat-optimization-and-features.md`](20261120-dchat-optimization-and-features.md) — DChat optimizations and features in general, including the owner's notes N1–N6.
 - [`20261120-dchat-group-chat-analysis.md`](20261120-dchat-group-chat-analysis.md) — group chat analysis and the WhatsApp-style status model.
+- [`20261123-dchat-new-message-notifications.md`](20261123-dchat-new-message-notifications.md) — OS notification and tone for new messages (phase 1, browser); phase 2 (no open tab) not started.
 - [`20261120-group-design-phase-3-4.md`](20261120-group-design-phase-3-4.md) — design for groups on the node, admins, group mailbox, leaving, name and photo; §8 lists what was built and the combined test steps.

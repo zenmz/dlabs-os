@@ -622,6 +622,46 @@ skenario:
       STAYS single check (receipt not sent); once B is made visible -> flushRead -> A becomes double
       check. Focus gate is honest.
 
+  - id: fitur-notif-pesan-baru
+    kategori: fitur-pesan
+    judul: "New message raises an OS notification + tone unless the user is reading that conversation"
+    prakondisi: "Two nodes are contacts. Receiver: one DLabsOS tab open, notifications allowed in Settings > Notifications."
+    langkah:
+      - "Receiver: close the DChat window. Sender: send a 1:1 text."
+      - "Receiver: minimize the browser. Sender: send a file, then a voice note."
+      - "Receiver: keep the browser visible but click another app (e.g. VS Code). Sender: send a text."
+      - "Sender: send a message in a group the receiver is in, while the receiver is online."
+      - "Receiver: open DChat on conversation A. Sender: send in A, then in B."
+      - "Receiver: click a notification with DChat closed."
+    diharapkan:
+      - "Steps 1-4: OS notification (title = sender, or 'group · sender'; body = text, or the file/voice label) plus a tone."
+      - "Step 5: message in A = no notification and no tone; message in B = tone only."
+      - "Step 6: DChat opens on that conversation."
+    jangan_sampai:
+      - "Notification for own messages, muted conversations, group system lines or edits."
+      - "A burst of notifications when joining a group with old history (older than 24 h stays quiet; one notification per conversation)."
+      - "Two tones for one message with two DLabsOS tabs open."
+    status: belum-diuji
+    catatan: "Kernel resources/js/kernel/desktop/p2pNotify.js, rules in kernel/lib/chatNotify.js (unit-tested). Plan: docs/20261123-dchat-new-message-notifications.md."
+
+  - id: fitur-notif-setelan
+    kategori: fitur-pesan
+    judul: "Settings > Notifications: allow button, desktop / sound / preview toggles"
+    prakondisi: "Browser permission for the site is 'Ask'."
+    langkah:
+      - "Open Settings > Notifications, click 'Allow notifications', accept the browser prompt."
+      - "Turn off 'Message sound', receive a message; turn it back on."
+      - "Turn off 'Show message content', receive a message."
+      - "Turn off 'Desktop notifications', receive a message."
+      - "Block notifications in the browser, reopen the section."
+    diharapkan:
+      - "After allowing, the section says notifications are allowed."
+      - "Sound off = notification without tone. Preview off = body 'New message'. Desktop off = tone only."
+      - "Blocked = the section explains how to allow it in the browser."
+    jangan_sampai:
+      - "A toggle that only takes effect after a reload."
+    status: belum-diuji
+
   - id: fitur-dual-carry-idempoten
     kategori: fitur-pesan
     judul: "1:1 sent via two paths (doc + mailbox): same fold key = idempotent, no doubled bubble"

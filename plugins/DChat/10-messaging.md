@@ -54,6 +54,16 @@ Deletion is **local**: peers keep copies, and new messages from them (or re-join
 - **Voice note**: via `sendFile` (direct-only), file name `dchat-voice-<ms>.webm` (marker + duration, since webm/opus lacks duration). Receiver detects the prefix → `VoiceNote.svelte` (decoded waveform, flat-bar fallback). Sender keeps a `localUrl` blob to replay.
 - **Image/video**: via blobs, detected by extension/mime (voice `.webm` excluded); thumbnail → lightbox `MediaViewer.svelte`.
 
+## Notifications
+
+The kernel notifier (`resources/js/kernel/desktop/p2pNotify.js`) raises the OS notification and tone, so it works with the DChat window closed while one DLabsOS tab is open. DChat feeds it through `stores/notifyDirectory.svelte.js`: contact names, conversation titles, muted topics (localStorage `dlabsos.dchat.notify.directory`) and the conversation on screen (`reportViewingConversation`). Settings > Notifications writes `dlabsos.dchat.notify.prefs` (desktop, sound, preview; all on by default) and asks for permission from a click.
+
+- Notifies 1:1 and group messages from others; skips muted conversations, system lines, edits and messages older than 24 hours (history replay on join).
+- While the user reads that conversation: nothing. DChat in front on another conversation: tone only. Anywhere else: OS notification + tone.
+- One notification per conversation (`tag` = topic); several tabs play one tone (`dlabsos.dchat.notify.lock`).
+- Clicking opens DChat on that conversation (`onOpenConversation`, or `takePendingConversation` when DChat mounts later).
+- Permission, directory and prefs are per origin: `http://localhost:5758` and `http://127.0.0.1:5758` are separate sites, so each needs notifications allowed and DChat opened once.
+
 ## Group invites
 
 A group is a frontend construct (localStorage cache plus node copy, see [`50-groups.md`](50-groups.md); random topic). The invite goes as a 1:1 message `dchat:invite:<base64(JSON{topic,title,members,keyHex})>` to each participant; the receiver's Join card saves the group with the **inviter's topic** and joins. Being a normal 1:1 message it is durable. The creator auto-joins. Requires inviter and receiver to be contacts and DChat opened once on the receiver (`joinAllKnown()`).

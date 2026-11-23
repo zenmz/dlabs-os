@@ -1,11 +1,13 @@
 <script>
-    // SettingsDialog (v2, lean): 2-column shell with only categories the P2P model supports: Profile, Account, Privacy, Notifications, About.
+    // Only categories the P2P model supports: Profile, Account, Privacy, Notifications, About.
     import { Button, Icon, Muted, Input, Toggle } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
     import QRCode from 'qrcode';
     import { onMount } from 'svelte';
     import { shortId } from '../lib/format.js';
     import { scopedT } from '@dlabsos/i18n';
+    import { readNotifyPrefs, writeNotifyPrefs } from '@dlabsos/kernel/lib/chatNotify.js';
+    import { notificationPermission, requestNotificationPermission } from '@dlabsos/kernel/desktop/p2pNotify.js';
     const t = scopedT('dchat');
 
     export let chat;           // facade (myId, convList)
@@ -45,6 +47,17 @@
             qrSvg = await QRCode.toString(JSON.stringify({ endpoint_id: id, nonce }), { type: 'svg', margin: 0, width: 160 });
         }
         catch (_) { qrSvg = ''; }
+    }
+
+    let notifyPrefs = readNotifyPrefs(localStorage);
+    let permission = notificationPermission();
+
+    function setNotifyPref(key, value) {
+        writeNotifyPrefs(localStorage, { [key]: value });
+        notifyPrefs = readNotifyPrefs(localStorage);
+    }
+    async function allowNotifications() {
+        permission = await requestNotificationPermission();
     }
 
     function muteAll() {
@@ -138,6 +151,40 @@
 
         {:else if section === 'notifications'}
             <h3 class="sd-title">{$t('ui.settings.notifications')}</h3>
+            <div class="sd-block">
+                <Toggle
+                    checked={notifyPrefs.desktop}
+                    label={$t('ui.settings.notifyDesktop')}
+                    on:change={(e) => setNotifyPref('desktop', e.target.checked)}
+                />
+                {#if permission === 'granted'}
+                    <Muted>{$t('ui.settings.notifyAllowed')}</Muted>
+                {:else if permission === 'denied'}
+                    <Muted>{$t('ui.settings.notifyDenied')}</Muted>
+                {:else if permission === 'unsupported'}
+                    <Muted>{$t('ui.settings.notifyUnsupported')}</Muted>
+                {:else}
+                    <div class="sd-actions-row">
+                        <Button size="sm" variant="primary" on:click={allowNotifications}><Icon name="bell-ring" size={14} /> {$t('ui.settings.notifyAllow')}</Button>
+                    </div>
+                    <Muted>{$t('ui.settings.notifyAsk')}</Muted>
+                {/if}
+            </div>
+            <div class="sd-block">
+                <Toggle
+                    checked={notifyPrefs.sound}
+                    label={$t('ui.settings.notifySound')}
+                    on:change={(e) => setNotifyPref('sound', e.target.checked)}
+                />
+            </div>
+            <div class="sd-block">
+                <Toggle
+                    checked={notifyPrefs.preview}
+                    label={$t('ui.settings.notifyPreview')}
+                    on:change={(e) => setNotifyPref('preview', e.target.checked)}
+                />
+                <Muted>{$t('ui.settings.notifyPreviewNote')}</Muted>
+            </div>
             <Muted>{$t('ui.settings.mutedCount', { muted: chat.convList.filter((c) => c.muted).length, total: chat.convList.length })}</Muted>
             <div class="sd-actions-row">
                 <Button size="sm" variant="ghost" on:click={muteAll}><Icon name="bell-off" size={14} /> {$t('ui.settings.muteAll')}</Button>
