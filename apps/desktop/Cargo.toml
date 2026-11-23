@@ -26,6 +26,7 @@ tauri-plugin-notification = { workspace = true }
 tauri-plugin-autostart = { workspace = true }
 tauri-plugin-deep-link = { workspace = true }
 tauri-plugin-opener = { workspace = true }
+tauri-plugin-updater = { workspace = true }
 
 tokio = { workspace = true }
 tracing = { workspace = true }

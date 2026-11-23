@@ -29,6 +29,20 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        "generate-updater-keys" => {
+            if let Err(e) = run_generate_updater_keys(&args[1..]) {
+                eprintln!("Error generating updater keys: {e}");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
+        "release" => {
+            if let Err(e) = run_release(&args[1..]) {
+                eprintln!("Error running release: {e}");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
         "--help" | "-h" | "help" => {
             print_help();
             ExitCode::SUCCESS
@@ -52,6 +66,10 @@ fn print_help() {
     );
     println!(
         "  setup-dev-worktree Prepare ../core-rust-dev worktree with copied DB, symlinks, and .env"
+    );
+    println!("  generate-updater-keys Generate minisign keypair for Tauri updater in DVault");
+    println!(
+        "  release           Build desktop installers (.dmg on macOS, NSIS on Windows) with signing checks"
     );
     println!("  help              Show this help message");
 }
@@ -274,4 +292,299 @@ fn transform_env_to_dev(input: &str) -> String {
     }
 
     lines.join("\n") + "\n"
+}
+
+fn run_generate_updater_keys(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out_path = PathBuf::from("storage/dvault/updater.key");
+    let mut password = String::new();
+    let mut force = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" | "-o" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    out_path = PathBuf::from(&args[i]);
+                }
+            }
+            "--password" | "-p" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    password = args[i].clone();
+                }
+            }
+            "--force" | "-f" => {
+                force = true;
+            }
+            "--help" | "-h" => {
+                println!("Usage: cargo xtask generate-updater-keys [OPTIONS]");
+                println!();
+                println!("Options:");
+                println!(
+                    "  --out, -o <path>       Output path for private key (default: storage/dvault/updater.key)"
+                );
+                println!("  --password, -p <pwd>   Private key passphrase (default: empty)");
+                println!("  --force, -f            Overwrite existing key files");
+                return Ok(());
+            }
+            other => {
+                return Err(format!("Unknown option: {other}").into());
+            }
+        }
+        i += 1;
+    }
+
+    if let Some(parent) = out_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    println!("Generating Tauri updater minisign keypair...");
+    println!("Private key destination: {}", out_path.display());
+
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.args(["tauri", "signer", "generate"]);
+    cmd.arg("-p").arg(&password);
+    cmd.arg("-w").arg(&out_path);
+    if force {
+        cmd.arg("--force");
+    }
+
+    let status = cmd.status()?;
+    if !status.success() {
+        return Err("Failed to generate updater keys via cargo tauri signer generate".into());
+    }
+
+    let pub_path = PathBuf::from(format!("{}.pub", out_path.display()));
+    if pub_path.exists() {
+        let pub_key = std::fs::read_to_string(&pub_path)?;
+        println!();
+        println!("============================================================");
+        println!("Public Key generated at {}:", pub_path.display());
+        println!("{}", pub_key.trim());
+        println!("============================================================");
+        println!();
+        println!("To configure in apps/desktop/tauri.conf.json:");
+        println!(
+            r#"  "plugins": {{ "updater": {{ "pubkey": "{}" }} }}"#,
+            pub_key.trim().replace('\n', "")
+        );
+        println!();
+        println!(
+            "IMPORTANT: The private key is saved in DVault ({}).",
+            out_path.display()
+        );
+        println!("NEVER commit the private key to version control!");
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if out_path.exists() {
+            let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+
+    Ok(())
+}
+
+fn run_release(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut target_opt: Option<String> = None;
+    let mut force_unsigned = false;
+    let mut bundle_opt: Option<String> = None;
+    let mut dry_run = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--target" | "-t" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    target_opt = Some(args[i].clone());
+                }
+            }
+            "--bundle" | "-b" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    bundle_opt = Some(args[i].clone());
+                }
+            }
+            "--unsigned" => {
+                force_unsigned = true;
+            }
+            "--dry-run" => {
+                dry_run = true;
+            }
+            "--help" | "-h" => {
+                println!("Usage: cargo xtask release [OPTIONS]");
+                println!();
+                println!("Options:");
+                println!(
+                    "  --target, -t <triple>  Target architecture triple (e.g. aarch64-apple-darwin)"
+                );
+                println!("  --bundle, -b <targets> Bundle format(s) to produce (dmg, nsis, app)");
+                println!("  --unsigned             Force unsigned installer build");
+                println!("  --dry-run              Print the commands without executing");
+                return Ok(());
+            }
+            other => {
+                return Err(format!("Unknown option: {other}").into());
+            }
+        }
+        i += 1;
+    }
+
+    println!("============================================================");
+    println!("DLabsOS Release Builder (Tauri 2)");
+    println!("============================================================");
+
+    // 1. Check OS and Signing Credentials
+    let is_macos = cfg!(target_os = "macos")
+        || target_opt
+            .as_deref()
+            .is_some_and(|t| t.contains("darwin") || t.contains("apple"));
+    let is_windows =
+        cfg!(target_os = "windows") || target_opt.as_deref().is_some_and(|t| t.contains("windows"));
+
+    let mut is_signed = false;
+
+    if force_unsigned {
+        println!("Build mode: UNSIGNED (requested via --unsigned)");
+    } else if is_macos {
+        let has_identity = std::env::var("APPLE_SIGNING_IDENTITY").is_ok()
+            || std::env::var("APPLE_CERTIFICATE").is_ok();
+        let has_notary = std::env::var("APPLE_ID").is_ok()
+            && std::env::var("APPLE_PASSWORD").is_ok()
+            && std::env::var("APPLE_TEAM_ID").is_ok();
+
+        if has_identity && has_notary {
+            println!("macOS code signing and notarization credentials detected.");
+            is_signed = true;
+        } else {
+            println!("macOS signing credentials not detected in environment:");
+            println!(
+                "  Missing: APPLE_SIGNING_IDENTITY / APPLE_CERTIFICATE, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID"
+            );
+            println!("  Building UNSIGNED installer (.dmg / .app)");
+            println!(
+                "  Signed release status: blocked: owner credentials (see Q1 in 70-decisions-and-risks.md)"
+            );
+        }
+    } else if is_windows {
+        let has_cert = std::env::var("WINDOWS_CERTIFICATE").is_ok();
+        if has_cert {
+            println!("Windows code signing certificate detected.");
+            is_signed = true;
+        } else {
+            println!("Windows signing certificate not detected in environment:");
+            println!("  Missing: WINDOWS_CERTIFICATE / WINDOWS_CERTIFICATE_PASSWORD");
+            println!("  Building UNSIGNED installer (NSIS .exe)");
+            println!(
+                "  Signed release status: blocked: owner credentials (see Q1 in 70-decisions-and-risks.md)"
+            );
+        }
+    }
+
+    // 2. Check updater signing key
+    let dvault_key = Path::new("storage/dvault/updater.key");
+    let updater_key_content =
+        if std::env::var("TAURI_SIGNING_PRIVATE_KEY").is_err() && dvault_key.exists() {
+            println!(
+                "Loading updater signing key from DVault ({})",
+                dvault_key.display()
+            );
+            std::fs::read_to_string(dvault_key).ok()
+        } else {
+            None
+        };
+
+    // 3. Assemble cargo tauri build command
+    let mut cmd_args = vec!["tauri".to_string(), "build".to_string()];
+    if let Some(target) = &target_opt {
+        cmd_args.push("--target".to_string());
+        cmd_args.push(target.clone());
+    }
+    if let Some(bundles) = &bundle_opt {
+        cmd_args.push("--bundles".to_string());
+        cmd_args.push(bundles.clone());
+    }
+
+    println!();
+    println!("Executing: cargo {}", cmd_args.join(" "));
+    println!();
+
+    if dry_run {
+        println!("Dry run completed successfully.");
+        return Ok(());
+    }
+
+    let mut cmd = std::process::Command::new("cargo");
+    cmd.args(&cmd_args);
+    if let Some(key) = updater_key_content {
+        cmd.env("TAURI_SIGNING_PRIVATE_KEY", key.trim());
+    }
+
+    let status = cmd.status()?;
+    if !status.success() {
+        return Err("cargo tauri build failed".into());
+    }
+
+    // 4. Inspect generated artifacts
+    let bundle_dir = if let Some(target) = &target_opt {
+        PathBuf::from("target")
+            .join(target)
+            .join("release")
+            .join("bundle")
+    } else {
+        PathBuf::from("target").join("release").join("bundle")
+    };
+
+    println!();
+    println!("============================================================");
+    println!("Build completed successfully!");
+    println!("Installer artifacts location: {}", bundle_dir.display());
+    println!(
+        "Signing status: {}",
+        if is_signed {
+            "SIGNED & NOTARIZED"
+        } else {
+            "UNSIGNED (blocked: owner credentials)"
+        }
+    );
+    println!("============================================================");
+
+    if bundle_dir.is_dir() {
+        inspect_artifacts(&bundle_dir)?;
+    }
+
+    Ok(())
+}
+
+fn inspect_artifacts(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let mut found = false;
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = inspect_artifacts(&path);
+            } else if let Some(ext) = path.extension() {
+                let ext_str = ext.to_string_lossy();
+                if ["dmg", "exe", "msi", "app", "deb", "AppImage"].contains(&ext_str.as_ref())
+                    && let Ok(meta) = entry.metadata()
+                {
+                    let size_mb = meta.len() as f64 / (1024.0 * 1024.0);
+                    println!(
+                        "  - {:<40} ({:.2} MB)",
+                        path.file_name().unwrap_or_default().to_string_lossy(),
+                        size_mb
+                    );
+                    found = true;
+                }
+            }
+        }
+    }
+    if !found && dir.ends_with("bundle") {
+        println!("  (No installer artifacts found in root bundle directory)");
+    }
+    Ok(())
 }

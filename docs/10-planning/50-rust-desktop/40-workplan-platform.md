@@ -90,7 +90,7 @@ flowchart LR
 - **Verify:** the research doc exists and covers every item.
 
 ### P0.8 Installers, signing, updater
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.6
 - **Read:** `docs/00-reference/75-native-release.md`
 - **Do:** ship the legacy native bundle (`core:bundle` output for the target) as a Tauri resource so the P0 app needs no PHP on the machine; build `.dmg` (arm64 and x86_64) and Windows NSIS installer; generate the updater key pair (private key into DVault, never into the repo); updater endpoint config; signing and notarization steps scripted in `xtask release`, reading credentials from env.

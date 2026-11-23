@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Allowlisted capabilities for DLabsOS webview","local":true,"windows":["main","splash"],"permissions":["core:default","opener:default","notification:default","autostart:default","deep-link:default"]}}
+{"default":{"identifier":"default","description":"Allowlisted capabilities for DLabsOS webview","local":true,"windows":["main","splash"],"permissions":["core:default","opener:default","notification:default","autostart:default","deep-link:default","updater:default"]}}

@@ -147,6 +147,7 @@ fn main() -> ExitCode {
         ))
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             // Setup Tray Icon & Menu
             let open_item = MenuItem::with_id(app, "open", "Open DLabsOS", true, None::<&str>)?;
