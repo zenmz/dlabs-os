@@ -7,6 +7,7 @@ members = [
     "crates/dlabs-supervisor",
     "crates/dlabs-core",
     "crates/dlabs-db",
+    "crates/dlabs-contract",
     "crates/xtask",
     "apps/server",
     "apps/desktop",
@@ -51,6 +52,7 @@ sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runti
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_yaml = "0.9"
 toml = "0.8"
 
 # Errors
@@ -69,6 +71,7 @@ portable-pty = "0.9"
 tempfile = "3.17"
 libc = "0.2"
 url = "2.5"
+regex = "1.10"
 
 # Tauri Desktop
 tauri = { version = "2.12.7", features = ["tray-icon", "image-png"] }
@@ -88,3 +91,4 @@ dlabs-legacy = { path = "crates/dlabs-legacy" }
 dlabs-supervisor = { path = "crates/dlabs-supervisor" }
 dlabs-core = { path = "crates/dlabs-core" }
 dlabs-db = { path = "crates/dlabs-db" }
+dlabs-contract = { path = "crates/dlabs-contract" }

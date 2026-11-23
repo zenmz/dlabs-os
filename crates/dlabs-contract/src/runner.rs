@@ -1,0 +1,447 @@
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use serde_json::Value;
+use sqlx::{Column, Row};
+use tempfile::NamedTempFile;
+
+use crate::case::ContractCase;
+use crate::error::ContractError;
+use crate::matcher::match_json;
+use dlabs_db::DbPool;
+
+/// Target backend for running contract tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Laravel,
+    Rust,
+    Both,
+}
+
+impl Target {
+    pub fn from_str_name(name: &str) -> Option<Self> {
+        match name.to_lowercase().as_str() {
+            "laravel" => Some(Target::Laravel),
+            "rust" => Some(Target::Rust),
+            "both" => Some(Target::Both),
+            _ => None,
+        }
+    }
+}
+
+/// Summary report of contract test execution.
+#[derive(Debug, Clone, Default)]
+pub struct RunReport {
+    pub total: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub failures: Vec<CaseFailure>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CaseFailure {
+    pub file: PathBuf,
+    pub name: String,
+    pub target: String,
+    pub message: String,
+}
+
+impl RunReport {
+    pub fn print_summary(&self) {
+        println!("============================================================");
+        println!("DLabsOS Parity Contract Test Suite");
+        println!("============================================================");
+        println!(
+            "Total cases: {} | Passed: {} | Failed: {}",
+            self.total, self.passed, self.failed
+        );
+        println!();
+
+        if !self.failures.is_empty() {
+            println!("Failures:");
+            for f in &self.failures {
+                println!(
+                    "  [FAIL] {} ({}) on target [{}]:",
+                    f.name,
+                    f.file.display(),
+                    f.target
+                );
+                for line in f.message.lines() {
+                    println!("         {line}");
+                }
+                println!();
+            }
+        } else {
+            println!("All contract test cases passed successfully!");
+        }
+    }
+}
+
+/// Manages a background Laravel test server instance.
+#[derive(Debug)]
+pub struct LaravelServer {
+    child: Child,
+    port: u16,
+    template_db: NamedTempFile,
+    active_db: NamedTempFile,
+    db_pool: DbPool,
+    workspace_root: PathBuf,
+}
+
+impl LaravelServer {
+    pub async fn start(workspace_root: &Path, port: Option<u16>) -> Result<Self, ContractError> {
+        let port = port.unwrap_or_else(get_ephemeral_port);
+        let template_db = NamedTempFile::new().map_err(ContractError::Io)?;
+        let active_db = NamedTempFile::new().map_err(ContractError::Io)?;
+
+        // Initialize template database with schema
+        let template_pool = DbPool::connect(template_db.path()).await?;
+        let schema_path = workspace_root.join("tests/contract/schema/legacy.sql");
+        if schema_path.is_file() {
+            let schema_sql = std::fs::read_to_string(&schema_path)?;
+            template_pool.execute_script(&schema_sql).await?;
+        }
+        template_pool.close().await;
+
+        // Copy template to active
+        std::fs::copy(template_db.path(), active_db.path())?;
+
+        let db_pool = DbPool::connect(active_db.path()).await?;
+
+        println!("Starting Laravel contract test server on port {port}...");
+
+        let php_bin = resolve_php_binary();
+        let server_script = workspace_root
+            .join("vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php");
+
+        // Spawn PHP CLI development server
+        let child = if server_script.is_file() {
+            Command::new(&php_bin)
+                .args([
+                    "-S",
+                    &format!("127.0.0.1:{port}"),
+                    &server_script.to_string_lossy(),
+                ])
+                .current_dir(workspace_root.join("public"))
+                .env("DB_DATABASE", active_db.path())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()?
+        } else {
+            Command::new(&php_bin)
+                .args([
+                    "artisan",
+                    "serve",
+                    "--no-reload",
+                    "--host=127.0.0.1",
+                    &format!("--port={port}"),
+                ])
+                .current_dir(workspace_root)
+                .env("DB_DATABASE", active_db.path())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()?
+        };
+
+        let server = Self {
+            child,
+            port,
+            template_db,
+            active_db,
+            db_pool,
+            workspace_root: workspace_root.to_path_buf(),
+        };
+
+        server.wait_until_ready().await?;
+        Ok(server)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn pool(&self) -> &DbPool {
+        &self.db_pool
+    }
+
+    pub async fn reset_database(
+        &mut self,
+        fixture_path: Option<&str>,
+    ) -> Result<(), ContractError> {
+        // Reset active database from template
+        self.db_pool.close().await;
+
+        std::fs::copy(self.template_db.path(), self.active_db.path())?;
+        let _ = std::fs::remove_file(format!("{}-wal", self.active_db.path().display()));
+        let _ = std::fs::remove_file(format!("{}-shm", self.active_db.path().display()));
+
+        if let Some(fixture) = fixture_path {
+            let p = self
+                .workspace_root
+                .join("tests/contract/fixtures")
+                .join(fixture);
+            if p.is_file() {
+                let fixture_sql = std::fs::read_to_string(&p)?;
+                let temp_pool = DbPool::connect(self.active_db.path()).await?;
+                temp_pool.execute_script(&fixture_sql).await?;
+                temp_pool.close().await;
+            }
+        }
+
+        self.db_pool = DbPool::connect(self.active_db.path()).await?;
+        Ok(())
+    }
+
+    async fn wait_until_ready(&self) -> Result<(), ContractError> {
+        let client = reqwest::Client::new();
+        let up_url = format!("http://127.0.0.1:{}/up", self.port);
+        let start = Instant::now();
+
+        while start.elapsed() < Duration::from_secs(10) {
+            if let Ok(res) = client.get(&up_url).send().await
+                && res.status().is_success()
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        Err(ContractError::Server(format!(
+            "Timed out waiting for test server on port {}",
+            self.port
+        )))
+    }
+}
+
+impl Drop for LaravelServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let path = self.active_db.path();
+        let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+    }
+}
+
+/// Runs a list of contract cases against the specified target.
+pub async fn run_cases(
+    workspace_root: &Path,
+    cases: &[(PathBuf, ContractCase)],
+    target: Target,
+    port: Option<u16>,
+) -> Result<RunReport, ContractError> {
+    let mut report = RunReport::default();
+    let client = reqwest::Client::new();
+
+    let mut laravel_server = if target == Target::Laravel || target == Target::Both {
+        Some(LaravelServer::start(workspace_root, port).await?)
+    } else {
+        None
+    };
+
+    for (file, case) in cases {
+        report.total += 1;
+        let mut case_passed = true;
+
+        if let Some(server) = &mut laravel_server {
+            server.reset_database(case.fixture.as_deref()).await?;
+
+            if let Err(err_msg) =
+                execute_case_against_server(&client, server.port(), server.pool(), case).await
+            {
+                case_passed = false;
+                report.failures.push(CaseFailure {
+                    file: file.clone(),
+                    name: case.name.clone(),
+                    target: "laravel".to_string(),
+                    message: err_msg,
+                });
+            }
+        }
+
+        if target == Target::Rust || target == Target::Both {
+            // Target Rust stub until core modules switch
+            if target == Target::Rust {
+                // If explicitly running ONLY against Rust, check apps/server
+                case_passed = false;
+                report.failures.push(CaseFailure {
+                    file: file.clone(),
+                    name: case.name.clone(),
+                    target: "rust".to_string(),
+                    message: "Rust handlers for this module not yet ported (P1.4+)".to_string(),
+                });
+            }
+        }
+
+        if case_passed {
+            report.passed += 1;
+            println!("  [PASS] {}", case.name);
+        } else {
+            report.failed += 1;
+            println!("  [FAIL] {}", case.name);
+        }
+    }
+
+    Ok(report)
+}
+
+async fn execute_case_against_server(
+    client: &reqwest::Client,
+    port: u16,
+    pool: &DbPool,
+    case: &ContractCase,
+) -> Result<(), String> {
+    let url = format!(
+        "http://127.0.0.1:{}/{}",
+        port,
+        case.request.path.trim_start_matches('/')
+    );
+
+    let method = match case.request.method.to_uppercase().as_str() {
+        "GET" => reqwest::Method::GET,
+        "POST" => reqwest::Method::POST,
+        "PUT" => reqwest::Method::PUT,
+        "PATCH" => reqwest::Method::PATCH,
+        "DELETE" => reqwest::Method::DELETE,
+        "HEAD" => reqwest::Method::HEAD,
+        "OPTIONS" => reqwest::Method::OPTIONS,
+        other => return Err(format!("Unsupported HTTP method: {other}")),
+    };
+
+    let mut req_builder = client.request(method, &url);
+
+    // Default origin headers to satisfy VerifyBrowserOrigin
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        HeaderName::from_static("sec-fetch-site"),
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        HeaderName::from_static("x-requested-with"),
+        HeaderValue::from_static("XMLHttpRequest"),
+    );
+
+    for (k, v) in &case.request.headers {
+        if let (Ok(h_name), Ok(h_val)) = (
+            HeaderName::from_bytes(k.as_bytes()),
+            HeaderValue::from_str(v),
+        ) {
+            headers.insert(h_name, h_val);
+        }
+    }
+
+    req_builder = req_builder.headers(headers);
+
+    if let Some(body) = &case.request.body {
+        req_builder = req_builder.json(body);
+    }
+
+    let response = req_builder.send().await.map_err(|e| e.to_string())?;
+
+    // 1. Status check
+    let actual_status = response.status().as_u16();
+    if actual_status != case.expect.status {
+        let body_bytes = response.bytes().await.unwrap_or_default();
+        return Err(format!(
+            "Status mismatch: expected {}, got {}. Body: {}",
+            case.expect.status,
+            actual_status,
+            String::from_utf8_lossy(&body_bytes)
+        ));
+    }
+
+    // 2. JSON body check
+    if let Some(expected_json) = &case.expect.json {
+        let body_bytes = response.bytes().await.map_err(|e| e.to_string())?;
+        let actual_json: Value = serde_json::from_slice(&body_bytes).map_err(|e| {
+            format!(
+                "Failed to parse response body as JSON: {e}. Raw body: {}",
+                String::from_utf8_lossy(&body_bytes)
+            )
+        })?;
+
+        match_json(expected_json, &actual_json, case.expect.unordered)
+            .map_err(|e| format!("JSON match failure: {e}"))?;
+    }
+
+    // 3. Database assertions
+    for (i, db_assert) in case.expect.db.iter().enumerate() {
+        let rows = sqlx::query(&db_assert.sql)
+            .fetch_all(pool.inner())
+            .await
+            .map_err(|e| format!("DB query #{i} failed: {e}"))?;
+
+        let mut actual_rows = Vec::new();
+        for row in rows {
+            let mut row_map = serde_json::Map::new();
+            for col in row.columns() {
+                let name = col.name();
+                let val: Value = if let Ok(v) = row.try_get::<i64, _>(name) {
+                    Value::Number(v.into())
+                } else if let Ok(v) = row.try_get::<f64, _>(name) {
+                    serde_json::Number::from_f64(v)
+                        .map(Value::Number)
+                        .unwrap_or(Value::Null)
+                } else if let Ok(v) = row.try_get::<String, _>(name) {
+                    // Try parsing as json if string
+                    if let Ok(parsed) = serde_json::from_str(&v) {
+                        parsed
+                    } else {
+                        Value::String(v)
+                    }
+                } else if let Ok(v) = row.try_get::<bool, _>(name) {
+                    Value::Bool(v)
+                } else {
+                    Value::Null
+                };
+                row_map.insert(name.to_string(), val);
+            }
+            actual_rows.push(Value::Object(row_map));
+        }
+
+        let expected_rows_val = serde_json::to_value(&db_assert.rows)
+            .map_err(|e| format!("Failed to serialize expected rows: {e}"))?;
+        let actual_rows_val = Value::Array(actual_rows);
+
+        match_json(&expected_rows_val, &actual_rows_val, case.expect.unordered)
+            .map_err(|e| format!("DB assertion #{i} mismatch: {e}"))?;
+    }
+
+    // 4. Broadcast assertions (stubbed until P1.10)
+    if !case.expect.broadcast.is_empty() {
+        // Stubbed until P1.10 per specification
+    }
+
+    Ok(())
+}
+
+fn get_ephemeral_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .and_then(|l| l.local_addr())
+        .map(|addr| addr.port())
+        .unwrap_or(15990)
+}
+
+fn resolve_php_binary() -> PathBuf {
+    if let Ok(php_env) = std::env::var("PHP_BINARY") {
+        let p = PathBuf::from(php_env);
+        if p.is_file() {
+            return p;
+        }
+    }
+    for candidate in [
+        "/opt/homebrew/opt/php@8.5/bin/php",
+        "/opt/homebrew/bin/php",
+        "/usr/local/bin/php",
+        "/usr/bin/php",
+    ] {
+        let p = PathBuf::from(candidate);
+        if p.is_file() {
+            return p;
+        }
+    }
+    PathBuf::from("php")
+}

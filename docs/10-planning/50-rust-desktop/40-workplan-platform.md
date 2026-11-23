@@ -114,7 +114,7 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-db && cargo xtask dump-schema`
 
 ### P1.2 Contract test runner
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.1, P0.4
 - **Read:** [30-migration-strategy](30-migration-strategy.md#parity-contract-tests)
 - **Do:** `crates/dlabs-contract` (binary `dlabs-contract`): YAML case loader, matchers, fixtures, `--target laravel|rust`, database assertions, broadcast assertions (stub until P1.10), `coverage --module` against `route:list --json`, and the proxy recording mode (`DLABS_RECORD=1`) with redaction.

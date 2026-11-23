@@ -1,0 +1,17 @@
+name: update desktop theme preference
+request:
+  method: PUT
+  path: /api/desktop-preferences/theme
+  headers:
+    Content-Type: application/json
+  body:
+    theme: "dark"
+expect:
+  status: 200
+  json:
+    theme: "dark"
+  db:
+    - sql: SELECT key, value FROM settings WHERE key = 'desktop_theme'
+      rows:
+        - key: desktop_theme
+          value: "dark"

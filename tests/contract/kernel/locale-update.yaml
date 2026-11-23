@@ -1,0 +1,17 @@
+name: update desktop locale preference
+request:
+  method: PUT
+  path: /api/desktop-preferences/locale
+  headers:
+    Content-Type: application/json
+  body:
+    locale: "id"
+expect:
+  status: 200
+  json:
+    locale: "id"
+  db:
+    - sql: SELECT key, value FROM settings WHERE key = 'locale'
+      rows:
+        - key: locale
+          value: "id"

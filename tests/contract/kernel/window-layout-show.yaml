@@ -1,0 +1,8 @@
+name: show window layout
+request:
+  method: GET
+  path: /api/window-layout
+expect:
+  status: 200
+  json:
+    windows: []

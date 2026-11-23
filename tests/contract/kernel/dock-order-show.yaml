@@ -1,0 +1,9 @@
+name: show dock order
+request:
+  method: GET
+  path: /api/dock-order
+expect:
+  status: 200
+  json:
+    order: []
+    hidden: []

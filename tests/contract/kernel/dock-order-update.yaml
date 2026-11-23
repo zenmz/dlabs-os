@@ -1,0 +1,21 @@
+name: update dock order
+request:
+  method: PUT
+  path: /api/dock-order
+  headers:
+    Content-Type: application/json
+  body:
+    order: ["dproject", "dchat"]
+    hidden: ["dmarket"]
+expect:
+  status: 200
+  json:
+    order: ["dproject", "dchat"]
+    hidden: ["dmarket"]
+  db:
+    - sql: SELECT key FROM settings WHERE key = 'dock_order'
+      rows:
+        - key: dock_order
+    - sql: SELECT key FROM settings WHERE key = 'dock_hidden'
+      rows:
+        - key: dock_hidden

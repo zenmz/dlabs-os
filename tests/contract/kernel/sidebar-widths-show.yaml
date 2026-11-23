@@ -1,0 +1,8 @@
+name: show sidebar widths
+request:
+  method: GET
+  path: /api/sidebar-widths
+expect:
+  status: 200
+  json:
+    widths: []

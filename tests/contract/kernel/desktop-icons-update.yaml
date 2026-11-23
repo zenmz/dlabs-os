@@ -1,0 +1,22 @@
+name: update desktop icons
+request:
+  method: PUT
+  path: /api/desktop-icons
+  headers:
+    Content-Type: application/json
+  body:
+    items:
+      - slug: "dproject"
+        col: 1
+        row: 2
+expect:
+  status: 200
+  json:
+    items:
+      - slug: "dproject"
+        col: 1
+        row: 2
+  db:
+    - sql: SELECT key FROM settings WHERE key = 'desktop_icons'
+      rows:
+        - key: desktop_icons

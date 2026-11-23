@@ -1,0 +1,20 @@
+name: update sidebar widths
+request:
+  method: PUT
+  path: /api/sidebar-widths
+  headers:
+    Content-Type: application/json
+  body:
+    widths:
+      dproject: 240
+      dchat: 300
+expect:
+  status: 200
+  json:
+    widths:
+      dproject: 240
+      dchat: 300
+  db:
+    - sql: SELECT key FROM settings WHERE key = 'sidebar_widths'
+      rows:
+        - key: sidebar_widths
