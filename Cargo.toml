@@ -62,6 +62,7 @@ directories = "6.0"
 sysinfo = "0.33"
 portable-pty = "0.9"
 tempfile = "3.17"
+libc = "0.2"
 
 # Internal crates
 dlabs-config = { path = "crates/dlabs-config" }

@@ -50,7 +50,7 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-config && cargo run -p dlabs-server -- --profile dev --print-config`
 
 ### P0.3 Minimal supervisor
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.1
 - **Read:** `docs/00-reference/35-process-runner.md`, `daemons/drunner/` (Go source, the behavior to match)
 - **Do:** `dlabs-supervisor` with: start a child with program, args, env, cwd; stdout/stderr to rotating log files; restart with exponential backoff and crash-loop stop; HTTP or TCP health check; graceful stop with timeout then kill; children die with the parent (Unix process group + `PR_SET_PDEATHSIG` on Linux, kill on drop on macOS, Job Object with `KILL_ON_JOB_CLOSE` on Windows); raise `RLIMIT_NOFILE` and apply it to every child (the inherited soft limit is not enough). Spawn without `fork()`-only paths on macOS (std `Command` uses `posix_spawn`; never add `pre_exec`) so Keychain-sensitive CLIs keep working.
