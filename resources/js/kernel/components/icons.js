@@ -83,6 +83,7 @@ import Activity from '@lucide/svelte/icons/activity';
 import ListPlus from '@lucide/svelte/icons/list-plus';
 import Scale from '@lucide/svelte/icons/scale';
 import Package from '@lucide/svelte/icons/package';
+import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 import Mailbox from '@lucide/svelte/icons/mailbox';
 import Wallet from '@lucide/svelte/icons/wallet';
 import House from '@lucide/svelte/icons/house';
@@ -186,6 +187,7 @@ export const ICONS = {
     'list-plus': ListPlus,
     scale: Scale,
     package: Package,
+    'notebook-pen': NotebookPen,
     mailbox: Mailbox,
     wallet: Wallet,
     house: House,
