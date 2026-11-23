@@ -74,7 +74,7 @@ flowchart LR
 - **Verify:** `cargo run -p dlabs-server -- --profile dev` then the browser checklist above; list it with results in the PR.
 
 ### P0.6 Tauri desktop app
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.5
 - **Read:** [10-target-architecture](10-target-architecture.md#desktop-shell-tauri-2)
 - **Do:** `apps/desktop` with Tauri 2: run `dlabs-core` on the Tauri tokio runtime; show a splash until `/_core/up` is healthy; main window loads `http://127.0.0.1:{core_port}/`; plugins `single-instance`, `window-state`, `notification`, `autostart`, `deep-link` (`dlabsos://`); tray with Open/Quit; graceful shutdown of sidecars on quit; Tauri capability file granting only the allowlisted commands (open external URL, notify, app version, restart).

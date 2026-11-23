@@ -8,6 +8,7 @@ members = [
     "crates/dlabs-core",
     "crates/xtask",
     "apps/server",
+    "apps/desktop",
 ]
 
 [workspace.package]
@@ -66,6 +67,17 @@ sysinfo = "0.33"
 portable-pty = "0.9"
 tempfile = "3.17"
 libc = "0.2"
+url = "2.5"
+
+# Tauri Desktop
+tauri = { version = "2.12.7", features = ["tray-icon", "image-png"] }
+tauri-build = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-opener = "2"
 
 # Internal crates
 dlabs-config = { path = "crates/dlabs-config" }
