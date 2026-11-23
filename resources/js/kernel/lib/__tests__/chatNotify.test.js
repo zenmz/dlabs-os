@@ -66,6 +66,7 @@ test('own, muted, system, edited and old messages stay quiet', () => {
     assert.equal(isQuietMessage({ ...base, topic: 't-muted' }, directory, NOW), true);
     assert.equal(isQuietMessage({ ...base, value: { text: 'x', sys: { op: 'add' } } }, directory, NOW), true);
     assert.equal(isQuietMessage({ ...base, value: { text: 'x', edited: true } }, directory, NOW), true);
+    assert.equal(isQuietMessage({ ...base, value: { deleted: true } }, directory, NOW), true);
     assert.equal(isQuietMessage({ ...base, ts: NOW - MAX_MESSAGE_AGE_MS - 1 }, directory, NOW), true);
 });
 

@@ -35,12 +35,6 @@ pra-uji:
     - "Header 'Auto-connect · terhubung' ONLY when it can really send."
 
 skenario:
-    - "Message status on the sender: (clock=queued/waiting) -> (check=sent/ACK) -> (double check=read)."
-    - "Receiver sidebar: does the conversation appear? nickname (not raw hex id)? correct preview?"
-    - "Bubble: text decrypted (group)? correct order? no duplicates?"
-    - "Conversation header: 'Auto-connect · terhubung' ONLY when it can really send."
-
-skenario:
   # ─────────────────────────────────────────────────────────────────────────────
   # A. CONNECTIVITY & IDENTITY: foundation; if this fails, every other category fails
   # ─────────────────────────────────────────────────────────────────────────────
@@ -644,6 +638,47 @@ skenario:
     status: belum-diuji
     catatan: "Kernel resources/js/kernel/desktop/p2pNotify.js, rules in kernel/lib/chatNotify.js (unit-tested). Plan: docs/20261123-dchat-new-message-notifications.md."
 
+  - id: fitur-teruskan-pesan
+    kategori: fitur-pesan
+    judul: "Forward a text, file, photo or voice message to another conversation"
+    prakondisi: "At least two conversations (one 1:1, one group); a received file whose bytes are on this device."
+    langkah:
+      - "Hover a received text -> Forward -> search and pick another 1:1 conversation."
+      - "Forward a received PDF, a photo and a voice note to a group."
+      - "Forward a received file whose bytes are still being pulled."
+      - "Hover a group invite and a card."
+    diharapkan:
+      - "The view opens the target; the message arrives once on the other peer(s), as a new message from the forwarder."
+      - "Files open on the receiving side; a voice note still plays as a voice note."
+      - "Bytes not ready: toast 'File not downloaded yet…', the view stays where it was."
+      - "No Forward action on invites and cards."
+    jangan_sampai:
+      - "The message lands in the previously open conversation instead of the target."
+      - "A group invite forwarded to a non-member (it would hand over the group key)."
+    status: belum-diuji
+    catatan: "Plan: docs/20261123-dchat-forward-message.md."
+
+  - id: fitur-hapus-untuk-semua
+    kategori: fitur-pesan
+    judul: "Delete for everyone: own messages by any member, any message by a group admin"
+    prakondisi: "A 1:1 conversation and a group with an admin; every node on the version with `del:`."
+    langkah:
+      - "Delete one of your own text messages in 1:1; confirm."
+      - "Delete your own file message in a group."
+      - "As a group admin, delete another member's message."
+      - "As a non-admin member, hover another member's message."
+      - "Delete a message while the other peer is offline, then bring it online."
+      - "Reply to a message, then delete the original."
+    diharapkan:
+      - "Every member sees 'Pesan ini dihapus' (or '... dihapus oleh {admin}'); no text, file, reactions or actions remain."
+      - "No delete action on other members' messages for a non-admin, nor in 1:1."
+      - "The offline peer never shows the original once synced; the quote shows the deleted line; the sidebar preview too."
+    jangan_sampai:
+      - "The original text comes back after the offline peer folds its mailbox copy."
+      - "A notification for the deletion itself."
+    status: belum-diuji
+    catatan: "Plan: docs/20261123-dchat-delete-for-everyone.md. Old DChat versions keep showing the message (expected)."
+
   - id: fitur-notif-setelan
     kategori: fitur-pesan
     judul: "Settings > Notifications: allow button, desktop / sound / preview toggles"
@@ -923,7 +958,8 @@ skenario:
       - "The per-conversation draft returns intact when coming back to the thread; survives reload."
     jangan_sampai:
       - "Draft lost when switching threads; or one thread's draft leaks into another."
-    status: known-gap
+    status: belum-diuji
+    catatan: "Built in d09c20e: per-conversation drafts in localStorage `dchatv2.drafts.{myId}` (`lib/drafts.js`), restored in `selectConversation()`. Not yet run through this scenario."
     catatan_20260820: "FAIL 2026-08-20 (missing feature): `draft` in `plugins/DChat/frontend/stores/view.svelte.js` is one in-memory `$state('')`, not persisted, not per-conversation; `selectConversation()` (line 118) clears it, so no cross-thread leak but drafts are dropped. If built: store per topic (`dchat.draft.{topic}`) and restore in `selectConversation`."
 
   - id: komposer-mention-grup

@@ -1,11 +1,12 @@
 // The only seam between DChat and core P2P (`ctx.p2p`); stores and components use `svc`, not raw `ctx.p2p`.
 //
-// WIRE CONTRACT (do not change): mailbox app `dchat`, the doc key conventions (`msg:`/`react:`/`receipt:`)
+// WIRE CONTRACT (do not change): mailbox app `dchat`, the doc key conventions (`msg:`/`react:`/`receipt:`/`del:`)
 // and topic derivation are shared with other peers and the core offline fold (MailboxMessageFoldListener,
 // `p2p:listen`). Message value formats (`{text,replyTo,origin}` / `{file,origin}`) must stay exact.
 
 import { topicFor } from './lib/topic.js';
 import { isLockedValue } from './lib/crypto.js';
+import { delKey, deletedBy, parseDelKey } from './lib/deletion.js';
 
 export function createDchatService(p2p) {
     // Cached self identity, used to build `msg:/react:/receipt:` doc keys.
@@ -108,6 +109,12 @@ export function createDchatService(p2p) {
             const existing = (await p2p.doc(topic).get(key)) || {};
             return p2p.doc(topic).put(key, { ...existing, text, edited: true });
         },
+        // Only the author overwrites `msg:`; an admin's deletion lives in the `del:` key alone.
+        deleteMessage: async (topic, author, ts) => {
+            const id = await self();
+            await p2p.doc(topic).put(delKey(author, ts), { by: id });
+            if (author === id) await p2p.doc(topic).put(`msg:${id}:${ts}`, { deleted: true, origin: 'human' });
+        },
         // react:{msgAuthor}:{msgTs}:{selfReactor} = emoji; 'remove' deletes the key.
         react: async (topic, msgAuthor, msgTs, emoji, op = 'add') => {
             const id = await self();
@@ -190,6 +197,7 @@ export async function crdtHistory(p2p, topic, self) {
     const msgs = new Map(); // `${author}:${ts}` → message
     const reactions = {}; // `${author}:${ts}` → { reactor: emoji }
     const receipts = {}; // `${author}:${ts}` → { read:Set, delivered:Set }
+    const deletions = {}; // `${author}:${ts}` → deleter id (unverified claim)
 
     for (const [key, val] of Object.entries(entries)) {
         if (key.startsWith('msg:')) {
@@ -208,7 +216,12 @@ export async function crdtHistory(p2p, topic, self) {
                 file: v.file || null, // file/voice metadata persisted in the doc
                 origin: v.origin === 'ai_proxy' ? 'ai_proxy' : 'human',
                 sys: v.sys || null,
+                deleted: !!v.deleted,
             });
+        } else if (key.startsWith('del:')) {
+            const d = parseDelKey(key);
+            const by = deletedBy(val);
+            if (d && by) deletions[`${d.author}:${d.ts}`] = by;
         } else if (key.startsWith('react:')) {
             // react:{msgAuthor}:{msgTs}:{reactor} = emoji
             if (val == null) continue;
@@ -239,6 +252,7 @@ export async function crdtHistory(p2p, topic, self) {
     for (const [rk, m] of msgs) {
         const rx = reactions[rk];
         if (rx) m.reactions = rx;
+        if (deletions[rk]) m.deletedBy = deletions[rk];
         // Own message status from receipts; the "all members" rule is applied by the store, which knows the members.
         if (m.author === myId) {
             const rc = receipts[rk];

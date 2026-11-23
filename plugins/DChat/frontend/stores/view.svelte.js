@@ -7,6 +7,7 @@
 import { tick } from 'svelte';
 import { MENTION_RE, encodeMentions as _encodeMentions, decodeMentions as _decodeMentions, renderMentionParts as _renderMentionParts } from '../lib/mentions.js';
 import PipCall from '../components/PipCall.svelte';
+import ForwardDialog from '../components/ForwardDialog.svelte';
 import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
 import { docPreviewKind, recordSupportReason } from '../lib/media.js';
 import { WINDOW_STEP } from '../lib/window.js';
@@ -202,10 +203,10 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         atBottom = true;
         await conv().deliver(conv().currentTopic, text, null, replyTo);
     }
-    function startReply(m) { if (m.file) return; replyingTo = m; editingMsg = null; }
+    function startReply(m) { if (m.file || m.deleted) return; replyingTo = m; editingMsg = null; }
     function cancelReply() { replyingTo = null; }
     function startEdit(m) {
-        if (m.author !== myId() || m.file) return;
+        if (m.author !== myId() || m.file || m.deleted) return;
         editingMsg = m; replyingTo = null;
         draftMentions = [];
         MENTION_RE.lastIndex = 0;
@@ -423,6 +424,40 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         if (!kind || !src) return;
         ctx?.ui?.dialog?.({ component: DocumentDialog, chrome: false, width: '60rem', props: { t: ctx.t, src, kind, name: m.file.name, size: m.file.size } });
     }
+    // Invites carry the group key and cards have their own share flow, so neither is forwardable.
+    function canForward(m) {
+        if (!m || m.deleted || m.invite || m.card || m.locked || m.sys || m.status === 'failed') return false;
+        if (m.file) return !!(m.file.id || m.file.localUrl);
+        return !!(m.text && m.text.trim());
+    }
+    function openForwardDialog(m) {
+        if (!canForward(m)) return;
+        ctx?.ui?.dialog?.({ component: ForwardDialog, chrome: false, width: '22rem', props: { chat: hub.chat, view: api, message: m } });
+    }
+    // The send paths use the open conversation, so the target is opened first.
+    async function forwardTo(target, m) {
+        if (!target || !canForward(m)) return false;
+        let file = null;
+        if (m.file) {
+            file = await conv().fileForForward(m);
+            if (!file) {
+                toast({ message: tr('store.forwardNotReady'), variant: 'warn' });
+                return false;
+            }
+        }
+        await selectConversation(target);
+        if (file) await conv().sendForwardedFile(file, m.file);
+        else await conv().deliver(target.topic, m.text, null, null);
+        return true;
+    }
+    async function deleteForEveryone(m) {
+        if (!conv().canDelete(m)) return;
+        const ok = await ctx?.ui?.confirm?.({ message: tr('store.deleteMessageConfirm'), confirmLabel: tr('store.delete') });
+        if (!ok) return;
+        if (replyingTo === m) replyingTo = null;
+        if (editingMsg === m) cancelEdit();
+        await conv().deleteForEveryone(m);
+    }
     function openRenameContactDialog(c) {
         if (!c || c.kind !== 'direct') return;
         ctx?.ui?.dialog?.({ component: RenameContactDialog, chrome: false, width: '22rem', props: { contacts: hub.contacts, presence: hub.presence, conv: c } });
@@ -608,6 +643,8 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         addContact, toggleMute,
         loadNearby, addFromNearby, addFromQr, searchHandle, addFromSearch, searchDirectory, addFromDirectory,
         openSettingsDialog, openComposeDialog, openPeerMap, openRenameContactDialog, openDocument,
+        canForward, openForwardDialog, forwardTo, deleteForEveryone,
+        canDelete: (m) => conv().canDelete(m),
         createGroup, inviteToGroup, openAddMembersDialog, acceptInvite, removeGroupMember, setGroupAdmin, leaveGroup, openRenameGroupDialog, changeGroupPhoto, removeConv, copyId,
         destroy,
     };

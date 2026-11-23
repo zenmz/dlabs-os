@@ -14,7 +14,8 @@ import { labelFor, ownerOf } from '@dlabsos/kernel/lib/cardRegistry.js';
 import { tSync, locale } from '@dlabsos/i18n';
 import { get } from 'svelte/store';
 import { parseGroupKey } from '../lib/groupkeys.js';
-import { groupKeys } from '../lib/groups.js';
+import { groupKeys, isAdminMode } from '../lib/groups.js';
+import { deletedBy, deletionAllowed, parseDelKey } from '../lib/deletion.js';
 import { mentionsMe, MENTION_ALL_ID, MENTION_ALL_NAME } from '../lib/mentions.js';
 import { parseSys, mapLimit } from '../lib/groupsys.js';
 import { mediaKind } from '../lib/media.js';
@@ -182,7 +183,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     function touchMeta(topic, m, incUnread = false, mentioned = false) {
         const prev = metaNow()[topic] || { unread: 0 };
         writeMeta(topic, {
-            text: m.card ? '📦 ' + cardPreview(m.card, { labelFor, ownerOf, t: (key, params) => tSync(key, params, 'dchat') })
+            text: m.deleted ? tr('store.previewDeleted')
+                : m.card ? '📦 ' + cardPreview(m.card, { labelFor, ownerOf, t: (key, params) => tSync(key, params, 'dchat') })
                 : m.invite ? tr('store.previewInvite', { title: m.invite.title })
                 : m.file
                 ? (m.file.voice ? tr('store.previewVoice')
@@ -224,6 +226,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             reactions: m.reactions || undefined,
             invite: m.text ? parseInvite(m.text) : null,
             card: m.text ? parseCard(m.text) : null,
+            deletedRaw: m.deleted ? m.author : (m.deletedBy || null),
         };
     }
 
@@ -241,7 +244,10 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     // History only knows who sent receipts; the members-based rule is applied once the conversation is known.
     function settleAll(topic, list) {
         const others = othersOf(topic);
-        for (const m of list) if (m.author === myId()) settle(m, others);
+        for (const m of list) {
+            if ('deletedRaw' in m) settleDeletion(topic, m);
+            if (m.author === myId()) settle(m, others);
+        }
     }
 
     // Mailbox ACK (1:1): advance the status of exactly one message.
@@ -336,7 +342,44 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             applyReaction(topic, p[1], Number(p[2]), p[3], value);
         } else if (key.startsWith('receipt:')) {
             onReceiptChange(topic, key, value);
+        } else if (key.startsWith('del:')) {
+            const d = parseDelKey(key);
+            if (d) applyDeletion(topic, d.author, d.ts, deletedBy(value));
         }
+    }
+
+    // — delete for everyone —
+    // A `del:` key can land before its message, so it waits here until the message is folded.
+    const pendingDeletions = new Map(); // `${topic}|${author}:${ts}` → deleter id
+    function adminsOf(topic) {
+        const c = convList.find((x) => x.topic === topic);
+        return c?.kind === 'group' && isAdminMode(c.group) ? c.group.admins : [];
+    }
+    function markDeleted(m, by) {
+        m.deleted = { by };
+        m.text = '';
+        m.file = null;
+        m.reactions = undefined;
+        m.invite = null;
+        m.card = null;
+        m.replyTo = null;
+    }
+    function applyDeletion(topic, author, ts, by) {
+        if (!deletionAllowed(by, author, adminsOf(topic))) return;
+        const m = findMsg(topic, author, ts);
+        if (!m) { pendingDeletions.set(`${topic}|${author}:${ts}`, by); return; }
+        if (m.deleted) return;
+        markDeleted(m, by);
+        const list = byTopic.get(topic) ?? [];
+        bump(topic, list);
+        if (list[list.length - 1] === m) touchMeta(topic, m);
+    }
+    function settleDeletion(topic, m) {
+        const k = `${topic}|${m.author}:${m.server_ts}`;
+        const by = pendingDeletions.get(k) ?? m.deletedRaw;
+        pendingDeletions.delete(k);
+        delete m.deletedRaw;
+        if (by && deletionAllowed(by, m.author, adminsOf(topic))) markDeleted(m, by);
     }
 
     function sysEvents(list) {
@@ -367,6 +410,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             }
         }
         if (existing) {
+            if (existing.deleted) return;
+            if (val.deleted) { applyDeletion(topic, author, ts, author); return; }
             existing.text = val.text;
             existing.edited = !!val.edited;
             existing.invite = val.text ? parseInvite(val.text) : null;
@@ -386,9 +431,11 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             invite: val.text ? parseInvite(val.text) : null,
             card: val.text ? parseCard(val.text) : null,
             sys: parseSys(val),
+            deletedRaw: val.deleted ? author : null,
         };
         insertSorted(list, msg);
         track(topic, msg);
+        settleDeletion(topic, msg);
         bump(topic, list);
         if (msg.sys) {
             hub.groups.applyLog(topic, sysEvents(list), { author, ts, sys: msg.sys });
@@ -396,7 +443,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             return;
         }
         // "Seen" only when the window is active AND the topic is open.
-        const seen = author === myId() || focus.isViewing(topic, currentTopic);
+        const seen = author === myId() || !!msg.deleted || focus.isViewing(topic, currentTopic);
         touchMeta(topic, msg, !seen, mentionsMe(msg.text, myId()));
         if (author !== myId()) {
             // Mereka chat kita DULUAN → surface percakapan 1:1 di sidebar.
@@ -409,7 +456,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     function applyReaction(topic, msgAuthor, msgTs, reactor, emoji) {
         const list = byTopic.get(topic) ?? [];
         const target = findMsg(topic, msgAuthor, msgTs);
-        if (!target) return;
+        if (!target || target.deleted) return;
         if (!target.reactions) target.reactions = {};
         if (emoji == null) delete target.reactions[reactor];
         else target.reactions[reactor] = emoji;
@@ -472,7 +519,12 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             const list = byTopic.get(topic) ?? [];
             let changed = false;
             for (const m of hist) {
-                if (findMsg(topic, m.author, Number(m.ts))) continue;
+                const found = findMsg(topic, m.author, Number(m.ts));
+                if (found) {
+                    const by = m.deleted ? m.author : m.deletedBy;
+                    if (by && !found.deleted) applyDeletion(topic, m.author, Number(m.ts), by);
+                    continue;
+                }
                 const msg = fromCrdt(m);
                 insertSorted(list, msg);
                 track(topic, msg);
@@ -503,6 +555,23 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             const got = new Set([...(m?.deliveredBy ?? []), ...(m?.readBy ?? [])]);
             svc.sendGroupCopy(others.filter((id) => !mailed.has(id) && !got.has(id)), payload);
         }, GROUP_RECHECK_MS);
+    }
+
+    function canDelete(m) {
+        if (!m || m.sys || m.deleted || m.server_ts == null || m.status === 'failed' || !currentTopic) return false;
+        return deletionAllowed(myId(), m.author, adminsOf(currentTopic));
+    }
+    async function deleteForEveryone(m) {
+        if (!canDelete(m)) return false;
+        const topic = currentTopic;
+        try {
+            await svc.deleteMessage(topic, m.author, m.server_ts);
+        } catch (_) {
+            emitToast({ message: tr('store.deleteMessageFailed'), variant: 'danger' });
+            return false;
+        }
+        applyDeletion(topic, m.author, m.server_ts, myId());
+        return true;
     }
 
     // — aksi kirim (optimistik) —
@@ -554,7 +623,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     }
 
     function toggleReaction(m, emoji) {
-        if (!m.server_ts) return; // still 'sending', no server identity yet
+        if (!m.server_ts || m.deleted) return; // still 'sending', no server identity yet
         if (!m.reactions) m.reactions = {};
         const prev = m.reactions[myId()];
         const op = prev === emoji ? 'remove' : 'add';
@@ -581,6 +650,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
     function resolveQuote(replyTo, decodeText) {
         if (!replyTo) return null;
         const m = messages.find((x) => x.author === replyTo.author && x.server_ts === replyTo.ts);
+        if (m?.deleted) return { text: tr('store.previewDeleted'), name: senderName(replyTo.author) };
         return { text: m?.file ? '📎 ' + (m.file.name || tr('store.fileFallback')) : (m ? decodeText(m.text) : null), name: senderName(replyTo.author) };
     }
 
@@ -634,6 +704,26 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         if (!topic) return false;
         await svc.send(topic, encodeCard(card), null, peer);
         return true;
+    }
+
+    // Fetched before switching conversation, so a file whose bytes are not on this device leaves the view as it is.
+    async function fileForForward(m) {
+        const f = m?.file;
+        const src = f?.localUrl || (f?.id ? svc.fileUrl(f.id) : '');
+        if (!src) return null;
+        try {
+            const res = await fetch(src);
+            if (!res.ok) return null;
+            const blob = await res.blob();
+            if (!blob.size) return null;
+            return new File([blob], f.name || 'file', { type: blob.type || 'application/octet-stream' });
+        } catch (_) {
+            return null;
+        }
+    }
+    async function sendForwardedFile(file, original) {
+        const { id: _id, localUrl: _local, ...meta } = original || {};
+        await sendBlobMessage(file, { ...meta, name: file.name, size: file.size }, meta.voice ? 'voice' : 'file');
     }
 
     async function sendVoice(blob, durationMs) {
@@ -818,7 +908,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         senderName, reactionChips, messageInfo, resolveQuote, mediaSrc, blobStatus, ensureBlob, retryBlob,
         // event handlers (di-wire orchestrator)
         onChange, onPresence, onMailboxDelivered, onFile, onFileProgress, onResync,
-        open, deliver, retry, editMessage, toggleReaction, sendFile, sendVoice, sendCard,
+        open, deliver, retry, editMessage, canDelete, deleteForEveryone, toggleReaction, sendFile, sendVoice, sendCard, fileForForward, sendForwardedFile,
         joinAllKnown, ensureJoined, ensureJoinedTopic, surfaceOfflineDocs, flushRead,
         toggleMute, closeIfActive, boot, stop, setSelected, refreshCardPreviews, carryGroup,
     };

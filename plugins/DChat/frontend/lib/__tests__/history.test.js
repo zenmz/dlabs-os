@@ -118,3 +118,19 @@ test('a group system message carries the sys field', async () => {
     });
     assert.deepEqual(out[0].sys, { type: 'add', members: [KETIGA] });
 });
+
+test('a del: key carries the deleter claim; an own overwrite marks the message deleted', async () => {
+    const ADMIN = 'cc'.repeat(32);
+    const out = await riwayat({
+        [`msg:${DIA}:1000`]: { text: 'masih ada' },
+        [`msg:${DIA}:2000`]: { text: 'dihapus admin' },
+        [`del:${DIA}:2000`]: { by: ADMIN },
+        [`msg:${AKU}:3000`]: { deleted: true, origin: 'human' },
+        [`del:${AKU}:3000`]: { by: AKU },
+    });
+    assert.deepEqual(out.map((m) => [m.text, m.deletedBy ?? null, m.deleted]), [
+        ['masih ada', null, false],
+        ['dihapus admin', ADMIN, false],
+        ['', AKU, true],
+    ]);
+});

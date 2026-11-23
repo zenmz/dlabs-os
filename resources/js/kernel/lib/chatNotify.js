@@ -89,7 +89,7 @@ export function isQuietMessage(msg, directory, now) {
     if (directory.self && msg.author === directory.self) return true;
     if (directory.muted.includes(msg.topic)) return true;
     const v = msg.value || {};
-    if (v.sys || v.edited) return true;
+    if (v.sys || v.edited || v.deleted) return true;
     return now - msg.ts > MAX_MESSAGE_AGE_MS;
 }
 

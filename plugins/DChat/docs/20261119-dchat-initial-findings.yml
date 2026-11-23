@@ -107,3 +107,24 @@ bugs:
       MIME, so PDF is fetched as bytes and wrapped in a Blob typed application/pdf (an HTML file
       disguised as .pdf cannot run script). `docPreviewKind()` has a unit test. Build clean; not
       tested in a browser with real documents.
+
+  - id: edit-dibatalkan-lipatan-mailbox
+    judul: "An edit can be undone when the recipient folds the mailbox copy of the original message"
+    deskripsi: >-
+      1:1 messages also travel by mailbox; the receiver's browser folds them with a `put` of the original
+      value on `msg:{author}:{ts}` (`frontend/service.js` `onMailboxMsg`), and group copies are folded the
+      same way on the server (`Listeners/GroupMailboxFoldListener.php:44`). If the author edits the message
+      while the recipient is offline, the recipient may fold the original before it syncs the edit. The two
+      writes are concurrent for the CRDT, the winner is not decided by time, so the original text can win and
+      spread back to every member. Found while planning delete for everyone (F2), which avoids it with a
+      separate `del:` key.
+    langkah_reproduksi:
+      - "A sends a 1:1 message to B while B is offline."
+      - "A edits the message."
+      - "B comes online; compare the text on A and B after both sync."
+    environment: "Reasoned from the code; not reproduced yet."
+    severity: medium
+    status: open
+    catatan: >-
+      Direction: the fold writes only when the key is absent, or edits move to their own key
+      (`edit:{author}:{ts}`) the way deletions did. Decided separately from F2 by the owner on 2026-11-23.
