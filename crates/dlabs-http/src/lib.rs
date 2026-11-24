@@ -2,6 +2,7 @@
 
 pub mod health;
 pub mod locale;
+pub mod lock;
 pub mod message;
 pub mod origin;
 pub mod preferences;

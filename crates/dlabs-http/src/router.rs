@@ -2,6 +2,7 @@
 
 use crate::health::check_health;
 use crate::locale::{ResolvedLocale, locale_negotiation_middleware};
+use crate::lock;
 use crate::origin::verify_browser_origin;
 use crate::preferences;
 use crate::request_id::request_id_middleware;
@@ -11,7 +12,7 @@ use axum::Router;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use dlabs_db::DbPool;
 use dlabs_i18n::I18n;
 use dlabs_legacy::{LegacyForwarder, ModuleState, OwnershipMap};
@@ -163,6 +164,15 @@ pub fn create_app(state: AppState) -> Router {
         )
         // Metrics widget
         .route("/api/metrics/info", get(preferences::get_metrics_info))
+        // Lock & PIN
+        .route("/api/lock/status", get(lock::get_status))
+        .route(
+            "/api/lock/pin",
+            put(lock::set_pin).delete(lock::disable_pin),
+        )
+        .route("/api/lock/verify", post(lock::verify_pin))
+        .route("/api/lock/idle", put(lock::update_idle))
+        .route("/api/lock/presence", post(lock::update_presence))
         .fallback(fallback_handler)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
