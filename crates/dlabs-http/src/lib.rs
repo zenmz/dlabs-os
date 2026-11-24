@@ -6,6 +6,7 @@ pub mod locale;
 pub mod lock;
 pub mod message;
 pub mod origin;
+pub mod packages;
 pub mod preferences;
 pub mod registry;
 pub mod request_id;

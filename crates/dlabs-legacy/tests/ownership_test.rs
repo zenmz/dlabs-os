@@ -18,7 +18,7 @@ fn test_default_embedded_ownership_map() {
     assert_eq!(modules["kernel-preferences"].0.state, ModuleState::Rust);
     assert_eq!(modules["kernel-lock"].0.state, ModuleState::Rust);
     assert_eq!(modules["kernel-workspace"].0.state, ModuleState::Rust);
-    assert_eq!(modules["kernel-packages"].0.state, ModuleState::Legacy);
+    assert_eq!(modules["kernel-packages"].0.state, ModuleState::Rust);
 }
 
 #[test]
