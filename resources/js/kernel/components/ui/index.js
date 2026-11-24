@@ -41,6 +41,7 @@ export { default as DockLayout } from './layout/DockLayout.svelte';
 export { default as Scheduler } from './layout/Scheduler.svelte';
 export { default as Modal } from './layout/Modal.svelte';
 export { default as WindowChrome } from './layout/WindowChrome.svelte';
+export { default as PermissionConsentDialog } from './PermissionConsentDialog.svelte';
 
 // --- Primitives / form controls ---
 export { default as Button } from './primitives/Button.svelte';

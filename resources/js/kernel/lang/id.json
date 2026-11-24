@@ -520,5 +520,14 @@
     "unlockSigner.passphraseHint": "min. 14 karakter / 5 kata diceware",
     "unlockSigner.remember": "Ingat sampai idle 15 menit",
     "background.photoCredit": "Foto oleh {photographer} di Unsplash",
-    "p2pDProjectNotify.from": "dari {from}"
+    "p2pDProjectNotify.from": "dari {from}",
+    "permissions.dialogTitle": "Tinjau Izin Paket",
+    "permissions.dialogSubtitle": "\"{name}\" meminta izin kemampuan sistem sebelum dipasang.",
+    "permissions.warningTitle": "Permintaan Izin",
+    "permissions.warningNotice": "Hanya berikan izin untuk paket dan pengembang yang Anda percayai.",
+    "permissions.warningNewPerms": "Pembaruan ini meminta izin tambahan yang belum diberikan sebelumnya.",
+    "permissions.badgeNew": "Baru",
+    "permissions.standardSandboxOnly": "Paket ini berjalan di sandbox standar tanpa izin tambahan.",
+    "permissions.actionCancel": "Batal",
+    "permissions.actionGrant": "Izinkan & Pasang"
 }

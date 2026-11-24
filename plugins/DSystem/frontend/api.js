@@ -14,9 +14,22 @@ export function createApi(apiBase) {
     return {
         getItems: () => request(apiBase, '/items'),
 
-        install: async (file) => {
+        inspect: async (file) => {
             const formData = new FormData();
             formData.append('package', file);
+            const res = await fetch(`${apiBase}/inspect`, { method: 'POST', headers: { Accept: 'application/json' }, body: formData });
+            const data = await res.json().catch(() => null);
+            if (!res.ok) {
+                throw new Error(data?.message || `Inspect gagal (${res.status})`);
+            }
+            return data;
+        },
+
+        install: async (file, consent = false, force = false) => {
+            const formData = new FormData();
+            formData.append('package', file);
+            if (consent) formData.append('consent', 'true');
+            if (force) formData.append('force', 'true');
             // no Content-Type: the browser fills in the multipart boundary
             const res = await fetch(`${apiBase}/install`, { method: 'POST', headers: { Accept: 'application/json' }, body: formData });
             const data = await res.json().catch(() => null);

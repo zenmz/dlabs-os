@@ -2,7 +2,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use dlabs_http::ApiMessage;
+use dlabs_plugin_host::ApiMessage;
 use dlabs_plugin_host::{
     CompileCache, HostEngine, PackageLimits, PluginHostManager, plugin_router,
 };

@@ -290,7 +290,7 @@ flowchart LR
 - **Acceptance:** one existing package built as dist loads and behaves identically to the glob build (navigation, state, i18n, cards, styles); `npm run build` clean; `npm run test:js` no new failures.
 
 ### P3.8 Package installer
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.2, P3.7, P1.12
 - **Do:** `.dlpkg` reader, signature and hash verification (licensing release scheme), WIT and `compat` checks, permission consent dialog in the kernel UI (`ctx.ui.dialog`, strings through `t()`), atomic activation with previous-version rollback, uninstall with optional data removal, `PluginChanged` event. Port `plugin:install|uninstall|pack` and widget equivalents to `dlabs-server package ...`.
 - **Acceptance:** install, upgrade with a new permission (consent shown), rollback, uninstall all work from the UI and CLI.

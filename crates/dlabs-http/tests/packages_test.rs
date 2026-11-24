@@ -218,3 +218,160 @@ async fn test_package_frontend_assets_and_enrichment() {
         .unwrap();
     assert_eq!(res.status(), reqwest::StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn test_http_package_installer_api() {
+    use dlabs_http::create_app;
+    use dlabs_http::router::AppState;
+    use dlabs_legacy::LegacyForwarder;
+    use dlabs_legacy::ownership::OwnershipMap;
+    use dlabs_plugin_host::installer::PackageInstaller;
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+
+    let temp = tempdir().unwrap();
+    let src_pkg = temp.path().join("my_source");
+    std::fs::create_dir_all(&src_pkg).unwrap();
+
+    let manifest = serde_json::json!({
+        "slug": "webpkg",
+        "name": "Web Package",
+        "version": "1.0.0",
+        "backend": "WebPkg",
+        "permissions": {
+            "db": true,
+            "http": ["api.dlabs.dev"]
+        }
+    });
+
+    std::fs::write(
+        src_pkg.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let dist_dir = temp.path().join("dist");
+    std::fs::create_dir_all(&dist_dir).unwrap();
+    let archive_path = PackageInstaller::pack(&src_pkg, &dist_dir).unwrap();
+
+    let ws_dir = temp.path().join("workspace");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+
+    let forwarder = Arc::new(LegacyForwarder::new(5758));
+    let ownership = Arc::new(OwnershipMap::default_embedded());
+    let state =
+        AppState::new(forwarder, ownership, 5758, Vec::new()).with_workspace_root(ws_dir.clone());
+
+    let app = create_app(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let client = reqwest::Client::new();
+
+    // 1. POST /api/packages/inspect
+    let res = client
+        .post(format!("http://{addr}/api/packages/inspect"))
+        .json(&serde_json::json!({
+            "path": archive_path.to_str().unwrap()
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    let inspect_body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(inspect_body["ok"], true);
+    assert_eq!(inspect_body["slug"], "webpkg");
+    assert_eq!(inspect_body["requires_consent"], true);
+
+    // 2. POST /api/packages/install (without consent -> should fail)
+    let res = client
+        .post(format!("http://{addr}/api/packages/install"))
+        .json(&serde_json::json!({
+            "path": archive_path.to_str().unwrap(),
+            "consent": false
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), reqwest::StatusCode::BAD_REQUEST);
+    let fail_body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(fail_body["error"], "consent_required");
+
+    // 3. POST /api/packages/install (with consent -> should succeed)
+    let res = client
+        .post(format!("http://{addr}/api/packages/install"))
+        .json(&serde_json::json!({
+            "path": archive_path.to_str().unwrap(),
+            "consent": true
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    let install_body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(install_body["ok"], true);
+    assert_eq!(install_body["slug"], "webpkg");
+
+    let installed_dir = ws_dir.join("plugins").join("WebPkg");
+    assert!(installed_dir.exists());
+
+    // 4. POST /api/packages/uninstall
+    let res = client
+        .post(format!("http://{addr}/api/packages/uninstall"))
+        .json(&serde_json::json!({
+            "slug": "webpkg",
+            "purge": true
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    let uninstall_body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(uninstall_body["ok"], true);
+    assert!(!installed_dir.exists());
+
+    // 5. Test DSystem alias: POST /api/plugins/dsystem/install with multipart
+    let archive_bytes = std::fs::read(&archive_path).unwrap();
+    let part = reqwest::multipart::Part::bytes(archive_bytes)
+        .file_name("webpkg.dlpkg")
+        .mime_str("application/octet-stream")
+        .unwrap();
+    let form = reqwest::multipart::Form::new()
+        .part("package", part)
+        .text("consent", "true");
+
+    let res = client
+        .post(format!("http://{addr}/api/plugins/dsystem/install"))
+        .header("x-dlabsos-request", "true")
+        .multipart(form)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    let dsystem_body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(dsystem_body["ok"], true);
+    assert_eq!(dsystem_body["slug"], "webpkg");
+    assert!(installed_dir.exists());
+
+    // 6. Test DSystem alias: POST /api/plugins/dsystem/uninstall
+    let res = client
+        .post(format!("http://{addr}/api/plugins/dsystem/uninstall"))
+        .json(&serde_json::json!({
+            "slug": "webpkg",
+            "purge": true
+        }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert!(!installed_dir.exists());
+}

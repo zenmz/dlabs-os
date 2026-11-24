@@ -6,8 +6,27 @@ use std::time::Instant;
 use axum::Json;
 use axum::http::{self, StatusCode};
 use axum::response::{IntoResponse, Response};
-use dlabs_http::ApiMessage;
 use http_body_util::BodyExt;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Standard API response message structure for plugin host responses.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiMessage {
+    pub message: String,
+    pub key: String,
+    pub params: Value,
+}
+
+impl ApiMessage {
+    pub fn new(key: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            key: key.into(),
+            message: message.into(),
+            params: Value::Array(Vec::new()),
+        }
+    }
+}
 use tokio::sync::RwLock;
 use tracing::{debug, error, info, warn};
 use wasmtime::Store;

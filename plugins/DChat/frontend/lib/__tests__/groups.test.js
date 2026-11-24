@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import {
     addGroup, loadGroups, groupKeys, currentEpoch,
     removeMemberAndRotate, mergeGroupKey, upsertGroupByTopic,
@@ -95,9 +95,11 @@ test('invite from an old-version peer (keyHex only) is valid as epoch 0', () => 
 test('FE key-history cap == kernel MAX_TOPIC_KEYS', () => {
     const fe = readFileSync(new URL('../groups.js', import.meta.url), 'utf8')
         .match(/const MAX_KEYS = (\d+);/);
-    const rust = readFileSync(
-        new URL('../../../../../daemons/p2p/src/state.rs', import.meta.url), 'utf8',
-    ).match(/const MAX_TOPIC_KEYS: usize = (\d+);/);
+    const rustPath = existsSync(new URL('../../../../../crates/dlabs-p2p/src/state.rs', import.meta.url))
+        ? new URL('../../../../../crates/dlabs-p2p/src/state.rs', import.meta.url)
+        : new URL('../../../../../daemons/p2p/src/state.rs', import.meta.url);
+    const rust = readFileSync(rustPath, 'utf8')
+        .match(/const MAX_TOPIC_KEYS: usize = (\d+);/);
     assert.ok(fe && rust, 'both constants must be found (renamed? update this test)');
     assert.equal(fe[1], rust[1], 'FE and kernel must keep the same number of keys');
 });

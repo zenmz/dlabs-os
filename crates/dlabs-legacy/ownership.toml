@@ -47,6 +47,11 @@ routes = [
     "GET /api/plugins/**",
     "GET /api/widgets",
     "GET /api/widgets/**",
+    "* /api/packages",
+    "* /api/packages/**",
+    "* /api/plugins/dsystem/inspect",
+    "* /api/plugins/dsystem/install",
+    "* /api/plugins/dsystem/uninstall",
 ]
 state = "rust"
 
