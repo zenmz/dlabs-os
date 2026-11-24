@@ -4,6 +4,7 @@ members = [
     "crates/dlabs-config",
     "crates/dlabs-commerce",
     "crates/dlabs-agent-mesh",
+    "crates/dlabs-mcp",
     "crates/dlabs-http",
     "crates/dlabs-keyvault",
     "crates/dlabs-legacy",
@@ -132,6 +133,7 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 # Internal crates
 dlabs-agent-mesh = { path = "crates/dlabs-agent-mesh" }
+dlabs-mcp = { path = "crates/dlabs-mcp" }
 dlabs-commerce = { path = "crates/dlabs-commerce" }
 dlabs-config = { path = "crates/dlabs-config" }
 dlabs-http = { path = "crates/dlabs-http" }

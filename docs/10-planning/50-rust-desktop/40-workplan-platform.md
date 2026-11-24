@@ -339,7 +339,7 @@ flowchart LR
 - **Do:** port `app/AgentMesh` in four sub-tasks recorded here when started: (a) registry, cards, capabilities, roster; (b) policy gates, threads, task inbox, refusal reasons; (c) presence, schedule sources, sweeper; (d) HTTP routes and MCP routes. Package-facing parts are exposed through the `core.agent-mesh` WIT interface.
 
 ### P4.5 MCP server
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.4, P3.5
 - **Read:** `docs/00-reference/50-workspace/50-mcp-tools.md`
 - **Do:** `dlabs-mcp` on `rmcp`, `/mcp/dlabs` with bearer auth, the 25 core tools ported with identical names and schemas, package tools from guests, guardrails and session invalidation on `PluginChanged`.
