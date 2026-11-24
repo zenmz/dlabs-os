@@ -1,14 +1,14 @@
 //! Workspace workflows API handlers.
 
-use crate::workspace::iso_now;
 use crate::message::ValidationErrorResponse;
 use crate::router::AppState;
 use crate::workspace::activities::{count_matching, log_activity};
+use crate::workspace::iso_now;
+use axum::Json;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::Row;
 use std::collections::HashMap;
 
@@ -62,14 +62,19 @@ fn row_to_workflow_summary(row: &sqlx::sqlite::SqliteRow) -> Value {
     let uuid: String = row.try_get("uuid").unwrap_or_default();
     let title: String = row.try_get("title").unwrap_or_default();
     let description: Option<String> = row.try_get("description").ok();
-    let status: String = row.try_get("status").unwrap_or_else(|_| "active".to_string());
+    let status: String = row
+        .try_get("status")
+        .unwrap_or_else(|_| "active".to_string());
     let current_step_index: i64 = row.try_get("current_step_index").unwrap_or(0);
     let steps_raw: Option<String> = row.try_get("steps").ok();
     let steps: Vec<Value> = steps_raw
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     let total_steps = steps.len();
-    let current_step = steps.get(current_step_index as usize).cloned().unwrap_or(Value::Null);
+    let current_step = steps
+        .get(current_step_index as usize)
+        .cloned()
+        .unwrap_or(Value::Null);
     let created_by: Option<String> = row.try_get("created_by").ok();
     let completed_at: Option<String> = row.try_get("completed_at").ok();
     let created_at: Option<String> = row.try_get("created_at").ok();
@@ -109,7 +114,10 @@ pub async fn list_workflows(
     let mut sql = "SELECT * FROM workspace_workflows WHERE 1=1".to_string();
     let mut binds: Vec<String> = Vec::new();
 
-    if let Some(st) = params.get("status").filter(|s| matches!(s.as_str(), "active" | "completed" | "paused" | "failed")) {
+    if let Some(st) = params
+        .get("status")
+        .filter(|s| matches!(s.as_str(), "active" | "completed" | "paused" | "failed"))
+    {
         sql.push_str(" AND status = ?");
         binds.push(st.clone());
     }
@@ -125,8 +133,18 @@ pub async fn list_workflows(
     let workflows: Vec<Value> = rows.iter().map(row_to_workflow_summary).collect();
 
     let total = count_matching(pool, "SELECT count(*) FROM workspace_workflows", None).await;
-    let active = count_matching(pool, "SELECT count(*) FROM workspace_workflows WHERE status = 'active'", None).await;
-    let completed = count_matching(pool, "SELECT count(*) FROM workspace_workflows WHERE status = 'completed'", None).await;
+    let active = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_workflows WHERE status = 'active'",
+        None,
+    )
+    .await;
+    let completed = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_workflows WHERE status = 'completed'",
+        None,
+    )
+    .await;
 
     (
         StatusCode::OK,
@@ -143,10 +161,7 @@ pub async fn list_workflows(
         .into_response()
 }
 
-pub async fn store_workflow(
-    State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> Response {
+pub async fn store_workflow(State(state): State<AppState>, Json(payload): Json<Value>) -> Response {
     let pool_opt = state.pool().await;
     let Some(pool) = pool_opt.as_ref() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -156,11 +171,17 @@ pub async fn store_workflow(
     let title = match payload.get("title").and_then(Value::as_str).map(str::trim) {
         Some(t) if !t.is_empty() && t.len() <= 255 => t.to_string(),
         Some(t) if t.len() > 255 => {
-            errors.insert("title".to_string(), vec!["The title field must not be greater than 255 characters.".to_string()]);
+            errors.insert(
+                "title".to_string(),
+                vec!["The title field must not be greater than 255 characters.".to_string()],
+            );
             String::new()
         }
         _ => {
-            errors.insert("title".to_string(), vec!["The title field is required.".to_string()]);
+            errors.insert(
+                "title".to_string(),
+                vec!["The title field is required.".to_string()],
+            );
             String::new()
         }
     };
@@ -170,7 +191,10 @@ pub async fn store_workflow(
     }
 
     let description = payload.get("description").and_then(Value::as_str);
-    let initial_context = payload.get("initial_context").cloned().unwrap_or_else(|| json!({ "step_outputs": {} }));
+    let initial_context = payload
+        .get("initial_context")
+        .cloned()
+        .unwrap_or_else(|| json!({ "step_outputs": {} }));
 
     let steps = default_pipeline();
     let steps_json = serde_json::to_string(&steps).unwrap_or_else(|_| "[]".to_string());
@@ -261,7 +285,9 @@ pub async fn show_workflow(
     let id: i64 = row.try_get("id").unwrap_or(0);
     let title: String = row.try_get("title").unwrap_or_default();
     let description: Option<String> = row.try_get("description").ok();
-    let status: String = row.try_get("status").unwrap_or_else(|_| "active".to_string());
+    let status: String = row
+        .try_get("status")
+        .unwrap_or_else(|_| "active".to_string());
     let current_step_index: i64 = row.try_get("current_step_index").unwrap_or(0);
     let steps_raw: Option<String> = row.try_get("steps").ok();
     let steps: Vec<Value> = steps_raw
@@ -282,7 +308,10 @@ pub async fn show_workflow(
         .await
         .unwrap_or_default();
 
-    let tasks: Vec<Value> = task_rows.iter().map(crate::workspace::tasks::row_to_task_json).collect();
+    let tasks: Vec<Value> = task_rows
+        .iter()
+        .map(crate::workspace::tasks::row_to_task_json)
+        .collect();
 
     (
         StatusCode::OK,
@@ -360,7 +389,11 @@ pub async fn advance_workflow(
     };
 
     let steps_str = serde_json::to_string(&steps).unwrap_or_else(|_| "[]".to_string());
-    let completed_sql = if new_status == "completed" { "datetime('now')" } else { "NULL" };
+    let completed_sql = if new_status == "completed" {
+        "datetime('now')"
+    } else {
+        "NULL"
+    };
 
     let update_sql = format!(
         "UPDATE workspace_workflows SET
@@ -378,7 +411,11 @@ pub async fn advance_workflow(
 
     log_activity(
         pool,
-        if new_status == "completed" { "workflow_completed" } else { "workflow_step_advanced" },
+        if new_status == "completed" {
+            "workflow_completed"
+        } else {
+            "workflow_step_advanced"
+        },
         "workflow",
         Some(id),
         Some(&uuid),

@@ -215,8 +215,12 @@ async fn test_forwarder_10mb_upload_streaming() {
 
 #[tokio::test]
 async fn test_forwarder_upstream_down_returns_502_api_message() {
-    // Port 59999 has no listener
-    let forwarder = LegacyForwarder::new(59999);
+    // Pick an unused port by binding to 127.0.0.1:0 and immediately dropping
+    let unused_port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let forwarder = LegacyForwarder::new(unused_port);
 
     let req = Request::builder()
         .method("GET")

@@ -3,12 +3,12 @@
 use crate::message::ValidationErrorResponse;
 use crate::router::AppState;
 use crate::workspace::activities::{count_matching, log_activity};
+use axum::Json;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use dlabs_db::DbPool;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::Row;
 use std::collections::HashMap;
 
@@ -20,7 +20,9 @@ pub fn row_to_task_json(row: &sqlx::sqlite::SqliteRow) -> Value {
     let title: String = row.try_get("title").unwrap_or_default();
     let description: Option<String> = row.try_get("description").ok();
     let status: String = row.try_get("status").unwrap_or_else(|_| "todo".to_string());
-    let priority: String = row.try_get("priority").unwrap_or_else(|_| "medium".to_string());
+    let priority: String = row
+        .try_get("priority")
+        .unwrap_or_else(|_| "medium".to_string());
     let due_date: Option<String> = row.try_get("due_date").ok();
     let tags_raw: Option<String> = row.try_get("tags").ok();
     let tags: Value = tags_raw
@@ -71,7 +73,8 @@ pub async fn list_tasks(
     let mut sql = "SELECT id, uuid, workflow_id, workflow_step_id, title, description,
                           status, priority, due_date, tags, metadata, completed_at,
                           created_at, updated_at
-                   FROM workspace_tasks WHERE 1=1".to_string();
+                   FROM workspace_tasks WHERE 1=1"
+        .to_string();
 
     let mut binds: Vec<String> = Vec::new();
 
@@ -90,7 +93,9 @@ pub async fn list_tasks(
         binds.push(pattern);
     }
 
-    sql.push_str(" ORDER BY CASE WHEN status = 'done' THEN 1 ELSE 0 END, due_date ASC, created_at DESC");
+    sql.push_str(
+        " ORDER BY CASE WHEN status = 'done' THEN 1 ELSE 0 END, due_date ASC, created_at DESC",
+    );
 
     let mut q = sqlx::query(&sql);
     for b in &binds {
@@ -101,9 +106,24 @@ pub async fn list_tasks(
     let tasks: Vec<Value> = rows.iter().map(row_to_task_json).collect();
 
     let total = count_matching(pool, "SELECT count(*) FROM workspace_tasks", None).await;
-    let todo_count = count_matching(pool, "SELECT count(*) FROM workspace_tasks WHERE status = 'todo'", None).await;
-    let in_progress_count = count_matching(pool, "SELECT count(*) FROM workspace_tasks WHERE status = 'in_progress'", None).await;
-    let done_count = count_matching(pool, "SELECT count(*) FROM workspace_tasks WHERE status = 'done'", None).await;
+    let todo_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_tasks WHERE status = 'todo'",
+        None,
+    )
+    .await;
+    let in_progress_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_tasks WHERE status = 'in_progress'",
+        None,
+    )
+    .await;
+    let done_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_tasks WHERE status = 'done'",
+        None,
+    )
+    .await;
 
     (
         StatusCode::OK,
@@ -120,10 +140,7 @@ pub async fn list_tasks(
         .into_response()
 }
 
-pub async fn store_task(
-    State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> Response {
+pub async fn store_task(State(state): State<AppState>, Json(payload): Json<Value>) -> Response {
     let pool_opt = state.pool().await;
     let Some(pool) = pool_opt.as_ref() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -134,11 +151,17 @@ pub async fn store_task(
     let title = match payload.get("title").and_then(Value::as_str).map(str::trim) {
         Some(t) if !t.is_empty() && t.len() <= 255 => t.to_string(),
         Some(t) if t.len() > 255 => {
-            errors.insert("title".to_string(), vec!["The title field must not be greater than 255 characters.".to_string()]);
+            errors.insert(
+                "title".to_string(),
+                vec!["The title field must not be greater than 255 characters.".to_string()],
+            );
             String::new()
         }
         _ => {
-            errors.insert("title".to_string(), vec!["The title field is required.".to_string()]);
+            errors.insert(
+                "title".to_string(),
+                vec!["The title field is required.".to_string()],
+            );
             String::new()
         }
     };
@@ -146,7 +169,10 @@ pub async fn store_task(
     let status = match payload.get("status").and_then(Value::as_str) {
         Some(s) if matches!(s, "todo" | "in_progress" | "done" | "archived") => s.to_string(),
         Some(_) => {
-            errors.insert("status".to_string(), vec!["The selected status is invalid.".to_string()]);
+            errors.insert(
+                "status".to_string(),
+                vec!["The selected status is invalid.".to_string()],
+            );
             "todo".to_string()
         }
         None => "todo".to_string(),
@@ -155,7 +181,10 @@ pub async fn store_task(
     let priority = match payload.get("priority").and_then(Value::as_str) {
         Some(p) if matches!(p, "low" | "medium" | "high" | "urgent") => p.to_string(),
         Some(_) => {
-            errors.insert("priority".to_string(), vec!["The selected priority is invalid.".to_string()]);
+            errors.insert(
+                "priority".to_string(),
+                vec!["The selected priority is invalid.".to_string()],
+            );
             "medium".to_string()
         }
         None => "medium".to_string(),
@@ -180,8 +209,12 @@ pub async fn store_task(
 
     let description = payload.get("description").and_then(Value::as_str);
     let due_date = payload.get("due_date").and_then(Value::as_str);
-    let tags_str = payload.get("tags").and_then(|t| serde_json::to_string(t).ok());
-    let metadata_str = payload.get("metadata").and_then(|m| serde_json::to_string(m).ok());
+    let tags_str = payload
+        .get("tags")
+        .and_then(|t| serde_json::to_string(t).ok());
+    let metadata_str = payload
+        .get("metadata")
+        .and_then(|m| serde_json::to_string(m).ok());
     let task_uuid = uuid::Uuid::new_v4().to_string();
 
     let res = sqlx::query(
@@ -299,11 +332,17 @@ pub async fn update_task(
         match t_val.as_str().map(str::trim) {
             Some(t) if !t.is_empty() && t.len() <= 255 => Some(t.to_string()),
             Some(t) if t.len() > 255 => {
-                errors.insert("title".to_string(), vec!["The title field must not be greater than 255 characters.".to_string()]);
+                errors.insert(
+                    "title".to_string(),
+                    vec!["The title field must not be greater than 255 characters.".to_string()],
+                );
                 None
             }
             _ => {
-                errors.insert("title".to_string(), vec!["The title field is required.".to_string()]);
+                errors.insert(
+                    "title".to_string(),
+                    vec!["The title field is required.".to_string()],
+                );
                 None
             }
         }
@@ -313,9 +352,14 @@ pub async fn update_task(
 
     let status_update = if let Some(s_val) = payload.get("status") {
         match s_val.as_str() {
-            Some(s) if matches!(s, "todo" | "in_progress" | "done" | "archived") => Some(s.to_string()),
+            Some(s) if matches!(s, "todo" | "in_progress" | "done" | "archived") => {
+                Some(s.to_string())
+            }
             _ => {
-                errors.insert("status".to_string(), vec!["The selected status is invalid.".to_string()]);
+                errors.insert(
+                    "status".to_string(),
+                    vec!["The selected status is invalid.".to_string()],
+                );
                 None
             }
         }
@@ -327,7 +371,10 @@ pub async fn update_task(
         match p_val.as_str() {
             Some(p) if matches!(p, "low" | "medium" | "high" | "urgent") => Some(p.to_string()),
             _ => {
-                errors.insert("priority".to_string(), vec!["The selected priority is invalid.".to_string()]);
+                errors.insert(
+                    "priority".to_string(),
+                    vec!["The selected priority is invalid.".to_string()],
+                );
                 None
             }
         }
@@ -354,16 +401,25 @@ pub async fn update_task(
 
     let title = title_update.unwrap_or(current_title);
     let status = status_update.unwrap_or_else(|| old_status.clone());
-    let priority = priority_update.unwrap_or_else(|| row.try_get("priority").unwrap_or_else(|_| "medium".to_string()));
+    let priority = priority_update.unwrap_or_else(|| {
+        row.try_get("priority")
+            .unwrap_or_else(|_| "medium".to_string())
+    });
 
     let description = if payload.get("description").is_some() {
-        payload.get("description").and_then(Value::as_str).map(ToString::to_string)
+        payload
+            .get("description")
+            .and_then(Value::as_str)
+            .map(ToString::to_string)
     } else {
         row.try_get("description").ok()
     };
 
     let due_date = if payload.get("due_date").is_some() {
-        payload.get("due_date").and_then(Value::as_str).map(ToString::to_string)
+        payload
+            .get("due_date")
+            .and_then(Value::as_str)
+            .map(ToString::to_string)
     } else {
         row.try_get("due_date").ok()
     };
@@ -453,7 +509,11 @@ pub async fn toggle_task(
     let old_status: String = row.try_get("status").unwrap_or_else(|_| "todo".to_string());
     let new_status = if old_status == "done" { "todo" } else { "done" };
 
-    let completed_sql = if new_status == "done" { "datetime('now')" } else { "NULL" };
+    let completed_sql = if new_status == "done" {
+        "datetime('now')"
+    } else {
+        "NULL"
+    };
     let update_sql = format!(
         "UPDATE workspace_tasks SET
             status = ?, completed_at = {completed_sql}, updated_at = datetime('now')
@@ -476,7 +536,11 @@ pub async fn toggle_task(
         "Desktop User",
         &format!("Task '{title}' status moved to {new_status}."),
         Some(&json!({ "old_status": old_status, "new_status": new_status })),
-        if new_status == "done" { "success" } else { "info" },
+        if new_status == "done" {
+            "success"
+        } else {
+            "info"
+        },
     )
     .await;
 
@@ -527,7 +591,11 @@ pub async fn destroy_task(
         .execute(pool.inner())
         .await;
 
-    (StatusCode::OK, Json(json!({ "message": "Tugas berhasil dihapus." }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "message": "Tugas berhasil dihapus." })),
+    )
+        .into_response()
 }
 
 pub async fn delegate_task(
@@ -550,7 +618,10 @@ pub async fn delegate_task(
     let peer = match payload.get("peer").and_then(Value::as_str) {
         Some(p) if !p.is_empty() => p,
         _ => {
-            errors.insert("peer".to_string(), vec!["The peer field is required.".to_string()]);
+            errors.insert(
+                "peer".to_string(),
+                vec!["The peer field is required.".to_string()],
+            );
             ""
         }
     };
@@ -599,14 +670,20 @@ pub async fn sync_remote_task(
     let uuid = match payload.get("uuid").and_then(Value::as_str) {
         Some(u) if !u.is_empty() => u,
         _ => {
-            errors.insert("uuid".to_string(), vec!["The uuid field is required.".to_string()]);
+            errors.insert(
+                "uuid".to_string(),
+                vec!["The uuid field is required.".to_string()],
+            );
             ""
         }
     };
     let title = match payload.get("title").and_then(Value::as_str) {
         Some(t) if !t.is_empty() => t,
         _ => {
-            errors.insert("title".to_string(), vec!["The title field is required.".to_string()]);
+            errors.insert(
+                "title".to_string(),
+                vec!["The title field is required.".to_string()],
+            );
             ""
         }
     };
@@ -629,10 +706,18 @@ pub async fn sync_remote_task(
     }
 
     let description = payload.get("description").and_then(Value::as_str);
-    let status = payload.get("status").and_then(Value::as_str).unwrap_or("todo");
-    let priority = payload.get("priority").and_then(Value::as_str).unwrap_or("medium");
+    let status = payload
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("todo");
+    let priority = payload
+        .get("priority")
+        .and_then(Value::as_str)
+        .unwrap_or("medium");
     let due_date = payload.get("due_date").and_then(Value::as_str);
-    let tags_str = payload.get("tags").and_then(|t| serde_json::to_string(t).ok());
+    let tags_str = payload
+        .get("tags")
+        .and_then(|t| serde_json::to_string(t).ok());
 
     let mut meta_map = match payload.get("metadata") {
         Some(Value::Object(m)) => m.clone(),
@@ -665,7 +750,11 @@ pub async fn sync_remote_task(
             }
         }
 
-        let completed_sql = if status == "done" { "datetime('now')" } else { "NULL" };
+        let completed_sql = if status == "done" {
+            "datetime('now')"
+        } else {
+            "NULL"
+        };
         let update_sql = format!(
             "UPDATE workspace_tasks SET
                 title = ?, description = ?, status = ?, priority = ?, due_date = ?,

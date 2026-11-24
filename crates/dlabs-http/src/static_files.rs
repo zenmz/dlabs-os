@@ -6,7 +6,11 @@ use axum::response::{IntoResponse, Response};
 use std::path::Path;
 
 /// Safely serves a static file within an allowed base directory.
-pub async fn serve_static_file(base_dir: &Path, relative_path: &str, is_immutable: bool) -> Response {
+pub async fn serve_static_file(
+    base_dir: &Path,
+    relative_path: &str,
+    is_immutable: bool,
+) -> Response {
     // Prevent directory traversal
     let clean_path = relative_path.trim_start_matches('/');
     let target_path = base_dir.join(clean_path);
@@ -48,7 +52,11 @@ pub async fn serve_static_file(base_dir: &Path, relative_path: &str, is_immutabl
 /// Helper to detect MIME type from file extension.
 #[must_use]
 pub fn mime_guess_from_path(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).unwrap_or_default() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+    {
         "html" | "htm" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "application/javascript; charset=utf-8",

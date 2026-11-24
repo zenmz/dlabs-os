@@ -1,10 +1,10 @@
 //! Workspace system health and daemon API handlers.
 
+use axum::Json;
 use axum::extract::{Path as AxumPath, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 fn get_runner_base() -> String {
@@ -109,7 +109,10 @@ pub async fn daemon_action(
     AxumPath(slug): AxumPath<String>,
     Json(payload): Json<Value>,
 ) -> Response {
-    let action = payload.get("action").and_then(Value::as_str).unwrap_or("restart");
+    let action = payload
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or("restart");
     let allowed = ["start", "stop", "restart", "run"];
     if !allowed.contains(&action) {
         return (

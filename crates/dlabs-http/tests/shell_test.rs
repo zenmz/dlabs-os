@@ -72,3 +72,41 @@ async fn test_static_file_serving_and_traversal_prevention() {
     let resp_404 = serve_static_file(&build_dir, "non-existent-asset.xyz", false).await;
     assert_eq!(resp_404.status(), StatusCode::NOT_FOUND);
 }
+
+#[test]
+fn test_render_import_map_dev_and_prod() {
+    use dlabs_http::shell::render_import_map;
+    use std::collections::HashMap;
+
+    // 1. Dev mode (hot)
+    let map_dev = render_import_map(Some("http://127.0.0.1:5173"), None, "");
+    assert!(map_dev.contains(r#"<script type="importmap">"#));
+    assert!(
+        map_dev
+            .contains(r#""svelte":"http://127.0.0.1:5173/resources/js/kernel/shared/svelte.js""#)
+    );
+    assert!(map_dev.contains(r#""svelte/internal/client":"http://127.0.0.1:5173/resources/js/kernel/shared/svelte-internal-client.js""#));
+    assert!(
+        map_dev
+            .contains(r#""@dlabsos/ui":"http://127.0.0.1:5173/resources/js/kernel/shared/ui.js""#)
+    );
+    assert!(map_dev.contains(
+        r#""@lucide/svelte":"http://127.0.0.1:5173/resources/js/kernel/shared/lucide.js""#
+    ));
+
+    // 2. Prod mode (manifest)
+    let mut manifest = HashMap::new();
+    manifest.insert(
+        "resources/js/kernel/shared/ui.js".to_string(),
+        serde_json::json!({ "file": "assets/ui-abc123.js" }),
+    );
+    manifest.insert(
+        "resources/js/kernel/shared/svelte.js".to_string(),
+        serde_json::json!({ "file": "assets/svelte-xyz789.js" }),
+    );
+
+    let map_prod = render_import_map(None, Some(&manifest), "/build");
+    assert!(map_prod.contains(r#"<script type="importmap">"#));
+    assert!(map_prod.contains(r#""svelte":"/build/assets/svelte-xyz789.js""#));
+    assert!(map_prod.contains(r#""@dlabsos/ui":"/build/assets/ui-abc123.js""#));
+}

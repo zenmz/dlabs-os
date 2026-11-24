@@ -10,6 +10,20 @@ import path from 'node:path';
 // globSync yields backslash paths on Windows, and Vite keys the manifest by this literal.
 const pluginEntries = globSync('plugins/*/frontend/main.js').map((p) => p.split(path.sep).join('/'));
 
+// Shared modules emitted as stable ES modules for prebuilt package frontends
+const sharedEntries = [
+    'resources/js/kernel/shared/svelte.js',
+    'resources/js/kernel/shared/svelte-store.js',
+    'resources/js/kernel/shared/svelte-internal-client.js',
+    'resources/js/kernel/shared/svelte-internal-disclose-version.js',
+    'resources/js/kernel/shared/svelte-internal-flags-legacy.js',
+    'resources/js/kernel/shared/ui.js',
+    'resources/js/kernel/shared/shared.js',
+    'resources/js/kernel/shared/kernel.js',
+    'resources/js/kernel/shared/i18n.js',
+    'resources/js/kernel/shared/lucide.js',
+];
+
 export default defineConfig({
     plugins: [
         laravel({
@@ -17,6 +31,7 @@ export default defineConfig({
                 'resources/css/app.css',
                 'resources/js/kernel/desktop/main.js',
                 ...pluginEntries,
+                ...sharedEntries,
                 'resources/assets/logo-light.png',
                 'resources/assets/logo-dark.png',
             ],

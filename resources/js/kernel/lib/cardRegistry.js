@@ -15,7 +15,18 @@ let loading = null;
 
 /** Loads all `cards.js` once; `kinds()`/`resolve()` are empty until done. */
 export function ready() {
-    loading ??= loadCardModules(cardLoaders)
+    const allLoaders = { ...cardLoaders };
+    for (const [path, mod] of Object.entries(manifests)) {
+        const manifest = mod?.default ?? mod;
+        const folder = path.match(/\/plugins\/([^/]+)\//)?.[1];
+        const slug = manifest?.slug ?? folder;
+        if (slug && (manifest?.frontend?.cards || manifest?.cards_url)) {
+            const cardsUrl = manifest.cards_url ?? `/api/plugins/${slug}/frontend/${(manifest.frontend.cards || 'dist/cards.js').replace(/^frontend\//, '')}`;
+            allLoaders[path] = () => import(/* @vite-ignore */ cardsUrl);
+        }
+    }
+
+    loading ??= loadCardModules(allLoaders)
         .then((cards) => {
             registry = createCardRegistry({ cards, manifests, getManifest });
         })

@@ -1,11 +1,11 @@
 //! Admin view for background jobs (`GET /_core/jobs`).
 
 use crate::router::AppState;
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
-use dlabs_jobs::{init_jobs_table, JobQueue};
+use dlabs_jobs::{JobQueue, init_jobs_table};
 use serde::Deserialize;
 use serde_json::json;
 

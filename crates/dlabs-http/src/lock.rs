@@ -3,11 +3,11 @@
 use crate::message::ValidationErrorResponse;
 use crate::preferences::{get_setting_json, set_setting_json};
 use crate::router::AppState;
+use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
@@ -87,12 +87,20 @@ pub async fn set_pin(State(state): State<AppState>, Json(payload): Json<Value>) 
     let pin = match pin_str {
         Some(p) if (4..=6).contains(&p.len()) && p.chars().all(|c| c.is_ascii_digit()) => p,
         Some(_) => {
-            errors.insert("pin".to_string(), vec!["The pin field format is invalid.".to_string()]);
-            return ValidationErrorResponse::new("The pin field format is invalid.", errors).into_response();
+            errors.insert(
+                "pin".to_string(),
+                vec!["The pin field format is invalid.".to_string()],
+            );
+            return ValidationErrorResponse::new("The pin field format is invalid.", errors)
+                .into_response();
         }
         None => {
-            errors.insert("pin".to_string(), vec!["The pin field is required.".to_string()]);
-            return ValidationErrorResponse::new("The pin field is required.", errors).into_response();
+            errors.insert(
+                "pin".to_string(),
+                vec!["The pin field is required.".to_string()],
+            );
+            return ValidationErrorResponse::new("The pin field is required.", errors)
+                .into_response();
         }
     };
 
@@ -101,8 +109,12 @@ pub async fn set_pin(State(state): State<AppState>, Json(payload): Json<Value>) 
         let stored_hash = stored_obj.get("hash").and_then(Value::as_str).unwrap_or("");
         let current_input = payload.get("current").and_then(Value::as_str).unwrap_or("");
         if !dlabs_crypt::verify_pin(current_input, stored_hash).unwrap_or(false) {
-            errors.insert("current".to_string(), vec!["Current PIN is incorrect.".to_string()]);
-            return ValidationErrorResponse::new("Current PIN is incorrect.", errors).into_response();
+            errors.insert(
+                "current".to_string(),
+                vec!["Current PIN is incorrect.".to_string()],
+            );
+            return ValidationErrorResponse::new("Current PIN is incorrect.", errors)
+                .into_response();
         }
     }
 
@@ -144,7 +156,10 @@ pub async fn verify_pin(State(state): State<AppState>, Json(payload): Json<Value
 
     let mut errors: HashMap<String, Vec<String>> = HashMap::new();
     let Some(pin) = payload.get("pin").and_then(Value::as_str) else {
-        errors.insert("pin".to_string(), vec!["The pin field is required.".to_string()]);
+        errors.insert(
+            "pin".to_string(),
+            vec!["The pin field is required.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     };
 
@@ -172,8 +187,12 @@ pub async fn disable_pin(State(state): State<AppState>, Json(payload): Json<Valu
 
     let mut errors: HashMap<String, Vec<String>> = HashMap::new();
     let Some(current) = payload.get("current").and_then(Value::as_str) else {
-        errors.insert("current".to_string(), vec!["The current field is required.".to_string()]);
-        return ValidationErrorResponse::new("The current field is required.", errors).into_response();
+        errors.insert(
+            "current".to_string(),
+            vec!["The current field is required.".to_string()],
+        );
+        return ValidationErrorResponse::new("The current field is required.", errors)
+            .into_response();
     };
 
     let stored: Option<Value> = get_setting_json(pool, "lock_pin").await;
@@ -185,7 +204,10 @@ pub async fn disable_pin(State(state): State<AppState>, Json(payload): Json<Valu
     };
 
     if !is_valid {
-        errors.insert("current".to_string(), vec!["Current PIN is incorrect.".to_string()]);
+        errors.insert(
+            "current".to_string(),
+            vec!["Current PIN is incorrect.".to_string()],
+        );
         return ValidationErrorResponse::new("Current PIN is incorrect.", errors).into_response();
     }
 
@@ -241,14 +263,20 @@ pub async fn update_idle(State(state): State<AppState>, Json(payload): Json<Valu
     }
 
     let clamped = minutes.max(0);
-    if set_setting_json(pool, "lock_idle_minutes", &clamped).await.is_err() {
+    if set_setting_json(pool, "lock_idle_minutes", &clamped)
+        .await
+        .is_err()
+    {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
 
     (StatusCode::OK, Json(json!({ "idleMinutes": minutes }))).into_response()
 }
 
-pub async fn update_presence(State(state): State<AppState>, Json(payload): Json<Value>) -> Response {
+pub async fn update_presence(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
     let pool_opt = state.pool().await;
     let Some(pool) = pool_opt.as_ref() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -287,7 +315,10 @@ pub async fn update_presence(State(state): State<AppState>, Json(payload): Json<
         "at": now_ts,
     });
 
-    if set_setting_json(pool, "desktop_presence", &presence_val).await.is_err() {
+    if set_setting_json(pool, "desktop_presence", &presence_val)
+        .await
+        .is_err()
+    {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
 

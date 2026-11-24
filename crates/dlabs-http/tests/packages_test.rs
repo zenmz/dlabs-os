@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use dlabs_http::packages::manifest::{scan_manifests_in_dir, PackageManifest};
+use dlabs_http::packages::manifest::{PackageManifest, scan_manifests_in_dir};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -61,7 +61,10 @@ fn test_package_manifest_parsing_all_fields() {
     assert_eq!(manifest.version.as_deref(), Some("0.1.0"));
     assert_eq!(manifest.width, Some(1280));
     assert_eq!(manifest.height, Some(800));
-    assert_eq!(manifest.api_base.as_deref(), Some("/api/plugins/dcode-server"));
+    assert_eq!(
+        manifest.api_base.as_deref(),
+        Some("/api/plugins/dcode-server")
+    );
     assert_eq!(manifest.protected, Some(true));
     assert!(manifest.daemon.is_some());
 
@@ -98,4 +101,120 @@ fn test_scan_manifests_in_directory() {
     assert_eq!(manifests[0].slug, "pkg-1");
     assert_eq!(manifests[1].slug, "pkg-2");
     assert_eq!(manifests[1].headless, Some(true));
+}
+
+#[tokio::test]
+async fn test_package_frontend_assets_and_enrichment() {
+    use dlabs_http::create_app;
+    use dlabs_http::router::AppState;
+    use dlabs_legacy::LegacyForwarder;
+    use dlabs_legacy::ownership::OwnershipMap;
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+
+    let temp = tempdir().unwrap();
+    let plugins_dir = temp.path().join("plugins");
+    let dnote_dir = plugins_dir.join("DNote");
+    let frontend_dist = dnote_dir.join("frontend").join("dist");
+    let frontend_lang = dnote_dir.join("frontend").join("lang");
+
+    std::fs::create_dir_all(&frontend_dist).unwrap();
+    std::fs::create_dir_all(&frontend_lang).unwrap();
+
+    let manifest_json = json!({
+        "slug": "dnote",
+        "name": "DNote",
+        "frontend": {
+            "dist": "frontend/dist/main.js",
+            "css": "frontend/dist/style.css",
+            "cards": "frontend/dist/cards.js"
+        }
+    });
+
+    std::fs::write(
+        dnote_dir.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest_json).unwrap(),
+    )
+    .unwrap();
+
+    std::fs::write(frontend_dist.join("main.js"), "console.log('dnote');").unwrap();
+    std::fs::write(frontend_dist.join("style.css"), ".dnote { color: red; }").unwrap();
+    std::fs::write(frontend_lang.join("en.json"), r#"{"title": "Notes"}"#).unwrap();
+
+    let forwarder = Arc::new(LegacyForwarder::new(5757));
+    let ownership = Arc::new(OwnershipMap::default_embedded());
+    let state = AppState::new(forwarder, ownership, 5757, Vec::new())
+        .with_workspace_root(temp.path().to_path_buf());
+
+    let app = create_app(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let client = reqwest::Client::new();
+
+    // 1. GET /api/plugins should return enriched manifest
+    let res = client
+        .get(format!("http://{addr}/api/plugins"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    let list: Vec<serde_json::Value> = res.json().await.unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["slug"], "dnote");
+    assert_eq!(
+        list[0]["bundle_url"],
+        "/api/plugins/dnote/frontend/dist/main.js"
+    );
+    assert_eq!(
+        list[0]["css_url"],
+        "/api/plugins/dnote/frontend/dist/style.css"
+    );
+    assert_eq!(
+        list[0]["cards_url"],
+        "/api/plugins/dnote/frontend/dist/cards.js"
+    );
+
+    // 2. GET /api/plugins/dnote/frontend/dist/main.js
+    let res = client
+        .get(format!(
+            "http://{addr}/api/plugins/dnote/frontend/dist/main.js"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        res.headers().get("content-type").unwrap(),
+        "application/javascript; charset=utf-8"
+    );
+    let text = res.text().await.unwrap();
+    assert_eq!(text, "console.log('dnote');");
+
+    // 3. GET /api/plugins/dnote/frontend/lang/en.json
+    let res = client
+        .get(format!(
+            "http://{addr}/api/plugins/dnote/frontend/lang/en.json"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        res.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+
+    // 4. Non-existent file in frontend directory returns 404
+    let res = client
+        .get(format!(
+            "http://{addr}/api/plugins/dnote/frontend/dist/nonexistent.js"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), reqwest::StatusCode::NOT_FOUND);
 }

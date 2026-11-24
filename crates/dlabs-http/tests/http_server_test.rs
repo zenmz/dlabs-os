@@ -76,12 +76,7 @@ async fn test_health_degraded_when_legacy_is_down() {
 
     let forwarder = Arc::new(LegacyForwarder::new(dead_port));
     let ownership = Arc::new(OwnershipMap::default_embedded());
-    let state = AppState::new(
-        forwarder,
-        ownership,
-        dead_port,
-        vec![],
-    );
+    let state = AppState::new(forwarder, ownership, dead_port, vec![]);
 
     let app = create_app(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

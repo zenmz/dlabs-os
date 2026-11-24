@@ -10,7 +10,9 @@ pub mod workflows;
 /// Uses Howard Hinnant's Euclidean affine date algorithm to stay 100% dependency-free and advisory-clean.
 pub fn iso_now() -> String {
     let now = std::time::SystemTime::now();
-    let duration = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let duration = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     let secs = duration.as_secs();
     let subsec_micros = duration.subsec_micros();
     let days = (secs / 86400) as i64;

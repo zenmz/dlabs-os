@@ -2,13 +2,13 @@
 
 use crate::message::{ApiMessage, ValidationErrorResponse};
 use crate::router::AppState;
+use axum::Json;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use dlabs_db::DbPool;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::Row;
 use std::collections::HashMap;
 
@@ -29,12 +29,16 @@ pub async fn get_setting_json<T: for<'de> Deserialize<'de>>(pool: &DbPool, key: 
 }
 
 /// Helper to upsert a JSON setting into SQLite.
-pub async fn set_setting_json<T: Serialize>(pool: &DbPool, key: &str, value: &T) -> Result<(), sqlx::Error> {
+pub async fn set_setting_json<T: Serialize>(
+    pool: &DbPool,
+    key: &str,
+    value: &T,
+) -> Result<(), sqlx::Error> {
     let val_str = serde_json::to_string(value).unwrap_or_else(|_| "null".to_string());
     sqlx::query(
         "INSERT INTO settings (key, value, created_at, updated_at)
          VALUES (?, ?, datetime('now'), datetime('now'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
     )
     .bind(key)
     .bind(&val_str)
@@ -53,10 +57,18 @@ pub async fn show_dock_order(State(state): State<AppState>) -> Response {
         return (StatusCode::OK, Json(json!({"order": [], "hidden": []}))).into_response();
     };
 
-    let order: Vec<String> = get_setting_json(pool, "dock_order").await.unwrap_or_default();
-    let hidden: Vec<String> = get_setting_json(pool, "dock_hidden").await.unwrap_or_default();
+    let order: Vec<String> = get_setting_json(pool, "dock_order")
+        .await
+        .unwrap_or_default();
+    let hidden: Vec<String> = get_setting_json(pool, "dock_hidden")
+        .await
+        .unwrap_or_default();
 
-    (StatusCode::OK, Json(json!({ "order": order, "hidden": hidden }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "order": order, "hidden": hidden })),
+    )
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -91,7 +103,10 @@ pub async fn update_dock_order(
                     }
                     list.push(s.to_string());
                 } else {
-                    errors.insert("order".to_string(), vec!["The order must be strings.".to_string()]);
+                    errors.insert(
+                        "order".to_string(),
+                        vec!["The order must be strings.".to_string()],
+                    );
                     break;
                 }
             }
@@ -103,7 +118,10 @@ pub async fn update_dock_order(
             }
             order_clean = Some(list);
         } else {
-            errors.insert("order".to_string(), vec!["The order field must be an array.".to_string()]);
+            errors.insert(
+                "order".to_string(),
+                vec!["The order field must be an array.".to_string()],
+            );
         }
     }
 
@@ -132,13 +150,19 @@ pub async fn update_dock_order(
                     }
                     list.push(s.to_string());
                 } else {
-                    errors.insert("hidden".to_string(), vec!["The hidden must be strings.".to_string()]);
+                    errors.insert(
+                        "hidden".to_string(),
+                        vec!["The hidden must be strings.".to_string()],
+                    );
                     break;
                 }
             }
             hidden_clean = Some(list);
         } else {
-            errors.insert("hidden".to_string(), vec!["The hidden field must be an array.".to_string()]);
+            errors.insert(
+                "hidden".to_string(),
+                vec!["The hidden field must be an array.".to_string()],
+            );
         }
     }
 
@@ -166,7 +190,9 @@ pub async fn show_desktop_icons(State(state): State<AppState>) -> Response {
         return (StatusCode::OK, Json(json!({"items": []}))).into_response();
     };
 
-    let items: Vec<Value> = get_setting_json(pool, "desktop_icons").await.unwrap_or_default();
+    let items: Vec<Value> = get_setting_json(pool, "desktop_icons")
+        .await
+        .unwrap_or_default();
     (StatusCode::OK, Json(json!({ "items": items }))).into_response()
 }
 
@@ -181,7 +207,10 @@ pub async fn update_desktop_icons(
 
     let Some(items) = payload.get("items").and_then(|i| i.as_array()) else {
         let mut errors = HashMap::new();
-        errors.insert("items".to_string(), vec!["The items field is required.".to_string()]);
+        errors.insert(
+            "items".to_string(),
+            vec!["The items field is required.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     };
 
@@ -216,7 +245,10 @@ pub async fn update_sidebar_widths(
 
     let Some(widths) = payload.get("widths") else {
         let mut errors = HashMap::new();
-        errors.insert("widths".to_string(), vec!["The widths field is required.".to_string()]);
+        errors.insert(
+            "widths".to_string(),
+            vec!["The widths field is required.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     };
 
@@ -251,7 +283,10 @@ pub async fn update_widget_layout(
 
     let Some(layout) = payload.get("layout") else {
         let mut errors = HashMap::new();
-        errors.insert("layout".to_string(), vec!["The layout field is required.".to_string()]);
+        errors.insert(
+            "layout".to_string(),
+            vec!["The layout field is required.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     };
 
@@ -286,7 +321,10 @@ pub async fn update_window_layout(
 
     if !payload.get("windows").is_some_and(Value::is_array) {
         let mut errors = HashMap::new();
-        errors.insert("windows".to_string(), vec!["The windows field is required.".to_string()]);
+        errors.insert(
+            "windows".to_string(),
+            vec!["The windows field is required.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     }
 
@@ -353,14 +391,21 @@ pub async fn update_background(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
 
-    let reset = payload.get("reset").and_then(Value::as_bool).unwrap_or(false);
+    let reset = payload
+        .get("reset")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let bg_value = if reset {
         Value::Null
     } else {
         let Some(full) = payload.get("full").and_then(Value::as_str) else {
             let mut errors = HashMap::new();
-            errors.insert("full".to_string(), vec!["The full field is required when reset is not present.".to_string()]);
-            return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+            errors.insert(
+                "full".to_string(),
+                vec!["The full field is required when reset is not present.".to_string()],
+            );
+            return ValidationErrorResponse::new("The given data was invalid.", errors)
+                .into_response();
         };
 
         json!({
@@ -389,19 +434,22 @@ pub async fn show_theme(State(state): State<AppState>) -> Response {
     (StatusCode::OK, Json(json!({ "theme": theme }))).into_response()
 }
 
-pub async fn update_theme(
-    State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> Response {
+pub async fn update_theme(State(state): State<AppState>, Json(payload): Json<Value>) -> Response {
     let pool_opt = state.pool().await;
     let Some(pool) = pool_opt.as_ref() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
 
-    let theme = payload.get("theme").and_then(Value::as_str).unwrap_or_default();
+    let theme = payload
+        .get("theme")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if !matches!(theme, "light" | "dark" | "auto") {
         let mut errors = HashMap::new();
-        errors.insert("theme".to_string(), vec!["The selected theme is invalid.".to_string()]);
+        errors.insert(
+            "theme".to_string(),
+            vec!["The selected theme is invalid.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     }
 
@@ -423,23 +471,28 @@ pub async fn show_skin(State(state): State<AppState>) -> Response {
     (StatusCode::OK, Json(json!({ "skin": skin }))).into_response()
 }
 
-pub async fn update_skin(
-    State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> Response {
+pub async fn update_skin(State(state): State<AppState>, Json(payload): Json<Value>) -> Response {
     let pool_opt = state.pool().await;
     let Some(pool) = pool_opt.as_ref() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
 
-    let skin = payload.get("skin").and_then(Value::as_str).unwrap_or_default();
+    let skin = payload
+        .get("skin")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let is_valid_slug = !skin.is_empty()
         && skin.len() <= 64
-        && skin.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        && skin
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
 
     if !is_valid_slug {
         let mut errors = HashMap::new();
-        errors.insert("skin".to_string(), vec!["The skin format is invalid.".to_string()]);
+        errors.insert(
+            "skin".to_string(),
+            vec!["The skin format is invalid.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     }
 
@@ -472,16 +525,16 @@ pub async fn show_locale(State(state): State<AppState>) -> Response {
     (StatusCode::OK, Json(json!({ "locale": locale }))).into_response()
 }
 
-pub async fn update_locale(
-    State(state): State<AppState>,
-    Json(payload): Json<Value>,
-) -> Response {
+pub async fn update_locale(State(state): State<AppState>, Json(payload): Json<Value>) -> Response {
     let pool_opt = state.pool().await;
     let Some(pool) = pool_opt.as_ref() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
 
-    let locale = payload.get("locale").and_then(Value::as_str).unwrap_or_default();
+    let locale = payload
+        .get("locale")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if !matches!(locale, "en" | "id") {
         let translated = state
             .i18n
@@ -519,9 +572,7 @@ pub async fn list_themes(State(state): State<AppState>) -> Response {
                     .get("slug")
                     .and_then(Value::as_str)
                     .map(ToString::to_string)
-                    .unwrap_or_else(|| {
-                        entry.file_name().to_string_lossy().to_string()
-                    });
+                    .unwrap_or_else(|| entry.file_name().to_string_lossy().to_string());
 
                 themes.push(json!({
                     "slug": slug,
@@ -540,11 +591,18 @@ pub async fn get_theme_css(
     State(state): State<AppState>,
     AxumPath(slug): AxumPath<String>,
 ) -> Response {
-    if !slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+    if !slug
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    let css_path = state.workspace_root.join("resources/themes").join(&slug).join("theme.css");
+    let css_path = state
+        .workspace_root
+        .join("resources/themes")
+        .join(&slug)
+        .join("theme.css");
     if !css_path.is_file() {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -618,12 +676,18 @@ pub async fn search_unsplash(Query(params): Query<HashMap<String, String>>) -> R
     let q = params.get("q").map(String::as_str).unwrap_or("").trim();
     if q.is_empty() {
         let mut errors = HashMap::new();
-        errors.insert("q".to_string(), vec!["The q field is required.".to_string()]);
+        errors.insert(
+            "q".to_string(),
+            vec!["The q field is required.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     }
     if q.len() > 100 {
         let mut errors = HashMap::new();
-        errors.insert("q".to_string(), vec!["The q field must not be greater than 100 characters.".to_string()]);
+        errors.insert(
+            "q".to_string(),
+            vec!["The q field must not be greater than 100 characters.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     }
 
@@ -632,8 +696,12 @@ pub async fn search_unsplash(Query(params): Query<HashMap<String, String>>) -> R
             Ok(p) if (1..=50).contains(&p) => p,
             _ => {
                 let mut errors = HashMap::new();
-                errors.insert("page".to_string(), vec!["The page field must be between 1 and 50.".to_string()]);
-                return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+                errors.insert(
+                    "page".to_string(),
+                    vec!["The page field must be between 1 and 50.".to_string()],
+                );
+                return ValidationErrorResponse::new("The given data was invalid.", errors)
+                    .into_response();
             }
         }
     } else {
@@ -747,7 +815,10 @@ pub async fn track_unsplash_download(Json(payload): Json<Value>) -> Response {
 
     let Some(download_loc) = payload.get("download_location").and_then(Value::as_str) else {
         let mut errors = HashMap::new();
-        errors.insert("download_location".to_string(), vec!["The download location field is required.".to_string()]);
+        errors.insert(
+            "download_location".to_string(),
+            vec!["The download location field is required.".to_string()],
+        );
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     };
 
@@ -821,5 +892,9 @@ pub async fn refresh_greeting_quip() -> Response {
 pub async fn get_metrics_info() -> Response {
     let base = std::env::var("METRICS_DAEMON_BASE_PUBLIC")
         .unwrap_or_else(|_| "http://127.0.0.1:18080".to_string());
-    (StatusCode::OK, Json(json!({ "daemon_base": base.trim_end_matches('/') }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "daemon_base": base.trim_end_matches('/') })),
+    )
+        .into_response()
 }

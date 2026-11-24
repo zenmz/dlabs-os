@@ -132,9 +132,7 @@ pub enum MailboxRule {
     /// Simple state string, e.g. `dchat = "legacy"`
     State(ModuleState),
     /// Detailed table, e.g. `[mailbox.dchat] state = "legacy"`
-    Detailed {
-        state: ModuleState,
-    },
+    Detailed { state: ModuleState },
 }
 
 impl MailboxRule {
@@ -223,9 +221,17 @@ impl OwnershipMap {
     }
 
     /// Resolves an incoming mailbox message (app + msg_type) to its target migration state.
-    pub fn resolve_mailbox(&self, app: &str, msg_type: &str, force_legacy: &[String]) -> ModuleState {
+    pub fn resolve_mailbox(
+        &self,
+        app: &str,
+        msg_type: &str,
+        force_legacy: &[String],
+    ) -> ModuleState {
         let specific_kind = format!("{app}:{msg_type}");
-        if force_legacy.iter().any(|forced| forced == app || forced == &specific_kind) {
+        if force_legacy
+            .iter()
+            .any(|forced| forced == app || forced == &specific_kind)
+        {
             return ModuleState::Legacy;
         }
 

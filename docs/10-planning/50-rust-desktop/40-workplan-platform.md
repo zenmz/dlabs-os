@@ -283,7 +283,7 @@ flowchart LR
 - **Acceptance:** `cargo dlabs new demo && cargo dlabs test && cargo dlabs pack` produces a valid `.dlpkg` on macOS, Linux, Windows.
 
 ### P3.7 Prebuilt package frontends
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.6
 - **Read:** [20-plugin-runtime](20-plugin-runtime.md#frontend-bundles), `docs/00-reference/50-workspace/10-plugins.md`, `docs/00-reference/50-workspace/30-design-system.md`
 - **Do:** kernel build emits shared modules (`svelte` runtime, `@dlabsos/ui`, `@dlabsos/shared`, `@dlabsos/kernel`, `@dlabsos/i18n`, `@lucide/svelte`) and an import map in the shell HTML; package Vite library config (shared preset in `resources/js/package-build/`) with those modules external and Tailwind `@reference` CSS; `pluginLoader.js`, `widgetLoader.js`, `cardRegistry.js`, and package catalogs load from `GET /api/plugins` URLs when the manifest has `frontend.dist`, else keep the current glob path. Kernel code: multi-pass review before commit.

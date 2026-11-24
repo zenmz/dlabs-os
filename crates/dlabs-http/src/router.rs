@@ -184,15 +184,24 @@ pub fn create_app(state: AppState) -> Router {
             "/api/tasks",
             get(workspace::tasks::list_tasks).post(workspace::tasks::store_task),
         )
-        .route("/api/tasks/sync-remote", post(workspace::tasks::sync_remote_task))
+        .route(
+            "/api/tasks/sync-remote",
+            post(workspace::tasks::sync_remote_task),
+        )
         .route(
             "/api/tasks/{task}",
             get(workspace::tasks::show_task)
                 .put(workspace::tasks::update_task)
                 .delete(workspace::tasks::destroy_task),
         )
-        .route("/api/tasks/{task}/toggle", post(workspace::tasks::toggle_task))
-        .route("/api/tasks/{task}/delegate", post(workspace::tasks::delegate_task))
+        .route(
+            "/api/tasks/{task}/toggle",
+            post(workspace::tasks::toggle_task),
+        )
+        .route(
+            "/api/tasks/{task}/delegate",
+            post(workspace::tasks::delegate_task),
+        )
         // Workspace workflows
         .route(
             "/api/workspace/workflows",
@@ -257,11 +266,19 @@ pub fn create_app(state: AppState) -> Router {
             "/api/workspace/system/metrics",
             get(workspace::system::system_metrics),
         )
-        // Package registry
+        // Package registry and static frontend assets
         .route("/api/plugins", get(crate::packages::list_plugins))
         .route("/api/plugins/{slug}", get(crate::packages::show_plugin))
+        .route(
+            "/api/plugins/{slug}/frontend/{*path}",
+            get(crate::packages::serve_plugin_frontend),
+        )
         .route("/api/widgets", get(crate::packages::list_widgets))
         .route("/api/widgets/{slug}", get(crate::packages::show_widget))
+        .route(
+            "/api/widgets/{slug}/frontend/{*path}",
+            get(crate::packages::serve_widget_frontend),
+        )
         .fallback(fallback_handler)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

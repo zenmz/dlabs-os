@@ -1,6 +1,6 @@
 // Widget package registry, parallel to pluginLoader.js but for persistent desktop surfaces.
 // manifest.json is globbed eagerly (kernel lays out rail/overlay without running bundles); main.js lazily.
-import { registerCatalogLoader, tSync } from '@dlabsos/i18n';
+import { registerCatalogLoader, tSync } from '../lib/i18n/index.js';
 
 const manifestModules = import.meta.glob('../../../../widgets/*/manifest.json', { eager: true });
 const bundleModules = import.meta.glob('../../../../widgets/*/frontend/main.js');
@@ -13,12 +13,17 @@ function folderFromPath(path) {
 }
 
 const bundleBySlug = new Map();
+const manifestBySlug = new Map();
 
 for (const [path, mod] of Object.entries(manifestModules)) {
     const manifest = mod?.default ?? mod;
     const folder = folderFromPath(path);
     const slug = manifest?.slug ?? folder;
     const importer = folder ? bundleModules[`../../../../widgets/${folder}/frontend/main.js`] : null;
+
+    if (slug) {
+        manifestBySlug.set(slug, manifest);
+    }
 
     if (slug && importer) {
         bundleBySlug.set(slug, importer);
@@ -30,6 +35,18 @@ for (const [path, mod] of Object.entries(manifestModules)) {
         if (catalogFolder !== folder) continue;
         const code = catalogPath.match(/([a-zA-Z0-9-]+)\.json$/)?.[1];
         if (code) registerCatalogLoader(slug, code, catalogImporter);
+    }
+
+    if (manifest.frontend?.dist || manifest.bundle_url) {
+        const available = manifest.i18n?.available ?? ['en'];
+        for (const code of available) {
+            registerCatalogLoader(slug, code, () =>
+                fetch(`/api/widgets/${slug}/frontend/lang/${code}.json`).then((r) => {
+                    if (!r.ok) throw new Error(`Catalog ${code} not found for ${slug}`);
+                    return r.json();
+                })
+            );
+        }
     }
 }
 
@@ -78,6 +95,25 @@ export function findWindowSurface(key) {
  * @returns {Promise<{ surfaces: Array, mountSurface: Function, unmountSurface: Function }>}
  */
 export function loadWidget(slug) {
+    const manifest = manifestBySlug.get(slug);
+
+    if (manifest?.frontend?.dist || manifest?.bundle_url) {
+        const rawDist = manifest.bundle_url ?? (manifest.frontend?.dist ? `/api/widgets/${slug}/frontend/${manifest.frontend.dist.replace(/^frontend\//, '')}` : null);
+        const rawCss = manifest.css_url ?? (manifest.frontend?.css ? `/api/widgets/${slug}/frontend/${manifest.frontend.css.replace(/^frontend\//, '')}` : null);
+
+        if (typeof document !== 'undefined' && rawCss && !document.querySelector(`link[data-widget-css="${slug}"]`)) {
+            const link = document.createElement('link');
+            link.rel = 'stylesheet';
+            link.href = rawCss;
+            link.setAttribute('data-widget-css', slug);
+            document.head.appendChild(link);
+        }
+
+        if (rawDist) {
+            return import(/* @vite-ignore */ rawDist);
+        }
+    }
+
     const importer = bundleBySlug.get(slug);
 
     if (!importer) {

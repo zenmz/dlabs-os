@@ -4,12 +4,12 @@ use crate::message::ValidationErrorResponse;
 use crate::router::AppState;
 use crate::workspace::activities::log_activity;
 use crate::workspace::iso_now;
-use axum::extract::{Path as AxumPath, State};
-use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde_json::{json, Value};
+use axum::extract::{Path as AxumPath, State};
+use axum::http::StatusCode;
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use std::collections::HashMap;
@@ -60,8 +60,21 @@ pub fn is_textual(mime: &str, name: &str) -> bool {
         .to_ascii_lowercase();
     matches!(
         ext.as_str(),
-        "md" | "txt" | "diff" | "patch" | "json" | "yaml" | "yml" | "js" | "ts"
-            | "svelte" | "php" | "rs" | "py" | "sh" | "css" | "html"
+        "md" | "txt"
+            | "diff"
+            | "patch"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "js"
+            | "ts"
+            | "svelte"
+            | "php"
+            | "rs"
+            | "py"
+            | "sh"
+            | "css"
+            | "html"
     )
 }
 
@@ -130,7 +143,9 @@ pub fn get_blob_path(workspace_root: &Path, hash: &str) -> PathBuf {
             workspace_root.join(p).join(hash)
         }
     } else {
-        workspace_root.join("storage/daemons/p2p/incoming").join(hash)
+        workspace_root
+            .join("storage/daemons/p2p/incoming")
+            .join(hash)
     }
 }
 
@@ -139,14 +154,19 @@ pub async fn list_artifacts(
     AxumPath(uuid): AxumPath<String>,
 ) -> Response {
     let Some(pool) = state.pool().await else {
-        return (StatusCode::OK, Json(json!({ "ok": true, "workflow_uuid": uuid, "artifacts": [] }))).into_response();
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "workflow_uuid": uuid, "artifacts": [] })),
+        )
+            .into_response();
     };
 
-    let wf_row: Option<sqlx::sqlite::SqliteRow> = sqlx::query("SELECT id FROM workspace_workflows WHERE uuid = ?")
-        .bind(&uuid)
-        .fetch_optional(pool.inner())
-        .await
-        .unwrap_or(None);
+    let wf_row: Option<sqlx::sqlite::SqliteRow> =
+        sqlx::query("SELECT id FROM workspace_workflows WHERE uuid = ?")
+            .bind(&uuid)
+            .fetch_optional(pool.inner())
+            .await
+            .unwrap_or(None);
 
     let Some(wf_row) = wf_row else {
         return (
@@ -173,12 +193,18 @@ pub async fn list_artifacts(
             let art_uuid: String = row.try_get("uuid").unwrap_or_default();
             let name: String = row.try_get("name").unwrap_or_default();
             let hash: String = row.try_get("hash").unwrap_or_default();
-            let mime_type: String = row.try_get("mime_type").unwrap_or_else(|_| "text/plain".to_string());
+            let mime_type: String = row
+                .try_get("mime_type")
+                .unwrap_or_else(|_| "text/plain".to_string());
             let size_bytes: i64 = row.try_get("size_bytes").unwrap_or(0);
             let workflow_step_id: Option<String> = row.try_get("workflow_step_id").ok();
             let task_id: Option<i64> = row.try_get("task_id").ok();
-            let creator_type: String = row.try_get("creator_type").unwrap_or_else(|_| "agent".to_string());
-            let creator_name: String = row.try_get("creator_name").unwrap_or_else(|_| "AI Assistant".to_string());
+            let creator_type: String = row
+                .try_get("creator_type")
+                .unwrap_or_else(|_| "agent".to_string());
+            let creator_name: String = row
+                .try_get("creator_name")
+                .unwrap_or_else(|_| "AI Assistant".to_string());
             let metadata_raw: Option<String> = row.try_get("metadata").ok();
             let metadata: Value = metadata_raw
                 .as_deref()
@@ -240,11 +266,12 @@ pub async fn store_artifact(
             .into_response();
     };
 
-    let wf_row: Option<sqlx::sqlite::SqliteRow> = sqlx::query("SELECT id, steps, current_step_index FROM workspace_workflows WHERE uuid = ?")
-        .bind(&uuid)
-        .fetch_optional(pool.inner())
-        .await
-        .unwrap_or(None);
+    let wf_row: Option<sqlx::sqlite::SqliteRow> =
+        sqlx::query("SELECT id, steps, current_step_index FROM workspace_workflows WHERE uuid = ?")
+            .bind(&uuid)
+            .fetch_optional(pool.inner())
+            .await
+            .unwrap_or(None);
 
     let Some(wf_row) = wf_row else {
         return (
@@ -440,11 +467,13 @@ pub async fn download_artifact(
             .into_response();
     };
 
-    let row: Option<sqlx::sqlite::SqliteRow> = sqlx::query("SELECT name, hash, mime_type FROM workspace_workflow_artifacts WHERE uuid = ?")
-        .bind(&uuid)
-        .fetch_optional(pool.inner())
-        .await
-        .unwrap_or(None);
+    let row: Option<sqlx::sqlite::SqliteRow> = sqlx::query(
+        "SELECT name, hash, mime_type FROM workspace_workflow_artifacts WHERE uuid = ?",
+    )
+    .bind(&uuid)
+    .fetch_optional(pool.inner())
+    .await
+    .unwrap_or(None);
 
     let Some(row) = row else {
         return (
@@ -456,7 +485,9 @@ pub async fn download_artifact(
 
     let name: String = row.try_get("name").unwrap_or_default();
     let hash: String = row.try_get("hash").unwrap_or_default();
-    let mime_type: String = row.try_get("mime_type").unwrap_or_else(|_| "application/octet-stream".to_string());
+    let mime_type: String = row
+        .try_get("mime_type")
+        .unwrap_or_else(|_| "application/octet-stream".to_string());
 
     let blob_path = get_blob_path(&state.workspace_root, &hash);
     if !blob_path.is_file() {
@@ -500,11 +531,12 @@ pub async fn preview_artifact(
             .into_response();
     };
 
-    let row: Option<sqlx::sqlite::SqliteRow> = sqlx::query("SELECT * FROM workspace_workflow_artifacts WHERE uuid = ?")
-        .bind(&uuid)
-        .fetch_optional(pool.inner())
-        .await
-        .unwrap_or(None);
+    let row: Option<sqlx::sqlite::SqliteRow> =
+        sqlx::query("SELECT * FROM workspace_workflow_artifacts WHERE uuid = ?")
+            .bind(&uuid)
+            .fetch_optional(pool.inner())
+            .await
+            .unwrap_or(None);
 
     let Some(row) = row else {
         return (
@@ -517,10 +549,16 @@ pub async fn preview_artifact(
     let art_uuid: String = row.try_get("uuid").unwrap_or_default();
     let name: String = row.try_get("name").unwrap_or_default();
     let hash: String = row.try_get("hash").unwrap_or_default();
-    let mime_type: String = row.try_get("mime_type").unwrap_or_else(|_| "text/plain".to_string());
+    let mime_type: String = row
+        .try_get("mime_type")
+        .unwrap_or_else(|_| "text/plain".to_string());
     let size_bytes: i64 = row.try_get("size_bytes").unwrap_or(0);
-    let creator_type: String = row.try_get("creator_type").unwrap_or_else(|_| "agent".to_string());
-    let creator_name: String = row.try_get("creator_name").unwrap_or_else(|_| "AI Assistant".to_string());
+    let creator_type: String = row
+        .try_get("creator_type")
+        .unwrap_or_else(|_| "agent".to_string());
+    let creator_name: String = row
+        .try_get("creator_name")
+        .unwrap_or_else(|_| "AI Assistant".to_string());
     let created_at: Option<String> = row.try_get("created_at").ok();
 
     let textual = is_textual(&mime_type, &name);

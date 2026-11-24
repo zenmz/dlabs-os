@@ -44,7 +44,9 @@ state = "rust"
 [module.kernel-packages]
 routes = [
     "GET /api/plugins",
+    "GET /api/plugins/**",
     "GET /api/widgets",
+    "GET /api/widgets/**",
 ]
 state = "rust"
 

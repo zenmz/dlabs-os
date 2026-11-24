@@ -1,12 +1,12 @@
 //! Workspace activities API handlers and logger.
 
 use crate::router::AppState;
+use axum::Json;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use dlabs_db::DbPool;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sqlx::Row;
 use std::collections::HashMap;
 
@@ -95,7 +95,8 @@ pub async fn list_activities(
     let mut sql = "SELECT id, uuid, activity_type, entity_type, entity_id, entity_uuid,
                           actor_type, actor_name, actor_endpoint_id, summary, details,
                           severity, created_at, updated_at
-                   FROM workspace_activities WHERE 1=1".to_string();
+                   FROM workspace_activities WHERE 1=1"
+        .to_string();
 
     let mut binds: Vec<String> = Vec::new();
 
@@ -157,7 +158,9 @@ pub async fn list_activities(
         let details: Value = details_raw
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or(Value::Null);
-        let severity: String = row.try_get("severity").unwrap_or_else(|_| "info".to_string());
+        let severity: String = row
+            .try_get("severity")
+            .unwrap_or_else(|_| "info".to_string());
         let created_at: Option<String> = row.try_get("created_at").ok();
 
         let variant = timeline_variant(&severity, &activity_type);
@@ -185,19 +188,74 @@ pub async fn list_activities(
 
     // Summary counts
     let total = count_matching(pool, "SELECT count(*) FROM workspace_activities", None).await;
-    let agent_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE actor_type = 'agent'", None).await;
-    let user_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE actor_type = 'user'", None).await;
-    let system_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE actor_type = 'system'", None).await;
+    let agent_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE actor_type = 'agent'",
+        None,
+    )
+    .await;
+    let user_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE actor_type = 'user'",
+        None,
+    )
+    .await;
+    let system_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE actor_type = 'system'",
+        None,
+    )
+    .await;
 
-    let workflow_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE entity_type = 'workflow'", None).await;
-    let task_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE entity_type = 'task'", None).await;
-    let artifact_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE entity_type = 'artifact'", None).await;
-    let p2p_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE entity_type = 'p2p'", None).await;
+    let workflow_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE entity_type = 'workflow'",
+        None,
+    )
+    .await;
+    let task_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE entity_type = 'task'",
+        None,
+    )
+    .await;
+    let artifact_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE entity_type = 'artifact'",
+        None,
+    )
+    .await;
+    let p2p_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE entity_type = 'p2p'",
+        None,
+    )
+    .await;
 
-    let info_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE severity = 'info'", None).await;
-    let success_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE severity = 'success'", None).await;
-    let warning_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE severity = 'warning'", None).await;
-    let error_count = count_matching(pool, "SELECT count(*) FROM workspace_activities WHERE severity = 'error'", None).await;
+    let info_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE severity = 'info'",
+        None,
+    )
+    .await;
+    let success_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE severity = 'success'",
+        None,
+    )
+    .await;
+    let warning_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE severity = 'warning'",
+        None,
+    )
+    .await;
+    let error_count = count_matching(
+        pool,
+        "SELECT count(*) FROM workspace_activities WHERE severity = 'error'",
+        None,
+    )
+    .await;
 
     (
         StatusCode::OK,
@@ -274,7 +332,9 @@ pub async fn get_activity(
     let details: Value = details_raw
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or(Value::Null);
-    let severity: String = row.try_get("severity").unwrap_or_else(|_| "info".to_string());
+    let severity: String = row
+        .try_get("severity")
+        .unwrap_or_else(|_| "info".to_string());
     let created_at: Option<String> = row.try_get("created_at").ok();
 
     let variant = timeline_variant(&severity, &activity_type);
