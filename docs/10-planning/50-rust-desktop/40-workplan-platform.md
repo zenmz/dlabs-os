@@ -213,11 +213,12 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-legacy -p dlabs-p2p -p dlabs-core`
 
 ### P2.3 Metrics service
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.3
 - **Read:** the Metrics widget daemon source and README
 - **Do:** `dlabs-metrics` with `sysinfo`, same SSE endpoint, payload, sampling interval, and SQLite ring buffer; history import from the old metrics database.
 - **Acceptance:** the Metrics widget works unchanged against the Rust service; values match the Go daemon within sampling noise.
+- **Verify:** `cargo test -p dlabs-metrics -p dlabs-core`
 
 ### P2.4 PTY service
 - **Status:** todo
