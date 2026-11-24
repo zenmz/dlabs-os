@@ -2090,6 +2090,7 @@ dependencies = [
  "dlabs-events",
  "dlabs-i18n",
  "dlabs-jobs",
+ "dlabs-keyvault",
  "dlabs-p2p",
  "dlabs-realtime",
  "ed25519-dalek",

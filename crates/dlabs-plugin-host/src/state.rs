@@ -139,10 +139,15 @@ impl PluginCtx {
         db_pool: Option<sqlx::SqlitePool>,
         services: Arc<PluginHostServices>,
     ) -> Self {
-        let wasi = WasiCtxBuilder::new()
-            .inherit_stdout()
-            .inherit_stderr()
-            .build();
+        let mut wasi_builder = WasiCtxBuilder::new();
+        wasi_builder.inherit_stdout().inherit_stderr();
+        if let Ok(adapter) = std::panic::catch_unwind(dlabs_keyvault::MachineIdResolver::detect)
+            && let Ok(id) = adapter.current()
+        {
+            wasi_builder.env("DLABS_MACHINE_ID", &id);
+            wasi_builder.env("DLABS_PLATFORM_NS", adapter.platform_namespace());
+        }
+        let wasi = wasi_builder.build();
 
         Self {
             slug: slug.into(),
@@ -167,6 +172,16 @@ impl PluginCtx {
                     .join("files");
                 std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
                 Ok(path)
+            }
+            "storage" => {
+                let root = self
+                    .services
+                    .base_packages_dir
+                    .parent()
+                    .unwrap_or(&self.services.base_packages_dir)
+                    .join("storage");
+                std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+                Ok(root)
             }
             "projects" => self
                 .services

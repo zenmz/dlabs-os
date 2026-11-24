@@ -104,6 +104,13 @@ routes = [
 ]
 state = "rust"
 
+[module.plugin-dvault]
+routes = [
+    "* /api/plugins/dvault",
+    "* /api/plugins/dvault/**",
+]
+state = "rust"
+
 [module.platform-p2p]
 routes = [
     "* /api/p2p",
@@ -130,5 +137,6 @@ state = "rust"
 # Declare mailbox kinds (app or app:msg_type) and their target migration state: "legacy" | "rust"
 [mailbox]
 dchat = "rust"
+dvault = "rust"
 dagent = "legacy"
 dmarket = "legacy"

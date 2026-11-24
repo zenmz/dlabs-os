@@ -48,6 +48,12 @@ pub struct MachineIdResolver;
 
 impl MachineIdResolver {
     pub fn detect() -> Box<dyn MachineIdAdapter> {
+        if let (Ok(ns), Ok(id)) = (
+            std::env::var("DLABS_PLATFORM_NS"),
+            std::env::var("DLABS_MACHINE_ID"),
+        ) {
+            return Box::new(MockMachineId::new(ns, id));
+        }
         #[cfg(target_os = "macos")]
         {
             Box::new(MacOsMachineId)
