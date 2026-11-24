@@ -259,7 +259,7 @@ flowchart LR
 - **Acceptance:** a test guest answers JSON and SSE; a trapping guest returns `500 plugin.guest_failed` without affecting other requests; 200 concurrent requests to one guest succeed.
 
 ### P3.3 Capabilities batch 1
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.2, P1.3, P1.5
 - **Do:** `db` (package database, SQL migrations, transactions), `kv` (with TTL, replaces `Cache::` use), `settings`, `log`, `i18n`, `files` (scopes and owner-granted paths), `secrets` (Laravel-format encrypt/decrypt with the node key). Permission checks on every call.
 - **Acceptance:** each capability has host tests and a guest test through the SDK harness; denied permission returns `permission-denied` naming the permission.

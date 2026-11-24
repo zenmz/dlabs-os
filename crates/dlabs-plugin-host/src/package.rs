@@ -4,6 +4,7 @@ use wasmtime::component::Component;
 use wasmtime_wasi_http::p2::bindings::ProxyPre;
 
 use crate::metrics::PluginMetrics;
+use crate::permissions::PackagePermissions;
 use crate::state::PluginCtx;
 
 /// Resource limits configured for a package.
@@ -37,9 +38,11 @@ pub struct PackageInstancePre {
     pub slug: String,
     pub version: String,
     pub limits: PackageLimits,
+    pub permissions: Arc<PackagePermissions>,
     pub metrics: Arc<PluginMetrics>,
     pub component: Component,
     pub pre: ProxyPre<PluginCtx>,
+    pub db_pool: Option<sqlx::SqlitePool>,
 }
 
 impl std::fmt::Debug for PackageInstancePre {
@@ -48,6 +51,7 @@ impl std::fmt::Debug for PackageInstancePre {
             .field("slug", &self.slug)
             .field("version", &self.version)
             .field("limits", &self.limits)
+            .field("permissions", &self.permissions)
             .finish_non_exhaustive()
     }
 }

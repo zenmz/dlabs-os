@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -17,38 +18,58 @@ use wasmtime_wasi_http::p2::bindings::http::types::{ErrorCode, Scheme};
 use wasmtime_wasi_http::p2::body::HyperOutgoingBody;
 
 use crate::cache::CompileCache;
+use crate::capabilities::add_capabilities_to_linker;
+use crate::capabilities::db::{init_db, run_migrations};
 use crate::engine::HostEngine;
 use crate::error::PluginHostError;
 use crate::metrics::{PluginMetrics, PluginMetricsSnapshot};
 use crate::package::{PackageInstancePre, PackageLimits};
-use crate::state::PluginCtx;
+use crate::permissions::PackagePermissions;
+use crate::state::{PluginCtx, PluginHostServices};
 
 /// Central manager orchestrating plugin package compilation, caching, pre-instantiation, and HTTP dispatch.
 pub struct PluginHostManager {
     engine: Arc<HostEngine>,
     cache: Arc<CompileCache>,
     packages: RwLock<HashMap<String, Arc<PackageInstancePre>>>,
+    services: Arc<PluginHostServices>,
 }
 
 impl std::fmt::Debug for PluginHostManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PluginHostManager")
             .field("cache", &self.cache)
+            .field("services", &self.services)
             .finish_non_exhaustive()
     }
 }
 
 impl PluginHostManager {
-    /// Create a new plugin host manager.
+    /// Create a new plugin host manager with default host services.
     pub fn new(engine: Arc<HostEngine>, cache: Arc<CompileCache>) -> Self {
+        Self::with_services(engine, cache, Arc::new(PluginHostServices::default()))
+    }
+
+    /// Create a new plugin host manager with custom host services.
+    pub fn with_services(
+        engine: Arc<HostEngine>,
+        cache: Arc<CompileCache>,
+        services: Arc<PluginHostServices>,
+    ) -> Self {
         Self {
             engine,
             cache,
             packages: RwLock::new(HashMap::new()),
+            services,
         }
     }
 
-    /// Load and pre-instantiate a WebAssembly package component.
+    /// Reference to shared host services.
+    pub fn services(&self) -> &Arc<PluginHostServices> {
+        &self.services
+    }
+
+    /// Load and pre-instantiate a WebAssembly package component with default permissions.
     pub async fn load_package(
         &self,
         slug: &str,
@@ -56,7 +77,46 @@ impl PluginHostManager {
         wasm_bytes: &[u8],
         limits: Option<PackageLimits>,
     ) -> Result<Arc<PackageInstancePre>, PluginHostError> {
+        self.load_package_with_options(slug, version, wasm_bytes, limits, None, None)
+            .await
+    }
+
+    /// Load and pre-instantiate a package component with explicit permissions and migrations.
+    pub async fn load_package_with_options(
+        &self,
+        slug: &str,
+        version: &str,
+        wasm_bytes: &[u8],
+        limits: Option<PackageLimits>,
+        permissions: Option<PackagePermissions>,
+        migrations_dir: Option<&Path>,
+    ) -> Result<Arc<PackageInstancePre>, PluginHostError> {
         let limits = limits.unwrap_or_default();
+        let permissions = Arc::new(permissions.unwrap_or_else(PackagePermissions::allow_all));
+
+        // Setup package directory and SQLite database
+        let pkg_dir = self.services.base_packages_dir.join(slug);
+        let _ = tokio::fs::create_dir_all(&pkg_dir).await;
+        let db_path = pkg_dir.join("data.sqlite");
+
+        let db_pool = match dlabs_db::DbPool::connect(&db_path).await {
+            Ok(pool) => {
+                let sqlite_pool = pool.inner().clone();
+                if let Err(e) = init_db(&sqlite_pool).await {
+                    warn!(slug = %slug, error = %e, "Failed to initialize package db tables");
+                }
+                if let Some(mdir) = migrations_dir
+                    && let Err(e) = run_migrations(&sqlite_pool, mdir).await
+                {
+                    warn!(slug = %slug, error = %e, "Failed running migrations");
+                }
+                Some(sqlite_pool)
+            }
+            Err(e) => {
+                warn!(slug = %slug, error = %e, "Failed connecting to package database");
+                None
+            }
+        };
 
         let component = self
             .cache
@@ -65,6 +125,8 @@ impl PluginHostManager {
         let mut linker = Linker::<PluginCtx>::new(self.engine.engine());
         wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
         wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)?;
+        add_capabilities_to_linker(&mut linker)
+            .map_err(|e| PluginHostError::Engine(format!("Failed to link capabilities: {e}")))?;
 
         let instance_pre = linker
             .instantiate_pre(&component)
@@ -77,9 +139,11 @@ impl PluginHostManager {
             slug: slug.to_string(),
             version: version.to_string(),
             limits,
+            permissions,
             metrics: Arc::new(PluginMetrics::new()),
             component,
             pre,
+            db_pool,
         });
 
         self.packages
@@ -131,10 +195,15 @@ impl PluginHostManager {
         let start_time = Instant::now();
         package.metrics.record_start();
 
-        let mut store = Store::new(
-            self.engine.engine(),
-            PluginCtx::new(package.slug.clone(), package.version.clone()),
+        let ctx = PluginCtx::with_capabilities(
+            package.slug.clone(),
+            package.version.clone(),
+            package.permissions.clone(),
+            package.db_pool.clone(),
+            self.services.clone(),
         );
+
+        let mut store = Store::new(self.engine.engine(), ctx);
 
         // Enforce epoch-based timeout deadline
         store.set_epoch_deadline(package.limits.http_epoch_deadline_ticks());
@@ -198,15 +267,13 @@ impl PluginHostManager {
                 .await
         });
 
-        // Guard against any infinite execution with host timeout
-        let timeout_duration = std::time::Duration::from_millis(
-            package.limits.http_timeout_s.saturating_mul(1000).max(500),
-        );
+        // Enforce host-level timeout guard
+        let guard_timeout =
+            std::time::Duration::from_secs(package.limits.http_timeout_s.saturating_add(2));
 
-        let receiver_result = match tokio::time::timeout(timeout_duration, receiver).await {
+        let receiver_result = match tokio::time::timeout(guard_timeout, receiver).await {
             Ok(res) => res,
             Err(_) => {
-                task.abort();
                 package.metrics.record_timeout();
                 package.metrics.record_failure(start_time.elapsed());
                 warn!(slug = %slug, elapsed = ?start_time.elapsed(), "Plugin guest request timed out on host deadline");

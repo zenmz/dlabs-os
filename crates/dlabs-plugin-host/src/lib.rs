@@ -1,23 +1,27 @@
-//! Core WebAssembly plugin host runtime for DLabsOS.
+//! WebAssembly component plugin host for DLabsOS.
 //!
-//! Provides Wasmtime pooling allocator engine, compilation cache, per-package
-//! `InstancePre`, epoch-based cancellation, and Axum dispatch to guest
+//! Provides pooling allocator execution, disk caching, lifecycle and capabilities
+//! management, and Axum HTTP route dispatch into guest components implementing
 //! `wasi:http/incoming-handler`.
 
 pub mod cache;
+pub mod capabilities;
 pub mod engine;
 pub mod error;
 pub mod manager;
 pub mod metrics;
 pub mod package;
+pub mod permissions;
 pub mod router;
 pub mod state;
 
 pub use cache::CompileCache;
+pub use capabilities::add_capabilities_to_linker;
 pub use engine::HostEngine;
 pub use error::PluginHostError;
 pub use manager::PluginHostManager;
 pub use metrics::{PluginMetrics, PluginMetricsSnapshot};
 pub use package::{PackageInstancePre, PackageLimits};
+pub use permissions::{FileAccess, FileScopePermission, PackagePermissions};
 pub use router::plugin_router;
-pub use state::PluginCtx;
+pub use state::{PluginCtx, PluginHostServices};

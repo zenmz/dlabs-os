@@ -25,6 +25,10 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 dlabs-config = { workspace = true }
 dlabs-http = { workspace = true }
+dlabs-db = { workspace = true }
+dlabs-crypt = { workspace = true }
+dlabs-i18n = { workspace = true }
+sqlx = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 tempfile = { workspace = true }
