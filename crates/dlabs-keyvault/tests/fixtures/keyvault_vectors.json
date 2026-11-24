@@ -1,0 +1,39 @@
+{
+    "seed": "0000000000000000000000000000000000000000000000000000000000003039",
+    "passphrase": "correct horse battery staple long passphrase 123",
+    "platform_namespace": "darwin",
+    "machine_id": "mac-uuid-test-9876-5432-1000",
+    "envelope": {
+        "format_version": 1,
+        "key_role": "operational-admin",
+        "network_id": "dlabsos-production-v1",
+        "public_key": "4712451cafab1278a32d3eee1574717ade94641b97753c812b0f9f3bb9fb3e49",
+        "kdf": {
+            "algorithm": "argon2id",
+            "salt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "memory_kib": 65536,
+            "iterations": 3,
+            "parallelism": 1
+        },
+        "cipher": {
+            "algorithm": "xchacha20-poly1305",
+            "nonce": "4e2464a594983fcb9d95749e0acad98ad9b6c72b9acf231f",
+            "ciphertext": "36812eb20dbed56427601de0340fc8e1bc203884888863b3e926432002e8a69875df60ee07ca29fd86d694746844a56c"
+        }
+    },
+    "envelope_json": "{\n    \"format_version\": 1,\n    \"key_role\": \"operational-admin\",\n    \"network_id\": \"dlabsos-production-v1\",\n    \"public_key\": \"4712451cafab1278a32d3eee1574717ade94641b97753c812b0f9f3bb9fb3e49\",\n    \"kdf\": {\n        \"algorithm\": \"argon2id\",\n        \"salt\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n        \"memory_kib\": 65536,\n        \"iterations\": 3,\n        \"parallelism\": 1\n    },\n    \"cipher\": {\n        \"algorithm\": \"xchacha20-poly1305\",\n        \"nonce\": \"4e2464a594983fcb9d95749e0acad98ad9b6c72b9acf231f\",\n        \"ciphertext\": \"36812eb20dbed56427601de0340fc8e1bc203884888863b3e926432002e8a69875df60ee07ca29fd86d694746844a56c\"\n    }\n}",
+    "aad_payload": {
+        "format_version": 1,
+        "key_role": "operational-admin",
+        "network_id": "dlabsos-production-v1",
+        "public_key": "4712451cafab1278a32d3eee1574717ade94641b97753c812b0f9f3bb9fb3e49",
+        "kdf": {
+            "algorithm": "argon2id",
+            "salt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "memory_kib": 65536,
+            "iterations": 3,
+            "parallelism": 1
+        }
+    },
+    "aad_canonical": "{\"format_version\":1,\"kdf\":{\"algorithm\":\"argon2id\",\"iterations\":3,\"memory_kib\":65536,\"parallelism\":1,\"salt\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"key_role\":\"operational-admin\",\"network_id\":\"dlabsos-production-v1\",\"public_key\":\"4712451cafab1278a32d3eee1574717ade94641b97753c812b0f9f3bb9fb3e49\"}"
+}
