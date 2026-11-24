@@ -15,7 +15,7 @@ use rand_core::{OsRng, RngCore};
 use tokio::sync::{broadcast, Mutex};
 use tracing::{info, warn};
 
-use crate::cli::Args;
+use crate::cli::{Args, P2pConfig};
 use crate::diagnostics::{
     connect, get_config, gossip_stats, identity, lan_list_neighbors, presence_online,
     presence_search, refresh_nickname, set_config,
@@ -61,20 +61,9 @@ use crate::trust::{issue_qr_nonce, TrustQrProto, TrustStore, TRUST_QR_ALPN};
 use crate::util::{cors_layer, ensure_dir, load_or_create_identity, now_ms, to_hex};
 use x25519_dalek::StaticSecret;
 
+#[allow(dead_code)]
 pub(crate) fn main() -> Result<()> {
-    // Honour `RUST_LOG` (default `info`); a global `with_max_level` would ignore it, e.g. `RUST_LOG=info,iroh_gossip=debug`.
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .init();
-    let args = Args::parse();
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .context("build tokio runtime")?;
-    rt.block_on(run(args))
+    P2pNode::run_cli()
 }
 
 struct PreparedLocal {
@@ -336,104 +325,319 @@ fn setup_mdns(endpoint: &Endpoint, settings: &Settings) -> Option<MdnsAddressLoo
     Some(mdns)
 }
 
-async fn run(args: Args) -> Result<()> {
-    let local = prepare_local(&args).await?;
-    let (node, mdns) = join_network(&args, local).await?;
+/// Running P2P node and server handle.
+pub struct P2pHandle {
+    pub(crate) node: Node,
+    pub(crate) local_addr: SocketAddr,
+    pub(crate) shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    pub(crate) server_task: tokio::task::JoinHandle<()>,
+}
 
-    // ALPN router first, then background tasks: they dial peers immediately, so our own `GOSSIP_ALPN` and others must already accept.
-    let _router = Router::builder(node.endpoint.clone())
-        .accept(GOSSIP_ALPN, node.gossip.clone())
-        .accept(PING_ALPN, PingPong)
-        .accept(MERGE_SYNC_ALPN, MergeSyncProto { node: node.clone() })
-        .accept(CONTACT_SYNC_ALPN, ContactSyncProto { node: node.clone() })
-        .accept(TRUST_QR_ALPN, TrustQrProto { node: node.clone() })
-        .accept(BLOB_ALPN, BlobProto { node: node.clone() })
-        .accept(BLOB_PULL_ALPN, BlobPullProto { node: node.clone() })
-        .accept(CUSTODY_STORE_ALPN, CustodyStoreProto { node: node.clone() })
-        .accept(CUSTODY_DELIVER_ALPN, CustodyDeliverProto { node: node.clone() })
-        .accept(SIGNAL_ALPN, SignalProto { node: node.clone() })
-        .accept(MAILBOX_ALPN, MailboxProto { node: node.clone() })
-        .accept(MAILBOX_RELAY_ALPN, MailboxRelayProto { node: node.clone() })
-        .accept(FEED_SYNC_ALPN, FeedSyncProto { node: node.clone() })
-        .accept(STREAM_ALPN, StreamProto { host: node.clone() })
-        .spawn();
+impl std::fmt::Debug for P2pHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("P2pHandle")
+            .field("endpoint_id", &self.node.self_id)
+            .field("local_addr", &self.local_addr)
+            .finish_non_exhaustive()
+    }
+}
 
-    spawn_forwarders(node.clone());
-    crate::tasks::spawn_resubscribe_known_topics(node.clone());
-    crate::tasks::spawn_gossip_health(node.clone());
-    crate::tasks::spawn_presence_heartbeat(node.clone());
-    crate::tasks::spawn_maintenance(node.clone());
-    crate::tasks::spawn_pin_keepalive(node.clone());
-    crate::custody::spawn_custody_delivery(node.clone());
-    crate::blob_store::spawn_blob_housekeeping(node.clone());
-    crate::tasks::spawn_directory_bootstrap(node.clone());
-    crate::tasks::spawn_directory_discovery(node.clone());
-    if let Some(mdns) = mdns {
-        crate::tasks::spawn_mdns_bridge(node.clone(), mdns);
+impl P2pHandle {
+    pub fn node(&self) -> &Node {
+        &self.node
     }
 
-    let app = AxumRouter::new()
-        .route("/healthz", get(|| async { "ok" }))
-        .route("/identity", get(identity))
-        .route("/config", get(get_config).post(set_config))
-        .route("/config/nickname/refresh", post(refresh_nickname))
-        .route("/connect", post(connect))
-        .route("/events", get(events_sse))
-        .route("/topics", get(topics_list))
-        .route("/gossip/stats", get(gossip_stats))
-        .route("/topics/subscribe", post(topics_subscribe))
-        .route("/topics/publish", post(topics_publish))
-        .route("/docs", post(join_doc).get(list_docs))
-        .route("/docs/put", post(doc_put))
-        .route("/docs/put_many", post(doc_put_many))
-        .route("/docs/key", post(set_doc_key))
-        .route("/docs/delete", post(doc_delete))
-        .route("/docs/forget", post(doc_forget))
-        .route("/docs/entries", get(doc_list_entries))
-        .route("/feed/subscribe", post(feed_subscribe))
-        .route("/feed/append", post(feed_append))
-        .route("/feed/inventory", get(feed_inventory))
-        .route("/feed/get", get(feed_get))
-        .route("/feed/heads", get(feed_heads))
-        .route("/feed/status", get(feed_status))
-        .route("/crdt/contacts", get(list_contacts).post(upsert_contact))
-        .route("/crdt/contacts/search", get(search_contacts))
-        .route("/crdt/contacts/{endpoint_id}", axum::routing::delete(remove_contact))
-        .route("/crdt/contacts/{endpoint_id}/local-name", axum::routing::put(set_local_name))
-        .route("/pins", get(list_pins))
-        .route("/pins/status", get(pins_status))
-        .route("/pins/{endpoint_id}", axum::routing::put(set_pin))
-        .route("/trust/qr/issue", post(issue_qr_nonce))
-        .route("/blobs", post(send_blob))
-        // matchit prefers static segments over `{id}`, as `/blobs/pull` already does next to `/blobs/{id}`.
-        .route("/blobs/status", get(blob_status))
-        .route("/blobs/pins", get(list_blob_pins))
-        .route("/blobs/{id}", get(get_blob))
-        .route("/blobs/{id}/pin", axum::routing::put(set_blob_pin))
-        .route("/blobs/pull", post(pull_blob))
-        .route("/signal", post(send_signal))
-        .route("/mailbox/send", post(mailbox_send))
-        .route("/mailbox/status", get(mailbox_outbox_status))
-        .route("/mailbox/inbox", get(mailbox_inbox_list))
-        .route("/mailbox/ack", post(mailbox_inbox_ack))
-        .route("/custody/status", get(custody_status))
-        .route("/streams", get(streams_status))
-        .route("/ca/status", get(ca_status))
-        .route("/ca/issue", post(ca_issue))
-        .route("/ca/import-cert", post(ca_import_cert))
-        .route("/ca/trust", get(ca_trust_list).post(ca_trust_add))
-        .route("/ca/trust/{ca_pubkey}", axum::routing::delete(ca_trust_remove))
-        .route("/lan/neighbors", get(lan_list_neighbors))
-        .route("/presence/search", get(presence_search))
-        .route("/presence/online", get(presence_online))
-        .layer(DefaultBodyLimit::max(MAX_BLOB))
-        .layer(cors_layer(&args.allow_origin))
-        .with_state(node);
+    pub fn endpoint_id(&self) -> &str {
+        &self.node.self_id
+    }
 
-    let listener = tokio::net::TcpListener::bind(args.addr)
-        .await
-        .with_context(|| format!("listen {}", args.addr))?;
-    info!(addr = %args.addr, "p2pd HTTP listening");
-    axum::serve(listener, app).await.context("serve http")?;
-    Ok(())
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
+    }
+
+    pub fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<String> {
+        self.node.events.subscribe()
+    }
+
+    pub async fn shutdown(mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        let _ = self.server_task.await;
+    }
+
+    // --- Mailbox API ---
+    pub async fn mailbox_send(
+        &self,
+        recipient: &str,
+        app: &str,
+        msg_type: &str,
+        id: &str,
+        payload: &str,
+    ) -> Result<bool> {
+        if crate::util::decode_hex32(recipient).is_none() {
+            anyhow::bail!("recipient is not a valid endpoint_id");
+        }
+        if app.is_empty() || id.is_empty() {
+            anyhow::bail!("app and id are required");
+        }
+        let entry = crate::mailbox::prepare_message(&self.node, recipient, app, msg_type, id, payload)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let n = self.node.clone();
+        let (a, i) = (app.to_string(), id.to_string());
+        tokio::spawn(async move { crate::mailbox::deliver_mailbox(&n, entry, &a, &i).await });
+        Ok(true)
+    }
+
+    pub fn mailbox_inbox_list(&self, app: &str, limit: usize) -> Vec<serde_json::Value> {
+        self.node
+            .mailbox_inbox
+            .list(Some(app), limit)
+            .into_iter()
+            .map(|e| serde_json::to_value(e).unwrap_or(serde_json::Value::Null))
+            .collect()
+    }
+
+    pub fn mailbox_inbox_ack(&self, app: &str, id: &str) -> bool {
+        self.node.mailbox_inbox.remove(app, id)
+    }
+
+    pub fn mailbox_outbox_count(&self) -> usize {
+        self.node.mailbox_outbox.all().len()
+    }
+
+    // --- Doc API ---
+    pub async fn doc_join(&self, topic: &str, bootstrap_peers: &[String]) -> Result<()> {
+        crate::doc::join_doc_internal(&self.node, topic, bootstrap_peers).await
+    }
+
+    pub async fn doc_put(&self, topic: &str, key: &str, value: &str) -> Result<()> {
+        crate::doc::doc_put_internal(&self.node, topic, key, value).await
+    }
+
+    pub async fn doc_put_many(&self, topic: &str, entries: Vec<(String, String)>) -> Result<()> {
+        crate::doc::doc_put_many_internal(&self.node, topic, entries).await
+    }
+
+    pub async fn doc_delete(&self, topic: &str, key: &str) -> Result<()> {
+        crate::doc::doc_delete_internal(&self.node, topic, key).await
+    }
+
+    pub async fn doc_get_entries(&self, topic: &str) -> Result<HashMap<String, String>> {
+        crate::doc::doc_get_entries_internal(&self.node, topic).await
+    }
+
+    // --- Feed API ---
+    pub async fn feed_append(
+        &self,
+        app: &str,
+        feed_id: &str,
+        payload: &[u8],
+        refs: &[String],
+    ) -> Result<String> {
+        crate::feed::feed_append_internal(&self.node, app, feed_id, payload, refs).await
+    }
+
+    pub fn feed_heads(&self, feed_id: &str) -> Vec<serde_json::Value> {
+        self.node
+            .feed_store
+            .heads(feed_id)
+            .into_iter()
+            .map(|h| serde_json::json!({ "event_id": h.event_id, "seq": h.seq }))
+            .collect()
+    }
+
+    pub fn feed_get(&self, feed_id: &str, event_id: &str) -> Option<serde_json::Value> {
+        self.node
+            .feed_store
+            .get(feed_id, event_id)
+            .map(|e| serde_json::to_value(e).unwrap_or(serde_json::Value::Null))
+    }
+
+    // --- Blobs API ---
+    pub async fn blob_send(&self, peer: &str, mime: &str, body: bytes::Bytes) -> Result<String> {
+        crate::blob::blob_send_internal(&self.node, peer, mime, body).await
+    }
+
+    pub async fn blob_get(&self, id: &str) -> Option<bytes::Bytes> {
+        let path = self.node.incoming_dir.join(id);
+        std::fs::read(path).ok().map(bytes::Bytes::from)
+    }
+
+    pub async fn blob_pull(&self, peer: &str, id: &str) -> Result<()> {
+        crate::blob::blob_pull_internal(&self.node, peer, id).await
+    }
+
+    // --- Contacts API ---
+    pub async fn contact_list(&self) -> Vec<serde_json::Value> {
+        crate::contacts::list_contacts_internal(&self.node, false)
+            .await
+            .unwrap_or_default()
+    }
+
+    pub async fn contact_upsert(&self, endpoint_id: &str, trusted: bool) -> Result<()> {
+        crate::contacts::contact_upsert_internal(&self.node, endpoint_id, trusted).await
+    }
+
+    pub async fn contact_remove(&self, endpoint_id: &str) -> Result<()> {
+        let mut store = self.node.contacts.lock().await;
+        store.remove(endpoint_id)?;
+        store.save()?;
+        Ok(())
+    }
+
+    pub async fn contact_search(&self, query: &str) -> Vec<serde_json::Value> {
+        crate::contacts::search_contacts_internal(&self.node, query)
+            .await
+            .unwrap_or_default()
+    }
+
+    // --- Signal API ---
+    pub async fn signal_send(&self, peer: &str, data: serde_json::Value) -> Result<()> {
+        crate::signal::signal_send_internal(&self.node, peer, data).await
+    }
+}
+
+pub struct P2pNode;
+
+impl P2pNode {
+    /// Starts the P2P node and HTTP/SSE server in-process, returning a handle to control it.
+    pub async fn start(config: P2pConfig) -> Result<P2pHandle> {
+        let local = prepare_local(&config).await?;
+        let (node, mdns) = join_network(&config, local).await?;
+
+        // ALPN router first, then background tasks: they dial peers immediately, so our own `GOSSIP_ALPN` and others must already accept.
+        let _router = Router::builder(node.endpoint.clone())
+            .accept(GOSSIP_ALPN, node.gossip.clone())
+            .accept(PING_ALPN, PingPong)
+            .accept(MERGE_SYNC_ALPN, MergeSyncProto { node: node.clone() })
+            .accept(CONTACT_SYNC_ALPN, ContactSyncProto { node: node.clone() })
+            .accept(TRUST_QR_ALPN, TrustQrProto { node: node.clone() })
+            .accept(BLOB_ALPN, BlobProto { node: node.clone() })
+            .accept(BLOB_PULL_ALPN, BlobPullProto { node: node.clone() })
+            .accept(CUSTODY_STORE_ALPN, CustodyStoreProto { node: node.clone() })
+            .accept(CUSTODY_DELIVER_ALPN, CustodyDeliverProto { node: node.clone() })
+            .accept(SIGNAL_ALPN, SignalProto { node: node.clone() })
+            .accept(MAILBOX_ALPN, MailboxProto { node: node.clone() })
+            .accept(MAILBOX_RELAY_ALPN, MailboxRelayProto { node: node.clone() })
+            .accept(FEED_SYNC_ALPN, FeedSyncProto { node: node.clone() })
+            .accept(STREAM_ALPN, StreamProto { host: node.clone() })
+            .spawn();
+
+        spawn_forwarders(node.clone());
+        crate::tasks::spawn_resubscribe_known_topics(node.clone());
+        crate::tasks::spawn_gossip_health(node.clone());
+        crate::tasks::spawn_presence_heartbeat(node.clone());
+        crate::tasks::spawn_maintenance(node.clone());
+        crate::tasks::spawn_pin_keepalive(node.clone());
+        crate::custody::spawn_custody_delivery(node.clone());
+        crate::blob_store::spawn_blob_housekeeping(node.clone());
+        crate::tasks::spawn_directory_bootstrap(node.clone());
+        crate::tasks::spawn_directory_discovery(node.clone());
+        if let Some(mdns) = mdns {
+            crate::tasks::spawn_mdns_bridge(node.clone(), mdns);
+        }
+
+        let app = AxumRouter::new()
+            .route("/healthz", get(|| async { "ok" }))
+            .route("/identity", get(identity))
+            .route("/config", get(get_config).post(set_config))
+            .route("/config/nickname/refresh", post(refresh_nickname))
+            .route("/connect", post(connect))
+            .route("/events", get(events_sse))
+            .route("/topics", get(topics_list))
+            .route("/gossip/stats", get(gossip_stats))
+            .route("/topics/subscribe", post(topics_subscribe))
+            .route("/topics/publish", post(topics_publish))
+            .route("/docs", post(join_doc).get(list_docs))
+            .route("/docs/put", post(doc_put))
+            .route("/docs/put_many", post(doc_put_many))
+            .route("/docs/key", post(set_doc_key))
+            .route("/docs/delete", post(doc_delete))
+            .route("/docs/forget", post(doc_forget))
+            .route("/docs/entries", get(doc_list_entries))
+            .route("/feed/subscribe", post(feed_subscribe))
+            .route("/feed/append", post(feed_append))
+            .route("/feed/inventory", get(feed_inventory))
+            .route("/feed/get", get(feed_get))
+            .route("/feed/heads", get(feed_heads))
+            .route("/feed/status", get(feed_status))
+            .route("/crdt/contacts", get(list_contacts).post(upsert_contact))
+            .route("/crdt/contacts/search", get(search_contacts))
+            .route("/crdt/contacts/{endpoint_id}", axum::routing::delete(remove_contact))
+            .route("/crdt/contacts/{endpoint_id}/local-name", axum::routing::put(set_local_name))
+            .route("/pins", get(list_pins))
+            .route("/pins/status", get(pins_status))
+            .route("/pins/{endpoint_id}", axum::routing::put(set_pin))
+            .route("/trust/qr/issue", post(issue_qr_nonce))
+            .route("/blobs", post(send_blob))
+            // matchit prefers static segments over `{id}`, as `/blobs/pull` already does next to `/blobs/{id}`.
+            .route("/blobs/status", get(blob_status))
+            .route("/blobs/pins", get(list_blob_pins))
+            .route("/blobs/{id}", get(get_blob))
+            .route("/blobs/{id}/pin", axum::routing::put(set_blob_pin))
+            .route("/blobs/pull", post(pull_blob))
+            .route("/signal", post(send_signal))
+            .route("/mailbox/send", post(mailbox_send))
+            .route("/mailbox/status", get(mailbox_outbox_status))
+            .route("/mailbox/inbox", get(mailbox_inbox_list))
+            .route("/mailbox/ack", post(mailbox_inbox_ack))
+            .route("/custody/status", get(custody_status))
+            .route("/streams", get(streams_status))
+            .route("/ca/status", get(ca_status))
+            .route("/ca/issue", post(ca_issue))
+            .route("/ca/import-cert", post(ca_import_cert))
+            .route("/ca/trust", get(ca_trust_list).post(ca_trust_add))
+            .route("/ca/trust/{ca_pubkey}", axum::routing::delete(ca_trust_remove))
+            .route("/lan/neighbors", get(lan_list_neighbors))
+            .route("/presence/search", get(presence_search))
+            .route("/presence/online", get(presence_online))
+            .layer(DefaultBodyLimit::max(MAX_BLOB))
+            .layer(cors_layer(&config.allow_origin))
+            .with_state(node.clone());
+
+        let listener = tokio::net::TcpListener::bind(config.addr)
+            .await
+            .with_context(|| format!("listen {}", config.addr))?;
+        let local_addr = listener.local_addr()?;
+        info!(addr = %local_addr, "p2pd HTTP listening");
+
+        let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = shutdown_rx.await;
+                })
+                .await;
+        });
+
+        Ok(P2pHandle {
+            node,
+            local_addr,
+            shutdown_tx: Some(shutdown_tx),
+            server_task,
+        })
+    }
+
+    pub fn run_cli() -> Result<()> {
+        tracing_subscriber::fmt()
+            .with_env_filter(
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+            )
+            .init();
+        let config = P2pConfig::parse_cli();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .context("build tokio runtime")?;
+        rt.block_on(async move {
+            let handle = Self::start(config).await?;
+            let _ = tokio::signal::ctrl_c().await;
+            info!("p2pd shutting down gracefully...");
+            handle.shutdown().await;
+            Ok(())
+        })
+    }
 }

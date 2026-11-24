@@ -1,7 +1,8 @@
 [package]
 name = "terowongan"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
+license.workspace = true
 description = "Pipa stream DLabsOS — terowongan byte berpagar, tanpa satu pun subsistem kernel lain"
 
 # Sengaja sesedikit ini. Tiap dependensi yang ditambahkan di sini ikut ke mesin jauh,

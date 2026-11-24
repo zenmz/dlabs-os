@@ -1762,11 +1762,11 @@ mod tests {
         let n = store.sweep_expired(5_000, &inflight_of(&[]));
         assert_eq!(n, 1, "only expired entries are swept");
         assert!(store.get(&id_a).is_none());
-        assert!(store.bin_path(&id_a).unwrap().exists() == false, ".bin is deleted too");
+        assert!(!store.bin_path(&id_a).unwrap().exists(), ".bin is deleted too");
         assert!(store.get(&id_b).is_some());
 
         assert_eq!(
-            store.sweep_expired(99_000, &inflight_of(&[id_b.clone()])),
+            store.sweep_expired(99_000, &inflight_of(std::slice::from_ref(&id_b))),
             0,
             "in-flight must not be swept"
         );
@@ -1801,7 +1801,7 @@ mod tests {
             .unwrap();
         assert!(store.total_disk_bytes() >= 16_384);
 
-        store.evict_lru_until_under(9_000, &inflight_of(&[busy.clone()]));
+        store.evict_lru_until_under(9_000, &inflight_of(std::slice::from_ref(&busy)));
         assert!(store.get(&busy).is_some(), "in-flight must not be evicted");
         assert!(store.get(&old).is_none(), "oldest is evicted first");
     }

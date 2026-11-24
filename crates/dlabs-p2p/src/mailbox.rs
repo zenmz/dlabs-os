@@ -199,7 +199,7 @@ impl SeenSet {
 
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct MailboxEntry {
+pub(crate) struct MailboxEntry {
     wire: MailboxWire,
     received_at: i64,
     expires_at: i64,
@@ -246,7 +246,7 @@ impl MailboxOutboxStore {
         }
     }
 
-    fn all(&self) -> Vec<MailboxEntry> {
+    pub(crate) fn all(&self) -> Vec<MailboxEntry> {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return Vec::new();
         };
@@ -738,7 +738,7 @@ async fn store_via_swarm(node: &Node, wire: &MailboxWire) {
 }
 
 /// Prepares a 1:1 message and saves it to the outbox before any byte is sent; delivery is `deliver_mailbox`'s job.
-async fn prepare_message(
+pub(crate) async fn prepare_message(
     node: &Node,
     recipient: &str,
     app: &str,
@@ -803,7 +803,7 @@ async fn prepare_message(
 
 /// Delivers an already-durable outbox message: direct dial first, else deposit to swarm. Runs in the
 /// background; failure loses nothing because the maintenance tick retries.
-async fn deliver_mailbox(node: &Node, entry: MailboxEntry, app: &str, id: &str) {
+pub(crate) async fn deliver_mailbox(node: &Node, entry: MailboxEntry, app: &str, id: &str) {
     let wire = entry.wire;
     let Ok(payload_bytes) = serde_json::to_vec(&wire) else {
         warn!(id, "mailbox: failed to serialize wire while delivering");

@@ -770,3 +770,85 @@ pub(crate) async fn doc_list_entries(
         Err(e) => bad_request(&e.to_string()),
     }
 }
+
+pub(crate) async fn doc_put_internal(node: &Node, topic: &str, key: &str, value: &str) -> anyhow::Result<()> {
+    let topic_keys = node.keys_for_topic(topic).await;
+    let stored_val = enc_value(&topic_keys, value);
+    let key_clone = key.to_string();
+    write_and_broadcast(node, topic, |store| {
+        store.put(&key_clone, &stored_val)?;
+        Ok(())
+    }).await?;
+    emit(
+        &node.events,
+        json!({ "type": "change", "topic": topic, "key": key, "value": value }),
+    );
+    Ok(())
+}
+
+pub(crate) async fn doc_put_many_internal(node: &Node, topic: &str, entries: Vec<(String, String)>) -> anyhow::Result<()> {
+    let topic_keys = node.keys_for_topic(topic).await;
+    let stored: Vec<(String, String)> = entries
+        .iter()
+        .map(|(k, v)| (k.clone(), enc_value(&topic_keys, v)))
+        .collect();
+    write_and_broadcast(node, topic, |store| {
+        for (k, v) in &stored {
+            store.put(k, v)?;
+        }
+        Ok(())
+    }).await?;
+    for (k, v) in entries {
+        emit(
+            &node.events,
+            json!({ "type": "change", "topic": topic, "key": k, "value": v }),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) async fn doc_delete_internal(node: &Node, topic: &str, key: &str) -> anyhow::Result<()> {
+    write_and_broadcast(node, topic, |store| store.delete(key)).await?;
+    emit(
+        &node.events,
+        json!({ "type": "change", "topic": topic, "key": key, "value": null }),
+    );
+    Ok(())
+}
+
+pub(crate) async fn doc_get_entries_internal(node: &Node, topic: &str) -> anyhow::Result<HashMap<String, String>> {
+    let topic_keys = node.keys_for_topic(topic).await;
+    let mut map = node.docs.lock().await;
+    let store = get_or_load(&mut map, &node.docs_dir, topic)?;
+    let entries = store.entries()?;
+    Ok(entries.into_iter().map(|(k, v)| (k, dec_value(&topic_keys, &v))).collect())
+}
+
+pub(crate) async fn join_doc_internal(node: &Node, topic: &str, members: &[String]) -> anyhow::Result<()> {
+    {
+        let mut map = node.docs.lock().await;
+        unforget_locked(node, &mut map, topic).await;
+    }
+    let bootstrap: Vec<EndpointId> = members.iter().filter_map(|m| m.parse().ok()).collect();
+    ensure_subscribed(node, topic, TopicMode::MergeDoc, bootstrap.clone()).await?;
+
+    {
+        let mut map = node.docs.lock().await;
+        unforget_locked(node, &mut map, topic).await;
+        get_or_load(&mut map, &node.docs_dir, topic)?.save()?;
+    }
+
+    let online: std::collections::HashSet<String> =
+        node.online_peer_ids().await.into_iter().collect();
+    for peer in bootstrap {
+        if !online.contains(&peer.to_string()) {
+            continue;
+        }
+        let n = node.clone();
+        let tp = topic.to_string();
+        tokio::spawn(async move {
+            let _ = crate::merge_sync::sync_with_peer(&n, &tp, peer).await;
+        });
+    }
+    Ok(())
+}

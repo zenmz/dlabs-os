@@ -53,7 +53,7 @@ pub(crate) struct TopicMember {
 }
 
 #[derive(Clone)]
-pub(crate) struct Node {
+pub struct Node {
     pub(crate) endpoint: Endpoint,
     pub(crate) gossip: Gossip,
     pub(crate) self_id: String,
@@ -183,36 +183,6 @@ fn push_topic_key(keys: &mut Vec<[u8; 32]>, key: [u8; 32]) {
     keys.truncate(MAX_TOPIC_KEYS);
 }
 
-#[cfg(test)]
-mod topic_key_tests {
-    use super::{push_topic_key, MAX_TOPIC_KEYS};
-
-    fn k(n: u8) -> [u8; 32] {
-        [n; 32]
-    }
-
-    #[test]
-    fn newest_key_first_and_not_duplicated() {
-        let mut keys = Vec::new();
-        push_topic_key(&mut keys, k(1));
-        push_topic_key(&mut keys, k(2));
-        push_topic_key(&mut keys, k(1)); // frontend mendaftar ulang riwayat tiap buka percakapan
-        assert_eq!(keys, vec![k(1), k(2)], "dedup + move to front, no growth");
-    }
-
-    // Trimming must drop the OLDEST: the frontend registers history oldest → newest.
-    #[test]
-    fn over_limit_drops_oldest() {
-        let mut keys = Vec::new();
-        for n in 0..(MAX_TOPIC_KEYS as u8 + 5) {
-            push_topic_key(&mut keys, k(n));
-        }
-        assert_eq!(keys.len(), MAX_TOPIC_KEYS);
-        assert_eq!(keys[0], k(MAX_TOPIC_KEYS as u8 + 4), "terbaru tetap di depan");
-        assert_eq!(keys[MAX_TOPIC_KEYS - 1], k(5), "the five oldest keys dropped");
-    }
-}
-
 impl Node {
     /// Keys of this topic, newest first; empty = unencrypted.
     pub(crate) async fn keys_for_topic(&self, topic: &str) -> Vec<[u8; 32]> {
@@ -250,5 +220,35 @@ impl Node {
             .await
             .iter()
             .any(|(t, peers)| t != except_topic && peers.contains(peer))
+    }
+}
+
+#[cfg(test)]
+mod topic_key_tests {
+    use super::{push_topic_key, MAX_TOPIC_KEYS};
+
+    fn k(n: u8) -> [u8; 32] {
+        [n; 32]
+    }
+
+    #[test]
+    fn newest_key_first_and_not_duplicated() {
+        let mut keys = Vec::new();
+        push_topic_key(&mut keys, k(1));
+        push_topic_key(&mut keys, k(2));
+        push_topic_key(&mut keys, k(1)); // frontend mendaftar ulang riwayat tiap buka percakapan
+        assert_eq!(keys, vec![k(1), k(2)], "dedup + move to front, no growth");
+    }
+
+    // Trimming must drop the OLDEST: the frontend registers history oldest → newest.
+    #[test]
+    fn over_limit_drops_oldest() {
+        let mut keys = Vec::new();
+        for n in 0..(MAX_TOPIC_KEYS as u8 + 5) {
+            push_topic_key(&mut keys, k(n));
+        }
+        assert_eq!(keys.len(), MAX_TOPIC_KEYS);
+        assert_eq!(keys[0], k(MAX_TOPIC_KEYS as u8 + 4), "terbaru tetap di depan");
+        assert_eq!(keys[MAX_TOPIC_KEYS - 1], k(5), "the five oldest keys dropped");
     }
 }

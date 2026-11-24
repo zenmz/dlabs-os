@@ -666,6 +666,134 @@ pub(crate) async fn pull_blob(
     Json(json!({ "ok": true, "size": received })).into_response()
 }
 
+pub(crate) async fn blob_send_internal(
+    node: &Node,
+    peer_str: &str,
+    mime: &str,
+    body: bytes::Bytes,
+) -> anyhow::Result<String> {
+    use anyhow::Context;
+    let peer: EndpointId = peer_str.parse().context("invalid peer endpoint_id")?;
+    let id = hex_digest(Sha256::digest(&body).as_slice());
+    let final_path = node.incoming_dir.join(&id);
+    if !final_path.exists() {
+        let _ = std::fs::write(&final_path, &body);
+    }
+    let mime_str = if mime.trim().is_empty() {
+        "application/octet-stream"
+    } else {
+        mime
+    };
+    let _ = std::fs::write(node.incoming_dir.join(format!("{id}.mime")), mime_str.as_bytes());
+    node.blobs.stamp(&id, BlobOrigin::Local, now_ms());
+
+    // Best-effort send
+    if let Ok(Ok(conn)) = tokio::time::timeout(BLOB_DIAL_TIMEOUT, node.endpoint.connect(peer, BLOB_ALPN)).await {
+        if let Ok(Ok((mut send, mut recv))) = tokio::time::timeout(BLOB_DIAL_TIMEOUT, conn.open_bi()).await {
+            let header = serde_json::to_vec(&BlobHeader {
+                name: String::new(),
+                mime: mime_str.to_string(),
+                size: body.len() as u64,
+            })?;
+            let header_len = (header.len() as u32).to_be_bytes();
+            let _ = send.write_all(&header_len).await;
+            let _ = send.write_all(&header).await;
+            let _ = send.write_all(&body).await;
+            let _ = send.finish();
+            let mut ack = [0u8; 2];
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(30), recv.read_exact(&mut ack)).await;
+        }
+    } else {
+        crate::custody::spawn_replication(
+            node.clone(),
+            peer_str.to_string(),
+            id.clone(),
+            String::new(),
+            mime_str.to_string(),
+        );
+    }
+    Ok(id)
+}
+
+pub(crate) async fn blob_pull_internal(node: &Node, peer_str: &str, id: &str) -> anyhow::Result<()> {
+    use anyhow::Context;
+    if !is_valid_blob_id(id) {
+        anyhow::bail!("id is not valid sha256 hex");
+    }
+    if node.incoming_dir.join(id).exists() {
+        return Ok(());
+    }
+    let peer: EndpointId = peer_str.parse().context("invalid peer endpoint_id")?;
+    let conn = tokio::time::timeout(BLOB_DIAL_TIMEOUT, node.endpoint.connect(peer, BLOB_PULL_ALPN))
+        .await
+        .context("connect timeout")??;
+    let (mut send, mut recv) = tokio::time::timeout(BLOB_DIAL_TIMEOUT, conn.open_bi())
+        .await
+        .context("open_bi timeout")??;
+    let id_bytes = id.as_bytes();
+    send.write_all(&(id_bytes.len() as u32).to_le_bytes()).await?;
+    send.write_all(id_bytes).await?;
+    send.finish()?;
+
+    let mut status = [0u8; 1];
+    tokio::time::timeout(PULL_READ_TIMEOUT, recv.read_exact(&mut status))
+        .await
+        .context("timeout reading status")??;
+    if status[0] != b'1' {
+        anyhow::bail!("peer returned status not found");
+    }
+
+    let mut mlen = [0u8; 4];
+    tokio::time::timeout(PULL_READ_TIMEOUT, recv.read_exact(&mut mlen))
+        .await
+        .context("timeout reading mime len")??;
+    let mime_len = u32::from_le_bytes(mlen) as usize;
+    let mut mime_buf = vec![0u8; mime_len];
+    if mime_len > 0 {
+        tokio::time::timeout(PULL_READ_TIMEOUT, recv.read_exact(&mut mime_buf))
+            .await
+            .context("timeout reading mime")??;
+    }
+    let mime = String::from_utf8(mime_buf).unwrap_or_default();
+
+    let tmp_path = node.incoming_dir.join(format!("{}.pull.tmp", next_ts()));
+    let mut file = tokio::fs::File::create(&tmp_path).await?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        let n = match tokio::time::timeout(PULL_READ_TIMEOUT, recv.read(&mut buf)).await {
+            Ok(Ok(Some(n))) if n > 0 => n,
+            Ok(Ok(_)) => break,
+            Ok(Err(e)) => {
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(e.into());
+            }
+            Err(e) => {
+                let _ = tokio::fs::remove_file(&tmp_path).await;
+                return Err(e.into());
+            }
+        };
+        hasher.update(&buf[..n]);
+        file.write_all(&buf[..n]).await?;
+    }
+    drop(file);
+
+    let got = hex_digest(hasher.finalize().as_slice());
+    if got != id {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        anyhow::bail!("byte hash does not match requested id");
+    }
+    let final_path = node.incoming_dir.join(id);
+    if !final_path.exists() {
+        tokio::fs::rename(&tmp_path, &final_path).await?;
+    } else {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+    }
+    let _ = tokio::fs::write(node.incoming_dir.join(format!("{id}.mime")), mime.as_bytes()).await;
+    node.blobs.stamp(id, BlobOrigin::Remote, now_ms());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -591,6 +591,66 @@ pub(crate) async fn feed_append(State(node): State<Node>, Json(req): Json<FeedAp
         .into_response()
 }
 
+pub(crate) async fn feed_append_internal(
+    node: &Node,
+    app: &str,
+    feed_id: &str,
+    payload: &[u8],
+    refs: &[String],
+) -> anyhow::Result<String> {
+    if payload.len() > MAX_FEED_PAYLOAD {
+        anyhow::bail!("payload too large");
+    }
+    let (refs, seq) = {
+        let inv = node.feed_store.inventory(feed_id);
+        let refs = if refs.is_empty() {
+            node.feed_store.heads(feed_id).into_iter().map(|i| i.event_id).collect::<Vec<_>>()
+        } else {
+            refs.to_vec()
+        };
+        let seq = refs
+            .iter()
+            .filter_map(|r| inv.iter().find(|i| &i.event_id == r).map(|i| i.seq))
+            .max()
+            .map(|m| m + 1)
+            .unwrap_or(0);
+        (refs, seq)
+    };
+
+    let sender = node.self_id.clone();
+    let cb = canonical_bytes(app, feed_id, &refs, seq, payload, &sender);
+    let event_id = to_hex(&Sha256::digest(&cb));
+    let signature = to_hex(&node.endpoint.secret_key().sign(&cb).to_bytes());
+    let event = FeedEvent {
+        app: app.to_string(),
+        feed_id: feed_id.to_string(),
+        event_id: event_id.clone(),
+        refs,
+        seq,
+        payload: payload.to_vec(),
+        sender,
+        signature,
+    };
+
+    if !ingest_event(node, feed_id, event.clone()).await {
+        anyhow::bail!("event rejected on local ingest");
+    }
+
+    let sender_ch = {
+        let topics = node.topics.lock().await;
+        match topics.get(feed_id) {
+            Some((s, TopicMode::AppendFeed, _)) => Some(s.clone()),
+            _ => None,
+        }
+    };
+    if let Some(ch) = sender_ch {
+        if let Ok(bytes) = serde_json::to_vec(&event) {
+            let _ = ch.broadcast(bytes.into()).await;
+        }
+    }
+    Ok(event_id)
+}
+
 #[derive(Deserialize)]
 pub(crate) struct FeedIdQuery {
     feed_id: String,

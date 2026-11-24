@@ -198,7 +198,7 @@ flowchart LR
 ## P2 - In-process runtime services
 
 ### P2.1 P2P kernel as a library
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.1
 - **Read:** `docs/00-reference/50-workspace/70-p2p/README.md`, `daemons/p2p/src/main.rs`
 - **Do:** move `daemons/p2p` into `crates/dlabs-p2p` (lib + thin `p2pd` bin), expose `P2pNode::start(config) -> handle` and a Rust API for mailbox, doc, feed, blobs, contacts, signal; keep its HTTP/SSE API on its port unchanged; update the manifest build command and the Docker harness paths; run it inside `dlabs-core` when the runner no longer starts `p2pd`.
