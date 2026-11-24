@@ -162,7 +162,7 @@ flowchart LR
 - **Verify:** `dlabs-contract --target laravel` and `--target rust` for each module.
 
 ### P1.8 Lock and PIN
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.3, P1.4
 - **Do:** port `api/lock/*` and `LockService` (bcrypt PIN, idle minutes, PIN length).
 - **Acceptance / Verify:** as P1.7; existing PIN still unlocks after switching.

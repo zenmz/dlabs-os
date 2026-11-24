@@ -32,7 +32,7 @@ state = "rust"
 routes = [
     "* /api/lock/**",
 ]
-state = "legacy"
+state = "rust"
 
 [module.kernel-workspace]
 routes = [

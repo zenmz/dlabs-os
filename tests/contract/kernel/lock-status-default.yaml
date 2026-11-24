@@ -1,0 +1,10 @@
+name: lock status default inactive
+request:
+  method: GET
+  path: /api/lock/status
+expect:
+  status: 200
+  json:
+    enabled: false
+    idleMinutes: 0
+    length: null

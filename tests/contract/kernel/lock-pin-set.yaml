@@ -1,0 +1,12 @@
+name: lock pin set and verify
+request:
+  method: PUT
+  path: /api/lock/pin
+  headers:
+    Content-Type: application/json
+  body:
+    pin: "1234"
+expect:
+  status: 200
+  json:
+    enabled: true

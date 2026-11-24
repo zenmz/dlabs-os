@@ -1,0 +1,15 @@
+name: lock pin disable invalid current pin
+request:
+  method: DELETE
+  path: /api/lock/pin
+  headers:
+    Content-Type: application/json
+  body:
+    current: "0000"
+expect:
+  status: 422
+  json:
+    message: "Current PIN is incorrect."
+    errors:
+      current:
+        - "Current PIN is incorrect."
