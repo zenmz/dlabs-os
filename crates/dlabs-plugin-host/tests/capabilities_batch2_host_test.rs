@@ -1,0 +1,147 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::field_reassign_with_default
+)]
+
+use std::time::Duration;
+
+use dlabs_events::EventBus;
+use dlabs_plugin_host::capabilities::bus::{bus_enqueue, bus_publish};
+use dlabs_plugin_host::capabilities::process::{BinaryFinder, process_run};
+use dlabs_plugin_host::capabilities::realtime::realtime_publish;
+use dlabs_plugin_host::permissions::{PackagePermissions, ProcessArgs, ProcessPermission};
+use dlabs_realtime::{Broadcaster, RealtimeConfig, RealtimeState};
+
+#[tokio::test]
+async fn test_process_binary_finder_and_execution() {
+    assert!(BinaryFinder::on_path("git").is_some());
+    assert!(BinaryFinder::on_path("definitely-nonexistent-binary-xyz").is_none());
+    assert!(BinaryFinder::on_path("../escaping/binary").is_none());
+
+    let output = process_run(
+        "git",
+        &["--version".to_string()],
+        None,
+        Duration::from_secs(10),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(output.exit_code, 0);
+    assert!(output.stdout.contains("git version"));
+}
+
+#[test]
+fn test_process_permission_policy() {
+    let mut perms = PackagePermissions::default();
+    perms.process = vec![
+        ProcessPermission {
+            program: "git".to_string(),
+            args: ProcessArgs::List(vec!["status".to_string(), "log".to_string()]),
+        },
+        ProcessPermission {
+            program: "docker".to_string(),
+            args: ProcessArgs::Any,
+        },
+    ];
+
+    // Allowed program and allowed args
+    assert!(perms.check_process("git", &["status".to_string()]).is_ok());
+    assert!(perms.check_process("git", &["log".to_string()]).is_ok());
+
+    // Disallowed arg
+    let err_arg = perms
+        .check_process("git", &["push".to_string()])
+        .unwrap_err();
+    assert_eq!(err_arg, "permission-denied: process:git:args");
+
+    // Any args allowed
+    assert!(perms.check_process("docker", &["ps".to_string()]).is_ok());
+    assert!(
+        perms
+            .check_process("docker", &["run".to_string(), "ubuntu".to_string()])
+            .is_ok()
+    );
+
+    // Disallowed program
+    let err_prog = perms.check_process("sh", &["-c".to_string()]).unwrap_err();
+    assert_eq!(err_prog, "permission-denied: process:sh");
+}
+
+#[tokio::test]
+async fn test_http_client_execution_and_policy() {
+    let mut perms = PackagePermissions::default();
+    perms.http.insert("127.0.0.1".to_string());
+    perms.http.insert("api.github.com:443".to_string());
+
+    assert!(perms.check_http("127.0.0.1", 80).is_ok());
+    assert!(perms.check_http("127.0.0.1", 3000).is_ok());
+    assert!(perms.check_http("api.github.com", 443).is_ok());
+
+    let denied = perms.check_http("evil.com", 80).unwrap_err();
+    assert_eq!(denied, "permission-denied: http-client:evil.com");
+}
+
+#[tokio::test]
+async fn test_realtime_channel_policy_and_publish() {
+    let mut perms = PackagePermissions::default();
+    perms.realtime.insert("custom-alerts".to_string());
+
+    // Package-owned channels are always allowed
+    assert!(
+        perms
+            .check_realtime("my-plugin", "plugin:my-plugin")
+            .is_ok()
+    );
+    assert!(
+        perms
+            .check_realtime("my-plugin", "plugin:my-plugin:chat")
+            .is_ok()
+    );
+    assert!(
+        perms
+            .check_realtime("my-plugin", "my-plugin:updates")
+            .is_ok()
+    );
+
+    // Allowed custom channel
+    assert!(perms.check_realtime("my-plugin", "custom-alerts").is_ok());
+
+    // Denied other package channel
+    let denied = perms
+        .check_realtime("my-plugin", "plugin:other-plugin:events")
+        .unwrap_err();
+    assert_eq!(
+        denied,
+        "permission-denied: realtime:plugin:other-plugin:events"
+    );
+
+    let broadcaster = Broadcaster::new(RealtimeState::new(RealtimeConfig::default()));
+    let res = realtime_publish(
+        &broadcaster,
+        "plugin:my-plugin:chat",
+        "message",
+        "{\"hello\":\"world\"}",
+    )
+    .await;
+    assert!(res.is_ok());
+}
+
+#[tokio::test]
+async fn test_bus_publish_and_enqueue() {
+    let mut perms = PackagePermissions::default();
+    assert!(perms.check_bus().is_ok());
+
+    perms.bus = false;
+    assert_eq!(perms.check_bus().unwrap_err(), "permission-denied: bus");
+
+    let event_bus = EventBus::default();
+    let res = bus_publish(&event_bus, "my-plugin", "user.created", "{\"id\":1}").await;
+    assert!(res.is_ok());
+
+    let job_id = bus_enqueue(None, "my-plugin", "sync-data", "{}", Some(30))
+        .await
+        .unwrap();
+    assert!(!job_id.is_empty());
+}

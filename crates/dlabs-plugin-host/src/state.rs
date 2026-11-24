@@ -17,6 +17,10 @@ pub struct PluginHostServices {
     pub base_packages_dir: PathBuf,
     pub projects_dir: Option<PathBuf>,
     pub home_dir: Option<PathBuf>,
+    pub http_client: reqwest::Client,
+    pub event_bus: Arc<dlabs_events::EventBus>,
+    pub broadcaster: Option<Arc<dlabs_realtime::Broadcaster>>,
+    pub job_queue: Option<Arc<dlabs_jobs::JobQueue>>,
 }
 
 impl std::fmt::Debug for PluginHostServices {
@@ -37,6 +41,10 @@ impl Default for PluginHostServices {
         let key = dlabs_crypt::Key::from_bytes([0x42; 32]);
         let encrypter = Arc::new(dlabs_crypt::Encrypter::new(key, Vec::new()));
 
+        let broadcaster = Arc::new(dlabs_realtime::Broadcaster::new(
+            dlabs_realtime::RealtimeState::new(dlabs_realtime::RealtimeConfig::default()),
+        ));
+
         Self {
             settings: Arc::new(RwLock::new(HashMap::new())),
             encrypter: Some(encrypter),
@@ -44,6 +52,10 @@ impl Default for PluginHostServices {
             base_packages_dir: temp_dir,
             projects_dir: None,
             home_dir: None,
+            http_client: reqwest::Client::new(),
+            event_bus: Arc::new(dlabs_events::EventBus::default()),
+            broadcaster: Some(broadcaster),
+            job_queue: None,
         }
     }
 }

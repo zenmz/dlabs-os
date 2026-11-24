@@ -265,7 +265,7 @@ flowchart LR
 - **Acceptance:** each capability has host tests and a guest test through the SDK harness; denied permission returns `permission-denied` naming the permission.
 
 ### P3.4 Capabilities batch 2
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.3, P1.10, P1.11
 - **Do:** `process` (program resolution equal to `BinaryFinder`, arg policy, streaming stdout/stderr, exit status, kill, timeout), `http-client` (allowlist), `realtime` (package channels), `bus` (publish, enqueue, schedules from manifest, subscriptions).
 - **Acceptance:** a guest runs `git status` in a granted project dir and streams output to the UI through realtime.

@@ -31,6 +31,7 @@ fn create_test_manager(temp_dir: &std::path::Path) -> Arc<PluginHostManager> {
         base_packages_dir: temp_dir.join("packages"),
         projects_dir: Some(temp_dir.join("projects")),
         home_dir: Some(temp_dir.join("home")),
+        ..Default::default()
     });
 
     Arc::new(PluginHostManager::with_services(engine, cache, services))
@@ -163,6 +164,7 @@ async fn test_guest_capabilities_permission_denied() {
         i18n: true,
         files: Vec::new(),
         secrets: HashSet::new(),
+        ..Default::default()
     };
 
     manager

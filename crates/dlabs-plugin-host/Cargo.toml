@@ -28,6 +28,11 @@ dlabs-http = { workspace = true }
 dlabs-db = { workspace = true }
 dlabs-crypt = { workspace = true }
 dlabs-i18n = { workspace = true }
+dlabs-events = { workspace = true }
+dlabs-realtime = { workspace = true }
+dlabs-jobs = { workspace = true }
+reqwest = { workspace = true }
+url = { workspace = true }
 sqlx = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
@@ -35,5 +40,6 @@ tempfile = { workspace = true }
 
 [dev-dependencies]
 reqwest = { workspace = true }
+url = { workspace = true }
 tempfile = { workspace = true }
 wat = "1.263.0"

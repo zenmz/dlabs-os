@@ -22,6 +22,8 @@ pub use error::PluginHostError;
 pub use manager::PluginHostManager;
 pub use metrics::{PluginMetrics, PluginMetricsSnapshot};
 pub use package::{PackageInstancePre, PackageLimits};
-pub use permissions::{FileAccess, FileScopePermission, PackagePermissions};
+pub use permissions::{
+    FileAccess, FileScopePermission, PackagePermissions, ProcessArgs, ProcessPermission,
+};
 pub use router::plugin_router;
 pub use state::{PluginCtx, PluginHostServices};

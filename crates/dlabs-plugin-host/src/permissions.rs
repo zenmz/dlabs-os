@@ -22,6 +22,27 @@ fn default_read_write() -> FileAccess {
     FileAccess::ReadWrite
 }
 
+/// Permitted arguments policy for process execution.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProcessArgs {
+    #[serde(rename = "any")]
+    Any,
+    #[serde(untagged)]
+    List(Vec<String>),
+}
+
+/// Permission for executing an allowlisted process binary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessPermission {
+    pub program: String,
+    #[serde(default = "default_process_args_any")]
+    pub args: ProcessArgs,
+}
+
+fn default_process_args_any() -> ProcessArgs {
+    ProcessArgs::Any
+}
+
 /// Declared and granted permissions for a plugin package.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PackagePermissions {
@@ -39,6 +60,14 @@ pub struct PackagePermissions {
     pub files: Vec<FileScopePermission>,
     #[serde(default)]
     pub secrets: HashSet<String>,
+    #[serde(default)]
+    pub process: Vec<ProcessPermission>,
+    #[serde(default)]
+    pub http: HashSet<String>,
+    #[serde(default)]
+    pub realtime: HashSet<String>,
+    #[serde(default = "default_true")]
+    pub bus: bool,
 }
 
 fn default_true() -> bool {
@@ -55,18 +84,27 @@ impl Default for PackagePermissions {
             i18n: true,
             files: Vec::new(),
             secrets: HashSet::new(),
+            process: Vec::new(),
+            http: HashSet::new(),
+            realtime: HashSet::new(),
+            bus: true,
         }
     }
 }
 
 impl PackagePermissions {
-    /// Create permissions granting access to all Batch 1 capabilities.
+    /// Create permissions granting access to all capabilities.
     pub fn allow_all() -> Self {
         let mut settings = HashSet::new();
         settings.insert("*".to_string());
         let mut secrets = HashSet::new();
         secrets.insert("encrypt".to_string());
         secrets.insert("decrypt".to_string());
+        let mut http = HashSet::new();
+        http.insert("*".to_string());
+        let mut realtime = HashSet::new();
+        realtime.insert("*".to_string());
+
         Self {
             db: true,
             kv: true,
@@ -88,6 +126,13 @@ impl PackagePermissions {
                 },
             ],
             secrets,
+            process: vec![ProcessPermission {
+                program: "*".to_string(),
+                args: ProcessArgs::Any,
+            }],
+            http,
+            realtime,
+            bus: true,
         }
     }
 
@@ -171,6 +216,62 @@ impl PackagePermissions {
             Ok(())
         } else {
             Err("permission-denied: secrets:decrypt".to_string())
+        }
+    }
+
+    /// Check if running an external program and arguments is permitted.
+    pub fn check_process(&self, program: &str, args: &[String]) -> Result<(), String> {
+        let perm = self
+            .process
+            .iter()
+            .find(|p| p.program == program || p.program == "*")
+            .ok_or_else(|| format!("permission-denied: process:{program}"))?;
+
+        match &perm.args {
+            ProcessArgs::Any => Ok(()),
+            ProcessArgs::List(allowed) => {
+                if args.first().is_some_and(|first| !allowed.contains(first)) {
+                    return Err(format!("permission-denied: process:{program}:args"));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Check if outbound HTTP access to host and port is permitted.
+    pub fn check_http(&self, host: &str, port: u16) -> Result<(), String> {
+        if self.http.contains("*")
+            || self.http.contains(host)
+            || self.http.contains(&format!("{host}:{port}"))
+        {
+            Ok(())
+        } else {
+            Err(format!("permission-denied: http-client:{host}"))
+        }
+    }
+
+    /// Check if publishing to a realtime channel is permitted.
+    pub fn check_realtime(&self, package_slug: &str, channel: &str) -> Result<(), String> {
+        let plugin_prefix = format!("plugin:{package_slug}");
+        let slug_prefix = format!("{package_slug}:");
+        if channel == plugin_prefix
+            || channel.starts_with(&format!("{plugin_prefix}:"))
+            || channel.starts_with(&slug_prefix)
+            || self.realtime.contains("*")
+            || self.realtime.contains(channel)
+        {
+            Ok(())
+        } else {
+            Err(format!("permission-denied: realtime:{channel}"))
+        }
+    }
+
+    /// Check if publishing to or enqueueing jobs on the bus is permitted.
+    pub fn check_bus(&self) -> Result<(), String> {
+        if self.bus {
+            Ok(())
+        } else {
+            Err("permission-denied: bus".to_string())
         }
     }
 }

@@ -4,11 +4,15 @@ wit_bindgen::generate!({
     generate_all,
 });
 
+use dlabsos::plugin::bus;
 use dlabsos::plugin::db;
 use dlabsos::plugin::files;
+use dlabsos::plugin::http_client;
 use dlabsos::plugin::i18n;
 use dlabsos::plugin::kv;
 use dlabsos::plugin::log;
+use dlabsos::plugin::process;
+use dlabsos::plugin::realtime;
 use dlabsos::plugin::secrets;
 use dlabsos::plugin::settings;
 use exports::dlabsos::plugin::events::Guest as EventsGuest;
@@ -233,6 +237,124 @@ impl HttpGuest for MyGuest {
                         200,
                         format!("{{\"error\":\"{e}\"}}").as_bytes(),
                     );
+                }
+            }
+        } else if path.contains("/cap/process") {
+            let program = if path.contains("prog=disallowed") {
+                "disallowed_bin"
+            } else {
+                "git"
+            };
+
+            let args = if path.contains("args=disallowed") {
+                vec!["push".to_string(), "origin".to_string()]
+            } else {
+                vec!["status".to_string(), "--porcelain".to_string()]
+            };
+
+            let cwd = if path.contains("cwd=projects") {
+                Some("projects".to_string())
+            } else {
+                None
+            };
+
+            match process::run(program, &args, cwd.as_deref()) {
+                Ok(out) => {
+                    send_json(
+                        response_out,
+                        200,
+                        format!(
+                            "{{\"status\":\"ok\",\"exit_code\":{},\"stdout\":\"{}\"}}",
+                            out.exit_code,
+                            out.stdout.replace('\"', "\\\"").replace('\n', "\\n")
+                        )
+                        .as_bytes(),
+                    );
+                }
+                Err(e) => {
+                    send_json(
+                        response_out,
+                        200,
+                        format!("{{\"error\":\"{e}\"}}").as_bytes(),
+                    );
+                }
+            }
+        } else if path.contains("/cap/http-client") {
+            let url = if path.contains("host=disallowed") {
+                "http://disallowed.example.com/api".to_string()
+            } else if let Some(idx) = path.find("port=") {
+                let port_str = &path[idx + 5..];
+                let port = port_str.split('&').next().unwrap_or("3050");
+                format!("http://127.0.0.1:{port}/health")
+            } else {
+                "http://127.0.0.1:3050/health".to_string()
+            };
+
+            match http_client::send("GET", &url, &[], None) {
+                Ok(resp) => {
+                    send_json(
+                        response_out,
+                        200,
+                        format!("{{\"status\":\"ok\",\"http_status\":{}}}", resp.status).as_bytes(),
+                    );
+                }
+                Err(e) => {
+                    send_json(
+                        response_out,
+                        200,
+                        format!("{{\"error\":\"{e}\"}}").as_bytes(),
+                    );
+                }
+            }
+        } else if path.contains("/cap/realtime") {
+            let channel = if path.contains("channel=disallowed") {
+                "disallowed:channel"
+            } else {
+                "plugin:test-pkg:feed"
+            };
+
+            match realtime::publish(channel, "update", "{\"metric\":100}") {
+                Ok(_) => {
+                    send_json(response_out, 200, b"{\"status\":\"ok\"}");
+                }
+                Err(e) => {
+                    send_json(
+                        response_out,
+                        200,
+                        format!("{{\"error\":\"{e}\"}}").as_bytes(),
+                    );
+                }
+            }
+        } else if path.contains("/cap/bus") {
+            if path.contains("action=enqueue") {
+                match bus::enqueue("sync_task", "{\"all\":true}", Some(10)) {
+                    Ok(id) => {
+                        send_json(
+                            response_out,
+                            200,
+                            format!("{{\"status\":\"ok\",\"job_id\":\"{id}\"}}").as_bytes(),
+                        );
+                    }
+                    Err(e) => {
+                        send_json(
+                            response_out,
+                            200,
+                            format!("{{\"error\":\"{e}\"}}").as_bytes(),
+                        );
+                    }
+                }
+            } else {
+                match bus::publish("data_imported", "{\"rows\":10}") {
+                    Ok(_) => {
+                        send_json(response_out, 200, b"{\"status\":\"ok\"}");
+                    }
+                    Err(e) => {
+                        send_json(
+                            response_out,
+                            200,
+                            format!("{{\"error\":\"{e}\"}}").as_bytes(),
+                        );
+                    }
                 }
             }
         } else {
