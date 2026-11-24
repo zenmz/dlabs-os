@@ -1078,6 +1078,7 @@ const DISCOVERY_NEW_BATCH: usize = 5;
 /// 1. Skip if `ContactStore` is empty; that is bootstrap's domain.
 /// 2. `GET {presence_url}/presence/list`, filter candidates NOT in `ContactStore` and not self.
 /// 3. Dial at most `DISCOVERY_NEW_BATCH` new candidates via `sync_bounded`; the rest spread via maintenance/later ticks.
+///
 /// Domain-blind: presence only bridges to `endpoint_id`; contact data comes purely from sync.
 pub(crate) fn spawn_directory_discovery(node: Node) {
     tokio::spawn(async move {

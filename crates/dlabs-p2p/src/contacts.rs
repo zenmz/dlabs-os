@@ -438,6 +438,80 @@ pub(crate) async fn upsert_contact(
     Json(json!({ "ok": true })).into_response()
 }
 
+pub(crate) async fn contact_upsert_internal(node: &Node, endpoint_id: &str, trusted: bool) -> anyhow::Result<()> {
+    if crate::util::decode_hex32(endpoint_id).is_none() {
+        anyhow::bail!("endpoint_id is not valid 32-byte hex");
+    }
+    let ts = now_ms();
+    {
+        let mut store = node.contacts.lock().await;
+        store.upsert(endpoint_id, ts)?;
+        store.save()?;
+    }
+    if trusted {
+        node.trust.lock().await.set(endpoint_id, true)?;
+    }
+    if let Some(peer) = endpoint_id.parse::<iroh::EndpointId>().ok().filter(|_| endpoint_id != node.self_id) {
+        let n = node.clone();
+        tokio::spawn(async move {
+            let _ = sync_contacts_with_peer(&n, peer).await;
+        });
+    }
+    Ok(())
+}
+
+pub(crate) async fn list_contacts_internal(node: &Node, include_stale: bool) -> anyhow::Result<Vec<serde_json::Value>> {
+    let list = {
+        let mut store = node.contacts.lock().await;
+        store.list()?
+    };
+    let vis = Visibility::build(node).await;
+    let trust = node.trust.lock().await;
+    let local_names = node.local_names.lock().await;
+    let out: Vec<_> = list
+        .into_iter()
+        .filter_map(|c| {
+            let trusted = trust.is_trusted(&c.endpoint_id);
+            let stale = vis.stale(&c.endpoint_id, trusted);
+            if vis.hidden(&c.endpoint_id, trusted) && !include_stale {
+                return None;
+            }
+            let lv = vis.entry(&c.endpoint_id);
+            Some(serde_json::json!({
+                "endpoint_id": c.endpoint_id,
+                "nickname": c.nickname,
+                "local_name": local_names.get(&c.endpoint_id),
+                "enc_pubkey": c.enc_pubkey,
+                "trusted": trusted,
+                "updated_at": c.updated_at,
+                "last_ok": lv.last_ok_ms,
+                "first_seen": lv.first_seen_ms,
+                "fail_streak": lv.fail_streak,
+                "stale": stale,
+            }))
+        })
+        .collect();
+    Ok(out)
+}
+
+pub(crate) async fn search_contacts_internal(node: &Node, query: &str) -> anyhow::Result<Vec<serde_json::Value>> {
+    let all = list_contacts_internal(node, false).await?;
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return Ok(all);
+    }
+    let filtered = all
+        .into_iter()
+        .filter(|c| {
+            let eid = c.get("endpoint_id").and_then(|v| v.as_str()).unwrap_or_default().to_lowercase();
+            let nick = c.get("nickname").and_then(|v| v.as_str()).unwrap_or_default().to_lowercase();
+            let lname = c.get("local_name").and_then(|v| v.as_str()).unwrap_or_default().to_lowercase();
+            eid.contains(&q) || nick.contains(&q) || lname.contains(&q)
+        })
+        .collect();
+    Ok(filtered)
+}
+
 pub(crate) async fn remove_contact(
     State(node): State<Node>,
     AxPath(endpoint_id): AxPath<String>,
@@ -549,10 +623,11 @@ pub(crate) async fn sync_contacts_with_peer(node: &Node, peer: iroh::EndpointId)
         };
         peer_done = reply.is_empty();
         if !reply.is_empty() {
-            match {
+            let res = {
                 let mut store = node.contacts.lock().await;
                 store.sync_receive(&mut st, &reply, &mut reasserted)
-            } {
+            };
+            match res {
                 Ok(applied) => changed |= applied,
                 Err(_) => break,
             }
@@ -609,10 +684,11 @@ impl iroh::protocol::ProtocolHandler for ContactSyncProto {
                 let peer_done = incoming.is_empty();
                 if !incoming.is_empty() {
                     // Same as the initiator: apply error = break, do not spin up to 64 rounds on corrupt input.
-                    match {
+                    let res = {
                         let mut store = self.node.contacts.lock().await;
                         store.sync_receive(&mut st, &incoming, &mut reasserted)
-                    } {
+                    };
+                    match res {
                         Ok(applied) => changed |= applied,
                         Err(_) => break,
                     }

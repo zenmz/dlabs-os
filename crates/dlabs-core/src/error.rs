@@ -25,6 +25,10 @@ pub enum CoreError {
     #[error("Configuration error: {0}")]
     Config(#[from] dlabs_config::ConfigError),
 
+    /// P2P node error.
+    #[error("P2P error: {0}")]
+    P2p(String),
+
     /// I/O error during sidecar orchestration.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

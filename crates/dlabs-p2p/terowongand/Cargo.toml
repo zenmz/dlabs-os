@@ -1,7 +1,8 @@
 [package]
 name = "terowongand"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
+license.workspace = true
 description = "Daemon terowongan-saja — jembatan panel↔data plane untuk mesin yang tak boleh membawa DLabsOS"
 
 [[bin]]

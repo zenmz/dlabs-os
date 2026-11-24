@@ -8,13 +8,13 @@
         "name": "p2p",
         "runtime": "rust",
         "build": [
-            "cargo build --release",
-            "cp {CARGO_OUT}/p2pd{EXE} {RUNTIME}/p2pd{EXE}"
+            "cargo build --manifest-path ../../Cargo.toml -p dlabs-p2p --bin p2pd --release",
+            "cp ../../target/release/p2pd{EXE} {RUNTIME}/p2pd{EXE}"
         ],
         "windows": {
             "build": [
-                "cargo build --release",
-                "powershell -NoProfile -Command \"Copy-Item -Force '{CARGO_OUT}/p2pd.exe' '{RUNTIME}/p2pd.exe'\""
+                "cargo build --manifest-path ../../Cargo.toml -p dlabs-p2p --bin p2pd --release",
+                "powershell -NoProfile -Command \"Copy-Item -Force '../../target/release/p2pd.exe' '{RUNTIME}/p2pd.exe'\""
             ]
         },
         "ready": "{RUNTIME}/p2pd{EXE}",

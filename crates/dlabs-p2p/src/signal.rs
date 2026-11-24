@@ -90,3 +90,16 @@ pub(crate) async fn send_signal(
     }
     Json(json!({ "ok": true, "acked": acked })).into_response()
 }
+
+pub(crate) async fn signal_send_internal(node: &Node, peer_str: &str, data: Value) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let peer: EndpointId = peer_str.parse().context("invalid peer endpoint_id")?;
+    let conn = node.endpoint.connect(peer, SIGNAL_ALPN).await.context("connect signal")?;
+    if let Ok((mut send, _recv)) = conn.open_bi().await {
+        let payload = serde_json::to_vec(&data)?;
+        send.write_all(&payload).await?;
+        let _ = send.finish();
+        let _ = tokio::time::timeout(SIGNAL_ACK_TIMEOUT, send.stopped()).await;
+    }
+    Ok(())
+}

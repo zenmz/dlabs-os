@@ -1,19 +1,17 @@
-# Workspace tiga paket. `terowongan` (pipa stream) dipakai DUA biner: `p2pd` di sini dan
-# `terowongand` yang dipasang di mesin jauh — satu kode, bukan dua salinan yang akan
-# menyimpang pagarnya. Lihat catatan modul `terowongan/src/lib.rs`.
-[workspace]
-members = ["terowongan", "terowongand"]
-resolver = "2"
-
 [package]
-name = "p2pd"
-version = "0.1.0"
+name = "dlabs-p2p"
+version.workspace = true
 edition = "2021"
-description = "DLabsOS kernel P2P — fabric generik buta-domain (mailbox/topic/doc/feed)"
+license.workspace = true
+description = "DLabsOS kernel P2P — domain-blind generic fabric (mailbox/topic/doc/feed/stream/blobs)"
+
+[lib]
+name = "dlabs_p2p"
+path = "src/lib.rs"
 
 [[bin]]
 name = "p2pd"
-path = "src/main.rs"
+path = "src/bin/p2pd.rs"
 
 [dependencies]
 anyhow = "1.0.104"
@@ -38,8 +36,5 @@ tower-http = { version = "0.7.0", features = ["cors"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
-[profile.release]
-opt-level = "z"
-lto = true
-strip = true
-codegen-units = 1
+[dev-dependencies]
+tempfile = { workspace = true }

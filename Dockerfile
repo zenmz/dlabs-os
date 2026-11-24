@@ -43,7 +43,7 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/root/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/pip \
-    --mount=type=cache,target=/app/daemons/p2p/target \
+    --mount=type=cache,target=/app/target \
     php artisan daemon:build --force
 
 # The build-time .env must not reach runtime: the entrypoint only creates one if absent,

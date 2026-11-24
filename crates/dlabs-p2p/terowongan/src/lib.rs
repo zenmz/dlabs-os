@@ -305,7 +305,7 @@ async fn serve<H: Host>(
         st.refuse(&from, &nama, "name not exposed".into()).await;
         return refuse(&mut send, "nama tak di-expose").await;
     };
-    if !entri.peers.iter().any(|p| *p == from) {
+    if !entri.peers.contains(&from) {
         st.refuse(&from, &nama, "peer not in list".into()).await;
         return refuse(&mut send, "peer tak ada di daftar").await;
     }

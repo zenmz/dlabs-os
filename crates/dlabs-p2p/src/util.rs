@@ -137,20 +137,26 @@ pub(crate) fn verify_ed25519(signer_hex: &str, signature_hex: &str, msg: &[u8]) 
 }
 
 pub(crate) fn cors_layer(allow_origin: &str) -> CorsLayer {
-    let origins: Vec<axum::http::HeaderValue> = allow_origin
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.parse().ok())
-        .collect();
-    CorsLayer::new()
-        .allow_origin(origins)
+    let trimmed = allow_origin.trim();
+    let cors = CorsLayer::new()
         .allow_methods([
             axum::http::Method::GET,
             axum::http::Method::POST,
             axum::http::Method::OPTIONS,
         ])
-        .allow_headers([axum::http::header::CONTENT_TYPE])
+        .allow_headers([axum::http::header::CONTENT_TYPE]);
+
+    if trimmed == "*" || trimmed.split(',').any(|s| s.trim() == "*") {
+        cors.allow_origin(tower_http::cors::AllowOrigin::any())
+    } else {
+        let origins: Vec<axum::http::HeaderValue> = trimmed
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse().ok())
+            .collect();
+        cors.allow_origin(origins)
+    }
 }
 
 pub(crate) fn ensure_dir(path: &Path) -> PathBuf {

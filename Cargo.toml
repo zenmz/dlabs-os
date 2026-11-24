@@ -13,6 +13,9 @@ members = [
     "crates/dlabs-realtime",
     "crates/dlabs-events",
     "crates/dlabs-jobs",
+    "crates/dlabs-p2p",
+    "crates/dlabs-p2p/terowongan",
+    "crates/dlabs-p2p/terowongand",
     "crates/xtask",
     "apps/server",
     "apps/desktop",
@@ -116,3 +119,4 @@ dlabs-i18n = { path = "crates/dlabs-i18n" }
 dlabs-realtime = { path = "crates/dlabs-realtime" }
 dlabs-events = { path = "crates/dlabs-events" }
 dlabs-jobs = { path = "crates/dlabs-jobs" }
+dlabs-p2p = { path = "crates/dlabs-p2p" }
