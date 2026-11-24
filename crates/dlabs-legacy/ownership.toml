@@ -69,6 +69,41 @@ routes = [
 ]
 state = "rust"
 
+[module.plugin-dcodeserver]
+routes = [
+    "* /api/plugins/dcode-server",
+    "* /api/plugins/dcode-server/**",
+]
+state = "rust"
+
+[module.plugin-dsystem]
+routes = [
+    "* /api/plugins/dsystem",
+    "* /api/plugins/dsystem/**",
+]
+state = "rust"
+
+[module.plugin-dcalendar]
+routes = [
+    "* /api/plugins/dcalendar",
+    "* /api/plugins/dcalendar/**",
+]
+state = "rust"
+
+[module.widget-dcalendar]
+routes = [
+    "* /api/widgets/dcalendar-today",
+    "* /api/widgets/dcalendar-today/**",
+]
+state = "rust"
+
+[module.plugin-dchat]
+routes = [
+    "* /api/plugins/dchat",
+    "* /api/plugins/dchat/**",
+]
+state = "rust"
+
 [module.platform-p2p]
 routes = [
     "* /api/p2p",
@@ -94,6 +129,6 @@ state = "rust"
 # Mailbox Kind Ownership Table
 # Declare mailbox kinds (app or app:msg_type) and their target migration state: "legacy" | "rust"
 [mailbox]
-dchat = "legacy"
+dchat = "rust"
 dagent = "legacy"
 dmarket = "legacy"

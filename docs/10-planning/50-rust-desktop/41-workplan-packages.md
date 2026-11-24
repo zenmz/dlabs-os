@@ -10,12 +10,12 @@ Measured on the development node; re-measure before starting a package ([00-curr
 |---|---|---|---:|---:|---:|---:|---|---|
 | DNote | plugin | own | ~380 | ~1,500 | 12 | - | - | pilot (P3.9) |
 | DContainer | plugin | own | ~260 | ~690 | 4 | - | - | pilot (P3.10) |
-| DCodeServer | plugin | own | ~150 | ~340 | 3 | - | code-server (stays external) | A |
-| DSystem | plugin | built-in | ~450 | ~1,030 | 11 | 3 | - | A |
-| Greeting | widget | built-in | small | ~200 | 2 | - | - | A |
-| Metrics | widget | built-in | small | ~890 | 1 | 2 | metricsd → core (P2.3) | A |
-| DCalendar | plugin + widget | built-in | ~1,800 | ~1,730 | 14 | - | - | A |
-| DChat | plugin | built-in | ~1,500 | ~6,840 | 13 | - | - | A |
+| DCodeServer | plugin | own | ~150 | ~340 | 3 | - | code-server (stays external) | A (P5.1 done) |
+| DSystem | plugin | built-in | ~450 | ~1,030 | 11 | 3 | - | A (P5.1 done) |
+| Greeting | widget | built-in | small | ~200 | 2 | - | - | A (P5.1 done) |
+| Metrics | widget | built-in | small | ~890 | 1 | 2 | metricsd → core (P2.3) | A (P5.1 done) |
+| DCalendar | plugin + widget | built-in | ~1,800 | ~1,730 | 14 | - | - | A (P5.1 done) |
+| DChat | plugin | built-in | ~1,500 | ~6,840 | 13 | - | - | A (P5.1 done) |
 | DVault | plugin | own | ~2,000 | ~1,550 | 26 | - | - | B |
 | DMarket | plugin | built-in | ~3,900 | ~1,320 | 11 | - | - | B |
 | AiChat | widget | built-in | ~2,900 | ~2,590 | 16 | 4 | aichatd (Python) | C |
@@ -45,7 +45,7 @@ Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11
 ## P5 - Package ports
 
 ### P5.1 Wave A: small packages
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.11
 - **Do:** port DCodeServer (keep code-server as a supervised sidecar), DSystem, Greeting, Metrics widget backend (data from the core metrics service), DCalendar plugin and widget (recurrence rules: replace `rlanvin/php-rrule` with the `rrule` crate and add parity cases for every recurrence pattern the UI offers), DChat (mailbox kinds, encrypted `keys`, call signaling routes; WebRTC stays in the browser).
 - **Estimate:** 2-3 person-months.

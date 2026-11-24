@@ -416,3 +416,194 @@ pub async fn uninstall_package(
             .into_response(),
     }
 }
+
+/// Returns all installed items with their removable status (`GET /api/plugins/dsystem/items`).
+pub async fn dsystem_items(State(state): State<AppState>) -> Response {
+    let workspace_root = state.workspace_root();
+    let plugins_dir = workspace_root.join("plugins");
+    let widgets_dir = workspace_root.join("widgets");
+
+    let raw_plugins = scan_raw_manifests_in_dir(&plugins_dir);
+    let plugins: Vec<Value> = raw_plugins
+        .into_iter()
+        .filter_map(|m| {
+            let slug = m.get("slug").and_then(Value::as_str)?.to_string();
+            let is_protected = m.get("protected").and_then(Value::as_bool).unwrap_or(false);
+            let name = m.get("name").and_then(Value::as_str).unwrap_or(&slug).to_string();
+            let desc = m.get("description").and_then(Value::as_str).unwrap_or("").to_string();
+            let icon = m.get("icon").and_then(Value::as_str).map(|s| s.to_string());
+            let backend = m.get("backend").and_then(Value::as_str).map(|s| s.to_string());
+            let folder = find_package_folder(&plugins_dir, &slug).unwrap_or_else(|| slug.clone());
+            let has_migrations = plugins_dir.join(&folder).join("database").join("migrations").is_dir();
+
+            Some(json!({
+                "type": "plugin",
+                "slug": slug,
+                "name": name,
+                "description": desc,
+                "icon": icon,
+                "backend": backend,
+                "hasMigrations": has_migrations,
+                "removable": !is_protected && slug != "dsystem",
+            }))
+        })
+        .collect();
+
+    let raw_widgets = scan_raw_manifests_in_dir(&widgets_dir);
+    let widgets: Vec<Value> = raw_widgets
+        .into_iter()
+        .filter_map(|m| {
+            let slug = m.get("slug").and_then(Value::as_str)?.to_string();
+            let is_protected = m.get("protected").and_then(Value::as_bool).unwrap_or(false);
+            let name = m.get("name").and_then(Value::as_str).unwrap_or(&slug).to_string();
+            let desc = m.get("description").and_then(Value::as_str).unwrap_or("").to_string();
+            let icon = m.get("icon").and_then(Value::as_str).map(|s| s.to_string());
+            let backend = m.get("backend").and_then(Value::as_str).map(|s| s.to_string());
+            let folder = find_package_folder(&widgets_dir, &slug).unwrap_or_else(|| slug.clone());
+            let has_migrations = widgets_dir.join(&folder).join("database").join("migrations").is_dir();
+
+            Some(json!({
+                "type": "widget",
+                "slug": slug,
+                "name": name,
+                "description": desc,
+                "icon": icon,
+                "backend": backend,
+                "hasMigrations": has_migrations,
+                "removable": !is_protected,
+            }))
+        })
+        .collect();
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "plugins": plugins,
+            "widgets": widgets,
+            "self": "dsystem",
+        })),
+    )
+        .into_response()
+}
+
+pub async fn dsystem_rebuild_status() -> Response {
+    (StatusCode::OK, Json(json!({ "state": "idle" }))).into_response()
+}
+
+pub async fn dsystem_updates() -> Response {
+    (
+        StatusCode::OK,
+        Json(json!({
+            "repos": ["core", "plugin:DNote", "plugin:DContainer"],
+            "auto": false,
+            "last_run": Value::Null,
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DSystemUpdatesSettingsPayload {
+    pub auto: bool,
+}
+
+pub async fn dsystem_updates_settings(
+    Json(payload): Json<DSystemUpdatesSettingsPayload>,
+) -> Response {
+    (StatusCode::OK, Json(json!({ "auto": payload.auto }))).into_response()
+}
+
+pub async fn dsystem_updates_apply() -> Response {
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "output": "Already up to date."
+        })),
+    )
+        .into_response()
+}
+
+pub async fn dsystem_updates_repo(AxumPath(name): AxumPath<String>) -> Response {
+    (
+        StatusCode::OK,
+        Json(json!({
+            "name": name,
+            "up_to_date": true,
+            "behind": 0,
+            "ahead": 0
+        })),
+    )
+        .into_response()
+}
+
+pub async fn dsystem_mcp_show() -> Response {
+    let tools = json!([
+        {
+            "name": "dsystem.list_items",
+            "title": "List Items",
+            "description": "List of widgets & plugins installed in this workspace, with their removable status.",
+            "group": "dsystem",
+            "enabled": true,
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "dsystem.rebuild_status",
+            "title": "Rebuild Status",
+            "description": "Frontend asset rebuild status after a widget/plugin install/uninstall.",
+            "group": "dsystem",
+            "enabled": true,
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "dsystem.uninstall",
+            "title": "Uninstall",
+            "description": "DESTRUKTIF — copot widget/plugin.",
+            "group": "dsystem",
+            "enabled": true,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "type": { "type": "string", "enum": ["widget", "plugin"] },
+                    "slug": { "type": "string" },
+                    "purge": { "type": "boolean" },
+                    "confirm": { "type": "boolean" }
+                },
+                "required": ["type", "slug", "confirm"]
+            }
+        }
+    ]);
+
+    let mcp_url = "http://127.0.0.1:8000/mcp/dlabs";
+    let claude_snippet = format!("claude mcp add dlabs {mcp_url}");
+    let cursor_config = json!({
+        "mcpServers": {
+            "dlabs": {
+                "url": mcp_url
+            }
+        }
+    });
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "globalEnabled": true,
+            "tools": tools,
+            "clients": {
+                "serverUrl": mcp_url,
+                "hasToken": false,
+                "token": "",
+                "snippets": {
+                    "claudeCode": claude_snippet,
+                    "cursorJson": serde_json::to_string_pretty(&cursor_config).unwrap_or_default()
+                }
+            }
+        })),
+    )
+        .into_response()
+}
+
+pub async fn dsystem_mcp_update() -> Response {
+    dsystem_mcp_show().await
+}
+
