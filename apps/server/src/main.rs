@@ -13,13 +13,58 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+mod daemon_cli;
+mod env_cli;
+mod license_cli;
+mod p2p_cli;
 mod package_cli;
+mod provision_cli;
+mod runner_cli;
+mod update_cli;
+
+fn print_top_help() {
+    println!("DLabsOS Server Binary & Operator CLI");
+    println!();
+    println!("Usage: dlabs-server [OPTIONS]");
+    println!("       dlabs-server <subcommand> [OPTIONS]");
+    println!();
+    println!("Operator Subcommands:");
+    println!("  package               Manage, install, pack, and inspect packages (.dlpkg)");
+    println!("  env                   Environment and credential initialization (env:init)");
+    println!("  daemon                Widget daemon artifact build and sync (daemon:sync/build)");
+    println!("  runner                Background daemon operational health and installation");
+    println!("  license               Core license gate readiness check and root policy seeding");
+    println!("  p2p                   P2P daemon listener reload and mailbox compaction");
+    println!("  update                Check, apply, and rebuild repository updates");
+    println!("  provision             Package prerequisite system provisioning");
+    println!();
+    println!("Server Options:");
+    println!("  --profile <dev|production> Run with specific configuration profile");
+    println!("  --config <path>            Explicit path to server configuration TOML");
+    println!("  --no-sidecars              Run standalone without launching legacy sidecars");
+    println!("  --print-config             Print resolved server configuration and exit");
+    println!("  --help, -h                 Show this help message");
+}
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() > 1 && args[1] == "package" {
-        return package_cli::handle_package_command(&args[2..]).await;
+    if args.len() > 1 {
+        match args[1].as_str() {
+            "package" => return package_cli::handle_package_command(&args[2..]).await,
+            "env" => return env_cli::handle_env_command(&args[2..]).await,
+            "daemon" => return daemon_cli::handle_daemon_command(&args[2..]).await,
+            "runner" => return runner_cli::handle_runner_command(&args[2..]).await,
+            "license" => return license_cli::handle_license_command(&args[2..]).await,
+            "p2p" => return p2p_cli::handle_p2p_command(&args[2..]).await,
+            "update" => return update_cli::handle_update_command(&args[2..]).await,
+            "provision" => return provision_cli::handle_provision_command(&args[2..]).await,
+            "--help" | "-h" | "help" => {
+                print_top_help();
+                return ExitCode::SUCCESS;
+            }
+            _ => {}
+        }
     }
     let mut profile_opt: Option<Profile> = None;
     let mut config_path_opt: Option<PathBuf> = None;
