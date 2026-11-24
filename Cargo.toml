@@ -4,6 +4,7 @@ members = [
     "crates/dlabs-config",
     "crates/dlabs-http",
     "crates/dlabs-legacy",
+    "crates/dlabs-licensing",
     "crates/dlabs-supervisor",
     "crates/dlabs-core",
     "crates/dlabs-db",
@@ -128,6 +129,7 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 dlabs-config = { path = "crates/dlabs-config" }
 dlabs-http = { path = "crates/dlabs-http" }
 dlabs-legacy = { path = "crates/dlabs-legacy" }
+dlabs-licensing = { path = "crates/dlabs-licensing" }
 dlabs-supervisor = { path = "crates/dlabs-supervisor" }
 dlabs-core = { path = "crates/dlabs-core" }
 dlabs-db = { path = "crates/dlabs-db" }

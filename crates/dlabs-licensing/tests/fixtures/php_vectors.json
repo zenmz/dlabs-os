@@ -1,0 +1,278 @@
+{
+    "root_policy": {
+        "payload": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "epoch": 1,
+            "root_keys": [
+                {
+                    "key_id": "r1",
+                    "pubkey": "4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29"
+                },
+                {
+                    "key_id": "r2",
+                    "pubkey": "7422b9887598068e32c4448a949adb290d0f4e35b9e01b0ee5f1a1e600fe2674"
+                },
+                {
+                    "key_id": "r3",
+                    "pubkey": "f381626e41e7027ea431bfe3009e94bdd25a746beec468948d6c3c7c5dc9a54b"
+                }
+            ],
+            "threshold": 2,
+            "valid_from": 1000,
+            "valid_until": null
+        },
+        "canonical": "{\"epoch\":1,\"network_id\":\"dlabsos-production-v1\",\"root_keys\":[{\"key_id\":\"r1\",\"pubkey\":\"4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29\"},{\"key_id\":\"r2\",\"pubkey\":\"7422b9887598068e32c4448a949adb290d0f4e35b9e01b0ee5f1a1e600fe2674\"},{\"key_id\":\"r3\",\"pubkey\":\"f381626e41e7027ea431bfe3009e94bdd25a746beec468948d6c3c7c5dc9a54b\"}],\"schema_version\":1,\"threshold\":2,\"valid_from\":1000,\"valid_until\":null}",
+        "content_hash": "1c55894bd372c33325cfc13ebbef1b5acd5dab594d96d38b431fc192ca97d794",
+        "signing_bytes_hex": "444c4142534f532d444d41524b45542d563100726f6f742d706f6c6963790031633535383934626433373263333333323563666331336562626566316235616364356461623539346439366433386234333166633139326361393764373934"
+    },
+    "operational_signer_cert": {
+        "payload": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "cert_id": "cert-op-1",
+            "holder_pubkey": "527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51",
+            "capabilities": [
+                "license.issue",
+                "license.renew",
+                "license.migrate",
+                "license.revoke",
+                "catalog.publish"
+            ],
+            "product_scope": [
+                "*"
+            ],
+            "quota": null,
+            "not_before": 1000,
+            "not_after": 999999999,
+            "root_epoch": 1
+        },
+        "canonical": "{\"capabilities\":[\"license.issue\",\"license.renew\",\"license.migrate\",\"license.revoke\",\"catalog.publish\"],\"cert_id\":\"cert-op-1\",\"holder_pubkey\":\"527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51\",\"network_id\":\"dlabsos-production-v1\",\"not_after\":999999999,\"not_before\":1000,\"product_scope\":[\"*\"],\"quota\":null,\"root_epoch\":1,\"schema_version\":1}",
+        "content_hash": "c7db279912f46bd4f44b669e62befca1d6a9ab27266fc99988f8013bcba5e4e0",
+        "signing_bytes_hex": "444c4142534f532d444d41524b45542d5631006f7065726174696f6e616c2d7369676e65722d636572740063376462323739393132663436626434663434623636396536326265666361316436613961623237323636666339393938386638303133626362613565346530",
+        "signatures": [
+            {
+                "key_id": "r1",
+                "signature": "e43646757a3e52bfddbc2dedda26c828a1d0f8f2ba0d9a7c68f77af92077ca394d07aea9d0bc86b2190c4104e23747ceced39d3ad8766b21df95ae1e816c6d0a"
+            },
+            {
+                "key_id": "r2",
+                "signature": "2a83a8d9efe73a862c06f09eb2a718f823c461e186dd759d36436d70910103a1c8f77ee7969264b3f975b49f0dd3993d9748dea65915986d79e294e9d334e203"
+            }
+        ]
+    },
+    "reseller_cert": {
+        "payload": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "cert_id": "cert-reseller-1",
+            "reseller_pubkey": "025084b9c32a39cb3916550d0416e8a3d257552dfca9c4d509c6c604e73d0b74",
+            "display_name_hash": "74a4a66db95a8651005b13fff5f3278f0ceccb7c083dd32be93112cb8250a4c3",
+            "product_scope": [
+                "plugin:*",
+                "widget:*"
+            ],
+            "allowed_kinds": [
+                "lifetime",
+                "subscription"
+            ],
+            "max_subscription_days": 365,
+            "base_quota": 50,
+            "reseller_agreement_hash": "952c3889f3559192ef693d843b86b804f496d5ad72cd7fdae29a407fa091fc3e",
+            "not_before": 1000,
+            "not_after": 999999999,
+            "root_epoch": 1
+        },
+        "canonical": "{\"allowed_kinds\":[\"lifetime\",\"subscription\"],\"base_quota\":50,\"cert_id\":\"cert-reseller-1\",\"display_name_hash\":\"74a4a66db95a8651005b13fff5f3278f0ceccb7c083dd32be93112cb8250a4c3\",\"max_subscription_days\":365,\"network_id\":\"dlabsos-production-v1\",\"not_after\":999999999,\"not_before\":1000,\"product_scope\":[\"plugin:*\",\"widget:*\"],\"reseller_agreement_hash\":\"952c3889f3559192ef693d843b86b804f496d5ad72cd7fdae29a407fa091fc3e\",\"reseller_pubkey\":\"025084b9c32a39cb3916550d0416e8a3d257552dfca9c4d509c6c604e73d0b74\",\"root_epoch\":1,\"schema_version\":1}",
+        "content_hash": "1d8acca1b7ab3b99a3caf2dcbd62b712c0304193a4837ec6a7e2317f89ebe832",
+        "signing_bytes_hex": "444c4142534f532d444d41524b45542d563100726573656c6c65722d636572740031643861636361316237616233623939613363616632646362643632623731326330333034313933613438333765633661376532333137663839656265383332",
+        "signatures": [
+            {
+                "key_id": "r1",
+                "signature": "4fb563f2ff0ac85b151988bc980dbd840a2144fa62a8d287092874b241578ba5699026862d580efac26024da7eecd06c3b068954fbbcd9afd6e09830105d8d02"
+            },
+            {
+                "key_id": "r3",
+                "signature": "663df790318dbe5b56107ee1f8b3f791c27c36cc18b152541458b3d8f89b8e1bbc92bf18cb66e7fffbfb70bb11a5786d9778d0f66f1fb145450d0acb01fe6505"
+            }
+        ]
+    },
+    "release_signer_cert": {
+        "payload": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "cert_id": "cert-release-1",
+            "holder_pubkey": "bdde8cf56de404ce8528c3df15df28f8483f267cbbfd63e6e2250e03149805b3",
+            "product_scope": [
+                "*"
+            ],
+            "capabilities": [
+                "package.release"
+            ],
+            "not_before": 1000,
+            "not_after": 999999999,
+            "root_epoch": 1
+        },
+        "canonical": "{\"capabilities\":[\"package.release\"],\"cert_id\":\"cert-release-1\",\"holder_pubkey\":\"bdde8cf56de404ce8528c3df15df28f8483f267cbbfd63e6e2250e03149805b3\",\"network_id\":\"dlabsos-production-v1\",\"not_after\":999999999,\"not_before\":1000,\"product_scope\":[\"*\"],\"root_epoch\":1,\"schema_version\":1}",
+        "content_hash": "a0bd42feda7300193093f4ad5dec72a04b8d499c212b5bfb9f167f960a904701",
+        "signing_bytes_hex": "444c4142534f532d444d41524b45542d56310072656c656173652d7369676e65722d636572740061306264343266656461373330303139333039336634616435646563373261303462386434393963323132623562666239663136376639363061393034373031",
+        "signatures": [
+            {
+                "key_id": "r2",
+                "signature": "59de22fc02c8c3ec29b9dd09adfcd80f121896cbb6497d20c754d75d880f045c375bdd205118ee5dee34baaf19587c651c1f10975ad34b2e16cb61e88d7bba09"
+            },
+            {
+                "key_id": "r3",
+                "signature": "4618a84bb6103d3bbdb933d850d9eb162f23ce2b7d0409a103d05ea7e91104213709b7774f62ec06f2eec31ba37b70865e050d9f1c564a07a11fc81c53841f0e"
+            }
+        ]
+    },
+    "signer_endpoint_binding": {
+        "payload": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "binding_id": "bind-1",
+            "signer_cert_id": "cert-op-1",
+            "signer_pubkey": "527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51",
+            "endpoint_id": "endpoint-node-1234",
+            "encryption_pubkey": "encryption-pubkey-5678",
+            "binding_sequence": 1,
+            "not_before": 1000,
+            "not_after": 999999999
+        },
+        "canonical": "{\"binding_id\":\"bind-1\",\"binding_sequence\":1,\"encryption_pubkey\":\"encryption-pubkey-5678\",\"endpoint_id\":\"endpoint-node-1234\",\"network_id\":\"dlabsos-production-v1\",\"not_after\":999999999,\"not_before\":1000,\"schema_version\":1,\"signer_cert_id\":\"cert-op-1\",\"signer_pubkey\":\"527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51\"}",
+        "content_hash": "c0688011cccd43c3e8bae3cfd648653888c47618b2331de01063720a8da7c201",
+        "signing_bytes_hex": "444c4142534f532d444d41524b45542d5631007369676e65722d656e64706f696e742d62696e64696e670063303638383031316363636434336333653862616533636664363438363533383838633437363138623233333164653031303633373230613864613763323031",
+        "signature": "f7f2f383eff12e330475facba4dc4c7bf0b83781620b5ef294962b4e77158d02df0263e2e99995699c7bdf9f4616d966847539d4f31f72792424e876c6f28609",
+        "is_fully_valid": true
+    },
+    "quota_topup": {
+        "payload": {
+            "topup_id": "topup-1",
+            "reseller_cert_id": "cert-reseller-1",
+            "additional_quota": 25,
+            "issued_at": 1500,
+            "reason_code": "prepaid-credit"
+        },
+        "canonical": "{\"additional_quota\":25,\"issued_at\":1500,\"reason_code\":\"prepaid-credit\",\"reseller_cert_id\":\"cert-reseller-1\",\"topup_id\":\"topup-1\"}",
+        "content_hash": "afce1eac9aa8e712f3698ce52469074e5172637f68029e9f6fdce8688c78f007"
+    },
+    "cascade_revoke": {
+        "payload": {
+            "reseller_cert_id": "cert-reseller-1",
+            "mode": "from_issue_counter",
+            "from_issue_counter": 10,
+            "product_scope": [
+                "plugin:*"
+            ],
+            "effective_at": 2000,
+            "reason_code": "terms-violation"
+        },
+        "canonical": "{\"effective_at\":2000,\"from_issue_counter\":10,\"mode\":\"from_issue_counter\",\"product_scope\":[\"plugin:*\"],\"reason_code\":\"terms-violation\",\"reseller_cert_id\":\"cert-reseller-1\"}",
+        "content_hash": "f222f3569df7232c91ed71da2c71a2209e9cc1ec865ce76e772abf7a74ba873b"
+    },
+    "authority_event": {
+        "payload": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "event_id": "auth-ev-1",
+            "action": "quota-topup",
+            "authority_id": "cert-op-1",
+            "authority_pubkey": "527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51",
+            "authority_sequence": 1,
+            "prev_authority_hash": null,
+            "payload": {
+                "topup_id": "topup-1",
+                "reseller_cert_id": "cert-reseller-1",
+                "additional_quota": 25,
+                "issued_at": 1500,
+                "reason_code": "prepaid-credit"
+            },
+            "root_epoch": 1
+        },
+        "canonical": "{\"action\":\"quota-topup\",\"authority_id\":\"cert-op-1\",\"authority_pubkey\":\"527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51\",\"authority_sequence\":1,\"event_id\":\"auth-ev-1\",\"network_id\":\"dlabsos-production-v1\",\"payload\":{\"additional_quota\":25,\"issued_at\":1500,\"reason_code\":\"prepaid-credit\",\"reseller_cert_id\":\"cert-reseller-1\",\"topup_id\":\"topup-1\"},\"prev_authority_hash\":null,\"root_epoch\":1,\"schema_version\":1}",
+        "content_hash": "a89af197416dedfd5f7cb3876e827279b1137f02cf68ceecea4dcc5d62aa1734",
+        "signing_bytes_hex": "444c4142534f532d444d41524b45542d563100617574686f726974792d6576656e740061383961663139373431366465646664356637636233383736653832373237396231313337663032636636386365656365613464636335643632616131373334",
+        "signature": "b8f1b1ec5c0a6ec10f4810e8e08814c804a942165cfa226eb4c923698349d34672f1a1cd695026de74e4ae29dc35f1965a65e980151d6f069bf153d93a315403"
+    },
+    "license_payload": {
+        "payload": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "payload_type": "issue",
+            "commitment_salt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "license_id": "lic-1001",
+            "product_id": "plugin:dnote",
+            "kind": "subscription",
+            "node_pubkey": "6522a19dff6cce41a910b536bab354b0a2b13ccd934a5cf29724574c6ca47a62",
+            "issued_at": 2000,
+            "effective_expiry": 5000,
+            "terms_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "replaces_commitment": null,
+            "order_ref_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "reason_code": null
+        },
+        "canonical": "{\"commitment_salt\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"effective_expiry\":5000,\"issued_at\":2000,\"kind\":\"subscription\",\"license_id\":\"lic-1001\",\"network_id\":\"dlabsos-production-v1\",\"node_pubkey\":\"6522a19dff6cce41a910b536bab354b0a2b13ccd934a5cf29724574c6ca47a62\",\"order_ref_hash\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"payload_type\":\"issue\",\"product_id\":\"plugin:dnote\",\"reason_code\":null,\"replaces_commitment\":null,\"schema_version\":1,\"terms_hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}",
+        "commitment": "bd6f4d584e03d5fb78416a89a41558e04ab76b3675d47da776baf4caf7cef942"
+    },
+    "issuer_event": {
+        "payload": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "event_id": "iss-ev-1",
+            "issuer_pubkey": "527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51",
+            "issuer_cert_id": "cert-op-1",
+            "sequence": 1,
+            "prev_event_hash": null,
+            "issue_counter": 1,
+            "action": "issue",
+            "license_commitment": "bd6f4d584e03d5fb78416a89a41558e04ab76b3675d47da776baf4caf7cef942",
+            "replaces_commitment": null,
+            "issued_at": 2000,
+            "authorization_refs": [
+                "auth-ev-1"
+            ]
+        },
+        "canonical": "{\"action\":\"issue\",\"authorization_refs\":[\"auth-ev-1\"],\"event_id\":\"iss-ev-1\",\"issue_counter\":1,\"issued_at\":2000,\"issuer_cert_id\":\"cert-op-1\",\"issuer_pubkey\":\"527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51\",\"license_commitment\":\"bd6f4d584e03d5fb78416a89a41558e04ab76b3675d47da776baf4caf7cef942\",\"network_id\":\"dlabsos-production-v1\",\"prev_event_hash\":null,\"replaces_commitment\":null,\"schema_version\":1,\"sequence\":1}",
+        "content_hash": "425e1e6ca9896e92db908a86e46daf55fb0a4fb2b4cc7f523aaf01bdc4bed750",
+        "signing_bytes_hex": "444c4142534f532d444d41524b45542d5631006c6963656e73652d6576656e740034323565316536636139383936653932646239303861383665343664616635356662306134666232623463633766353233616166303162646334626564373530",
+        "signature": "15bde82892bd2f0fe12c1be64d2a6a629bd4328ec761ed1bad4b10d53b292f3de10c9f31ba499e09687f1617b8d4941a3c62ca96d4f95e9c9f4c6671e419bb06"
+    },
+    "keys": {
+        "root_1": {
+            "seed_hex": "0000000000000000000000000000000000000000000000000000000000000001",
+            "public_hex": "4cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29",
+            "secret_hex": "00000000000000000000000000000000000000000000000000000000000000014cb5abf6ad79fbf5abbccafcc269d85cd2651ed4b885b5869f241aedf0a5ba29"
+        },
+        "root_2": {
+            "seed_hex": "0000000000000000000000000000000000000000000000000000000000000002",
+            "public_hex": "7422b9887598068e32c4448a949adb290d0f4e35b9e01b0ee5f1a1e600fe2674",
+            "secret_hex": "00000000000000000000000000000000000000000000000000000000000000027422b9887598068e32c4448a949adb290d0f4e35b9e01b0ee5f1a1e600fe2674"
+        },
+        "root_3": {
+            "seed_hex": "0000000000000000000000000000000000000000000000000000000000000003",
+            "public_hex": "f381626e41e7027ea431bfe3009e94bdd25a746beec468948d6c3c7c5dc9a54b",
+            "secret_hex": "0000000000000000000000000000000000000000000000000000000000000003f381626e41e7027ea431bfe3009e94bdd25a746beec468948d6c3c7c5dc9a54b"
+        },
+        "op_10": {
+            "seed_hex": "000000000000000000000000000000000000000000000000000000000000000a",
+            "public_hex": "527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51",
+            "secret_hex": "000000000000000000000000000000000000000000000000000000000000000a527250081bdcdc2e8101ecbd4f6e3536e70d14be91f451527326b97d0de20e51"
+        },
+        "reseller_20": {
+            "seed_hex": "0000000000000000000000000000000000000000000000000000000000000014",
+            "public_hex": "025084b9c32a39cb3916550d0416e8a3d257552dfca9c4d509c6c604e73d0b74",
+            "secret_hex": "0000000000000000000000000000000000000000000000000000000000000014025084b9c32a39cb3916550d0416e8a3d257552dfca9c4d509c6c604e73d0b74"
+        },
+        "release_30": {
+            "seed_hex": "000000000000000000000000000000000000000000000000000000000000001e",
+            "public_hex": "bdde8cf56de404ce8528c3df15df28f8483f267cbbfd63e6e2250e03149805b3",
+            "secret_hex": "000000000000000000000000000000000000000000000000000000000000001ebdde8cf56de404ce8528c3df15df28f8483f267cbbfd63e6e2250e03149805b3"
+        },
+        "node_99": {
+            "seed_hex": "0000000000000000000000000000000000000000000000000000000000000063",
+            "public_hex": "6522a19dff6cce41a910b536bab354b0a2b13ccd934a5cf29724574c6ca47a62",
+            "secret_hex": "00000000000000000000000000000000000000000000000000000000000000636522a19dff6cce41a910b536bab354b0a2b13ccd934a5cf29724574c6ca47a62"
+        }
+    }
+}
