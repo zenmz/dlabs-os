@@ -1,0 +1,26 @@
+interface core {
+    /// Summary information for a core project.
+    record project-info {
+        id: string,
+        name: string,
+        path: string,
+        created-at: string,
+    }
+
+    /// Summary information for a workspace task.
+    record task-info {
+        id: string,
+        title: string,
+        status: string,
+        project-id: option<string>,
+    }
+
+    /// Retrieves all registered core projects.
+    get-projects: func() -> list<project-info>;
+
+    /// Retrieves details for a specific workspace task.
+    get-task: func(task-id: string) -> option<task-info>;
+
+    /// Updates task status or attributes.
+    update-task: func(task-id: string, status: string) -> result<_, string>;
+}

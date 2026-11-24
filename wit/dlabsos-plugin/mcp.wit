@@ -1,0 +1,22 @@
+interface mcp {
+    /// Metadata definition for an MCP tool provided by the package.
+    record tool-def {
+        name: string,
+        description: string,
+        input-schema: string,
+        read-only: bool,
+        allowed-with-peer-data: bool,
+    }
+
+    /// Result outcome of executing an MCP tool.
+    record tool-result {
+        content: string,
+        is-error: bool,
+    }
+
+    /// Lists all MCP tools exported by this package.
+    list-tools: func() -> list<tool-def>;
+
+    /// Executes an MCP tool call with JSON arguments.
+    call-tool: func(name: string, args-json: string) -> tool-result;
+}

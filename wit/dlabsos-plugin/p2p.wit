@@ -1,0 +1,13 @@
+interface p2p {
+    /// Sends a payload to a peer via direct mailbox kind.
+    mailbox-send: func(recipient: string, kind: string, payload: list<u8>) -> result<_, string>;
+
+    /// Fetches a document by ID from the P2P document store.
+    doc-get: func(doc-id: string) -> option<list<u8>>;
+
+    /// Fetches raw blob bytes by content hash.
+    blob-get: func(hash: string) -> option<list<u8>>;
+
+    /// Retrieves this node's public P2P endpoint ID.
+    identity: func() -> string;
+}

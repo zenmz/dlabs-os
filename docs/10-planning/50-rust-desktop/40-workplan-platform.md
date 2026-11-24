@@ -246,7 +246,7 @@ flowchart LR
 ## P3 - Plugin runtime
 
 ### P3.1 Extension points and WIT v1
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.12
 - **Read:** [20-plugin-runtime](20-plugin-runtime.md)
 - **Do:** generate the full list of core contracts and registries packages use (`rg 'use App\\(Contracts|Support|AgentMesh|Licensing|Commerce|Services|Events|Mcp)\\' plugins widgets`), map each to a WIT interface or a host capability, and write `wit/dlabsos-plugin/*.wit`. Mark which core services a package touches so P3.3-P3.5 cover them all.
