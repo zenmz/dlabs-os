@@ -1,0 +1,23 @@
+[package]
+name = "dlabs-commerce"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+dlabs-licensing = { workspace = true }
+dlabs-keyvault = { workspace = true, optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+hex = { workspace = true }
+axum = { workspace = true }
+sqlx = { workspace = true, optional = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+reqwest = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["full"] }

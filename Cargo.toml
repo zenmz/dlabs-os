@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/dlabs-config",
+    "crates/dlabs-commerce",
     "crates/dlabs-http",
     "crates/dlabs-keyvault",
     "crates/dlabs-legacy",
@@ -129,6 +130,7 @@ chacha20poly1305 = { version = "0.10", default-features = false, features = ["al
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 # Internal crates
+dlabs-commerce = { path = "crates/dlabs-commerce" }
 dlabs-config = { path = "crates/dlabs-config" }
 dlabs-http = { path = "crates/dlabs-http" }
 dlabs-keyvault = { path = "crates/dlabs-keyvault" }
