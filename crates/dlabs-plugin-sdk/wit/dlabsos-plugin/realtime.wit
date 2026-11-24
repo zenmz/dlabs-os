@@ -1,0 +1,4 @@
+interface realtime {
+    /// Publishes an event to a private or package-owned realtime broadcast channel.
+    publish: func(channel: string, event: string, payload-json: string) -> result<_, string>;
+}

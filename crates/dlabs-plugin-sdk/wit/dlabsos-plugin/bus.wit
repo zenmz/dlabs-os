@@ -1,0 +1,7 @@
+interface bus {
+    /// Publishes a typed event onto the system event bus.
+    publish: func(event: string, payload-json: string) -> result<_, string>;
+
+    /// Enqueues an asynchronous background job with optional delay.
+    enqueue: func(job: string, payload-json: string, delay-seconds: option<u64>) -> result<string, string>;
+}

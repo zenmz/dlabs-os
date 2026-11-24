@@ -17,6 +17,9 @@ members = [
     "crates/dlabs-pty",
     "crates/dlabs-agent",
     "crates/dlabs-plugin-host",
+    "crates/dlabs-plugin-sdk",
+    "crates/dlabs-plugin-sdk/macros",
+    "crates/dlabs-plugin-sdk/cli",
     "crates/dlabs-p2p",
     "crates/dlabs-p2p/terowongan",
     "crates/dlabs-p2p/terowongand",
@@ -119,6 +122,7 @@ base64 = "0.22"
 hex = "0.4"
 rand = "0.9"
 ed25519-dalek = { version = "3.0", default-features = false }
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 
 # Internal crates
 dlabs-config = { path = "crates/dlabs-config" }
@@ -137,4 +141,5 @@ dlabs-metrics = { path = "crates/dlabs-metrics" }
 dlabs-pty = { path = "crates/dlabs-pty" }
 dlabs-agent = { path = "crates/dlabs-agent" }
 dlabs-plugin-host = { path = "crates/dlabs-plugin-host" }
+dlabs-plugin-sdk = { path = "crates/dlabs-plugin-sdk" }
 dlabs-p2p = { path = "crates/dlabs-p2p" }

@@ -1,0 +1,13 @@
+interface log {
+    /// Severity level of a log entry.
+    enum level {
+        trace,
+        debug,
+        info,
+        warn,
+        error,
+    }
+
+    /// Emits a structured log message tagged with the calling package's slug.
+    log: func(level: level, message: string);
+}

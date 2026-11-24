@@ -1,0 +1,4 @@
+interface settings {
+    /// Reads a core system setting (e.g. locale, theme, node identity).
+    get: func(key: string) -> option<string>;
+}

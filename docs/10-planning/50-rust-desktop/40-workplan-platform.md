@@ -277,7 +277,7 @@ flowchart LR
 - **Acceptance:** each interface has host tests; cross-package call between two test guests works and is denied without the permission.
 
 ### P3.6 Guest SDK and cargo subcommand
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.3
 - **Do:** `dlabs-plugin-sdk` (entry macro, router, extractors, `ApiError`, typed import wrappers, test harness) and `cargo dlabs new|build|test|pack`; a template package with one route, one migration, one MCP tool, one job.
 - **Acceptance:** `cargo dlabs new demo && cargo dlabs test && cargo dlabs pack` produces a valid `.dlpkg` on macOS, Linux, Windows.
