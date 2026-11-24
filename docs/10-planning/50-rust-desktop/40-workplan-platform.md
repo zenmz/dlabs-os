@@ -315,7 +315,7 @@ flowchart LR
 ## P4 - Platform domains
 
 ### P4.1 Licensing
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.3, P1.11, P2.1
 - **Read:** `docs/00-reference/60-licensing/` (all), especially `40-invariants.md`
 - **Do:** port `app/Licensing` to `dlabs-licensing` byte-for-byte: canonical encoding, signed structs, domain separation, trust chain, license chain, replication, verification, revocation. Test vectors from PHP for every signed structure; invariants become tests.
