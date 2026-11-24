@@ -303,7 +303,7 @@ flowchart LR
 - **Acceptance:** DNote in `rust` state on the dev node; parity suite green on both targets; Pest tests mapped.
 
 ### P3.10 Pilot: DContainer
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.4, P3.9
 - **Do:** same as P3.9 for DContainer (process capability with `docker`).
 

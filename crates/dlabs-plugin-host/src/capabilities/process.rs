@@ -12,6 +12,10 @@ pub struct BinaryFinder;
 impl BinaryFinder {
     /// Locate executable on PATH and standard system installation directories.
     pub fn on_path(name: &str) -> Option<PathBuf> {
+        if std::env::var("DLABS_FORCE_MISSING_BINARY").ok().as_deref() == Some(name) {
+            return None;
+        }
+
         // Disallow path separators in binary name to prevent directory traversal
         if name.contains('/') || name.contains('\\') {
             return None;
@@ -48,6 +52,12 @@ impl BinaryFinder {
                 let p = PathBuf::from(extra);
                 if p.is_dir() && !dirs.contains(&p) {
                     dirs.push(p);
+                }
+            }
+            if let Some(home) = std::env::var_os("HOME") {
+                let orb = PathBuf::from(home).join(".orbstack/bin");
+                if orb.is_dir() && !dirs.contains(&orb) {
+                    dirs.push(orb);
                 }
             }
         }
@@ -115,6 +125,9 @@ pub async fn process_run(
 
     let mut cmd = Command::new(bin_path);
     cmd.args(args);
+    if let Some(home) = std::env::var_os("HOME") {
+        cmd.env("HOME", home);
+    }
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     cmd.stdin(Stdio::null());
