@@ -346,7 +346,7 @@ flowchart LR
 - **Acceptance:** `tools/list` snapshot identical to Laravel's for core tools; AI Chat works against the Rust endpoint.
 
 ### P4.6 Remaining core services
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P4.4
 - **Do:** port what is left under `app/Services` (P2P service, pairing, task handover, project database service, AI config and one-shot, workflow, system) and `app/Support` utilities still used; each route group as its own module.
 

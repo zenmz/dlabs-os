@@ -1799,22 +1799,25 @@ dependencies = [
 name = "dlabs-core"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dlabs-agent",
  "dlabs-config",
  "dlabs-events",
- "dlabs-http",
  "dlabs-legacy",
  "dlabs-metrics",
  "dlabs-p2p",
  "dlabs-pty",
  "dlabs-supervisor",
+ "hex",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -1893,13 +1896,16 @@ name = "dlabs-http"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "chrono",
  "dlabs-config",
+ "dlabs-core",
  "dlabs-crypt",
  "dlabs-db",
  "dlabs-events",
  "dlabs-i18n",
  "dlabs-jobs",
  "dlabs-legacy",
+ "dlabs-licensing",
  "dlabs-plugin-host",
  "futures-util",
  "hex",

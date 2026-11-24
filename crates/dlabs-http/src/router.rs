@@ -1,9 +1,12 @@
 //! Application routing and strangler dispatch.
 
+use crate::ai_routes;
 use crate::health::check_health;
+use crate::licensing_routes;
 use crate::locale::{ResolvedLocale, locale_negotiation_middleware};
 use crate::lock;
 use crate::origin::verify_browser_origin;
+use crate::p2p_routes;
 use crate::preferences;
 use crate::request_id::request_id_middleware;
 use crate::shell::{render_shell_html, resolve_boot_payload};
@@ -34,6 +37,12 @@ pub struct AppState {
     pub workspace_root: PathBuf,
     pub event_bus: Option<Arc<dlabs_events::EventBus>>,
     pub plugin_manager: Option<Arc<dlabs_plugin_host::PluginHostManager>>,
+    pub p2p: Arc<dlabs_core::P2pService>,
+    pub pairing: Arc<dlabs_core::P2pPairingService>,
+    pub handover: Arc<dlabs_core::P2pTaskHandoverService>,
+    pub ai_config: Arc<dlabs_core::AiConfigService>,
+    pub ai_one_shot: Arc<dlabs_core::AiOneShotService>,
+    pub license_service: Arc<dlabs_licensing::LicenseService>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -64,7 +73,42 @@ impl AppState {
             workspace_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             event_bus: None,
             plugin_manager: None,
+            p2p: Arc::new(dlabs_core::P2pService::default()),
+            pairing: Arc::new(dlabs_core::P2pPairingService::new(Arc::new(dlabs_core::P2pService::default()))),
+            handover: Arc::new(dlabs_core::P2pTaskHandoverService::new(
+                Arc::new(dlabs_core::P2pService::default()),
+                Arc::new(dlabs_core::P2pAgentService::new(Arc::new(dlabs_core::P2pService::default()))),
+            )),
+            ai_config: Arc::new(dlabs_core::AiConfigService::default()),
+            ai_one_shot: Arc::new(dlabs_core::AiOneShotService::new(Arc::new(dlabs_core::AiConfigService::default()))),
+            license_service: Arc::new(dlabs_licensing::LicenseService::new(
+                dlabs_licensing::TrialService::new("default_machine_id".to_string()),
+            )),
         }
+    }
+
+    pub fn p2p_service(&self) -> Arc<dlabs_core::P2pService> {
+        self.p2p.clone()
+    }
+
+    pub fn pairing_service(&self) -> Arc<dlabs_core::P2pPairingService> {
+        self.pairing.clone()
+    }
+
+    pub fn handover_service(&self) -> Arc<dlabs_core::P2pTaskHandoverService> {
+        self.handover.clone()
+    }
+
+    pub fn ai_config_service(&self) -> Arc<dlabs_core::AiConfigService> {
+        self.ai_config.clone()
+    }
+
+    pub fn ai_one_shot_service(&self) -> Arc<dlabs_core::AiOneShotService> {
+        self.ai_one_shot.clone()
+    }
+
+    pub fn license_service(&self) -> Arc<dlabs_licensing::LicenseService> {
+        self.license_service.clone()
     }
 
     /// Sets the optional plugin host manager for WebAssembly package execution.
@@ -335,6 +379,79 @@ pub fn create_app(state: AppState) -> Router {
             "/api/plugins/{slug}/{*path}",
             axum::routing::any(plugin_dispatch_path_handler),
         )
+        // P2P Routes
+        .route("/api/p2p/info", get(p2p_routes::get_info))
+        .route(
+            "/api/p2p/contacts",
+            get(p2p_routes::list_contacts).post(p2p_routes::add_contact),
+        )
+        .route(
+            "/api/p2p/contacts/{endpoint_id}",
+            axum::routing::delete(p2p_routes::remove_contact),
+        )
+        .route(
+            "/api/p2p/contacts/{endpoint_id}/local-name",
+            put(p2p_routes::set_local_name),
+        )
+        .route("/api/p2p/pins", get(p2p_routes::get_pins))
+        .route("/api/p2p/pins/{endpoint_id}", put(p2p_routes::set_pin))
+        .route("/api/p2p/trust/qr-nonce", post(p2p_routes::issue_trust_qr_nonce))
+        .route(
+            "/api/p2p/config",
+            get(p2p_routes::get_config).put(p2p_routes::update_config),
+        )
+        .route(
+            "/api/p2p/delegate-config",
+            get(p2p_routes::get_delegate_config).put(p2p_routes::update_delegate_config),
+        )
+        .route("/api/p2p/ca/status", get(p2p_routes::get_ca_status))
+        .route("/api/p2p/ca/issue", post(p2p_routes::ca_issue))
+        .route("/api/p2p/ca/import-cert", post(p2p_routes::ca_import_cert))
+        .route(
+            "/api/p2p/ca/trust",
+            get(p2p_routes::get_ca_trust_list).post(p2p_routes::ca_trust_add),
+        )
+        .route(
+            "/api/p2p/ca/trust/{ca_pubkey}",
+            axum::routing::delete(p2p_routes::ca_trust_remove),
+        )
+        .route(
+            "/api/p2p/agent-profile",
+            get(p2p_routes::get_agent_profile).put(p2p_routes::update_agent_profile),
+        )
+        .route("/api/p2p/peer-agents", get(p2p_routes::get_peer_agents))
+        .route("/api/p2p/mailbox/diagnostics", get(p2p_routes::get_mailbox_diagnostics))
+        .route("/api/p2p/mailbox/compact", post(p2p_routes::mailbox_compact))
+        // P2P Pairing
+        .route("/api/p2p/pairing/create", post(p2p_routes::pairing_create))
+        .route("/api/p2p/pairing/session/{token}", get(p2p_routes::pairing_show))
+        .route("/api/p2p/pairing/join", post(p2p_routes::pairing_join))
+        .route("/api/p2p/pairing/confirm", post(p2p_routes::pairing_confirm))
+        .route("/api/p2p/pairing/cancel", post(p2p_routes::pairing_cancel))
+        .route("/api/p2p/pairing/lan-neighbors", get(p2p_routes::pairing_lan_neighbors))
+        // Licenses Routes
+        .route("/api/licenses/status", get(licensing_routes::get_status))
+        .route("/api/licenses/snapshot", post(licensing_routes::create_snapshot))
+        .route(
+            "/api/licenses/entitlements/{product_id}",
+            get(licensing_routes::get_entitlement),
+        )
+        .route(
+            "/api/licenses/decision/{product_id}",
+            get(licensing_routes::get_decision),
+        )
+        .route(
+            "/api/licenses/decision/{product_id}/require",
+            post(licensing_routes::require_decision),
+        )
+        .route("/api/licenses/events", get(licensing_routes::get_events))
+        // AI Routes
+        .route(
+            "/api/ai/config",
+            get(ai_routes::get_config).put(ai_routes::update_config),
+        )
+        .route("/api/ai/status", get(ai_routes::get_status))
+        .route("/api/ai/one-shot", post(ai_routes::prompt_one_shot))
         .fallback(fallback_handler)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
