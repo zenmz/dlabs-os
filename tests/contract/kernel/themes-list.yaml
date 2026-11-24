@@ -1,0 +1,8 @@
+name: list installed themes
+request:
+  method: GET
+  path: /api/themes
+expect:
+  status: 200
+  json:
+    themes: "<any>"

@@ -131,6 +131,7 @@ impl LaravelServer {
                 ])
                 .current_dir(workspace_root.join("public"))
                 .env("DB_DATABASE", active_db.path())
+                .env("UNSPLASH_ACCESS_KEY", "")
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()?
@@ -145,6 +146,7 @@ impl LaravelServer {
                 ])
                 .current_dir(workspace_root)
                 .env("DB_DATABASE", active_db.path())
+                .env("UNSPLASH_ACCESS_KEY", "")
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .spawn()?
@@ -174,7 +176,23 @@ impl LaravelServer {
     pub async fn reset_database(
         &mut self,
         fixture_path: Option<&str>,
+        rust_server: Option<&RustServer>,
     ) -> Result<(), ContractError> {
+        let mut rust_guard = if let Some(rs) = rust_server {
+            Some(rs.db_holder.write().await)
+        } else {
+            None
+        };
+
+        if let Some(guard) = rust_guard.as_mut()
+            && let Some(p) = guard.take()
+        {
+            let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+                .execute(p.inner())
+                .await;
+            p.close().await;
+        }
+
         // Reset active database from template
         let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .execute(self.db_pool.inner())
@@ -194,11 +212,17 @@ impl LaravelServer {
                 let fixture_sql = std::fs::read_to_string(&p)?;
                 let temp_pool = DbPool::connect(self.active_db.path()).await?;
                 temp_pool.execute_script(&fixture_sql).await?;
+                let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+                    .execute(temp_pool.inner())
+                    .await;
                 temp_pool.close().await;
             }
         }
 
         self.db_pool = DbPool::connect(self.active_db.path()).await?;
+        if let Some(guard) = rust_guard.as_mut() {
+            **guard = Some(self.db_pool.clone());
+        }
         Ok(())
     }
 
@@ -238,6 +262,7 @@ impl Drop for LaravelServer {
 pub struct RustServer {
     port: u16,
     _handle: tokio::task::JoinHandle<()>,
+    pub db_holder: Arc<tokio::sync::RwLock<Option<DbPool>>>,
 }
 
 impl RustServer {
@@ -252,19 +277,17 @@ impl RustServer {
             .await
             .map_err(ContractError::Io)?;
 
+        let db_holder = Arc::new(tokio::sync::RwLock::new(db_pool));
         let forwarder = Arc::new(dlabs_legacy::LegacyForwarder::new(legacy_port));
         let ownership = Arc::new(dlabs_legacy::OwnershipMap::default_embedded());
-        let mut state = dlabs_http::AppState::new(
+        let state = dlabs_http::AppState::new(
             forwarder,
             ownership,
             legacy_port,
             vec![],
         )
+        .with_db_holder(db_holder.clone())
         .with_workspace_root(workspace_root.to_path_buf());
-
-        if let Some(pool) = db_pool {
-            state = state.with_db_pool(pool);
-        }
 
         let app = dlabs_http::create_app(state);
         let handle = tokio::spawn(async move {
@@ -274,6 +297,7 @@ impl RustServer {
         let server = Self {
             port,
             _handle: handle,
+            db_holder,
         };
 
         server.wait_until_ready().await?;
@@ -338,7 +362,7 @@ pub async fn run_cases(
         if let Some(server) = &mut laravel_server
             && (target == Target::Laravel || target == Target::Both)
         {
-            server.reset_database(case.fixture.as_deref()).await?;
+            server.reset_database(case.fixture.as_deref(), rust_server.as_ref()).await?;
 
             if let Err(err_msg) =
                 execute_case_against_server(&client, server.port(), server.pool(), case).await
@@ -357,7 +381,7 @@ pub async fn run_cases(
             && (target == Target::Rust || target == Target::Both)
         {
             if let Some(server) = &mut laravel_server {
-                server.reset_database(case.fixture.as_deref()).await?;
+                server.reset_database(case.fixture.as_deref(), rust_server.as_ref()).await?;
             }
 
             let pool = laravel_server.as_ref().map(|s| s.pool());

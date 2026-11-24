@@ -4,6 +4,7 @@ pub mod health;
 pub mod locale;
 pub mod message;
 pub mod origin;
+pub mod preferences;
 pub mod registry;
 pub mod request_id;
 pub mod router;

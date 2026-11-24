@@ -1,0 +1,24 @@
+name: complete onboarding
+request:
+  method: POST
+  path: /api/onboarding/complete
+  headers:
+    Content-Type: application/json
+  body:
+    displayName: "Zen Admin"
+    workspaceName: "Zen Workspace"
+    pin: "1234"
+expect:
+  status: 200
+  json:
+    onboarded: true
+  db:
+    - sql: "SELECT value FROM settings WHERE key = 'user_display_name'"
+      rows:
+        - value: "Zen Admin"
+    - sql: "SELECT value FROM settings WHERE key = 'workspace_name'"
+      rows:
+        - value: "Zen Workspace"
+    - sql: "SELECT value FROM settings WHERE key = 'onboarding_completed'"
+      rows:
+        - value: true

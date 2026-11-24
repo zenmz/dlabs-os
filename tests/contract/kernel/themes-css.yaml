@@ -1,0 +1,10 @@
+name: get theme css
+request:
+  method: GET
+  path: /api/themes/terminal/css
+expect:
+  status: 200
+  headers:
+    content-type: text/css
+  body_contains:
+    - "body[data-skin='terminal']"

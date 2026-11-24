@@ -1187,6 +1187,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "dlabs-config",
+ "dlabs-crypt",
  "dlabs-db",
  "dlabs-i18n",
  "dlabs-legacy",

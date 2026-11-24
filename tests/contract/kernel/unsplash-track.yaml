@@ -1,0 +1,12 @@
+name: unsplash track download without api key
+request:
+  method: POST
+  path: /api/unsplash/track-download
+  headers:
+    Content-Type: application/json
+  body:
+    download_location: "https://api.unsplash.com/photos/123/download"
+expect:
+  status: 503
+  json:
+    message: "UNSPLASH_ACCESS_KEY is not set in .env"

@@ -1,0 +1,8 @@
+name: show desktop background preference
+request:
+  method: GET
+  path: /api/desktop-preferences/background
+expect:
+  status: 200
+  json:
+    background: null

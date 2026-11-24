@@ -3,6 +3,7 @@
 use crate::health::check_health;
 use crate::locale::{ResolvedLocale, locale_negotiation_middleware};
 use crate::origin::verify_browser_origin;
+use crate::preferences;
 use crate::request_id::request_id_middleware;
 use crate::shell::{render_shell_html, resolve_boot_payload};
 use crate::static_files::serve_static_file;
@@ -10,13 +11,14 @@ use axum::Router;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use dlabs_db::DbPool;
 use dlabs_i18n::I18n;
 use dlabs_legacy::{LegacyForwarder, ModuleState, OwnershipMap};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tokio::sync::RwLock;
 
 /// Shared application state for DLabsOS HTTP server.
 #[derive(Clone)]
@@ -25,7 +27,7 @@ pub struct AppState {
     pub ownership: Arc<OwnershipMap>,
     pub legacy_port: u16,
     pub force_legacy: Vec<String>,
-    pub db_pool: Option<DbPool>,
+    pub db_holder: Arc<RwLock<Option<DbPool>>>,
     pub i18n: Arc<I18n>,
     pub workspace_root: PathBuf,
 }
@@ -53,16 +55,30 @@ impl AppState {
             ownership,
             legacy_port,
             force_legacy,
-            db_pool: None,
+            db_holder: Arc::new(RwLock::new(None)),
             i18n: Arc::new(I18n::default()),
             workspace_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
         }
     }
 
-    /// Sets the database pool for native queries.
+    /// Returns the currently active database pool, if any.
+    pub async fn pool(&self) -> Option<DbPool> {
+        self.db_holder.read().await.clone()
+    }
+
+    /// Sets the database pool synchronously.
     #[must_use]
-    pub fn with_db_pool(mut self, pool: DbPool) -> Self {
-        self.db_pool = Some(pool);
+    pub fn with_db_pool(self, pool: DbPool) -> Self {
+        Self {
+            db_holder: Arc::new(RwLock::new(Some(pool))),
+            ..self
+        }
+    }
+
+    /// Sets a shared dynamic database holder.
+    #[must_use]
+    pub fn with_db_holder(mut self, holder: Arc<RwLock<Option<DbPool>>>) -> Self {
+        self.db_holder = holder;
         self
     }
 
@@ -83,7 +99,75 @@ pub fn create_app(state: AppState) -> Router {
         .route("/storage/{*path}", get(storage_handler))
         .route("/favicon.ico", get(favicon_handler))
         .route("/robots.txt", get(robots_handler))
+        // Dock Order
+        .route(
+            "/api/dock-order",
+            get(preferences::show_dock_order).put(preferences::update_dock_order),
+        )
+        // Desktop Icons
+        .route(
+            "/api/desktop-icons",
+            get(preferences::show_desktop_icons).put(preferences::update_desktop_icons),
+        )
+        // Sidebar Widths
+        .route(
+            "/api/sidebar-widths",
+            get(preferences::show_sidebar_widths).put(preferences::update_sidebar_widths),
+        )
+        // Widget Layout
+        .route(
+            "/api/widget-layout",
+            get(preferences::show_widget_layout).put(preferences::update_widget_layout),
+        )
+        // Window Layout
+        .route(
+            "/api/window-layout",
+            get(preferences::show_window_layout).put(preferences::update_window_layout),
+        )
+        // Desktop Preferences: background, theme, skin, locale
+        .route(
+            "/api/desktop-preferences/background",
+            get(preferences::show_background).put(preferences::update_background),
+        )
+        .route(
+            "/api/desktop-preferences/theme",
+            get(preferences::show_theme).put(preferences::update_theme),
+        )
+        .route(
+            "/api/desktop-preferences/skin",
+            get(preferences::show_skin).put(preferences::update_skin),
+        )
+        .route(
+            "/api/desktop-preferences/locale",
+            get(preferences::show_locale).put(preferences::update_locale),
+        )
+        // Themes
+        .route("/api/themes", get(preferences::list_themes))
+        .route("/api/themes/{slug}/css", get(preferences::get_theme_css))
+        // Onboarding
+        .route(
+            "/api/onboarding/complete",
+            post(preferences::complete_onboarding),
+        )
+        // Unsplash proxy
+        .route("/api/unsplash/search", get(preferences::search_unsplash))
+        .route(
+            "/api/unsplash/track-download",
+            post(preferences::track_unsplash_download),
+        )
+        // Greeting widget
+        .route("/api/greeting/quip", get(preferences::get_greeting_quip))
+        .route(
+            "/api/greeting/quip/refresh",
+            post(preferences::refresh_greeting_quip),
+        )
+        // Metrics widget
+        .route("/api/metrics/info", get(preferences::get_metrics_info))
         .fallback(fallback_handler)
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            ownership_guard,
+        ))
         .layer(axum::middleware::from_fn(verify_browser_origin))
         .layer(axum::middleware::from_fn(locale_negotiation_middleware))
         .layer(axum::middleware::from_fn(request_id_middleware))
@@ -95,8 +179,19 @@ async fn health_handler(State(state): State<AppState>) -> impl axum::response::I
     check_health(state.legacy_port).await
 }
 
-async fn shell_handler(State(state): State<AppState>, req: Request) -> Response {
-    let resolution = state.ownership.resolve("GET", "/", &state.force_legacy);
+async fn ownership_guard(
+    State(state): State<AppState>,
+    req: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let path = req.uri().path();
+    if path == "/_core/up" {
+        return next.run(req).await;
+    }
+
+    let method = req.method().as_str();
+    let resolution = state.ownership.resolve(method, path, &state.force_legacy);
+
     if resolution.state != ModuleState::Rust {
         let client_ip = req
             .extensions()
@@ -105,13 +200,18 @@ async fn shell_handler(State(state): State<AppState>, req: Request) -> Response 
         return state.forwarder.forward(req, client_ip).await;
     }
 
+    next.run(req).await
+}
+
+async fn shell_handler(State(state): State<AppState>, req: Request) -> Response {
     let locale = req
         .extensions()
         .get::<ResolvedLocale>()
         .map(|l| l.0.as_str())
         .unwrap_or("en");
 
-    let boot = resolve_boot_payload(state.db_pool.as_ref(), locale).await;
+    let pool = state.pool().await;
+    let boot = resolve_boot_payload(pool.as_ref(), locale).await;
 
     let host = req
         .headers()
@@ -136,18 +236,7 @@ async fn shell_handler(State(state): State<AppState>, req: Request) -> Response 
 async fn build_handler(
     State(state): State<AppState>,
     axum::extract::Path(path): axum::extract::Path<String>,
-    req: Request,
 ) -> Response {
-    let request_path = format!("/build/{path}");
-    let resolution = state.ownership.resolve("GET", &request_path, &state.force_legacy);
-    if resolution.state != ModuleState::Rust {
-        let client_ip = req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ci| ci.0.ip());
-        return state.forwarder.forward(req, client_ip).await;
-    }
-
     let build_dir = state.workspace_root.join("public/build");
     let is_immutable = path.starts_with("assets/");
     serve_static_file(&build_dir, &path, is_immutable).await
@@ -156,70 +245,26 @@ async fn build_handler(
 async fn storage_handler(
     State(state): State<AppState>,
     axum::extract::Path(path): axum::extract::Path<String>,
-    req: Request,
 ) -> Response {
-    let request_path = format!("/storage/{path}");
-    let resolution = state.ownership.resolve("GET", &request_path, &state.force_legacy);
-    if resolution.state != ModuleState::Rust {
-        let client_ip = req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ci| ci.0.ip());
-        return state.forwarder.forward(req, client_ip).await;
-    }
-
     let storage_dir = state.workspace_root.join("storage/app/public");
     serve_static_file(&storage_dir, &path, false).await
 }
 
-async fn favicon_handler(State(state): State<AppState>, req: Request) -> Response {
-    let resolution = state.ownership.resolve("GET", "/favicon.ico", &state.force_legacy);
-    if resolution.state != ModuleState::Rust {
-        let client_ip = req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ci| ci.0.ip());
-        return state.forwarder.forward(req, client_ip).await;
-    }
-
+async fn favicon_handler(State(state): State<AppState>) -> Response {
     let public_dir = state.workspace_root.join("public");
     serve_static_file(&public_dir, "favicon.ico", false).await
 }
 
-async fn robots_handler(State(state): State<AppState>, req: Request) -> Response {
-    let resolution = state.ownership.resolve("GET", "/robots.txt", &state.force_legacy);
-    if resolution.state != ModuleState::Rust {
-        let client_ip = req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ci| ci.0.ip());
-        return state.forwarder.forward(req, client_ip).await;
-    }
-
+async fn robots_handler(State(state): State<AppState>) -> Response {
     let public_dir = state.workspace_root.join("public");
     serve_static_file(&public_dir, "robots.txt", false).await
 }
 
 async fn fallback_handler(State(state): State<AppState>, req: Request) -> Response {
-    let method = req.method().as_str().to_string();
-    let path = req.uri().path().to_string();
-
-    let resolution = state.ownership.resolve(&method, &path, &state.force_legacy);
     let client_ip = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip());
 
-    match resolution.state {
-        ModuleState::Legacy | ModuleState::Shadow => state.forwarder.forward(req, client_ip).await,
-        ModuleState::Rust => {
-            tracing::debug!(
-                module = ?resolution.module_name,
-                "Route {} {} owned by Rust; forwarding to legacy fallback",
-                method,
-                path
-            );
-            state.forwarder.forward(req, client_ip).await
-        }
-    }
+    state.forwarder.forward(req, client_ip).await
 }

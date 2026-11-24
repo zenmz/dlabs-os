@@ -1,0 +1,8 @@
+name: greeting refresh quip
+request:
+  method: POST
+  path: /api/greeting/quip/refresh
+expect:
+  status: 200
+  json:
+    quip: null

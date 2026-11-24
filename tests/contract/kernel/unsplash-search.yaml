@@ -1,0 +1,8 @@
+name: unsplash search without api key
+request:
+  method: GET
+  path: /api/unsplash/search?q=nature
+expect:
+  status: 503
+  json:
+    message: "UNSPLASH_ACCESS_KEY is not set in .env"

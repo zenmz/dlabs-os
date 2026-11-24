@@ -1,0 +1,825 @@
+//! Handlers for kernel preferences API routes.
+
+use crate::message::{ApiMessage, ValidationErrorResponse};
+use crate::router::AppState;
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use dlabs_db::DbPool;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sqlx::Row;
+use std::collections::HashMap;
+
+/// Helper to get a raw string setting from SQLite.
+pub async fn get_setting_raw(pool: &DbPool, key: &str) -> Option<String> {
+    let row = sqlx::query("SELECT value FROM settings WHERE key = ?")
+        .bind(key)
+        .fetch_optional(pool.inner())
+        .await
+        .ok()??;
+    row.try_get("value").ok()
+}
+
+/// Helper to get a JSON-deserialized setting from SQLite.
+pub async fn get_setting_json<T: for<'de> Deserialize<'de>>(pool: &DbPool, key: &str) -> Option<T> {
+    let raw = get_setting_raw(pool, key).await?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Helper to upsert a JSON setting into SQLite.
+pub async fn set_setting_json<T: Serialize>(pool: &DbPool, key: &str, value: &T) -> Result<(), sqlx::Error> {
+    let val_str = serde_json::to_string(value).unwrap_or_else(|_| "null".to_string());
+    sqlx::query(
+        "INSERT INTO settings (key, value, created_at, updated_at)
+         VALUES (?, ?, datetime('now'), datetime('now'))
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+    )
+    .bind(key)
+    .bind(&val_str)
+    .execute(pool.inner())
+    .await?;
+    Ok(())
+}
+
+// ==========================================
+// Dock Order
+// ==========================================
+
+pub async fn show_dock_order(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"order": [], "hidden": []}))).into_response();
+    };
+
+    let order: Vec<String> = get_setting_json(pool, "dock_order").await.unwrap_or_default();
+    let hidden: Vec<String> = get_setting_json(pool, "dock_hidden").await.unwrap_or_default();
+
+    (StatusCode::OK, Json(json!({ "order": order, "hidden": hidden }))).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateDockOrderPayload {
+    pub order: Option<Value>,
+    pub hidden: Option<Value>,
+}
+
+pub async fn update_dock_order(
+    State(state): State<AppState>,
+    Json(payload): Json<UpdateDockOrderPayload>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let mut errors: HashMap<String, Vec<String>> = HashMap::new();
+
+    // Validate order if present
+    let mut order_clean: Option<Vec<String>> = None;
+    if let Some(order_val) = payload.order {
+        if let Some(arr) = order_val.as_array() {
+            let mut list = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut has_dup = false;
+
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if !seen.insert(s.to_string()) {
+                        has_dup = true;
+                    }
+                    list.push(s.to_string());
+                } else {
+                    errors.insert("order".to_string(), vec!["The order must be strings.".to_string()]);
+                    break;
+                }
+            }
+            if has_dup {
+                errors.insert(
+                    "order".to_string(),
+                    vec!["The order field has a duplicate value.".to_string()],
+                );
+            }
+            order_clean = Some(list);
+        } else {
+            errors.insert("order".to_string(), vec!["The order field must be an array.".to_string()]);
+        }
+    }
+
+    // Validate hidden if present
+    let mut hidden_clean: Option<Vec<String>> = None;
+    if let Some(hidden_val) = payload.hidden {
+        if let Some(arr) = hidden_val.as_array() {
+            let mut list = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    if s == "dsystem" {
+                        errors.insert(
+                            "hidden".to_string(),
+                            vec!["The selected hidden is invalid.".to_string()],
+                        );
+                        break;
+                    }
+                    if !seen.insert(s.to_string()) {
+                        errors.insert(
+                            "hidden".to_string(),
+                            vec!["The hidden field has a duplicate value.".to_string()],
+                        );
+                        break;
+                    }
+                    list.push(s.to_string());
+                } else {
+                    errors.insert("hidden".to_string(), vec!["The hidden must be strings.".to_string()]);
+                    break;
+                }
+            }
+            hidden_clean = Some(list);
+        } else {
+            errors.insert("hidden".to_string(), vec!["The hidden field must be an array.".to_string()]);
+        }
+    }
+
+    if !errors.is_empty() {
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    if let Some(order) = order_clean {
+        let _ = set_setting_json(pool, "dock_order", &order).await;
+    }
+    if let Some(hidden) = hidden_clean {
+        let _ = set_setting_json(pool, "dock_hidden", &hidden).await;
+    }
+
+    show_dock_order(State(state)).await
+}
+
+// ==========================================
+// Desktop Icons
+// ==========================================
+
+pub async fn show_desktop_icons(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"items": []}))).into_response();
+    };
+
+    let items: Vec<Value> = get_setting_json(pool, "desktop_icons").await.unwrap_or_default();
+    (StatusCode::OK, Json(json!({ "items": items }))).into_response()
+}
+
+pub async fn update_desktop_icons(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let Some(items) = payload.get("items").and_then(|i| i.as_array()) else {
+        let mut errors = HashMap::new();
+        errors.insert("items".to_string(), vec!["The items field is required.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    };
+
+    let _ = set_setting_json(pool, "desktop_icons", items).await;
+    (StatusCode::OK, Json(json!({ "items": items }))).into_response()
+}
+
+// ==========================================
+// Sidebar Widths
+// ==========================================
+
+pub async fn show_sidebar_widths(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"widths": []}))).into_response();
+    };
+
+    let widths: Value = get_setting_json(pool, "sidebar_widths")
+        .await
+        .unwrap_or_else(|| json!([]));
+    (StatusCode::OK, Json(json!({ "widths": widths }))).into_response()
+}
+
+pub async fn update_sidebar_widths(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let Some(widths) = payload.get("widths") else {
+        let mut errors = HashMap::new();
+        errors.insert("widths".to_string(), vec!["The widths field is required.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    };
+
+    let _ = set_setting_json(pool, "sidebar_widths", widths).await;
+    (StatusCode::OK, Json(json!({ "widths": widths }))).into_response()
+}
+
+// ==========================================
+// Widget Layout
+// ==========================================
+
+pub async fn show_widget_layout(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"layout": []}))).into_response();
+    };
+
+    let layout: Value = get_setting_json(pool, "widget_layout")
+        .await
+        .unwrap_or_else(|| json!([]));
+    (StatusCode::OK, Json(json!({ "layout": layout }))).into_response()
+}
+
+pub async fn update_widget_layout(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let Some(layout) = payload.get("layout") else {
+        let mut errors = HashMap::new();
+        errors.insert("layout".to_string(), vec!["The layout field is required.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    };
+
+    let _ = set_setting_json(pool, "widget_layout", layout).await;
+    (StatusCode::OK, Json(json!({ "layout": layout }))).into_response()
+}
+
+// ==========================================
+// Window Layout
+// ==========================================
+
+pub async fn show_window_layout(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"windows": []}))).into_response();
+    };
+
+    let layout: Value = get_setting_json(pool, "window_layout")
+        .await
+        .unwrap_or_else(|| json!({"windows": []}));
+    (StatusCode::OK, Json(layout)).into_response()
+}
+
+pub async fn update_window_layout(
+    State(state): State<AppState>,
+    Json(mut payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    if !payload.get("windows").is_some_and(Value::is_array) {
+        let mut errors = HashMap::new();
+        errors.insert("windows".to_string(), vec!["The windows field is required.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    let origin_id = payload
+        .as_object_mut()
+        .and_then(|obj| obj.remove("originId"));
+
+    let _ = set_setting_json(pool, "window_layout", &payload).await;
+
+    // Bridge: broadcast to Reverb if configured
+    let mut broadcast_data = payload.clone();
+    if let (Some(obj), Some(oid)) = (broadcast_data.as_object_mut(), origin_id) {
+        obj.insert("originId".to_string(), oid);
+    }
+    broadcast_window_layout(&broadcast_data).await;
+
+    (StatusCode::OK, Json(payload)).into_response()
+}
+
+async fn broadcast_window_layout(data: &Value) {
+    let Some(app_id) = std::env::var("REVERB_APP_ID").ok() else {
+        return;
+    };
+    let host = std::env::var("REVERB_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let port = std::env::var("REVERB_PORT").unwrap_or_else(|_| "8081".to_string());
+    let scheme = std::env::var("REVERB_SCHEME").unwrap_or_else(|_| "http".to_string());
+
+    let client = reqwest::Client::new();
+    let body = json!({
+        "name": "window-layout.updated",
+        "channels": ["window-layout"],
+        "data": serde_json::to_string(data).unwrap_or_default(),
+    });
+
+    let _ = client
+        .post(format!("{scheme}://{host}:{port}/apps/{app_id}/events"))
+        .json(&body)
+        .send()
+        .await;
+}
+
+// ==========================================
+// Desktop Preferences: Background, Theme, Skin, Locale
+// ==========================================
+
+pub async fn show_background(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"background": null}))).into_response();
+    };
+
+    let bg: Value = get_setting_json(pool, "desktop_background")
+        .await
+        .unwrap_or(Value::Null);
+    (StatusCode::OK, Json(json!({ "background": bg }))).into_response()
+}
+
+pub async fn update_background(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let reset = payload.get("reset").and_then(Value::as_bool).unwrap_or(false);
+    let bg_value = if reset {
+        Value::Null
+    } else {
+        let Some(full) = payload.get("full").and_then(Value::as_str) else {
+            let mut errors = HashMap::new();
+            errors.insert("full".to_string(), vec!["The full field is required when reset is not present.".to_string()]);
+            return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+        };
+
+        json!({
+            "full": full,
+            "photographer": payload.get("photographer").and_then(Value::as_str),
+            "photographer_url": payload.get("photographer_url").and_then(Value::as_str),
+            "download_location": payload.get("download_location").and_then(Value::as_str),
+        })
+    };
+
+    let _ = set_setting_json(pool, "desktop_background", &bg_value).await;
+    (StatusCode::OK, Json(json!({ "background": bg_value }))).into_response()
+}
+
+pub async fn show_theme(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"theme": "auto"}))).into_response();
+    };
+
+    let theme: String = get_setting_raw(pool, "desktop_theme")
+        .await
+        .map(|s| s.trim_matches('"').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "auto".to_string());
+    (StatusCode::OK, Json(json!({ "theme": theme }))).into_response()
+}
+
+pub async fn update_theme(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let theme = payload.get("theme").and_then(Value::as_str).unwrap_or_default();
+    if !matches!(theme, "light" | "dark" | "auto") {
+        let mut errors = HashMap::new();
+        errors.insert("theme".to_string(), vec!["The selected theme is invalid.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    let _ = set_setting_json(pool, "desktop_theme", &theme).await;
+    (StatusCode::OK, Json(json!({ "theme": theme }))).into_response()
+}
+
+pub async fn show_skin(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"skin": "default"}))).into_response();
+    };
+
+    let skin: String = get_setting_raw(pool, "desktop_skin")
+        .await
+        .map(|s| s.trim_matches('"').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "default".to_string());
+    (StatusCode::OK, Json(json!({ "skin": skin }))).into_response()
+}
+
+pub async fn update_skin(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let skin = payload.get("skin").and_then(Value::as_str).unwrap_or_default();
+    let is_valid_slug = !skin.is_empty()
+        && skin.len() <= 64
+        && skin.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+
+    if !is_valid_slug {
+        let mut errors = HashMap::new();
+        errors.insert("skin".to_string(), vec!["The skin format is invalid.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    if skin != "default" {
+        let theme_dir = state.workspace_root.join("resources/themes").join(skin);
+        if !theme_dir.is_dir() {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "message": format!("Theme '{skin}' is not installed.") })),
+            )
+                .into_response();
+        }
+    }
+
+    let _ = set_setting_json(pool, "desktop_skin", &skin).await;
+    (StatusCode::OK, Json(json!({ "skin": skin }))).into_response()
+}
+
+pub async fn show_locale(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"locale": "en"}))).into_response();
+    };
+
+    let locale: String = get_setting_raw(pool, "locale")
+        .await
+        .map(|s| s.trim_matches('"').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "en".to_string());
+    (StatusCode::OK, Json(json!({ "locale": locale }))).into_response()
+}
+
+pub async fn update_locale(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let locale = payload.get("locale").and_then(Value::as_str).unwrap_or_default();
+    if !matches!(locale, "en" | "id") {
+        let translated = state
+            .i18n
+            .translate_params("desktop.locale_unsupported", [("locale", locale)], "en")
+            .unwrap_or_else(|_| format!("Locale \"{locale}\" is not supported yet."));
+
+        let msg = ApiMessage {
+            message: translated,
+            key: "desktop.locale_unsupported".to_string(),
+            params: json!({ "locale": locale }),
+        };
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(msg)).into_response();
+    }
+
+    let _ = set_setting_json(pool, "locale", &locale).await;
+    (StatusCode::OK, Json(json!({ "locale": locale }))).into_response()
+}
+
+// ==========================================
+// Themes (Skins)
+// ==========================================
+
+pub async fn list_themes(State(state): State<AppState>) -> Response {
+    let themes_dir = state.workspace_root.join("resources/themes");
+    let mut themes = Vec::new();
+
+    if let Ok(entries) = std::fs::read_dir(themes_dir) {
+        for entry in entries.flatten() {
+            let manifest_path = entry.path().join("manifest.json");
+            if manifest_path.is_file()
+                && let Ok(content) = std::fs::read_to_string(&manifest_path)
+                && let Ok(data) = serde_json::from_str::<Value>(&content)
+            {
+                let slug = data
+                    .get("slug")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| {
+                        entry.file_name().to_string_lossy().to_string()
+                    });
+
+                themes.push(json!({
+                    "slug": slug,
+                    "name": data.get("name").and_then(Value::as_str).unwrap_or(&slug),
+                    "description": data.get("description").and_then(Value::as_str).unwrap_or(""),
+                    "swatch": data.get("swatch").and_then(Value::as_array).cloned().unwrap_or_default(),
+                }));
+            }
+        }
+    }
+
+    (StatusCode::OK, Json(json!({ "themes": themes }))).into_response()
+}
+
+pub async fn get_theme_css(
+    State(state): State<AppState>,
+    AxumPath(slug): AxumPath<String>,
+) -> Response {
+    if !slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let css_path = state.workspace_root.join("resources/themes").join(&slug).join("theme.css");
+    if !css_path.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let Ok(content) = tokio::fs::read(&css_path).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        content,
+    )
+        .into_response()
+}
+
+// ==========================================
+// Onboarding
+// ==========================================
+
+pub async fn complete_onboarding(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    if let Some(display_name) = payload.get("displayName").and_then(Value::as_str)
+        && !display_name.is_empty()
+    {
+        let _ = set_setting_json(pool, "user_display_name", &display_name).await;
+    }
+
+    if let Some(workspace_name) = payload.get("workspaceName").and_then(Value::as_str)
+        && !workspace_name.is_empty()
+    {
+        let _ = set_setting_json(pool, "workspace_name", &workspace_name).await;
+    }
+
+    if let Some(pin) = payload.get("pin").and_then(Value::as_str)
+        && !pin.is_empty()
+        && let Ok(hashed) = dlabs_crypt::hash_pin(pin, None)
+    {
+        let pin_obj = json!({
+            "hash": hashed,
+            "length": pin.len(),
+        });
+        let _ = set_setting_json(pool, "lock_pin", &pin_obj).await;
+    }
+
+    let _ = set_setting_json(pool, "onboarding_completed", &true).await;
+    (StatusCode::OK, Json(json!({ "onboarded": true }))).into_response()
+}
+
+// ==========================================
+// Unsplash Proxy
+// ==========================================
+
+pub async fn search_unsplash(Query(params): Query<HashMap<String, String>>) -> Response {
+    let key = std::env::var("UNSPLASH_ACCESS_KEY").unwrap_or_default();
+    if key.trim().is_empty() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "message": "UNSPLASH_ACCESS_KEY is not set in .env" })),
+        )
+            .into_response();
+    }
+
+    let q = params.get("q").map(String::as_str).unwrap_or("").trim();
+    if q.is_empty() {
+        let mut errors = HashMap::new();
+        errors.insert("q".to_string(), vec!["The q field is required.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+    if q.len() > 100 {
+        let mut errors = HashMap::new();
+        errors.insert("q".to_string(), vec!["The q field must not be greater than 100 characters.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    let page: u32 = if let Some(p_str) = params.get("page") {
+        match p_str.parse::<u32>() {
+            Ok(p) if (1..=50).contains(&p) => p,
+            _ => {
+                let mut errors = HashMap::new();
+                errors.insert("page".to_string(), vec!["The page field must be between 1 and 50.".to_string()]);
+                return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+            }
+        }
+    } else {
+        1
+    };
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .get("https://api.unsplash.com/search/photos")
+        .header("Authorization", format!("Client-ID {key}"))
+        .header("Accept-Version", "v1")
+        .query(&[
+            ("query", q),
+            ("page", &page.to_string()),
+            ("per_page", "18"),
+            ("orientation", "landscape"),
+        ])
+        .send()
+        .await;
+
+    let Ok(response) = resp else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "message": "Failed to fetch results from Unsplash" })),
+        )
+            .into_response();
+    };
+
+    if !response.status().is_success() {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "message": "Failed to fetch results from Unsplash" })),
+        )
+            .into_response();
+    }
+
+    let Ok(json_body) = response.json::<Value>().await else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "message": "Failed to fetch results from Unsplash" })),
+        )
+            .into_response();
+    };
+
+    let results = json_body
+        .get("results")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|photo| {
+                    let id = photo.get("id").and_then(Value::as_str).unwrap_or("");
+                    let desc = photo
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .or_else(|| photo.get("alt_description").and_then(Value::as_str));
+                    let thumb = photo
+                        .get("urls")
+                        .and_then(|u| u.get("small"))
+                        .and_then(Value::as_str);
+                    let full = photo
+                        .get("urls")
+                        .and_then(|u| u.get("full").or_else(|| u.get("regular")))
+                        .and_then(Value::as_str);
+                    let color = photo
+                        .get("color")
+                        .and_then(Value::as_str)
+                        .unwrap_or("#e2e8f0");
+                    let photographer = photo
+                        .get("user")
+                        .and_then(|u| u.get("name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("Unknown");
+                    let photographer_url = photo
+                        .get("user")
+                        .and_then(|u| u.get("links"))
+                        .and_then(|l| l.get("html"))
+                        .and_then(Value::as_str)
+                        .map(|u| format!("{u}?utm_source=server-test-desktop&utm_medium=referral"));
+                    let download_location = photo
+                        .get("links")
+                        .and_then(|l| l.get("download_location"))
+                        .and_then(Value::as_str);
+
+                    json!({
+                        "id": id,
+                        "description": desc,
+                        "thumb": thumb,
+                        "full": full,
+                        "color": color,
+                        "photographer": photographer,
+                        "photographer_url": photographer_url,
+                        "download_location": download_location,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    (StatusCode::OK, Json(json!({ "results": results }))).into_response()
+}
+
+pub async fn track_unsplash_download(Json(payload): Json<Value>) -> Response {
+    let key = std::env::var("UNSPLASH_ACCESS_KEY").unwrap_or_default();
+    if key.trim().is_empty() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "message": "UNSPLASH_ACCESS_KEY is not set in .env" })),
+        )
+            .into_response();
+    }
+
+    let Some(download_loc) = payload.get("download_location").and_then(Value::as_str) else {
+        let mut errors = HashMap::new();
+        errors.insert("download_location".to_string(), vec!["The download location field is required.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    };
+
+    if !download_loc.starts_with("https://api.unsplash.com/photos/") {
+        let mut errors = HashMap::new();
+        errors.insert("download_location".to_string(), vec!["The download location field must start with one of the following: https://api.unsplash.com/photos/.".to_string()]);
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    let client = reqwest::Client::new();
+    let _ = client
+        .get(download_loc)
+        .header("Authorization", format!("Client-ID {key}"))
+        .header("Accept-Version", "v1")
+        .send()
+        .await;
+
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+fn today_utc_ymd() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86400) as i64;
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u32;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+// ==========================================
+// Greeting Quip
+// ==========================================
+
+pub async fn get_greeting_quip(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return (StatusCode::OK, Json(json!({"quip": null}))).into_response();
+    };
+
+    let cached: Option<Value> = get_setting_json(pool, "greeting_daily_quip").await;
+    let today = today_utc_ymd();
+
+    if let Some(val) = cached
+        && val.get("date").and_then(Value::as_str) == Some(&today)
+        && let Some(text) = val.get("text").and_then(Value::as_str)
+    {
+        return (StatusCode::OK, Json(json!({ "quip": text }))).into_response();
+    }
+
+    (StatusCode::OK, Json(json!({ "quip": null }))).into_response()
+}
+
+pub async fn refresh_greeting_quip() -> Response {
+    (StatusCode::OK, Json(json!({ "quip": null }))).into_response()
+}
+
+// ==========================================
+// Metrics Info
+// ==========================================
+
+pub async fn get_metrics_info() -> Response {
+    let base = std::env::var("METRICS_DAEMON_BASE_PUBLIC")
+        .unwrap_or_else(|_| "http://127.0.0.1:18080".to_string());
+    (StatusCode::OK, Json(json!({ "daemon_base": base.trim_end_matches('/') }))).into_response()
+}

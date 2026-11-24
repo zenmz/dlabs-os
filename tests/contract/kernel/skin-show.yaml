@@ -1,0 +1,8 @@
+name: show desktop skin preference
+request:
+  method: GET
+  path: /api/desktop-preferences/skin
+expect:
+  status: 200
+  json:
+    skin: "default"
