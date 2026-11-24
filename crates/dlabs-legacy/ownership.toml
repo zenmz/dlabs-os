@@ -62,6 +62,13 @@ routes = [
 ]
 state = "rust"
 
+[module.plugin-dcontainer]
+routes = [
+    "* /api/plugins/dcontainer",
+    "* /api/plugins/dcontainer/**",
+]
+state = "rust"
+
 
 # Mailbox Kind Ownership Table
 # Declare mailbox kinds (app or app:msg_type) and their target migration state: "legacy" | "rust"
