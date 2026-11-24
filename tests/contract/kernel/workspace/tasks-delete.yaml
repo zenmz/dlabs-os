@@ -1,0 +1,9 @@
+name: workspace tasks delete
+fixture: workspace-seed.sql
+request:
+  method: DELETE
+  path: /api/tasks/100
+expect:
+  status: 200
+  json:
+    message: Tugas berhasil dihapus.

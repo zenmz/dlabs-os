@@ -1,0 +1,11 @@
+name: workspace system daemon action invalid
+request:
+  method: POST
+  path: /api/workspace/system/daemons/test-daemon/action
+  body:
+    action: invalid-action
+expect:
+  status: 400
+  json:
+    ok: false
+    error: "Unsupported action: invalid-action. Options: start, stop, restart, run"

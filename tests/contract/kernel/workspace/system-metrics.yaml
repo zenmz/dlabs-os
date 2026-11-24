@@ -1,0 +1,10 @@
+name: workspace system metrics
+request:
+  method: GET
+  path: /api/workspace/system/metrics
+expect:
+  status: 200
+  json:
+    os_family: "<string>"
+    memory: "<any>"
+    disk: "<any>"

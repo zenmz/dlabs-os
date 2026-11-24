@@ -39,7 +39,7 @@ routes = [
     "* /api/workspace/**",
     "* /api/tasks/**",
 ]
-state = "legacy"
+state = "rust"
 
 [module.kernel-packages]
 routes = [

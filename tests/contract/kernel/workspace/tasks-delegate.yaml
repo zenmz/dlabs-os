@@ -1,0 +1,13 @@
+name: workspace tasks delegate validation
+fixture: workspace-seed.sql
+request:
+  method: POST
+  path: /api/tasks/100/delegate
+  body: {}
+expect:
+  status: 422
+  json:
+    message: The peer field is required.
+    errors:
+      peer:
+        - The peer field is required.

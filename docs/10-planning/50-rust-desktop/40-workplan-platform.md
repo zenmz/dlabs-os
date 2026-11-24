@@ -168,7 +168,7 @@ flowchart LR
 - **Acceptance / Verify:** as P1.7; existing PIN still unlocks after switching.
 
 ### P1.9 Workspace and tasks API
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.7
 - **Do:** port `api/workspace/*` (activities, artifacts, system, workflows) and `api/tasks/*`, including their services under `app/Services/Workspace` and `app/Services/Workflow`.
 - **Acceptance / Verify:** as P1.7.

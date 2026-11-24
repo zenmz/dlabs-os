@@ -1,0 +1,8 @@
+name: workspace system daemon not found
+request:
+  method: GET
+  path: /api/workspace/system/daemons/non-existent-daemon
+expect:
+  status: 404
+  json:
+    error: Daemon unit 'non-existent-daemon' not found

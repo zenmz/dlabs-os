@@ -1,0 +1,12 @@
+name: workspace workflows artifacts store not found
+request:
+  method: POST
+  path: /api/workspace/workflows/00000000-0000-0000-0000-000000000000/artifacts
+  body:
+    name: schema.sql
+    content: "CREATE TABLE test (id INT);"
+expect:
+  status: 404
+  json:
+    ok: false
+    error: Workflow not found.

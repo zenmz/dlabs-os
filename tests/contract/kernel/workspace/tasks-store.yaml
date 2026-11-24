@@ -1,0 +1,16 @@
+name: workspace tasks store
+request:
+  method: POST
+  path: /api/tasks
+  body:
+    title: New Contract Task
+    description: Contract task description
+    priority: medium
+expect:
+  status: 201
+  json:
+    id: "<int>"
+    uuid: "<uuid>"
+    title: New Contract Task
+    priority: medium
+    status: todo

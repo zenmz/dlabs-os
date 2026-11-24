@@ -1,0 +1,10 @@
+name: workspace tasks toggle
+fixture: workspace-seed.sql
+request:
+  method: POST
+  path: /api/tasks/100/toggle
+expect:
+  status: 200
+  json:
+    id: 100
+    status: done
