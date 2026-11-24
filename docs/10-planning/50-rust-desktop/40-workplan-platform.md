@@ -333,7 +333,7 @@ flowchart LR
 - **Do:** port `app/Commerce` (order records, buyer reply address) and its routes.
 
 ### P4.4 Agent Mesh
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P2.2, P4.1
 - **Read:** `docs/00-reference/50-workspace/70-p2p/70-agent-mesh.md`, `docs/10-planning/40-agent-mesh.md`
 - **Do:** port `app/AgentMesh` in four sub-tasks recorded here when started: (a) registry, cards, capabilities, roster; (b) policy gates, threads, task inbox, refusal reasons; (c) presence, schedule sources, sweeper; (d) HTTP routes and MCP routes. Package-facing parts are exposed through the `core.agent-mesh` WIT interface.
