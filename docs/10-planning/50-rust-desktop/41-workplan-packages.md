@@ -40,7 +40,7 @@ Every package task below means these steps, in the package's repo on branch `rus
 8. **Release**: `cargo dlabs pack`, signed `.dlpkg`, tag in the package repo; update its README (backend now Rust, permissions) and `docs/`.
 9. **Delete PHP** after the soak period: provider, controllers, models, migrations, Pest tests, `composer`-related files in the package.
 
-Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11. Before P3.11, assume 1 person-month per 2,500 lines including tests and cutover.
+Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11 (`docs/20-research/20261124-wasm-pilot-review.md`): ~9.1 hours/kLOC empirical (~12-16 hours/kLOC planning factor with test mapping and review).
 
 ## P5 - Package ports
 
