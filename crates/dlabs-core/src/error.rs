@@ -29,6 +29,10 @@ pub enum CoreError {
     #[error("P2P error: {0}")]
     P2p(String),
 
+    /// Metrics service error.
+    #[error("Metrics error: {0}")]
+    Metrics(String),
+
     /// I/O error during sidecar orchestration.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
