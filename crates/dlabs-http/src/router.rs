@@ -33,6 +33,7 @@ pub struct AppState {
     pub i18n: Arc<I18n>,
     pub workspace_root: PathBuf,
     pub event_bus: Option<Arc<dlabs_events::EventBus>>,
+    pub plugin_manager: Option<Arc<dlabs_plugin_host::PluginHostManager>>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -62,7 +63,18 @@ impl AppState {
             i18n: Arc::new(I18n::default()),
             workspace_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             event_bus: None,
+            plugin_manager: None,
         }
+    }
+
+    /// Sets the optional plugin host manager for WebAssembly package execution.
+    #[must_use]
+    pub fn with_plugin_manager(
+        mut self,
+        manager: Arc<dlabs_plugin_host::PluginHostManager>,
+    ) -> Self {
+        self.plugin_manager = Some(manager);
+        self
     }
 
     /// Sets the optional event bus for broadcasting domain events.
@@ -314,6 +326,15 @@ pub fn create_app(state: AppState) -> Router {
             "/api/plugins/dsystem/uninstall",
             post(crate::packages::uninstall_package),
         )
+        // Dynamic plugin package dispatch
+        .route(
+            "/api/plugins/{slug}",
+            axum::routing::any(plugin_dispatch_handler),
+        )
+        .route(
+            "/api/plugins/{slug}/{*path}",
+            axum::routing::any(plugin_dispatch_path_handler),
+        )
         .fallback(fallback_handler)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -419,3 +440,38 @@ async fn fallback_handler(State(state): State<AppState>, req: Request) -> Respon
 
     state.forwarder.forward(req, client_ip).await
 }
+
+async fn plugin_dispatch_handler(
+    State(state): State<AppState>,
+    axum::extract::Path(slug): axum::extract::Path<String>,
+    req: Request,
+) -> Response {
+    if let Some(manager) = &state.plugin_manager
+        && manager.get_package(&slug).await.is_some()
+    {
+        return manager.dispatch_http(&slug, req).await;
+    }
+    let client_ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip());
+    state.forwarder.forward(req, client_ip).await
+}
+
+async fn plugin_dispatch_path_handler(
+    State(state): State<AppState>,
+    axum::extract::Path((slug, _path)): axum::extract::Path<(String, String)>,
+    req: Request,
+) -> Response {
+    if let Some(manager) = &state.plugin_manager
+        && manager.get_package(&slug).await.is_some()
+    {
+        return manager.dispatch_http(&slug, req).await;
+    }
+    let client_ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip());
+    state.forwarder.forward(req, client_ip).await
+}
+

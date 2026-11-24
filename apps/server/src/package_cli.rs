@@ -50,7 +50,8 @@ fn print_help() {
         "  --workspace <path>    Workspace root directory (defaults to current working directory)"
     );
     println!(
-        "  --kernel-version <v>  Target kernel version for compatibility check (default: 0.1.0)"
+        "  --kernel-version <v>  Target kernel version for compatibility check (default: {})",
+        dlabs_plugin_host::installer::CURRENT_KERNEL_VERSION
     );
     println!();
     println!("Uninstall Options:");
@@ -81,7 +82,7 @@ async fn handle_install(args: &[String]) -> ExitCode {
     let mut consent = false;
     let mut force = false;
     let mut workspace_opt: Option<PathBuf> = None;
-    let mut kernel_version = "0.1.0".to_string();
+    let mut kernel_version = dlabs_plugin_host::installer::CURRENT_KERNEL_VERSION.to_string();
 
     let mut i = 0;
     while i < args.len() {
@@ -296,7 +297,7 @@ fn handle_pack(args: &[String]) -> ExitCode {
 fn handle_inspect(args: &[String]) -> ExitCode {
     let mut archive_path_opt: Option<PathBuf> = None;
     let mut workspace_opt: Option<PathBuf> = None;
-    let mut kernel_version = "0.1.0".to_string();
+    let mut kernel_version = dlabs_plugin_host::installer::CURRENT_KERNEL_VERSION.to_string();
 
     let mut i = 0;
     while i < args.len() {
