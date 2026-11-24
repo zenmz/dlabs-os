@@ -39,5 +39,6 @@ pub mod trust;
 pub mod util;
 
 pub use boot::{P2pHandle, P2pNode};
-pub use cli::P2pConfig;
+pub use cli::{MailboxListenerFn, MailboxRouterFn, P2pConfig};
+pub use mailbox::MailboxIncoming;
 pub use state::Node;

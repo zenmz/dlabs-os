@@ -134,6 +134,10 @@ pub struct Node {
     pub(crate) mailbox_seen: Arc<Mutex<SeenSet>>,
     /// DURABLE receiver-side landing; SSE `/events` has no memory. Drained via `GET /mailbox/inbox` + `POST /mailbox/ack`.
     pub(crate) mailbox_inbox: Arc<MailboxInboxStore>,
+    /// Dynamic router determining if an incoming mailbox kind is owned by Rust core.
+    pub(crate) mailbox_router: Arc<std::sync::RwLock<Option<crate::cli::MailboxRouterFn>>>,
+    /// Dynamic listener delivering Rust-owned incoming mailbox messages to the in-process event bus.
+    pub(crate) mailbox_listener: Arc<std::sync::RwLock<Option<crate::cli::MailboxListenerFn>>>,
 
     /// Feed pipe: append-only content-addressed fork-aware store.
     pub(crate) feed_store: Arc<FeedStore>,
@@ -220,6 +224,16 @@ impl Node {
             .await
             .iter()
             .any(|(t, peers)| t != except_topic && peers.contains(peer))
+    }
+
+    /// Checks if a mailbox message is routed to Rust rather than legacy backend.
+    pub(crate) fn is_rust_owned(&self, app: &str, msg_type: &str) -> bool {
+        if let Ok(guard) = self.mailbox_router.read() {
+            if let Some(router) = &*guard {
+                return router(app, msg_type);
+            }
+        }
+        false
     }
 }
 

@@ -2,8 +2,10 @@
 
 pub mod error;
 pub mod legacy_stack;
+pub mod mailbox_bridge;
 pub mod p2p;
 
 pub use error::CoreError;
 pub use legacy_stack::{LegacyStack, SidecarProcess};
+pub use mailbox_bridge::MailboxBridge;
 pub use p2p::start_p2p_node;

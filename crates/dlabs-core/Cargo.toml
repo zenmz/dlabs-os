@@ -13,6 +13,7 @@ dlabs-supervisor = { workspace = true }
 dlabs-legacy = { workspace = true }
 dlabs-http = { workspace = true }
 dlabs-p2p = { workspace = true }
+dlabs-events = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }

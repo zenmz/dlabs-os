@@ -206,10 +206,11 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-p2p`; harness per `docs/00-reference/70-docker-test-harness.md`.
 
 ### P2.2 Mailbox bridge
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P2.1, P1.11
 - **Do:** mailbox kinds declare an owner (`legacy` or `rust`) in `ownership.toml`; Rust-owned kinds are delivered on the event bus; legacy-owned kinds keep flowing through `p2p:listen` until their module is cut over.
 - **Acceptance:** a message kind switched to `rust` is never delivered twice or lost (test with the harness).
+- **Verify:** `cargo test -p dlabs-legacy -p dlabs-p2p -p dlabs-core`
 
 ### P2.3 Metrics service
 - **Status:** todo
