@@ -24,7 +24,6 @@ tracing = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 dlabs-config = { workspace = true }
-dlabs-http = { workspace = true }
 dlabs-db = { workspace = true }
 dlabs-crypt = { workspace = true }
 dlabs-i18n = { workspace = true }
@@ -42,6 +41,7 @@ chrono = { workspace = true }
 ed25519-dalek = { workspace = true }
 uuid = { workspace = true }
 async-trait = { workspace = true }
+zip = { workspace = true }
 
 [dev-dependencies]
 reqwest = { workspace = true }

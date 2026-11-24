@@ -382,6 +382,7 @@ dependencies = [
  "matchit",
  "memchr",
  "mime",
+ "multer",
  "percent-encoding",
  "pin-project-lite",
  "serde_core",
@@ -1841,6 +1842,7 @@ dependencies = [
  "dlabs-i18n",
  "dlabs-jobs",
  "dlabs-legacy",
+ "dlabs-plugin-host",
  "futures-util",
  "hex",
  "http-body-util",
@@ -1967,7 +1969,6 @@ dependencies = [
  "dlabs-crypt",
  "dlabs-db",
  "dlabs-events",
- "dlabs-http",
  "dlabs-i18n",
  "dlabs-jobs",
  "dlabs-p2p",
@@ -1994,6 +1995,7 @@ dependencies = [
  "wasmtime-wasi",
  "wasmtime-wasi-http",
  "wat",
+ "zip",
 ]
 
 [[package]]
@@ -2073,10 +2075,13 @@ version = "0.1.0"
 dependencies = [
  "dlabs-config",
  "dlabs-core",
+ "dlabs-events",
  "dlabs-http",
  "dlabs-legacy",
+ "dlabs-plugin-host",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -4461,6 +4466,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "multer"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83e87776546dc87511aa5ee218730c92b666d7264ab6ed41f9d215af9cd5224b"
+dependencies = [
+ "bytes",
+ "encoding_rs",
+ "futures-util",
+ "http",
+ "httparse",
+ "memchr",
+ "mime",
+ "spin 0.9.9",
+ "version_check",
+]
+
+[[package]]
 name = "multiversion_no_op"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6010,6 +6032,7 @@ dependencies = [
  "hyper-util",
  "js-sys",
  "log",
+ "mime_guess",
  "percent-encoding",
  "pin-project-lite",
  "quinn",

@@ -32,6 +32,7 @@ pub struct AppState {
     pub db_holder: Arc<RwLock<Option<DbPool>>>,
     pub i18n: Arc<I18n>,
     pub workspace_root: PathBuf,
+    pub event_bus: Option<Arc<dlabs_events::EventBus>>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -60,7 +61,15 @@ impl AppState {
             db_holder: Arc::new(RwLock::new(None)),
             i18n: Arc::new(I18n::default()),
             workspace_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            event_bus: None,
         }
+    }
+
+    /// Sets the optional event bus for broadcasting domain events.
+    #[must_use]
+    pub fn with_event_bus(mut self, bus: Arc<dlabs_events::EventBus>) -> Self {
+        self.event_bus = Some(bus);
+        self
     }
 
     /// Returns the currently active database pool, if any.
@@ -278,6 +287,32 @@ pub fn create_app(state: AppState) -> Router {
         .route(
             "/api/widgets/{slug}/frontend/{*path}",
             get(crate::packages::serve_widget_frontend),
+        )
+        // Package installer endpoints
+        .route(
+            "/api/packages/inspect",
+            post(crate::packages::inspect_package),
+        )
+        .route(
+            "/api/packages/install",
+            post(crate::packages::install_package),
+        )
+        .route(
+            "/api/packages/uninstall",
+            post(crate::packages::uninstall_package),
+        )
+        // DSystem backward-compatible aliases
+        .route(
+            "/api/plugins/dsystem/inspect",
+            post(crate::packages::inspect_package),
+        )
+        .route(
+            "/api/plugins/dsystem/install",
+            post(crate::packages::install_package),
+        )
+        .route(
+            "/api/plugins/dsystem/uninstall",
+            post(crate::packages::uninstall_package),
         )
         .fallback(fallback_handler)
         .layer(axum::middleware::from_fn_with_state(

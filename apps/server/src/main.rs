@@ -4,6 +4,7 @@
 
 use dlabs_config::{Config, Profile};
 use dlabs_core::LegacyStack;
+use dlabs_events::EventBus;
 use dlabs_http::{AppState, create_app, run_server};
 use dlabs_legacy::{LegacyForwarder, OwnershipMap};
 use std::path::PathBuf;
@@ -12,9 +13,14 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
+mod package_cli;
+
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() > 1 && args[1] == "package" {
+        return package_cli::handle_package_command(&args[2..]).await;
+    }
     let mut profile_opt: Option<Profile> = None;
     let mut config_path_opt: Option<PathBuf> = None;
     let mut print_config = false;
@@ -71,6 +77,12 @@ async fn main() -> ExitCode {
                 println!("DLabsOS Server Binary");
                 println!();
                 println!("Usage: dlabs-server [OPTIONS]");
+                println!("       dlabs-server package <SUBCOMMAND> [OPTIONS]");
+                println!();
+                println!("Commands:");
+                println!(
+                    "  package                      Package manager (install, uninstall, pack, inspect)"
+                );
                 println!();
                 println!("Options:");
                 println!("  --profile <dev|production>   Set runtime profile");
@@ -148,12 +160,14 @@ async fn main() -> ExitCode {
     let forwarder = Arc::new(LegacyForwarder::new(config.ports.legacy));
     let ownership = Arc::new(OwnershipMap::default_embedded());
 
+    let event_bus = Arc::new(EventBus::new(100));
     let state = AppState::new(
         forwarder,
         ownership,
         config.ports.legacy,
         config.legacy.force_legacy.clone(),
-    );
+    )
+    .with_event_bus(event_bus);
 
     let app = create_app(state);
 

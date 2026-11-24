@@ -520,5 +520,14 @@
     "unlockSigner.passphraseHint": "min. 14 characters / 5 diceware words",
     "unlockSigner.remember": "Remember until 15 minutes idle",
     "background.photoCredit": "Photo by {photographer} on Unsplash",
-    "p2pDProjectNotify.from": "from {from}"
+    "p2pDProjectNotify.from": "from {from}",
+    "permissions.dialogTitle": "Review Package Permissions",
+    "permissions.dialogSubtitle": "\"{name}\" requests system capabilities before installation.",
+    "permissions.warningTitle": "Permission Request",
+    "permissions.warningNotice": "Only grant permissions to packages and developers you trust.",
+    "permissions.warningNewPerms": "This update requests additional permissions not granted previously.",
+    "permissions.badgeNew": "New",
+    "permissions.standardSandboxOnly": "This package runs in the standard restricted sandbox without elevated permissions.",
+    "permissions.actionCancel": "Cancel",
+    "permissions.actionGrant": "Grant & Install"
 }
