@@ -351,6 +351,42 @@ flowchart LR
 - **Do:** port what is left under `app/Services` (P2P service, pairing, task handover, project database service, AI config and one-shot, workflow, system) and `app/Support` utilities still used; each route group as its own module.
 
 ### P4.7 Core commands
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P4.6
 - **Do:** classify the 32 core artisan commands into: runtime task (becomes a scheduled job or startup step), operator command (becomes `dlabs-server <subcommand>`), developer command (becomes `cargo xtask` or `cargo dlabs`), obsolete (deleted at P7). Port each.
+- **Classification & Porting Matrix:**
+
+| Command | Classification | Target Implementation |
+|---|---|---|
+| `env:init` | Operator Command | `dlabs-server env init` |
+| `daemon:sync` | Operator Command | `dlabs-server daemon sync` |
+| `daemon:build` | Operator Command | `dlabs-server daemon build` |
+| `runner:status` | Operator Command | `dlabs-server runner status` |
+| `runner:install` | Operator Command | `dlabs-server runner install` |
+| `license:root-policy:seed` | Operator Command | `dlabs-server license root-policy:seed` |
+| `license:gate-check` | Operator Command / Runtime | `dlabs-server license gate-check` |
+| `p2p:listen-reload` | Operator Command | `dlabs-server p2p listen-reload` / `reload` |
+| `p2p:mailbox-compact` | Operator Command / Runtime | `dlabs-server p2p mailbox-compact` / `compact` |
+| `update:check` | Operator Command | `dlabs-server update check` |
+| `update:apply` | Operator Command | `dlabs-server update apply` |
+| `update:rebuild` | Operator Command | `dlabs-server update rebuild` |
+| `provision:sync` | Operator Command | `dlabs-server provision sync` |
+| `plugin:install` | Operator / Package CLI | `dlabs-server package install` / `cargo dlabs install` |
+| `plugin:uninstall` | Operator / Package CLI | `dlabs-server package uninstall` / `cargo dlabs uninstall` |
+| `plugin:pack` | Developer Command | `dlabs-server package pack` / `cargo dlabs pack` |
+| `widget:install` | Operator / Package CLI | `dlabs-server package install` / `cargo dlabs install` |
+| `widget:uninstall` | Operator / Package CLI | `dlabs-server package uninstall` / `cargo dlabs uninstall` |
+| `widget:pack` | Developer Command | `dlabs-server package pack` / `cargo dlabs pack` |
+| `core:bundle` | Developer Command | `cargo xtask core-bundle` |
+| `core:bundle-inspect` | Developer Command | `cargo xtask core-bundle-inspect` |
+| `core:bundle-sign` | Developer Command | `cargo xtask core-bundle-sign` |
+| `core:bundle-verify` | Developer Command | `cargo xtask core-bundle-verify` |
+| `package:prune-noncore` | Developer Command | `cargo xtask prune-noncore` |
+| `theme:install` | Developer / Package CLI | `cargo xtask theme-install` |
+| `theme:pack` | Developer Command | `cargo xtask theme-pack` |
+| `theme:uninstall` | Developer / Package CLI | `cargo xtask theme-uninstall` |
+| `p2p:listen` | Runtime Task | In-process P2P event loop in `dlabs-core` / `dlabs-server` |
+| `p2p:blob-pins:sync` | Runtime Task | Scheduled job in `dlabs-jobs` |
+| `license:catch-up` | Runtime Task | Scheduled sync task in `dlabs-licensing` |
+| `inspire` | Obsolete | Laravel demo command, discarded at P7 |
+| `app/Console/Commands/Concerns/*` | Internal trait | Absorbed into Rust command helper modules |

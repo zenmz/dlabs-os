@@ -2197,7 +2197,10 @@ dependencies = [
  "dlabs-events",
  "dlabs-http",
  "dlabs-legacy",
+ "dlabs-licensing",
  "dlabs-plugin-host",
+ "hex",
+ "rand 0.9.5",
  "serde",
  "serde_json",
  "tempfile",
@@ -10007,8 +10010,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dlabs-config",
+ "hex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
