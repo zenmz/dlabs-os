@@ -328,7 +328,7 @@ flowchart LR
 - **Do:** port `app/KeyVault` with vectors; existing envelopes open with the same passphrase.
 
 ### P4.3 Commerce
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P4.1
 - **Do:** port `app/Commerce` (order records, buyer reply address) and its routes.
 
