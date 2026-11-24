@@ -174,7 +174,7 @@ flowchart LR
 - **Acceptance / Verify:** as P1.7.
 
 ### P1.10 Realtime server (Reverb replacement)
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.4
 - **Read:** [10-target-architecture](10-target-architecture.md#realtime-replaces-reverb)
 - **Do:** `dlabs-realtime`: Pusher protocol 7 subset used by `pusher-js` (connection established, subscribe/unsubscribe public/private, ping/pong, server events, error codes), `/broadcasting/auth` signature, and an HTTP publish API compatible with Reverb's so legacy Laravel can broadcast through it (`BROADCAST_CONNECTION=reverb` pointing at the Rust port). Then stop the Reverb sidecar.

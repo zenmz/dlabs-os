@@ -10,6 +10,7 @@ members = [
     "crates/dlabs-contract",
     "crates/dlabs-crypt",
     "crates/dlabs-i18n",
+    "crates/dlabs-realtime",
     "crates/xtask",
     "apps/server",
     "apps/desktop",
