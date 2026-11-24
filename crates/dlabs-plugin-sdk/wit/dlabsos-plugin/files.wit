@@ -1,0 +1,13 @@
+interface files {
+    /// Reads raw bytes from a file within an authorized scope ("data", "projects", "home").
+    read: func(scope: string, path: string) -> result<list<u8>, string>;
+
+    /// Writes raw bytes to a file within an authorized scope.
+    write: func(scope: string, path: string, content: list<u8>) -> result<_, string>;
+
+    /// Deletes a file within an authorized scope.
+    delete: func(scope: string, path: string) -> result<_, string>;
+
+    /// Lists entries in a directory within an authorized scope.
+    %list: func(scope: string, path: string) -> result<list<string>, string>;
+}

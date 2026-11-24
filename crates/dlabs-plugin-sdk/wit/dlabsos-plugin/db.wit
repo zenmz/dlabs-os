@@ -1,0 +1,16 @@
+interface db {
+    /// A single row returned from a SQL query.
+    record query-row {
+        columns: list<string>,
+        values: list<string>,
+    }
+
+    /// Executes a SQL query returning rows against the package SQLite database.
+    query: func(sql: string, params: list<string>) -> result<list<query-row>, string>;
+
+    /// Executes a SQL mutation returning the number of affected rows.
+    execute: func(sql: string, params: list<string>) -> result<u64, string>;
+
+    /// Executes multiple SQL statements sequentially in a single transaction.
+    batch: func(statements: list<string>) -> result<_, string>;
+}

@@ -1,0 +1,4 @@
+interface jobs {
+    /// Executes a queued asynchronous background job.
+    run-job: func(name: string, payload-json: string) -> result<string, string>;
+}

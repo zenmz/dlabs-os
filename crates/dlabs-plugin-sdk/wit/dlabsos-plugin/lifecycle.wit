@@ -1,0 +1,13 @@
+interface lifecycle {
+    /// Invoked when the package is installed for the first time.
+    install: func() -> result<_, string>;
+
+    /// Invoked during package upgrade from a previous version.
+    upgrade: func(from-version: string) -> result<_, string>;
+
+    /// Invoked before package uninstall and removal.
+    uninstall: func() -> result<_, string>;
+
+    /// Invoked when the core kernel boots or restarts.
+    boot: func() -> result<_, string>;
+}
