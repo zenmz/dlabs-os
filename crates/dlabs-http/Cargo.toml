@@ -13,6 +13,8 @@ dlabs-legacy = { workspace = true }
 dlabs-db = { workspace = true }
 dlabs-crypt = { workspace = true }
 dlabs-i18n = { workspace = true }
+dlabs-jobs = { workspace = true }
+dlabs-events = { workspace = true }
 sqlx = { workspace = true, features = ["sqlite", "runtime-tokio"] }
 axum = { workspace = true }
 tokio = { workspace = true }

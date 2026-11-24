@@ -1,6 +1,7 @@
 //! HTTP server assembly, middleware, and route dispatch for DLabsOS.
 
 pub mod health;
+pub mod jobs;
 pub mod locale;
 pub mod lock;
 pub mod message;

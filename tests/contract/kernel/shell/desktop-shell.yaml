@@ -10,5 +10,5 @@ expect:
     - "<title>DLabsOS</title>"
     - "window.__DLABS_BOOT__ = "
     - '<div id="desktop"></div>'
-    - "resources/css/app.css"
-    - "resources/js/kernel/desktop/main.js"
+    - "/build/assets/app-"
+    - "/build/assets/main-"
