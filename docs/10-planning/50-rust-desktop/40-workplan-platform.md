@@ -221,11 +221,12 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-metrics -p dlabs-core`
 
 ### P2.4 PTY service
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.3
 - **Read:** the DCode terminal daemon source and README
 - **Do:** `dlabs-pty` with `portable-pty` (ConPTY on Windows), same WebSocket path, query parameters, message framing, resize, origin allowlist, and optional tmux attach.
 - **Acceptance:** DCode terminal works unchanged (typing, resize, colors, `vim`, reconnect) on macOS and Windows.
+- **Verify:** `cargo test -p dlabs-pty -p dlabs-core`
 
 ### P2.5 Full supervisor (drunnerd replacement)
 - **Status:** todo

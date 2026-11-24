@@ -33,6 +33,10 @@ pub enum CoreError {
     #[error("Metrics error: {0}")]
     Metrics(String),
 
+    /// PTY terminal service error.
+    #[error("PTY error: {0}")]
+    Pty(String),
+
     /// I/O error during sidecar orchestration.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
