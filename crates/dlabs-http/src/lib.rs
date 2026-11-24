@@ -1,12 +1,15 @@
 //! HTTP server assembly, middleware, and route dispatch for DLabsOS.
 
+pub mod ai_routes;
 pub mod health;
 pub mod jobs;
+pub mod licensing_routes;
 pub mod locale;
 pub mod lock;
 pub mod message;
 pub mod origin;
 pub mod packages;
+pub mod p2p_routes;
 pub mod preferences;
 pub mod registry;
 pub mod request_id;

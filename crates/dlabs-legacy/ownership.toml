@@ -69,6 +69,27 @@ routes = [
 ]
 state = "rust"
 
+[module.platform-p2p]
+routes = [
+    "* /api/p2p",
+    "* /api/p2p/**",
+]
+state = "rust"
+
+[module.platform-licensing]
+routes = [
+    "* /api/licenses",
+    "* /api/licenses/**",
+]
+state = "rust"
+
+[module.platform-ai]
+routes = [
+    "* /api/ai",
+    "* /api/ai/**",
+]
+state = "rust"
+
 
 # Mailbox Kind Ownership Table
 # Declare mailbox kinds (app or app:msg_type) and their target migration state: "legacy" | "rust"
