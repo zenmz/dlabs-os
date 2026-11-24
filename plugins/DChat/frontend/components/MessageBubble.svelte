@@ -71,7 +71,12 @@
             </div>
         {/if}
 
-        {#if m.card && isPackageOffer(m.card.kind)}
+        {#if m.deleted}
+            <span class="dcv-text dcv-deleted" dir="auto">
+                <Icon name="trash-2" size={13} />
+                {m.deleted.by && m.deleted.by !== m.author ? $t('ui.bubble.deletedBy', { name: chat.senderName(m.deleted.by) }) : $t('ui.bubble.deleted')}
+            </span>
+        {:else if m.card && isPackageOffer(m.card.kind)}
             <PackageOfferCard jobId={m.card.ref} />
         {:else if m.card}
             <RegisteredCard card={m.card} peer={m.author} />
@@ -141,7 +146,7 @@
         {/if}
 
         <span class="dcv-meta">
-            {#if m.edited}<span class="dcv-edited">{$t('ui.bubble.edited')}</span>{/if}
+            {#if m.edited && !m.deleted}<span class="dcv-edited">{$t('ui.bubble.edited')}</span>{/if}
             <span class="dcv-time">{fmtTime(m.sent_at)}</span>
             {#if chat.selected.kind === 'group' && mine && m.server_ts}
                 <button class="dcv-readratio" on:click|stopPropagation={() => view.toggleReaders(m.id)} title={$t('ui.bubble.msgInfo')}>
@@ -197,17 +202,29 @@
     </div>
 
     <div class="dcv-row-hover">
-        <button class="dcv-msg-act" title={$t('ui.bubble.reaction')} aria-label={$t('ui.bubble.reaction')} on:click={() => view.toggleReactBar(m.id)}>
-            <Icon name="smile" size={13} />
-        </button>
-        {#if !m.file && !m.invite && !m.card}
+        {#if !m.deleted}
+            <button class="dcv-msg-act" title={$t('ui.bubble.reaction')} aria-label={$t('ui.bubble.reaction')} on:click={() => view.toggleReactBar(m.id)}>
+                <Icon name="smile" size={13} />
+            </button>
+        {/if}
+        {#if !m.deleted && !m.file && !m.invite && !m.card}
             <button class="dcv-msg-act" title={$t('ui.bubble.reply')} aria-label={$t('ui.bubble.reply')} on:click={() => view.startReply(m)}>
                 <Icon name="chevron-left" size={13} />
             </button>
         {/if}
-        {#if mine && !m.file && !m.invite && !m.card}
+        {#if view.canForward(m)}
+            <button class="dcv-msg-act" title={$t('ui.bubble.forward')} aria-label={$t('ui.bubble.forward')} on:click={() => view.openForwardDialog(m)}>
+                <Icon name="forward" size={13} />
+            </button>
+        {/if}
+        {#if mine && !m.deleted && !m.file && !m.invite && !m.card}
             <button class="dcv-msg-act" title={$t('ui.bubble.edit')} aria-label={$t('ui.bubble.edit')} on:click={() => view.startEdit(m)}>
                 <Icon name="pencil" size={13} />
+            </button>
+        {/if}
+        {#if view.canDelete(m)}
+            <button class="dcv-msg-act" title={$t('ui.bubble.deleteForEveryone')} aria-label={$t('ui.bubble.deleteForEveryone')} on:click={() => view.deleteForEveryone(m)}>
+                <Icon name="trash-2" size={13} />
             </button>
         {/if}
     </div>

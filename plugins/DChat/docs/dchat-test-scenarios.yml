@@ -35,12 +35,6 @@ pra-uji:
     - "Header 'Auto-connect · terhubung' ONLY when it can really send."
 
 skenario:
-    - "Message status on the sender: (clock=queued/waiting) -> (check=sent/ACK) -> (double check=read)."
-    - "Receiver sidebar: does the conversation appear? nickname (not raw hex id)? correct preview?"
-    - "Bubble: text decrypted (group)? correct order? no duplicates?"
-    - "Conversation header: 'Auto-connect · terhubung' ONLY when it can really send."
-
-skenario:
   # ─────────────────────────────────────────────────────────────────────────────
   # A. CONNECTIVITY & IDENTITY: foundation; if this fails, every other category fails
   # ─────────────────────────────────────────────────────────────────────────────
@@ -622,6 +616,105 @@ skenario:
       STAYS single check (receipt not sent); once B is made visible -> flushRead -> A becomes double
       check. Focus gate is honest.
 
+  - id: fitur-notif-pesan-baru
+    kategori: fitur-pesan
+    judul: "New message raises an OS notification + tone unless the user is reading that conversation"
+    prakondisi: "Two nodes are contacts. Receiver: one DLabsOS tab open, notifications allowed in Settings > Notifications."
+    langkah:
+      - "Receiver: close the DChat window. Sender: send a 1:1 text."
+      - "Receiver: minimize the browser. Sender: send a file, then a voice note."
+      - "Receiver: keep the browser visible but click another app (e.g. VS Code). Sender: send a text."
+      - "Sender: send a message in a group the receiver is in, while the receiver is online."
+      - "Receiver: open DChat on conversation A. Sender: send in A, then in B."
+      - "Receiver: click a notification with DChat closed."
+    diharapkan:
+      - "Steps 1-4: OS notification (title = sender, or 'group · sender'; body = text, or the file/voice label) plus a tone."
+      - "Step 5: message in A = no notification and no tone; message in B = tone only."
+      - "Step 6: DChat opens on that conversation."
+    jangan_sampai:
+      - "Notification for own messages, muted conversations, group system lines or edits."
+      - "A burst of notifications when joining a group with old history (older than 24 h stays quiet; one notification per conversation)."
+      - "Two tones for one message with two DLabsOS tabs open."
+    status: belum-diuji
+    catatan: "Kernel resources/js/kernel/desktop/p2pNotify.js, rules in kernel/lib/chatNotify.js (unit-tested). Plan: docs/20261123-dchat-new-message-notifications.md."
+
+  - id: fitur-teruskan-pesan
+    kategori: fitur-pesan
+    judul: "Forward a text, file, photo or voice message to another conversation"
+    prakondisi: "At least two conversations (one 1:1, one group); a received file whose bytes are on this device."
+    langkah:
+      - "Hover a received text -> Forward -> search and pick another 1:1 conversation."
+      - "Forward a received PDF, a photo and a voice note to a group."
+      - "Forward a received file whose bytes are still being pulled."
+      - "Hover a group invite and a card."
+    diharapkan:
+      - "The view opens the target; the message arrives once on the other peer(s), as a new message from the forwarder."
+      - "Files open on the receiving side; a voice note still plays as a voice note."
+      - "Bytes not ready: toast 'File not downloaded yet…', the view stays where it was."
+      - "No Forward action on invites and cards."
+    jangan_sampai:
+      - "The message lands in the previously open conversation instead of the target."
+      - "A group invite forwarded to a non-member (it would hand over the group key)."
+    status: belum-diuji
+    catatan: "Plan: docs/20261123-dchat-forward-message.md."
+
+  - id: fitur-hapus-untuk-semua
+    kategori: fitur-pesan
+    judul: "Delete for everyone: own messages by any member, any message by a group admin"
+    prakondisi: "A 1:1 conversation and a group with an admin; every node on the version with `del:`."
+    langkah:
+      - "Delete one of your own text messages in 1:1; confirm."
+      - "Delete your own file message in a group."
+      - "As a group admin, delete another member's message."
+      - "As a non-admin member, hover another member's message."
+      - "Delete a message while the other peer is offline, then bring it online."
+      - "Reply to a message, then delete the original."
+    diharapkan:
+      - "Every member sees 'Pesan ini dihapus' (or '... dihapus oleh {admin}'); no text, file, reactions or actions remain."
+      - "No delete action on other members' messages for a non-admin, nor in 1:1."
+      - "The offline peer never shows the original once synced; the quote shows the deleted line; the sidebar preview too."
+    jangan_sampai:
+      - "The original text comes back after the offline peer folds its mailbox copy."
+      - "A notification for the deletion itself."
+    status: belum-diuji
+    catatan: "Plan: docs/20261123-dchat-delete-for-everyone.md. Old DChat versions keep showing the message (expected)."
+
+  - id: unread-bertahan-reload
+    kategori: fitur-pesan
+    judul: "Unread counts survive a reload and include messages that arrived while the browser was closed"
+    prakondisi: "Two peers are contacts."
+    langkah:
+      - "Receiver: close the DLabsOS tab. Sender: send two messages."
+      - "Receiver: open DLabsOS and DChat, do not open that conversation."
+      - "Reload the page."
+      - "Open the conversation, then reload again."
+    diharapkan:
+      - "Before opening: badge 2 on the conversation and the Unread tab lists it, also after a reload."
+      - "After opening and reloading: 0."
+    jangan_sampai:
+      - "Badge 0 after a reload while the messages were never opened."
+      - "Own messages, system lines or deleted messages counted as unread."
+    status: belum-diuji
+    catatan: "Plan: docs/20261123-dchat-unread-after-reload.md. Checked once on the owner's node (1 unread from 2026-11-22 survived two reloads)."
+
+  - id: fitur-notif-setelan
+    kategori: fitur-pesan
+    judul: "Settings > Notifications: allow button, desktop / sound / preview toggles"
+    prakondisi: "Browser permission for the site is 'Ask'."
+    langkah:
+      - "Open Settings > Notifications, click 'Allow notifications', accept the browser prompt."
+      - "Turn off 'Message sound', receive a message; turn it back on."
+      - "Turn off 'Show message content', receive a message."
+      - "Turn off 'Desktop notifications', receive a message."
+      - "Block notifications in the browser, reopen the section."
+    diharapkan:
+      - "After allowing, the section says notifications are allowed."
+      - "Sound off = notification without tone. Preview off = body 'New message'. Desktop off = tone only."
+      - "Blocked = the section explains how to allow it in the browser."
+    jangan_sampai:
+      - "A toggle that only takes effect after a reload."
+    status: belum-diuji
+
   - id: fitur-dual-carry-idempoten
     kategori: fitur-pesan
     judul: "1:1 sent via two paths (doc + mailbox): same fold key = idempotent, no doubled bubble"
@@ -883,7 +976,8 @@ skenario:
       - "The per-conversation draft returns intact when coming back to the thread; survives reload."
     jangan_sampai:
       - "Draft lost when switching threads; or one thread's draft leaks into another."
-    status: known-gap
+    status: belum-diuji
+    catatan: "Built in d09c20e: per-conversation drafts in localStorage `dchatv2.drafts.{myId}` (`lib/drafts.js`), restored in `selectConversation()`. Not yet run through this scenario."
     catatan_20260820: "FAIL 2026-08-20 (missing feature): `draft` in `plugins/DChat/frontend/stores/view.svelte.js` is one in-memory `$state('')`, not persisted, not per-conversation; `selectConversation()` (line 118) clears it, so no cross-thread leak but drafts are dropped. If built: store per topic (`dchat.draft.{topic}`) and restore in `selectConversation`."
 
   - id: komposer-mention-grup

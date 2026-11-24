@@ -118,3 +118,39 @@ test('a group system message carries the sys field', async () => {
     });
     assert.deepEqual(out[0].sys, { type: 'add', members: [KETIGA] });
 });
+
+test('a del: key carries the deleter claim; an own overwrite marks the message deleted', async () => {
+    const ADMIN = 'cc'.repeat(32);
+    const out = await riwayat({
+        [`msg:${DIA}:1000`]: { text: 'masih ada' },
+        [`msg:${DIA}:2000`]: { text: 'dihapus admin' },
+        [`del:${DIA}:2000`]: { by: ADMIN },
+        [`msg:${AKU}:3000`]: { deleted: true, origin: 'human' },
+        [`del:${AKU}:3000`]: { by: AKU },
+    });
+    assert.deepEqual(out.map((m) => [m.text, m.deletedBy ?? null, m.deleted]), [
+        ['masih ada', null, false],
+        ['dihapus admin', ADMIN, false],
+        ['', AKU, true],
+    ]);
+});
+
+test('my read receipt per author marks older messages from that author as read by me', async () => {
+    const LAIN = 'dd'.repeat(32);
+    const out = await riwayat({
+        [`msg:${DIA}:1000`]: { text: 'sudah dibaca' },
+        [`msg:${DIA}:2000`]: { text: 'batas baca' },
+        [`msg:${DIA}:3000`]: { text: 'belum dibaca' },
+        [`msg:${LAIN}:1500`]: { text: 'penulis lain tanpa tanda baca' },
+        [`msg:${AKU}:2500`]: { text: 'punyaku' },
+        [`receipt:${AKU}:${DIA}:2000`]: 'read',
+        [`receipt:${DIA}:${AKU}:2500`]: 'read',
+    });
+    assert.deepEqual(out.map((m) => [m.text, m.readByMe]), [
+        ['sudah dibaca', true],
+        ['penulis lain tanpa tanda baca', false],
+        ['batas baca', true],
+        ['punyaku', undefined],
+        ['belum dibaca', false],
+    ]);
+});

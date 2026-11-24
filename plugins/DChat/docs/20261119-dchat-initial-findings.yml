@@ -1,5 +1,5 @@
 # DChat initial findings: calls, auto-scroll, document preview (session 2026-11-19).
-# Schema: see README.md in this folder. Causes come from reading code, not yet re-tested in a browser.
+# Schema: see README.md in this folder. Causes come from reading code; test results are noted per entry.
 # Deferred on purpose: "change profile photo" (new feature, touches the kernel contact directory).
 # Broader analysis: docs/20-research/20261119-p2p-agent-and-dchat-communication.md
 
@@ -52,7 +52,15 @@ bugs:
       response gains `acked`; wire format unchanged. Local p2pd replaced 2026-11-19 (old binary
       `p2pd.old.exe`); needs the new version on both sides. If calls still fail, the cause is almost
       certainly `tanpa-turn`.
+    hasil_uji: >-
+      2026-11-19: Windows -> Mac connected; Mac -> Windows stuck on "Connecting..." on the callee.
+      Recorded signals showed the Mac offer carried host, IPv6 and srflx candidates, so signaling
+      worked and the media path was the gap.
+      2026-11-23: fix (3) from the Mac team (`f4f4682`): the answer leaves with the first public
+      candidate (max 1 s) and the rest trickle; the caller restarts ICE once via a new `reoffer`
+      signal 10 s after the answer or on failure. Pending a two-way re-test on both nodes.
     catatan: >-
+      TURN is on hold by the owner's decision; revisit only if the re-test after `f4f4682` still fails.
       Directions: coturn + `P2P_TURN_URLS` (server decision), desktop-level incoming-call
       notification with DChat closed, failure messages naming the cause.
 
@@ -68,9 +76,9 @@ bugs:
     langkah_reproduksi:
       - "B is at the bottom of a conversation with A."
       - "A sends a message; on B it appears but the view does not follow."
-    environment: "Not re-tested in a browser."
+    environment: "Tested by the owner with a real peer, 2026-11-23."
     severity: medium
-    status: open
+    status: fixed
     catatan: >-
       Keep "do not pull down while the user reads old messages" and the down-arrow button.
     fix: >-
@@ -88,9 +96,9 @@ bugs:
     langkah_reproduksi:
       - "Send a .pdf or .docx in a 1:1."
       - "Click the file name: it downloads, no preview."
-    environment: "All environments."
+    environment: "All environments. Tested by the owner with real documents, 2026-11-23."
     severity: medium
-    status: open
+    status: fixed
     catatan: >-
       Missing feature, not a regression. Unsupported formats (.pptx, .zip) keep downloading.
     fix: >-
@@ -99,3 +107,24 @@ bugs:
       MIME, so PDF is fetched as bytes and wrapped in a Blob typed application/pdf (an HTML file
       disguised as .pdf cannot run script). `docPreviewKind()` has a unit test. Build clean; not
       tested in a browser with real documents.
+
+  - id: edit-dibatalkan-lipatan-mailbox
+    judul: "An edit can be undone when the recipient folds the mailbox copy of the original message"
+    deskripsi: >-
+      1:1 messages also travel by mailbox; the receiver's browser folds them with a `put` of the original
+      value on `msg:{author}:{ts}` (`frontend/service.js` `onMailboxMsg`), and group copies are folded the
+      same way on the server (`Listeners/GroupMailboxFoldListener.php:44`). If the author edits the message
+      while the recipient is offline, the recipient may fold the original before it syncs the edit. The two
+      writes are concurrent for the CRDT, the winner is not decided by time, so the original text can win and
+      spread back to every member. Found while planning delete for everyone (F2), which avoids it with a
+      separate `del:` key.
+    langkah_reproduksi:
+      - "A sends a 1:1 message to B while B is offline."
+      - "A edits the message."
+      - "B comes online; compare the text on A and B after both sync."
+    environment: "Reasoned from the code; not reproduced yet."
+    severity: medium
+    status: open
+    catatan: >-
+      Direction: the fold writes only when the key is absent, or edits move to their own key
+      (`edit:{author}:{ts}`) the way deletions did. Decided separately from F2 by the owner on 2026-11-23.

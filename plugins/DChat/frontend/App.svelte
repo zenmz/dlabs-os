@@ -19,6 +19,8 @@
     import { createStores } from './stores/index.js';
     import { provideDchat } from './context.js';
     import { takePendingCallOffer } from '@dlabsos/kernel/desktop/p2pCallNotify.js';
+    import { onOpenConversation, takePendingConversation } from '@dlabsos/kernel/desktop/p2pNotify.js';
+    import { startNotifyDirectory } from './stores/notifyDirectory.svelte.js';
     import { windows } from '@dlabsos/kernel/desktop/windowStore.js';
     import { ensureOwnerCatalog, kinds, ready as cardsReady } from '@dlabsos/kernel/lib/cardRegistry.js';
     import { parseShare } from './lib/share.js';
@@ -75,7 +77,16 @@
         }
     }
 
-    let teardown = null, unsubSignal = null, offArgs = null;
+    // Groups load after boot returns, so a topic from a notification click may need a moment to appear.
+    async function openTopic(topic) {
+        for (let i = 0; i < 20 && alive; i++) {
+            const conv = hub.chat.convList.find((c) => c.topic === topic);
+            if (conv) { await view.selectConversation(conv); return; }
+            await new Promise((r) => setTimeout(r, 150));
+        }
+    }
+
+    let teardown = null, unsubSignal = null, offArgs = null, stopNotifyDirectory = null, offOpenConversation = null;
     onMount(async () => {
         if (!engine) return;
         if (!shareMode) {
@@ -90,10 +101,13 @@
         teardown = engine.wireEvents();
         if (role === 'main') {
             unsubSignal = svc.on('signal', view.onCallSignal); // call signal = UI, separate wire
-            // A window opened from a call notification (kernel p2pCallNotify) must connect the pending offer;
-            // the listener above was not yet active when it arrived.
+            // The offer behind a call notification arrived before the listener above existed, so it is drained here.
             const pendingOffer = takePendingCallOffer();
             if (pendingOffer) view.onCallSignal(pendingOffer);
+            stopNotifyDirectory = startNotifyDirectory(hub, ctx.windowId);
+            offOpenConversation = onOpenConversation(openTopic);
+            const pendingTopic = takePendingConversation();
+            if (pendingTopic) openTopic(pendingTopic);
             // onActive (blur→focus): mark read + close PiP. onInactive (focus→blur): show PiP if a video call is active.
             focus.start(
                 () => { hub.conversations.flushRead(); view.onWindowFocused(); },
@@ -107,6 +121,8 @@
         if (offArgs) offArgs();
         if (teardown) teardown();
         if (unsubSignal) unsubSignal();
+        if (offOpenConversation) offOpenConversation();
+        if (stopNotifyDirectory) stopNotifyDirectory();
         engine?.destroy();
         focus.stop();
     });

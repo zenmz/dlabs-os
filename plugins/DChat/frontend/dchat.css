@@ -214,6 +214,7 @@ body[data-theme='dark'] .dcv {
 .dcv-meta { display: inline-flex; align-items: center; gap: 0.4rem; font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dlabsos-text-muted); }
 .dcv-msg.mine .dcv-meta { flex-direction: row-reverse; }
 .dcv-time { opacity: 0.7; }
+.dcv-deleted { display: inline-flex; align-items: center; gap: 0.35rem; font-style: italic; opacity: 0.65; }
 .dcv-edited { font-style: italic; opacity: 0.6; }
 .dcv-readratio { border: none; background: none; cursor: pointer; padding: 0; font-family: var(--dcv-mono); font-size: var(--dlabsos-fs-xs); color: var(--dcv-violet); line-height: 1; }
 .dcv-readratio:hover { text-decoration: underline; }

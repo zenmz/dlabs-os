@@ -4,7 +4,7 @@ P2P chat between DLabsOS nodes on top of the generic `ctx.p2p` pipe (kernel docs
 
 | Doc | Covers |
 |---|---|
-| [`10-messaging.md`](10-messaging.md) | Replies, reactions, receipts, dual-carry, history window, deletion, encryption, mentions, voice/media, invites |
+| [`10-messaging.md`](10-messaging.md) | Replies, reactions, receipts, dual-carry, history window, deletion, delete for everyone, forwarding, notifications, encryption, mentions, voice/media, invites |
 | [`50-groups.md`](50-groups.md) | Group admins, system messages, leave/rename/photo, group mailbox (`gmsg`), node-side storage |
 | [`20-package-transfer.md`](20-package-transfer.md) | Sending/receiving packages (only part with a backend) |
 | [`30-cards.md`](30-cards.md) | Chat cards, `ctx.args.share` |
@@ -25,9 +25,10 @@ Shared with other peers and core's offline fold; changes break interop and corru
 | Item | Value |
 |---|---|
 | Mailbox app | `dchat` |
-| Message key | `msg:{author}:{ts}` = `{text, replyTo, origin, file?, edited?}` |
+| Message key | `msg:{author}:{ts}` = `{text, replyTo, origin, file?, edited?}`, or `{deleted: true, origin}` after the author deletes it |
 | Reaction key | `react:{msgAuthor}:{msgTs}:{reactor}` = emoji |
 | Receipt key | `receipt:{reader}:{msgAuthor}:{msgTs}` = `delivered\|read` |
+| Delete key | `del:{msgAuthor}:{msgTs}` = `{by}`; honored when `by` is the author or a group admin |
 | 1:1 topic | `sha256(sorted endpoint_id pair)` |
 | Group topic | 32 random bytes |
 | Group mailbox type | `gmsg` (id `{author}:{ts}`) |
