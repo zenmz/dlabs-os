@@ -16,6 +16,7 @@ members = [
     "crates/dlabs-metrics",
     "crates/dlabs-pty",
     "crates/dlabs-agent",
+    "crates/dlabs-plugin-host",
     "crates/dlabs-p2p",
     "crates/dlabs-p2p/terowongan",
     "crates/dlabs-p2p/terowongand",
@@ -81,6 +82,11 @@ tracing-appender = "0.2"
 
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
 
+# WebAssembly runtime
+wasmtime = { version = "45", default-features = false, features = ["async", "component-model", "pooling-allocator", "cranelift", "runtime"] }
+wasmtime-wasi = { version = "45" }
+wasmtime-wasi-http = { version = "45" }
+
 # System
 directories = "6.0"
 sysinfo = "0.33"
@@ -129,4 +135,5 @@ dlabs-jobs = { path = "crates/dlabs-jobs" }
 dlabs-metrics = { path = "crates/dlabs-metrics" }
 dlabs-pty = { path = "crates/dlabs-pty" }
 dlabs-agent = { path = "crates/dlabs-agent" }
+dlabs-plugin-host = { path = "crates/dlabs-plugin-host" }
 dlabs-p2p = { path = "crates/dlabs-p2p" }

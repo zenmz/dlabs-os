@@ -253,7 +253,7 @@ flowchart LR
 - **Acceptance:** every used core symbol is mapped (table in the PR); `wasm-tools component wit wit/dlabsos-plugin` validates.
 
 ### P3.2 Plugin host core
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.1
 - **Do:** `dlabs-plugin-host`: engine config (pooling allocator, epoch interruption), compile cache, `InstancePre` per package, axum dispatch of `/api/plugins/{slug}/*` into `wasi:http/incoming-handler` with streaming bodies, limits, trap → `ApiMessage`, per-package logs and metrics.
 - **Acceptance:** a test guest answers JSON and SSE; a trapping guest returns `500 plugin.guest_failed` without affecting other requests; 200 concurrent requests to one guest succeed.
