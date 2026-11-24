@@ -26,7 +26,7 @@ routes = [
     "* /api/onboarding/**",
     "* /api/metrics/**",
 ]
-state = "legacy"
+state = "rust"
 
 [module.kernel-lock]
 routes = [

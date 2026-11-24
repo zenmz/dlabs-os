@@ -1,0 +1,8 @@
+name: show widget layout
+request:
+  method: GET
+  path: /api/widget-layout
+expect:
+  status: 200
+  json:
+    layout: []

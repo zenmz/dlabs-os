@@ -1,0 +1,12 @@
+name: update desktop skin not installed
+request:
+  method: PUT
+  path: /api/desktop-preferences/skin
+  headers:
+    Content-Type: application/json
+  body:
+    skin: "non-existent-theme-xyz"
+expect:
+  status: 422
+  json:
+    message: "Theme 'non-existent-theme-xyz' is not installed."

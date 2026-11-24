@@ -42,7 +42,7 @@ async fn test_health_up_when_legacy_is_healthy() {
         forwarder,
         ownership,
         legacy_addr.port(),
-        vec![],
+        vec!["kernel-preferences".to_string()],
     );
 
     let app = create_app(state);
@@ -117,7 +117,7 @@ async fn test_strangler_proxy_fallback_routing() {
         forwarder,
         ownership,
         legacy_addr.port(),
-        vec![],
+        vec!["kernel-preferences".to_string()],
     );
 
     let app = create_app(state);
@@ -152,7 +152,7 @@ async fn test_strangler_proxy_rejects_websocket_upgrade() {
         forwarder,
         ownership,
         legacy_addr.port(),
-        vec![],
+        vec!["kernel-preferences".to_string()],
     );
 
     let app = create_app(state);

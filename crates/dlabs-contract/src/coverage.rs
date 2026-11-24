@@ -132,7 +132,13 @@ pub fn generate_coverage_report(
 
         for (_, case) in &cases {
             let case_method = case.request.method.to_uppercase();
-            let case_path = case.request.path.trim_start_matches('/');
+            let case_path = case
+                .request
+                .path
+                .split('?')
+                .next()
+                .unwrap_or("")
+                .trim_start_matches('/');
             let route_uri = route.uri.trim_start_matches('/');
 
             let method_matches = route_methods

@@ -1,0 +1,8 @@
+name: metrics daemon info
+request:
+  method: GET
+  path: /api/metrics/info
+expect:
+  status: 200
+  json:
+    daemon_base: "<string>"

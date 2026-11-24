@@ -154,7 +154,7 @@ flowchart LR
 - **Verify:** contract case for `/`; browser checklist from P0.5.
 
 ### P1.7 Kernel preferences API
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.4
 - **Read:** `routes/desktop.php` and the controllers it names
 - **Do:** port `desktop-preferences`, `window-layout`, `widget-layout`, `sidebar-widths`, `dock-order`, `desktop-icons`, `themes`, `greeting`, `unsplash`, `onboarding`, `metrics` routes (one module each in `ownership.toml`), following the cutover procedure. Broadcast calls (window layout) go through a temporary bridge that publishes to Reverb's HTTP API until P1.10.

@@ -13,14 +13,12 @@ fn test_default_embedded_ownership_map() {
     assert!(modules.contains_key("kernel-workspace"));
     assert!(modules.contains_key("kernel-packages"));
 
-    // In P0, all modules start in legacy state
-    for (name, (def, _)) in modules {
-        assert_eq!(
-            def.state,
-            ModuleState::Legacy,
-            "Module {name} should be in legacy state initially"
-        );
-    }
+    // Migrated modules are in Rust state, remaining modules in legacy
+    assert_eq!(modules["kernel-shell"].0.state, ModuleState::Rust);
+    assert_eq!(modules["kernel-preferences"].0.state, ModuleState::Rust);
+    assert_eq!(modules["kernel-lock"].0.state, ModuleState::Legacy);
+    assert_eq!(modules["kernel-workspace"].0.state, ModuleState::Legacy);
+    assert_eq!(modules["kernel-packages"].0.state, ModuleState::Legacy);
 }
 
 #[test]
