@@ -23,6 +23,16 @@ use crate::util::{
 pub(crate) const MAILBOX_ALPN: &[u8] = b"dlabsos/p2p/mailbox/0";
 pub(crate) const MAILBOX_RELAY_ALPN: &[u8] = b"dlabsos/p2p/mailbox-relay/0";
 
+/// Strongly typed representation of an incoming mailbox message.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MailboxIncoming {
+    pub app: String,
+    pub msg_type: String,
+    pub id: String,
+    pub payload: String,
+    pub sender: String,
+}
+
 /// 2 MiB: a 400 KB payload grows via JSON escaping and the outer base64 wrapper before reaching the wire.
 const MAX_MAILBOX_ENVELOPE: usize = 2 * 1024 * 1024;
 const MAX_PAYLOAD_BYTES: usize = 400 * 1024;
@@ -563,13 +573,32 @@ async fn handle_final_delivery(node: &Node, wire: MailboxWire) -> Vec<u8> {
         return accept_ok();
     }
 
-    // `sender` is emitted as proof, not a claim: the signature was verified against `wire.sender` and the
-    // proxy path rejects `from != wire.sender`. Otherwise consumers would only have a self-declared value.
-    emit(
-        &node.events,
-        json!({ "type": "mailbox", "app": plain.app, "msg_type": plain.msg_type, "id": plain.id, "payload": plain.payload, "sender": wire.sender }),
-    );
-    info!(app = %plain.app, id = %plain.id, "mailbox: received and forwarded to plugin");
+    let incoming = MailboxIncoming {
+        app: plain.app.clone(),
+        msg_type: plain.msg_type.clone(),
+        id: plain.id.clone(),
+        payload: plain.payload.clone(),
+        sender: wire.sender.clone(),
+    };
+
+    if node.is_rust_owned(&plain.app, &plain.msg_type) {
+        if let Ok(guard) = node.mailbox_listener.read() {
+            if let Some(listener) = &*guard {
+                listener(incoming);
+            }
+        }
+        // Ack and remove from inbox so it is consumed by Rust and won't linger for p2p:listen
+        node.mailbox_inbox.remove(&plain.app, &plain.id);
+        info!(app = %plain.app, id = %plain.id, "mailbox: received and routed to Rust in-process listener");
+    } else {
+        // `sender` is emitted as proof, not a claim: the signature was verified against `wire.sender` and the
+        // proxy path rejects `from != wire.sender`. Otherwise consumers would only have a self-declared value.
+        emit(
+            &node.events,
+            json!({ "type": "mailbox", "app": plain.app, "msg_type": plain.msg_type, "id": plain.id, "payload": plain.payload, "sender": wire.sender }),
+        );
+        info!(app = %plain.app, id = %plain.id, "mailbox: received and forwarded to legacy SSE");
+    }
     accept_ok()
 }
 
@@ -805,6 +834,22 @@ pub(crate) async fn prepare_message(
 /// background; failure loses nothing because the maintenance tick retries.
 pub(crate) async fn deliver_mailbox(node: &Node, entry: MailboxEntry, app: &str, id: &str) {
     let wire = entry.wire;
+
+    // Self-delivery: loopback directly without QUIC dial
+    if wire.recipient == node.self_id {
+        let reply = handle_final_delivery(node, wire.clone()).await;
+        if serde_json::from_slice::<Value>(&reply)
+            .ok()
+            .and_then(|v| v.get("ok").and_then(Value::as_bool))
+            .unwrap_or(false)
+        {
+            info!(id, "mailbox: delivered locally to self");
+            node.mailbox_outbox.remove(&wire.msg_id);
+            emit(&node.events, json!({ "type": "delivered", "topic": format!("mailbox:{app}:{id}") }));
+            return;
+        }
+    }
+
     let Ok(payload_bytes) = serde_json::to_vec(&wire) else {
         warn!(id, "mailbox: failed to serialize wire while delivering");
         return;
@@ -829,7 +874,7 @@ pub(crate) async fn deliver_mailbox(node: &Node, entry: MailboxEntry, app: &str,
 pub(crate) struct MailboxSendReq {
     recipient: String,
     app: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", alias = "msg_type")]
     msg_type: String,
     id: String,
     payload: String,
@@ -887,7 +932,8 @@ pub(crate) async fn mailbox_inbox_list(
     axum::extract::Query(q): axum::extract::Query<InboxQuery>,
 ) -> impl IntoResponse {
     let limit = q.limit.unwrap_or(INBOX_LIST_DEFAULT).clamp(1, INBOX_LIST_MAX);
-    let items = node.mailbox_inbox.list(q.app.as_deref(), limit);
+    let mut items = node.mailbox_inbox.list(q.app.as_deref(), limit);
+    items.retain(|item| !node.is_rust_owned(&item.app, &item.msg_type));
     Json(json!({ "ok": true, "count": items.len(), "items": items }))
 }
 

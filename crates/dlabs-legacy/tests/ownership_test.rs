@@ -112,3 +112,34 @@ state = "shadow"
         }
     );
 }
+
+#[test]
+fn test_mailbox_ownership_resolution() {
+    let toml = r#"
+[mailbox]
+dchat = "legacy"
+dagent = "legacy"
+"dagent:task_handover" = "rust"
+licensing = "rust"
+"#;
+    let map = OwnershipMap::from_toml_str(toml).unwrap();
+
+    // Specific kind takes precedence
+    assert_eq!(map.resolve_mailbox("dagent", "task_handover", &[]), ModuleState::Rust);
+    assert_eq!(map.resolve_mailbox("dagent", "query", &[]), ModuleState::Legacy);
+    assert_eq!(map.resolve_mailbox("dagent", "", &[]), ModuleState::Legacy);
+
+    // App-level rule
+    assert_eq!(map.resolve_mailbox("licensing", "grant", &[]), ModuleState::Rust);
+    assert_eq!(map.resolve_mailbox("dchat", "msg", &[]), ModuleState::Legacy);
+
+    // Unknown defaults to legacy
+    assert_eq!(map.resolve_mailbox("unknown_app", "unknown_type", &[]), ModuleState::Legacy);
+
+    // Runtime force_legacy overrides
+    let forced = vec!["licensing".to_string()];
+    assert_eq!(map.resolve_mailbox("licensing", "grant", &forced), ModuleState::Legacy);
+
+    let forced_specific = vec!["dagent:task_handover".to_string()];
+    assert_eq!(map.resolve_mailbox("dagent", "task_handover", &forced_specific), ModuleState::Legacy);
+}

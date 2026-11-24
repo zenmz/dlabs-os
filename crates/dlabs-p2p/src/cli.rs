@@ -3,16 +3,36 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use std::sync::Arc;
 use tracing::{error, warn};
 
+pub type MailboxRouterFn = Arc<dyn Fn(&str, &str) -> bool + Send + Sync>;
+pub type MailboxListenerFn = Arc<dyn Fn(crate::mailbox::MailboxIncoming) + Send + Sync>;
+
 /// Configuration for the in-process or standalone P2P node.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct P2pConfig {
     pub addr: SocketAddr,
     pub identity: PathBuf,
     pub allow_origin: String,
     pub p2p_port: u16,
     pub config: PathBuf,
+    pub mailbox_router: Option<MailboxRouterFn>,
+    pub mailbox_listener: Option<MailboxListenerFn>,
+}
+
+impl std::fmt::Debug for P2pConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("P2pConfig")
+            .field("addr", &self.addr)
+            .field("identity", &self.identity)
+            .field("allow_origin", &self.allow_origin)
+            .field("p2p_port", &self.p2p_port)
+            .field("config", &self.config)
+            .field("has_mailbox_router", &self.mailbox_router.is_some())
+            .field("has_mailbox_listener", &self.mailbox_listener.is_some())
+            .finish()
+    }
 }
 
 impl Default for P2pConfig {
@@ -23,6 +43,8 @@ impl Default for P2pConfig {
             allow_origin: "http://server.test:5758,http://localhost:5758,http://127.0.0.1:5758".to_string(),
             p2p_port: 0,
             config: PathBuf::from("config.json"),
+            mailbox_router: None,
+            mailbox_listener: None,
         }
     }
 }
@@ -35,6 +57,8 @@ impl P2pConfig {
             allow_origin: "http://server.test:5758,http://localhost:5758,http://127.0.0.1:5758".to_string(),
             p2p_port: 0,
             config,
+            mailbox_router: None,
+            mailbox_listener: None,
         }
     }
 
@@ -70,6 +94,8 @@ impl P2pConfig {
             allow_origin,
             p2p_port,
             config: PathBuf::from(config),
+            mailbox_router: None,
+            mailbox_listener: None,
         }
     }
 

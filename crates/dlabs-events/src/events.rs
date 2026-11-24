@@ -86,6 +86,10 @@ impl Event for AuthorityEventStored {
 /// Emitted when a P2P mailbox message arrives for an agent or module.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MailboxMessageReceived {
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub msg_type: String,
     pub from: String,
     pub to: String,
     pub message_id: String,

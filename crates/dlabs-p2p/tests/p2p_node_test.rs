@@ -20,6 +20,8 @@ async fn test_p2p_node_in_process_lifecycle_and_api() {
         allow_origin: "*".to_string(),
         p2p_port: 0,
         config: config_path,
+        mailbox_router: None,
+        mailbox_listener: None,
     };
 
     let handle = P2pNode::start(config).await.expect("start P2P node");

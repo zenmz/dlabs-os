@@ -285,6 +285,8 @@ async fn join_network(args: &Args, local: PreparedLocal) -> Result<(Node, Option
         mailbox_outbox,
         mailbox_seen,
         mailbox_inbox,
+        mailbox_router: Arc::new(std::sync::RwLock::new(args.mailbox_router.clone())),
+        mailbox_listener: Arc::new(std::sync::RwLock::new(args.mailbox_listener.clone())),
         feed_store,
         custody,
         blob_inflight: Arc::new(std::sync::Mutex::new(HashSet::new())),
@@ -326,11 +328,12 @@ fn setup_mdns(endpoint: &Endpoint, settings: &Settings) -> Option<MdnsAddressLoo
 }
 
 /// Running P2P node and server handle.
+#[derive(Clone)]
 pub struct P2pHandle {
     pub(crate) node: Node,
     pub(crate) local_addr: SocketAddr,
-    pub(crate) shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
-    pub(crate) server_task: tokio::task::JoinHandle<()>,
+    pub(crate) shutdown_tx: Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
+    pub(crate) server_task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
 impl std::fmt::Debug for P2pHandle {
@@ -359,11 +362,19 @@ impl P2pHandle {
         self.node.events.subscribe()
     }
 
-    pub async fn shutdown(mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
+    pub async fn shutdown(&self) {
+        if let Ok(mut lock) = self.shutdown_tx.lock() {
+            if let Some(tx) = lock.take() {
+                let _ = tx.send(());
+            }
         }
-        let _ = self.server_task.await;
+        let task = {
+            let mut lock = self.server_task.lock().await;
+            lock.take()
+        };
+        if let Some(handle) = task {
+            let _ = handle.await;
+        }
     }
 
     // --- Mailbox API ---
@@ -497,6 +508,47 @@ impl P2pHandle {
     pub async fn signal_send(&self, peer: &str, data: serde_json::Value) -> Result<()> {
         crate::signal::signal_send_internal(&self.node, peer, data).await
     }
+
+    // --- Mailbox Router / Listener API ---
+    pub fn set_mailbox_router<F>(&self, router: F)
+    where
+        F: Fn(&str, &str) -> bool + Send + Sync + 'static,
+    {
+        if let Ok(mut guard) = self.node.mailbox_router.write() {
+            *guard = Some(Arc::new(router));
+        }
+    }
+
+    pub fn set_mailbox_listener<F>(&self, listener: F)
+    where
+        F: Fn(crate::mailbox::MailboxIncoming) + Send + Sync + 'static,
+    {
+        if let Ok(mut guard) = self.node.mailbox_listener.write() {
+            *guard = Some(Arc::new(listener));
+        }
+    }
+
+    pub fn is_rust_owned(&self, app: &str, msg_type: &str) -> bool {
+        self.node.is_rust_owned(app, msg_type)
+    }
+
+    pub fn drain_rust_mailbox(&self) -> Vec<crate::mailbox::MailboxIncoming> {
+        let items = self.node.mailbox_inbox.list(None, 1000);
+        let mut rust_items = Vec::new();
+        for item in items {
+            if self.node.is_rust_owned(&item.app, &item.msg_type) {
+                rust_items.push(crate::mailbox::MailboxIncoming {
+                    app: item.app.clone(),
+                    msg_type: item.msg_type.clone(),
+                    id: item.id.clone(),
+                    payload: item.payload.clone(),
+                    sender: item.sender.clone(),
+                });
+                self.node.mailbox_inbox.remove(&item.app, &item.id);
+            }
+        }
+        rust_items
+    }
 }
 
 pub struct P2pNode;
@@ -615,8 +667,8 @@ impl P2pNode {
         Ok(P2pHandle {
             node,
             local_addr,
-            shutdown_tx: Some(shutdown_tx),
-            server_task,
+            shutdown_tx: Arc::new(std::sync::Mutex::new(Some(shutdown_tx))),
+            server_task: Arc::new(Mutex::new(Some(server_task))),
         })
     }
 

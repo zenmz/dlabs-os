@@ -125,16 +125,40 @@ pub struct ModuleResolution {
     pub state: ModuleState,
 }
 
+/// Definition of a mailbox routing rule inside ownership.toml.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MailboxRule {
+    /// Simple state string, e.g. `dchat = "legacy"`
+    State(ModuleState),
+    /// Detailed table, e.g. `[mailbox.dchat] state = "legacy"`
+    Detailed {
+        state: ModuleState,
+    },
+}
+
+impl MailboxRule {
+    pub fn state(&self) -> ModuleState {
+        match self {
+            Self::State(s) => *s,
+            Self::Detailed { state } => *state,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct TomlOwnership {
     #[serde(default)]
     module: BTreeMap<String, ModuleDefinition>,
+    #[serde(default)]
+    mailbox: BTreeMap<String, MailboxRule>,
 }
 
 /// Compiled route ownership map.
 #[derive(Debug, Clone, Default)]
 pub struct OwnershipMap {
     modules: BTreeMap<String, (ModuleDefinition, Vec<RouteRule>)>,
+    mailbox: BTreeMap<String, MailboxRule>,
 }
 
 impl OwnershipMap {
@@ -158,7 +182,10 @@ impl OwnershipMap {
             modules.insert(name, (def, rules));
         }
 
-        Ok(Self { modules })
+        Ok(Self {
+            modules,
+            mailbox: parsed.mailbox,
+        })
     }
 
     /// Returns the default embedded ownership map built into the binary.
@@ -193,6 +220,40 @@ impl OwnershipMap {
             module_name: None,
             state: ModuleState::Legacy,
         }
+    }
+
+    /// Resolves an incoming mailbox message (app + msg_type) to its target migration state.
+    pub fn resolve_mailbox(&self, app: &str, msg_type: &str, force_legacy: &[String]) -> ModuleState {
+        let specific_kind = format!("{app}:{msg_type}");
+        if force_legacy.iter().any(|forced| forced == app || forced == &specific_kind) {
+            return ModuleState::Legacy;
+        }
+
+        let specific_rule = if !msg_type.is_empty() {
+            self.mailbox.get(&specific_kind)
+        } else {
+            None
+        };
+        if let Some(rule) = specific_rule {
+            return rule.state();
+        }
+
+        if let Some(rule) = self.mailbox.get(app) {
+            return rule.state();
+        }
+
+        ModuleState::Legacy
+    }
+
+    /// Returns all registered mailbox rules.
+    pub fn mailbox_rules(&self) -> &BTreeMap<String, MailboxRule> {
+        &self.mailbox
+    }
+
+    /// Sets or overrides a mailbox rule (useful for testing or dynamic configuration).
+    pub fn with_mailbox_rule(mut self, kind: impl Into<String>, state: ModuleState) -> Self {
+        self.mailbox.insert(kind.into(), MailboxRule::State(state));
+        self
     }
 
     /// Returns all registered module definitions.

@@ -6,4 +6,4 @@ pub mod ownership;
 
 pub use error::LegacyError;
 pub use forwarder::LegacyForwarder;
-pub use ownership::{ModuleDefinition, ModuleResolution, ModuleState, OwnershipMap, RouteRule};
+pub use ownership::{MailboxRule, ModuleDefinition, ModuleResolution, ModuleState, OwnershipMap, RouteRule};

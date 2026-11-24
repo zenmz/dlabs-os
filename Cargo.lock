@@ -1427,6 +1427,7 @@ name = "dlabs-core"
 version = "0.1.0"
 dependencies = [
  "dlabs-config",
+ "dlabs-events",
  "dlabs-http",
  "dlabs-legacy",
  "dlabs-p2p",

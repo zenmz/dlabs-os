@@ -47,3 +47,10 @@ routes = [
     "GET /api/widgets",
 ]
 state = "rust"
+
+# Mailbox Kind Ownership Table
+# Declare mailbox kinds (app or app:msg_type) and their target migration state: "legacy" | "rust"
+[mailbox]
+dchat = "legacy"
+dagent = "legacy"
+dmarket = "legacy"

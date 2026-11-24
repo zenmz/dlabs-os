@@ -23,6 +23,8 @@ pub async fn start_p2p_node(config: &Config) -> Result<P2pHandle, CoreError> {
         allow_origin: "*".to_string(),
         p2p_port: 0,
         config: p2p_config_file,
+        mailbox_router: None,
+        mailbox_listener: None,
     };
 
     P2pNode::start(p2p_config)
