@@ -12,6 +12,16 @@
     "width": 960,
     "height": 660,
     "protected": true,
+    "permissions": {
+        "db": true,
+        "p2p": true,
+        "files": [
+            {
+                "scope": "data",
+                "access": "read-write"
+            }
+        ]
+    },
     "i18n": {
         "default": "en",
         "available": [

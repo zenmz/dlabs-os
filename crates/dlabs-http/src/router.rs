@@ -370,6 +370,38 @@ pub fn create_app(state: AppState) -> Router {
             "/api/plugins/dsystem/uninstall",
             post(crate::packages::uninstall_package),
         )
+        .route(
+            "/api/plugins/dsystem/items",
+            get(crate::packages::dsystem_items),
+        )
+        .route(
+            "/api/plugins/dsystem/rebuild/status",
+            get(crate::packages::dsystem_rebuild_status),
+        )
+        .route(
+            "/api/plugins/dsystem/updates",
+            get(crate::packages::dsystem_updates),
+        )
+        .route(
+            "/api/plugins/dsystem/updates/settings",
+            put(crate::packages::dsystem_updates_settings),
+        )
+        .route(
+            "/api/plugins/dsystem/updates/apply",
+            post(crate::packages::dsystem_updates_apply),
+        )
+        .route(
+            "/api/plugins/dsystem/updates/{name}",
+            get(crate::packages::dsystem_updates_repo),
+        )
+        .route(
+            "/api/plugins/dsystem/updates/{name}/check",
+            post(crate::packages::dsystem_updates_repo),
+        )
+        .route(
+            "/api/plugins/dsystem/mcp",
+            get(crate::packages::dsystem_mcp_show).put(crate::packages::dsystem_mcp_update),
+        )
         // Dynamic plugin package dispatch
         .route(
             "/api/plugins/{slug}",
