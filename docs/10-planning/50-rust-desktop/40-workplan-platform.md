@@ -322,7 +322,7 @@ flowchart LR
 - **Acceptance:** Rust verifies every license and cert in the dev database exactly as PHP does; signatures produced by Rust verify in PHP.
 
 ### P4.2 KeyVault
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.3
 - **Read:** `docs/00-reference/60-licensing/11-key-protection.md`
 - **Do:** port `app/KeyVault` with vectors; existing envelopes open with the same passphrase.
