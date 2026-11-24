@@ -16,7 +16,7 @@ Measured on the development node; re-measure before starting a package ([00-curr
 | Metrics | widget | built-in | small | ~890 | 1 | 2 | metricsd → core (P2.3) | A (P5.1 done) |
 | DCalendar | plugin + widget | built-in | ~1,800 | ~1,730 | 14 | - | - | A (P5.1 done) |
 | DChat | plugin | built-in | ~1,500 | ~6,840 | 13 | - | - | A (P5.1 done) |
-| DVault | plugin | own | ~2,000 | ~1,550 | 26 | - | - | B |
+| DVault | plugin | own | ~2,000 | ~1,550 | 26 | - | - | B (P5.2 done) |
 | DMarket | plugin | built-in | ~3,900 | ~1,320 | 11 | - | - | B |
 | AiChat | widget | built-in | ~2,900 | ~2,590 | 16 | 4 | aichatd (Python) | C |
 | DWebEnv | plugin | own | ~8,600 | ~8,560 | 91 | 45 | - (uses Supervisor, nginx, launchd) | D |
@@ -51,7 +51,7 @@ Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11
 - **Estimate:** 2-3 person-months.
 
 ### P5.2 Wave B: DVault
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P5.1, P4.2
 - **Do:** port with crypto vectors for every envelope and sealed item; existing vaults open with the same passphrase; zero-copy secrets in memory (`zeroize`).
 - **Estimate:** 1 person-month.
