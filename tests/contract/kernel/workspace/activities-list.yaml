@@ -1,0 +1,11 @@
+name: workspace activities list
+request:
+  method: GET
+  path: /api/workspace/activities
+expect:
+  status: 200
+  json:
+    ok: true
+    summary:
+      total: "<int>"
+    activities: "<any>"

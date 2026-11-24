@@ -12,6 +12,7 @@ pub mod router;
 pub mod server;
 pub mod shell;
 pub mod static_files;
+pub mod workspace;
 
 pub use health::{CoreHealth, LegacyHealth, UpResponse, check_health};
 pub use locale::{ResolvedLocale, locale_negotiation_middleware};

@@ -1,0 +1,13 @@
+name: workspace workflows list
+request:
+  method: GET
+  path: /api/workspace/workflows
+expect:
+  status: 200
+  json:
+    ok: true
+    summary:
+      total: "<int>"
+      active: "<int>"
+      completed: "<int>"
+    workflows: "<any>"

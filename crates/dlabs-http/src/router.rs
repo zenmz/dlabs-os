@@ -8,6 +8,7 @@ use crate::preferences;
 use crate::request_id::request_id_middleware;
 use crate::shell::{render_shell_html, resolve_boot_payload};
 use crate::static_files::serve_static_file;
+use crate::workspace;
 use axum::Router;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
@@ -173,6 +174,84 @@ pub fn create_app(state: AppState) -> Router {
         .route("/api/lock/verify", post(lock::verify_pin))
         .route("/api/lock/idle", put(lock::update_idle))
         .route("/api/lock/presence", post(lock::update_presence))
+        // Workspace tasks
+        .route(
+            "/api/tasks",
+            get(workspace::tasks::list_tasks).post(workspace::tasks::store_task),
+        )
+        .route("/api/tasks/sync-remote", post(workspace::tasks::sync_remote_task))
+        .route(
+            "/api/tasks/{task}",
+            get(workspace::tasks::show_task)
+                .put(workspace::tasks::update_task)
+                .delete(workspace::tasks::destroy_task),
+        )
+        .route("/api/tasks/{task}/toggle", post(workspace::tasks::toggle_task))
+        .route("/api/tasks/{task}/delegate", post(workspace::tasks::delegate_task))
+        // Workspace workflows
+        .route(
+            "/api/workspace/workflows",
+            get(workspace::workflows::list_workflows).post(workspace::workflows::store_workflow),
+        )
+        .route(
+            "/api/workspace/workflows/{uuid}",
+            get(workspace::workflows::show_workflow),
+        )
+        .route(
+            "/api/workspace/workflows/{uuid}/advance",
+            post(workspace::workflows::advance_workflow),
+        )
+        .route(
+            "/api/workspace/workflows/{uuid}/pause",
+            post(workspace::workflows::pause_workflow),
+        )
+        .route(
+            "/api/workspace/workflows/{uuid}/resume",
+            post(workspace::workflows::resume_workflow),
+        )
+        .route(
+            "/api/workspace/workflows/{uuid}/artifacts",
+            get(workspace::artifacts::list_artifacts).post(workspace::artifacts::store_artifact),
+        )
+        // Workspace artifacts direct
+        .route(
+            "/api/workspace/artifacts/{uuid}/download",
+            get(workspace::artifacts::download_artifact),
+        )
+        .route(
+            "/api/workspace/artifacts/{uuid}/preview",
+            get(workspace::artifacts::preview_artifact),
+        )
+        // Workspace activities
+        .route(
+            "/api/workspace/activities",
+            get(workspace::activities::list_activities),
+        )
+        .route(
+            "/api/workspace/activities/{uuid}",
+            get(workspace::activities::get_activity),
+        )
+        // Workspace system
+        .route(
+            "/api/workspace/system/daemons",
+            get(workspace::system::list_daemons),
+        )
+        .route(
+            "/api/workspace/system/daemons/{slug}",
+            get(workspace::system::get_daemon),
+        )
+        .route(
+            "/api/workspace/system/daemons/{slug}/logs",
+            get(workspace::system::daemon_logs),
+        )
+        .route(
+            "/api/workspace/system/daemons/{slug}/action",
+            post(workspace::system::daemon_action),
+        )
+        .route(
+            "/api/workspace/system/metrics",
+            get(workspace::system::system_metrics),
+        )
         .fallback(fallback_handler)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

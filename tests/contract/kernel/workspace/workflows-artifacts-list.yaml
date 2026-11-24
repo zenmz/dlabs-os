@@ -1,0 +1,9 @@
+name: workspace workflows artifacts list not found
+request:
+  method: GET
+  path: /api/workspace/workflows/00000000-0000-0000-0000-000000000000/artifacts
+expect:
+  status: 404
+  json:
+    ok: false
+    error: Workflow not found.

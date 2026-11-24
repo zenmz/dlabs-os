@@ -1,0 +1,13 @@
+name: workspace tasks list
+request:
+  method: GET
+  path: /api/tasks
+expect:
+  status: 200
+  json:
+    summary:
+      total: "<int>"
+      todo: "<int>"
+      in_progress: "<int>"
+      done: "<int>"
+    tasks: "<any>"

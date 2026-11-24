@@ -1,0 +1,11 @@
+name: workspace workflows advance not found
+request:
+  method: POST
+  path: /api/workspace/workflows/00000000-0000-0000-0000-000000000000/advance
+  body:
+    summary: Finished initial step
+expect:
+  status: 404
+  json:
+    ok: false
+    error: Workflow not found.

@@ -1,0 +1,12 @@
+name: workspace workflows pause
+fixture: workspace-seed.sql
+request:
+  method: POST
+  path: /api/workspace/workflows/33333333-3333-3333-3333-333333333333/pause
+expect:
+  status: 200
+  json:
+    ok: true
+    workflow:
+      uuid: "33333333-3333-3333-3333-333333333333"
+      status: paused

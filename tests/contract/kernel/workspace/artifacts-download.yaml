@@ -1,0 +1,9 @@
+name: workspace artifacts download not found
+request:
+  method: GET
+  path: /api/workspace/artifacts/00000000-0000-0000-0000-000000000000/download
+expect:
+  status: 404
+  json:
+    ok: false
+    error: Artifact not found.

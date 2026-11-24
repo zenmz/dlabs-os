@@ -1,0 +1,11 @@
+name: workspace tasks show
+fixture: workspace-seed.sql
+request:
+  method: GET
+  path: /api/tasks/100
+expect:
+  status: 200
+  json:
+    id: 100
+    uuid: "11111111-1111-1111-1111-111111111111"
+    title: Seed Task

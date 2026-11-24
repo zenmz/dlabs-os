@@ -1,0 +1,13 @@
+name: workspace workflows show
+fixture: workspace-seed.sql
+request:
+  method: GET
+  path: /api/workspace/workflows/33333333-3333-3333-3333-333333333333
+expect:
+  status: 200
+  json:
+    ok: true
+    workflow:
+      uuid: "33333333-3333-3333-3333-333333333333"
+      title: Seed Workflow
+      status: active
