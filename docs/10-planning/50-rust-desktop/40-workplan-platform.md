@@ -308,7 +308,7 @@ flowchart LR
 - **Do:** same as P3.9 for DContainer (process capability with `docker`).
 
 ### P3.11 Pilot review and estimate update
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.9, P3.10
 - **Do:** write `docs/20-research/YYYYMMDD-wasm-pilot-review.md`: hours per kLOC, SDK friction, missing capabilities, performance (p50/p95 latency per route versus Laravel, memory); update estimates in [41-workplan-packages](41-workplan-packages.md) and adjust WIT before more packages start.
 
