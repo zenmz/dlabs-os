@@ -1,0 +1,34 @@
+name: list installed plugins
+request:
+  method: GET
+  path: /api/plugins
+expect:
+  status: 200
+  headers:
+    content-type: application/json
+  unordered: true
+  json:
+    - slug: dcalendar
+      name: DCalendar
+    - slug: dchat
+      name: DChat
+    - slug: dcode
+      name: DCode
+    - slug: dcode-server
+      name: Code Server
+    - slug: dcontainer
+      name: DContainer
+    - slug: dmarket
+      name: DMarket
+    - slug: dnote
+      name: DNote
+    - slug: dproject
+      name: DProject
+    - slug: dspec
+      name: DSpec
+    - slug: dsystem
+      name: DSystem
+    - slug: dvault
+      name: DVault
+    - slug: dwebenv
+      name: DWebEnv

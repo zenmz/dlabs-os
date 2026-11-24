@@ -190,7 +190,7 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-events -p dlabs-jobs`
 
 ### P1.12 Package registry API
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.4
 - **Do:** port `GET /api/plugins`, widget list routes, `PluginChanged` handling, and the manifest reader (all fields in [00-current-state](00-current-state.md#contracts-the-new-system-must-keep)), still pointing at `plugins/` and `widgets/` folders. Install/uninstall stays legacy until P3.8.
 - **Acceptance / Verify:** as P1.7.

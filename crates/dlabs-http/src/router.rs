@@ -90,6 +90,10 @@ impl AppState {
         self.workspace_root = root;
         self
     }
+
+    pub fn workspace_root(&self) -> &std::path::Path {
+        &self.workspace_root
+    }
 }
 
 /// Constructs the Axum application router with health check, origin guard, request tracking, and strangler reverse proxy.
@@ -253,6 +257,11 @@ pub fn create_app(state: AppState) -> Router {
             "/api/workspace/system/metrics",
             get(workspace::system::system_metrics),
         )
+        // Package registry
+        .route("/api/plugins", get(crate::packages::list_plugins))
+        .route("/api/plugins/{slug}", get(crate::packages::show_plugin))
+        .route("/api/widgets", get(crate::packages::list_widgets))
+        .route("/api/widgets/{slug}", get(crate::packages::show_widget))
         .fallback(fallback_handler)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
