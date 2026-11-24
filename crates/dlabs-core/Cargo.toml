@@ -15,6 +15,7 @@ dlabs-http = { workspace = true }
 dlabs-p2p = { workspace = true }
 dlabs-metrics = { workspace = true }
 dlabs-pty = { workspace = true }
+dlabs-agent = { workspace = true }
 dlabs-events = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

@@ -37,6 +37,10 @@ pub enum CoreError {
     #[error("PTY error: {0}")]
     Pty(String),
 
+    /// Agent runtime service error.
+    #[error("Agent error: {0}")]
+    Agent(#[from] dlabs_agent::AgentError),
+
     /// I/O error during sidecar orchestration.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),

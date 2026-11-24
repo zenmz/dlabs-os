@@ -15,6 +15,7 @@ members = [
     "crates/dlabs-jobs",
     "crates/dlabs-metrics",
     "crates/dlabs-pty",
+    "crates/dlabs-agent",
     "crates/dlabs-p2p",
     "crates/dlabs-p2p/terowongan",
     "crates/dlabs-p2p/terowongand",
@@ -47,6 +48,7 @@ large_futures = "warn"
 # Async runtime
 tokio = { version = "1.53.1", features = ["full"] }
 tokio-stream = { version = "0.1.19", features = ["sync"] }
+tokio-util = "0.7"
 futures-util = "0.3"
 async-trait = "0.1"
 
@@ -126,4 +128,5 @@ dlabs-events = { path = "crates/dlabs-events" }
 dlabs-jobs = { path = "crates/dlabs-jobs" }
 dlabs-metrics = { path = "crates/dlabs-metrics" }
 dlabs-pty = { path = "crates/dlabs-pty" }
+dlabs-agent = { path = "crates/dlabs-agent" }
 dlabs-p2p = { path = "crates/dlabs-p2p" }

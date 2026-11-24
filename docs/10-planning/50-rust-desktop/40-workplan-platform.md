@@ -237,7 +237,7 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-supervisor -p dlabs-core`
 
 ### P2.6 Agent runtime
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.3, P2.5
 - **Read:** [70-decisions-and-risks](70-decisions-and-risks.md) D9, the AiChat widget and DCode docs on their agent daemons
 - **Do:** spike first: from the desktop app process, run `claude -p --output-format stream-json --input-format stream-json` with an MCP config for `/mcp/dlabs`, resume a session, cancel a turn, and confirm Keychain login works when spawned from the app. Record results in `docs/20-research/`. Then build `dlabs-agent` as a core service exposing sessions, streaming events, tool permission callbacks, and cancellation, with a fallback driver on the Anthropic Messages API (key from KeyVault).
