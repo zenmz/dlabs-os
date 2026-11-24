@@ -112,10 +112,9 @@ impl LegacyStack {
         // 4. P2P listen
         self.start_p2p_listen(&artisan).await?;
 
-        // 5. Drunnerd
-        self.start_drunnerd().await?;
+        // 5. drunnerd sidecar removed per P2.5; superseded by in-process Rust supervisor service
 
-        tracing::info!("All 5 legacy sidecars successfully started and healthy");
+        tracing::info!("All legacy sidecars successfully started and healthy");
         Ok(())
     }
 
@@ -321,81 +320,6 @@ impl LegacyStack {
             name,
             process,
             health_check: None,
-        });
-        Ok(())
-    }
-
-    async fn start_drunnerd(&mut self) -> Result<(), CoreError> {
-        let name = "drunnerd".to_string();
-        tracing::info!("Starting sidecar: {name} on port {}", self.ports.runner);
-
-        let runner_bin = self
-            .legacy_path
-            .join("storage")
-            .join("daemons")
-            .join("drunner")
-            .join("drunnerd");
-
-        if !runner_bin.is_file() {
-            tracing::warn!(
-                "drunnerd binary not found at {}; skipping drunnerd sidecar",
-                runner_bin.display()
-            );
-            return Ok(());
-        }
-
-        let allow_origins = format!(
-            "http://server.test:{},http://localhost:{},http://127.0.0.1:{}",
-            self.ports.core, self.ports.core, self.ports.core
-        );
-
-        let args = vec![
-            "serve".to_string(),
-            "--root".to_string(),
-            self.legacy_path.display().to_string(),
-            "--addr".to_string(),
-            format!("127.0.0.1:{}", self.ports.runner),
-            "--allow-origin".to_string(),
-            allow_origins,
-        ];
-
-        let mut env = self.base_env();
-        env.insert(
-            "DRUNNER_URL".to_string(),
-            format!("http://127.0.0.1:{}", self.ports.runner),
-        );
-
-        let spec = ProcessSpec {
-            name: name.clone(),
-            program: runner_bin,
-            args,
-            env,
-            cwd: self.legacy_path.clone(),
-            stdout_path: Some(self.log_dir.join("drunner.log")),
-            stderr_path: Some(self.log_dir.join("drunner-error.log")),
-        };
-
-        let mut process = ChildProcess::spawn(&spec)
-            .map_err(|e| CoreError::SidecarStart(name.clone(), e.to_string()))?;
-
-        let health = HealthCheck::tcp(
-            format!("127.0.0.1:{}", self.ports.runner),
-            Duration::from_millis(500),
-        );
-
-        if let Err(e) = health
-            .wait_until_healthy(Duration::from_millis(200), Duration::from_secs(15))
-            .await
-        {
-            let _ = process.stop(Duration::from_secs(3)).await;
-            self.stop().await?;
-            return Err(CoreError::SidecarHealthTimeout(name, e.to_string()));
-        }
-
-        self.sidecars.push(SidecarProcess {
-            name,
-            process,
-            health_check: Some(health),
         });
         Ok(())
     }

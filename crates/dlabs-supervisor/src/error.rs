@@ -35,4 +35,8 @@ pub enum SupervisorError {
         path: PathBuf,
         source: std::io::Error,
     },
+
+    /// General supervisor error.
+    #[error("Supervisor error: {0}")]
+    General(String),
 }

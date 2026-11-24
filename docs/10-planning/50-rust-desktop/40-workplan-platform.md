@@ -229,11 +229,12 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-pty -p dlabs-core`
 
 ### P2.5 Full supervisor (drunnerd replacement)
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.3, P1.11
 - **Read:** `docs/00-reference/35-process-runner.md`, `docs/00-reference/50-workspace/21-package-daemons.md`
 - **Do:** manifest discovery and rescan, every daemon field (`build cwd env health name port program ready requires runtime schedule stop_timeout type windows`), schedules through the scheduler, the runner HTTP API on its port (same routes the core and UI call), `runner:status` equivalent. Stop launching `drunnerd`.
 - **Acceptance:** every unit that `drunnerd` runs today runs under the Rust supervisor with the same health; `runner:status` output equivalent.
+- **Verify:** `cargo test -p dlabs-supervisor -p dlabs-core`
 
 ### P2.6 Agent runtime
 - **Status:** todo

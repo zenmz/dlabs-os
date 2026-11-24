@@ -9,9 +9,23 @@ workspace = true
 
 [dependencies]
 tokio = { workspace = true, features = ["full"] }
+tokio-stream = { workspace = true }
 reqwest = { workspace = true }
+axum = { workspace = true }
+tower-http = { workspace = true, features = ["cors"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+subtle = { workspace = true }
+hex = { workspace = true }
+rand = { workspace = true }
+sha2 = { workspace = true }
+anyhow = { workspace = true }
+chrono = { workspace = true }
+dlabs-jobs = { workspace = true }
+futures-util = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

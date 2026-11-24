@@ -110,12 +110,6 @@ else:
     // Touch artisan
     fs::write(legacy_dir.join("artisan"), "artisan").unwrap();
 
-    // Create mock drunnerd
-    let drunner_dir = legacy_dir.join("storage").join("daemons").join("drunner");
-    fs::create_dir_all(&drunner_dir).unwrap();
-    let mock_drunner = drunner_dir.join("drunnerd");
-    fs::copy(&mock_php, &mock_drunner).unwrap();
-
     // Create stack and override php_binary to mock_php
     let mut stack =
         LegacyStack::new(legacy_dir.clone(), ports, log_dir).with_php_binary(mock_php.clone());
@@ -124,12 +118,11 @@ else:
     let res = stack.start().await;
     assert!(res.is_ok(), "Expected stack to start cleanly: {res:?}");
 
-    assert_eq!(stack.sidecars().len(), 5);
+    assert_eq!(stack.sidecars().len(), 4);
     assert_eq!(stack.sidecars()[0].name, "octane");
     assert_eq!(stack.sidecars()[1].name, "queue");
     assert_eq!(stack.sidecars()[2].name, "reverb");
     assert_eq!(stack.sidecars()[3].name, "p2p-listen");
-    assert_eq!(stack.sidecars()[4].name, "drunnerd");
 
     // Check all healthy
     assert!(stack.check_all_healthy().await);
