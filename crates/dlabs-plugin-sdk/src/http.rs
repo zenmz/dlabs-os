@@ -576,6 +576,33 @@ impl Router {
             }
         }
 
+        // Try stripping /api/plugins/{slug}/... prefix if not matched directly
+        if req_segments.len() >= 3 && req_segments[0] == "api" && req_segments[1] == "plugins" {
+            let stripped_segments = req_segments[3..].to_vec();
+            for route in &self.routes {
+                if let Some(params) = match_route(&route.segments, &stripped_segments) {
+                    if route.method == req.method {
+                        req.path_params = params;
+                        return route.handler.call(req);
+                    } else {
+                        matched_path_but_wrong_method = true;
+                    }
+                }
+            }
+        } else if req_segments.len() >= 2 {
+            let stripped_segments = req_segments[1..].to_vec();
+            for route in &self.routes {
+                if let Some(params) = match_route(&route.segments, &stripped_segments) {
+                    if route.method == req.method {
+                        req.path_params = params;
+                        return route.handler.call(req);
+                    } else {
+                        matched_path_but_wrong_method = true;
+                    }
+                }
+            }
+        }
+
         if matched_path_but_wrong_method {
             ApiError::new(405, "http.method_not_allowed", "Method not allowed").into_response()
         } else {
@@ -651,7 +678,7 @@ pub fn handle_wasi_http(
     response_out: crate::bindings::wasi::http::types::ResponseOutparam,
 ) {
     use crate::bindings::wasi::http::types::{
-        Fields, Method as WitMethod, OutgoingBody, OutgoingResponse, ResponseOutparam,
+        Fields, IncomingBody, Method as WitMethod, OutgoingBody, OutgoingResponse, ResponseOutparam,
     };
 
     let method = match request.method() {
@@ -676,16 +703,21 @@ pub fn handle_wasi_http(
         }
     }
 
-    let stream = request.consume().ok().and_then(|bs| bs.stream().ok());
-    if let Some(stream) = stream {
-        let mut buf = Vec::new();
-        while let Ok(chunk) = stream.blocking_read(4096) {
-            if chunk.is_empty() {
-                break;
+    if let Ok(incoming_body) = request.consume() {
+        if let Ok(stream) = incoming_body.stream() {
+            let mut buf = Vec::new();
+            while let Ok(chunk) = stream.blocking_read(4096) {
+                if chunk.is_empty() {
+                    break;
+                }
+                buf.extend_from_slice(&chunk);
             }
-            buf.extend_from_slice(&chunk);
+            drop(stream);
+            let _ = IncomingBody::finish(incoming_body);
+            req.body = buf;
+        } else {
+            let _ = IncomingBody::finish(incoming_body);
         }
-        req.body = buf;
     }
 
     let resp = package.dispatch(req);

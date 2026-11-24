@@ -284,6 +284,27 @@ impl PluginHostManager {
             );
         }
 
+        // Strip leading /api/plugins/{slug} or /{slug} prefix so guest router sees relative paths
+        let raw_path = parts.uri.path();
+        let api_prefix = format!("/api/plugins/{slug}");
+        let slug_prefix = format!("/{slug}");
+        let stripped = if let Some(p) = raw_path.strip_prefix(&api_prefix) {
+            p
+        } else if let Some(p) = raw_path.strip_prefix(&slug_prefix) {
+            p
+        } else {
+            raw_path
+        };
+        let final_path = if stripped.is_empty() { "/" } else { stripped };
+        let new_uri_str = if let Some(q) = parts.uri.query() {
+            format!("{final_path}?{q}")
+        } else {
+            final_path.to_string()
+        };
+        if let Ok(new_uri) = new_uri_str.parse::<http::Uri>() {
+            parts.uri = new_uri;
+        }
+
         let mapped_body = body.map_err(|e| ErrorCode::InternalError(Some(e.to_string())));
 
         let hyper_req = hyper::Request::from_parts(parts, mapped_body);

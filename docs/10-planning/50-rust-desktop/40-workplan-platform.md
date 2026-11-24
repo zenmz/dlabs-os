@@ -296,7 +296,7 @@ flowchart LR
 - **Acceptance:** install, upgrade with a new permission (consent shown), rollback, uninstall all work from the UI and CLI.
 
 ### P3.9 Pilot: DNote
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.3, P3.6, P3.8
 - **Read:** `plugins/DNote/README.md`, [50-porting-playbook](50-porting-playbook.md)
 - **Do:** port DNote's backend to a guest in its own repo (branch `rust-port`), following the full cutover procedure including the data move and image files; log time spent per step.
