@@ -21,6 +21,40 @@ pub struct PluginHostServices {
     pub event_bus: Arc<dlabs_events::EventBus>,
     pub broadcaster: Option<Arc<dlabs_realtime::Broadcaster>>,
     pub job_queue: Option<Arc<dlabs_jobs::JobQueue>>,
+    pub p2p: Option<Arc<dlabs_p2p::P2pHandle>>,
+    pub licensing_tier: String,
+    pub core_store: Arc<RwLock<crate::capabilities::core::CoreStore>>,
+    pub package_caller: Arc<RwLock<Option<Arc<dyn crate::capabilities::packages::PackageCaller>>>>,
+}
+
+impl PluginHostServices {
+    /// Configure package dispatcher for cross-package extension calls.
+    pub async fn set_package_caller(
+        &self,
+        caller: Arc<dyn crate::capabilities::packages::PackageCaller>,
+    ) {
+        *self.package_caller.write().await = Some(caller);
+    }
+
+    /// Dispatch call to another installed package.
+    pub async fn call_package(
+        &self,
+        target_package: &str,
+        point: &str,
+        method: &str,
+        input_json: &str,
+    ) -> Result<String, String> {
+        let caller_opt = self.package_caller.read().await.clone();
+        if let Some(caller) = caller_opt {
+            caller
+                .call_package(target_package, point, method, input_json)
+                .await
+        } else {
+            Err(format!(
+                "package-caller-not-configured: cannot call {target_package}"
+            ))
+        }
+    }
 }
 
 impl std::fmt::Debug for PluginHostServices {
@@ -56,6 +90,10 @@ impl Default for PluginHostServices {
             event_bus: Arc::new(dlabs_events::EventBus::default()),
             broadcaster: Some(broadcaster),
             job_queue: None,
+            p2p: None,
+            licensing_tier: "pro".to_string(),
+            core_store: Arc::new(RwLock::new(crate::capabilities::core::CoreStore::default())),
+            package_caller: Arc::new(RwLock::new(None)),
         }
     }
 }

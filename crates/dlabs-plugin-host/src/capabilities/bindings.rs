@@ -4,6 +4,9 @@ wasmtime::component::bindgen!({
     imports: {
         default: async,
     },
+    exports: {
+        default: async,
+    },
     with: {
         "wasi:http": wasmtime_wasi_http::p2::bindings::http,
         "wasi:io": wasmtime_wasi::p2::bindings::io,

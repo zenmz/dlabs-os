@@ -68,6 +68,14 @@ pub struct PackagePermissions {
     pub realtime: HashSet<String>,
     #[serde(default = "default_true")]
     pub bus: bool,
+    #[serde(default)]
+    pub p2p: bool,
+    #[serde(default = "default_true")]
+    pub licensing: bool,
+    #[serde(default)]
+    pub core: bool,
+    #[serde(default)]
+    pub packages: HashSet<String>,
 }
 
 fn default_true() -> bool {
@@ -88,6 +96,10 @@ impl Default for PackagePermissions {
             http: HashSet::new(),
             realtime: HashSet::new(),
             bus: true,
+            p2p: false,
+            licensing: true,
+            core: false,
+            packages: HashSet::new(),
         }
     }
 }
@@ -104,6 +116,8 @@ impl PackagePermissions {
         http.insert("*".to_string());
         let mut realtime = HashSet::new();
         realtime.insert("*".to_string());
+        let mut packages = HashSet::new();
+        packages.insert("*".to_string());
 
         Self {
             db: true,
@@ -133,6 +147,10 @@ impl PackagePermissions {
             http,
             realtime,
             bus: true,
+            p2p: true,
+            licensing: true,
+            core: true,
+            packages,
         }
     }
 
@@ -272,6 +290,42 @@ impl PackagePermissions {
             Ok(())
         } else {
             Err("permission-denied: bus".to_string())
+        }
+    }
+
+    /// Check if P2P communication is permitted.
+    pub fn check_p2p(&self) -> Result<(), String> {
+        if self.p2p {
+            Ok(())
+        } else {
+            Err("permission-denied: p2p".to_string())
+        }
+    }
+
+    /// Check if querying licensing status is permitted.
+    pub fn check_licensing(&self, caller_slug: &str, requested_slug: &str) -> Result<(), String> {
+        if caller_slug == requested_slug || self.licensing {
+            Ok(())
+        } else {
+            Err(format!("permission-denied: licensing:{requested_slug}"))
+        }
+    }
+
+    /// Check if core workspace/project operations are permitted.
+    pub fn check_core(&self) -> Result<(), String> {
+        if self.core {
+            Ok(())
+        } else {
+            Err("permission-denied: core".to_string())
+        }
+    }
+
+    /// Check if calling another package is permitted.
+    pub fn check_packages(&self, target_package: &str) -> Result<(), String> {
+        if self.packages.contains("*") || self.packages.contains(target_package) {
+            Ok(())
+        } else {
+            Err(format!("permission-denied: packages:{target_package}"))
         }
     }
 }

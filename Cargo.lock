@@ -1948,7 +1948,9 @@ name = "dlabs-plugin-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
+ "chrono",
  "dlabs-config",
  "dlabs-crypt",
  "dlabs-db",
@@ -1956,7 +1958,9 @@ dependencies = [
  "dlabs-http",
  "dlabs-i18n",
  "dlabs-jobs",
+ "dlabs-p2p",
  "dlabs-realtime",
+ "ed25519-dalek",
  "hex",
  "http-body-util",
  "hyper",
@@ -1973,6 +1977,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "url",
+ "uuid",
  "wasmtime",
  "wasmtime-wasi",
  "wasmtime-wasi-http",

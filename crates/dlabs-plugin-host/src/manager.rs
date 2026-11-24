@@ -69,6 +69,11 @@ impl PluginHostManager {
         &self.services
     }
 
+    /// Register this manager as the cross-package dispatcher on host services.
+    pub async fn register_dispatcher(self: &Arc<Self>) {
+        self.services.set_package_caller(self.clone()).await;
+    }
+
     /// Load and pre-instantiate a WebAssembly package component with default permissions.
     pub async fn load_package(
         &self,
@@ -132,7 +137,10 @@ impl PluginHostManager {
             .instantiate_pre(&component)
             .map_err(|e| PluginHostError::Instantiation(slug.to_string(), e.to_string()))?;
 
-        let pre = ProxyPre::new(instance_pre)
+        let pre = ProxyPre::new(instance_pre.clone())
+            .map_err(|e| PluginHostError::Instantiation(slug.to_string(), e.to_string()))?;
+
+        let package_pre = crate::package::PackagePre::new(instance_pre)
             .map_err(|e| PluginHostError::Instantiation(slug.to_string(), e.to_string()))?;
 
         let package = Arc::new(PackageInstancePre {
@@ -143,6 +151,7 @@ impl PluginHostManager {
             metrics: Arc::new(PluginMetrics::new()),
             component,
             pre,
+            package_pre,
             db_pool,
         });
 
@@ -163,6 +172,44 @@ impl PluginHostManager {
             info!(slug = %slug, "Unloaded plugin package");
         }
         removed
+    }
+
+    /// Dispatch an extension call to a package's exported extensions interface.
+    pub async fn dispatch_extension(
+        &self,
+        slug: &str,
+        point: &str,
+        method: &str,
+        input_json: &str,
+    ) -> Result<String, String> {
+        let package = self
+            .get_package(slug)
+            .await
+            .ok_or_else(|| format!("package-not-found: {slug}"))?;
+
+        let mut store = Store::new(
+            self.engine.engine(),
+            PluginCtx::with_capabilities(
+                package.slug.clone(),
+                package.version.clone(),
+                package.permissions.clone(),
+                package.db_pool.clone(),
+                self.services.clone(),
+            ),
+        );
+        store.set_epoch_deadline(package.limits.http_epoch_deadline_ticks());
+
+        let guest_pkg = package
+            .package_pre
+            .instantiate_async(&mut store)
+            .await
+            .map_err(|e| format!("instantiation-failed: {e}"))?;
+
+        guest_pkg
+            .dlabsos_plugin_extensions()
+            .call_call(&mut store, point, method, input_json)
+            .await
+            .map_err(|e| format!("execution-failed: {e}"))?
     }
 
     /// Retrieve pre-instantiated package by slug.
@@ -352,5 +399,19 @@ impl PluginHostManager {
                     .into_response()
             }
         }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::capabilities::packages::PackageCaller for PluginHostManager {
+    async fn call_package(
+        &self,
+        target_package: &str,
+        point: &str,
+        method: &str,
+        input_json: &str,
+    ) -> Result<String, String> {
+        self.dispatch_extension(target_package, point, method, input_json)
+            .await
     }
 }

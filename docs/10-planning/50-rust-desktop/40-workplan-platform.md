@@ -271,7 +271,7 @@ flowchart LR
 - **Acceptance:** a guest runs `git status` in a granted project dir and streams output to the UI through realtime.
 
 ### P3.5 Capabilities batch 3
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.4, P2.1
 - **Do:** `p2p` (on the in-process P2P API), `licensing` (status for the calling package, signed-struct verification, domain separation helpers), `core` (projects, tasks, agent mesh, orders; typed records), `packages` (extension calls between packages), `mcp` export registration, elevated-operation verbs (initial set for DWebEnv, designed with its maintainers).
 - **Acceptance:** each interface has host tests; cross-package call between two test guests works and is denied without the permission.

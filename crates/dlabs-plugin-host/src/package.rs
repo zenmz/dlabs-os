@@ -3,6 +3,7 @@ use std::sync::Arc;
 use wasmtime::component::Component;
 use wasmtime_wasi_http::p2::bindings::ProxyPre;
 
+pub use crate::capabilities::bindings::{Package, PackagePre};
 use crate::metrics::PluginMetrics;
 use crate::permissions::PackagePermissions;
 use crate::state::PluginCtx;
@@ -42,6 +43,7 @@ pub struct PackageInstancePre {
     pub metrics: Arc<PluginMetrics>,
     pub component: Component,
     pub pre: ProxyPre<PluginCtx>,
+    pub package_pre: PackagePre<PluginCtx>,
     pub db_pool: Option<sqlx::SqlitePool>,
 }
 

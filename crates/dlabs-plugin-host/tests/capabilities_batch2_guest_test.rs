@@ -54,6 +54,7 @@ fn create_test_manager(temp_dir: &std::path::Path) -> Arc<PluginHostManager> {
         event_bus: Arc::new(EventBus::default()),
         broadcaster: Some(broadcaster),
         job_queue: None,
+        ..Default::default()
     });
 
     Arc::new(PluginHostManager::with_services(engine, cache, services))

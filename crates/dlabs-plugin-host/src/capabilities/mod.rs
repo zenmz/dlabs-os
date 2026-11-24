@@ -1,25 +1,28 @@
 pub mod bindings;
 pub mod bus;
+pub mod core;
 pub mod db;
 pub mod files;
 pub mod http_client;
 pub mod i18n;
 pub mod kv;
+pub mod licensing;
 pub mod log;
+pub mod p2p;
+pub mod packages;
 pub mod process;
 pub mod realtime;
 pub mod secrets;
 pub mod settings;
-pub mod stubs;
 
 use std::path::PathBuf;
 use wasmtime::component::Linker;
 
 use crate::capabilities::bindings::dlabsos::plugin::{
-    bus as wit_bus, core, db as wit_db, files as wit_files, http_client as wit_http_client,
-    i18n as wit_i18n, kv as wit_kv, licensing, log as wit_log, p2p, packages,
-    process as wit_process, realtime as wit_realtime, secrets as wit_secrets,
-    settings as wit_settings,
+    bus as wit_bus, core as wit_core, db as wit_db, files as wit_files,
+    http_client as wit_http_client, i18n as wit_i18n, kv as wit_kv, licensing as wit_licensing,
+    log as wit_log, p2p as wit_p2p, packages as wit_packages, process as wit_process,
+    realtime as wit_realtime, secrets as wit_secrets, settings as wit_settings,
 };
 use crate::state::PluginCtx;
 
@@ -267,6 +270,111 @@ impl wit_bus::Host for PluginCtx {
     }
 }
 
+impl wit_p2p::Host for PluginCtx {
+    async fn mailbox_send(
+        &mut self,
+        recipient: String,
+        kind: String,
+        payload: Vec<u8>,
+    ) -> Result<(), String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_mailbox_send(
+            self.services.p2p.as_ref(),
+            &self.slug,
+            &recipient,
+            &kind,
+            &payload,
+        )
+        .await
+    }
+
+    async fn doc_get(&mut self, doc_id: String) -> Option<Vec<u8>> {
+        if self.permissions.check_p2p().is_err() {
+            return None;
+        }
+        p2p::p2p_doc_get(self.services.p2p.as_ref(), &doc_id).await
+    }
+
+    async fn blob_get(&mut self, hash: String) -> Option<Vec<u8>> {
+        if self.permissions.check_p2p().is_err() {
+            return None;
+        }
+        p2p::p2p_blob_get(self.services.p2p.as_ref(), &hash).await
+    }
+
+    async fn identity(&mut self) -> String {
+        if self.permissions.check_p2p().is_err() {
+            return String::new();
+        }
+        p2p::p2p_identity(self.services.p2p.as_ref())
+    }
+}
+
+impl wit_licensing::Host for PluginCtx {
+    async fn get_status(&mut self, package_slug: String) -> wit_licensing::LicenseStatus {
+        if self
+            .permissions
+            .check_licensing(&self.slug, &package_slug)
+            .is_err()
+        {
+            return wit_licensing::LicenseStatus {
+                valid: false,
+                tier: "none".to_string(),
+                expires_at: None,
+            };
+        }
+        licensing::licensing_get_status(&self.services.licensing_tier, true, None)
+    }
+
+    async fn verify_signature(
+        &mut self,
+        data: Vec<u8>,
+        signature: Vec<u8>,
+        public_key: String,
+    ) -> bool {
+        licensing::licensing_verify_signature(&data, &signature, &public_key)
+    }
+}
+
+impl wit_core::Host for PluginCtx {
+    async fn get_projects(&mut self) -> Vec<wit_core::ProjectInfo> {
+        if self.permissions.check_core().is_err() {
+            return Vec::new();
+        }
+        let store = self.services.core_store.read().await;
+        store.get_projects()
+    }
+
+    async fn get_task(&mut self, task_id: String) -> Option<wit_core::TaskInfo> {
+        if self.permissions.check_core().is_err() {
+            return None;
+        }
+        let store = self.services.core_store.read().await;
+        store.get_task(&task_id)
+    }
+
+    async fn update_task(&mut self, task_id: String, status: String) -> Result<(), String> {
+        self.permissions.check_core()?;
+        let mut store = self.services.core_store.write().await;
+        store.update_task(&task_id, &status)
+    }
+}
+
+impl wit_packages::Host for PluginCtx {
+    async fn call(
+        &mut self,
+        target_package: String,
+        point: String,
+        method: String,
+        input_json: String,
+    ) -> Result<String, String> {
+        self.permissions.check_packages(&target_package)?;
+        self.services
+            .call_package(&target_package, &point, &method, &input_json)
+            .await
+    }
+}
+
 /// Register all DLabsOS capability interfaces into the component Linker.
 pub fn add_capabilities_to_linker(linker: &mut Linker<PluginCtx>) -> wasmtime::Result<()> {
     // Batch 1 capabilities
@@ -308,16 +416,21 @@ pub fn add_capabilities_to_linker(linker: &mut Linker<PluginCtx>) -> wasmtime::R
         ctx
     })?;
 
-    // Batch 3 stubs
-    p2p::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(linker, |ctx| ctx)?;
-    licensing::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(
+    // Batch 3 capabilities
+    wit_p2p::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(linker, |ctx| {
+        ctx
+    })?;
+    wit_licensing::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(
         linker,
         |ctx| ctx,
     )?;
-    core::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(linker, |ctx| ctx)?;
-    packages::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(linker, |ctx| {
+    wit_core::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(linker, |ctx| {
         ctx
     })?;
+    wit_packages::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(
+        linker,
+        |ctx| ctx,
+    )?;
 
     Ok(())
 }

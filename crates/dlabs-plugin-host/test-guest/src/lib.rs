@@ -5,12 +5,16 @@ wit_bindgen::generate!({
 });
 
 use dlabsos::plugin::bus;
+use dlabsos::plugin::core;
 use dlabsos::plugin::db;
 use dlabsos::plugin::files;
 use dlabsos::plugin::http_client;
 use dlabsos::plugin::i18n;
 use dlabsos::plugin::kv;
+use dlabsos::plugin::licensing;
 use dlabsos::plugin::log;
+use dlabsos::plugin::p2p;
+use dlabsos::plugin::packages;
 use dlabsos::plugin::process;
 use dlabsos::plugin::realtime;
 use dlabsos::plugin::secrets;
@@ -357,6 +361,109 @@ impl HttpGuest for MyGuest {
                     }
                 }
             }
+        } else if path.contains("/cap/p2p") {
+            if path.contains("action=mailbox") {
+                match p2p::mailbox_send("recipient-endpoint", "chat", b"hello peer") {
+                    Ok(_) => send_json(response_out, 200, b"{\"status\":\"ok\"}"),
+                    Err(e) => {
+                        send_json(response_out, 200, format!("{{\"error\":\"{e}\"}}").as_bytes())
+                    }
+                }
+            } else {
+                let id = p2p::identity();
+                if id.is_empty() {
+                    send_json(response_out, 200, b"{\"error\":\"permission-denied: p2p\"}");
+                } else {
+                    send_json(
+                        response_out,
+                        200,
+                        format!("{{\"status\":\"ok\",\"identity\":\"{id}\"}}").as_bytes(),
+                    );
+                }
+            }
+        } else if path.contains("/cap/licensing") {
+            if path.contains("action=verify") {
+                let valid = licensing::verify_signature(
+                    b"test data",
+                    &[0u8; 64],
+                    "0000000000000000000000000000000000000000000000000000000000000000",
+                );
+                send_json(
+                    response_out,
+                    200,
+                    format!("{{\"status\":\"ok\",\"valid\":{valid}}}").as_bytes(),
+                );
+            } else {
+                let target_slug = if path.contains("pkg=other") {
+                    "other-pkg"
+                } else {
+                    "test-batch3-granted"
+                };
+                let status = licensing::get_status(target_slug);
+                if !status.valid && status.tier == "none" {
+                    send_json(
+                        response_out,
+                        200,
+                        format!("{{\"error\":\"permission-denied: licensing:{target_slug}\"}}")
+                            .as_bytes(),
+                    );
+                } else {
+                    send_json(
+                        response_out,
+                        200,
+                        format!(
+                            "{{\"status\":\"ok\",\"valid\":{},\"tier\":\"{}\"}}",
+                            status.valid, status.tier
+                        )
+                        .as_bytes(),
+                    );
+                }
+            }
+        } else if path.contains("/cap/core") {
+            if path.contains("action=update_task") {
+                match core::update_task("task-1", "completed") {
+                    Ok(_) => send_json(response_out, 200, b"{\"status\":\"ok\"}"),
+                    Err(e) => {
+                        send_json(response_out, 200, format!("{{\"error\":\"{e}\"}}").as_bytes())
+                    }
+                }
+            } else if path.contains("action=get_task") {
+                match core::get_task("task-1") {
+                    Some(t) => send_json(
+                        response_out,
+                        200,
+                        format!(
+                            "{{\"status\":\"ok\",\"id\":\"{}\",\"title\":\"{}\",\"task_status\":\"{}\"}}",
+                            t.id, t.title, t.status
+                        )
+                        .as_bytes(),
+                    ),
+                    None => send_json(response_out, 200, b"{\"error\":\"permission-denied: core\"}"),
+                }
+            } else {
+                let projects = core::get_projects();
+                send_json(
+                    response_out,
+                    200,
+                    format!("{{\"status\":\"ok\",\"count\":{}}}", projects.len()).as_bytes(),
+                );
+            }
+        } else if path.contains("/cap/packages") {
+            let target = if path.contains("target=disallowed") {
+                "disallowed-pkg"
+            } else {
+                "test-pkg-b"
+            };
+            match packages::call(target, "my_extension", "echo", "{\"ping\":\"pong\"}") {
+                Ok(res) => send_json(
+                    response_out,
+                    200,
+                    format!("{{\"status\":\"ok\",\"result\":{res}}}").as_bytes(),
+                ),
+                Err(e) => {
+                    send_json(response_out, 200, format!("{{\"error\":\"{e}\"}}").as_bytes())
+                }
+            }
         } else {
             send_json(
                 response_out,
@@ -395,8 +502,10 @@ impl JobsGuest for MyGuest {
 }
 
 impl ExtensionsGuest for MyGuest {
-    fn call(_point: String, _method: String, _input_json: String) -> Result<String, String> {
-        Ok("{}".to_string())
+    fn call(point: String, method: String, input_json: String) -> Result<String, String> {
+        Ok(format!(
+            "{{\"point\":\"{point}\",\"method\":\"{method}\",\"echo\":{input_json}}}"
+        ))
     }
 }
 
