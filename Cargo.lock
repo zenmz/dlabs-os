@@ -1191,6 +1191,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dlabs-events"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "dlabs-http"
 version = "0.1.0"
 dependencies = [
@@ -1198,7 +1209,9 @@ dependencies = [
  "dlabs-config",
  "dlabs-crypt",
  "dlabs-db",
+ "dlabs-events",
  "dlabs-i18n",
+ "dlabs-jobs",
  "dlabs-legacy",
  "futures-util",
  "hex",
@@ -1225,6 +1238,23 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "dlabs-jobs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "dlabs-db",
+ "dlabs-events",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

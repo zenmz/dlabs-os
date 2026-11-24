@@ -96,6 +96,7 @@ impl AppState {
 pub fn create_app(state: AppState) -> Router {
     Router::new()
         .route("/_core/up", get(health_handler))
+        .route("/_core/jobs", get(crate::jobs::jobs_admin_handler))
         .route("/", get(shell_handler))
         .route("/build/{*path}", get(build_handler))
         .route("/storage/{*path}", get(storage_handler))
@@ -274,7 +275,7 @@ async fn ownership_guard(
     next: axum::middleware::Next,
 ) -> Response {
     let path = req.uri().path();
-    if path == "/_core/up" {
+    if path == "/_core/up" || path.starts_with("/_core/") {
         return next.run(req).await;
     }
 

@@ -11,6 +11,8 @@ members = [
     "crates/dlabs-crypt",
     "crates/dlabs-i18n",
     "crates/dlabs-realtime",
+    "crates/dlabs-events",
+    "crates/dlabs-jobs",
     "crates/xtask",
     "apps/server",
     "apps/desktop",
@@ -40,6 +42,7 @@ large_futures = "warn"
 # Async runtime
 tokio = { version = "1.53.1", features = ["full"] }
 futures-util = "0.3"
+async-trait = "0.1"
 
 # HTTP & Web
 axum = "0.8.9"
@@ -66,6 +69,8 @@ anyhow = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
+
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
 
 # System
 directories = "6.0"
@@ -108,3 +113,6 @@ dlabs-db = { path = "crates/dlabs-db" }
 dlabs-contract = { path = "crates/dlabs-contract" }
 dlabs-crypt = { path = "crates/dlabs-crypt" }
 dlabs-i18n = { path = "crates/dlabs-i18n" }
+dlabs-realtime = { path = "crates/dlabs-realtime" }
+dlabs-events = { path = "crates/dlabs-events" }
+dlabs-jobs = { path = "crates/dlabs-jobs" }

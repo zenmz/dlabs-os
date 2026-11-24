@@ -182,7 +182,7 @@ flowchart LR
 - **Verify:** `cargo test -p dlabs-realtime`; two-tab browser check.
 
 ### P1.11 Event bus, job queue, scheduler
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P1.1
 - **Read:** [10-target-architecture](10-target-architecture.md#background-work)
 - **Do:** `dlabs-events` (typed publish/subscribe), `dlabs-jobs` (durable SQLite queue in its own table `core_jobs`, retries, backoff, unique keys, visibility timeout), scheduler (5-field cron with the Vixie OR rule, intervals, overlap policy). Admin view: `GET /_core/jobs` JSON for debugging.
