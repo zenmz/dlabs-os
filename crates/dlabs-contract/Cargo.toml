@@ -12,7 +12,6 @@ workspace = true
 [dependencies]
 dlabs-config = { workspace = true }
 dlabs-db = { workspace = true }
-dlabs-legacy = { workspace = true }
 dlabs-http = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }

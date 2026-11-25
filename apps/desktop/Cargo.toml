@@ -15,7 +15,6 @@ tauri-build = { workspace = true }
 [dependencies]
 dlabs-config = { workspace = true }
 dlabs-http = { workspace = true }
-dlabs-legacy = { workspace = true }
 dlabs-supervisor = { workspace = true }
 dlabs-core = { workspace = true }
 

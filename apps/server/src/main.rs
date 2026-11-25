@@ -3,10 +3,8 @@
 #![allow(clippy::print_stdout)]
 
 use dlabs_config::{Config, Profile};
-use dlabs_core::LegacyStack;
 use dlabs_events::EventBus;
 use dlabs_http::{AppState, create_app, run_server};
-use dlabs_legacy::{LegacyForwarder, OwnershipMap};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -15,6 +13,7 @@ use tokio::net::TcpListener;
 
 mod daemon_cli;
 mod env_cli;
+mod import_cli;
 mod license_cli;
 mod p2p_cli;
 mod package_cli;
@@ -37,6 +36,7 @@ fn print_top_help() {
     println!("  p2p                   P2P daemon listener reload and mailbox compaction");
     println!("  update                Check, apply, and rebuild repository updates");
     println!("  provision             Package prerequisite system provisioning");
+    println!("  import                Import legacy DLabsOS install (env, DB split, P2P, keys, packages)");
     println!();
     println!("Server Options:");
     println!("  --profile <dev|production> Run with specific configuration profile");
@@ -60,6 +60,7 @@ async fn main() -> ExitCode {
             "p2p" => return p2p_cli::handle_p2p_command(&args[2..]).await,
             "update" => return update_cli::handle_update_command(&args[2..]).await,
             "provision" => return provision_cli::handle_provision_command(&args[2..]).await,
+            "import" => return import_cli::handle_import_command(&args[2..]).await,
             "--help" | "-h" | "help" => {
                 print_top_help();
                 return ExitCode::SUCCESS;
@@ -71,7 +72,7 @@ async fn main() -> ExitCode {
     let mut config_path_opt: Option<PathBuf> = None;
     let mut bind_host_opt: Option<String> = None;
     let mut print_config = false;
-    let mut no_sidecars = std::env::var("DLABS_NO_SIDECARS")
+    let mut _no_sidecars = std::env::var("DLABS_NO_SIDECARS")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
 
@@ -79,7 +80,7 @@ async fn main() -> ExitCode {
     while i < args.len() {
         match args[i].as_str() {
             "--no-sidecars" => {
-                no_sidecars = true;
+                _no_sidecars = true;
             }
             "--bind" => {
                 if i + 1 < args.len() {
@@ -184,21 +185,7 @@ async fn main() -> ExitCode {
         .with_env_filter(&config.log_level)
         .try_init();
 
-    // 1. Optionally supervise legacy sidecar stack in sequence
-    let mut legacy_stack: Option<LegacyStack> = None;
-    if !no_sidecars {
-        let legacy_path = config.resolve_legacy_path();
-        let sidecar_logs = config.data_dir.join("logs").join("sidecars");
-        let mut stack = LegacyStack::new(legacy_path, config.ports, sidecar_logs);
-        println!("Starting supervised legacy sidecar stack...");
-        if let Err(e) = stack.start().await {
-            eprintln!("Failed to start legacy sidecars: {e}");
-            return ExitCode::from(1);
-        }
-        legacy_stack = Some(stack);
-    }
-
-    // 2. Bind core gateway listener
+    // 1. Bind core gateway listener
     let bind_host = bind_host_opt
         .or_else(|| std::env::var("DLABS_HOST").ok())
         .or_else(|| std::env::var("DLABS_BIND").ok())
@@ -208,9 +195,6 @@ async fn main() -> ExitCode {
         Ok(l) => l,
         Err(e) => {
             eprintln!("Failed to bind to {bind_addr}: {e}");
-            if let Some(mut stack) = legacy_stack {
-                let _ = stack.stop().await;
-            }
             return ExitCode::from(1);
         }
     };
@@ -219,26 +203,14 @@ async fn main() -> ExitCode {
         "DLabsOS core server running on http://{} (profile: {})",
         bind_addr, config.profile
     );
-    println!(
-        "Strangler proxy forwarding unported routes to legacy backend at 127.0.0.1:{}",
-        config.ports.legacy
-    );
-
-    let forwarder = Arc::new(LegacyForwarder::new(config.ports.legacy));
-    let ownership = Arc::new(OwnershipMap::default_embedded());
 
     let event_bus = Arc::new(EventBus::new(100));
-    let state = AppState::new(
-        forwarder,
-        ownership,
-        config.ports.legacy,
-        config.legacy.force_legacy.clone(),
-    )
-    .with_event_bus(event_bus);
+    let state = AppState::new()
+        .with_event_bus(event_bus);
 
     let app = create_app(state);
 
-    // 3. Graceful shutdown handler
+    // 2. Graceful shutdown handler
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
         #[cfg(unix)]
@@ -273,14 +245,6 @@ async fn main() -> ExitCode {
             }
         }
         _ = shutdown_rx => {}
-    }
-
-    // 4. Gracefully terminate supervised sidecars in reverse order
-    if let Some(mut stack) = legacy_stack {
-        println!("Stopping supervised legacy sidecars...");
-        if let Err(e) = stack.stop().await {
-            eprintln!("Error stopping sidecars: {e}");
-        }
     }
 
     println!("DLabsOS core server shut down cleanly.");

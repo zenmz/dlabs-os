@@ -1782,7 +1782,6 @@ dependencies = [
  "dlabs-config",
  "dlabs-db",
  "dlabs-http",
- "dlabs-legacy",
  "regex",
  "reqwest 0.12.28",
  "serde",
@@ -1802,8 +1801,9 @@ dependencies = [
  "chrono",
  "dlabs-agent",
  "dlabs-config",
+ "dlabs-crypt",
+ "dlabs-db",
  "dlabs-events",
- "dlabs-legacy",
  "dlabs-metrics",
  "dlabs-p2p",
  "dlabs-pty",
@@ -1860,7 +1860,6 @@ dependencies = [
  "dlabs-config",
  "dlabs-core",
  "dlabs-http",
- "dlabs-legacy",
  "dlabs-supervisor",
  "reqwest 0.12.28",
  "serde",
@@ -1904,7 +1903,6 @@ dependencies = [
  "dlabs-events",
  "dlabs-i18n",
  "dlabs-jobs",
- "dlabs-legacy",
  "dlabs-licensing",
  "dlabs-plugin-host",
  "dlabs-plugin-sdk",
@@ -1969,26 +1967,6 @@ dependencies = [
  "subtle",
  "tempfile",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "dlabs-legacy"
-version = "0.1.0"
-dependencies = [
- "axum",
- "dlabs-config",
- "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml 0.8.2",
- "tracing",
 ]
 
 [[package]]
@@ -2196,15 +2174,16 @@ version = "0.1.0"
 dependencies = [
  "dlabs-config",
  "dlabs-core",
+ "dlabs-db",
  "dlabs-events",
  "dlabs-http",
- "dlabs-legacy",
  "dlabs-licensing",
  "dlabs-plugin-host",
  "hex",
  "rand 0.9.5",
  "serde",
  "serde_json",
+ "sqlx",
  "tempfile",
  "tokio",
  "tracing",

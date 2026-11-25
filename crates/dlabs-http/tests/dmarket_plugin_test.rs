@@ -4,8 +4,6 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use dlabs_legacy::LegacyForwarder;
-use dlabs_legacy::ownership::OwnershipMap;
 use dlabs_plugin_host::permissions::{FileAccess, FileScopePermission, PackagePermissions};
 use dlabs_plugin_host::{CompileCache, HostEngine, PackageLimits, PluginHostManager};
 use http_body_util::BodyExt;
@@ -77,14 +75,7 @@ async fn setup_dmarket_app() -> (axum::Router, tempfile::TempDir, sqlx::SqlitePo
         .await
         .expect("run dmarket baseline migration");
 
-    let ownership_content =
-        std::fs::read_to_string("crates/dlabs-legacy/ownership.toml").unwrap_or_else(|_| {
-            std::fs::read_to_string("../../crates/dlabs-legacy/ownership.toml").unwrap_or_default()
-        });
-    let ownership = Arc::new(OwnershipMap::from_toml_str(&ownership_content).unwrap_or_default());
-    let forwarder = Arc::new(LegacyForwarder::new(8000));
-
-    let state = dlabs_http::router::AppState::new(forwarder, ownership, 8000, Vec::new())
+    let state = dlabs_http::router::AppState::new()
         .with_workspace_root(workspace_root.clone())
         .with_plugin_manager(manager);
 

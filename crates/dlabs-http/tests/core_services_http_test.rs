@@ -2,16 +2,11 @@
 
 use axum::http::StatusCode;
 use dlabs_http::{AppState, create_app};
-use dlabs_legacy::{LegacyForwarder, OwnershipMap};
 use serde_json::json;
-use std::sync::Arc;
 use tokio::net::TcpListener;
 
 async fn spawn_test_server() -> (String, tokio::task::JoinHandle<()>) {
-    let dummy_port = 59990;
-    let forwarder = Arc::new(LegacyForwarder::new(dummy_port));
-    let ownership = Arc::new(OwnershipMap::default_embedded());
-    let state = AppState::new(forwarder, ownership, dummy_port, vec![]);
+    let state = AppState::new();
 
     let app = create_app(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -7,7 +7,6 @@ members = [
     "crates/dlabs-mcp",
     "crates/dlabs-http",
     "crates/dlabs-keyvault",
-    "crates/dlabs-legacy",
     "crates/dlabs-licensing",
     "crates/dlabs-supervisor",
     "crates/dlabs-core",
@@ -138,7 +137,6 @@ dlabs-commerce = { path = "crates/dlabs-commerce" }
 dlabs-config = { path = "crates/dlabs-config" }
 dlabs-http = { path = "crates/dlabs-http" }
 dlabs-keyvault = { path = "crates/dlabs-keyvault" }
-dlabs-legacy = { path = "crates/dlabs-legacy" }
 dlabs-licensing = { path = "crates/dlabs-licensing" }
 dlabs-supervisor = { path = "crates/dlabs-supervisor" }
 dlabs-core = { path = "crates/dlabs-core" }
@@ -155,3 +153,9 @@ dlabs-agent = { path = "crates/dlabs-agent" }
 dlabs-plugin-host = { path = "crates/dlabs-plugin-host" }
 dlabs-plugin-sdk = { path = "crates/dlabs-plugin-sdk" }
 dlabs-p2p = { path = "crates/dlabs-p2p" }
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

@@ -26,6 +26,7 @@ fn test_cli_top_level_help_and_subcommands_list() {
     assert!(stdout.contains("p2p"));
     assert!(stdout.contains("update"));
     assert!(stdout.contains("provision"));
+    assert!(stdout.contains("import"));
 }
 
 #[test]
@@ -227,4 +228,31 @@ fn test_cli_update_and_provision_commands() {
     assert!(output_prov.status.success());
     let stdout_prov = String::from_utf8_lossy(&output_prov.stdout);
     assert!(stdout_prov.contains("Provisioning package-declared system prerequisites..."));
+}
+
+#[test]
+fn test_cli_import_command_help_and_dry_run() {
+    let binary = env!("CARGO_BIN_EXE_dlabs-server");
+
+    // Help
+    let output_help = Command::new(binary)
+        .args(["import", "--help"])
+        .output()
+        .unwrap();
+    assert!(output_help.status.success());
+    let stdout_help = String::from_utf8_lossy(&output_help.stdout);
+    assert!(stdout_help.contains("DLabsOS Import CLI"));
+    assert!(stdout_help.contains("--source"));
+    assert!(stdout_help.contains("--target"));
+    assert!(stdout_help.contains("--dry-run"));
+
+    // Dry-run on invalid dir fails with validation error
+    let temp = tempdir().unwrap();
+    let output_dry = Command::new(binary)
+        .args(["import", "--source", temp.path().to_str().unwrap(), "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(!output_dry.status.success());
+    let stderr_dry = String::from_utf8_lossy(&output_dry.stderr);
+    assert!(stderr_dry.contains("validation failed"));
 }

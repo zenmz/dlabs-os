@@ -107,9 +107,6 @@ fn test_scan_manifests_in_directory() {
 async fn test_package_frontend_assets_and_enrichment() {
     use dlabs_http::create_app;
     use dlabs_http::router::AppState;
-    use dlabs_legacy::LegacyForwarder;
-    use dlabs_legacy::ownership::OwnershipMap;
-    use std::sync::Arc;
     use tokio::net::TcpListener;
 
     let temp = tempdir().unwrap();
@@ -141,9 +138,7 @@ async fn test_package_frontend_assets_and_enrichment() {
     std::fs::write(frontend_dist.join("style.css"), ".dnote { color: red; }").unwrap();
     std::fs::write(frontend_lang.join("en.json"), r#"{"title": "Notes"}"#).unwrap();
 
-    let forwarder = Arc::new(LegacyForwarder::new(5757));
-    let ownership = Arc::new(OwnershipMap::default_embedded());
-    let state = AppState::new(forwarder, ownership, 5757, Vec::new())
+    let state = AppState::new()
         .with_workspace_root(temp.path().to_path_buf());
 
     let app = create_app(state);
@@ -223,10 +218,7 @@ async fn test_package_frontend_assets_and_enrichment() {
 async fn test_http_package_installer_api() {
     use dlabs_http::create_app;
     use dlabs_http::router::AppState;
-    use dlabs_legacy::LegacyForwarder;
-    use dlabs_legacy::ownership::OwnershipMap;
     use dlabs_plugin_host::installer::PackageInstaller;
-    use std::sync::Arc;
     use tokio::net::TcpListener;
 
     let temp = tempdir().unwrap();
@@ -257,10 +249,8 @@ async fn test_http_package_installer_api() {
     let ws_dir = temp.path().join("workspace");
     std::fs::create_dir_all(&ws_dir).unwrap();
 
-    let forwarder = Arc::new(LegacyForwarder::new(5758));
-    let ownership = Arc::new(OwnershipMap::default_embedded());
     let state =
-        AppState::new(forwarder, ownership, 5758, Vec::new()).with_workspace_root(ws_dir.clone());
+        AppState::new().with_workspace_root(ws_dir.clone());
 
     let app = create_app(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

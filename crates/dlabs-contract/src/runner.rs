@@ -271,7 +271,7 @@ impl RustServer {
     pub async fn start(
         workspace_root: &Path,
         port: Option<u16>,
-        legacy_port: u16,
+        _legacy_port: u16,
         db_pool: Option<DbPool>,
     ) -> Result<Self, ContractError> {
         let port = port.unwrap_or_else(get_ephemeral_port);
@@ -280,16 +280,9 @@ impl RustServer {
             .map_err(ContractError::Io)?;
 
         let db_holder = Arc::new(tokio::sync::RwLock::new(db_pool));
-        let forwarder = Arc::new(dlabs_legacy::LegacyForwarder::new(legacy_port));
-        let ownership = Arc::new(dlabs_legacy::OwnershipMap::default_embedded());
-        let state = dlabs_http::AppState::new(
-            forwarder,
-            ownership,
-            legacy_port,
-            vec![],
-        )
-        .with_db_holder(db_holder.clone())
-        .with_workspace_root(workspace_root.to_path_buf());
+        let state = dlabs_http::AppState::new()
+            .with_db_holder(db_holder.clone())
+            .with_workspace_root(workspace_root.to_path_buf());
 
         let app = dlabs_http::create_app(state);
         let handle = tokio::spawn(async move {
@@ -342,17 +335,30 @@ pub async fn run_cases(
     let mut report = RunReport::default();
     let client = reqwest::Client::new();
 
-    let mut laravel_server =
-        if target == Target::Laravel || target == Target::Both || target == Target::Rust {
-            Some(LaravelServer::start(workspace_root, port).await?)
-        } else {
-            None
-        };
+    let mut laravel_server = if target == Target::Laravel || target == Target::Both {
+        Some(LaravelServer::start(workspace_root, port).await?)
+    } else {
+        None
+    };
 
     let rust_server = if target == Target::Rust || target == Target::Both {
         let legacy_port = laravel_server.as_ref().map(|s| s.port()).unwrap_or(0);
-        let pool = laravel_server.as_ref().map(|s| s.pool().clone());
-        Some(RustServer::start(workspace_root, None, legacy_port, pool).await?)
+        let pool = if let Some(s) = laravel_server.as_ref() {
+            s.pool().clone()
+        } else {
+            let tmp_db = NamedTempFile::new().map_err(ContractError::Io)?;
+            let pool = DbPool::connect(tmp_db.path()).await?;
+            let schema_path = workspace_root.join("tests/contract/schema/legacy.sql");
+            if schema_path.is_file() {
+                let schema_sql = std::fs::read_to_string(&schema_path)?;
+                pool.execute_script(&schema_sql).await?;
+            }
+            let _ = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+                .execute(pool.inner())
+                .await;
+            pool
+        };
+        Some(RustServer::start(workspace_root, None, legacy_port, Some(pool)).await?)
     } else {
         None
     };

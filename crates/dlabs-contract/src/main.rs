@@ -92,7 +92,7 @@ fn run_coverage_cli(args: &[String]) -> Result<ExitCode, Box<dyn std::error::Err
 }
 
 async fn run_test_cli(args: &[String]) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let mut target = Target::Laravel;
+    let mut target = Target::Rust;
     let mut port: Option<u16> = None;
     let mut paths = Vec::new();
 
@@ -167,7 +167,7 @@ async fn run_test_cli(args: &[String]) -> Result<ExitCode, Box<dyn std::error::E
 fn find_workspace_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let mut cur = std::env::current_dir()?;
     for _ in 0..6 {
-        if cur.join("Cargo.toml").is_file() && cur.join("artisan").is_file() {
+        if cur.join("Cargo.toml").is_file() && cur.join("crates").is_dir() {
             return Ok(cur);
         }
         if !cur.pop() {

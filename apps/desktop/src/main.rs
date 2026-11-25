@@ -3,9 +3,7 @@
 #![allow(clippy::print_stdout)]
 
 use dlabs_config::{Config, Profile};
-use dlabs_core::LegacyStack;
 use dlabs_http::{AppState, create_app, run_server};
-use dlabs_legacy::{LegacyForwarder, OwnershipMap};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -23,7 +21,6 @@ static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 struct DesktopAppState {
     #[allow(dead_code)]
     config: Config,
-    legacy_stack: Mutex<Option<LegacyStack>>,
     shutdown_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
@@ -31,14 +28,14 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let mut profile_opt: Option<Profile> = None;
     let mut config_path_opt: Option<PathBuf> = None;
-    let mut no_sidecars = false;
+    let mut _no_sidecars = false;
     let mut print_config = false;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--no-sidecars" => {
-                no_sidecars = true;
+                _no_sidecars = true;
             }
             "--print-config" => {
                 print_config = true;
@@ -121,7 +118,6 @@ fn main() -> ExitCode {
 
     let app_state = Arc::new(DesktopAppState {
         config: config.clone(),
-        legacy_stack: Mutex::new(None),
         shutdown_tx: Mutex::new(None),
     });
 
@@ -211,19 +207,6 @@ fn main() -> ExitCode {
 
             // Asynchronously launch core services and wait for health
             tauri::async_runtime::spawn(async move {
-                if !no_sidecars {
-                    let legacy_path = config_clone.resolve_legacy_path();
-                    let sidecar_logs = config_clone.data_dir.join("logs").join("sidecars");
-                    let mut stack = LegacyStack::new(legacy_path, config_clone.ports, sidecar_logs);
-                    println!("Desktop: starting supervised legacy sidecar stack...");
-                    if let Err(e) = stack.start().await {
-                        eprintln!("Desktop: failed to start legacy sidecars: {e}");
-                    } else {
-                        let mut guard = state_for_task.legacy_stack.lock().await;
-                        *guard = Some(stack);
-                    }
-                }
-
                 // Bind HTTP listener on core port
                 let bind_addr = format!("127.0.0.1:{}", config_clone.ports.core);
                 let listener = match TcpListener::bind(&bind_addr).await {
@@ -234,14 +217,7 @@ fn main() -> ExitCode {
                     }
                 };
 
-                let forwarder = Arc::new(LegacyForwarder::new(config_clone.ports.legacy));
-                let ownership = Arc::new(OwnershipMap::default_embedded());
-                let http_state = AppState::new(
-                    forwarder,
-                    ownership,
-                    config_clone.ports.legacy,
-                    config_clone.legacy.force_legacy.clone(),
-                );
+                let http_state = AppState::new();
 
                 let router = create_app(http_state);
                 let (tx, rx) = tokio::sync::oneshot::channel::<()>();
@@ -338,18 +314,9 @@ fn main() -> ExitCode {
                 if let Some(tx) = state.shutdown_tx.lock().await.take() {
                     let _ = tx.send(());
                 }
-
-                // Stop supervised legacy sidecars
-                let mut stack_guard = state.legacy_stack.lock().await;
-                if let Some(mut stack) = stack_guard.take() {
-                    println!("Desktop: stopping supervised legacy sidecars...");
-                    if let Err(e) = stack.stop().await {
-                        eprintln!("Desktop: error stopping sidecars: {e}");
-                    }
-                }
             });
 
-            println!("Desktop: sidecars stopped. Exiting app.");
+            println!("Desktop: core shut down cleanly. Exiting app.");
             handle.exit(0);
         }
     });

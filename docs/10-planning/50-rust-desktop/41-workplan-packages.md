@@ -112,28 +112,28 @@ Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11
 ## P7 - Final cutover
 
 ### P7.1 Database split
-- **Status:** todo
+- **Status:** done
 - **Depends on:** every P5 task
 - **Do:** produce `core.sqlite` from the legacy database (package tables already moved; drop Laravel framework tables), generate the Rust baseline migration from the final schema, make `dlabs-db` the only schema owner.
 
 ### P7.2 Importer
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P7.1
 - **Read:** [30-migration-strategy](30-migration-strategy.md#import-from-an-existing-install)
 - **Do:** finish the first-launch importer and `dlabs-server import`; test it against copies of real installs (the development node, a Windows node, a Docker peer).
 - **Acceptance:** after import, P2P endpoint id, contacts, licenses, vault access, and every package's data are present; the self-check passes.
 
 ### P7.3 Remove Laravel
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P7.2
 - **Do:** delete `app/`, `routes/`, `config/`, `bootstrap/`, `database/migrations`, `lang/*.php` (JSON catalogs stay), `composer.*`, `artisan`, `vendor` handling, `tests/` PHP suites (contract suite stays, running `--target rust` only), `crates/dlabs-legacy`; Vite config without `laravel-vite-plugin`; update `CLAUDE.md` commands.
 
 ### P7.4 Documentation
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P7.3
 - **Do:** rewrite `docs/00-reference/` for the Rust system (architecture, structure, database, runtime paths, process runner, plugins, MCP, release, updates), delete obsolete docs, move adopted decisions from [70-decisions-and-risks](70-decisions-and-risks.md) into their owning reference docs, and delete this planning folder (history stays in Git).
 
 ### P7.5 Release 1.0
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P7.3, P6.2
 - **Do:** signed installers for macOS and Windows, server binaries for Linux, release notes, owner sign-off.

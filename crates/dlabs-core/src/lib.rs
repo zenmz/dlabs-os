@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod error;
+pub mod importer;
 pub mod legacy_stack;
 pub mod mailbox_bridge;
 pub mod metrics;
@@ -25,3 +26,4 @@ pub use supervisor::start_supervisor_service;
 
 pub use services::*;
 pub use support::*;
+pub use importer::*;

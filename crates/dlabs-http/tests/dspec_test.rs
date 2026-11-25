@@ -4,8 +4,6 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use dlabs_legacy::LegacyForwarder;
-use dlabs_legacy::ownership::{ModuleState, OwnershipMap};
 use dlabs_plugin_host::permissions::{
     FileAccess, FileScopePermission, PackagePermissions, ProcessArgs, ProcessPermission,
 };
@@ -86,14 +84,7 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
         .await
         .expect("run dspec baseline migration");
 
-    let ownership_content =
-        std::fs::read_to_string("crates/dlabs-legacy/ownership.toml").unwrap_or_else(|_| {
-            std::fs::read_to_string("../../crates/dlabs-legacy/ownership.toml").unwrap_or_default()
-        });
-    let ownership = Arc::new(OwnershipMap::from_toml_str(&ownership_content).unwrap_or_default());
-    let forwarder = Arc::new(LegacyForwarder::new(8000));
-
-    let state = dlabs_http::router::AppState::new(forwarder, ownership, 8000, Vec::new())
+    let state = dlabs_http::router::AppState::new()
         .with_workspace_root(workspace_root.clone())
         .with_plugin_manager(manager.clone());
 
@@ -105,27 +96,8 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
 async fn test_dspec_ownership_and_wasm_host_integration() {
     let (app, _temp_dir, _manager) = setup_app().await;
 
-    // 1. Verify Strangler ownership
-    let ownership_content =
-        std::fs::read_to_string("crates/dlabs-legacy/ownership.toml").unwrap_or_else(|_| {
-            std::fs::read_to_string("../../crates/dlabs-legacy/ownership.toml").unwrap_or_default()
-        });
-    let ownership = OwnershipMap::from_toml_str(&ownership_content).unwrap();
-    assert_eq!(
-        ownership.resolve("GET", "/api/plugins/dspec/projects", &[]).state,
-        ModuleState::Rust
-    );
-    assert_eq!(
-        ownership.resolve("POST", "/api/plugins/dspec/projects", &[]).state,
-        ModuleState::Rust
-    );
-    assert_eq!(
-        ownership.resolve_mailbox("dspec", "", &[]),
-        ModuleState::Rust
-    );
-
-    // 2. Test HTTP routes through Strangler Proxy Router & Guest WASM
-    // 2a. GET /api/plugins/dspec/projects
+    // Test HTTP routes through Guest WASM
+    // 1. GET /api/plugins/dspec/projects
     let req = Request::builder()
         .method("GET")
         .uri("/api/plugins/dspec/projects")

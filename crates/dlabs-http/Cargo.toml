@@ -12,7 +12,6 @@ dlabs-config = { workspace = true }
 dlabs-core = { workspace = true }
 dlabs-licensing = { workspace = true }
 chrono = { workspace = true }
-dlabs-legacy = { workspace = true }
 dlabs-db = { workspace = true }
 dlabs-crypt = { workspace = true }
 dlabs-i18n = { workspace = true }

@@ -4,7 +4,6 @@ use axum::http::StatusCode;
 use dlabs_db::TestDatabase;
 use dlabs_http::{AppState, create_app};
 use dlabs_jobs::{EnqueueOptions, JobQueue, init_jobs_table};
-use dlabs_legacy::{LegacyForwarder, OwnershipMap};
 use reqwest::Client;
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -26,9 +25,7 @@ async fn test_core_jobs_admin_endpoint() {
     let port = listener.local_addr().unwrap().port();
 
     let db_holder = Arc::new(RwLock::new(Some(pool)));
-    let forwarder = Arc::new(LegacyForwarder::new(19999));
-    let ownership = Arc::new(OwnershipMap::default_embedded());
-    let state = AppState::new(forwarder, ownership, 19999, vec![]).with_db_holder(db_holder);
+    let state = AppState::new().with_db_holder(db_holder);
 
     let app = create_app(state);
     tokio::spawn(async move {

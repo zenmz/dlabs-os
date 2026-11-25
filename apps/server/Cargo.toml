@@ -10,7 +10,6 @@ workspace = true
 [dependencies]
 dlabs-config = { workspace = true }
 dlabs-core = { workspace = true }
-dlabs-legacy = { workspace = true }
 dlabs-licensing = { workspace = true }
 dlabs-http = { workspace = true }
 dlabs-plugin-host = { workspace = true }
@@ -25,3 +24,5 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+dlabs-db = { workspace = true }
+sqlx = { workspace = true }

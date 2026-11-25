@@ -13,14 +13,12 @@ use crate::shell::{render_shell_html, resolve_boot_payload};
 use crate::static_files::serve_static_file;
 use crate::workspace;
 use axum::Router;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use dlabs_db::DbPool;
 use dlabs_i18n::I18n;
-use dlabs_legacy::{LegacyForwarder, ModuleState, OwnershipMap};
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -28,10 +26,6 @@ use tokio::sync::RwLock;
 /// Shared application state for DLabsOS HTTP server.
 #[derive(Clone)]
 pub struct AppState {
-    pub forwarder: Arc<LegacyForwarder>,
-    pub ownership: Arc<OwnershipMap>,
-    pub legacy_port: u16,
-    pub force_legacy: Vec<String>,
     pub db_holder: Arc<RwLock<Option<DbPool>>>,
     pub i18n: Arc<I18n>,
     pub workspace_root: PathBuf,
@@ -48,26 +42,21 @@ pub struct AppState {
 impl std::fmt::Debug for AppState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AppState")
-            .field("legacy_port", &self.legacy_port)
-            .field("force_legacy", &self.force_legacy)
             .field("workspace_root", &self.workspace_root)
             .finish_non_exhaustive()
     }
 }
 
+impl Default for AppState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AppState {
     /// Constructs a new `AppState` with standard defaults.
-    pub fn new(
-        forwarder: Arc<LegacyForwarder>,
-        ownership: Arc<OwnershipMap>,
-        legacy_port: u16,
-        force_legacy: Vec<String>,
-    ) -> Self {
+    pub fn new() -> Self {
         Self {
-            forwarder,
-            ownership,
-            legacy_port,
-            force_legacy,
             db_holder: Arc::new(RwLock::new(None)),
             i18n: Arc::new(I18n::default()),
             workspace_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -494,10 +483,6 @@ pub fn create_app(state: AppState) -> Router {
         .route("/api/ai/status", get(ai_routes::get_status))
         .route("/api/ai/one-shot", post(ai_routes::prompt_one_shot))
         .fallback(fallback_handler)
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            ownership_guard,
-        ))
         .layer(axum::middleware::from_fn(verify_browser_origin))
         .layer(axum::middleware::from_fn(locale_negotiation_middleware))
         .layer(axum::middleware::from_fn(request_id_middleware))
@@ -505,32 +490,8 @@ pub fn create_app(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn health_handler(State(state): State<AppState>) -> impl axum::response::IntoResponse {
-    check_health(state.legacy_port).await
-}
-
-async fn ownership_guard(
-    State(state): State<AppState>,
-    req: Request,
-    next: axum::middleware::Next,
-) -> Response {
-    let path = req.uri().path();
-    if path == "/_core/up" || path.starts_with("/_core/") {
-        return next.run(req).await;
-    }
-
-    let method = req.method().as_str();
-    let resolution = state.ownership.resolve(method, path, &state.force_legacy);
-
-    if resolution.state != ModuleState::Rust {
-        let client_ip = req
-            .extensions()
-            .get::<ConnectInfo<SocketAddr>>()
-            .map(|ci| ci.0.ip());
-        return state.forwarder.forward(req, client_ip).await;
-    }
-
-    next.run(req).await
+async fn health_handler() -> impl axum::response::IntoResponse {
+    check_health(0).await
 }
 
 async fn shell_handler(State(state): State<AppState>, req: Request) -> Response {
@@ -590,13 +551,19 @@ async fn robots_handler(State(state): State<AppState>) -> Response {
     serve_static_file(&public_dir, "robots.txt", false).await
 }
 
-async fn fallback_handler(State(state): State<AppState>, req: Request) -> Response {
-    let client_ip = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip());
-
-    state.forwarder.forward(req, client_ip).await
+async fn fallback_handler(req: Request) -> Response {
+    if req.uri().path().starts_with("/api/") {
+        (
+            StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({
+                "error": "Not Found",
+                "message": format!("Route {} not found", req.uri().path()),
+            })),
+        )
+            .into_response()
+    } else {
+        (StatusCode::NOT_FOUND, "Not Found").into_response()
+    }
 }
 
 async fn plugin_dispatch_handler(
@@ -609,11 +576,13 @@ async fn plugin_dispatch_handler(
     {
         return manager.dispatch_http(&slug, req).await;
     }
-    let client_ip = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip());
-    state.forwarder.forward(req, client_ip).await
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(serde_json::json!({
+            "error": format!("Package '{slug}' not found")
+        })),
+    )
+        .into_response()
 }
 
 async fn plugin_dispatch_path_handler(
@@ -626,11 +595,13 @@ async fn plugin_dispatch_path_handler(
     {
         return manager.dispatch_http(&slug, req).await;
     }
-    let client_ip = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip());
-    state.forwarder.forward(req, client_ip).await
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(serde_json::json!({
+            "error": format!("Package '{slug}' not found")
+        })),
+    )
+        .into_response()
 }
 
 async fn ai_chat_dispatch_handler(State(state): State<AppState>, req: Request) -> Response {
@@ -639,11 +610,13 @@ async fn ai_chat_dispatch_handler(State(state): State<AppState>, req: Request) -
     {
         return manager.dispatch_http("ai-chat", req).await;
     }
-    let client_ip = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip());
-    state.forwarder.forward(req, client_ip).await
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(serde_json::json!({
+            "error": "Package 'ai-chat' not found"
+        })),
+    )
+        .into_response()
 }
 
 async fn ai_chat_dispatch_path_handler(
@@ -656,10 +629,12 @@ async fn ai_chat_dispatch_path_handler(
     {
         return manager.dispatch_http("ai-chat", req).await;
     }
-    let client_ip = req
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip());
-    state.forwarder.forward(req, client_ip).await
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(serde_json::json!({
+            "error": "Package 'ai-chat' not found"
+        })),
+    )
+        .into_response()
 }
 

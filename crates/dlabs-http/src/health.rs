@@ -31,6 +31,23 @@ pub struct UpResponse {
 
 /// Probes the legacy backend `/up` endpoint and returns a consolidated health report.
 pub async fn check_health(legacy_port: u16) -> (StatusCode, Json<UpResponse>) {
+    if legacy_port == 0 {
+        return (
+            StatusCode::OK,
+            Json(UpResponse {
+                status: "ok".to_string(),
+                core: CoreHealth {
+                    status: "ok".to_string(),
+                },
+                legacy: LegacyHealth {
+                    status: "retired".to_string(),
+                    status_code: None,
+                    error: None,
+                },
+            }),
+        );
+    }
+
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
