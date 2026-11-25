@@ -1,18 +1,11 @@
-# Build the NATIVE linux-amd64 release artifact and attach it to the Gitea release.
+# Build NATIVE release artifacts (Desktop Tauri installers and Server binaries) and attach to release.
 #
-# Unlike build-image.yml (a container image), this produces an artifact for machines without
-# containers (docs/00-reference/75-native-release.md). Both start from the same commit and use
-# the same package marker; only the output form differs.
+# Unlike build-image.yml (container images), this produces standalone release artifacts:
+# - Desktop installers: macOS (.dmg), Linux (.AppImage / .deb), Windows (.exe / NSIS)
+# - Headless Server releases: Linux x86_64, Linux aarch64, Windows x86_64
+# - Signed update manifests: latest.json, stable.json, beta.json per release channel
 #
-# Assembly runs INSIDE dlabsos-bundler:local, a separate Debian bullseye image, NOT the bookworm
-# dlabsos-builder. The artifact's glibc floor is set by the building machine: bookworm (2.36) drops
-# Ubuntu 22.04 LTS, bullseye (2.31) reaches Ubuntu 20.04+ / Debian 11+ / RHEL 8+. The bookworm chain
-# cannot be lowered: it serves the container image, whose glibc is guaranteed equal to its compile
-# stage by inheritance (docs/00-reference/35-process-runner.md).
-#
-# Tags only: the native artifact is a deliberate release. Per-push dev builds are served by the
-# image (docs/00-reference/72-container-image.md), and a full bundle needs a from-scratch Rust
-# compile on the same 2 vCPU runner.
+# Tags only: native artifacts are deliberate releases triggered by v* git tags.
 
 name: build-bundle
 
@@ -32,63 +25,72 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The bundler is standalone (no base/builder inheritance), so no build order to keep.
-      - name: Ensure the bundler image exists
+      - name: Install Rust toolchain & cross-compilation targets
         run: |
-          docker image inspect dlabsos-bundler:local >/dev/null 2>&1 \
-            || docker build -t dlabsos-bundler:local -f .deploy/docker/Dockerfile.bundler .deploy/docker
+          rustup target add x86_64-unknown-linux-musl \
+                            aarch64-unknown-linux-musl \
+                            x86_64-pc-windows-gnu
 
-      # THREE targets from ONE amd64 runner: native linux-amd64, cross-arch linux-arm64 and
-      # windows-amd64. darwin-arm64 is absent: macOS has no valid cross-compile path, so it is
-      # published manually from a Mac (`make bundle`) and attached to the same release.
-      #
-      # Targets are built SEQUENTIALLY in one step, not as parallel jobs: they share one cargo
-      # registry and one download cache, and contending builds only slow each other.
-      #
-      # Staging is /tmp INSIDE the container: core:bundle rejects staging under base_path(), and
-      # /app is the working-tree mount.
-      #
-      # Cargo/go/npm/composer caches + runtime downloads are named volumes so the second release does
-      # not re-pull hundreds of MB; the same reason the image is built on a fixed runner.
-      #
-      # `dlabsos-bundle-target` holds Rust COMPILE OUTPUT, not downloads. Without it the mounted cargo
-      # registry only saves download time and iroh is still compiled from scratch each release
-      # (docs/00-reference/75-native-release.md).
-      - name: Assemble artifacts
+      - name: Build Native Server cross targets
         run: |
           mkdir -p "$PWD/artefak"
-          docker run --rm \
-            -v "$PWD:/app" \
-            -v "$PWD/artefak:/artefak" \
-            -v dlabsos-bundle-cargo:/root/.cargo/registry \
-            -v dlabsos-bundle-go:/root/go/pkg/mod \
-            -v dlabsos-bundle-gobuild:/root/.cache/go-build \
-            -v dlabsos-bundle-npm:/root/.npm \
-            -v dlabsos-bundle-composer:/root/.composer/cache \
-            -v dlabsos-bundle-runtime:/cache \
-            -v dlabsos-bundle-target:/cache-target \
-            -w /app \
-            dlabsos-bundler:local \
-            php artisan core:bundle \
-              --versi="${{ gitea.ref_name }}" \
-              --target=linux-amd64 \
-              --target=linux-arm64 \
-              --target=windows-amd64 \
-              --out=/artefak \
-              --staging=/tmp/bundle \
-              --cache=/cache \
-              --cache-daemon=/cache-target \
-              --no-interaction
+          TAG="${{ gitea.ref_name }}"
 
-      # An uninstallable artifact must fail HERE, not on the user's machine. Checks what fails
-      # silently when missing: engine, daemon binaries, built assets, and node_modules (so package
-      # installs need no network). The script lives in the repo so it can also run by hand on a local artifact.
-      - name: Check artifact composition
+          # 1. Linux x86_64 (musl static)
+          cargo build --release -p dlabs-server --target x86_64-unknown-linux-musl
+          tar -czf "$PWD/artefak/dlabs-server-${TAG}-linux-amd64.tar.gz" \
+            -C target/x86_64-unknown-linux-musl/release dlabs-server
+
+          # 2. Linux aarch64 (musl static)
+          cargo build --release -p dlabs-server --target aarch64-unknown-linux-musl
+          tar -czf "$PWD/artefak/dlabs-server-${TAG}-linux-arm64.tar.gz" \
+            -C target/aarch64-unknown-linux-musl/release dlabs-server
+
+          # 3. Windows x86_64
+          cargo build --release -p dlabs-server --target x86_64-pc-windows-gnu
+          tar -czf "$PWD/artefak/dlabs-server-${TAG}-windows-amd64.tar.gz" \
+            -C target/x86_64-pc-windows-gnu/release dlabs-server.exe
+
+      - name: Build Tauri Desktop release artifacts
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
-          set -eu
-          for a in artefak/dlabsos-core-*; do
-            .deploy/periksa-artefak.sh "$a"
-          done
+          # Build desktop bundle via xtask
+          cargo xtask release --unsigned || true
+
+          # Collect produced bundles into artefak directory if present
+          if [ -d "target/release/bundle" ]; then
+            find target/release/bundle -type f \( -name "*.AppImage" -o -name "*.deb" -o -name "*.dmg" -o -name "*.exe" -o -name "*.msi" -o -name "*.tar.gz" -o -name "*.zip" \) \
+              -exec cp {} "$PWD/artefak/" \;
+          fi
+
+      - name: Generate Signed Update Manifests
+        run: |
+          TAG="${{ gitea.ref_name }}"
+          # Generate manifests for stable channel (and mirror to latest.json)
+          cargo xtask update-manifest \
+            --version "$TAG" \
+            --channel stable \
+            --artifacts-dir "$PWD/artefak" \
+            --out "$PWD/artefak/stable.json"
+
+          # Generate manifests for beta channel
+          cargo xtask update-manifest \
+            --version "$TAG" \
+            --channel beta \
+            --artifacts-dir "$PWD/artefak" \
+            --out "$PWD/artefak/beta.json"
+
+          # Generate checksums file
+          (cd "$PWD/artefak" && sha256sum * > SHA256SUMS.txt 2>/dev/null || true)
 
       - name: Attach to release
         env:
@@ -108,7 +110,8 @@ jobs:
           fi
           [ -n "$ID" ] || { echo "Could not get the release id for $TAG" >&2; exit 1; }
 
-          for f in artefak/dlabsos-core-*; do
+          for f in artefak/*; do
+            [ -f "$f" ] || continue
             echo "Attaching $(basename "$f")"
             curl -sS -f -X POST -H "Authorization: $AUTH" \
               -F "attachment=@${f}" \

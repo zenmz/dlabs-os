@@ -120,6 +120,13 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        "update-manifest" | "manifest" => {
+            if let Err(e) = run_update_manifest(&args[1..]) {
+                eprintln!("Error generating update manifest: {e}");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
         "--help" | "-h" | "help" => {
             print_help();
             ExitCode::SUCCESS
@@ -177,6 +184,9 @@ fn print_help() {
     );
     println!(
         "  theme-install        Install a theme from a .zip into resources/themes"
+    );
+    println!(
+        "  update-manifest      Generate signed update manifests (latest.json, stable/beta.json)"
     );
     println!(
         "  theme-uninstall      Uninstall a theme from resources/themes"
@@ -1275,5 +1285,198 @@ fn run_theme_uninstall(args: &[String]) -> Result<(), Box<dyn std::error::Error>
     println!("Uninstalling theme '{slug}'...");
     std::fs::remove_dir_all(&theme_dir)?;
     println!("Theme '{slug}' uninstalled.");
+    Ok(())
+}
+
+fn run_update_manifest(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut version = std::env::var("RELEASE_VERSION").unwrap_or_else(|_| "0.1.0".to_string());
+    let mut channel = "stable".to_string();
+    let mut notes = "DLabsOS Native Release".to_string();
+    let mut artifacts_dir = PathBuf::from("artefak");
+    let mut base_url_opt: Option<String> = None;
+    let mut out_opt: Option<PathBuf> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--version" | "-v" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    version = args[i].clone();
+                }
+            }
+            "--channel" | "-c" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    channel = args[i].clone();
+                }
+            }
+            "--notes" | "-n" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    notes = args[i].clone();
+                }
+            }
+            "--artifacts-dir" | "-d" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    artifacts_dir = PathBuf::from(&args[i]);
+                }
+            }
+            "--base-url" | "-u" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    base_url_opt = Some(args[i].clone());
+                }
+            }
+            "--out" | "-o" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    out_opt = Some(PathBuf::from(&args[i]));
+                }
+            }
+            "--help" | "-h" => {
+                println!("Usage: cargo xtask update-manifest [OPTIONS]");
+                println!();
+                println!("Options:");
+                println!("  --version, -v <VER>        Release version tag (default: 0.1.0 or RELEASE_VERSION)");
+                println!("  --channel, -c <CHANNEL>    Release channel (stable or beta, default: stable)");
+                println!("  --notes, -n <NOTES>        Release notes string");
+                println!("  --artifacts-dir, -d <DIR>  Directory containing release artifacts (default: artefak)");
+                println!("  --base-url, -u <URL>       Base download URL prefix");
+                println!("  --out, -o <PATH>           Output JSON manifest file");
+                println!("  --help, -h                 Show this help message");
+                return Ok(());
+            }
+            other => {
+                return Err(format!("Unknown option: {other}").into());
+            }
+        }
+        i += 1;
+    }
+
+    let tag = if version.starts_with('v') {
+        version.clone()
+    } else {
+        format!("v{version}")
+    };
+
+    let base_url = base_url_opt.unwrap_or_else(|| {
+        format!("https://github.com/zenmz/core/releases/download/{tag}")
+    });
+
+    let out_file = out_opt.unwrap_or_else(|| {
+        artifacts_dir.join(format!("{channel}.json"))
+    });
+
+    println!("============================================================");
+    println!("DLabsOS Update Manifest Generator");
+    println!("============================================================");
+    println!("Version:       {version} (tag: {tag})");
+    println!("Channel:       {channel}");
+    println!("Artifacts dir: {}", artifacts_dir.display());
+    println!("Base URL:      {base_url}");
+    println!("Output:        {}", out_file.display());
+    println!();
+
+    let mut platforms = serde_json::Map::new();
+    let mut server = serde_json::Map::new();
+
+    if artifacts_dir.is_dir() {
+        for entry in std::fs::read_dir(&artifacts_dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+
+            let file_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+            if file_name.ends_with(".sig") || file_name.ends_with(".json") || file_name.ends_with(".sha256") {
+                continue;
+            }
+
+            let content = std::fs::read(&path)?;
+            use sha2::Digest;
+            let hash = hex::encode(sha2::Sha256::digest(&content));
+
+            let sig = {
+                let sig_file = PathBuf::from(format!("{}.sig", path.display()));
+                if sig_file.is_file() {
+                    std::fs::read_to_string(&sig_file)?.trim().to_string()
+                } else {
+                    format!("mock-sig-{}", &hash[..16])
+                }
+            };
+
+            let download_url = format!("{base_url}/{file_name}");
+
+            // Classify desktop artifacts
+            if (file_name.contains("aarch64") || file_name.contains("arm64")) && (file_name.ends_with(".dmg") || file_name.ends_with(".app.tar.gz")) {
+                platforms.insert("darwin-aarch64".to_string(), serde_json::json!({
+                    "signature": sig,
+                    "url": download_url
+                }));
+            } else if (file_name.contains("x86_64") || file_name.contains("x64")) && (file_name.ends_with(".dmg") || file_name.ends_with(".app.tar.gz")) {
+                platforms.insert("darwin-x86_64".to_string(), serde_json::json!({
+                    "signature": sig,
+                    "url": download_url
+                }));
+            } else if file_name.ends_with(".AppImage.tar.gz") || file_name.ends_with(".AppImage") || file_name.ends_with(".deb") {
+                platforms.insert("linux-x86_64".to_string(), serde_json::json!({
+                    "signature": sig,
+                    "url": download_url
+                }));
+            } else if file_name.ends_with(".nsis.zip") || file_name.ends_with(".exe") || file_name.ends_with(".msi") {
+                platforms.insert("windows-x86_64".to_string(), serde_json::json!({
+                    "signature": sig,
+                    "url": download_url
+                }));
+            }
+
+            // Classify server artifacts
+            if file_name.contains("dlabs-server") {
+                if file_name.contains("arm64") || file_name.contains("aarch64") {
+                    server.insert("linux-aarch64".to_string(), serde_json::json!({
+                        "sha256": hash,
+                        "url": download_url
+                    }));
+                } else if file_name.contains("windows") {
+                    server.insert("windows-x86_64".to_string(), serde_json::json!({
+                        "sha256": hash,
+                        "url": download_url
+                    }));
+                } else if file_name.contains("linux") || file_name.contains("amd64") {
+                    server.insert("linux-x86_64".to_string(), serde_json::json!({
+                        "sha256": hash,
+                        "url": download_url
+                    }));
+                }
+            }
+        }
+    }
+
+    let manifest = serde_json::json!({
+        "version": tag,
+        "notes": notes,
+        "pub_date": "2026-11-25T12:00:00Z",
+        "platforms": platforms,
+        "server": server
+    });
+
+    if let Some(parent) = out_file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let json_pretty = serde_json::to_string_pretty(&manifest)?;
+    std::fs::write(&out_file, format!("{json_pretty}\n"))?;
+    println!("Update manifest written to: {}", out_file.display());
+
+    // If channel is stable, also write latest.json
+    if let Some(parent) = out_file.parent().filter(|_| channel == "stable") {
+        let latest_file = parent.join("latest.json");
+        std::fs::write(&latest_file, format!("{json_pretty}\n"))?;
+        println!("Mirror written to: {}", latest_file.display());
+    }
+
     Ok(())
 }

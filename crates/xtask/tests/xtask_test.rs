@@ -107,3 +107,43 @@ fn test_xtask_prune_noncore_dry_run() -> Result<(), Box<dyn Error>> {
     assert!(stdout.contains("(dry-run: no packages were deleted)"));
     Ok(())
 }
+
+#[test]
+fn test_xtask_update_manifest() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let artifacts_dir = temp.path().join("artefak");
+    std::fs::create_dir_all(&artifacts_dir)?;
+
+    // Create mock desktop and server artifacts
+    std::fs::write(artifacts_dir.join("DLabsOS_0.1.0_aarch64.dmg"), b"MOCK_MACOS_DMG")?;
+    std::fs::write(artifacts_dir.join("DLabsOS_0.1.0_amd64.AppImage.tar.gz"), b"MOCK_LINUX_APPIMAGE")?;
+    std::fs::write(artifacts_dir.join("DLabsOS_0.1.0_x64-setup.nsis.zip"), b"MOCK_WINDOWS_ZIP")?;
+    std::fs::write(artifacts_dir.join("dlabs-server-0.1.0-linux-amd64.tar.gz"), b"MOCK_SERVER_AMD64")?;
+    std::fs::write(artifacts_dir.join("dlabs-server-0.1.0-linux-arm64.tar.gz"), b"MOCK_SERVER_ARM64")?;
+
+    let out_manifest = artifacts_dir.join("stable.json");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args([
+            "update-manifest",
+            "--version", "0.1.0",
+            "--channel", "stable",
+            "--artifacts-dir", artifacts_dir.to_str().unwrap(),
+            "--out", out_manifest.to_str().unwrap(),
+        ])
+        .output()?;
+
+    assert!(output.status.success());
+    assert!(out_manifest.exists());
+    assert!(artifacts_dir.join("latest.json").exists());
+
+    let val: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&out_manifest)?)?;
+    assert_eq!(val["version"], "v0.1.0");
+    assert!(val["platforms"]["darwin-aarch64"]["url"].as_str().unwrap().contains("DLabsOS_0.1.0_aarch64.dmg"));
+    assert!(val["platforms"]["linux-x86_64"]["url"].as_str().unwrap().contains("AppImage"));
+    assert!(val["platforms"]["windows-x86_64"]["url"].as_str().unwrap().contains("nsis"));
+    assert!(val["server"]["linux-x86_64"]["sha256"].as_str().is_some());
+    assert!(val["server"]["linux-aarch64"]["sha256"].as_str().is_some());
+
+    Ok(())
+}

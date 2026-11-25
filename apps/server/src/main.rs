@@ -41,6 +41,7 @@ fn print_top_help() {
     println!("Server Options:");
     println!("  --profile <dev|production> Run with specific configuration profile");
     println!("  --config <path>            Explicit path to server configuration TOML");
+    println!("  --bind <ip>                Address to bind server listener to (default: 127.0.0.1, or DLABS_HOST)");
     println!("  --no-sidecars              Run standalone without launching legacy sidecars");
     println!("  --print-config             Print resolved server configuration and exit");
     println!("  --help, -h                 Show this help message");
@@ -68,14 +69,30 @@ async fn main() -> ExitCode {
     }
     let mut profile_opt: Option<Profile> = None;
     let mut config_path_opt: Option<PathBuf> = None;
+    let mut bind_host_opt: Option<String> = None;
     let mut print_config = false;
-    let mut no_sidecars = false;
+    let mut no_sidecars = std::env::var("DLABS_NO_SIDECARS")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--no-sidecars" => {
                 no_sidecars = true;
+            }
+            "--bind" => {
+                if i + 1 < args.len() {
+                    i += 1;
+                    bind_host_opt = Some(args[i].clone());
+                } else {
+                    eprintln!("Error: --bind requires an IP address or hostname");
+                    return ExitCode::from(1);
+                }
+            }
+            arg if arg.starts_with("--bind=") => {
+                let val = &arg["--bind=".len()..];
+                bind_host_opt = Some(val.to_string());
             }
             "--profile" => {
                 if i + 1 < args.len() {
@@ -132,6 +149,7 @@ async fn main() -> ExitCode {
                 println!("Options:");
                 println!("  --profile <dev|production>   Set runtime profile");
                 println!("  --config <path>              Path to custom config.toml");
+                println!("  --bind <ip>                  Address to bind server listener to (default: 127.0.0.1)");
                 println!("  --print-config               Print resolved configuration and exit");
                 println!(
                     "  --no-sidecars                Run server without starting supervised sidecars"
@@ -181,7 +199,11 @@ async fn main() -> ExitCode {
     }
 
     // 2. Bind core gateway listener
-    let bind_addr = format!("127.0.0.1:{}", config.ports.core);
+    let bind_host = bind_host_opt
+        .or_else(|| std::env::var("DLABS_HOST").ok())
+        .or_else(|| std::env::var("DLABS_BIND").ok())
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let bind_addr = format!("{}:{}", bind_host, config.ports.core);
     let listener = match TcpListener::bind(&bind_addr).await {
         Ok(l) => l,
         Err(e) => {
@@ -219,7 +241,25 @@ async fn main() -> ExitCode {
     // 3. Graceful shutdown handler
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::{signal, SignalKind};
+            let mut sigterm = signal(SignalKind::terminate()).ok();
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = async {
+                    if let Some(sig) = sigterm.as_mut() {
+                        sig.recv().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {},
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = tokio::signal::ctrl_c().await;
+        }
         println!("\nShutdown signal received, shutting down gracefully...");
         let _ = shutdown_tx.send(());
     });

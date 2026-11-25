@@ -1,5 +1,9 @@
 # Package Daemons (manifest `daemon` / `daemons`)
 
+> [!NOTE]
+> **Phase 6 Update (P6.3):**
+> Package Go daemons (`metricsd` in Metrics, `termd` in DCode) and Python agent workers (`dcode-agent`, `aichatd`) have been removed from package manifests and disk. All terminal sessions, metrics collection, and agent runtimes are handled by native Rust crates. Only standard WASM guests and supervised sidecars (e.g. `code-server`) remain supported.
+
 How widgets, plugins, and core declare persistent daemons and what `daemon:sync` does. Runner (`drunnerd`, `daemons/drunner/`) unit contract: [`../35-process-runner.md`](../35-process-runner.md).
 
 ## Ownership & locations

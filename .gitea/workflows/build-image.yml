@@ -78,14 +78,19 @@ jobs:
             IDENT="$(git rev-parse --short HEAD)"
           fi
           for t in latest "$IDENT"; do
+            docker tag dlabsos-server:latest "git.dlabs.id/dlabs-os/server:$t"
+            docker push "git.dlabs.id/dlabs-os/server:$t"
             docker tag dlabsos:latest "git.dlabs.id/dlabs-os/core:$t"
             docker push "git.dlabs.id/dlabs-os/core:$t"
           done
           docker logout git.dlabs.id
 
-      # Every push leaves a ~3 GB local tag on a shared VPS disk; the registry already holds them.
+      # Every push leaves a local tag on a shared VPS disk; the registry already holds them.
       - name: Prune old local core tags and build cache
         run: |
+          docker images --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' git.dlabs.id/dlabs-os/server \
+            | grep -v ':latest$' | sort -r | tail -n +3 | cut -f2 \
+            | xargs -r docker rmi || true
           docker images --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' git.dlabs.id/dlabs-os/core \
             | grep -v ':latest$' | sort -r | tail -n +3 | cut -f2 \
             | xargs -r docker rmi || true

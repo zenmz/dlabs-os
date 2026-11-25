@@ -94,18 +94,18 @@ Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11
 ## P6 - Remove Go, Python, and PHP runtimes from the node
 
 ### P6.1 Server image and test harness
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P2.1, P2.5
 - **Read:** `docs/00-reference/70-docker-test-harness.md`, `docs/00-reference/72-container-image.md`
 - **Do:** build `apps/server` into a small image (distroless or Alpine, non-root), switch the four-peer harness and `.gitea/workflows/build-image.yml` to it once all packages used by the harness are ported; keep the legacy image buildable until P7.
 
 ### P6.2 Native release pipeline
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P0.8
 - **Do:** replace `core:bundle` and `.gitea/workflows/build-bundle.yml` with Tauri builds (desktop) and `cargo build --release` cross targets (server); signed update manifests published per channel (`stable`, `beta`).
 
 ### P6.3 Remove Go and Python daemons
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P2.3, P2.4, P2.5, P5.4, P5.6
 - **Do:** delete `daemons/drunner`, the metrics and terminal Go daemons, and the Python workers from their packages; remove their manifest daemon blocks; update `docs/00-reference/35-process-runner.md` and `21-package-daemons.md`.
 

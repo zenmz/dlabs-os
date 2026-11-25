@@ -1,4 +1,0 @@
-#!/bin/sh
-# A unit that always fails immediately.
-echo "runtuh: exiting with code 1"
-exit 1

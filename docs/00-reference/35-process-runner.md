@@ -1,5 +1,9 @@
 # Process runner: DRunner
 
+> [!NOTE]
+> **Phase 6 Update (P6.3):**
+> The legacy Go process runner daemon (`drunnerd` at `daemons/drunner/`), along with package Go daemons (`termd`, `metricsd`) and Python workers (`aichatd`, `dcode-agent`, `dcode-audit`), has been permanently removed. Process supervision, PTY sessions, system metrics, and background task scheduling are now executed natively by the Rust core runtime (`crates/dlabs-supervisor`, `crates/dlabs-pty`, `crates/dlabs-metrics`, and `crates/dlabs-agent-runtime`). This document is retained for historical architectural reference until Phase 7.4.
+
 How `drunnerd` discovers, runs, and supervises package daemons: manifest contract, schedules, scan, split with `daemon:sync`, limits.
 
 One Go daemon, `drunnerd` (`daemons/drunner/`, slug `drunner`, `kind: "core"`), runs every package daemon, discovered from manifests, and serves state over HTTP + SSE at `127.0.0.1:3034`. Daemons are owned by their package; no per-app plist/systemd units. launchd runs only the runner (`deploy/launchd/com.dlabs.server-test.runner.plist`); Laravel-side plists are in [`30-runtime-paths.md`](30-runtime-paths.md). Package internals: [`daemons/drunner/README.md`](../../daemons/drunner/README.md), [`CLAUDE.md`](../../daemons/drunner/CLAUDE.md).
