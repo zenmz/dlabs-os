@@ -132,6 +132,20 @@ routes = [
 ]
 state = "rust"
 
+[module.plugin-dproject]
+routes = [
+    "* /api/plugins/dproject",
+    "* /api/plugins/dproject/**",
+]
+state = "rust"
+
+[module.plugin-dcode]
+routes = [
+    "* /api/plugins/dcode",
+    "* /api/plugins/dcode/**",
+]
+state = "rust"
+
 [module.platform-p2p]
 routes = [
     "* /api/p2p",

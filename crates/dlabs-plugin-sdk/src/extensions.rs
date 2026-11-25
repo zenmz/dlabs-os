@@ -1,6 +1,12 @@
 use std::fmt;
 use std::sync::Arc;
 
+pub mod code_workbench;
+pub mod project_tracker;
+
+pub use code_workbench::*;
+pub use project_tracker::*;
+
 pub type ExtensionHandlerFn = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 
 pub struct ExtensionHandler {

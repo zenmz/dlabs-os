@@ -189,3 +189,62 @@ fn test_mcp_and_jobs_and_events() {
     let ext_err = pkg.call_extension("auth", "verify_token", "{\"token\":\"bad\"}");
     assert!(ext_err.is_err());
 }
+
+#[test]
+fn test_code_workbench_and_project_tracker_extension_contracts() {
+    use dlabs_plugin_sdk::extensions::code_workbench::*;
+    use dlabs_plugin_sdk::extensions::project_tracker::*;
+
+    // 1. CodeWorkbench contracts serialization & deserialization
+    let push_req = PushTaskRequest {
+        repo_path: "/workspace/repo".to_string(),
+        title: "Setup CI pipeline".to_string(),
+        description: Some("GitHub Actions workflow".to_string()),
+        external_ref: "task-101".to_string(),
+    };
+    let json_str = serde_json::to_string(&push_req).unwrap();
+    let deserialized: PushTaskRequest = serde_json::from_str(&json_str).unwrap();
+    assert_eq!(push_req, deserialized);
+
+    let push_res = PushTaskResponse { id: 42, created: true };
+    let json_res = serde_json::to_string(&push_res).unwrap();
+    assert_eq!(serde_json::from_str::<PushTaskResponse>(&json_res).unwrap(), push_res);
+
+    // 2. ProjectTracker contracts serialization & deserialization
+    let plant_req = PlantWorkRequest {
+        repo_path: "/workspace/repo".to_string(),
+        origin_ref: "spec-doc-1".to_string(),
+        rows: vec![
+            PlantRow {
+                key: "k1".to_string(),
+                row_type: "module".to_string(),
+                name: "Auth Module".to_string(),
+                description: None,
+                parent: None,
+            },
+            PlantRow {
+                key: "k2".to_string(),
+                row_type: "task".to_string(),
+                name: "OAuth2 Login".to_string(),
+                description: Some("Google & GitHub login".to_string()),
+                parent: Some("k1".to_string()),
+            },
+        ],
+    };
+    let plant_json = serde_json::to_string(&plant_req).unwrap();
+    let deserialized_plant: PlantWorkRequest = serde_json::from_str(&plant_json).unwrap();
+    assert_eq!(plant_req, deserialized_plant);
+
+    // Verify serde field renames ('ref' <-> ref_id, 'type' <-> row_type)
+    assert!(plant_json.contains(r#""type":"module""#));
+    assert!(plant_json.contains(r#""type":"task""#));
+
+    let tracker_proj = TrackerProject {
+        ref_id: "proj-xyz".to_string(),
+        name: "Main App".to_string(),
+    };
+    let tp_json = serde_json::to_string(&tracker_proj).unwrap();
+    assert!(tp_json.contains(r#""ref":"proj-xyz""#));
+    let deserialized_tp: TrackerProject = serde_json::from_str(&tp_json).unwrap();
+    assert_eq!(tracker_proj, deserialized_tp);
+}

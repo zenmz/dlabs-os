@@ -19,9 +19,9 @@ Measured on the development node; re-measure before starting a package ([00-curr
 | DVault | plugin | own | ~2,000 | ~1,550 | 26 | - | - | B (P5.2 done) |
 | DMarket | plugin | built-in | ~3,900 | ~1,320 | 11 | - | - | B (P5.3 done) |
 | AiChat | widget | built-in | ~2,900 | ~2,590 | 16 | 4 | aichatd (Python) | C (P5.4 done) |
-| DWebEnv | plugin | own | ~8,600 | ~8,560 | 91 | 45 | - (uses Supervisor, nginx, launchd) | D |
-| DProject | plugin | own | ~13,300 | ~14,020 | 84 | 2 | oneshot schedule | E (with DCode) |
-| DCode | plugin | own | ~6,500 | ~6,210 | 69 | 4 | termd → core (P2.4), dcode-agent, dcode-audit (Python) | E (with DProject) |
+| DWebEnv | plugin | own | ~8,600 | ~8,560 | 91 | 45 | - (uses Supervisor, nginx, launchd) | D (P5.5 done) |
+| DProject | plugin | own | ~13,300 | ~14,020 | 85 | 5 | oneshot schedule | E (P5.6 done) |
+| DCode | plugin | own | ~6,500 | ~6,210 | 71 | 7 | termd → core (P2.4), dcode-agent and audit deleted | E (P5.6 done) |
 | DSpec | plugin | own | ~26,600 | ~17,410 | 99 | 6 | dspec-catch-up schedule | F |
 
 Packages not installed on the development node (DMigrasi, DKit, DAndroid, DNetAdmin, SimCardBackup, and any other repo in the `dlabs-os` organization) follow the same template in task P5.12.
@@ -75,7 +75,7 @@ Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11
 - **Estimate:** 4-5 person-months.
 
 ### P5.6 Wave E: DProject and DCode together
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P2.4, P2.6, P4.4
 - **Do:** define the `project-tracker` and `code-workbench` extension contracts first (they replace direct class use between the two packages), then port both packages in parallel sub-modules, switch them in the same cutover window. DCode's git operations use the `process` capability; its agent workers move onto the core agent runtime (`dcode-agent`, `dcode-audit` deleted).
 - **Estimate:** 7-9 person-months.

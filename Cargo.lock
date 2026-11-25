@@ -1907,6 +1907,7 @@ dependencies = [
  "dlabs-legacy",
  "dlabs-licensing",
  "dlabs-plugin-host",
+ "dlabs-plugin-sdk",
  "futures-util",
  "hex",
  "http-body-util",
