@@ -735,7 +735,15 @@ pub fn handle_wasi_http(
     if let Ok(body) = out_resp.body() {
         ResponseOutparam::set(response_out, Ok(out_resp));
         if let Ok(stream) = body.write() {
-            let _ = stream.blocking_write_and_flush(&resp.body);
+            let mut remaining = resp.body.as_slice();
+            while !remaining.is_empty() {
+                let chunk_size = remaining.len().min(4096);
+                let (chunk, rest) = remaining.split_at(chunk_size);
+                if stream.blocking_write_and_flush(chunk).is_err() {
+                    break;
+                }
+                remaining = rest;
+            }
             drop(stream);
         }
         let _ = OutgoingBody::finish(body, None);

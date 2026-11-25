@@ -69,7 +69,7 @@ Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11
 - **Estimate:** 2 person-months.
 
 ### P5.5 Wave D: DWebEnv
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P3.5 (elevated verbs), P5.1
 - **Do:** port in sub-modules recorded here when started (projects and processes; Supervisor config generation; nginx and PHP-FPM; databases; certificates and hosts; 45 MCP tools). Every `sudo`/`launchctl` call becomes an elevated verb in core with its own tests. Windows and Linux behavior of each verb is defined before porting it.
 - **Estimate:** 4-5 person-months.

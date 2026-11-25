@@ -6,6 +6,7 @@
 
 pub mod cache;
 pub mod capabilities;
+pub mod elevated;
 pub mod engine;
 pub mod error;
 pub mod installer;

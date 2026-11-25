@@ -125,6 +125,13 @@ routes = [
 ]
 state = "rust"
 
+[module.plugin-dwebenv]
+routes = [
+    "* /api/plugins/dwebenv",
+    "* /api/plugins/dwebenv/**",
+]
+state = "rust"
+
 [module.platform-p2p]
 routes = [
     "* /api/p2p",
