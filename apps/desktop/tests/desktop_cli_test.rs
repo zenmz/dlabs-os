@@ -3,7 +3,7 @@ use std::process::Command;
 
 #[test]
 fn test_desktop_cli_help() -> Result<(), Box<dyn Error>> {
-    let output = Command::new(env!("CARGO_BIN_EXE_dlabs-desktop"))
+    let output = Command::new(env!("CARGO_BIN_EXE_dlabs-os"))
         .arg("--help")
         .output()?;
 
@@ -17,7 +17,7 @@ fn test_desktop_cli_help() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn test_desktop_cli_print_config_dev_profile() -> Result<(), Box<dyn Error>> {
-    let output = Command::new(env!("CARGO_BIN_EXE_dlabs-desktop"))
+    let output = Command::new(env!("CARGO_BIN_EXE_dlabs-os"))
         .args(["--print-config", "--profile", "dev"])
         .output()?;
 

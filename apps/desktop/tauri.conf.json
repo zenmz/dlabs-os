@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "DLabsOS",
+  "productName": "dlabs-os",
   "version": "0.1.0",
-  "identifier": "id.dlabs.DLabsOS",
+  "identifier": "id.dlabs.os",
   "build": {
     "frontendDist": "ui"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "splash",
-        "title": "DLabsOS",
+        "title": "dlabs-os",
         "url": "splash.html",
         "width": 420,
         "height": 280,
@@ -23,7 +23,7 @@
       },
       {
         "label": "main",
-        "title": "DLabsOS",
+        "title": "dlabs-os",
         "url": "index.html",
         "width": 1280,
         "height": 800,
@@ -38,7 +38,7 @@
     },
     "trayIcon": {
       "iconPath": "icons/32x32.png",
-      "tooltip": "DLabsOS"
+      "tooltip": "dlabs-os"
     }
   },
   "bundle": {

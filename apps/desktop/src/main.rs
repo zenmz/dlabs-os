@@ -43,7 +43,7 @@ fn main() -> ExitCode {
             "--help" | "-h" => {
                 println!("DLabsOS Desktop Application");
                 println!();
-                println!("Usage: dlabs-desktop [OPTIONS]");
+                println!("Usage: dlabs-os [OPTIONS]");
                 println!();
                 println!("Options:");
                 println!("  --profile <dev|production>   Set runtime profile");

@@ -1854,32 +1854,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dlabs-desktop"
-version = "0.1.0"
-dependencies = [
- "dlabs-config",
- "dlabs-core",
- "dlabs-http",
- "dlabs-supervisor",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-deep-link",
- "tauri-plugin-notification",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tauri-plugin-window-state",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "url",
-]
-
-[[package]]
 name = "dlabs-events"
 version = "0.1.0"
 dependencies = [
@@ -2025,6 +1999,32 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "dlabs-os"
+version = "0.1.0"
+dependencies = [
+ "dlabs-config",
+ "dlabs-core",
+ "dlabs-http",
+ "dlabs-supervisor",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-deep-link",
+ "tauri-plugin-notification",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tauri-plugin-window-state",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
 ]
 
 [[package]]

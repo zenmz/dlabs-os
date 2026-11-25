@@ -42,7 +42,7 @@ cargo test --workspace                      # run full Rust testsuite
 pnpm dev                                    # start Vite frontend dev server (emits public/hot)
 pnpm build                                  # build production frontend bundle into public/build/
 cargo run -p dlabs-server                   # run DLabsOS headless server binary
-cargo run -p dlabs-desktop                  # run DLabsOS desktop application (Tauri 2)
+cargo run -p dlabs-os                       # run DLabsOS desktop application (Tauri 2)
 cargo run -p dlabs-contract -- --target rust tests/contract/kernel/ # run contract test cases
 
 # dlabs-server operator subcommands:
@@ -60,7 +60,7 @@ cargo run -p dlabs-server -- import <legacy-path>
 ## Architecture in brief
 
 DLabsOS 1.0 is a 100% native Rust system. The server binary (`dlabs-server`) and desktop shell
-(`dlabs-desktop`) mount an Axum HTTP core (`dlabs-http`) over SQLite (`dlabs-db`).
+(`dlabs-os`) mount an Axum HTTP core (`dlabs-http`) over SQLite (`dlabs-db`).
 The Svelte workspace at `/` dynamically loads plugins via `pluginLoader.js` and widgets via `widgetLoader.js`.
 Package backends run as WebAssembly sandboxes (`dlabs-plugin-host`), P2P messaging runs via
 embedded libp2p node (`dlabs-p2p`), and background jobs run via in-process workers (`dlabs-jobs`).

@@ -1,11 +1,13 @@
 {
     "$schema": "https://www.schemastore.org/package.json",
+    "name": "dlabs-os",
     "private": true,
     "type": "module",
     "scripts": {
         "build": "vite build",
         "dev": "vite",
         "tauri": "tauri",
+        "desktop": "tauri dev --config apps/desktop/tauri.conf.json",
         "test:js": "node --test \"resources/js/kernel/lib/__tests__/*.test.js\" \"resources/js/kernel/desktop/__tests__/*.test.js\" \"plugins/*/frontend/lib/__tests__/*.test.js\" \"resources/js/__tests__/*.test.js\""
     },
     "devDependencies": {

@@ -1,5 +1,5 @@
 [package]
-name = "dlabs-desktop"
+name = "dlabs-os"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
