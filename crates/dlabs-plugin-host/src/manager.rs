@@ -284,11 +284,17 @@ impl PluginHostManager {
             );
         }
 
-        // Strip leading /api/plugins/{slug} or /{slug} prefix so guest router sees relative paths
+        // Strip leading /api/plugins/{slug}, /api/widgets/{slug}, /api/{slug}, or /{slug} prefix so guest router sees relative paths
         let raw_path = parts.uri.path();
         let api_prefix = format!("/api/plugins/{slug}");
+        let widget_api_prefix = format!("/api/widgets/{slug}");
+        let direct_api_prefix = format!("/api/{slug}");
         let slug_prefix = format!("/{slug}");
         let stripped = if let Some(p) = raw_path.strip_prefix(&api_prefix) {
+            p
+        } else if let Some(p) = raw_path.strip_prefix(&widget_api_prefix) {
+            p
+        } else if let Some(p) = raw_path.strip_prefix(&direct_api_prefix) {
             p
         } else if let Some(p) = raw_path.strip_prefix(&slug_prefix) {
             p

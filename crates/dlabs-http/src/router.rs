@@ -411,6 +411,15 @@ pub fn create_app(state: AppState) -> Router {
             "/api/plugins/{slug}/{*path}",
             axum::routing::any(plugin_dispatch_path_handler),
         )
+        // AiChat package dispatch
+        .route(
+            "/api/ai-chat",
+            axum::routing::any(ai_chat_dispatch_handler),
+        )
+        .route(
+            "/api/ai-chat/{*path}",
+            axum::routing::any(ai_chat_dispatch_path_handler),
+        )
         // P2P Routes
         .route("/api/p2p/info", get(p2p_routes::get_info))
         .route(
@@ -616,6 +625,36 @@ async fn plugin_dispatch_path_handler(
         && manager.get_package(&slug).await.is_some()
     {
         return manager.dispatch_http(&slug, req).await;
+    }
+    let client_ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip());
+    state.forwarder.forward(req, client_ip).await
+}
+
+async fn ai_chat_dispatch_handler(State(state): State<AppState>, req: Request) -> Response {
+    if let Some(manager) = &state.plugin_manager
+        && manager.get_package("ai-chat").await.is_some()
+    {
+        return manager.dispatch_http("ai-chat", req).await;
+    }
+    let client_ip = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ci| ci.0.ip());
+    state.forwarder.forward(req, client_ip).await
+}
+
+async fn ai_chat_dispatch_path_handler(
+    State(state): State<AppState>,
+    axum::extract::Path(_path): axum::extract::Path<String>,
+    req: Request,
+) -> Response {
+    if let Some(manager) = &state.plugin_manager
+        && manager.get_package("ai-chat").await.is_some()
+    {
+        return manager.dispatch_http("ai-chat", req).await;
     }
     let client_ip = req
         .extensions()
