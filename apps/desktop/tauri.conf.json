@@ -77,7 +77,7 @@
     },
     "updater": {
       "endpoints": [
-        "https://github.com/zenmz/core/releases/latest/download/latest.json"
+        "https://github.com/zenmz/dlabs-os/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZFQzI5NTkwNzEwMEFDMDkKUldRZkVvY25mS0U1OUdRN2JzNDB5L3k4bEZRN05qVk43KzJ5TFFvRjlhK0l1QjZ2NGJ6cm1HNEIK"
     }

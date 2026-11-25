@@ -1362,7 +1362,7 @@ fn run_update_manifest(args: &[String]) -> Result<(), Box<dyn std::error::Error>
     };
 
     let base_url = base_url_opt.unwrap_or_else(|| {
-        format!("https://github.com/zenmz/core/releases/download/{tag}")
+        format!("https://github.com/zenmz/dlabs-os/releases/download/{tag}")
     });
 
     let out_file = out_opt.unwrap_or_else(|| {
