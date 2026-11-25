@@ -120,6 +120,10 @@ pub async fn process_run(
     cwd: Option<&Path>,
     timeout: Duration,
 ) -> Result<ProcessOutput, String> {
+    if program == "elevated" {
+        return crate::elevated::run_elevated_verb(args).await;
+    }
+
     let bin_path = BinaryFinder::on_path(program)
         .ok_or_else(|| format!("Program '{program}' not found on PATH or standard directories"))?;
 
