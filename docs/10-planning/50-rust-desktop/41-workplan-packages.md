@@ -22,7 +22,7 @@ Measured on the development node; re-measure before starting a package ([00-curr
 | DWebEnv | plugin | own | ~8,600 | ~8,560 | 91 | 45 | - (uses Supervisor, nginx, launchd) | D (P5.5 done) |
 | DProject | plugin | own | ~13,300 | ~14,020 | 85 | 5 | oneshot schedule | E (P5.6 done) |
 | DCode | plugin | own | ~6,500 | ~6,210 | 71 | 7 | termd → core (P2.4), dcode-agent and audit deleted | E (P5.6 done) |
-| DSpec | plugin | own | ~26,600 | ~17,410 | 99 | 6 | dspec-catch-up schedule | F |
+| DSpec | plugin | own | ~26,600 | ~17,410 | 99 | 6 | dspec-catch-up schedule | F (P5.7 done) |
 
 Packages not installed on the development node (DMigrasi, DKit, DAndroid, DNetAdmin, SimCardBackup, and any other repo in the `dlabs-os` organization) follow the same template in task P5.12.
 
@@ -81,7 +81,7 @@ Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11
 - **Estimate:** 7-9 person-months.
 
 ### P5.7 Wave F: DSpec
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P4.1, P4.4, P5.6
 - **Do:** port in sub-modules recorded here when started (documents and SRS model; mesh and invites; crypto envelopes and blob seal with vectors; sync and catch-up schedule; exports; MCP tools). Largest package: plan its own shadow period per sub-module.
 - **Estimate:** 8-10 person-months.
