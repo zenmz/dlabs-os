@@ -1,0 +1,28 @@
+[package]
+name = "dmarket"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[workspace]
+
+[dependencies]
+dlabs-plugin-sdk = { path = "../../crates/dlabs-plugin-sdk" }
+dlabs-licensing = { path = "../../crates/dlabs-licensing" }
+dlabs-keyvault = { path = "../../crates/dlabs-keyvault" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+hex = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.10", features = ["v4"] }
+rand = "0.8"
+
+[dev-dependencies]
+dlabs-plugin-sdk = { path = "../../crates/dlabs-plugin-sdk" }
+
+[[test]]
+name = "dmarket_parity_test"
+path = "Tests/dmarket_parity_test.rs"

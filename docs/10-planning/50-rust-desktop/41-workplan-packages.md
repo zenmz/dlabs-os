@@ -17,7 +17,7 @@ Measured on the development node; re-measure before starting a package ([00-curr
 | DCalendar | plugin + widget | built-in | ~1,800 | ~1,730 | 14 | - | - | A (P5.1 done) |
 | DChat | plugin | built-in | ~1,500 | ~6,840 | 13 | - | - | A (P5.1 done) |
 | DVault | plugin | own | ~2,000 | ~1,550 | 26 | - | - | B (P5.2 done) |
-| DMarket | plugin | built-in | ~3,900 | ~1,320 | 11 | - | - | B |
+| DMarket | plugin | built-in | ~3,900 | ~1,320 | 11 | - | - | B (P5.3 done) |
 | AiChat | widget | built-in | ~2,900 | ~2,590 | 16 | 4 | aichatd (Python) | C |
 | DWebEnv | plugin | own | ~8,600 | ~8,560 | 91 | 45 | - (uses Supervisor, nginx, launchd) | D |
 | DProject | plugin | own | ~13,300 | ~14,020 | 84 | 2 | oneshot schedule | E (with DCode) |
@@ -57,7 +57,7 @@ Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11
 - **Estimate:** 1 person-month.
 
 ### P5.3 Wave B: DMarket
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P5.1, P4.1, P4.3, P3.8
 - **Do:** port the market store, release publish/verify, delivery, mirrors, 9 commands (classify as in P4.7); switch delivered artifacts to `dlabsos-package-v2` and let the installer (P3.8) consume them.
 - **Estimate:** 2 person-months.
