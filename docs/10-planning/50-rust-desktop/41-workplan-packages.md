@@ -18,7 +18,7 @@ Measured on the development node; re-measure before starting a package ([00-curr
 | DChat | plugin | built-in | ~1,500 | ~6,840 | 13 | - | - | A (P5.1 done) |
 | DVault | plugin | own | ~2,000 | ~1,550 | 26 | - | - | B (P5.2 done) |
 | DMarket | plugin | built-in | ~3,900 | ~1,320 | 11 | - | - | B (P5.3 done) |
-| AiChat | widget | built-in | ~2,900 | ~2,590 | 16 | 4 | aichatd (Python) | C |
+| AiChat | widget | built-in | ~2,900 | ~2,590 | 16 | 4 | aichatd (Python) | C (P5.4 done) |
 | DWebEnv | plugin | own | ~8,600 | ~8,560 | 91 | 45 | - (uses Supervisor, nginx, launchd) | D |
 | DProject | plugin | own | ~13,300 | ~14,020 | 84 | 2 | oneshot schedule | E (with DCode) |
 | DCode | plugin | own | ~6,500 | ~6,210 | 69 | 4 | termd → core (P2.4), dcode-agent, dcode-audit (Python) | E (with DProject) |
@@ -63,7 +63,7 @@ Estimate per package = PHP backend lines × the hours-per-kLOC measured in P3.11
 - **Estimate:** 2 person-months.
 
 ### P5.4 Wave C: AiChat
-- **Status:** todo
+- **Status:** done
 - **Depends on:** P2.6, P4.5
 - **Do:** port the widget backend (sessions, memory, recall, turn taint, assistant scope) onto the core agent runtime; delete `aichatd`; keep the `ctx.assistant` embed contract.
 - **Estimate:** 2 person-months.

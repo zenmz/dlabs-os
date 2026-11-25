@@ -118,6 +118,13 @@ routes = [
 ]
 state = "rust"
 
+[module.widget-aichat]
+routes = [
+    "* /api/ai-chat",
+    "* /api/ai-chat/**",
+]
+state = "rust"
+
 [module.platform-p2p]
 routes = [
     "* /api/p2p",
