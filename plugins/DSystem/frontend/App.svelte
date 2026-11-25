@@ -10,7 +10,7 @@
     import Plug from '@lucide/svelte/icons/plug';
     import ShieldCheck from '@lucide/svelte/icons/shield-check';
     import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-    import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner } from '@dlabsos/ui';
+    import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner, PermissionConsentDialog } from '@dlabsos/ui';
     import { skin, setSkin } from '@dlabsos/kernel/desktop/skinStore.js';
     import { resolveDescription } from '@dlabsos/kernel/lib/packageText.js';
     import { createApi } from './api.js';
@@ -170,7 +170,33 @@
         error = '';
         try {
             rebuild = { state: 'queued', step: $t('status.copyingPackage'), index: 0, total: 4 };
-            const res = await api.install(file);
+
+            let consentGranted = false;
+            try {
+                const inspectRes = await api.inspect(file);
+                if (inspectRes && (inspectRes.requires_consent || inspectRes.permission_diff?.has_new_permissions)) {
+                    const granted = await ctx.ui.dialog({
+                        title: $t('permissions.dialogTitle'),
+                        component: PermissionConsentDialog,
+                        props: {
+                            manifest: inspectRes.manifest || inspectRes,
+                            permissions: inspectRes.permissions,
+                            diff: inspectRes.permission_diff,
+                        },
+                        width: '32rem',
+                    });
+                    if (!granted) {
+                        rebuild = { state: 'idle' };
+                        installing = false;
+                        return;
+                    }
+                    consentGranted = true;
+                }
+            } catch (inspectErr) {
+                console.warn('Package inspect skipped:', inspectErr);
+            }
+
+            const res = await api.install(file, consentGranted);
             active = res.type === 'widget' ? 'widget' : 'plugin';
             startPolling();
         } catch (e2) {

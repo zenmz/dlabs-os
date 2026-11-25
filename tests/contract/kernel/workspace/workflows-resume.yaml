@@ -1,0 +1,9 @@
+name: workspace workflows resume not found
+request:
+  method: POST
+  path: /api/workspace/workflows/00000000-0000-0000-0000-000000000000/resume
+expect:
+  status: 404
+  json:
+    ok: false
+    error: Workflow not found.

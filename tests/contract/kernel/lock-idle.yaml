@@ -1,0 +1,12 @@
+name: lock update idle minutes
+request:
+  method: PUT
+  path: /api/lock/idle
+  headers:
+    Content-Type: application/json
+  body:
+    idleMinutes: 15
+expect:
+  status: 200
+  json:
+    idleMinutes: 15

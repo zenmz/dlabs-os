@@ -1,6 +1,7 @@
 // Plugin manifest registry (dock), parallel to widgetLoader.js. `getManifest()` returns null both for
 // "unknown plugin" and "registry not loaded/failed", so license-gating callers must await `ready()`
 // instead of guessing from an empty cache.
+import { registerPrebuiltPlugin } from './pluginLoader.js';
 
 let manifests = [];
 let loadPromise = null;
@@ -17,6 +18,11 @@ export function load() {
         .then((data) => {
             manifests = Array.isArray(data) ? data : [];
             loaded = true;
+            for (const m of manifests) {
+                if (m?.frontend?.dist || m?.bundle_url) {
+                    registerPrebuiltPlugin(m);
+                }
+            }
             return manifests;
         })
         .catch((e) => {

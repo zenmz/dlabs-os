@@ -1,0 +1,10 @@
+interface kv {
+    /// Retrieves a string value by key.
+    get: func(key: string) -> option<string>;
+
+    /// Stores a string value with optional TTL in seconds.
+    set: func(key: string, value: string, ttl-seconds: option<u64>) -> result<_, string>;
+
+    /// Deletes a key.
+    delete: func(key: string) -> result<_, string>;
+}

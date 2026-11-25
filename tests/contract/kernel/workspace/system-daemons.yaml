@@ -1,0 +1,12 @@
+name: workspace system daemons list
+request:
+  method: GET
+  path: /api/workspace/system/daemons
+expect:
+  status: 200
+  json:
+    runner_online: "<any>"
+    runner_url: "<string>"
+    summary:
+      total: "<int>"
+    daemons: "<any>"

@@ -1,0 +1,8 @@
+name: show desktop theme preference
+request:
+  method: GET
+  path: /api/desktop-preferences/theme
+expect:
+  status: 200
+  json:
+    theme: auto

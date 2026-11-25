@@ -1,0 +1,15 @@
+name: lock pin invalid format rejected
+request:
+  method: PUT
+  path: /api/lock/pin
+  headers:
+    Content-Type: application/json
+  body:
+    pin: "abc"
+expect:
+  status: 422
+  json:
+    message: "The pin field format is invalid."
+    errors:
+      pin:
+        - "The pin field format is invalid."

@@ -1,0 +1,12 @@
+name: lock verify pin check
+request:
+  method: POST
+  path: /api/lock/verify
+  headers:
+    Content-Type: application/json
+  body:
+    pin: "1234"
+expect:
+  status: 200
+  json:
+    ok: false

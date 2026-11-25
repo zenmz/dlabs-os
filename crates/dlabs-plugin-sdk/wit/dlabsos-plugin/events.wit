@@ -1,0 +1,4 @@
+interface events {
+    /// Handles an incoming core or package event subscription.
+    on-event: func(name: string, payload-json: string) -> result<_, string>;
+}

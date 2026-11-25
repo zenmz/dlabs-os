@@ -1,0 +1,15 @@
+name: origin guard cross-site rejected
+request:
+  method: PUT
+  path: /api/dock-order
+  headers:
+    Sec-Fetch-Site: cross-site
+    Content-Type: application/json
+  body:
+    order: ["dproject"]
+expect:
+  status: 403
+  json:
+    message: "<string>"
+    key: "http.cross_site_rejected"
+    params: "<any>"

@@ -1,0 +1,11 @@
+interface process {
+    /// Execution output from a spawned allowlisted program.
+    record process-output {
+        exit-code: s32,
+        stdout: string,
+        stderr: string,
+    }
+
+    /// Runs an allowlisted binary with arguments and optional working directory.
+    run: func(program: string, args: list<string>, cwd: option<string>) -> result<process-output, string>;
+}

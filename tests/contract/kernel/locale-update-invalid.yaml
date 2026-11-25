@@ -1,0 +1,15 @@
+name: update desktop locale validation failure
+request:
+  method: PUT
+  path: /api/desktop-preferences/locale
+  headers:
+    Content-Type: application/json
+  body:
+    locale: "fr"
+expect:
+  status: 422
+  json:
+    message: "<string>"
+    key: "desktop.locale_unsupported"
+    params:
+      locale: "fr"

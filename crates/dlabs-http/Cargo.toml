@@ -1,0 +1,43 @@
+[package]
+name = "dlabs-http"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dlabs-config = { workspace = true }
+dlabs-core = { workspace = true }
+dlabs-licensing = { workspace = true }
+chrono = { workspace = true }
+dlabs-db = { workspace = true }
+dlabs-crypt = { workspace = true }
+dlabs-i18n = { workspace = true }
+dlabs-jobs = { workspace = true }
+dlabs-events = { workspace = true }
+dlabs-plugin-host = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite", "runtime-tokio"] }
+axum = { workspace = true, features = ["multipart"] }
+tokio = { workspace = true }
+tower-http = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+url = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+tempfile = { workspace = true }
+
+[dev-dependencies]
+dlabs-plugin-sdk = { workspace = true }
+tempfile = { workspace = true }
+reqwest = { workspace = true, features = ["multipart"] }
+http-body-util = { workspace = true }
+futures-util = { workspace = true }
+tower = { version = "0.5", features = ["util"] }
+

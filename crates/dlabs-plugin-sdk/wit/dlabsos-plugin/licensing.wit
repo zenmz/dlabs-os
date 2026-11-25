@@ -1,0 +1,14 @@
+interface licensing {
+    /// License entitlement status for a package.
+    record license-status {
+        valid: bool,
+        tier: string,
+        expires-at: option<string>,
+    }
+
+    /// Verifies license status for the calling package.
+    get-status: func(package-slug: string) -> license-status;
+
+    /// Verifies canonical signature on a serialized signed structure.
+    verify-signature: func(data: list<u8>, signature: list<u8>, public-key: string) -> bool;
+}

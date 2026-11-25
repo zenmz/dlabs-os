@@ -1,0 +1,132 @@
+use dcalendar::{Recurrence, StructuredRecurrence};
+
+#[test]
+fn test_structured_recurrence_round_trips_through_rrule() {
+    let r = StructuredRecurrence {
+        freq: "weekly".to_string(),
+        interval: Some(2),
+        byday: Some(vec!["MO".to_string(), "FR".to_string()]),
+        bymonthday: None,
+        count: None,
+        until: Some("2026-12-31".to_string()),
+    };
+    let rule = Recurrence::to_rrule(&r, false, "Asia/Jakarta").unwrap();
+    assert_eq!(
+        rule,
+        "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;UNTIL=20261231T165959Z"
+    );
+
+    let from_rule = Recurrence::from_rrule(&rule, false, "Asia/Jakarta");
+    assert_eq!(from_rule.freq, "weekly");
+    assert_eq!(from_rule.interval, Some(2));
+    assert_eq!(from_rule.byday, Some(vec!["MO".to_string(), "FR".to_string()]));
+    assert_eq!(from_rule.until, Some("2026-12-31".to_string()));
+}
+
+#[test]
+fn test_nth_weekday_and_all_day_until_are_supported() {
+    let monthly_r = StructuredRecurrence {
+        freq: "monthly".to_string(),
+        interval: None,
+        byday: Some(vec!["-1FR".to_string()]),
+        bymonthday: None,
+        count: None,
+        until: None,
+    };
+    assert_eq!(
+        Recurrence::to_rrule(&monthly_r, true, "UTC").unwrap(),
+        "FREQ=MONTHLY;BYDAY=-1FR"
+    );
+
+    let daily_r = StructuredRecurrence {
+        freq: "daily".to_string(),
+        interval: None,
+        byday: None,
+        bymonthday: None,
+        count: None,
+        until: Some("2026-12-01".to_string()),
+    };
+    assert_eq!(
+        Recurrence::to_rrule(&daily_r, true, "UTC").unwrap(),
+        "FREQ=DAILY;UNTIL=20261201"
+    );
+}
+
+#[test]
+fn test_truncate_ends_at_the_close_of_the_previous_local_day_and_drops_count() {
+    let truncated_timed =
+        Recurrence::truncate("FREQ=DAILY;COUNT=10", "2026-11-24T16:59:59Z", false).unwrap();
+    assert_eq!(truncated_timed, "FREQ=DAILY;UNTIL=20261124T165959Z");
+
+    let truncated_all_day =
+        Recurrence::truncate("FREQ=DAILY", "2026-11-24", true).unwrap();
+    assert_eq!(truncated_all_day, "FREQ=DAILY;UNTIL=20261124");
+}
+
+#[test]
+fn test_numbered_weekdays_are_refused_for_daily_and_weekly_rules() {
+    let weekly_numbered = StructuredRecurrence {
+        freq: "weekly".to_string(),
+        interval: None,
+        byday: Some(vec!["1MO".to_string()]),
+        bymonthday: None,
+        count: None,
+        until: None,
+    };
+    assert!(Recurrence::to_rrule(&weekly_numbered, false, "UTC").is_err());
+
+    let daily_numbered = StructuredRecurrence {
+        freq: "daily".to_string(),
+        interval: None,
+        byday: Some(vec!["-1FR".to_string()]),
+        bymonthday: None,
+        count: None,
+        until: None,
+    };
+    assert!(Recurrence::to_rrule(&daily_numbered, false, "UTC").is_err());
+
+    let monthly_numbered = StructuredRecurrence {
+        freq: "monthly".to_string(),
+        interval: None,
+        byday: Some(vec!["1MO".to_string()]),
+        bymonthday: None,
+        count: None,
+        until: None,
+    };
+    assert_eq!(
+        Recurrence::to_rrule(&monthly_numbered, false, "UTC").unwrap(),
+        "FREQ=MONTHLY;BYDAY=1MO"
+    );
+}
+
+#[test]
+fn test_shifting_days_rotates_plain_weekdays_only() {
+    assert_eq!(
+        Recurrence::shift_days("FREQ=WEEKLY;BYDAY=MO,FR", 1).unwrap(),
+        "FREQ=WEEKLY;BYDAY=TU,SA"
+    );
+    assert_eq!(
+        Recurrence::shift_days("FREQ=WEEKLY;BYDAY=SU", -1).unwrap(),
+        "FREQ=WEEKLY;BYDAY=SA"
+    );
+    assert_eq!(
+        Recurrence::shift_days("FREQ=DAILY", 3).unwrap(),
+        "FREQ=DAILY"
+    );
+    assert!(!Recurrence::can_shift_days("FREQ=MONTHLY;BYDAY=-1FR"));
+    assert!(!Recurrence::can_shift_days("FREQ=MONTHLY;BYMONTHDAY=31"));
+    assert!(Recurrence::shift_days("FREQ=MONTHLY;BYMONTHDAY=31", 1).is_err());
+}
+
+#[test]
+fn test_unknown_frequencies_are_refused() {
+    let unknown_freq = StructuredRecurrence {
+        freq: "hourly".to_string(),
+        interval: None,
+        byday: None,
+        bymonthday: None,
+        count: None,
+        until: None,
+    };
+    assert!(Recurrence::to_rrule(&unknown_freq, false, "UTC").is_err());
+}

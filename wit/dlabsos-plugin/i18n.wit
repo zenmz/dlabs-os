@@ -1,0 +1,4 @@
+interface i18n {
+    /// Translates a message key with optional JSON parameters and target locale.
+    translate: func(key: string, params-json: option<string>, locale: option<string>) -> string;
+}

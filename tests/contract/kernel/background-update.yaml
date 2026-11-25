@@ -1,0 +1,25 @@
+name: update desktop background preference
+request:
+  method: PUT
+  path: /api/desktop-preferences/background
+  headers:
+    Content-Type: application/json
+  body:
+    full: "https://images.unsplash.com/photo-test"
+    photographer: "John Doe"
+expect:
+  status: 200
+  json:
+    background:
+      full: "https://images.unsplash.com/photo-test"
+      photographer: "John Doe"
+      photographer_url: null
+      download_location: null
+  db:
+    - sql: "SELECT value FROM settings WHERE key = 'desktop_background'"
+      rows:
+        - value:
+            full: "https://images.unsplash.com/photo-test"
+            photographer: "John Doe"
+            photographer_url: null
+            download_location: null

@@ -29,6 +29,19 @@ x-desktop-common: &desktop-common
   image: dlabsos:latest
   restart: unless-stopped
 
+x-server-build: &server-build
+  context: .
+  dockerfile: Dockerfile.server
+
+x-server-common: &server-common
+  image: dlabsos-server:latest
+  restart: unless-stopped
+
+x-server-env: &server-env
+  DLABS_HOST: 0.0.0.0
+  DLABS_DATA_DIR: /app/storage
+  DLABS_NO_SIDECARS: "1"
+
 # Contact ghost-pruning (liveness) thresholds, via env on purpose: `P2pService::writeDaemonConfig()`
 # rewrites config.json with exactly four keys on every `p2p:listen` boot, erasing anything else.
 # Empty = daemon defaults (TTL 24h, grace 6h, streak 3, hide on). To prove pruning in minutes:
@@ -59,8 +72,8 @@ x-licensing-env: &licensing-env
 
 services:
   peer-a:
-    <<: *desktop-common
-    build: *desktop-build
+    <<: *server-common
+    build: *server-build
     # Not network_mode:host: on Docker Desktop macOS the host network is not forwarded to the
     # Mac's localhost without the beta "Enable host networking" feature, leaving the container
     # unreachable. Bridge + ports works everywhere.
@@ -73,8 +86,9 @@ services:
       # Docker's default bridge (no IPv6 route); disabling IPv6 leaves only A records.
       - net.ipv6.conf.all.disable_ipv6=1
     environment:
-      <<: [*liveness-env, *licensing-env]
+      <<: [*liveness-env, *licensing-env, *server-env]
       APP_URL: http://${PUBLIC_HOST:-localhost}:15758
+      DLABS_PORT_CORE: 5758
       # P2P_DAEMON_BASE is left unset: the config/p2p.php default (127.0.0.1:3040 inside the
       # container) is what Laravel itself uses. P2P_DAEMON_BASE_PUBLIC is what the BROWSER
       # fetches directly, so it must be an address the browser can reach (host-mapped port;
@@ -93,8 +107,8 @@ services:
       - peer-a-storage:/app/storage
 
   peer-b:
-    # No `build:` on purpose: same image as peer-a (dlabsos:latest), built once via peer-a.
-    <<: *desktop-common
+    # No `build:` on purpose: same image as peer-a (dlabsos-server:latest), built once via peer-a.
+    <<: *server-common
     ports:
       - "15759:5758"
       - "13041:3040"
@@ -102,8 +116,9 @@ services:
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
     environment:
-      <<: [*liveness-env, *licensing-env]
+      <<: [*liveness-env, *licensing-env, *server-env]
       APP_URL: http://${PUBLIC_HOST:-localhost}:15759
+      DLABS_PORT_CORE: 5758
       P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13041
       P2P_ALLOW_ORIGIN: http://localhost:15759,http://127.0.0.1:15759,http://${PUBLIC_HOST:-127.0.0.1}:15759
       METRICS_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13031
@@ -114,7 +129,7 @@ services:
 
   peer-c:
     # Third peer (3-node and cross-network topology tests). Same image.
-    <<: *desktop-common
+    <<: *server-common
     ports:
       - "15760:5758"
       - "13042:3040"
@@ -122,8 +137,9 @@ services:
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
     environment:
-      <<: [*liveness-env, *licensing-env]
+      <<: [*liveness-env, *licensing-env, *server-env]
       APP_URL: http://${PUBLIC_HOST:-localhost}:15760
+      DLABS_PORT_CORE: 5758
       P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13042
       P2P_ALLOW_ORIGIN: http://localhost:15760,http://127.0.0.1:15760,http://${PUBLIC_HOST:-127.0.0.1}:15760
       METRICS_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13032
@@ -134,7 +150,7 @@ services:
 
   peer-d:
     # Fourth peer (4-node tests: 3-4 member groups, offline file byte pull). Same image.
-    <<: *desktop-common
+    <<: *server-common
     ports:
       - "15761:5758"
       - "13043:3040"
@@ -142,8 +158,9 @@ services:
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
     environment:
-      <<: [*liveness-env, *licensing-env]
+      <<: [*liveness-env, *licensing-env, *server-env]
       APP_URL: http://${PUBLIC_HOST:-localhost}:15761
+      DLABS_PORT_CORE: 5758
       P2P_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13043
       P2P_ALLOW_ORIGIN: http://localhost:15761,http://127.0.0.1:15761,http://${PUBLIC_HOST:-127.0.0.1}:15761
       METRICS_DAEMON_BASE_PUBLIC: http://${PUBLIC_HOST:-127.0.0.1}:13033

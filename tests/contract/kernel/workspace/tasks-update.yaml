@@ -1,0 +1,14 @@
+name: workspace tasks update
+fixture: workspace-seed.sql
+request:
+  method: PUT
+  path: /api/tasks/100
+  body:
+    title: Updated Seed Task
+    priority: high
+expect:
+  status: 200
+  json:
+    id: 100
+    title: Updated Seed Task
+    priority: high

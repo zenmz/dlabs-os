@@ -2,6 +2,12 @@
 
 Assembling, publishing, verifying, and installing the self-contained bundle for machines without containers. Container path: [`72-container-image.md`](72-container-image.md).
 
+> [!NOTE]
+> **Phase 6 Native Release Pipeline:** The native release pipeline (`.gitea/workflows/build-bundle.yml` and `cargo xtask release` / `cargo xtask update-manifest`) replaces legacy `core:bundle` with:
+> - Tauri 2 desktop installers: `.dmg` on macOS, `.AppImage`/`.deb` on Linux, NSIS `.exe`/`.msi` on Windows.
+> - Headless server cross-target binaries: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `x86_64-pc-windows-gnu` packages (`dlabs-server`).
+> - Signed update manifests: `latest.json`, `stable.json`, and `beta.json` generated per release channel.
+
 A release is a standalone bundle per OS/arch (`core:bundle`) carrying runtime, daemons, engine, and compiled dependencies: install configures, never compiles. One artifact serves one OS+arch. The image **deletes** non-built-in packages; the bundle **copies** built-ins (deleting in a dev working tree would remove packages no core repo tracks; see [`10-structure.md`](10-structure.md#repositories-and-untracked-data)).
 
 ## Assembling

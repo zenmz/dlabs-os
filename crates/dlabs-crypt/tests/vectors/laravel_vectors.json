@@ -1,0 +1,62 @@
+{
+    "primary_key": "base64:1TgU3+OI9bXNRM3Iu/ul+Mfa9CsdctEkCP3FjbmbauM=",
+    "previous_key": "base64:R/EGRj+CfQoQFivcLUrgeOgSyziKVd3u/nq34k264Xg=",
+    "cases": [
+        {
+            "name": "simple string",
+            "plaintext": "hello world",
+            "encrypted": "eyJpdiI6IlRHTEFqOVpiYldpMTFyaEUwRkR5WFE9PSIsInZhbHVlIjoickVHaW1sOEI2NmFiWmY3ZlU0UUxjZz09IiwibWFjIjoiZGE1YjhmMzliYjkwNTRkZDdlODIyZGUwODVmMjM4NTQzMDFlNDA3MGY2YzE2MWUwMTkxMzAyMTZkZGI1OTc0YyIsInRhZyI6IiJ9",
+            "key": "primary",
+            "serialized": false
+        },
+        {
+            "name": "empty string",
+            "plaintext": "",
+            "encrypted": "eyJpdiI6IlR0RFQ1UUZ1YitMeFJ0SVRJT1FNcWc9PSIsInZhbHVlIjoiSFJPNktqNmdFTSszYjJPYkorRG1xUT09IiwibWFjIjoiYjc5ZGI4OTY3ZmE3YTM3ZmUzZjQ2ODI5MjU4ZTgzYzJkYTE5NWVmNjBjNWFlODkxNTlkZWNmZDUwNjEwZDVlZSIsInRhZyI6IiJ9",
+            "key": "primary",
+            "serialized": false
+        },
+        {
+            "name": "unicode and emoji",
+            "plaintext": "Halo dunia! \ud83d\ude80 Selamat datang ke DLabsOS \ud83c\uddee\ud83c\udde9",
+            "encrypted": "eyJpdiI6ImR1UzhrY08xaU9MRGRBakZwWEY5dGc9PSIsInZhbHVlIjoiM3FYRkVFd0kzQ3FINk9KdktHYmhlYUdaRHVDQ1NtOVE0RHJZMDVCckMyc3A1RTlFSVRkaTdqMFNRVXIyeVo3RWZHZ3Y0YWxNVndnZTRVazhqQ2tZM1E9PSIsIm1hYyI6IjBjMGVlOGMxMDExYTI3NTBhMDY4NzZlNTMwZTlmMzUxMzQ2MjgwNGFlN2VkOGI4MWZkZGFjYWMwYjc0ZGQ2OTciLCJ0YWciOiIifQ==",
+            "key": "primary",
+            "serialized": false
+        },
+        {
+            "name": "json string",
+            "plaintext": "{\"db\":\"sqlite\",\"user\":\"admin\",\"pass\":\"p@ssword!\"}",
+            "encrypted": "eyJpdiI6IjVrY0hRTnB4YSs0TWh5T2tVejBpZXc9PSIsInZhbHVlIjoiYWRDWHB5SDlsNkdyQkZSTUU0aktCVWFyQWZCN1BndkhVNTdpTU4yQ3FQb0FJNVNKYlZUcHgwcnhKRFFQZGN5YUVBM3ZFQ0lGUGhGemVVakRwV1J5VVE9PSIsIm1hYyI6ImJiNjY2YTM3ZjY1NWFjYWJhOWY1MjlmNjA0ZWM2NjFmYjM1NDMyZWQ2NzNhMmNhMGY2OTZmZGVhZWNmMGJjZjIiLCJ0YWciOiIifQ==",
+            "key": "primary",
+            "serialized": false
+        },
+        {
+            "name": "previous key fallback",
+            "plaintext": "secret with old key",
+            "encrypted": "eyJpdiI6IjNJM21oZHFFdVZCTTlCLzlZRFVzSVE9PSIsInZhbHVlIjoidCtiLzJTN1NZb0laeGppbWpwdzIwTHFKc2w1SlppczRva1NncEhSZHA0VT0iLCJtYWMiOiI4ZTJiNmI5NDUyZTRmOTdkNjMwN2ZmZTIwYjNiYWM1YzA0NjM0YzMwYzdjMTFiYjg3NmEwYWQ2NTY0NWVhMmM0IiwidGFnIjoiIn0=",
+            "key": "previous",
+            "serialized": false
+        },
+        {
+            "name": "serialized string",
+            "plaintext": "serialized string test",
+            "encrypted": "eyJpdiI6IlpnS0lzc1JVVytFYWk1Q3RzMGZ4cmc9PSIsInZhbHVlIjoiZlBaL05JR21GbmNNT05kREE0ZllMRlJlRkJCVFZ3akUxb0owNnFjTHhTND0iLCJtYWMiOiIzNjhkY2ViZGE4YWQzZDZmZDEzNDM4MjE5ODg0YWI3YjhkZjNjNzNlNjBlNjgwZDdiNjUzNjMzNWQzN2NiYzAwIiwidGFnIjoiIn0=",
+            "key": "primary",
+            "serialized": true
+        }
+    ],
+    "bcrypt": [
+        {
+            "pin": "1234",
+            "hash": "$2y$10$xZYutkdXopVROzw5AQJpEOymFijeFrlk./aRlOZLxzDbLkBGWIgmC"
+        },
+        {
+            "pin": "000000",
+            "hash": "$2y$12$Xt62AUrGhQC5E/30DF089.4p0ErbR0IBLK6EISrrxaggcXPggDWeK"
+        },
+        {
+            "pin": "admin-secure-pin-99",
+            "hash": "$2y$10$XlyGDU08wUEZ280b4.xiFOA6PRhrLGxt1N5z12PcSWa8kcd0PvCSG"
+        }
+    ]
+}

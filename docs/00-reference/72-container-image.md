@@ -2,6 +2,9 @@
 
 Building, pruning, and publishing the container image, and what it holds at runtime. Harness usage: [`70-docker-test-harness.md`](70-docker-test-harness.md); non-container installs: [`75-native-release.md`](75-native-release.md).
 
+> [!NOTE]
+> **Phase 6 Native Server Container:** The native image `dlabsos-server:latest` is built from `Dockerfile.server` (multi-stage Alpine image with non-root user `dlabs:1000`, containing `apps/server`). It eliminates PHP, Node.js, and Python runtimes from the container distribution. The pipeline (`.gitea/workflows/build-image.yml` and `.deploy/build-docker.sh`) builds both native and legacy images until Phase 7 cutover.
+
 ## Build rules
 
 | Rule | Mechanism | Why |

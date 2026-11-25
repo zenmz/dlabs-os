@@ -26,15 +26,20 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 REGISTRY="${DLABSOS_REGISTRY:-git.dlabs.id/dlabs-os/core}"
+SERVER_REGISTRY="${DLABSOS_SERVER_REGISTRY:-git.dlabs.id/dlabs-os/server}"
 CTX=""
 PUSH=0
 TOOLCHAIN=0
+SERVER_ONLY=0
+LEGACY_ONLY=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --context) CTX="$2"; shift 2 ;;
-    --push)    PUSH=1; shift ;;
-    --toolchain) TOOLCHAIN=1; shift ;;
+    --context)     CTX="$2"; shift 2 ;;
+    --push)        PUSH=1; shift ;;
+    --toolchain)   TOOLCHAIN=1; shift ;;
+    --server-only) SERVER_ONLY=1; shift ;;
+    --legacy-only) LEGACY_ONLY=1; shift ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
@@ -48,26 +53,42 @@ ada() {
   docker ${ctx_flag[@]+"${ctx_flag[@]}"} image inspect "$1" >/dev/null 2>&1
 }
 
-if [ "$TOOLCHAIN" = 1 ] || ! ada dlabsos-base:local || ! ada dlabsos-builder:local; then
-  log "Base image: OS layer (context: ${CTX:-local})"
-  docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-base:local \
-    -f .deploy/docker/Dockerfile.base .deploy/docker
-
-  log "Builder image: base + toolchain (context: ${CTX:-local})"
-  docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-builder:local \
-    -f .deploy/docker/Dockerfile.builder .deploy/docker
+if [ "$LEGACY_ONLY" != 1 ]; then
+  log "DLabsOS Native Server image (context: ${CTX:-local})"
+  docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-server:latest -f Dockerfile.server .
 fi
 
-log "DLabsOS image (context: ${CTX:-local})"
-docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos:latest -f Dockerfile .
+if [ "$SERVER_ONLY" != 1 ]; then
+  if [ "$TOOLCHAIN" = 1 ] || ! ada dlabsos-base:local || ! ada dlabsos-builder:local; then
+    log "Base image: OS layer (context: ${CTX:-local})"
+    docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-base:local \
+      -f .deploy/docker/Dockerfile.base .deploy/docker
+
+    log "Builder image: base + toolchain (context: ${CTX:-local})"
+    docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos-builder:local \
+      -f .deploy/docker/Dockerfile.builder .deploy/docker
+  fi
+
+  log "DLabsOS Legacy image (context: ${CTX:-local})"
+  docker ${ctx_flag[@]+"${ctx_flag[@]}"} build -t dlabsos:latest -f Dockerfile .
+fi
 
 if [ "$PUSH" = 1 ]; then
   TAG="$(git rev-parse --short HEAD)"
-  log "Pushing to ${REGISTRY} (:latest dan :${TAG})"
-  for t in latest "$TAG"; do
-    docker ${ctx_flag[@]+"${ctx_flag[@]}"} tag dlabsos:latest "${REGISTRY}:${t}"
-    docker ${ctx_flag[@]+"${ctx_flag[@]}"} push "${REGISTRY}:${t}"
-  done
+  if [ "$LEGACY_ONLY" != 1 ]; then
+    log "Pushing native server to ${SERVER_REGISTRY} (:latest and :${TAG})"
+    for t in latest "$TAG"; do
+      docker ${ctx_flag[@]+"${ctx_flag[@]}"} tag dlabsos-server:latest "${SERVER_REGISTRY}:${t}"
+      docker ${ctx_flag[@]+"${ctx_flag[@]}"} push "${SERVER_REGISTRY}:${t}"
+    done
+  fi
+  if [ "$SERVER_ONLY" != 1 ]; then
+    log "Pushing legacy core to ${REGISTRY} (:latest and :${TAG})"
+    for t in latest "$TAG"; do
+      docker ${ctx_flag[@]+"${ctx_flag[@]}"} tag dlabsos:latest "${REGISTRY}:${t}"
+      docker ${ctx_flag[@]+"${ctx_flag[@]}"} push "${REGISTRY}:${t}"
+    done
+  fi
 fi
 
 log "Done"

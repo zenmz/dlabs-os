@@ -1,0 +1,28 @@
+[package]
+name = "dlabs-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dlabs-config = { workspace = true }
+dlabs-core = { workspace = true }
+dlabs-licensing = { workspace = true }
+dlabs-http = { workspace = true }
+dlabs-plugin-host = { workspace = true }
+dlabs-events = { workspace = true }
+hex = { workspace = true }
+rand = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+dlabs-db = { workspace = true }
+sqlx = { workspace = true }

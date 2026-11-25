@@ -1,0 +1,14 @@
+name: origin guard same-origin permitted
+request:
+  method: PUT
+  path: /api/dock-order
+  headers:
+    Sec-Fetch-Site: same-origin
+    Content-Type: application/json
+  body:
+    order: ["dproject"]
+expect:
+  status: 200
+  json:
+    order: ["dproject"]
+    hidden: "<any>"

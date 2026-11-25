@@ -83,6 +83,7 @@ import Activity from '@lucide/svelte/icons/activity';
 import ListPlus from '@lucide/svelte/icons/list-plus';
 import Scale from '@lucide/svelte/icons/scale';
 import Package from '@lucide/svelte/icons/package';
+import Container from '@lucide/svelte/icons/container';
 import NotebookPen from '@lucide/svelte/icons/notebook-pen';
 import Forward from '@lucide/svelte/icons/forward';
 import Mailbox from '@lucide/svelte/icons/mailbox';
@@ -188,6 +189,7 @@ export const ICONS = {
     'list-plus': ListPlus,
     scale: Scale,
     package: Package,
+    container: Container,
     'notebook-pen': NotebookPen,
     forward: Forward,
     mailbox: Mailbox,

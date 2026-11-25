@@ -1,4 +1,0 @@
-#!/bin/sh
-# BUNTU unit: stays alive but stops answering. This is the failure launchd cannot see at
-# all — the process exists, so from the outside it is healthy.
-exec python3 "$(dirname "$0")/buntu.py"

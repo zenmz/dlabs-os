@@ -1,0 +1,15 @@
+name: origin guard missing marker rejected
+request:
+  method: PUT
+  path: /api/dock-order
+  headers:
+    Sec-Fetch-Site: ""
+    X-Requested-With: ""
+    Content-Type: text/plain
+  body: "plain text without markers"
+expect:
+  status: 403
+  json:
+    message: "<string>"
+    key: "http.request_marker_required"
+    params: "<any>"

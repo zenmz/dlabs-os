@@ -1,0 +1,14 @@
+name: workspace workflows store
+request:
+  method: POST
+  path: /api/workspace/workflows
+  body:
+    title: New Architecture Workflow
+    description: Workflow for contract verification
+expect:
+  status: 201
+  json:
+    ok: true
+    workflow:
+      title: New Architecture Workflow
+      status: active

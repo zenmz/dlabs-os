@@ -1,0 +1,4 @@
+interface extensions {
+    /// Dispatches an extension point call defined by core contracts.
+    call: func(point: string, method: string, input-json: string) -> result<string, string>;
+}

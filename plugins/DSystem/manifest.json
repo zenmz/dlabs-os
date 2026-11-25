@@ -12,8 +12,20 @@
     "height": 560,
     "protected": true,
     "version": "1.0.0",
+    "permissions": {
+        "db": true,
+        "files": [
+            {
+                "scope": "data",
+                "access": "read-write"
+            }
+        ]
+    },
     "i18n": {
         "default": "en",
-        "available": ["en", "id"]
+        "available": [
+            "en",
+            "id"
+        ]
     }
 }

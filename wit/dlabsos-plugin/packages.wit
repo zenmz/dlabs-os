@@ -1,0 +1,9 @@
+interface packages {
+    /// Invokes an extension point exposed by another installed package.
+    call: func(
+        target-package: string,
+        point: string,
+        method: string,
+        input-json: string
+    ) -> result<string, string>;
+}

@@ -1,6 +1,0 @@
-#!/bin/sh
-# BANDEL unit: SIGTERM is trapped and ignored. Only SIGKILL stops it — forcing the runner
-# to prove its escalation really exists instead of hanging on a process that will never
-# exit by itself.
-trap 'echo "bandel: TERM ignored"' TERM
-while :; do sleep 1 & wait $!; done

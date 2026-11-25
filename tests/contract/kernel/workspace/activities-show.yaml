@@ -1,0 +1,12 @@
+name: workspace activities show
+fixture: workspace-seed.sql
+request:
+  method: GET
+  path: /api/workspace/activities/22222222-2222-2222-2222-222222222222
+expect:
+  status: 200
+  json:
+    ok: true
+    activity:
+      uuid: "22222222-2222-2222-2222-222222222222"
+      activity_type: task_created

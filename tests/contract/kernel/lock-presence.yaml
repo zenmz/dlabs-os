@@ -1,0 +1,12 @@
+name: lock update presence
+request:
+  method: POST
+  path: /api/lock/presence
+  headers:
+    Content-Type: application/json
+  body:
+    state: "unlocked"
+expect:
+  status: 200
+  json:
+    ok: true

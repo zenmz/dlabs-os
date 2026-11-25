@@ -1,0 +1,8 @@
+name: show desktop icons
+request:
+  method: GET
+  path: /api/desktop-icons
+expect:
+  status: 200
+  json:
+    items: []

@@ -1,0 +1,31 @@
+name: update widget layout
+request:
+  method: PUT
+  path: /api/widget-layout
+  headers:
+    Content-Type: application/json
+  body:
+    layout:
+      "greeting:greeting":
+        col: 8
+        row: 0
+        colSpan: 7
+        rowSpan: 5
+expect:
+  status: 200
+  json:
+    layout:
+      "greeting:greeting":
+        col: 8
+        row: 0
+        colSpan: 7
+        rowSpan: 5
+  db:
+    - sql: "SELECT value FROM settings WHERE key = 'widget_layout'"
+      rows:
+        - value:
+            "greeting:greeting":
+              col: 8
+              row: 0
+              colSpan: 7
+              rowSpan: 5

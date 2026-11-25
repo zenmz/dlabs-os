@@ -1,0 +1,17 @@
+name: workspace tasks sync remote
+request:
+  method: POST
+  path: /api/tasks/sync-remote
+  body:
+    uuid: "99999999-9999-9999-9999-999999999999"
+    title: Synced Remote Task
+    status: todo
+    priority: high
+expect:
+  status: 200
+  json:
+    ok: true
+    applied: true
+    task:
+      uuid: "99999999-9999-9999-9999-999999999999"
+      title: Synced Remote Task

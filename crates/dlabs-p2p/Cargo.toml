@@ -1,0 +1,40 @@
+[package]
+name = "dlabs-p2p"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+description = "DLabsOS kernel P2P — domain-blind generic fabric (mailbox/topic/doc/feed/stream/blobs)"
+
+[lib]
+name = "dlabs_p2p"
+path = "src/lib.rs"
+
+[[bin]]
+name = "p2pd"
+path = "src/bin/p2pd.rs"
+
+[dependencies]
+anyhow = "1.0.104"
+automerge = "0.5"
+axum = "0.8.9"
+base64 = "0.22"
+bytes = "1.12.1"
+chacha20poly1305 = "0.10"
+iroh = "1.0.3"
+iroh-gossip = "0.101.0"
+iroh-mdns-address-lookup = "0.4"
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.10"
+serde_json = "1.0.151"
+terowongan = { path = "terowongan" }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+tokio = { version = "1.53.1", features = ["full"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+tower-http = { version = "0.7.0", features = ["cors"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

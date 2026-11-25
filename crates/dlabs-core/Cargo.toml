@@ -1,0 +1,33 @@
+[package]
+name = "dlabs-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dlabs-config = { workspace = true }
+dlabs-supervisor = { workspace = true }
+chrono = { workspace = true }
+uuid = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+reqwest = { workspace = true }
+dlabs-p2p = { workspace = true }
+dlabs-metrics = { workspace = true }
+dlabs-pty = { workspace = true }
+dlabs-agent = { workspace = true }
+dlabs-events = { workspace = true }
+dlabs-db = { workspace = true }
+dlabs-crypt = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+reqwest = { workspace = true }

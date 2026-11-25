@@ -1,7 +1,7 @@
 # terowongand — Linux image for machines that run the data plane but must not carry DLabsOS
 # (DMigrasi remote runner inside the source network). Unlike `Dockerfile`, it ships only the tunnel pipe.
 #
-# Build : docker build -t terowongand -f daemons/p2p/Dockerfile.terowongand daemons/p2p
+# Build : docker build -t terowongand -f daemons/p2p/Dockerfile.terowongand .
 # Run   : docker run --rm --network host -v tdata:/data terowongand
 #         (--network host is required: exposed addresses must be loopback, so the target
 #          daemon must share the same network namespace.)
@@ -15,25 +15,16 @@
 
 FROM rust:1-slim AS build
 WORKDIR /src
-COPY Cargo.toml Cargo.lock* ./
-COPY terowongan/Cargo.toml terowongan/
-COPY terowongand/Cargo.toml terowongand/
-RUN mkdir -p src terowongan/src terowongand/src \
-    && echo 'fn main(){}' > src/main.rs \
-    && : > terowongan/src/lib.rs \
-    && echo 'fn main(){}' > terowongand/src/main.rs \
-    && cargo build --release -p terowongand || true
-COPY src ./src
-COPY terowongan/src ./terowongan/src
-COPY terowongand/src ./terowongand/src
-RUN touch terowongan/src/lib.rs terowongand/src/main.rs \
-    && cargo build --release -p terowongand
+COPY . .
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release -p terowongand && cp target/release/terowongand /usr/local/bin/terowongand
 
 FROM debian:trixie-slim
 # ca-certificates: iroh needs TLS to the n0 relay/discovery.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/target/release/terowongand /usr/local/bin/terowongand
+COPY --from=build /usr/local/bin/terowongand /usr/local/bin/terowongand
 VOLUME ["/data"]
 ENTRYPOINT ["/usr/local/bin/terowongand"]
 CMD ["--addr", "127.0.0.1:3041", "--identity", "/data/identity.key", "--config", "/data/config.json"]

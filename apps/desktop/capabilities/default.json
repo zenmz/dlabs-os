@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Allowlisted capabilities for DLabsOS webview",
+  "windows": ["main", "splash"],
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "notification:default",
+    "autostart:default",
+    "deep-link:default",
+    "updater:default"
+  ]
+}

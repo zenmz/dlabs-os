@@ -1,0 +1,77 @@
+-- =============================================================================
+-- DLabsOS Core Database Baseline Migration (0001_baseline.sql)
+-- Authoritative Rust schema for core.sqlite owned by crates/dlabs-db
+-- Excludes legacy Laravel framework tables and package-owned tables
+-- =============================================================================
+
+CREATE TABLE "settings" ("id" integer primary key autoincrement not null, "key" varchar not null, "value" text, "created_at" datetime, "updated_at" datetime);
+CREATE UNIQUE INDEX "settings_key_unique" on "settings" ("key");
+CREATE TABLE "projects" ("id" integer primary key autoincrement not null, "name" varchar not null, "path" varchar, "created_at" datetime, "updated_at" datetime, "php_version" varchar not null default ('8.5'), "db_name" varchar, "db_user" varchar, "db_password" varchar, "db_engine" varchar not null default ('mariadb'), "db_host" varchar, "db_port" integer, "redis_enabled" tinyint(1) not null default ('0'), "redis_prefix" varchar, "description" text, "icon_path" varchar, "hero_image_path" varchar, "types" text, "slug" varchar);
+CREATE UNIQUE INDEX "projects_slug_unique" on "projects" ("slug");
+CREATE TABLE "license_issuer_events" ("event_hash" varchar not null, "schema_version" integer not null, "network_id" varchar not null, "event_id" varchar not null, "issuer_pubkey" varchar not null, "issuer_cert_id" varchar not null, "sequence" integer not null, "prev_event_hash" varchar, "issue_counter" integer not null, "action" varchar not null, "license_commitment" varchar not null, "replaces_commitment" varchar, "issued_at" integer not null, "authorization_refs" text not null, "signature" text not null, "status" varchar not null default 'valid', "missing_refs" text, "created_at" datetime, "updated_at" datetime, primary key ("event_hash"));
+CREATE INDEX "license_issuer_events_issuer_pubkey_sequence_index" on "license_issuer_events" ("issuer_pubkey", "sequence");
+CREATE INDEX "license_issuer_events_issuer_pubkey_index" on "license_issuer_events" ("issuer_pubkey");
+CREATE INDEX "license_issuer_events_prev_event_hash_index" on "license_issuer_events" ("prev_event_hash");
+CREATE INDEX "license_issuer_events_replaces_commitment_index" on "license_issuer_events" ("replaces_commitment");
+CREATE TABLE "license_authority_events" ("event_hash" varchar not null, "schema_version" integer not null, "network_id" varchar not null, "event_id" varchar not null, "action" varchar not null, "authority_id" varchar not null, "authority_pubkey" varchar, "authority_sequence" integer not null, "prev_authority_hash" varchar, "payload" text not null, "root_epoch" integer not null, "signature" text, "root_signatures" text, "status" varchar not null default 'valid', "missing_refs" text, "created_at" datetime, "updated_at" datetime, primary key ("event_hash"));
+CREATE INDEX "license_authority_events_authority_id_authority_sequence_index" on "license_authority_events" ("authority_id", "authority_sequence");
+CREATE INDEX "license_authority_events_authority_id_index" on "license_authority_events" ("authority_id");
+CREATE INDEX "license_authority_events_prev_authority_hash_index" on "license_authority_events" ("prev_authority_hash");
+CREATE TABLE "license_checkpoints" ("id" integer primary key autoincrement not null, "generated_at" integer not null, "authority_heads" text not null, "issuer_heads" text not null, "merkle_root_of_events" varchar not null, "signer_cert_id" varchar not null, "signature" text not null, "created_at" datetime, "updated_at" datetime);
+CREATE TABLE "license_entitlement_cache" ("license_id" varchar not null, "product_id" varchar not null, "node_pubkey" varchar, "kind" varchar, "state" varchar not null, "effective_expiry" integer, "reason_code" varchar, "created_at" datetime, "updated_at" datetime, primary key ("license_id"));
+CREATE INDEX "license_entitlement_cache_product_id_index" on "license_entitlement_cache" ("product_id");
+CREATE TABLE "dmarket_orders" ("id" integer primary key autoincrement not null, "order_id" varchar not null, "role" varchar not null, "status" varchar not null, "request_json" text not null, "accepted_json" text, "payment_reported_json" text, "approved_json" text, "license_id" varchar, "license_event_hash" varchar, "payment_note" text, "reason_code" varchar, "created_at" datetime, "updated_at" datetime, "vertical" varchar not null default 'license', "counterparty_endpoint_id" varchar, "fulfillment_json" text, "receipt_issued_at" integer, "seller_cert_id" varchar);
+CREATE UNIQUE INDEX "dmarket_orders_order_id_role_unique" on "dmarket_orders" ("order_id", "role");
+CREATE TABLE "license_trials" ("product_id" varchar not null, "node_pubkey" varchar, "started_at" integer not null, "expires_at" integer not null, "last_seen_wall_clock" integer not null, "mac" varchar not null, "created_at" datetime, "updated_at" datetime, primary key ("product_id"));
+CREATE INDEX "dmarket_orders_inbox_index" on "dmarket_orders" ("role", "vertical", "seller_cert_id");
+CREATE TABLE "license_gate_snapshots" ("id" integer primary key autoincrement not null, "observed_on" date not null, "core_status" varchar not null, "core_allowed" tinyint(1) not null, "trials" text not null, "clock_suspicious" tinyint(1) not null default '0', "stale" tinyint(1) not null default '0', "forked" tinyint(1) not null default '0', "would_block_count" integer not null default '0', "would_block_slugs" text not null, "created_at" datetime, "updated_at" datetime);
+CREATE UNIQUE INDEX "license_gate_snapshots_observed_on_unique" on "license_gate_snapshots" ("observed_on");
+CREATE TABLE "agent_rosters" ("project_key" varchar not null, "provider" varchar not null, "uid" varchar not null, "creator" varchar not null, "version" integer not null, "title" varchar not null default '', "repo_hint" varchar, "members" text not null, "created_at" datetime, "updated_at" datetime, primary key ("project_key"));
+CREATE INDEX "agent_rosters_creator_index" on "agent_rosters" ("creator");
+CREATE TABLE "agent_audit_log" ("id" integer primary key autoincrement not null, "at" datetime not null, "sender" varchar not null, "project_key" varchar, "project_provider" varchar, "project_uid" varchar, "project_creator" varchar, "thread_id" varchar, "corr_id" varchar, "message_id" varchar, "kind" varchar not null, "capability" varchar, "input" text, "decision" varchar not null, "reason" varchar, "owner_decision" varchar, "result" text, "summary" text, "tools" text, "cost" numeric not null default '0');
+CREATE UNIQUE INDEX "agent_audit_log_sender_message_id_unique" on "agent_audit_log" ("sender", "message_id");
+CREATE INDEX "agent_audit_log_sender_corr_id_index" on "agent_audit_log" ("sender", "corr_id");
+CREATE INDEX "agent_audit_log_at_index" on "agent_audit_log" ("at");
+CREATE INDEX "agent_audit_log_sender_index" on "agent_audit_log" ("sender");
+CREATE INDEX "agent_audit_log_project_key_index" on "agent_audit_log" ("project_key");
+CREATE INDEX "agent_audit_log_thread_id_index" on "agent_audit_log" ("thread_id");
+CREATE INDEX "agent_audit_log_decision_index" on "agent_audit_log" ("decision");
+CREATE TABLE "agent_contact_overrides" ("endpoint_id" varchar not null, "override" varchar not null, "created_at" datetime, "updated_at" datetime, primary key ("endpoint_id"));
+CREATE TABLE "agent_private_projects" ("project_key" varchar not null, "created_at" datetime, "updated_at" datetime, primary key ("project_key"));
+CREATE TABLE "agent_outbound" ("corr_id" varchar not null, "recipient" varchar not null, "kind" varchar not null, "capability" varchar not null, "project_key" varchar, "project_ref" text, "thread_id" varchar, "turn" integer, "status" varchar not null, "reason" varchar, "result" text, "answered_at" datetime, "deadline_at" datetime, "expired_locally" tinyint(1) not null default '0', "created_at" datetime, "updated_at" datetime, primary key ("corr_id"));
+CREATE INDEX "agent_outbound_recipient_index" on "agent_outbound" ("recipient");
+CREATE INDEX "agent_outbound_thread_id_index" on "agent_outbound" ("thread_id");
+CREATE INDEX "agent_outbound_status_index" on "agent_outbound" ("status");
+CREATE INDEX "agent_outbound_deadline_at_index" on "agent_outbound" ("deadline_at");
+CREATE TABLE "agent_peer_cards" ("endpoint_id" varchar not null, "agent" varchar not null, "capabilities" text not null, "created_at" datetime, "updated_at" datetime, primary key ("endpoint_id", "agent"));
+CREATE TABLE "agent_inbound" ("id" integer primary key autoincrement not null, "sender" varchar not null, "corr_id" varchar not null, "kind" varchar not null, "capability" varchar not null, "project_key" varchar not null, "project_ref" text not null, "thread_id" varchar, "turn" integer, "question" text, "args" text not null, "args_hash" varchar not null, "repo_path" varchar, "state" varchar not null, "reason" varchar, "reply" text, "reply_sent_at" datetime, "attempts" integer not null default '0', "waiting_since" datetime, "deadline_at" datetime, "created_at" datetime, "updated_at" datetime, "agent_thread_id" integer);
+CREATE UNIQUE INDEX "agent_inbound_sender_corr_id_unique" on "agent_inbound" ("sender", "corr_id");
+CREATE INDEX "agent_inbound_project_key_index" on "agent_inbound" ("project_key");
+CREATE INDEX "agent_inbound_thread_id_index" on "agent_inbound" ("thread_id");
+CREATE INDEX "agent_inbound_state_index" on "agent_inbound" ("state");
+CREATE TABLE "agent_approvals" ("token" varchar not null, "sender" varchar not null, "corr_id" varchar not null, "capability" varchar not null, "args_hash" varchar not null, "expires_at" datetime not null, "used_at" datetime, "created_at" datetime, "updated_at" datetime, primary key ("token"));
+CREATE TABLE "agent_threads" ("id" integer primary key autoincrement not null, "thread_id" varchar not null, "role" varchar not null, "opener" varchar not null, "project_key" varchar not null, "project_ref" text not null, "participants" text not null, "topic" varchar not null default '', "max_turns" integer not null, "max_wall_s" integer not null, "materials_ref" varchar, "state" varchar not null, "close_reason" varchar, "turns" integer not null default '0', "pending_actions" integer not null default '0', "first_turn_at" datetime, "waiting_since" datetime, "waited_seconds" integer not null default '0', "created_at" datetime, "updated_at" datetime);
+CREATE UNIQUE INDEX "agent_threads_opener_thread_id_unique" on "agent_threads" ("opener", "thread_id");
+CREATE INDEX "agent_threads_opener_index" on "agent_threads" ("opener");
+CREATE INDEX "agent_threads_project_key_index" on "agent_threads" ("project_key");
+CREATE INDEX "agent_threads_state_index" on "agent_threads" ("state");
+CREATE TABLE "agent_thread_turns" ("id" integer primary key autoincrement not null, "agent_thread_id" integer not null, "turn" integer not null, "sender" varchar not null, "direction" varchar not null, "capability" varchar, "status" varchar not null, "text" text, "created_at" datetime);
+CREATE UNIQUE INDEX "agent_thread_turns_agent_thread_id_turn_sender_direction_unique" on "agent_thread_turns" ("agent_thread_id", "turn", "sender", "direction");
+CREATE INDEX "agent_thread_turns_agent_thread_id_index" on "agent_thread_turns" ("agent_thread_id");
+CREATE INDEX "agent_inbound_agent_thread_id_index" on "agent_inbound" ("agent_thread_id");
+CREATE TABLE "agent_repo_bindings" ("project_key" varchar not null, "path" varchar not null, "repo_hint_at_confirm" varchar, "created_at" datetime, "updated_at" datetime, primary key ("project_key"));
+CREATE TABLE "agent_task_inbox" ("id" integer primary key autoincrement not null, "task_ref" varchar not null, "project_key" varchar not null, "project_ref" text not null, "assigner" varchar not null, "assigner_name" varchar not null default '', "kind" varchar not null, "title" varchar not null, "description" text, "due" varchar, "repo_hint" varchar, "handler" varchar not null, "local_ref" varchar, "state" varchar not null, "reject_reason" varchar, "seq_in" text not null, "seq_out" integer not null default '0', "pending_handover" text, "created_at" datetime, "updated_at" datetime);
+CREATE UNIQUE INDEX "agent_task_inbox_project_key_task_ref_unique" on "agent_task_inbox" ("project_key", "task_ref");
+CREATE INDEX "agent_task_inbox_project_key_index" on "agent_task_inbox" ("project_key");
+CREATE INDEX "agent_task_inbox_assigner_index" on "agent_task_inbox" ("assigner");
+CREATE INDEX "agent_task_inbox_state_index" on "agent_task_inbox" ("state");
+CREATE TABLE "agent_task_outbox" ("id" integer primary key autoincrement not null, "task_ref" varchar not null, "assignee" varchar not null, "project_key" varchar not null, "project_ref" text, "state" varchar not null, "status" varchar, "progress" integer, "note" text, "reason" varchar, "accepted_by_app" varchar, "seq_in" integer not null default '0', "seq_out" integer not null default '0', "created_at" datetime, "updated_at" datetime);
+CREATE UNIQUE INDEX "agent_task_outbox_task_ref_assignee_unique" on "agent_task_outbox" ("task_ref", "assignee");
+CREATE INDEX "agent_task_outbox_project_key_index" on "agent_task_outbox" ("project_key");
+CREATE TABLE "agent_local_calls" ("corr_id" varchar not null, "capability" varchar not null, "completed_at" datetime, "created_at" datetime, "updated_at" datetime, primary key ("corr_id"));
+CREATE TABLE "agent_scoped_tokens" ("token_hash" varchar not null, "token" text not null, "session_key" varchar not null, "capability" varchar not null, "sender" varchar not null, "project_key" varchar not null, "project_ref" text not null, "thread_id" varchar, "repo_path" varchar, "expires_at" datetime not null, "created_at" datetime, "updated_at" datetime, primary key ("token_hash"));
+CREATE INDEX "agent_scoped_tokens_session_key_index" on "agent_scoped_tokens" ("session_key");
+CREATE INDEX "agent_scoped_tokens_project_key_index" on "agent_scoped_tokens" ("project_key");
+CREATE TABLE "p2p_mailbox_dead_letters" ("id" integer primary key autoincrement not null, "app" varchar not null, "item_id" varchar not null, "msg_type" varchar, "sender" varchar, "payload" text, "payload_truncated" tinyint(1) not null default '0', "error" text not null, "failures" integer not null, "first_failed_at" datetime not null, "parked_at" datetime not null);
+CREATE INDEX "p2p_mailbox_dead_letters_app_item_id_index" on "p2p_mailbox_dead_letters" ("app", "item_id");
+CREATE INDEX "p2p_mailbox_dead_letters_parked_at_index" on "p2p_mailbox_dead_letters" ("parked_at");

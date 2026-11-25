@@ -1,0 +1,520 @@
+{
+    "desktop.get_preferences": {
+        "name": "desktop.get_preferences",
+        "description": "Saved desktop display preferences: background (photo + photographer credit, null = default gradient) and theme (light/dark/auto). Use when the user asks what the current theme/background is.",
+        "inputSchema": {
+            "type": "object",
+            "properties": []
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "desktop.list_installed_packages": {
+        "name": "desktop.list_installed_packages",
+        "description": "Lists all packages (plugins and widgets) currently installed in DLabsOS with their slugs. Call when the model needs to know which capabilities/packages are available on the desktop.",
+        "inputSchema": {
+            "type": "object",
+            "properties": []
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "desktop.set_background": {
+        "name": "desktop.set_background",
+        "description": "Set the desktop background to a given photo URL, or reset:true to return to the default gradient. Equivalent to choosing \"Change Background\u2026\" in the desktop context menu. The effect shows after the browser tab reloads.",
+        "inputSchema": {
+            "properties": {
+                "url": {
+                    "description": "Full-resolution photo URL. Required unless reset:true.",
+                    "type": "string"
+                },
+                "photographer": {
+                    "description": "Photographer name for credit (optional).",
+                    "type": "string"
+                },
+                "photographer_url": {
+                    "description": "Photographer profile link (optional).",
+                    "type": "string"
+                },
+                "reset": {
+                    "description": "Set true to ignore url and return to the default gradient.",
+                    "type": "boolean"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": false
+    },
+    "desktop.set_theme": {
+        "name": "desktop.set_theme",
+        "description": "Set the desktop theme (light/dark/auto). Equivalent to choosing \"Change Theme\u2026\" in the desktop context menu. The effect shows after the browser tab reloads.",
+        "inputSchema": {
+            "properties": {
+                "theme": {
+                    "description": "light, dark, or auto (follows the system preference).",
+                    "type": "string"
+                }
+            },
+            "type": "object",
+            "required": [
+                "theme"
+            ]
+        },
+        "read_only": false,
+        "allowed_with_peer_data": false
+    },
+    "p2p.ca_status": {
+        "name": "p2p.ca_status",
+        "description": "Checks the P2P community root of trust and this node's membership certificate (founder status, CA public key, membership certificate, and trusted CA list).",
+        "inputSchema": {
+            "type": "object",
+            "properties": []
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "p2p.connect_via_pairing_code": {
+        "name": "p2p.connect_via_pairing_code",
+        "description": "Connects this node to another P2P pairing host using a 6-digit PIN or session token to request a mutual trust exchange.",
+        "inputSchema": {
+            "properties": {
+                "pin_or_token": {
+                    "description": "Numeric 6-digit PIN or pairing session UUID token obtained from the host.",
+                    "type": "string"
+                },
+                "device_name": {
+                    "description": "Device name or sending agent identity (e.g. \"Worker Node 02\").",
+                    "type": "string"
+                }
+            },
+            "type": "object",
+            "required": [
+                "pin_or_token"
+            ]
+        },
+        "read_only": false,
+        "allowed_with_peer_data": false
+    },
+    "p2p.create_pairing_code": {
+        "name": "p2p.create_pairing_code",
+        "description": "Issues a live ephemeral pairing code (numeric 6-digit PIN and QR URI payload) to securely connect a new workspace node or peer agent.",
+        "inputSchema": {
+            "properties": {
+                "label": {
+                    "description": "Optional label or note for the pairing session (e.g. \"Pairing Staging Agent\").",
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": false
+    },
+    "p2p.list_peer_agents": {
+        "name": "p2p.list_peer_agents",
+        "description": "Lists the AI agents and peer contacts available on the P2P mesh with their online/offline status and roles.",
+        "inputSchema": {
+            "properties": {
+                "role": {
+                    "description": "Filter by agent role (optional, e.g. \"architect\", \"backend\", \"qa\")",
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "p2p.mailbox_diagnostics": {
+        "name": "p2p.mailbox_diagnostics",
+        "description": "Inspects diagnostics of the P2P store-and-forward mailbox queue (outbox queue, pending inbox, disk capacity, per-app distribution, and health status).",
+        "inputSchema": {
+            "type": "object",
+            "properties": []
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "system.health_check": {
+        "name": "system.health_check",
+        "description": "Checks the operational health of all background daemons supervised by drunnerd, detects failed/dead units, and reports host resource utilization (RAM & disk).",
+        "inputSchema": {
+            "properties": {
+                "filter": {
+                    "description": "Filter for the returned daemon list ('all', 'running', 'failed'). Default: 'all'.",
+                    "default": "all",
+                    "enum": [
+                        "all",
+                        "running",
+                        "failed"
+                    ],
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "system.restart_daemon": {
+        "name": "system.restart_daemon",
+        "description": "Safely restarts one background daemon unit (e.g. p2p, metrics, dcode) for autonomous self-healing, with audit logging.",
+        "inputSchema": {
+            "properties": {
+                "slug": {
+                    "description": "Slug of the daemon unit to restart (e.g. \"p2p\", \"metrics\", \"dcode\").",
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "Reason or symptom that prompted the restart (e.g. \"P2P connection timeout\", \"High RSS memory leak\").",
+                    "type": "string"
+                }
+            },
+            "type": "object",
+            "required": [
+                "slug"
+            ]
+        },
+        "read_only": false,
+        "allowed_with_peer_data": false
+    },
+    "task.create": {
+        "name": "task.create",
+        "description": "Creates a new task/action item in the workspace to-do list. Requires title; description, priority, due_date and tags are optional.",
+        "inputSchema": {
+            "properties": {
+                "title": {
+                    "description": "Short task title (required)",
+                    "type": "string"
+                },
+                "description": {
+                    "description": "Description or breakdown of the work steps",
+                    "type": "string"
+                },
+                "priority": {
+                    "description": "Priority level: low, medium, high, urgent (default: medium)",
+                    "type": "string"
+                },
+                "due_date": {
+                    "description": "Due date in YYYY-MM-DD format",
+                    "type": "string"
+                },
+                "tags": {
+                    "description": "Array of tags or categories (e.g. [\"backend\", \"docs\"])",
+                    "type": "array"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": true
+    },
+    "task.delegate_to_peer": {
+        "name": "task.delegate_to_peer",
+        "description": "Delegates a local workspace task to an agent assistant or person on a P2P peer node via the kernel mailbox. Requires the task ID and the peer name or endpoint_id.",
+        "inputSchema": {
+            "properties": {
+                "id": {
+                    "description": "ID of the local workspace task to delegate (required)",
+                    "type": "integer"
+                },
+                "peer": {
+                    "description": "Peer contact name (partial match) or full 64-hex endpoint_id (required)",
+                    "type": "string"
+                },
+                "instructions": {
+                    "description": "Extra instructions for the agent on the target node (optional)",
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": false
+    },
+    "task.list": {
+        "name": "task.list",
+        "description": "Lists workspace tasks (todo). Can filter by status (todo, in_progress, done) or priority (low, medium, high, urgent).",
+        "inputSchema": {
+            "properties": {
+                "status": {
+                    "description": "Task status filter: todo, in_progress, done, or leave empty for all",
+                    "type": "string"
+                },
+                "priority": {
+                    "description": "Priority filter: low, medium, high, urgent",
+                    "type": "string"
+                },
+                "limit": {
+                    "description": "Maximum number of tasks to return (default: 20)",
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "task.update": {
+        "name": "task.update",
+        "description": "Updates a workspace task's status or data by ID. Use to mark a task done (status \"done\") or change its priority/details.",
+        "inputSchema": {
+            "properties": {
+                "id": {
+                    "description": "ID of the task to update (required)",
+                    "type": "integer"
+                },
+                "status": {
+                    "description": "New status: todo, in_progress, done, archived",
+                    "type": "string"
+                },
+                "title": {
+                    "description": "New title (optional)",
+                    "type": "string"
+                },
+                "description": {
+                    "description": "New description (optional)",
+                    "type": "string"
+                },
+                "priority": {
+                    "description": "New priority: low, medium, high, urgent",
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": true
+    },
+    "widget.set_position": {
+        "name": "widget.set_position",
+        "description": "Moves one desktop widget (rail/overlay) to a given grid position. key format \"slug:id\" (e.g. \"ai-chat:panel\", \"metrics:cpu\"); use get_desktop_context to see existing keys. Grid is 24 columns (0-23) x 14 rows (0-13). The effect shows after the browser tab reloads.",
+        "inputSchema": {
+            "properties": {
+                "key": {
+                    "description": "Widget surface identity, format \"slug:id\".",
+                    "type": "string"
+                },
+                "col": {
+                    "description": "Target column, 0-23.",
+                    "type": "integer"
+                },
+                "row": {
+                    "description": "Target row, 0-13.",
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": false
+    },
+    "widget.set_size": {
+        "name": "widget.set_size",
+        "description": "Resizes (colSpan/rowSpan) an overlay desktop widget (ai-chat, greeting), equivalent to resizing via the UI handle. key format \"slug:id\" (e.g. \"ai-chat:panel\"); use get_desktop_context to see existing keys and positions (col/row stay unchanged, only the size). Grid is 24 columns x 14 rows. The effect shows after the browser tab reloads.",
+        "inputSchema": {
+            "properties": {
+                "key": {
+                    "description": "Widget surface identity, format \"slug:id\".",
+                    "type": "string"
+                },
+                "colSpan": {
+                    "description": "Width in grid cells, 1-24.",
+                    "type": "integer"
+                },
+                "rowSpan": {
+                    "description": "Height in grid cells, 1-14.",
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": false
+    },
+    "workflow.advance": {
+        "name": "workflow.advance",
+        "description": "Completes the active workflow step, records artifact output, and advances the workflow to the next role's agent.",
+        "inputSchema": {
+            "properties": {
+                "workflow_uuid": {
+                    "description": "UUID of the workflow to advance (required)",
+                    "type": "string"
+                },
+                "summary": {
+                    "description": "Summary of the current step's results (required)",
+                    "type": "string"
+                },
+                "artifacts": {
+                    "description": "List of links, documents, or files produced (optional)",
+                    "type": "array"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": true
+    },
+    "workflow.attach_artifact": {
+        "name": "workflow.attach_artifact",
+        "description": "Saves and attaches an artifact file (.md spec, OpenAPI JSON, git diff patch, or log) to the active workflow.",
+        "inputSchema": {
+            "properties": {
+                "workflow_uuid": {
+                    "description": "UUID of the workflow to attach the artifact to (required)",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Artifact file name, e.g. \"architecture-spec.md\" or \"patch.diff\" (required)",
+                    "type": "string"
+                },
+                "content": {
+                    "description": "File content as text, JSON, Markdown, or diff (required)",
+                    "type": "string"
+                },
+                "mime_type": {
+                    "description": "Optional file MIME type, e.g. \"text/markdown\" or \"application/json\"",
+                    "type": "string"
+                },
+                "step_id": {
+                    "description": "Optional workflow step ID (default: current active step)",
+                    "type": "string"
+                },
+                "task_id": {
+                    "description": "Optional local task ID to link",
+                    "type": "integer"
+                },
+                "creator_name": {
+                    "description": "Name of the agent that created the artifact (default: \"AI Assistant\")",
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": true
+    },
+    "workflow.create": {
+        "name": "workflow.create",
+        "description": "Creates a new multi-agent workflow with a chained step pipeline (default: architect -> backend -> frontend -> qa).",
+        "inputSchema": {
+            "properties": {
+                "title": {
+                    "description": "Title or name of the project/workflow (required)",
+                    "type": "string"
+                },
+                "description": {
+                    "description": "Summary of the workflow goal",
+                    "type": "string"
+                },
+                "initial_context": {
+                    "description": "Initial workflow context data (e.g. repo name, issue id, reference documents)",
+                    "type": "object"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": false,
+        "allowed_with_peer_data": true
+    },
+    "workflow.get_artifact": {
+        "name": "workflow.get_artifact",
+        "description": "Reads the content and metadata of an artifact file (.md spec, OpenAPI schema, diff patch, or log) attached by a previous agent.",
+        "inputSchema": {
+            "properties": {
+                "artifact_uuid": {
+                    "description": "UUID or SHA-256 hash of the artifact file to read (required)",
+                    "type": "string"
+                },
+                "max_chars": {
+                    "description": "Maximum number of content characters returned (default: 20000)",
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "workflow.list": {
+        "name": "workflow.list",
+        "description": "Lists multi-agent workflows in the workspace (filter by status: active, completed, paused, failed).",
+        "inputSchema": {
+            "properties": {
+                "status": {
+                    "description": "Workflow status filter: active, completed, paused, failed, or leave empty for all",
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "workflow.list_artifacts": {
+        "name": "workflow.list_artifacts",
+        "description": "Lists all artifact files attached to a multi-agent workflow.",
+        "inputSchema": {
+            "properties": {
+                "workflow_uuid": {
+                    "description": "UUID of the workflow whose artifacts to list (required)",
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "workflow.status": {
+        "name": "workflow.status",
+        "description": "Shows a multi-agent workflow's status, active step, stepper progress, and step output history.",
+        "inputSchema": {
+            "properties": {
+                "workflow_uuid": {
+                    "description": "UUID of the workflow",
+                    "type": "string"
+                },
+                "task_id": {
+                    "description": "ID of the local task linked to the workflow",
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    },
+    "workspace.audit_log": {
+        "name": "workspace.audit_log",
+        "description": "Reads the activity history and audit trail of workflows, task delegation, and multi-agent interactions.",
+        "inputSchema": {
+            "properties": {
+                "entity_type": {
+                    "description": "Optional entity type filter (\"workflow\", \"task\", \"artifact\", \"p2p\")",
+                    "type": "string"
+                },
+                "entity_uuid": {
+                    "description": "Optional filter by the UUID of a specific workflow, task, or artifact",
+                    "type": "string"
+                },
+                "actor_type": {
+                    "description": "Optional actor type filter (\"agent\", \"user\", \"system\")",
+                    "type": "string"
+                },
+                "severity": {
+                    "description": "Optional severity filter (\"info\", \"notice\", \"warning\", \"error\", \"success\")",
+                    "type": "string"
+                },
+                "limit": {
+                    "description": "Maximum number of entries returned (default: 25, max: 100)",
+                    "type": "integer"
+                }
+            },
+            "type": "object"
+        },
+        "read_only": true,
+        "allowed_with_peer_data": false
+    }
+}

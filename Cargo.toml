@@ -1,0 +1,161 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/dlabs-config",
+    "crates/dlabs-commerce",
+    "crates/dlabs-agent-mesh",
+    "crates/dlabs-mcp",
+    "crates/dlabs-http",
+    "crates/dlabs-keyvault",
+    "crates/dlabs-licensing",
+    "crates/dlabs-supervisor",
+    "crates/dlabs-core",
+    "crates/dlabs-db",
+    "crates/dlabs-contract",
+    "crates/dlabs-crypt",
+    "crates/dlabs-i18n",
+    "crates/dlabs-realtime",
+    "crates/dlabs-events",
+    "crates/dlabs-jobs",
+    "crates/dlabs-metrics",
+    "crates/dlabs-pty",
+    "crates/dlabs-agent",
+    "crates/dlabs-plugin-host",
+    "crates/dlabs-plugin-sdk",
+    "crates/dlabs-plugin-sdk/macros",
+    "crates/dlabs-plugin-sdk/cli",
+    "crates/dlabs-p2p",
+    "crates/dlabs-p2p/terowongan",
+    "crates/dlabs-p2p/terowongand",
+    "crates/xtask",
+    "apps/server",
+    "apps/desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["DLabs Team"]
+license = "MIT OR Apache-2.0"
+rust-version = "1.93.1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+todo = "deny"
+print_stdout = "deny"
+await_holding_lock = "deny"
+large_futures = "warn"
+
+[workspace.dependencies]
+# Async runtime
+tokio = { version = "1.53.1", features = ["full"] }
+tokio-stream = { version = "0.1.19", features = ["sync"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+async-trait = "0.1"
+
+# HTTP & Web
+axum = "0.8.9"
+tower-http = { version = "0.7.0", features = ["cors", "trace", "fs"] }
+hyper = { version = "1.11.0", features = ["full"] }
+hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "http2", "tokio"] }
+http-body-util = "0.1"
+tokio-tungstenite = "0.29"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+
+# Database
+sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio", "tls-rustls"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_yaml = "0.9"
+toml = "0.8"
+
+# Errors
+thiserror = "2.0"
+anyhow = "1.0"
+
+# Logging & Tracing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde"] }
+
+# WebAssembly runtime
+wasmtime = { version = "45", default-features = false, features = ["async", "component-model", "pooling-allocator", "cranelift", "runtime"] }
+wasmtime-wasi = { version = "45" }
+wasmtime-wasi-http = { version = "45" }
+
+# System
+directories = "6.0"
+sysinfo = "0.33"
+portable-pty = "0.9"
+tempfile = "3.17"
+libc = "0.2"
+url = "2.5"
+regex = "1.10"
+uuid = { version = "1.10", features = ["v4"] }
+
+# Tauri Desktop
+tauri = { version = "2.12.7", features = ["tray-icon", "image-png"] }
+tauri-build = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+
+# Crypto
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+hmac = "0.12"
+sha2 = "0.10"
+bcrypt = "0.17"
+subtle = "2.6"
+base64 = "0.22"
+hex = "0.4"
+rand = "0.9"
+ed25519-dalek = { version = "3.0", default-features = false }
+argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+
+# Internal crates
+dlabs-agent-mesh = { path = "crates/dlabs-agent-mesh" }
+dlabs-mcp = { path = "crates/dlabs-mcp" }
+dlabs-commerce = { path = "crates/dlabs-commerce" }
+dlabs-config = { path = "crates/dlabs-config" }
+dlabs-http = { path = "crates/dlabs-http" }
+dlabs-keyvault = { path = "crates/dlabs-keyvault" }
+dlabs-licensing = { path = "crates/dlabs-licensing" }
+dlabs-supervisor = { path = "crates/dlabs-supervisor" }
+dlabs-core = { path = "crates/dlabs-core" }
+dlabs-db = { path = "crates/dlabs-db" }
+dlabs-contract = { path = "crates/dlabs-contract" }
+dlabs-crypt = { path = "crates/dlabs-crypt" }
+dlabs-i18n = { path = "crates/dlabs-i18n" }
+dlabs-realtime = { path = "crates/dlabs-realtime" }
+dlabs-events = { path = "crates/dlabs-events" }
+dlabs-jobs = { path = "crates/dlabs-jobs" }
+dlabs-metrics = { path = "crates/dlabs-metrics" }
+dlabs-pty = { path = "crates/dlabs-pty" }
+dlabs-agent = { path = "crates/dlabs-agent" }
+dlabs-plugin-host = { path = "crates/dlabs-plugin-host" }
+dlabs-plugin-sdk = { path = "crates/dlabs-plugin-sdk" }
+dlabs-p2p = { path = "crates/dlabs-p2p" }
+
+[profile.dev]
+debug = 0
+
+[profile.test]
+debug = 0

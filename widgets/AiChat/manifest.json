@@ -33,56 +33,23 @@
             "height": 640
         }
     ],
-    "daemon": {
-        "name": "aichatd",
-        "runtime": "python",
-        "build": [
-            "python3 -m venv {RUNTIME}/.venv",
-            "{RUNTIME}/.venv/bin/pip install --quiet --disable-pip-version-check -r requirements.txt"
-        ],
-        "ready": "{RUNTIME}/.venv/bin/uvicorn",
-        "program": [
-            "{RUNTIME}/.venv/bin/uvicorn",
-            "main:app",
-            "--host", "127.0.0.1",
-            "--port", "{PORT}",
-            "--workers", "1",
-            "--no-access-log"
-        ],
-        "cwd": "{SOURCE}",
-        "env": {
-            "LARAVEL_ROOT": "{ROOT}",
-            "HOME": "{HOME}"
-        },
-        "port": 3037,
-        "health": {
-            "type": "http",
-            "url": "http://127.0.0.1:{PORT}/healthz",
-            "grace": "150s"
-        },
-        "windows": {
-            "build": [
-                "python -m venv {RUNTIME}\\.venv",
-                "{RUNTIME}\\.venv\\Scripts\\pip.exe install --quiet --disable-pip-version-check -r requirements.txt"
-            ],
-            "ready": "{RUNTIME}/.venv/Scripts/uvicorn.exe",
-            "program": [
-                "{RUNTIME}/.venv/Scripts/uvicorn.exe",
-                "main:app",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "{PORT}",
-                "--workers",
-                "1",
-                "--no-access-log"
-            ],
-            "port": 3036,
-            "health": {
-                "type": "http",
-                "url": "http://127.0.0.1:{PORT}/healthz",
-                "grace": "150s"
-            }
+    "server": {
+        "entry": "server/backend.wasm",
+        "permissions": {
+            "db": true,
+            "kv": true,
+            "settings": ["*"],
+            "http": ["127.0.0.1", "localhost"],
+            "files": [
+                {
+                    "scope": "data",
+                    "access": "read-write"
+                },
+                {
+                    "scope": "storage",
+                    "access": "read-write"
+                }
+            ]
         }
     },
     "protected": true

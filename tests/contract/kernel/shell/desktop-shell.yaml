@@ -1,0 +1,14 @@
+name: desktop shell index route
+request:
+  method: GET
+  path: /
+expect:
+  status: 200
+  headers:
+    content-type: text/html
+  body_contains:
+    - "<title>DLabsOS</title>"
+    - "window.__DLABS_BOOT__ = "
+    - '<div id="desktop"></div>'
+    - "/build/assets/app-"
+    - "/build/assets/main-"

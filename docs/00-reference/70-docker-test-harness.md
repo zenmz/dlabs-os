@@ -2,9 +2,12 @@
 
 Four-peer harness (`peer-a`…`peer-d`) for features needing several installs (P2P/DChat, cross-node DMarket, DWallet replication). Image build: [`72-container-image.md`](72-container-image.md).
 
-- Compose: `docker-compose.yml` at repo root (HTTPS: `docker-compose.https.yml`). Image tooling: `.deploy/docker/` + root `Dockerfile`.
+- Compose: `docker-compose.yml` at repo root (HTTPS: `docker-compose.https.yml`). Image tooling: `.deploy/docker/` + root `Dockerfile.server` (and legacy `Dockerfile`).
 - A Mac build is arm64 for that machine only, never pushed.
 - Multi-daemon P2P tests must run in their own isolated network, or auto-discovery finds test nodes on the LAN and pollutes the production contact directory.
+
+> [!NOTE]
+> **Phase 6 Native Container Update:** The four-peer harness (`peer-a`…`peer-d`) defaults to the native `dlabsos-server:latest` image built from `Dockerfile.server` (`apps/server`, Alpine 3.20, non-root user `dlabs:1000`). It boots standalone via Axum and native Rust kernel services without requiring PHP, Node, or Go daemon stacks. The legacy multi-runtime image remains accessible until Phase 7 final cutover.
 
 ## Daemons run under Supervisor here
 

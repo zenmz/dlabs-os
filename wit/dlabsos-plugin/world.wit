@@ -1,0 +1,31 @@
+package dlabsos:plugin@1.0.0;
+
+/// Root world implemented by all DLabsOS plugin components.
+world %package {
+    // Standard WASI HTTP incoming handler entry point for /api/plugins/{slug}/*
+    export wasi:http/incoming-handler@0.2.12;
+
+    // Core lifecycle and invocation exports
+    export lifecycle;
+    export events;
+    export jobs;
+    export extensions;
+    export mcp;
+
+    // Host capabilities imported by guest components
+    import db;
+    import kv;
+    import settings;
+    import files;
+    import process;
+    import http-client;
+    import p2p;
+    import realtime;
+    import bus;
+    import i18n;
+    import secrets;
+    import licensing;
+    import core;
+    import packages;
+    import log;
+}
