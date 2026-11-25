@@ -111,6 +111,13 @@ routes = [
 ]
 state = "rust"
 
+[module.plugin-dmarket]
+routes = [
+    "* /api/plugins/dmarket",
+    "* /api/plugins/dmarket/**",
+]
+state = "rust"
+
 [module.platform-p2p]
 routes = [
     "* /api/p2p",
@@ -139,4 +146,4 @@ state = "rust"
 dchat = "rust"
 dvault = "rust"
 dagent = "legacy"
-dmarket = "legacy"
+dmarket = "rust"
