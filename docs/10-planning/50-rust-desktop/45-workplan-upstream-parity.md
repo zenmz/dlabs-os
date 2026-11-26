@@ -51,13 +51,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 - **Status:** done
 
 ### U1.4 Forward P2P feed frames to packages
-- **Status:** todo
-- **Done:** feed frames are dispatched to packages (`plugin_runtime.rs:250-331`, `dispatch.rs:81-83`).
-- **Remaining:**
-  - Nothing subscribes to the catalog feed (no `feed_subscribe` caller, no port of upstream `catalog:catch-up`), so on a fresh node live catalog frames never arrive.
-  - A failed feed dispatch is neither acked nor retried, and `drain()` replays only mailbox inboxes (`plugin_runtime.rs:271-293`, `:315-331`).
-  - Declaring a feed also grants the mailbox of the same app (`plugin_runtime.rs:455-464`, `installer.rs:540-548`); keep the two grants separate.
-  - The test calls `manager.dispatch_p2p_frame` directly (`dmarket_plugin_test.rs:527`); add one through the live `P2pInbound` path.
+- **Status:** done
+- **Done:** kept `p2p.feeds` and `p2p.mailboxes` grants separate in `dlabs-plugin-host` (`permissions.rs`, `dispatch.rs`, `installer.rs`) and `plugins/DMarket/manifest.json`; exposed `P2pHandle::feed_subscribe`, `feed_inventory`, `feed_get_frame`, and `contact_ids` (`dlabs-p2p`); added DMarket `p2p-feeds` extension (`plugins/DMarket/src/lib.rs`); updated `P2pInbound` (`crates/dlabs-http/src/plugin_runtime.rs`) to auto-subscribe declared package feeds with known contacts, replay missing feed inventory, and retry failed feed frames during `drain()` until `p2p_mailbox_dead_letters`; and verified separate grants + live `P2pInbound` catch-up, retry, and `run()` delivery in `dmarket_plugin_test` + `installer_test` + `DMarket` parity tests. (Manual `catalog:catch-up` artisan CLI omission documented under U2.4.)
 
 ### U1.5 Fix the licensing cross-verification test
 - **Status:** done

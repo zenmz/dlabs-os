@@ -212,6 +212,15 @@ impl PermissionDiff {
             |app| format!("P2P mailbox access: {app}"),
             |app| format!("Send and receive P2P frames on app '{app}'"),
         );
+        push_set_diffs(
+            &mut ctx,
+            &requested.feeds,
+            installed.map(|i| &i.feeds),
+            "p2p",
+            "medium",
+            |app| format!("P2P feed access: {app}"),
+            |app| format!("Subscribe and receive P2P feed frames on app '{app}'"),
+        );
 
         // 5. Database, key-value, settings, secrets, core, logs, i18n, bus
         push_bool_diff(

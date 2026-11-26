@@ -210,18 +210,31 @@ const RECENTLY_ACKED_CAP: usize = 1024;
 
 type MailboxKey = (String, String);
 
-/// In-process `p2p:listen`: every mailbox frame goes to the core relay hook and the owning packages, then is acked.
-struct P2pInbound {
+/// In-process `p2p:listen`: every mailbox and feed frame goes to the owning packages; mailboxes are acked,
+/// failed frames retry during `drain()` until parked in `p2p_mailbox_dead_letters`, and declared feeds auto-subscribe + catch up.
+pub struct P2pInbound {
     state: AppState,
     manager: Arc<PluginHostManager>,
     node: Arc<P2pHandle>,
     failures: HashMap<MailboxKey, (u32, i64)>,
     recently_acked: VecDeque<MailboxKey>,
     recently_acked_set: HashSet<MailboxKey>,
+    pending_feeds: VecDeque<Value>,
+    pending_feed_keys: HashSet<MailboxKey>,
+}
+
+impl std::fmt::Debug for P2pInbound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("P2pInbound")
+            .field("failures", &self.failures.len())
+            .field("recently_acked", &self.recently_acked.len())
+            .field("pending_feeds", &self.pending_feeds.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl P2pInbound {
-    fn new(state: AppState, manager: Arc<PluginHostManager>, node: Arc<P2pHandle>) -> Self {
+    pub fn new(state: AppState, manager: Arc<PluginHostManager>, node: Arc<P2pHandle>) -> Self {
         Self {
             state,
             manager,
@@ -229,10 +242,12 @@ impl P2pInbound {
             failures: HashMap::new(),
             recently_acked: VecDeque::new(),
             recently_acked_set: HashSet::new(),
+            pending_feeds: VecDeque::new(),
+            pending_feed_keys: HashSet::new(),
         }
     }
 
-    async fn run(mut self) {
+    pub async fn run(mut self) {
         // Subscribe before draining so a frame landing in between is not missed.
         let mut events = self.node.subscribe_events();
         self.drain().await;
@@ -253,7 +268,7 @@ impl P2pInbound {
                             warn!(dropped, "P2P inbound lagged again; drain skipped (just ran)");
                             continue;
                         }
-                        warn!(dropped, "P2P inbound lagged; draining mailbox inbox");
+                        warn!(dropped, "P2P inbound lagged; draining mailbox inbox and feeds");
                         last_lagged_drain = Some(tokio::time::Instant::now());
                         self.drain().await;
                     }
@@ -264,8 +279,8 @@ impl P2pInbound {
         }
     }
 
-    /// Replays un-acked inbox entries of every app with a consumer, oldest first.
-    async fn drain(&mut self) {
+    /// Replays un-acked inbox entries, retries failed feeds, and catches up declared feed subscriptions.
+    pub async fn drain(&mut self) {
         let mut apps = self.manager.mailbox_apps().await;
         apps.insert(workflow_relay::DAGENT_APP.to_string());
         apps.extend(crate::agent_mesh::mailbox_apps().map(str::to_string));
@@ -286,22 +301,83 @@ impl P2pInbound {
                 }
             }
         }
+        let pending_count = self.pending_feeds.len();
+        for _ in 0..pending_count {
+            let Some(frame) = self.pending_feeds.pop_front() else { break };
+            let key = frame_key(&frame);
+            self.pending_feed_keys.remove(&key);
+            if self.handle(frame, false).await {
+                replayed += 1;
+            }
+        }
+        replayed += self.sync_feeds().await;
         if replayed > 0 {
-            info!(replayed, "P2P inbound replayed pending mailbox items from the inbox");
+            info!(replayed, "P2P inbound replayed pending mailbox and feed items");
         }
     }
 
-    /// Delivers one frame; returns whether it was acked.
-    async fn handle(&mut self, frame: Value, live: bool) -> bool {
-        let field = |key: &str| frame.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-        let is_feed = frame.get("type").and_then(Value::as_str) == Some("feed");
-        let id = if is_feed {
-            let event_id = field("event_id");
-            if event_id.is_empty() { field("id") } else { event_id }
-        } else {
-            field("id")
+    /// Subscribes to feeds declared by loaded packages (`p2p-feeds` extension) and replays unseen feed events.
+    pub async fn sync_feeds(&mut self) -> usize {
+        let packages = self.manager.loaded_packages().await;
+        let contacts = self.node.contact_ids().await;
+        let mut replayed = 0usize;
+        for pkg in packages {
+            if !pkg.permissions.p2p || pkg.permissions.feeds.is_empty() {
+                continue;
+            }
+            let Ok(raw) = self.manager.dispatch_extension(&pkg.slug, "p2p-feeds", "list", "{}").await else {
+                continue;
+            };
+            let Ok(parsed) = serde_json::from_str::<Value>(&raw) else { continue };
+            let Some(feeds) = parsed.get("feeds").and_then(Value::as_array) else { continue };
+            for item in feeds {
+                let Some(app) = item.get("app").and_then(Value::as_str) else { continue };
+                let Some(feed_id) = item.get("feed_id").and_then(Value::as_str) else { continue };
+                if !pkg.permissions.receives_feed(app) || feed_id.is_empty() {
+                    continue;
+                }
+                if let Err(error) = self.node.feed_subscribe(feed_id, &contacts).await {
+                    warn!(slug = %pkg.slug, app, feed_id, %error, "Failed subscribing to package feed");
+                }
+                for entry in self.node.feed_inventory(feed_id) {
+                    let Some(event_id) = entry.get("event_id").and_then(Value::as_str) else { continue };
+                    let key = (app.to_string(), event_id.to_string());
+                    if self.recently_acked_set.contains(&key)
+                        || self.pending_feed_keys.contains(&key)
+                        || self.is_dead_letter(&key).await
+                    {
+                        continue;
+                    }
+                    if let Some(frame) = self.node.feed_get_frame(feed_id, event_id)
+                        && self.handle(frame, false).await
+                    {
+                        replayed += 1;
+                    }
+                }
+            }
+        }
+        replayed
+    }
+
+    async fn is_dead_letter(&self, key: &MailboxKey) -> bool {
+        let Some(pool) = self.state.pool().await else {
+            return false;
         };
-        let key = (field("app"), id);
+        sqlx::query_scalar::<_, i64>(
+            "SELECT EXISTS(SELECT 1 FROM p2p_mailbox_dead_letters WHERE app = ? AND item_id = ?)",
+        )
+        .bind(&key.0)
+        .bind(&key.1)
+        .fetch_one(pool.inner())
+        .await
+        .unwrap_or(0)
+            != 0
+    }
+
+    /// Delivers one frame; returns whether it was acked/settled.
+    pub async fn handle(&mut self, frame: Value, live: bool) -> bool {
+        let is_feed = frame.get("type").and_then(Value::as_str) == Some("feed");
+        let key = frame_key(&frame);
         if key.0.is_empty() || key.1.is_empty() {
             return false;
         }
@@ -310,16 +386,25 @@ impl P2pInbound {
             return false;
         }
 
-        workflow_relay::handle_inbound(&self.state, &frame).await;
-        let mesh = crate::agent_mesh::handle_inbound(&self.state, &frame).await;
+        let mesh = if !is_feed {
+            workflow_relay::handle_inbound(&self.state, &frame).await;
+            crate::agent_mesh::handle_inbound(&self.state, &frame).await
+        } else {
+            Ok(())
+        };
         match self.manager.dispatch_p2p_frame(&frame).await.and_then(|_| mesh) {
             Ok(_) => {
                 self.failures.remove(&key);
+                self.pending_feed_keys.remove(&key);
             }
             Err(error) => {
                 if !self.park_if_exhausted(&key, &frame, &error).await {
+                    if is_feed && self.pending_feed_keys.insert(key) {
+                        self.pending_feeds.push_back(frame);
+                    }
                     return false;
                 }
+                self.pending_feed_keys.remove(&key);
             }
         }
         if !is_feed {
@@ -386,6 +471,18 @@ impl P2pInbound {
     }
 }
 
+fn frame_key(frame: &Value) -> MailboxKey {
+    let field = |key: &str| frame.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+    let is_feed = frame.get("type").and_then(Value::as_str) == Some("feed");
+    let id = if is_feed {
+        let event_id = field("event_id");
+        if event_id.is_empty() { field("id") } else { event_id }
+    } else {
+        field("id")
+    };
+    (field("app"), id)
+}
+
 fn sorted_subdirectories(path: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(path) else {
         return Vec::new();
@@ -439,12 +536,15 @@ mod tests {
         assert!(granted.receives_mailbox("dmarket", "dmarket"));
 
         let dispatch = parse_permissions(Some(&json!({
-            "p2p": {"mailbox": ["dvault", "dvault-legacy"]},
+            "p2p": { "mailbox": ["dvault", "dvault-legacy"], "feeds": ["dmarket-catalog"] },
             "events": ["dmarket.*"]
         })))
         .unwrap();
         assert!(dispatch.receives_mailbox("dvault", "dvault-legacy"));
         assert!(!dispatch.receives_mailbox("dvault", "dchat"));
+        assert!(!dispatch.receives_mailbox("dvault", "dmarket-catalog"));
+        assert!(dispatch.receives_feed("dmarket-catalog"));
+        assert!(!dispatch.receives_feed("dvault"));
         assert!(dispatch.subscribes_event("dmarket.order_paid"));
         assert!(!dispatch.subscribes_event("dchat.message"));
         assert!(parse_permissions(Some(&json!({"p2p": true}))).unwrap().receives_mailbox("dchat", "dchat"));

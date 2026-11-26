@@ -663,6 +663,7 @@ async fn consent_required_for_every_server_and_top_level_permission_kind() {
         ("bus", json!({ "bus": true }), "bus"),
         ("p2p_bool", json!({ "p2p": true }), "p2p"),
         ("p2p_object", json!({ "p2p": { "mailboxes": ["dchat", "dnode"] } }), "p2p"),
+        ("p2p_feeds", json!({ "p2p": { "feeds": ["dmarket-catalog"] } }), "p2p"),
         ("licensing", json!({ "licensing": true }), "licensing"),
         ("core", json!({ "core": true }), "core"),
         ("packages_list", json!({ "packages": ["dcode"] }), "packages"),

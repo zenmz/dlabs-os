@@ -23,6 +23,15 @@ pub fn package() -> Package {
         .event("p2p.inbound", inbound::on_p2p_inbound)
         .job(inbound::FETCH_ARTIFACT_JOB, inbound::run_fetch_artifact_job)
         .extension("pinned-blobs", "list", |_params| delivery::pinned_blobs_json())
+        .extension("p2p-feeds", "list", |_params| {
+            Ok(serde_json::json!({
+                "feeds": [{
+                    "app": catalog::CATALOG_APP,
+                    "feed_id": catalog::catalog_feed_id(dlabs_licensing::domain_separation::NETWORK_ID),
+                }]
+            })
+            .to_string())
+        })
 }
 
 export_package!(package);

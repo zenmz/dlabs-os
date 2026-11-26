@@ -13,7 +13,7 @@
     "height": 680,
     "protected": true,
     "extensions": {
-        "provides": ["pinned-blobs"]
+        "provides": ["pinned-blobs", "p2p-feeds"]
     },
     "server": {
         "entry": "server/backend.wasm",
@@ -27,7 +27,8 @@
             "manage_packages": true,
             "realtime": ["dmarket-orders", "licenses"],
             "p2p": {
-                "mailboxes": ["dmarket-order", "dmarket-license", "dmarket-catalog"]
+                "mailboxes": ["dmarket-order", "dmarket-license"],
+                "feeds": ["dmarket-catalog"]
             },
             "files": [
                 {

@@ -11,7 +11,7 @@ use dlabs_keyvault::{
     FailedAttemptTracker, HotKeyVault, KeyVaultPaths, MachineIdResolver,
 };
 use dlabs_p2p::{P2pConfig, P2pHandle, P2pNode};
-use dlabs_plugin_host::permissions::{FileAccess, FileScopePermission, PackagePermissions};
+use dlabs_plugin_host::permissions::PackagePermissions;
 use dlabs_plugin_host::{CompileCache, HostEngine, PackageLimits, PluginHostManager};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -23,8 +23,9 @@ const BUYER_PASSPHRASE: &str = "very-secure-passphrase-buyer-1234";
 
 struct TestFixture {
     app: axum::Router,
+    state: dlabs_http::router::AppState,
     manager: Arc<PluginHostManager>,
-    _p2p_node: Option<Arc<P2pHandle>>,
+    p2p_node: Option<Arc<P2pHandle>>,
     _core_pool: sqlx::SqlitePool,
     dmarket_pool: sqlx::SqlitePool,
     seller_endpoint_id: String,
@@ -103,31 +104,10 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         Arc::new(services),
     ));
 
-    // Full permissions matching manifest.json
-    let mut perms = PackagePermissions {
-        db: true,
-        kv: true,
-        bus: true,
-        licensing: true,
-        manage_packages: true,
-        p2p: true,
-        ..Default::default()
-    };
-    perms.settings.insert("*".to_string());
-    perms.keyvault.insert("buyer".to_string());
-    perms.realtime.insert("dmarket-orders".to_string());
-    perms.realtime.insert("licenses".to_string());
-    perms.mailboxes.insert("dmarket-order".to_string());
-    perms.mailboxes.insert("dmarket-license".to_string());
-    perms.mailboxes.insert("dmarket-catalog".to_string());
-    perms.files.push(FileScopePermission {
-        scope: "data".to_string(),
-        access: FileAccess::ReadWrite,
-    });
-    perms.files.push(FileScopePermission {
-        scope: "storage".to_string(),
-        access: FileAccess::ReadWrite,
-    });
+    let manifest: Value = serde_json::from_str(include_str!("../../../plugins/DMarket/manifest.json")).unwrap();
+    let perms = PackagePermissions::from_manifest_value(&manifest).expect("parse dmarket manifest permissions");
+    assert!(perms.feeds.contains("dmarket-catalog"));
+    assert!(!perms.mailboxes.contains("dmarket-catalog"));
 
     // Load DMarket package component
     manager
@@ -168,8 +148,9 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
     dlabs_http::package_admin::attach(&state).await;
     TestFixture {
         app,
+        state,
         manager,
-        _p2p_node: p2p_handle_opt,
+        p2p_node: p2p_handle_opt,
         _core_pool: core_db_pool.inner().clone(),
         dmarket_pool,
         seller_endpoint_id,
@@ -490,7 +471,20 @@ async fn test_catalog_inbound_verification_and_feed_forwarding() {
     let resp = f.app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 5. U1.4: Forward P2P feed frame to DMarket
+    // 5. U1.4: Feed grant stays separate from mailbox grant, and live P2pInbound subscribes/catches up & retries feeds
+    let mailbox_for_feed_app = json!({
+        "type": "mailbox",
+        "app": "dmarket-catalog",
+        "id": "mb-should-not-deliver",
+        "payload": "e30=",
+        "sender": "peer-a"
+    });
+    assert_eq!(f.manager.mailbox_owners("dmarket-catalog").await.len(), 0);
+    assert_eq!(f.manager.dispatch_p2p_frame(&mailbox_for_feed_app).await.unwrap(), 0);
+
+    // Real live P2pInbound + P2pHandle path:
+    // Appending a catalog product onto the node's feed before P2pInbound boots triggers feed_subscribe + catch-up in drain().
+    let feed_id = dlabs_licensing::canonical::Canonical::sha256_hex(b"dlabsos-dmarket-catalog-v1:dlabsos-production-v1");
     let feed_product = json!({
         "kind": "product-definition",
         "data": {
@@ -511,29 +505,113 @@ async fn test_catalog_inbound_verification_and_feed_forwarding() {
             "signature": "sig-feed"
         }
     });
-    let feed_id = dlabs_licensing::canonical::Canonical::sha256_hex(b"dlabsos-dmarket-catalog-v1:dlabsos-production-v1");
-    let feed_payload = base64::engine::general_purpose::STANDARD.encode(feed_product.to_string().as_bytes());
-    let feed_frame = json!({
-        "type": "feed",
-        "app": "dmarket-catalog",
-        "feed_id": feed_id,
-        "event_id": "feed-event-001",
-        "refs": [],
-        "seq": 1,
-        "sender": "feed-sender",
-        "payload": feed_payload
-    });
+    let node = f.p2p_node.as_ref().expect("p2p handle required").clone();
+    node.feed_append("dmarket-catalog", &feed_id, feed_product.to_string().as_bytes(), &[])
+        .await
+        .expect("append product to feed");
 
-    let handled = f.manager.dispatch_p2p_frame(&feed_frame).await.expect("dispatch feed frame");
-    assert_eq!(handled, 1);
+    let mut inbound = dlabs_http::plugin_runtime::P2pInbound::new(f.state.clone(), f.manager.clone(), node.clone());
+    inbound.drain().await;
 
-    // Verify feed frame was ingested into DMarket DB
     let row: (String, String) = sqlx::query_as("SELECT product_id, verify_status FROM dmarket_catalog_products WHERE product_id = 'dlabsos-feed-forwarded'")
         .fetch_one(&f.dmarket_pool)
         .await
-        .expect("find feed forwarded product in dmarket db");
+        .expect("find caught-up feed product in dmarket db");
     assert_eq!(row.0, "dlabsos-feed-forwarded");
-    assert_eq!(row.1, "quarantined"); // Quarantined waiting for publisher cert
+    assert_eq!(row.1, "quarantined");
+
+    // Failed feed dispatch returns false, queues for retry, and succeeds when recovered on drain().
+    let retry_product = json!({
+        "kind": "product-definition",
+        "data": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "product_id": "dlabsos-feed-retry",
+            "display_name": "Feed Retry App",
+            "description": "Retried via drain",
+            "available_kinds": ["lifetime"],
+            "allowed_terms_days": [30],
+            "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
+            "terms_version": "v1",
+            "terms_hash": "112233",
+            "status": "active",
+            "catalog_version": 1,
+            "published_at": 1002,
+            "publisher_cert_id": "feed-publisher-cert-id",
+            "signature": "sig-feed-retry"
+        }
+    });
+    let retry_frame = json!({
+        "type": "feed",
+        "app": "dmarket-catalog",
+        "feed_id": feed_id,
+        "event_id": "feed-retry-001",
+        "refs": [],
+        "seq": 9,
+        "sender": "feed-sender",
+        "payload": base64::engine::general_purpose::STANDARD.encode(retry_product.to_string().as_bytes()),
+    });
+    sqlx::query("ALTER TABLE dmarket_catalog_products RENAME TO dmarket_catalog_products_bak")
+        .execute(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert!(
+        !inbound.handle(retry_frame, true).await,
+        "failed feed dispatch must not ack and must queue for retry"
+    );
+    sqlx::query("ALTER TABLE dmarket_catalog_products_bak RENAME TO dmarket_catalog_products")
+        .execute(&f.dmarket_pool)
+        .await
+        .unwrap();
+    inbound.drain().await;
+    let retried: (String,) = sqlx::query_as("SELECT product_id FROM dmarket_catalog_products WHERE product_id = 'dlabsos-feed-retry'")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .expect("retry feed product must land after drain");
+    assert_eq!(retried.0, "dlabsos-feed-retry");
+
+    // Live P2pInbound::run receives live feed_append broadcasts on subscribe_events().
+    let inbound_task = tokio::spawn(inbound.run());
+    let live_product = json!({
+        "kind": "product-definition",
+        "data": {
+            "schema_version": 1,
+            "network_id": "dlabsos-production-v1",
+            "product_id": "dlabsos-feed-live",
+            "display_name": "Feed Live App",
+            "description": "Arrived via live stream",
+            "available_kinds": ["lifetime"],
+            "allowed_terms_days": [30],
+            "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
+            "terms_version": "v1",
+            "terms_hash": "ddeeff",
+            "status": "active",
+            "catalog_version": 1,
+            "published_at": 1001,
+            "publisher_cert_id": "feed-publisher-cert-id",
+            "signature": "sig-feed-2"
+        }
+    });
+    node.feed_append("dmarket-catalog", &feed_id, live_product.to_string().as_bytes(), &[])
+        .await
+        .expect("append live product to feed");
+
+    let mut delivered = false;
+    for _ in 0..40 {
+        let found: Option<(String,)> = sqlx::query_as(
+            "SELECT product_id FROM dmarket_catalog_products WHERE product_id = 'dlabsos-feed-live'",
+        )
+        .fetch_optional(&f.dmarket_pool)
+        .await
+        .unwrap();
+        if found.is_some() {
+            delivered = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    inbound_task.abort();
+    assert!(delivered, "live P2pInbound loop must forward live feed frames to DMarket");
 }
 
 #[tokio::test]
@@ -627,7 +705,7 @@ async fn test_licenses_and_packages_routes() {
 #[tokio::test]
 async fn test_blob_pin_sync_preserves_dmarket_artifacts_and_refuses_prune_on_source_error() {
     let f = setup_dmarket_fixture(true).await;
-    let p2p = f._p2p_node.as_ref().unwrap();
+    let p2p = f.p2p_node.as_ref().unwrap();
     let incoming_dir = f._temp.path().join("p2p/incoming");
     std::fs::create_dir_all(&incoming_dir).unwrap();
 

@@ -453,6 +453,23 @@ impl P2pHandle {
     }
 
     // --- Feed API ---
+    pub async fn feed_subscribe(&self, feed_id: &str, members: &[String]) -> Result<()> {
+        let bootstrap: Vec<iroh::EndpointId> = members.iter().filter_map(|m| m.parse().ok()).collect();
+        self.node.feed_store.ensure_feed(feed_id);
+        crate::fabric::ensure_subscribed(&self.node, feed_id, crate::state::TopicMode::AppendFeed, bootstrap)
+            .await
+            .map(|_| ())
+    }
+
+    pub fn feed_inventory(&self, feed_id: &str) -> Vec<serde_json::Value> {
+        self.node
+            .feed_store
+            .inventory(feed_id)
+            .into_iter()
+            .filter_map(|e| serde_json::to_value(e).ok())
+            .collect()
+    }
+
     pub async fn feed_append(
         &self,
         app: &str,
@@ -477,6 +494,30 @@ impl P2pHandle {
             .feed_store
             .get(feed_id, event_id)
             .map(|e| serde_json::to_value(e).unwrap_or(serde_json::Value::Null))
+    }
+
+    pub fn feed_get_frame(&self, feed_id: &str, event_id: &str) -> Option<serde_json::Value> {
+        self.node.feed_store.get(feed_id, event_id).map(|e| {
+            serde_json::json!({
+                "type": "feed",
+                "app": e.app,
+                "feed_id": e.feed_id,
+                "event_id": e.event_id,
+                "refs": e.refs,
+                "seq": e.seq,
+                "sender": e.sender,
+                "payload": crate::util::b64_encode(&e.payload),
+            })
+        })
+    }
+
+    pub async fn contact_ids(&self) -> Vec<String> {
+        crate::contacts::list_contacts_internal(&self.node, false)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|c| c.get("endpoint_id").and_then(serde_json::Value::as_str).map(str::to_string))
+            .collect()
     }
 
     // --- Blobs API ---

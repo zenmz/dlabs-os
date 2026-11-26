@@ -62,6 +62,19 @@ impl PluginHostManager {
         owners
     }
 
+    /// Slugs of loaded packages that receive feed frames for `app`.
+    pub async fn feed_owners(&self, app: &str) -> Vec<String> {
+        let mut owners: Vec<String> = self
+            .loaded_packages()
+            .await
+            .into_iter()
+            .filter(|p| p.permissions.receives_feed(app))
+            .map(|p| p.slug.clone())
+            .collect();
+        owners.sort();
+        owners
+    }
+
     /// Every mailbox app some loaded package receives.
     pub async fn mailbox_apps(&self) -> BTreeSet<String> {
         let mut apps = BTreeSet::new();
@@ -79,11 +92,12 @@ impl PluginHostManager {
     /// Returns how many packages handled it; any guest failure is an error so the caller keeps the frame for replay.
     pub async fn dispatch_p2p_frame(&self, frame: &Value) -> Result<usize, String> {
         let frame_type = frame.get("type").and_then(Value::as_str);
-        if frame_type != Some("mailbox") && frame_type != Some("feed") {
-            return Ok(0);
-        }
         let app = frame.get("app").and_then(Value::as_str).unwrap_or_default();
-        let owners = self.mailbox_owners(app).await;
+        let owners = match frame_type {
+            Some("mailbox") => self.mailbox_owners(app).await,
+            Some("feed") => self.feed_owners(app).await,
+            _ => return Ok(0),
+        };
         let payload_json = frame.to_string();
         let mut errors = Vec::new();
         for slug in &owners {

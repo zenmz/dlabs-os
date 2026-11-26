@@ -79,6 +79,9 @@ pub struct PackagePermissions {
     /// Extra P2P mailbox apps (beyond the package slug) whose inbound frames this package receives.
     #[serde(default)]
     pub mailboxes: HashSet<String>,
+    /// P2P feed apps whose append-only feed frames this package receives.
+    #[serde(default)]
+    pub feeds: HashSet<String>,
     /// Core/package bus events delivered to the guest `on-event`; `prefix.*` matches a namespace.
     #[serde(default)]
     pub events: HashSet<String>,
@@ -113,6 +116,7 @@ impl Default for PackagePermissions {
             core: false,
             packages: HashSet::new(),
             mailboxes: HashSet::new(),
+            feeds: HashSet::new(),
             events: HashSet::new(),
             manage_packages: false,
             keyvault: HashSet::new(),
@@ -247,6 +251,7 @@ impl PackagePermissions {
             core: true,
             packages,
             mailboxes: HashSet::new(),
+            feeds: HashSet::new(),
             events: HashSet::new(),
             manage_packages: true,
             keyvault: HashSet::from(["*".to_string()]),
@@ -469,6 +474,11 @@ impl PackagePermissions {
         self.p2p && !app.is_empty() && (app == package_slug || self.mailboxes.contains(app))
     }
 
+    /// Whether inbound P2P feed frames for `app` are granted to this package.
+    pub fn receives_feed(&self, app: &str) -> bool {
+        self.p2p && !app.is_empty() && self.feeds.contains(app)
+    }
+
     /// Whether the package subscribed to the bus event `name`.
     pub fn subscribes_event(&self, name: &str) -> bool {
         self.events.iter().any(|pattern| match pattern.strip_suffix('*') {
@@ -515,13 +525,17 @@ fn parse_p2p_permission(value: &serde_json::Value, perms: &mut PackagePermission
     };
     for (key, entry) in p2p {
         match key.as_str() {
-            "mailboxes" | "mailbox" | "feeds" | "feed" => {
+            "mailboxes" | "mailbox" => {
                 let items = parse_string_set(&format!("p2p.{key}"), entry)?;
                 perms.mailboxes.extend(items.into_iter().filter(|app| !app.is_empty()));
+            }
+            "feeds" | "feed" => {
+                let items = parse_string_set(&format!("p2p.{key}"), entry)?;
+                perms.feeds.extend(items.into_iter().filter(|app| !app.is_empty()));
             }
             other => return Err(format!("Unknown field permissions.p2p.{other}")),
         }
     }
-    perms.p2p = !perms.mailboxes.is_empty();
+    perms.p2p = !perms.mailboxes.is_empty() || !perms.feeds.is_empty();
     Ok(())
 }
