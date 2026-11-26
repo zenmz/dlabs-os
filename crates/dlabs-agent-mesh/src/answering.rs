@@ -16,6 +16,15 @@ use std::sync::Arc;
 
 pub const SCOPED_TOKEN_TTL_MINUTES: i64 = 30;
 
+/// Token key for a mesh without `APP_KEY` (dev, tests): stored tokens are never plaintext, but only this process reads them back.
+pub(crate) fn ephemeral_encrypter() -> dlabs_crypt::Encrypter {
+    let (first, second) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let mut bytes = [0u8; 32];
+    bytes[..16].copy_from_slice(first.as_bytes());
+    bytes[16..].copy_from_slice(second.as_bytes());
+    dlabs_crypt::Encrypter::new(dlabs_crypt::Key::from_bytes(bytes), Vec::new())
+}
+
 /// What a scoped tool may see during one isolated model answer: sender, shared project, thread, and confirmed repo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopedCall {
@@ -177,6 +186,24 @@ impl AgentMesh {
         self.scoped_mcp_url.read().ok().and_then(|u| u.clone())
     }
 
+    /// Encrypts scoped tokens at rest with the application key, so a restart keeps handing the same token back.
+    ///
+    /// # Errors
+    /// `APP_KEY` is not a usable 32-byte key.
+    pub fn set_encrypter(&self, app_key: &str, previous_keys: Option<&str>) -> MeshResult<()> {
+        let encrypter = dlabs_crypt::Encrypter::from_env(app_key, previous_keys)
+            .map_err(|error| AgentMeshError::Invalid(format!("APP_KEY is not usable: {error}")))?;
+        if let Ok(mut slot) = self.encrypter.write() {
+            *slot = Arc::new(encrypter);
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn encrypter(&self) -> Arc<dlabs_crypt::Encrypter> {
+        self.encrypter.read().map_or_else(|_| Arc::new(ephemeral_encrypter()), |slot| Arc::clone(&slot))
+    }
+
     /// Issues (or reuses and refreshes for 30 minutes) a scoped bearer token bound to one isolated session & call scope.
     ///
     /// # Errors
@@ -196,32 +223,42 @@ impl AgentMesh {
         .bind(&now_str)
         .fetch_all(self.pool.inner())
         .await?;
+        let encrypter = self.encrypter();
         for row in rows {
             let thread_id: Option<String> = row.try_get("thread_id").unwrap_or(None);
             let repo_path: Option<String> = row.try_get("repo_path").unwrap_or(None);
-            if thread_id == call.thread_id && repo_path == call.repo_path {
-                let hash: String = row.try_get("token_hash").unwrap_or_default();
-                let token: String = row.try_get("token").unwrap_or_default();
-                sqlx::query("UPDATE agent_scoped_tokens SET expires_at = ?, updated_at = ? WHERE token_hash = ?")
-                    .bind(&expires)
-                    .bind(&now_str)
-                    .bind(&hash)
-                    .execute(self.pool.inner())
-                    .await?;
-                return Ok(token);
+            if thread_id != call.thread_id || repo_path != call.repo_path {
+                continue;
             }
+            let hash: String = row.try_get("token_hash").unwrap_or_default();
+            let stored: String = row.try_get("token").unwrap_or_default();
+            // A row sealed under a retired key cannot be handed back; replace it instead of failing the ask.
+            let Ok(token) = encrypter.decrypt_string(&stored) else {
+                sqlx::query("DELETE FROM agent_scoped_tokens WHERE token_hash = ?").bind(&hash).execute(self.pool.inner()).await?;
+                continue;
+            };
+            sqlx::query("UPDATE agent_scoped_tokens SET expires_at = ?, updated_at = ? WHERE token_hash = ?")
+                .bind(&expires)
+                .bind(&now_str)
+                .bind(&hash)
+                .execute(self.pool.inner())
+                .await?;
+            return Ok(token);
         }
 
         let raw = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
         let token = raw[..48].to_string();
         let token_hash = hex::encode(Sha256::digest(token.as_bytes()));
+        let sealed = encrypter
+            .encrypt_string(&token)
+            .map_err(|error| AgentMeshError::Invalid(format!("scoped token encryption failed: {error}")))?;
         sqlx::query(
             "INSERT INTO agent_scoped_tokens
              (token_hash, token, session_key, capability, sender, project_key, project_ref, thread_id, repo_path, expires_at, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&token_hash)
-        .bind(&token)
+        .bind(&sealed)
         .bind(session_key)
         .bind(&call.capability)
         .bind(&call.sender)

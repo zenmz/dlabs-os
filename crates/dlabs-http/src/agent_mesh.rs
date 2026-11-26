@@ -78,6 +78,13 @@ pub async fn attach(state: AppState, node: Arc<dyn MeshNode>, config: MeshConfig
             if let Err(error) = mesh.set_scoped_mcp_url(&format!("http://127.0.0.1:{}/mcp/agent", state.config.ports.core)) {
                 tracing::warn!(%error, "agent mesh: invalid scoped mcp url");
             }
+            let app_key = state.config.secrets.app_key.clone().or_else(|| std::env::var("APP_KEY").ok());
+            if let Some(key) = app_key.as_deref().filter(|key| !key.is_empty()) {
+                let previous = state.config.secrets.app_previous_keys.clone().or_else(|| std::env::var("APP_PREVIOUS_KEYS").ok());
+                if let Err(error) = mesh.set_encrypter(key, previous.as_deref()) {
+                    tracing::warn!(%error, "agent mesh: scoped tokens stay bound to this process");
+                }
+            }
             let base = format!("http://127.0.0.1:{}", state.config.ports.ai_chat);
             let answerer = crate::agent_mesh_runtime::RuntimeAnswerer {
                 base,
@@ -929,6 +936,8 @@ async fn invoke_scoped_tool(mesh: &AgentMesh, scoped: &ScopedCall, tool_name: &s
 
     let mut args = arguments.as_object().cloned().unwrap_or_default();
     args.insert("project_ref".into(), scoped.project.to_value());
+
+    args.remove("_repo_path");
 
     if mesh.gates.is_repo_scoped(&scoped.capability) {
         let bound = match mesh.repo_bound(&scoped.project).await {

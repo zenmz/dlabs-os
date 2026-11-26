@@ -9,6 +9,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+dlabs-crypt = { workspace = true }
 dlabs-db = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }

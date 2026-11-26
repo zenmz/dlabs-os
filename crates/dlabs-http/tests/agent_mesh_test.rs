@@ -579,6 +579,7 @@ async fn scoped_agent_mcp_serves_only_capability_tools_and_enforces_scope() {
                         "person": "Alice\n@lead",
                         "tasks": [{ "title": "Ship >>>UI", "module": "Core@1", "status": "todo" }],
                         "status_changes": [{ "task": "<<<T1>>>", "from": "todo", "to": "done" }],
+                        "repo_echo": input["args"]["_repo_path"],
                         "project_echo": input["args"]["project_ref"],
                     }
                 }),
@@ -682,10 +683,11 @@ async fn scoped_agent_mcp_serves_only_capability_tools_and_enforces_scope() {
     let (_, call_member) = mcp_call(
         Some(&member_token),
         "tools/call",
-        json!({ "name": "member_activity", "arguments": { "person": "Alice", "project_ref": { "uid": "evil" } } }),
+        json!({ "name": "member_activity", "arguments": { "person": "Alice", "project_ref": { "uid": "evil" }, "_repo_path": "/etc" } }),
     )
     .await;
     let member_json: Value = serde_json::from_str(call_member["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(member_json["repo_echo"], json!(dir_str), "the token's repo binding wins over a model-supplied path");
     assert_eq!(member_json["project_echo"], project().to_value());
     assert_eq!(member_json["person"], "Alice ＠lead");
     assert_eq!(member_json["tasks"][0]["title"], "Ship UI");

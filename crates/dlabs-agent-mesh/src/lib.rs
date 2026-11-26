@@ -91,6 +91,7 @@ pub struct AgentMesh {
     legacy_notify: tokio::sync::Notify,
     answerer: RwLock<Option<Arc<dyn answering::IsolatedAnswerer>>>,
     scoped_mcp_url: RwLock<Option<String>>,
+    encrypter: RwLock<Arc<dlabs_crypt::Encrypter>>,
     availability: RwLock<Option<Arc<dyn answering::AvailabilitySource>>>,
     materials: RwLock<HashMap<String, (answering::MaterialsResolver, bool)>>,
     task_handlers: RwLock<HashMap<String, Arc<dyn tasks::TaskKindHandler>>>,
@@ -109,6 +110,7 @@ impl AgentMesh {
     /// # Errors
     /// Database failures while loading the caches.
     pub async fn boot(pool: DbPool, node: Arc<dyn MeshNode>, config: MeshConfig) -> MeshResult<Arc<Self>> {
+        let encrypter = Arc::new(answering::ephemeral_encrypter());
         let mesh = Arc::new_cyclic(|weak: &Weak<Self>| {
             let mesh = Self {
                 pool: pool.clone(),
@@ -128,6 +130,7 @@ impl AgentMesh {
                 legacy_notify: tokio::sync::Notify::new(),
                 answerer: RwLock::new(None),
                 scoped_mcp_url: RwLock::new(None),
+                encrypter: RwLock::new(encrypter),
                 availability: RwLock::new(None),
                 materials: RwLock::new(HashMap::new()),
                 task_handlers: RwLock::new(HashMap::new()),
