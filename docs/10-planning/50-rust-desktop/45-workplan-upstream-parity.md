@@ -119,15 +119,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 - **Done:** "this and following" splits the series (`plugins/DCalendar/src/lib.rs`), scope `all` writes every field, occurrences keep their duration, expanded recurring all-day occurrences carry per-occurrence `start_date`/`end_date`, `expand_event_with` and `count_occurrences_before` share timezone-aware `build_rrule_set` (`DTSTART;TZID=...`), `"following"` validates `original_start` and payload before mutating (inserting tail before truncating head with rollback), `claim_reminder` catches SQLite `UNIQUE` constraint conflicts (and concurrent scheduler races) as `taken`, and real unit + WASM HTTP tests pass (`recurrence_parity_test`: 12, `availability_test`: 3, `wave_a_plugins_test`: 5).
 
 ### U3.2 Proposals
-- **Status:** todo
-- **Done:** atomic claim out of `pending`; the decision returns to core through `agent-mesh/complete`.
-- **Remaining:**
-  - `list_proposals` never returns `can_share`, and `ProposalDialog.svelte:41` hides the share checkbox without it, so accepted meetings are always private.
-  - No roster-membership check on accept (upstream `ProposalDecisions:69-74`; use core `POST /api/sdk/v1/agent-mesh/member`); a removed member still gets a booked meeting.
-  - The sweep expires after 7 days instead of asking core whether the action still runs.
-  - Accepted events use `'UTC'` and a 10-minute reminder (`lib.rs:1422`, `:1450`) instead of the owner's preferences.
-  - Reject answers `{"ok":true}` even when core refused it (`:1521-1526`); upstream returns 422.
-  - A case in `crates/dlabs-http/tests/agent_mesh_test.rs`.
+- **Status:** done
+- **Done:** atomic claim out of `pending`, decision return to core via `agent-mesh/complete`, `can_share` field in `list_proposals` matching shared projects (`ProposalDialog.svelte`), roster-membership check via `POST /api/sdk/v1/agent-mesh/member` on accept (`422 dcalendar::errors.proposal_sender_left` + `rejected`/`not_member`), core liveness sweep via `POST /api/sdk/v1/agent-mesh/inbound-live` after 1 minute (`AgentMesh::inbound_is_live`), owner `preferences` timezone & timed reminder offsets for accepted events, `422 dcalendar::errors.proposal_expired` when core refuses reject, and end-to-end tests in `agent_mesh_test`.
 
 ### U3.3 Shared projects list
 - **Status:** done

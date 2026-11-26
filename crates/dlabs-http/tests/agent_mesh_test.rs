@@ -718,3 +718,276 @@ async fn scoped_agent_mcp_serves_only_capability_tools_and_enforces_scope() {
     mesh_arc(&h).deny_contact(MEMBER).await.unwrap();
     assert_eq!(mcp_call(Some(&code_token), "tools/list", json!({})).await.0, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn dcalendar_proposals_honor_sharing_roster_preferences_reject_and_sweep() {
+    use dlabs_plugin_host::{CompileCache, HostEngine, PackageLimits, PluginHostManager, PluginHostServices, permissions::PackagePermissions};
+
+    const DCAL_WASM: &[u8] = include_bytes!("../../../plugins/DCalendar/server/backend.wasm");
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("plugins/DCalendar")).unwrap();
+    std::fs::write(root.path().join("plugins/DCalendar/manifest.json"), include_str!("../../../plugins/DCalendar/manifest.json")).unwrap();
+
+    let pool = dlabs_db::DbPool::connect(root.path().join("core.sqlite")).await.unwrap();
+    dlabs_db::migrate(&pool).await.unwrap();
+    let mut config = dlabs_config::Config::for_data_dir(root.path().to_path_buf());
+    config.workspace_root = root.path().to_path_buf();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let core_port = listener.local_addr().unwrap().port();
+
+    let services = PluginHostServices {
+        base_packages_dir: root.path().join("packages"),
+        ..Default::default()
+    };
+    services.settings.write().await.insert("kernel.ports".to_string(), json!({ "core": core_port }).to_string());
+
+    let engine = Arc::new(HostEngine::new().unwrap());
+    let cache = Arc::new(CompileCache::new(root.path().join("cache")));
+    let plugin_manager = Arc::new(PluginHostManager::with_services(engine, cache, Arc::new(services)));
+
+    let mut perms = PackagePermissions { db: true, kv: true, core: true, ..Default::default() };
+    perms.settings.insert("*".to_string());
+    perms.http.insert("127.0.0.1".to_string());
+    perms.http.insert("localhost".to_string());
+    plugin_manager
+        .load_package_with_options("dcalendar", "1.0.0", DCAL_WASM, Some(PackageLimits::default()), Some(perms), None)
+        .await
+        .unwrap();
+
+    let dcal_pkg = plugin_manager.get_package("dcalendar").await.unwrap();
+    let dcal_pool = dcal_pkg.db_pool.clone().unwrap();
+    for stmt in include_str!("../../../plugins/DCalendar/server/migrations/0001_baseline.sql").split(';') {
+        let trimmed = stmt.trim();
+        if !trimmed.is_empty() {
+            sqlx::query(trimmed).execute(&dcal_pool).await.unwrap();
+        }
+    }
+
+    let mailbox = Arc::new(FakeMailbox::default());
+    let node = Arc::new(FakeNode::default());
+    let state = AppState::new()
+        .with_config(Arc::new(config))
+        .with_db_pool(pool)
+        .with_handover_mailbox(mailbox)
+        .with_plugin_manager(plugin_manager.clone());
+    state.p2p_service().add_contact(MEMBER.to_string(), true, None);
+    let state = dlabs_http::agent_mesh::attach(state, node.clone(), MeshConfig { enabled: true, async_max_minutes: 10080 }).await;
+    plugin_manager
+        .services()
+        .set_core_provider(Arc::new(dlabs_http::core_provider::HostCore::new(state.clone())))
+        .await;
+    let mesh = state.agent_mesh.clone().unwrap();
+    mesh.roster_publish(
+        &project(),
+        "DLabsOS",
+        None,
+        &json!([{ "endpoint_id": SELF, "display_name": "Self" }, { "endpoint_id": MEMBER, "display_name": "M" }]),
+    )
+    .await
+    .unwrap();
+
+    let app = create_app(state);
+    let server_app = app.clone();
+    let _server_task = tokio::spawn(async move {
+        let _ = axum::serve(listener, server_app).await;
+    });
+
+    // Set owner timezone and timed reminders in DCalendar preferences.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PUT)
+                .uri("/api/plugins/dcalendar/preferences")
+                .header("content-type", "application/json")
+                .header("x-dlabsos-request", "1")
+                .body(Body::from(json!({ "timezone": "Asia/Jakarta", "reminders": { "timed": [5, 30], "all_day": [-540] } }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+
+    let now = chrono::Utc::now();
+    let slot_start = (now + chrono::Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let slot_end = (now + chrono::Duration::hours(24) + chrono::Duration::minutes(30)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+
+    let insert_pending = |corr_id: &str, shared_proj: Value, created_at: chrono::DateTime<chrono::Utc>| {
+        let dcal_pool = dcal_pool.clone();
+        let mesh = mesh.clone();
+        let slot_start = slot_start.clone();
+        let slot_end = slot_end.clone();
+        let corr_id = corr_id.to_string();
+        async move {
+            sqlx::query(
+                "INSERT INTO agent_inbound (sender, corr_id, kind, capability, project_key, project_ref, args, args_hash, state, deadline_at, created_at, updated_at)
+                 VALUES (?, ?, 'action', 'dcalendar.propose_slot', 'k', ?, '{}', 'hash', 'running_async', ?, ?, ?)",
+            )
+            .bind(MEMBER)
+            .bind(&corr_id)
+            .bind(shared_proj.to_string())
+            .bind((now + chrono::Duration::days(7)).format("%Y-%m-%d %H:%M:%S").to_string())
+            .bind(created_at.format("%Y-%m-%d %H:%M:%S").to_string())
+            .bind(created_at.format("%Y-%m-%d %H:%M:%S").to_string())
+            .execute(mesh.pool().inner())
+            .await
+            .unwrap();
+
+            let cands = json!([{ "start": slot_start, "end": slot_end }]).to_string();
+            let created_iso = created_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            sqlx::query(
+                "INSERT INTO dcalendar_proposals (corr_id, sender, project_provider, project_uid, project_creator, title, duration_minutes, candidates, status, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, 30, ?, 'pending', ?, ?)",
+            )
+            .bind(&corr_id)
+            .bind(MEMBER)
+            .bind(shared_proj["provider"].as_str().unwrap())
+            .bind(shared_proj["uid"].as_str().unwrap())
+            .bind(shared_proj["creator"].as_str().unwrap())
+            .bind(format!("Sync {corr_id}"))
+            .bind(cands)
+            .bind(&created_iso)
+            .bind(&created_iso)
+            .execute(&dcal_pool)
+            .await
+            .unwrap();
+        }
+    };
+
+    // 1. Shared project sets can_share = true; unshared project sets can_share = false.
+    insert_pending("corr-shared", project().to_value(), now).await;
+    let private_proj = ProjectRef::new("dproject", "unshared-uid", SELF).unwrap();
+    insert_pending("corr-priv", private_proj.to_value(), now).await;
+
+    let res = app
+        .clone()
+        .oneshot(Request::builder().method(Method::GET).uri("/api/plugins/dcalendar/proposals").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let list: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let props = list["proposals"].as_array().unwrap();
+    assert_eq!(props.len(), 2);
+    let shared_p = props.iter().find(|p| p["corr_id"] == "corr-shared").unwrap();
+    let priv_p = props.iter().find(|p| p["corr_id"] == "corr-priv").unwrap();
+    assert_eq!(shared_p["can_share"], true);
+    assert_eq!(priv_p["can_share"], false);
+
+    // 2. Accept shared proposal: creates shared event in Asia/Jakarta with reminders [5, 30].
+    let shared_id = shared_p["id"].as_i64().unwrap();
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/plugins/dcalendar/proposals/{shared_id}/accept"))
+                .header("content-type", "application/json")
+                .header("x-dlabsos-request", "1")
+                .body(Body::from(json!({ "index": 0, "share": true }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let acc_val: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let ev_id = acc_val["event"]["id"].as_i64().unwrap();
+
+    let (ev_tz, ev_vis): (String, String) = sqlx::query_as("SELECT tzid, visibility FROM dcalendar_events WHERE id = ?")
+        .bind(ev_id)
+        .fetch_one(&dcal_pool)
+        .await
+        .unwrap();
+    assert_eq!(ev_tz, "Asia/Jakarta");
+    assert_eq!(ev_vis, "shared");
+    let rems: Vec<i64> = sqlx::query_scalar("SELECT offset_minutes FROM dcalendar_reminders WHERE event_id = ? ORDER BY offset_minutes")
+        .bind(ev_id)
+        .fetch_all(&dcal_pool)
+        .await
+        .unwrap();
+    assert_eq!(rems, vec![5, 30]);
+
+    // 3. Reject when core already ended inbound state -> 422 (NOT 200 ok) and status='expired'.
+    let priv_id = priv_p["id"].as_i64().unwrap();
+    sqlx::query("UPDATE agent_inbound SET state = 'failed' WHERE sender = ? AND corr_id = 'corr-priv'")
+        .bind(MEMBER)
+        .execute(mesh.pool().inner())
+        .await
+        .unwrap();
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/plugins/dcalendar/proposals/{priv_id}/reject"))
+                .header("content-type", "application/json")
+                .header("x-dlabsos-request", "1")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let st: String = sqlx::query_scalar("SELECT status FROM dcalendar_proposals WHERE id = ?")
+        .bind(priv_id)
+        .fetch_one(&dcal_pool)
+        .await
+        .unwrap();
+    assert_eq!(st, "expired");
+
+    // 4. Sweep expires proposals >1 minute old when core says not live, keeping brand-new ones.
+    insert_pending("corr-stale", project().to_value(), now - chrono::Duration::minutes(3)).await;
+    sqlx::query("UPDATE agent_inbound SET state = 'failed' WHERE sender = ? AND corr_id = 'corr-stale'")
+        .bind(MEMBER)
+        .execute(mesh.pool().inner())
+        .await
+        .unwrap();
+    insert_pending("corr-live", project().to_value(), now - chrono::Duration::minutes(3)).await;
+
+    let res = app
+        .clone()
+        .oneshot(Request::builder().method(Method::GET).uri("/api/plugins/dcalendar/proposals").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let swept: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let swept_ids: Vec<&str> = swept["proposals"].as_array().unwrap().iter().filter_map(|p| p["corr_id"].as_str()).collect();
+    assert_eq!(swept_ids, vec!["corr-live"]);
+
+    // 5. Removing MEMBER from roster causes accept on corr-live to fail 422 proposal_sender_left,
+    // reject proposal without creating an event, and deliver rejected/not_member.
+    let live_id = swept["proposals"][0]["id"].as_i64().unwrap();
+    mesh.roster_publish(&project(), "DLabsOS", None, &json!([{ "endpoint_id": SELF, "display_name": "Self" }]))
+        .await
+        .unwrap();
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/api/plugins/dcalendar/proposals/{live_id}/accept"))
+                .header("content-type", "application/json")
+                .header("x-dlabsos-request", "1")
+                .body(Body::from(json!({ "index": 0 }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let err_val: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(err_val["key"], "dcalendar::errors.proposal_sender_left");
+    let st: String = sqlx::query_scalar("SELECT status FROM dcalendar_proposals WHERE id = ?")
+        .bind(live_id)
+        .fetch_one(&dcal_pool)
+        .await
+        .unwrap();
+    assert_eq!(st, "rejected");
+    let ev_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dcalendar_events")
+        .fetch_one(&dcal_pool)
+        .await
+        .unwrap();
+    assert_eq!(ev_count, 1);
+    let sent = node.sent.lock().unwrap();
+    assert!(sent.iter().any(|(to, kind, body)| to == MEMBER && kind == "agent.action_result" && body["reason"] == "not_member"));
+}

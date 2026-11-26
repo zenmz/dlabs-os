@@ -114,6 +114,21 @@ impl AgentMesh {
         Ok(true)
     }
 
+    /// True while core is still actively running or completing `(sender, corr_id)`.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn inbound_is_live(&self, sender: &str, corr_id: &str) -> MeshResult<bool> {
+        let live: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM agent_inbound WHERE sender = ? AND corr_id = ? AND state IN ('running', 'running_async', 'completing'))",
+        )
+        .bind(sender)
+        .bind(corr_id)
+        .fetch_one(self.pool.inner())
+        .await?;
+        Ok(live)
+    }
+
     /// Finishes an owner-side call whose handler returned `pending` once, and tells the owner UI (`agent-mesh.result`).
     ///
     /// # Errors

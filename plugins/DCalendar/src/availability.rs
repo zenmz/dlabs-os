@@ -385,6 +385,58 @@ pub fn handle_propose_slot(raw: &str) -> Result<String, String> {
     }).to_string())
 }
 
+fn core_sdk_post(path: &str, payload: &Value) -> Result<Value, String> {
+    let port = dlabs_plugin_sdk::capabilities::settings::get("kernel.ports")
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|p| p.get("core").and_then(Value::as_u64))
+        .and_then(|p| u16::try_from(p).ok())
+        .unwrap_or(5758);
+
+    let url = format!("http://127.0.0.1:{port}/api/sdk/v1/{path}");
+    let body = serde_json::to_vec(payload).unwrap_or_default();
+
+    let resp = dlabs_plugin_sdk::capabilities::http_client::send(
+        "POST",
+        &url,
+        &[("Content-Type", "application/json")],
+        Some(&body),
+    )?;
+    if resp.status != 200 {
+        return Err(format!("core sdk {path} returned status {}", resp.status));
+    }
+    serde_json::from_slice::<Value>(&resp.body).map_err(|e| e.to_string())
+}
+
+/// Checks with core whether `sender` is still a member of `project_ref`.
+pub fn check_project_member(sender: &str, project_ref: &Value) -> Option<bool> {
+    let payload = json!({
+        "endpoint_id": sender,
+        "project_ref": project_ref,
+    });
+    match core_sdk_post("agent-mesh/member", &payload) {
+        Ok(val) => val.get("member").and_then(Value::as_bool),
+        Err(e) => {
+            dlabs_plugin_sdk::capabilities::log::error(&format!("Failed to check project membership with core: {e}"));
+            None
+        }
+    }
+}
+
+/// Checks with core whether `(sender, corr_id)` is still actively running or completing.
+pub fn check_inbound_live(sender: &str, corr_id: &str) -> Option<bool> {
+    let payload = json!({
+        "sender": sender,
+        "corr_id": corr_id,
+    });
+    match core_sdk_post("agent-mesh/inbound-live", &payload) {
+        Ok(val) => val.get("live").and_then(Value::as_bool),
+        Err(e) => {
+            dlabs_plugin_sdk::capabilities::log::error(&format!("Failed to check proposal liveness with core: {e}"));
+            None
+        }
+    }
+}
+
 /// Completes approval/action result through core SDK endpoint `POST /api/sdk/v1/agent-mesh/complete`.
 pub fn complete_proposal_with_core(
     caller: &str,
@@ -413,28 +465,8 @@ pub fn complete_proposal_with_core(
         payload["result"]["result"]["artifacts"] = art;
     }
 
-    let port = dlabs_plugin_sdk::capabilities::settings::get("kernel.ports")
-        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-        .and_then(|p| p.get("core").and_then(Value::as_u64))
-        .and_then(|p| u16::try_from(p).ok())
-        .unwrap_or(5758);
-
-    let url = format!("http://127.0.0.1:{port}/api/sdk/v1/agent-mesh/complete");
-    let body = serde_json::to_vec(&payload).unwrap_or_default();
-
-    match dlabs_plugin_sdk::capabilities::http_client::send(
-        "POST",
-        &url,
-        &[("Content-Type", "application/json")],
-        Some(&body),
-    ) {
-        Ok(resp) => {
-            if let Ok(val) = serde_json::from_slice::<Value>(&resp.body) {
-                val.get("completed").and_then(Value::as_bool).unwrap_or(resp.status == 200)
-            } else {
-                resp.status == 200
-            }
-        }
+    match core_sdk_post("agent-mesh/complete", &payload) {
+        Ok(val) => val.get("completed").and_then(Value::as_bool).unwrap_or(true),
         Err(e) => {
             dlabs_plugin_sdk::capabilities::log::error(&format!("Failed to complete proposal with core: {e}"));
             false

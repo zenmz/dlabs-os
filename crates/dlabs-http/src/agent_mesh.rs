@@ -188,6 +188,7 @@ pub fn sdk_routes(gate: impl Fn(MethodRouter<AppState>) -> MethodRouter<AppState
         .route("/agent-mesh/legacy-gate", gate(post(sdk_legacy_gate)))
         .route("/agent-mesh/legacy-reply", gate(post(sdk_legacy_reply)))
         .route("/agent-mesh/complete", gate(post(sdk_complete)))
+        .route("/agent-mesh/inbound-live", gate(post(sdk_inbound_live)))
         .route("/agent-mesh/tasks/report", gate(post(sdk_task_report)))
         .route("/agent-mesh/tasks/{id}/link", gate(post(sdk_task_link)))
 }
@@ -772,6 +773,21 @@ pub async fn sdk_complete(State(state): State<AppState>, body: Bytes) -> Respons
         false
     };
     json_ok(json!({ "completed": completed }))
+}
+
+/// Checks whether `(sender, corr_id)` is still in an active inbound state (`running`, `running_async`, `completing`): `{live}`.
+pub async fn sdk_inbound_live(State(state): State<AppState>, locale: Locale, body: Bytes) -> Response {
+    let mesh = mesh!(state);
+    let body = body_object(&body);
+    let Some(sender) = endpoint(body.get("sender")) else {
+        return error(&state, &locale, "agent_mesh.invalid_endpoint", StatusCode::UNPROCESSABLE_ENTITY);
+    };
+    let corr_id = body.get("corr_id").and_then(Value::as_str).filter(|s| !s.is_empty());
+    let Some(corr_id) = corr_id else {
+        return validation_error(vec![("corr_id".to_string(), "The corr_id field is required.".to_string())]);
+    };
+    let live = tryr!(mesh.inbound_is_live(&sender, corr_id).await);
+    json_ok(json!({ "live": live }))
 }
 
 /// A package reports on a peer task it holds `{local_ref, accept?, status?, progress?, note?}` (`handler` defaults to the
