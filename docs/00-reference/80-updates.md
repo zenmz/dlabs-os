@@ -58,7 +58,7 @@ Per-repo requests fire in parallel so rows render before any state is known; one
 
 ## Desktop bundle updates (Tauri updater)
 
-Packaged desktop installs (`Dlabs OS`) contain no `.git` directory. When `apps/desktop` boots the embedded core server, it attaches `TauriDesktopUpdater` (`dlabs_http::DesktopUpdater`) backed by `tauri-plugin-updater` and the release endpoint/pubkey in `apps/desktop/tauri.conf.json`:
+Packaged desktop installs (`DLabsOS`) contain no `.git` directory. When `apps/desktop` boots the embedded core server, it attaches `TauriDesktopUpdater` (`dlabs_http::DesktopUpdater`) backed by `tauri-plugin-updater` and the release endpoint/pubkey in `apps/desktop/tauri.conf.json`:
 
 - `GET /api/plugins/dsystem/updates` includes the `"core"` row whenever `.git` OR `DesktopUpdater` is present; headless bundles without either omit `"core"` (and `GET /api/plugins/dsystem/updates/core` reports `"state": "unavailable"`).
 - `GET/POST /api/plugins/dsystem/updates/core` delegates to `DesktopUpdater::check()`, translating available versions into `"state": "behind"` (`"v{version} available"`) or `"state": "current"`, and `"state": "skipped"` on feed error.

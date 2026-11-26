@@ -182,13 +182,16 @@ Defects found while checking U0-U9. Fix each with a regression test.
 - **Do:** `crates/dlabs-agent-mesh/src/limits.rs:120-128` names `dcode.*`, `dproject.*` and the removed `dcode.audit_repo`, against the rule that core has no dependency on packages; the manifest `gate` keys already register the same rules, so each gate is installed twice. Keep only the manifest-driven gates. Align the `dcode.activity` range (core 367 days, upstream 366, DCode handler 92 at `plugins/DCode/src/agent.rs:12`) with upstream.
 
 ### U10.8 Scoped tools trust a model-supplied repo path
-- **Status:** todo
+- **Status:** done
 - **Do:** scoped tools run as `Caller::owner()` (`crates/dlabs-http/src/agent_mesh.rs:948`); for capabilities without a token `repo_path`, a model-supplied `_repo_path` passes through. Always strip `_repo_path` before applying the token's binding.
+- **Note:** `invoke_scoped_tool` drops `_repo_path` from the model's arguments before the token's binding is applied, so a capability with no repo binding forwards none. Covered by `scoped_agent_mcp_serves_only_capability_tools_and_enforces_scope`.
 
 ### U10.9 Scoped tokens stored in plaintext
-- **Status:** todo
+- **Status:** done
 - **Do:** `crates/dlabs-agent-mesh/src/answering.rs:224` stores tokens in clear text; upstream encrypts with `Crypt::encryptString`. Store only the hash (lookups already use sha256) or encrypt with `dlabs-crypt`.
+- **Note:** `token` now holds a `dlabs-crypt` envelope sealed with `APP_KEY` (`set_encrypter` from `attach`); a row sealed under a retired key is dropped and the token reissued instead of failing the ask. Without `APP_KEY` the mesh seals with a per-process key, so tests and dev never write plaintext either.
 
 ### U10.10 App rename side effects
-- **Status:** todo
+- **Status:** done
 - **Do:** `ef1efbb` renamed `productName` to "Dlabs OS" (`apps/desktop/tauri.conf.json:3`). The main binary and the Windows per-user install folder follow `productName`, so updates may land next to an old install, and the spelling differs from the DLabsOS brand. Decide the product name with the owner, set `mainBinaryName` explicitly, check the updater migrates an existing install, and update `30-runtime-paths.md` and `75-native-release.md`.
+- **Note:** decision D18: `productName` is `DLabsOS`, `mainBinaryName` is pinned to `dlabs-os`, and tray, windows, splash, and docs use `DLabsOS`; no release was published, so no install needs migrating. The updater endpoint (`zenmz/dlabs-os` releases) answers 404, which stays open work under U1.2.

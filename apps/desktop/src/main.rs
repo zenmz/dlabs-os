@@ -161,8 +161,8 @@ fn main() -> ExitCode {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             // Setup Tray Icon & Menu (single programmatic tray icon; do not also declare app.trayIcon in tauri.conf.json)
-            let open_item = MenuItem::with_id(app, "open", "Open Dlabs OS", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit Dlabs OS", true, None::<&str>)?;
+            let open_item = MenuItem::with_id(app, "open", "Open DLabsOS", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Quit DLabsOS", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
 
             let tray_icon =
@@ -181,7 +181,7 @@ fn main() -> ExitCode {
             let _tray = TrayIconBuilder::new()
                 .icon(tray_icon)
                 .menu(&menu)
-                .tooltip("Dlabs OS")
+                .tooltip("DLabsOS")
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {
