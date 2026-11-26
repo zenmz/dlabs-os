@@ -86,7 +86,7 @@ async fn test_full_importer_lifecycle_and_verification() -> Result<(), Box<dyn s
     assert!(summary.dropped_framework_tables.contains(&"users".to_string()));
 
     // 6. Verify core.sqlite in target
-    let core_db = target_dir.join("storage").join("core.sqlite");
+    let core_db = target_dir.join("core.sqlite");
     assert!(core_db.is_file());
     let core_pool = DbPool::connect(&core_db).await?;
     assert!(is_migrated(&core_pool).await?);
@@ -99,9 +99,12 @@ async fn test_full_importer_lifecycle_and_verification() -> Result<(), Box<dyn s
 
     // 7. Verify files copied
     assert!(target_dir.join("config.toml").is_file());
-    assert!(target_dir.join("storage").join("p2p").join("node_id").is_file());
+    let loaded = dlabs_config::Config::load(None, Some(&target_dir.join("config.toml")))?;
+    assert_eq!(loaded.secrets.app_key.as_deref(), Some(valid_app_key));
+    assert_eq!(loaded.realtime.app_key, "reverb-key-123");
+    assert!(target_dir.join("p2p").join("node_id").is_file());
     assert!(target_dir.join("storage").join("dvault").join("vault.seal").is_file());
-    assert!(target_dir.join("storage").join("packages").join("dwebenv").join("files").join("projects.json").is_file());
+    assert!(target_dir.join("packages").join("dwebenv").join("files").join("projects.json").is_file());
 
     Ok(())
 }

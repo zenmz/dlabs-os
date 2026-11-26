@@ -26,6 +26,8 @@ async fn setup_aichat_app() -> (axum::Router, tempfile::TempDir, sqlx::SqlitePoo
         base_packages_dir: workspace_root.join("packages"),
         ..Default::default()
     };
+    let aichatd = fake_aichatd().await;
+    services.settings.write().await.insert("kernel.ports".to_string(), json!({"ai_chat": aichatd, "core": 5758}).to_string());
     let manager = Arc::new(PluginHostManager::with_services(
         engine,
         cache,
@@ -76,6 +78,9 @@ async fn setup_aichat_app() -> (axum::Router, tempfile::TempDir, sqlx::SqlitePoo
         .await
         .expect("run ai-chat baseline migration");
 
+    let migration = include_str!("../../../widgets/AiChat/server/migrations/0002_provider_neutral_sessions.sql");
+    sqlx::raw_sql(migration).execute(&pool).await.expect("run ai-chat provider migration");
+
     let state = dlabs_http::router::AppState::new()
         .with_workspace_root(workspace_root.clone())
         .with_plugin_manager(manager);
@@ -84,23 +89,65 @@ async fn setup_aichat_app() -> (axum::Router, tempfile::TempDir, sqlx::SqlitePoo
     (app, temp_dir, pool)
 }
 
+/// A fake aichatd: echoes turns, reports providers and model menus.
+async fn fake_aichatd() -> u16 {
+    use axum::routing::{get, post};
+    let app = axum::Router::new()
+        .route(
+            "/v1/sessions/{id}/{route}",
+            post(|axum::Json(body): axum::Json<Value>| async move {
+                let text = body["text"].as_str().unwrap_or("").to_string();
+                axum::Json(json!({"reply": format!("Assistant response to: {text}"), "cost_usd": 0.001, "cost_known": true,
+                    "usage": {"input_tokens": 10, "output_tokens": 20}}))
+            }),
+        )
+        .route(
+            "/v1/models",
+            get(|axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>| async move {
+                axum::Json(match q.get("provider").map(String::as_str) {
+                    Some("agy") => json!({"models": [{"id": "gemini-3.8-flash-medium", "name": "Gemini 3.8 Flash"}]}),
+                    _ => json!({"models": [{"id": "opus", "name": "Opus", "efforts": ["low", "high"]}, {"id": "sonnet"}, {"id": "haiku"}]}),
+                })
+            }),
+        )
+        .route(
+            "/healthz",
+            get(|| async {
+                axum::Json(json!({"status": "ok", "claude_cli": "/usr/local/bin/claude", "auth": "keychain", "active_sessions": 0, "providers": {
+                    "claude": {"available": true, "binary": "/usr/local/bin/claude", "capabilities": ["write_guard"], "isolated_ok": true},
+                    "agy": {"available": false, "binary": null, "capabilities": ["write_guard"], "isolated_ok": false},
+                    "codex": {"available": false, "binary": null, "capabilities": ["resume"], "isolated_ok": false, "experimental": true}
+                }}))
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    port
+}
+
 #[tokio::test]
 async fn test_models_and_commands() {
     let (app, _temp, _pool) = setup_aichat_app().await;
+    let get = |uri: &'static str| {
+        let app = app.clone();
+        async move {
+            let resp = app.oneshot(Request::builder().uri(uri).method("GET").body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            serde_json::from_slice::<Value>(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap()
+        }
+    };
 
-    // 1. GET /api/ai-chat/models
-    let req = Request::builder()
-        .uri("/api/ai-chat/models")
-        .method("GET")
-        .body(Body::empty())
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let val: Value = serde_json::from_slice(&body).unwrap();
-    assert!(val["models"].as_array().unwrap().len() >= 3);
-    assert_eq!(val["default_model"], "claude-3-5-sonnet-20241022");
-    assert_eq!(val["efforts"], json!(["low", "medium", "high"]));
+    // 1. GET /api/ai-chat/models: the CLI's menu from aichatd, for the owner's default provider
+    let val = get("/api/ai-chat/models").await;
+    assert_eq!(val["provider"], "claude");
+    assert_eq!(val["models"][0]["id"], "opus");
+    assert_eq!(val["default_model"], "sonnet");
+    assert_eq!(val["efforts"], json!(["low", "medium", "high", "xhigh", "max"]));
+    let agy = get("/api/ai-chat/models?provider=agy").await;
+    assert_eq!((agy["provider"].clone(), agy["models"][0]["id"].clone()), (json!("agy"), json!("gemini-3.8-flash-medium")));
+    assert_eq!(get("/api/ai-chat/models?provider=nope").await["provider"], "claude");
+    assert_eq!(get("/api/ai-chat/models?session=never-ran").await["provider"], "claude");
 
     // 2. GET /api/ai-chat/commands
     let req = Request::builder()
@@ -202,6 +249,12 @@ async fn test_settings_and_guard_config() {
     assert_eq!(val["rate_per_minute"], 12);
     assert_eq!(val["daily_cost_cap"], 5.0);
     assert_eq!(val["default_provider"], "claude");
+    assert_eq!(val["connection"]["daemon_running"], true);
+    for (provider, label) in [("claude", "Claude Code"), ("agy", "Antigravity"), ("codex", "Codex")] {
+        assert_eq!(val["providers"][provider]["label"], label);
+    }
+    assert_eq!(val["providers"]["claude"]["available"], true);
+    assert_eq!(val["providers"]["agy"]["daemon"]["isolated_ok"], false);
 
     // 2. Update settings
     let req = Request::builder()

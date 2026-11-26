@@ -26,6 +26,7 @@ Plan to turn DLabsOS into a native desktop application whose backend, daemons, a
 | [30-migration-strategy](30-migration-strategy.md) | Before porting any route: strangler proxy, table ownership, data import, parity tests, cutover |
 | [40-workplan-platform](40-workplan-platform.md) | Phases P0-P4: shell, core, services, plugin runtime, platform domains |
 | [41-workplan-packages](41-workplan-packages.md) | Phases P5-P7: package ports, Python/Go removal, final cutover |
+| [45-workplan-upstream-parity](45-workplan-upstream-parity.md) | Tasks U0-U9: open upstream-parity gaps, interrupted work, and stub removal after the 1.0 port |
 | [50-porting-playbook](50-porting-playbook.md) | Every time you port a module: step-by-step recipe and Laravel-to-Rust mapping |
 | [60-engineering-rules](60-engineering-rules.md) | Always: Rust conventions, testing, commits, safety rules on this machine |
 | [70-decisions-and-risks](70-decisions-and-risks.md) | When a choice is unclear: adopted decisions, rejected alternatives, open questions, risks |

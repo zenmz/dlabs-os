@@ -7,6 +7,20 @@ Files and artifacts the app reads/writes, per-daemon layout, launchd locations, 
 - Drivers: `SESSION_DRIVER=file`, `CACHE_STORE=file`, `QUEUE_CONNECTION=database` ([`00-architecture.md`](00-architecture.md#control-plane-does-not-depend-on-what-it-manages)). Hardcoded paths assume Homebrew Apple Silicon (`/opt/homebrew/`); Intel is not adapted.
 - **On Windows none of these paths apply**: no launchd, no Unix socket (`aichatd` uses loopback TCP). Per-daemon OS differences live in the manifest `"windows"` block ([`35-process-runner.md`](35-process-runner.md#per-os-differences)).
 
+## Package roots: bundle and installs
+
+Packages live under two roots (`Config::package_roots()`, `dlabs_config::PackageRoots`). Every package scan (`/api/plugins`, `/api/widgets`, frontend serving, DSystem items, WASM backend load, license resolver, SDK `packages`, supervisor discovery) covers both, bundle first; a slug already found in the bundle shadows a later copy.
+
+| Root | Config | Holds | Writable |
+|---|---|---|---|
+| Bundle | `workspace_root` (`DLABS_WORKSPACE_ROOT`, else the shipped desktop resources, else the nearest ancestor of the exe/cwd with `plugins/`) | `public/build`, `public/favicon.ico`, `resources/themes`, built-in `plugins/` + `widgets/` | no, when shipped |
+| Installs | `install_root` (`DLABS_INSTALL_ROOT` / `config.toml`); the packaged desktop app defaults it to `{data_dir}/workspace` | `plugins/` + `widgets/` installed by DSystem or `dlabs-server package install`, `projects/` | yes |
+
+- Without `install_root` (dev checkout, server, tests) both roots are the same directory, so a checkout behaves as before.
+- Built-in = a package in the bundle when the roots differ, or one with `"protected": true` when they are the same. Built-ins cannot be uninstalled, and installing a package with a built-in's slug fails (`PackageError::BuiltinPackage`).
+- The packaged desktop app finds its bundle at `{resource_dir}/resources/bundle` (macOS `dlabs-os.app/Contents/Resources/…`, Windows next to the exe, Linux `/usr/lib/dlabs-os/…`); dev builds (`tauri::is_dev()`) ignore it and discover the checkout. `cargo xtask desktop-bundle` assembles that tree into `apps/desktop/resources/bundle/` (gitignored): `vite build`, `public/` files, `resources/themes`, and every `"protected": true` package with the `.dlpkg` layout and a freshly built `wasm32-wasip2` backend.
+- Daemons of installed packages resolve `{ROOT}`/`{RUNTIME}` against the install root, so they never write into the bundle.
+
 ## Files the app writes
 
 | Path | Written by | Purpose |

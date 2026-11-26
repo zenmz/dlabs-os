@@ -28,12 +28,12 @@ pub async fn get_setting_json<T: for<'de> Deserialize<'de>>(pool: &DbPool, key: 
     serde_json::from_str(&raw).ok()
 }
 
-/// Helper to upsert a JSON setting into SQLite.
-pub async fn set_setting_json<T: Serialize>(
+/// Upserts a JSON setting into SQLite; handlers go through `AppState::set_setting` so plugins see it.
+pub(crate) async fn set_setting_json<T: Serialize + ?Sized>(
     pool: &DbPool,
     key: &str,
     value: &T,
-) -> Result<(), sqlx::Error> {
+) -> Result<String, sqlx::Error> {
     let val_str = serde_json::to_string(value).unwrap_or_else(|_| "null".to_string());
     sqlx::query(
         "INSERT INTO settings (key, value, created_at, updated_at)
@@ -44,7 +44,7 @@ pub async fn set_setting_json<T: Serialize>(
     .bind(&val_str)
     .execute(pool.inner())
     .await?;
-    Ok(())
+    Ok(val_str)
 }
 
 // ==========================================
@@ -171,10 +171,10 @@ pub async fn update_dock_order(
     }
 
     if let Some(order) = order_clean {
-        let _ = set_setting_json(pool, "dock_order", &order).await;
+        let _ = state.set_setting(pool, "dock_order", &order).await;
     }
     if let Some(hidden) = hidden_clean {
-        let _ = set_setting_json(pool, "dock_hidden", &hidden).await;
+        let _ = state.set_setting(pool, "dock_hidden", &hidden).await;
     }
 
     show_dock_order(State(state)).await
@@ -214,7 +214,7 @@ pub async fn update_desktop_icons(
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     };
 
-    let _ = set_setting_json(pool, "desktop_icons", items).await;
+    let _ = state.set_setting(pool, "desktop_icons", items).await;
     (StatusCode::OK, Json(json!({ "items": items }))).into_response()
 }
 
@@ -252,7 +252,7 @@ pub async fn update_sidebar_widths(
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     };
 
-    let _ = set_setting_json(pool, "sidebar_widths", widths).await;
+    let _ = state.set_setting(pool, "sidebar_widths", widths).await;
     (StatusCode::OK, Json(json!({ "widths": widths }))).into_response()
 }
 
@@ -290,7 +290,7 @@ pub async fn update_widget_layout(
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     };
 
-    let _ = set_setting_json(pool, "widget_layout", layout).await;
+    let _ = state.set_setting(pool, "widget_layout", layout).await;
     (StatusCode::OK, Json(json!({ "layout": layout }))).into_response()
 }
 
@@ -332,38 +332,17 @@ pub async fn update_window_layout(
         .as_object_mut()
         .and_then(|obj| obj.remove("originId"));
 
-    let _ = set_setting_json(pool, "window_layout", &payload).await;
+    let _ = state.set_setting(pool, "window_layout", &payload).await;
 
-    // Bridge: broadcast to Reverb if configured
     let mut broadcast_data = payload.clone();
     if let (Some(obj), Some(oid)) = (broadcast_data.as_object_mut(), origin_id) {
         obj.insert("originId".to_string(), oid);
     }
-    broadcast_window_layout(&broadcast_data).await;
+    state
+        .broadcast("window-layout", "window-layout.updated", &broadcast_data)
+        .await;
 
     (StatusCode::OK, Json(payload)).into_response()
-}
-
-async fn broadcast_window_layout(data: &Value) {
-    let Some(app_id) = std::env::var("REVERB_APP_ID").ok() else {
-        return;
-    };
-    let host = std::env::var("REVERB_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let port = std::env::var("REVERB_PORT").unwrap_or_else(|_| "8081".to_string());
-    let scheme = std::env::var("REVERB_SCHEME").unwrap_or_else(|_| "http".to_string());
-
-    let client = reqwest::Client::new();
-    let body = json!({
-        "name": "window-layout.updated",
-        "channels": ["window-layout"],
-        "data": serde_json::to_string(data).unwrap_or_default(),
-    });
-
-    let _ = client
-        .post(format!("{scheme}://{host}:{port}/apps/{app_id}/events"))
-        .json(&body)
-        .send()
-        .await;
 }
 
 // ==========================================
@@ -416,7 +395,7 @@ pub async fn update_background(
         })
     };
 
-    let _ = set_setting_json(pool, "desktop_background", &bg_value).await;
+    let _ = state.set_setting(pool, "desktop_background", &bg_value).await;
     (StatusCode::OK, Json(json!({ "background": bg_value }))).into_response()
 }
 
@@ -453,7 +432,7 @@ pub async fn update_theme(State(state): State<AppState>, Json(payload): Json<Val
         return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
     }
 
-    let _ = set_setting_json(pool, "desktop_theme", &theme).await;
+    let _ = state.set_setting(pool, "desktop_theme", &theme).await;
     (StatusCode::OK, Json(json!({ "theme": theme }))).into_response()
 }
 
@@ -507,7 +486,7 @@ pub async fn update_skin(State(state): State<AppState>, Json(payload): Json<Valu
         }
     }
 
-    let _ = set_setting_json(pool, "desktop_skin", &skin).await;
+    let _ = state.set_setting(pool, "desktop_skin", &skin).await;
     (StatusCode::OK, Json(json!({ "skin": skin }))).into_response()
 }
 
@@ -549,7 +528,7 @@ pub async fn update_locale(State(state): State<AppState>, Json(payload): Json<Va
         return (StatusCode::UNPROCESSABLE_ENTITY, Json(msg)).into_response();
     }
 
-    let _ = set_setting_json(pool, "locale", &locale).await;
+    let _ = state.set_setting(pool, "locale", &locale).await;
     (StatusCode::OK, Json(json!({ "locale": locale }))).into_response()
 }
 
@@ -635,13 +614,13 @@ pub async fn complete_onboarding(
     if let Some(display_name) = payload.get("displayName").and_then(Value::as_str)
         && !display_name.is_empty()
     {
-        let _ = set_setting_json(pool, "user_display_name", &display_name).await;
+        let _ = state.set_setting(pool, "user_display_name", &display_name).await;
     }
 
     if let Some(workspace_name) = payload.get("workspaceName").and_then(Value::as_str)
         && !workspace_name.is_empty()
     {
-        let _ = set_setting_json(pool, "workspace_name", &workspace_name).await;
+        let _ = state.set_setting(pool, "workspace_name", &workspace_name).await;
     }
 
     if let Some(pin) = payload.get("pin").and_then(Value::as_str)
@@ -652,10 +631,10 @@ pub async fn complete_onboarding(
             "hash": hashed,
             "length": pin.len(),
         });
-        let _ = set_setting_json(pool, "lock_pin", &pin_obj).await;
+        let _ = state.set_setting(pool, "lock_pin", &pin_obj).await;
     }
 
-    let _ = set_setting_json(pool, "onboarding_completed", &true).await;
+    let _ = state.set_setting(pool, "onboarding_completed", &true).await;
     (StatusCode::OK, Json(json!({ "onboarded": true }))).into_response()
 }
 
@@ -881,17 +860,55 @@ pub async fn get_greeting_quip(State(state): State<AppState>) -> Response {
     (StatusCode::OK, Json(json!({ "quip": null }))).into_response()
 }
 
-pub async fn refresh_greeting_quip() -> Response {
-    (StatusCode::OK, Json(json!({ "quip": null }))).into_response()
+/// Asks the one-shot AI for today's Arek-Javanese quip; only a successful one is cached, so a failure retries next time.
+pub async fn refresh_greeting_quip(State(state): State<AppState>) -> Response {
+    let name = match state.pool().await {
+        Some(pool) => get_setting_json::<Value>(&pool, "user_display_name").await,
+        None => None,
+    };
+    let name = name.as_ref().and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).unwrap_or("Bos").to_string();
+    let Some(text) = state.ai_one_shot_service().prompt(&greeting_prompt(&name, chrono::Utc::now().date_naive()), None).await
+    else {
+        return (StatusCode::OK, Json(json!({ "quip": null }))).into_response();
+    };
+    if let Some(pool) = state.pool().await
+        && let Err(error) = state.set_setting(&pool, "greeting_daily_quip", &json!({ "date": today_utc_ymd(), "text": text })).await
+    {
+        tracing::warn!(%error, "Could not cache the greeting quip");
+    }
+    (StatusCode::OK, Json(json!({ "quip": text }))).into_response()
+}
+
+/// `dddd, D MMMM YYYY` in Indonesian, as Carbon's `id` locale renders it.
+fn indonesian_long_date(day: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    const DAYS: [&str; 7] = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
+    const MONTHS: [&str; 12] =
+        ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+    let weekday = DAYS[day.weekday().num_days_from_monday() as usize];
+    format!("{weekday}, {} {} {}", day.day(), MONTHS[day.month0() as usize], day.year())
+}
+
+fn greeting_prompt(name: &str, day: chrono::NaiveDate) -> String {
+    format!(
+        "Gawéa SIJI pantun/parikan utawa guyonan receh cendhak (1-2 larik) kanggo nyemangati {name} dina iki ({}). \
+         PENTING banget soal basa: nganggo dialek AREK Jawa Timur-an (Suroboyo/Malang) sing kenthel lan cair, DUDU basa Jawa halus Solo/Jogja. \
+         Nganggoa tembung/partikel khas arek koyo: rek, cak, arek, gak/gak usah, ojok, koen/kon, ambek, lapo, ndang, kate, gari, matoh, sip, sakjane, ta, seh. \
+         AJA nganggo tembung halus/kraton koyo: ing, kang, ojo, sampun, badhe, monggo, dalem. \
+         Nada-ne srawung/akrab lan lucu, TAPI ojok kasar lan ojok ono pisuhan (gak oleh: jancok, cok, asu, lsp). \
+         Kudu original, ora garing, ora klise. \
+         Wangsulan MUNG isi pantun/guyonan-e tok — tanpa tembung pambuka, tanpa tanda petik, tanpa emoji.",
+        indonesian_long_date(day)
+    )
 }
 
 // ==========================================
 // Metrics Info
 // ==========================================
 
-pub async fn get_metrics_info() -> Response {
+pub async fn get_metrics_info(State(state): State<AppState>) -> Response {
     let base = std::env::var("METRICS_DAEMON_BASE_PUBLIC")
-        .unwrap_or_else(|_| "http://127.0.0.1:18080".to_string());
+        .unwrap_or_else(|_| format!("http://127.0.0.1:{}", state.config.ports.metrics));
     (
         StatusCode::OK,
         Json(json!({ "daemon_base": base.trim_end_matches('/') })),

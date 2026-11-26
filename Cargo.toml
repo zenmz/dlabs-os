@@ -100,6 +100,7 @@ sysinfo = "0.33"
 portable-pty = "0.9"
 tempfile = "3.17"
 libc = "0.2"
+windows-sys = "0.61"
 url = "2.5"
 regex = "1.10"
 uuid = { version = "1.10", features = ["v4"] }
@@ -120,6 +121,7 @@ aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
 hmac = "0.12"
 sha2 = "0.10"
+sha1 = "0.10"
 bcrypt = "0.17"
 subtle = "2.6"
 base64 = "0.22"
@@ -153,6 +155,10 @@ dlabs-agent = { path = "crates/dlabs-agent" }
 dlabs-plugin-host = { path = "crates/dlabs-plugin-host" }
 dlabs-plugin-sdk = { path = "crates/dlabs-plugin-sdk" }
 dlabs-p2p = { path = "crates/dlabs-p2p" }
+
+# netdev patched: SCNetworkInterfaceGetLocalizedDisplayName segfaults p2p at start after a macOS reboot.
+[patch.crates-io]
+netdev = { path = "crates/dlabs-p2p/vendor/netdev" }
 
 [profile.dev]
 debug = 0

@@ -1,7 +1,7 @@
 //! Handlers for kernel lock (PIN) API routes.
 
 use crate::message::ValidationErrorResponse;
-use crate::preferences::{get_setting_json, set_setting_json};
+use crate::preferences::get_setting_json;
 use crate::router::AppState;
 use axum::Json;
 use axum::extract::State;
@@ -131,7 +131,7 @@ pub async fn set_pin(State(state): State<AppState>, Json(payload): Json<Value>) 
         "length": pin.len(),
     });
 
-    if set_setting_json(pool, "lock_pin", &pin_val).await.is_err() {
+    if state.set_setting(pool, "lock_pin", &pin_val).await.is_err() {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
 
@@ -263,7 +263,7 @@ pub async fn update_idle(State(state): State<AppState>, Json(payload): Json<Valu
     }
 
     let clamped = minutes.max(0);
-    if set_setting_json(pool, "lock_idle_minutes", &clamped)
+    if state.set_setting(pool, "lock_idle_minutes", &clamped)
         .await
         .is_err()
     {
@@ -315,7 +315,7 @@ pub async fn update_presence(
         "at": now_ts,
     });
 
-    if set_setting_json(pool, "desktop_presence", &presence_val)
+    if state.set_setting(pool, "desktop_presence", &presence_val)
         .await
         .is_err()
     {

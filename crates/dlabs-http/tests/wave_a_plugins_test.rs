@@ -12,7 +12,6 @@ use tower::ServiceExt;
 
 const DCODESERVER_WASM: &[u8] =
     include_bytes!("../../../plugins/DCodeServer/server/backend.wasm");
-const DSYSTEM_WASM: &[u8] = include_bytes!("../../../plugins/DSystem/server/backend.wasm");
 const DCALENDAR_WASM: &[u8] =
     include_bytes!("../../../plugins/DCalendar/server/backend.wasm");
 const DCHAT_WASM: &[u8] = include_bytes!("../../../plugins/DChat/server/backend.wasm");
@@ -113,23 +112,6 @@ async fn setup_wave_a_app() -> (axum::Router, tempfile::TempDir) {
         .await
         .expect("load dcode-server package");
 
-    // 2. Load DSystem
-    let dsys_perms = PackagePermissions {
-        db: true,
-        ..Default::default()
-    };
-    manager
-        .load_package_with_options(
-            "dsystem",
-            "1.0.0",
-            DSYSTEM_WASM,
-            Some(PackageLimits::default()),
-            Some(dsys_perms),
-            None,
-        )
-        .await
-        .expect("load dsystem package");
-
     // 3. Load DCalendar & run baseline migration
     let mut dcal_perms = PackagePermissions {
         db: true,
@@ -166,6 +148,7 @@ async fn setup_wave_a_app() -> (axum::Router, tempfile::TempDir) {
     let mut dchat_perms = PackagePermissions {
         db: true,
         p2p: true,
+        manage_packages: true,
         ..Default::default()
     };
     dchat_perms.files.push(FileScopePermission {
@@ -199,6 +182,7 @@ async fn setup_wave_a_app() -> (axum::Router, tempfile::TempDir) {
         .with_workspace_root(workspace_root.clone())
         .with_plugin_manager(manager);
 
+    dlabs_http::package_admin::attach(&state).await;
     let app = dlabs_http::router::create_app(state);
     (app, temp_dir)
 }
@@ -276,17 +260,6 @@ async fn test_dsystem_inventory_and_mcp_routes() {
     assert!(val["plugins"].is_array());
     assert!(val["widgets"].is_array());
 
-    // GET /api/plugins/dsystem/rebuild/status
-    let req = test_req("GET", "/api/plugins/dsystem/rebuild/status")
-        .body(Body::empty())
-        .unwrap();
-
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = res.into_body().collect().await.unwrap().to_bytes();
-    let val: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(val["state"], "idle");
-
     // GET /api/plugins/dsystem/updates
     let req = test_req("GET", "/api/plugins/dsystem/updates")
         .body(Body::empty())
@@ -297,7 +270,7 @@ async fn test_dsystem_inventory_and_mcp_routes() {
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
     assert!(val["repos"].is_array());
-    assert_eq!(val["auto"], false);
+    assert_eq!(val["auto"], true, "auto-update is on by default");
 
     // PUT /api/plugins/dsystem/updates/settings
     let req = test_req("PUT", "/api/plugins/dsystem/updates/settings")
@@ -476,7 +449,10 @@ async fn test_dchat_self_auto_senders_groups_and_offers() {
     assert_eq!(res.status(), StatusCode::OK);
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(val["capabilities"]["kernel_version"], "1.5.0");
+    assert_eq!(val["capabilities"]["kernel_version"], dlabs_plugin_host::CURRENT_KERNEL_VERSION);
+    assert!(val["capabilities"]["frontend_build"].is_boolean());
+    assert!(val["capabilities"]["daemon_runner"].is_boolean());
+    assert!(val["endpoint_id"].is_null());
 
     // 2. Auto senders CRUD
     let test_ep = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -536,59 +512,66 @@ async fn test_dchat_self_auto_senders_groups_and_offers() {
         ))
         .unwrap();
 
+    // Groups belong to the P2P identity: without a node there is no owner (upstream 503).
     let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(val["group"]["title"], "Rust Core Devs");
+    assert_eq!(val["key"], "dchat::errors.daemon_unreachable");
 
-    // 4. Package offers and jobs
+    // 4. Package catalog comes from the installed manifests
     let req = test_req("GET", "/api/plugins/dchat/packages")
         .body(Body::empty())
         .unwrap();
 
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-
-    // Offer package
-    let req = test_req("POST", "/api/plugins/dchat/offers")
-        .header("content-type", "application/json")
-        .body(Body::from(
-            json!({
-                "endpoint_id": test_ep,
-                "type": "plugin",
-                "slug": "dnote"
-            })
-            .to_string(),
-        ))
-        .unwrap();
-
-    let res = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
-    let job_id = val["job_id"].as_str().unwrap();
+    let packages = val["packages"].as_array().unwrap();
+    let find = |slug: &str| packages.iter().find(|p| p["slug"] == slug).cloned().unwrap();
+    assert_eq!(find("dchat")["sendable"], false);
+    assert_eq!(find("dcode-server")["type"], "plugin");
+    assert!(packages.iter().any(|p| p["type"] == "widget"));
 
-    // Show job
-    let req = test_req("GET", format!("/api/plugins/dchat/jobs/{job_id}"))
+    // Offering a package that is not installed is refused
+    let offer = |slug: &str| {
+        test_req("POST", "/api/plugins/dchat/offers")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "endpoint_id": test_ep, "type": "plugin", "slug": slug }).to_string()))
+            .unwrap()
+    };
+    let res = app.clone().oneshot(offer("dnote")).await.unwrap();
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val["key"], "dchat::errors.package_not_installed");
+
+    // A real offer is packed by the core packer; with no node to carry it, the offer fails and is settled
+    let res = app.clone().oneshot(offer("dcode-server")).await.unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val["key"], "dchat::errors.push_failed");
+
+    let req = test_req("GET", "/api/plugins/dchat/jobs?direction=outbound")
         .body(Body::empty())
         .unwrap();
-
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
     let body = res.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(val["job"]["state"], "offered");
+    let job = &val["jobs"][0];
+    assert_eq!(job["slug"], "dcode-server");
+    assert_eq!(job["state"], "failed");
+    assert_eq!(job["size"].as_i64().map(|s| s > 0), Some(true));
 
-    // Accept job
+    // Only inbound offers can be decided
+    let job_id = job["job_id"].as_str().unwrap();
     let req = test_req("POST", format!("/api/plugins/dchat/jobs/{job_id}/accept"))
         .body(Body::empty())
         .unwrap();
-
     let res = app.oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::OK);
-    let body = res.into_body().collect().await.unwrap().to_bytes();
-    let val: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(val["job"]["state"], "accepted");
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 

@@ -44,7 +44,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.target }},wasm32-wasip2
 
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -55,8 +55,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --no-frozen-lockfile
 
-      - name: Build frontend
-        run: pnpm build
+      # UI, themes and built-in packages (with freshly built WASM backends) shipped as Tauri resources.
+      - name: Assemble desktop bundle
+        run: cargo xtask desktop-bundle
 
       - name: Build Tauri Desktop Application
         uses: tauri-apps/tauri-action@v0

@@ -6,10 +6,12 @@ Architecture of the personal workspace: a Svelte desktop in the browser hosting 
 |---|---|
 | [`00-desktop-kernel.md`](00-desktop-kernel.md) | window manager, theme, `ctx.window`, `ctx.ui`, card registry, boot payload, CSRF/logging |
 | [`01-dock-launchpad-icons.md`](01-dock-launchpad-icons.md) | dock, desktop icons, Launchpad |
+| [`05-sdk.md`](05-sdk.md) | package SDK: public API, `ctx`, capabilities, versioning, `/api/sdk/v1` |
 | [`10-plugins.md`](10-plugins.md) | plugin packages, mount contract, routes, pack/install |
 | [`20-widgets.md`](20-widgets.md) · [`21-package-daemons.md`](21-package-daemons.md) | widget surfaces and grid · package daemons, `daemon:sync` |
 | [`30-design-system.md`](30-design-system.md) · [`31-ui-components.md`](31-ui-components.md) · [`32-code-editor.md`](32-code-editor.md) · [`33-diagram.md`](33-diagram.md) | `@dlabsos/ui` rules, components, CodeEditor, diagrams |
 | [`40-skins.md`](40-skins.md) | runtime skins |
+| [`45-notifications.md`](45-notifications.md) | notifications: `ctx.notify`, kernel host, prefs/DND, boot hooks |
 | [`50-mcp-tools.md`](50-mcp-tools.md) | Laravel as MCP server |
 | [`60-lock-onboarding.md`](60-lock-onboarding.md) | PIN lock, Welcome Wizard |
 | [`70-p2p/`](70-p2p/README.md) | P2P layer |

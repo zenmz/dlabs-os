@@ -30,6 +30,7 @@ Widgets use the same field in `widgets/{Nama}/frontend/manifest.json`. Optional;
 
 - **Loader:** before `loadPlugin()`/`loadWidget()` imports a premium bundle, query local entitlement: active/trial mounts; otherwise mount core-owned `LicenseGate` instead of the plugin source, with a button opening DMarket at that product. Not the only gate.
 - **Backend:** premium routes/actions that mutate data or run daemons must use `RequireLicense("plugin:{slug}")`. `LicenseService` reads the local `LicenseStore` with a short cache; unknown status fails closed for premium actions while health/recovery/DMarket routes stay open. Plugin code may check entitlement for feature tiers, but the middleware is the authoritative boundary.
+- **WASM backends:** the `licensing.get-status(package-slug)` hostcall resolves the slug's manifest `license` block and returns `LicenseService::status()` for its `product_id` (`valid` = `allowed`, `tier` = decision status, `expires-at` = RFC 3339 effective expiry); it never starts a trial. No `license`/`product_id` = `valid: true, tier: "free"`; `required` without `product_id`, a missing resolver, or a store error = `valid: false, tier: "absent"`.
 
 ## Core license and restricted shell
 

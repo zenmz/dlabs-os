@@ -30,8 +30,12 @@ pub struct ReverbBootConfig {
     pub scheme: String,
 }
 
-/// Resolves boot payload from SQLite database and runtime environment.
-pub async fn resolve_boot_payload(pool: Option<&DbPool>, locale: &str) -> BootPayload {
+/// Resolves boot payload from SQLite database and the node configuration.
+pub async fn resolve_boot_payload(
+    pool: Option<&DbPool>,
+    locale: &str,
+    config: &dlabs_config::Config,
+) -> BootPayload {
     let mut onboarded = false;
     let mut lock_enabled = false;
     let mut pin_length = 6;
@@ -88,7 +92,7 @@ pub async fn resolve_boot_payload(pool: Option<&DbPool>, locale: &str) -> BootPa
         }
     }
 
-    let reverb = resolve_reverb_config();
+    let reverb = resolve_reverb_config(config);
 
     BootPayload {
         onboarded,
@@ -101,23 +105,21 @@ pub async fn resolve_boot_payload(pool: Option<&DbPool>, locale: &str) -> BootPa
     }
 }
 
-/// Resolves Reverb broadcast credentials from environment if configured.
+/// Realtime (Pusher protocol) credentials of the in-process server; `REVERB_HOST/PORT/SCHEME` override the address the browser uses.
 #[must_use]
-pub fn resolve_reverb_config() -> Option<ReverbBootConfig> {
-    let key = std::env::var("REVERB_APP_KEY").unwrap_or_default();
-    if key.trim().is_empty() {
+pub fn resolve_reverb_config(config: &dlabs_config::Config) -> Option<ReverbBootConfig> {
+    if !config.realtime.is_complete() {
         return None;
     }
-
     let host = std::env::var("REVERB_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port = std::env::var("REVERB_PORT")
         .ok()
         .and_then(|p| p.parse::<u16>().ok())
-        .unwrap_or(8081);
+        .unwrap_or(config.ports.realtime);
     let scheme = std::env::var("REVERB_SCHEME").unwrap_or_else(|_| "http".to_string());
 
     Some(ReverbBootConfig {
-        key,
+        key: config.realtime.app_key.clone(),
         host,
         port,
         scheme,
@@ -190,6 +192,10 @@ pub fn render_import_map(
             serde_json::json!(format!("{hot}/resources/js/kernel/shared/i18n.js")),
         );
         imports.insert(
+            "@dlabsos/sdk".to_string(),
+            serde_json::json!(format!("{hot}/resources/js/sdk/index.js")),
+        );
+        imports.insert(
             "@lucide/svelte".to_string(),
             serde_json::json!(format!("{hot}/resources/js/kernel/shared/lucide.js")),
         );
@@ -255,6 +261,10 @@ pub fn render_import_map(
         );
         imports.insert("@dlabsos/i18n".to_string(), serde_json::json!(i18n_file));
         imports.insert("@lucide/svelte".to_string(), serde_json::json!(lucide_file));
+        // Only a build that emitted the SDK entry can serve it; a missing mapping beats a 404 import.
+        if let Some(sdk_file) = get_file("resources/js/sdk/index.js") {
+            imports.insert("@dlabsos/sdk".to_string(), serde_json::json!(sdk_file));
+        }
     }
 
     if imports.is_empty() {

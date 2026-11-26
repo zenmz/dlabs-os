@@ -95,6 +95,13 @@ Zip is assembled from Linux (Go `GOOS=windows`, Rust `x86_64-pc-windows-gnu` via
 - **Completeness gates publishing:** if any binary (or `npm ci --os=win32 --cpu=x64`) fails, no Windows artifact is published.
 - Runtime proof is deferred to a real Windows machine; the artifact is marked NOT TESTED. Wine is not a gate.
 
+## Desktop app (Tauri) resources
+
+The installers built by `.github/workflows/release.yml` (macOS `.dmg`/`.app`, Linux `.deb`/`.AppImage`, Windows NSIS) carry no checkout. Before `tauri-action`, `cargo xtask desktop-bundle` writes `apps/desktop/resources/bundle/` (gitignored): `vite build` output as `public/build`, `public/` favicon and robots, `resources/themes`, and every `"protected": true` plugin/widget in `.dlpkg` layout with a fresh `wasm32-wasip2` backend. `tauri.conf.json` ships `resources/**/*`; the app adopts `{resource_dir}/resources/bundle` as its read-only workspace and installs packages into `{data_dir}/workspace` ([`30-runtime-paths.md`](30-runtime-paths.md#package-roots-bundle-and-installs)).
+
+- Windows replaces the Laravel `launcher/windows`: the NSIS installer (per user, no admin) adds a Start Menu shortcut and, from its finish page, a Desktop shortcut to `dlabs-os.exe`, which has its own taskbar identity; a second launch focuses the running window (single instance); closing the window hides it to the tray and **Quit** in the tray stops the embedded core.
+- `memory_max` is enforced on Windows from the process private commit charge (`GetProcessMemoryInfo`).
+
 ## Zero configuration
 
 Install asks nothing. `php artisan env:init` fills `.env` (called by both installers):

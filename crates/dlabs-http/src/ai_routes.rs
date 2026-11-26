@@ -22,8 +22,14 @@ pub async fn update_config(
     State(state): State<AppState>,
     Json(payload): Json<Value>,
 ) -> Response {
-    let ai = state.ai_config_service();
-    (StatusCode::OK, Json(ai.update(payload))).into_response()
+    let config = state.ai_config_service().update(payload);
+    if let Some(pool) = state.pool().await
+        && let Err(error) = state.set_setting(&pool, crate::router::AI_SETTING, &config).await
+    {
+        tracing::error!(%error, "Could not persist the ai setting");
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "message": "Server Error" }))).into_response();
+    }
+    (StatusCode::OK, Json(config)).into_response()
 }
 
 pub async fn get_status(State(state): State<AppState>) -> Response {

@@ -1729,14 +1729,15 @@ dependencies = [
 name = "dlabs-agent-mesh"
 version = "0.1.0"
 dependencies = [
- "axum",
+ "async-trait",
  "chrono",
- "dlabs-licensing",
+ "dlabs-db",
+ "futures-util",
  "hex",
- "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sqlx",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1766,7 +1767,10 @@ dependencies = [
 name = "dlabs-config"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "directories",
+ "hex",
+ "rand 0.9.5",
  "serde",
  "serde_json",
  "tempfile",
@@ -1809,10 +1813,13 @@ dependencies = [
  "dlabs-pty",
  "dlabs-supervisor",
  "hex",
+ "libc",
+ "rand 0.9.5",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sysinfo",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1868,8 +1875,11 @@ dependencies = [
 name = "dlabs-http"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
+ "base64 0.22.1",
  "chrono",
+ "dlabs-agent-mesh",
  "dlabs-config",
  "dlabs-core",
  "dlabs-crypt",
@@ -1877,15 +1887,21 @@ dependencies = [
  "dlabs-events",
  "dlabs-i18n",
  "dlabs-jobs",
+ "dlabs-keyvault",
  "dlabs-licensing",
+ "dlabs-mcp",
+ "dlabs-p2p",
  "dlabs-plugin-host",
  "dlabs-plugin-sdk",
+ "dlabs-realtime",
  "futures-util",
  "hex",
+ "hmac",
  "http-body-util",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "sqlx",
  "tempfile",
@@ -1948,17 +1964,20 @@ name = "dlabs-licensing"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "dlabs-crypt",
+ "dlabs-db",
  "ed25519-dalek",
  "hex",
  "hmac",
+ "rand 0.9.5",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "sqlx",
+ "subtle",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -1987,6 +2006,7 @@ dependencies = [
  "axum",
  "chrono",
  "futures-util",
+ "libc",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2005,9 +2025,14 @@ dependencies = [
 name = "dlabs-os"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "dlabs-config",
  "dlabs-core",
+ "dlabs-db",
+ "dlabs-events",
  "dlabs-http",
+ "dlabs-i18n",
+ "dlabs-p2p",
  "dlabs-supervisor",
  "reqwest 0.12.28",
  "serde",
@@ -2042,12 +2067,14 @@ dependencies = [
  "iroh-mdns-address-lookup",
  "rand_core 0.6.4",
  "reqwest 0.12.28",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "terowongan",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tower-http 0.7.1",
  "tracing",
@@ -2070,6 +2097,7 @@ dependencies = [
  "dlabs-i18n",
  "dlabs-jobs",
  "dlabs-keyvault",
+ "dlabs-licensing",
  "dlabs-p2p",
  "dlabs-realtime",
  "ed25519-dalek",
@@ -2214,6 +2242,7 @@ dependencies = [
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4704,8 +4733,6 @@ dependencies = [
 [[package]]
 name = "netdev"
 version = "0.47.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98a4d13f8061600697d721c5fd45262aba533a7d4a7670e7c64fd02d68e4a9fb"
 dependencies = [
  "block2",
  "dispatch2",

@@ -26,17 +26,23 @@ use tokio::sync::RwLock;
 /// Shared application state for DLabsOS HTTP server.
 #[derive(Clone)]
 pub struct AppState {
+    pub config: Arc<dlabs_config::Config>,
     pub db_holder: Arc<RwLock<Option<DbPool>>>,
     pub i18n: Arc<I18n>,
     pub workspace_root: PathBuf,
     pub event_bus: Option<Arc<dlabs_events::EventBus>>,
     pub plugin_manager: Option<Arc<dlabs_plugin_host::PluginHostManager>>,
+    pub p2p_node: Option<Arc<dlabs_p2p::P2pHandle>>,
     pub p2p: Arc<dlabs_core::P2pService>,
     pub pairing: Arc<dlabs_core::P2pPairingService>,
-    pub handover: Arc<dlabs_core::P2pTaskHandoverService>,
+    pub daemon_health: Arc<dlabs_core::DaemonHealthService>,
     pub ai_config: Arc<dlabs_core::AiConfigService>,
     pub ai_one_shot: Arc<dlabs_core::AiOneShotService>,
     pub license_service: Arc<dlabs_licensing::LicenseService>,
+    pub handover_mailbox: Option<Arc<dyn crate::workspace::workflow_relay::HandoverMailbox>>,
+    pub handover_gate: Option<crate::workspace::workflow_relay::HandoverGate>,
+    pub broadcaster: Option<Arc<dlabs_realtime::Broadcaster>>,
+    pub agent_mesh: Option<Arc<dlabs_agent_mesh::AgentMesh>>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -53,26 +59,67 @@ impl Default for AppState {
     }
 }
 
+/// The persisted AI provider configuration (upstream `Setting 'ai'`), shared with AiChat.
+pub const AI_SETTING: &str = "ai";
+
 impl AppState {
     /// Constructs a new `AppState` with standard defaults.
     pub fn new() -> Self {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let p2p = Arc::new(dlabs_core::P2pService::default());
+        let config = Arc::new(dlabs_config::Config::for_data_dir(cwd.clone()));
+        let ai_config = Arc::new(dlabs_core::AiConfigService::default());
+        let aichatd = format!("http://127.0.0.1:{}", config.ports.ai_chat);
         Self {
+            config,
             db_holder: Arc::new(RwLock::new(None)),
             i18n: Arc::new(I18n::default()),
-            workspace_root: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            workspace_root: cwd.clone(),
             event_bus: None,
             plugin_manager: None,
-            p2p: Arc::new(dlabs_core::P2pService::default()),
-            pairing: Arc::new(dlabs_core::P2pPairingService::new(Arc::new(dlabs_core::P2pService::default()))),
-            handover: Arc::new(dlabs_core::P2pTaskHandoverService::new(
-                Arc::new(dlabs_core::P2pService::default()),
-                Arc::new(dlabs_core::P2pAgentService::new(Arc::new(dlabs_core::P2pService::default()))),
-            )),
-            ai_config: Arc::new(dlabs_core::AiConfigService::default()),
-            ai_one_shot: Arc::new(dlabs_core::AiOneShotService::new(Arc::new(dlabs_core::AiConfigService::default()))),
+            p2p_node: None,
+            pairing: Arc::new(dlabs_core::P2pPairingService::new(p2p.clone())),
+            daemon_health: Arc::new(dlabs_core::DaemonHealthService::new(None, cwd)),
+            p2p,
+            ai_one_shot: Arc::new(dlabs_core::AiOneShotService::new(ai_config.clone()).with_aichatd(aichatd)),
+            ai_config,
             license_service: Arc::new(dlabs_licensing::LicenseService::new(
-                dlabs_licensing::TrialService::new("default_machine_id".to_string()),
+                crate::licensing_routes::machine_trial_service(),
             )),
+            handover_mailbox: None,
+            handover_gate: None,
+            broadcaster: None,
+            agent_mesh: None,
+        }
+    }
+    pub fn with_p2p_node(mut self, node: Arc<dlabs_p2p::P2pHandle>) -> Self {
+        self.p2p = Arc::new((*self.p2p).clone().with_endpoint_id(node.endpoint_id().to_string()));
+        self.pairing = Arc::new(dlabs_core::P2pPairingService::new(self.p2p.clone()));
+        self.p2p_node = Some(node);
+        self
+    }
+
+    /// Sets the optional plugin host manager for WebAssembly package execution.
+    #[must_use]
+    pub fn with_plugin_manager(
+        mut self,
+        manager: Arc<dlabs_plugin_host::PluginHostManager>,
+    ) -> Self {
+        self.plugin_manager = Some(manager);
+        self
+    }
+
+    /// Sets the in-process realtime broadcaster shared with the WebSocket server.
+    #[must_use]
+    pub fn with_broadcaster(mut self, broadcaster: Arc<dlabs_realtime::Broadcaster>) -> Self {
+        self.broadcaster = Some(broadcaster);
+        self
+    }
+
+    /// Pushes an event to browser subscribers of `channel`; a no-op when realtime is not running.
+    pub async fn broadcast(&self, channel: &str, event: &str, data: &serde_json::Value) {
+        if let Some(broadcaster) = &self.broadcaster {
+            broadcaster.broadcast(channel, event, data, None).await;
         }
     }
 
@@ -84,8 +131,23 @@ impl AppState {
         self.pairing.clone()
     }
 
-    pub fn handover_service(&self) -> Arc<dlabs_core::P2pTaskHandoverService> {
-        self.handover.clone()
+    pub fn daemon_health(&self) -> Arc<dlabs_core::DaemonHealthService> {
+        self.daemon_health.clone()
+    }
+
+    /// Points daemon health at the supervisor this process runs; without it the node reports no supervisor.
+    #[must_use]
+    pub fn with_runner(mut self, runner: dlabs_core::RunnerClient) -> Self {
+        self.daemon_health = Arc::new(dlabs_core::DaemonHealthService::new(Some(runner), self.workspace_root.clone()));
+        self
+    }
+
+    /// Adopts the persisted `ai` setting; call once the database is attached.
+    pub async fn load_ai_config(&self) {
+        if let Some(pool) = self.pool().await {
+            let stored = crate::preferences::get_setting_json::<serde_json::Value>(&pool, AI_SETTING).await;
+            self.ai_config.load(&stored.unwrap_or(serde_json::Value::Null));
+        }
     }
 
     pub fn ai_config_service(&self) -> Arc<dlabs_core::AiConfigService> {
@@ -100,13 +162,34 @@ impl AppState {
         self.license_service.clone()
     }
 
-    /// Sets the optional plugin host manager for WebAssembly package execution.
+    /// Persists a JSON setting and mirrors it into the plugin host so packages read the new value.
+    pub async fn set_setting<T: serde::Serialize + ?Sized>(
+        &self,
+        pool: &DbPool,
+        key: &str,
+        value: &T,
+    ) -> Result<(), sqlx::Error> {
+        let raw = crate::preferences::set_setting_json(pool, key, value).await?;
+        if key == AI_SETTING {
+            self.ai_config.load(&serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null));
+        }
+        if let Some(manager) = &self.plugin_manager {
+            manager.services().settings.write().await.insert(key.to_string(), raw);
+        }
+        Ok(())
+    }
+
+    /// Sets the resolved runtime configuration; also adopts its workspace root and agent runtime port.
     #[must_use]
-    pub fn with_plugin_manager(
-        mut self,
-        manager: Arc<dlabs_plugin_host::PluginHostManager>,
-    ) -> Self {
-        self.plugin_manager = Some(manager);
+    pub fn with_config(mut self, config: Arc<dlabs_config::Config>) -> Self {
+        self.workspace_root = config.workspace_root.clone();
+        let aichatd = format!("http://127.0.0.1:{}", config.ports.ai_chat);
+        self.ai_one_shot = Arc::new(dlabs_core::AiOneShotService::new(self.ai_config.clone()).with_aichatd(aichatd));
+        self.daemon_health = Arc::new(dlabs_core::DaemonHealthService::new(
+            self.daemon_health.runner().cloned(),
+            self.workspace_root.clone(),
+        ));
+        self.config = config;
         self
     }
 
@@ -114,6 +197,30 @@ impl AppState {
     #[must_use]
     pub fn with_event_bus(mut self, bus: Arc<dlabs_events::EventBus>) -> Self {
         self.event_bus = Some(bus);
+        self
+    }
+
+    /// Overrides the outgoing `dagent` mailbox transport (defaults to the embedded P2P node).
+    #[must_use]
+    pub fn with_handover_mailbox(
+        mut self,
+        mailbox: Arc<dyn crate::workspace::workflow_relay::HandoverMailbox>,
+    ) -> Self {
+        self.handover_mailbox = Some(mailbox);
+        self
+    }
+
+    /// Sets the agent-mesh refusal check for inbound legacy handovers; without one every known contact is accepted.
+    #[must_use]
+    pub fn with_handover_gate(mut self, gate: crate::workspace::workflow_relay::HandoverGate) -> Self {
+        self.handover_gate = Some(gate);
+        self
+    }
+
+    /// Installs the agent mesh served under `/api/agent-mesh` and fed with inbound mesh frames.
+    #[must_use]
+    pub fn with_agent_mesh(mut self, mesh: Arc<dlabs_agent_mesh::AgentMesh>) -> Self {
+        self.agent_mesh = Some(mesh);
         self
     }
 
@@ -147,6 +254,14 @@ impl AppState {
 
     pub fn workspace_root(&self) -> &std::path::Path {
         &self.workspace_root
+    }
+
+    /// Shipped bundle root plus the configured writable install root.
+    pub fn package_roots(&self) -> dlabs_config::PackageRoots<'_> {
+        dlabs_config::PackageRoots::new(
+            &self.workspace_root,
+            self.config.install_root.as_deref().unwrap_or(&self.workspace_root),
+        )
     }
 }
 
@@ -364,10 +479,6 @@ pub fn create_app(state: AppState) -> Router {
             get(crate::packages::dsystem_items),
         )
         .route(
-            "/api/plugins/dsystem/rebuild/status",
-            get(crate::packages::dsystem_rebuild_status),
-        )
-        .route(
             "/api/plugins/dsystem/updates",
             get(crate::packages::dsystem_updates),
         )
@@ -386,10 +497,6 @@ pub fn create_app(state: AppState) -> Router {
         .route(
             "/api/plugins/dsystem/updates/{name}/check",
             post(crate::packages::dsystem_updates_repo),
-        )
-        .route(
-            "/api/plugins/dsystem/mcp",
-            get(crate::packages::dsystem_mcp_show).put(crate::packages::dsystem_mcp_update),
         )
         // Dynamic plugin package dispatch
         .route(
@@ -415,6 +522,7 @@ pub fn create_app(state: AppState) -> Router {
             "/api/p2p/contacts",
             get(p2p_routes::list_contacts).post(p2p_routes::add_contact),
         )
+        .route("/api/p2p/contacts/search", get(p2p_routes::search_contacts))
         .route(
             "/api/p2p/contacts/{endpoint_id}",
             axum::routing::delete(p2p_routes::remove_contact),
@@ -482,6 +590,11 @@ pub fn create_app(state: AppState) -> Router {
         )
         .route("/api/ai/status", get(ai_routes::get_status))
         .route("/api/ai/one-shot", post(ai_routes::prompt_one_shot))
+        // Agent mesh
+        .merge(crate::agent_mesh::routes())
+        // Public package SDK v1
+        .nest("/api/sdk/v1", crate::sdk::router(state.clone()))
+        .merge(crate::mcp::routes(&state))
         .fallback(fallback_handler)
         .layer(axum::middleware::from_fn(verify_browser_origin))
         .layer(axum::middleware::from_fn(locale_negotiation_middleware))
@@ -502,7 +615,7 @@ async fn shell_handler(State(state): State<AppState>, req: Request) -> Response 
         .unwrap_or("en");
 
     let pool = state.pool().await;
-    let boot = resolve_boot_payload(pool.as_ref(), locale).await;
+    let boot = resolve_boot_payload(pool.as_ref(), locale, &state.config).await;
 
     let host = req
         .headers()

@@ -49,8 +49,8 @@ cargo run -p dlabs-contract -- --target rust tests/contract/kernel/ # run contra
 cargo run -p dlabs-server -- package {pack|install|inspect} <path>
 cargo run -p dlabs-server -- env init [--app-key <key>]
 cargo run -p dlabs-server -- daemon {sync|build}
-cargo run -p dlabs-server -- runner {install|status|start|stop}
-cargo run -p dlabs-server -- license {check|seed-root-policy}
+cargo run -p dlabs-server -- runner status
+cargo run -p dlabs-server -- license {gate-check|seed-root-policy}
 cargo run -p dlabs-server -- p2p {reload|compact-mailbox}
 cargo run -p dlabs-server -- update {check|apply|rebuild}
 cargo run -p dlabs-server -- provision <package-name>
