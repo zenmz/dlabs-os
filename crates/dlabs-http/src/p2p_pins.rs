@@ -76,10 +76,14 @@ impl PinnedBlobRegistry {
         }
         let mut pruned = 0;
         if prune {
-            for id in &extra {
-                if p2p.blob_pin(id, false).unwrap_or(false) {
-                    pruned += 1;
+            if warnings.is_empty() {
+                for id in &extra {
+                    if p2p.blob_pin(id, false).unwrap_or(false) {
+                        pruned += 1;
+                    }
                 }
+            } else {
+                warnings.push("Refused to prune pins because one or more pin sources reported errors.".to_string());
             }
         }
         PinSyncReport { required: wanted.len(), newly_pinned, extra: extra.len(), pruned, warnings }
@@ -88,16 +92,59 @@ impl PinnedBlobRegistry {
 
 /// Queries every loaded package's `"pinned-blobs"` (`list`) extension plus any custom registered sources.
 pub async fn collect_package_pins(manager: &PluginHostManager) -> Result<Vec<String>, String> {
+    collect_package_pins_for_declared(manager, &BTreeSet::new()).await
+}
+
+async fn collect_package_pins_for_declared(
+    manager: &PluginHostManager,
+    declared_providers: &BTreeSet<String>,
+) -> Result<Vec<String>, String> {
+    let loaded = manager.loaded_packages().await;
+    let mut loaded_slugs = BTreeSet::new();
     let mut ids = Vec::new();
-    for pkg in manager.loaded_packages().await {
-        if let Ok(raw) = manager.dispatch_extension(&pkg.slug, "pinned-blobs", "list", "{}").await
-            && let Ok(val) = serde_json::from_str::<Value>(&raw)
-            && let Some(arr) = val.get("blobs").and_then(Value::as_array)
-        {
-            ids.extend(arr.iter().filter_map(Value::as_str).map(str::to_string));
+
+    for pkg in loaded {
+        loaded_slugs.insert(pkg.slug.clone());
+        match manager.dispatch_extension(&pkg.slug, "pinned-blobs", "list", "{}").await {
+            Ok(raw) => {
+                let val: Value = serde_json::from_str(&raw)
+                    .map_err(|err| format!("package '{}' returned invalid pinned-blobs JSON: {err}", pkg.slug))?;
+                let arr = val
+                    .get("blobs")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| format!("package '{}' pinned-blobs response missing 'blobs' array", pkg.slug))?;
+                ids.extend(arr.iter().filter_map(Value::as_str).map(str::to_string));
+            }
+            Err(err) => {
+                if declared_providers.contains(&pkg.slug) {
+                    return Err(format!("package '{}' pinned-blobs extension failed: {err}", pkg.slug));
+                }
+            }
         }
     }
+
+    for missing in declared_providers.difference(&loaded_slugs) {
+        return Err(format!("package '{missing}' declares pinned-blobs but is not loaded"));
+    }
+
     Ok(ids)
+}
+
+fn declared_pin_providers(state: &AppState) -> BTreeSet<String> {
+    let mut providers = BTreeSet::new();
+    for kind in dlabs_config::PACKAGE_KINDS {
+        for (_, manifest) in crate::packages::manifest::scan_raw_packages(state.package_roots(), kind) {
+            let provides = manifest
+                .get("extensions")
+                .and_then(|ext| ext.get("provides"))
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(|v| v.as_str() == Some("pinned-blobs")));
+            if provides && let Some(slug) = manifest.get("slug").and_then(Value::as_str) {
+                providers.insert(slug.to_string());
+            }
+        }
+    }
+    providers
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -113,11 +160,13 @@ pub async fn sync_blob_pins(State(state): State<AppState>, body: Option<Json<Syn
     };
     let registry = PinnedBlobRegistry::default();
     if let Some(manager) = state.plugin_manager.clone() {
+        let declared = declared_pin_providers(&state);
         registry.register(
             "package pinned-blobs",
             Arc::new(move || {
                 let manager = Arc::clone(&manager);
-                Box::pin(async move { collect_package_pins(&manager).await })
+                let declared = declared.clone();
+                Box::pin(async move { collect_package_pins_for_declared(&manager, &declared).await })
             }),
         );
     }

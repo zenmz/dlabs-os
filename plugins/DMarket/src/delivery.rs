@@ -313,3 +313,40 @@ impl<'a> PackageDeliveryService<'a> {
         Ok(delivery)
     }
 }
+
+/// Lists all locally retained artifact hashes and payment-proof blob IDs for `PinnedBlobRegistry` (`pinned-blobs.list`).
+pub fn pinned_blobs_json() -> Result<String, String> {
+    use dlabs_plugin_sdk::capabilities::db;
+    use std::collections::BTreeSet;
+
+    let mut blobs: BTreeSet<String> = BTreeSet::new();
+    let release_rows = db::query(
+        "SELECT DISTINCT artifact_hash FROM dmarket_package_releases r \
+         WHERE r.verify_status = ? \
+           AND NOT EXISTS (SELECT 1 FROM dmarket_package_withdrawals w WHERE w.release_id = r.release_id AND w.verify_status = ?)",
+        &[crate::db::VERIFY_VALID, crate::db::VERIFY_VALID],
+    )?;
+    for row in release_rows {
+        if let Some(hash) = row.get("artifact_hash")
+            && !hash.is_empty()
+        {
+            blobs.insert(hash.to_string());
+        }
+    }
+
+    let order_rows = db::query(
+        "SELECT payment_reported_json FROM dmarket_orders WHERE payment_reported_json IS NOT NULL",
+        &[],
+    )?;
+    for row in order_rows {
+        if let Some(raw) = row.get("payment_reported_json")
+            && let Ok(parsed) = serde_json::from_str::<Value>(raw)
+            && let Some(proof_id) = parsed.get("proof_blob_id").and_then(Value::as_str)
+            && !proof_id.is_empty()
+        {
+            blobs.insert(proof_id.to_string());
+        }
+    }
+
+    Ok(json!({ "blobs": blobs.into_iter().collect::<Vec<_>>() }).to_string())
+}

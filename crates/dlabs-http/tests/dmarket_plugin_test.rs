@@ -623,3 +623,101 @@ async fn test_licenses_and_packages_routes() {
     let val: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(val["state"], "idle");
 }
+
+#[tokio::test]
+async fn test_blob_pin_sync_preserves_dmarket_artifacts_and_refuses_prune_on_source_error() {
+    let f = setup_dmarket_fixture(true).await;
+    let p2p = f._p2p_node.as_ref().unwrap();
+    let incoming_dir = f._temp.path().join("p2p/incoming");
+    std::fs::create_dir_all(&incoming_dir).unwrap();
+
+    let rel_hash = "11".repeat(32);
+    let withdrawn_hash = "22".repeat(32);
+    let proof_hash = "33".repeat(32);
+    let orphan_hash = "44".repeat(32);
+
+    for hash in [&rel_hash, &withdrawn_hash, &proof_hash, &orphan_hash] {
+        std::fs::write(incoming_dir.join(hash), b"blob-bytes").unwrap();
+        assert!(p2p.blob_pin(hash, true).unwrap());
+    }
+
+    // Valid release, withdrawn release, and an order carrying a payment-proof blob id.
+    sqlx::query(
+        "INSERT INTO dmarket_package_releases (
+            content_hash, schema_version, network_id, release_id, product_id, version,
+            artifact_hash, artifact_size, artifact_format, platform, min_kernel, max_kernel,
+            manifest_hash, source_protection, release_signer_cert_id, issued_at, signature,
+            verify_status, missing_refs, created_at, updated_at
+        ) VALUES
+        ('ch-rel-valid', 1, 'dlabsos-production-v1', 'rel-valid', 'dlabsos-core', '1.0.0', ?, 10, 'dlabsos-package-v2', 'any', '1.0.0', NULL, 'mh-1', 'none', 'cert-1', 1000, 'sig-1', 'valid', NULL, '2026-01-01', '2026-01-01'),
+        ('ch-rel-withdrawn', 1, 'dlabsos-production-v1', 'rel-withdrawn', 'dlabsos-core', '0.9.0', ?, 10, 'dlabsos-package-v2', 'any', '1.0.0', NULL, 'mh-2', 'none', 'cert-1', 900, 'sig-2', 'valid', NULL, '2026-01-01', '2026-01-01')",
+    )
+    .bind(&rel_hash)
+    .bind(&withdrawn_hash)
+    .execute(&f.dmarket_pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO dmarket_package_withdrawals (
+            content_hash, schema_version, network_id, withdrawal_id, release_id,
+            reason_code, issued_at, release_signer_cert_id, signature, verify_status,
+            missing_refs, created_at, updated_at
+        ) VALUES ('ch-wd-1', 1, 'dlabsos-production-v1', 'wd-1', 'rel-withdrawn', 'recalled', 1100, 'cert-1', 'sig-wd', 'valid', NULL, '2026-01-01', '2026-01-01')",
+    )
+    .execute(&f.dmarket_pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO dmarket_orders (
+            order_id, role, vertical, status, request_json, payment_reported_json, created_at, updated_at
+        ) VALUES ('ord-proof-1', 'buyer', 'license', 'payment_reported', '{}', ?, '2026-01-01', '2026-01-01')",
+    )
+    .bind(json!({ "proof_blob_id": proof_hash }).to_string())
+    .execute(&f.dmarket_pool)
+    .await
+    .unwrap();
+
+    // Register DMarket manifest on disk as declared pinned-blobs provider.
+    let dmarket_dir = f._temp.path().join("plugins/DMarket");
+    std::fs::create_dir_all(&dmarket_dir).unwrap();
+    std::fs::write(dmarket_dir.join("manifest.json"), include_str!("../../../plugins/DMarket/manifest.json")).unwrap();
+
+    // 1. Sync with prune=true keeps active release + payment proof pinned, and prunes withdrawn + orphan.
+    let sync_req = |prune: bool| {
+        Request::builder()
+            .uri("/api/p2p/blobs/pins/sync")
+            .method("POST")
+            .header("host", "localhost")
+            .header("sec-fetch-site", "same-origin")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "prune": prune }).to_string()))
+            .unwrap()
+    };
+
+    let resp = f.app.clone().oneshot(sync_req(true)).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let report: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(report["required"], 2);
+    assert_eq!(report["pruned"], 2);
+    assert_eq!(report["warnings"], json!([]));
+    let pins = p2p.blob_pins();
+    assert!(pins.contains(&rel_hash));
+    assert!(pins.contains(&proof_hash));
+    assert!(!pins.contains(&withdrawn_hash));
+    assert!(!pins.contains(&orphan_hash));
+
+    // 2. Declare another pinned-blobs provider on disk that is not loaded (erroring source): prune must refuse.
+    assert!(p2p.blob_pin(&orphan_hash, true).unwrap());
+    let dchat_dir = f._temp.path().join("plugins/DChat");
+    std::fs::create_dir_all(&dchat_dir).unwrap();
+    std::fs::write(dchat_dir.join("manifest.json"), include_str!("../../../plugins/DChat/manifest.json")).unwrap();
+
+    let resp2 = f.app.clone().oneshot(sync_req(true)).await.unwrap();
+    assert_eq!(resp2.status(), StatusCode::OK);
+    let report2: Value = serde_json::from_slice(&resp2.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(report2["pruned"], 0, "prune must be refused when a pin source fails");
+    assert!(!report2["warnings"].as_array().unwrap().is_empty());
+    assert!(p2p.blob_pins().contains(&orphan_hash), "existing pins stay intact on source failure");
+}

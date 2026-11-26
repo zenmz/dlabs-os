@@ -22,6 +22,7 @@ pub fn package() -> Package {
         .router(router)
         .event("p2p.inbound", inbound::on_p2p_inbound)
         .job(inbound::FETCH_ARTIFACT_JOB, inbound::run_fetch_artifact_job)
+        .extension("pinned-blobs", "list", |_params| delivery::pinned_blobs_json())
 }
 
 export_package!(package);

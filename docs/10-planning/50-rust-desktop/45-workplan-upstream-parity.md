@@ -222,8 +222,8 @@ Defects found while checking U0-U9. Fix each with a regression test.
 - **Done:** removed premature `remove_file`, validated passphrase and sealed new envelope before atomic temporary-file write + rename in `HotKeyVault::generate_or_replace`, and reset `FailedAttemptTracker` only after replacement succeeds (`core_commands_test`, `hot_vault_test`).
 
 ### U10.4 Pin prune unpins DMarket artifacts
-- **Status:** todo
-- **Do:** `prune: true` in `crates/dlabs-http/src/p2p_pins.rs:114-122` unpins everything not reported by a package `pinned-blobs` source, and only DChat registers one. DMarket pins release artifacts and payment proofs itself (`plugins/DMarket/src/delivery.rs:133`, `:218`), so they get unpinned and can be garbage-collected. Add a DMarket source, or refuse prune until every pin writer has a source; never prune when a source errors.
+- **Status:** done
+- **Done:** added `pinned-blobs` (`list`) extension to `plugins/DMarket` (`manifest.json`, `lib.rs`, `delivery::pinned_blobs_json`, rebuilt `backend.wasm`) reporting verified non-withdrawn release `artifact_hash` and order `proof_blob_id`, and updated `dlabs-http::p2p_pins` to check declared `pinned-blobs` providers and refuse pruning whenever any pin source fails (`dmarket_plugin_test`).
 
 ### U10.5 Interrupted DChat install is stuck
 - **Status:** todo

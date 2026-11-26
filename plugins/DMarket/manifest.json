@@ -12,6 +12,9 @@
     "width": 1040,
     "height": 680,
     "protected": true,
+    "extensions": {
+        "provides": ["pinned-blobs"]
+    },
     "server": {
         "entry": "server/backend.wasm",
         "permissions": {
