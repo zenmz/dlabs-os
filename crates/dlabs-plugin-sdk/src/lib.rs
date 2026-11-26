@@ -17,7 +17,7 @@ pub use http::{
     FromRequest, Handler, Headers, IntoResponse, Json, Locale, Method, Path, Query, RawBody,
     Request, Response, Router,
 };
-pub use mcp::{ToolDef, ToolResult};
+pub use mcp::{McpAnnotations, ToolDef, ToolResult};
 pub use package::Package;
 
 #[cfg(feature = "macros")]

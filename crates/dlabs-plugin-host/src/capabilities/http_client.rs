@@ -6,7 +6,7 @@ use crate::capabilities::bindings::dlabsos::plugin::http_client::HttpResponse;
 
 /// Dispatches an outbound HTTP request using reqwest.
 pub async fn http_send(
-    client: &reqwest::Client,
+    _client: &reqwest::Client,
     method: &str,
     url_str: &str,
     headers: &[(String, String)],
@@ -18,6 +18,10 @@ pub async fn http_send(
 
     let url = Url::parse(url_str).map_err(|e| format!("Invalid URL '{url_str}': {e}"))?;
 
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
     let mut req = client.request(method, url).timeout(timeout);
 
     for (k, v) in headers {

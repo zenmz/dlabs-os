@@ -10,4 +10,28 @@ interface p2p {
 
     /// Retrieves this node's public P2P endpoint ID.
     identity: func() -> string;
+
+    /// Writes one key of a topic doc (value is encrypted with the topic key when one is registered).
+    doc-put: func(topic: string, key: string, value: string) -> result<_, string>;
+
+    /// Registers a topic encryption key: the 1:1 ECDH key with `peer`, or a group `key-hex`.
+    doc-set-key: func(topic: string, peer: option<string>, key-hex: option<string>) -> result<_, string>;
+
+    /// Whether the blob is already stored locally.
+    blob-has: func(hash: string) -> bool;
+
+    /// Pulls a blob from `peer` into the local store.
+    blob-pull: func(peer: string, hash: string) -> result<_, string>;
+
+    /// This node's contact directory as a JSON array (same shape as `/api/p2p/contacts`, stale contacts excluded).
+    contacts: func() -> string;
+
+    /// Sends a mailbox frame with an explicit `app` and message `id` (the receiver drops `(app, id)` duplicates); `app` must be the package slug or a granted mailbox.
+    mailbox-send-frame: func(recipient: string, app: string, msg-type: string, id: string, payload-json: string) -> result<_, string>;
+
+    /// Stores `bytes` locally and streams them to `peer`; returns the blob id (sha256 hex).
+    blob-send: func(peer: string, bytes: list<u8>, mime: string) -> result<string, string>;
+
+    /// Pins a stored blob against sweeping, or releases it; unpinning never deletes bytes.
+    blob-pin: func(hash: string, pinned: bool) -> result<_, string>;
 }

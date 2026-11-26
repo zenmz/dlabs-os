@@ -75,7 +75,17 @@ async fn test_guest_capabilities_batch2_all_granted() {
         .unwrap();
     assert!(git_init.status.success());
 
-    // Create a tracked and untracked file to verify `git status --porcelain` output
+    tokio::fs::write(projects_dir.join("workspace_item.txt"), b"initial content")
+        .await
+        .unwrap();
+
+    let git_add = tokio::process::Command::new("git")
+        .args(["add", "workspace_item.txt"])
+        .current_dir(&projects_dir)
+        .output()
+        .await
+        .unwrap();
+    assert!(git_add.status.success());
     tokio::fs::write(projects_dir.join("workspace_item.txt"), b"test content")
         .await
         .unwrap();

@@ -76,6 +76,18 @@ pub struct PackagePermissions {
     pub core: bool,
     #[serde(default)]
     pub packages: HashSet<String>,
+    /// Extra P2P mailbox apps (beyond the package slug) whose inbound frames this package receives.
+    #[serde(default)]
+    pub mailboxes: HashSet<String>,
+    /// Core/package bus events delivered to the guest `on-event`; `prefix.*` matches a namespace.
+    #[serde(default)]
+    pub events: HashSet<String>,
+    /// Read the package inventory, pack installed packages and install archives (`packages.*` admin hostcalls).
+    #[serde(default)]
+    pub manage_packages: bool,
+    /// KeyVault roles whose envelope the package may unlock with a user-supplied passphrase (`keyvault.unlock`).
+    #[serde(default)]
+    pub keyvault: HashSet<String>,
 }
 
 fn default_true() -> bool {
@@ -100,6 +112,10 @@ impl Default for PackagePermissions {
             licensing: true,
             core: false,
             packages: HashSet::new(),
+            mailboxes: HashSet::new(),
+            events: HashSet::new(),
+            manage_packages: false,
+            keyvault: HashSet::new(),
         }
     }
 }
@@ -151,6 +167,10 @@ impl PackagePermissions {
             licensing: true,
             core: true,
             packages,
+            mailboxes: HashSet::new(),
+            events: HashSet::new(),
+            manage_packages: true,
+            keyvault: HashSet::from(["*".to_string()]),
         }
     }
 
@@ -160,6 +180,42 @@ impl PackagePermissions {
             Ok(())
         } else {
             Err("permission-denied: db".to_string())
+        }
+    }
+
+    /// Check if the package inventory/installer hostcalls are permitted.
+    pub fn check_manage_packages(&self) -> Result<(), String> {
+        if self.manage_packages {
+            Ok(())
+        } else {
+            Err("permission-denied: manage_packages".to_string())
+        }
+    }
+
+    /// Check if unlocking the KeyVault `role` is permitted.
+    pub fn check_keyvault(&self, role: &str) -> Result<(), String> {
+        if self.keyvault.contains("*") || self.keyvault.contains(role) {
+            Ok(())
+        } else {
+            Err(format!("permission-denied: keyvault:{role}"))
+        }
+    }
+
+    /// Check if the core license store hostcalls (certs, root policy, overview, bundle import) are permitted.
+    pub fn check_license_store(&self) -> Result<(), String> {
+        if self.licensing {
+            Ok(())
+        } else {
+            Err("permission-denied: licensing".to_string())
+        }
+    }
+
+    /// Check if sending a mailbox frame under `app` is permitted: own slug or a granted mailbox.
+    pub fn check_mailbox_app(&self, package_slug: &str, app: &str) -> Result<(), String> {
+        if self.receives_mailbox(package_slug, app) {
+            Ok(())
+        } else {
+            Err(format!("permission-denied: p2p:mailbox:{app}"))
         }
     }
 
@@ -327,5 +383,18 @@ impl PackagePermissions {
         } else {
             Err(format!("permission-denied: packages:{target_package}"))
         }
+    }
+
+    /// Whether inbound P2P mailbox frames for `app` belong to the package `package_slug`.
+    pub fn receives_mailbox(&self, package_slug: &str, app: &str) -> bool {
+        self.p2p && !app.is_empty() && (app == package_slug || self.mailboxes.contains(app))
+    }
+
+    /// Whether the package subscribed to the bus event `name`.
+    pub fn subscribes_event(&self, name: &str) -> bool {
+        self.events.iter().any(|pattern| match pattern.strip_suffix('*') {
+            Some(prefix) => !prefix.is_empty() && name.starts_with(prefix),
+            None => pattern == name,
+        })
     }
 }

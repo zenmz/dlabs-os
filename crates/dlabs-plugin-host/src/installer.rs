@@ -1,6 +1,7 @@
 //! Package archive (.dlpkg) reader, verifier, atomic installer, and packager.
 
 use crate::permissions::{FileAccess, PackagePermissions, ProcessArgs};
+use dlabs_config::{PACKAGE_KINDS, PackageRoots};
 use dlabs_events::{EventBus, PluginChanged};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use hex;
@@ -20,8 +21,8 @@ use zip::{ZipArchive, ZipWriter};
 /// Protected package slugs that cannot be uninstalled.
 pub const PROTECTED_SLUGS: &[&str] = &["dsystem", "core", "dlabs-core"];
 
-/// Current default kernel version string for compatibility checks.
-pub const CURRENT_KERNEL_VERSION: &str = "1.3.0";
+/// Kernel contract version this host implements; 1.8.0 added the SDK (`sdk_version`), 1.9.0 notifications, boot hooks and `ctx.windows`.
+pub const CURRENT_KERNEL_VERSION: &str = "1.9.0";
 
 /// Error during package inspection, packing, or installation.
 #[derive(Debug, Error)]
@@ -53,6 +54,9 @@ pub enum PackageError {
     #[error("Kernel compatibility failure: {0}")]
     KernelIncompatible(String),
 
+    #[error("SDK compatibility failure: {0}")]
+    SdkIncompatible(String),
+
     #[error("WIT compatibility failure: {0}")]
     WitIncompatible(String),
 
@@ -64,6 +68,9 @@ pub enum PackageError {
 
     #[error("Package '{0}' is protected and cannot be uninstalled")]
     ProtectedPackage(String),
+
+    #[error("Package '{0}' is built in and cannot be replaced by an installed package")]
+    BuiltinPackage(String),
 
     #[error("Package '{0}' not found")]
     NotFound(String),
@@ -251,11 +258,45 @@ impl PermissionDiff {
             }
         }
 
+        // 8. Package management
+        if requested.manage_packages {
+            let item = PermissionItem {
+                category: "packages".to_string(),
+                title: "Manage packages".to_string(),
+                detail: "List, pack and install plugins and widgets on this machine".to_string(),
+                danger: "high".to_string(),
+            };
+            all_permissions.push(item.clone());
+            if installed.map(|i| !i.manage_packages).unwrap_or(true) {
+                new_permissions.push(item);
+            }
+        }
+
         PermissionDiff {
             has_new_permissions: !new_permissions.is_empty(),
             new_permissions,
             all_permissions,
         }
+    }
+
+    /// Adds the SDK capabilities a manifest lists; an installed legacy package already had full access, so none are new.
+    #[must_use]
+    pub fn with_capabilities(mut self, installed: Option<&crate::sdk::Grants>, requested: &[String]) -> Self {
+        let i18n = embedded_i18n();
+        for capability in requested {
+            let item = PermissionItem {
+                category: "sdk".to_string(),
+                title: crate::sdk::label(i18n, capability, "en"),
+                detail: capability.clone(),
+                danger: "standard".to_string(),
+            };
+            self.all_permissions.push(item.clone());
+            if installed.is_none_or(|grants| !grants.has(capability)) {
+                self.new_permissions.push(item);
+            }
+        }
+        self.has_new_permissions = !self.new_permissions.is_empty();
+        self
     }
 }
 
@@ -276,6 +317,10 @@ pub struct PackageArchive {
     pub wit: Option<String>,
     pub is_widget: bool,
     pub permissions: PackagePermissions,
+    /// Manifest `"sdk"` range; `None` for a package that predates the SDK.
+    pub sdk: Option<String>,
+    /// SDK capabilities listed in manifest `"permissions"` when it is a list.
+    pub capabilities: Vec<String>,
     pub entries: Vec<String>,
 }
 
@@ -383,11 +428,14 @@ impl PackageArchive {
                 .map(|c| c == "widget")
                 .unwrap_or(false);
 
-        let permissions = if let Some(perms_val) = manifest.get("permissions") {
-            serde_json::from_value(perms_val.clone()).unwrap_or_default()
-        } else {
-            PackagePermissions::default()
+        let permissions = match manifest.get("permissions") {
+            Some(perms_val) if perms_val.is_object() => {
+                serde_json::from_value(perms_val.clone()).unwrap_or_default()
+            }
+            _ => PackagePermissions::default(),
         };
+        let sdk = manifest.get("sdk").and_then(Value::as_str).map(ToString::to_string);
+        let capabilities = crate::sdk::declared(&manifest);
 
         Ok(Self {
             path: path.to_path_buf(),
@@ -404,6 +452,8 @@ impl PackageArchive {
             wit,
             is_widget,
             permissions,
+            sdk,
+            capabilities,
             entries,
         })
     }
@@ -427,6 +477,16 @@ impl PackageArchive {
             )));
         }
         Ok(())
+    }
+
+    /// Rejects a manifest whose `"sdk"` range this host does not meet or whose SDK `"permissions"` list has unknown entries.
+    pub fn verify_sdk(&self, sdk_version: &str) -> Result<(), PackageError> {
+        match crate::sdk::incompatibility(&self.manifest, sdk_version) {
+            None => Ok(()),
+            Some((key, params)) => Err(PackageError::SdkIncompatible(
+                embedded_i18n().translate_params(key, params, "en").unwrap_or_else(|_| key.to_string()),
+            )),
+        }
     }
 
     /// Verifies that any WASM guest component in the archive is valid.
@@ -459,6 +519,20 @@ impl PackageArchive {
             .map_err(|e| PackageError::SignatureInvalid(e.to_string()))?;
         Ok(())
     }
+}
+
+/// Native host permission map of a manifest; an SDK capability list (`"permissions": [...]`) grants no host access.
+fn host_permissions(manifest: &Value) -> PackagePermissions {
+    manifest
+        .get("permissions")
+        .filter(|p| p.is_object())
+        .and_then(|p| serde_json::from_value(p.clone()).ok())
+        .unwrap_or_default()
+}
+
+fn embedded_i18n() -> &'static dlabs_i18n::I18n {
+    static I18N: std::sync::LazyLock<dlabs_i18n::I18n> = std::sync::LazyLock::new(dlabs_i18n::I18n::default);
+    &I18N
 }
 
 /// Compares version numbers like "1.3.0" vs "1.2.0".
@@ -514,7 +588,19 @@ pub struct InstallOptions<'a> {
     pub force: bool,
     pub consent_granted: bool,
     pub kernel_version: &'a str,
+    /// Per-package data root (`{data_dir}/packages`), the same directory the host opens at load time.
+    pub packages_dir: &'a Path,
     pub event_bus: Option<&'a Arc<EventBus>>,
+}
+
+/// An installed package located by slug.
+#[derive(Debug, Clone)]
+pub struct InstalledPackage {
+    pub dir: PathBuf,
+    pub folder_name: String,
+    /// `"plugin"` or `"widget"`.
+    pub package_type: &'static str,
+    pub manifest: Value,
 }
 
 /// Package installer engine handling inspection, atomic installation, migrations, rollback, and uninstallation.
@@ -525,71 +611,89 @@ impl PackageInstaller {
     /// Inspect an archive file and check its permissions against any existing installation.
     pub fn inspect(
         archive_path: &Path,
-        workspace_root: &Path,
+        roots: PackageRoots<'_>,
         kernel_version: &str,
     ) -> Result<(PackageArchive, PermissionDiff), PackageError> {
         let archive = PackageArchive::open(archive_path)?;
         archive.verify_compat(kernel_version)?;
+        archive.verify_sdk(crate::sdk::SDK_VERSION)?;
         archive.verify_wit()?;
 
         // Look for existing package manifest to diff permissions
-        let installed_perms = Self::find_installed_permissions(workspace_root, &archive.slug);
-        let diff = PermissionDiff::diff(installed_perms.as_ref(), &archive.permissions);
+        let installed = Self::find_installed_manifest(roots, &archive.slug);
+        let installed_perms = installed.as_ref().map(host_permissions);
+        let installed_grants = installed.as_ref().map(crate::sdk::granted);
+        let diff = PermissionDiff::diff(installed_perms.as_ref(), &archive.permissions)
+            .with_capabilities(installed_grants.as_ref(), &archive.capabilities);
 
         Ok((archive, diff))
     }
 
-    /// Finds installed permissions if the package is already present in plugins/ or widgets/.
+    /// Finds installed permissions if the package is already present in any root's plugins/ or widgets/.
     pub fn find_installed_permissions(
-        workspace_root: &Path,
+        roots: PackageRoots<'_>,
         slug: &str,
     ) -> Option<PackagePermissions> {
-        for base in &["plugins", "widgets"] {
-            let base_dir = workspace_root.join(base);
-            if let Ok(entries) = std::fs::read_dir(base_dir) {
-                for entry in entries.flatten() {
-                    let manifest_file = entry.path().join("manifest.json");
-                    if manifest_file.is_file()
-                        && let Ok(content) = std::fs::read_to_string(&manifest_file)
-                        && let Ok(val) = serde_json::from_str::<Value>(&content)
-                        && val.get("slug").and_then(Value::as_str) == Some(slug)
-                    {
-                        if let Some(perms_val) = val.get("permissions") {
-                            return serde_json::from_value(perms_val.clone()).ok();
-                        }
-                        return Some(PackagePermissions::default());
-                    }
-                }
-            }
-        }
-        None
+        Self::find_installed_manifest(roots, slug).as_ref().map(host_permissions)
     }
 
-    /// Atomically installs a package from a `.dlpkg` archive into the workspace.
+    /// Finds the manifest of an installed package with this slug in any root's plugins/ or widgets/.
+    pub fn find_installed_manifest(roots: PackageRoots<'_>, slug: &str) -> Option<Value> {
+        Self::find_installed(roots, slug).map(|found| found.manifest)
+    }
+
+    /// Locates the package with this slug, bundle root first.
+    pub fn find_installed(roots: PackageRoots<'_>, slug: &str) -> Option<InstalledPackage> {
+        roots.roots().find_map(|root| {
+            PACKAGE_KINDS.iter().find_map(|kind| {
+                let entries = std::fs::read_dir(root.join(kind)).ok()?;
+                entries.flatten().find_map(|entry| {
+                    let content = std::fs::read_to_string(entry.path().join("manifest.json")).ok()?;
+                    let manifest = serde_json::from_str::<Value>(&content).ok()?;
+                    (manifest.get("slug").and_then(Value::as_str) == Some(slug)).then(|| InstalledPackage {
+                        dir: entry.path(),
+                        folder_name: entry.file_name().to_string_lossy().into_owned(),
+                        package_type: if *kind == "widgets" { "widget" } else { "plugin" },
+                        manifest,
+                    })
+                })
+            })
+        })
+    }
+
+    /// Atomically installs a package from a `.dlpkg` archive into the writable install root.
     pub async fn install(
         archive_path: &Path,
-        workspace_root: &Path,
+        roots: PackageRoots<'_>,
         opts: InstallOptions<'_>,
     ) -> Result<InstallReport, PackageError> {
-        let (archive, diff) = Self::inspect(archive_path, workspace_root, opts.kernel_version)?;
+        let (archive, diff) = Self::inspect(archive_path, roots, opts.kernel_version)?;
+
+        if Self::find_installed(roots, &archive.slug).is_some_and(|found| roots.is_builtin(&found.dir, &found.manifest)) {
+            return Err(PackageError::BuiltinPackage(archive.slug));
+        }
 
         if diff.has_new_permissions && !opts.consent_granted && !opts.force {
             return Err(PackageError::ConsentRequired(diff));
         }
 
         let target_base = if archive.is_widget {
-            workspace_root.join("widgets")
+            roots.installed.join("widgets")
         } else {
-            workspace_root.join("plugins")
+            roots.installed.join("plugins")
         };
 
         if !target_base.exists() {
             std::fs::create_dir_all(&target_base)?;
         }
 
-        let folder_name = archive
-            .backend
-            .clone()
+        // `backend` is the legacy folder name, but Rust manifests may hold the wasm path there.
+        let is_folder_name = |value: &str| !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        let folder_name = [archive.backend.as_deref(), Some(archive.name.as_str())]
+            .into_iter()
+            .flatten()
+            .find(|candidate| is_folder_name(candidate))
+            .map(str::to_string)
             .unwrap_or_else(|| slug_to_studly(&archive.slug));
         let target_dir = target_base.join(&folder_name);
         let was_upgrade = target_dir.exists();
@@ -653,7 +757,7 @@ impl PackageInstaller {
 
         // 4. Run database migrations if present
         let migrations_dir = target_dir.join("server").join("migrations");
-        let data_dir = workspace_root.join("packages").join(&archive.slug);
+        let data_dir = opts.packages_dir.join(&archive.slug);
 
         if migrations_dir.is_dir()
             && let Err(e) = Self::run_migrations(&migrations_dir, &data_dir).await
@@ -663,7 +767,7 @@ impl PackageInstaller {
             if let Some(ref b) = backup_dir {
                 let _ = std::fs::rename(b, &target_dir);
             }
-            return Err(PackageError::MigrationFailed(e.to_string()));
+            return Err(e);
         }
 
         // 5. Success: delete backup directory
@@ -697,81 +801,26 @@ impl PackageInstaller {
         })
     }
 
-    /// Executes SQL migrations inside `server/migrations/*.sql` on the package SQLite DB.
+    /// Applies `server/migrations/*.sql` with the same tracker the host uses at load time.
     async fn run_migrations(migrations_dir: &Path, data_dir: &Path) -> Result<(), PackageError> {
         std::fs::create_dir_all(data_dir)?;
-        let db_path = data_dir.join("data.sqlite");
         let connect_opts = SqliteConnectOptions::new()
-            .filename(&db_path)
+            .filename(data_dir.join("data.sqlite"))
             .create_if_missing(true);
-
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(connect_opts)
             .await?;
-
-        // Initialize migrations tracking table
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS _migrations (
-                id TEXT PRIMARY KEY,
-                applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )",
-        )
-        .execute(&pool)
-        .await?;
-
-        let mut migration_files: Vec<PathBuf> = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(migrations_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file() && path.extension().map(|e| e == "sql").unwrap_or(false) {
-                    migration_files.push(path);
-                }
-            }
-        }
-
-        migration_files.sort();
-
-        for file in migration_files {
-            let filename = file
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
-
-            let row = sqlx::query_scalar::<_, i64>("SELECT COUNT(1) FROM _migrations WHERE id = ?")
-                .bind(&filename)
-                .fetch_one(&pool)
-                .await?;
-
-            if row == 0 {
-                let sql = std::fs::read_to_string(&file)?;
-                let mut tx = pool.begin().await?;
-
-                // Execute SQL statements in migration
-                for statement in sql.split(';') {
-                    let trimmed = statement.trim();
-                    if !trimmed.is_empty() {
-                        sqlx::query(trimmed).execute(&mut *tx).await?;
-                    }
-                }
-
-                sqlx::query("INSERT INTO _migrations (id) VALUES (?)")
-                    .bind(&filename)
-                    .execute(&mut *tx)
-                    .await?;
-
-                tx.commit().await?;
-            }
-        }
-
+        let result = crate::capabilities::db::run_migrations(&pool, migrations_dir).await;
         pool.close().await;
-        Ok(())
+        result.map(|_| ()).map_err(PackageError::MigrationFailed)
     }
 
-    /// Uninstalls an installed package from the workspace.
+    /// Uninstalls an installed package; built-ins (shipped or `protected`) are refused.
     pub async fn uninstall(
         slug: &str,
-        workspace_root: &Path,
+        roots: PackageRoots<'_>,
+        packages_dir: &Path,
         purge: bool,
         event_bus: Option<&Arc<EventBus>>,
     ) -> Result<UninstallReport, PackageError> {
@@ -779,39 +828,14 @@ impl PackageInstaller {
             return Err(PackageError::ProtectedPackage(slug.to_string()));
         }
 
-        let mut target_dir: Option<(PathBuf, String, String)> = None;
-
-        for base in &["plugins", "widgets"] {
-            let base_dir = workspace_root.join(base);
-            if let Ok(entries) = std::fs::read_dir(&base_dir) {
-                for entry in entries.flatten() {
-                    let manifest_file = entry.path().join("manifest.json");
-                    if manifest_file.is_file()
-                        && let Ok(content) = std::fs::read_to_string(&manifest_file)
-                        && let Ok(val) = serde_json::from_str::<Value>(&content)
-                        && val.get("slug").and_then(Value::as_str) == Some(slug)
-                    {
-                        let folder = entry.file_name().to_string_lossy().to_string();
-                        let pkg_type = if *base == "widgets" {
-                            "widget".to_string()
-                        } else {
-                            "plugin".to_string()
-                        };
-                        target_dir = Some((entry.path(), folder, pkg_type));
-                        break;
-                    }
-                }
-            }
-            if target_dir.is_some() {
-                break;
-            }
+        let InstalledPackage { dir, folder_name, package_type, manifest } =
+            Self::find_installed(roots, slug).ok_or_else(|| PackageError::NotFound(slug.to_string()))?;
+        if roots.is_builtin(&dir, &manifest) {
+            return Err(PackageError::ProtectedPackage(slug.to_string()));
         }
 
-        let (dir, folder_name, package_type) =
-            target_dir.ok_or_else(|| PackageError::NotFound(slug.to_string()))?;
-
         // 1. Purge data if requested
-        let data_dir = workspace_root.join("packages").join(slug);
+        let data_dir = packages_dir.join(slug);
         let mut data_purged = false;
         if purge && data_dir.exists() {
             std::fs::remove_dir_all(&data_dir)?;
@@ -834,7 +858,7 @@ impl PackageInstaller {
             ok: true,
             slug: slug.to_string(),
             folder_name,
-            package_type,
+            package_type: package_type.to_string(),
             data_purged,
         })
     }

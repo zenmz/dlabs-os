@@ -56,6 +56,22 @@ impl Package {
         self
     }
 
+    /// Like `mcp_tool_with_schema`, with the peer-data annotations of the tool.
+    pub fn mcp_tool_annotated<F>(
+        mut self,
+        name: impl Into<String>,
+        description: impl Into<String>,
+        schema: impl Into<String>,
+        annotations: crate::mcp::McpAnnotations,
+        handler: F,
+    ) -> Self
+    where
+        F: Fn(&str) -> Result<String, String> + Send + Sync + 'static,
+    {
+        self.mcp.register_annotated(name, description, schema, annotations, handler);
+        self
+    }
+
     pub fn job<F>(mut self, name: impl Into<String>, handler: F) -> Self
     where
         F: Fn(&str) -> Result<String, String> + Send + Sync + 'static,

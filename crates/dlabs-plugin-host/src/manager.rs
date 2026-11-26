@@ -46,6 +46,16 @@ use crate::package::{PackageInstancePre, PackageLimits};
 use crate::permissions::PackagePermissions;
 use crate::state::{PluginCtx, PluginHostServices};
 
+/// An MCP tool exported by a package; `input_schema` is its JSON Schema as text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuestMcpTool {
+    pub name: String,
+    pub description: String,
+    pub input_schema: String,
+    pub read_only: bool,
+    pub allowed_with_peer_data: bool,
+}
+
 /// Central manager orchestrating plugin package compilation, caching, pre-instantiation, and HTTP dispatch.
 pub struct PluginHostManager {
     engine: Arc<HostEngine>,
@@ -116,7 +126,7 @@ impl PluginHostManager {
         migrations_dir: Option<&Path>,
     ) -> Result<Arc<PackageInstancePre>, PluginHostError> {
         let limits = limits.unwrap_or_default();
-        let permissions = Arc::new(permissions.unwrap_or_else(PackagePermissions::allow_all));
+        let permissions = Arc::new(permissions.unwrap_or_default());
 
         // Setup package directory and SQLite database
         let pkg_dir = self.services.base_packages_dir.join(slug);
@@ -193,14 +203,12 @@ impl PluginHostManager {
         removed
     }
 
-    /// Dispatch an extension call to a package's exported extensions interface.
-    pub async fn dispatch_extension(
+    /// Instantiates a package guest in a fresh store whose epoch deadline is `deadline_ticks` (100 ms each).
+    async fn instantiate_guest(
         &self,
         slug: &str,
-        point: &str,
-        method: &str,
-        input_json: &str,
-    ) -> Result<String, String> {
+        deadline_ticks: impl FnOnce(&PackageInstancePre) -> u64,
+    ) -> Result<(Store<PluginCtx>, crate::package::Package), String> {
         let package = self
             .get_package(slug)
             .await
@@ -216,19 +224,96 @@ impl PluginHostManager {
                 self.services.clone(),
             ),
         );
-        store.set_epoch_deadline(package.limits.http_epoch_deadline_ticks());
+        store.set_epoch_deadline(deadline_ticks(&package));
 
         let guest_pkg = package
             .package_pre
             .instantiate_async(&mut store)
             .await
             .map_err(|e| format!("instantiation-failed: {e}"))?;
+        Ok((store, guest_pkg))
+    }
 
+    /// Dispatch an extension call to a package's exported extensions interface.
+    pub async fn dispatch_extension(
+        &self,
+        slug: &str,
+        point: &str,
+        method: &str,
+        input_json: &str,
+    ) -> Result<String, String> {
+        let (mut store, guest_pkg) = self
+            .instantiate_guest(slug, |p| p.limits.http_epoch_deadline_ticks())
+            .await?;
         guest_pkg
             .dlabsos_plugin_extensions()
             .call_call(&mut store, point, method, input_json)
             .await
             .map_err(|e| format!("execution-failed: {e}"))?
+    }
+
+    /// Deliver a named event to a package's exported `events` interface.
+    pub async fn dispatch_event(&self, slug: &str, name: &str, payload_json: &str) -> Result<(), String> {
+        let (mut store, guest_pkg) = self
+            .instantiate_guest(slug, |p| p.limits.http_epoch_deadline_ticks())
+            .await?;
+        guest_pkg
+            .dlabsos_plugin_events()
+            .call_on_event(&mut store, name, payload_json)
+            .await
+            .map_err(|e| format!("execution-failed: {e}"))?
+    }
+
+    /// Run a queued job through a package's exported `jobs.run-job`, bounded by `PACKAGE_JOB_TIMEOUT_SECS`.
+    pub async fn dispatch_job(&self, slug: &str, name: &str, payload_json: &str) -> Result<String, String> {
+        let (mut store, guest_pkg) = self
+            .instantiate_guest(slug, |_| crate::dispatch::PACKAGE_JOB_TIMEOUT_SECS.saturating_mul(10))
+            .await?;
+        guest_pkg
+            .dlabsos_plugin_jobs()
+            .call_run_job(&mut store, name, payload_json)
+            .await
+            .map_err(|e| format!("execution-failed: {e}"))?
+    }
+
+    /// MCP tools a package exports through its `mcp` interface.
+    pub async fn list_mcp_tools(&self, slug: &str) -> Result<Vec<GuestMcpTool>, String> {
+        let (mut store, guest_pkg) = self
+            .instantiate_guest(slug, |p| p.limits.http_epoch_deadline_ticks())
+            .await?;
+        let tools = guest_pkg
+            .dlabsos_plugin_mcp()
+            .call_list_tools(&mut store)
+            .await
+            .map_err(|e| format!("execution-failed: {e}"))?;
+        Ok(tools
+            .into_iter()
+            .map(|t| GuestMcpTool {
+                name: t.name,
+                description: t.description,
+                input_schema: t.input_schema,
+                read_only: t.read_only,
+                allowed_with_peer_data: t.allowed_with_peer_data,
+            })
+            .collect())
+    }
+
+    /// Runs one MCP tool of a package; returns its content and whether it is an error result.
+    pub async fn call_mcp_tool(&self, slug: &str, name: &str, args_json: &str) -> Result<(String, bool), String> {
+        let (mut store, guest_pkg) = self
+            .instantiate_guest(slug, |p| p.limits.http_epoch_deadline_ticks())
+            .await?;
+        let result = guest_pkg
+            .dlabsos_plugin_mcp()
+            .call_call_tool(&mut store, name, args_json)
+            .await
+            .map_err(|e| format!("execution-failed: {e}"))?;
+        Ok((result.content, result.is_error))
+    }
+
+    /// Snapshot of every loaded package.
+    pub async fn loaded_packages(&self) -> Vec<Arc<PackageInstancePre>> {
+        self.packages.read().await.values().cloned().collect()
     }
 
     /// Retrieve pre-instantiated package by slug.

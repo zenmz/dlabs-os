@@ -156,20 +156,15 @@ impl Request {
             .map_err(|e| ApiError::bad_request("http.invalid_json", format!("Invalid JSON: {e}")))
     }
 
+    /// Query parameters decoded as `application/x-www-form-urlencoded` (like PHP `$_GET`).
     pub fn query_params(&self) -> HashMap<String, String> {
         let mut map = HashMap::new();
-        if self.query_string.is_empty() {
-            return map;
-        }
         for pair in self.query_string.split('&') {
             if pair.is_empty() {
                 continue;
             }
-            let (k, v) = match pair.split_once('=') {
-                Some((k, v)) => (k, v),
-                None => (pair, ""),
-            };
-            map.insert(k.to_string(), v.to_string());
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            map.insert(form_decode(k), form_decode(v));
         }
         map
     }
@@ -187,6 +182,29 @@ impl Request {
         }
         "en"
     }
+}
+
+fn form_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex_pair = bytes.get(i + 1..i + 3).and_then(|pair| {
+            let hi = (pair[0] as char).to_digit(16)?;
+            let lo = (pair[1] as char).to_digit(16)?;
+            Some((hi * 16 + lo) as u8)
+        });
+        match (bytes[i], hex_pair) {
+            (b'+', _) => out.push(b' '),
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                i += 2;
+            }
+            (other, _) => out.push(other),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Outgoing HTTP response from a plugin handler.

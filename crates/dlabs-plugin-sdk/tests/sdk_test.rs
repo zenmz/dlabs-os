@@ -119,6 +119,11 @@ fn test_router_extractors_and_responses() {
     assert_eq!(res_json["category"], "electronics");
     assert_eq!(res_json["locale"], "id-ID");
 
+    // Browsers percent-encode query values (encodeURIComponent); handlers must see decoded text
+    let resp = client.get("/filter?category=2026-11-24T00%3A00%3A00.000Z+%26+more");
+    let res_json: serde_json::Value = serde_json::from_slice(&resp.body).unwrap();
+    assert_eq!(res_json["category"], "2026-11-24T00:00:00.000Z & more");
+
     // Test 405 Method Not Allowed
     let resp = client.post("/items/42", b"".to_vec());
     assert_eq!(resp.status, 405);

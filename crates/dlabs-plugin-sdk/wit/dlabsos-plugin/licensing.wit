@@ -11,4 +11,20 @@ interface licensing {
 
     /// Verifies canonical signature on a serialized signed structure.
     verify-signature: func(data: list<u8>, signature: list<u8>, public-key: string) -> bool;
+
+    /// Cert issued in the stored governance forest as `{cert_type, cert}` JSON (release signers included); none when unknown.
+    resolve-cert: func(cert-id: string) -> result<option<string>, string>;
+
+    /// Cert ids revoked by a valid per-cert `cert-revoke` AuthorityEvent.
+    revoked-cert-ids: func() -> result<list<string>, string>;
+
+    /// RootPolicy JSON when `epoch` is the current root epoch; none otherwise.
+    root-policy: func(epoch: u32) -> result<option<string>, string>;
+
+    /// License Center JSON `{licenses, trials, freshness, gate_readiness}` (every entitlement, any state).
+    overview: func() -> result<string, string>;
+
+    /// Verifies a LicenseBundle offline through the core ingest pipelines and recomputes its entitlement from
+    /// `held-payloads-json` (LicensePayloads the caller already holds for that license); returns `{entitlement, changed}` JSON.
+    import-bundle: func(bundle-json: string, held-payloads-json: string) -> result<string, string>;
 }

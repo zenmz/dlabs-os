@@ -2,9 +2,10 @@
 
 #![allow(clippy::print_stdout)]
 
+use dlabs_config::PackageRoots;
 use dlabs_events::EventBus;
 use dlabs_plugin_host::installer::{
-    InstallOptions, PackageError, PackageInstaller, PermissionDiff,
+    InstallOptions, PackageArchive, PackageError, PackageInstaller, PermissionDiff,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -29,6 +30,27 @@ pub async fn handle_package_command(args: &[String]) -> ExitCode {
     }
 }
 
+/// Package data root of the configured node (`DLABS_PROFILE` / `DLABS_DATA_DIR` aware), shared with the running host.
+fn configured_packages_dir() -> Result<PathBuf, String> {
+    dlabs_config::Config::load(None, None)
+        .map(|config| config.packages_data_dir())
+        .map_err(|e| format!("failed to load configuration: {e}"))
+}
+
+/// Bundle and install roots: `--workspace` alone, else the configured workspace (discovered like the server) and install root.
+fn cli_roots(workspace_opt: Option<PathBuf>) -> (PathBuf, Option<PathBuf>) {
+    if let Some(root) = workspace_opt {
+        return (root, None);
+    }
+    match dlabs_config::Config::load(None, None) {
+        Ok(mut config) => {
+            config.adopt_package_workspace_root();
+            (config.workspace_root, config.install_root)
+        }
+        Err(_) => (std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")), None),
+    }
+}
+
 fn print_help() {
     println!("DLabsOS Package Manager CLI");
     println!();
@@ -45,7 +67,7 @@ fn print_help() {
     println!(
         "  --consent             Explicitly grant new or elevated permissions requested by the package"
     );
-    println!("  --force               Force installation even if consent or check warnings occur");
+    println!("  --force               Overwrite an installed package; also skips consent and check warnings");
     println!(
         "  --workspace <path>    Workspace root directory (defaults to current working directory)"
     );
@@ -75,6 +97,44 @@ fn print_permission_diff(diff: &PermissionDiff) {
             println!("    {}", item.detail);
         }
     }
+}
+
+/// Shows what an SDK package may do before it is installed.
+fn review_sdk_permissions(archive: &PackageArchive, diff: &PermissionDiff, upgrading: bool) {
+    let Some(range) = &archive.sdk else {
+        println!(
+            "\"{}\" predates the SDK (no \"sdk\" in manifest.json) and runs with full access.",
+            archive.slug
+        );
+        return;
+    };
+    println!(
+        "\"{}\" ({}) needs SDK {range} and asks for:",
+        archive.name, archive.slug
+    );
+    let capabilities: Vec<_> = diff.all_permissions.iter().filter(|p| p.category == "sdk").collect();
+    if capabilities.is_empty() {
+        println!("  (no extra permissions)");
+    }
+    for item in capabilities {
+        let new = if upgrading && diff.new_permissions.contains(item) { " [new]" } else { "" };
+        println!("  - {}: {}{new}", item.detail, item.title);
+    }
+}
+
+/// Asks on an interactive terminal; without one, consent must come from `--consent`.
+fn confirm_install() -> bool {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return false;
+    }
+    print!("Install it? [Y/n] ");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    if std::io::stdin().lock().read_line(&mut answer).is_err() {
+        return false;
+    }
+    !matches!(answer.trim().to_ascii_lowercase().as_str(), "n" | "no")
 }
 
 async fn handle_install(args: &[String]) -> ExitCode {
@@ -129,11 +189,11 @@ async fn handle_install(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let workspace_root = workspace_opt
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let (bundle_root, install_root) = cli_roots(workspace_opt);
+    let roots = PackageRoots::new(&bundle_root, install_root.as_deref().unwrap_or(&bundle_root));
 
     let (archive, diff) =
-        match PackageInstaller::inspect(&archive_path, &workspace_root, &kernel_version) {
+        match PackageInstaller::inspect(&archive_path, roots, &kernel_version) {
             Ok(res) => res,
             Err(e) => {
                 eprintln!("Error inspecting package archive: {e}");
@@ -141,28 +201,49 @@ async fn handle_install(args: &[String]) -> ExitCode {
             }
         };
 
+    let installed = PackageInstaller::find_installed_manifest(roots, &archive.slug).is_some();
+    if installed && !force {
+        eprintln!(
+            "Package \"{}\" is already installed. Use --force to overwrite.",
+            archive.slug
+        );
+        return ExitCode::from(1);
+    }
+    review_sdk_permissions(&archive, &diff, installed);
+
     if diff.has_new_permissions && !consent && !force {
         eprintln!(
             "Package '{}' requests new or elevated permissions:",
             archive.slug
         );
         print_permission_diff(&diff);
-        eprintln!();
-        eprintln!(
-            "Consent required to proceed. Re-run with --consent to grant permissions and install."
-        );
-        return ExitCode::from(1);
+        if !confirm_install() {
+            eprintln!();
+            eprintln!(
+                "Consent required to proceed. Re-run with --consent to grant permissions and install."
+            );
+            return ExitCode::from(1);
+        }
+        consent = true;
     }
 
     let bus = Arc::new(EventBus::new(100));
+    let packages_dir = match configured_packages_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return ExitCode::from(1);
+        }
+    };
     let opts = InstallOptions {
         force,
         consent_granted: consent,
         kernel_version: &kernel_version,
+        packages_dir: &packages_dir,
         event_bus: Some(&bus),
     };
 
-    match PackageInstaller::install(&archive_path, &workspace_root, opts).await {
+    match PackageInstaller::install(&archive_path, roots, opts).await {
         Ok(report) => {
             println!(
                 "Successfully installed {} '{}' (v{}) into '{}'",
@@ -226,12 +307,19 @@ async fn handle_uninstall(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     };
 
-    let workspace_root = workspace_opt
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let (bundle_root, install_root) = cli_roots(workspace_opt);
+    let roots = PackageRoots::new(&bundle_root, install_root.as_deref().unwrap_or(&bundle_root));
 
     let bus = Arc::new(EventBus::new(100));
+    let packages_dir = match configured_packages_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("Error: {e}");
+            return ExitCode::from(1);
+        }
+    };
 
-    match PackageInstaller::uninstall(&slug, &workspace_root, purge, Some(&bus)).await {
+    match PackageInstaller::uninstall(&slug, roots, &packages_dir, purge, Some(&bus)).await {
         Ok(report) => {
             println!(
                 "Successfully uninstalled {} '{}' (data purged: {})",
@@ -337,10 +425,10 @@ fn handle_inspect(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     };
 
-    let workspace_root = workspace_opt
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let (bundle_root, install_root) = cli_roots(workspace_opt);
+    let roots = PackageRoots::new(&bundle_root, install_root.as_deref().unwrap_or(&bundle_root));
 
-    match PackageInstaller::inspect(&archive_path, &workspace_root, &kernel_version) {
+    match PackageInstaller::inspect(&archive_path, roots, &kernel_version) {
         Ok((archive, diff)) => {
             println!("Package Archive: {}", archive_path.display());
             println!("  Slug:          {}", archive.slug);
@@ -366,6 +454,7 @@ fn handle_inspect(args: &[String]) -> ExitCode {
             if let Some(max) = archive.max_kernel {
                 println!("  Max Kernel:    {max}");
             }
+            println!("  SDK:           {}", archive.sdk.as_deref().unwrap_or("none (full access)"));
             println!("Permissions ({}):", diff.all_permissions.len());
             for item in &diff.all_permissions {
                 println!(

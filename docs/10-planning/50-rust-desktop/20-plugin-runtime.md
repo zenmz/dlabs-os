@@ -117,9 +117,9 @@ The full list is generated from `app/Contracts`, `app/AgentMesh/Contracts`, `app
 
 ## Events, jobs, and mailbox
 
-- **Events:** a package subscribes in the manifest (`"subscribes": ["core.project.updated", "p2p.mailbox.dchat.message"]`); the host calls `events.on-event`. Guests publish their own events with `bus.publish("{slug}.{name}", payload)`.
-- **Jobs:** `bus.enqueue(name, payload, { delay, unique-key })`; the host runs `jobs.run-job` with retries and a timeout. Scheduled work declared in the manifest (`"schedules": [{ "job": "catch-up", "cron": "*/5 * * * *" }]`) replaces today's artisan oneshot units for packages.
-- **Mailbox:** messages addressed to a package's mailbox kind are delivered as events; replies go through `p2p.mailbox-send`.
+- **Events:** a package subscribes in its manifest permissions (`"permissions": {"events": ["core.project.updated", "dmarket.*"]}`); the host calls `events.on-event(name, payload-json)` (`dlabs_plugin_host::dispatch::spawn_bus_dispatch`). Guests publish their own events with `bus.publish(name, payload)`, which the host names `{slug}.{name}`.
+- **Jobs:** `bus.enqueue(job, payload, delay)` stores `{slug}.{job}` in `core_jobs` (manifest needs `"bus": true`); the in-process worker (`start_package_job_worker`, started by `plugin_runtime::start_package_runtime`) calls `jobs.run-job(job, payload)` with `job` without the slug prefix, a 1200 s budget, and up to 3 attempts with 60 s exponential backoff. Scheduled work declared in the manifest (`"schedules": [{ "job": "catch-up", "cron": "*/5 * * * *" }]`) replaces today's artisan oneshot units for packages.
+- **Mailbox:** a frame `{type:"mailbox", app, msg_type, id, payload, sender}` is delivered as `events.on-event("p2p.inbound", frame)` to every package with `p2p` granted whose slug equals `app` or that lists `app` in `"permissions": {"p2p": {"mailboxes": [...]}}`; replies go through `p2p.mailbox-send`. An `Err` leaves the frame un-acked for replay (see [mailbox](../../00-reference/50-workspace/70-p2p/40-mailbox.md#rust-core-listener)).
 
 ## MCP tools
 

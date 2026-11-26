@@ -1,0 +1,10 @@
+interface keyvault {
+    /// A role key unlocked from its passphrase-wrapped envelope.
+    record unlocked-key {
+        public-key: string,
+        seed-hex: string,
+    }
+
+    /// Unlocks this node's `role` key (manifest `keyvault` roles only); none when the envelope is missing or the passphrase is wrong.
+    unlock: func(role: string, passphrase: string) -> result<option<unlocked-key>, string>;
+}

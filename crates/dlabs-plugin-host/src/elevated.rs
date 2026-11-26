@@ -134,6 +134,7 @@ pub fn env_global_commands_for_platform(
 
 /// Get system hosts file path, respecting DLABS_HOSTS_PATH environment variable for testing.
 pub fn hosts_path() -> PathBuf {
+    #[cfg(test)]
     if let Ok(p) = std::env::var("DLABS_HOSTS_PATH")
         && !p.is_empty()
     {
@@ -353,6 +354,7 @@ pub async fn run_elevated_verb_with_hosts(
 
             let spec = service_command_for_platform(std::env::consts::OS, service, action)?;
 
+            #[cfg(test)]
             if std::env::var("DLABS_MOCK_SERVICES").ok().as_deref() == Some("1") {
                 return Ok(ProcessOutput {
                     exit_code: 0,
@@ -377,6 +379,7 @@ pub async fn run_elevated_verb_with_hosts(
         }
 
         "nginx_reload" => {
+            #[cfg(test)]
             if std::env::var("DLABS_MOCK_SERVICES").ok().as_deref() == Some("1") {
                 return Ok(ProcessOutput {
                     exit_code: 0,
@@ -488,6 +491,7 @@ pub async fn run_elevated_verb_with_hosts(
         }
 
         "mkcert_install" => {
+            #[cfg(test)]
             if std::env::var("DLABS_MOCK_SERVICES").ok().as_deref() == Some("1") {
                 return Ok(ProcessOutput {
                     exit_code: 0,

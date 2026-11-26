@@ -330,7 +330,20 @@ impl HttpGuest for MyGuest {
                 }
             }
         } else if path.contains("/cap/bus") {
-            if path.contains("action=enqueue") {
+            if path.contains("action=enqueue-soon") {
+                match bus::enqueue("echo", "{\"n\":1}", Some(1)) {
+                    Ok(id) => send_json(
+                        response_out,
+                        200,
+                        format!("{{\"status\":\"ok\",\"job_id\":\"{id}\"}}").as_bytes(),
+                    ),
+                    Err(e) => send_json(
+                        response_out,
+                        200,
+                        format!("{{\"error\":{}}}", json_str(&e)).as_bytes(),
+                    ),
+                }
+            } else if path.contains("action=enqueue") {
                 match bus::enqueue("sync_task", "{\"all\":true}", Some(10)) {
                     Ok(id) => {
                         send_json(
@@ -371,7 +384,7 @@ impl HttpGuest for MyGuest {
                 }
             } else {
                 let id = p2p::identity();
-                if id.is_empty() {
+                if id == "permission-denied: p2p" {
                     send_json(response_out, 200, b"{\"error\":\"permission-denied: p2p\"}");
                 } else {
                     send_json(
@@ -489,14 +502,45 @@ impl LifecycleGuest for MyGuest {
     }
 }
 
+/// Encodes `s` as a JSON string literal.
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Reports each guest invocation on the bus so host tests can observe delivery.
+fn report(kind: &str, name: &str, payload_json: &str) -> Result<(), String> {
+    if name == "fail" {
+        return Err(format!("{kind} forced failure"));
+    }
+    bus::publish(
+        kind,
+        &format!("{{\"name\":{},\"payload\":{}}}", json_str(name), json_str(payload_json)),
+    )
+}
+
 impl EventsGuest for MyGuest {
-    fn on_event(_name: String, _payload_json: String) -> Result<(), String> {
-        Ok(())
+    fn on_event(name: String, payload_json: String) -> Result<(), String> {
+        report("event-seen", &name, &payload_json)
     }
 }
 
 impl JobsGuest for MyGuest {
-    fn run_job(_name: String, _payload_json: String) -> Result<String, String> {
+    fn run_job(name: String, payload_json: String) -> Result<String, String> {
+        report("job-ran", &name, &payload_json)?;
         Ok("{}".to_string())
     }
 }

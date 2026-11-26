@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use dlabs_config::PackageRoots;
 use dlabs_events::{EventBus, PluginChanged};
 use dlabs_plugin_host::installer::{
     InstallOptions, PackageArchive, PackageError, PackageInstaller, PermissionDiff, compare_version,
@@ -14,6 +15,37 @@ use std::sync::Arc;
 use tempfile::tempdir;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
+
+#[tokio::test]
+async fn wasm_path_backend_installs_into_name_folder() {
+    let temp = tempdir().unwrap();
+    let workspace_root = temp.path();
+    let src = temp.path().join("src");
+    create_sample_package_dir(&src, "dproject", "DProject", "3.2.0", None, &[]);
+    let manifest_path = src.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["backend"] = json!("server/backend.wasm");
+    std::fs::write(&manifest_path, manifest.to_string()).unwrap();
+    let archive = PackageInstaller::pack(&src, &temp.path().join("dist")).unwrap();
+
+    let report = PackageInstaller::install(
+        &archive,
+        PackageRoots::single(workspace_root),
+        InstallOptions {
+            force: true,
+            consent_granted: true,
+            kernel_version: "1.3.0",
+            packages_dir: &workspace_root.join("packages"),
+            event_bus: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(report.folder_name, "DProject");
+    assert!(workspace_root.join("plugins/DProject/server/backend.wasm").is_file());
+}
 
 fn create_sample_package_dir(
     dir: &std::path::Path,
@@ -199,11 +231,12 @@ async fn test_atomic_install_upgrade_and_rollback() {
     // Try installing without consent -> must fail with ConsentRequired
     let consent_err = PackageInstaller::install(
         &v1_archive,
-        workspace_root,
+        PackageRoots::single(workspace_root),
         InstallOptions {
             force: false,
             consent_granted: false,
             kernel_version: "1.3.0",
+            packages_dir: &workspace_root.join("packages"),
             event_bus: Some(&event_bus),
         },
     )
@@ -216,11 +249,12 @@ async fn test_atomic_install_upgrade_and_rollback() {
     // Install with consent -> succeeds
     let rep1 = PackageInstaller::install(
         &v1_archive,
-        workspace_root,
+        PackageRoots::single(workspace_root),
         InstallOptions {
             force: false,
             consent_granted: true,
             kernel_version: "1.3.0",
+            packages_dir: &workspace_root.join("packages"),
             event_bus: Some(&event_bus),
         },
     )
@@ -268,11 +302,12 @@ async fn test_atomic_install_upgrade_and_rollback() {
 
     let rep2 = PackageInstaller::install(
         &v2_archive,
-        workspace_root,
+        PackageRoots::single(workspace_root),
         InstallOptions {
             force: false,
             consent_granted: true,
             kernel_version: "1.3.0",
+            packages_dir: &workspace_root.join("packages"),
             event_bus: Some(&event_bus),
         },
     )
@@ -311,11 +346,12 @@ async fn test_atomic_install_upgrade_and_rollback() {
 
     let rep3_err = PackageInstaller::install(
         &v3_archive,
-        workspace_root,
+        PackageRoots::single(workspace_root),
         InstallOptions {
             force: false,
             consent_granted: true,
             kernel_version: "1.3.0",
+            packages_dir: &workspace_root.join("packages"),
             event_bus: Some(&event_bus),
         },
     )
@@ -357,11 +393,12 @@ async fn test_uninstall_and_purge() {
 
     PackageInstaller::install(
         &archive,
-        workspace_root,
+        PackageRoots::single(workspace_root),
         InstallOptions {
             force: true,
             consent_granted: true,
             kernel_version: "1.3.0",
+            packages_dir: &workspace_root.join("packages"),
             event_bus: Some(&event_bus),
         },
     )
@@ -378,14 +415,14 @@ async fn test_uninstall_and_purge() {
 
     // Protected package test
     let prot_err =
-        PackageInstaller::uninstall("dsystem", workspace_root, false, Some(&event_bus)).await;
+        PackageInstaller::uninstall("dsystem", PackageRoots::single(workspace_root), &workspace_root.join("packages"), false, Some(&event_bus)).await;
     assert!(matches!(
         prot_err.unwrap_err(),
         PackageError::ProtectedPackage(_)
     ));
 
     // Uninstall with purge: removes folder and data
-    let uninst = PackageInstaller::uninstall("custom", workspace_root, true, Some(&event_bus))
+    let uninst = PackageInstaller::uninstall("custom", PackageRoots::single(workspace_root), &workspace_root.join("packages"), true, Some(&event_bus))
         .await
         .unwrap();
 
@@ -420,4 +457,154 @@ async fn test_path_traversal_rejection() {
     let res = PackageArchive::open(&bad_zip_path);
     assert!(res.is_err());
     assert!(matches!(res.unwrap_err(), PackageError::PathTraversal(_)));
+}
+
+fn sdk_package(dir: &std::path::Path, manifest: serde_json::Value) -> std::path::PathBuf {
+    let path = dir.join(format!("probe-{}.dlpkg", uuid_like()));
+    let mut zip = ZipWriter::new(File::create(&path).unwrap());
+    let options = SimpleFileOptions::default();
+    let mut full = json!({ "slug": "zz-probe", "name": "Probe", "version": "1.0.0" });
+    full.as_object_mut().unwrap().extend(manifest.as_object().unwrap().clone());
+    zip.start_file("manifest.json", options).unwrap();
+    zip.write_all(full.to_string().as_bytes()).unwrap();
+    zip.start_file("frontend/main.js", options).unwrap();
+    zip.finish().unwrap();
+    path
+}
+
+fn uuid_like() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+}
+
+#[test]
+fn incompatible_sdk_and_unknown_permissions_are_refused() {
+    let temp = tempdir().unwrap();
+    let kernel = dlabs_plugin_host::CURRENT_KERNEL_VERSION;
+
+    let err = PackageInstaller::inspect(&sdk_package(temp.path(), json!({ "sdk": "^9.0" })), PackageRoots::single(temp.path()), kernel).unwrap_err();
+    assert!(matches!(&err, PackageError::SdkIncompatible(m) if m.contains("^9.0") && m.contains(dlabs_plugin_host::sdk::SDK_VERSION)));
+
+    let err = PackageInstaller::inspect(&sdk_package(temp.path(), json!({ "sdk": 1 })), PackageRoots::single(temp.path()), kernel).unwrap_err();
+    assert!(matches!(err, PackageError::SdkIncompatible(_)));
+
+    let manifest = json!({ "sdk": "^1.0", "permissions": ["p2p.docs", "made.up"] });
+    let err = PackageInstaller::inspect(&sdk_package(temp.path(), manifest), PackageRoots::single(temp.path()), kernel).unwrap_err();
+    assert!(matches!(&err, PackageError::SdkIncompatible(m) if m.contains("made.up")));
+}
+
+#[tokio::test]
+async fn sdk_capabilities_need_consent_and_land_on_install() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("ws");
+    std::fs::create_dir_all(&root).unwrap();
+    let kernel = dlabs_plugin_host::CURRENT_KERNEL_VERSION;
+    let archive = sdk_package(temp.path(), json!({ "sdk": "^1.0", "permissions": ["p2p.contacts"] }));
+
+    let (inspected, diff) = PackageInstaller::inspect(&archive, PackageRoots::single(&root), kernel).unwrap();
+    assert_eq!(inspected.sdk.as_deref(), Some("^1.0"));
+    assert_eq!(inspected.capabilities, vec!["p2p.contacts"]);
+    assert!(inspected.permissions.process.is_empty());
+    let item = diff.new_permissions.iter().find(|p| p.category == "sdk").unwrap();
+    assert_eq!(item.detail, "p2p.contacts");
+    assert_eq!(item.title, "Read your contacts");
+
+    let opts = |consent| InstallOptions {
+        force: false,
+        consent_granted: consent,
+        kernel_version: kernel,
+        packages_dir: &root,
+        event_bus: None,
+    };
+    let refused = PackageInstaller::install(&archive, PackageRoots::single(&root), opts(false)).await.unwrap_err();
+    assert!(matches!(refused, PackageError::ConsentRequired(_)));
+    assert!(!root.join("plugins/Probe").exists());
+
+    PackageInstaller::install(&archive, PackageRoots::single(&root), opts(true)).await.unwrap();
+    assert!(root.join("plugins/Probe/manifest.json").is_file());
+
+    // Re-asking for the same capability is not new; a further one is.
+    let (_, same) = PackageInstaller::inspect(&archive, PackageRoots::single(&root), kernel).unwrap();
+    assert!(!same.has_new_permissions);
+    let wider = sdk_package(temp.path(), json!({ "sdk": "^1.0", "permissions": ["p2p.contacts", "p2p.docs"] }));
+    let (_, diff) = PackageInstaller::inspect(&wider, PackageRoots::single(&root), kernel).unwrap();
+    assert_eq!(diff.new_permissions.iter().map(|p| p.detail.as_str()).collect::<Vec<_>>(), ["p2p.docs"]);
+}
+
+#[test]
+fn a_legacy_install_already_had_every_capability() {
+    let temp = tempdir().unwrap();
+    let installed = temp.path().join("plugins/Probe");
+    std::fs::create_dir_all(&installed).unwrap();
+    std::fs::write(installed.join("manifest.json"), json!({ "slug": "zz-probe" }).to_string()).unwrap();
+
+    let archive = sdk_package(temp.path(), json!({ "sdk": "^1.0", "permissions": ["p2p.admin"] }));
+    let (_, diff) = PackageInstaller::inspect(&archive, PackageRoots::single(temp.path()), dlabs_plugin_host::CURRENT_KERNEL_VERSION).unwrap();
+    assert!(!diff.has_new_permissions);
+    assert_eq!(diff.all_permissions.len(), 1);
+}
+
+fn write_manifest(dir: &std::path::Path, manifest: &serde_json::Value) {
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+}
+
+fn split_opts(packages_dir: &std::path::Path) -> InstallOptions<'_> {
+    InstallOptions {
+        force: true,
+        consent_granted: true,
+        kernel_version: dlabs_plugin_host::CURRENT_KERNEL_VERSION,
+        packages_dir,
+        event_bus: None,
+    }
+}
+
+#[tokio::test]
+async fn split_roots_install_into_the_writable_root_and_keep_built_ins() {
+    let temp = tempdir().unwrap();
+    let bundle = temp.path().join("bundle");
+    let installed = temp.path().join("data/workspace");
+    let data = temp.path().join("data/packages");
+    write_manifest(&bundle.join("plugins/DShipped"), &json!({ "slug": "zz-shipped", "name": "DShipped", "version": "1.0.0" }));
+    let roots = PackageRoots::new(&bundle, &installed);
+
+    let archive = sdk_package(temp.path(), json!({}));
+    let report = PackageInstaller::install(&archive, roots, split_opts(&data)).await.unwrap();
+    assert!(installed.join("plugins/Probe/manifest.json").is_file());
+    assert!(!bundle.join("plugins/Probe").exists(), "the bundle stays untouched");
+    assert!(!report.was_upgrade);
+    assert!(PackageInstaller::find_installed_manifest(roots, "zz-probe").is_some(), "installed root is scanned too");
+
+    let clash = sdk_package(temp.path(), json!({ "slug": "zz-shipped" }));
+    let err = PackageInstaller::install(&clash, roots, split_opts(&data)).await.unwrap_err();
+    assert!(matches!(&err, PackageError::BuiltinPackage(slug) if slug == "zz-shipped"));
+    let kept = std::fs::read_to_string(installed.join("plugins/Probe/manifest.json")).unwrap();
+    assert!(kept.contains("zz-probe"), "a refused install writes nothing");
+
+    let err = PackageInstaller::uninstall("zz-shipped", roots, &data, false, None).await.unwrap_err();
+    assert!(matches!(err, PackageError::ProtectedPackage(_)));
+    assert!(bundle.join("plugins/DShipped/manifest.json").is_file());
+
+    let removed = PackageInstaller::uninstall("zz-probe", roots, &data, false, None).await.unwrap();
+    assert_eq!(removed.folder_name, "Probe");
+    assert!(!installed.join("plugins/Probe").exists());
+}
+
+#[tokio::test]
+async fn shared_root_refuses_replacing_a_protected_package() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("repo");
+    write_manifest(&root.join("widgets/Guard"), &json!({ "slug": "zz-guard", "name": "Guard", "version": "1.0.0", "protected": true }));
+    write_manifest(&root.join("plugins/Clone"), &json!({ "slug": "zz-clone", "name": "Clone", "version": "1.0.0" }));
+    let roots = PackageRoots::single(&root);
+    let data = temp.path().join("packages");
+
+    let clash = sdk_package(temp.path(), json!({ "slug": "zz-guard" }));
+    let err = PackageInstaller::install(&clash, roots, split_opts(&data)).await.unwrap_err();
+    assert!(matches!(err, PackageError::BuiltinPackage(_)));
+    let err = PackageInstaller::uninstall("zz-guard", roots, &data, false, None).await.unwrap_err();
+    assert!(matches!(err, PackageError::ProtectedPackage(_)));
+
+    let upgrade = sdk_package(temp.path(), json!({ "slug": "zz-clone", "name": "Clone", "version": "1.1.0" }));
+    let report = PackageInstaller::install(&upgrade, roots, split_opts(&data)).await.unwrap();
+    assert!(report.was_upgrade, "an unprotected package in a dev checkout still upgrades in place");
 }

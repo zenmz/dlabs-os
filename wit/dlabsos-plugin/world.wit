@@ -25,6 +25,7 @@ world %package {
     import i18n;
     import secrets;
     import licensing;
+    import keyvault;
     import core;
     import packages;
     import log;

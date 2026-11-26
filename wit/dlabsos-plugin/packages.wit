@@ -6,4 +6,16 @@ interface packages {
         method: string,
         input-json: string
     ) -> result<string, string>;
+
+    /// Installed plugins and widgets as a JSON array `[{kind, slug, name, version, protected, has_daemon, has_frontend}]`.
+    list-installed: func() -> result<string, string>;
+
+    /// Packs an installed package with the core packer; returns the archive bytes.
+    pack: func(kind: string, slug: string) -> result<list<u8>, string>;
+
+    /// Installs (or force-upgrades) a package archive of `kind` and loads its backend; returns `{slug, name, version, folder, backend_loaded}` JSON.
+    install: func(kind: string, archive: list<u8>) -> result<string, string>;
+
+    /// What this node can run: `{kernel_version, frontend_build, daemon_runner, os, platform}` JSON.
+    node-capabilities: func() -> result<string, string>;
 }

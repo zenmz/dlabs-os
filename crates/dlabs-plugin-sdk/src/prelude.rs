@@ -5,7 +5,7 @@ pub use crate::http::{
     FromRequest, Handler, Headers, IntoResponse, Json, Locale, Method, Path, Query, RawBody,
     Request, Response, Router,
 };
-pub use crate::mcp::{ToolDef, ToolResult};
+pub use crate::mcp::{McpAnnotations, ToolDef, ToolResult};
 pub use crate::package::Package;
 pub use crate::testing::TestClient;
 

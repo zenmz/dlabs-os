@@ -4,6 +4,9 @@
     clippy::field_reassign_with_default
 )]
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::time::timeout;
 use std::time::Duration;
 
 use dlabs_events::EventBus;
@@ -83,6 +86,46 @@ async fn test_http_client_execution_and_policy() {
     assert_eq!(denied, "permission-denied: http-client:evil.com");
 }
 
+
+#[tokio::test]
+async fn test_http_client_does_not_follow_redirects() {
+    let allowed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let allowed_addr = allowed.local_addr().unwrap();
+    let denied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let denied_addr = denied.local_addr().unwrap();
+
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = allowed.accept().await.unwrap();
+        let mut request = [0; 1024];
+        let _ = stream.read(&mut request).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://{denied_addr}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+    });
+
+    let response = dlabs_plugin_host::capabilities::http_client::http_send(
+        &reqwest::Client::new(),
+        "GET",
+        &format!("http://{allowed_addr}/"),
+        &[],
+        None,
+        Duration::from_secs(2),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(response.status, 302);
+    assert!(timeout(Duration::from_millis(100), denied.accept())
+        .await
+        .is_err());
+    server.await.unwrap();
+}
 #[tokio::test]
 async fn test_realtime_channel_policy_and_publish() {
     let mut perms = PackagePermissions::default();

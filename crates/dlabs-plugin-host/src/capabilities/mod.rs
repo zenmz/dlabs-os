@@ -5,6 +5,7 @@ pub mod db;
 pub mod files;
 pub mod http_client;
 pub mod i18n;
+pub mod keyvault;
 pub mod kv;
 pub mod licensing;
 pub mod log;
@@ -15,12 +16,12 @@ pub mod realtime;
 pub mod secrets;
 pub mod settings;
 
-use std::path::PathBuf;
 use wasmtime::component::Linker;
 
 use crate::capabilities::bindings::dlabsos::plugin::{
     bus as wit_bus, core as wit_core, db as wit_db, files as wit_files,
-    http_client as wit_http_client, i18n as wit_i18n, kv as wit_kv, licensing as wit_licensing,
+    http_client as wit_http_client, i18n as wit_i18n, keyvault as wit_keyvault, kv as wit_kv,
+    licensing as wit_licensing,
     log as wit_log, p2p as wit_p2p, packages as wit_packages, process as wit_process,
     realtime as wit_realtime, secrets as wit_secrets, settings as wit_settings,
 };
@@ -119,9 +120,14 @@ impl wit_i18n::Host for PluginCtx {
         if self.permissions.check_i18n().is_err() {
             return key;
         }
+        let default_locale = settings::settings_get(&self.services.settings, "locale")
+            .await
+            .map(|raw| raw.trim_matches('"').to_string())
+            .filter(|locale| !locale.is_empty())
+            .unwrap_or_else(|| "en".to_string());
         i18n::i18n_translate(
             &self.services.i18n,
-            "en",
+            &default_locale,
             &key,
             params_json.as_deref(),
             locale.as_deref(),
@@ -187,12 +193,18 @@ impl wit_process::Host for PluginCtx {
         self.permissions.check_process(&program, &args)?;
 
         let cwd_path = if let Some(dir) = cwd {
-            Some(
-                self.resolve_scope_root(&dir)
-                    .unwrap_or_else(|_| PathBuf::from(&dir)),
-            )
+            let mut resolved = None;
+            for permission in &self.permissions.files {
+                self.permissions.check_files(&permission.scope, false)?;
+                let root = self.resolve_scope_root(&permission.scope)?;
+                if let Ok(path) = process::resolve_scope_cwd(&root, &permission.scope, &dir) {
+                    resolved = Some(path);
+                    break;
+                }
+            }
+            Some(resolved.ok_or_else(|| format!("permission-denied: process:cwd:{dir}"))?)
         } else {
-            self.resolve_scope_root("data").ok()
+            None
         };
 
         process::process_run(
@@ -303,10 +315,63 @@ impl wit_p2p::Host for PluginCtx {
     }
 
     async fn identity(&mut self) -> String {
-        if self.permissions.check_p2p().is_err() {
-            return String::new();
+        if let Err(e) = self.permissions.check_p2p() {
+            return e;
         }
         p2p::p2p_identity(self.services.p2p.as_ref())
+    }
+
+    async fn doc_put(&mut self, topic: String, key: String, value: String) -> Result<(), String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_doc_put(self.services.p2p.as_ref(), &topic, &key, &value).await
+    }
+
+    async fn doc_set_key(
+        &mut self,
+        topic: String,
+        peer: Option<String>,
+        key_hex: Option<String>,
+    ) -> Result<(), String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_doc_set_key(self.services.p2p.as_ref(), &topic, peer.as_deref(), key_hex.as_deref()).await
+    }
+
+    async fn blob_has(&mut self, hash: String) -> bool {
+        self.permissions.check_p2p().is_ok() && p2p::p2p_blob_has(self.services.p2p.as_ref(), &hash)
+    }
+
+    async fn blob_pull(&mut self, peer: String, hash: String) -> Result<(), String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_blob_pull(self.services.p2p.as_ref(), &peer, &hash).await
+    }
+
+    async fn contacts(&mut self) -> String {
+        if self.permissions.check_p2p().is_err() {
+            return "[]".to_string();
+        }
+        p2p::p2p_contacts(self.services.p2p.as_ref()).await
+    }
+
+    async fn mailbox_send_frame(
+        &mut self,
+        recipient: String,
+        app: String,
+        msg_type: String,
+        id: String,
+        payload_json: String,
+    ) -> Result<(), String> {
+        self.permissions.check_mailbox_app(&self.slug, &app)?;
+        p2p::p2p_mailbox_send_frame(self.services.p2p.as_ref(), &recipient, &app, &msg_type, &id, &payload_json).await
+    }
+
+    async fn blob_send(&mut self, peer: String, bytes: Vec<u8>, mime: String) -> Result<String, String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_blob_send(self.services.p2p.as_ref(), &peer, bytes, &mime).await
+    }
+
+    async fn blob_pin(&mut self, hash: String, pinned: bool) -> Result<(), String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_blob_pin(self.services.p2p.as_ref(), &hash, pinned)
     }
 }
 
@@ -323,7 +388,7 @@ impl wit_licensing::Host for PluginCtx {
                 expires_at: None,
             };
         }
-        licensing::licensing_get_status(&self.services.licensing_tier, true, None)
+        self.services.license_status(&package_slug).await
     }
 
     async fn verify_signature(
@@ -334,6 +399,44 @@ impl wit_licensing::Host for PluginCtx {
     ) -> bool {
         licensing::licensing_verify_signature(&data, &signature, &public_key)
     }
+
+    async fn resolve_cert(&mut self, cert_id: String) -> Result<Option<String>, String> {
+        self.permissions.check_license_store()?;
+        let store = self.services.license_store().await?;
+        Ok(store.resolve_cert(&cert_id).await?.map(|cert| cert.to_string()))
+    }
+
+    async fn revoked_cert_ids(&mut self) -> Result<Vec<String>, String> {
+        self.permissions.check_license_store()?;
+        self.services.license_store().await?.revoked_cert_ids().await
+    }
+
+    async fn root_policy(&mut self, epoch: u32) -> Result<Option<String>, String> {
+        self.permissions.check_license_store()?;
+        let store = self.services.license_store().await?;
+        Ok(store.root_policy(epoch).await?.map(|policy| policy.to_string()))
+    }
+
+    async fn overview(&mut self) -> Result<String, String> {
+        self.permissions.check_license_store()?;
+        Ok(self.services.license_store().await?.overview().await?.to_string())
+    }
+
+    async fn import_bundle(&mut self, bundle_json: String, held_payloads_json: String) -> Result<String, String> {
+        self.permissions.check_license_store()?;
+        let bundle = serde_json::from_str(&bundle_json).map_err(|e| format!("invalid bundle JSON: {e}"))?;
+        let held = serde_json::from_str(&held_payloads_json).map_err(|e| format!("invalid payloads JSON: {e}"))?;
+        let store = self.services.license_store().await?;
+        Ok(store.import_bundle(bundle, held).await?.to_string())
+    }
+}
+
+impl wit_keyvault::Host for PluginCtx {
+    async fn unlock(&mut self, role: String, passphrase: String) -> Result<Option<wit_keyvault::UnlockedKey>, String> {
+        self.permissions.check_keyvault(&role)?;
+        let storage = self.services.keyvault_storage.clone().ok_or("keyvault-unavailable")?;
+        keyvault::keyvault_unlock(&storage, &role, &passphrase).await
+    }
 }
 
 impl wit_core::Host for PluginCtx {
@@ -341,22 +444,23 @@ impl wit_core::Host for PluginCtx {
         if self.permissions.check_core().is_err() {
             return Vec::new();
         }
-        let store = self.services.core_store.read().await;
-        store.get_projects()
+        match self.services.core_provider().await {
+            Some(provider) => provider.get_projects().await,
+            None => Vec::new(),
+        }
     }
 
     async fn get_task(&mut self, task_id: String) -> Option<wit_core::TaskInfo> {
         if self.permissions.check_core().is_err() {
             return None;
         }
-        let store = self.services.core_store.read().await;
-        store.get_task(&task_id)
+        self.services.core_provider().await?.get_task(&task_id).await
     }
 
     async fn update_task(&mut self, task_id: String, status: String) -> Result<(), String> {
         self.permissions.check_core()?;
-        let mut store = self.services.core_store.write().await;
-        store.update_task(&task_id, &status)
+        let provider = self.services.core_provider().await.ok_or_else(|| "core-unavailable".to_string())?;
+        provider.update_task(&task_id, &status).await
     }
 }
 
@@ -372,6 +476,26 @@ impl wit_packages::Host for PluginCtx {
         self.services
             .call_package(&target_package, &point, &method, &input_json)
             .await
+    }
+
+    async fn list_installed(&mut self) -> Result<String, String> {
+        self.permissions.check_manage_packages()?;
+        Ok(self.services.package_admin().await?.list_installed().await?.to_string())
+    }
+
+    async fn pack(&mut self, kind: String, slug: String) -> Result<Vec<u8>, String> {
+        self.permissions.check_manage_packages()?;
+        self.services.package_admin().await?.pack(&kind, &slug).await
+    }
+
+    async fn install(&mut self, kind: String, archive: Vec<u8>) -> Result<String, String> {
+        self.permissions.check_manage_packages()?;
+        Ok(self.services.package_admin().await?.install(&kind, &archive).await?.to_string())
+    }
+
+    async fn node_capabilities(&mut self) -> Result<String, String> {
+        self.permissions.check_manage_packages()?;
+        Ok(self.services.package_admin().await?.node_capabilities().await.to_string())
     }
 }
 
@@ -424,6 +548,9 @@ pub fn add_capabilities_to_linker(linker: &mut Linker<PluginCtx>) -> wasmtime::R
         linker,
         |ctx| ctx,
     )?;
+    wit_keyvault::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(linker, |ctx| {
+        ctx
+    })?;
     wit_core::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(linker, |ctx| {
         ctx
     })?;

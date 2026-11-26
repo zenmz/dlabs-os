@@ -113,6 +113,85 @@ impl BinaryFinder {
     }
 }
 
+/// Resolve an existing working directory beneath a granted filesystem scope.
+pub fn resolve_cwd(root: &Path, cwd: &str) -> Result<PathBuf, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let candidate = Path::new(cwd);
+    let candidate = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        root.join(candidate)
+    };
+    let candidate = candidate.canonicalize().map_err(|e| e.to_string())?;
+    if !candidate.is_dir() || !candidate.starts_with(&root) {
+        return Err(format!("permission-denied: process:cwd:{cwd}"));
+    }
+    Ok(candidate)
+}
+
+/// Resolve a cwd relative to a granted filesystem scope, accepting its name as an alias.
+pub fn resolve_scope_cwd(root: &Path, scope_name: &str, cwd: &str) -> Result<PathBuf, String> {
+    if cwd == scope_name {
+        resolve_cwd(root, ".")
+    } else {
+        resolve_cwd(root, cwd)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{resolve_cwd, resolve_scope_cwd};
+
+    #[test]
+    fn resolve_scope_cwd_accepts_scope_name_as_alias() {
+        let temp = tempfile::tempdir().unwrap();
+        let scope = temp.path().join("projects");
+        std::fs::create_dir(&scope).unwrap();
+
+        assert_eq!(
+            resolve_scope_cwd(&scope, "projects", "projects").unwrap(),
+            scope.canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn resolve_scope_cwd_keeps_nested_paths_and_denies_outside_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let scope = temp.path().join("projects");
+        let child = scope.join("child");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&child).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+
+        assert_eq!(
+            resolve_scope_cwd(&scope, "projects", "child").unwrap(),
+            child.canonicalize().unwrap()
+        );
+        assert!(resolve_scope_cwd(&scope, "projects", outside.to_str().unwrap()).is_err());
+    }
+
+    #[test]
+    fn resolve_cwd_allows_directory_within_scope() {
+        let temp = tempfile::tempdir().unwrap();
+        let child = temp.path().join("child");
+        std::fs::create_dir(&child).unwrap();
+
+        assert_eq!(resolve_cwd(temp.path(), "child").unwrap(), child.canonicalize().unwrap());
+    }
+
+    #[test]
+    fn resolve_cwd_denies_directory_outside_scope() {
+        let temp = tempfile::tempdir().unwrap();
+        let scope = temp.path().join("scope");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir(&scope).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+
+        assert!(resolve_cwd(&scope, outside.to_str().unwrap()).is_err());
+        assert!(resolve_cwd(&scope, "missing").is_err());
+    }
+}
+
 /// Execute allowlisted binary with arguments, optional working directory, and timeout.
 pub async fn process_run(
     program: &str,

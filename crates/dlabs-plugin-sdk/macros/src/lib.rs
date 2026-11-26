@@ -5,7 +5,7 @@ use syn::{ItemFn, parse_macro_input};
 /// Macro to export a plugin package entrypoint.
 ///
 /// Applied to a function returning a `dlabs_plugin_sdk::Package`:
-/// ```rust
+/// ```rust,ignore
 /// #[dlabs_plugin_sdk::package]
 /// fn init() -> Package {
 ///     Package::new()

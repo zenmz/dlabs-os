@@ -22,12 +22,57 @@ pub struct PluginHostServices {
     pub broadcaster: Option<Arc<dlabs_realtime::Broadcaster>>,
     pub job_queue: Option<Arc<dlabs_jobs::JobQueue>>,
     pub p2p: Option<Arc<dlabs_p2p::P2pHandle>>,
-    pub licensing_tier: String,
-    pub core_store: Arc<RwLock<crate::capabilities::core::CoreStore>>,
+    pub license_resolver: Arc<RwLock<Option<Arc<dyn crate::capabilities::licensing::LicenseResolver>>>>,
+    /// Backs the `core` hostcalls; unset until the host wires its database and agent mesh.
+    pub core_provider: Arc<RwLock<Option<Arc<dyn crate::capabilities::core::CoreProvider>>>>,
     pub package_caller: Arc<RwLock<Option<Arc<dyn crate::capabilities::packages::PackageCaller>>>>,
+    /// Backs the `packages` list/pack/install hostcalls; unset until the host wires its installer.
+    pub package_admin: Arc<RwLock<Option<Arc<dyn crate::capabilities::packages::PackageAdmin>>>>,
+    /// Application storage root holding `licensing/keys/{role}.envelope.json` (`keyvault.unlock`); unset = no KeyVault.
+    pub keyvault_storage: Option<PathBuf>,
 }
 
 impl PluginHostServices {
+    /// Configure the license resolver backing the `licensing.get-status` hostcall.
+    pub async fn set_license_resolver(
+        &self,
+        resolver: Arc<dyn crate::capabilities::licensing::LicenseResolver>,
+    ) {
+        *self.license_resolver.write().await = Some(resolver);
+    }
+
+    /// License status for a package; unresolvable lookups fail closed.
+    pub async fn license_status(
+        &self,
+        package_slug: &str,
+    ) -> crate::capabilities::bindings::dlabsos::plugin::licensing::LicenseStatus {
+        let resolver = self.license_resolver.read().await.clone();
+        let Some(resolver) = resolver else {
+            return crate::capabilities::licensing::license_unavailable();
+        };
+        match resolver.package_decision(package_slug).await {
+            Ok(decision) => crate::capabilities::licensing::license_status(decision.as_ref()),
+            Err(error) => {
+                tracing::warn!(package_slug, %error, "License lookup failed");
+                crate::capabilities::licensing::license_unavailable()
+            }
+        }
+    }
+
+    /// The license resolver backing the license store hostcalls.
+    pub(crate) async fn license_store(&self) -> Result<Arc<dyn crate::capabilities::licensing::LicenseResolver>, String> {
+        self.license_resolver.read().await.clone().ok_or_else(|| "license-store-unavailable".to_string())
+    }
+
+    /// Configure the provider backing the `core` hostcalls.
+    pub async fn set_core_provider(&self, provider: Arc<dyn crate::capabilities::core::CoreProvider>) {
+        *self.core_provider.write().await = Some(provider);
+    }
+
+    pub(crate) async fn core_provider(&self) -> Option<Arc<dyn crate::capabilities::core::CoreProvider>> {
+        self.core_provider.read().await.clone()
+    }
+
     /// Configure package dispatcher for cross-package extension calls.
     pub async fn set_package_caller(
         &self,
@@ -55,6 +100,15 @@ impl PluginHostServices {
             ))
         }
     }
+
+    /// Configure the installer backing the `packages` list/pack/install hostcalls.
+    pub async fn set_package_admin(&self, admin: Arc<dyn crate::capabilities::packages::PackageAdmin>) {
+        *self.package_admin.write().await = Some(admin);
+    }
+
+    pub(crate) async fn package_admin(&self) -> Result<Arc<dyn crate::capabilities::packages::PackageAdmin>, String> {
+        self.package_admin.read().await.clone().ok_or_else(|| "package-admin-unavailable".to_string())
+    }
 }
 
 impl std::fmt::Debug for PluginHostServices {
@@ -72,16 +126,13 @@ impl Default for PluginHostServices {
         let temp_dir = std::env::temp_dir().join("dlabs_plugins_default");
         let _ = std::fs::create_dir_all(&temp_dir);
 
-        let key = dlabs_crypt::Key::from_bytes([0x42; 32]);
-        let encrypter = Arc::new(dlabs_crypt::Encrypter::new(key, Vec::new()));
-
         let broadcaster = Arc::new(dlabs_realtime::Broadcaster::new(
             dlabs_realtime::RealtimeState::new(dlabs_realtime::RealtimeConfig::default()),
         ));
 
         Self {
             settings: Arc::new(RwLock::new(HashMap::new())),
-            encrypter: Some(encrypter),
+            encrypter: None,
             i18n: Arc::new(dlabs_i18n::I18n::default()),
             base_packages_dir: temp_dir,
             projects_dir: None,
@@ -91,9 +142,11 @@ impl Default for PluginHostServices {
             broadcaster: Some(broadcaster),
             job_queue: None,
             p2p: None,
-            licensing_tier: "pro".to_string(),
-            core_store: Arc::new(RwLock::new(crate::capabilities::core::CoreStore::default())),
+            license_resolver: Arc::new(RwLock::new(None)),
+            core_provider: Arc::new(RwLock::new(None)),
             package_caller: Arc::new(RwLock::new(None)),
+            package_admin: Arc::new(RwLock::new(None)),
+            keyvault_storage: None,
         }
     }
 }
@@ -120,12 +173,12 @@ impl std::fmt::Debug for PluginCtx {
 }
 
 impl PluginCtx {
-    /// Create a new store context with default services and allow_all permissions.
+    /// Create a new store context with default services and deny-by-default permissions.
     pub fn new(slug: impl Into<String>, version: impl Into<String>) -> Self {
         Self::with_capabilities(
             slug,
             version,
-            Arc::new(PackagePermissions::allow_all()),
+            Arc::new(PackagePermissions::default()),
             None,
             Arc::new(PluginHostServices::default()),
         )
@@ -195,6 +248,37 @@ impl PluginCtx {
                 .ok_or_else(|| "home directory not configured".to_string()),
             other => Err(format!("permission-denied: files:{other}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PackagePermissions, PluginCtx, PluginHostServices};
+
+    #[test]
+    fn default_context_denies_db_http_and_process() {
+        let ctx = PluginCtx::new("test-plugin", "1.0.0");
+
+        assert!(!ctx.permissions.db);
+        assert!(ctx.permissions.http.is_empty());
+        assert!(ctx.permissions.process.is_empty());
+    }
+
+    #[test]
+    fn default_host_services_have_no_encrypter_or_license_resolver() {
+        let services = PluginHostServices::default();
+
+        assert!(services.encrypter.is_none());
+        assert!(services.license_resolver.try_read().is_ok_and(|resolver| resolver.is_none()));
+    }
+
+    #[test]
+    fn default_permissions_deny_db_http_and_process() {
+        let permissions = PackagePermissions::default();
+
+        assert!(!permissions.db);
+        assert!(permissions.http.is_empty());
+        assert!(permissions.process.is_empty());
     }
 }
 

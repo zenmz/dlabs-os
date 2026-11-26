@@ -591,6 +591,19 @@ pub mod p2p {
                 Ok(())
             }
         }
+
+        /// Sends a frame under an explicit `app` and message `id`; receivers drop `(app, id)` duplicates.
+        pub fn send_frame(recipient: &str, app: &str, msg_type: &str, id: &str, payload_json: &str) -> Result<(), String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::mailbox_send_frame(recipient, app, msg_type, id, payload_json)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (recipient, app, msg_type, id, payload_json);
+                Err("p2p-unavailable".to_string())
+            }
+        }
     }
 
     pub mod doc {
@@ -603,6 +616,31 @@ pub mod p2p {
             {
                 let _ = doc_id;
                 None
+            }
+        }
+
+        pub fn put(topic: &str, key: &str, value: &str) -> Result<(), String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::doc_put(topic, key, value)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (topic, key, value);
+                Err("p2p-unavailable".to_string())
+            }
+        }
+
+        /// 1:1 ECDH key with `peer`, or a group `key_hex`.
+        pub fn set_key(topic: &str, peer: Option<&str>, key_hex: Option<&str>) -> Result<(), String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::doc_set_key(topic, peer, key_hex)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (topic, peer, key_hex);
+                Err("p2p-unavailable".to_string())
             }
         }
     }
@@ -619,6 +657,56 @@ pub mod p2p {
                 None
             }
         }
+
+        pub fn has(hash: &str) -> bool {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::blob_has(hash)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = hash;
+                false
+            }
+        }
+
+        pub fn pull(peer: &str, hash: &str) -> Result<(), String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::blob_pull(peer, hash)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (peer, hash);
+                Err("p2p-unavailable".to_string())
+            }
+        }
+
+        /// Stores `bytes` locally and streams them to `peer`; returns the blob id (sha256 hex).
+        pub fn send(peer: &str, bytes: &[u8], mime: &str) -> Result<String, String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::blob_send(peer, bytes, mime)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (peer, bytes, mime);
+                Err("p2p-unavailable".to_string())
+            }
+        }
+
+        /// Pins a stored blob against sweeping, or releases it; unpinning never deletes bytes.
+        pub fn pin(hash: &str, pinned: bool) -> Result<(), String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::blob_pin(hash, pinned)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (hash, pinned);
+                Err("p2p-unavailable".to_string())
+            }
+        }
     }
 
     pub fn identity() -> String {
@@ -629,6 +717,18 @@ pub mod p2p {
         #[cfg(not(target_arch = "wasm32"))]
         {
             "local-peer".to_string()
+        }
+    }
+
+    /// The contact directory as a JSON array (same shape as `/api/p2p/contacts`, stale contacts excluded).
+    pub fn contacts() -> String {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::p2p::contacts()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            "[]".to_string()
         }
     }
 }
@@ -666,6 +766,95 @@ pub mod licensing {
         {
             let _ = (data, signature, public_key);
             true
+        }
+    }
+
+    /// `{cert_type, cert}` of a cert in the core governance forest (release signers included).
+    pub fn resolve_cert(cert_id: &str) -> Result<Option<serde_json::Value>, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::licensing::resolve_cert(cert_id)?
+                .map(|raw| serde_json::from_str(&raw).map_err(|e| e.to_string()))
+                .transpose()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = cert_id;
+            Err("license-store-unavailable".to_string())
+        }
+    }
+
+    /// Cert ids revoked by a valid per-cert `cert-revoke`.
+    pub fn revoked_cert_ids() -> Result<Vec<String>, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::licensing::revoked_cert_ids()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Err("license-store-unavailable".to_string())
+        }
+    }
+
+    /// The current RootPolicy JSON when its epoch is `epoch`.
+    pub fn root_policy(epoch: u32) -> Result<Option<serde_json::Value>, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::licensing::root_policy(epoch)?
+                .map(|raw| serde_json::from_str(&raw).map_err(|e| e.to_string()))
+                .transpose()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = epoch;
+            Err("license-store-unavailable".to_string())
+        }
+    }
+
+    /// License Center summary `{licenses, trials, freshness, gate_readiness}`.
+    pub fn overview() -> Result<serde_json::Value, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let raw = crate::bindings::dlabsos::plugin::licensing::overview()?;
+            serde_json::from_str(&raw).map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Err("license-store-unavailable".to_string())
+        }
+    }
+
+    /// Offline LicenseBundle import; returns `{entitlement, changed}` (the recomputed cache row and whether it moved).
+    pub fn import_bundle(bundle: &serde_json::Value, held_payloads: &serde_json::Value) -> Result<serde_json::Value, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let raw = crate::bindings::dlabsos::plugin::licensing::import_bundle(&bundle.to_string(), &held_payloads.to_string())?;
+            serde_json::from_str(&raw).map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (bundle, held_payloads);
+            Err("license-store-unavailable".to_string())
+        }
+    }
+}
+
+// ==========================================
+// KEYVAULT CAPABILITY
+// ==========================================
+pub mod keyvault {
+    pub use crate::bindings::dlabsos::plugin::keyvault::UnlockedKey;
+
+    /// Unlocks this node's `role` key; `None` when the envelope is missing or the passphrase is wrong.
+    pub fn unlock(role: &str, passphrase: &str) -> Result<Option<UnlockedKey>, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::keyvault::unlock(role, passphrase)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (role, passphrase);
+            Err("keyvault-unavailable".to_string())
         }
     }
 }
@@ -744,5 +933,57 @@ pub mod packages {
         let input_s = serde_json::to_string(input).map_err(|e| e.to_string())?;
         let res_s = call(target_pkg, point, method, &input_s)?;
         serde_json::from_str::<R>(&res_s).map_err(|e| format!("Failed to parse response: {e}"))
+    }
+
+    /// Installed plugins and widgets as JSON `[{kind, slug, name, version, protected, has_daemon, has_frontend}]`.
+    pub fn list_installed() -> Result<Value, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let raw = crate::bindings::dlabsos::plugin::packages::list_installed()?;
+            serde_json::from_str(&raw).map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Err("package admin unavailable outside the DLabsOS host".to_string())
+        }
+    }
+
+    /// Archive bytes of an installed package, packed by the core packer.
+    pub fn pack(kind: &str, slug: &str) -> Result<Vec<u8>, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::packages::pack(kind, slug)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (kind, slug);
+            Err("package admin unavailable outside the DLabsOS host".to_string())
+        }
+    }
+
+    /// Installs (or force-upgrades) an archive and loads its backend; returns `{slug, name, version, ...}`.
+    pub fn install(kind: &str, archive: &[u8]) -> Result<Value, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let raw = crate::bindings::dlabsos::plugin::packages::install(kind, archive)?;
+            serde_json::from_str(&raw).map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (kind, archive);
+            Err("package admin unavailable outside the DLabsOS host".to_string())
+        }
+    }
+
+    /// What this node can run: `{kernel_version, frontend_build, daemon_runner, os, platform}`.
+    pub fn node_capabilities() -> Result<Value, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            serde_json::from_str(&crate::bindings::dlabsos::plugin::packages::node_capabilities()?).map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Err("package admin unavailable outside the DLabsOS host".to_string())
+        }
     }
 }

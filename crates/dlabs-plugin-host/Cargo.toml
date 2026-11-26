@@ -25,6 +25,7 @@ thiserror = { workspace = true }
 anyhow = { workspace = true }
 dlabs-config = { workspace = true }
 dlabs-keyvault = { workspace = true }
+dlabs-licensing = { workspace = true }
 dlabs-db = { workspace = true }
 dlabs-crypt = { workspace = true }
 dlabs-i18n = { workspace = true }

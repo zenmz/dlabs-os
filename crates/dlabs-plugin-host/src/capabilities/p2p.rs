@@ -37,11 +37,69 @@ pub async fn p2p_blob_get(handle: Option<&Arc<P2pHandle>>, hash: &str) -> Option
     None
 }
 
-/// Retrieves this node's public P2P endpoint identity.
+/// This node's public P2P endpoint identity; empty without a node.
 pub fn p2p_identity(handle: Option<&Arc<P2pHandle>>) -> String {
-    if let Some(p2p) = handle {
-        p2p.endpoint_id().to_string()
-    } else {
-        "mock-p2p-node-identity".to_string()
-    }
+    handle.map(|p2p| p2p.endpoint_id().to_string()).unwrap_or_default()
+}
+
+/// Writes one doc key; values are encrypted by the node when the topic has a key.
+pub async fn p2p_doc_put(handle: Option<&Arc<P2pHandle>>, topic: &str, key: &str, value: &str) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    p2p.doc_put(topic, key, value).await.map_err(|e| format!("p2p-doc-put-failed: {e}"))
+}
+
+/// Registers a topic encryption key (1:1 ECDH with `peer`, or a group `key_hex`).
+pub async fn p2p_doc_set_key(
+    handle: Option<&Arc<P2pHandle>>,
+    topic: &str,
+    peer: Option<&str>,
+    key_hex: Option<&str>,
+) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    p2p.doc_set_key(topic, peer, key_hex).await.map_err(|e| format!("p2p-doc-set-key-failed: {e}"))
+}
+
+pub fn p2p_blob_has(handle: Option<&Arc<P2pHandle>>, hash: &str) -> bool {
+    handle.is_some_and(|p2p| p2p.blob_has(hash))
+}
+
+pub async fn p2p_blob_pull(handle: Option<&Arc<P2pHandle>>, peer: &str, hash: &str) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    p2p.blob_pull(peer, hash).await.map_err(|e| format!("p2p-blob-pull-failed: {e}"))
+}
+
+/// The contact directory as a JSON array, stale contacts excluded; empty without a node.
+pub async fn p2p_contacts(handle: Option<&Arc<P2pHandle>>) -> String {
+    let contacts = match handle {
+        Some(p2p) => p2p.contact_list(false).await,
+        None => Vec::new(),
+    };
+    serde_json::Value::Array(contacts).to_string()
+}
+
+/// Sends a mailbox frame with an explicit app and message id; errors when no node runs.
+pub async fn p2p_mailbox_send_frame(
+    handle: Option<&Arc<P2pHandle>>,
+    recipient: &str,
+    app: &str,
+    msg_type: &str,
+    id: &str,
+    payload_json: &str,
+) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    p2p.mailbox_send(recipient, app, msg_type, id, payload_json)
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("p2p-mailbox-send-failed: {e}"))
+}
+
+/// Stores the bytes locally and streams them to `peer`; returns the blob id.
+pub async fn p2p_blob_send(handle: Option<&Arc<P2pHandle>>, peer: &str, bytes: Vec<u8>, mime: &str) -> Result<String, String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    p2p.blob_send(peer, mime, bytes.into()).await.map_err(|e| format!("p2p-blob-send-failed: {e}"))
+}
+
+pub fn p2p_blob_pin(handle: Option<&Arc<P2pHandle>>, hash: &str, pinned: bool) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    p2p.blob_pin(hash, pinned).map(|_| ()).map_err(|e| format!("p2p-blob-pin-failed: {e}"))
 }

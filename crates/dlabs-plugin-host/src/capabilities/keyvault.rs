@@ -1,0 +1,35 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use dlabs_keyvault::{FailedAttemptTracker, HotKeyVault, KeyVaultError, KeyVaultPaths, MachineIdResolver};
+use dlabs_licensing::domain_separation::NETWORK_ID;
+
+use crate::capabilities::bindings::dlabsos::plugin::keyvault::UnlockedKey;
+
+/// `UnlocksRoleKey::unlockRoleKey()`: `None` when the envelope is missing or the passphrase is wrong (deliberately indistinguishable).
+pub async fn keyvault_unlock(storage: &Path, role: &str, passphrase: &str) -> Result<Option<UnlockedKey>, String> {
+    let envelope = KeyVaultPaths::envelope(storage, role);
+    let attempts = KeyVaultPaths::attempts(storage, role);
+    let role = role.to_string();
+    let passphrase = passphrase.to_string();
+    // Argon2id unwrapping is CPU-bound; keep it off the async workers.
+    tokio::task::spawn_blocking(move || {
+        let vault = HotKeyVault::new(
+            role,
+            NETWORK_ID,
+            envelope,
+            Arc::from(MachineIdResolver::detect()),
+            FailedAttemptTracker::new(attempts),
+        );
+        if !vault.exists() {
+            return Ok(None);
+        }
+        match vault.unlock(&passphrase, chrono::Utc::now().timestamp()) {
+            Ok(key) => Ok(Some(UnlockedKey { public_key: key.public_key().to_string(), seed_hex: key.seed_hex().to_string() })),
+            Err(KeyVaultError::DecryptionFailed) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    })
+    .await
+    .map_err(|error| format!("keyvault-unlock-failed: {error}"))?
+}

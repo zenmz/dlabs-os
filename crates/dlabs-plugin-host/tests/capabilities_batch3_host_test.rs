@@ -8,10 +8,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use dlabs_plugin_host::capabilities::core::CoreStore;
-use dlabs_plugin_host::capabilities::licensing::{
-    licensing_get_status, licensing_verify_signature,
-};
+use dlabs_plugin_host::capabilities::licensing::{license_status, licensing_verify_signature};
 use dlabs_plugin_host::capabilities::p2p::{
     p2p_blob_get, p2p_doc_get, p2p_identity, p2p_mailbox_send,
 };
@@ -31,7 +28,7 @@ async fn test_p2p_permission_policy_and_fallbacks() {
     assert!(perms_granted.check_p2p().is_ok());
 
     // Without an active P2P daemon, host functions provide safe mock defaults
-    assert_eq!(p2p_identity(None), "mock-p2p-node-identity");
+    assert_eq!(p2p_identity(None), "");
     assert!(
         p2p_mailbox_send(None, "my-pkg", "peer-1", "chat", b"hello")
             .await
@@ -57,9 +54,18 @@ fn test_licensing_policy_and_signature_verification() {
     perms.licensing = true;
     assert!(perms.check_licensing("my-pkg", "other-pkg").is_ok());
 
-    let status = licensing_get_status("pro", true, None);
-    assert!(status.valid);
-    assert_eq!(status.tier, "pro");
+    let unlicensed = license_status(None);
+    assert!(unlicensed.valid);
+    assert_eq!(unlicensed.tier, "free");
+
+    let mut decision = dlabs_licensing::LicenseDecision::absent("plugin:foo".to_string());
+    decision.status = "trial".to_string();
+    decision.allowed = true;
+    decision.effective_expiry = Some(0);
+    let trial = license_status(Some(&decision));
+    assert!(trial.valid);
+    assert_eq!(trial.tier, "trial");
+    assert_eq!(trial.expires_at.as_deref(), Some("1970-01-01T00:00:00+00:00"));
 
     // Ed25519 signature verification test
     let signing_key = SigningKey::from_bytes(&[0x42u8; 32]);
@@ -101,8 +107,8 @@ fn test_licensing_policy_and_signature_verification() {
     ));
 }
 
-#[tokio::test]
-async fn test_core_projects_and_tasks() {
+#[test]
+fn test_core_permission_policy() {
     let perms_denied = PackagePermissions::default();
     assert_eq!(
         perms_denied.check_core().unwrap_err(),
@@ -112,31 +118,6 @@ async fn test_core_projects_and_tasks() {
     let mut perms_granted = PackagePermissions::default();
     perms_granted.core = true;
     assert!(perms_granted.check_core().is_ok());
-
-    let mut store = CoreStore::new();
-    assert!(store.get_projects().is_empty());
-
-    store.add_project("proj-1", "DLabs Core", "/path/to/project");
-    store.add_task(
-        "task-1",
-        "Implement WIT v1",
-        "in_progress",
-        Some("proj-1".to_string()),
-    );
-
-    let projects = store.get_projects();
-    assert_eq!(projects.len(), 1);
-    assert_eq!(projects[0].name, "DLabs Core");
-
-    let task = store.get_task("task-1").unwrap();
-    assert_eq!(task.title, "Implement WIT v1");
-    assert_eq!(task.status, "in_progress");
-
-    store.update_task("task-1", "completed").unwrap();
-    assert_eq!(store.get_task("task-1").unwrap().status, "completed");
-
-    let err = store.update_task("nonexistent", "completed").unwrap_err();
-    assert!(err.contains("task-not-found"));
 }
 
 struct MockPackageCaller;

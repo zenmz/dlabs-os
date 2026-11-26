@@ -37,11 +37,7 @@ pub async fn bus_enqueue(
     payload_json: &str,
     delay_seconds: Option<u64>,
 ) -> Result<String, String> {
-    let full_job_name = if job.starts_with(slug) {
-        job.to_string()
-    } else {
-        format!("{slug}.{job}")
-    };
+    let full_job_name = crate::dispatch::package_job_type(slug, job);
 
     if let Some(q) = queue {
         let opts = EnqueueOptions {

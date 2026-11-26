@@ -19,28 +19,61 @@ pub fn resolve_scoped_path(root: &Path, rel_path: &str) -> Result<PathBuf, Strin
         }
     }
 
-    let target = root.join(normalized);
+    let canonical_root = root.canonicalize().map_err(|e| e.to_string())?;
+    let mut resolved = canonical_root.clone();
 
-    // If target exists, canonicalize and verify it starts with canonical root
-    if target.exists() {
-        let canon_target = target.canonicalize().map_err(|e| e.to_string())?;
-        let canon_root = root.canonicalize().map_err(|e| e.to_string())?;
-        if !canon_target.starts_with(&canon_root) {
-            return Err("path traversal rejected: target escapes scope root".to_string());
-        }
-        Ok(canon_target)
-    } else {
-        // For non-existent target, verify parent if it exists
-        if let Some(parent) = target.parent()
-            && parent.exists()
-        {
-            let canon_parent = parent.canonicalize().map_err(|e| e.to_string())?;
-            let canon_root = root.canonicalize().map_err(|e| e.to_string())?;
-            if !canon_parent.starts_with(&canon_root) {
-                return Err("path traversal rejected: parent escapes scope root".to_string());
+    let mut components = normalized.components().peekable();
+    while let Some(Component::Normal(component)) = components.next() {
+        resolved.push(component);
+
+        match std::fs::symlink_metadata(&resolved) {
+            Ok(_) => {
+                resolved = resolved.canonicalize().map_err(|e| e.to_string())?;
+                if !resolved.starts_with(&canonical_root) {
+                    return Err("path traversal rejected: target escapes scope root".to_string());
+                }
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                for component in components {
+                    resolved.push(component.as_os_str());
+                }
+                break;
+            }
+            Err(error) => return Err(error.to_string()),
         }
-        Ok(target)
+    }
+
+    Ok(resolved)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::resolve_scoped_path;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn rejects_existing_and_nonexistent_targets_beneath_escaping_symlink() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        let outside = temp.path().join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("existing.txt"), b"outside").unwrap();
+        symlink(&outside, root.join("escape")).unwrap();
+
+        assert!(resolve_scoped_path(&root, "escape/existing.txt").is_err());
+        assert!(resolve_scoped_path(&root, "escape/new/nested.txt").is_err());
+    }
+
+    #[test]
+    fn permits_nonexistent_suffix_beneath_in_scope_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+
+        assert_eq!(
+            resolve_scoped_path(root, "new/nested.txt").unwrap(),
+            root.canonicalize().unwrap().join("new/nested.txt")
+        );
     }
 }
 

@@ -5,6 +5,15 @@ pub use crate::bindings::exports::dlabsos::plugin::mcp::{ToolDef, ToolResult};
 
 pub type McpHandlerFn = Arc<dyn Fn(&str) -> Result<String, String> + Send + Sync>;
 
+/// How a tool behaves toward a chat that already holds member-written data.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct McpAnnotations {
+    /// Changes nothing; always offered.
+    pub read_only: bool,
+    /// Changes state but applies the peer-data rules itself; still offered to a marked chat.
+    pub allowed_with_peer_data: bool,
+}
+
 pub struct McpTool {
     pub name: String,
     pub description: String,
@@ -65,12 +74,27 @@ impl McpRegistry {
     where
         F: Fn(&str) -> Result<String, String> + Send + Sync + 'static,
     {
+        self.register_annotated(name, description, input_schema, McpAnnotations::default(), handler)
+    }
+
+    /// Registers a tool with its peer-data annotations, which decide whether a chat holding member data is offered it.
+    pub fn register_annotated<F>(
+        &mut self,
+        name: impl Into<String>,
+        description: impl Into<String>,
+        input_schema: impl Into<String>,
+        annotations: McpAnnotations,
+        handler: F,
+    ) -> &mut Self
+    where
+        F: Fn(&str) -> Result<String, String> + Send + Sync + 'static,
+    {
         self.tools.push(Arc::new(McpTool {
             name: name.into(),
             description: description.into(),
             input_schema: input_schema.into(),
-            read_only: false,
-            allowed_with_peer_data: false,
+            read_only: annotations.read_only,
+            allowed_with_peer_data: annotations.allowed_with_peer_data,
             handler: Arc::new(handler),
         }));
         self

@@ -6,6 +6,7 @@
 
 pub mod cache;
 pub mod capabilities;
+pub mod dispatch;
 pub mod elevated;
 pub mod engine;
 pub mod error;
@@ -15,6 +16,7 @@ pub mod metrics;
 pub mod package;
 pub mod permissions;
 pub mod router;
+pub mod sdk;
 pub mod state;
 
 pub use cache::CompileCache;
