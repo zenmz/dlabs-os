@@ -178,7 +178,7 @@ async fn hardening_dedupes_install_jobs_exposes_pins_and_localizes_failures() {
     let _ = call(&app, "POST", "/api/plugins/dchat/jobs/JOB-H1/accept").await;
     assert_eq!(manager.dispatch_p2p_frame(&frame("dchat", "install-ready", json!({ "job_id": "JOB-H1" }))).await, Ok(1));
     assert_eq!(manager.dispatch_p2p_frame(&frame("dchat", "install-ready", json!({ "job_id": "JOB-H1" }))).await, Ok(1));
-    let queued_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_jobs WHERE unique_key = 'install-pushed:JOB-H1'")
+    let queued_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_jobs WHERE unique_key = 'dchat:install-pushed:JOB-H1'")
         .fetch_one(pool.inner())
         .await
         .unwrap();

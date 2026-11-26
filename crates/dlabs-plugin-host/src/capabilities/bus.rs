@@ -42,7 +42,12 @@ pub async fn bus_enqueue(
     if let Some(q) = queue {
         let (unique_key, cleaned_payload) = match serde_json::from_str::<serde_json::Value>(payload_json) {
             Ok(serde_json::Value::Object(mut obj)) => {
-                let key = obj.remove("_unique_key").and_then(|k| k.as_str().map(str::to_string)).filter(|k| !k.is_empty());
+                let key = obj
+                    .remove("_unique_key")
+                    .and_then(|k| k.as_str().map(str::to_string))
+                    .filter(|k| !k.is_empty())
+                    // Unique keys share one global column, so namespace them per package.
+                    .map(|k| format!("{slug}:{k}"));
                 (key, serde_json::Value::Object(obj).to_string())
             }
             _ => (None, payload_json.to_string()),

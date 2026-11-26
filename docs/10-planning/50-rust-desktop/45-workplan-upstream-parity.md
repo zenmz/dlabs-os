@@ -174,8 +174,8 @@ Defects found while checking U0-U9. Fix each with a regression test.
 - **Done:** updated `transfer::install_pushed` claim query to `state IN ('accepted', 'installing')` so interrupted jobs recover when re-delivered instead of returning `Ok` no-op; covered by native DChat test + `dchat_plugin_test`.
 
 ### U10.6 Job unique keys are global
-- **Status:** todo
-- **Do:** `_unique_key` lands in the global `core_jobs.unique_key` (`crates/dlabs-plugin-host/src/capabilities/bus.rs:45`), so one package can suppress or overwrite another package's job. Prefix the key with the package slug.
+- **Status:** done
+- **Done:** prefixed `_unique_key` with the package slug in `bus_enqueue` (`crates/dlabs-plugin-host/src/capabilities/bus.rs`) so one package can no longer dedupe or overwrite another package's job, updated the DChat install dedupe assertion to the `dchat:` namespace, and added `capabilities_batch2_host_test::test_bus_enqueue_namespaces_unique_keys_per_package` proving same-package dedupe plus cross-package isolation.
 
 ### U10.7 Core hardcodes package capability ids
 - **Status:** todo

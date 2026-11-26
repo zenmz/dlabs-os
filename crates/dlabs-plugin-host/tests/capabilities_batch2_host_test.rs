@@ -9,7 +9,9 @@ use tokio::net::TcpListener;
 use tokio::time::timeout;
 use std::time::Duration;
 
+use dlabs_db::TestDatabase;
 use dlabs_events::EventBus;
+use dlabs_jobs::{init_jobs_table, JobQueue};
 use dlabs_plugin_host::capabilities::bus::{bus_enqueue, bus_publish};
 use dlabs_plugin_host::capabilities::process::{BinaryFinder, process_run};
 use dlabs_plugin_host::capabilities::realtime::realtime_publish;
@@ -187,4 +189,38 @@ async fn test_bus_publish_and_enqueue() {
         .await
         .unwrap();
     assert!(!job_id.is_empty());
+}
+
+#[tokio::test]
+async fn test_bus_enqueue_namespaces_unique_keys_per_package() {
+    let db = TestDatabase::create("", None).await.unwrap();
+    init_jobs_table(db.pool()).await.unwrap();
+    let queue = JobQueue::new(db.pool().clone());
+    let payload = r#"{"_unique_key":"sync","peer":"node-1"}"#;
+
+    let first = bus_enqueue(Some(&queue), "alpha", "sync", payload, None)
+        .await
+        .unwrap();
+    let duplicate = bus_enqueue(Some(&queue), "alpha", "sync", payload, None)
+        .await
+        .unwrap();
+    assert_eq!(first, duplicate, "same package and key deduplicates");
+
+    let other = bus_enqueue(Some(&queue), "beta", "sync", payload, None)
+        .await
+        .unwrap();
+    assert_ne!(first, other, "a different package must not be suppressed");
+
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT job_type, unique_key FROM core_jobs ORDER BY id")
+            .fetch_all(db.pool().inner())
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("alpha.sync".to_string(), "alpha:sync".to_string()),
+            ("beta.sync".to_string(), "beta:sync".to_string()),
+        ]
+    );
 }
