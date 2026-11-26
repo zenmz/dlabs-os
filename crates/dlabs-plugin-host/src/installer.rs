@@ -1068,6 +1068,54 @@ impl PackageInstaller {
         Ok(out_path)
     }
 
+    /// Builds `frontend/dist` for a package when it ships frontend sources without prebuilt output.
+    ///
+    /// Returns `Ok(true)` if a build ran, or `Ok(false)` if the package is headless or already has `frontend/dist`.
+    pub fn build_frontend_if_missing(
+        package_dir: &Path,
+        workspace_hint: Option<&Path>,
+    ) -> Result<bool, PackageError> {
+        let manifest_path = package_dir.join("manifest.json");
+        if !manifest_path.is_file() {
+            return Err(PackageError::InvalidPackage(format!(
+                "manifest.json missing in {}",
+                package_dir.display()
+            )));
+        }
+        let manifest: Value = serde_json::from_str(&std::fs::read_to_string(&manifest_path)?)?;
+        if validate_prebuilt_frontend(&manifest, |rel| package_dir.join(rel).is_file()).is_ok() {
+            return Ok(false);
+        }
+
+        let cwd = std::env::current_dir().ok();
+        let script = workspace_hint
+            .into_iter()
+            .flat_map(|p| p.ancestors())
+            .chain(package_dir.ancestors())
+            .chain(cwd.as_deref().into_iter().flat_map(|p| p.ancestors()))
+            .map(|dir| dir.join("scripts/build-package-frontend.mjs"))
+            .find(|candidate| candidate.is_file())
+            .ok_or_else(|| {
+                PackageError::InvalidPackage(
+                    "Package has unbuilt frontend source and scripts/build-package-frontend.mjs was not found.".into(),
+                )
+            })?;
+
+        let status = std::process::Command::new("node")
+            .arg(&script)
+            .arg(package_dir)
+            .status()
+            .map_err(|e| PackageError::InvalidPackage(format!("Failed to launch node for frontend build: {e}")))?;
+
+        if !status.success() {
+            return Err(PackageError::InvalidPackage(format!(
+                "Package frontend build failed for {} with status {status}",
+                package_dir.display()
+            )));
+        }
+        Ok(true)
+    }
+
     fn add_file_to_zip<W: Write + std::io::Seek>(
         zip: &mut ZipWriter<W>,
         file_path: &Path,

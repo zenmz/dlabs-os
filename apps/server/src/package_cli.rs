@@ -370,6 +370,13 @@ fn handle_pack(args: &[String]) -> ExitCode {
     let out_dir = out_dir_opt
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
+    let (bundle_root, install_root) = cli_roots(None);
+    let hint = install_root.as_deref().unwrap_or(&bundle_root);
+    if let Err(e) = PackageInstaller::build_frontend_if_missing(&package_dir, Some(hint)) {
+        eprintln!("Frontend build failed: {e}");
+        return ExitCode::from(1);
+    }
+
     match PackageInstaller::pack(&package_dir, &out_dir) {
         Ok(path) => {
             println!("Successfully packed archive: {}", path.display());

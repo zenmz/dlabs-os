@@ -167,6 +167,12 @@ pub fn render_import_map(
             )),
         );
         imports.insert(
+            "svelte/internal/init-operations".to_string(),
+            serde_json::json!(format!(
+                "{hot}/resources/js/kernel/shared/svelte-internal-init-operations.js"
+            )),
+        );
+        imports.insert(
             "svelte/animate".to_string(),
             serde_json::json!(format!("{hot}/resources/js/kernel/shared/svelte.js")),
         );
@@ -222,6 +228,9 @@ pub fn render_import_map(
         let svelte_flags_file =
             get_file("resources/js/kernel/shared/svelte-internal-flags-legacy.js")
                 .unwrap_or_else(|| svelte_file.clone());
+        let svelte_init_ops_file =
+            get_file("resources/js/kernel/shared/svelte-internal-init-operations.js")
+                .unwrap_or_else(|| svelte_file.clone());
         let ui_file = get_file("resources/js/kernel/shared/ui.js")
             .unwrap_or_else(|| format!("{prefix}/assets/shared/ui.js"));
         let shared_file = get_file("resources/js/kernel/shared/shared.js")
@@ -246,6 +255,10 @@ pub fn render_import_map(
         imports.insert(
             "svelte/internal/flags/legacy".to_string(),
             serde_json::json!(svelte_flags_file),
+        );
+        imports.insert(
+            "svelte/internal/init-operations".to_string(),
+            serde_json::json!(svelte_init_ops_file),
         );
         imports.insert("svelte/animate".to_string(), serde_json::json!(svelte_file));
         imports.insert(

@@ -632,13 +632,15 @@ async fn pack_and_install_require_prebuilt_frontend_dist() {
     zip.finish().unwrap();
     assert!(matches!(PackageArchive::open(&bad_zip).unwrap_err(), PackageError::InvalidPackage(_)));
 
-    // Adding prebuilt frontend/dist/main.js succeeds on both pack and install.
-    std::fs::create_dir_all(src.join("frontend/dist")).unwrap();
-    std::fs::write(src.join("frontend/dist/main.js"), "export function mount(el) { el.textContent = 'ok'; }").unwrap();
+    // build_frontend_if_missing builds frontend/dist/main.js via workspace Vite builder before pack.
+    let built = PackageInstaller::build_frontend_if_missing(&src, Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))).unwrap();
+    assert!(built);
+    assert!(src.join("frontend/dist/main.js").is_file());
     let packed = PackageInstaller::pack(&src, &temp.path().join("out")).unwrap();
     let report = PackageInstaller::install(&packed, PackageRoots::single(temp.path()), split_opts(&temp.path().join("pkg-data"))).await.unwrap();
     assert!(report.ok);
     assert!(temp.path().join("plugins/Unbuilt/frontend/dist/main.js").is_file());
+    assert!(!PackageInstaller::build_frontend_if_missing(&src, Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))).unwrap());
 }
 
 #[tokio::test]

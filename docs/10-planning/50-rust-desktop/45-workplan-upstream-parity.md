@@ -76,11 +76,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 
 ### U1.7 Frontend of packages installed at runtime
 - **Status:** todo
-- **Done:** decision D14 (prebuilt `frontend/dist` required); `validate_prebuilt_frontend` on open and pack (`installer.rs:440`, `:943`); `bundle_url` and registry reload for plugins.
+- **Done:** decision D14 (prebuilt `frontend/dist` required); `validate_prebuilt_frontend` on open and pack; `bundle_url` and registry reload for plugins; `widgetLoader.js` synced with `GET /api/widgets` (U10.2); added `scripts/build-package-frontend.mjs`, `cargo xtask package-build`, `PackageInstaller::build_frontend_if_missing` invoked by `dlabs-server package pack` and `HostPackageAdmin::pack`, added missing `svelte/internal/init-operations` importmap shim in `shell.rs` + `vite.config.js`, and rebuilt all shareable package `frontend/dist` bundles (including replacing stale `DContainer` dist).
 - **Remaining:**
-  - Widgets installed at runtime never appear: `resources/js/kernel/desktop/widgetLoader.js` reads only build-time manifests (`import.meta.glob`, lines 5-8). Load widget manifests from the server as `pluginLoader.js` does for plugins.
-  - No package except DNote and DContainer has a `frontend/dist`, so `dlabs-server package pack` and DChat package export (`plugins/DChat/src/host.rs:105`) fail for every built-in plus DProject and DCode. Add a build step that produces `frontend/dist` for a package (in `cargo dlabs pack` or `xtask`), and use it for every package that can be shared.
-  - The automatic `bundle_url` sends DContainer to a stale `frontend/dist/main.js`; rebuild or remove stale dist output.
   - Cross-node install of a real package (part of U9.1).
 
 ## U2 - DMarket

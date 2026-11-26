@@ -196,7 +196,10 @@ impl PackageAdmin for HostPackageAdmin {
             .find(|f| f.kind == kind && f.manifest.get("slug").and_then(Value::as_str) == Some(slug))
             .map(|f| f.dir)
             .ok_or_else(|| format!("{kind} {slug} is not installed"))?;
+        let workspace_hint = self.state.workspace_root.clone();
         tokio::task::spawn_blocking(move || {
+            let _ = PackageInstaller::build_frontend_if_missing(&dir, Some(&workspace_hint))
+                .map_err(|e| e.to_string())?;
             let out = tempfile::tempdir().map_err(|e| e.to_string())?;
             let archive = PackageInstaller::pack(&dir, out.path()).map_err(|e| e.to_string())?;
             std::fs::read(archive).map_err(|e| e.to_string())

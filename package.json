@@ -5,6 +5,7 @@
     "type": "module",
     "scripts": {
         "build": "vite build",
+        "build:package": "node scripts/build-package-frontend.mjs",
         "dev": "vite",
         "tauri": "tauri",
         "desktop": "tauri dev --config apps/desktop/tauri.conf.json",

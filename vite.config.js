@@ -15,6 +15,7 @@ const sharedEntries = [
     'resources/js/kernel/shared/svelte-internal-client.js',
     'resources/js/kernel/shared/svelte-internal-disclose-version.js',
     'resources/js/kernel/shared/svelte-internal-flags-legacy.js',
+    'resources/js/kernel/shared/svelte-internal-init-operations.js',
     'resources/js/kernel/shared/ui.js',
     'resources/js/kernel/shared/shared.js',
     'resources/js/kernel/shared/kernel.js',

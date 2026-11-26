@@ -129,6 +129,13 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        "package-build" => {
+            if let Err(e) = run_package_build(&args[1..]) {
+                eprintln!("Error building package frontend: {e}");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
         "update-manifest" | "manifest" => {
             if let Err(e) = run_update_manifest(&args[1..]) {
                 eprintln!("Error generating update manifest: {e}");
@@ -196,6 +203,9 @@ fn print_help() {
     );
     println!(
         "  theme-install        Install a theme from a .zip into resources/themes"
+    );
+    println!(
+        "  package-build        Build prebuilt ES module frontend/dist bundles (<dir>... | --all)"
     );
     println!(
         "  update-manifest      Generate signed update manifests (latest.json, stable/beta.json)"
@@ -1297,6 +1307,26 @@ fn run_theme_uninstall(args: &[String]) -> Result<(), Box<dyn std::error::Error>
     println!("Uninstalling theme '{slug}'...");
     std::fs::remove_dir_all(&theme_dir)?;
     println!("Theme '{slug}' uninstalled.");
+    Ok(())
+}
+
+fn run_package_build(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let script = Path::new("scripts/build-package-frontend.mjs");
+    if !script.is_file() {
+        return Err("scripts/build-package-frontend.mjs not found".into());
+    }
+    let forwarded: Vec<String> = if args.is_empty() {
+        vec!["--all".to_string()]
+    } else {
+        args.to_vec()
+    };
+    let status = std::process::Command::new("node")
+        .arg(script)
+        .args(&forwarded)
+        .status()?;
+    if !status.success() {
+        return Err(format!("node build-package-frontend.mjs exited with {status}").into());
+    }
     Ok(())
 }
 
