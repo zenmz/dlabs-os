@@ -75,16 +75,24 @@ fn scan_skill_dir(scope: &str, path: &str, source: &str, seen: &mut std::collect
     commands
 }
 
-fn parse_skill(content: &str, source: &str) -> Option<Value> {
-    let frontmatter = content.strip_prefix("---")?.trim_start_matches(['\r', '\n']);
+pub fn parse_skill(content: &str, source: &str) -> Option<Value> {
+    let trimmed = content.trim_start();
+    let frontmatter = trimmed.strip_prefix("---")?.trim_start_matches(['\r', '\n', ' ', '\t']);
     let end = frontmatter.find("\n---")?;
     let mut name = None;
     let mut desc = String::new();
     for line in frontmatter[..end].lines() {
-        if let Some(value) = line.strip_prefix("name:") { name = Some(value.trim()); }
-        else if let Some(value) = line.strip_prefix("description:") { desc = value.trim().to_owned(); }
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("name:") {
+            let val = value.trim().trim_matches('"').trim_matches('\'');
+            if !val.is_empty() {
+                name = Some(val);
+            }
+        } else if let Some(value) = line.strip_prefix("description:") {
+            desc = value.trim().trim_matches('"').trim_matches('\'').to_owned();
+        }
     }
-    let name = name.filter(|name| !name.is_empty())?;
+    let name = name.filter(|n| !n.is_empty())?;
     Some(json!({"id": name, "name": name, "desc": desc, "source": source}))
 }
 
@@ -99,8 +107,10 @@ fn scan_plugin_skills(seen: &mut std::collections::HashSet<String>) -> Vec<Value
         let Some(installs) = installs.as_array() else { continue };
         for install in installs {
             let Some(path) = install.get("installPath").and_then(Value::as_str).filter(|path| !path.is_empty()) else { continue };
-            if !path.starts_with('/') || path.split('/').any(|part| part == "..") { continue; }
-            let root = format!("{path}/skills");
+            if path.split('/').any(|part| part == "..") { continue; }
+            let Some(idx) = path.find(".claude/") else { continue; };
+            let rel_path = &path[idx..];
+            let root = format!("{rel_path}/skills");
             let Ok(entries) = host.file_list("home", &root) else { continue };
             for entry in entries {
                 let skill_path = format!("{root}/{entry}/SKILL.md");

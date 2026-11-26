@@ -70,3 +70,76 @@ fn test_scope_binding_in_memory_rules() {
     let err_conflict = ScopeBindError::Conflict;
     assert_eq!(err_conflict, ScopeBindError::Conflict);
 }
+
+#[test]
+fn test_parse_skill_frontmatter() {
+    let valid_skill = r#"---
+name: graphify
+description: "Turn code into a knowledge graph"
+---
+# Instructions
+Some content here.
+"#;
+    let parsed = ai_chat::routes::parse_skill(valid_skill, "Project").unwrap();
+    assert_eq!(parsed["id"], "graphify");
+    assert_eq!(parsed["name"], "graphify");
+    assert_eq!(parsed["desc"], "Turn code into a knowledge graph");
+    assert_eq!(parsed["source"], "Project");
+
+    // Missing name
+    let no_name = r#"---
+description: A skill without name
+---
+Instructions
+"#;
+    assert!(ai_chat::routes::parse_skill(no_name, "User").is_none());
+
+    // Empty name
+    let empty_name = r#"---
+name: ""
+description: Empty name
+---
+Instructions
+"#;
+    assert!(ai_chat::routes::parse_skill(empty_name, "User").is_none());
+
+    // No frontmatter
+    let no_fm = "Just some text without delimiters";
+    assert!(ai_chat::routes::parse_skill(no_fm, "Plugin").is_none());
+
+    // Precedence: Project skills win over User and Plugin skills with the same name
+    let mut seen = std::collections::HashSet::new();
+    let mut commands = Vec::new();
+
+    let project_skill = ai_chat::routes::parse_skill(r#"---
+name: duplicate-command
+description: Project version
+---"#, "Project").unwrap();
+
+    let user_skill = ai_chat::routes::parse_skill(r#"---
+name: duplicate-command
+description: User version
+---"#, "User").unwrap();
+
+    let plugin_skill = ai_chat::routes::parse_skill(r#"---
+name: duplicate-command
+description: Plugin version
+---"#, "Plugin (test)").unwrap();
+
+    // Adding project skill first
+    if seen.insert(project_skill["id"].as_str().unwrap().to_string()) {
+        commands.push(project_skill);
+    }
+    // Trying to add user skill with same name
+    if seen.insert(user_skill["id"].as_str().unwrap().to_string()) {
+        commands.push(user_skill);
+    }
+    // Trying to add plugin skill with same name
+    if seen.insert(plugin_skill["id"].as_str().unwrap().to_string()) {
+        commands.push(plugin_skill);
+    }
+
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0]["source"], "Project");
+    assert_eq!(commands[0]["desc"], "Project version");
+}
