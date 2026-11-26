@@ -353,7 +353,7 @@ impl dlabs_http::agent_mesh_runtime::PackageCall for FakePackage {
             "schedule:dproject.deadlines" => json!({ "items": [{ "ref": "t1", "title": "Ship", "all_day": true, "due_date": "2026-11-30", "open_intent": { "plugin": "dproject" } }] }),
             "availability" => json!({ "state": "focus", "until": "2999-01-01T00:00:00+00:00" }),
             "task:receive" => json!({ "local_ref": 7 }),
-            "dcode.audit_repo" => json!({ "status": "pending" }),
+            "dcode.stage" => json!({ "status": "pending" }),
             "dcode.read" => json!({ "text": "ok" }),
             _ => Value::Null,
         };
@@ -489,7 +489,7 @@ async fn a_package_takes_tasks_of_its_kinds_and_finishes_its_async_actions_throu
     let spec = json!({
         "agent": "dcode",
         "capabilities": [
-            { "id": "dcode.audit_repo", "mode": "action", "model": false, "description": "audit" },
+            { "id": "dcode.stage", "mode": "action", "model": false, "description": "stage" },
             { "id": "dcode.read", "mode": "read", "model": false, "description": "read", "presence": true },
         ],
         "task_kinds": ["code"],
@@ -514,10 +514,10 @@ async fn a_package_takes_tasks_of_its_kinds_and_finishes_its_async_actions_throu
     let other = Some("scoped");
     assert_eq!(h.call(Method::POST, "/api/sdk/v1/agent-mesh/tasks/report", Some(report), other).await.0, StatusCode::FORBIDDEN);
 
-    let invoke = json!({ "capability": "dcode.audit_repo", "args": { "project_ref": project().to_value() } });
+    let invoke = json!({ "capability": "dcode.stage", "args": { "project_ref": project().to_value() } });
     let pending = h.call(Method::POST, "/api/sdk/v1/agent-mesh/invoke", Some(invoke), pkg).await.1;
     assert_eq!(pending["status"], "pending");
-    let done = json!({ "caller": "owner", "corr_id": pending["corr_id"], "capability": "dcode.audit_repo", "result": { "status": "done", "result": { "summary": "ok" } } });
+    let done = json!({ "caller": "owner", "corr_id": pending["corr_id"], "capability": "dcode.stage", "result": { "status": "done", "result": { "summary": "ok" } } });
     assert_eq!(h.call(Method::POST, "/api/sdk/v1/agent-mesh/complete", Some(done.clone()), pkg).await.1, json!({ "completed": true }));
     assert_eq!(h.call(Method::POST, "/api/sdk/v1/agent-mesh/complete", Some(done), pkg).await.1, json!({ "completed": false }), "once");
 
