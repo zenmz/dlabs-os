@@ -44,6 +44,8 @@ pub struct AppState {
     pub broadcaster: Option<Arc<dlabs_realtime::Broadcaster>>,
     pub agent_mesh: Option<Arc<dlabs_agent_mesh::AgentMesh>>,
     pub desktop_updater: Option<Arc<dyn DesktopUpdater>>,
+    /// Sources whose blobs must stay pinned in the P2P blob store (upstream `PinnedBlobRegistry`), shared by the sync route and the boot sync.
+    pub pinned_blobs: Arc<crate::p2p_pins::PinnedBlobRegistry>,
 }
 
 /// Integration hook for desktop app updater (e.g. Tauri updater plugin) in non-git checkout environments.
@@ -109,6 +111,7 @@ impl AppState {
             broadcaster: None,
             agent_mesh: None,
             desktop_updater: None,
+            pinned_blobs: Arc::new(crate::p2p_pins::PinnedBlobRegistry::default()),
         }
     }
 

@@ -202,6 +202,9 @@ pub async fn start_package_runtime(state: &AppState) -> PackageRuntime {
         Some(queue) => Some(start_package_job_worker(manager, (*queue).clone()).await),
         None => None,
     };
+    // Upstream runs `p2p:blob-pins:sync` from `p2p:listen` once the packages are known.
+    let boot_state = state.clone();
+    tasks.push(tokio::spawn(async move { crate::p2p_pins::sync_at_boot(&boot_state).await }));
     PackageRuntime { worker, tasks }
 }
 

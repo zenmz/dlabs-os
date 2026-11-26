@@ -136,9 +136,9 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 ## U6 - DChat follow-ups
 
 ### U6.1 Transfer hardening
-- **Status:** todo
+- **Status:** done
 - **Done:** localized failure reasons, unique-key guard.
-- **Remaining:** see U10.4 (prune), U10.5 (stuck install), U10.6 (unique keys); also pin sync never runs (upstream runs `p2p:blob-pins:sync` at node boot; nothing calls `sync_blob_pins`), the registry is rebuilt per request instead of living in `AppState`, a failing package in `collect_package_pins` (`p2p_pins.rs:93`) is dropped without a warning, and no test calls `POST /api/p2p/blobs/pins/sync` although the E2E snapshot says it is covered.
+- **Note:** the pin gaps are closed: `PinnedBlobRegistry` moved into `AppState::pinned_blobs` (one registry per process, sources re-bound per sync instead of a fresh registry per request), `plugin_runtime::start_package_runtime` runs a prune-free `sync_at_boot` after the packages load (upstream `p2p:listen` behaviour), and a non-declared package whose `pinned-blobs` extension fails is logged instead of dropped silently. U10.4–U10.6 covered prune, stuck installs, and job keys. `p2p_pins_test` now exercises the boot sync and two HTTP calls on the same registry; `dmarket_plugin_test` keeps the prune-refusal case.
 
 ## U9 - Release check
 

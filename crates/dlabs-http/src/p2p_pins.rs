@@ -119,6 +119,7 @@ async fn collect_package_pins_for_declared(
                 if declared_providers.contains(&pkg.slug) {
                     return Err(format!("package '{}' pinned-blobs extension failed: {err}", pkg.slug));
                 }
+                tracing::warn!(package = %pkg.slug, %err, "pinned-blobs extension failed; this sync does not protect its blobs");
             }
         }
     }
@@ -158,19 +159,34 @@ pub async fn sync_blob_pins(State(state): State<AppState>, body: Option<Json<Syn
     let Some(p2p) = state.p2p_node.as_ref() else {
         return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "P2P node is unavailable" }))).into_response();
     };
-    let registry = PinnedBlobRegistry::default();
-    if let Some(manager) = state.plugin_manager.clone() {
-        let declared = declared_pin_providers(&state);
-        registry.register(
-            "package pinned-blobs",
-            Arc::new(move || {
-                let manager = Arc::clone(&manager);
-                let declared = declared.clone();
-                Box::pin(async move { collect_package_pins_for_declared(&manager, &declared).await })
-            }),
-        );
-    }
+    ensure_package_source(&state);
     let prune = body.is_some_and(|Json(b)| b.prune);
-    let report = registry.sync(p2p, prune).await;
+    let report = state.pinned_blobs.sync(p2p, prune).await;
     (StatusCode::OK, Json(report)).into_response()
+}
+
+/// Binds the loaded packages' `"pinned-blobs"` extension to `state.pinned_blobs`, replacing an older binding.
+pub fn ensure_package_source(state: &AppState) {
+    let Some(manager) = state.plugin_manager.clone() else { return };
+    let declared = declared_pin_providers(state);
+    state.pinned_blobs.register(
+        "package pinned-blobs",
+        Arc::new(move || {
+            let manager = Arc::clone(&manager);
+            let declared = declared.clone();
+            Box::pin(async move { collect_package_pins_for_declared(&manager, &declared).await })
+        }),
+    );
+}
+
+/// Pins what the loaded packages rely on once the node and packages are up, as upstream `P2pListen` does.
+pub async fn sync_at_boot(state: &AppState) {
+    let Some(p2p) = state.p2p_node.clone() else { return };
+    ensure_package_source(state);
+    let report = state.pinned_blobs.sync(&p2p, false).await;
+    if report.warnings.is_empty() {
+        tracing::info!(required = report.required, newly_pinned = report.newly_pinned, "p2p blob pins synced at boot");
+    } else {
+        tracing::warn!(warnings = ?report.warnings, "p2p blob pins sync at boot reported problems");
+    }
 }
