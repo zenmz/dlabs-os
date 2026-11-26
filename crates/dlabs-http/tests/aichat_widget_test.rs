@@ -81,11 +81,33 @@ async fn setup_aichat_app() -> (axum::Router, tempfile::TempDir, sqlx::SqlitePoo
     let migration = include_str!("../../../widgets/AiChat/server/migrations/0002_provider_neutral_sessions.sql");
     sqlx::raw_sql(migration).execute(&pool).await.expect("run ai-chat provider migration");
 
+    let core_pool = dlabs_db::DbPool::connect(workspace_root.join("core.sqlite"))
+        .await
+        .expect("connect core db");
+    dlabs_db::migrate(&core_pool).await.expect("migrate core db");
+
     let state = dlabs_http::router::AppState::new()
         .with_workspace_root(workspace_root.clone())
-        .with_plugin_manager(manager);
+        .with_db_pool(core_pool)
+        .with_plugin_manager(manager.clone());
+    state.load_ai_config().await;
 
     let app = dlabs_http::router::create_app(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind core test listener");
+    let core_port = listener.local_addr().unwrap().port();
+    let server_app = app.clone();
+    tokio::spawn(async move {
+        axum::serve(listener, server_app).await.ok();
+    });
+
+    manager.services().settings.write().await.insert(
+        "kernel.ports".to_string(),
+        json!({"ai_chat": aichatd, "core": core_port}).to_string(),
+    );
+
     (app, temp_dir, pool)
 }
 
@@ -233,7 +255,7 @@ async fn test_memory_and_persona_read_write() {
 
 #[tokio::test]
 async fn test_settings_and_guard_config() {
-    let (app, _temp, _pool) = setup_aichat_app().await;
+    let (app, temp, _pool) = setup_aichat_app().await;
 
     // 1. Initial settings
     let req = Request::builder()
@@ -245,7 +267,6 @@ async fn test_settings_and_guard_config() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(val["enabled"], true);
     assert_eq!(val["rate_per_minute"], 12);
     assert_eq!(val["daily_cost_cap"], 5.0);
     assert_eq!(val["default_provider"], "claude");
@@ -256,13 +277,13 @@ async fn test_settings_and_guard_config() {
     assert_eq!(val["providers"]["claude"]["available"], true);
     assert_eq!(val["providers"]["agy"]["daemon"]["isolated_ok"], false);
 
-    // 2. Update settings
+    // 2. Update settings: toggle AI enabled to false
     let req = Request::builder()
         .uri("/api/ai-chat/settings")
         .method("PUT")
         .header("content-type", "application/json")
         .body(Body::from(json!({
-            "enabled": true,
+            "enabled": false,
             "rate_per_minute": 30,
             "daily_cost_cap": 10.0,
             "currency": "usd",
@@ -276,9 +297,59 @@ async fn test_settings_and_guard_config() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val["enabled"], false);
     assert_eq!(val["rate_per_minute"], 30);
     assert_eq!(val["daily_cost_cap"], 10.0);
     assert_eq!(val["system_message"], "Always answer concisely.");
+
+    // 3. Verify core GET /api/ai/config received the toggle
+    let req = Request::builder()
+        .uri("/api/ai/config")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let core_cfg: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(core_cfg["enabled"], false);
+    assert_eq!(core_cfg["system_message"], "Always answer concisely.");
+
+    // 4. Toggle back to enabled = true
+    let req = Request::builder()
+        .uri("/api/ai-chat/settings")
+        .method("PUT")
+        .header("content-type", "application/json")
+        .body(Body::from(json!({
+            "enabled": true
+        }).to_string()))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val["enabled"], true);
+
+    // 5. Verify core GET /api/ai/config reflects true
+    let req = Request::builder()
+        .uri("/api/ai/config")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let core_cfg: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(core_cfg["enabled"], true);
+
+    // 6. Verify value survives restart (load_ai_config on fresh AppState connected to the same core DB)
+    let core_pool = dlabs_db::DbPool::connect(temp.path().join("core.sqlite")).await.unwrap();
+    let restarted_state = dlabs_http::router::AppState::new()
+        .with_workspace_root(temp.path().to_path_buf())
+        .with_db_pool(core_pool);
+    restarted_state.load_ai_config().await;
+    assert_eq!(restarted_state.ai_config_service().get()["enabled"], true);
+    assert_eq!(restarted_state.ai_config_service().get()["system_message"], "Always answer concisely.");
 }
 
 #[tokio::test]
