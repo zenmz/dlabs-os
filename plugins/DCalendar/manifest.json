@@ -4,7 +4,7 @@
     "backend": "DCalendar",
     "version": "1.0.0",
     "compat": {
-        "min_kernel": "1.6.0"
+        "min_kernel": "1.9.0"
     },
     "description": "Personal calendar: events, recurrence, reminders, working hours, and free/busy for project members.",
     "icon": "calendar-check",
@@ -12,6 +12,16 @@
     "width": 1100,
     "height": 720,
     "protected": true,
+    "agent_mesh": {
+        "agent": "dcalendar",
+        "label": "DCalendar",
+        "capabilities": [
+            { "id": "dcalendar.availability", "mode": "read", "model": false, "focus_exempt": true, "presence": true,
+              "description": "Free/busy blocks of the owner for a range (at most 31 days ahead); titles only for events shared to the asking project.",
+              "input_schema": { "type": "object", "properties": { "from": { "type": "string", "format": "date-time" }, "to": { "type": "string", "format": "date-time" } } } }
+        ],
+        "availability": true
+    },
     "permissions": {
         "db": true,
         "files": [

@@ -189,7 +189,7 @@
     }
     // Asked on the save click itself: browsers only allow the prompt during a user gesture.
     function askNotificationPermission(f) {
-        if (f.reminders.length && typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission();
+        if (f.reminders.length && ctx.notify.permission() === 'default') ctx.notify.requestPermission();
     }
 
     // The month grid has its own arrows (bound year/month), so the anchor follows it when leaving month view.

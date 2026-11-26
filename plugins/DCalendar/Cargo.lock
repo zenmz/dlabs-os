@@ -95,6 +95,7 @@ name = "dcalendar"
 version = "1.0.0"
 dependencies = [
  "chrono",
+ "chrono-tz",
  "dlabs-plugin-sdk",
  "rrule",
  "serde",

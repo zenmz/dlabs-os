@@ -15,6 +15,7 @@ serde_json = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.10", features = ["v4"] }
 rrule = "0.14.0"
+chrono-tz = "0.10"
 
 [dev-dependencies]
 dlabs-plugin-sdk = { path = "../../crates/dlabs-plugin-sdk" }
@@ -23,3 +24,7 @@ dlabs-plugin-sdk = { path = "../../crates/dlabs-plugin-sdk" }
 name = "recurrence_parity_test"
 path = "Tests/recurrence_parity_test.rs"
 
+
+[[test]]
+name = "availability_test"
+path = "Tests/availability_test.rs"

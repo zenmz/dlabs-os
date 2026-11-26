@@ -1,5 +1,7 @@
 #![allow(clippy::result_large_err, clippy::needless_borrow)]
 
+pub mod availability;
+
 use chrono::{DateTime, NaiveDate, Utc};
 use dlabs_plugin_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -330,127 +332,61 @@ fn expand_event(
     let exceptions = db::query(exceptions_sql, &[&id_str]).unwrap_or_default();
 
     if let Some(ref rrule_str) = event.rrule {
-        // Recurring event
-        let start_str = if event.all_day {
-            event.start_date.as_deref().unwrap_or("2026-01-01")
-        } else {
-            event.starts_at.as_deref().unwrap_or("2026-01-01T00:00:00Z")
-        };
-
-        // Parse starting datetime
-        let dt_start = if let Ok(dt) = DateTime::parse_from_rfc3339(start_str) {
-            dt.with_timezone(&Utc)
-        } else if let Ok(nd) = NaiveDate::parse_from_str(start_str, "%Y-%m-%d") {
-            let ndt = nd.and_hms_opt(0, 0, 0).unwrap_or_default();
-            DateTime::from_naive_utc_and_offset(ndt, Utc)
-        } else {
-            *from_dt
-        };
-
-        // Construct full RRULE line for rrule crate
+        let start_str = if event.all_day { event.start_date.as_deref().unwrap_or("2026-01-01") } else { event.starts_at.as_deref().unwrap_or("2026-01-01T00:00:00Z") };
+        let dt_start = if let Ok(dt) = DateTime::parse_from_rfc3339(start_str) { dt.with_timezone(&Utc) }
+            else if let Ok(nd) = NaiveDate::parse_from_str(start_str, "%Y-%m-%d") { DateTime::from_naive_utc_and_offset(nd.and_hms_opt(0, 0, 0).unwrap_or_default(), Utc) }
+            else { *from_dt };
         let full_rrule = format!("DTSTART:{}\nRRULE:{}", dt_start.format("%Y%m%dT%H%M%SZ"), rrule_str);
+        let duration = if event.all_day {
+            let days = event.start_date.as_deref().and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+                .zip(event.end_date.as_deref().and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()))
+                .map(|(s, e)| (e - s).num_days()).unwrap_or(1);
+            chrono::Duration::days(days)
+        } else {
+            event.starts_at.as_deref().and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                .zip(event.ends_at.as_deref().and_then(|s| DateTime::parse_from_rfc3339(s).ok()))
+                .map(|(s, e)| e.signed_duration_since(s)).unwrap_or_else(chrono::Duration::zero)
+        };
         if let Ok(rrule_set) = rrule::RRuleSet::from_str(&full_rrule) {
-            // Expand occurrences between from_dt and to_dt
             for occ_time in rrule_set.into_iter().take(1000) {
                 let occ_utc: DateTime<Utc> = occ_time.with_timezone(&Utc);
-                if occ_utc < *from_dt || occ_utc >= *to_dt {
-                    continue;
-                }
-
-                let orig_start_key = if event.all_day {
-                    occ_utc.format("%Y-%m-%d").to_string()
-                } else {
-                    occ_utc.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-                };
-
-                // Check exceptions
+                if occ_utc + duration <= *from_dt || occ_utc >= *to_dt { continue; }
+                let orig_start_key = if event.all_day { occ_utc.format("%Y-%m-%d").to_string() } else { occ_utc.to_rfc3339_opts(chrono::SecondsFormat::Secs, true) };
                 let mut is_cancelled = false;
                 let mut title = event.title.clone();
                 let mut notes = event.notes.clone();
                 let mut location = event.location.clone();
                 let mut occ_start = orig_start_key.clone();
-                let mut occ_end = orig_start_key.clone();
+                let mut occ_end = if event.all_day { (occ_utc + duration).format("%Y-%m-%d").to_string() } else { (occ_utc + duration).to_rfc3339_opts(chrono::SecondsFormat::Secs, true) };
                 let mut is_exception = false;
-
                 for ex in &exceptions {
                     if ex.get("original_start") == Some(&orig_start_key) {
                         is_exception = true;
-                        if ex.get("cancelled").map(|s| s == "1" || s == "true").unwrap_or(false) {
-                            is_cancelled = true;
-                            break;
-                        }
-                        if let Some(t) = ex.get("title").filter(|s| !s.is_empty()) {
-                            title = t.to_string();
-                        }
-                        if let Some(n) = ex.get("notes") {
-                            notes = Some(n.to_string());
-                        }
-                        if let Some(l) = ex.get("location") {
-                            location = Some(l.to_string());
-                        }
-                        if let Some(sa) = ex.get("starts_at").filter(|s| !s.is_empty()) {
-                            occ_start = sa.to_string();
-                        }
-                        if let Some(ea) = ex.get("ends_at").filter(|s| !s.is_empty()) {
-                            occ_end = ea.to_string();
-                        }
+                        if ex.get("cancelled").map(|s| s == "1" || s == "true").unwrap_or(false) { is_cancelled = true; break; }
+                        if let Some(t) = ex.get("title").filter(|s| !s.is_empty()) { title = t.to_string(); }
+                        if let Some(n) = ex.get("notes") { notes = Some(n.to_string()); }
+                        if let Some(l) = ex.get("location") { location = Some(l.to_string()); }
+                        if let Some(sa) = ex.get("starts_at").filter(|s| !s.is_empty()) { occ_start = sa.to_string(); }
+                        if let Some(ea) = ex.get("ends_at").filter(|s| !s.is_empty()) { occ_end = ea.to_string(); }
                     }
                 }
-
-                if !is_cancelled {
-                    out.push(Occurrence {
-                        id: event.id,
-                        uuid: event.uuid.clone(),
-                        title,
-                        notes,
-                        location,
-                        all_day: event.all_day,
-                        start: occ_start,
-                        end: occ_end,
-                        start_date: event.start_date.clone(),
-                        end_date: event.end_date.clone(),
-                        tzid: event.tzid.clone(),
-                        rrule: event.rrule.clone(),
-                        show_as: event.show_as.clone(),
-                        visibility: event.visibility.clone(),
-                        is_exception,
-                        original_start: Some(orig_start_key),
-                        reminders: event.reminders.clone(),
-                    });
-                }
+                if !is_cancelled { out.push(Occurrence {
+                    id: event.id, uuid: event.uuid.clone(), title, notes, location, all_day: event.all_day,
+                    start: occ_start, end: occ_end, start_date: event.start_date.clone(), end_date: event.end_date.clone(),
+                    tzid: event.tzid.clone(), rrule: event.rrule.clone(), show_as: event.show_as.clone(), visibility: event.visibility.clone(),
+                    is_exception, original_start: Some(orig_start_key), reminders: event.reminders.clone(),
+                }); }
             }
         }
     } else {
         // Single event
-        let start_str = if event.all_day {
-            event.start_date.clone().unwrap_or_default()
-        } else {
-            event.starts_at.clone().unwrap_or_default()
-        };
-        let end_str = if event.all_day {
-            event.end_date.clone().unwrap_or_default()
-        } else {
-            event.ends_at.clone().unwrap_or_default()
-        };
-
+        let start_str = if event.all_day { event.start_date.clone().unwrap_or_default() } else { event.starts_at.clone().unwrap_or_default() };
+        let end_str = if event.all_day { event.end_date.clone().unwrap_or_default() } else { event.ends_at.clone().unwrap_or_default() };
         out.push(Occurrence {
-            id: event.id,
-            uuid: event.uuid.clone(),
-            title: event.title.clone(),
-            notes: event.notes.clone(),
-            location: event.location.clone(),
-            all_day: event.all_day,
-            start: start_str,
-            end: end_str,
-            start_date: event.start_date.clone(),
-            end_date: event.end_date.clone(),
-            tzid: event.tzid.clone(),
-            rrule: None,
-            show_as: event.show_as.clone(),
-            visibility: event.visibility.clone(),
-            is_exception: false,
-            original_start: None,
-            reminders: event.reminders.clone(),
+            id: event.id, uuid: event.uuid.clone(), title: event.title.clone(), notes: event.notes.clone(), location: event.location.clone(),
+            all_day: event.all_day, start: start_str, end: end_str, start_date: event.start_date.clone(), end_date: event.end_date.clone(),
+            tzid: event.tzid.clone(), rrule: None, show_as: event.show_as.clone(), visibility: event.visibility.clone(),
+            is_exception: false, original_start: None, reminders: event.reminders.clone(),
         });
     }
 }
@@ -631,6 +567,15 @@ fn update_event(req: Request) -> Result<Response, ApiError> {
 
     let payload: UpdateEventPayload = req.json()?;
     let scope = payload.scope.as_deref().unwrap_or("all");
+    if !matches!(scope, "this" | "following" | "all") {
+        return Err(ApiError::unprocessable("invalid_scope", "Scope must be this, following, or all"));
+    }
+    if scope == "following" {
+        return Err(ApiError::unprocessable("unsupported_scope", "Following-scope updates are not supported"));
+    }
+    if scope == "this" && payload.original_start.as_deref().unwrap_or("").is_empty() {
+        return Err(ApiError::unprocessable("invalid_occurrence", "original_start is required for this-scope update"));
+    }
     let now = now_sec_iso();
 
     // Verify event exists
@@ -682,43 +627,33 @@ fn update_event(req: Request) -> Result<Response, ApiError> {
             )
             .map_err(|e| ApiError::internal("db_error", e))?;
         }
-        _ => {
-            // "all" update
-            if let Some(ref title) = payload.title {
-                let _ = db::execute(
-                    "UPDATE dcalendar_events SET title = ?, updated_at = ? WHERE id = ?",
-                    &[title, &now, &id_str],
-                );
-            }
-            if let Some(ref rrule) = payload.rrule {
-                let _ = db::execute(
-                    "UPDATE dcalendar_events SET rrule = ?, updated_at = ? WHERE id = ?",
-                    &[rrule, &now, &id_str],
-                );
-            }
-            if let Some(ref starts_at) = payload.starts_at {
-                let _ = db::execute(
-                    "UPDATE dcalendar_events SET starts_at = ?, updated_at = ? WHERE id = ?",
-                    &[starts_at, &now, &id_str],
-                );
-            }
-            if let Some(ref ends_at) = payload.ends_at {
-                let _ = db::execute(
-                    "UPDATE dcalendar_events SET ends_at = ?, updated_at = ? WHERE id = ?",
-                    &[ends_at, &now, &id_str],
-                );
+        "following" => return Err(ApiError::unprocessable("unsupported_scope", "Following-scope updates are not supported")),
+        "all" => {
+            let all_day = payload.all_day.map(|v| if v { "1" } else { "0" });
+            let updates = [
+                ("title", payload.title.as_deref()), ("notes", payload.notes.as_deref()),
+                ("location", payload.location.as_deref()), ("all_day", all_day),
+                ("starts_at", payload.starts_at.as_deref()), ("ends_at", payload.ends_at.as_deref()),
+                ("start_date", payload.start_date.as_deref()), ("end_date", payload.end_date.as_deref()),
+                ("tzid", payload.tzid.as_deref()), ("rrule", payload.rrule.as_deref()),
+                ("show_as", payload.show_as.as_deref()), ("visibility", payload.visibility.as_deref()),
+            ];
+            for (field, value) in updates {
+                if let Some(value) = value {
+                    let sql = format!("UPDATE dcalendar_events SET {field} = ?, updated_at = ? WHERE id = ?");
+                    db::execute(&sql, &[value, &now, &id_str]).map_err(|e| ApiError::internal("db_error", e))?;
+                }
             }
             if let Some(rems) = payload.reminders {
-                let _ = db::execute("DELETE FROM dcalendar_reminders WHERE event_id = ?", &[&id_str]);
+                db::execute("DELETE FROM dcalendar_reminders WHERE event_id = ?", &[&id_str]).map_err(|e| ApiError::internal("db_error", e))?;
                 for r in rems {
                     let off_str = r.to_string();
-                    let _ = db::execute(
-                        "INSERT INTO dcalendar_reminders (event_id, offset_minutes) VALUES (?, ?)",
-                        &[&id_str, &off_str],
-                    );
+                    db::execute("INSERT INTO dcalendar_reminders (event_id, offset_minutes) VALUES (?, ?)", &[&id_str, &off_str])
+                        .map_err(|e| ApiError::internal("db_error", e))?;
                 }
             }
         }
+        _ => return Err(ApiError::unprocessable("invalid_scope", "Scope must be this, following, or all")),
     }
 
     Ok(Response::json(&json!({
@@ -783,27 +718,28 @@ fn upcoming_reminders(req: Request) -> Result<Response, ApiError> {
     let now_dt = Utc::now();
     let limit_dt = now_dt + chrono::Duration::minutes(horizon);
 
-    // Read upcoming deliveries
-    let rows = db::query(
-        "SELECT event_id, occurrence_start, offset_minutes, due_at FROM dcalendar_reminder_deliveries WHERE due_at >= ? AND due_at <= ? AND dismissed_at IS NULL ORDER BY due_at",
-        &[&now_dt.to_rfc3339(), &limit_dt.to_rfc3339()],
-    )
-    .unwrap_or_default();
-
+    let from = now_dt - chrono::Duration::days(2);
+    let to = limit_dt + chrono::Duration::days(28);
+    let rows = db::query("SELECT id, uuid, title, notes, location, all_day, starts_at, ends_at, start_date, end_date, tzid, rrule, show_as, visibility, project_provider, project_uid, project_creator, ics_uid FROM dcalendar_events", &[])
+        .map_err(|e| ApiError::internal("db_error", e))?;
+    let mut occurrences = Vec::new();
+    for row in rows { expand_event(&row_to_event(&row), &from, &to, &mut occurrences); }
     let mut reminders = Vec::new();
-    for r in rows {
-        reminders.push(json!({
-            "event_id": r.get("event_id").and_then(|s| s.parse::<i64>().ok()),
-            "occurrence_start": r.get("occurrence_start"),
-            "offset_minutes": r.get("offset_minutes").and_then(|s| s.parse::<i64>().ok()),
-            "due_at": r.get("due_at"),
-        }));
+    for occurrence in occurrences {
+        let start = if occurrence.all_day {
+            occurrence.start_date.as_deref().and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
+                .map(|d| DateTime::from_naive_utc_and_offset(d.and_hms_opt(0, 0, 0).unwrap_or_default(), Utc))
+        } else { DateTime::parse_from_rfc3339(&occurrence.start).ok().map(|d| d.with_timezone(&Utc)) };
+        let Some(start) = start else { continue };
+        for offset in &occurrence.reminders {
+            let due = start - chrono::Duration::minutes(*offset);
+            if due >= now_dt && due <= limit_dt {
+                reminders.push(json!({"event_id": occurrence.id, "occurrence_start": occurrence.original_start.clone().unwrap_or_else(|| occurrence.start.clone()), "offset_minutes": offset, "due_at": due.to_rfc3339()}));
+            }
+        }
     }
-
-    Ok(Response::json(&json!({
-        "server_now": now_iso(),
-        "reminders": reminders
-    })))
+    reminders.sort_by(|a, b| a["due_at"].as_str().cmp(&b["due_at"].as_str()));
+    Ok(Response::json(&json!({ "server_now": now_iso(), "reminders": reminders })))
 }
 
 /// GET /reminders/missed
@@ -1083,7 +1019,45 @@ pub fn package() -> Package {
     router.get("/preferences", show_preferences);
     router.put("/preferences", update_preferences);
 
-    Package::new().router(router)
+    Package::new()
+        .router(router)
+        .extension("agent-mesh", "availability", |_input| Ok(current_block(Utc::now()).to_string()))
+        .extension("agent-mesh", "dcalendar.availability", availability::handle)
+}
+
+/// The owner's current busy/focus block for core presence (`AvailabilitySource`): `{state, until}` or `null`.
+/// Focus wins where both run; `until` is when that state stops.
+pub fn current_block(now: DateTime<Utc>) -> Value {
+    let zone = availability::owner_zone(&availability::preferences());
+    let intervals: Vec<(i64, i64, bool)> = availability::occurrences(now - chrono::Duration::days(2), now + chrono::Duration::days(2))
+        .iter()
+        .filter(|o| o.show_as == "busy" || o.show_as == "focus")
+        .filter_map(|o| {
+            let (start, end) = availability::bounds(o, zone)?;
+            Some((start, end, o.show_as == "focus"))
+        })
+        .collect();
+    let state_at = |t: i64| {
+        let running: Vec<&(i64, i64, bool)> = intervals.iter().filter(|(s, e, _)| *s <= t && t < *e).collect();
+        if running.iter().any(|i| i.2) {
+            Some("focus")
+        } else if running.is_empty() {
+            None
+        } else {
+            Some("busy")
+        }
+    };
+    let t = now.timestamp();
+    let Some(state) = state_at(t) else { return Value::Null };
+    let mut boundaries: Vec<i64> = intervals.iter().flat_map(|(s, e, _)| [*s, *e]).filter(|b| *b > t).collect();
+    boundaries.sort_unstable();
+    boundaries.dedup();
+    let until = boundaries
+        .into_iter()
+        .find(|b| state_at(*b) != Some(state))
+        .and_then(|b| DateTime::from_timestamp(b, 0))
+        .map(|d| d.format("%Y-%m-%dT%H:%M:%S+00:00").to_string());
+    json!({ "state": state, "until": until })
 }
 
 export_package!(package);

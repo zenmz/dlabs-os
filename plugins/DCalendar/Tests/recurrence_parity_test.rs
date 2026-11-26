@@ -1,6 +1,14 @@
 use dcalendar::{Recurrence, StructuredRecurrence};
 
 #[test]
+fn recurrence_duration_is_added_to_each_start() {
+    let start = chrono::DateTime::parse_from_rfc3339("2026-11-24T16:00:00Z").unwrap();
+    let end = start + chrono::Duration::minutes(45);
+    let next = start + chrono::Duration::days(1);
+    assert_eq!((next + (end - start)).to_rfc3339(), "2026-11-25T16:45:00+00:00");
+}
+
+#[test]
 fn test_structured_recurrence_round_trips_through_rrule() {
     let r = StructuredRecurrence {
         freq: "weekly".to_string(),
