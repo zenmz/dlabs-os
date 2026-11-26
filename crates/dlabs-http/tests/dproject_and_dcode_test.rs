@@ -44,6 +44,7 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
         db: true,
         kv: true,
         core: true,
+        p2p: true,
         ..Default::default()
     };
     perms.settings.insert("*".to_string());
@@ -81,13 +82,17 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
         .await
         .expect("load dproject package");
 
-    let dproject_sql = include_str!("../../../plugins/DProject/server/migrations/0001_baseline.sql");
+    let dproject_m1 = include_str!("../../../plugins/DProject/server/migrations/0001_baseline.sql");
+    let dproject_m2 = include_str!("../../../plugins/DProject/server/migrations/0002_schedule_baseline_curve.sql");
+    let dproject_m3 = include_str!("../../../plugins/DProject/server/migrations/0003_people_endpoint_and_deps.sql");
     let dproject_pkg = manager.get_package("dproject").await.expect("dproject loaded");
     let dproject_pool = dproject_pkg.db_pool.clone().expect("dproject db pool");
-    sqlx::raw_sql(dproject_sql)
-        .execute(&dproject_pool)
-        .await
-        .expect("run dproject baseline migration");
+    for sql in [dproject_m1, dproject_m2, dproject_m3] {
+        sqlx::raw_sql(sql)
+            .execute(&dproject_pool)
+            .await
+            .expect("run dproject migration");
+    }
 
     // 2. Load DCode
     manager
@@ -289,4 +294,111 @@ async fn test_http_routes_dispatch_parity() {
         .unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_dproject_u5_1_schedule_deps_baseline_holidays_and_curve_sqlite() {
+    let (app, _temp, _manager) = setup_app().await;
+
+    let call = |method: &str, uri: &str, body: Option<Value>| {
+        let app = app.clone();
+        let method = method.to_string();
+        let uri = uri.to_string();
+        async move {
+            let req = Request::builder()
+                .method(method.as_str())
+                .uri(uri.as_str())
+                .header("content-type", "application/json")
+                .body(match body {
+                    Some(v) => Body::from(v.to_string()),
+                    None => Body::empty(),
+                })
+                .unwrap();
+            let res = app.oneshot(req).await.unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            let val: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+            (status, val)
+        }
+    };
+
+    // 1. Holidays SQLite CRUD & duplicate guard
+    let (st, h_val) = call("POST", "/api/plugins/dproject/holidays", Some(json!({ "date": "2026-08-17", "label": "RI" }))).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let hid = h_val["holiday"]["id"].as_i64().unwrap();
+    let (st, _) = call("POST", "/api/plugins/dproject/holidays", Some(json!({ "date": "2026-08-17", "label": "Dup" }))).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 2. People with p2p_endpoint_id + Projects + Modules + Tasks
+    let (st, pic) = call("POST", "/api/plugins/dproject/people", Some(json!({ "name": "Dina", "p2p_endpoint_id": "ep-dina" }))).await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(pic["p2p_endpoint_id"], "ep-dina");
+    let pid_pic = pic["id"].as_i64().unwrap();
+
+    let (st, proj1) = call("POST", "/api/plugins/dproject/projects", Some(json!({ "name": "SQLite Parity", "start_date": "2026-08-01", "end_date": "2026-08-31", "workdays": "127" }))).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let p1 = proj1["id"].as_i64().unwrap();
+
+    let (st, proj2) = call("POST", "/api/plugins/dproject/projects", Some(json!({ "name": "Other Proj" }))).await;
+    assert_eq!(st, StatusCode::CREATED);
+    let p2 = proj2["id"].as_i64().unwrap();
+
+    let (_, m1) = call("POST", &format!("/api/plugins/dproject/projects/{p1}/modules"), Some(json!({ "name": "M1" }))).await;
+    let m1_id = m1["id"].as_i64().unwrap();
+    let (_, m2) = call("POST", &format!("/api/plugins/dproject/projects/{p2}/modules"), Some(json!({ "name": "M2" }))).await;
+    let m2_id = m2["id"].as_i64().unwrap();
+
+    let (_, t1) = call("POST", &format!("/api/plugins/dproject/modules/{m1_id}/tasks"), Some(json!({ "title": "T1", "start_date": "2026-08-14", "due_date": "2026-08-15", "assignee_id": pid_pic }))).await;
+    let t1_id = t1["id"].as_i64().unwrap();
+    let (_, t2) = call("POST", &format!("/api/plugins/dproject/modules/{m1_id}/tasks"), Some(json!({ "title": "T2", "start_date": "2026-08-16", "due_date": "2026-08-18", "assignee_id": pid_pic }))).await;
+    let t2_id = t2["id"].as_i64().unwrap();
+    let (_, t_other) = call("POST", &format!("/api/plugins/dproject/modules/{m2_id}/tasks"), Some(json!({ "title": "Other", "start_date": "2026-08-14", "due_date": "2026-08-15" }))).await;
+    let t_other_id = t_other["id"].as_i64().unwrap();
+
+    // 3. Dependencies SQLite roundtrip & cycle/cross-project rejection
+    let (st, _) = call("PUT", &format!("/api/plugins/dproject/tasks/{t2_id}/dependencies"), Some(json!({ "ids": [t_other_id] }))).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+    let (st, dep_ok) = call("PUT", &format!("/api/plugins/dproject/tasks/{t2_id}/dependencies"), Some(json!({ "ids": [{ "id": t1_id, "type": "FS", "lag_days": 0 }] }))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(dep_ok["depends_on"][0]["id"], t1_id);
+    let (st, _) = call("PUT", &format!("/api/plugins/dproject/tasks/{t1_id}/dependencies"), Some(json!({ "ids": [t2_id] }))).await;
+    assert_eq!(st, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 4. Cascade preview + apply skipping 2026-08-17 holiday
+    let (st, prev) = call("POST", &format!("/api/plugins/dproject/tasks/{t1_id}/schedule/preview"), Some(json!({ "start_date": "2026-08-15", "due_date": "2026-08-16" }))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(prev["moves"].as_array().unwrap().len(), 1);
+    assert_eq!(prev["moves"][0]["to"]["start_date"], "2026-08-18");
+
+    // Capture baseline rev 1, apply cascade, then capture rev 2
+    let (st, _) = call("POST", &format!("/api/plugins/dproject/projects/{p1}/baseline"), Some(json!({ "label": "R1" }))).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, casc) = call("PUT", &format!("/api/plugins/dproject/tasks/{t1_id}/schedule"), Some(json!({ "start_date": "2026-08-15", "due_date": "2026-08-16", "cascade": true }))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(casc["moved"], 1);
+    let (st, b2) = call("POST", &format!("/api/plugins/dproject/projects/{p1}/baseline"), Some(json!({ "label": "R2" }))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(b2["baselines"][0]["revision"], 2);
+
+    // 5. Batch schedule
+    let (st, batch) = call("POST", &format!("/api/plugins/dproject/projects/{p1}/tasks/schedule-batch"), Some(json!({ "moves": [{ "task_id": t2_id, "start_date": "2026-08-19", "due_date": "2026-08-21" }] }))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(batch["tasks"], 1);
+
+    // 6. Curve points unset plan_percent remains NULL (deviation: null)
+    let (st, _) = call("PUT", &format!("/api/plugins/dproject/projects/{p1}"), Some(json!({ "start_date": "2026-08-01", "end_date": "2026-08-31" }))).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, regen) = call("POST", &format!("/api/plugins/dproject/projects/{p1}/curve-points/regenerate"), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(regen["points"][0]["plan_percent"].is_null());
+    let (st, upd_c) = call("PUT", &format!("/api/plugins/dproject/projects/{p1}/curve-points"), Some(json!({
+        "points": [{ "period_index": 0, "plan_percent": null, "actual_percent": 15.0 }]
+    }))).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(upd_c["points"][0]["plan_percent"].is_null());
+    assert!(upd_c["summary"]["deviation"].is_null());
+
+    // Delete holiday cleanly
+    let (st, _) = call("DELETE", &format!("/api/plugins/dproject/holidays/{hid}"), None).await;
+    assert_eq!(st, StatusCode::OK);
 }

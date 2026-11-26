@@ -120,14 +120,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 ## U5 - DProject and DCode (own repos)
 
 ### U5.1 DProject schedule routes
-- **Status:** todo
-- **Done:** schedule, baseline and S-curve routes share CPM with the agent; creator check; `p2p` granted.
-- **Remaining:**
-  - Still stubs: `schedule_batch` (`routes.rs:407`), `preview_schedule` (`:429`), `sync_dependencies` (`:433`), the holiday routes (`:514-524`). Without holidays and dependencies CPM never sees user data.
-  - `schedule_task` ignores `cascade` and returns `"moved": 0` (`:426`); upstream `TaskController::schedule` moves successors.
-  - `capture_baseline` does not send the re-plan notice to each PIC.
-  - Unset plans read as 0%: `planned_progress = COALESCE(NULLIF(?, ''), 0)` (`db_repo.rs:1402`, `:1465`) feeds `COALESCE(plan_percent, planned_progress)` (`agent.rs:154`), so peers see `actual - 0` instead of null.
-  - Tests run only against `mock::` statics; cover the SQL paths.
+- **Status:** done
+- **Done:** implemented real DProject schedule (`schedule::cascade`, `schedule::validate_dependencies`, `preview_task_schedule`, `apply_task_schedule` with cascading moves, `schedule_batch`), `sync_dependencies`, holiday CRUD routes (`list_holidays`, `create_holiday`, `delete_holiday`), `p2p_endpoint_id` + `notify_prefs` CRUD via `0003_people_endpoint_and_deps.sql`, per-PIC `replan` P2P mailbox notices in `capture_baseline` when shifting vs the prior active baseline, and `NULLIF(?, '')` preservation for unset S-curve `planned_progress`; rebuilt `plugins/DProject/server/backend.wasm` and verified across native tests (`agent_schedule_test`: 16, `dproject_parity_test`: 5) and live SQLite WASM HTTP integration tests (`dproject_and_dcode_test`: 3 passed).
 
 ### U5.2 DCode owner inbox and audit runner
 - **Status:** todo
