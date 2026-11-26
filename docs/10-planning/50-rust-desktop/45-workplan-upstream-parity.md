@@ -57,6 +57,7 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 ### U1.5 Fix the licensing cross-verification test
 - **Status:** done
 - **Done:** replaced live `php -r` subprocess invocation in `cross_verification_test.rs` with recorded `bidirectional_bridge` vectors in `fixtures/php_vectors.json` (generator command in doc comment) and removed the untracked `app` symlink.
+- **Note:** the keyvault twin (`crates/dlabs-keyvault/tests/envelope_cross_verification_test.rs`) shelled out to `php` with the same absolute `vendor/autoload.php` path and died once the Laravel app left; it now asserts that the sealer rebuilds the recorded PHP AAD and opens what it sealed.
 
 ### U1.6 Frontend build and browser check of changed UI
 - **Status:** todo
@@ -178,8 +179,9 @@ Defects found while checking U0-U9. Fix each with a regression test.
 - **Done:** prefixed `_unique_key` with the package slug in `bus_enqueue` (`crates/dlabs-plugin-host/src/capabilities/bus.rs`) so one package can no longer dedupe or overwrite another package's job, updated the DChat install dedupe assertion to the `dchat:` namespace, and added `capabilities_batch2_host_test::test_bus_enqueue_namespaces_unique_keys_per_package` proving same-package dedupe plus cross-package isolation.
 
 ### U10.7 Core hardcodes package capability ids
-- **Status:** todo
+- **Status:** done
 - **Do:** `crates/dlabs-agent-mesh/src/limits.rs:120-128` names `dcode.*`, `dproject.*` and the removed `dcode.audit_repo`, against the rule that core has no dependency on packages; the manifest `gate` keys already register the same rules, so each gate is installed twice. Keep only the manifest-driven gates. Align the `dcode.activity` range (core 367 days, upstream 366, DCode handler 92 at `plugins/DCode/src/agent.rs:12`) with upstream.
+- **Note:** `PolicyGates::install_default_gates`, `validate_audit_items`, and their tests are gone; the only registration left is `agent_mesh_runtime::register_package` reading `reads_repo`, `gate`, and `gate_max_days` from the manifest. `ACTIVITY_RANGE_MAX_DAYS` is 366 to match upstream, and the DCode handler's cap is already `MAX_DAYS = 366` (`plugins/DCode/src/agent.rs:13`), so the three ranges now agree.
 
 ### U10.8 Scoped tools trust a model-supplied repo path
 - **Status:** done

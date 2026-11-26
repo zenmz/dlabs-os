@@ -691,7 +691,16 @@ async fn a_legacy_query_from_a_stranger_is_refused_and_audited_while_a_member_is
 }
 
 #[tokio::test]
-async fn policy_enforces_audit_item_range_and_repo_mismatch_gates() {
+async fn policy_uses_only_manifest_gates_and_their_configured_ranges() {
+    use dlabs_agent_mesh::PolicyGates;
+
+    // Core installs no package capability gates of its own.
+    let bare = PolicyGates::default();
+    let stale = PolicyRequest::new(MEMBER, "action", Harness::project(), "dcode.audit_repo")
+        .with_args(json!({}).as_object().unwrap().clone());
+    assert!(!bare.refuses(&stale), "core must not hardcode package gates");
+    assert!(!bare.is_repo_scoped("dcode.activity"), "repo scope comes from the manifest");
+
     let h = Harness::new().await;
     h.mesh
         .roster_publish(&Harness::project(), "P", Some("https://github.com/o/r"), &json!([{ "endpoint_id": MEMBER }]))
@@ -707,7 +716,7 @@ async fn policy_enforces_audit_item_range_and_repo_mismatch_gates() {
             "DCode",
             vec![
                 Capability::new("dcode.activity", Mode::Read, false, "a", handler(json!({ "text": "ok" }))).unwrap(),
-                Capability::new("dcode.audit_repo", Mode::Action, false, "audit", handler(json!({ "summary": "done" }))).unwrap(),
+                Capability::new("dcode.stage", Mode::Action, false, "stage", handler(json!({ "summary": "done" }))).unwrap(),
             ],
         ))
         .unwrap();
@@ -723,40 +732,39 @@ async fn policy_enforces_audit_item_range_and_repo_mismatch_gates() {
         ))
         .unwrap();
 
-    // Bad ISO date ranges are refused with PackageGate.
+    // Mirrors the `gate`/`gate_max_days` keys the package manifests register.
+    h.mesh.gates.reads_repo("dcode.activity");
+    h.mesh.gates.reads_repo("dcode.stage");
+    h.mesh.gates.register_rule("dcode.activity", "date_range", Some(366));
+    h.mesh.gates.register_rule("dproject.member_activity", "date_range", Some(92));
+    h.mesh.gates.register_rule("dproject.schedule", "date_range", Some(92));
+
     let ask_with = |cap: &str, args: serde_json::Map<String, Value>| PolicyRequest::new(MEMBER, "ask", Harness::project(), cap).with_args(args);
     let bad_order: serde_json::Map<String, Value> = json!({ "since": "2026-11-10", "until": "2026-11-01" }).as_object().unwrap().clone();
     let bad_date: serde_json::Map<String, Value> = json!({ "since": "last week" }).as_object().unwrap().clone();
-    let too_long_dproj: serde_json::Map<String, Value> = json!({ "since": "2026-01-01", "until": "2026-05-01" }).as_object().unwrap().clone();
-    let ok_range: serde_json::Map<String, Value> = json!({ "since": "2026-11-01", "until": "2026-11-07" }).as_object().unwrap().clone();
+    let dcode_year: serde_json::Map<String, Value> = json!({ "since": "2026-01-01", "until": "2027-01-01" }).as_object().unwrap().clone();
+    let dcode_over: serde_json::Map<String, Value> = json!({ "since": "2026-01-01", "until": "2027-01-02" }).as_object().unwrap().clone();
+    let dproj_quarter: serde_json::Map<String, Value> = json!({ "since": "2026-01-01", "until": "2026-04-02" }).as_object().unwrap().clone();
+    let dproj_over: serde_json::Map<String, Value> = json!({ "since": "2026-01-01", "until": "2026-04-03" }).as_object().unwrap().clone();
     assert_eq!(h.mesh.decide(&ask_with("dcode.activity", bad_order.clone())).await.unwrap().reason, Some(RefusalReason::PackageGate));
     assert_eq!(h.mesh.decide(&ask_with("dcode.activity", bad_date)).await.unwrap().reason, Some(RefusalReason::PackageGate));
-    assert_eq!(h.mesh.decide(&ask_with("dproject.member_activity", too_long_dproj)).await.unwrap().reason, Some(RefusalReason::PackageGate));
+    assert_eq!(h.mesh.decide(&ask_with("dcode.activity", dcode_year.clone())).await.unwrap().outcome, "allow");
+    assert_eq!(h.mesh.decide(&ask_with("dcode.activity", dcode_over)).await.unwrap().reason, Some(RefusalReason::PackageGate));
+    assert_eq!(h.mesh.decide(&ask_with("dproject.member_activity", dproj_quarter.clone())).await.unwrap().outcome, "allow");
+    assert_eq!(h.mesh.decide(&ask_with("dproject.member_activity", dproj_over)).await.unwrap().reason, Some(RefusalReason::PackageGate));
     assert_eq!(h.mesh.decide(&ask_with("dproject.schedule", bad_order)).await.unwrap().reason, Some(RefusalReason::PackageGate));
-    assert_eq!(h.mesh.decide(&ask_with("dcode.activity", ok_range.clone())).await.unwrap().outcome, "allow");
-    assert_eq!(h.mesh.decide(&ask_with("dproject.member_activity", ok_range)).await.unwrap().outcome, "allow");
 
-    // Audit action: repo mismatch vs missing/invalid items vs valid items.
-    let audit = |args: Value| {
-        PolicyRequest::new(MEMBER, "action", Harness::project(), "dcode.audit_repo").with_args(args.as_object().unwrap().clone())
-    };
-    let valid_items = json!([{ "requirement": "Auth", "title": "Login", "flags": [], "ac": [{ "id": "AC-1", "text": "works" }] }]);
+    // A supplied `repo` must match the confirmed remote for repo-scoped actions.
+    let action = |cap: &str, args: Value| PolicyRequest::new(MEMBER, "action", Harness::project(), cap).with_args(args.as_object().unwrap().clone());
     assert_eq!(
-        h.mesh.decide(&audit(json!({ "repo": "git@evil.test:x/y.git", "items": valid_items }))).await.unwrap().reason,
+        h.mesh.decide(&action("dcode.stage", json!({ "repo": "git@evil.test:x/y.git" }))).await.unwrap().reason,
         Some(RefusalReason::RepoMismatch)
     );
     assert_eq!(
-        h.mesh.decide(&audit(json!({ "repo": ["not-string"], "items": valid_items }))).await.unwrap().reason,
+        h.mesh.decide(&action("dcode.stage", json!({ "repo": ["not-string"] }))).await.unwrap().reason,
         Some(RefusalReason::RepoMismatch)
     );
-    assert_eq!(h.mesh.decide(&audit(json!({}))).await.unwrap().reason, Some(RefusalReason::PackageGate));
-    assert_eq!(h.mesh.decide(&audit(json!({ "items": [] }))).await.unwrap().reason, Some(RefusalReason::PackageGate));
-    let dup_acs = json!([{ "requirement": "R1", "ac": [{ "id": "1", "text": "a" }, { "id": "1", "text": "b" }] }]);
-    assert_eq!(h.mesh.decide(&audit(json!({ "items": dup_acs }))).await.unwrap().reason, Some(RefusalReason::PackageGate));
-    assert_eq!(
-        h.mesh.decide(&audit(json!({ "repo": "git@github.com:o/r.git", "items": valid_items }))).await.unwrap().outcome,
-        "queue"
-    );
+    assert_eq!(h.mesh.decide(&action("dcode.stage", json!({ "repo": "git@github.com:o/r.git" }))).await.unwrap().outcome, "queue");
 }
 
 #[tokio::test]
@@ -847,4 +855,11 @@ async fn model_answers_issue_scoped_tokens_and_isolate_thread_sessions_for_tools
         .unwrap();
     assert_eq!(h.mesh.scoped_token_prune().await.unwrap(), 1);
     assert!(h.mesh.scoped_token_resolve(&live).await.unwrap().is_some());
+
+    let stored: String = sqlx::query_scalar("SELECT token FROM agent_scoped_tokens WHERE session_key = 'agent:other'")
+        .fetch_one(h.mesh.pool().inner())
+        .await
+        .unwrap();
+    assert_ne!(stored, live, "scoped tokens are sealed at rest");
+    assert_eq!(h.mesh.encrypter().decrypt_string(&stored).unwrap(), live);
 }

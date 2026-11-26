@@ -1731,6 +1731,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "dlabs-crypt",
  "dlabs-db",
  "futures-util",
  "hex",
@@ -1912,6 +1913,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -2201,21 +2203,26 @@ dependencies = [
 name = "dlabs-server"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "dlabs-config",
  "dlabs-core",
  "dlabs-db",
  "dlabs-events",
  "dlabs-http",
+ "dlabs-jobs",
  "dlabs-keyvault",
  "dlabs-licensing",
+ "dlabs-p2p",
  "dlabs-plugin-host",
  "hex",
+ "http-body-util",
  "rand 0.9.5",
  "serde",
  "serde_json",
  "sqlx",
  "tempfile",
  "tokio",
+ "tower",
  "tracing",
  "tracing-subscriber",
 ]
