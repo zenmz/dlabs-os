@@ -16,7 +16,14 @@ export function openIntent(intent) {
     if (target.kind === 'tasks') {
         taskDialogRequest.set({ taskId: target.taskId, at: Date.now() });
     } else if (installed(target.pluginSlug)) {
-        openWindow({ pluginSlug: target.pluginSlug, args: target.args });
+        const manifest = (isReady() && getManifest(target.pluginSlug)) || findWindowSurface(target.pluginSlug) || {};
+        openWindow({
+            pluginSlug: target.pluginSlug,
+            args: target.args,
+            ...(manifest.width ? { width: manifest.width } : {}),
+            ...(manifest.height ? { height: manifest.height } : {}),
+            ...(manifest.name || manifest.title ? { title: manifest.name ?? manifest.title } : {}),
+        });
     } else {
         return false;
     }

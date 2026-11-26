@@ -1,4 +1,4 @@
-<!-- Glass window frame with titlebar and body; geometry, drag and minimize stay with the caller. Footer and right inspector content come from ctx.window.* -->
+<!-- Glass window frame with traffic lights over the top zone (no title row) and body; geometry, drag and minimize stay with the caller. Footer and right inspector content come from ctx.window.* -->
 <script>
     import { createEventDispatcher, onDestroy } from 'svelte';
     import { t } from '../../../lib/i18n/index.js';
@@ -97,14 +97,47 @@
     }
 
     onDestroy(() => stopResizing?.());
+
+    let titlebarEl;
+    let mainEl;
+
+    const NO_DRAG = 'button, a, input, select, textarea, label, summary, [contenteditable], [tabindex], [role], [data-no-window-drag]';
+
+    // No title row: only empty chrome in the top zone drags (padding strip, leading sidebar's top, PageHeader background); live content there stays clickable and selectable.
+    function isDragZone(event) {
+        const root = event.currentTarget;
+        if (event.clientY - root.getBoundingClientRect().top >= titlebarEl.offsetHeight) return false;
+        const target = event.target;
+        if (target === root || target === titlebarEl || target === mainEl) return true;
+        // Layout containers count as empty chrome too, so a window pushed off-screen left can still be grabbed by its right part.
+        if (target.matches?.('.is-window-root, .is-window-bar, .is-window-bar > .dlabsos-toolbar-spacer, .dlabsos-split, .dlabsos-content, .desktop-window-body, .dlabsos-window-inspector-head')) return true;
+        const header = target.closest('.dlabsos-page-header, [data-window-drag]');
+        const control = target.closest(NO_DRAG);
+        return !!header && !(control && header.contains(control) && control !== header);
+    }
+
+    function onRootPointerDown(event) {
+        if (event.button !== 0 || !isDragZone(event)) return;
+        // Keeps the drag from starting a text selection.
+        event.preventDefault();
+        dispatch('titlepointerdown', event);
+    }
+
+    function onRootDblClick(event) {
+        if (isDragZone(event)) dispatch('zoom');
+    }
 </script>
 
-<div class="dlabsos-window" class:is-focused={focused}>
-    <div
-        class="dlabsos-window-titlebar"
-        on:pointerdown={(e) => dispatch('titlepointerdown', e)}
-        on:dblclick={(e) => { if (!e.target.closest('.dlabsos-window-dot')) dispatch('zoom'); }}
-    >
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div
+    class="dlabsos-window"
+    class:is-focused={focused}
+    role="group"
+    aria-label={title}
+    on:pointerdown={onRootPointerDown}
+    on:dblclick={onRootDblClick}
+>
+    <div class="dlabsos-window-titlebar" bind:this={titlebarEl}>
         <div class="dlabsos-window-dots">
             <button class="dlabsos-window-dot dot-close" on:click={() => dispatch('close')} aria-label={$t('window.close')}>
                 <svg class="dot-icon" viewBox="0 0 8 8" aria-hidden="true">
@@ -122,10 +155,9 @@
                 </svg>
             </button>
         </div>
-        <span class="dlabsos-window-title">{title}</span>
     </div>
 
-    <div class="dlabsos-window-main">
+    <div class="dlabsos-window-main" bind:this={mainEl}>
         <slot />
 
         {#if inspector}
@@ -190,14 +222,13 @@
         border-radius: var(--dlabsos-radius-xl);
         overflow: hidden;
         border: 1px solid var(--dlabsos-surface-border);
-        background: var(--dlabsos-surface);
-        backdrop-filter: blur(4px) saturate(180%);
+        background: var(--dlabsos-surface-window);
+        /* No backdrop-filter: stacked full-window blurs over the parallax background exhaust GPU raster and drop the scrolling window's tiles */
         box-shadow: var(--dlabsos-window-shadow);
     }
 
     .dlabsos-window.is-focused {
         background: var(--dlabsos-surface-strong);
-        backdrop-filter: none;
         box-shadow: var(--dlabsos-window-shadow-focused);
     }
 
@@ -214,36 +245,35 @@
         --dlabsos-input-bg: rgb(10 15 21 / 0.5);
     }
 
+    /* Overlay, not a row: sidebar and content run to the top edge; only the dots take pointer events. */
     .dlabsos-window-titlebar {
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: 2;
         display: flex;
         align-items: center;
-        gap: 0.6rem;
-        padding: 0.6rem 0.85rem;
-        /* Solid, not --dlabsos-divider: the focused window is opaque white in light mode, so a white line vanishes. */
-        border-bottom: 1px solid var(--dlabsos-divider-solid);
-        cursor: grab;
-        user-select: none;
-    }
-
-    .dlabsos-window-titlebar:active {
-        cursor: grabbing;
+        height: var(--dlabsos-window-bar-h);
+        padding: 0 0.95rem;
+        pointer-events: none;
     }
 
     .dlabsos-window-dots {
         display: flex;
-        gap: clamp(0.4rem, 0.55vw, 0.5rem);
+        gap: clamp(0.45rem, 0.6vw, 0.55rem);
     }
 
     .dlabsos-window-dot {
         display: flex;
         align-items: center;
         justify-content: center;
-        width: clamp(0.8rem, 1vw, 0.95rem);
-        height: clamp(0.8rem, 1vw, 0.95rem);
+        width: clamp(0.85rem, 1.05vw, 1rem);
+        height: clamp(0.85rem, 1.05vw, 1rem);
         border-radius: 9999px;
         border: none;
         padding: 0;
         cursor: pointer;
+        pointer-events: auto;
     }
 
     .dot-close { background: var(--dlabsos-window-close); }
@@ -262,20 +292,19 @@
         opacity: 1;
     }
 
-    .dlabsos-window-title {
-        font-size: 0.75rem;
-        font-weight: 600;
-        color: var(--dlabsos-text);
-        margin: 0 auto;
-        transform: translateX(-0.9rem);
-    }
-
-    /* `min-height: 0` is required or the footer is pushed out. */
+    /* `min-height: 0` is required or the footer is pushed out. Without a root sidebar the top zone stays empty for the dots. */
     .dlabsos-window-main {
         display: flex;
         flex: 1;
         min-height: 0;
         min-width: 0;
+        padding-top: var(--dlabsos-window-bar-h);
+    }
+
+    /* Set by Sidebar.svelte when it is the window's leading column: the sidebar reserves the top zone itself. */
+    .dlabsos-window:global(.has-root-sidebar) > .dlabsos-window-main,
+    .dlabsos-window:global(.has-window-bar) > .dlabsos-window-main {
+        padding-top: 0;
     }
 
     /* ---- Inspector (panel kanan) ---- */
@@ -287,7 +316,7 @@
         display: flex;
         flex-direction: column;
         min-height: 0;
-        /* Solid, not --dlabsos-divider, for the same reason as the titlebar; this edge is the drag affordance. */
+        /* Solid, not --dlabsos-divider: the focused window is opaque white in light mode, so a white line vanishes; this edge is the drag affordance. */
         border-left: 1px solid var(--dlabsos-divider-solid);
     }
 

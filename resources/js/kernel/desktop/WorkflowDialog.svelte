@@ -3,6 +3,8 @@
     import { t } from '@dlabsos/i18n';
     import { workflowState } from './workflowStore.js';
     import { activityState } from './activityStore.js';
+    import { agentState } from '../p2p/agentStore.js';
+    import { toast } from './toastStore.js';
     import WorkflowStepper from './WorkflowStepper.svelte';
     import ArtifactPreviewModal from './ArtifactPreviewModal.svelte';
     import ActivityTimelineModal from './ActivityTimelineModal.svelte';
@@ -12,6 +14,16 @@
     let advanceArtifact = '';
     let newTitle = '';
     let newDesc = '';
+    const roles = ['architect', 'backend', 'frontend', 'qa'];
+    const noAssignees = () => Object.fromEntries(roles.map((role) => [role, '']));
+    let assignees = noAssignees();
+
+    $: trustedPeers = $agentState.peerAgents.filter((p) => p.trusted);
+
+    function openCreate() {
+        activeTab = 'create';
+        agentState.loadPeerAgents();
+    }
 
     let showAttachModal = false;
     let attachName = '';
@@ -73,12 +85,20 @@
 
     async function handleCreate() {
         if (!newTitle.trim()) return;
-        const created = await workflowState.create({
-            title: newTitle.trim(),
-            description: newDesc.trim() || null,
-        });
+        let created;
+        try {
+            created = await workflowState.create({
+                title: newTitle.trim(),
+                description: newDesc.trim() || null,
+                assignees: Object.fromEntries(Object.entries(assignees).filter(([, id]) => id)),
+            });
+        } catch (e) {
+            toast({ message: $t('workflow.create.failed', { message: e.message }), variant: 'warn' });
+            return;
+        }
         newTitle = '';
         newDesc = '';
+        assignees = noAssignees();
         activeTab = 'detail';
         workflowState.openWorkflow(created.uuid);
     }
@@ -107,7 +127,7 @@
                 <button class="tab-btn" class:is-active={activeTab === 'list'} on:click={() => activeTab = 'list'}>
                     {$t('workflow.tab.list')} ({$workflowState.workflows.length})
                 </button>
-                <button class="tab-btn" class:is-active={activeTab === 'create'} on:click={() => activeTab = 'create'}>
+                <button class="tab-btn" class:is-active={activeTab === 'create'} on:click={openCreate}>
                     {$t('workflow.tab.create')}
                 </button>
             </div>
@@ -261,6 +281,21 @@
                         <div class="form-group">
                             <label>{$t('workflow.create.descLabel')}</label>
                             <textarea rows="3" placeholder={$t('workflow.create.descPlaceholder')} bind:value={newDesc} class="wf-textarea"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <span class="assignee-heading">{$t('workflow.create.assigneesLabel')}</span>
+                            <p class="form-desc">{$t('workflow.create.assigneesHint')}</p>
+                            {#each roles as role}
+                                <div class="assignee-row">
+                                    <label for="wf-assignee-{role}">{$t(`workflow.role.${role}`)}</label>
+                                    <select id="wf-assignee-{role}" class="wf-input" bind:value={assignees[role]}>
+                                        <option value="">{$t('workflow.create.assigneeLocal')}</option>
+                                        {#each trustedPeers as peer (peer.endpoint_id)}
+                                            <option value={peer.endpoint_id}>{peer.peer_name}</option>
+                                        {/each}
+                                    </select>
+                                </div>
+                            {/each}
                         </div>
                         <button class="btn-create" on:click={handleCreate}>{$t('workflow.create.submit')}</button>
                     </div>
@@ -531,6 +566,18 @@
         display: flex;
         flex-direction: column;
         gap: 0.375rem;
+    }
+
+    .assignee-heading {
+        font-size: 0.75rem;
+        color: #94a3b8;
+    }
+
+    .assignee-row {
+        display: grid;
+        grid-template-columns: 9rem 1fr;
+        align-items: center;
+        gap: 0.5rem;
     }
 
     .form-group label {

@@ -2,7 +2,7 @@
 import { get } from 'svelte/store';
 import { ensureCatalog, locale } from '@dlabsos/i18n';
 import { listWidgetSurfaces, loadWidget } from './widgetLoader.js';
-import { buildWidgetCtx } from './widgetContext.js';
+import { buildCtx } from '../sdk/buildCtx.js';
 import { license } from '../license/client.js';
 import { createAssistant } from '../lib/assistantEmbed.js';
 
@@ -16,6 +16,6 @@ export function assistantFor(dialogKey) {
             await ensureCatalog(s.slug, get(locale));
             return bundle;
         },
-        buildCtx: (s, args) => buildWidgetCtx({ dialogKey, apiBase: s.apiBase, slug: s.slug, args }),
+        buildCtx: (s, args) => buildCtx({ slug: s.slug, kind: 'embed', dialogKey, surfaceId: s.id, apiBase: s.apiBase, args, manifest: s }),
     });
 }

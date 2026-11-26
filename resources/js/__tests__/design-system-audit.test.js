@@ -285,4 +285,38 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(read('layout/Modal.svelte'), /export let size = null/);
         assert.match(read('layout/Modal.svelte'), /\.dlabsos-modal-xl/);
     });
+
+    it('metric primitives (Sparkline, Gauge, StatTile, WidgetCard) are exported, token-styled and in the DKit catalog', () => {
+        const read = (rel) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
+        const barrel = read('resources/js/kernel/components/ui/index.js');
+        assert.match(barrel, /export \{ default as Sparkline \} from '\.\/feedback\/Sparkline\.svelte'/);
+        assert.match(barrel, /export \{ default as Gauge \} from '\.\/feedback\/Gauge\.svelte'/);
+        assert.match(barrel, /export \{ default as StatTile \} from '\.\/layout\/StatTile\.svelte'/);
+        assert.match(barrel, /export \{ default as WidgetCard \} from '\.\/layout\/WidgetCard\.svelte'/);
+
+        for (const rel of ['feedback/Sparkline.svelte', 'feedback/Gauge.svelte', 'layout/StatTile.svelte', 'layout/WidgetCard.svelte']) {
+            const src = read(`resources/js/kernel/components/ui/${rel}`);
+            assert.match(src, /@layer dlabsos\.components/, `${rel} styles live in the components layer`);
+            assert.doesNotMatch(src, /#[0-9a-fA-F]{3,8}\b/, `${rel} uses tokens, not hex colors`);
+        }
+        assert.match(read('resources/js/kernel/components/ui/layout/WidgetCard.svelte'), /data-window-source=\{sourceId\}/);
+
+        // DKit is a custom package in its own repo; only check its catalog when it is cloned here.
+        if (!fs.existsSync(path.join(rootDir, 'plugins/DKit/frontend/catalog'))) return;
+        const feedbackCat = read('plugins/DKit/frontend/catalog/feedback.js');
+        const layoutCat = read('plugins/DKit/frontend/catalog/layout.js');
+        assert.match(feedbackCat, /id: 'sparkline'/);
+        assert.match(feedbackCat, /id: 'gauge'/);
+        assert.match(layoutCat, /id: 'stattile'/);
+        assert.match(layoutCat, /id: 'widgetcard'/);
+    });
+
+    it('Chart keeps live ticks on updateSeries and deep-merges caller options', () => {
+        const chart = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/feedback/Chart.svelte'), 'utf8');
+        assert.match(chart, /export let timeSeries = false/);
+        assert.match(chart, /export let live = false/);
+        assert.match(chart, /chart\.updateSeries\(series/);
+        assert.match(chart, /function deepMerge/);
+        assert.match(chart, /await import\('apexcharts'\)/);
+    });
 });

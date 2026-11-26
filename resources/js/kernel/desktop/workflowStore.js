@@ -134,8 +134,8 @@ export const workflowState = {
                 },
                 body: JSON.stringify(payload),
             });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
             await this.load();
             return data.workflow;
         } catch (e) {

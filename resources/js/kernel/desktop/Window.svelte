@@ -3,24 +3,17 @@
     import { activeSpaceId, closeWindow, focusWindow, moveWindow, openWindow, resizeWindowFromEdge, saveWindowLayout, setGestureActive, setInspectorChrome, toggleFullscreen, toggleMinimize, toggleZoom, windows } from './windowStore.js';
     import { loadPlugin } from './pluginLoader.js';
     import { findWindowSurface, loadWidget } from './widgetLoader.js';
-    import { buildWidgetCtx } from './widgetContext.js';
-    import { assistantFor } from './assistant.js';
-    import { openIntent, canOpenIntent } from './intentStore.js';
+    import { buildCtx } from '../sdk/buildCtx.js';
     import { pluginRegistry } from './pluginRegistry.js';
     import { license } from '../license/client.js';
     import { CORE_PRODUCT_ID, isCoreGateArmed, isRecoverySurface } from '../license/restrictedShell.js';
     import { gateOrNull } from '../license/gateManifest.js';
     import LicenseGate from './LicenseGate.svelte';
-    import { resolvedTheme } from './themeStore.js';
-    import { confirmFor, openDialogFor, closeDialogsForWindow } from './dialogStore.js';
-    import { toast } from './toastStore.js';
-    import { pipFor, clearPipForWindow } from './pipStore.js';
-    import { chromeFor, clearChromeForWindow, closeInspectorByUser, windowChromes } from './windowChromeStore.js';
-    import { p2p } from '../p2p/client.js';
+    import { closeDialogsForWindow } from './dialogStore.js';
+    import { clearPipForWindow } from './pipStore.js';
+    import { clearChromeForWindow, closeInspectorByUser, windowChromes } from './windowChromeStore.js';
     import { WindowChrome } from '@dlabsos/ui';
-    import { locale, availableLocales, scopedT, ensureCatalog, tSync } from '@dlabsos/i18n';
-    // Persisted setLocale (not the runtime-only one) so plugin calls reach server-side Setting
-    import { setLocale } from './localeStore.js';
+    import { locale, ensureCatalog, tSync } from '@dlabsos/i18n';
     import { get } from 'svelte/store';
 
     // Built-in windows come from widget packages; BUILTIN_LOADERS is an empty fallback
@@ -162,7 +155,7 @@
                 widgetBundle.mountSurface(
                     winSurface.id,
                     bodyEl,
-                    buildWidgetCtx({ dialogKey: win.id, apiBase: winSurface.apiBase, windowId: win.id, slug: winSurface.slug, args: win.args ?? null }),
+                    buildCtx({ slug: winSurface.slug, kind: 'window', dialogKey: win.id, windowId: win.id, surfaceId: winSurface.id, apiBase: winSurface.apiBase, args: win.args ?? null, manifest: winSurface }),
                 );
                 return;
             }
@@ -200,33 +193,15 @@
             if (dibatalkan()) return;
             pluginModule = modul;
             pluginContainer = bodyEl;
-            pluginModule.mount(bodyEl, {
+            pluginModule.mount(bodyEl, buildCtx({
+                slug: win.pluginSlug,
+                kind: 'window',
+                dialogKey: win.id,
                 windowId: win.id,
                 apiBase: `/api/plugins/${win.pluginSlug}`,
-                // Namespaced to the plugin slug
-                t: scopedT(win.pluginSlug),
-                i18n: { locale, availableLocales, setLocale },
-                // Initial args when the window opens; plain data, persisted
                 args: win.args ?? null,
-                windowId: win.id,
-                openWindow: (opts) => openWindow({ parentWindowId: win.id, ...opts }),
-                // ScheduleSource `open_intent {slug, args}`, including kernel targets such as `core.tasks`
-                openIntent,
-                canOpenIntent,
-                // Resolved at mount; for live updates plugins should import `resolvedTheme` from themeStore.js
-                theme: $resolvedTheme,
-                // Core dialogs; see dialogStore.js
-                // Core floating PiP; see pipStore.js
-                ui: { confirm: confirmFor(win.id), dialog: openDialogFor(win.id), toast, pip: pipFor(win.id) },
-                // Core window chrome (footer status + inspector); see windowChromeStore.js
-                window: chromeFor(win.id),
-                // Built-in P2P core communication
-                p2p,
-                // License entitlement; manifest gating already ran above
-                license: { ...license, openMarket: (pid) => openWindow({ pluginSlug: 'dmarket', args: { product_id: pid } }) },
-                // Embedded assistant chat from whichever widget provides it; see desktop/assistant.js
-                assistant: assistantFor(win.id),
-            });
+                manifest: pluginManifest,
+            }));
         } catch (err) {
             // Mid-wait teardown is handled by `dibatalkan()`; anything here is a real load failure, and a missing bodyEl must surface
             if (bodyEl) bodyEl.textContent = tSync('window.loadFailed', { message: err.message });
@@ -413,7 +388,6 @@
         border-radius: 0;
         border: none;
         background: var(--dlabsos-surface-strong);
-        backdrop-filter: none;
     }
 
     /* Plugin/widget mount point, owned by Window (bind:this) so it exists before onMount */

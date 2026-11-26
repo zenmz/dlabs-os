@@ -1,9 +1,4 @@
-<!--
-  Toggle — switch on/off + label opsional. Membungkus atom .dlabsos-toggle
-  (app.css). `bind:checked`. Input checkbox asli disembunyikan (visually hidden)
-  demi aksesibilitas; track/knob visual mengikuti state. Atribut lain (mis.
-  `aria-label` saat tanpa label teks, `name`) diteruskan ke input. @dlabsos/ui.
--->
+<!-- Toggle: on/off switch with optional label; `bind:checked`. The native checkbox stays (visually hidden) for accessibility; extra attributes go to the input. Part of @dlabsos/ui. -->
 <script>
     export let checked = false;
     export let label = '';
@@ -34,31 +29,33 @@
         display: inline-flex;
         align-items: center;
         gap: var(--dlabsos-space-2);
-        font-size: var(--dlabsos-fs-md);
+        font-size: var(--dlabsos-fs-body);
         color: var(--dlabsos-text);
         cursor: pointer;
     }
     .dlabsos-toggle-track {
         position: relative;
         width: 2.2rem;
-        height: 1.2rem;
+        height: 1.3rem;
         border-radius: var(--dlabsos-radius-full);
-        background: var(--dlabsos-panel-border);
+        background: var(--dlabsos-fill-secondary-hover);
         transition: background 0.15s;
         flex-shrink: 0;
     }
     .dlabsos-toggle-track.is-on { background: var(--dlabsos-blue); }
     .dlabsos-toggle-knob {
         position: absolute;
-        top: 0.15rem;
-        left: 0.15rem;
-        width: 0.9rem;
-        height: 0.9rem;
+        top: 0.125rem;
+        left: 0.125rem;
+        width: 1.05rem;
+        height: 1.05rem;
         border-radius: var(--dlabsos-radius-full);
-        background: var(--dlabsos-text-on-accent);
+        background: var(--dlabsos-knob);
+        box-shadow: var(--dlabsos-knob-shadow);
         transition: transform 0.15s;
     }
-    .dlabsos-toggle-track.is-on .dlabsos-toggle-knob { transform: translateX(1rem); }
+    .dlabsos-toggle-track.is-on .dlabsos-toggle-knob { transform: translateX(0.9rem); }
+    input:focus-visible + .dlabsos-toggle-track { box-shadow: 0 0 0 3px rgb(var(--dlabsos-blue-rgb) / 0.35); }
     .dlabsos-toggle.is-disabled { opacity: 0.5; cursor: not-allowed; }
     }
 </style>

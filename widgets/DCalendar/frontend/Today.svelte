@@ -125,17 +125,17 @@
     function notify(r) {
         const body = reminderBody(r);
         const date = r.all_day ? r.start_date : dateIn(Date.parse(r.start), tz);
-        // optional Web API: without permission the core toast is the fallback
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-            const n = new Notification(r.title, { body, tag: `dcalendar-${r.event_id}-${r.occurrence_start}-${r.offset_minutes}` });
-            n.onclick = () => {
-                window.focus();
-                openCalendar(date);
-                n.close();
-            };
-            return;
-        }
-        ctx.ui.toast({ title: r.title, message: body, duration: 0 });
+        // High priority: the user set this reminder, so it stays on screen and passes DND unless DND forbids that.
+        ctx.notify.send({
+            kind: 'reminder',
+            title: r.title,
+            body,
+            priority: 'high',
+            icon: 'calendar-check',
+            dedupe_key: `${r.event_id}|${r.occurrence_start}|${r.offset_minutes}`,
+            group_key: `event:${r.event_id}`,
+            intent: { slug: 'dcalendar', args: { date, view: 'day', occurrence: null } },
+        }).catch(() => ctx.ui.toast({ title: r.title, message: body, duration: 0 }));
     }
 
     const reload = () => prefs && load(todayIso);

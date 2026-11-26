@@ -4,6 +4,8 @@
 // --- Layout / containers ---
 export { default as Sidebar } from './layout/Sidebar.svelte';
 export { default as NavItem } from './layout/NavItem.svelte';
+export { default as SidebarProfile } from './layout/SidebarProfile.svelte';
+export { default as PageHeader } from './layout/PageHeader.svelte';
 export { default as SettingsList } from './layout/SettingsList.svelte';
 export { default as List } from './layout/SettingsList.svelte'; // alias: <List> = <SettingsList> (.dlabsos-list)
 export { default as Row } from './layout/Row.svelte';
@@ -41,8 +43,8 @@ export { default as DockLayout } from './layout/DockLayout.svelte';
 export { default as Scheduler } from './layout/Scheduler.svelte';
 export { default as Modal } from './layout/Modal.svelte';
 export { default as WindowChrome } from './layout/WindowChrome.svelte';
-export { default as PageHeader } from './layout/PageHeader.svelte';
-export { default as PermissionConsentDialog } from './PermissionConsentDialog.svelte';
+export { default as StatTile } from './layout/StatTile.svelte';
+export { default as WidgetCard } from './layout/WidgetCard.svelte';
 
 // --- Primitives / form controls ---
 export { default as Button } from './primitives/Button.svelte';
@@ -80,6 +82,8 @@ export { default as StatusText } from './feedback/StatusText.svelte';
 export { default as Spinner } from './feedback/Spinner.svelte';
 export { default as ProgressBar } from './feedback/ProgressBar.svelte';
 export { default as Chart } from './feedback/Chart.svelte';
+export { default as Sparkline } from './feedback/Sparkline.svelte';
+export { default as Gauge } from './feedback/Gauge.svelte';
 export { default as Alert } from './feedback/Alert.svelte';
 export { default as EmptyState } from './feedback/EmptyState.svelte';
 export { default as Tooltip } from './feedback/Tooltip.svelte';

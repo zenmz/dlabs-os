@@ -4,8 +4,10 @@
     "description": "Sapaan personal + jam + pantun harian (AI) di pojok kiri-atas desktop. Backend: widgets/Greeting (route api/greeting/*, pantun di-generate AI & cache di Setting).",
     "backend": "Greeting",
     "compat": {
-        "min_kernel": "1.3.0"
+        "min_kernel": "1.8.0"
     },
+    "sdk": "^1.0",
+    "permissions": [],
     "apiBase": "/api/greeting",
     "surfaces": [
         {

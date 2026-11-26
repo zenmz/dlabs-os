@@ -1,7 +1,8 @@
 <!--
   Card — permukaan solid ber-border. Membungkus atom .dlabsos-card* (app.css).
   `title` mengisi header default; slot `header`/`footer` opsional override;
-  `flush` menghapus padding body (mis. untuk <Table> penuh).
+  `flush` menghapus padding body (mis. untuk <Table> penuh; tabel langsung di body
+  melepas border/radius-nya dan sel pinggir sejajar inset header — app.css).
   `clickable` mengaktifkan interaktivitas & hover state; `selected` menandai seleksi aktif. @dlabsos/ui.
 -->
 <script>

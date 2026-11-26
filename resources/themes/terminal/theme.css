@@ -11,6 +11,10 @@ body[data-skin='terminal'] {
 
     --dlabsos-text: #d0ffd8;
     --dlabsos-text-muted: #5fbf7a;
+    /* Text on the phosphor accent (active nav, tiles, toggle, primary button) must be dark to stay readable. */
+    --dlabsos-text-on-accent: #001a0a;
+    --dlabsos-knob: #001a0a;
+    --dlabsos-knob-shadow: 0 0 0 1px #00e676;
 
     --dlabsos-panel-bg: #0a0f0a;
     --dlabsos-panel-bg-muted: #0f160f;
@@ -30,6 +34,7 @@ body[data-skin='terminal'] {
     --dlabsos-radius-lg: 0;
     --dlabsos-radius-xl: 0;
     --dlabsos-radius-full: 0;
+    --dlabsos-radius-group: 0;
 
     /* Shadow: flat. */
     --dlabsos-shadow-sm: none;
@@ -42,4 +47,12 @@ body[data-skin='terminal'] {
     font-family: var(--font-mono);
 
     color-scheme: dark;
+}
+
+/* The check mark is an image, so it cannot follow --dlabsos-text-on-accent; dark stroke for the phosphor accent. */
+body[data-skin='terminal'] input[type='checkbox']:checked {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.4 2.4 4.6-5' fill='none' stroke='%23001a0a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+body[data-skin='terminal'] input[type='checkbox']:indeterminate {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' fill='none' stroke='%23001a0a' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
 }

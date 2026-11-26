@@ -101,7 +101,7 @@ export function chromeFor(windowId) {
             return setWindowArgs(windowId, args);
         },
 
-        /** Replaces this window's title (titlebar & taskbar, persisted). */
+        /** Replaces this window's title (window aria-label & taskbar, persisted). */
         setTitle(title) {
             return setWindowTitle(windowId, title);
         },

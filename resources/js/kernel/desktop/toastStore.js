@@ -1,5 +1,5 @@
 // Core toast/snackbar — global transient notifications on svelte-sonner. Plugins/widgets call
-// ctx.ui.toast(...) (wired in Window.svelte + widgetContext); the presenter is ToastHost.svelte.
+// ctx.ui.toast(...) (wired in kernel/sdk/buildCtx.js); the presenter is ToastHost.svelte.
 import { toast as sonner } from 'svelte-sonner';
 
 const FN = {

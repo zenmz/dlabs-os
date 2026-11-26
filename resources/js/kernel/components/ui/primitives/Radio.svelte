@@ -14,18 +14,16 @@
 
 <style>
     @layer dlabsos.components {
-    /* Inline label wrapper; control accent-color comes from the native baseline. */
+    /* Inline label wrapper; the circle look comes from the native baseline. */
     label {
         display: inline-flex;
         align-items: center;
         gap: var(--dlabsos-space-2);
-        font-size: var(--dlabsos-fs-md);
+        font-size: var(--dlabsos-fs-body);
         color: var(--dlabsos-text);
         cursor: pointer;
     }
     label input {
-        width: 0.9rem;
-        height: 0.9rem;
         cursor: pointer;
     }
     label.is-disabled {

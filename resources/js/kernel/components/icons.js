@@ -69,6 +69,7 @@ import KeyRound from '@lucide/svelte/icons/key-round';
 import ShieldCheck from '@lucide/svelte/icons/shield-check';
 import ShieldBan from '@lucide/svelte/icons/shield-ban';
 import PaintBucket from '@lucide/svelte/icons/paint-bucket';
+import Bell from '@lucide/svelte/icons/bell';
 import BellRing from '@lucide/svelte/icons/bell-ring';
 import CircleHelp from '@lucide/svelte/icons/circle-help';
 import Store from '@lucide/svelte/icons/store';
@@ -104,11 +105,13 @@ import CalendarCheck from '@lucide/svelte/icons/calendar-check';
 import CircleX from '@lucide/svelte/icons/circle-x';
 import CircleCheck from '@lucide/svelte/icons/circle-check';
 import GitBranch from '@lucide/svelte/icons/git-branch';
+import CircleEllipsis from '@lucide/svelte/icons/circle-ellipsis';
 
 export const ICONS = {
     'circle-x': CircleX,
     'circle-check': CircleCheck,
     'git-branch': GitBranch,
+    'circle-ellipsis': CircleEllipsis,
     database: Database,
     globe: Globe,
     puzzle: Puzzle,
@@ -179,6 +182,7 @@ export const ICONS = {
     'shield-check': ShieldCheck,
     'shield-ban': ShieldBan,
     'paint-bucket': PaintBucket,
+    bell: Bell,
     'bell-ring': BellRing,
     'circle-help': CircleHelp,
     store: Store,
@@ -216,4 +220,19 @@ export const ICONS = {
 
 export function resolveIcon(key) {
     return ICONS[key] ?? AppWindow;
+}
+
+const TINTS = {
+    blue: 'var(--dlabsos-blue)',
+    green: 'var(--dlabsos-green)',
+    orange: 'var(--dlabsos-orange)',
+    purple: 'var(--dlabsos-purple)',
+    warn: 'var(--dlabsos-warn)',
+    red: 'var(--dlabsos-danger)',
+    gray: 'var(--dlabsos-status-muted)',
+};
+
+// Icon tile background for NavItem/Row: a semantic tint name, or any CSS color passed through.
+export function tintColor(tint) {
+    return TINTS[tint] ?? tint ?? TINTS.blue;
 }

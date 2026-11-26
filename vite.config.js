@@ -20,6 +20,7 @@ const sharedEntries = [
     'resources/js/kernel/shared/kernel.js',
     'resources/js/kernel/shared/i18n.js',
     'resources/js/kernel/shared/lucide.js',
+    'resources/js/sdk/index.js',
 ];
 
 /**
@@ -60,7 +61,9 @@ function hotFilePlugin() {
     };
 }
 
-export default defineConfig({
+// Built assets are served under /build/; without this, lazy-chunk CSS preloads request /assets/* and 404.
+export default defineConfig(({ command }) => ({
+    base: command === 'build' ? '/build/' : '/',
     plugins: [
         hotFilePlugin(),
         tailwindcss(),
@@ -91,6 +94,8 @@ export default defineConfig({
             '@dlabsos/kernel': path.resolve(import.meta.dirname, 'resources/js/kernel'),
             // i18n runtime; packages use `ctx.t`/`ctx.i18n`, non-Svelte stores can import it directly.
             '@dlabsos/i18n': path.resolve(import.meta.dirname, 'resources/js/kernel/lib/i18n'),
+            // Public package API; docs/00-reference/50-workspace/05-sdk.md.
+            '@dlabsos/sdk': path.resolve(import.meta.dirname, 'resources/js/sdk'),
         },
     },
-});
+}));

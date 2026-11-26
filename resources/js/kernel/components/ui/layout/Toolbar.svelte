@@ -1,12 +1,25 @@
-<!--
-  Toolbar — baris aksi (start | spacer | end). Membungkus atom .dlabsos-toolbar
-  (app.css). Slot default = kiri; slot `end` = kanan (didorong spacer). @dlabsos/ui.
--->
+<!-- Toolbar: action row (start | spacer | end slot) over the .dlabsos-toolbar atom; `divider` adds a bottom hairline; `windowBar` lifts it into the window's top zone beside the traffic lights when it is the window's leading element. Part of @dlabsos/ui. -->
 <script>
-    // Tanpa prop; komposisi murni via slot.
+    import { onDestroy, onMount } from 'svelte';
+    import { findLeadingWindow, releaseWindowFlag } from '../../../lib/windowRoot.js';
+
+    export let divider = false;
+    export let windowBar = false;
+
+    let el;
+    let barWindow = null;
+
+    onMount(() => {
+        if (!windowBar) return;
+        barWindow = findLeadingWindow(el);
+        barWindow?.classList.add('has-window-bar');
+    });
+
+    // Detected at mount only.
+    onDestroy(() => releaseWindowFlag(barWindow, 'has-window-bar', '.dlabsos-toolbar.is-window-bar', el));
 </script>
 
-<div class="dlabsos-toolbar">
+<div bind:this={el} class="dlabsos-toolbar" class:has-divider={divider} class:is-window-bar={barWindow !== null}>
     <slot />
     {#if $$slots.end}
         <span class="dlabsos-toolbar-spacer"></span>

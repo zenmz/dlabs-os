@@ -61,7 +61,7 @@ test('P2: ctx.window.close() from chromeFor closes its own window', () => {
 });
 
 test('P2: widget window surface gets the same chrome', () => {
-    const ast = program('widgetContext.js');
+    const ast = program('../sdk/buildCtx.js');
     assert.equal(calls(ast, (n) => n.callee.name === 'chromeFor').length, 1);
 });
 

@@ -11,8 +11,8 @@
 @source '../../widgets/**/*.{js,svelte}';
 
 @theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji',
-        'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-sans: -apple-system, BlinkMacSystemFont, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif,
+        'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
@@ -63,6 +63,8 @@
 
         --dlabsos-surface: rgb(255 255 255 / 0.62);
         --dlabsos-surface-strong: rgb(255 255 255 / 1);
+        /* Unfocused window frame: no backdrop blur, so more opaque than --dlabsos-surface to stay readable. */
+        --dlabsos-surface-window: rgb(255 255 255 / 0.86);
         /* Opaque enough to keep --dlabsos-text readable over any background photo. */
         --dlabsos-surface-soft: rgb(255 255 255 / 0.6);
         --dlabsos-surface-hover: rgb(var(--dlabsos-blue-rgb) / 0.12);
@@ -72,10 +74,10 @@
         --dlabsos-input-bg: rgb(255 255 255 / 0.8);
         --dlabsos-input-bg-solid: rgb(255 255 255 / 0.8);
 
-        --dlabsos-text: #1e293b;
-        /* Slate-500 gives only ~4.76:1 on white and reads too pale over translucent glass widgets; slate-600 gives ~7.58:1. */
-        --dlabsos-text-muted: #475569;
-        --dlabsos-text-dim: #64748b;
+        --dlabsos-text: #1d1d1f;
+        /* Neutral grays (muted ~6:1, dim ~5:1 on white); dim is for secondary hints, paler macOS grays read too faint over glass widgets and tinted cards. */
+        --dlabsos-text-muted: #636366;
+        --dlabsos-text-dim: #6e6e73;
         --dlabsos-text-on-accent: #ffffff;
 
         /* Content surfaces (table, card, code) are opaque; overridden semi-transparent in unfocused windows (WindowChrome). *-solid variants are never overridden, for floating elements. */
@@ -87,6 +89,17 @@
         --dlabsos-panel-border-strong: rgb(203 213 225 / 1);
         /* Borders on SOLID surfaces (table, DataGrid) need an opaque contrasting color; the translucent --dlabsos-divider (for chrome/glass) is invisible there. */
         --dlabsos-divider-solid: var(--dlabsos-panel-border);
+
+        /* Tinted fills for grouped surfaces, mixed from --dlabsos-text so text-only skins (Terminal) keep them visible. */
+        --dlabsos-group-bg: color-mix(in srgb, var(--dlabsos-text) 4%, transparent);
+        --dlabsos-group-separator: color-mix(in srgb, var(--dlabsos-text) 10%, transparent);
+        --dlabsos-fill-secondary: color-mix(in srgb, var(--dlabsos-text) 7%, transparent);
+        --dlabsos-fill-secondary-hover: color-mix(in srgb, var(--dlabsos-text) 12%, transparent);
+        --dlabsos-sidebar-bg: color-mix(in srgb, var(--dlabsos-text) 9%, transparent);
+        --dlabsos-input-border: color-mix(in srgb, var(--dlabsos-text) 15%, transparent);
+        /* Thumb of Toggle/Slider and the white of checked controls: white in light and dark, like macOS. */
+        --dlabsos-knob: #ffffff;
+        --dlabsos-knob-shadow: 0 1px 2px rgb(0 0 0 / 0.25), 0 0 0 0.5px rgb(0 0 0 / 0.12);
 
         /* Used by DialogHost.svelte (core dialogs, ctx.ui); same in light/dark. */
         --dlabsos-overlay-backdrop: rgb(15 23 42 / 0.35);
@@ -115,10 +128,20 @@
         /* Large corner for window/dialog (above lg), not a circle unlike radius-full. Skins may zero it (Terminal). */
         --dlabsos-radius-xl: 1rem;
         --dlabsos-radius-full: 9999px;
+        /* Grouped settings card (SettingsList). */
+        --dlabsos-radius-group: 0.75rem;
+        /* <Content> padding; PageHeader cancels it to sit flush with the window edge. */
+        --dlabsos-content-pad: 0.75rem;
+        /* Top zone of a window: traffic lights and PageHeader share this height; empty parts drag the window. */
+        --dlabsos-window-bar-h: 2.75rem;
+        /* Horizontal room a window-bar Toolbar leaves for the traffic lights. */
+        --dlabsos-window-lights-w: 5.25rem;
 
         --dlabsos-fs-xs: 0.65rem;
         --dlabsos-fs-sm: 0.72rem;
         --dlabsos-fs-md: 0.8rem;
+        /* Body text of settings-style lists and navigation (13px at 16px root). */
+        --dlabsos-fs-body: 0.8125rem;
         --dlabsos-fs-lg: 0.95rem;
         --dlabsos-fs-xl: 1.15rem;
         /* DISPLAY sizes above the normal UI scale (xl tops at 1.15rem): hero text such as the lock screen clock and the wizard greeting. */
@@ -160,8 +183,9 @@
 
         /* Base colors have raised opacity: a low-alpha WHITE tint barely darkened the background in dark mode, leaving light text without contrast. Dark tints now use dark colors with enough alpha, independent of the photo behind. */
         --dlabsos-surface: rgb(20 27 37 / 0.72);
-        /* Fully opaque (same as light /1) for FOCUSED window/widget surfaces; 0.97 let content behind bleed through. Unfocused keeps --dlabsos-surface. */
+        /* Fully opaque (same as light /1) for FOCUSED window/widget surfaces; 0.97 let content behind bleed through. Unfocused windows use --dlabsos-surface-window. */
         --dlabsos-surface-strong: rgb(18 24 33 / 1);
+        --dlabsos-surface-window: rgb(20 27 37 / 0.9);
         --dlabsos-surface-soft: rgb(16 22 30 / 0.6);
         --dlabsos-surface-hover: rgb(var(--dlabsos-blue-rgb) / 0.22);
         --dlabsos-hover-bg: rgb(var(--dlabsos-blue-rgb) / 0.16);
@@ -170,9 +194,9 @@
         --dlabsos-input-bg: rgb(10 15 21 / 0.8);
         --dlabsos-input-bg-solid: rgb(10 15 21 / 0.8);
 
-        --dlabsos-text: #e7edf3;
-        --dlabsos-text-muted: #99a7b8;
-        --dlabsos-text-dim: #7c8b9e;
+        --dlabsos-text: #f5f5f7;
+        --dlabsos-text-muted: #a1a1a6;
+        --dlabsos-text-dim: #86868b;
         --dlabsos-text-on-accent: #ffffff;
 
         --dlabsos-panel-bg: #141a22;
@@ -183,6 +207,8 @@
         --dlabsos-panel-border: rgb(255 255 255 / 0.28);
         --dlabsos-panel-border-strong: rgb(255 255 255 / 0.42);
         --dlabsos-divider-solid: var(--dlabsos-panel-border);
+
+        --dlabsos-sidebar-bg: rgb(0 0 0 / 0.18);
 
         --dlabsos-overlay-backdrop: rgb(15 23 42 / 0.35);
         --dlabsos-danger: #dc2626;
@@ -294,10 +320,11 @@
     :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']), select, textarea) {
         box-sizing: border-box;
         background: var(--dlabsos-input-bg);
-        border: 1px solid var(--dlabsos-panel-border);
+        border: 1px solid var(--dlabsos-input-border);
         border-radius: var(--dlabsos-radius-md);
         padding: var(--dlabsos-space-2) var(--dlabsos-space-3);
-        font-size: var(--dlabsos-fs-md);
+        font-size: var(--dlabsos-fs-body);
+        font-weight: var(--dlabsos-fw-regular);
         color: var(--dlabsos-text);
         font-family: inherit;
     }
@@ -335,13 +362,99 @@
         padding-right: 1.75rem;
     }
 
-    /* Checkbox / radio / range: brand accent-color only (no box look). */
+    /* Checkbox / radio: drawn macOS style (filled when checked) instead of the platform look, so every OS renders the same. */
     :where(input[type='checkbox'], input[type='radio']) {
-        accent-color: var(--dlabsos-blue);
-    }
-    :where(input[type='range']) {
-        accent-color: var(--dlabsos-blue);
+        appearance: none;
+        -webkit-appearance: none;
+        flex-shrink: 0;
+        width: 1rem;
+        height: 1rem;
+        margin: 0;
+        vertical-align: -0.2em;
+        border: 1px solid var(--dlabsos-input-border);
+        background: var(--dlabsos-input-bg);
         cursor: pointer;
+        transition: background-color 0.12s ease, border-color 0.12s ease;
+    }
+    :where(input[type='radio']) {
+        border-radius: var(--dlabsos-radius-full);
+    }
+    :where(input[type='checkbox']) {
+        border-radius: var(--dlabsos-radius-sm);
+    }
+    /* Mouse clicks focus these drawn boxes; keep the ring for keyboard focus only. */
+    input:is([type='checkbox'], [type='radio']):focus:not(:focus-visible) {
+        box-shadow: none;
+    }
+    input:is([type='checkbox'], [type='radio']):focus:not(:focus-visible):not(:checked):not(:indeterminate) {
+        border-color: var(--dlabsos-input-border);
+    }
+    :where(input[type='radio']:checked) {
+        border-color: var(--dlabsos-blue);
+        background: radial-gradient(circle, var(--dlabsos-knob) 0 28%, var(--dlabsos-blue) 31%);
+    }
+    :where(input[type='checkbox']:checked, input[type='checkbox']:indeterminate) {
+        border-color: var(--dlabsos-blue);
+        background: var(--dlabsos-blue) no-repeat center / 0.7rem;
+    }
+    :where(input[type='checkbox']:checked) {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.4 2.4 4.6-5' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    }
+    :where(input[type='checkbox']:indeterminate) {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+    }
+
+    /* Range: thin track, white knob; the blue fill left of the knob comes from --dlabsos-range-pct (set by <Slider>), Firefox draws it natively. */
+    :where(input[type='range']) {
+        appearance: none;
+        -webkit-appearance: none;
+        height: 1.25rem;
+        margin: 0;
+        background: transparent;
+        cursor: pointer;
+    }
+    :where(input[type='range'])::-webkit-slider-runnable-track {
+        height: 0.25rem;
+        border-radius: var(--dlabsos-radius-full);
+        background: linear-gradient(to right, var(--dlabsos-blue) var(--dlabsos-range-pct, 0%), var(--dlabsos-fill-secondary-hover) var(--dlabsos-range-pct, 0%));
+    }
+    :where(input[type='range'])::-moz-range-track {
+        height: 0.25rem;
+        border-radius: var(--dlabsos-radius-full);
+        background: var(--dlabsos-fill-secondary-hover);
+    }
+    :where(input[type='range'])::-moz-range-progress {
+        height: 0.25rem;
+        border-radius: var(--dlabsos-radius-full);
+        background: var(--dlabsos-blue);
+    }
+    :where(input[type='range'])::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 1.25rem;
+        height: 1.25rem;
+        margin-top: calc((0.25rem - 1.25rem) / 2);
+        border: none;
+        border-radius: var(--dlabsos-radius-full);
+        background: var(--dlabsos-knob);
+        box-shadow: var(--dlabsos-knob-shadow);
+    }
+    :where(input[type='range'])::-moz-range-thumb {
+        width: 1.25rem;
+        height: 1.25rem;
+        border: none;
+        border-radius: var(--dlabsos-radius-full);
+        background: var(--dlabsos-knob);
+        box-shadow: var(--dlabsos-knob-shadow);
+    }
+    /* The focus ring belongs on the knob, not the input box. */
+    input[type='range']:focus {
+        box-shadow: none;
+    }
+    input[type='range']:focus-visible::-webkit-slider-thumb {
+        box-shadow: var(--dlabsos-knob-shadow), 0 0 0 3px rgb(var(--dlabsos-blue-rgb) / 0.35);
+    }
+    input[type='range']:focus-visible::-moz-range-thumb {
+        box-shadow: var(--dlabsos-knob-shadow), 0 0 0 3px rgb(var(--dlabsos-blue-rgb) / 0.35);
     }
 
     /* Content typography in @layer dlabsos-base: beats preflight by layer order; :where() (0,0,0) throughout, opt-out .chrome-reset (0,1,0) wins. */
@@ -426,6 +539,12 @@
     :where(tbody tr:last-child td:first-child) { border-bottom-left-radius: calc(var(--dlabsos-radius-md) - 1px); }
     :where(tbody tr:last-child td:last-child) { border-bottom-right-radius: calc(var(--dlabsos-radius-md) - 1px); }
 
+    /* Inside <Card flush> the card owns the frame: a direct table drops its own border/radius (no double frame) and its outer cells line up with the card header inset. */
+    :where(.dlabsos-card-body.is-flush > table) { border: none; border-radius: 0; }
+    :where(.dlabsos-card-body.is-flush > table) :where(th, td):first-child { padding-left: var(--dlabsos-space-4); }
+    :where(.dlabsos-card-body.is-flush > table) :where(th, td):last-child { padding-right: var(--dlabsos-space-4); }
+    :where(.dlabsos-card-body.is-flush > table) :where(th, td) { border-radius: 0; }
+
     /* Invalid state for plain form controls (e.g. class:is-invalid from components rendering a bare <input>); .is-invalid (0,1,0) beats the baseline. */
     :where(input, select, textarea).is-invalid {
         border-color: rgb(var(--dlabsos-danger-rgb) / 0.6);
@@ -503,7 +622,7 @@
         min-height: 0;
         overflow-y: auto;
         overscroll-behavior: contain;
-        padding: 0.75rem;
+        padding: var(--dlabsos-content-pad);
     }
     /* <Content flush>: children own height and scrolling (full-height views with their own scroll areas). */
     .dlabsos-content.is-flush {
@@ -520,12 +639,49 @@
         flex-shrink: 0;
         overflow-y: auto;
         overscroll-behavior: contain;
-        padding: 0.6rem;
+        padding: 0.6rem 0.65rem;
+        background: var(--dlabsos-sidebar-bg);
         /* Solid, not translucent white: now that this edge is draggable it is an affordance, and a 40% white line is invisible on light panels. */
         border-right: 1px solid var(--dlabsos-divider-solid);
         display: flex;
         flex-direction: column;
-        gap: 0.1rem;
+        gap: 0.125rem;
+    }
+
+    /* Inner wrapper is layout-transparent except in a window's leading sidebar, where it becomes the scroller so the top zone under the traffic lights stays put. */
+    .dlabsos-sidebar-scroll {
+        display: contents;
+    }
+    .dlabsos-sidebar-scroll > * {
+        flex-shrink: 0;
+    }
+    .dlabsos-sidebar.is-window-root {
+        padding-top: var(--dlabsos-window-bar-h);
+        overflow: hidden;
+    }
+    .dlabsos-sidebar.is-window-root > .dlabsos-sidebar-scroll {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 0;
+        min-height: 0;
+        gap: inherit;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    /* The pill is the icon wrapper when present; its inner bare input must stay unstyled. */
+    .dlabsos-sidebar .dlabsos-input-icon,
+    .dlabsos-sidebar input[type='search']:not(.dlabsos-input-icon input) {
+        border-radius: var(--dlabsos-radius-full);
+        background: var(--dlabsos-fill-secondary);
+        border-color: transparent;
+        margin-bottom: 0.4rem;
+    }
+
+    /* Vertical gap between nav groups (e.g. connectivity vs system items). */
+    .dlabsos-nav-gap {
+        height: 0.6rem;
+        flex-shrink: 0;
     }
 
     /* Sidebar width drag handle: a flex sibling of <aside> (not a child, so it does not scroll), 0.5rem hit area, visually neutral until hover. */
@@ -558,31 +714,61 @@
     .dlabsos-nav-item {
         display: flex;
         align-items: center;
-        gap: 0.45rem;
+        gap: 0.55rem;
         width: 100%;
-        padding: 0.4rem 0.5rem;
+        min-height: 1.9rem;
+        padding: 0.3rem 0.5rem;
         border: none;
-        border-radius: 0.5rem;
+        border-radius: var(--dlabsos-radius-md);
         background: transparent;
         color: var(--dlabsos-text);
         cursor: pointer;
         text-align: left;
-        font-size: 0.78rem;
+        font-size: var(--dlabsos-fs-body);
     }
 
     .dlabsos-nav-item:hover {
-        background: rgb(var(--dlabsos-blue-rgb) / 0.08);
+        background: var(--dlabsos-fill-secondary);
     }
 
-    .dlabsos-nav-item.is-active {
-        background: rgb(var(--dlabsos-blue-rgb) / 0.15);
-        color: var(--dlabsos-blue);
-    }
-
-    /* "Strong" selected state (solid blue) for domain-tree / workspace items. */
+    .dlabsos-nav-item.is-active,
     .dlabsos-nav-item.is-selected {
         background: var(--dlabsos-blue);
-        color: #fff;
+        color: var(--dlabsos-text-on-accent);
+    }
+
+    .dlabsos-nav-item-tile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: 1.25rem;
+        height: 1.25rem;
+        border-radius: 0.3rem;
+        background: var(--dlabsos-tile, var(--dlabsos-blue));
+        color: var(--dlabsos-text-on-accent);
+    }
+
+    /* Secondary selection while the solid highlight is held elsewhere: a tint keeps the hierarchy readable. */
+    .dlabsos-nav-item.is-current {
+        background: rgb(var(--dlabsos-blue-rgb) / 0.15);
+        color: color-mix(in srgb, var(--dlabsos-blue) 50%, var(--dlabsos-text));
+    }
+
+    /* Trailing muted text, tags and count badges would vanish on the solid accent of the active row. */
+    .dlabsos-nav-item:is(.is-active, .is-selected) {
+        --dlabsos-text-muted: color-mix(in srgb, var(--dlabsos-text-on-accent) 85%, transparent);
+        --dlabsos-text-dim: color-mix(in srgb, var(--dlabsos-text-on-accent) 75%, transparent);
+    }
+    .dlabsos-nav-item:is(.is-active, .is-selected) :is(.dlabsos-tag, .dlabsos-badge) {
+        color: var(--dlabsos-text-on-accent);
+        background: color-mix(in srgb, var(--dlabsos-text-on-accent) 22%, transparent);
+    }
+
+    /* Ring keeps a blue tile distinguishable on the solid blue active row. */
+    .dlabsos-nav-item.is-active .dlabsos-nav-item-tile,
+    .dlabsos-nav-item.is-selected .dlabsos-nav-item-tile {
+        box-shadow: 0 0 0 1px rgb(255 255 255 / 0.55);
     }
 
     /* Label fills the remaining space with ellipsis; trailing slot (badge/tag) on the right. */
@@ -594,10 +780,11 @@
         white-space: nowrap;
     }
 
-    /* Bordered row group + rows (icon + title/desc + trailing) */
+    /* Filled row group + rows (icon + title/desc + trailing); horizontal padding insets the row separators. */
     .dlabsos-list {
-        border: 1px solid var(--dlabsos-panel-border);
-        border-radius: 0.5rem;
+        background: var(--dlabsos-group-bg);
+        border-radius: var(--dlabsos-radius-group);
+        padding: 0 0.75rem;
         overflow: hidden;
     }
 
@@ -605,8 +792,15 @@
         display: flex;
         align-items: center;
         gap: 0.6rem;
+        min-height: 2.3rem;
         padding: 0.55rem 0.7rem;
-        border-bottom: 1px solid var(--dlabsos-divider);
+        border-bottom: 1px solid var(--dlabsos-group-separator);
+    }
+
+    /* Inside a list the list padding provides the inset, so separators stop short of the card edge. */
+    .dlabsos-list > .dlabsos-row,
+    .dlabsos-list > .dlabsos-row-kv {
+        padding-inline: 0.1rem;
     }
 
     .dlabsos-row:last-child {
@@ -619,6 +813,62 @@
         flex-shrink: 0;
     }
 
+    .dlabsos-row-icon.is-tile {
+        align-items: center;
+        justify-content: center;
+        width: 1.65rem;
+        height: 1.65rem;
+        border-radius: 0.4rem;
+        background: var(--dlabsos-tile, var(--dlabsos-blue));
+        color: var(--dlabsos-text-on-accent);
+        align-self: flex-start;
+    }
+
+    .dlabsos-row-value {
+        flex-shrink: 0;
+        color: var(--dlabsos-text-muted);
+        font-size: var(--dlabsos-fs-body);
+    }
+
+    .dlabsos-row-chevron {
+        display: flex;
+        flex-shrink: 0;
+        color: var(--dlabsos-text-dim);
+    }
+
+    /* <Row interactive> renders a <button>: reset the native button look, keep the row layout. */
+    button.dlabsos-row.is-interactive {
+        width: 100%;
+        font: inherit;
+        color: inherit;
+        text-align: left;
+        background: transparent;
+        border-width: 0 0 1px;
+        white-space: normal;
+        cursor: pointer;
+    }
+
+    button.dlabsos-row.is-interactive:hover {
+        background: var(--dlabsos-fill-secondary);
+    }
+
+    .dlabsos-row-leading {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 1rem;
+        flex-shrink: 0;
+    }
+
+    .dlabsos-row-meta {
+        display: flex;
+        flex-direction: column;
+        gap: 0.1rem;
+        margin-top: 0.2rem;
+        color: var(--dlabsos-text-muted);
+        font-size: 0.75rem;
+    }
+
     .dlabsos-row-main {
         flex: 1;
         min-width: 0;
@@ -628,8 +878,8 @@
         display: flex;
         align-items: center;
         gap: 0.4rem;
-        font-weight: 600;
-        font-size: 0.8rem;
+        font-weight: var(--dlabsos-fw-regular);
+        font-size: var(--dlabsos-fs-body);
         min-width: 0;
     }
 
@@ -639,13 +889,21 @@
         white-space: nowrap;
     }
 
+    /* Wraps like macOS Settings; clamped so a long description cannot blow up a dense list. */
     .dlabsos-row-desc {
         color: var(--dlabsos-text-muted);
-        font-size: 0.7rem;
+        font-size: 0.75rem;
+        line-height: 1.4;
         margin-top: 0.1rem;
         overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        line-clamp: 3;
+    }
+
+    .dlabsos-row-desc a {
+        color: var(--dlabsos-blue);
     }
 
     /* Form controls (Select/Input) in a Row `trailing` slot must not take their default width:100%, or they fight the title/description column (row-main). Keep content width, capped by max-width. */
@@ -720,9 +978,9 @@
         height: var(--dlabsos-control-h-md);
         padding: 0 var(--dlabsos-space-3);
         background: var(--dlabsos-input-bg);
-        border: 1px solid var(--dlabsos-panel-border);
+        border: 1px solid var(--dlabsos-input-border);
         border-radius: var(--dlabsos-radius-md);
-        font-size: var(--dlabsos-fs-md);
+        font-size: var(--dlabsos-fs-body);
         color: var(--dlabsos-text-muted);
     }
     .dlabsos-input-icon.sm {
@@ -766,11 +1024,17 @@
     }
 
     .dlabsos-section-title {
-        font-size: 0.65rem;
-        font-weight: 700;
+        font-size: var(--dlabsos-fs-body);
+        font-weight: var(--dlabsos-fw-bold);
+        color: var(--dlabsos-text);
+    }
+
+    /* Sidebar group labels stay small and muted, as in macOS sidebars; the bold title is for content sections. */
+    .dlabsos-sidebar .dlabsos-section-title {
+        font-size: var(--dlabsos-fs-xs);
+        font-weight: var(--dlabsos-fw-semibold);
         color: var(--dlabsos-text-muted);
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
+        padding: 0.5rem 0.5rem 0.15rem;
     }
 
     .dlabsos-muted {
@@ -854,8 +1118,8 @@
         justify-content: space-between;
         gap: 0.6rem;
         padding: 0.5rem 0.7rem;
-        border-bottom: 1px solid var(--dlabsos-divider);
-        font-size: 0.76rem;
+        border-bottom: 1px solid var(--dlabsos-group-separator);
+        font-size: var(--dlabsos-fs-body);
     }
     .dlabsos-row-kv:last-child { border-bottom: none; }
     .dlabsos-row-kv .dlabsos-row-value {
@@ -877,11 +1141,11 @@
         display: inline-flex;
         align-items: center;
         gap: var(--dlabsos-space-2);
-        font-size: var(--dlabsos-fs-md);
+        font-size: var(--dlabsos-fs-body);
         color: var(--dlabsos-text);
         cursor: pointer;
     }
-    .dlabsos-check input { accent-color: var(--dlabsos-blue); width: 0.9rem; height: 0.9rem; cursor: pointer; }
+    .dlabsos-check input { cursor: pointer; }
     .dlabsos-check.is-disabled { opacity: 0.5; cursor: not-allowed; }
 
     /* Toggle switch. */
@@ -915,6 +1179,14 @@
         min-width: 0;
     }
     .dlabsos-toolbar-spacer { flex: 1; }
+    /* window toolbar above scrolling content: the hairline marks where content slides under the chrome */
+    .dlabsos-toolbar.has-divider { flex-shrink: 0; border-bottom: 1px solid var(--dlabsos-divider); }
+    /* <Toolbar windowBar> as a window's leading element: it is the top zone, so it clears the traffic lights on the left. */
+    .dlabsos-toolbar.is-window-bar {
+        flex-shrink: 0;
+        min-height: var(--dlabsos-window-bar-h);
+        padding-left: var(--dlabsos-window-lights-w);
+    }
 
     /* Table: .dlabsos-table is absorbed into the native :where(table/th/td) baseline (including uppercase header + row hover). */
 

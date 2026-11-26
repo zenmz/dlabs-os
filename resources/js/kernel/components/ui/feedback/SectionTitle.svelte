@@ -1,8 +1,4 @@
-<!--
-  SectionTitle — label heading kecil uppercase pemisah seksi (pola macOS
-  Settings / sidebar group). Membungkus atom .dlabsos-section-title (app.css).
-  Teks via prop `text` atau slot. @dlabsos/ui.
--->
+<!-- SectionTitle: bold heading above a group (e.g. a <SettingsList>). Style: .dlabsos-section-title in app.css; text via `text` or slot. Part of @dlabsos/ui. -->
 <script>
     export let text = '';
     let className = '';

@@ -2,7 +2,7 @@
     import { onMount, tick } from 'svelte';
     import { t } from '@dlabsos/i18n';
     import { flip } from 'svelte/animate';
-    import { windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace } from './windowStore.js';
+    import { windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace, centerAllWindows } from './windowStore.js';
     import { dockHidden, dockOrder, loadDock, saveDockHidden, saveDockOrder, orderApps } from './dockStore.js';
     import { pluginRegistry } from './pluginRegistry.js';
     import Window from './Window.svelte';
@@ -374,6 +374,8 @@
         if (event.deltaY > 0) taskbarVisible = true;
     }
 
+    const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? '');
+
     function onKeyDown(event) {
         // Launchpad: F4 or Cmd+Shift+A (Cmd+Space is taken by Spotlight). Checked before the isEditableTarget guard so it works in text fields.
         if (event.key === 'F4' || (event.metaKey && event.shiftKey && (event.key === 'a' || event.key === 'A'))) {
@@ -391,6 +393,13 @@
         }
         // While Launchpad is open it owns the keyboard.
         if (launchpadOpen) return;
+        // Ctrl+Alt+C (Control+Option+C on Mac) re-centres every window, also from text fields; `code` because Option changes `key` on Mac, while off Mac a text field must see a plain c since Windows AltGr+C types ć/©.
+        if (event.ctrlKey && event.altKey && !event.metaKey && event.code === 'KeyC' && (IS_MAC || !isEditableTarget(event) || event.key.toLowerCase() === 'c')) {
+            if ($locked || !$onboarded) return;
+            event.preventDefault();
+            centerAllWindows();
+            return;
+        }
         if (isEditableTarget(event)) return;
         // Cmd+Down / Cmd+Up switches space.
         if (event.metaKey && event.key === 'ArrowDown') { event.preventDefault(); goToSpace(1); }

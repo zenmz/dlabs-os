@@ -179,7 +179,7 @@
                             {#if !isOnline}
                                 <div class="max-w-md mx-auto space-y-2">
                                     <p class="font-medium text-slate-300">{$t('daemonHealth.runnerMissing')}</p>
-                                    <p class="text-xs text-slate-500">{$t('daemonHealth.runnerMissingHint', { command: 'php artisan runner:install' })}</p>
+                                    <p class="text-xs text-slate-500">{$t('daemonHealth.runnerMissingHint')}</p>
                                 </div>
                             {:else}
                                 {$t('daemonHealth.noDaemons')}
@@ -322,8 +322,8 @@
                                     <span class="text-slate-200 font-mono">{system.os_description}</span>
                                 </div>
                                 <div>
-                                    <span class="text-slate-400 block mb-1">{$t('daemonHealth.phpVersion')}</span>
-                                    <span class="text-slate-200 font-mono">{system.php_version}</span>
+                                    <span class="text-slate-400 block mb-1">{$t('daemonHealth.appVersion')}</span>
+                                    <span class="text-slate-200 font-mono">{system.app_version}</span>
                                 </div>
                                 {#if system.load_average}
                                     <div class="col-span-2">

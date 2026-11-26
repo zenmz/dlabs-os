@@ -1,10 +1,11 @@
 <!-- Left navigation column (macOS Settings / dwebenv WorkspaceSwitcher pattern); styles in app.css (.dlabsos-sidebar*). -->
 <script>
     import { t as tr } from '../../../lib/i18n/index.js';
-    import { onMount } from 'svelte';
+    import { onDestroy, onMount } from 'svelte';
     import { getSidebarWidth, loadSidebarWidths, resetSidebarWidth, saveSidebarWidth } from '../../../lib/sidebarWidth.js';
+    import { findLeadingWindow, releaseWindowFlag } from '../../../lib/windowRoot.js';
 
-    // BREAKING: the `title` prop was removed; the app title is already in the window titlebar.
+    // A content heading belongs in <PageHeader>; there is no `title` prop.
     export let key = '';
     export let resizable = true;
     export let min = 160;
@@ -12,6 +13,16 @@
 
     // null = use the default width from app.css (never dragged/saved).
     let width = null;
+    let el;
+    let rootWindow = null;
+
+    onMount(() => {
+        if (el.parentElement?.classList.contains('dlabsos-split') && el.parentElement.firstElementChild === el) rootWindow = findLeadingWindow(el);
+        rootWindow?.classList.add('has-root-sidebar');
+    });
+
+    // Detected at mount only.
+    onDestroy(() => releaseWindowFlag(rootWindow, 'has-root-sidebar', '.dlabsos-sidebar.is-window-root', el));
 
     onMount(async () => {
         if (!key) return;
@@ -45,8 +56,8 @@
     }
 </script>
 
-<aside class="dlabsos-sidebar" style={width === null ? null : `width:${width}px`}>
-    <slot />
+<aside bind:this={el} class="dlabsos-sidebar" class:is-window-root={rootWindow !== null} style={width === null ? null : `width:${width}px`}>
+    <div class="dlabsos-sidebar-scroll"><slot /></div>
 </aside>
 {#if resizable}
     <div

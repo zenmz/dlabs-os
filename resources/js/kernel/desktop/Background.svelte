@@ -13,15 +13,29 @@
     let targetY = 0;
     let rafId = null;
     let reduceMotion = false;
+    let scrollIdleTimer = null;
 
     function handlePointerMove(event) {
         const relX = event.clientX / window.innerWidth - 0.5;
         const relY = event.clientY / window.innerHeight - 0.5;
         targetX = relX;
         targetY = relY;
-        if (!rafId && !reduceMotion) {
+        if (!rafId && !reduceMotion && !scrollIdleTimer) {
             rafId = requestAnimationFrame(tick);
         }
+    }
+
+    // Moving the background mid-scroll re-rasters every layer above it and competes with the scrolling window.
+    function handleScroll() {
+        if (rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+        }
+        clearTimeout(scrollIdleTimer);
+        scrollIdleTimer = setTimeout(() => {
+            scrollIdleTimer = null;
+            if (!rafId) rafId = requestAnimationFrame(tick);
+        }, 150);
     }
 
     function tick() {
@@ -44,11 +58,14 @@
 
         if (!reduceMotion) {
             window.addEventListener('pointermove', handlePointerMove, { passive: true });
+            window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
         }
     });
 
     onDestroy(() => {
         window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('scroll', handleScroll, { capture: true });
+        clearTimeout(scrollIdleTimer);
         if (rafId) cancelAnimationFrame(rafId);
     });
 </script>

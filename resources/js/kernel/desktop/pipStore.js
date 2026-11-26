@@ -1,4 +1,4 @@
-// Core-owned floating PiP: plugins call `ctx.ui.pip.show(component, props)`/`hide()`, wired in Window.svelte via pipFor(); PipHost.svelte renders the chrome.
+// Core-owned floating PiP: plugins call `ctx.ui.pip.show(component, props)`/`hide()`, wired in kernel/sdk/buildCtx.js via pipFor(); PipHost.svelte renders the chrome.
 // Unlike dialogStore.js, PiP is persistent and imperative (the plugin controls when it shows).
 import { writable } from 'svelte/store';
 

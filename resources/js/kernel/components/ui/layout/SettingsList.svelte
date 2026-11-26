@@ -1,7 +1,4 @@
-<!--
-  SettingsList — grup baris ber-border membungkus beberapa <Row> (pola daftar
-  macOS Settings). Bagian dari @dlabsos/ui. Style: .dlabsos-list di app.css.
--->
+<!-- SettingsList: filled, rounded group of <Row>s with inset separators (macOS Settings pattern). Style: .dlabsos-list in app.css. Part of @dlabsos/ui. -->
 <div class="dlabsos-list">
     <slot />
 </div>

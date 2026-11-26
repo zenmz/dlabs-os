@@ -5,7 +5,7 @@ import { createSerialSaver } from '../lib/serialSave.js';
 import { cleanWindowTitle } from '../lib/windowTitle.js';
 // Side-effect import: initialises window.Echo for realtime sync.
 import '../../echo.js';
-import { VIEWPORT_MARGIN, clampInside as clampInsideAt, clampPosition as clampPositionAt } from './windowGeometry.js';
+import { VIEWPORT_MARGIN, centerWindows, clampInside as clampInsideAt, clampPosition as clampPositionAt } from './windowGeometry.js';
 
 const STORAGE_KEY = 'workspace.windows.v1';
 const STORAGE_SPACE_KEY = 'workspace.activeSpace.v1';
@@ -595,6 +595,13 @@ export function closeAllWindowsForApp(pluginSlug) {
 // Keep windows fully reachable when the browser shrinks; debounced via rAF.
 export function clampWindowsToViewport() {
     windows.update((list) => list.map((w) => fitToViewport(w)));
+}
+
+export function centerAllWindows() {
+    const { w: vw, h: vh } = viewportSize();
+    const left = Math.max(0, zoomRect().x);
+    windows.update((list) => centerWindows(list, vw, vh, left));
+    saveWindowLayout();
 }
 
 if (typeof window !== 'undefined') {

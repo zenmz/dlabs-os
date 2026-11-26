@@ -1,4 +1,4 @@
-<!-- Button: the single source of button styling in the design system. `variant`, `size`, `iconOnly`, `icon`, `loading`, `wrap`, `pressed` (toggle with aria-pressed); `as="span"` is required in DropdownMenu/Popover `trigger` slots (a button inside a button is invalid). Extra attributes go via $$restProps; click is forwarded. Part of @dlabsos/ui. -->
+<!-- Button: the single source of button styling in the design system. `variant`, `size`, `iconOnly`, `round` (pill/circle), `icon`, `loading`, `wrap`, `pressed` (toggle with aria-pressed); `as="span"` is required in DropdownMenu/Popover `trigger` slots (a button inside a button is invalid). Extra attributes go via $$restProps; click is forwarded. Part of @dlabsos/ui. -->
 <script>
     import { resolveIcon } from '../../icons.js';
     import Spinner from '../feedback/Spinner.svelte';
@@ -7,6 +7,7 @@
     export let size = 'md'; // 'sm' | 'md' | 'lg' (null is treated as 'md')
     export let icon = null;
     export let iconOnly = false;
+    export let round = false;
     export let type = 'button';
     export let disabled = false;
     export let loading = false;
@@ -32,6 +33,7 @@
         class:warn={variant === 'warn'}
         class:dashed={variant === 'dashed'}
         class:icon-only={iconOnly}
+        class:round={round}
         class:sm={size === 'sm'}
         class:lg={size === 'lg'}
         class:wrap={wrap}
@@ -57,6 +59,7 @@
         class:warn={variant === 'warn'}
         class:dashed={variant === 'dashed'}
         class:icon-only={iconOnly}
+        class:round={round}
         class:sm={size === 'sm'}
         class:lg={size === 'lg'}
         class:wrap={wrap}
@@ -126,9 +129,13 @@
     }
 
     .secondary {
-        border-color: var(--dlabsos-panel-border);
-        background: var(--dlabsos-panel-bg-muted);
+        border-color: transparent;
+        background: var(--dlabsos-fill-secondary);
         color: var(--dlabsos-text);
+    }
+
+    .secondary:not(:disabled, .is-disabled):hover {
+        background: var(--dlabsos-fill-secondary-hover);
     }
 
     .ghost {
@@ -169,6 +176,10 @@
         padding: 0;
         width: var(--dlabsos-control-h-md);
         height: var(--dlabsos-control-h-md);
+    }
+
+    .round {
+        border-radius: var(--dlabsos-radius-full);
     }
 
     .sm {

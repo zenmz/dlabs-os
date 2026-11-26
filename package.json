@@ -8,7 +8,7 @@
         "dev": "vite",
         "tauri": "tauri",
         "desktop": "tauri dev --config apps/desktop/tauri.conf.json",
-        "test:js": "node --test \"resources/js/kernel/lib/__tests__/*.test.js\" \"resources/js/kernel/desktop/__tests__/*.test.js\" \"plugins/*/frontend/lib/__tests__/*.test.js\" \"resources/js/__tests__/*.test.js\""
+        "test:js": "node --test \"resources/js/kernel/lib/__tests__/*.test.js\" \"resources/js/kernel/desktop/__tests__/*.test.js\" \"resources/js/kernel/notify/__tests__/*.test.js\" \"plugins/*/frontend/lib/__tests__/*.test.js\" \"resources/js/__tests__/*.test.js\""
     },
     "devDependencies": {
         "@sveltejs/vite-plugin-svelte": "^7.2.0",

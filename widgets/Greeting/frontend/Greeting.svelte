@@ -8,8 +8,6 @@
     const boot = (typeof window !== 'undefined' && window.__DLABS_BOOT__) || {};
     $: ownerName = (boot.displayName || '').trim() || $t('greeting.defaultName');
 
-    const API_BASE = ctx?.apiBase || '/api/greeting';
-
     const dateFormatter = new Intl.DateTimeFormat('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     const hmFormatter = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false });
 
@@ -21,13 +19,8 @@
 
     async function loadQuip(method, path) {
         try {
-            const res = await fetch(`${API_BASE}${path}`, {
-                method,
-                headers: { Accept: 'application/json' },
-            });
-            if (!res.ok) return;
-            const data = await res.json().catch(() => ({}));
-            quip = (data.quip || '').trim();
+            const data = await ctx.api.json(path, { method });
+            quip = (data?.quip || '').trim();
         } catch {
             // decorative; failure must not disturb the desktop
         }
@@ -36,15 +29,15 @@
     async function refresh() {
         if (refreshing) return;
         refreshing = true;
-        await loadQuip('POST', '/quip/refresh');
+        await loadQuip('POST', 'quip/refresh');
         refreshing = false;
     }
 
     onMount(async () => {
         timer = setInterval(() => { now = new Date(); }, 1_000);
-        await loadQuip('GET', '/quip');
+        await loadQuip('GET', 'quip');
         if (!quip) {
-            await loadQuip('POST', '/quip/refresh');
+            await loadQuip('POST', 'quip/refresh');
         }
     });
     onDestroy(() => clearInterval(timer));

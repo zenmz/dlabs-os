@@ -75,6 +75,8 @@ export function listWidgetSurfaces() {
                 apiBase: manifest.apiBase ?? null,
                 // Optional { product_id, required, trial:{days} } used by kernel gating; null when the widget has no manifest.license.
                 license: manifest.license ?? null,
+                sdk: manifest.sdk ?? null,
+                permissions: manifest.permissions ?? [],
             });
         }
     }

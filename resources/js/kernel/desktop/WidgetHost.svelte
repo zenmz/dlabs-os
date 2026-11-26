@@ -4,7 +4,7 @@
     import { onDestroy, onMount, mount as mountComponent, unmount as unmountComponent } from 'svelte';
     import GripVertical from '@lucide/svelte/icons/grip-vertical';
     import { listWidgetSurfaces, loadWidget } from './widgetLoader.js';
-    import { buildWidgetCtx } from './widgetContext.js';
+    import { buildCtx } from '../sdk/buildCtx.js';
     import { locale, ensureCatalog, t, tSync } from '@dlabsos/i18n';
     import { get } from 'svelte/store';
     import { license } from '../license/client.js';
@@ -232,7 +232,7 @@
     function surface(node, s) {
         let bundle;
         let gateInstance;
-        const ctx = buildWidgetCtx({ dialogKey: `widget:${keyOf(s)}`, apiBase: s.apiBase, slug: s.slug });
+        const ctx = buildCtx({ slug: s.slug, kind: s.kind, dialogKey: `widget:${keyOf(s)}`, surfaceId: s.id, apiBase: s.apiBase, manifest: s });
 
         (async () => {
             // The core gate is handled upstream (`coreBlocked`); only per-package gates remain here.
