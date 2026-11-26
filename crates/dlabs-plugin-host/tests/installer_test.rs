@@ -468,6 +468,7 @@ fn sdk_package(dir: &std::path::Path, manifest: serde_json::Value) -> std::path:
     zip.start_file("manifest.json", options).unwrap();
     zip.write_all(full.to_string().as_bytes()).unwrap();
     zip.start_file("frontend/main.js", options).unwrap();
+    zip.start_file("frontend/dist/main.js", options).unwrap();
     zip.finish().unwrap();
     path
 }
@@ -607,4 +608,35 @@ async fn shared_root_refuses_replacing_a_protected_package() {
     let upgrade = sdk_package(temp.path(), json!({ "slug": "zz-clone", "name": "Clone", "version": "1.1.0" }));
     let report = PackageInstaller::install(&upgrade, roots, split_opts(&data)).await.unwrap();
     assert!(report.was_upgrade, "an unprotected package in a dev checkout still upgrades in place");
+}
+
+#[tokio::test]
+async fn pack_and_install_require_prebuilt_frontend_dist() {
+    let temp = tempdir().unwrap();
+    let src = temp.path().join("src-unbuilt");
+    std::fs::create_dir_all(src.join("frontend")).unwrap();
+    std::fs::write(src.join("manifest.json"), json!({ "slug": "zz-unbuilt", "name": "Unbuilt", "version": "1.0.0" }).to_string()).unwrap();
+    std::fs::write(src.join("frontend/main.js"), "export function mount() {}").unwrap();
+
+    let err = PackageInstaller::pack(&src, &temp.path().join("out")).unwrap_err();
+    assert!(matches!(err, PackageError::InvalidPackage(ref msg) if msg.contains("frontend/dist/main.js")));
+
+    // Raw archive built without prebuilt dist must also be refused by open/inspect/install.
+    let bad_zip = temp.path().join("unbuilt.dlpkg");
+    let mut zip = ZipWriter::new(File::create(&bad_zip).unwrap());
+    let options = SimpleFileOptions::default();
+    zip.start_file("manifest.json", options).unwrap();
+    zip.write_all(json!({ "slug": "zz-unbuilt", "name": "Unbuilt", "version": "1.0.0" }).to_string().as_bytes()).unwrap();
+    zip.start_file("frontend/main.js", options).unwrap();
+    zip.write_all(b"export function mount() {}").unwrap();
+    zip.finish().unwrap();
+    assert!(matches!(PackageArchive::open(&bad_zip).unwrap_err(), PackageError::InvalidPackage(_)));
+
+    // Adding prebuilt frontend/dist/main.js succeeds on both pack and install.
+    std::fs::create_dir_all(src.join("frontend/dist")).unwrap();
+    std::fs::write(src.join("frontend/dist/main.js"), "export function mount(el) { el.textContent = 'ok'; }").unwrap();
+    let packed = PackageInstaller::pack(&src, &temp.path().join("out")).unwrap();
+    let report = PackageInstaller::install(&packed, PackageRoots::single(temp.path()), split_opts(&temp.path().join("pkg-data"))).await.unwrap();
+    assert!(report.ok);
+    assert!(temp.path().join("plugins/Unbuilt/frontend/dist/main.js").is_file());
 }

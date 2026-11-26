@@ -119,6 +119,7 @@
         try {
             await api.uninstall({ type: item.type, slug: item.slug, purge });
             await load();
+            window.dispatchEvent(new CustomEvent('dlabs:packages-changed'));
         } catch (e) {
             error = e.message;
         } finally {
@@ -154,6 +155,7 @@
             const res = await api.install(file, true);
             active = res.type === 'widget' ? 'widget' : 'plugin';
             await load();
+            window.dispatchEvent(new CustomEvent('dlabs:packages-changed'));
         } catch (e2) {
             error = e2.message;
         } finally {

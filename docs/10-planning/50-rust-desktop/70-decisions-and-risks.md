@@ -19,6 +19,7 @@ The decisions this plan rests on, with reasons; alternatives that were considere
 | D11 | Package artifact **`.dlpkg` (`dlabsos-package-v2`)** keeps the existing release signing and DMarket delivery | Only the payload changes; the trust chain and delivery path are already built and audited. |
 | D12 | Port first, improve later | Parity can only be proven against unchanged behavior; fixes are separate, smaller tasks. |
 | D13 | Remove `dcode.audit_repo` from DCode's `agent_mesh` card instead of porting the Python `audit_runner.py` daemon | Upstream relied on a Python `claude_agent_sdk` sidecar daemon (`dcode-agent/audit_runner.py`) with an `AgentResultReceived` listener; Rust ships pure Rust core without Python daemons (D8/rejected Python). Keep `dlabs-agent-mesh` policy gates intact; remove the unbacked capability from `DCode/manifest.json` and return `503 unavailable` from the runner asks endpoints. |
+| D14 | Require prebuilt `frontend/dist` bundles inside every `.dlpkg` package archive that ships a frontend (P3.7) | Rust core has no `RebuildAssetsJob`, and end-user desktops may not have Node/npm installed. Rejecting unbuilt `frontend/` source archives at pack and inspect/install guarantees every installed plugin/widget window opens immediately without a manual or post-install Vite build. |
 
 ## Rejected alternatives
 

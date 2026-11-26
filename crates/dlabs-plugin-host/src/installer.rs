@@ -437,6 +437,8 @@ impl PackageArchive {
         let sdk = manifest.get("sdk").and_then(Value::as_str).map(ToString::to_string);
         let capabilities = crate::sdk::declared(&manifest);
 
+        validate_prebuilt_frontend(&manifest, |rel| entries.iter().any(|e| e == rel))?;
+
         Ok(Self {
             path: path.to_path_buf(),
             artifact_hash,
@@ -560,6 +562,40 @@ pub fn compare_version(v1: &str, v2: &str) -> std::cmp::Ordering {
     let p1: Vec<u64> = v1.split('.').filter_map(|s| s.parse().ok()).collect();
     let p2: Vec<u64> = v2.split('.').filter_map(|s| s.parse().ok()).collect();
     p1.cmp(&p2)
+}
+
+/// Enforces P3.7: packages shipping a non-headless frontend must include prebuilt `frontend/dist` bundles.
+fn validate_prebuilt_frontend(manifest: &Value, has_entry: impl Fn(&str) -> bool) -> Result<(), PackageError> {
+    if manifest.get("headless").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let frontend = manifest.get("frontend").and_then(Value::as_object);
+    let mut checked_explicit = false;
+    for key in ["dist", "cards"] {
+        if let Some(path) = frontend.and_then(|f| f.get(key)).and_then(Value::as_str) {
+            let norm = path.trim_start_matches('/');
+            checked_explicit = true;
+            if !has_entry(norm) {
+                return Err(PackageError::InvalidPackage(format!(
+                    "Package declares frontend.{key} = '{norm}' but it is missing from the archive; build frontend/dist before packing."
+                )));
+            }
+        }
+    }
+    if checked_explicit {
+        return Ok(());
+    }
+    if (has_entry("frontend/main.js") || has_entry("frontend/App.svelte")) && !has_entry("frontend/dist/main.js") {
+        return Err(PackageError::InvalidPackage(
+            "Package contains frontend source without prebuilt frontend/dist/main.js; run the package frontend build before packing.".into(),
+        ));
+    }
+    if has_entry("frontend/cards.js") && !has_entry("frontend/dist/cards.js") {
+        return Err(PackageError::InvalidPackage(
+            "Package contains frontend/cards.js without prebuilt frontend/dist/cards.js; run the package frontend build before packing.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Converts a slug like "dnote" into StudlyCase ("Dnote").
@@ -903,6 +939,8 @@ impl PackageInstaller {
             .get("version")
             .and_then(Value::as_str)
             .unwrap_or("0.1.0");
+
+        validate_prebuilt_frontend(&manifest, |rel| package_dir.join(rel).is_file())?;
 
         if !out_dir.exists() {
             std::fs::create_dir_all(out_dir)?;

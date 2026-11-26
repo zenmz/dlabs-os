@@ -18,31 +18,25 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-fn enrich_manifest(mut m: Value, package_kind: &str) -> Value {
+fn enrich_manifest(mut m: Value, package_kind: &str, package_dir: Option<&Path>) -> Value {
     if let Some(slug) = m.get("slug").and_then(Value::as_str).map(|s| s.to_string()) {
-        if let Some(dist) = m
-            .get("frontend")
-            .and_then(|f| f.get("dist"))
-            .and_then(Value::as_str)
-        {
+        if let Some(dist) = m.get("frontend").and_then(|f| f.get("dist")).and_then(Value::as_str) {
             let norm = dist.strip_prefix("frontend/").unwrap_or(dist);
             m["bundle_url"] = json!(format!("/api/{package_kind}/{slug}/frontend/{norm}"));
+        } else if package_dir.is_some_and(|dir| dir.join("frontend/dist/main.js").is_file()) {
+            m["bundle_url"] = json!(format!("/api/{package_kind}/{slug}/frontend/dist/main.js"));
         }
-        if let Some(css) = m
-            .get("frontend")
-            .and_then(|f| f.get("css"))
-            .and_then(Value::as_str)
-        {
+        if let Some(css) = m.get("frontend").and_then(|f| f.get("css")).and_then(Value::as_str) {
             let norm = css.strip_prefix("frontend/").unwrap_or(css);
             m["css_url"] = json!(format!("/api/{package_kind}/{slug}/frontend/{norm}"));
+        } else if package_dir.is_some_and(|dir| dir.join("frontend/dist/style.css").is_file()) {
+            m["css_url"] = json!(format!("/api/{package_kind}/{slug}/frontend/dist/style.css"));
         }
-        if let Some(cards) = m
-            .get("frontend")
-            .and_then(|f| f.get("cards"))
-            .and_then(Value::as_str)
-        {
+        if let Some(cards) = m.get("frontend").and_then(|f| f.get("cards")).and_then(Value::as_str) {
             let norm = cards.strip_prefix("frontend/").unwrap_or(cards);
             m["cards_url"] = json!(format!("/api/{package_kind}/{slug}/frontend/{norm}"));
+        } else if package_dir.is_some_and(|dir| dir.join("frontend/dist/cards.js").is_file()) {
+            m["cards_url"] = json!(format!("/api/{package_kind}/{slug}/frontend/dist/cards.js"));
         }
     }
     m
@@ -81,18 +75,15 @@ fn find_package_dir(roots: PackageRoots<'_>, kind: &str, slug: &str) -> Option<P
         .find_map(|parent| find_package_folder(&parent, slug).map(|folder| parent.join(folder)))
 }
 
-fn list_manifests(state: &AppState, kind: &str) -> Vec<Value> {
+fn list_manifests(state: &AppState, kind: &str) -> Vec<(PathBuf, Value)> {
     scan_raw_packages(state.package_roots(), kind)
-        .into_iter()
-        .map(|(_, manifest)| manifest)
-        .collect()
 }
 
 fn show_manifest(state: &AppState, kind: &str, slug: &str) -> Option<Value> {
     list_manifests(state, kind)
         .into_iter()
-        .find(|m| m.get("slug").and_then(Value::as_str) == Some(slug))
-        .map(|m| enrich_manifest(m, kind))
+        .find(|(_, m)| m.get("slug").and_then(Value::as_str) == Some(slug))
+        .map(|(dir, m)| enrich_manifest(m, kind, Some(&dir)))
 }
 
 async fn serve_frontend(state: &AppState, kind: &str, slug: &str, path: &str) -> Option<Response> {
@@ -106,8 +97,8 @@ pub async fn list_plugins(State(state): State<AppState>) -> Response {
     // Filter out headless: true and enrich with prebuilt frontend URLs
     let filtered: Vec<Value> = list_manifests(&state, "plugins")
         .into_iter()
-        .filter(|m| !m.get("headless").and_then(Value::as_bool).unwrap_or(false))
-        .map(|m| enrich_manifest(m, "plugins"))
+        .filter(|(_, m)| !m.get("headless").and_then(Value::as_bool).unwrap_or(false))
+        .map(|(dir, m)| enrich_manifest(m, "plugins", Some(&dir)))
         .collect();
 
     (StatusCode::OK, Json(filtered)).into_response()
@@ -139,7 +130,7 @@ pub async fn serve_plugin_frontend(
 pub async fn list_widgets(State(state): State<AppState>) -> Response {
     let enriched: Vec<Value> = list_manifests(&state, "widgets")
         .into_iter()
-        .map(|m| enrich_manifest(m, "widgets"))
+        .map(|(dir, m)| enrich_manifest(m, "widgets", Some(&dir)))
         .collect();
 
     (StatusCode::OK, Json(enriched)).into_response()

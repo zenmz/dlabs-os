@@ -439,6 +439,11 @@
         apps = manifests;
     }
 
+    async function refreshPackages() {
+        const [manifests] = await Promise.all([pluginRegistry.reload(), loadDock()]);
+        apps = manifests;
+    }
+
     onMount(() => {
         const unsubLock = locked.subscribe((v) => { isLocked = v; maybeBoot(); });
         const unsubOnb = onboarded.subscribe((v) => { isOnboarded = v; maybeBoot(); });
@@ -448,6 +453,7 @@
         window.addEventListener('keydown', onKeyDown);
         window.addEventListener('pointermove', onPointerMove, { passive: true });
         window.addEventListener('resize', updateDockViewportHeight);
+        window.addEventListener('dlabs:packages-changed', refreshPackages);
         return () => {
             cancelHotCorner();
             unsubLock();
@@ -457,6 +463,7 @@
             window.removeEventListener('keydown', onKeyDown);
             window.removeEventListener('pointermove', onPointerMove);
             window.removeEventListener('resize', updateDockViewportHeight);
+            window.removeEventListener('dlabs:packages-changed', refreshPackages);
         };
     });
 

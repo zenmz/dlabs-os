@@ -54,6 +54,12 @@ export function isReady() {
     return loaded;
 }
 
-export const pluginRegistry = { load, ready, getManifest, isReady };
+export function reload() {
+    loadPromise = null;
+    loaded = false;
+    return load();
+}
+
+export const pluginRegistry = { load, reload, ready, getManifest, isReady };
 
 export default pluginRegistry;

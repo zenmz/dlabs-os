@@ -379,9 +379,10 @@ async fn serve_workspace(ws_dir: std::path::PathBuf) -> std::net::SocketAddr {
 
 fn pack_manifest(root: &std::path::Path, manifest: &serde_json::Value) -> std::path::PathBuf {
     let src = root.join("src");
-    std::fs::create_dir_all(src.join("frontend")).unwrap();
+    std::fs::create_dir_all(src.join("frontend/dist")).unwrap();
     std::fs::write(src.join("manifest.json"), manifest.to_string()).unwrap();
     std::fs::write(src.join("frontend/main.js"), "").unwrap();
+    std::fs::write(src.join("frontend/dist/main.js"), "").unwrap();
     let dist = root.join("dist");
     std::fs::create_dir_all(&dist).unwrap();
     dlabs_plugin_host::installer::PackageInstaller::pack(&src, &dist).unwrap()
@@ -645,4 +646,60 @@ async fn test_desktop_updater_integration_for_non_git_installs() {
 
     assert_eq!(apply_res["ok"], true);
     assert!(updater_mock.applied.load(Ordering::SeqCst), "apply() must have been called");
+}
+
+#[tokio::test]
+async fn test_packed_package_install_serves_prebuilt_frontend() {
+    use dlabs_http::create_app;
+    use dlabs_http::router::AppState;
+    use dlabs_plugin_host::installer::PackageInstaller;
+    use tokio::net::TcpListener;
+
+    let temp = tempdir().unwrap();
+    let src = temp.path().join("src-ext");
+    std::fs::create_dir_all(src.join("frontend/dist")).unwrap();
+    std::fs::write(
+        src.join("manifest.json"),
+        serde_json::to_string_pretty(&json!({
+            "slug": "dprobe",
+            "name": "DProbe",
+            "version": "1.0.0",
+            "compat": { "min_kernel": "1.3.0" }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(src.join("frontend/main.js"), "export function mount() {}").unwrap();
+    std::fs::write(src.join("frontend/dist/main.js"), "export function mount(el) { el.textContent = 'runtime-ok'; }").unwrap();
+
+    let archive = PackageInstaller::pack(&src, &temp.path().join("out")).unwrap();
+
+    let ws = temp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let state = AppState::new().with_workspace_root(ws);
+    let app = create_app(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let client = reqwest::Client::new();
+    let res = client
+        .post(format!("http://{addr}/api/packages/install"))
+        .header("origin", format!("http://{addr}"))
+        .json(&json!({ "path": archive, "consent": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+
+    let list: serde_json::Value = client.get(format!("http://{addr}/api/plugins")).send().await.unwrap().json().await.unwrap();
+    let item = list.as_array().unwrap().iter().find(|p| p["slug"] == "dprobe").expect("installed plugin listed");
+    let bundle_url = item["bundle_url"].as_str().expect("bundle_url populated for prebuilt frontend/dist");
+    assert_eq!(bundle_url, "/api/plugins/dprobe/frontend/dist/main.js");
+
+    let bundle_res = client.get(format!("http://{addr}{bundle_url}")).send().await.unwrap();
+    assert_eq!(bundle_res.status(), reqwest::StatusCode::OK);
+    assert!(bundle_res.text().await.unwrap().contains("runtime-ok"));
 }

@@ -178,7 +178,12 @@
                 });
                 return;
             }
-            const pluginManifest = pluginRegistry.getManifest(win.pluginSlug);
+            let pluginManifest = pluginRegistry.getManifest(win.pluginSlug);
+            if (!pluginManifest) {
+                await pluginRegistry.reload();
+                if (dibatalkan()) return;
+                pluginManifest = pluginRegistry.getManifest(win.pluginSlug);
+            }
             const gateDecision = await gateOrNull(pluginManifest?.license);
             if (dibatalkan()) return;
             if (gateDecision) {
