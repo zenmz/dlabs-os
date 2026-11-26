@@ -138,3 +138,33 @@ fn test_unknown_frequencies_are_refused() {
     };
     assert!(Recurrence::to_rrule(&unknown_freq, false, "UTC").is_err());
 }
+
+#[test]
+fn test_with_count_and_parse_count() {
+    assert_eq!(Recurrence::parse_count("FREQ=DAILY;COUNT=10"), Some(10));
+    assert_eq!(Recurrence::parse_count("FREQ=DAILY;UNTIL=20261231"), None);
+    assert_eq!(Recurrence::parse_count("FREQ=WEEKLY;INTERVAL=2;COUNT=5"), Some(5));
+
+    let updated = Recurrence::with_count("FREQ=DAILY;COUNT=10", 3);
+    assert_eq!(updated, "FREQ=DAILY;COUNT=3");
+    assert_eq!(Recurrence::parse_count(&updated), Some(3));
+
+    let replaced_until = Recurrence::with_count("FREQ=DAILY;UNTIL=20261231", 7);
+    assert_eq!(replaced_until, "FREQ=DAILY;COUNT=7");
+}
+
+#[test]
+fn test_reminder_start_of_occurrence_calculation() {
+    use chrono::{NaiveDate, TimeZone};
+    use chrono_tz::Tz;
+
+    // All-day event in Asia/Jakarta on 2026-11-24 with offset -540 (-9 hours, i.e., 09:00 AM local)
+    let nd = NaiveDate::parse_from_str("2026-11-24", "%Y-%m-%d").unwrap();
+    let tz: Tz = "Asia/Jakarta".parse().unwrap();
+    let dt_local = tz.from_local_datetime(&nd.and_hms_opt(0, 0, 0).unwrap()).earliest().unwrap();
+    let start_utc = dt_local.with_timezone(&chrono::Utc);
+
+    let offset = -540;
+    let due = start_utc - chrono::Duration::minutes(offset);
+    assert_eq!(due.to_rfc3339(), "2026-11-24T02:00:00+00:00");
+}

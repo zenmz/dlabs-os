@@ -2,10 +2,12 @@
 
 pub mod availability;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
+use chrono_tz::Tz;
 use dlabs_plugin_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 use uuid::Uuid;
 
@@ -212,6 +214,29 @@ impl Recurrence {
 
         parts.push(format!("UNTIL={until_str}"));
         Ok(parts.join(";"))
+    }
+
+    pub fn with_count(rrule_str: &str, count: i64) -> String {
+        let mut parts = Vec::new();
+        for part in rrule_str.split(';') {
+            if part.starts_with("COUNT=") || part.starts_with("UNTIL=") {
+                continue;
+            }
+            parts.push(part.to_string());
+        }
+        parts.push(format!("COUNT={count}"));
+        parts.join(";")
+    }
+
+    pub fn parse_count(rrule_str: &str) -> Option<i64> {
+        for part in rrule_str.split(';') {
+            if let Some(c) = part.strip_prefix("COUNT=") {
+                if let Ok(n) = c.parse::<i64>() {
+                    return Some(n);
+                }
+            }
+        }
+        None
     }
 }
 
@@ -560,6 +585,153 @@ pub struct UpdateEventPayload {
     pub reminders: Option<Vec<i64>>,
 }
 
+fn get_event_by_id(event_id: i64) -> Result<Option<EventItem>, ApiError> {
+    let id_str = event_id.to_string();
+    let rows = db::query(
+        "SELECT id, uuid, title, notes, location, all_day, starts_at, ends_at, start_date, end_date, tzid, rrule, show_as, visibility, project_provider, project_uid, project_creator, ics_uid FROM dcalendar_events WHERE id = ?",
+        &[&id_str],
+    ).map_err(|e| ApiError::internal("db_error", e))?;
+    Ok(rows.first().map(row_to_event))
+}
+
+fn is_first_occurrence(event: &EventItem, original_start: &str) -> bool {
+    let first_key = if event.all_day {
+        event.start_date.as_deref().unwrap_or_default().to_string()
+    } else {
+        event.starts_at.as_deref().and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc).to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .unwrap_or_default()
+    };
+    original_start == first_key
+}
+
+fn count_occurrences_before(event: &EventItem, split_start: &str) -> i64 {
+    let Some(ref rrule_str) = event.rrule else {
+        return 0;
+    };
+    let start_str = if event.all_day {
+        event.start_date.as_deref().unwrap_or("2026-01-01")
+    } else {
+        event.starts_at.as_deref().unwrap_or("2026-01-01T00:00:00Z")
+    };
+    let dt_start = if let Ok(dt) = DateTime::parse_from_rfc3339(start_str) {
+        dt.with_timezone(&Utc)
+    } else if let Ok(nd) = NaiveDate::parse_from_str(start_str, "%Y-%m-%d") {
+        DateTime::from_naive_utc_and_offset(nd.and_hms_opt(0, 0, 0).unwrap_or_default(), Utc)
+    } else {
+        return 0;
+    };
+
+    let full_rrule = format!("DTSTART:{}\nRRULE:{}", dt_start.format("%Y%m%dT%H%M%SZ"), rrule_str);
+    let Ok(rrule_set) = rrule::RRuleSet::from_str(&full_rrule) else {
+        return 0;
+    };
+
+    let mut count = 0;
+    for occ_time in rrule_set.into_iter().take(1000) {
+        let occ_utc: DateTime<Utc> = occ_time.with_timezone(&Utc);
+        let key = if event.all_day {
+            occ_utc.format("%Y-%m-%d").to_string()
+        } else {
+            occ_utc.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        };
+        if key.as_str() < split_start {
+            count += 1;
+        } else {
+            break;
+        }
+    }
+    count
+}
+
+fn truncate_before(event: &EventItem, original_start: &str, now: &str) -> Result<(), ApiError> {
+    let Some(ref rrule_str) = event.rrule else {
+        return Ok(());
+    };
+    let until_arg = if event.all_day {
+        let nd = NaiveDate::parse_from_str(original_start, "%Y-%m-%d")
+            .map_err(|_| ApiError::unprocessable("invalid_occurrence", "Malformed original_start for all_day event"))?;
+        let prev = nd - chrono::Duration::days(1);
+        prev.format("%Y-%m-%d").to_string()
+    } else {
+        let dt = DateTime::parse_from_rfc3339(original_start)
+            .map_err(|_| ApiError::unprocessable("invalid_occurrence", "Malformed original_start for timed event"))?
+            .with_timezone(&Utc);
+        let tz: Tz = event.tzid.parse().unwrap_or(Tz::UTC);
+        let dt_local = dt.with_timezone(&tz);
+        let prev_date = dt_local.date_naive() - chrono::Duration::days(1);
+        let prev_eod = prev_date.and_hms_opt(23, 59, 59).unwrap_or_default();
+        let until_utc = tz
+            .from_local_datetime(&prev_eod)
+            .earliest()
+            .map(|dt| dt.with_timezone(&Utc))
+            .unwrap_or_else(|| DateTime::from_naive_utc_and_offset(prev_eod, Utc));
+        until_utc.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    };
+
+    let new_rrule = Recurrence::truncate(rrule_str, &until_arg, event.all_day)?;
+    let id_str = event.id.to_string();
+    db::execute(
+        "UPDATE dcalendar_events SET rrule = ?, updated_at = ? WHERE id = ?",
+        &[&new_rrule, now, &id_str],
+    ).map_err(|e| ApiError::internal("db_error", e))?;
+
+    db::execute(
+        "DELETE FROM dcalendar_event_exceptions WHERE event_id = ? AND original_start >= ?",
+        &[&id_str, original_start],
+    ).map_err(|e| ApiError::internal("db_error", e))?;
+
+    Ok(())
+}
+
+fn update_all_occurrences(
+    event_id: i64,
+    event: &EventItem,
+    payload: &UpdateEventPayload,
+    now: &str,
+) -> Result<Response, ApiError> {
+    let id_str = event_id.to_string();
+    let all_day = payload.all_day.map(|v| if v { "1" } else { "0" });
+    let updates = [
+        ("title", payload.title.as_deref()), ("notes", payload.notes.as_deref()),
+        ("location", payload.location.as_deref()), ("all_day", all_day),
+        ("starts_at", payload.starts_at.as_deref()), ("ends_at", payload.ends_at.as_deref()),
+        ("start_date", payload.start_date.as_deref()), ("end_date", payload.end_date.as_deref()),
+        ("tzid", payload.tzid.as_deref()), ("rrule", payload.rrule.as_deref()),
+        ("show_as", payload.show_as.as_deref()), ("visibility", payload.visibility.as_deref()),
+    ];
+    let timing_changed = payload.starts_at.is_some() || payload.ends_at.is_some()
+        || payload.start_date.is_some() || payload.end_date.is_some()
+        || payload.all_day.is_some() || payload.rrule.is_some();
+
+    for (field, value) in updates {
+        if let Some(value) = value {
+            let sql = format!("UPDATE dcalendar_events SET {field} = ?, updated_at = ? WHERE id = ?");
+            db::execute(&sql, &[value, now, &id_str]).map_err(|e| ApiError::internal("db_error", e))?;
+        }
+    }
+
+    if timing_changed {
+        let _ = db::execute("DELETE FROM dcalendar_event_exceptions WHERE event_id = ?", &[&id_str]);
+    }
+
+    if let Some(ref rems) = payload.reminders {
+        db::execute("DELETE FROM dcalendar_reminders WHERE event_id = ?", &[&id_str]).map_err(|e| ApiError::internal("db_error", e))?;
+        for r in rems {
+            let off_str = r.to_string();
+            db::execute("INSERT INTO dcalendar_reminders (event_id, offset_minutes) VALUES (?, ?)", &[&id_str, &off_str])
+                .map_err(|e| ApiError::internal("db_error", e))?;
+        }
+    }
+
+    Ok(Response::json(&json!({
+        "event": {
+            "id": event_id,
+            "uuid": event.uuid
+        }
+    })))
+}
+
 /// PUT /events/:id
 fn update_event(req: Request) -> Result<Response, ApiError> {
     let id_str = req.path_params.get("id").cloned().unwrap_or_default();
@@ -570,22 +742,14 @@ fn update_event(req: Request) -> Result<Response, ApiError> {
     if !matches!(scope, "this" | "following" | "all") {
         return Err(ApiError::unprocessable("invalid_scope", "Scope must be this, following, or all"));
     }
-    if scope == "following" {
-        return Err(ApiError::unprocessable("unsupported_scope", "Following-scope updates are not supported"));
-    }
     if scope == "this" && payload.original_start.as_deref().unwrap_or("").is_empty() {
         return Err(ApiError::unprocessable("invalid_occurrence", "original_start is required for this-scope update"));
     }
     let now = now_sec_iso();
 
     // Verify event exists
-    let existing = db::query("SELECT uuid FROM dcalendar_events WHERE id = ?", &[&id_str])
-        .map_err(|e| ApiError::internal("db_error", e))?;
-    let event_uuid = existing
-        .first()
-        .and_then(|r| r.get("uuid"))
-        .ok_or_else(|| ApiError::not_found("not_found", "Event not found"))?
-        .to_string();
+    let event = get_event_by_id(event_id)?
+        .ok_or_else(|| ApiError::not_found("not_found", "Event not found"))?;
 
     match scope {
         "this" => {
@@ -626,52 +790,144 @@ fn update_event(req: Request) -> Result<Response, ApiError> {
                 ],
             )
             .map_err(|e| ApiError::internal("db_error", e))?;
-        }
-        "following" => return Err(ApiError::unprocessable("unsupported_scope", "Following-scope updates are not supported")),
-        "all" => {
-            let all_day = payload.all_day.map(|v| if v { "1" } else { "0" });
-            let updates = [
-                ("title", payload.title.as_deref()), ("notes", payload.notes.as_deref()),
-                ("location", payload.location.as_deref()), ("all_day", all_day),
-                ("starts_at", payload.starts_at.as_deref()), ("ends_at", payload.ends_at.as_deref()),
-                ("start_date", payload.start_date.as_deref()), ("end_date", payload.end_date.as_deref()),
-                ("tzid", payload.tzid.as_deref()), ("rrule", payload.rrule.as_deref()),
-                ("show_as", payload.show_as.as_deref()), ("visibility", payload.visibility.as_deref()),
-            ];
-            for (field, value) in updates {
-                if let Some(value) = value {
-                    let sql = format!("UPDATE dcalendar_events SET {field} = ?, updated_at = ? WHERE id = ?");
-                    db::execute(&sql, &[value, &now, &id_str]).map_err(|e| ApiError::internal("db_error", e))?;
-                }
-            }
-            if let Some(rems) = payload.reminders {
-                db::execute("DELETE FROM dcalendar_reminders WHERE event_id = ?", &[&id_str]).map_err(|e| ApiError::internal("db_error", e))?;
-                for r in rems {
-                    let off_str = r.to_string();
-                    db::execute("INSERT INTO dcalendar_reminders (event_id, offset_minutes) VALUES (?, ?)", &[&id_str, &off_str])
-                        .map_err(|e| ApiError::internal("db_error", e))?;
-                }
-            }
-        }
-        _ => return Err(ApiError::unprocessable("invalid_scope", "Scope must be this, following, or all")),
-    }
 
-    Ok(Response::json(&json!({
-        "event": {
-            "id": event_id,
-            "uuid": event_uuid
+            Ok(Response::json(&json!({
+                "event": {
+                    "id": event_id,
+                    "uuid": event.uuid
+                }
+            })))
         }
-    })))
+        "following" => {
+            let orig_start = payload.original_start.as_deref().unwrap_or("");
+            if orig_start.is_empty() {
+                return Err(ApiError::unprocessable("invalid_occurrence", "original_start is required for following-scope update"));
+            }
+
+            if event.rrule.is_none() || is_first_occurrence(&event, orig_start) {
+                return update_all_occurrences(event_id, &event, &payload, &now);
+            }
+
+            let old_rule = event.rrule.clone().unwrap_or_default();
+            let before = count_occurrences_before(&event, orig_start);
+            let old_count = Recurrence::parse_count(&old_rule);
+
+            let mut next_rrule = payload.rrule.clone().unwrap_or_else(|| old_rule.clone());
+            if let Some(oc) = old_count {
+                let current_new_count = Recurrence::parse_count(&next_rrule);
+                if current_new_count == Some(oc) {
+                    let remaining = (oc - before).max(1);
+                    next_rrule = Recurrence::with_count(&next_rrule, remaining);
+                }
+            }
+
+            truncate_before(&event, orig_start, &now)?;
+
+            // Create new event
+            let new_uuid = Uuid::new_v4().to_string();
+            let title = payload.title.clone().unwrap_or(event.title);
+            let notes = payload.notes.clone().or(event.notes);
+            let location = payload.location.clone().or(event.location);
+            let all_day = payload.all_day.unwrap_or(event.all_day);
+            let all_day_str = if all_day { "1" } else { "0" };
+            let tzid = payload.tzid.clone().unwrap_or(event.tzid);
+            let show_as = payload.show_as.clone().unwrap_or(event.show_as);
+            let visibility = payload.visibility.clone().unwrap_or(event.visibility);
+            let p_prov = event.project_provider.as_deref().unwrap_or("");
+            let p_uid = event.project_uid.as_deref().unwrap_or("");
+            let p_creator = event.project_creator.as_deref().unwrap_or("");
+
+            let (starts_at, ends_at, start_date, end_date) = if all_day {
+                let sd = payload.start_date.clone().unwrap_or_else(|| orig_start.to_string());
+                let ed = payload.end_date.clone().unwrap_or_else(|| sd.clone());
+                (String::new(), String::new(), sd, ed)
+            } else {
+                let sa = payload.starts_at.clone().unwrap_or_else(|| orig_start.to_string());
+                let duration = event.starts_at.as_deref().and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                    .zip(event.ends_at.as_deref().and_then(|s| DateTime::parse_from_rfc3339(s).ok()))
+                    .map(|(s, e)| e.signed_duration_since(s)).unwrap_or_else(chrono::Duration::zero);
+                let ea = payload.ends_at.clone().unwrap_or_else(|| {
+                    if let Ok(sa_dt) = DateTime::parse_from_rfc3339(&sa) {
+                        (sa_dt + duration).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+                    } else {
+                        sa.clone()
+                    }
+                });
+                (sa, ea, String::new(), String::new())
+            };
+
+            let insert_sql = r#"
+                INSERT INTO dcalendar_events (
+                    uuid, title, notes, location, all_day, starts_at, ends_at, start_date, end_date,
+                    tzid, rrule, show_as, visibility, project_provider, project_uid, project_creator,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#;
+            db::execute(
+                insert_sql,
+                &[
+                    &new_uuid,
+                    &title,
+                    notes.as_deref().unwrap_or(""),
+                    location.as_deref().unwrap_or(""),
+                    all_day_str,
+                    &starts_at,
+                    &ends_at,
+                    &start_date,
+                    &end_date,
+                    &tzid,
+                    &next_rrule,
+                    &show_as,
+                    &visibility,
+                    p_prov,
+                    p_uid,
+                    p_creator,
+                    &now,
+                    &now,
+                ],
+            ).map_err(|e| ApiError::internal("db_error", e))?;
+
+            let id_row = db::query("SELECT id FROM dcalendar_events WHERE uuid = ?", &[&new_uuid])
+                .map_err(|e| ApiError::internal("db_error", e))?;
+            let new_event_id: i64 = id_row.first().and_then(|r| r.get("id")).and_then(|s| s.parse().ok()).unwrap_or_default();
+
+            // Sync reminders
+            let reminders = payload.reminders.clone().unwrap_or(event.reminders);
+            let new_id_str = new_event_id.to_string();
+            for r in reminders {
+                let off_str = r.to_string();
+                let _ = db::execute(
+                    "INSERT INTO dcalendar_reminders (event_id, offset_minutes) VALUES (?, ?)",
+                    &[&new_id_str, &off_str],
+                );
+            }
+
+            Ok(Response::json(&json!({
+                "event": {
+                    "id": new_event_id,
+                    "uuid": new_uuid
+                }
+            })))
+        }
+        "all" => {
+            update_all_occurrences(event_id, &event, &payload, &now)
+        }
+        _ => Err(ApiError::unprocessable("invalid_scope", "Scope must be this, following, or all")),
+    }
 }
 
 /// DELETE /events/:id
 fn destroy_event(req: Request) -> Result<Response, ApiError> {
     let id_str = req.path_params.get("id").cloned().unwrap_or_default();
+    let event_id: i64 = id_str.parse().map_err(|_| ApiError::not_found("not_found", "Invalid event ID"))?;
     let query = req.query_params();
     let scope = query.get("scope").map(|s| s.as_str()).unwrap_or("all");
 
     if scope == "this" {
         let orig_start = query.get("original_start").map(|s| s.as_str()).unwrap_or("");
+        if orig_start.is_empty() {
+            return Err(ApiError::unprocessable("invalid_occurrence", "original_start is required for this-scope delete"));
+        }
         let now = now_sec_iso();
         let sql = r#"
             INSERT INTO dcalendar_event_exceptions (
@@ -680,6 +936,22 @@ fn destroy_event(req: Request) -> Result<Response, ApiError> {
             ON CONFLICT(event_id, original_start) DO UPDATE SET cancelled = 1, updated_at = excluded.updated_at
         "#;
         let _ = db::execute(sql, &[&id_str, orig_start, &now, &now]);
+    } else if scope == "following" {
+        let orig_start = query.get("original_start").map(|s| s.as_str()).unwrap_or("");
+        if orig_start.is_empty() {
+            return Err(ApiError::unprocessable("invalid_occurrence", "original_start is required for following-scope delete"));
+        }
+        let event = get_event_by_id(event_id)?
+            .ok_or_else(|| ApiError::not_found("not_found", "Event not found"))?;
+
+        if event.rrule.is_none() || is_first_occurrence(&event, orig_start) {
+            let _ = db::execute("DELETE FROM dcalendar_reminders WHERE event_id = ?", &[&id_str]);
+            let _ = db::execute("DELETE FROM dcalendar_event_exceptions WHERE event_id = ?", &[&id_str]);
+            let _ = db::execute("DELETE FROM dcalendar_events WHERE id = ?", &[&id_str]);
+        } else {
+            let now = now_sec_iso();
+            truncate_before(&event, orig_start, &now)?;
+        }
     } else {
         let _ = db::execute("DELETE FROM dcalendar_reminders WHERE event_id = ?", &[&id_str]);
         let _ = db::execute("DELETE FROM dcalendar_event_exceptions WHERE event_id = ?", &[&id_str]);
@@ -695,6 +967,20 @@ fn list_projects(_req: Request) -> Result<Response, ApiError> {
     let projects: Vec<Value> = core_projs
         .into_iter()
         .map(|p| {
+            if let Ok(val) = serde_json::from_str::<Value>(&p.id) {
+                if let Some(obj) = val.as_object() {
+                    let provider = obj.get("provider").and_then(|v| v.as_str()).unwrap_or("core");
+                    let uid = obj.get("uid").and_then(|v| v.as_str()).unwrap_or(&p.id);
+                    let creator = obj.get("creator").and_then(|v| v.as_str()).unwrap_or("");
+                    return json!({
+                        "provider": provider,
+                        "uid": uid,
+                        "creator": creator,
+                        "name": p.name,
+                        "path": p.path
+                    });
+                }
+            }
             json!({
                 "provider": "core",
                 "uid": p.id,
@@ -707,6 +993,117 @@ fn list_projects(_req: Request) -> Result<Response, ApiError> {
     Ok(Response::json(&json!({ "projects": projects })))
 }
 
+fn occurrence_key(occ: &Occurrence) -> String {
+    if occ.all_day {
+        occ.start_date.clone().unwrap_or_else(|| occ.start.clone())
+    } else {
+        occ.start.clone()
+    }
+}
+
+fn start_of_occurrence(occ: &Occurrence) -> Option<DateTime<Utc>> {
+    if occ.all_day {
+        let date_str = occ.start_date.as_deref().unwrap_or(&occ.start);
+        let nd = NaiveDate::parse_from_str(date_str, "%Y-%m-%d").ok()?;
+        let tz: Tz = occ.tzid.parse().unwrap_or(Tz::UTC);
+        let dt_local = tz.from_local_datetime(&nd.and_hms_opt(0, 0, 0)?).earliest()?;
+        Some(dt_local.with_timezone(&Utc))
+    } else {
+        DateTime::parse_from_rfc3339(&occ.start).ok().map(|dt| dt.with_timezone(&Utc))
+    }
+}
+
+fn scheduler_between(from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<Value>, ApiError> {
+    let window_start = from - chrono::Duration::days(2);
+    let window_end = to + chrono::Duration::days(28);
+
+    let events_rows = db::query(
+        "SELECT id, uuid, title, notes, location, all_day, starts_at, ends_at, start_date, end_date, tzid, rrule, show_as, visibility, project_provider, project_uid, project_creator, ics_uid, created_at, updated_at FROM dcalendar_events",
+        &[],
+    ).map_err(|e| ApiError::internal("db_error", e))?;
+
+    let mut saved_map: HashMap<i64, DateTime<Utc>> = HashMap::new();
+    let mut occurrences = Vec::new();
+
+    for r in &events_rows {
+        let ev = row_to_event(r);
+        let id = ev.id;
+        let created_at_s = r.get("created_at").unwrap_or_default();
+        let updated_at_s = r.get("updated_at").unwrap_or_default();
+        let created_dt = DateTime::parse_from_rfc3339(created_at_s).map(|d| d.with_timezone(&Utc)).ok();
+        let updated_dt = DateTime::parse_from_rfc3339(updated_at_s).map(|d| d.with_timezone(&Utc)).ok();
+        let saved_dt = match (created_dt, updated_dt) {
+            (Some(c), Some(u)) => c.max(u),
+            (Some(c), None) => c,
+            (None, Some(u)) => u,
+            (None, None) => Utc::now(),
+        };
+        saved_map.insert(id, saved_dt);
+
+        expand_event(&ev, &window_start, &window_end, &mut occurrences);
+    }
+
+    let handled_rows = db::query(
+        "SELECT event_id, occurrence_start, offset_minutes FROM dcalendar_reminder_deliveries",
+        &[],
+    ).unwrap_or_default();
+    let mut handled: HashSet<String> = HashSet::new();
+    for hr in handled_rows {
+        if let (Some(ev_id), Some(occ_start), Some(off)) = (
+            hr.get("event_id"),
+            hr.get("occurrence_start"),
+            hr.get("offset_minutes"),
+        ) {
+            handled.insert(format!("{ev_id}|{occ_start}|{off}"));
+        }
+    }
+
+    let mut out: Vec<Value> = Vec::new();
+    for occ in occurrences {
+        if occ.reminders.is_empty() {
+            continue;
+        }
+        let Some(start) = start_of_occurrence(&occ) else { continue };
+        let occ_key = occurrence_key(&occ);
+        let saved_dt = saved_map.get(&occ.id).copied().unwrap_or_else(Utc::now);
+
+        for offset in &occ.reminders {
+            let due = start - chrono::Duration::minutes(*offset);
+            if due < from || due >= to {
+                continue;
+            }
+            if due < saved_dt - chrono::Duration::seconds(60) {
+                continue;
+            }
+            let handled_key = format!("{}|{}|{}", occ.id, occ_key, offset);
+            if handled.contains(&handled_key) {
+                continue;
+            }
+            out.push(json!({
+                "event_id": occ.id,
+                "occurrence_start": occ_key,
+                "offset_minutes": offset,
+                "due_at": due.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                "title": occ.title,
+                "location": occ.location,
+                "all_day": occ.all_day,
+                "start": if !occ.all_day { Some(occ.start.clone()) } else { None },
+                "start_date": if occ.all_day { occ.start_date.clone() } else { None },
+                "tzid": occ.tzid,
+                "show_as": occ.show_as,
+            }));
+        }
+    }
+
+    out.sort_by(|a, b| {
+        let a_due = a.get("due_at").and_then(|v| v.as_str()).unwrap_or("");
+        let b_due = b.get("due_at").and_then(|v| v.as_str()).unwrap_or("");
+        a_due.cmp(b_due)
+    });
+
+    Ok(out)
+}
+
 /// GET /reminders/upcoming?horizon=
 fn upcoming_reminders(req: Request) -> Result<Response, ApiError> {
     let query = req.query_params();
@@ -716,51 +1113,23 @@ fn upcoming_reminders(req: Request) -> Result<Response, ApiError> {
         .unwrap_or(1440);
 
     let now_dt = Utc::now();
-    let limit_dt = now_dt + chrono::Duration::minutes(horizon);
+    let from = now_dt - chrono::Duration::minutes(2);
+    let to = now_dt + chrono::Duration::minutes(horizon);
 
-    let from = now_dt - chrono::Duration::days(2);
-    let to = limit_dt + chrono::Duration::days(28);
-    let rows = db::query("SELECT id, uuid, title, notes, location, all_day, starts_at, ends_at, start_date, end_date, tzid, rrule, show_as, visibility, project_provider, project_uid, project_creator, ics_uid FROM dcalendar_events", &[])
-        .map_err(|e| ApiError::internal("db_error", e))?;
-    let mut occurrences = Vec::new();
-    for row in rows { expand_event(&row_to_event(&row), &from, &to, &mut occurrences); }
-    let mut reminders = Vec::new();
-    for occurrence in occurrences {
-        let start = if occurrence.all_day {
-            occurrence.start_date.as_deref().and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok())
-                .map(|d| DateTime::from_naive_utc_and_offset(d.and_hms_opt(0, 0, 0).unwrap_or_default(), Utc))
-        } else { DateTime::parse_from_rfc3339(&occurrence.start).ok().map(|d| d.with_timezone(&Utc)) };
-        let Some(start) = start else { continue };
-        for offset in &occurrence.reminders {
-            let due = start - chrono::Duration::minutes(*offset);
-            if due >= now_dt && due <= limit_dt {
-                reminders.push(json!({"event_id": occurrence.id, "occurrence_start": occurrence.original_start.clone().unwrap_or_else(|| occurrence.start.clone()), "offset_minutes": offset, "due_at": due.to_rfc3339()}));
-            }
-        }
-    }
-    reminders.sort_by(|a, b| a["due_at"].as_str().cmp(&b["due_at"].as_str()));
-    Ok(Response::json(&json!({ "server_now": now_iso(), "reminders": reminders })))
+    let reminders = scheduler_between(from, to)?;
+    Ok(Response::json(&json!({
+        "server_now": now_dt.format("%Y-%m-%dT%H:%M:%S.000Z").to_string(),
+        "reminders": reminders
+    })))
 }
 
 /// GET /reminders/missed
 fn missed_reminders(_req: Request) -> Result<Response, ApiError> {
     let now_dt = Utc::now();
-    let rows = db::query(
-        "SELECT event_id, occurrence_start, offset_minutes, due_at FROM dcalendar_reminder_deliveries WHERE due_at < ? AND dismissed_at IS NULL AND delivered_at IS NULL ORDER BY due_at",
-        &[&now_dt.to_rfc3339()],
-    )
-    .unwrap_or_default();
+    let from = now_dt - chrono::Duration::hours(24);
+    let to = now_dt - chrono::Duration::minutes(2);
 
-    let mut reminders = Vec::new();
-    for r in rows {
-        reminders.push(json!({
-            "event_id": r.get("event_id").and_then(|s| s.parse::<i64>().ok()),
-            "occurrence_start": r.get("occurrence_start"),
-            "offset_minutes": r.get("offset_minutes").and_then(|s| s.parse::<i64>().ok()),
-            "due_at": r.get("due_at"),
-        }));
-    }
-
+    let reminders = scheduler_between(from, to)?;
     Ok(Response::json(&json!({ "reminders": reminders })))
 }
 
@@ -776,34 +1145,66 @@ fn claim_reminder(req: Request) -> Result<Response, ApiError> {
     let payload: ClaimReminderPayload = req.json()?;
     let ev_id_str = payload.event_id.to_string();
     let off_str = payload.offset_minutes.to_string();
-    let now = now_iso();
+    let now_dt = Utc::now();
+    let now_s = now_dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
 
-    let sql = r#"
-        INSERT INTO dcalendar_reminder_deliveries (
-            event_id, occurrence_start, offset_minutes, due_at, delivered_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(event_id, occurrence_start, offset_minutes) DO UPDATE SET
-            delivered_at = excluded.delivered_at, updated_at = excluded.updated_at
-    "#;
-    let _ = db::execute(
-        sql,
-        &[
-            &ev_id_str,
-            &payload.occurrence_start,
-            &off_str,
-            &now,
-            &now,
-            &now,
-            &now,
-        ],
-    );
+    let exists = db::query(
+        "SELECT id FROM dcalendar_reminder_deliveries WHERE event_id = ? AND occurrence_start = ? AND offset_minutes = ?",
+        &[&ev_id_str, &payload.occurrence_start, &off_str],
+    ).unwrap_or_default();
+    if !exists.is_empty() {
+        return Ok(Response::json(&json!({
+            "claimed": false,
+            "reason": "taken",
+            "server_now": now_dt.format("%Y-%m-%dT%H:%M:%S.000Z").to_string(),
+        })));
+    }
 
+    let due_window = scheduler_between(now_dt - chrono::Duration::hours(24), now_dt + chrono::Duration::seconds(60))?;
+    let found = due_window.iter().find(|r| {
+        r.get("event_id").and_then(|v| v.as_i64()) == Some(payload.event_id)
+            && r.get("occurrence_start").and_then(|v| v.as_str()) == Some(&payload.occurrence_start)
+            && r.get("offset_minutes").and_then(|v| v.as_i64()) == Some(payload.offset_minutes)
+    });
+
+    if let Some(item) = found {
+        let due_at = item.get("due_at").and_then(|v| v.as_str()).unwrap_or(&now_s);
+        let sql = r#"
+            INSERT INTO dcalendar_reminder_deliveries (
+                event_id, occurrence_start, offset_minutes, due_at, delivered_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        "#;
+        let _ = db::execute(
+            sql,
+            &[
+                &ev_id_str,
+                &payload.occurrence_start,
+                &off_str,
+                due_at,
+                &now_s,
+                &now_s,
+                &now_s,
+            ],
+        );
+        return Ok(Response::json(&json!({
+            "claimed": true,
+            "reason": Value::Null,
+            "server_now": now_dt.format("%Y-%m-%dT%H:%M:%S.000Z").to_string(),
+        })));
+    }
+
+    let later_window = scheduler_between(now_dt + chrono::Duration::seconds(60), now_dt + chrono::Duration::days(1))?;
+    let found_later = later_window.iter().any(|r| {
+        r.get("event_id").and_then(|v| v.as_i64()) == Some(payload.event_id)
+            && r.get("occurrence_start").and_then(|v| v.as_str()) == Some(&payload.occurrence_start)
+            && r.get("offset_minutes").and_then(|v| v.as_i64()) == Some(payload.offset_minutes)
+    });
+
+    let reason = if found_later { "early" } else { "unknown" };
     Ok(Response::json(&json!({
-        "event_id": payload.event_id,
-        "occurrence_start": payload.occurrence_start,
-        "offset_minutes": payload.offset_minutes,
-        "delivered_at": now,
-        "server_now": now,
+        "claimed": false,
+        "reason": reason,
+        "server_now": now_dt.format("%Y-%m-%dT%H:%M:%S.000Z").to_string(),
     })))
 }
 
@@ -822,34 +1223,44 @@ pub struct DismissPayload {
 /// POST /reminders/dismiss
 fn dismiss_reminders(req: Request) -> Result<Response, ApiError> {
     let payload: DismissPayload = req.json()?;
-    let now = now_iso();
+    let now_dt = Utc::now();
+    let now_s = now_dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let mut count = 0;
 
+    let missed_window = scheduler_between(now_dt - chrono::Duration::hours(24), now_dt - chrono::Duration::minutes(2))?;
+
     for item in payload.items {
-        let ev_str = item.event_id.to_string();
-        let off_str = item.offset_minutes.to_string();
-        let sql = r#"
-            INSERT INTO dcalendar_reminder_deliveries (
-                event_id, occurrence_start, offset_minutes, due_at, dismissed_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(event_id, occurrence_start, offset_minutes) DO UPDATE SET
-                dismissed_at = excluded.dismissed_at, updated_at = excluded.updated_at
-        "#;
-        if db::execute(
-            sql,
-            &[
-                &ev_str,
-                &item.occurrence_start,
-                &off_str,
-                &now,
-                &now,
-                &now,
-                &now,
-            ],
-        )
-        .is_ok()
-        {
-            count += 1;
+        let match_item = missed_window.iter().find(|r| {
+            r.get("event_id").and_then(|v| v.as_i64()) == Some(item.event_id)
+                && r.get("occurrence_start").and_then(|v| v.as_str()) == Some(&item.occurrence_start)
+                && r.get("offset_minutes").and_then(|v| v.as_i64()) == Some(item.offset_minutes)
+        });
+
+        if let Some(matched) = match_item {
+            let due_at = matched.get("due_at").and_then(|v| v.as_str()).unwrap_or(&now_s);
+            let ev_str = item.event_id.to_string();
+            let off_str = item.offset_minutes.to_string();
+            let sql = r#"
+                INSERT INTO dcalendar_reminder_deliveries (
+                    event_id, occurrence_start, offset_minutes, due_at, dismissed_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(event_id, occurrence_start, offset_minutes) DO UPDATE SET
+                    dismissed_at = excluded.dismissed_at, updated_at = excluded.updated_at
+            "#;
+            if db::execute(
+                sql,
+                &[
+                    &ev_str,
+                    &item.occurrence_start,
+                    &off_str,
+                    due_at,
+                    &now_s,
+                    &now_s,
+                    &now_s,
+                ],
+            ).is_ok() {
+                count += 1;
+            }
         }
     }
 
