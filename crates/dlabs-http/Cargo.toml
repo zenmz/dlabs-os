@@ -49,4 +49,5 @@ reqwest = { workspace = true, features = ["multipart"] }
 http-body-util = { workspace = true }
 futures-util = { workspace = true }
 tower = { version = "0.5", features = ["util"] }
+zip = { workspace = true }
 

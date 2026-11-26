@@ -1,14 +1,29 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::io::{Cursor, Write};
 use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::Engine;
+use dlabs_config::Config;
 use dlabs_db::DbPool;
-use dlabs_keyvault::{
-    FailedAttemptTracker, HotKeyVault, KeyVaultPaths, MachineIdResolver,
+use dlabs_jobs::JobQueue;
+use dlabs_keyvault::{FailedAttemptTracker, HotKeyVault, KeyVaultPaths, MachineIdResolver};
+use dlabs_licensing::canonical::Canonical;
+use dlabs_licensing::capability::Capability;
+use dlabs_licensing::cert::{
+    OperationalSignerCert, ReleaseSignerCert, ResellerCert, RootKey, SignatureEntry, SignerEndpointBinding,
+};
+use dlabs_licensing::domain_separation::{
+    NETWORK_ID, OBJECT_ORDER_ACCEPTED, OBJECT_ORDER_APPROVED, OBJECT_PACKAGE_RELEASE, OBJECT_PACKAGE_WITHDRAWAL,
+    OBJECT_PRODUCT_DEFINITION, OBJECT_VENDOR_OFFER, SCHEMA_VERSION, TAG,
+};
+use dlabs_licensing::store::StoredCert;
+use dlabs_licensing::{
+    AuthorityEvent, AuthorityIngestPipeline, IngestOutcome, IssuerEvent, IssuerEventFields, LicenseBundle,
+    LicensePayload, RootPolicyStore, SignedStruct,
 };
 use dlabs_p2p::{P2pConfig, P2pHandle, P2pNode};
 use dlabs_plugin_host::permissions::PackagePermissions;
@@ -21,15 +36,423 @@ use tower::ServiceExt;
 const DMARKET_WASM: &[u8] = include_bytes!("../../../plugins/DMarket/server/backend.wasm");
 const BUYER_PASSPHRASE: &str = "very-secure-passphrase-buyer-1234";
 
+const ROOT_SEEDS: [u32; 3] = [1, 2, 3];
+const RESELLER_SEED: u32 = 13;
+const SELLER_SEED: u32 = 40;
+const SELLER_CERT_ID: &str = "seller-cert-1";
+const RESELLER_CERT_ID: &str = "reseller-1";
+const RELEASE_SIGNER_SEED: u32 = 50;
+const RELEASE_SIGNER_CERT_ID: &str = "release-signer-1";
+
+fn seed_hex(n: u32) -> String {
+    format!("{n:064x}")
+}
+
+fn pubkey(n: u32) -> String {
+    Canonical::keypair_from_seed(&seed_hex(n)).unwrap().0
+}
+
+fn root_keys() -> Vec<RootKey> {
+    ROOT_SEEDS
+        .iter()
+        .map(|n| RootKey {
+            key_id: format!("r{n}"),
+            pubkey: pubkey(*n),
+        })
+        .collect()
+}
+
+fn root_sign(bytes: &[u8]) -> Vec<SignatureEntry> {
+    ROOT_SEEDS
+        .iter()
+        .map(|n| SignatureEntry {
+            key_id: format!("r{n}"),
+            signature: Canonical::sign(bytes, &seed_hex(*n)).unwrap(),
+        })
+        .collect()
+}
+
+fn sign_struct(object_type: &str, payload: &Value, signer_seed: u32) -> String {
+    let bytes = Canonical::signing_bytes(TAG, object_type, payload).unwrap();
+    Canonical::sign(&bytes, &seed_hex(signer_seed)).unwrap()
+}
+
+fn cert_issue_event(event_id: &str, sequence: u64, prev: Option<String>, cert: &StoredCert) -> AuthorityEvent {
+    let mut event = AuthorityEvent {
+        network_id: NETWORK_ID.into(),
+        event_id: event_id.into(),
+        action: "cert-issue".into(),
+        authority_id: "root:epoch1".into(),
+        authority_pubkey: None,
+        authority_sequence: sequence,
+        prev_authority_hash: prev,
+        payload: cert.to_value(),
+        root_epoch: 1,
+        signature: None,
+        root_signatures: Some(vec![]),
+        schema_version: SCHEMA_VERSION,
+    };
+    event.root_signatures = Some(root_sign(&event.signing_bytes().unwrap()));
+    event
+}
+
+fn operational_cert() -> StoredCert {
+    let mut cert = OperationalSignerCert {
+        network_id: NETWORK_ID.into(),
+        cert_id: SELLER_CERT_ID.into(),
+        holder_pubkey: pubkey(SELLER_SEED),
+        capabilities: vec![
+            Capability::CatalogPublish.as_str().into(),
+            Capability::LicenseIssue.as_str().into(),
+            Capability::LicenseRenew.as_str().into(),
+        ],
+        product_scope: vec!["*".into()],
+        quota: None,
+        not_before: 1000,
+        not_after: 9_999_999_999,
+        root_epoch: 1,
+        root_signatures: vec![],
+        schema_version: SCHEMA_VERSION,
+    };
+    cert.root_signatures = root_sign(&cert.signing_bytes().unwrap());
+    StoredCert::Operational(cert)
+}
+
+fn reseller_cert() -> StoredCert {
+    let mut cert = ResellerCert {
+        network_id: NETWORK_ID.into(),
+        cert_id: RESELLER_CERT_ID.into(),
+        reseller_pubkey: pubkey(RESELLER_SEED),
+        display_name_hash: None,
+        product_scope: vec!["*".into()],
+        allowed_kinds: vec!["lifetime".into(), "subscription".into()],
+        max_subscription_days: Some(365),
+        base_quota: 10,
+        reseller_agreement_hash: "ab".repeat(32),
+        not_before: 1000,
+        not_after: 9_999_999_999,
+        root_epoch: 1,
+        root_signatures: vec![],
+        schema_version: SCHEMA_VERSION,
+    };
+    cert.root_signatures = root_sign(&cert.signing_bytes().unwrap());
+    StoredCert::Reseller(cert)
+}
+
+fn release_signer_cert() -> StoredCert {
+    let mut cert = ReleaseSignerCert {
+        network_id: NETWORK_ID.into(),
+        cert_id: RELEASE_SIGNER_CERT_ID.into(),
+        holder_pubkey: pubkey(RELEASE_SIGNER_SEED),
+        product_scope: vec!["*".into()],
+        not_before: 1000,
+        not_after: 9_999_999_999,
+        root_epoch: 1,
+        root_signatures: vec![],
+        schema_version: SCHEMA_VERSION,
+    };
+    cert.root_signatures = root_sign(&cert.signing_bytes().unwrap());
+    StoredCert::ReleaseSigner(cert)
+}
+
+fn signed_product_envelope(product_id: &str, publisher_cert_id: &str, signer_seed: u32) -> Value {
+    let payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "product_id": product_id,
+        "display_name": format!("Product {product_id}"),
+        "description": format!("Description for {product_id}"),
+        "available_kinds": ["lifetime", "subscription"],
+        "allowed_terms_days": [30, 365],
+        "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
+        "terms_version": "v1",
+        "terms_hash": "te".repeat(32),
+        "status": "active",
+        "catalog_version": 1,
+        "published_at": 1000,
+        "publisher_cert_id": publisher_cert_id,
+    });
+    let mut data = payload.clone();
+    data["signature"] = json!(sign_struct(OBJECT_PRODUCT_DEFINITION, &payload, signer_seed));
+    json!({
+        "kind": "product-definition",
+        "data": data,
+    })
+}
+
+fn signed_offer_envelope(
+    offer_id: &str,
+    product_id: &str,
+    seller_endpoint_id: &str,
+) -> (Value, String) {
+    let mut binding = SignerEndpointBinding {
+        network_id: NETWORK_ID.into(),
+        binding_id: format!("binding-{offer_id}"),
+        signer_cert_id: SELLER_CERT_ID.into(),
+        signer_pubkey: pubkey(SELLER_SEED),
+        endpoint_id: seller_endpoint_id.into(),
+        encryption_pubkey: "ee".repeat(32),
+        binding_sequence: 1,
+        not_before: 1000,
+        not_after: 9_999_999_999,
+        signature_by_signer_key: String::new(),
+        signature_by_endpoint_key: None,
+        schema_version: SCHEMA_VERSION,
+    };
+    binding.signature_by_signer_key = binding.sign_with(&seed_hex(SELLER_SEED)).unwrap();
+
+    let payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "offer_id": offer_id,
+        "seller_signer_pubkey": pubkey(SELLER_SEED),
+        "seller_cert_id": SELLER_CERT_ID,
+        "signer_endpoint_binding_hash": binding.content_hash().unwrap(),
+        "seller_endpoint_id": seller_endpoint_id,
+        "seller_encryption_pubkey": binding.encryption_pubkey,
+        "product_id": product_id,
+        "kind": "lifetime",
+        "term_days": null,
+        "currency": "IDR",
+        "amount_minor": 15_000_000,
+        "valid_from": 1000,
+        "valid_until": 9_999_999_999i64,
+        "note": "Official offer",
+    });
+    let canonical_offer = Canonical::encode(&payload).unwrap();
+    let offer_hash = Canonical::sha256_hex(canonical_offer.as_bytes());
+    let mut offer_data = payload.clone();
+    offer_data["signature"] = json!(sign_struct(OBJECT_VENDOR_OFFER, &payload, SELLER_SEED));
+
+    let envelope = json!({
+        "kind": "vendor-offer",
+        "data": offer_data,
+        "signer_endpoint_binding": serde_json::to_value(&binding).unwrap(),
+    });
+    (envelope, offer_hash)
+}
+
+fn build_package_zip(slug: &str, name: &str, product_id: Option<&str>) -> (Vec<u8>, String, String) {
+    let mut manifest = json!({
+        "slug": slug,
+        "name": name,
+        "version": "1.0.0",
+        "description": format!("Test plugin {slug}"),
+        "compat": { "min_kernel": "0.1.0" },
+        "frontend": { "dist": "frontend/dist/main.js" }
+    });
+    if let Some(pid) = product_id {
+        manifest["product_id"] = json!(pid);
+    }
+    let manifest_bytes = serde_json::to_vec(&manifest).unwrap();
+    let manifest_hash = Canonical::sha256_hex(&manifest_bytes);
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file("manifest.json", opts).unwrap();
+        writer.write_all(&manifest_bytes).unwrap();
+        writer.start_file("frontend/dist/main.js", opts).unwrap();
+        writer.write_all(b"export function mount() { return null; }\n").unwrap();
+        writer.finish().unwrap();
+    }
+    let zip_bytes = cursor.into_inner();
+    let artifact_hash = Canonical::sha256_hex(&zip_bytes);
+    (zip_bytes, artifact_hash, manifest_hash)
+}
+
+fn signed_release_envelope(
+    release_id: &str,
+    product_id: &str,
+    version: &str,
+    artifact_hash: &str,
+    artifact_size: usize,
+    manifest_hash: &str,
+    issued_at: i64,
+) -> Value {
+    let payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "release_id": release_id,
+        "product_id": product_id,
+        "version": version,
+        "artifact_hash": artifact_hash,
+        "artifact_size": artifact_size as i64,
+        "artifact_format": "dlabsos-plugin-zip",
+        "platform": "any",
+        "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
+        "manifest_hash": manifest_hash,
+        "source_protection": "none",
+        "release_signer_cert_id": RELEASE_SIGNER_CERT_ID,
+        "issued_at": issued_at,
+    });
+    let mut data = payload.clone();
+    data["signature"] = json!(sign_struct(OBJECT_PACKAGE_RELEASE, &payload, RELEASE_SIGNER_SEED));
+    json!({
+        "kind": "package-release",
+        "data": data,
+    })
+}
+
+fn signed_withdrawal_envelope(withdrawal_id: &str, release_id: &str, reason_code: &str, issued_at: i64) -> Value {
+    let payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "withdrawal_id": withdrawal_id,
+        "release_id": release_id,
+        "reason_code": reason_code,
+        "issued_at": issued_at,
+        "release_signer_cert_id": RELEASE_SIGNER_CERT_ID,
+    });
+    let mut data = payload.clone();
+    data["signature"] = json!(sign_struct(OBJECT_PACKAGE_WITHDRAWAL, &payload, RELEASE_SIGNER_SEED));
+    json!({
+        "kind": "package-withdrawal",
+        "data": data,
+    })
+}
+
+fn signed_order_accepted_frame(order_id: &str, offer_hash: &str, sender: &str) -> Value {
+    let payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "order_id": order_id,
+        "accepted_offer_hash": offer_hash,
+        "amount_minor": 15_000_000,
+        "currency": "IDR",
+        "payment_deadline": 9_999_999_999i64,
+        "payment_instructions": "Transfer IDR 15,000,000 to BCA 1234567890",
+    });
+    let mut body = payload.clone();
+    body["signature"] = json!(sign_struct(OBJECT_ORDER_ACCEPTED, &payload, SELLER_SEED));
+    json!({
+        "type": "mailbox",
+        "app": "dmarket-order",
+        "msg_type": "order-accepted",
+        "id": format!("{order_id}:accepted"),
+        "sender": sender,
+        "payload": body.to_string(),
+    })
+}
+
+fn signed_order_approved_frame(order_id: &str, license_id: &str, event_hash: &str, sender: &str) -> Value {
+    let payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "order_id": order_id,
+        "approval_id": format!("apr-{order_id}"),
+        "license_id": license_id,
+        "license_event_hash": event_hash,
+        "approved_at": 1_700_000_000i64,
+    });
+    let mut body = payload.clone();
+    body["signature"] = json!(sign_struct(OBJECT_ORDER_APPROVED, &payload, SELLER_SEED));
+    json!({
+        "type": "mailbox",
+        "app": "dmarket-order",
+        "msg_type": "order-approved",
+        "id": format!("{order_id}:approved"),
+        "sender": sender,
+        "payload": body.to_string(),
+    })
+}
+
+fn build_issuer_event(
+    sequence: i64,
+    prev_hash: Option<String>,
+    action: &str,
+    issue_counter: i64,
+    payload: &LicensePayload,
+    replaces: Option<String>,
+) -> IssuerEvent {
+    let event = IssuerEvent::new(IssuerEventFields {
+        network_id: NETWORK_ID.into(),
+        event_id: format!("ev-{sequence}-{}", payload.license_id),
+        issuer_pubkey: pubkey(RESELLER_SEED),
+        issuer_cert_id: RESELLER_CERT_ID.into(),
+        sequence,
+        prev_event_hash: prev_hash,
+        issue_counter,
+        action: action.into(),
+        license_commitment: payload.commitment().unwrap(),
+        replaces_commitment: replaces,
+        issued_at: 2000 + sequence,
+        authorization_refs: vec![],
+        signature: None,
+        schema_version: i64::from(SCHEMA_VERSION),
+    })
+    .unwrap();
+    let sig = event.sign_with(&seed_hex(RESELLER_SEED)).unwrap();
+    event.with_signature(sig)
+}
+
 struct TestFixture {
     app: axum::Router,
     state: dlabs_http::router::AppState,
     manager: Arc<PluginHostManager>,
     p2p_node: Option<Arc<P2pHandle>>,
-    _core_pool: sqlx::SqlitePool,
+    core_pool: sqlx::SqlitePool,
     dmarket_pool: sqlx::SqlitePool,
     seller_endpoint_id: String,
     _temp: tempfile::TempDir,
+}
+
+impl TestFixture {
+    async fn seed_root_and_certs(&self) {
+        let pool = self.core_pool.clone();
+        let roots = RootPolicyStore::new(pool.clone());
+        roots
+            .save(root_keys(), 2, Some(1), Some(1000), Some(None))
+            .await
+            .expect("save test root policy");
+        let authority = AuthorityIngestPipeline::new(pool, roots);
+
+        let e1 = cert_issue_event("ae-seller", 1, None, &operational_cert());
+        let h1 = e1.event_hash().unwrap();
+        assert_eq!(authority.ingest(&e1).await.unwrap().outcome, IngestOutcome::Valid);
+
+        let e2 = cert_issue_event("ae-reseller", 2, Some(h1), &reseller_cert());
+        let h2 = e2.event_hash().unwrap();
+        assert_eq!(authority.ingest(&e2).await.unwrap().outcome, IngestOutcome::Valid);
+
+        let e3 = cert_issue_event("ae-release-signer", 3, Some(h2), &release_signer_cert());
+        assert_eq!(authority.ingest(&e3).await.unwrap().outcome, IngestOutcome::Valid);
+    }
+
+    async fn post_inbound(&self, envelope: Value) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .uri("/api/plugins/dmarket/inbound")
+            .method("POST")
+            .header("content-type", "application/json")
+            .body(Body::from(envelope.to_string()))
+            .unwrap();
+        let resp = self.app.clone().oneshot(req).await.unwrap();
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let val: Value = serde_json::from_slice(&bytes).unwrap_or(json!({}));
+        (status, val)
+    }
+
+    async fn ingest_valid_product(&self, product_id: &str) {
+        let (status, val) = self
+            .post_inbound(signed_product_envelope(product_id, SELLER_CERT_ID, SELLER_SEED))
+            .await;
+        assert_eq!(status, StatusCode::OK, "product ingest failed: {val}");
+        assert!(
+            matches!(val["outcome"].as_str(), Some("valid" | "duplicate")),
+            "unexpected product ingest outcome: {val}"
+        );
+    }
+
+    async fn ingest_valid_offer(&self, offer_id: &str, product_id: &str) -> String {
+        let (envelope, offer_hash) = signed_offer_envelope(offer_id, product_id, &self.seller_endpoint_id);
+        let (status, val) = self.post_inbound(envelope).await;
+        assert_eq!(status, StatusCode::OK, "offer ingest failed: {val}");
+        assert_eq!(val["outcome"], "valid", "unexpected offer ingest outcome: {val}");
+        offer_hash
+    }
 }
 
 async fn start_test_p2p(dir: &Path) -> Arc<P2pHandle> {
@@ -52,9 +475,10 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
     let storage_dir = workspace_root.join("storage");
     let packages_dir = workspace_root.join("packages");
 
-    // Ensure storage and package directories exist
     std::fs::create_dir_all(storage_dir.join("dlabs-os")).expect("create storage dir");
     std::fs::create_dir_all(packages_dir.join("dmarket")).expect("create package dir");
+    std::fs::create_dir_all(workspace_root.join("plugins")).expect("create plugins dir");
+    std::fs::create_dir_all(workspace_root.join("widgets")).expect("create widgets dir");
 
     // Seed the buyer key in KeyVault
     let envelope_path = KeyVaultPaths::envelope(&storage_dir, "buyer");
@@ -62,7 +486,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
     std::fs::create_dir_all(envelope_path.parent().unwrap()).unwrap();
     let vault = HotKeyVault::new(
         "buyer",
-        dlabs_licensing::domain_separation::NETWORK_ID,
+        NETWORK_ID,
         envelope_path,
         Arc::from(MachineIdResolver::detect()),
         FailedAttemptTracker::new(attempts_path),
@@ -73,13 +497,15 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
     let core_db_path = temp_dir.path().join("core.sqlite");
     let core_db_pool = DbPool::connect(&core_db_path).await.expect("connect core db");
     dlabs_db::migrate(&core_db_pool).await.expect("migrate core db");
+    dlabs_jobs::init_jobs_table(&core_db_pool).await.expect("init core jobs table");
 
+    let job_queue = Arc::new(JobQueue::new(core_db_pool.clone()));
     let engine = Arc::new(HostEngine::new().expect("create host engine"));
     let cache = Arc::new(CompileCache::new(workspace_root.join("cache")));
 
-    let roots = dlabs_config::PackageRoots::new(&packages_dir, &packages_dir);
+    let config = Arc::new(Config::for_data_dir(workspace_root.clone()));
     let license_resolver = Arc::new(RwLock::new(Some(
-        dlabs_http::licensing_routes::package_license_resolver(core_db_pool.clone(), roots),
+        dlabs_http::licensing_routes::package_license_resolver(core_db_pool.clone(), config.package_roots()),
     )));
 
     let mut p2p_handle_opt = None;
@@ -96,6 +522,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         license_resolver,
         p2p: p2p_handle_opt.clone(),
         event_bus: Arc::new(dlabs_events::EventBus::new(1024)),
+        job_queue: Some(job_queue),
         ..Default::default()
     };
     let manager = Arc::new(PluginHostManager::with_services(
@@ -108,8 +535,11 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
     let perms = PackagePermissions::from_manifest_value(&manifest).expect("parse dmarket manifest permissions");
     assert!(perms.feeds.contains("dmarket-catalog"));
     assert!(!perms.mailboxes.contains("dmarket-catalog"));
+    assert!(!perms.kv);
+    assert!(perms.files.is_empty());
+    assert_eq!(perms.settings.len(), 1);
+    assert!(perms.settings.contains("dmarket_mirror_enabled"));
 
-    // Load DMarket package component
     manager
         .load_package_with_options(
             "dmarket",
@@ -122,7 +552,6 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         .await
         .expect("load dmarket package");
 
-    // Run baseline migration into package database
     let baseline_sql = include_str!("../../../plugins/DMarket/server/migrations/0001_baseline.sql");
     let package_opt = manager.get_package("dmarket").await;
     let dmarket_pool = package_opt
@@ -136,7 +565,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         .expect("run dmarket baseline migration");
 
     let mut state = dlabs_http::router::AppState::new()
-        .with_workspace_root(workspace_root.clone())
+        .with_config(config)
         .with_plugin_manager(manager.clone())
         .with_db_pool(core_db_pool.clone());
 
@@ -151,7 +580,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         state,
         manager,
         p2p_node: p2p_handle_opt,
-        _core_pool: core_db_pool.inner().clone(),
+        core_pool: core_db_pool.inner().clone(),
         dmarket_pool,
         seller_endpoint_id,
         _temp: temp_dir,
@@ -161,6 +590,9 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
 #[tokio::test]
 async fn test_node_without_enc_pubkey_returns_409() {
     let f = setup_dmarket_fixture(false).await;
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("dlabsos-core").await;
+    f.ingest_valid_offer("offer-no-p2p", "dlabsos-core").await;
 
     let req = Request::builder()
         .uri("/api/plugins/dmarket/orders")
@@ -168,7 +600,7 @@ async fn test_node_without_enc_pubkey_returns_409() {
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
-                "offer_id": "offer-test",
+                "offer_id": "offer-no-p2p",
                 "passphrase": BUYER_PASSPHRASE
             })
             .to_string(),
@@ -184,65 +616,55 @@ async fn test_node_without_enc_pubkey_returns_409() {
 #[tokio::test]
 async fn test_orders_passphrase_validation_and_lifecycle() {
     let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("dlabsos-core").await;
+    let offer_hash = f.ingest_valid_offer("offer-order-test", "dlabsos-core").await;
+    let _second_offer_hash = f.ingest_valid_offer("offer-order-cancel", "dlabsos-core").await;
 
-    // Seed verified product and offer into DMarket DB
-    sqlx::query(
-        "INSERT INTO dmarket_catalog_products (
-            content_hash, schema_version, network_id, product_id, display_name, description,
-            available_kinds, allowed_terms_days, min_kernel, max_kernel, terms_version,
-            terms_hash, status, catalog_version, published_at, publisher_cert_id, signature,
-            verify_status, missing_refs, created_at, updated_at
-        ) VALUES (
-            'hash-prod-1', 1, 'dlabsos-production-v1', 'dlabsos-core', 'DLabsOS Core', 'Core OS',
-            '[\"lifetime\",\"subscription\"]', '[30,365]', '0.0.0', NULL, 'v1',
-            'aabbcc', 'active', 1, 1000, 'pub-cert-1', 'sig-1', 'valid', NULL, '2026-01-01', '2026-01-01'
-        )",
-    )
-    .execute(&f.dmarket_pool)
-    .await
-    .unwrap();
-
-    sqlx::query(
-        "INSERT INTO dmarket_catalog_offers (
-            content_hash, schema_version, network_id, offer_id, seller_signer_pubkey,
-            seller_cert_id, signer_endpoint_binding_hash, seller_endpoint_id,
-            seller_encryption_pubkey, product_id, kind, term_days, currency, amount_minor,
-            valid_from, valid_until, note, signature, signer_endpoint_binding_json,
-            verify_status, missing_refs, created_at, updated_at
-        ) VALUES (
-            'hash-off-1', 1, 'dlabsos-production-v1', 'offer-order-test', 'pubkey-seller',
-            'seller-cert-1', 'bindhash-1', $1, 'seller-enc-1',
-            'dlabsos-core', 'lifetime', NULL, 'IDR', 15000000, 1000, 2000000000, 'Special deal',
-            'sig-off-1', '{\"binding\":1}', 'valid', NULL, '2026-01-01', '2026-01-01'
-        )",
-    )
-    .bind(&f.seller_endpoint_id)
-    .execute(&f.dmarket_pool)
-    .await
-    .unwrap();
-
-    // 1. Order with short passphrase -> 422
+    // 1. Unknown offer_id -> 422
     let req = Request::builder()
         .uri("/api/plugins/dmarket/orders")
         .method("POST")
         .header("content-type", "application/json")
-        .body(Body::from(json!({
-            "offer_id": "offer-order-test",
-            "passphrase": "short"
-        }).to_string()))
+        .body(Body::from(
+            json!({
+                "offer_id": "offer-never-published",
+                "passphrase": BUYER_PASSPHRASE
+            })
+            .to_string(),
+        ))
         .unwrap();
     let resp = f.app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 2. Order with wrong passphrase (cannot unlock buyer key) -> 422
+    // 2. Order with short passphrase -> 422
     let req = Request::builder()
         .uri("/api/plugins/dmarket/orders")
         .method("POST")
         .header("content-type", "application/json")
-        .body(Body::from(json!({
-            "offer_id": "offer-order-test",
-            "passphrase": "wrong-horse-battery-staple-wrong"
-        }).to_string()))
+        .body(Body::from(
+            json!({
+                "offer_id": "offer-order-test",
+                "passphrase": "short"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let resp = f.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // 3. Order with wrong passphrase -> 422
+    let req = Request::builder()
+        .uri("/api/plugins/dmarket/orders")
+        .method("POST")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "offer_id": "offer-order-test",
+                "passphrase": "wrong-horse-battery-staple-wrong"
+            })
+            .to_string(),
+        ))
         .unwrap();
     let resp = f.app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -250,64 +672,69 @@ async fn test_orders_passphrase_validation_and_lifecycle() {
     let val: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(val["key"], "dmarket::errors.buyer_key");
 
-    // 3. Order with valid passphrase -> 201 Created
-    let req = Request::builder()
-        .uri("/api/plugins/dmarket/orders")
-        .method("POST")
-        .header("content-type", "application/json")
-        .body(Body::from(json!({
-            "offer_id": "offer-order-test",
-            "requested_term_days": 30,
-            "buyer_note": "Please expedite",
-            "passphrase": BUYER_PASSPHRASE
-        }).to_string()))
-        .unwrap();
-    let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
+    // 4. Order with valid passphrase -> 201 Created
+    let submit_order = |offer_id: &str| {
+        Request::builder()
+            .uri("/api/plugins/dmarket/orders")
+            .method("POST")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "offer_id": offer_id,
+                    "buyer_note": "Please expedite",
+                    "passphrase": BUYER_PASSPHRASE
+                })
+                .to_string(),
+            ))
+            .unwrap()
+    };
+    let resp = f.app.clone().oneshot(submit_order("offer-order-test")).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::CREATED {
-        eprintln!("ORDER CREATION FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
-    }
-    assert_eq!(status, StatusCode::CREATED);
     let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val["role"], "buyer");
     assert_eq!(val["status"], "submitted");
+    assert_eq!(val["request_json"]["offer_hash"], offer_hash);
+    assert_eq!(val["request_json"]["requested_product_id"], "dlabsos-core");
     let order_id = val["order_id"].as_str().unwrap().to_string();
 
-    // 4. List orders
+    // Double-submit within the dedup window must return the same order and not create a duplicate.
+    let resp_dup = f.app.clone().oneshot(submit_order("offer-order-test")).await.unwrap();
+    let dup_val: Value = serde_json::from_slice(&resp_dup.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(dup_val["order_id"], order_id);
+    let buyer_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dmarket_orders WHERE role = 'buyer'")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(buyer_count, 1);
+
+    // 5. Seller acceptance arrives via real `order-accepted` mailbox frame (no direct SQL status flip).
+    let accepted_frame = signed_order_accepted_frame(&order_id, &offer_hash, &f.seller_endpoint_id);
+    assert_eq!(f.manager.dispatch_p2p_frame(&accepted_frame).await.unwrap(), 1);
+
     let req = Request::builder()
         .uri("/api/plugins/dmarket/orders")
         .method("GET")
         .body(Body::empty())
         .unwrap();
     let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::OK {
-        eprintln!("UNVERIFIED INBOUND FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
-    }
-    assert_eq!(status, StatusCode::OK);
-    let val: Value = serde_json::from_slice(&body).unwrap();
-    let orders = val["orders"].as_array().unwrap();
-    assert_eq!(orders.len(), 1);
-    assert_eq!(orders[0]["order_id"], order_id);
-
-    // 5. Update order to accepted (seller acceptance) before reporting payment
-    sqlx::query("UPDATE dmarket_orders SET status = 'accepted' WHERE order_id = ?")
-        .bind(&order_id)
-        .execute(&f.dmarket_pool)
-        .await
-        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let orders_val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(orders_val["orders"].as_array().unwrap()[0]["status"], "accepted");
 
     // 6. Report payment with wrong passphrase -> 422
     let req = Request::builder()
         .uri(format!("/api/plugins/dmarket/orders/{order_id}/report-payment"))
         .method("POST")
         .header("content-type", "application/json")
-        .body(Body::from(json!({
-            "transfer_reference": "TRF-12345",
-            "amount_claimed": 15000000,
-            "passphrase": "wrong-horse-battery-staple-wrong"
-        }).to_string()))
+        .body(Body::from(
+            json!({
+                "transfer_reference": "TRF-12345",
+                "amount_claimed": 15_000_000,
+                "passphrase": "wrong-horse-battery-staple-wrong"
+            })
+            .to_string(),
+        ))
         .unwrap();
     let resp = f.app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -317,61 +744,61 @@ async fn test_orders_passphrase_validation_and_lifecycle() {
         .uri(format!("/api/plugins/dmarket/orders/{order_id}/report-payment"))
         .method("POST")
         .header("content-type", "application/json")
-        .body(Body::from(json!({
-            "transfer_reference": "TRF-987654321",
-            "amount_claimed": 15000000,
-            "passphrase": BUYER_PASSPHRASE
-        }).to_string()))
+        .body(Body::from(
+            json!({
+                "transfer_reference": "TRF-987654321",
+                "amount_claimed": 15_000_000,
+                "passphrase": BUYER_PASSPHRASE
+            })
+            .to_string(),
+        ))
         .unwrap();
     let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::OK {
-        eprintln!("UNVERIFIED INBOUND FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
-    }
-    assert_eq!(status, StatusCode::OK);
-    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(val["status"], "payment_reported");
 
-    // 7. Create second order and cancel it
-    let req = Request::builder()
-        .uri("/api/plugins/dmarket/orders")
-        .method("POST")
-        .header("content-type", "application/json")
-        .body(Body::from(json!({
-            "offer_id": "offer-order-test",
-            "passphrase": BUYER_PASSPHRASE
-        }).to_string()))
+    // 8. Signed `order-approved` mailbox frame marks order approved AND queues `dmarket.fetch-artifact` job.
+    let approved_frame = signed_order_approved_frame(&order_id, "lic-approved-1", "evhash-1", &f.seller_endpoint_id);
+    assert_eq!(f.manager.dispatch_p2p_frame(&approved_frame).await.unwrap(), 1);
+    let jobs: Vec<(String, String)> = sqlx::query_as("SELECT job_type, payload FROM core_jobs")
+        .fetch_all(&f.core_pool)
+        .await
         .unwrap();
-    let resp = f.app.clone().oneshot(req).await.unwrap();
+    assert!(
+        jobs.iter()
+            .any(|(jt, payload)| jt == "dmarket.fetch-artifact" && payload.contains(&order_id)),
+        "order-approved must queue fetch-artifact job, got {jobs:?}"
+    );
+
+    // 9. Submit distinct offer order and cancel it
+    let resp = f.app.clone().oneshot(submit_order("offer-order-cancel")).await.unwrap();
     assert_eq!(resp.status(), StatusCode::CREATED);
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let val: Value = serde_json::from_slice(&body).unwrap();
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     let order_id_2 = val["order_id"].as_str().unwrap().to_string();
 
     let req = Request::builder()
         .uri(format!("/api/plugins/dmarket/orders/{order_id_2}/cancel"))
         .method("POST")
         .header("content-type", "application/json")
-        .body(Body::from(json!({
-            "reason_code": "buyer_cancelled",
-            "note": "Changed my mind"
-        }).to_string()))
+        .body(Body::from(
+            json!({
+                "reason_code": "buyer_cancelled",
+                "note": "Changed my mind"
+            })
+            .to_string(),
+        ))
         .unwrap();
     let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::OK {
-        eprintln!("UNVERIFIED INBOUND FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
-    }
-    assert_eq!(status, StatusCode::OK);
-    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(val["status"], "cancelled");
 }
 
 #[tokio::test]
 async fn test_catalog_inbound_verification_and_feed_forwarding() {
     let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
 
     // 1. Initial catalog: empty
     let req = Request::builder()
@@ -380,66 +807,34 @@ async fn test_catalog_inbound_verification_and_feed_forwarding() {
         .body(Body::empty())
         .unwrap();
     let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::OK {
-        eprintln!("UNVERIFIED INBOUND FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
-    }
-    assert_eq!(status, StatusCode::OK);
-    let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(val["catalog_settling"], false);
     assert_eq!(val["product_verified"], false);
     assert!(val["products"].as_array().unwrap().is_empty());
 
     // 2. Inbound with unknown format -> 422
-    let req = Request::builder()
-        .uri("/api/plugins/dmarket/inbound")
-        .method("POST")
-        .header("content-type", "application/json")
-        .body(Body::from(json!({ "type": "ping" }).to_string()))
-        .unwrap();
-    let resp = f.app.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let val: Value = serde_json::from_slice(&body).unwrap();
+    let (status, val) = f.post_inbound(json!({ "type": "ping" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(val["key"], "dmarket::errors.inbound_unknown");
 
-    // 3. Inbound unverified product definition (publisher cert has not arrived) -> 202 Quarantined
-    let unverified_prod = json!({
-        "kind": "product-definition",
-        "data": {
-            "schema_version": 1,
-            "network_id": "dlabsos-production-v1",
-            "product_id": "dlabsos-unverified",
-            "display_name": "Unverified App",
-            "description": "Waiting for cert",
-            "available_kinds": ["lifetime"],
-            "allowed_terms_days": [30],
-            "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
-            "terms_version": "v1",
-            "terms_hash": "aabbcc",
-            "status": "active",
-            "catalog_version": 1,
-            "published_at": 1000,
-            "publisher_cert_id": "missing-publisher-cert-id",
-            "signature": "sig-unverified"
-        }
-    });
-    let req = Request::builder()
-        .uri("/api/plugins/dmarket/inbound")
-        .method("POST")
-        .header("content-type", "application/json")
-        .body(Body::from(unverified_prod.to_string()))
-        .unwrap();
-    let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::OK {
-        eprintln!("UNVERIFIED INBOUND FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
-    }
-    assert_eq!(status, StatusCode::OK);
-    let val: Value = serde_json::from_slice(&body).unwrap();
+    // 3. Inbound unverified product definition (publisher cert has not arrived) -> 200 OK (quarantined)
+    let (status, val) = f
+        .post_inbound(signed_product_envelope("dlabsos-unverified", "missing-publisher-cert-id", SELLER_SEED))
+        .await;
+    assert_eq!(status, StatusCode::OK, "unexpected quarantine response: {val}");
     assert_eq!(val["outcome"], "quarantined");
+
+    // Catalog reports settling=true and still omits unverified products.
+    let resp = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/catalog").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let cat: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(cat["catalog_settling"], true);
+    assert_eq!(cat["product_verified"], false);
 
     // 4. Inbound invalid product (wrong network_id) -> 422
     let invalid_prod = json!({
@@ -462,16 +857,36 @@ async fn test_catalog_inbound_verification_and_feed_forwarding() {
             "signature": "sig-bad"
         }
     });
-    let req = Request::builder()
-        .uri("/api/plugins/dmarket/inbound")
-        .method("POST")
-        .header("content-type", "application/json")
-        .body(Body::from(invalid_prod.to_string()))
-        .unwrap();
-    let resp = f.app.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = f.post_inbound(invalid_prod).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 5. U1.4: Feed grant stays separate from mailbox grant, and live P2pInbound subscribes/catches up & retries feeds
+    // 5. Verified signed catalog ingest shows core + premium products cleanly
+    f.ingest_valid_product("dlabsos-core").await;
+    let core_offer_hash = f.ingest_valid_offer("offer-core-http", "dlabsos-core").await;
+    f.ingest_valid_product("plugin:dhalo").await;
+    let premium_offer_hash = f.ingest_valid_offer("offer-premium-http", "plugin:dhalo").await;
+
+    let resp = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/catalog").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cat: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(cat["product_verified"], true);
+    assert_eq!(cat["product"]["product_id"], "dlabsos-core");
+    assert_eq!(cat["offers"].as_array().unwrap().len(), 1);
+    assert_eq!(cat["offers"][0]["offer_hash"], core_offer_hash);
+    let products = cat["products"].as_array().unwrap();
+    assert_eq!(products.len(), 2);
+    let dhalo = products
+        .iter()
+        .find(|p| p["product"]["product_id"] == "plugin:dhalo")
+        .expect("premium product in catalog");
+    assert_eq!(dhalo["offers"][0]["offer_hash"], premium_offer_hash);
+
+    // 6. U1.4: Feed grant stays separate from mailbox grant, and live P2pInbound subscribes/catches up & retries feeds
     let mailbox_for_feed_app = json!({
         "type": "mailbox",
         "app": "dmarket-catalog",
@@ -482,29 +897,8 @@ async fn test_catalog_inbound_verification_and_feed_forwarding() {
     assert_eq!(f.manager.mailbox_owners("dmarket-catalog").await.len(), 0);
     assert_eq!(f.manager.dispatch_p2p_frame(&mailbox_for_feed_app).await.unwrap(), 0);
 
-    // Real live P2pInbound + P2pHandle path:
-    // Appending a catalog product onto the node's feed before P2pInbound boots triggers feed_subscribe + catch-up in drain().
-    let feed_id = dlabs_licensing::canonical::Canonical::sha256_hex(b"dlabsos-dmarket-catalog-v1:dlabsos-production-v1");
-    let feed_product = json!({
-        "kind": "product-definition",
-        "data": {
-            "schema_version": 1,
-            "network_id": "dlabsos-production-v1",
-            "product_id": "dlabsos-feed-forwarded",
-            "display_name": "Feed Forwarded App",
-            "description": "Arrived via feed frame",
-            "available_kinds": ["lifetime"],
-            "allowed_terms_days": [30],
-            "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
-            "terms_version": "v1",
-            "terms_hash": "aabbcc",
-            "status": "active",
-            "catalog_version": 1,
-            "published_at": 1000,
-            "publisher_cert_id": "feed-publisher-cert-id",
-            "signature": "sig-feed"
-        }
-    });
+    let feed_id = Canonical::sha256_hex(b"dlabsos-dmarket-catalog-v1:dlabsos-production-v1");
+    let feed_product = signed_product_envelope("dlabsos-feed-forwarded", SELLER_CERT_ID, SELLER_SEED);
     let node = f.p2p_node.as_ref().expect("p2p handle required").clone();
     node.feed_append("dmarket-catalog", &feed_id, feed_product.to_string().as_bytes(), &[])
         .await
@@ -513,34 +907,16 @@ async fn test_catalog_inbound_verification_and_feed_forwarding() {
     let mut inbound = dlabs_http::plugin_runtime::P2pInbound::new(f.state.clone(), f.manager.clone(), node.clone());
     inbound.drain().await;
 
-    let row: (String, String) = sqlx::query_as("SELECT product_id, verify_status FROM dmarket_catalog_products WHERE product_id = 'dlabsos-feed-forwarded'")
-        .fetch_one(&f.dmarket_pool)
-        .await
-        .expect("find caught-up feed product in dmarket db");
+    let row: (String, String) =
+        sqlx::query_as("SELECT product_id, verify_status FROM dmarket_catalog_products WHERE product_id = 'dlabsos-feed-forwarded'")
+            .fetch_one(&f.dmarket_pool)
+            .await
+            .expect("find caught-up feed product in dmarket db");
     assert_eq!(row.0, "dlabsos-feed-forwarded");
-    assert_eq!(row.1, "quarantined");
+    assert_eq!(row.1, "valid");
 
     // Failed feed dispatch returns false, queues for retry, and succeeds when recovered on drain().
-    let retry_product = json!({
-        "kind": "product-definition",
-        "data": {
-            "schema_version": 1,
-            "network_id": "dlabsos-production-v1",
-            "product_id": "dlabsos-feed-retry",
-            "display_name": "Feed Retry App",
-            "description": "Retried via drain",
-            "available_kinds": ["lifetime"],
-            "allowed_terms_days": [30],
-            "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
-            "terms_version": "v1",
-            "terms_hash": "112233",
-            "status": "active",
-            "catalog_version": 1,
-            "published_at": 1002,
-            "publisher_cert_id": "feed-publisher-cert-id",
-            "signature": "sig-feed-retry"
-        }
-    });
+    let retry_product = signed_product_envelope("dlabsos-feed-retry", SELLER_CERT_ID, SELLER_SEED);
     let retry_frame = json!({
         "type": "feed",
         "app": "dmarket-catalog",
@@ -564,198 +940,614 @@ async fn test_catalog_inbound_verification_and_feed_forwarding() {
         .await
         .unwrap();
     inbound.drain().await;
-    let retried: (String,) = sqlx::query_as("SELECT product_id FROM dmarket_catalog_products WHERE product_id = 'dlabsos-feed-retry'")
-        .fetch_one(&f.dmarket_pool)
-        .await
-        .expect("retry feed product must land after drain");
+    let retried: (String, String) =
+        sqlx::query_as("SELECT product_id, verify_status FROM dmarket_catalog_products WHERE product_id = 'dlabsos-feed-retry'")
+            .fetch_one(&f.dmarket_pool)
+            .await
+            .expect("retry feed product must land after drain");
     assert_eq!(retried.0, "dlabsos-feed-retry");
+    assert_eq!(retried.1, "valid");
 
     // Live P2pInbound::run receives live feed_append broadcasts on subscribe_events().
     let inbound_task = tokio::spawn(inbound.run());
-    let live_product = json!({
-        "kind": "product-definition",
-        "data": {
-            "schema_version": 1,
-            "network_id": "dlabsos-production-v1",
-            "product_id": "dlabsos-feed-live",
-            "display_name": "Feed Live App",
-            "description": "Arrived via live stream",
-            "available_kinds": ["lifetime"],
-            "allowed_terms_days": [30],
-            "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
-            "terms_version": "v1",
-            "terms_hash": "ddeeff",
-            "status": "active",
-            "catalog_version": 1,
-            "published_at": 1001,
-            "publisher_cert_id": "feed-publisher-cert-id",
-            "signature": "sig-feed-2"
-        }
-    });
+    let live_product = signed_product_envelope("dlabsos-feed-live", SELLER_CERT_ID, SELLER_SEED);
     node.feed_append("dmarket-catalog", &feed_id, live_product.to_string().as_bytes(), &[])
         .await
         .expect("append live product to feed");
 
     let mut delivered = false;
     for _ in 0..40 {
-        let found: Option<(String,)> = sqlx::query_as(
-            "SELECT product_id FROM dmarket_catalog_products WHERE product_id = 'dlabsos-feed-live'",
+        let found: Option<(String, String)> = sqlx::query_as(
+            "SELECT product_id, verify_status FROM dmarket_catalog_products WHERE product_id = 'dlabsos-feed-live'",
         )
         .fetch_optional(&f.dmarket_pool)
         .await
         .unwrap();
-        if found.is_some() {
+        if found.as_ref().is_some_and(|(_, st)| st == "valid") {
             delivered = true;
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
     }
     inbound_task.abort();
-    assert!(delivered, "live P2pInbound loop must forward live feed frames to DMarket");
+    assert!(delivered, "live P2pInbound loop must forward verified live feed frames to DMarket");
+}
+
+#[tokio::test]
+async fn test_mailbox_listener_ignores_other_types_and_apps_and_dedupes_requests() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("plugin:foo").await;
+    let offer_hash = f.ingest_valid_offer("offer-mb-1", "plugin:foo").await;
+
+    // 1. Feed frame sent for mailbox app -> ignored by mailbox dispatch (0 owners)
+    let count_feed = f
+        .manager
+        .dispatch_p2p_frame(&json!({ "type": "feed", "app": "dmarket-order" }))
+        .await
+        .unwrap();
+    assert_eq!(count_feed, 0);
+
+    // 2. Mailbox frame for unrelated app -> 0 owners
+    let count_other = f
+        .manager
+        .dispatch_p2p_frame(&json!({
+            "type": "mailbox",
+            "app": "unrelated-app",
+            "msg_type": "order-request",
+            "id": "other-1",
+            "payload": "{}"
+        }))
+        .await
+        .unwrap();
+    assert_eq!(count_other, 0);
+
+    // 3. Unknown msg_type and corrupt JSON -> handled without error (mailbox acks instead of looping) and creates 0 rows
+    assert_eq!(
+        f.manager
+            .dispatch_p2p_frame(&json!({
+                "type": "mailbox",
+                "app": "dmarket-order",
+                "msg_type": "unknown-msg-type",
+                "id": "mb-unk",
+                "payload": json!({ "order_id": "ord-ignored" }).to_string()
+            }))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        f.manager
+            .dispatch_p2p_frame(&json!({
+                "type": "mailbox",
+                "app": "dmarket-order",
+                "msg_type": "order-request",
+                "id": "mb-bad-json",
+                "payload": "not valid json {{{"
+            }))
+            .await
+            .unwrap(),
+        1
+    );
+    let count_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dmarket_orders")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(count_before, 0);
+
+    // 4. Duplicate order-request frames create only 1 seller row with derived seller_cert_id
+    let req_payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "order_id": "ord-seller-dedupe",
+        "offer_hash": offer_hash,
+        "seller_endpoint_id": f.seller_endpoint_id,
+        "seller_cert_id": "attacker-spoofed-cert",
+        "buyer_pubkey": "11".repeat(32),
+        "requested_product_id": "plugin:foo",
+        "requested_kind": "lifetime",
+        "requested_term_days": null,
+        "terms_hash": "bb".repeat(32),
+        "buyer_reply_address": {
+            "endpoint_id": "buyer-endpoint",
+            "encryption_pubkey": "cc".repeat(32),
+            "valid_until": 5000
+        },
+        "buyer_note": null,
+        "created_at": 1000,
+        "nonce": "nonce-1",
+        "signature": "deadbeef"
+    });
+    let frame = json!({
+        "type": "mailbox",
+        "app": "dmarket-order",
+        "msg_type": "order-request",
+        "id": "ord-seller-dedupe:req",
+        "payload": req_payload.to_string(),
+    });
+    assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+    assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+
+    let seller_rows: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT status, seller_cert_id FROM dmarket_orders WHERE order_id = 'ord-seller-dedupe' AND role = 'seller'")
+            .fetch_all(&f.dmarket_pool)
+            .await
+            .unwrap();
+    assert_eq!(seller_rows.len(), 1);
+    assert_eq!(seller_rows[0].0, "submitted");
+    assert_eq!(seller_rows[0].1.as_deref(), Some(SELLER_CERT_ID));
 }
 
 #[tokio::test]
 async fn test_licenses_and_packages_routes() {
     let f = setup_dmarket_fixture(true).await;
 
-    // 1. Initial licenses overview from host licensing
-    let req = Request::builder()
-        .uri("/api/plugins/dmarket/licenses")
-        .method("GET")
-        .body(Body::empty())
+    // 1. Initial licenses overview before any governance/license ingest: stale=true, gate_readiness armed=false, recovery surface not blocked
+    let resp = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/licenses").body(Body::empty()).unwrap())
+        .await
         .unwrap();
-    let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::OK {
-        eprintln!("UNVERIFIED INBOUND FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
-    }
-    assert_eq!(status, StatusCode::OK);
-    let val: Value = serde_json::from_slice(&body).unwrap();
-    assert!(val.get("licenses").is_some());
+    assert_eq!(resp.status(), StatusCode::OK);
+    let init_lic: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(init_lic["freshness"]["stale"], true);
+    assert_eq!(init_lic["gate_readiness"]["armed"], false);
+    assert!(init_lic["gate_readiness"]["would_block"].get("plugins").is_some());
+    assert!(init_lic["gate_readiness"]["would_block"].get("widgets").is_some());
+    assert!(
+        !init_lic["gate_readiness"]["would_block"]["slugs"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("dmarket")),
+        "dmarket recovery surface must not block itself"
+    );
 
-    // 2. Initial packages empty
-    let req = Request::builder()
-        .uri("/api/plugins/dmarket/packages")
-        .method("GET")
-        .body(Body::empty())
-        .unwrap();
-    let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::OK {
-        eprintln!("UNVERIFIED INBOUND FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
-    }
-    assert_eq!(status, StatusCode::OK);
-    let val: Value = serde_json::from_slice(&body).unwrap();
-    assert!(val["packages"].as_array().unwrap().is_empty());
+    f.seed_root_and_certs().await;
 
-    // 3. Insert release into dmarket DB
-    sqlx::query(
-        "INSERT INTO dmarket_package_releases (
-            content_hash, schema_version, network_id, release_id, product_id, version,
-            artifact_hash, artifact_size, artifact_format, platform, min_kernel, max_kernel,
-            manifest_hash, source_protection, release_signer_cert_id, issued_at, signature,
-            verify_status, missing_refs, created_at, updated_at
-        ) VALUES (
-            'hash-rel-1', 1, 'dlabsos-production-v1', 'rel-1', 'dlabsos-core', '1.0.0',
-            'art-hash-1', 1024, 'dlabsos-package-v2', 'any', '1.0.0', NULL,
-            'man-hash-1', 'open', 'signer-cert-1', 1000, 'sig-rel-1',
-            'valid', NULL, '2026-01-01', '2026-01-01'
-        )",
+    // 2. Import real signed LicenseBundles (active core, active then revoked core, active plugin:verified-app) via dmarket-license mailbox
+    let p_core_active = LicensePayload {
+        network_id: NETWORK_ID.into(),
+        payload_type: "issue".into(),
+        commitment_salt: "aa".repeat(32),
+        license_id: "lic-core-active".into(),
+        product_id: "dlabsos-core".into(),
+        kind: "lifetime".into(),
+        node_pubkey: Some("nodeA".into()),
+        issued_at: 2000,
+        effective_expiry: None,
+        terms_hash: "cc".repeat(32),
+        replaces_commitment: None,
+        order_ref_hash: None,
+        reason_code: None,
+        schema_version: SCHEMA_VERSION,
+    };
+    let e_core_active = build_issuer_event(1, None, "issue", 1, &p_core_active, None);
+
+    let p_rev_issue = LicensePayload {
+        network_id: NETWORK_ID.into(),
+        payload_type: "issue".into(),
+        commitment_salt: "bb".repeat(32),
+        license_id: "lic-core-revoked".into(),
+        product_id: "dlabsos-core".into(),
+        kind: "lifetime".into(),
+        node_pubkey: Some("nodeB".into()),
+        issued_at: 2001,
+        effective_expiry: None,
+        terms_hash: "cc".repeat(32),
+        replaces_commitment: None,
+        order_ref_hash: None,
+        reason_code: None,
+        schema_version: SCHEMA_VERSION,
+    };
+    let e_rev_issue = build_issuer_event(2, Some(e_core_active.event_hash().unwrap()), "issue", 2, &p_rev_issue, None);
+    let c_rev_issue = p_rev_issue.commitment().unwrap();
+
+    let p_rev_revoke = LicensePayload {
+        network_id: NETWORK_ID.into(),
+        payload_type: "revoke".into(),
+        commitment_salt: "bc".repeat(32),
+        license_id: "lic-core-revoked".into(),
+        product_id: "dlabsos-core".into(),
+        kind: "lifetime".into(),
+        node_pubkey: Some("nodeB".into()),
+        issued_at: 2002,
+        effective_expiry: None,
+        terms_hash: "cc".repeat(32),
+        replaces_commitment: Some(c_rev_issue.clone()),
+        order_ref_hash: None,
+        reason_code: Some("refunded".into()),
+        schema_version: SCHEMA_VERSION,
+    };
+    let e_rev_revoke = build_issuer_event(
+        3,
+        Some(e_rev_issue.event_hash().unwrap()),
+        "revoke",
+        2,
+        &p_rev_revoke,
+        Some(c_rev_issue),
+    );
+
+    let p_plugin = LicensePayload {
+        network_id: NETWORK_ID.into(),
+        payload_type: "issue".into(),
+        commitment_salt: "dd".repeat(32),
+        license_id: "lic-plugin-1".into(),
+        product_id: "plugin:verified-app".into(),
+        kind: "lifetime".into(),
+        node_pubkey: Some("nodeA".into()),
+        issued_at: 2003,
+        effective_expiry: None,
+        terms_hash: "cc".repeat(32),
+        replaces_commitment: None,
+        order_ref_hash: None,
+        reason_code: None,
+        schema_version: SCHEMA_VERSION,
+    };
+    let e_plugin = build_issuer_event(4, Some(e_rev_revoke.event_hash().unwrap()), "issue", 3, &p_plugin, None);
+
+    let deliver_bundle = |id: &str, bundle: LicenseBundle| {
+        let frame = json!({
+            "type": "mailbox",
+            "app": "dmarket-license",
+            "msg_type": "license-bundle",
+            "id": id,
+            "payload": serde_json::to_string(&bundle).unwrap(),
+        });
+        let manager = f.manager.clone();
+        async move {
+            assert_eq!(manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+        }
+    };
+    deliver_bundle(
+        "bnd-1",
+        LicenseBundle {
+            event: e_core_active.clone(),
+            payload: p_core_active,
+            issuer_cert_chain: vec![],
+            authorization_objects: vec![],
+            relevant_governance_events: vec![],
+            prior_events: vec![],
+        },
     )
-    .execute(&f.dmarket_pool)
-    .await
-    .unwrap();
+    .await;
+    deliver_bundle(
+        "bnd-2",
+        LicenseBundle {
+            event: e_rev_issue.clone(),
+            payload: p_rev_issue,
+            issuer_cert_chain: vec![],
+            authorization_objects: vec![],
+            relevant_governance_events: vec![],
+            prior_events: vec![],
+        },
+    )
+    .await;
+    deliver_bundle(
+        "bnd-3",
+        LicenseBundle {
+            event: e_rev_revoke.clone(),
+            payload: p_rev_revoke,
+            issuer_cert_chain: vec![],
+            authorization_objects: vec![],
+            relevant_governance_events: vec![],
+            prior_events: vec![],
+        },
+    )
+    .await;
+    deliver_bundle(
+        "bnd-4",
+        LicenseBundle {
+            event: e_plugin,
+            payload: p_plugin,
+            issuer_cert_chain: vec![],
+            authorization_objects: vec![],
+            relevant_governance_events: vec![],
+            prior_events: vec![],
+        },
+    )
+    .await;
 
-    // 4. Show package release
-    let req = Request::builder()
-        .uri("/api/plugins/dmarket/packages/rel-1")
-        .method("GET")
-        .body(Body::empty())
+    // 3. License Center keeps both active and revoked entries with reason_code, plus freshness + gate_readiness
+    let resp = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/licenses").body(Body::empty()).unwrap())
+        .await
         .unwrap();
-    let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::OK {
-        eprintln!("UNVERIFIED INBOUND FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
-    }
-    assert_eq!(status, StatusCode::OK);
-    let val: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(val["release"]["release_id"], "rel-1");
-    assert_eq!(val["release"]["version"], "1.0.0");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let lic_body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let licenses = lic_body["licenses"].as_array().unwrap();
+    assert_eq!(licenses.len(), 3);
+    let revoked_entry = licenses
+        .iter()
+        .find(|l| l["license_id"] == "lic-core-revoked")
+        .expect("revoked license stays visible in License Center");
+    assert_eq!(revoked_entry["state"], "revoked");
+    assert_eq!(revoked_entry["reason_code"], "refunded");
+    assert_eq!(lic_body["freshness"]["stale"], false);
 
-    // 5. Rebuild packages cache
-    let req = Request::builder()
-        .uri("/api/plugins/dmarket/packages/rebuild")
-        .method("GET")
-        .body(Body::empty())
-        .unwrap();
-    let resp = f.app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    if status != StatusCode::OK {
-        eprintln!("UNVERIFIED INBOUND FAILED: status={}, body={}", status, String::from_utf8_lossy(&body));
+    // 4. Unknown release routes return 404 (not 500)
+    for (method, path) in [
+        ("GET", "/api/plugins/dmarket/packages/tak-ada"),
+        ("POST", "/api/plugins/dmarket/packages/tak-ada/fetch"),
+        ("POST", "/api/plugins/dmarket/packages/tak-ada/install"),
+    ] {
+        let resp = f
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .method(method)
+                    .header("host", "localhost")
+                    .header("sec-fetch-site", "same-origin")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "{method} {path} should 404");
     }
-    assert_eq!(status, StatusCode::OK);
-    let val: Value = serde_json::from_slice(&body).unwrap();
+
+    // 5. Publish verified signed product + signed package release (verified-app) & withdrawn release through /inbound
+    f.ingest_valid_product("plugin:verified-app").await;
+    f.ingest_valid_product("plugin:withdrawn-app").await;
+
+    let (verified_zip, verified_hash, verified_manifest_hash) =
+        build_package_zip("verified-app", "Verified App", Some("plugin:verified-app"));
+    let (status, val) = f
+        .post_inbound(signed_release_envelope(
+            "rel-verified",
+            "plugin:verified-app",
+            "1.0.0",
+            &verified_hash,
+            verified_zip.len(),
+            &verified_manifest_hash,
+            1000,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "verified release ingest failed: {val}");
+    assert_eq!(val["outcome"], "valid");
+
+    let (withdrawn_zip, withdrawn_hash, withdrawn_manifest_hash) =
+        build_package_zip("withdrawn-app", "Withdrawn App", Some("plugin:withdrawn-app"));
+    let (status, val) = f
+        .post_inbound(signed_release_envelope(
+            "rel-withdrawn",
+            "plugin:withdrawn-app",
+            "0.9.0",
+            &withdrawn_hash,
+            withdrawn_zip.len(),
+            &withdrawn_manifest_hash,
+            900,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "withdrawn release ingest failed: {val}");
+    assert_eq!(val["outcome"], "valid");
+
+    let (status, val) = f
+        .post_inbound(signed_withdrawal_envelope("wd-1", "rel-withdrawn", "security", 1100))
+        .await;
+    assert_eq!(status, StatusCode::OK, "withdrawal ingest failed: {val}");
+    assert_eq!(val["outcome"], "valid");
+
+    // 6. Packages list starts from active entitlements and reports byte_ready=false before bytes arrive
+    let resp = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/packages").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let pkgs_body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let pkgs = pkgs_body["packages"].as_array().unwrap();
+    let app_pkg = pkgs
+        .iter()
+        .find(|p| p["product_id"] == "plugin:verified-app")
+        .expect("active licensed plugin listed");
+    assert_eq!(app_pkg["byte_ready"], false);
+    assert_eq!(app_pkg["release"]["release_id"], "rel-verified");
+
+    // 7. Install with missing bytes -> 409
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dmarket/packages/rel-verified/install")
+                .method("POST")
+                .header("host", "localhost")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let body_err: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body_err["key"], "dmarket::errors.bytes_missing");
+
+    // 8. Place both verified and withdrawn bytes in P2P incoming store
+    let incoming_dir = f._temp.path().join("p2p/incoming");
+    std::fs::create_dir_all(&incoming_dir).unwrap();
+    std::fs::write(incoming_dir.join(&withdrawn_hash), &withdrawn_zip).unwrap();
+    std::fs::write(incoming_dir.join(&verified_hash), &verified_zip).unwrap();
+
+    // Withdrawn release is rejected 422 even with valid bytes present
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dmarket/packages/rel-withdrawn/install")
+                .method("POST")
+                .header("host", "localhost")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body_wd: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body_wd["key"], "dmarket::errors.release_withdrawn");
+
+    // 9. Verified package show + install succeeds cleanly
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dmarket/packages/rel-verified")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let show_val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(show_val["verified"], true);
+    assert_eq!(show_val["installable"], true);
+
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dmarket/packages/rel-verified/install")
+                .method("POST")
+                .header("host", "localhost")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let installed: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(installed["ok"], true);
+    assert_eq!(installed["type"], "plugin");
+    assert_eq!(installed["slug"], "verified-app");
+
+    // 10. Rebuild packages cache endpoint
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dmarket/packages/rebuild")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(val["state"], "idle");
 }
 
 #[tokio::test]
 async fn test_blob_pin_sync_preserves_dmarket_artifacts_and_refuses_prune_on_source_error() {
     let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("dlabsos-core").await;
+    let offer_hash = f.ingest_valid_offer("offer-pin-1", "dlabsos-core").await;
+
     let p2p = f.p2p_node.as_ref().unwrap();
     let incoming_dir = f._temp.path().join("p2p/incoming");
     std::fs::create_dir_all(&incoming_dir).unwrap();
 
-    let rel_hash = "11".repeat(32);
-    let withdrawn_hash = "22".repeat(32);
+    let (valid_zip, rel_hash, rel_manifest_hash) = build_package_zip("pin-valid", "Pin Valid", Some("dlabsos-core"));
+    let (wd_zip, withdrawn_hash, wd_manifest_hash) = build_package_zip("pin-wd", "Pin Withdrawn", Some("dlabsos-core"));
     let proof_hash = "33".repeat(32);
     let orphan_hash = "44".repeat(32);
 
+    std::fs::write(incoming_dir.join(&rel_hash), &valid_zip).unwrap();
+    std::fs::write(incoming_dir.join(&withdrawn_hash), &wd_zip).unwrap();
+    std::fs::write(incoming_dir.join(&proof_hash), b"proof-blob").unwrap();
+    std::fs::write(incoming_dir.join(&orphan_hash), b"orphan-blob").unwrap();
     for hash in [&rel_hash, &withdrawn_hash, &proof_hash, &orphan_hash] {
-        std::fs::write(incoming_dir.join(hash), b"blob-bytes").unwrap();
         assert!(p2p.blob_pin(hash, true).unwrap());
     }
 
-    // Valid release, withdrawn release, and an order carrying a payment-proof blob id.
-    sqlx::query(
-        "INSERT INTO dmarket_package_releases (
-            content_hash, schema_version, network_id, release_id, product_id, version,
-            artifact_hash, artifact_size, artifact_format, platform, min_kernel, max_kernel,
-            manifest_hash, source_protection, release_signer_cert_id, issued_at, signature,
-            verify_status, missing_refs, created_at, updated_at
-        ) VALUES
-        ('ch-rel-valid', 1, 'dlabsos-production-v1', 'rel-valid', 'dlabsos-core', '1.0.0', ?, 10, 'dlabsos-package-v2', 'any', '1.0.0', NULL, 'mh-1', 'none', 'cert-1', 1000, 'sig-1', 'valid', NULL, '2026-01-01', '2026-01-01'),
-        ('ch-rel-withdrawn', 1, 'dlabsos-production-v1', 'rel-withdrawn', 'dlabsos-core', '0.9.0', ?, 10, 'dlabsos-package-v2', 'any', '1.0.0', NULL, 'mh-2', 'none', 'cert-1', 900, 'sig-2', 'valid', NULL, '2026-01-01', '2026-01-01')",
-    )
-    .bind(&rel_hash)
-    .bind(&withdrawn_hash)
-    .execute(&f.dmarket_pool)
-    .await
-    .unwrap();
+    // Signed active release + withdrawn release ingested via /inbound
+    let (status, _) = f
+        .post_inbound(signed_release_envelope(
+            "rel-valid",
+            "dlabsos-core",
+            "1.0.0",
+            &rel_hash,
+            valid_zip.len(),
+            &rel_manifest_hash,
+            1000,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
-    sqlx::query(
-        "INSERT INTO dmarket_package_withdrawals (
-            content_hash, schema_version, network_id, withdrawal_id, release_id,
-            reason_code, issued_at, release_signer_cert_id, signature, verify_status,
-            missing_refs, created_at, updated_at
-        ) VALUES ('ch-wd-1', 1, 'dlabsos-production-v1', 'wd-1', 'rel-withdrawn', 'recalled', 1100, 'cert-1', 'sig-wd', 'valid', NULL, '2026-01-01', '2026-01-01')",
-    )
-    .execute(&f.dmarket_pool)
-    .await
-    .unwrap();
+    let (status, _) = f
+        .post_inbound(signed_release_envelope(
+            "rel-withdrawn",
+            "dlabsos-core",
+            "0.9.0",
+            &withdrawn_hash,
+            wd_zip.len(),
+            &wd_manifest_hash,
+            900,
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
-    sqlx::query(
-        "INSERT INTO dmarket_orders (
-            order_id, role, vertical, status, request_json, payment_reported_json, created_at, updated_at
-        ) VALUES ('ord-proof-1', 'buyer', 'license', 'payment_reported', '{}', ?, '2026-01-01', '2026-01-01')",
-    )
-    .bind(json!({ "proof_blob_id": proof_hash }).to_string())
-    .execute(&f.dmarket_pool)
-    .await
-    .unwrap();
+    let (status, _) = f
+        .post_inbound(signed_withdrawal_envelope("wd-pin-1", "rel-withdrawn", "recalled", 1100))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Order with payment-proof blob created through real order + order-accepted + report-payment flow
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dmarket/orders")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "offer_id": "offer-pin-1", "passphrase": BUYER_PASSPHRASE }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let ord_val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let order_id = ord_val["order_id"].as_str().unwrap().to_string();
+
+    let acc_frame = signed_order_accepted_frame(&order_id, &offer_hash, &f.seller_endpoint_id);
+    assert_eq!(f.manager.dispatch_p2p_frame(&acc_frame).await.unwrap(), 1);
+
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/plugins/dmarket/orders/{order_id}/report-payment"))
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "transfer_reference": "TRF-PIN-1",
+                        "amount_claimed": 15_000_000,
+                        "proof_blob_id": proof_hash,
+                        "passphrase": BUYER_PASSPHRASE
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
 
     // Register DMarket manifest on disk as declared pinned-blobs provider.
     let dmarket_dir = f._temp.path().join("plugins/DMarket");
