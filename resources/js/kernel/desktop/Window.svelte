@@ -2,7 +2,7 @@
     import { mount as mountComponent, unmount as unmountComponent, onMount, onDestroy } from 'svelte';
     import { activeSpaceId, closeWindow, focusWindow, moveWindow, openWindow, resizeWindowFromEdge, saveWindowLayout, setGestureActive, setInspectorChrome, toggleFullscreen, toggleMinimize, toggleZoom, windows } from './windowStore.js';
     import { loadPlugin } from './pluginLoader.js';
-    import { findWindowSurface, loadWidget } from './widgetLoader.js';
+    import { findWindowSurface, loadWidget, reloadWidgets, widgetsReady } from './widgetLoader.js';
     import { buildCtx } from '../sdk/buildCtx.js';
     import { pluginRegistry } from './pluginRegistry.js';
     import { license } from '../license/client.js';
@@ -137,7 +137,14 @@
                 return;
             }
             // 1) Widget package window surface
-            const winSurface = findWindowSurface(win.pluginSlug);
+            await widgetsReady();
+            if (dibatalkan()) return;
+            let winSurface = findWindowSurface(win.pluginSlug);
+            if (!winSurface) {
+                await reloadWidgets();
+                if (dibatalkan()) return;
+                winSurface = findWindowSurface(win.pluginSlug);
+            }
             if (winSurface) {
                 const gateDecision = await gateOrNull(winSurface.license);
                 if (dibatalkan()) return;

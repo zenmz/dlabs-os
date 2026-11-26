@@ -3,7 +3,7 @@
     // Only `overlay` surfaces get resize handles; `.grid-slot` stretches to the reserved colSpan/rowSpan so render size matches the size used for collision detection (findFreeSlot).
     import { onDestroy, onMount, mount as mountComponent, unmount as unmountComponent } from 'svelte';
     import GripVertical from '@lucide/svelte/icons/grip-vertical';
-    import { listWidgetSurfaces, loadWidget } from './widgetLoader.js';
+    import { loadWidget, widgetSurfaces } from './widgetLoader.js';
     import { buildCtx } from '../sdk/buildCtx.js';
     import { locale, ensureCatalog, t, tSync } from '@dlabsos/i18n';
     import { get } from 'svelte/store';
@@ -25,11 +25,11 @@
         findFreeSlot,
     } from './widgetLayoutStore.js';
 
-    const surfaces = listWidgetSurfaces();
     const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
-    const railSurfaces = surfaces.filter((s) => s.kind === 'rail').sort(byOrder);
-    const overlaySurfaces = surfaces.filter((s) => s.kind === 'overlay').sort(byOrder);
-    const gridSurfaces = [...railSurfaces, ...overlaySurfaces];
+    $: surfaces = $widgetSurfaces;
+    $: railSurfaces = surfaces.filter((s) => s.kind === 'rail').sort(byOrder);
+    $: overlaySurfaces = surfaces.filter((s) => s.kind === 'overlay').sort(byOrder);
+    $: gridSurfaces = [...railSurfaces, ...overlaySurfaces];
 
     const keyOf = (s) => `${s.slug}:${s.id}`;
 
@@ -37,12 +37,16 @@
 
     // Core-gated surfaces are hidden instead of gated one by one (a desktop full of warning boards is hostile while recovering a license); Window.svelte still gates because the user opens it.
     let coreBlocked = new Set();
-    onMount(async () => {
-        coreBlocked = await surfacesBlockedByCoreGate(
-            gridSurfaces.map((s) => s.slug),
+    let gateSeq = 0;
+    async function refreshCoreBlocked(targetSurfaces) {
+        const seq = ++gateSeq;
+        const blocked = await surfacesBlockedByCoreGate(
+            targetSurfaces.map((s) => s.slug),
             async () => (await license.require(CORE_PRODUCT_ID)).allowed,
         );
-    });
+        if (seq === gateSeq) coreBlocked = blocked;
+    }
+    $: refreshCoreBlocked(gridSurfaces);
 
     let gridEl;
 

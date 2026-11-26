@@ -1,6 +1,8 @@
 // Widget package registry, parallel to pluginLoader.js but for persistent desktop surfaces.
-// manifest.json is globbed eagerly (kernel lays out rail/overlay without running bundles); main.js lazily.
+// Seeded from build-time manifests so first paint works offline, then synchronized with `GET /api/widgets` for runtime-installed widgets.
+import { writable } from 'svelte/store';
 import { registerCatalogLoader, tSync } from '../lib/i18n/index.js';
+import { loadPrebuiltBundle, registerPrebuiltCatalogLoaders } from './prebuiltLoader.js';
 
 const manifestModules = import.meta.glob('../../../../widgets/*/manifest.json', { eager: true });
 const bundleModules = import.meta.glob('../../../../widgets/*/frontend/main.js');
@@ -14,6 +16,9 @@ function folderFromPath(path) {
 
 const bundleBySlug = new Map();
 const manifestBySlug = new Map();
+const buildManifests = [];
+let loadPromise = null;
+let loaded = false;
 
 for (const [path, mod] of Object.entries(manifestModules)) {
     const manifest = mod?.default ?? mod;
@@ -23,6 +28,7 @@ for (const [path, mod] of Object.entries(manifestModules)) {
 
     if (slug) {
         manifestBySlug.set(slug, manifest);
+        buildManifests.push({ slug, manifest });
     }
 
     if (slug && importer) {
@@ -38,18 +44,91 @@ for (const [path, mod] of Object.entries(manifestModules)) {
     }
 
     if (manifest.frontend?.dist || manifest.bundle_url) {
-        const declared = Array.isArray(manifest.i18n?.available);
-        const available = declared ? manifest.i18n.available : ['en'];
-        for (const code of available) {
-            registerCatalogLoader(slug, code, () =>
-                fetch(`/api/widgets/${slug}/frontend/lang/${code}.json`).then((r) => {
-                    if (r.status === 404 && !declared) return {};
-                    if (!r.ok) throw new Error(`Catalog ${code} not found for ${slug}`);
-                    return r.json();
-                })
-            );
-        }
+        registerPrebuiltCatalogLoaders('widgets', slug, manifest);
     }
+}
+
+function surfacesFromManifest(manifest, fallbackSlug) {
+    const slug = manifest?.slug ?? fallbackSlug;
+    if (!slug || !Array.isArray(manifest?.surfaces)) {
+        return [];
+    }
+    return manifest.surfaces.map((surface) => ({
+        ...surface,
+        slug,
+        widgetName: manifest.name ?? slug,
+        // Manifest-level apiBase is copied to each surface; the kernel uses it to build ctx.
+        apiBase: manifest.apiBase ?? null,
+        // Optional { product_id, required, trial:{days} } used by kernel gating; null when the widget has no manifest.license.
+        license: manifest.license ?? null,
+        sdk: manifest.sdk ?? null,
+        permissions: manifest.permissions ?? [],
+    }));
+}
+
+function buildAllSurfaces() {
+    const surfaces = [];
+    for (const [slug, manifest] of manifestBySlug.entries()) {
+        surfaces.push(...surfacesFromManifest(manifest, slug));
+    }
+    return surfaces;
+}
+
+/** Reactive list of all widget surfaces (seeded from build-time manifests, updated on `loadWidgets()` / `reloadWidgets()`). */
+export const widgetSurfaces = writable(buildAllSurfaces());
+
+/**
+ * Registers or updates a widget manifest returned by `GET /api/widgets`.
+ */
+export function registerPrebuiltWidget(manifest) {
+    const slug = manifest?.slug;
+    if (!slug) return;
+    manifestBySlug.set(slug, manifest);
+    if (manifest.frontend?.dist || manifest.bundle_url) {
+        registerPrebuiltCatalogLoaders('widgets', slug, manifest);
+    }
+}
+
+/**
+ * Fetch and apply live installed widget manifests from `/api/widgets`.
+ * Leaves build-time manifests intact if the fetch fails (e.g. offline test environments).
+ */
+export function loadWidgets() {
+    if (loadPromise) return loadPromise;
+    loadPromise = fetch('/api/widgets')
+        .then((r) => {
+            if (!r.ok) throw new Error(`/api/widgets ${r.status}`);
+            return r.json();
+        })
+        .then((data) => {
+            const list = Array.isArray(data) ? data : [];
+            manifestBySlug.clear();
+            for (const m of list) {
+                registerPrebuiltWidget(m);
+            }
+            loaded = true;
+            const next = buildAllSurfaces();
+            widgetSurfaces.set(next);
+            return list;
+        })
+        .catch((e) => {
+            console.warn('[widgetLoader] failed to load widget manifest list', e);
+            loadPromise = null;
+            return buildManifests.map((entry) => entry.manifest);
+        });
+    return loadPromise;
+}
+
+export function reloadWidgets() {
+    loadPromise = null;
+    loaded = false;
+    return loadWidgets();
+}
+
+export async function widgetsReady() {
+    if (loaded) return true;
+    await loadWidgets();
+    return loaded;
 }
 
 /**
@@ -58,32 +137,7 @@ for (const [path, mod] of Object.entries(manifestModules)) {
  * @returns {Array<object>}
  */
 export function listWidgetSurfaces() {
-    const surfaces = [];
-
-    for (const [path, mod] of Object.entries(manifestModules)) {
-        const manifest = mod?.default ?? mod;
-        const slug = manifest?.slug ?? folderFromPath(path);
-
-        if (!slug || !Array.isArray(manifest?.surfaces)) {
-            continue;
-        }
-
-        for (const surface of manifest.surfaces) {
-            surfaces.push({
-                ...surface,
-                slug,
-                widgetName: manifest.name ?? slug,
-                // Manifest-level apiBase is copied to each surface; the kernel uses it to build ctx.
-                apiBase: manifest.apiBase ?? null,
-                // Optional { product_id, required, trial:{days} } used by kernel gating; null when the widget has no manifest.license.
-                license: manifest.license ?? null,
-                sdk: manifest.sdk ?? null,
-                permissions: manifest.permissions ?? [],
-            });
-        }
-    }
-
-    return surfaces;
+    return buildAllSurfaces();
 }
 
 /**
@@ -100,23 +154,8 @@ export function findWindowSurface(key) {
  */
 export function loadWidget(slug) {
     const manifest = manifestBySlug.get(slug);
-
-    if (manifest?.frontend?.dist || manifest?.bundle_url) {
-        const rawDist = manifest.bundle_url ?? (manifest.frontend?.dist ? `/api/widgets/${slug}/frontend/${manifest.frontend.dist.replace(/^frontend\//, '')}` : null);
-        const rawCss = manifest.css_url ?? (manifest.frontend?.css ? `/api/widgets/${slug}/frontend/${manifest.frontend.css.replace(/^frontend\//, '')}` : null);
-
-        if (typeof document !== 'undefined' && rawCss && !document.querySelector(`link[data-widget-css="${slug}"]`)) {
-            const link = document.createElement('link');
-            link.rel = 'stylesheet';
-            link.href = rawCss;
-            link.setAttribute('data-widget-css', slug);
-            document.head.appendChild(link);
-        }
-
-        if (rawDist) {
-            return import(/* @vite-ignore */ rawDist);
-        }
-    }
+    const prebuilt = loadPrebuiltBundle('widgets', slug, manifest, 'data-widget-css');
+    if (prebuilt) return prebuilt;
 
     const importer = bundleBySlug.get(slug);
 

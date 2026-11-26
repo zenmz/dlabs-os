@@ -703,3 +703,67 @@ async fn test_packed_package_install_serves_prebuilt_frontend() {
     assert_eq!(bundle_res.status(), reqwest::StatusCode::OK);
     assert!(bundle_res.text().await.unwrap().contains("runtime-ok"));
 }
+
+#[tokio::test]
+async fn test_packed_widget_install_lists_and_serves_prebuilt_frontend() {
+    use dlabs_http::create_app;
+    use dlabs_http::router::AppState;
+    use dlabs_plugin_host::installer::PackageInstaller;
+    use tokio::net::TcpListener;
+
+    let temp = tempdir().unwrap();
+    let src = temp.path().join("src-widget");
+    std::fs::create_dir_all(src.join("frontend/dist")).unwrap();
+    std::fs::write(
+        src.join("manifest.json"),
+        serde_json::to_string_pretty(&json!({
+            "slug": "wprobe",
+            "name": "WProbe",
+            "version": "1.0.0",
+            "compat": { "min_kernel": "1.3.0" },
+            "surfaces": [{ "id": "wprobe-rail", "kind": "rail", "order": 99 }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::fs::write(src.join("frontend/main.js"), "export function mountSurface() {}").unwrap();
+    std::fs::write(
+        src.join("frontend/dist/main.js"),
+        "export function mountSurface(id, el) { el.textContent = 'widget-ok:' + id; }",
+    )
+    .unwrap();
+
+    let archive = PackageInstaller::pack(&src, &temp.path().join("out")).unwrap();
+
+    let ws = temp.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    let state = AppState::new().with_workspace_root(ws.clone());
+    let app = create_app(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let client = reqwest::Client::new();
+    let res = client
+        .post(format!("http://{addr}/api/packages/install"))
+        .header("origin", format!("http://{addr}"))
+        .json(&json!({ "path": archive, "consent": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), reqwest::StatusCode::OK);
+    let body: serde_json::Value = res.json().await.unwrap();
+    assert_eq!(body["type"], "widget");
+    assert!(ws.join("widgets/WProbe/manifest.json").is_file());
+
+    let list: serde_json::Value = client.get(format!("http://{addr}/api/widgets")).send().await.unwrap().json().await.unwrap();
+    let item = list.as_array().unwrap().iter().find(|w| w["slug"] == "wprobe").expect("installed widget listed");
+    let bundle_url = item["bundle_url"].as_str().expect("bundle_url populated for widget");
+    assert_eq!(bundle_url, "/api/widgets/wprobe/frontend/dist/main.js");
+
+    let bundle_res = client.get(format!("http://{addr}{bundle_url}")).send().await.unwrap();
+    assert_eq!(bundle_res.status(), reqwest::StatusCode::OK);
+    assert!(bundle_res.text().await.unwrap().contains("widget-ok:"));
+}

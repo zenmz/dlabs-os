@@ -1,6 +1,7 @@
 // Dock plugin package registry, parallel to widgetLoader.js.
 // The package path segment is the PascalCase folder name, not the slug, so the slug→bundle map is built from manifests (EAGER glob: small, and needed before any bundle is fetched). main.js stays LAZY.
 import { registerCatalogLoader, tSync } from '../lib/i18n/index.js';
+import { loadPrebuiltBundle, registerPrebuiltCatalogLoaders } from './prebuiltLoader.js';
 
 const manifestModules = import.meta.glob('../../../../plugins/*/manifest.json', { eager: true });
 const bundleModules = import.meta.glob('../../../../plugins/*/frontend/main.js');
@@ -35,21 +36,7 @@ for (const [path, mod] of Object.entries(manifestModules)) {
     }
 
     if (manifest.frontend?.dist || manifest.bundle_url) {
-        registerPrebuiltCatalogLoaders(slug, manifest);
-    }
-}
-
-function registerPrebuiltCatalogLoaders(slug, manifest) {
-    const declared = Array.isArray(manifest?.i18n?.available);
-    const available = declared ? manifest.i18n.available : ['en'];
-    for (const code of available) {
-        registerCatalogLoader(slug, code, () =>
-            fetch(`/api/plugins/${slug}/frontend/lang/${code}.json`).then((r) => {
-                if (r.status === 404 && !declared) return {};
-                if (!r.ok) throw new Error(`Catalog ${code} not found for ${slug}`);
-                return r.json();
-            })
-        );
+        registerPrebuiltCatalogLoaders('plugins', slug, manifest);
     }
 }
 
@@ -61,7 +48,7 @@ export function registerPrebuiltPlugin(manifest) {
     if (!slug) return;
     manifestBySlug.set(slug, manifest);
     if (manifest.frontend?.dist || manifest.bundle_url) {
-        registerPrebuiltCatalogLoaders(slug, manifest);
+        registerPrebuiltCatalogLoaders('plugins', slug, manifest);
     }
 }
 
@@ -79,23 +66,8 @@ export function pluginSlugs() {
 
 export function loadPlugin(slug) {
     const manifest = manifestBySlug.get(slug);
-
-    if (manifest?.frontend?.dist || manifest?.bundle_url) {
-        const rawDist = manifest.bundle_url ?? (manifest.frontend?.dist ? `/api/plugins/${slug}/frontend/${manifest.frontend.dist.replace(/^frontend\//, '')}` : null);
-        const rawCss = manifest.css_url ?? (manifest.frontend?.css ? `/api/plugins/${slug}/frontend/${manifest.frontend.css.replace(/^frontend\//, '')}` : null);
-
-        if (typeof document !== 'undefined' && rawCss && !document.querySelector(`link[data-plugin-css="${slug}"]`)) {
-            const link = document.createElement('link');
-            link.rel = 'stylesheet';
-            link.href = rawCss;
-            link.setAttribute('data-plugin-css', slug);
-            document.head.appendChild(link);
-        }
-
-        if (rawDist) {
-            return import(/* @vite-ignore */ rawDist);
-        }
-    }
+    const prebuilt = loadPrebuiltBundle('plugins', slug, manifest, 'data-plugin-css');
+    if (prebuilt) return prebuilt;
 
     const importer = bySlug.get(slug);
     if (!importer) {

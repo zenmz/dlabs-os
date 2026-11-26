@@ -214,8 +214,8 @@ Defects found while checking U0-U9. Fix each with a regression test.
 - **Done:** unified host permission parsing in `PackagePermissions::from_manifest_value` (reading `server.permissions` with fallback to object `permissions`, parsing every field including `p2p`, `packages`, `http.outbound`, `keyvault`, `manage_packages`, `realtime`, `events`, `licensing`, and failing closed on malformed manifests), shared by installer and runtime, with `PermissionDiff::diff` covering all host permission kinds (`installer_test`: 15 passed).
 
 ### U10.2 Runtime-installed widgets
-- **Status:** todo
-- **Do:** tracked in U1.7 (widget loader); listed here because installs succeed while the widget never renders.
+- **Status:** done
+- **Done:** fixed array-shaped `surfaces` detection on archive open/install (`crates/dlabs-plugin-host/src/installer.rs`), extracted shared `prebuiltLoader.js`, synchronized `widgetLoader.js` with `GET /api/widgets` via reactive `widgetSurfaces` store (`WidgetHost.svelte`, `Window.svelte`, `Desktop.svelte`, `intentStore.js`), and covered runtime widget install + serving in `packages_test::test_packed_widget_install_lists_and_serves_prebuilt_frontend`.
 
 ### U10.3 `key issue --force` destroys the existing key
 - **Status:** todo

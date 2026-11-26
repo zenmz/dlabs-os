@@ -5,6 +5,7 @@
     import { windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace, centerAllWindows } from './windowStore.js';
     import { dockHidden, dockOrder, loadDock, saveDockHidden, saveDockOrder, orderApps } from './dockStore.js';
     import { pluginRegistry } from './pluginRegistry.js';
+    import { loadWidgets, reloadWidgets } from './widgetLoader.js';
     import Window from './Window.svelte';
     import Background from './Background.svelte';
     import DockIcon from './DockIcon.svelte';
@@ -435,12 +436,12 @@
     async function maybeBoot() {
         if (booted || isLocked || !isOnboarded) return;
         booted = true;
-        const [manifests] = await Promise.all([pluginRegistry.load(), loadDock(), loadDesktopIcons()]);
+        const [manifests] = await Promise.all([pluginRegistry.load(), loadWidgets(), loadDock(), loadDesktopIcons()]);
         apps = manifests;
     }
 
     async function refreshPackages() {
-        const [manifests] = await Promise.all([pluginRegistry.reload(), loadDock()]);
+        const [manifests] = await Promise.all([pluginRegistry.reload(), reloadWidgets(), loadDock()]);
         apps = manifests;
     }
 

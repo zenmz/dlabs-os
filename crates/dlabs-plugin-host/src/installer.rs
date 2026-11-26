@@ -540,8 +540,7 @@ impl PackageArchive {
 
         let is_widget = manifest
             .get("surfaces")
-            .and_then(|s| s.get("widget"))
-            .is_some()
+            .is_some_and(|s| s.as_array().is_some_and(|arr| !arr.is_empty()) || s.get("widget").is_some())
             || manifest
                 .get("category")
                 .and_then(Value::as_str)
