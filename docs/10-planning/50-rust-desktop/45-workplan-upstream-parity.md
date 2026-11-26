@@ -106,13 +106,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 ## U4 - AiChat
 
 ### U4.1 Finish the slash-command skill scan
-- **Status:** todo
-- **Done:** parsing and project → user → plugin precedence.
-- **Remaining:**
-  - The manifest still grants read on the whole `home` scope (`widgets/AiChat/manifest.json`). The file permission model only supports whole scopes: add a narrower scope for `~/.claude` in the plugin host and use it.
-  - `installPath` is cut at the first `.claude/` substring (`routes.rs:111`), so a path outside home maps into `~/.claude/...`, and Windows `\` paths are skipped. Check the path is under home and normalise separators.
-  - "Project" skills are read from `<installed>/projects/.claude/skills`; upstream reads the app root.
-  - The precedence test copies the dedup loop (`aichat_parity_test.rs:110-145`); test `handle_commands` itself.
+- **Status:** done
+- **Done:** added narrower `"home.claude"` (`~/.claude`) and `"workspace.claude"` (`{workspace_root}/.claude`) scopes to `PluginHostServices` (`crates/dlabs-plugin-host/src/state.rs`, `crates/dlabs-http/src/plugin_runtime.rs`), replaced AiChat's broad `"home"` / `"projects"` file permissions in `widgets/AiChat/manifest.json` with `"workspace.claude"` + `"home.claude"`, added `plugin_skills_subpath` (`widgets/AiChat/src/routes.rs`) normalizing `\` separators and verifying `installPath` is under `kernel.home_dir/.claude`, rebuilt `widgets/AiChat/server/backend.wasm`, and replaced the copied dedup loop in `widgets/AiChat/Tests/aichat_parity_test.rs` with direct `handle_commands` tests alongside live WASM checks in `crates/dlabs-http/tests/aichat_widget_test.rs` and `dlabs-plugin-host`.
 
 ### U4.2 Fix `test_agent_confirmations`
 - **Status:** done

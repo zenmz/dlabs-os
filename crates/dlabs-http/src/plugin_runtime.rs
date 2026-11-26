@@ -69,6 +69,7 @@ pub async fn initialize_plugin_host(
     let roots = config.package_roots();
     let projects_dir = roots.installed.join("projects");
     tokio::fs::create_dir_all(&projects_dir).await?;
+    let home_dir = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
     let mut settings = settings;
     // host-owned and never persisted: guests reach kernel services under any profile
     settings.insert(
@@ -81,6 +82,9 @@ pub async fn initialize_plugin_host(
         })
         .to_string(),
     );
+    if let Some(ref home) = home_dir {
+        settings.insert("kernel.home_dir".to_string(), home.to_string_lossy().into_owned());
+    }
 
     let services = Arc::new(PluginHostServices {
         settings: Arc::new(RwLock::new(settings)),
@@ -88,7 +92,8 @@ pub async fn initialize_plugin_host(
         i18n: Arc::new(dlabs_i18n::I18n::default()),
         base_packages_dir: packages_dir,
         projects_dir: Some(projects_dir),
-        home_dir: std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from),
+        home_dir,
+        workspace_dir: Some(config.workspace_root.clone()),
         http_client: reqwest::Client::new(),
         event_bus,
         broadcaster,

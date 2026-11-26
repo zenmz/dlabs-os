@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use dlabs_plugin_host::permissions::{FileAccess, FileScopePermission, PackagePermissions};
+use dlabs_plugin_host::permissions::PackagePermissions;
 use dlabs_plugin_host::{CompileCache, HostEngine, PackageLimits, PluginHostManager};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -77,35 +77,35 @@ async fn setup_aichat_app_inner(
 
     let engine = Arc::new(HostEngine::new().expect("create host engine"));
     let cache = Arc::new(CompileCache::new(workspace_root.join("cache")));
+    let home_dir = workspace_root.join("home");
+    let projects_dir = workspace_root.join("projects");
+    std::fs::create_dir_all(&home_dir).expect("create home dir");
+    std::fs::create_dir_all(&projects_dir).expect("create projects dir");
     let services = dlabs_plugin_host::PluginHostServices {
         base_packages_dir: workspace_root.join("packages"),
+        home_dir: Some(home_dir.clone()),
+        projects_dir: Some(projects_dir),
+        workspace_dir: Some(workspace_root.clone()),
         ..Default::default()
     };
     let aichatd = fake_aichatd().await;
-    services.settings.write().await.insert("kernel.ports".to_string(), json!({"ai_chat": aichatd, "core": 5758}).to_string());
+    {
+        let mut settings = services.settings.write().await;
+        settings.insert("kernel.ports".to_string(), json!({"ai_chat": aichatd, "core": 5758}).to_string());
+        settings.insert("kernel.home_dir".to_string(), home_dir.to_string_lossy().into_owned());
+    }
     let manager = Arc::new(PluginHostManager::with_services(
         engine,
         cache,
         Arc::new(services),
     ));
 
-    // Define AiChat permissions
-    let mut perms = PackagePermissions {
-        db: true,
-        kv: true,
-        ..Default::default()
-    };
-    perms.settings.insert("*".to_string());
-    perms.http.insert("127.0.0.1".to_string());
-    perms.http.insert("localhost".to_string());
-    perms.files.push(FileScopePermission {
-        scope: "data".to_string(),
-        access: FileAccess::ReadWrite,
-    });
-    perms.files.push(FileScopePermission {
-        scope: "storage".to_string(),
-        access: FileAccess::ReadWrite,
-    });
+    // Parse permissions directly from widgets/AiChat/manifest.json (uses narrower workspace.claude / home.claude).
+    let manifest: Value = serde_json::from_str(include_str!("../../../widgets/AiChat/manifest.json")).unwrap();
+    let perms = PackagePermissions::from_manifest_value(&manifest).expect("parse AiChat manifest permissions");
+    assert!(perms.files.iter().all(|f| f.scope != "home"), "AiChat must not request whole home scope");
+    assert!(perms.files.iter().any(|f| f.scope == "home.claude"));
+    assert!(perms.files.iter().any(|f| f.scope == "workspace.claude"));
 
     // Load AiChat package component
     manager
@@ -244,19 +244,61 @@ async fn test_models_and_commands() {
     assert_eq!(get("/api/ai-chat/models?provider=nope").await["provider"], "claude");
     assert_eq!(get("/api/ai-chat/models?session=never-ran").await["provider"], "claude");
 
-    // 2. GET /api/ai-chat/commands
+    // 2. GET /api/ai-chat/commands reads Project skills from workspace_root/.claude/skills (not projects/),
+    // User skills from ~/.claude/skills, and plugin skills under ~/.claude only (normalizing Windows backslashes).
+    let (app_w, temp_w, _pool_w) = setup_aichat_app().await;
+    let ws_skill = temp_w.path().join(".claude/skills/deploy/SKILL.md");
+    std::fs::create_dir_all(ws_skill.parent().unwrap()).unwrap();
+    std::fs::write(&ws_skill, "---\nname: deploy\ndescription: App root skill\n---\n").unwrap();
+
+    let wrong_projects_skill = temp_w.path().join("projects/.claude/skills/should-ignore/SKILL.md");
+    std::fs::create_dir_all(wrong_projects_skill.parent().unwrap()).unwrap();
+    std::fs::write(&wrong_projects_skill, "---\nname: should-ignore\ndescription: Wrong projects dir\n---\n").unwrap();
+
+    let home_dir = temp_w.path().join("home");
+    let user_skill = home_dir.join(".claude/skills/personal/SKILL.md");
+    std::fs::create_dir_all(user_skill.parent().unwrap()).unwrap();
+    std::fs::write(&user_skill, "---\nname: personal\ndescription: User skill\n---\n").unwrap();
+
+    let plug_skill = home_dir.join(".claude/plugins/cache/plug-a/skills/plug-cmd/SKILL.md");
+    std::fs::create_dir_all(plug_skill.parent().unwrap()).unwrap();
+    std::fs::write(&plug_skill, "---\nname: plug-cmd\ndescription: Plugin skill\n---\n").unwrap();
+
+    let outside_skill = home_dir.join(".claude/plugins/outside/skills/evil/SKILL.md");
+    std::fs::create_dir_all(outside_skill.parent().unwrap()).unwrap();
+    std::fs::write(&outside_skill, "---\nname: evil\ndescription: Should not load\n---\n").unwrap();
+
+    let reg_path = home_dir.join(".claude/plugins/installed_plugins.json");
+    let backslash_plug_path = format!("{}\\.claude\\plugins\\cache\\plug-a", home_dir.display());
+    std::fs::write(
+        &reg_path,
+        json!({
+            "plugins": {
+                "plug-a@marketplace": [{ "installPath": backslash_plug_path }],
+                "evil@marketplace": [{ "installPath": "/tmp/outside-home/.claude/plugins/outside" }]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
     let req = Request::builder()
         .uri("/api/ai-chat/commands")
         .method("GET")
         .body(Body::empty())
         .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
+    let resp = app_w.oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
     let cmds = val["commands"].as_array().unwrap();
     assert!(cmds.iter().any(|c| c["id"] == "context"));
     assert!(cmds.iter().any(|c| c["id"] == "cost"));
+    assert!(cmds.iter().any(|c| c["id"] == "deploy" && c["source"] == "Project"));
+    assert!(cmds.iter().any(|c| c["id"] == "personal" && c["source"] == "User"));
+    assert!(cmds.iter().any(|c| c["id"] == "plug-cmd" && c["source"] == "Plugin (plug-a)"));
+    assert!(cmds.iter().all(|c| c["id"] != "should-ignore"));
+    assert!(cmds.iter().all(|c| c["id"] != "evil"));
 }
 
 #[tokio::test]

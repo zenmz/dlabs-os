@@ -49,14 +49,14 @@ fn handle_models(req: Request) -> Result<Response, ApiError> {
     Ok(Response::json(&out))
 }
 
-fn handle_commands(_req: Request) -> Result<Response, ApiError> {
+pub fn handle_commands(_req: Request) -> Result<Response, ApiError> {
     let mut commands = vec![
         json!({"id": "context", "name": "context", "desc": "Show context window usage of this session", "source": "Built-in"}),
         json!({"id": "cost", "name": "cost", "desc": "Show subscription quota/limit usage", "source": "Built-in"}),
     ];
     let mut seen = commands.iter().filter_map(|command| command["id"].as_str().map(str::to_owned)).collect::<std::collections::HashSet<_>>();
-    commands.extend(scan_skill_dir("projects", ".claude/skills", "Project", &mut seen));
-    commands.extend(scan_skill_dir("home", ".claude/skills", "User", &mut seen));
+    commands.extend(scan_skill_dir("workspace.claude", "skills", "Project", &mut seen));
+    commands.extend(scan_skill_dir("home.claude", "skills", "User", &mut seen));
     commands.extend(scan_plugin_skills(&mut seen));
     Ok(Response::json(&json!({ "commands": commands })))
 }
@@ -96,9 +96,39 @@ pub fn parse_skill(content: &str, source: &str) -> Option<Value> {
     Some(json!({"id": name, "name": name, "desc": desc, "source": source}))
 }
 
+fn normalize_slash_path(raw: &str) -> String {
+    let replaced = raw.trim().replace('\\', "/");
+    let mut out = replaced.trim_end_matches('/').to_string();
+    // Normalize Windows drive letter casing (C:/... vs c:/...) for prefix comparison.
+    let bytes = out.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let lower = (bytes[0] as char).to_ascii_lowercase();
+        out.replace_range(0..1, &lower.to_string());
+    }
+    out
+}
+
+/// Resolves an `installPath` relative to `~/.claude` only when it genuinely resides under `home_dir/.claude`.
+pub fn plugin_skills_subpath(install_path: &str, home_dir: Option<&str>) -> Option<String> {
+    let home = home_dir.map(normalize_slash_path).filter(|h| !h.is_empty())?;
+    let norm = normalize_slash_path(install_path);
+    if norm.is_empty() || norm.split('/').any(|part| part == ".." || part == ".") {
+        return None;
+    }
+    let expected_root = format!("{home}/.claude");
+    let rest = norm.strip_prefix(&expected_root)?;
+    let rel = rest.strip_prefix('/')?.trim_start_matches('/');
+    if rel.is_empty() {
+        Some("skills".to_string())
+    } else {
+        Some(format!("{rel}/skills"))
+    }
+}
+
 fn scan_plugin_skills(seen: &mut std::collections::HashSet<String>) -> Vec<Value> {
     let host = crate::host::host();
-    let Some(registry) = host.file_read("home", ".claude/plugins/installed_plugins.json")
+    let home_dir = host.setting("kernel.home_dir");
+    let Some(registry) = host.file_read("home.claude", "plugins/installed_plugins.json")
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else { return Vec::new() };
     let Some(plugins) = registry.get("plugins").and_then(Value::as_object) else { return Vec::new() };
     let mut commands = Vec::new();
@@ -107,14 +137,11 @@ fn scan_plugin_skills(seen: &mut std::collections::HashSet<String>) -> Vec<Value
         let Some(installs) = installs.as_array() else { continue };
         for install in installs {
             let Some(path) = install.get("installPath").and_then(Value::as_str).filter(|path| !path.is_empty()) else { continue };
-            if path.split('/').any(|part| part == "..") { continue; }
-            let Some(idx) = path.find(".claude/") else { continue; };
-            let rel_path = &path[idx..];
-            let root = format!("{rel_path}/skills");
-            let Ok(entries) = host.file_list("home", &root) else { continue };
+            let Some(root) = plugin_skills_subpath(path, home_dir.as_deref()) else { continue };
+            let Ok(entries) = host.file_list("home.claude", &root) else { continue };
             for entry in entries {
                 let skill_path = format!("{root}/{entry}/SKILL.md");
-                let Some(content) = host.file_read("home", &skill_path).and_then(|bytes| String::from_utf8(bytes).ok()) else { continue };
+                let Some(content) = host.file_read("home.claude", &skill_path).and_then(|bytes| String::from_utf8(bytes).ok()) else { continue };
                 if let Some(command) = parse_skill(&content, &format!("Plugin ({plugin})")) {
                     if seen.insert(command["id"].as_str().unwrap_or_default().to_owned()) { commands.push(command); }
                 }

@@ -40,6 +40,7 @@ fn create_test_manager(temp_dir: &std::path::Path) -> Arc<PluginHostManager> {
         base_packages_dir: temp_dir.join("packages"),
         projects_dir: Some(temp_dir.join("projects")),
         home_dir: Some(temp_dir.join("home")),
+        workspace_dir: None,
         http_client: reqwest::Client::new(),
         event_bus: Arc::new(EventBus::default()),
         broadcaster: Some(broadcaster),

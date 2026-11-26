@@ -52,11 +52,11 @@
                     "access": "read-write"
                 },
                 {
-                    "scope": "projects",
+                    "scope": "workspace.claude",
                     "access": "read"
                 },
                 {
-                    "scope": "home",
+                    "scope": "home.claude",
                     "access": "read"
                 }
             ]

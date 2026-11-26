@@ -17,6 +17,7 @@ pub struct PluginHostServices {
     pub base_packages_dir: PathBuf,
     pub projects_dir: Option<PathBuf>,
     pub home_dir: Option<PathBuf>,
+    pub workspace_dir: Option<PathBuf>,
     pub http_client: reqwest::Client,
     pub event_bus: Arc<dlabs_events::EventBus>,
     pub broadcaster: Option<Arc<dlabs_realtime::Broadcaster>>,
@@ -117,6 +118,7 @@ impl std::fmt::Debug for PluginHostServices {
             .field("base_packages_dir", &self.base_packages_dir)
             .field("projects_dir", &self.projects_dir)
             .field("home_dir", &self.home_dir)
+            .field("workspace_dir", &self.workspace_dir)
             .finish_non_exhaustive()
     }
 }
@@ -137,6 +139,7 @@ impl Default for PluginHostServices {
             base_packages_dir: temp_dir,
             projects_dir: None,
             home_dir: None,
+            workspace_dir: None,
             http_client: reqwest::Client::new(),
             event_bus: Arc::new(dlabs_events::EventBus::default()),
             broadcaster: Some(broadcaster),
@@ -246,6 +249,18 @@ impl PluginCtx {
                 .home_dir
                 .clone()
                 .ok_or_else(|| "home directory not configured".to_string()),
+            "home.claude" => self
+                .services
+                .home_dir
+                .clone()
+                .map(|home| home.join(".claude"))
+                .ok_or_else(|| "home directory not configured".to_string()),
+            "workspace.claude" => self
+                .services
+                .workspace_dir
+                .clone()
+                .map(|workspace| workspace.join(".claude"))
+                .ok_or_else(|| "workspace directory not configured".to_string()),
             other => Err(format!("permission-denied: files:{other}")),
         }
     }
