@@ -306,90 +306,123 @@ fn test_cli_import_command_help_and_dry_run() {
     assert!(stderr_dry.contains("validation failed"));
 }
 
+fn run_key_issue_stdin(binary: &str, args: &[&str], stdin_data: &str, envs: &[(&str, &str)]) -> std::process::Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut cmd = Command::new(binary);
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    let mut child = cmd.spawn().unwrap();
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(stdin_data.as_bytes());
+    }
+    child.wait_with_output().unwrap()
+}
+
 #[test]
 fn test_cli_key_issue_command() {
     let binary = env!("CARGO_BIN_EXE_dlabs-server");
     let temp = tempdir().unwrap();
     let storage_dir = temp.path().join("storage");
+    let storage_str = storage_dir.to_str().unwrap();
 
-    // 1. Invalid role fails
+    // 1. Invalid role fails with English message
     let out_inv = Command::new(binary)
-        .args(["key", "issue", "invalid-role", "--storage", storage_dir.to_str().unwrap()])
+        .args(["key", "issue", "invalid-role", "--storage", storage_str])
         .output()
         .unwrap();
     assert!(!out_inv.status.success());
     let err_inv = String::from_utf8_lossy(&out_inv.stderr);
-    assert!(err_inv.contains("Role tidak dikenal"));
+    assert!(err_inv.contains("Unknown role 'invalid-role'"), "{err_inv}");
 
-    // 2. Weak passphrase fails
-    let out_weak = Command::new(binary)
-        .args([
-            "key",
-            "issue",
-            "buyer",
-            "--storage",
-            storage_dir.to_str().unwrap(),
-            "--passphrase",
-            "short",
-        ])
+    // 2. Unknown argument and invalid --network are rejected (never ignored)
+    let out_unk = Command::new(binary)
+        .args(["key", "issue", "buyer", "--storage", storage_str, "--bogus"])
         .output()
         .unwrap();
+    assert!(!out_unk.status.success());
+    assert!(String::from_utf8_lossy(&out_unk.stderr).contains("Unknown argument: '--bogus'"));
+
+    let out_net = Command::new(binary)
+        .args(["key", "issue", "buyer", "--storage", storage_str, "--network", "unsupported-net"])
+        .output()
+        .unwrap();
+    assert!(!out_net.status.success());
+    assert!(String::from_utf8_lossy(&out_net.stderr).contains("Unsupported network"));
+
+    // 2b. Config error without --storage fails closed instead of falling back to relative ./storage
+    let bad_data_dir = temp.path().join("bad_config_dir");
+    std::fs::create_dir_all(&bad_data_dir).unwrap();
+    std::fs::write(bad_data_dir.join("config.toml"), b"not valid = [ toml").unwrap();
+    let out_cfg_err = run_key_issue_stdin(
+        binary,
+        &["key", "issue", "buyer"],
+        "correct horse battery staple 123\n",
+        &[("DLABS_DATA_DIR", bad_data_dir.to_str().unwrap())],
+    );
+    assert!(!out_cfg_err.status.success());
+    assert!(String::from_utf8_lossy(&out_cfg_err.stderr).contains("Failed to load configuration"));
+
+    // 3. Mismatched repeat passphrase on stdin fails
+    let out_mismatch = run_key_issue_stdin(
+        binary,
+        &["key", "issue", "buyer", "--storage", storage_str],
+        "correct horse battery staple 123\ncorrect horse battery staple 999\n",
+        &[],
+    );
+    assert!(!out_mismatch.status.success());
+    assert!(String::from_utf8_lossy(&out_mismatch.stderr).contains("Passphrases do not match"));
+
+    // 4. Weak passphrase fails
+    let out_weak = run_key_issue_stdin(
+        binary,
+        &["key", "issue", "buyer", "--storage", storage_str],
+        "short\nshort\n",
+        &[],
+    );
     assert!(!out_weak.status.success());
     let err_weak = String::from_utf8_lossy(&out_weak.stderr);
-    assert!(err_weak.contains("Passphrase terlalu lemah"));
+    assert!(err_weak.contains("Passphrase is too weak"), "{err_weak}");
 
-    // 3. Valid key issuance succeeds
-    let out_ok = Command::new(binary)
-        .args([
-            "key",
-            "issue",
-            "buyer",
-            "--storage",
-            storage_dir.to_str().unwrap(),
-            "--passphrase",
-            "correct horse battery staple 123",
-        ])
-        .output()
-        .unwrap();
-    assert!(out_ok.status.success());
+    // 5. Valid key issuance via stdin succeeds cleanly
+    let out_ok = run_key_issue_stdin(
+        binary,
+        &["key", "issue", "buyer", "--storage", storage_str],
+        "correct horse battery staple 123\ncorrect horse battery staple 123\n",
+        &[],
+    );
+    assert!(out_ok.status.success(), "stderr={}", String::from_utf8_lossy(&out_ok.stderr));
     let out_str = String::from_utf8_lossy(&out_ok.stdout);
-    assert!(out_str.contains("Key role \"buyer\" berhasil digenerate."));
+    assert!(out_str.contains("Key for role \"buyer\" generated."), "{out_str}");
+    assert!(out_str.contains("Public key:"));
     let envelope_path = storage_dir.join("licensing/keys/buyer.envelope.json");
     assert!(envelope_path.exists());
 
-    // 4. Duplicate fails without force
-    let out_dup = Command::new(binary)
-        .args([
-            "key",
-            "issue",
-            "buyer",
-            "--storage",
-            storage_dir.to_str().unwrap(),
-            "--passphrase",
-            "correct horse battery staple 123",
-        ])
-        .output()
-        .unwrap();
+    // 6. Duplicate fails without force
+    let out_dup = run_key_issue_stdin(
+        binary,
+        &["key", "issue", "buyer", "--storage", storage_str],
+        "correct horse battery staple 123\n",
+        &[],
+    );
     assert!(!out_dup.status.success());
     let err_dup = String::from_utf8_lossy(&out_dup.stderr);
-    assert!(err_dup.contains("sudah ada"));
+    assert!(err_dup.contains("already exists"), "{err_dup}");
 
     let original_bytes = std::fs::read(&envelope_path).unwrap();
 
-    // 4b. Force with a weak passphrase leaves existing envelope intact
-    let out_force_weak = Command::new(binary)
-        .args([
-            "key",
-            "issue",
-            "buyer",
-            "--storage",
-            storage_dir.to_str().unwrap(),
-            "--passphrase",
-            "short",
-            "--force",
-        ])
-        .output()
-        .unwrap();
+    // 6b. Force with a weak passphrase leaves existing envelope intact
+    let out_force_weak = run_key_issue_stdin(
+        binary,
+        &["key", "issue", "buyer", "--storage", storage_str, "--force"],
+        "short\nshort\n",
+        &[],
+    );
     assert!(!out_force_weak.status.success());
     assert_eq!(std::fs::read(&envelope_path).unwrap(), original_bytes);
 
@@ -397,20 +430,13 @@ fn test_cli_key_issue_command() {
     let attempts_path = storage_dir.join("licensing/keys/buyer.attempts.json");
     std::fs::write(&attempts_path, r#"{"count":6,"last_attempt_at":1700000000}"#).unwrap();
 
-    // 5. Duplicate succeeds with force, atomically replacing envelope and resetting attempts
-    let out_force = Command::new(binary)
-        .args([
-            "key",
-            "issue",
-            "buyer",
-            "--storage",
-            storage_dir.to_str().unwrap(),
-            "--passphrase",
-            "correct horse battery staple 456",
-            "--force",
-        ])
-        .output()
-        .unwrap();
+    // 7. Duplicate succeeds with force, atomically replacing envelope and resetting attempts
+    let out_force = run_key_issue_stdin(
+        binary,
+        &["key", "issue", "buyer", "--storage", storage_str, "--force"],
+        "correct horse battery staple 456\ncorrect horse battery staple 456\n",
+        &[],
+    );
     assert!(out_force.status.success());
     assert_ne!(std::fs::read(&envelope_path).unwrap(), original_bytes);
     let attempts_raw = std::fs::read_to_string(&attempts_path).unwrap();
@@ -697,4 +723,248 @@ fn test_cli_update_adopts_workspace_from_plugin_subdir_reports_skips_and_terjadw
     let unit = discovery.units.iter().find(|u| u.slug == "core-self-update").expect("core-self-update unit missing");
     assert!(unit.schedule.is_some());
     assert!(unit.program.iter().any(|p| p == "--terjadwal"));
+}
+
+#[tokio::test]
+async fn test_cli_issued_buyer_key_can_place_dmarket_order() {
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use dlabs_licensing::canonical::Canonical;
+    use dlabs_licensing::capability::Capability;
+    use dlabs_licensing::cert::{OperationalSignerCert, RootKey, SignatureEntry, SignerEndpointBinding};
+    use dlabs_licensing::domain_separation::{
+        NETWORK_ID, OBJECT_PRODUCT_DEFINITION, OBJECT_VENDOR_OFFER, SCHEMA_VERSION, TAG,
+    };
+    use dlabs_licensing::store::StoredCert;
+    use dlabs_licensing::{AuthorityEvent, AuthorityIngestPipeline, IngestOutcome, RootPolicyStore, SignedStruct};
+    use dlabs_plugin_host::permissions::PackagePermissions;
+    use dlabs_plugin_host::{CompileCache, HostEngine, PackageLimits, PluginHostManager, PluginHostServices};
+    use http_body_util::BodyExt;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
+    use tower::ServiceExt;
+
+    let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let temp = tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    let storage_dir = root.join("storage");
+    let packages_dir = root.join("packages");
+    std::fs::create_dir_all(&storage_dir).unwrap();
+    std::fs::create_dir_all(packages_dir.join("dmarket")).unwrap();
+
+    // 1. Issue buyer key via CLI binary using stdin (never --passphrase CLI arg).
+    let passphrase = "cli-buyer-passphrase-order-test";
+    let issued = run_key_issue_stdin(
+        binary,
+        &["key", "issue", "buyer", "--storage", storage_dir.to_str().unwrap()],
+        &format!("{passphrase}\n{passphrase}\n"),
+        &[],
+    );
+    assert!(issued.status.success(), "stderr={}", String::from_utf8_lossy(&issued.stderr));
+
+    // 2. Wire core DB + P2P node + DMarket WASM pointing at that same CLI storage_dir.
+    let core_pool = dlabs_db::DbPool::connect(root.join("core.sqlite")).await.unwrap();
+    dlabs_db::migrate(&core_pool).await.unwrap();
+    dlabs_jobs::init_jobs_table(&core_pool).await.unwrap();
+
+    let p2p_dir = root.join("p2p");
+    std::fs::create_dir_all(&p2p_dir).unwrap();
+    let p2p_cfg_path = p2p_dir.join("config.json");
+    std::fs::write(&p2p_cfg_path, br#"{"relay_mode":"disabled"}"#).unwrap();
+    let p2p_cfg = dlabs_p2p::P2pConfig::new("127.0.0.1:0".parse().unwrap(), p2p_dir.join("identity.key"), p2p_cfg_path);
+    let p2p = Arc::new(dlabs_p2p::P2pNode::start(p2p_cfg).await.unwrap());
+    let seller_endpoint = p2p.endpoint_id().to_string();
+
+    let cfg = Arc::new(dlabs_config::Config::for_data_dir(root.clone()));
+    let resolver = Arc::new(RwLock::new(Some(
+        dlabs_http::licensing_routes::package_license_resolver(core_pool.clone(), cfg.package_roots()),
+    )));
+    let services = PluginHostServices {
+        base_packages_dir: packages_dir,
+        keyvault_storage: Some(storage_dir),
+        license_resolver: resolver,
+        p2p: Some(p2p.clone()),
+        event_bus: Arc::new(dlabs_events::EventBus::new(256)),
+        ..Default::default()
+    };
+    let manager = Arc::new(PluginHostManager::with_services(
+        Arc::new(HostEngine::new().unwrap()),
+        Arc::new(CompileCache::new(root.join("cache"))),
+        Arc::new(services),
+    ));
+
+    let manifest: Value = serde_json::from_str(include_str!("../../../plugins/DMarket/manifest.json")).unwrap();
+    let perms = PackagePermissions::from_manifest_value(&manifest).unwrap();
+    let wasm = include_bytes!("../../../plugins/DMarket/server/backend.wasm");
+    manager
+        .load_package_with_options("dmarket", "0.1.0", wasm, Some(PackageLimits::default()), Some(perms), None)
+        .await
+        .unwrap();
+    let dm_pool = manager.get_package("dmarket").await.unwrap().db_pool.clone().unwrap();
+    sqlx::raw_sql(include_str!("../../../plugins/DMarket/server/migrations/0001_baseline.sql"))
+        .execute(&dm_pool)
+        .await
+        .unwrap();
+
+    let state = dlabs_http::router::AppState::new()
+        .with_config(cfg)
+        .with_plugin_manager(manager)
+        .with_db_pool(core_pool.clone())
+        .with_p2p_node(p2p);
+    let app = dlabs_http::router::create_app(state);
+
+    // 3. Seed signed catalog product + offer through /api/plugins/dmarket/inbound.
+    let seed_hex = |n: u32| format!("{n:064x}");
+    let pubkey = |n: u32| Canonical::keypair_from_seed(&seed_hex(n)).unwrap().0;
+    let roots_keys: Vec<RootKey> = [1u32, 2, 3]
+        .iter()
+        .map(|n| RootKey { key_id: format!("r{n}"), pubkey: pubkey(*n) })
+        .collect();
+    let root_sign = |bytes: &[u8]| -> Vec<SignatureEntry> {
+        [1u32, 2, 3]
+            .iter()
+            .map(|n| SignatureEntry { key_id: format!("r{n}"), signature: Canonical::sign(bytes, &seed_hex(*n)).unwrap() })
+            .collect()
+    };
+
+    let root_store = RootPolicyStore::new(core_pool.inner().clone());
+    root_store.save(roots_keys, 2, Some(1), Some(1000), Some(None)).await.unwrap();
+    let mut cert = OperationalSignerCert {
+        network_id: NETWORK_ID.into(),
+        cert_id: "seller-cli-cert".into(),
+        holder_pubkey: pubkey(40),
+        capabilities: vec![Capability::CatalogPublish.as_str().into()],
+        product_scope: vec!["*".into()],
+        quota: None,
+        not_before: 1000,
+        not_after: 9_999_999_999,
+        root_epoch: 1,
+        root_signatures: vec![],
+        schema_version: SCHEMA_VERSION,
+    };
+    cert.root_signatures = root_sign(&cert.signing_bytes().unwrap());
+    let mut auth_ev = AuthorityEvent {
+        network_id: NETWORK_ID.into(),
+        event_id: "ae-cli-seller".into(),
+        action: "cert-issue".into(),
+        authority_id: "root:epoch1".into(),
+        authority_pubkey: None,
+        authority_sequence: 1,
+        prev_authority_hash: None,
+        payload: StoredCert::Operational(cert).to_value(),
+        root_epoch: 1,
+        signature: None,
+        root_signatures: Some(vec![]),
+        schema_version: SCHEMA_VERSION,
+    };
+    auth_ev.root_signatures = Some(root_sign(&auth_ev.signing_bytes().unwrap()));
+    let ingest_res = AuthorityIngestPipeline::new(core_pool.inner().clone(), root_store)
+        .ingest(&auth_ev)
+        .await
+        .unwrap();
+    assert_eq!(ingest_res.outcome, IngestOutcome::Valid);
+
+    let prod_payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "product_id": "dlabsos-core",
+        "display_name": "DLabsOS Core",
+        "description": "Core",
+        "available_kinds": ["lifetime"],
+        "allowed_terms_days": null,
+        "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
+        "terms_version": "v1",
+        "terms_hash": "te".repeat(32),
+        "status": "active",
+        "catalog_version": 1,
+        "published_at": 1000,
+        "publisher_cert_id": "seller-cli-cert",
+    });
+    let mut prod_data = prod_payload.clone();
+    prod_data["signature"] = json!(Canonical::sign(&Canonical::signing_bytes(TAG, OBJECT_PRODUCT_DEFINITION, &prod_payload).unwrap(), &seed_hex(40)).unwrap());
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dmarket/inbound")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "kind": "product-definition", "data": prod_data }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let mut binding = SignerEndpointBinding {
+        network_id: NETWORK_ID.into(),
+        binding_id: "b-cli".into(),
+        signer_cert_id: "seller-cli-cert".into(),
+        signer_pubkey: pubkey(40),
+        endpoint_id: seller_endpoint.clone(),
+        encryption_pubkey: "ee".repeat(32),
+        binding_sequence: 1,
+        not_before: 1000,
+        not_after: 9_999_999_999,
+        signature_by_signer_key: String::new(),
+        signature_by_endpoint_key: None,
+        schema_version: SCHEMA_VERSION,
+    };
+    binding.signature_by_signer_key = binding.sign_with(&seed_hex(40)).unwrap();
+
+    let offer_payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "offer_id": "offer-cli-e2e",
+        "seller_signer_pubkey": pubkey(40),
+        "seller_cert_id": "seller-cli-cert",
+        "signer_endpoint_binding_hash": binding.content_hash().unwrap(),
+        "seller_endpoint_id": seller_endpoint,
+        "seller_encryption_pubkey": binding.encryption_pubkey,
+        "product_id": "dlabsos-core",
+        "kind": "lifetime",
+        "term_days": null,
+        "currency": "IDR",
+        "amount_minor": 1000,
+        "valid_from": 1000,
+        "valid_until": 9_999_999_999i64,
+        "note": null,
+    });
+    let mut offer_data = offer_payload.clone();
+    offer_data["signature"] = json!(Canonical::sign(&Canonical::signing_bytes(TAG, OBJECT_VENDOR_OFFER, &offer_payload).unwrap(), &seed_hex(40)).unwrap());
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dmarket/inbound")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({
+                    "kind": "vendor-offer",
+                    "data": offer_data,
+                    "signer_endpoint_binding": serde_json::to_value(&binding).unwrap(),
+                }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    // 4. Place order via POST /api/plugins/dmarket/orders unlocking the CLI-issued buyer key.
+    let order_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dmarket/orders")
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "offer_id": "offer-cli-e2e", "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(order_resp.status(), StatusCode::CREATED);
+    let body: Value = serde_json::from_slice(&order_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["status"], "submitted");
+    assert_eq!(body["request_json"]["requested_product_id"], "dlabsos-core");
 }

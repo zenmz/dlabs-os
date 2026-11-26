@@ -1,12 +1,11 @@
 //! KeyVault key issuance and management CLI (`dlabs-server key issue ...` / `dlabs-server key:issue ...`).
-//! Byte-compatible port of upstream `App\KeyVault\Console\Commands\KeyIssueCommand`.
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::fs;
-use std::io::{self, BufRead};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 use std::sync::Arc;
 
 use dlabs_keyvault::{
@@ -51,10 +50,89 @@ fn print_help() {
     println!("Allowed roles: {}", ALLOWED_ROLES.join(", "));
     println!();
     println!("Options for issue:");
-    println!("  --passphrase <PASS>   Supply passphrase non-interactively (min 14 chars or 5 words)");
     println!("  --storage <DIR>       Explicit storage directory for licensing/keys");
-    println!("  --network <ID>        Network ID (default: dlabsos-production-v1)");
-    println!("  --force               Overwrite existing envelope");
+    println!("  --network <ID>        Network ID (must match runtime '{NETWORK_ID}')");
+    println!("  --force               Overwrite an existing envelope after validating inputs");
+    println!("  --passphrase <PASS>   Supply passphrase on CLI (deprecated; exposes secret to ps; prefer stdin)");
+    println!();
+    println!("By default, issue reads the passphrase from stdin (disabling echo and prompting twice on a TTY).");
+}
+
+struct EchoGuard {
+    #[cfg(unix)]
+    restored: bool,
+}
+
+impl EchoGuard {
+    fn suppress_if_tty() -> Self {
+        #[cfg(unix)]
+        if io::stdin().is_terminal() {
+            let _ = Command::new("stty").arg("-echo").status();
+            return Self { restored: false };
+        }
+        #[cfg(unix)]
+        {
+            Self { restored: true }
+        }
+        #[cfg(not(unix))]
+        {
+            Self {}
+        }
+    }
+}
+
+impl Drop for EchoGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if !self.restored {
+            let _ = Command::new("stty").arg("echo").status();
+            self.restored = true;
+        }
+    }
+}
+
+fn read_passphrase_from_stdin() -> Result<String, String> {
+    let stdin = io::stdin();
+    let is_tty = stdin.is_terminal();
+    let _guard = EchoGuard::suppress_if_tty();
+    let mut lock = stdin.lock();
+
+    if is_tty {
+        print!("Enter passphrase: ");
+        let _ = io::stdout().flush();
+    }
+    let mut first = String::new();
+    lock.read_line(&mut first)
+        .map_err(|e| format!("Failed to read passphrase from stdin: {e}"))?;
+    if is_tty {
+        println!();
+    }
+    let first = first.trim_end_matches(['\r', '\n']).to_string();
+
+    if is_tty {
+        print!("Confirm passphrase: ");
+        let _ = io::stdout().flush();
+        let mut second = String::new();
+        lock.read_line(&mut second)
+            .map_err(|e| format!("Failed to read passphrase confirmation from stdin: {e}"))?;
+        println!();
+        let second = second.trim_end_matches(['\r', '\n']);
+        if first != second {
+            return Err("Passphrases do not match.".to_string());
+        }
+    } else {
+        let mut second = String::new();
+        if let Ok(n) = lock.read_line(&mut second)
+            && n > 0
+        {
+            let second = second.trim_end_matches(['\r', '\n']);
+            if first != second {
+                return Err("Passphrases do not match.".to_string());
+            }
+        }
+    }
+
+    Ok(first)
 }
 
 pub async fn handle_issue(args: &[String]) -> ExitCode {
@@ -65,10 +143,7 @@ pub async fn handle_issue(args: &[String]) -> ExitCode {
 
     let role = &args[0];
     if !ALLOWED_ROLES.contains(&role.as_str()) {
-        eprintln!(
-            "Role tidak dikenal. Pilihan: {}",
-            ALLOWED_ROLES.join(", ")
-        );
+        eprintln!("Unknown role '{role}'. Allowed roles: {}", ALLOWED_ROLES.join(", "));
         return ExitCode::FAILURE;
     }
 
@@ -81,36 +156,53 @@ pub async fn handle_issue(args: &[String]) -> ExitCode {
     while i < args.len() {
         match args[i].as_str() {
             "--passphrase" => {
-                if i + 1 < args.len() {
-                    passphrase_opt = Some(args[i + 1].clone());
-                    i += 1;
+                if i + 1 >= args.len() {
+                    eprintln!("Option '--passphrase' requires a value.");
+                    return ExitCode::FAILURE;
                 }
+                passphrase_opt = Some(args[i + 1].clone());
+                i += 1;
             }
             "--storage" => {
-                if i + 1 < args.len() {
-                    storage_opt = Some(PathBuf::from(&args[i + 1]));
-                    i += 1;
+                if i + 1 >= args.len() {
+                    eprintln!("Option '--storage' requires a value.");
+                    return ExitCode::FAILURE;
                 }
+                storage_opt = Some(PathBuf::from(&args[i + 1]));
+                i += 1;
             }
             "--network" => {
-                if i + 1 < args.len() {
-                    network_id = args[i + 1].clone();
-                    i += 1;
+                if i + 1 >= args.len() {
+                    eprintln!("Option '--network' requires a value.");
+                    return ExitCode::FAILURE;
                 }
+                network_id = args[i + 1].clone();
+                i += 1;
             }
             "--force" => {
                 force = true;
             }
-            _ => {}
+            unknown => {
+                eprintln!("Unknown argument: '{unknown}'");
+                return ExitCode::FAILURE;
+            }
         }
         i += 1;
+    }
+
+    if network_id != NETWORK_ID {
+        eprintln!("Unsupported network '{network_id}'; runtime only unlocks '{NETWORK_ID}'.");
+        return ExitCode::FAILURE;
     }
 
     let storage_dir = match storage_opt {
         Some(dir) => dir,
         None => match dlabs_config::Config::load(None, None) {
             Ok(config) => config.storage_dir(),
-            Err(_) => PathBuf::from("storage"),
+            Err(e) => {
+                eprintln!("Failed to load configuration for storage directory: {e}");
+                return ExitCode::FAILURE;
+            }
         },
     };
 
@@ -119,35 +211,36 @@ pub async fn handle_issue(args: &[String]) -> ExitCode {
 
     if envelope_path.exists() && !force {
         eprintln!(
-            "Envelope role \"{}\" sudah ada. Pakai `key:rewrap` (ganti passphrase) atau `key:rotate` (ganti key).",
-            role
+            "Envelope for role \"{role}\" already exists at {}. Pass --force to replace it.",
+            envelope_path.display()
         );
         return ExitCode::FAILURE;
     }
 
     let passphrase = match passphrase_opt {
-        Some(pass) => pass,
-        None => {
-            let stdin = io::stdin();
-            let mut line = String::new();
-            if stdin.lock().read_line(&mut line).is_err() {
-                eprintln!("Failed to read passphrase from stdin.");
+        Some(pass) => {
+            eprintln!("Warning: --passphrase exposes the secret on the command line; prefer piping via stdin.");
+            pass
+        }
+        None => match read_passphrase_from_stdin() {
+            Ok(pass) => pass,
+            Err(e) => {
+                eprintln!("{e}");
                 return ExitCode::FAILURE;
             }
-            line.trim_end_matches(['\r', '\n']).to_string()
-        }
+        },
     };
 
     if !passphrase_meets_policy(&passphrase) {
-        eprintln!("Passphrase terlalu lemah — minimal 14 karakter atau 5 kata dipisah spasi.");
+        eprintln!("Passphrase is too weak — minimum 14 characters or 5 space-separated words.");
         return ExitCode::FAILURE;
     }
 
-    if let Some(parent) = envelope_path.parent() {
-        if let Err(e) = fs::create_dir_all(parent) {
-            eprintln!("Gagal membuat direktori keys: {e}");
-            return ExitCode::FAILURE;
-        }
+    if let Some(parent) = envelope_path.parent()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        eprintln!("Failed to create keys directory: {e}");
+        return ExitCode::FAILURE;
     }
 
     let vault = HotKeyVault::new(
@@ -161,15 +254,15 @@ pub async fn handle_issue(args: &[String]) -> ExitCode {
     let envelope = match vault.generate_or_replace(&passphrase, force) {
         Ok(env) => env,
         Err(e) => {
-            eprintln!("Gagal membuat envelope: {e}");
+            eprintln!("Failed to generate key envelope: {e}");
             return ExitCode::FAILURE;
         }
     };
 
-    println!("Key role \"{role}\" berhasil digenerate.");
+    println!("Key for role \"{role}\" generated.");
     println!("Public key: {}", envelope.public_key);
     println!("Envelope: {}", envelope_path.display());
-    println!("Passphrase TIDAK disimpan di mana pun — catat di password manager terpisah. Kalau hilang, key ini tak bisa dipulihkan (bukan machine-loss recovery, lihat `key:rotate`).");
+    println!("The passphrase is never stored anywhere — record it in a separate password manager. If lost, this key cannot be recovered.");
 
     ExitCode::SUCCESS
 }

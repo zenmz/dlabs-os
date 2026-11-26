@@ -75,18 +75,12 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 - **Done:** removed unused `kv` and `files` (`data`/`storage`) grants and narrowed `settings: ["*"]` to `settings: ["dmarket_mirror_enabled"]` in `plugins/DMarket/manifest.json`; verified with `dmarket_plugin_test` parsing the real manifest.
 
 ### U2.2 Rewrite the DMarket HTTP test
-- **Status:** todo
-- **Done:** wrong passphrase 422, missing `enc_pubkey` 409, quarantine, invalid 422.
-- **Remaining:**
-  - Fixtures insert rows as `verify_status='valid'` with fake signatures (`dmarket_plugin_test.rs:217`, `:235`, `:586`) and accept orders by direct SQL (`:314`). Build signed objects with the licensing test keys and go through the real ingest and order flow.
-  - Permissions are built by hand (`:106`); parse them from `plugins/DMarket/manifest.json` so the test also checks U2.1.
-  - Restore the dropped assertions (verified catalog, license list contents, install of a verified package) and port the missing upstream cases: second submit within the window returns the same order; unknown offer 422; licenses with revoked entries, `freshness`, `gate_readiness`; install with missing bytes 409, withdrawn release rejected, unknown release 404, approved order queues the byte pull; mailbox listener ignores other frame types and apps and skips duplicates.
-  - The comment at `:426` says 202 while the test asserts 200.
+- **Status:** done
+- **Done:** rewrote `crates/dlabs-http/tests/dmarket_plugin_test.rs` using real `RootPolicy` + `AuthorityIngestPipeline` + `LicenseBundle` + `Canonical::sign` fixtures across catalog, orders, mailbox frames, licenses, packages, and pin sync (removing synthetic `verify_status='valid'` SQL inserts and direct `status = 'accepted'` SQL mutations), parsing permissions directly from `plugins/DMarket/manifest.json`, fixing the status-200 quarantine comment, and verifying double-submit idempotency, unknown offer 422, revoked license + `freshness` + `gate_readiness`, missing bytes 409, withdrawn release 422, unknown release 404, verified package install, `order-approved` queuing `dmarket.fetch-artifact`, and mailbox frame filtering/deduplication (`6 passed; 0 failed`).
 
 ### U2.3 Create the buyer key
-- **Status:** todo
-- **Done:** `dlabs-server key issue` (`apps/server/src/key_cli.rs`), ported from the older `KeyIssueCommand.php` (`b6ac1a2`); current upstream has none.
-- **Remaining:** see U10.3 for the `--force` defect. Also: messages are Indonesian (English only, translate through `dlabs-i18n` if user-facing) and the test asserts the Indonesian text; no repeat-passphrase check; `--passphrase` exposes the secret on the command line (prefer stdin without echo); a config error falls back to a relative `storage` path (`:111-114`); unknown arguments are ignored (`:104`); `--network` can create an envelope the runtime cannot unlock. Add a test that issues a key with the CLI and then places an order.
+- **Status:** done
+- **Done:** updated `apps/server/src/key_cli.rs` (`dlabs-server key issue` / `key:issue`) to English messages, reads passphrases from stdin by default (suppressing echo via `stty -echo` guard and prompting twice on TTY or verifying two piped lines) while deprecating `--passphrase`, fails closed when `Config::load` errs instead of falling back to relative `./storage`, rejects missing option values and unknown flags, rejects unsupported `--network` values outside `NETWORK_ID`, and verified CLI issuance + end-to-end DMarket signed order submission in `apps/server/tests/core_commands_test.rs` (`14 passed`).
 
 ### U2.4 Remaining DMarket gaps
 - **Status:** todo
