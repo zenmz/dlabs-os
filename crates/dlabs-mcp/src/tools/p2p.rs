@@ -1,8 +1,10 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::backend::P2P_UNAVAILABLE;
 use crate::protocol::ToolCallResult;
 use crate::tool::{Tool, ToolContext, ToolError};
+use crate::tools::{backend_error, text_arg};
 
 /// `p2p.ca_status`
 pub struct P2pCaStatusTool;
@@ -33,14 +35,7 @@ impl Tool for P2pCaStatusTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, _args: &Value) -> Result<ToolCallResult, ToolError> {
-        let status = ctx.p2p_ca_status.read().map(|g| g.clone()).unwrap_or(json!({
-            "founder": true,
-            "ca_public_key": "ca_pk_default",
-            "node_certificate": "node_cert_default",
-            "trusted_cas_count": 1,
-            "is_valid": true
-        }));
-
+        let status = ctx.backend().p2p_ca_status().await.map_err(backend_error)?;
         Ok(ToolCallResult::json(&status))
     }
 }
@@ -84,43 +79,38 @@ impl Tool for P2pConnectPairingTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let pin_or_token = args
-            .get("pin_or_token")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
-
+        let pin_or_token = text_arg(args, "pin_or_token").trim().to_string();
         if pin_or_token.is_empty() {
             return Err(ToolError::Validation(
                 "Parameter \"pin_or_token\" is required.".to_string(),
             ));
         }
-
+        // a code read from member-written text would pair this node with whoever wrote it
         if ctx.is_tainted() {
             return Err(ToolError::PeerDataGuardrail(
-                "This chat already contains data from other people, so it cannot initiate P2P pairing.".to_string(),
+                "This chat already contains data from other people, so it cannot pair devices. The owner can pair from the P2P settings, or start a new chat.".to_string(),
             ));
         }
 
-        let device_name = args
-            .get("device_name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Local Node");
+        let device_name = match args.get("device_name") {
+            None | Some(Value::Null) => "Autonomous Agent Node".to_string(),
+            Some(_) => text_arg(args, "device_name"),
+        };
 
-        ctx.record_activity(
-            "p2p",
-            None,
-            "agent",
-            "AI Agent",
-            format!("Pairing initiated to host using PIN/token with device name '{device_name}'"),
-            "info",
-        );
+        let session = match ctx.backend().p2p_join_pairing(&pin_or_token, &device_name).await {
+            Ok(session) => session,
+            Err(error) if error == P2P_UNAVAILABLE => return Err(ToolError::Execution(error)),
+            Err(error) => {
+                return Err(ToolError::Execution(format!("Failed to connect pairing: {error}")));
+            }
+        };
 
         Ok(ToolCallResult::json(&json!({
-            "ok": true,
-            "message": format!("Successfully initiated trust exchange using pairing PIN/token with device '{device_name}'."),
-            "device_name": device_name,
-            "status": "connected"
+            "success": true,
+            "status": session.get("status").cloned().unwrap_or(Value::Null),
+            "token": session.get("token").cloned().unwrap_or(Value::Null),
+            "host": session.get("host").cloned().unwrap_or(Value::Null),
+            "message": "Pairing request sent to the host. Waiting for the host to approve.",
         })))
     }
 }
@@ -159,36 +149,26 @@ impl Tool for P2pCreatePairingCodeTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        if ctx.is_tainted() {
-            return Err(ToolError::PeerDataGuardrail(
-                "This chat already contains data from other people, so it cannot create pairing codes.".to_string(),
-            ));
-        }
+        let label = match args.get("label") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(text_arg(args, "label")),
+        };
 
-        let label = args
-            .get("label")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Pairing Session");
-
-        let pin = "123456";
-        let session_token = uuid::Uuid::new_v4().to_string();
-
-        ctx.record_activity(
-            "p2p",
-            Some(session_token.clone()),
-            "agent",
-            "AI Agent",
-            format!("Created pairing code for label '{label}'"),
-            "info",
-        );
+        let session = ctx
+            .backend()
+            .p2p_create_pairing(label)
+            .await
+            .map_err(|error| ToolError::Execution(format!("Failed to create pairing code: {error}")))?;
+        let field = |key: &str| session.get(key).cloned().unwrap_or(Value::Null);
 
         Ok(ToolCallResult::json(&json!({
-            "ok": true,
-            "pin": pin,
-            "token": session_token,
-            "qr_payload": format!("dlabs-p2p://pair?pin={pin}&token={session_token}"),
-            "label": label,
-            "expires_in_seconds": 600
+            "success": true,
+            "token": field("token"),
+            "pin": field("pin"),
+            "qr_payload": field("qr_payload"),
+            "expires_in_seconds": field("expires_in"),
+            "host": field("host"),
+            "message": "Pairing session created. Share the 6-digit PIN or QR payload with the client node.",
         })))
     }
 }
@@ -227,24 +207,18 @@ impl Tool for P2pListPeerAgentsTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let role_filter = args.get("role").and_then(|v| v.as_str()).map(|s| s.trim());
-        let peers = ctx.p2p_peers.read().map(|g| g.clone()).unwrap_or_default();
-
-        let filtered: Vec<Value> = peers
-            .into_iter()
-            .filter(|p| {
-                if let Some(r) = role_filter {
-                    if !r.is_empty() {
-                        return p.get("role").and_then(|v| v.as_str()) == Some(r);
-                    }
-                }
-                true
-            })
-            .collect();
+        let mut agents = ctx.backend().p2p_peer_agents().await.map_err(backend_error)?;
+        let role = text_arg(args, "role").trim().to_lowercase();
+        if !role.is_empty() {
+            agents.retain(|a| a.get("role").and_then(Value::as_str).unwrap_or("").to_lowercase() == role);
+        }
+        if !agents.is_empty() {
+            ctx.mark_tainted().await;
+        }
 
         Ok(ToolCallResult::json(&json!({
-            "peers": filtered,
-            "count": filtered.len()
+            "count": agents.len(),
+            "agents": agents
         })))
     }
 }
@@ -278,13 +252,7 @@ impl Tool for P2pMailboxDiagnosticsTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, _args: &Value) -> Result<ToolCallResult, ToolError> {
-        let mb = ctx.p2p_mailbox.read().map(|g| g.clone()).unwrap_or(json!({
-            "outbox_queue_count": 0,
-            "pending_inbox_count": 0,
-            "disk_capacity_bytes": 104857600,
-            "health_status": "healthy"
-        }));
-
-        Ok(ToolCallResult::json(&mb))
+        let diagnostics = ctx.backend().p2p_mailbox_diagnostics().await.map_err(backend_error)?;
+        Ok(ToolCallResult::json(&diagnostics))
     }
 }

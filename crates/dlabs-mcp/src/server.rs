@@ -7,8 +7,9 @@ use crate::protocol::{
     DEFAULT_PROTOCOL_VERSION, Implementation, InitializeResult, INVALID_PARAMS,
     JsonRpcRequest, JsonRpcResponse, METHOD_NOT_FOUND, ToolsListResult,
 };
-use crate::registry::ToolRegistry;
-use crate::tool::ToolContext;
+use crate::backend::CoreBackend;
+use crate::registry::{McpToggles, ToolRegistry, TOGGLES_SETTING};
+use crate::tool::{ChatScope, ToolContext};
 
 pub const DEFAULT_SERVER_NAME: &str = "DLabsOS";
 pub const DEFAULT_SERVER_VERSION: &str = "1.0.0";
@@ -20,17 +21,17 @@ pub struct McpServer {
     version: String,
     instructions: String,
     registry: Arc<ToolRegistry>,
-    context: ToolContext,
+    backend: Arc<dyn CoreBackend>,
 }
 
 impl McpServer {
-    pub fn new(registry: Arc<ToolRegistry>, context: ToolContext) -> Self {
+    pub fn new(registry: Arc<ToolRegistry>, backend: Arc<dyn CoreBackend>) -> Self {
         Self {
             name: DEFAULT_SERVER_NAME.to_string(),
             version: DEFAULT_SERVER_VERSION.to_string(),
             instructions: DEFAULT_INSTRUCTIONS.to_string(),
             registry,
-            context,
+            backend,
         }
     }
 
@@ -50,13 +51,22 @@ impl McpServer {
         &self.registry
     }
 
-    pub fn context(&self) -> &ToolContext {
-        &self.context
+    pub fn backend(&self) -> &Arc<dyn CoreBackend> {
+        &self.backend
     }
 
-    pub fn invalidate_sessions(&self) {
-        info!("Invalidating MCP sessions and clearing guest tools on plugin change");
-        self.registry.clear_all_guest_tools();
+    /// The calling chat behind an `X-AiChat-Session` value (`None` when the header is absent).
+    pub async fn scope_for(&self, session: Option<&str>) -> ChatScope {
+        ChatScope::resolve(session, self.backend.as_ref()).await
+    }
+
+    async fn context_for(&self, session: Option<&str>) -> ToolContext {
+        ToolContext::new(self.backend.clone(), self.scope_for(session).await)
+    }
+
+    /// The stored MCP switches, read fresh for each request.
+    pub async fn toggles(&self) -> McpToggles {
+        McpToggles::from_setting(self.backend.setting(TOGGLES_SETTING).await.as_ref())
     }
 
     pub fn handle_plugin_changed(&self, event: &dlabs_events::PluginChanged) {
@@ -68,7 +78,8 @@ impl McpServer {
         self.registry.unregister_package_tools(&event.plugin_id);
     }
 
-    pub async fn handle_request(&self, req: JsonRpcRequest) -> Option<JsonRpcResponse> {
+    /// `session` is the request's `X-AiChat-Session` header.
+    pub async fn handle_request(&self, req: JsonRpcRequest, session: Option<&str>) -> Option<JsonRpcResponse> {
         debug!(method = %req.method, "Handling MCP JSON-RPC request");
 
         match req.method.as_str() {
@@ -105,8 +116,8 @@ impl McpServer {
             }
             "ping" => Some(JsonRpcResponse::success(req.id, json!({}))),
             "tools/list" => {
-                let is_tainted = self.context.is_tainted();
-                let tools = self.registry.offered_tools(is_tainted);
+                let ctx = self.context_for(session).await;
+                let tools = self.registry.offered_tools(&self.toggles().await, ctx.tracked_taint());
                 let result = ToolsListResult {
                     tools,
                     next_cursor: None,
@@ -142,7 +153,9 @@ impl McpServer {
                 let empty_args = json!({});
                 let arguments = params.get("arguments").unwrap_or(&empty_args);
 
-                match self.registry.call_tool(name, &self.context, arguments).await {
+                let ctx = self.context_for(session).await;
+                let toggles = self.toggles().await;
+                match self.registry.call_tool(name, &ctx, arguments, &toggles).await {
                     Ok(tool_res) => Some(JsonRpcResponse::success(
                         req.id,
                         serde_json::to_value(tool_res).unwrap_or(Value::Null),

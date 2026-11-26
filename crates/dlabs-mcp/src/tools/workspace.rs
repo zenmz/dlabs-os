@@ -1,8 +1,20 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::backend::ActivityFilter;
 use crate::protocol::ToolCallResult;
-use crate::tool::{ActivityRecord, Tool, ToolContext, ToolError};
+use crate::tool::{Tool, ToolContext, ToolError};
+use crate::tools::{backend_error, int_arg, iso_timestamp, text_arg, truthy_arg};
+
+fn entity_icon(entity_type: &str) -> &'static str {
+    match entity_type {
+        "workflow" => "⚡",
+        "task" => "📋",
+        "artifact" => "📦",
+        "p2p" => "🌐",
+        _ => "📌",
+    }
+}
 
 /// `workspace.audit_log`
 pub struct WorkspaceAuditLogTool;
@@ -54,60 +66,61 @@ impl Tool for WorkspaceAuditLogTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let entity_type = args.get("entity_type").and_then(|v| v.as_str()).map(|s| s.trim());
-        let entity_uuid = args.get("entity_uuid").and_then(|v| v.as_str()).map(|s| s.trim());
-        let actor_type = args.get("actor_type").and_then(|v| v.as_str()).map(|s| s.trim());
-        let severity = args.get("severity").and_then(|v| v.as_str()).map(|s| s.trim());
-        let limit = args
-            .get("limit")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(25)
-            .clamp(1, 100) as usize;
+        let filter = |key: &str| truthy_arg(args, key).then(|| text_arg(args, key));
+        let limit = match int_arg(args, "limit") {
+            0 => 25,
+            n => n.min(100),
+        }
+        .max(0) as usize;
 
-        let activities = ctx.activities.read().map(|g| g.clone()).unwrap_or_default();
-
-        let filtered: Vec<ActivityRecord> = activities
-            .into_iter()
-            .rev()
-            .filter(|a| {
-                if let Some(et) = entity_type {
-                    if !et.is_empty() && a.entity_type != et {
-                        return false;
-                    }
-                }
-                if let Some(eu) = entity_uuid {
-                    if !eu.is_empty() && a.entity_uuid.as_deref() != Some(eu) {
-                        return false;
-                    }
-                }
-                if let Some(at) = actor_type {
-                    if !at.is_empty() && a.actor_type != at {
-                        return false;
-                    }
-                }
-                if let Some(sev) = severity {
-                    if !sev.is_empty() && a.severity != sev {
-                        return false;
-                    }
-                }
-                true
+        let records = ctx
+            .backend()
+            .activities(ActivityFilter {
+                entity_type: filter("entity_type"),
+                entity_uuid: filter("entity_uuid"),
+                actor_type: filter("actor_type"),
+                severity: filter("severity"),
+                limit,
             })
-            .take(limit)
-            .collect();
+            .await
+            .map_err(backend_error)?;
 
-        let timeline_lines: Vec<String> = filtered
-            .iter()
-            .map(|a| {
-                let time = a.created_at.format("%Y-%m-%d %H:%M:%S");
-                format!("{time} [{}] {} (Status: {})", a.actor_name, a.summary, a.severity)
-            })
-            .collect();
+        let field = |a: &Value, key: &str| a.get(key).cloned().unwrap_or(Value::Null);
+        let text = |a: &Value, key: &str| a.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+        let mut timeline = Vec::with_capacity(records.len());
+        let mut activities = Vec::with_capacity(records.len());
+        for a in &records {
+            let time = a
+                .get("created_at")
+                .and_then(Value::as_str)
+                .filter(|t| t.len() >= 19)
+                .map(|t| t[..19].replace('T', " "))
+                .unwrap_or_else(|| "-".to_string());
+            timeline.push(format!(
+                "{time} {} [{}] {} (Status: {})",
+                entity_icon(&text(a, "entity_type")),
+                text(a, "actor_name"),
+                text(a, "summary"),
+                text(a, "severity"),
+            ));
+            activities.push(json!({
+                "uuid": field(a, "uuid"),
+                "activity_type": field(a, "activity_type"),
+                "entity_type": field(a, "entity_type"),
+                "entity_uuid": field(a, "entity_uuid"),
+                "actor_type": field(a, "actor_type"),
+                "actor_name": field(a, "actor_name"),
+                "summary": field(a, "summary"),
+                "severity": field(a, "severity"),
+                "created_at": iso_timestamp(&field(a, "created_at")),
+            }));
+        }
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,
-            "activities": filtered,
-            "timeline": timeline_lines,
-            "count": timeline_lines.len()
+            "total_retrieved": activities.len(),
+            "timeline_text": timeline.join("\n"),
+            "activities": activities
         })))
     }
 }

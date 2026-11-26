@@ -1,9 +1,52 @@
 use async_trait::async_trait;
-use chrono::Utc;
-use serde_json::{json, Value};
+use chrono::{DateTime, NaiveDate, NaiveDateTime};
+use serde_json::{json, Map, Value};
 
+use crate::backend::{NewTask, TaskChanges, TaskQuery};
 use crate::protocol::ToolCallResult;
-use crate::tool::{TaskRecord, Tool, ToolContext, ToolError};
+use crate::tool::{carries_peer_data, Tool, ToolContext, ToolError, PEER_DATA_KEY};
+use crate::tools::{backend_error, int_arg, iso_timestamp, text_arg, truthy_arg};
+
+const PRIORITIES: [&str; 4] = ["low", "medium", "high", "urgent"];
+const STATUSES: [&str; 4] = ["todo", "in_progress", "done", "archived"];
+
+/// A free-form date as `YYYY-MM-DD`; `None` when it does not parse.
+fn parse_due_date(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let date = NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .ok()
+        .or_else(|| DateTime::parse_from_rfc3339(raw).ok().map(|d| d.date_naive()))
+        .or_else(|| NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S").ok().map(|d| d.date()))
+        .or_else(|| NaiveDate::parse_from_str(raw, "%d-%m-%Y").ok())
+        .or_else(|| NaiveDate::parse_from_str(raw, "%Y/%m/%d").ok())?;
+    Some(date.format("%Y-%m-%d").to_string())
+}
+
+/// A task row with its dates in the serialized model form (ISO-8601, `due_date` at midnight UTC).
+pub(crate) fn task_json(row: &Value) -> Value {
+    let mut task = row.clone();
+    if let Some(obj) = task.as_object_mut() {
+        for key in ["completed_at", "created_at", "updated_at"] {
+            if let Some(v) = obj.get(key) {
+                let iso = iso_timestamp(v);
+                obj.insert(key.to_string(), iso);
+            }
+        }
+        if let Some(due) = obj.get("due_date").and_then(Value::as_str).filter(|d| d.len() == 10) {
+            let due = format!("{due}T00:00:00.000000Z");
+            obj.insert("due_date".to_string(), Value::String(due));
+        }
+    }
+    task
+}
+
+fn loose_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
 
 /// `task.create`
 pub struct TaskCreateTool;
@@ -55,75 +98,50 @@ impl Tool for TaskCreateTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let title = args
-            .get("title")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
-
+        let title = text_arg(args, "title").trim().to_string();
         if title.is_empty() {
             return Err(ToolError::Validation("Field \"title\" is required.".to_string()));
         }
 
-        let priority_str = args
+        let priority = args
             .get("priority")
-            .and_then(|v| v.as_str())
+            .and_then(Value::as_str)
+            .filter(|p| PRIORITIES.contains(p))
             .unwrap_or("medium");
-        let priority = if ["low", "medium", "high", "urgent"].contains(&priority_str) {
-            priority_str
-        } else {
-            "medium"
+        let due_date = truthy_arg(args, "due_date")
+            .then(|| parse_due_date(&text_arg(args, "due_date")))
+            .flatten();
+        let tags = match args.get("tags") {
+            Some(Value::Array(items)) => Some(items.clone()),
+            Some(Value::Object(map)) => Some(map.values().cloned().collect()),
+            _ => None,
         };
 
-        let description = args
-            .get("description")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let due_date = args
-            .get("due_date")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let tags: Option<Vec<String>> = args
-            .get("tags")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|item| item.as_str().map(|s| s.to_string()))
-                    .collect()
-            });
+        let mut metadata = Map::new();
+        if ctx.tracked_taint() {
+            metadata.insert(PEER_DATA_KEY.to_string(), json!(true));
+        }
+        metadata.insert("created_via".to_string(), json!("mcp_agent"));
 
-        let mut tasks = ctx.tasks.write().map_err(|_| {
-            ToolError::Execution("Failed to acquire tasks lock".to_string())
-        })?;
+        let task = ctx
+            .backend()
+            .create_task(NewTask {
+                title,
+                description: args.get("description").and_then(loose_text),
+                priority: priority.to_string(),
+                due_date,
+                tags,
+                metadata,
+            })
+            .await
+            .map_err(backend_error)?;
 
-        let id = (tasks.len() as i64) + 1;
-        let record = TaskRecord {
-            id,
-            title: title.to_string(),
-            description: description.clone(),
-            status: "todo".to_string(),
-            priority: priority.to_string(),
-            due_date: due_date.clone(),
-            tags: tags.clone(),
-            metadata: Some(json!({ "created_via": "mcp_agent" })),
-            completed_at: None,
-            created_at: Utc::now(),
-        };
-
-        tasks.push(record.clone());
-
-        ctx.record_activity(
-            "task",
-            Some(id.to_string()),
-            "agent",
-            "AI Assistant",
-            format!("Created task #{id}: {title}"),
-            "info",
-        );
-
+        let task_title = task.get("title").and_then(Value::as_str).unwrap_or_default();
+        let id = task.get("id").cloned().unwrap_or(Value::Null);
         Ok(ToolCallResult::json(&json!({
             "ok": true,
-            "task": record
+            "message": format!("Task \"{task_title}\" created (ID: {id})."),
+            "task": task_json(&task)
         })))
     }
 }
@@ -170,46 +188,32 @@ impl Tool for TaskDelegateTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let id = args.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-        let peer = args
-            .get("peer")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
+        let id = int_arg(args, "id");
+        let peer = text_arg(args, "peer").trim().to_string();
 
         if id == 0 || peer.is_empty() {
             return Err(ToolError::Validation(
                 "Fields \"id\" (task) and \"peer\" are required.".to_string(),
             ));
         }
-
         if ctx.is_tainted() {
             return Err(ToolError::PeerDataGuardrail(
                 "This chat already contains data from other people, so it cannot send tasks to peers. The owner can delegate from the task list, or start a new chat.".to_string(),
             ));
         }
 
-        let handover_id = uuid::Uuid::new_v4().to_string();
-        let target_endpoint = if peer.len() == 64 {
-            peer.to_string()
-        } else {
-            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string()
-        };
-
-        ctx.record_activity(
-            "task",
-            Some(id.to_string()),
-            "agent",
-            "AI Assistant",
-            format!("Delegated task #{id} to peer {target_endpoint}"),
-            "info",
-        );
+        let instructions = args.get("instructions").and_then(loose_text);
+        let delegation = ctx
+            .backend()
+            .delegate_task(id, &peer, instructions.as_deref())
+            .await
+            .map_err(backend_error)?;
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,
-            "message": format!("Task ID #{id} delegated to peer {target_endpoint}."),
-            "handover_id": handover_id,
-            "recipient_endpoint_id": target_endpoint
+            "message": format!("Task ID #{id} delegated to peer {}.", delegation.recipient_endpoint_id),
+            "handover_id": delegation.handover_id,
+            "recipient_endpoint_id": delegation.recipient_endpoint_id
         })))
     }
 }
@@ -256,36 +260,26 @@ impl Tool for TaskListTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let status = args.get("status").and_then(|v| v.as_str()).map(|s| s.trim());
-        let priority = args.get("priority").and_then(|v| v.as_str()).map(|s| s.trim());
-        let limit = args
-            .get("limit")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(20)
-            .clamp(1, 100) as usize;
+        let filter = |key: &str| truthy_arg(args, key).then(|| text_arg(args, key));
+        let limit = match int_arg(args, "limit") {
+            0 => 20,
+            n => n,
+        }
+        .clamp(1, 100) as usize;
 
-        let tasks = ctx.tasks.read().map(|g| g.clone()).unwrap_or_default();
-        let filtered: Vec<TaskRecord> = tasks
-            .into_iter()
-            .filter(|t| {
-                if let Some(s) = status {
-                    if !s.is_empty() && t.status != s {
-                        return false;
-                    }
-                }
-                if let Some(p) = priority {
-                    if !p.is_empty() && t.priority != p {
-                        return false;
-                    }
-                }
-                true
-            })
-            .take(limit)
-            .collect();
+        let page = ctx
+            .backend()
+            .list_tasks(TaskQuery { status: filter("status"), priority: filter("priority"), limit })
+            .await
+            .map_err(backend_error)?;
+        if page.tasks.iter().any(carries_peer_data) {
+            ctx.mark_tainted().await;
+        }
 
+        let tasks: Vec<Value> = page.tasks.iter().map(task_json).collect();
         Ok(ToolCallResult::json(&json!({
-            "tasks": filtered,
-            "count": filtered.len()
+            "tasks": tasks,
+            "summary": page.summary
         })))
     }
 }
@@ -340,60 +334,52 @@ impl Tool for TaskUpdateTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let id = args.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        let id = int_arg(args, "id");
         if id == 0 {
-            return Err(ToolError::Validation("Field \"id\" is required.".to_string()));
+            return Err(ToolError::Validation("Field \"id\" (task) is required.".to_string()));
         }
 
-        let mut tasks = ctx.tasks.write().map_err(|_| {
-            ToolError::Execution("Failed to acquire tasks lock".to_string())
-        })?;
+        let backend = ctx.backend();
+        if backend.find_task(id).await.map_err(backend_error)?.is_none() {
+            return Err(ToolError::NotFound(format!("Task with ID {id} not found.")));
+        }
 
-        let task = match tasks.iter_mut().find(|t| t.id == id) {
-            Some(t) => t,
-            None => return Err(ToolError::NotFound(format!("Task with ID #{id} not found."))),
+        let title = text_arg(args, "title").trim().to_string();
+        let mut changes = TaskChanges {
+            title: (!title.is_empty()).then_some(title),
+            description: args.get("description").map(loose_text),
+            priority: args
+                .get("priority")
+                .and_then(Value::as_str)
+                .filter(|p| PRIORITIES.contains(p))
+                .map(str::to_string),
+            status: args
+                .get("status")
+                .and_then(Value::as_str)
+                .filter(|s| STATUSES.contains(s))
+                .map(str::to_string),
+            peer_data: false,
         };
+        let changed = changes.title.is_some()
+            || changes.description.is_some()
+            || changes.priority.is_some()
+            || changes.status.is_some();
 
-        if let Some(title) = args.get("title").and_then(|v| v.as_str()) {
-            let t = title.trim();
-            if !t.is_empty() {
-                task.title = t.to_string();
-            }
-        }
-
-        if let Some(desc) = args.get("description").and_then(|v| v.as_str()) {
-            task.description = Some(desc.to_string());
-        }
-
-        if let Some(prio) = args.get("priority").and_then(|v| v.as_str()) {
-            if ["low", "medium", "high", "urgent"].contains(&prio) {
-                task.priority = prio.to_string();
-            }
-        }
-
-        if let Some(st) = args.get("status").and_then(|v| v.as_str()) {
-            if ["todo", "in_progress", "done", "archived"].contains(&st) {
-                task.status = st.to_string();
-                if st == "done" && task.completed_at.is_none() {
-                    task.completed_at = Some(Utc::now());
-                }
-            }
-        }
-
-        let updated = task.clone();
-
-        ctx.record_activity(
-            "task",
-            Some(id.to_string()),
-            "agent",
-            "AI Assistant",
-            format!("Updated task #{id}"),
-            "info",
-        );
+        let task = if changed {
+            changes.peer_data = ctx.tracked_taint();
+            backend.update_task(id, changes).await.map_err(backend_error)?
+        } else {
+            backend
+                .find_task(id)
+                .await
+                .map_err(backend_error)?
+                .ok_or_else(|| ToolError::NotFound(format!("Task with ID {id} not found.")))?
+        };
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,
-            "task": updated
+            "message": format!("Task ID {id} updated."),
+            "task": task_json(&task)
         })))
     }
 }

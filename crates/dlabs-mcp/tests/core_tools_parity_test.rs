@@ -27,11 +27,11 @@ fn test_25_core_tools_schema_parity() {
     let registry = ToolRegistry::new();
     register_all_core_tools(&registry);
 
-    let offered = registry.offered_tools(false);
+    let offered = registry.offered_tools(&dlabs_mcp::McpToggles::default(), false);
     assert_eq!(
         offered.len(),
-        25,
-        "Tool registry should offer exactly 25 core tools"
+        27,
+        "Tool registry should offer exactly 27 core tools (25 + dsystem.list_items/uninstall)"
     );
 
     for (tool_name, expected) in expected_tools.iter() {

@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 
 use crate::protocol::ToolCallResult;
 use crate::tool::{Tool, ToolContext, ToolError};
+use crate::tools::text_arg;
 
 /// `system.health_check`
 pub struct SystemHealthCheckTool;
@@ -40,35 +41,24 @@ impl Tool for SystemHealthCheckTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let filter = args
-            .get("filter")
-            .and_then(|v| v.as_str())
-            .unwrap_or("all");
+        let mut status = ctx
+            .backend()
+            .daemons_status()
+            .await
+            .map_err(|e| ToolError::Execution(format!("Failed to check system health: {e}")))?;
 
-        let daemons = ctx.daemons.read().map(|g| g.clone()).unwrap_or_default();
+        let flag = match text_arg(args, "filter").as_str() {
+            "failed" => Some("is_failed"),
+            "running" => Some("is_running"),
+            _ => None,
+        };
+        if let Some(flag) = flag
+            && let Some(daemons) = status.get_mut("daemons").and_then(Value::as_array_mut)
+        {
+            daemons.retain(|d| d.get(flag).and_then(Value::as_bool).unwrap_or(false));
+        }
 
-        let filtered_daemons: Vec<Value> = daemons
-            .into_iter()
-            .filter(|d| {
-                if filter == "failed" {
-                    d.get("is_failed").and_then(|v| v.as_bool()).unwrap_or(false)
-                } else if filter == "running" {
-                    d.get("is_running").and_then(|v| v.as_bool()).unwrap_or(false)
-                } else {
-                    true
-                }
-            })
-            .collect();
-
-        Ok(ToolCallResult::json(&json!({
-            "status": "healthy",
-            "daemons": filtered_daemons,
-            "system_resources": {
-                "memory_used_mb": 512,
-                "memory_total_mb": 4096,
-                "disk_used_percent": 35
-            }
-        })))
+        Ok(ToolCallResult::json(&status))
     }
 }
 
@@ -111,46 +101,29 @@ impl Tool for SystemRestartDaemonTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let slug = args
-            .get("slug")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
-
+        let slug = text_arg(args, "slug").trim().to_string();
         if slug.is_empty() {
             return Err(ToolError::Validation(
                 "Parameter \"slug\" is required.".to_string(),
             ));
         }
 
-        if ctx.is_tainted() {
-            return Err(ToolError::PeerDataGuardrail(
-                "This chat already contains data from other people, so it cannot restart system daemons.".to_string(),
-            ));
-        }
+        let reason = match args.get("reason") {
+            None | Some(Value::Null) => "Self-healing triggered by AI Agent".to_string(),
+            Some(_) => text_arg(args, "reason"),
+        };
 
-        let reason = args
-            .get("reason")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Self-healing triggered by AI Agent");
-
-        ctx.record_activity(
-            "system",
-            Some(slug.to_string()),
-            "agent",
-            "AI Autonomous Agent",
-            format!("Restarted daemon '{slug}' for reason: {reason}"),
-            "notice",
-        );
+        let result = ctx
+            .backend()
+            .restart_daemon(&slug, &reason)
+            .await
+            .map_err(|e| ToolError::Execution(format!("Failed to restart daemon '{slug}': {e}")))?;
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,
             "slug": slug,
             "message": format!("Daemon unit '{slug}' restarted for self-healing."),
-            "result": {
-                "status": "restarted",
-                "reason": reason
-            }
+            "result": result
         })))
     }
 }

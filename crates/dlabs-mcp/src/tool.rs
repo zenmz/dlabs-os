@@ -1,12 +1,11 @@
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+use crate::backend::CoreBackend;
 use crate::protocol::{ToolCallResult, ToolDefinition};
 
 #[derive(Debug, Error)]
@@ -21,208 +20,91 @@ pub enum ToolError {
     PeerDataGuardrail(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TaskRecord {
-    pub id: i64,
-    pub title: String,
-    pub description: Option<String>,
-    pub status: String,
-    pub priority: String,
-    pub due_date: Option<String>,
-    pub tags: Option<Vec<String>>,
-    pub metadata: Option<Value>,
-    pub completed_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
+/// Header the assistant runtime sends on an owner chat's `dlabs` server; the model cannot set it.
+pub const SESSION_HEADER: &str = "X-AiChat-Session";
+
+/// The assistant chat behind one MCP request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatScope {
+    /// `X-AiChat-Session`; `None` for a client that is not an assistant chat (the owner's own MCP client).
+    pub session: Option<String>,
+    /// The chat already holds member-written data; also true for an unknown or contact (`p2p-*`) session and without a session.
+    pub tainted: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkflowArtifact {
-    pub uuid: String,
-    pub name: String,
-    pub content: String,
-    pub mime_type: Option<String>,
-    pub step_id: Option<String>,
-    pub task_id: Option<i64>,
-    pub creator_name: Option<String>,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkflowRecord {
-    pub uuid: String,
-    pub title: String,
-    pub description: Option<String>,
-    pub status: String,
-    pub current_step: usize,
-    pub steps: Vec<Value>,
-    pub artifacts: Vec<WorkflowArtifact>,
-    pub initial_context: Option<Value>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ActivityRecord {
-    pub id: i64,
-    pub entity_type: String,
-    pub entity_uuid: Option<String>,
-    pub actor_type: String,
-    pub actor_name: String,
-    pub summary: String,
-    pub severity: String,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ToolContext {
-    pub settings: Arc<RwLock<HashMap<String, Value>>>,
-    pub plugins: Arc<RwLock<Vec<String>>>,
-    pub widgets: Arc<RwLock<Vec<String>>>,
-    pub tasks: Arc<RwLock<Vec<TaskRecord>>>,
-    pub workflows: Arc<RwLock<Vec<WorkflowRecord>>>,
-    pub activities: Arc<RwLock<Vec<ActivityRecord>>>,
-    pub tracked_taint: Arc<RwLock<bool>>,
-    pub daemons: Arc<RwLock<Vec<Value>>>,
-    pub p2p_ca_status: Arc<RwLock<Value>>,
-    pub p2p_peers: Arc<RwLock<Vec<Value>>>,
-    pub p2p_mailbox: Arc<RwLock<Value>>,
-}
-
-impl Default for ToolContext {
-    fn default() -> Self {
-        Self::new()
+impl ChatScope {
+    /// A caller that is not an assistant chat: keeps every tool, but sends toward peers still count as tainted.
+    pub fn untracked() -> Self {
+        Self { session: None, tainted: true }
     }
+
+    pub async fn resolve(session: Option<&str>, backend: &dyn CoreBackend) -> Self {
+        let Some(session) = session.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Self::untracked();
+        };
+        let tainted = session.starts_with("p2p-") || backend.session_peer_data(session).await.unwrap_or(true);
+        Self { session: Some(session.to_string()), tainted }
+    }
+}
+
+/// Per-request tool context: the core backend and the taint of the calling chat.
+pub struct ToolContext {
+    backend: Arc<dyn CoreBackend>,
+    session: Option<String>,
+    tainted: AtomicBool,
 }
 
 impl ToolContext {
-    pub fn new() -> Self {
-        let mut settings = HashMap::new();
-        settings.insert(
-            "desktop_theme".to_string(),
-            Value::String("dark".to_string()),
-        );
-        settings.insert("desktop_background".to_string(), Value::Null);
-        settings.insert("widgets.layout".to_string(), serde_json::json!({}));
-
-        let default_daemons = vec![
-            serde_json::json!({
-                "slug": "p2p",
-                "name": "P2P Daemon",
-                "is_running": true,
-                "is_failed": false,
-            }),
-            serde_json::json!({
-                "slug": "metrics",
-                "name": "Metrics Daemon",
-                "is_running": true,
-                "is_failed": false,
-            }),
-            serde_json::json!({
-                "slug": "dcode",
-                "name": "DCode Daemon",
-                "is_running": true,
-                "is_failed": false,
-            }),
-        ];
-
-        let default_ca_status = serde_json::json!({
-            "founder": true,
-            "ca_public_key": "ca_pk_test_sample",
-            "node_certificate": "sample_cert",
-            "trusted_cas_count": 1,
-            "is_valid": true,
-        });
-
-        let default_peers = vec![
-            serde_json::json!({
-                "endpoint_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                "name": "Architect Node",
-                "role": "architect",
-                "online": true,
-            }),
-            serde_json::json!({
-                "endpoint_id": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-                "name": "QA Node",
-                "role": "qa",
-                "online": false,
-            }),
-        ];
-
-        let default_mailbox = serde_json::json!({
-            "outbox_queue_count": 0,
-            "pending_inbox_count": 0,
-            "disk_capacity_bytes": 104857600,
-            "health_status": "healthy",
-        });
-
-        Self {
-            settings: Arc::new(RwLock::new(settings)),
-            plugins: Arc::new(RwLock::new(vec![
-                "dsystem".to_string(),
-                "dwebenv".to_string(),
-                "dcode".to_string(),
-            ])),
-            widgets: Arc::new(RwLock::new(vec![
-                "ai-chat".to_string(),
-                "metrics".to_string(),
-            ])),
-            tasks: Arc::new(RwLock::new(Vec::new())),
-            workflows: Arc::new(RwLock::new(Vec::new())),
-            activities: Arc::new(RwLock::new(Vec::new())),
-            tracked_taint: Arc::new(RwLock::new(false)),
-            daemons: Arc::new(RwLock::new(default_daemons)),
-            p2p_ca_status: Arc::new(RwLock::new(default_ca_status)),
-            p2p_peers: Arc::new(RwLock::new(default_peers)),
-            p2p_mailbox: Arc::new(RwLock::new(default_mailbox)),
-        }
+    pub fn new(backend: Arc<dyn CoreBackend>, scope: ChatScope) -> Self {
+        Self { backend, session: scope.session, tainted: AtomicBool::new(scope.tainted) }
     }
 
+    pub fn backend(&self) -> &dyn CoreBackend {
+        self.backend.as_ref()
+    }
+
+    /// The request comes from an assistant chat (it carries the session header).
+    pub fn is_tracked(&self) -> bool {
+        self.session.is_some()
+    }
+
+    /// The `X-AiChat-Session` of the calling chat.
+    pub fn session(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+
+    /// Sends toward peers need the owner: true for a marked chat and for any caller that is not an assistant chat.
     pub fn is_tainted(&self) -> bool {
-        self.tracked_taint
-            .read()
-            .map(|g| *g)
-            .unwrap_or(false)
+        self.tainted.load(Ordering::Relaxed)
     }
 
-    pub fn set_tainted(&self, tainted: bool) {
-        if let Ok(mut g) = self.tracked_taint.write() {
-            *g = tainted;
+    /// A tracked assistant chat that holds member data: only read-only and peer-aware tools are offered.
+    pub fn tracked_taint(&self) -> bool {
+        self.is_tracked() && self.is_tainted()
+    }
+
+    /// Marks the chat for good once a tool hands it member-written content.
+    pub async fn mark_tainted(&self) {
+        let Some(session) = self.session.as_deref() else { return };
+        if !self.tainted.swap(true, Ordering::Relaxed) && !session.starts_with("p2p-") {
+            self.backend.mark_session_peer_data(session).await;
         }
     }
+}
 
-    pub fn get_setting(&self, key: &str) -> Option<Value> {
-        self.settings.read().ok().and_then(|g| g.get(key).cloned())
-    }
+/// Peer-provenance stamp on tasks and workflow contexts written from a chat that holds member data.
+pub const PEER_DATA_KEY: &str = "p2p_peer_data";
 
-    pub fn set_setting(&self, key: String, value: Value) {
-        if let Ok(mut g) = self.settings.write() {
-            g.insert(key, value);
-        }
+/// Whether a task (by its `metadata`) or a workflow (by its `context`) came from peers or from a marked chat.
+pub fn carries_peer_data(row: &Value) -> bool {
+    if let Some(context) = row.get("context").and_then(Value::as_object) {
+        return context.contains_key(PEER_DATA_KEY);
     }
-
-    pub fn record_activity(
-        &self,
-        entity_type: impl Into<String>,
-        entity_uuid: Option<String>,
-        actor_type: impl Into<String>,
-        actor_name: impl Into<String>,
-        summary: impl Into<String>,
-        severity: impl Into<String>,
-    ) {
-        if let Ok(mut g) = self.activities.write() {
-            let next_id = (g.len() as i64) + 1;
-            g.push(ActivityRecord {
-                id: next_id,
-                entity_type: entity_type.into(),
-                entity_uuid,
-                actor_type: actor_type.into(),
-                actor_name: actor_name.into(),
-                summary: summary.into(),
-                severity: severity.into(),
-                created_at: Utc::now(),
-            });
-        }
-    }
+    row.get("metadata").and_then(Value::as_object).is_some_and(|meta| {
+        [PEER_DATA_KEY, "p2p_task_ref", "p2p_provenance", "p2p_shared_board"]
+            .iter()
+            .any(|key| meta.contains_key(*key))
+    })
 }
 
 #[async_trait]

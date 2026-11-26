@@ -335,7 +335,7 @@
     },
     "workflow.advance": {
         "name": "workflow.advance",
-        "description": "Completes the active workflow step, records artifact output, and advances the workflow to the next role's agent.",
+        "description": "Completes the active workflow step, records artifact output, and advances the workflow; the next step goes to its assignee, or to a local task when it has none.",
         "inputSchema": {
             "properties": {
                 "workflow_uuid": {
@@ -407,6 +407,10 @@
                 "description": {
                     "description": "Summary of the workflow goal",
                     "type": "string"
+                },
+                "assignees": {
+                    "description": "Trusted contact per role, as endpoint id or exact name, e.g. {\"backend\": \"Rina\"}; a role without one stays on this node. Set only when the owner named the person.",
+                    "type": "object"
                 },
                 "initial_context": {
                     "description": "Initial workflow context data (e.g. repo name, issue id, reference documents)",

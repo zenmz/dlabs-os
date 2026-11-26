@@ -1,81 +1,73 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
+use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::protocol::{INVALID_PARAMS, JsonRpcError, ToolCallResult, ToolDefinition};
 use crate::tool::{Tool, ToolContext, ToolError};
 
-#[derive(Debug, Clone)]
-pub struct McpToggleStore {
-    inner: Arc<RwLock<ToggleState>>,
+/// Core setting holding the global and per-tool MCP switches: `{enabled: bool, disabled: [tool names]}`.
+pub const TOGGLES_SETTING: &str = "mcp_tool_toggles";
+
+/// The MCP switches as stored; read fresh for every request, so a change applies without a restart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpToggles {
+    pub enabled: bool,
+    pub disabled: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone)]
-struct ToggleState {
-    global_enabled: bool,
-    disabled: HashSet<String>,
-}
-
-impl Default for McpToggleStore {
+impl Default for McpToggles {
     fn default() -> Self {
-        Self::new()
+        Self { enabled: true, disabled: BTreeSet::new() }
     }
 }
 
-impl McpToggleStore {
-    pub fn new() -> Self {
+impl McpToggles {
+    pub fn from_setting(stored: Option<&Value>) -> Self {
+        let Some(stored) = stored else { return Self::default() };
         Self {
-            inner: Arc::new(RwLock::new(ToggleState {
-                global_enabled: true,
-                disabled: HashSet::new(),
-            })),
+            enabled: stored.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            disabled: stored
+                .get("disabled")
+                .and_then(Value::as_array)
+                .map(|names| names.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default(),
         }
     }
 
-    pub fn is_global_enabled(&self) -> bool {
-        self.inner
-            .read()
-            .map(|g| g.global_enabled)
-            .unwrap_or(true)
-    }
-
-    pub fn set_global_enabled(&self, enabled: bool) {
-        if let Ok(mut g) = self.inner.write() {
-            g.global_enabled = enabled;
-        }
+    pub fn to_setting(&self) -> Value {
+        json!({ "enabled": self.enabled, "disabled": self.disabled })
     }
 
     pub fn is_tool_enabled(&self, name: &str) -> bool {
-        self.inner
-            .read()
-            .map(|g| g.global_enabled && !g.disabled.contains(name))
-            .unwrap_or(true)
+        !self.disabled.contains(name)
     }
 
-    pub fn set_tool_enabled(&self, name: &str, enabled: bool) {
-        if let Ok(mut g) = self.inner.write() {
-            if enabled {
-                g.disabled.remove(name);
-            } else {
-                g.disabled.insert(name.to_string());
-            }
+    /// Offered and callable: the server is on and the tool is not switched off.
+    pub fn allows(&self, name: &str) -> bool {
+        self.enabled && self.is_tool_enabled(name)
+    }
+
+    pub fn set_tool_enabled(&mut self, name: &str, enabled: bool) {
+        if enabled {
+            self.disabled.remove(name);
+        } else {
+            self.disabled.insert(name.to_string());
         }
-    }
-
-    pub fn disabled_tools(&self) -> Vec<String> {
-        self.inner
-            .read()
-            .map(|g| g.disabled.iter().cloned().collect())
-            .unwrap_or_default()
     }
 }
 
-pub type GuestToolCallback = Arc<
-    dyn Fn(&ToolContext, &Value) -> Result<ToolCallResult, ToolError> + Send + Sync,
->;
+pub type GuestToolFuture = Pin<Box<dyn Future<Output = Result<ToolCallResult, ToolError>> + Send>>;
 
+/// Runs one call of a package tool with its JSON arguments.
+pub type GuestToolCallback = Arc<dyn Fn(Value) -> GuestToolFuture + Send + Sync>;
+
+/// Argument key the core sets on every package tool call; the caller's own value is replaced, so it cannot be spoofed.
+pub const GUEST_META_KEY: &str = "_meta";
+
+/// A tool exported by a package backend (its WASM `mcp` interface).
 pub struct GuestTool {
     pub tool_name: String,
     pub tool_description: String,
@@ -120,16 +112,31 @@ impl Tool for GuestTool {
         self.allowed_with_peer_data
     }
 
+    /// Packages see the calling chat in `_meta`: `{"dlabs/chat_session": id|null, "dlabs/chat_tainted": bool}`.
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        (self.handler)(ctx, args)
+        let mut args = match args {
+            Value::Object(map) => map.clone(),
+            _ => serde_json::Map::new(),
+        };
+        args.insert(
+            GUEST_META_KEY.to_string(),
+            json!({ "dlabs/chat_session": ctx.session(), "dlabs/chat_tainted": ctx.is_tainted() }),
+        );
+        (self.handler)(Value::Object(args)).await
     }
+}
+
+/// One registered tool with the group it belongs to: `core`, or the owning package id.
+#[derive(Debug, Clone)]
+pub struct CatalogEntry {
+    pub definition: ToolDefinition,
+    pub group: String,
 }
 
 #[derive(Clone)]
 pub struct ToolRegistry {
     tools: Arc<RwLock<HashMap<String, Arc<dyn Tool>>>>,
     package_tools: Arc<RwLock<HashMap<String, Vec<String>>>>,
-    toggles: McpToggleStore,
 }
 
 impl Default for ToolRegistry {
@@ -143,12 +150,7 @@ impl ToolRegistry {
         Self {
             tools: Arc::new(RwLock::new(HashMap::new())),
             package_tools: Arc::new(RwLock::new(HashMap::new())),
-            toggles: McpToggleStore::new(),
         }
-    }
-
-    pub fn toggles(&self) -> &McpToggleStore {
-        &self.toggles
     }
 
     pub fn register(&self, tool: Arc<dyn Tool>) {
@@ -167,25 +169,50 @@ impl ToolRegistry {
         allowed_with_peer_data: bool,
         handler: GuestToolCallback,
     ) {
-        let guest_tool = Arc::new(GuestTool {
-            tool_name: name.to_string(),
-            tool_description: description.to_string(),
-            tool_schema: input_schema,
-            read_only,
-            allowed_with_peer_data,
-            package_id: package_id.to_string(),
-            handler,
-        });
+        self.register_package_tool(
+            package_id,
+            Arc::new(GuestTool {
+                tool_name: name.to_string(),
+                tool_description: description.to_string(),
+                tool_schema: input_schema,
+                read_only,
+                allowed_with_peer_data,
+                package_id: package_id.to_string(),
+                handler,
+            }),
+        );
+    }
 
+    /// Registers a tool owned by a package, so `unregister_package_tools` removes it with the package.
+    pub fn register_package_tool(&self, package_id: &str, tool: Arc<dyn Tool>) {
+        let name = tool.name().to_string();
         if let Ok(mut g) = self.tools.write() {
-            g.insert(name.to_string(), guest_tool);
+            g.insert(name.clone(), tool);
         }
 
         if let Ok(mut g) = self.package_tools.write() {
-            g.entry(package_id.to_string())
-                .or_default()
-                .push(name.to_string());
+            g.entry(package_id.to_string()).or_default().push(name);
         }
+    }
+
+    /// Replaces the whole tool set of a package; an empty set still records the package as registered.
+    pub fn replace_package_tools(&self, package_id: &str, tools: Vec<Arc<dyn Tool>>) {
+        self.unregister_package_tools(package_id);
+        let names = tools.iter().map(|t| t.name().to_string()).collect();
+        if let Ok(mut g) = self.tools.write() {
+            for tool in tools {
+                g.insert(tool.name().to_string(), tool);
+            }
+        }
+        if let Ok(mut g) = self.package_tools.write() {
+            g.insert(package_id.to_string(), names);
+        }
+    }
+
+    pub fn has_package(&self, package_id: &str) -> bool {
+        self.package_tools
+            .read()
+            .is_ok_and(|g| g.contains_key(package_id))
     }
 
     pub fn unregister_package_tools(&self, package_id: &str) {
@@ -203,22 +230,6 @@ impl ToolRegistry {
         }
     }
 
-    pub fn clear_all_guest_tools(&self) {
-        let mut all_guest_names = Vec::new();
-        if let Ok(mut pkg_map) = self.package_tools.write() {
-            for names in pkg_map.values() {
-                all_guest_names.extend(names.clone());
-            }
-            pkg_map.clear();
-        }
-
-        if let Ok(mut tools_map) = self.tools.write() {
-            for name in all_guest_names {
-                tools_map.remove(&name);
-            }
-        }
-    }
-
     pub fn get_tool(&self, name: &str) -> Option<Arc<dyn Tool>> {
         self.tools.read().ok().and_then(|g| g.get(name).cloned())
     }
@@ -230,29 +241,46 @@ impl ToolRegistry {
             .unwrap_or_default()
     }
 
-    pub fn offered_tools(&self, tainted: bool) -> Vec<ToolDefinition> {
-        if !self.toggles.is_global_enabled() {
+    /// Every registered tool regardless of toggles, sorted by group then name.
+    pub fn catalog(&self) -> Vec<CatalogEntry> {
+        let owners: HashMap<String, String> = self
+            .package_tools
+            .read()
+            .map(|g| {
+                g.iter()
+                    .flat_map(|(package, names)| names.iter().map(move |n| (n.clone(), package.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut entries: Vec<CatalogEntry> = self
+            .tools
+            .read()
+            .map(|g| {
+                g.iter()
+                    .map(|(name, tool)| CatalogEntry {
+                        definition: tool.definition(),
+                        group: owners.get(name).cloned().unwrap_or_else(|| "core".to_string()),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        entries.sort_by(|a, b| (&a.group, &a.definition.name).cmp(&(&b.group, &b.definition.name)));
+        entries
+    }
+
+    /// Tools this request may see: toggles, and in a tracked chat holding member data only read-only and peer-aware tools.
+    pub fn offered_tools(&self, toggles: &McpToggles, tracked_taint: bool) -> Vec<ToolDefinition> {
+        let Ok(tools) = self.tools.read() else {
             return Vec::new();
-        }
-
-        let tools = match self.tools.read() {
-            Ok(g) => g,
-            Err(_) => return Vec::new(),
         };
-
-        let mut defs = Vec::new();
-        for (name, tool) in tools.iter() {
-            if !self.toggles.is_tool_enabled(name) {
-                continue;
-            }
-
-            if tainted && !tool.is_read_only() && !tool.is_allowed_with_peer_data() {
-                continue;
-            }
-
-            defs.push(tool.definition());
-        }
-
+        let mut defs: Vec<ToolDefinition> = tools
+            .iter()
+            .filter(|(name, tool)| {
+                toggles.allows(name)
+                    && (!tracked_taint || tool.is_read_only() || tool.is_allowed_with_peer_data())
+            })
+            .map(|(_, tool)| tool.definition())
+            .collect();
         defs.sort_by(|a, b| a.name.cmp(&b.name));
         defs
     }
@@ -262,38 +290,20 @@ impl ToolRegistry {
         name: &str,
         ctx: &ToolContext,
         args: &Value,
+        toggles: &McpToggles,
     ) -> Result<ToolCallResult, JsonRpcError> {
-        if !self.toggles.is_global_enabled() {
-            return Err(JsonRpcError {
-                code: INVALID_PARAMS,
-                message: format!("Tool [{name}] not found."),
-                data: None,
-            });
-        }
-
-        let tool = match self.get_tool(name) {
-            Some(t) => t,
-            None => {
-                return Err(JsonRpcError {
-                    code: INVALID_PARAMS,
-                    message: format!("Tool [{name}] not found."),
-                    data: None,
-                });
-            }
+        let not_found = || JsonRpcError {
+            code: INVALID_PARAMS,
+            message: format!("Tool [{name}] not found."),
+            data: None,
         };
-
-        if !self.toggles.is_tool_enabled(name) {
-            return Err(JsonRpcError {
-                code: INVALID_PARAMS,
-                message: format!("Tool [{name}] not found."),
-                data: None,
-            });
-        }
-
-        if ctx.is_tainted() && !tool.is_read_only() && !tool.is_allowed_with_peer_data() {
-            return Ok(ToolCallResult::error(
-                "This chat already contains data from other people, so it cannot change the desktop.",
-            ));
+        let Some(tool) = self.get_tool(name) else {
+            return Err(not_found());
+        };
+        if !toggles.allows(name)
+            || (ctx.tracked_taint() && !tool.is_read_only() && !tool.is_allowed_with_peer_data())
+        {
+            return Err(not_found());
         }
 
         match tool.execute(ctx, args).await {

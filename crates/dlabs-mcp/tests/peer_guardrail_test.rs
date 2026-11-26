@@ -1,84 +1,121 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use dlabs_mcp::{register_all_core_tools, ToolContext, ToolRegistry};
-use serde_json::json;
+mod common;
 
-#[tokio::test]
-async fn test_peer_guardrail_filtering() {
+use common::{FakeBackend, chat, untracked};
+use dlabs_mcp::{register_all_core_tools, ChatScope, ToolRegistry, PEER_DATA_KEY};
+use serde_json::{json, Value};
+
+fn registry() -> ToolRegistry {
     let registry = ToolRegistry::new();
     register_all_core_tools(&registry);
+    registry
+}
 
-    // 1. Untainted: all 25 tools offered
-    let untainted_tools = registry.offered_tools(false);
-    assert_eq!(untainted_tools.len(), 25);
+fn body(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
 
-    // 2. Tainted: only read-only or allowed_with_peer_data
-    // 11 read-only: desktop.get_preferences, desktop.list_installed_packages, p2p.ca_status,
-    //               p2p.list_peer_agents, p2p.mailbox_diagnostics, system.health_check,
-    //               task.list, workflow.get_artifact, workflow.list, workflow.list_artifacts,
-    //               workflow.status, workspace.audit_log (wait, 12 read-only tools!)
-    // 5 allowed_with_peer_data: task.create, task.update, workflow.advance, workflow.attach_artifact, workflow.create
-    let tainted_tools = registry.offered_tools(true);
-    let tainted_names: Vec<String> = tainted_tools.iter().map(|t| t.name.clone()).collect();
+#[test]
+fn a_marked_chat_is_offered_only_read_only_and_peer_aware_tools() {
+    let registry = registry();
+    assert_eq!(registry.offered_tools(&dlabs_mcp::McpToggles::default(), false).len(), 27);
 
-    // Verify 8/9 non-allowed writers are excluded
-    assert!(!tainted_names.contains(&"desktop.set_background".to_string()));
-    assert!(!tainted_names.contains(&"desktop.set_theme".to_string()));
-    assert!(!tainted_names.contains(&"p2p.connect_via_pairing_code".to_string()));
-    assert!(!tainted_names.contains(&"p2p.create_pairing_code".to_string()));
-    assert!(!tainted_names.contains(&"system.restart_daemon".to_string()));
-    assert!(!tainted_names.contains(&"task.delegate_to_peer".to_string()));
-    assert!(!tainted_names.contains(&"widget.set_position".to_string()));
-    assert!(!tainted_names.contains(&"widget.set_size".to_string()));
-
-    // Verify allowed-with-peer-data tools are included
-    assert!(tainted_names.contains(&"task.create".to_string()));
-    assert!(tainted_names.contains(&"task.update".to_string()));
-    assert!(tainted_names.contains(&"workflow.advance".to_string()));
-    assert!(tainted_names.contains(&"workflow.attach_artifact".to_string()));
-    assert!(tainted_names.contains(&"workflow.create".to_string()));
-
-    // Verify read-only tools are included
-    assert!(tainted_names.contains(&"desktop.get_preferences".to_string()));
-    assert!(tainted_names.contains(&"task.list".to_string()));
-    assert!(tainted_names.contains(&"system.health_check".to_string()));
-    assert!(tainted_names.contains(&"workspace.audit_log".to_string()));
+    let names: Vec<String> = registry.offered_tools(&dlabs_mcp::McpToggles::default(), true).into_iter().map(|t| t.name).collect();
+    for hidden in [
+        "desktop.set_background",
+        "desktop.set_theme",
+        "p2p.connect_via_pairing_code",
+        "p2p.create_pairing_code",
+        "system.restart_daemon",
+        "task.delegate_to_peer",
+        "widget.set_position",
+        "widget.set_size",
+        "dsystem.uninstall",
+    ] {
+        assert!(!names.contains(&hidden.to_string()), "{hidden} must be hidden");
+    }
+    for offered in [
+        "task.create",
+        "task.update",
+        "workflow.advance",
+        "workflow.attach_artifact",
+        "workflow.create",
+        "task.list",
+        "workspace.audit_log",
+        "dsystem.list_items",
+    ] {
+        assert!(names.contains(&offered.to_string()), "{offered} must stay");
+    }
+    assert_eq!(names.len(), 18);
 }
 
 #[tokio::test]
-async fn test_peer_guardrail_call_rejection() {
-    let registry = ToolRegistry::new();
-    register_all_core_tools(&registry);
+async fn a_marked_chat_cannot_call_a_hidden_writer() {
+    let backend = FakeBackend::shared();
+    let ctx = chat(&backend, "s1", true);
+    let err = registry().call_tool("desktop.set_theme", &ctx, &json!({ "theme": "light" }), &dlabs_mcp::McpToggles::default()).await.unwrap_err();
+    assert_eq!(err.message, "Tool [desktop.set_theme] not found.");
+    assert!(backend.settings.lock().unwrap().is_empty());
+}
 
-    let ctx = ToolContext::new();
-    ctx.set_tainted(true);
-
-    // 1. Calling desktop.set_theme while tainted is rejected
-    let res = registry
-        .call_tool("desktop.set_theme", &ctx, &json!({ "theme": "light" }))
-        .await
-        .expect("Call should return ToolCallResult");
-    assert!(res.is_error);
-    assert!(res.content[0].text.contains("data from other people"));
-
-    // 2. Calling widget.set_position while tainted is rejected
-    let res = registry
-        .call_tool("widget.set_position", &ctx, &json!({ "key": "ai-chat:panel", "col": 5, "row": 5 }))
-        .await
-        .expect("Call should return ToolCallResult");
-    assert!(res.is_error);
-
-    // 3. Calling task.create while tainted SUCCEEDS
-    let res = registry
-        .call_tool("task.create", &ctx, &json!({ "title": "Peer-safe task" }))
-        .await
-        .expect("Call should succeed");
+#[tokio::test]
+async fn a_task_written_from_a_marked_chat_carries_the_peer_stamp() {
+    let backend = FakeBackend::shared();
+    let res = registry().call_tool("task.create", &chat(&backend, "s1", true), &json!({ "title": "Peer task" }), &dlabs_mcp::McpToggles::default()).await.unwrap();
     assert!(!res.is_error);
+    assert_eq!(body(&res.content[0].text)["task"]["metadata"][PEER_DATA_KEY], true);
 
-    // 4. Calling desktop.get_preferences while tainted SUCCEEDS
-    let res = registry
-        .call_tool("desktop.get_preferences", &ctx, &json!({}))
+    let res = registry().call_tool("task.create", &chat(&backend, "s2", false), &json!({ "title": "Own task" }), &dlabs_mcp::McpToggles::default()).await.unwrap();
+    assert!(body(&res.content[0].text)["task"]["metadata"].get(PEER_DATA_KEY).is_none());
+}
+
+#[tokio::test]
+async fn reading_peer_content_marks_the_chat_for_good() {
+    let backend = FakeBackend::shared().with_session("s1", false);
+    backend.peer_agents.lock().unwrap().push(json!({ "endpoint_id": "e", "role": "qa" }));
+    let ctx = chat(&backend, "s1", false);
+
+    let res = registry().call_tool("p2p.list_peer_agents", &ctx, &json!({}), &dlabs_mcp::McpToggles::default()).await.unwrap();
+    assert_eq!(body(&res.content[0].text)["count"], 1);
+    assert!(ctx.tracked_taint());
+    assert!(backend.session_marked("s1"));
+
+    let resolved = ChatScope::resolve(Some("s1"), backend.as_ref()).await;
+    assert!(resolved.tainted);
+}
+
+#[tokio::test]
+async fn sends_toward_peers_refuse_a_caller_that_is_not_an_assistant_chat() {
+    let backend = FakeBackend::shared();
+    backend.create_task_row("Ship").await;
+    let res = registry().call_tool("task.delegate_to_peer", &untracked(&backend), &json!({ "id": 1, "peer": "Rina" }), &dlabs_mcp::McpToggles::default())
         .await
-        .expect("Call should succeed");
+        .unwrap();
+    assert!(res.is_error);
+    assert!(res.content[0].text.contains("cannot send tasks to peers"));
+    assert!(backend.delegations.lock().unwrap().is_empty());
+
+    let res = registry().call_tool("task.delegate_to_peer", &chat(&backend, "s1", false), &json!({ "id": 1, "peer": "Rina" }), &dlabs_mcp::McpToggles::default())
+        .await
+        .unwrap();
+    assert!(!res.is_error, "{}", res.content[0].text);
+    assert_eq!(backend.delegations.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_owner_client_keeps_desktop_writers() {
+    let backend = FakeBackend::shared();
+    let res = registry().call_tool("desktop.set_theme", &untracked(&backend), &json!({ "theme": "dark" }), &dlabs_mcp::McpToggles::default()).await.unwrap();
     assert!(!res.is_error);
+    assert_eq!(backend.settings.lock().unwrap()["desktop_theme"], "dark");
+}
+
+#[tokio::test]
+async fn unknown_and_contact_sessions_count_as_marked() {
+    let backend = FakeBackend::shared();
+    assert!(ChatScope::resolve(Some("unknown"), backend.as_ref()).await.tainted);
+    assert!(ChatScope::resolve(Some("p2p-delegate:x"), backend.with_session("p2p-delegate:x", false).as_ref()).await.tainted);
+    assert!(!ChatScope::resolve(Some("clean"), backend.with_session("clean", false).as_ref()).await.tainted);
+    assert_eq!(ChatScope::resolve(None, backend.as_ref()).await, ChatScope::untracked());
 }

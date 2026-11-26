@@ -1,21 +1,22 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use dlabs_mcp::{
-    register_all_core_tools, router, AuthConfig, McpServer, ToolContext, ToolRegistry,
-};
+use common::FakeBackend;
+use dlabs_mcp::{register_all_core_tools, router, AuthConfig, McpServer, ToolRegistry};
 use reqwest::header::HeaderMap;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-async fn spawn_test_server(token: Option<&str>) -> (SocketAddr, ToolContext) {
+async fn spawn_test_server(token: Option<&str>) -> (SocketAddr, Arc<FakeBackend>) {
     let registry = Arc::new(ToolRegistry::new());
     register_all_core_tools(&registry);
 
-    let ctx = ToolContext::new();
-    let server = Arc::new(McpServer::new(registry, ctx.clone()));
+    let backend = FakeBackend::shared().with_session("marked-chat", true);
+    let server = Arc::new(McpServer::new(registry, backend.clone()));
 
     let auth_config = AuthConfig::new(token.map(|s| s.to_string()));
     let app = router(server, auth_config);
@@ -31,7 +32,7 @@ async fn spawn_test_server(token: Option<&str>) -> (SocketAddr, ToolContext) {
             .expect("Server failed to run");
     });
 
-    (addr, ctx)
+    (addr, backend)
 }
 
 #[tokio::test]
@@ -95,7 +96,7 @@ async fn test_http_auth_unauthorized_and_authorized() {
 
 #[tokio::test]
 async fn test_http_mcp_lifecycle() {
-    let (addr, _ctx) = spawn_test_server(Some("test-token")).await;
+    let (addr, backend) = spawn_test_server(Some("test-token")).await;
     let client = reqwest::Client::new();
     let url = format!("http://{addr}/mcp/dlabs");
 
@@ -128,7 +129,7 @@ async fn test_http_mcp_lifecycle() {
     assert_eq!(init_resp["result"]["serverInfo"]["version"], "1.0.0");
     assert!(init_resp["result"]["instructions"].as_str().unwrap().contains("DLabsOS personal assistant"));
 
-    // 2. notifications/initialized -> 204 No Content
+    // 2. notifications/initialized -> 202 Accepted
     let notif_resp = client
         .post(&url)
         .headers(auth_headers.clone())
@@ -139,7 +140,7 @@ async fn test_http_mcp_lifecycle() {
         .send()
         .await
         .expect("Failed to send notification");
-    assert_eq!(notif_resp.status(), 204);
+    assert_eq!(notif_resp.status(), 202);
 
     // 3. tools/list -> 200, 25 tools
     let list_resp: Value = client
@@ -158,7 +159,7 @@ async fn test_http_mcp_lifecycle() {
         .expect("Failed to parse JSON");
 
     let tools = list_resp["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 25);
+    assert_eq!(tools.len(), 27);
 
     // 4. tools/call -> desktop.set_theme
     let set_theme_resp: Value = client
@@ -229,14 +230,34 @@ async fn test_http_mcp_lifecycle() {
     assert_eq!(unknown_tool_resp["error"]["code"], -32602);
     assert!(unknown_tool_resp["error"]["message"].as_str().unwrap().contains("Tool [unknown_tool] not found."));
 
-    // 7. tools/call with x-peer-data-tainted header -> desktop.set_theme rejected
+    // 7. a marked assistant chat neither sees nor calls desktop writers
+    let tainted_list: Value = client
+        .post(&url)
+        .headers(auth_headers.clone())
+        .header("X-AiChat-Session", "marked-chat")
+        .json(&json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/list" }))
+        .send()
+        .await
+        .expect("Failed to send tools/list")
+        .json()
+        .await
+        .expect("Failed to parse JSON");
+    let names: Vec<&str> = tainted_list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert_eq!(names.len(), 18);
+    assert!(!names.contains(&"desktop.set_theme"));
+
     let tainted_resp: Value = client
         .post(&url)
         .headers(auth_headers.clone())
-        .header("x-peer-data-tainted", "true")
+        .header("X-AiChat-Session", "marked-chat")
         .json(&json!({
             "jsonrpc": "2.0",
-            "id": 6,
+            "id": 7,
             "method": "tools/call",
             "params": {
                 "name": "desktop.set_theme",
@@ -250,6 +271,6 @@ async fn test_http_mcp_lifecycle() {
         .await
         .expect("Failed to parse JSON");
 
-    assert_eq!(tainted_resp["result"]["isError"], true);
-    assert!(tainted_resp["result"]["content"][0]["text"].as_str().unwrap().contains("data from other people"));
+    assert_eq!(tainted_resp["error"]["message"], "Tool [desktop.set_theme] not found.");
+    assert_eq!(backend.settings.lock().unwrap()["desktop_theme"], "light");
 }

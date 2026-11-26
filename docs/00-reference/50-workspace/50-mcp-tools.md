@@ -1,92 +1,65 @@
-# MCP Tools — Laravel as MCP Server
+# MCP Tools — the core as MCP server
 
 How the AI assistant (widget `ai-chat`) operates the desktop through MCP tools, and how packages contribute tools. Per-package tool details live in package READMEs.
 
-Laravel is MCP client and server: `AiChatService` injects its own `dlabs` server plus external endpoints into the daemon, which connects back through the claude CLI.
-
 ```
-browser → AiChatController → AiChatService::sendMessage → unix socket → aichatd → claude CLI
-   claude CLI ──MCP over HTTP (bearer)──▶ http://127.0.0.1:5758/mcp/dlabs (DlabsServer)
-                                            tools run plugin PHP (READ sync / ACTION queued)
+browser → ai-chat guest (WASM) → service::send_message → aichatd (dlabs-agent, in-process) → claude CLI
+   claude CLI ──MCP over HTTP (bearer + X-AiChat-Session)──▶ http://127.0.0.1:{ports.core}/mcp/dlabs
 ```
 
 ## Server
 
-- `laravel/mcp`; `routes/ai.php`: `Mcp::web('/mcp/dlabs', DlabsServer::class)->middleware('mcp.token')`.
-- `app/Mcp/Servers/DlabsServer.php`: pure aggregator; `boot()` fills tools from the registry per request (new plugin appears after `octane:reload`).
-- Auth: `app/Http/Middleware/VerifyMcpToken.php` (alias `mcp.token`): bearer `AICHAT_MCP_TOKEN` (`.env`; empty = skipped for dev). Read via `env()`, so it breaks under `config:cache`. URL+token reach the daemon via `config('services.aichatd.mcp_url'|'mcp_token')` → `AiChatService::buildMcpServers()`.
+- `crates/dlabs-mcp`: JSON-RPC (`initialize`, `ping`, `tools/list`, `tools/call`; notifications answer `202`), `ToolRegistry`, toggles, and the 25 core tools plus the 3 `metrics.*` tools. Tool names, descriptions and schemas are fixed by `crates/dlabs-mcp/fixtures/core_25_tools_snapshot.json`.
+- Core tools reach core state only through the `CoreBackend` trait (`crates/dlabs-mcp/src/backend.rs`). `crates/dlabs-http/src/mcp/backend.rs` implements it over the core SQLite tables, the embedded P2P node, the plugin host, and the existing workspace handlers.
+- `crates/dlabs-http/src/mcp.rs` mounts `POST /mcp/dlabs` on the core app: loopback peers only, bearer `secrets.mcp_token` (`AICHAT_MCP_TOKEN`, generated on first run; empty = auth skipped).
+- Toggles: setting `mcp_tool_toggles` = `{enabled, disabled: [names]}`, read per request; a switched-off tool is neither listed nor callable. `GET/PUT /api/plugins/dsystem/mcp` (same module) lists every registered tool with its group (`core` or the package id) and switch, writes the setting, and returns the client snippets.
+
+## Owner chats and taint
+
+- The ai-chat guest adds `mcp_servers.dlabs` (url + `X-AiChat-Session: <chat id>`) to owner turns only; DChat contact turns go to `isolated-messages`, which accepts no `mcp_servers`.
+- The agent runtime (`AgentManager::authorize_mcp`) adds `Authorization: Bearer <token>` to a server pointing at the core's own `/mcp/dlabs`, so no package holds the token.
+- Taint per request (`ChatScope`): with the header, the chat is marked when the ai-chat guest reports `peer_data` (`GET /api/ai-chat/{chat}/state`); an unknown or `p2p-*` chat counts as marked. A marked tracked chat is offered only read-only tools and tools that apply the peer rules themselves (`task.create/update`, `workflow.create/advance/attach_artifact`), and what those write carries `p2p_peer_data`. Without the header (the owner's own MCP client) every tool is offered, but sends toward peers (`task.delegate_to_peer`, pairing, workflow assignees) still refuse.
+- Reading peer content (`p2p.list_peer_agents`, tasks/workflows carrying peer provenance, `get_desktop_context` with a window title set from content) marks the chat for good through `POST /api/ai-chat/{chat}/peer-data`.
+- Package tools receive the calling chat in `_meta` (`dlabs/chat_session`, `dlabs/chat_tainted`), set by the core over whatever the model sent.
 
 ## Contributing tools
 
-`app/Support/McpToolRegistry.php` (singleton bound at the top of `AppServiceProvider::register()`). A package registers in `{Name}ServiceProvider::boot()`:
+A package backend exports tools through the WIT `mcp` interface (`list-tools`, `call-tool`), built with the SDK:
 
-```php
-$this->app->make(McpToolRegistry::class)->register([Mcp\Tools\FooTool::class]);
+```rust
+pkg = pkg.mcp_tool_with_schema("dwebenv.health_summary", "...", schema_json, handler);
+// read tools and tools that apply the peer rules themselves declare it, or a chat with member data never sees them
+pkg = pkg.mcp_tool_annotated("dwebenv.status", "...", schema_json, McpAnnotations { read_only: true, allowed_with_peer_data: false }, handler);
 ```
 
-No dependency on any package; an uninstalled package registers nothing. A tool class `extends Laravel\Mcp\Server\Tool` in `plugins|widgets/{Name}/Mcp/Tools/`:
-
-```php
-class FooTool extends Tool
-{
-    protected string $name = 'namespace.name';   // e.g. dwebenv.health_summary
-    protected string $description = '...';       // the model reads this
-    public function schema(JsonSchema $schema): array { /* optional */ }
-    public function handle(Request $request, SomeService $svc): Response  // container-injected
-    { return Response::json([...]); }            // or ::text / ::error
-}
-```
+The core lists a package's tools the first time a request arrives after it is loaded (`PluginHostManager::list_mcp_tools`), calls them with the package's own permissions (`call_mcp_tool`), drops them when the package is unloaded, and re-lists them after a `PluginChanged` event (install, update, uninstall).
 
 ## Guardrails live in the tool
 
 | Tier | Rule |
 |---|---|
 | READ | Synchronous. |
-| HEAVY ACTION | Anything that can hang or is heavy **must be queued**: dispatch a `ShouldQueue` Job, return `action_id`, write the result to `Cache`, poll via `*.action_status` (a synchronous action holds an Octane worker). One Job for many operations (`operation` + `params`) keeps mutations auditable (`DWebEnv/Jobs/DWebEnvOperationJob`, `ProcessActionJob`; [`plugins/DWebEnv/README.md`](../../../plugins/DWebEnv/README.md)). Queue `database`, launchd worker `com.dlabs.server-test-queue` ([runtime paths](../30-runtime-paths.md)). |
-| DESTRUCTIVE | Schema field `confirm:true` is **mandatory**, checked in `handle()` BEFORE dispatch (else error, no side effect). Secrets (e.g. CA private key) are never a tool. |
+| HEAVY ACTION | Anything that can hang or is heavy is queued as a package job; the tool returns an `action_id` and a `*.action_status` tool polls it. |
+| DESTRUCTIVE | Schema field `confirm:true` is **mandatory**, checked before any side effect. Secrets (e.g. CA private key) are never a tool. |
 
-## Dynamic load
+## Core tools
 
-- New sessions: install/uninstall runs `octane:reload` (`app/Support/PluginLifecycle.php::steps()`).
-- Live sessions: `PluginLifecycle::rebuild()` dispatches `App\Events\PluginChanged` → `widgets/AiChat/Listeners/InvalidateSessionsOnPluginChange` → aichatd `POST /v1/invalidate` → next turn reconnects (via `resume`) with a fresh tool list. Event = core, listener = widget.
+`desktop.*` (preferences, theme, background in `settings`), `widget.set_position`/`set_size` (`widget_layout` setting), `p2p.*` (CA status, mailbox diagnostics, peer agents, pairing), `system.*` (supervisor health, restart), `task.*` (`workspace_tasks`, delegation over the `dagent` mailbox), `workflow.*` (`workspace_workflows`, relay, artifacts), `workspace.audit_log` (`workspace_activities`), and `get_desktop_context` (plugins, core `projects`, `window_layout`, resolved `widget_layout`, ASCII diagrams). Desktop changes show after a tab reload.
 
-## Active tools
+## AiChat tools
 
-Not enumerated (derived per request from `McpToolRegistry`). Per package: scan `Mcp/Tools/` + package README. **Core tools** (`app/Mcp/Tools/`, registered in `AppServiceProvider::boot()`): `desktop.*` (`get_preferences` READ; `set_theme`/`set_background` light ACTION writing `Setting`), `widget.set_position`/`widget.set_size`, installed-package inventory (`DesktopListPackagesTool`).
-
-Desktop background/theme live in `Setting` + `GET/PUT /api/desktop-preferences/{background,theme}` (CSRF-exempt), not localStorage (unreachable from MCP); changes show after a tab reload.
-
-### `get_desktop_context` (AiChat widget)
-
-- Windows from `Setting` `window_layout` (`App\Support\WindowLayout`, written by `windowStore.js`): server-authoritative, with position/size/z-index; read-only (AI cannot move/close windows).
-- Widget grid (`widgets.grid` + `widgets.layout`, `App\Support\WidgetLayout::resolveAll()`) is read here; writes stay in the core widget tools.
-- `diagrams` (`GetDesktopContextTool::buildDiagrams()` + `DesktopAsciiRenderer`): `windows` (`render()`), `widgets` (24×14 grid, `renderFull()`), `full` (both; widgets always on the bottom layer, grid coords converted to window pixel space), ending with a `[dock, not opened: ...]` text line of unopened plugin slugs (a list, never invented coordinates). Empty keys are omitted.
-
-## File map
-
-| File | Role |
-|---|---|
-| `routes/ai.php` | endpoint registration |
-| `app/Mcp/Servers/DlabsServer.php` | aggregator |
-| `app/Support/McpToolRegistry.php` | registry |
-| `app/Support/McpToggleStore.php` | on/off toggles for tools/servers |
-| `app/Http/Middleware/VerifyMcpToken.php` | bearer auth |
-| `app/Events/PluginChanged.php` | install/uninstall signal |
-| `app/Mcp/Tools/Desktop*Tool.php` | core tools |
-| `plugins/DSystem/README.md` | MCP management API (`GET/PUT /api/plugins/dsystem/mcp`), panel with config export |
-| `app/Http/Controllers/Workspace/DesktopPreferencesController.php` | background/theme endpoints |
+Exported by the ai-chat guest (`widgets/AiChat/src/mcp/`): `recall` (read-only; old owner chats in `ai_chat_messages`), and, peer-aware, `agent_list`, `agent_ask_peer`, `agent_invoke`, `agent_request_action`, `agent_results`, `agent_thread` over the core mesh SDK (`/api/sdk/v1/agent-mesh/*`), plus the legacy `ask_peer_agent`. The agent tools answer with an error while the mesh is off and `ask_peer_agent` while it is on. Actions and, in a marked chat, sends toward peers only become owner confirmations (`ai_chat_agent_confirmations`); peer text comes back wrapped between random markers.
 
 ## External assistants
+
+`GET /api/plugins/dsystem/mcp` returns the server URL, token, and ready-made snippets, e.g.:
 
 ```bash
 claude mcp add dlabs http://127.0.0.1:5758/mcp/dlabs --header "Authorization: Bearer <AICHAT_MCP_TOKEN>"
 ```
 
-Cursor/Windsurf/Antigravity: `{ "mcpServers": { "dlabs": { "url": "http://127.0.0.1:5758/mcp/dlabs", "headers": { "Authorization": "Bearer <AICHAT_MCP_TOKEN>" } } } }`. Both are generated by `GET /api/plugins/dsystem/mcp`.
-
 ## Limits
 
-- A turn holds 1 Octane worker and each MCP call borrows another (nested). FrankenPHP worker mode is a **fixed** pool: `--workers` in `com.dlabs.server-test.plist`, currently 8.
 - Message recall runs on standard indexed queries without SQLite FTS5 (see AiChat widget README).
 
 ## Rejected alternatives

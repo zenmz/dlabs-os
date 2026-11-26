@@ -1,8 +1,10 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::backend::InstalledPackages;
 use crate::protocol::ToolCallResult;
 use crate::tool::{Tool, ToolContext, ToolError};
+use crate::tools::{backend_error, text_arg, truthy_arg};
 
 /// `desktop.get_preferences`
 pub struct DesktopGetPreferencesTool;
@@ -33,10 +35,13 @@ impl Tool for DesktopGetPreferencesTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, _args: &Value) -> Result<ToolCallResult, ToolError> {
-        let background = ctx.get_setting("desktop_background").unwrap_or(Value::Null);
-        let theme = ctx
-            .get_setting("desktop_theme")
-            .unwrap_or_else(|| Value::String("auto".to_string()));
+        let backend = ctx.backend();
+        let background = backend.setting("desktop_background").await.unwrap_or(Value::Null);
+        let theme = backend
+            .setting("desktop_theme")
+            .await
+            .filter(|v| !v.is_null())
+            .unwrap_or_else(|| json!("auto"));
 
         Ok(ToolCallResult::json(&json!({
             "background": background,
@@ -74,8 +79,9 @@ impl Tool for DesktopListPackagesTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, _args: &Value) -> Result<ToolCallResult, ToolError> {
-        let plugins = ctx.plugins.read().map(|g| g.clone()).unwrap_or_default();
-        let widgets = ctx.widgets.read().map(|g| g.clone()).unwrap_or_default();
+        let installed = ctx.backend().installed_packages().await;
+        let plugins = InstalledPackages::slugs(&installed.plugins);
+        let widgets = InstalledPackages::slugs(&installed.widgets);
         let total_installed = plugins.len() + widgets.len();
 
         Ok(ToolCallResult::json(&json!({
@@ -92,20 +98,19 @@ pub struct DesktopSetBackgroundTool;
 impl DesktopSetBackgroundTool {
     const IMAGE_HOSTS: [&'static str; 2] = ["images.unsplash.com", "plus.unsplash.com"];
 
+    /// The desktop loads this URL on every page view, so only the wallpaper provider's image hosts (or this server) may serve it.
     pub fn allowed_image_url(url: &str) -> bool {
         if url.starts_with('/') && !url.starts_with("//") {
             return true;
         }
-
-        for host in Self::IMAGE_HOSTS {
-            let prefix1 = format!("https://{host}/");
-            let prefix2 = format!("https://{host}?");
-            if url.starts_with(&prefix1) || url.starts_with(&prefix2) || url == format!("https://{host}") {
-                return true;
-            }
-        }
-
-        false
+        let Ok(parsed) = reqwest::Url::parse(url) else {
+            return false;
+        };
+        parsed.scheme() == "https"
+            && parsed.host_str().is_some_and(|host| Self::IMAGE_HOSTS.contains(&host))
+            && parsed.username().is_empty()
+            && parsed.password().is_none()
+            && parsed.port().is_none()
     }
 }
 
@@ -152,72 +157,46 @@ impl Tool for DesktopSetBackgroundTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let reset = args
-            .get("reset")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let url = args
-            .get("url")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
+        let reset = truthy_arg(args, "reset");
+        let url = text_arg(args, "url").trim().to_string();
 
         if !reset && url.is_empty() {
             return Err(ToolError::Validation(
                 "Provide a photo url, or set reset:true to return to the default.".to_string(),
             ));
         }
-
-        if ctx.is_tainted() {
+        if ctx.tracked_taint() {
             return Err(ToolError::PeerDataGuardrail(
                 "This chat already contains data from other people, so it cannot change the desktop. The owner can pick a background from the desktop menu.".to_string(),
             ));
         }
-
-        if !reset && !Self::allowed_image_url(url) {
+        if !reset && !Self::allowed_image_url(&url) {
             return Err(ToolError::Validation(
                 "The background must be an Unsplash photo (images.unsplash.com) or an image on this server.".to_string(),
             ));
         }
 
-        let mut photographer_url = args
-            .get("photographer_url")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("")
-            .to_string();
-
-        if !photographer_url.is_empty()
-            && !photographer_url.starts_with("https://unsplash.com/")
-            && !photographer_url.starts_with("https://www.unsplash.com/")
-        {
-            photographer_url = String::new();
-        }
+        let photographer_url = text_arg(args, "photographer_url").trim().to_string();
+        let photographer_url = (photographer_url.starts_with("https://unsplash.com/")
+            || photographer_url.starts_with("https://www.unsplash.com/"))
+        .then_some(photographer_url);
 
         let photo = if reset {
             Value::Null
         } else {
-            let photographer = args
-                .get("photographer")
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty());
-
-            let p_url = if photographer_url.is_empty() {
-                None
-            } else {
-                Some(photographer_url)
-            };
-
+            let photographer = text_arg(args, "photographer").trim().to_string();
             json!({
                 "full": url,
-                "photographer": photographer,
-                "photographer_url": p_url,
+                "photographer": (!photographer.is_empty()).then_some(photographer),
+                "photographer_url": photographer_url,
                 "download_location": Value::Null
             })
         };
 
-        ctx.set_setting("desktop_background".to_string(), photo.clone());
+        ctx.backend()
+            .put_setting("desktop_background", &photo)
+            .await
+            .map_err(backend_error)?;
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,
@@ -261,22 +240,18 @@ impl Tool for DesktopSetThemeTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let theme = args
-            .get("theme")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
+        let theme = text_arg(args, "theme").trim().to_string();
 
-        if !["light", "dark", "auto"].contains(&theme) {
+        if !["light", "dark", "auto"].contains(&theme.as_str()) {
             return Err(ToolError::Validation(format!(
                 "Invalid theme: '{theme}'. Use light, dark, or auto."
             )));
         }
 
-        ctx.set_setting(
-            "desktop_theme".to_string(),
-            Value::String(theme.to_string()),
-        );
+        ctx.backend()
+            .put_setting("desktop_theme", &json!(theme))
+            .await
+            .map_err(backend_error)?;
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,

@@ -1,9 +1,44 @@
 use async_trait::async_trait;
-use chrono::Utc;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
+use crate::backend::{NewArtifact, NewWorkflow, WorkflowKey};
 use crate::protocol::ToolCallResult;
-use crate::tool::{Tool, ToolContext, ToolError, WorkflowArtifact, WorkflowRecord};
+use crate::tool::{carries_peer_data, Tool, ToolContext, ToolError};
+use crate::tools::{backend_error, int_arg, iso_timestamp, text_arg, truthy_arg};
+
+fn steps(workflow: &Value) -> &[Value] {
+    workflow.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+}
+
+fn current_step_index(workflow: &Value) -> i64 {
+    workflow.get("current_step_index").and_then(Value::as_i64).unwrap_or(0)
+}
+
+fn current_step(workflow: &Value) -> Value {
+    usize::try_from(current_step_index(workflow))
+        .ok()
+        .and_then(|i| steps(workflow).get(i).cloned())
+        .unwrap_or(Value::Null)
+}
+
+fn field(row: &Value, key: &str) -> Value {
+    row.get(key).cloned().unwrap_or(Value::Null)
+}
+
+async fn find_workflow(ctx: &ToolContext, uuid: &str) -> Result<Value, ToolError> {
+    ctx.backend()
+        .find_workflow(WorkflowKey::Uuid(uuid.to_string()))
+        .await
+        .map_err(backend_error)?
+        .ok_or_else(|| ToolError::NotFound(format!("Workflow with UUID '{uuid}' not found.")))
+}
+
+/// Marks the reading chat when the workflow came from peers or from a marked chat.
+async fn mark_if_carried(ctx: &ToolContext, workflows: &[Value]) {
+    if workflows.iter().any(carries_peer_data) {
+        ctx.mark_tainted().await;
+    }
+}
 
 /// `workflow.advance`
 pub struct WorkflowAdvanceTool;
@@ -15,7 +50,7 @@ impl Tool for WorkflowAdvanceTool {
     }
 
     fn description(&self) -> &str {
-        "Completes the active workflow step, records artifact output, and advances the workflow to the next role's agent."
+        "Completes the active workflow step, records artifact output, and advances the workflow; the next step goes to its assignee, or to a local task when it has none."
     }
 
     fn input_schema(&self) -> Value {
@@ -47,81 +82,52 @@ impl Tool for WorkflowAdvanceTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let uuid = args
-            .get("workflow_uuid")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
-        let summary = args
-            .get("summary")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
+        let uuid = text_arg(args, "workflow_uuid");
+        let summary = text_arg(args, "summary").trim().to_string();
 
         if uuid.is_empty() {
-            return Err(ToolError::Validation(
-                "Field \"workflow_uuid\" is required.".to_string(),
-            ));
+            return Err(ToolError::Validation("Field \"workflow_uuid\" is required.".to_string()));
         }
-
         if summary.is_empty() {
             return Err(ToolError::Validation(
                 "Field \"summary\" (work result) is required.".to_string(),
             ));
         }
 
-        let mut workflows = ctx.workflows.write().map_err(|_| {
-            ToolError::Execution("Failed to acquire workflows lock".to_string())
-        })?;
+        let workflow = find_workflow(ctx, &uuid).await?;
+        let status = workflow.get("status").and_then(Value::as_str).unwrap_or_default();
+        if status != "active" {
+            return Err(ToolError::Validation(format!("Workflow is not active (status: {status}).")));
+        }
 
-        let wf = match workflows.iter_mut().find(|w| w.uuid == uuid) {
-            Some(w) => w,
-            None => {
-                return Err(ToolError::NotFound(format!(
-                    "Workflow with UUID '{uuid}' not found."
-                )))
-            }
+        let artifacts = match args.get("artifacts") {
+            Some(v @ (Value::Array(_) | Value::Object(_))) => v.clone(),
+            _ => json!([]),
         };
+        let id = workflow.get("id").and_then(Value::as_i64).unwrap_or_default();
+        let advanced = ctx
+            .backend()
+            .advance_workflow(id, json!({ "summary": summary, "artifacts": artifacts }), ctx.tracked_taint())
+            .await
+            .map_err(backend_error)?;
+        let wf = &advanced.workflow;
+        let status = wf.get("status").and_then(Value::as_str).unwrap_or_default();
 
-        if wf.status != "active" {
-            return Err(ToolError::Validation(format!(
-                "Workflow is not active (status: {}).",
-                wf.status
-            )));
-        }
-
-        let step_idx = wf.current_step;
-        if step_idx < wf.steps.len() {
-            if let Some(step_obj) = wf.steps.get_mut(step_idx).and_then(|v| v.as_object_mut()) {
-                step_obj.insert("status".to_string(), json!("completed"));
-                step_obj.insert("output_summary".to_string(), json!(summary));
-            }
-        }
-
-        wf.current_step += 1;
-        if wf.current_step >= wf.steps.len() {
-            wf.status = "completed".to_string();
-        }
-        wf.updated_at = Utc::now();
-
-        let updated_record = wf.clone();
-
-        ctx.record_activity(
-            "workflow",
-            Some(uuid.to_string()),
-            "agent",
-            "AI Assistant",
-            format!("Advanced workflow {uuid} to step {}", wf.current_step),
-            "info",
-        );
-
-        Ok(ToolCallResult::json(&json!({
+        let mut out = json!({
             "ok": true,
-            "workflow_uuid": uuid,
-            "status": updated_record.status,
-            "current_step": updated_record.current_step,
-            "summary": summary
-        })))
+            "message": format!("Step completed. Workflow status: {status}"),
+            "workflow": {
+                "uuid": field(wf, "uuid"),
+                "status": status,
+                "current_step_index": current_step_index(wf),
+                "total_steps": steps(wf).len(),
+                "delegation": advanced.delegation,
+            }
+        });
+        if let Some(note) = advanced.note {
+            out["delegation_note"] = json!(note);
+        }
+        Ok(ToolCallResult::json(&out))
     }
 }
 
@@ -183,96 +189,64 @@ impl Tool for WorkflowAttachArtifactTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let uuid = args
-            .get("workflow_uuid")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
-        let name = args
-            .get("name")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
-        let content = args
-            .get("content")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let uuid = text_arg(args, "workflow_uuid");
+        let name = text_arg(args, "name").trim().to_string();
+        let content = text_arg(args, "content");
 
         if uuid.is_empty() {
-            return Err(ToolError::Validation(
-                "Field \"workflow_uuid\" is required.".to_string(),
-            ));
+            return Err(ToolError::Validation("Field \"workflow_uuid\" is required.".to_string()));
         }
-
         if name.is_empty() {
-            return Err(ToolError::Validation(
-                "Field \"name\" (file name) is required.".to_string(),
-            ));
+            return Err(ToolError::Validation("Field \"name\" (file name) is required.".to_string()));
         }
-
         if content.is_empty() {
             return Err(ToolError::Validation(
                 "Field \"content\" (file content) is required.".to_string(),
             ));
         }
 
-        let mut workflows = ctx.workflows.write().map_err(|_| {
-            ToolError::Execution("Failed to acquire workflows lock".to_string())
-        })?;
-
-        let wf = match workflows.iter_mut().find(|w| w.uuid == uuid) {
-            Some(w) => w,
-            None => {
-                return Err(ToolError::NotFound(format!(
-                    "Workflow with UUID '{uuid}' not found."
-                )))
-            }
+        let workflow = find_workflow(ctx, &uuid).await?;
+        let step_id = if truthy_arg(args, "step_id") {
+            Some(text_arg(args, "step_id"))
+        } else {
+            current_step(&workflow).get("step_id").and_then(Value::as_str).map(str::to_string)
         };
-
-        let mime_type = args
-            .get("mime_type")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let step_id = args
-            .get("step_id")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let task_id = args.get("task_id").and_then(|v| v.as_i64());
-        let creator_name = args
-            .get("creator_name")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .or_else(|| Some("AI Assistant".to_string()));
-
-        let artifact_uuid = uuid::Uuid::new_v4().to_string();
-        let artifact = WorkflowArtifact {
-            uuid: artifact_uuid.clone(),
-            name: name.to_string(),
-            content: content.to_string(),
-            mime_type,
-            step_id,
-            task_id,
-            creator_name,
-            created_at: Utc::now(),
+        let task_id = truthy_arg(args, "task_id").then(|| int_arg(args, "task_id"));
+        let creator_name = if truthy_arg(args, "creator_name") {
+            text_arg(args, "creator_name")
+        } else {
+            "AI Assistant".to_string()
         };
+        let mime_type = truthy_arg(args, "mime_type").then(|| text_arg(args, "mime_type"));
 
-        wf.artifacts.push(artifact.clone());
-        wf.updated_at = Utc::now();
-
-        ctx.record_activity(
-            "artifact",
-            Some(artifact_uuid.clone()),
-            "agent",
-            "AI Assistant",
-            format!("Attached artifact '{name}' to workflow {uuid}"),
-            "info",
-        );
+        let artifact = ctx
+            .backend()
+            .store_artifact(NewArtifact {
+                workflow_uuid: uuid,
+                name: name.clone(),
+                content,
+                mime_type,
+                step_id,
+                task_id,
+                creator_name,
+                peer_data: ctx.tracked_taint(),
+            })
+            .await
+            .map_err(backend_error)?;
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,
-            "artifact_uuid": artifact_uuid,
-            "name": name,
-            "workflow_uuid": uuid
+            "message": format!("Artifact '{name}' saved and attached to the workflow."),
+            "artifact": {
+                "uuid": field(&artifact, "uuid"),
+                "name": field(&artifact, "name"),
+                "hash": field(&artifact, "hash"),
+                "mime_type": field(&artifact, "mime_type"),
+                "size_bytes": field(&artifact, "size_bytes"),
+                "formatted_size": field(&artifact, "formatted_size"),
+                "workflow_step_id": field(&artifact, "workflow_step_id"),
+                "creator_name": field(&artifact, "creator_name"),
+            }
         })))
     }
 }
@@ -302,6 +276,10 @@ impl Tool for WorkflowCreateTool {
                     "type": "string",
                     "description": "Summary of the workflow goal"
                 },
+                "assignees": {
+                    "type": "object",
+                    "description": "Trusted contact per role, as endpoint id or exact name, e.g. {\"backend\": \"Rina\"}; a role without one stays on this node. Set only when the owner named the person."
+                },
                 "initial_context": {
                     "type": "object",
                     "description": "Initial workflow context data (e.g. repo name, issue id, reference documents)"
@@ -319,61 +297,54 @@ impl Tool for WorkflowCreateTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let title = args
-            .get("title")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
-
+        let title = text_arg(args, "title").trim().to_string();
         if title.is_empty() {
             return Err(ToolError::Validation("Field \"title\" is required.".to_string()));
         }
 
-        let description = args
-            .get("description")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let initial_context = args.get("initial_context").cloned();
-
-        let default_steps = vec![
-            json!({ "step_id": "step-1", "title": "System Architecture", "role": "architect", "status": "in_progress" }),
-            json!({ "step_id": "step-2", "title": "Backend Implementation", "role": "backend", "status": "pending" }),
-            json!({ "step_id": "step-3", "title": "Frontend UI", "role": "frontend", "status": "pending" }),
-            json!({ "step_id": "step-4", "title": "Quality Assurance", "role": "qa", "status": "pending" }),
-        ];
-
-        let mut workflows = ctx.workflows.write().map_err(|_| {
-            ToolError::Execution("Failed to acquire workflows lock".to_string())
-        })?;
-
-        let wf_uuid = uuid::Uuid::new_v4().to_string();
-        let record = WorkflowRecord {
-            uuid: wf_uuid.clone(),
-            title: title.to_string(),
-            description,
-            status: "active".to_string(),
-            current_step: 0,
-            steps: default_steps,
-            artifacts: Vec::new(),
-            initial_context,
-            created_at: Utc::now(),
-            updated_at: Utc::now(),
+        let object = |key: &str| match args.get(key) {
+            Some(Value::Object(map)) => map.clone(),
+            _ => Map::new(),
         };
+        let description = match args.get("description") {
+            None | Some(Value::Null) => None,
+            Some(_) => Some(text_arg(args, "description")),
+        };
+        let assignees = object("assignees");
+        let names_peer = assignees.values().any(|v| !v.is_null() && v.as_str() != Some(""));
+        if names_peer && ctx.is_tainted() {
+            return Err(ToolError::PeerDataGuardrail(
+                "This chat already contains data from other people, so it cannot send work to peers. The owner can delegate from the task list, or start a new chat.".to_string(),
+            ));
+        }
 
-        workflows.push(record.clone());
+        let workflow = ctx
+            .backend()
+            .create_workflow(
+                NewWorkflow {
+                    title,
+                    description,
+                    assignees,
+                    initial_context: object("initial_context"),
+                    created_by: "AI Agent".to_string(),
+                },
+                ctx.tracked_taint(),
+            )
+            .await
+            .map_err(backend_error)?;
 
-        ctx.record_activity(
-            "workflow",
-            Some(wf_uuid.clone()),
-            "agent",
-            "AI Assistant",
-            format!("Created workflow '{title}' ({wf_uuid})"),
-            "info",
-        );
-
+        let wf_title = workflow.get("title").and_then(Value::as_str).unwrap_or_default();
         Ok(ToolCallResult::json(&json!({
             "ok": true,
-            "workflow": record
+            "message": format!("Workflow '{wf_title}' created."),
+            "workflow": {
+                "id": field(&workflow, "id"),
+                "uuid": field(&workflow, "uuid"),
+                "title": wf_title,
+                "status": field(&workflow, "status"),
+                "current_step": current_step(&workflow),
+                "total_steps": steps(&workflow).len(),
+            }
         })))
     }
 }
@@ -416,57 +387,38 @@ impl Tool for WorkflowGetArtifactTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let artifact_uuid = args
-            .get("artifact_uuid")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
-
-        if artifact_uuid.is_empty() {
-            return Err(ToolError::Validation(
-                "Field \"artifact_uuid\" is required.".to_string(),
-            ));
+        let id = text_arg(args, "artifact_uuid").trim().to_string();
+        if id.is_empty() {
+            return Err(ToolError::Validation("Field \"artifact_uuid\" is required.".to_string()));
         }
 
-        let max_chars = args
-            .get("max_chars")
-            .and_then(|v| v.as_i64())
-            .unwrap_or(20000)
-            .max(100) as usize;
+        let backend = ctx.backend();
+        let artifact = backend
+            .find_artifact(&id)
+            .await
+            .map_err(backend_error)?
+            .ok_or_else(|| ToolError::NotFound(format!("Artifact with identifier '{id}' not found.")))?;
 
-        let workflows = ctx.workflows.read().map_err(|_| {
-            ToolError::Execution("Failed to acquire workflows lock".to_string())
-        })?;
-
-        for wf in workflows.iter() {
-            for art in wf.artifacts.iter() {
-                if art.uuid == artifact_uuid {
-                    let truncated_content = if art.content.len() > max_chars {
-                        format!("{}... [truncated]", &art.content[..max_chars])
-                    } else {
-                        art.content.clone()
-                    };
-
-                    return Ok(ToolCallResult::json(&json!({
-                        "ok": true,
-                        "artifact": {
-                            "uuid": art.uuid,
-                            "name": art.name,
-                            "mime_type": art.mime_type,
-                            "step_id": art.step_id,
-                            "task_id": art.task_id,
-                            "creator_name": art.creator_name,
-                            "content": truncated_content,
-                            "created_at": art.created_at
-                        }
-                    })));
-                }
-            }
+        if let Some(workflow_id) = artifact.get("workflow_id").and_then(Value::as_i64)
+            && let Some(workflow) = backend.find_workflow(WorkflowKey::Id(workflow_id)).await.map_err(backend_error)?
+        {
+            mark_if_carried(ctx, &[workflow]).await;
         }
 
-        Err(ToolError::NotFound(format!(
-            "Artifact with UUID '{artifact_uuid}' not found."
-        )))
+        let max_chars = match int_arg(args, "max_chars") {
+            0 => 20000,
+            n => n.max(0),
+        } as usize;
+        let artifact_uuid = artifact.get("uuid").and_then(Value::as_str).unwrap_or_default();
+        let preview = backend
+            .preview_artifact(artifact_uuid, max_chars)
+            .await
+            .map_err(backend_error)?;
+
+        Ok(ToolCallResult::json(&json!({
+            "ok": true,
+            "artifact": preview
+        })))
     }
 }
 
@@ -504,36 +456,43 @@ impl Tool for WorkflowListArtifactsTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let workflow_uuid = args
-            .get("workflow_uuid")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .unwrap_or("");
-
-        if workflow_uuid.is_empty() {
-            return Err(ToolError::Validation(
-                "Field \"workflow_uuid\" is required.".to_string(),
-            ));
+        let uuid = text_arg(args, "workflow_uuid").trim().to_string();
+        if uuid.is_empty() {
+            return Err(ToolError::Validation("Field \"workflow_uuid\" is required.".to_string()));
         }
 
-        let workflows = ctx.workflows.read().map_err(|_| {
-            ToolError::Execution("Failed to acquire workflows lock".to_string())
-        })?;
+        let workflow = find_workflow(ctx, &uuid).await?;
+        mark_if_carried(ctx, std::slice::from_ref(&workflow)).await;
 
-        let wf = match workflows.iter().find(|w| w.uuid == workflow_uuid) {
-            Some(w) => w,
-            None => {
-                return Err(ToolError::NotFound(format!(
-                    "Workflow with UUID '{workflow_uuid}' not found."
-                )))
-            }
-        };
+        let id = workflow.get("id").and_then(Value::as_i64).unwrap_or_default();
+        let artifacts: Vec<Value> = ctx
+            .backend()
+            .list_artifacts(id)
+            .await
+            .map_err(backend_error)?
+            .iter()
+            .map(|art| {
+                json!({
+                    "uuid": field(art, "uuid"),
+                    "name": field(art, "name"),
+                    "hash": field(art, "hash"),
+                    "mime_type": field(art, "mime_type"),
+                    "size_bytes": field(art, "size_bytes"),
+                    "formatted_size": field(art, "formatted_size"),
+                    "workflow_step_id": field(art, "workflow_step_id"),
+                    "creator_type": field(art, "creator_type"),
+                    "creator_name": field(art, "creator_name"),
+                    "is_textual": field(art, "is_textual"),
+                    "created_at": iso_timestamp(&field(art, "created_at")),
+                })
+            })
+            .collect();
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,
-            "workflow_uuid": workflow_uuid,
-            "artifacts": wf.artifacts,
-            "count": wf.artifacts.len()
+            "workflow_uuid": uuid,
+            "total_artifacts": artifacts.len(),
+            "artifacts": artifacts
         })))
     }
 }
@@ -572,25 +531,38 @@ impl Tool for WorkflowListTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let status = args.get("status").and_then(|v| v.as_str()).map(|s| s.trim());
-        let workflows = ctx.workflows.read().map(|g| g.clone()).unwrap_or_default();
+        let status = args
+            .get("status")
+            .and_then(Value::as_str)
+            .filter(|s| ["active", "completed", "paused", "failed"].contains(s));
 
-        let filtered: Vec<WorkflowRecord> = workflows
-            .into_iter()
-            .filter(|w| {
-                if let Some(s) = status {
-                    if !s.is_empty() && w.status != s {
-                        return false;
-                    }
-                }
-                true
+        let page = ctx.backend().list_workflows(status).await.map_err(backend_error)?;
+        mark_if_carried(ctx, &page.workflows).await;
+
+        let workflows: Vec<Value> = page
+            .workflows
+            .iter()
+            .map(|wf| {
+                let cur = current_step(wf);
+                json!({
+                    "id": field(wf, "id"),
+                    "uuid": field(wf, "uuid"),
+                    "title": field(wf, "title"),
+                    "status": field(wf, "status"),
+                    "current_step_index": current_step_index(wf),
+                    "total_steps": steps(wf).len(),
+                    "current_step_role": field(&cur, "role"),
+                    "current_step_title": field(&cur, "title"),
+                    "created_by": field(wf, "created_by"),
+                    "created_at": iso_timestamp(&field(wf, "created_at")),
+                })
             })
             .collect();
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,
-            "workflows": filtered,
-            "count": filtered.len()
+            "summary": page.summary,
+            "workflows": workflows
         })))
     }
 }
@@ -633,53 +605,55 @@ impl Tool for WorkflowStatusTool {
     }
 
     async fn execute(&self, ctx: &ToolContext, args: &Value) -> Result<ToolCallResult, ToolError> {
-        let uuid = args
-            .get("workflow_uuid")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim());
-        let _task_id = args.get("task_id").and_then(|v| v.as_i64());
-
-        let workflows = ctx.workflows.read().map_err(|_| {
-            ToolError::Execution("Failed to acquire workflows lock".to_string())
-        })?;
-
-        let wf = if let Some(u) = uuid {
-            workflows.iter().find(|w| w.uuid == u)
-        } else {
-            workflows.first()
-        };
-
-        let wf = match wf {
-            Some(w) => w,
-            None => {
-                return Err(ToolError::NotFound(
-                    "Workflow not found. Provide a valid workflow_uuid or task_id.".to_string(),
-                ))
+        let backend = ctx.backend();
+        let workflow = if truthy_arg(args, "workflow_uuid") {
+            backend
+                .find_workflow(WorkflowKey::Uuid(text_arg(args, "workflow_uuid")))
+                .await
+                .map_err(backend_error)?
+        } else if truthy_arg(args, "task_id") {
+            let task = backend.find_task(int_arg(args, "task_id")).await.map_err(backend_error)?;
+            match task.and_then(|t| t.get("workflow_id").and_then(Value::as_i64)) {
+                Some(id) => backend.find_workflow(WorkflowKey::Id(id)).await.map_err(backend_error)?,
+                None => None,
             }
+        } else {
+            None
         };
+        let Some(workflow) = workflow else {
+            return Err(ToolError::NotFound(
+                "Workflow not found. Provide a valid workflow_uuid or task_id.".to_string(),
+            ));
+        };
+        mark_if_carried(ctx, std::slice::from_ref(&workflow)).await;
 
-        let stepper: Vec<String> = wf
-            .steps
+        let stepper: Vec<String> = steps(&workflow)
             .iter()
             .enumerate()
-            .map(|(idx, step)| {
-                let st = step.get("status").and_then(|v| v.as_str()).unwrap_or("pending");
-                let title = step.get("title").and_then(|v| v.as_str()).unwrap_or("");
-                let role = step.get("role").and_then(|v| v.as_str()).unwrap_or("");
-                let icon = match st {
+            .map(|(idx, s)| {
+                let text = |key: &str| s.get(key).and_then(Value::as_str).unwrap_or_default();
+                let icon = match text("status") {
                     "completed" => "[v]",
                     "in_progress" => "[*]",
                     "failed" => "[x]",
                     _ => "[ ]",
                 };
-                format!("{icon} Step {}: {title} ({role}) -> {st}", idx + 1)
+                format!("{icon} Step {}: {} ({}) -> {}", idx + 1, text("title"), text("role"), text("status"))
             })
             .collect();
 
         Ok(ToolCallResult::json(&json!({
             "ok": true,
-            "workflow": wf,
-            "stepper": stepper
+            "workflow": {
+                "uuid": field(&workflow, "uuid"),
+                "title": field(&workflow, "title"),
+                "status": field(&workflow, "status"),
+                "current_step_index": current_step_index(&workflow),
+                "total_steps": steps(&workflow).len(),
+                "current_step": current_step(&workflow),
+                "stepper_summary": stepper.join("\n"),
+                "context": field(&workflow, "context"),
+            }
         })))
     }
 }
