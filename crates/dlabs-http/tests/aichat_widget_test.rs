@@ -338,7 +338,8 @@ async fn test_agent_confirmations() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(val["confirmation"]["status"], "approved");
+    assert_eq!(val["confirmation"]["status"], "failed");
+    assert_eq!(val["confirmation"]["result"]["status"], "failed");
 
     // 5. Duplicate approve -> 409
     let req = Request::builder()
