@@ -1,7 +1,7 @@
 //! Operator subcommand dispatch (ports of the Laravel artisan commands).
 
 use crate::{
-    daemon_cli, env_cli, import_cli, license_cli, p2p_cli, package_cli, provision_cli, runner_cli,
+    daemon_cli, env_cli, import_cli, key_cli, license_cli, p2p_cli, package_cli, provision_cli, runner_cli,
     update_cli,
 };
 use std::process::ExitCode;
@@ -16,6 +16,8 @@ pub async fn dispatch(args: &[String]) -> Option<ExitCode> {
         "daemon" => daemon_cli::handle_daemon_command(rest).await,
         "runner" => runner_cli::handle_runner_command(rest).await,
         "license" => license_cli::handle_license_command(rest).await,
+        "key" => key_cli::handle_key_command(rest).await,
+        "key:issue" => key_cli::handle_issue(rest).await,
         "p2p" => p2p_cli::handle_p2p_command(rest).await,
         "update" => update_cli::handle_update_command(rest).await,
         "provision" => provision_cli::handle_provision_command(rest).await,
@@ -42,6 +44,7 @@ fn print_top_help() {
     println!("  daemon                Package daemon build and sync (daemon:sync/build)");
     println!("  runner                Background daemon operational health and installation");
     println!("  license               Core license gate readiness check and root policy seeding");
+    println!("  key                   KeyVault envelope generation and management (key:issue)");
     println!("  p2p                   P2P listener reload and mailbox compaction");
     println!("  update                Check, apply, and rebuild repository updates");
     println!("  provision             Package prerequisite system provisioning");

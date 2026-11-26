@@ -523,11 +523,31 @@ impl PackageArchive {
 
 /// Native host permission map of a manifest; an SDK capability list (`"permissions": [...]`) grants no host access.
 fn host_permissions(manifest: &Value) -> PackagePermissions {
-    manifest
-        .get("permissions")
-        .filter(|p| p.is_object())
-        .and_then(|p| serde_json::from_value(p.clone()).ok())
-        .unwrap_or_default()
+    let permissions_val = manifest
+        .get("server")
+        .and_then(|server| server.get("permissions"))
+        .or_else(|| manifest.get("permissions"));
+    let Some(value) = permissions_val.filter(|p| p.is_object()) else {
+        return PackagePermissions::default();
+    };
+    let mut perms: PackagePermissions = serde_json::from_value(value.clone()).unwrap_or_default();
+    if let Some(p2p) = value.get("p2p").and_then(Value::as_object) {
+        let declared = p2p.get("mailboxes").or_else(|| p2p.get("mailbox")).and_then(Value::as_array);
+        let feeds = p2p.get("feeds").or_else(|| p2p.get("feed")).and_then(Value::as_array);
+        perms.mailboxes.extend(
+            declared
+                .into_iter()
+                .chain(feeds)
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|app| !app.is_empty())
+                .map(str::to_string),
+        );
+        if !perms.mailboxes.is_empty() {
+            perms.p2p = true;
+        }
+    }
+    perms
 }
 
 fn embedded_i18n() -> &'static dlabs_i18n::I18n {

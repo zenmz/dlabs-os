@@ -75,10 +75,11 @@ impl PluginHostManager {
         apps
     }
 
-    /// Delivers a mailbox frame as `p2p.inbound` to each package owning its `app`, in slug order.
+    /// Delivers a mailbox or feed frame as `p2p.inbound` to each package owning its `app`, in slug order.
     /// Returns how many packages handled it; any guest failure is an error so the caller keeps the frame for replay.
     pub async fn dispatch_p2p_frame(&self, frame: &Value) -> Result<usize, String> {
-        if frame.get("type").and_then(Value::as_str) != Some("mailbox") {
+        let frame_type = frame.get("type").and_then(Value::as_str);
+        if frame_type != Some("mailbox") && frame_type != Some("feed") {
             return Ok(0);
         }
         let app = frame.get("app").and_then(Value::as_str).unwrap_or_default();
@@ -87,7 +88,7 @@ impl PluginHostManager {
         let mut errors = Vec::new();
         for slug in &owners {
             if let Err(error) = self.dispatch_event(slug, P2P_INBOUND_EVENT, &payload_json).await {
-                warn!(slug = %slug, app, %error, "Package failed to handle inbound mailbox frame");
+                warn!(slug = %slug, app, %error, "Package failed to handle inbound P2P frame");
                 errors.push(format!("{slug}: {error}"));
             }
         }

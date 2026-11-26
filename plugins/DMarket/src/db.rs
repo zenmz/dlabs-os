@@ -28,10 +28,10 @@ pub fn json(row: &DbRow, col: &str) -> Value {
     row.get(col).and_then(|v| serde_json::from_str(v).ok()).unwrap_or(Value::Null)
 }
 
-/// `?, ?, ?` for an `IN (...)` list; an empty list becomes a never-matching `NULL`.
+/// `?, ?, ?` for an `IN (...)` list; an empty list becomes a never-matching `''`.
 pub fn placeholders(count: usize) -> String {
     if count == 0 {
-        return "NULL".to_string();
+        return "''".to_string();
     }
     vec!["?"; count].join(", ")
 }

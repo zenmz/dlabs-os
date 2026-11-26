@@ -15,6 +15,7 @@ use tokio::net::TcpListener;
 mod daemon_cli;
 mod env_cli;
 mod import_cli;
+mod key_cli;
 mod license_cli;
 mod p2p_cli;
 mod package_cli;
@@ -34,6 +35,7 @@ fn print_top_help() {
     println!("  daemon                Package daemon build and supervisor sync (daemon:sync/build)");
     println!("  runner                Package daemon supervisor and host health status");
     println!("  license               Core license gate readiness check and root policy seeding");
+    println!("  key                   KeyVault envelope generation and management (key:issue)");
     println!("  p2p                   P2P daemon listener reload and mailbox compaction");
     println!("  update                Check, apply, and rebuild repository updates");
     println!("  provision             Package prerequisite system provisioning");
@@ -58,6 +60,8 @@ async fn main() -> ExitCode {
             "daemon" => return daemon_cli::handle_daemon_command(&args[2..]).await,
             "runner" => return runner_cli::handle_runner_command(&args[2..]).await,
             "license" => return license_cli::handle_license_command(&args[2..]).await,
+            "key" => return key_cli::handle_key_command(&args[2..]).await,
+            "key:issue" => return key_cli::handle_issue(&args[2..]).await,
             "p2p" => return p2p_cli::handle_p2p_command(&args[2..]).await,
             "update" => return update_cli::handle_update_command(&args[2..]).await,
             "provision" => return provision_cli::handle_provision_command(&args[2..]).await,

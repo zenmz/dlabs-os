@@ -247,7 +247,8 @@ impl P2pInbound {
                 received = events.recv() => match received {
                     Ok(line) => {
                         let Ok(frame) = serde_json::from_str::<Value>(&line) else { continue };
-                        if frame.get("type").and_then(Value::as_str) == Some("mailbox") {
+                        let frame_type = frame.get("type").and_then(Value::as_str);
+                        if frame_type == Some("mailbox") || frame_type == Some("feed") {
                             self.handle(frame, true).await;
                         }
                     }
@@ -297,7 +298,14 @@ impl P2pInbound {
     /// Delivers one frame; returns whether it was acked.
     async fn handle(&mut self, frame: Value, live: bool) -> bool {
         let field = |key: &str| frame.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-        let key = (field("app"), field("id"));
+        let is_feed = frame.get("type").and_then(Value::as_str) == Some("feed");
+        let id = if is_feed {
+            let event_id = field("event_id");
+            if event_id.is_empty() { field("id") } else { event_id }
+        } else {
+            field("id")
+        };
+        let key = (field("app"), id);
         if key.0.is_empty() || key.1.is_empty() {
             return false;
         }
@@ -318,7 +326,9 @@ impl P2pInbound {
                 }
             }
         }
-        self.node.mailbox_inbox_ack(&key.0, &key.1);
+        if !is_feed {
+            self.node.mailbox_inbox_ack(&key.0, &key.1);
+        }
         self.remember_acked(key);
         true
     }
@@ -442,8 +452,10 @@ fn parse_permissions(value: Option<&Value>) -> PackagePermissions {
 
     if let Some(p2p) = value.get("p2p").and_then(Value::as_object) {
         let declared = p2p.get("mailboxes").or_else(|| p2p.get("mailbox")).and_then(Value::as_array);
+        let feeds = p2p.get("feeds").or_else(|| p2p.get("feed")).and_then(Value::as_array);
         permissions.mailboxes = declared
             .into_iter()
+            .chain(feeds)
             .flatten()
             .filter_map(Value::as_str)
             .filter(|app| !app.is_empty())

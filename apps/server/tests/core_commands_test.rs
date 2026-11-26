@@ -23,6 +23,7 @@ fn test_cli_top_level_help_and_subcommands_list() {
     assert!(stdout.contains("daemon"));
     assert!(stdout.contains("runner"));
     assert!(stdout.contains("license"));
+    assert!(stdout.contains("key"));
     assert!(stdout.contains("p2p"));
     assert!(stdout.contains("update"));
     assert!(stdout.contains("provision"));
@@ -303,4 +304,89 @@ fn test_cli_import_command_help_and_dry_run() {
     assert!(!output_dry.status.success());
     let stderr_dry = String::from_utf8_lossy(&output_dry.stderr);
     assert!(stderr_dry.contains("validation failed"));
+}
+
+#[test]
+fn test_cli_key_issue_command() {
+    let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let temp = tempdir().unwrap();
+    let storage_dir = temp.path().join("storage");
+
+    // 1. Invalid role fails
+    let out_inv = Command::new(binary)
+        .args(["key", "issue", "invalid-role", "--storage", storage_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!out_inv.status.success());
+    let err_inv = String::from_utf8_lossy(&out_inv.stderr);
+    assert!(err_inv.contains("Role tidak dikenal"));
+
+    // 2. Weak passphrase fails
+    let out_weak = Command::new(binary)
+        .args([
+            "key",
+            "issue",
+            "buyer",
+            "--storage",
+            storage_dir.to_str().unwrap(),
+            "--passphrase",
+            "short",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out_weak.status.success());
+    let err_weak = String::from_utf8_lossy(&out_weak.stderr);
+    assert!(err_weak.contains("Passphrase terlalu lemah"));
+
+    // 3. Valid key issuance succeeds
+    let out_ok = Command::new(binary)
+        .args([
+            "key",
+            "issue",
+            "buyer",
+            "--storage",
+            storage_dir.to_str().unwrap(),
+            "--passphrase",
+            "correct horse battery staple 123",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_ok.status.success());
+    let out_str = String::from_utf8_lossy(&out_ok.stdout);
+    assert!(out_str.contains("Key role \"buyer\" berhasil digenerate."));
+    let envelope_path = storage_dir.join("licensing/keys/buyer.envelope.json");
+    assert!(envelope_path.exists());
+
+    // 4. Duplicate fails without force
+    let out_dup = Command::new(binary)
+        .args([
+            "key",
+            "issue",
+            "buyer",
+            "--storage",
+            storage_dir.to_str().unwrap(),
+            "--passphrase",
+            "correct horse battery staple 123",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out_dup.status.success());
+    let err_dup = String::from_utf8_lossy(&out_dup.stderr);
+    assert!(err_dup.contains("sudah ada"));
+
+    // 5. Duplicate succeeds with force
+    let out_force = Command::new(binary)
+        .args([
+            "key",
+            "issue",
+            "buyer",
+            "--storage",
+            storage_dir.to_str().unwrap(),
+            "--passphrase",
+            "correct horse battery staple 123",
+            "--force",
+        ])
+        .output()
+        .unwrap();
+    assert!(out_force.status.success());
 }
