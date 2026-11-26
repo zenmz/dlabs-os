@@ -27,12 +27,20 @@
             "encrypt",
             "decrypt"
         ],
+        "settings": [
+            "locale"
+        ],
         "manage_packages": true,
         "files": [
             {
                 "scope": "data",
                 "access": "read-write"
             }
+        ]
+    },
+    "extensions": {
+        "provides": [
+            "pinned-blobs"
         ]
     },
     "i18n": {

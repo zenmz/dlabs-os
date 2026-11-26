@@ -40,12 +40,20 @@ pub async fn bus_enqueue(
     let full_job_name = crate::dispatch::package_job_type(slug, job);
 
     if let Some(q) = queue {
+        let (unique_key, cleaned_payload) = match serde_json::from_str::<serde_json::Value>(payload_json) {
+            Ok(serde_json::Value::Object(mut obj)) => {
+                let key = obj.remove("_unique_key").and_then(|k| k.as_str().map(str::to_string)).filter(|k| !k.is_empty());
+                (key, serde_json::Value::Object(obj).to_string())
+            }
+            _ => (None, payload_json.to_string()),
+        };
         let opts = EnqueueOptions {
             delay_seconds,
+            unique_key,
             ..Default::default()
         };
         let job_id = q
-            .enqueue(&full_job_name, payload_json, opts)
+            .enqueue(&full_job_name, &cleaned_payload, opts)
             .await
             .map_err(|e| format!("Failed to enqueue job: {e}"))?;
 

@@ -37,8 +37,6 @@ pub const MAX_PENDING_TOTAL: i64 = 20;
 /// Kernel blob ceiling; blob transfer has no resume.
 pub const MAX_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
 pub const OFFERS_DIR: &str = "offers";
-/// Locale for frames and job reasons produced outside a request (PHP app locale).
-pub const APP_LOCALE: &str = "en";
 
 /// Error carrying a translation key (`DChatException`).
 #[derive(Debug)]
@@ -312,9 +310,15 @@ fn decide(env: &dyn Env, locale: &str, job_id: &str, action: impl FnOnce(&mut Jo
 
 // ---------- receiving side (PackageOffer) ----------
 
+fn user_locale(env: &dyn Env) -> String {
+    let raw = env.locale();
+    if raw.trim().to_ascii_lowercase().starts_with("id") { "id".into() } else { "en".into() }
+}
+
 pub fn expire_stale(env: &dyn Env) -> Result<(), String> {
     let now = db_time(env.now());
-    let reason = i18n::t(APP_LOCALE, "dchat::errors.offer_expired");
+    let locale = user_locale(env);
+    let reason = i18n::t(&locale, "dchat::errors.offer_expired");
     env.execute(
         "UPDATE dchat_package_jobs SET state = ?, reason = ?, updated_at = ? WHERE state = ? AND offer_expires_at IS NOT NULL AND offer_expires_at <> '' AND offer_expires_at < ?",
         &[EXPIRED, &reason, &now, OFFERED, &now],
@@ -324,7 +328,8 @@ pub fn expire_stale(env: &dyn Env) -> Result<(), String> {
 
 fn assert_decidable(env: &dyn Env, job: &mut Job) -> Result<(), Failure> {
     if job.is_offer_expired(env) {
-        let reason = i18n::t(APP_LOCALE, "dchat::errors.offer_expired");
+        let locale = user_locale(env);
+        let reason = i18n::t(&locale, "dchat::errors.offer_expired");
         update_job(env, job, &[("state", Some(EXPIRED)), ("reason", Some(&reason))])?;
         return Err(Failure::key("dchat::errors.offer_expired"));
     }
@@ -367,15 +372,16 @@ fn count(env: &dyn Env, sql: &str, params: &[&str]) -> Result<i64, String> {
 /// A "full" refusal is replied, not dropped, or the sender hangs in `offered` forever.
 fn capacity_refusal(env: &dyn Env, sender: &str) -> Result<Option<String>, String> {
     let base = "SELECT COUNT(*) AS n FROM dchat_package_jobs WHERE direction = 'inbound' AND state = 'offered'";
+    let locale = user_locale(env);
     if count(env, &format!("{base} AND peer_endpoint_id = ?"), &[sender])? >= MAX_PENDING_PER_SENDER {
         let mut p = Map::new();
         p.insert("max".into(), json!(MAX_PENDING_PER_SENDER));
-        return Ok(Some(i18n::trans(APP_LOCALE, "dchat::errors.too_many_offers_from_sender", &p)));
+        return Ok(Some(i18n::trans(&locale, "dchat::errors.too_many_offers_from_sender", &p)));
     }
     if count(env, base, &[])? >= MAX_PENDING_TOTAL {
         let mut p = Map::new();
         p.insert("max".into(), json!(MAX_PENDING_TOTAL));
-        return Ok(Some(i18n::trans(APP_LOCALE, "dchat::errors.too_many_offers_total", &p)));
+        return Ok(Some(i18n::trans(&locale, "dchat::errors.too_many_offers_total", &p)));
     }
     Ok(None)
 }
@@ -490,10 +496,11 @@ pub fn offer(env: &dyn Env, endpoint: &str, kind: &str, slug: &str) -> Result<Jo
 
 /// Receiver pressed Install: push the bytes, then signal they may be pulled. Pin here, not at offer time.
 pub fn deliver(env: &dyn Env, job: &mut Job) -> Result<(), Failure> {
+    let locale = user_locale(env);
     let bytes = match job.artifact_path.as_deref().map(|p| env.file_read(p)) {
         Some(Ok(b)) => b,
         _ => {
-            let reason = i18n::t(APP_LOCALE, "dchat::errors.artifact_gone");
+            let reason = i18n::t(&locale, "dchat::errors.artifact_gone");
             settle(env, job, FAILED, Some(&reason))?;
             return Ok(());
         }
@@ -506,7 +513,7 @@ pub fn deliver(env: &dyn Env, job: &mut Job) -> Result<(), Failure> {
         }
     };
     if !blob_id.is_empty() && blob_id != job.sha256 {
-        let reason = i18n::t(APP_LOCALE, "dchat::errors.blob_id_mismatch_short");
+        let reason = i18n::t(&locale, "dchat::errors.blob_id_mismatch_short");
         let expected = job.sha256.clone();
         settle(env, job, FAILED, Some(&reason))?;
         let mut p = Map::new();
@@ -572,9 +579,10 @@ pub fn on_frame(env: &dyn Env, frame: &Value) {
         _ => Ok(()),
     };
     if let Err(e) = result {
+        let locale = user_locale(env);
         env.log_warning(
             "package mailbox frame failed to process",
-            &json!({ "msg_type": msg_type, "sender": sender, "error": e.message(APP_LOCALE) }),
+            &json!({ "msg_type": msg_type, "sender": sender, "error": e.message(&locale) }),
         );
     }
 }
@@ -598,7 +606,8 @@ pub fn deliver_accepted(env: &dyn Env, job_id: &str) -> Result<(), String> {
     let Some(mut job) = find_job(env, job_id)?.filter(|j| j.direction == OUTBOUND && j.state == ACCEPTED) else {
         return Ok(());
     };
-    deliver(env, &mut job).map_err(|f| f.message(APP_LOCALE))
+    let locale = user_locale(env);
+    deliver(env, &mut job).map_err(|f| f.message(&locale))
 }
 
 fn on_decline(env: &dyn Env, sender: &str, body: &Map<String, Value>) -> Result<(), String> {
@@ -613,7 +622,7 @@ fn on_ready(env: &dyn Env, sender: &str, body: &Map<String, Value>) -> Result<()
     if job.state != ACCEPTED {
         return Ok(());
     }
-    env.enqueue(INSTALL_JOB, &json!({ "job_id": job.job_id }))
+    env.enqueue_unique(INSTALL_JOB, &format!("install-pushed:{}", job.job_id), &json!({ "job_id": job.job_id }))
 }
 
 fn on_result(env: &dyn Env, sender: &str, body: &Map<String, Value>) -> Result<(), String> {
@@ -634,29 +643,53 @@ fn on_result(env: &dyn Env, sender: &str, body: &Map<String, Value>) -> Result<(
 }
 
 fn reject_legacy(env: &dyn Env, sender: &str, msg_type: &str, body: &Map<String, Value>) {
+    let locale = user_locale(env);
     let (kind, id, reason) = if msg_type == "adopt-request" {
-        ("adopt-response", format!("adopt-response:{sender}:{}", env.now().timestamp()), i18n::t(APP_LOCALE, "dchat::errors.adoption_removed"))
+        ("adopt-response", format!("adopt-response:{sender}:{}", env.now().timestamp()), i18n::t(&locale, "dchat::errors.adoption_removed"))
     } else {
         let jid = body_str(body, "job_id").unwrap_or_else(|| sender.to_string());
-        (TYPE_INSTALL_DECLINE, format!("install-decline:{jid}"), i18n::t(APP_LOCALE, "dchat::errors.legacy_app"))
+        (TYPE_INSTALL_DECLINE, format!("install-decline:{jid}"), i18n::t(&locale, "dchat::errors.legacy_app"))
     };
     let payload = json!({ "job_id": body.get("job_id").cloned().unwrap_or(Value::Null), "accepted": false, "reason": reason });
     // An unreachable sender is no reason to hold anything here.
     let _ = env.mailbox_send(sender, LEGACY_APP, kind, &id, &payload);
 }
 
-// ---------- InstallPushedPackageJob ----------
+// ---------- InstallPushedPackageJob / PushedBlobs ----------
 
 pub const INSTALL_JOB: &str = "install-pushed-package";
 pub const DELIVER_JOB: &str = "deliver-package";
 
+/// Artifact hashes still relied on by in-flight transfers (`PushedBlobs::inFlight`); undecided offers stay unpinned.
+pub fn in_flight_pins(env: &dyn Env) -> Result<Vec<String>, String> {
+    let rows = env.query(
+        "SELECT DISTINCT artifact_sha256 FROM dchat_package_jobs WHERE state IN (?, ?) AND artifact_sha256 <> '' ORDER BY artifact_sha256",
+        &[SENT, INSTALLING],
+    )?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|r| opt(&r, "artifact_sha256"))
+        .filter(|h| v::is_hex64(h))
+        .collect())
+}
+
 /// Err means "retry per tries/backoff"; the job row already carries the failure.
+/// Atomic `accepted -> installing` claim acts as a unique-job guard even under duplicate queue dispatches.
 pub fn install_pushed(env: &dyn Env, job_id: &str) -> Result<(), String> {
     let Some(mut job) = find_job(env, job_id)? else { return Ok(()) };
     if job.is_settled() {
         return Ok(());
     }
-    update_job(env, &mut job, &[("state", Some(INSTALLING))])?;
+    let now = db_time(env.now());
+    let claimed = env.execute(
+        "UPDATE dchat_package_jobs SET state = ?, updated_at = ? WHERE job_id = ? AND state = ?",
+        &[INSTALLING, &now, job_id, ACCEPTED],
+    )?;
+    if claimed == 0 {
+        return Ok(());
+    }
+    job = find_job(env, job_id)?.ok_or("job vanished")?;
+    let locale = user_locale(env);
     match materialize(env, &job).and_then(|zip| import(env, &job, &zip)) {
         Ok(version) => {
             let v = version.or(job.version.clone());
@@ -665,7 +698,7 @@ pub fn install_pushed(env: &dyn Env, job_id: &str) -> Result<(), String> {
             Ok(())
         }
         Err(f) => {
-            let msg = f.message(APP_LOCALE);
+            let msg = f.message(&locale);
             update_job(env, &mut job, &[("state", Some(FAILED)), ("reason", Some(&msg))])?;
             report(env, &job);
             Err(msg)

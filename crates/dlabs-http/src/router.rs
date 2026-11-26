@@ -554,6 +554,7 @@ pub fn create_app(state: AppState) -> Router {
         )
         .route("/api/p2p/pins", get(p2p_routes::get_pins))
         .route("/api/p2p/pins/{endpoint_id}", put(p2p_routes::set_pin))
+        .route("/api/p2p/blobs/pins/sync", post(crate::p2p_pins::sync_blob_pins))
         .route("/api/p2p/trust/qr-nonce", post(p2p_routes::issue_trust_qr_nonce))
         .route(
             "/api/p2p/config",

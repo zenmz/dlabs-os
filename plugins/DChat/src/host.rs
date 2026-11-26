@@ -137,8 +137,23 @@ impl Env for HostEnv {
         bus::enqueue(job, &payload.to_string(), None).map(|_| ())
     }
 
+    fn enqueue_unique(&self, job: &str, unique_key: &str, payload: &Value) -> Result<(), String> {
+        let mut with_key = payload.clone();
+        if let Some(obj) = with_key.as_object_mut() {
+            obj.insert("_unique_key".into(), Value::String(unique_key.to_string()));
+        }
+        bus::enqueue(job, &with_key.to_string(), None).map(|_| ())
+    }
+
     fn log_warning(&self, message: &str, context: &Value) {
         log::warn(&format!("dchat: {message} {context}"));
+    }
+
+    fn locale(&self) -> String {
+        settings::get("locale")
+            .map(|raw| raw.trim_matches('"').trim().to_ascii_lowercase())
+            .filter(|loc| !loc.is_empty())
+            .map_or_else(|| "en".to_string(), |loc| if loc.starts_with("id") { "id".into() } else { "en".into() })
     }
 }
 

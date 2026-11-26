@@ -505,6 +505,12 @@ impl P2pHandle {
         Ok(crate::blob_store::lock_pins(&self.node.blob_pins).set(id, pinned))
     }
 
+    /// Lists every currently pinned blob id on this node.
+    #[must_use]
+    pub fn blob_pins(&self) -> Vec<String> {
+        crate::blob_store::lock_pins(&self.node.blob_pins).list()
+    }
+
     // --- Contacts API ---
     pub async fn contact_list(&self, include_stale: bool) -> Vec<serde_json::Value> {
         crate::contacts::list_contacts_internal(&self.node, include_stale)

@@ -577,3 +577,50 @@ fn inbound_dispatch_runs_every_listener() {
     assert_eq!(job_state(&env, "JOB-1"), "offered");
     assert_eq!(env.puts.borrow().len(), 1);
 }
+
+#[test]
+fn duplicate_install_ready_is_deduplicated_and_second_install_claim_is_noop() {
+    let env = MockEnv::new();
+    let zip = zip_of(&[("manifest.json", r#"{"slug":"dkit","version":"1.0.0"}"#)]);
+    let id = staged(&env, "dkit", zip, "accepted");
+    transfer::on_frame(&env, &frame(PEER, "install-ready", json!({ "job_id": id })));
+    transfer::on_frame(&env, &frame(PEER, "install-ready", json!({ "job_id": id })));
+    assert_eq!(env.jobs.borrow().len(), 1, "unique-key guard keeps one queued install job");
+    assert!(env.enqueued_unique.borrow().contains(&(transfer::INSTALL_JOB.into(), format!("install-pushed:{id}"))));
+
+    // Once claimed as 'installing', a concurrent second worker skips instead of double-importing.
+    env.execute("UPDATE dchat_package_jobs SET state = 'installing' WHERE job_id = ?", &[&id]).unwrap();
+    transfer::install_pushed(&env, &id).unwrap();
+    assert!(env.imports.borrow().is_empty());
+}
+
+#[test]
+fn in_flight_pins_lists_only_sent_and_installing_transfers() {
+    let env = sender_env();
+    let job = offer(&env);
+    assert!(transfer::in_flight_pins(&env).unwrap().is_empty(), "undecided offer must not be pinned");
+
+    transfer::on_frame(&env, &accept_frame(&job.job_id, PEER));
+    transfer::deliver_accepted(&env, &job.job_id).unwrap();
+    assert_eq!(transfer::in_flight_pins(&env).unwrap(), vec![job.sha256.clone()]);
+
+    transfer::on_frame(&env, &frame(PEER, "install-result", json!({ "job_id": job.job_id, "state": "done" })));
+    assert!(transfer::in_flight_pins(&env).unwrap().is_empty());
+
+    let id = staged(&env, "dkit", zip_of(&[("manifest.json", r#"{"slug":"dkit"}"#)]), "installing");
+    let expected = transfer::find_job(&env, &id).unwrap().unwrap().sha256;
+    assert_eq!(transfer::in_flight_pins(&env).unwrap(), vec![expected]);
+}
+
+#[test]
+fn job_failure_reasons_use_the_user_locale() {
+    let env = MockEnv::new();
+    *env.locale.borrow_mut() = "id".into();
+    let id = staged(&env, "dkit", zip_of(&[("manifest.json", r#"{"slug":"wrong"}"#)]), "accepted");
+    let err = transfer::install_pushed(&env, &id).unwrap_err();
+    let job = transfer::find_job(&env, &id).unwrap().unwrap();
+    assert_eq!(err, "Slug di manifest artefak tak cocok dengan yang dikabarkan pengirim.");
+    assert_eq!(job.reason.as_deref(), Some(err.as_str()));
+    let report = env.sent.borrow().last().cloned().unwrap();
+    assert_eq!(report.payload["reason"], err);
+}

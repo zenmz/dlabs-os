@@ -5,7 +5,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::env::{Env, Installed, NodeCapabilities, Row};
 
@@ -43,7 +43,9 @@ pub struct MockEnv {
     pub caps: RefCell<NodeCapabilities>,
     pub files: RefCell<HashMap<String, Vec<u8>>>,
     pub jobs: RefCell<Vec<(String, Value)>>,
+    pub enqueued_unique: RefCell<HashSet<(String, String)>>,
     pub warnings: RefCell<Vec<String>>,
+    pub locale: RefCell<String>,
 }
 
 impl MockEnv {
@@ -78,7 +80,9 @@ impl MockEnv {
             }),
             files: RefCell::default(),
             jobs: RefCell::default(),
+            enqueued_unique: RefCell::default(),
             warnings: RefCell::default(),
+            locale: RefCell::new("en".into()),
         }
     }
 
@@ -250,7 +254,18 @@ impl Env for MockEnv {
         Ok(())
     }
 
+    fn enqueue_unique(&self, job: &str, unique_key: &str, payload: &Value) -> Result<(), String> {
+        if !self.enqueued_unique.borrow_mut().insert((job.into(), unique_key.to_string())) {
+            return Ok(());
+        }
+        self.enqueue(job, payload)
+    }
+
     fn log_warning(&self, message: &str, _context: &Value) {
         self.warnings.borrow_mut().push(message.into());
+    }
+
+    fn locale(&self) -> String {
+        self.locale.borrow().clone()
     }
 }

@@ -134,6 +134,10 @@ pub fn package() -> Package {
         .job(transfer::DELIVER_JOB, |payload| {
             transfer::deliver_accepted(&HostEnv, &job_id_of(payload)).map(|_| String::new())
         })
+        .extension("pinned-blobs", "list", |_| {
+            let blobs = transfer::in_flight_pins(&HostEnv)?;
+            Ok(serde_json::json!({ "blobs": blobs }).to_string())
+        })
 }
 
 export_package!(package);

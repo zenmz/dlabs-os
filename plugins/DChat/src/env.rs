@@ -92,7 +92,17 @@ pub trait Env {
 
     /// Queue a package job `{slug}.{job}` with `payload`.
     fn enqueue(&self, job: &str, payload: &Value) -> Result<(), String>;
+    /// Queue a unique package job keyed by `unique_key` so duplicates do not run twice.
+    fn enqueue_unique(&self, job: &str, unique_key: &str, payload: &Value) -> Result<(), String> {
+        let _ = unique_key;
+        self.enqueue(job, payload)
+    }
     fn log_warning(&self, message: &str, context: &Value);
+
+    /// Configured user UI locale (`en` or `id`) for background job messages.
+    fn locale(&self) -> String {
+        "en".to_string()
+    }
 }
 
 pub fn opt(row: &Row, col: &str) -> Option<String> {

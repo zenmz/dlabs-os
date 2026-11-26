@@ -117,3 +117,98 @@ async fn group_copies_legacy_frames_and_bad_requests_are_handled() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["key"], "dchat::errors.job_not_found");
 }
+
+#[tokio::test]
+async fn hardening_dedupes_install_jobs_exposes_pins_and_localizes_failures() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    std::fs::create_dir_all(root.join("plugins/DChat")).unwrap();
+    std::fs::write(root.join("plugins/DChat/manifest.json"), include_str!("../../../plugins/DChat/manifest.json")).unwrap();
+
+    let pool = dlabs_db::DbPool::connect_in_memory().await.unwrap();
+    dlabs_db::migrate_pool(pool.inner()).await.unwrap();
+    dlabs_jobs::init_jobs_table(&pool).await.unwrap();
+    let job_queue = Arc::new(dlabs_jobs::JobQueue::new(pool.clone()));
+
+    let mut settings = std::collections::HashMap::new();
+    settings.insert("locale".to_string(), "\"id\"".to_string());
+
+    let services = dlabs_plugin_host::PluginHostServices {
+        settings: Arc::new(tokio::sync::RwLock::new(settings)),
+        base_packages_dir: root.join("packages"),
+        job_queue: Some(job_queue),
+        ..Default::default()
+    };
+    let manager = Arc::new(PluginHostManager::with_services(
+        Arc::new(HostEngine::new().unwrap()),
+        Arc::new(CompileCache::new(root.join("cache"))),
+        Arc::new(services),
+    ));
+    let permissions = PackagePermissions {
+        db: true,
+        p2p: true,
+        bus: true,
+        manage_packages: true,
+        settings: HashSet::from(["locale".to_string()]),
+        mailboxes: HashSet::from(["dchat".to_string(), "dnode".to_string()]),
+        files: vec![FileScopePermission { scope: "data".into(), access: FileAccess::ReadWrite }],
+        ..Default::default()
+    };
+    let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/DChat/server/migrations");
+    manager
+        .load_package_with_options("dchat", "2.2.0", DCHAT_WASM, Some(PackageLimits::default()), Some(permissions), Some(&migrations))
+        .await
+        .expect("load dchat");
+
+    let state = dlabs_http::router::AppState::new()
+        .with_db_pool(pool.clone())
+        .with_workspace_root(root)
+        .with_plugin_manager(manager.clone());
+    dlabs_http::package_admin::attach(&state).await;
+    let app = dlabs_http::router::create_app(state);
+
+    let sha = "cc".repeat(32);
+    let offer = json!({ "job_id": "JOB-H1", "slug": "dkit", "type": "plugin", "name": "DKit", "version": "1.0.0", "sha256": sha, "size": 1024 });
+    assert_eq!(manager.dispatch_p2p_frame(&frame("dchat", "install-request", offer)).await, Ok(1));
+
+    // Undecided offers must not be reported in the pinned-blobs source.
+    let pins = dlabs_http::p2p_pins::collect_package_pins(&manager).await.unwrap();
+    assert!(pins.is_empty());
+
+    let _ = call(&app, "POST", "/api/plugins/dchat/jobs/JOB-H1/accept").await;
+    assert_eq!(manager.dispatch_p2p_frame(&frame("dchat", "install-ready", json!({ "job_id": "JOB-H1" }))).await, Ok(1));
+    assert_eq!(manager.dispatch_p2p_frame(&frame("dchat", "install-ready", json!({ "job_id": "JOB-H1" }))).await, Ok(1));
+    let queued_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_jobs WHERE unique_key = 'install-pushed:JOB-H1'")
+        .fetch_one(pool.inner())
+        .await
+        .unwrap();
+    assert_eq!(queued_count, 1, "unique_key prevents duplicate queued install jobs");
+
+    // Expired offer records localized Indonesian failure reason ("id" user locale).
+    let offer_exp = json!({ "job_id": "JOB-EXP", "slug": "dkit2", "type": "plugin", "name": "DKit2", "version": "1.0.0", "sha256": "dd".repeat(32), "size": 512 });
+    assert_eq!(manager.dispatch_p2p_frame(&frame("dchat", "install-request", offer_exp)).await, Ok(1));
+    let _ = manager
+        .dispatch_p2p_frame(&frame("dchat", "install-request", json!({ "job_id": "JOB-OUT", "slug": "k", "type": "plugin", "sha256": "ee".repeat(32), "size": 1 })))
+        .await;
+    // Fast-forward JOB-EXP offer_expires_at in DChat's sqlite and trigger expire_stale via GET /jobs/JOB-EXP.
+    let dchat_db_path = temp.path().join("packages/dchat/data.sqlite");
+    let dchat_opts = sqlx::sqlite::SqliteConnectOptions::new().filename(&dchat_db_path);
+    let dchat_pool = sqlx::sqlite::SqlitePoolOptions::new().max_connections(1).connect_with(dchat_opts).await.unwrap();
+    sqlx::query("UPDATE dchat_package_jobs SET offer_expires_at = '2000-01-01 00:00:00' WHERE job_id = 'JOB-EXP'")
+        .execute(&dchat_pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE dchat_package_jobs SET state = 'sent' WHERE job_id = 'JOB-OUT'")
+        .execute(&dchat_pool)
+        .await
+        .unwrap();
+    dchat_pool.close().await;
+
+    let (_, exp_body) = call(&app, "GET", "/api/plugins/dchat/jobs/JOB-EXP").await;
+    assert_eq!(exp_body["job"]["state"], "expired");
+    assert_eq!(exp_body["job"]["reason"], "Tawaran ini kedaluwarsa sebelum diputuskan.");
+
+    // PinnedBlobRegistry source includes in-flight 'sent' blob hash.
+    let pins_after = dlabs_http::p2p_pins::collect_package_pins(&manager).await.unwrap();
+    assert_eq!(pins_after, vec!["ee".repeat(32)]);
+}

@@ -14,6 +14,7 @@ pub mod origin;
 pub mod mcp;
 pub mod package_admin;
 pub mod packages;
+pub mod p2p_pins;
 pub mod p2p_routes;
 pub mod preferences;
 pub mod realtime;
