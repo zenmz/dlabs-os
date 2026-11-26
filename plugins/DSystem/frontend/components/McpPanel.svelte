@@ -129,7 +129,15 @@
                         class:is-active={activeClientTab === 'cursor'}
                         on:click={() => (activeClientTab = 'cursor')}
                     >
-                        Cursor / Antigravity
+                        Cursor
+                    </button>
+                    <button
+                        type="button"
+                        class="dsys-mcp-tab-btn"
+                        class:is-active={activeClientTab === 'antigravity'}
+                        on:click={() => (activeClientTab = 'antigravity')}
+                    >
+                        Antigravity
                     </button>
                 </div>
             </div>
@@ -144,6 +152,17 @@
                             on:click={() => copySnippet('claude', clients.snippets?.claudeCode)}
                         >
                             {copiedKey === 'claude' ? $t('mcp.copied') : $t('mcp.copyCommand')}
+                        </Button>
+                    </div>
+                {:else if activeClientTab === 'antigravity'}
+                    <pre class="dsys-mcp-code"><code>{clients.snippets?.antigravity}</code></pre>
+                    <div class="dsys-mcp-snippet-actions">
+                        <Button
+                            size="sm"
+                            variant="secondary"
+                            on:click={() => copySnippet('antigravity', clients.snippets?.antigravity)}
+                        >
+                            {copiedKey === 'antigravity' ? $t('mcp.copied') : $t('mcp.copyCommand')}
                         </Button>
                     </div>
                 {:else}

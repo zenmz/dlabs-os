@@ -365,3 +365,198 @@ async fn test_http_package_installer_api() {
     assert_eq!(res.status(), reqwest::StatusCode::OK);
     assert!(!installed_dir.exists());
 }
+
+async fn serve_workspace(ws_dir: std::path::PathBuf) -> std::net::SocketAddr {
+    let state = dlabs_http::router::AppState::new().with_workspace_root(ws_dir);
+    let app = dlabs_http::create_app(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    addr
+}
+
+fn pack_manifest(root: &std::path::Path, manifest: &serde_json::Value) -> std::path::PathBuf {
+    let src = root.join("src");
+    std::fs::create_dir_all(src.join("frontend")).unwrap();
+    std::fs::write(src.join("manifest.json"), manifest.to_string()).unwrap();
+    std::fs::write(src.join("frontend/main.js"), "").unwrap();
+    let dist = root.join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    dlabs_plugin_host::installer::PackageInstaller::pack(&src, &dist).unwrap()
+}
+
+async fn post_package(addr: std::net::SocketAddr, route: &str, archive: &std::path::Path) -> (u16, serde_json::Value) {
+    let res = reqwest::Client::new()
+        .post(format!("http://{addr}/api/plugins/dsystem/{route}"))
+        .json(&json!({ "path": archive.to_str().unwrap(), "consent": true }))
+        .send()
+        .await
+        .unwrap();
+    (res.status().as_u16(), res.json().await.unwrap())
+}
+
+#[tokio::test]
+async fn test_inspect_lists_permissions_with_labels_and_marks_new_ones_on_upgrade() {
+    let temp = tempdir().unwrap();
+    let ws = temp.path().join("workspace");
+    let installed = json!({
+        "slug": "greeting", "name": "Greeting", "version": "1.0.0", "backend": "Greeting",
+        "sdk": "^1.0", "surfaces": { "widget": {} }, "permissions": []
+    });
+    std::fs::create_dir_all(ws.join("widgets/Greeting")).unwrap();
+    std::fs::write(ws.join("widgets/Greeting/manifest.json"), installed.to_string()).unwrap();
+
+    let mut upgrade = installed.clone();
+    upgrade["version"] = json!("9.9.9");
+    upgrade["permissions"] = json!(["p2p.contacts"]);
+    let archive = pack_manifest(temp.path(), &upgrade);
+
+    let addr = serve_workspace(ws).await;
+    let (status, body) = post_package(addr, "inspect", &archive).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["slug"], "greeting");
+    assert_eq!(body["kind"], "widget");
+    assert_eq!(body["installed"], true);
+    assert_eq!(body["installed_version"], "1.0.0");
+    assert_eq!(body["compatible"], true);
+    assert_eq!(body["permissions"][0]["name"], "p2p.contacts");
+    assert_eq!(body["permissions"][0]["label"], "Read your contacts");
+    assert_eq!(body["permissions"][0]["new"], true);
+}
+
+#[tokio::test]
+async fn test_upgrading_a_pre_sdk_package_marks_nothing_new() {
+    let temp = tempdir().unwrap();
+    let ws = temp.path().join("workspace");
+    let installed = json!({ "slug": "zz-legacy", "name": "ZZ", "version": "1.0.0", "backend": "ZzLegacy" });
+    std::fs::create_dir_all(ws.join("plugins/ZzLegacy")).unwrap();
+    std::fs::write(ws.join("plugins/ZzLegacy/manifest.json"), installed.to_string()).unwrap();
+
+    let mut upgrade = installed.clone();
+    upgrade["sdk"] = json!("^1.0");
+    upgrade["permissions"] = json!(["appearance.write"]);
+    let archive = pack_manifest(temp.path(), &upgrade);
+
+    let addr = serve_workspace(ws).await;
+    let (status, body) = post_package(addr, "inspect", &archive).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["permissions"][0]["new"], false);
+}
+
+#[tokio::test]
+async fn test_inspect_reports_an_unmet_sdk_without_installing() {
+    let temp = tempdir().unwrap();
+    let ws = temp.path().join("workspace");
+    std::fs::create_dir_all(&ws).unwrap();
+    let archive = pack_manifest(
+        temp.path(),
+        &json!({ "slug": "zz-inspect", "name": "ZZ", "version": "1.0.0", "backend": "ZzInspect", "sdk": "^9.0" }),
+    );
+
+    let addr = serve_workspace(ws.clone()).await;
+    let (status, body) = post_package(addr, "inspect", &archive).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["compatible"], false);
+    assert_eq!(body["installed"], false);
+    assert!(body["reason"].is_string());
+    assert!(!ws.join("plugins/ZzInspect").exists());
+}
+
+#[tokio::test]
+async fn test_failed_install_returns_a_translatable_key() {
+    let temp = tempdir().unwrap();
+    let ws = temp.path().join("workspace");
+    std::fs::create_dir_all(&ws).unwrap();
+    let archive = pack_manifest(
+        temp.path(),
+        &json!({ "slug": "zz-inspect", "name": "ZZ", "version": "1.0.0", "backend": "ZzInspect", "sdk": "^9.0" }),
+    );
+
+    let addr = serve_workspace(ws.clone()).await;
+    let (status, body) = post_package(addr, "install", &archive).await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["key"], "dsystem::errors.install_failed");
+    assert!(!ws.join("plugins/ZzInspect").exists());
+}
+
+#[tokio::test]
+async fn test_dsystem_items_expose_sdk_and_permissions() {
+    let temp = tempdir().unwrap();
+    let ws = temp.path().join("workspace");
+    std::fs::create_dir_all(ws.join("plugins/ZzItem")).unwrap();
+    std::fs::write(
+        ws.join("plugins/ZzItem/manifest.json"),
+        json!({ "slug": "zz-item", "name": "ZZ", "backend": "ZzItem", "sdk": "^1.0", "permissions": ["background", 7] }).to_string(),
+    )
+    .unwrap();
+
+    let addr = serve_workspace(ws).await;
+    let body: serde_json::Value = reqwest::get(format!("http://{addr}/api/plugins/dsystem/items"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let item = &body["plugins"][0];
+    assert_eq!(item["sdk"], "^1.0");
+    assert_eq!(item["permissions"], json!(["background"]));
+}
+
+#[tokio::test]
+async fn test_bundle_and_install_roots_are_both_served() {
+    let temp = tempdir().unwrap();
+    let bundle = temp.path().join("bundle");
+    let installs = temp.path().join("data/workspace");
+    let write = |dir: std::path::PathBuf, manifest: serde_json::Value| {
+        std::fs::create_dir_all(dir.join("frontend")).unwrap();
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        std::fs::write(dir.join("frontend/main.js"), format!("// {}", manifest["slug"])).unwrap();
+    };
+    write(bundle.join("plugins/ZzShipped"), json!({ "slug": "zz-shipped", "name": "Shipped", "version": "1.0.0" }));
+    write(installs.join("plugins/ZzShadow"), json!({ "slug": "zz-shipped", "name": "Shadow", "version": "9.0.0" }));
+    write(installs.join("plugins/ZzExtra"), json!({ "slug": "zz-extra", "name": "Extra", "version": "1.0.0" }));
+    write(installs.join("widgets/ZzGadget"), json!({ "slug": "zz-gadget", "name": "Gadget", "version": "1.0.0" }));
+
+    let mut config = dlabs_config::Config::for_data_dir(temp.path().join("data"));
+    config.workspace_root = bundle.clone();
+    config.install_root = Some(installs.clone());
+    let state = dlabs_http::router::AppState::new().with_config(std::sync::Arc::new(config));
+    let app = dlabs_http::create_app(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let get_json = |path: &str| {
+        let url = format!("http://{addr}{path}");
+        async move { reqwest::get(url).await.unwrap().json::<serde_json::Value>().await.unwrap() }
+    };
+
+    let plugins = get_json("/api/plugins").await;
+    let names: Vec<&str> = plugins.as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Shipped", "Extra"], "the bundle shadows an installed copy of a built-in slug");
+    assert_eq!(get_json("/api/widgets/zz-gadget").await["name"], "Gadget");
+
+    let script = reqwest::get(format!("http://{addr}/api/plugins/zz-extra/frontend/main.js")).await.unwrap();
+    assert_eq!(script.status(), 200);
+    assert_eq!(script.text().await.unwrap(), "// \"zz-extra\"");
+
+    let items = get_json("/api/plugins/dsystem/items").await;
+    let removable = |slug: &str| items["plugins"].as_array().unwrap().iter().find(|i| i["slug"] == slug).unwrap()["removable"].clone();
+    assert_eq!(removable("zz-shipped"), false, "shipped packages are built in");
+    assert_eq!(removable("zz-extra"), true);
+    assert_eq!(items["widgets"][0]["slug"], "zz-gadget");
+
+    let clash = pack_manifest(&temp.path().join("clash"), &json!({ "slug": "zz-shipped", "name": "Clash", "version": "2.0.0" }));
+    let (status, body) = post_package(addr, "install", &clash).await;
+    assert_eq!(status, 422, "{body}");
+    assert!(!installs.join("plugins/Clash").exists());
+
+    let fresh = pack_manifest(&temp.path().join("fresh"), &json!({ "slug": "zz-fresh", "name": "Fresh", "version": "1.0.0", "backend": "ZzFresh" }));
+    let (status, body) = post_package(addr, "install", &fresh).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(installs.join("plugins/ZzFresh/manifest.json").is_file());
+    assert!(!bundle.join("plugins/ZzFresh").exists());
+}

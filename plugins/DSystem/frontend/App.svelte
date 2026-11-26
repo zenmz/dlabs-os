@@ -1,5 +1,5 @@
 <script>
-    import { onMount, onDestroy } from 'svelte';
+    import { onMount } from 'svelte';
     import LayoutGrid from '@lucide/svelte/icons/layout-grid';
     import Puzzle from '@lucide/svelte/icons/puzzle';
     import Upload from '@lucide/svelte/icons/upload';
@@ -10,13 +10,14 @@
     import Plug from '@lucide/svelte/icons/plug';
     import ShieldCheck from '@lucide/svelte/icons/shield-check';
     import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-    import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner, PermissionConsentDialog } from '@dlabsos/ui';
+    import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner } from '@dlabsos/ui';
     import { skin, setSkin } from '@dlabsos/kernel/desktop/skinStore.js';
     import { resolveDescription } from '@dlabsos/kernel/lib/packageText.js';
     import { createApi } from './api.js';
     import McpPanel from './components/McpPanel.svelte';
     import LicensePanel from './components/LicensePanel.svelte';
     import UpdatePanel from './components/UpdatePanel.svelte';
+    import PermissionReview from './components/PermissionReview.svelte';
 
     export let ctx;
 
@@ -56,39 +57,17 @@
     let loading = true;
     let error = '';
 
-    let rebuild = { state: 'idle' };
-
-    // footer shows only while something is being or was just applied; clearStatus() removes it entirely
-    $: if (!rebuild.state || rebuild.state === 'idle') {
-        ctx.window.clearStatus();
-    } else {
-        ctx.window.setStatus({
-            state: rebuild.state,
-            left: rebuild.state === 'failed'
-                ? [
-                      { icon: 'circle-x', text: $t('rebuild.failed', { step: rebuild.step }) },
-                      rebuild.log && { text: `— ${rebuild.log}`, title: rebuild.log, tone: 'dim' },
-                  ]
-                : rebuild.state === 'done'
-                  ? [{ icon: 'circle-check', text: $t('rebuild.done') }]
-                  : [{
-                        spinner: true,
-                        text: `${$t('rebuild.applying', { step: rebuild.step ?? '' })}${rebuild.total ? ` (${rebuild.index}/${rebuild.total})` : ''}`,
-                    }],
-        });
-    }
-    let pollTimer = null;
     let fileInput;
     let installing = false;
+    let uninstalling = false;
 
     $: rows = active === 'widget' ? widgets : plugins;
-    $: busy = rebuild.state === 'queued' || rebuild.state === 'running';
+    $: busy = installing || uninstalling;
 
     onMount(() => {
         load();
         loadThemes();
     });
-    onDestroy(() => clearInterval(pollTimer));
 
     async function load() {
         loading = true;
@@ -116,21 +95,6 @@
         }
     }
 
-    function startPolling() {
-        clearInterval(pollTimer);
-        pollTimer = setInterval(async () => {
-            try {
-                rebuild = await api.rebuildStatus();
-            } catch {
-                /* keep the last status */
-            }
-            if (rebuild.state === 'done' || rebuild.state === 'failed') {
-                clearInterval(pollTimer);
-                if (rebuild.state === 'done') await load();
-            }
-        }, 1500);
-    }
-
     async function handleUninstall(item) {
         const ok = await ctx.ui.confirm({
             message: $t('confirm.uninstallMessage', {
@@ -151,13 +115,14 @@
             });
         }
 
+        uninstalling = true;
         try {
-            rebuild = { state: 'queued', step: $t('status.preparing'), index: 0, total: 4 };
             await api.uninstall({ type: item.type, slug: item.slug, purge });
-            startPolling();
+            await load();
         } catch (e) {
             error = e.message;
-            rebuild = { state: 'idle' };
+        } finally {
+            uninstalling = false;
         }
     }
 
@@ -169,39 +134,28 @@
         installing = true;
         error = '';
         try {
-            rebuild = { state: 'queued', step: $t('status.copyingPackage'), index: 0, total: 4 };
-
-            let consentGranted = false;
-            try {
-                const inspectRes = await api.inspect(file);
-                if (inspectRes && (inspectRes.requires_consent || inspectRes.permission_diff?.has_new_permissions)) {
-                    const granted = await ctx.ui.dialog({
-                        title: $t('permissions.dialogTitle'),
-                        component: PermissionConsentDialog,
-                        props: {
-                            manifest: inspectRes.manifest || inspectRes,
-                            permissions: inspectRes.permissions,
-                            diff: inspectRes.permission_diff,
-                        },
-                        width: '32rem',
-                    });
-                    if (!granted) {
-                        rebuild = { state: 'idle' };
-                        installing = false;
-                        return;
-                    }
-                    consentGranted = true;
-                }
-            } catch (inspectErr) {
-                console.warn('Package inspect skipped:', inspectErr);
+            const pkg = await api.inspect(file);
+            if (!pkg.compatible) {
+                error = pkg.reason;
+                return;
             }
+            const accepted = await ctx.ui.dialog({
+                title: $t('review.title'),
+                component: PermissionReview,
+                props: { t, pkg },
+                actions: [
+                    { label: $t('review.cancel'), onClick: (close) => close(false) },
+                    { label: $t('review.install'), variant: 'primary', submit: true, onClick: (close) => close(true) },
+                ],
+            });
+            if (accepted !== true) return;
 
-            const res = await api.install(file, consentGranted);
+            // Approving the review is the host-permission consent the installer requires.
+            const res = await api.install(file, true);
             active = res.type === 'widget' ? 'widget' : 'plugin';
-            startPolling();
+            await load();
         } catch (e2) {
             error = e2.message;
-            rebuild = { state: 'idle' };
         } finally {
             installing = false;
         }

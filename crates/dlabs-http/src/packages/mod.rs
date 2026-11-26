@@ -9,8 +9,9 @@ use axum::Json;
 use axum::extract::{FromRequest, Multipart, Path as AxumPath, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use dlabs_plugin_host::installer::{InstallOptions, PackageError, PackageInstaller};
-use manifest::scan_raw_manifests_in_dir;
+use dlabs_config::PackageRoots;
+use dlabs_plugin_host::installer::{InstallOptions, PackageArchive, PackageError, PackageInstaller};
+use manifest::scan_raw_packages;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::Write;
@@ -73,16 +74,37 @@ fn find_package_folder(parent_dir: &Path, slug: &str) -> Option<String> {
     None
 }
 
+/// Directory of the `kind` package with this slug (or folder name) in any root, bundle first.
+fn find_package_dir(roots: PackageRoots<'_>, kind: &str, slug: &str) -> Option<PathBuf> {
+    roots
+        .kind_dirs(kind)
+        .find_map(|parent| find_package_folder(&parent, slug).map(|folder| parent.join(folder)))
+}
+
+fn list_manifests(state: &AppState, kind: &str) -> Vec<Value> {
+    scan_raw_packages(state.package_roots(), kind)
+        .into_iter()
+        .map(|(_, manifest)| manifest)
+        .collect()
+}
+
+fn show_manifest(state: &AppState, kind: &str, slug: &str) -> Option<Value> {
+    list_manifests(state, kind)
+        .into_iter()
+        .find(|m| m.get("slug").and_then(Value::as_str) == Some(slug))
+        .map(|m| enrich_manifest(m, kind))
+}
+
+async fn serve_frontend(state: &AppState, kind: &str, slug: &str, path: &str) -> Option<Response> {
+    let package_dir = find_package_dir(state.package_roots(), kind, slug)?;
+    Some(serve_static_file(&package_dir.join("frontend"), path, false).await)
+}
+
 /// Returns all installed plugins for the desktop dock (`GET /api/plugins`).
 /// Packages with `headless: true` are excluded, matching Laravel's `PluginManager::all()`.
 pub async fn list_plugins(State(state): State<AppState>) -> Response {
-    let workspace_root = state.workspace_root();
-    let plugins_dir = workspace_root.join("plugins");
-
-    let raw_manifests = scan_raw_manifests_in_dir(&plugins_dir);
-
     // Filter out headless: true and enrich with prebuilt frontend URLs
-    let filtered: Vec<Value> = raw_manifests
+    let filtered: Vec<Value> = list_manifests(&state, "plugins")
         .into_iter()
         .filter(|m| !m.get("headless").and_then(Value::as_bool).unwrap_or(false))
         .map(|m| enrich_manifest(m, "plugins"))
@@ -96,19 +118,10 @@ pub async fn show_plugin(
     State(state): State<AppState>,
     AxumPath(slug): AxumPath<String>,
 ) -> Response {
-    let workspace_root = state.workspace_root();
-    let plugins_dir = workspace_root.join("plugins");
-    let manifests = scan_raw_manifests_in_dir(&plugins_dir);
-
-    for m in manifests {
-        if let Some(s) = m.get("slug").and_then(Value::as_str)
-            && s == slug
-        {
-            return (StatusCode::OK, Json(enrich_manifest(m, "plugins"))).into_response();
-        }
+    match show_manifest(&state, "plugins", &slug) {
+        Some(manifest) => (StatusCode::OK, Json(manifest)).into_response(),
+        None => ApiError::NotFound("Package not found".to_string()).into_response(),
     }
-
-    ApiError::NotFound("Package not found".to_string()).into_response()
 }
 
 /// Serves a static file from a plugin's frontend directory (`GET /api/plugins/{slug}/frontend/{*path}`).
@@ -116,24 +129,15 @@ pub async fn serve_plugin_frontend(
     State(state): State<AppState>,
     AxumPath((slug, path)): AxumPath<(String, String)>,
 ) -> Response {
-    let workspace_root = state.workspace_root();
-    let plugins_dir = workspace_root.join("plugins");
-
-    if let Some(folder) = find_package_folder(&plugins_dir, &slug) {
-        let frontend_dir = plugins_dir.join(folder).join("frontend");
-        return serve_static_file(&frontend_dir, &path, false).await;
+    match serve_frontend(&state, "plugins", &slug, &path).await {
+        Some(response) => response,
+        None => ApiError::NotFound("Package not found".to_string()).into_response(),
     }
-
-    ApiError::NotFound("Package not found".to_string()).into_response()
 }
 
 /// Returns all installed widgets (`GET /api/widgets`).
 pub async fn list_widgets(State(state): State<AppState>) -> Response {
-    let workspace_root = state.workspace_root();
-    let widgets_dir = workspace_root.join("widgets");
-    let manifests = scan_raw_manifests_in_dir(&widgets_dir);
-
-    let enriched: Vec<Value> = manifests
+    let enriched: Vec<Value> = list_manifests(&state, "widgets")
         .into_iter()
         .map(|m| enrich_manifest(m, "widgets"))
         .collect();
@@ -146,19 +150,10 @@ pub async fn show_widget(
     State(state): State<AppState>,
     AxumPath(slug): AxumPath<String>,
 ) -> Response {
-    let workspace_root = state.workspace_root();
-    let widgets_dir = workspace_root.join("widgets");
-    let manifests = scan_raw_manifests_in_dir(&widgets_dir);
-
-    for m in manifests {
-        if let Some(s) = m.get("slug").and_then(Value::as_str)
-            && s == slug
-        {
-            return (StatusCode::OK, Json(enrich_manifest(m, "widgets"))).into_response();
-        }
+    match show_manifest(&state, "widgets", &slug) {
+        Some(manifest) => (StatusCode::OK, Json(manifest)).into_response(),
+        None => ApiError::NotFound("Widget not found".to_string()).into_response(),
     }
-
-    ApiError::NotFound("Widget not found".to_string()).into_response()
 }
 
 /// Serves a static file from a widget's frontend directory (`GET /api/widgets/{slug}/frontend/{*path}`).
@@ -166,15 +161,10 @@ pub async fn serve_widget_frontend(
     State(state): State<AppState>,
     AxumPath((slug, path)): AxumPath<(String, String)>,
 ) -> Response {
-    let workspace_root = state.workspace_root();
-    let widgets_dir = workspace_root.join("widgets");
-
-    if let Some(folder) = find_package_folder(&widgets_dir, &slug) {
-        let frontend_dir = widgets_dir.join(folder).join("frontend");
-        return serve_static_file(&frontend_dir, &path, false).await;
+    match serve_frontend(&state, "widgets", &slug, &path).await {
+        Some(response) => response,
+        None => ApiError::NotFound("Widget not found".to_string()).into_response(),
     }
-
-    ApiError::NotFound("Widget not found".to_string()).into_response()
 }
 
 struct IncomingPackage {
@@ -296,68 +286,148 @@ async fn extract_package_payload(
     }
 }
 
-/// Inspects a package archive and diffs permissions against installed version (`POST /api/packages/inspect`).
+fn request_locale(req: &Request) -> String {
+    req.extensions()
+        .get::<crate::locale::ResolvedLocale>()
+        .map_or_else(|| "en".to_string(), |l| l.0.clone())
+}
+
+/// Packager failures surface as the translatable `dsystem::errors.install_failed` with the raw reason.
+fn install_error(state: &AppState, locale: &str, reason: String) -> Response {
+    const KEY: &str = "dsystem::errors.install_failed";
+    let message = state.i18n.translate_or_key(
+        KEY,
+        &std::collections::BTreeMap::from([("reason".to_string(), reason.clone())]),
+        locale,
+    );
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        Json(json!({ "ok": false, "key": KEY, "message": message, "params": { "reason": reason } })),
+    )
+        .into_response()
+}
+
+fn manifest_sdk(manifest: &Value) -> Option<String> {
+    manifest.get("sdk").and_then(Value::as_str).map(str::to_string)
+}
+
+/// Why the archive cannot run on this node (kernel range, SDK range, unknown permissions), if at all.
+fn incompatibility(state: &AppState, locale: &str, archive: &PackageArchive) -> Option<String> {
+    if let Err(err) = archive.verify_compat(dlabs_plugin_host::CURRENT_KERNEL_VERSION) {
+        return Some(err.to_string());
+    }
+    let (key, params) = dlabs_plugin_host::sdk::incompatibility(&archive.manifest, dlabs_plugin_host::sdk::SDK_VERSION)?;
+    let params = params.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    Some(state.i18n.translate_or_key(key, &params, locale))
+}
+
+/// What an uploaded package is and may do before install (`POST /api/packages/inspect`).
 pub async fn inspect_package(State(state): State<AppState>, req: Request) -> Response {
+    let locale = request_locale(&req);
     let pkg = match extract_package_payload(&state, req).await {
         Ok(p) => p,
         Err((status, json)) => return (status, json).into_response(),
     };
 
-    match PackageInstaller::inspect(&pkg.path, state.workspace_root(), "0.1.0") {
-        Ok((archive, diff)) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "manifest": archive.manifest,
-                "slug": archive.slug,
-                "name": archive.name,
-                "version": archive.version,
-                "backend": archive.backend,
-                "is_widget": archive.is_widget,
-                "artifact_hash": archive.artifact_hash,
-                "manifest_hash": archive.manifest_hash,
-                "permissions": archive.permissions,
-                "permission_diff": diff,
-                "requires_consent": diff.has_new_permissions,
-            })),
-        )
-            .into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "message": err.to_string() })),
-        )
-            .into_response(),
-    }
+    let archive = match PackageArchive::open(&pkg.path) {
+        Ok(a) => a,
+        Err(err) => return install_error(&state, &locale, err.to_string()),
+    };
+    let reason = incompatibility(&state, &locale, &archive);
+
+    let diff = if reason.is_none() {
+        match PackageInstaller::inspect(&pkg.path, state.package_roots(), dlabs_plugin_host::CURRENT_KERNEL_VERSION) {
+            Ok((_, diff)) => Some(diff),
+            Err(err) => return install_error(&state, &locale, err.to_string()),
+        }
+    } else {
+        None
+    };
+
+    let installed = PackageInstaller::find_installed_manifest(state.package_roots(), &archive.slug);
+    let before = installed.as_ref().map(dlabs_plugin_host::sdk::granted);
+    let permissions: Vec<Value> = dlabs_plugin_host::sdk::declared(&archive.manifest)
+        .into_iter()
+        .map(|name| {
+            let label = dlabs_plugin_host::sdk::label(&state.i18n, &name, &locale);
+            let new = before.as_ref().is_some_and(|b| !b.legacy && !b.has(&name));
+            json!({ "name": name, "label": label, "new": new })
+        })
+        .collect();
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "slug": archive.slug,
+            "name": archive.name,
+            "version": archive.version,
+            "kind": if archive.is_widget { "widget" } else { "plugin" },
+            "sdk": manifest_sdk(&archive.manifest),
+            "compatible": reason.is_none(),
+            "reason": reason,
+            "installed_version": installed.as_ref().and_then(|m| m.get("version")).cloned().unwrap_or(Value::Null),
+            "installed": installed.is_some(),
+            "permissions": permissions,
+            "requires_consent": diff.as_ref().is_some_and(|d| d.has_new_permissions),
+            "permission_diff": diff,
+        })),
+    )
+        .into_response()
 }
 
 /// Atomically installs or upgrades a package archive (`POST /api/packages/install`).
 pub async fn install_package(State(state): State<AppState>, req: Request) -> Response {
+    let locale = request_locale(&req);
     let pkg = match extract_package_payload(&state, req).await {
         Ok(p) => p,
         Err((status, json)) => return (status, json).into_response(),
     };
 
+    match PackageArchive::open(&pkg.path) {
+        Ok(archive) => {
+            if let Some(reason) = incompatibility(&state, &locale, &archive) {
+                return install_error(&state, &locale, reason);
+            }
+        }
+        Err(err) => return install_error(&state, &locale, err.to_string()),
+    }
+
+    let packages_dir = state.config.packages_data_dir();
     let opts = InstallOptions {
         force: pkg.force,
         consent_granted: pkg.consent,
-        kernel_version: "0.1.0",
+        kernel_version: dlabs_plugin_host::CURRENT_KERNEL_VERSION,
+        packages_dir: &packages_dir,
         event_bus: state.event_bus.as_ref(),
     };
 
-    match PackageInstaller::install(&pkg.path, state.workspace_root(), opts).await {
-        Ok(report) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "type": report.package_type,
-                "slug": report.slug,
-                "name": report.name,
-                "version": report.version,
-                "folder": report.folder_name,
-                "was_upgrade": report.was_upgrade,
-            })),
-        )
-            .into_response(),
+    match PackageInstaller::install(&pkg.path, state.package_roots(), opts).await {
+        Ok(report) => {
+            let mut backend_loaded = false;
+            if let Some(manager) = &state.plugin_manager {
+                let kind = if report.package_type == "widget" { "widgets" } else { "plugins" };
+                let package_dir = state.package_roots().installed.join(kind).join(&report.folder_name);
+                match crate::plugin_runtime::load_package_backend(manager, &package_dir).await {
+                    Ok(loaded) => backend_loaded = loaded.is_some(),
+                    Err(error) => tracing::warn!(slug = %report.slug, %error, "Installed package backend failed to load"),
+                }
+            }
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "type": report.package_type,
+                    "slug": report.slug,
+                    "name": report.name,
+                    "version": report.version,
+                    "folder": report.folder_name,
+                    "was_upgrade": report.was_upgrade,
+                    "backend_loaded": backend_loaded,
+                })),
+            )
+                .into_response()
+        }
         Err(PackageError::ConsentRequired(diff)) => (
             StatusCode::BAD_REQUEST,
             Json(json!({
@@ -369,11 +439,7 @@ pub async fn install_package(State(state): State<AppState>, req: Request) -> Res
             })),
         )
             .into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "message": err.to_string() })),
-        )
-            .into_response(),
+        Err(err) => install_error(&state, &locale, err.to_string()),
     }
 }
 
@@ -392,23 +458,29 @@ pub async fn uninstall_package(
     let purge = payload.purge.unwrap_or(false);
     match PackageInstaller::uninstall(
         &payload.slug,
-        state.workspace_root(),
+        state.package_roots(),
+        &state.config.packages_data_dir(),
         purge,
         state.event_bus.as_ref(),
     )
     .await
     {
-        Ok(report) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "slug": report.slug,
-                "folder": report.folder_name,
-                "type": report.package_type,
-                "data_purged": report.data_purged,
-            })),
-        )
-            .into_response(),
+        Ok(report) => {
+            if let Some(manager) = &state.plugin_manager {
+                manager.unload_package(&report.slug).await;
+            }
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "slug": report.slug,
+                    "folder": report.folder_name,
+                    "type": report.package_type,
+                    "data_purged": report.data_purged,
+                })),
+            )
+                .into_response()
+        }
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "message": err.to_string() })),
@@ -417,89 +489,73 @@ pub async fn uninstall_package(
     }
 }
 
+/// DSystem rows for every `kind` package; built-ins (shipped or `protected`) are not removable.
+fn dsystem_rows(roots: PackageRoots<'_>, kind: &str, package_type: &str) -> Vec<Value> {
+    scan_raw_packages(roots, kind)
+        .into_iter()
+        .filter_map(|(dir, m)| {
+            let slug = m.get("slug").and_then(Value::as_str)?;
+            let name = m.get("name").and_then(Value::as_str).unwrap_or(slug);
+            let desc = m.get("description").and_then(Value::as_str).unwrap_or("");
+            let has_migrations = dir.join("database").join("migrations").is_dir();
+            let removable = !roots.is_builtin(&dir, &m) && slug != "dsystem";
+
+            Some(json!({
+                "type": package_type,
+                "slug": slug,
+                "name": name,
+                "description": desc,
+                "icon": m.get("icon").and_then(Value::as_str),
+                "backend": m.get("backend").and_then(Value::as_str),
+                "hasMigrations": has_migrations,
+                "removable": removable,
+                "sdk": manifest_sdk(&m),
+                "permissions": dlabs_plugin_host::sdk::declared(&m),
+            }))
+        })
+        .collect()
+}
+
 /// Returns all installed items with their removable status (`GET /api/plugins/dsystem/items`).
 pub async fn dsystem_items(State(state): State<AppState>) -> Response {
-    let workspace_root = state.workspace_root();
-    let plugins_dir = workspace_root.join("plugins");
-    let widgets_dir = workspace_root.join("widgets");
-
-    let raw_plugins = scan_raw_manifests_in_dir(&plugins_dir);
-    let plugins: Vec<Value> = raw_plugins
-        .into_iter()
-        .filter_map(|m| {
-            let slug = m.get("slug").and_then(Value::as_str)?.to_string();
-            let is_protected = m.get("protected").and_then(Value::as_bool).unwrap_or(false);
-            let name = m.get("name").and_then(Value::as_str).unwrap_or(&slug).to_string();
-            let desc = m.get("description").and_then(Value::as_str).unwrap_or("").to_string();
-            let icon = m.get("icon").and_then(Value::as_str).map(|s| s.to_string());
-            let backend = m.get("backend").and_then(Value::as_str).map(|s| s.to_string());
-            let folder = find_package_folder(&plugins_dir, &slug).unwrap_or_else(|| slug.clone());
-            let has_migrations = plugins_dir.join(&folder).join("database").join("migrations").is_dir();
-
-            Some(json!({
-                "type": "plugin",
-                "slug": slug,
-                "name": name,
-                "description": desc,
-                "icon": icon,
-                "backend": backend,
-                "hasMigrations": has_migrations,
-                "removable": !is_protected && slug != "dsystem",
-            }))
-        })
-        .collect();
-
-    let raw_widgets = scan_raw_manifests_in_dir(&widgets_dir);
-    let widgets: Vec<Value> = raw_widgets
-        .into_iter()
-        .filter_map(|m| {
-            let slug = m.get("slug").and_then(Value::as_str)?.to_string();
-            let is_protected = m.get("protected").and_then(Value::as_bool).unwrap_or(false);
-            let name = m.get("name").and_then(Value::as_str).unwrap_or(&slug).to_string();
-            let desc = m.get("description").and_then(Value::as_str).unwrap_or("").to_string();
-            let icon = m.get("icon").and_then(Value::as_str).map(|s| s.to_string());
-            let backend = m.get("backend").and_then(Value::as_str).map(|s| s.to_string());
-            let folder = find_package_folder(&widgets_dir, &slug).unwrap_or_else(|| slug.clone());
-            let has_migrations = widgets_dir.join(&folder).join("database").join("migrations").is_dir();
-
-            Some(json!({
-                "type": "widget",
-                "slug": slug,
-                "name": name,
-                "description": desc,
-                "icon": icon,
-                "backend": backend,
-                "hasMigrations": has_migrations,
-                "removable": !is_protected,
-            }))
-        })
-        .collect();
-
+    let roots = state.package_roots();
     (
         StatusCode::OK,
         Json(json!({
-            "plugins": plugins,
-            "widgets": widgets,
+            "plugins": dsystem_rows(roots, "plugins", "plugin"),
+            "widgets": dsystem_rows(roots, "widgets", "widget"),
             "self": "dsystem",
         })),
     )
         .into_response()
 }
 
-pub async fn dsystem_rebuild_status() -> Response {
-    (StatusCode::OK, Json(json!({ "state": "idle" }))).into_response()
+fn updater(state: &AppState) -> dlabs_core::support::updater::Updater {
+    let roots: Vec<std::path::PathBuf> = state.package_roots().roots().map(std::path::Path::to_path_buf).collect();
+    dlabs_core::support::updater::Updater::new(dlabs_core::support::updater::repo_inventory(&state.workspace_root, &roots))
 }
 
-pub async fn dsystem_updates() -> Response {
-    (
-        StatusCode::OK,
-        Json(json!({
-            "repos": ["core", "plugin:DNote", "plugin:DContainer"],
-            "auto": false,
-            "last_run": Value::Null,
-        })),
-    )
-        .into_response()
+/// `updater_auto`, on by default: an unattended node should keep itself current.
+async fn updates_auto(state: &AppState) -> bool {
+    let Some(pool) = state.pool().await else { return true };
+    crate::preferences::get_setting_json::<Value>(&pool, dlabs_core::support::updater::AUTO_KEY)
+        .await
+        .and_then(|v| v.get("auto").and_then(Value::as_bool))
+        .unwrap_or(true)
+}
+
+/// Update screen skeleton; touches no git so rows render first and each fetches its own state.
+pub async fn dsystem_updates(State(state): State<AppState>) -> Response {
+    let last_run = match state.pool().await {
+        Some(pool) => crate::preferences::get_setting_json::<Value>(&pool, dlabs_core::support::updater::LAST_RUN_KEY).await,
+        None => None,
+    };
+    let body = json!({
+        "repos": updater(&state).repos(),
+        "auto": updates_auto(&state).await,
+        "last_run": last_run.filter(Value::is_object),
+    });
+    (StatusCode::OK, Json(body)).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -507,103 +563,80 @@ pub struct DSystemUpdatesSettingsPayload {
     pub auto: bool,
 }
 
+/// Auto-update switch; manual apply is deliberately not gated.
 pub async fn dsystem_updates_settings(
+    State(state): State<AppState>,
     Json(payload): Json<DSystemUpdatesSettingsPayload>,
 ) -> Response {
-    (StatusCode::OK, Json(json!({ "auto": payload.auto }))).into_response()
+    if let Some(pool) = state.pool().await
+        && let Err(error) = state.set_setting(&pool, dlabs_core::support::updater::AUTO_KEY, &json!({ "auto": payload.auto })).await
+    {
+        tracing::error!(%error, "Could not store the auto-update switch");
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "message": "Server Error" }))).into_response();
+    }
+    (StatusCode::OK, Json(json!({ "auto": updates_auto(&state).await }))).into_response()
 }
 
-pub async fn dsystem_updates_apply() -> Response {
-    (
-        StatusCode::OK,
-        Json(json!({
-            "ok": true,
-            "output": "Already up to date."
-        })),
-    )
-        .into_response()
-}
+/// Pulls what fast-forwards, then rebuilds: frontend bundle, supervisor manifests, and the backends of pulled packages.
+pub async fn dsystem_updates_apply(State(state): State<AppState>) -> Response {
+    use dlabs_core::support::updater::{STATE_BEHIND, STATE_SKIPPED, STATE_UPDATED, build_frontend};
+    let result = updater(&state).apply(None, false).await;
+    let mut lines: Vec<String> = result
+        .repos
+        .iter()
+        .map(|r| match r.state.as_str() {
+            s if s == STATE_UPDATED => format!("  {}: pulled {} commits", r.name, r.behind),
+            s if s == STATE_BEHIND => format!("  {}: {} commits behind", r.name, r.behind),
+            s if s == STATE_SKIPPED => format!("  {}: skipped — {}", r.name, r.reason.clone().unwrap_or_default()),
+            _ => format!("  {}: up to date", r.name),
+        })
+        .collect();
 
-pub async fn dsystem_updates_repo(AxumPath(name): AxumPath<String>) -> Response {
-    (
-        StatusCode::OK,
-        Json(json!({
-            "name": name,
-            "up_to_date": true,
-            "behind": 0,
-            "ahead": 0
-        })),
-    )
-        .into_response()
-}
-
-pub async fn dsystem_mcp_show() -> Response {
-    let tools = json!([
-        {
-            "name": "dsystem.list_items",
-            "title": "List Items",
-            "description": "List of widgets & plugins installed in this workspace, with their removable status.",
-            "group": "dsystem",
-            "enabled": true,
-            "inputSchema": { "type": "object", "properties": {} }
-        },
-        {
-            "name": "dsystem.rebuild_status",
-            "title": "Rebuild Status",
-            "description": "Frontend asset rebuild status after a widget/plugin install/uninstall.",
-            "group": "dsystem",
-            "enabled": true,
-            "inputSchema": { "type": "object", "properties": {} }
-        },
-        {
-            "name": "dsystem.uninstall",
-            "title": "Uninstall",
-            "description": "DESTRUKTIF — copot widget/plugin.",
-            "group": "dsystem",
-            "enabled": true,
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "type": { "type": "string", "enum": ["widget", "plugin"] },
-                    "slug": { "type": "string" },
-                    "purge": { "type": "boolean" },
-                    "confirm": { "type": "boolean" }
-                },
-                "required": ["type", "slug", "confirm"]
-            }
+    let mut ok = true;
+    let rebuild = if result.changed.is_empty() {
+        lines.push("Nothing pulled.".into());
+        Value::Null
+    } else {
+        let mut log = Vec::new();
+        if let Err(error) = build_frontend(&state.workspace_root).await {
+            ok = false;
+            log.push(format!("frontend build failed: {error}"));
         }
-    ]);
-
-    let mcp_url = "http://127.0.0.1:8000/mcp/dlabs";
-    let claude_snippet = format!("claude mcp add dlabs {mcp_url}");
-    let cursor_config = json!({
-        "mcpServers": {
-            "dlabs": {
-                "url": mcp_url
-            }
+        if let Some(runner) = state.daemon_health().runner()
+            && let Err(error) = runner.reload().await
+        {
+            log.push(format!("daemon reload: {error}"));
         }
-    });
-
-    (
-        StatusCode::OK,
-        Json(json!({
-            "globalEnabled": true,
-            "tools": tools,
-            "clients": {
-                "serverUrl": mcp_url,
-                "hasToken": false,
-                "token": "",
-                "snippets": {
-                    "claudeCode": claude_snippet,
-                    "cursorJson": serde_json::to_string_pretty(&cursor_config).unwrap_or_default()
+        if let Some(manager) = &state.plugin_manager {
+            for repo in result.repos.iter().filter(|r| r.state == STATE_UPDATED && r.name != "core") {
+                if let Err(error) = crate::plugin_runtime::load_package_backend(manager, std::path::Path::new(&repo.path)).await {
+                    ok = false;
+                    log.push(format!("{}: backend reload failed: {error}", repo.name));
                 }
             }
-        })),
-    )
-        .into_response()
+        }
+        if result.changed.iter().any(|c| c == "core") {
+            log.push("core changed: rebuild and restart dlabs-server to run the new code.".into());
+        }
+        lines.push(if ok { "Pulled and rebuilt.".into() } else { "Rebuild failed:".into() });
+        lines.extend(log.iter().cloned());
+        json!({ "ok": ok, "output": log.join("\n") })
+    };
+
+    if let Some(pool) = state.pool().await {
+        let record = json!({ "at": crate::workspace::iso_now(), "repos": result.repos, "changed": result.changed, "rebuild": rebuild });
+        if let Err(error) = state.set_setting(&pool, dlabs_core::support::updater::LAST_RUN_KEY, &record).await {
+            tracing::warn!(%error, "Could not record the update run");
+        }
+    }
+    (StatusCode::OK, Json(json!({ "ok": ok, "output": lines.join("\n") }))).into_response()
 }
 
-pub async fn dsystem_mcp_update() -> Response {
-    dsystem_mcp_show().await
+/// State of ONE repo including its fetch; one screen row = one request.
+pub async fn dsystem_updates_repo(State(state): State<AppState>, AxumPath(name): AxumPath<String>) -> Response {
+    match updater(&state).check_one(&name, true).await {
+        Some(status) => (StatusCode::OK, Json(json!(status))).into_response(),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "message": format!("Repo \"{name}\" is not in this installation.") })))
+            .into_response(),
+    }
 }
-

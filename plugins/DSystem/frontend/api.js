@@ -42,8 +42,6 @@ export function createApi(apiBase) {
         uninstall: ({ type, slug, purge = false }) =>
             request(apiBase, '/uninstall', { method: 'POST', body: JSON.stringify({ type, slug, purge }) }),
 
-        rebuildStatus: () => request(apiBase, '/rebuild/status'),
-
         getUpdates: () => request(apiBase, '/updates'),
 
         getUpdateRepo: (name) => request(apiBase, `/updates/${encodeURIComponent(name)}/check`, { method: 'POST' }),

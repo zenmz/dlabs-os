@@ -11,7 +11,7 @@ Package root: Laravel backend + `manifest.json` + `DSystemServiceProvider`; `fro
 | Part | Contents |
 |---|---|
 | `DSystemServiceProvider.php` | `loadRoutesFrom`; registers MCP tools in `McpToolRegistry` |
-| `routes.php` | `/api/plugins/dsystem/*`: `GET items`, `POST install`, `POST uninstall`, `GET rebuild/status`, `GET updates`, `GET updates/{name}`, `PUT updates/settings`, `POST updates/apply` |
+| `routes.php` | `/api/plugins/dsystem/*`: `GET items` (with `sdk`/`permissions`), `POST inspect` (manifest, SDK verdict, labelled permissions, `new` on upgrade; nothing written), `POST install`, `POST uninstall`, `GET rebuild/status`, `GET updates`, `GET updates/{name}`, `PUT updates/settings`, `POST updates/apply` |
 | `Http/Controllers/DSystemController.php` | List items; install from `.zip` upload (widget/plugin auto-detected from manifest `surfaces`); uninstall (confirm + `--purge` option) |
 | `Support/DSystemInventory.php` | **Source of truth for the installed list**: scans `plugins/*/manifest.json` (plugins) + `widgets/{Name}/frontend/*/manifest.json` (widgets; backend optional via `backend` field). DSystem itself is `removable:false` |
 | `Jobs/RebuildAssetsJob.php` | Full rebuild after every action: `composer dump-autoload` + `npm run build` + `migrate` + `octane:reload` (+ `daemon:sync` when needed), queue `default`; UI polls `GET rebuild/status` |
@@ -21,7 +21,7 @@ Package root: Laravel backend + `manifest.json` + `DSystemServiceProvider`; `fro
 
 ## Frontend
 
-`main.js` → `App.svelte`; `api.js` wraps `/api/plugins/dsystem/*`. UI: installed list, uninstall (confirm via `ctx.ui.confirm` + `--purge` option), `.zip` upload, rebuild indicator.
+`main.js` → `App.svelte`; `api.js` wraps `/api/plugins/dsystem/*`. UI: installed list, uninstall (confirm via `ctx.ui.confirm` + `--purge` option), `.zip` upload → `inspect` → permission dialog (`components/PermissionReview.svelte`) → install, rebuild indicator.
 
 ### Updates panel (`components/UpdatePanel.svelte`)
 
