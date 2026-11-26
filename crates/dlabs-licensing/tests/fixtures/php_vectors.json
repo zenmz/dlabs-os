@@ -274,5 +274,11 @@
             "public_hex": "6522a19dff6cce41a910b536bab354b0a2b13ccd934a5cf29724574c6ca47a62",
             "secret_hex": "00000000000000000000000000000000000000000000000000000000000000636522a19dff6cce41a910b536bab354b0a2b13ccd934a5cf29724574c6ca47a62"
         }
+    },
+    "bidirectional_bridge": {
+        "seed_hex": "0000000000000000000000000000000000000000000000000000deadbeef1234",
+        "public_hex": "55b3c435ec360ca6b9f5b26220143837d7a6750058042df972bd9dce2b0b88e3",
+        "message": "Hello DLabsOS Canonical Cryptography Bridge!",
+        "php_signature": "28a01cc6af2538d4b8133081fe41158ed97bbef0db5c0ffe124ce3ab7d9b6b03da4271cb1728b499287c211d38570f70177741a03c745dd562311dfb0e25fe00"
     }
 }

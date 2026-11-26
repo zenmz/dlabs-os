@@ -71,9 +71,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
   - The test calls `manager.dispatch_p2p_frame` directly (`dmarket_plugin_test.rs:527`); add one through the live `P2pInbound` path.
 
 ### U1.5 Fix the licensing cross-verification test
-- **Status:** todo
-- **Remaining:** `crates/dlabs-licensing/tests/cross_verification_test.rs:198` runs `php -r "require '/Users/zen/Dlabs/DApps/core/vendor/autoload.php'…"` and needs `App\Licensing\Canonical`. It passes on the development node only because of an untracked local symlink `app -> ../core-ori/core/app`. PHP is gone from the product: replace the live PHP call with recorded vectors in `fixtures/` (generate them once from `../core-ori/core`, commit the generator command in the test's doc comment) so the test runs on any machine and in CI. Then remove the symlink.
-- **Verify:** the test passes with the symlink removed.
+- **Status:** done
+- **Done:** replaced live `php -r` subprocess invocation in `cross_verification_test.rs` with recorded `bidirectional_bridge` vectors in `fixtures/php_vectors.json` (generator command in doc comment) and removed the untracked `app` symlink.
 
 ### U1.6 Frontend build and browser check of changed UI
 - **Status:** todo
