@@ -1,12 +1,13 @@
 // The only seam between DChat and core P2P (`ctx.p2p`); stores and components use `svc`, not raw `ctx.p2p`.
 //
-// WIRE CONTRACT (do not change): mailbox app `dchat`, the doc key conventions (`msg:`/`react:`/`receipt:`/`del:`)
+// WIRE CONTRACT (do not change): mailbox app `dchat`, the doc key conventions (`msg:`/`react:`/`receipt:`/`del:`/`edit:`)
 // and topic derivation are shared with other peers and the core offline fold (MailboxMessageFoldListener,
 // `p2p:listen`). Message value formats (`{text,replyTo,origin}` / `{file,origin}`) must stay exact.
 
 import { topicFor } from './lib/topic.js';
 import { isLockedValue } from './lib/crypto.js';
 import { delKey, deletedBy, parseDelKey } from './lib/deletion.js';
+import { editKey, editedText, parseEditKey, withEdit } from './lib/edit.js';
 
 export function createDchatService(p2p) {
     // Cached self identity, used to build `msg:/react:/receipt:` doc keys.
@@ -36,6 +37,36 @@ export function createDchatService(p2p) {
         return p2p.doc(topic).put(`receipt:${id}:${author}:${ts}`, kind);
     }
 
+    // Every doc write sends a full snapshot, so the 'delivered' receipts of a catch-up are written together.
+    const DELIVERED_BATCH_MS = 50;
+    const DELIVERED_BATCH_MAX = 100; // MAX_PUT_MANY in daemons/p2p/src/doc.rs
+    const deliveredQueue = new Map(); // topic → { items: Map(`author:ts` → {author, ts}), done: Promise }
+    async function flushDelivered(topic) {
+        const id = await self();
+        const { items } = deliveredQueue.get(topic);
+        deliveredQueue.delete(topic);
+        const entries = [];
+        for (const { author, ts } of items.values()) {
+            const k = `${topic}:${author}:${ts}`;
+            if (receiptSent[k]) continue;
+            receiptSent[k] = 'delivered';
+            entries.push({ key: `receipt:${id}:${author}:${ts}`, value: 'delivered' });
+        }
+        for (let i = 0; i < entries.length; i += DELIVERED_BATCH_MAX) {
+            await p2p.doc(topic).putMany(entries.slice(i, i + DELIVERED_BATCH_MAX));
+        }
+    }
+    function queueDelivered(topic, author, ts) {
+        let q = deliveredQueue.get(topic);
+        if (!q) {
+            q = { items: new Map() };
+            q.done = new Promise((resolve) => setTimeout(resolve, DELIVERED_BATCH_MS)).then(() => flushDelivered(topic));
+            deliveredQueue.set(topic, q);
+        }
+        q.items.set(`${author}:${ts}`, { author, ts });
+        return q.done;
+    }
+
     return {
         identity: () => p2p.identity(),
         status: p2p.status, // Svelte store (read via .subscribe)
@@ -43,7 +74,7 @@ export function createDchatService(p2p) {
         pinnedLinks: p2p.pinnedLinks, // Svelte store Map<endpoint_id,{connected,path}>
         on: (type, cb) => p2p.on(type, cb),
 
-        // — percakapan: chat di atas pipa `doc()` generik kernel (buta-domain).
+        // — conversations: chat on top of the kernel's generic, domain-blind `doc()` pipe.
         //   msg → {text,replyTo,origin,edited?}; react → emoji string; receipt → 'delivered'|'read'. —
         join: (topic, members) => p2p.doc(topic).join(members),
         // Register the topic encryption key; 1:1: {peer} (ECDH), group: {keyHex}.
@@ -59,7 +90,7 @@ export function createDchatService(p2p) {
             if (peer) {
                 p2p.mailbox('dchat')
                     .send(peer, 'msg', `${id}:${ts}`, { topic, author: id, ts, text, replyTo: replyMeta })
-                    .catch(() => { /* jalur doc/gossip tetap jalan; status naik dari ACK */ });
+                    .catch(() => { /* the doc/gossip path still runs; the status rises from the ACK */ });
             }
             return { author: id, ts };
         },
@@ -102,12 +133,15 @@ export function createDchatService(p2p) {
                 }
                 cb?.(e);
             }),
-        // Edit OWN message (LWW overwrite of the original key), keeping the other fields of the existing value.
+        // Edit OWN message: readers trust `edit:`; `msg:` is overwritten too so older peers see the edit.
         editMessage: async (topic, ts, text) => {
             const id = await self();
             const key = `msg:${id}:${ts}`;
             const existing = (await p2p.doc(topic).get(key)) || {};
-            return p2p.doc(topic).put(key, { ...existing, text, edited: true });
+            return p2p.doc(topic).putMany([
+                { key: editKey(id, ts), value: { text, at: Date.now() } },
+                { key, value: { ...existing, text, edited: true } },
+            ]);
         },
         // Only the author overwrites `msg:`; an admin's deletion lives in the `del:` key alone.
         deleteMessage: async (topic, author, ts) => {
@@ -124,7 +158,7 @@ export function createDchatService(p2p) {
         },
         // receipt:{selfId}:{author}:{ts} = 'read'; 'read' wins over 'delivered'.
         markRead: (topic, author, ts) => writeReceipt(topic, author, ts, 'read'),
-        markDelivered: (topic, author, ts) => writeReceipt(topic, author, ts, 'delivered'),
+        markDelivered: (topic, author, ts) => queueDelivered(topic, author, ts),
         crdtHistory: (topic) => crdtHistory(p2p, topic, self),
         // Enumerate topic docs that have entries (domain-blind). @returns [{topic, count}].
         listDocs: () => p2p.listDocs(),
@@ -155,17 +189,18 @@ export function createDchatService(p2p) {
             return p2p.config.set({ relay_url: current.relay_url, presence_url: current.presence_url, nickname });
         },
 
-        // HUMAN to AI proxy path (toggle "let my assistant reply while I am away"); DChat domain, served by
+        // HUMAN to AI proxy path (assistant replies to contacts); DChat domain, served by
         // the Laravel control plane rather than the P2P kernel.
         getDelegateConfig: () => laravelP2p('/delegate-config'),
-        setDelegateEnabled: (enabled) =>
+        // `changes`: {mode}, {about} and/or {progress}; the timezone lets the assistant know the owner's local time.
+        setDelegateConfig: (changes) =>
             laravelP2p('/delegate-config', {
                 method: 'PUT',
                 headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ enabled }),
+                body: JSON.stringify({ ...changes, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
             }),
 
-        // — kontak pertama: nearby LAN (mDNS) & cari handle (presence cache) —
+        // — first contact: nearby LAN (mDNS) and handle search (presence cache) —
         lan: p2p.lan,
         presence: p2p.presence,
 
@@ -198,6 +233,7 @@ export async function crdtHistory(p2p, topic, self) {
     const reactions = {}; // `${author}:${ts}` → { reactor: emoji }
     const receipts = {}; // `${author}:${ts}` → { read:Set, delivered:Set }
     const deletions = {}; // `${author}:${ts}` → deleter id (unverified claim)
+    const edits = {}; // `${author}:${ts}` → edited text
 
     for (const [key, val] of Object.entries(entries)) {
         if (key.startsWith('msg:')) {
@@ -222,6 +258,10 @@ export async function crdtHistory(p2p, topic, self) {
             const d = parseDelKey(key);
             const by = deletedBy(val);
             if (d && by) deletions[`${d.author}:${d.ts}`] = by;
+        } else if (key.startsWith('edit:')) {
+            const d = parseEditKey(key);
+            const text = editedText(val);
+            if (d && text != null) edits[`${d.author}:${d.ts}`] = text;
         } else if (key.startsWith('react:')) {
             // react:{msgAuthor}:{msgTs}:{reactor} = emoji
             if (val == null) continue;
@@ -259,6 +299,7 @@ export async function crdtHistory(p2p, topic, self) {
     const out = [];
     for (const [rk, m] of msgs) {
         if (m.author !== myId) m.readByMe = m.ts <= (myReadUpTo.get(m.author) ?? 0);
+        if (edits[rk] != null) Object.assign(m, withEdit(m, edits[rk]), { editText: edits[rk] });
         const rx = reactions[rk];
         if (rx) m.reactions = rx;
         if (deletions[rk]) m.deletedBy = deletions[rk];

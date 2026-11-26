@@ -16,11 +16,12 @@ P2P chat between DLabsOS nodes on top of the generic `ctx.p2p` pipe (kernel docs
 - **Protected** (`"protected": true`): merged into core, cannot be uninstalled; P2P messaging must exist on every fresh install.
 - **Frontend** `frontend/`: `App.svelte`, `stores/`, `lib/` (pure), `components/`, `service.js` (p2p seam). `components/PeerMap.svelte` is a separate window (`ctx.args.view === 'peer-map'`, `@xyflow/svelte` + `d3-force`): star graph from the local viewpoint, edge lit when contact is in `onlinePeers`.
 - **Backend** (flat PHP, for package transfer and the node copy of groups with their keys, see [`50-groups.md`](50-groups.md)): `routes.php`, `Http/`, `Models/`, `Support/`, `Jobs/`, `Listeners/`, `Console/`, `database/migrations/`, `lang/`. Message content has no backend or table: it goes through `ctx.p2p` + `/api/p2p/*` and the daemon CRDT store (`doc()`).
-- Server-side offline fold is core's `App\Listeners\MailboxMessageFoldListener`, not this package.
+- Server-side offline fold is `Listeners/MailboxMessageFoldListener` (1:1 `msg`), registered in `DChatServiceProvider` next to `GroupMailboxFoldListener`.
+- Notifications: `frontend/boot.js` (manifest `"boot": true`) runs `notify/messages.js` and `notify/calls.js` while the window is closed and sends through `ctx.notify`; a notification click opens the window with `args.topic`.
 
 ## Wire contract (MUST be preserved)
 
-Shared with other peers and core's offline fold; changes break interop and corrupt history.
+Shared with other peers and the server-side fold; changes break interop and corrupt history.
 
 | Item | Value |
 |---|---|
@@ -28,6 +29,7 @@ Shared with other peers and core's offline fold; changes break interop and corru
 | Message key | `msg:{author}:{ts}` = `{text, replyTo, origin, file?, edited?}`, or `{deleted: true, origin}` after the author deletes it |
 | Reaction key | `react:{msgAuthor}:{msgTs}:{reactor}` = emoji |
 | Receipt key | `receipt:{reader}:{msgAuthor}:{msgTs}` = `delivered\|read` |
+| Edit key | `edit:{msgAuthor}:{msgTs}` = `{text, at}`; wins over `msg:` text |
 | Delete key | `del:{msgAuthor}:{msgTs}` = `{by}`; honored when `by` is the author or a group admin |
 | 1:1 topic | `sha256(sorted endpoint_id pair)` |
 | Group topic | 32 random bytes |
@@ -56,7 +58,7 @@ Styling via `--dlabsos-*` tokens (`dchat.css`, class prefix `dcv-`).
 ## Behavior notes
 
 - **Auto-join**: `joinAllKnown()` joins all known conversations at boot and on `addContact`/`createGroup`/`acceptInvite`. The daemon also resubscribes topics with on-disk history at boot ([`30-doc-fabric.md`](../../docs/00-reference/50-workspace/70-p2p/30-doc-fabric.md)).
-- **Contacts**: added by 64-hex `endpoint_id`. Dialog sources, all ending in `addContact()`: mDNS neighbors (`lan.neighbors()`, auto **trusted**), online handle (`presence.search()`), global directory (`contacts.search()`; [`20-contacts-directory.md`](../../docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md)). Only mDNS marks trusted; others are exist-only. No QR code.
+- **Contacts**: added by 64-hex `endpoint_id`. Dialog sources, all ending in `addContact()`: mDNS neighbors (`lan.neighbors()`, auto **trusted**), online handle (`presence.search()`), global directory (`contacts.search()`; [`20-contacts-directory.md`](../../docs/00-reference/50-workspace/70-p2p/20-contacts-directory.md)). Only mDNS marks trusted; others are exist-only. A contact QR can be pasted or picked as an image in the dialog; own QR is in Settings. No camera scan.
 - **Sidebar** shows only active contacts (`knownContactIds`, per-identity localStorage); the rest are reachable via dialog search.
 - **Files**: `ctx.p2p.sendFile`. Offline recipient: daemon stores bytes first, returns `{queued:true, id}`; recipient pulls (`svc.pullFile` → `POST /blobs/pull`) on sender presence (`ensureBlob`), during server fold, or via the "waiting for sender · retry" button. Custody: daemon also deposits an encrypted copy with up to 3 contacts (`custody.rs`); custodians cannot read content or filename, nor swap it. Contract: [`10-transport-api.md`](../../docs/00-reference/50-workspace/70-p2p/10-transport-api.md).
 - **Package send/receive** is native to DChat: [`20-package-transfer.md`](20-package-transfer.md). **Calls**: [`40-calls-and-media.md`](40-calls-and-media.md).

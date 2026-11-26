@@ -4,7 +4,7 @@
     "backend": "DChat",
     "version": "2.2.0",
     "compat": {
-        "min_kernel": "1.5.0"
+        "min_kernel": "1.9.0"
     },
     "description": "Chat P2P antar DLabsOS (privat 1:1 & grup) di atas core communication (iroh) — tanpa server, pesan mengalir langsung peer-ke-peer. Termasuk menawarkan paket terpasang ke node lain.",
     "icon": "message-circle",
@@ -12,9 +12,22 @@
     "width": 960,
     "height": 660,
     "protected": true,
+    "boot": true,
     "permissions": {
         "db": true,
-        "p2p": true,
+        "log": true,
+        "bus": true,
+        "p2p": {
+            "mailboxes": [
+                "dchat",
+                "dnode"
+            ]
+        },
+        "secrets": [
+            "encrypt",
+            "decrypt"
+        ],
+        "manage_packages": true,
         "files": [
             {
                 "scope": "data",

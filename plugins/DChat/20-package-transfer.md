@@ -29,18 +29,18 @@ Idle-offer caps: **3 per sender, 20 total**, expire after **7 days**; rejected/e
 install-request (metadata + sha256) -> install-accept -> install-ready (bytes pushed) -> install-result
 ```
 
-The zip waits in `storage/app/dchat/offers/`. Daemon `POST /blobs` writes a local copy then streams, and a pinned blob is immune to TTL/LRU (`daemons/p2p/src/blob_store.rs`), so pushing with the offer would land 64 MB before any decision. The hash is registered in `PinnedBlobRegistry` (`Support/PushedBlobs.php`) once bytes are in the blob store (`sent`/`installing`) and released when the delivery stops moving (bytes are not deleted). Cap **64 MB**, **no resume**; larger packages are rejected up front with the numbers.
+The zip waits in the package `data` file scope (`offers/`). The node's blob send writes a local copy then streams, and a pinned blob is immune to TTL/LRU (`crates/dlabs-p2p/src/blob_store.rs`), so pushing with the offer would land 64 MB before any decision. The hash is pinned (`p2p.blob-pin`) once the bytes are pushed (`sent`) and unpinned when the delivery settles (bytes are not deleted). Cap **64 MB**, **no resume**; larger packages are rejected up front with the numbers.
 
-## Mailbox protocol (`Support/DChatMailbox.php`)
+## Mailbox protocol (`src/transfer.rs`)
 
-Same mailbox `app` (`dchat`) as conversations; `msg_type` separates them (`Listeners/PackageTransferListener.php` vs `App\Listeners\MailboxMessageFoldListener`).
+Same mailbox `app` (`dchat`) as conversations; `msg_type` separates them. Every inbound frame (`p2p.inbound` guest event) runs through the package-transfer handler (`src/transfer.rs`), the group-copy fold (`gmsg`, `src/groups.rs`) and the 1:1 fold (`msg`, `src/fold.rs`). Frames go out with `p2p.mailbox-send-frame`, which keeps the explicit `(app, id)`.
 
 | `msg_type` | Direction | Effect at receiver |
 |---|---|---|
 | `install-request` | offerer → node | row `offered`; nothing installed |
 | `install-accept` | node → offerer | offerer pushes bytes, sends `install-ready` |
 | `install-decline` | node → offerer | marked `declined`, artifact removed |
-| `install-ready` | offerer → node | only if ALREADY `accepted` here ⇒ queues `InstallPushedPackageJob`; otherwise ignored |
+| `install-ready` | offerer → node | only if ALREADY `accepted` here ⇒ queues job `dchat.install-pushed-package`; otherwise ignored |
 | `install-result` | node → offerer | job state moves; pin released |
 
 - Mailbox `id` is unique per **event** (all derive from a fresh `job_id`): kernel `(app,id)` dedupe silently drops repeats.
@@ -53,7 +53,7 @@ Kernel gate is `ContactStore::is_known(wire.sender)` at the receiver, and `POST 
 
 ## Install path
 
-`InstallPushedPackageJob` → `PluginPackager::import()` → `RebuildAssetsJob`: the same path as `plugin:install`/DSystem (traversal/symlink guards, slug binding, `compat.min_kernel`, staging + rollback). **No second install path.** It is a job because the listener sits inside the `p2p:listen` SSE connection and one blob pull can take 30 s per read.
+Job `install-pushed-package` → `packages.install` hostcall → core `PackageInstaller::install` + backend load: the same path as `POST /api/packages/install` (traversal guards, slug binding, `compat.min_kernel`, SDK range, staging + rollback, `PluginChanged`). **No second install path.** It is a job because a 64 MB pull outlives an event call's budget; the offerer pushes its bytes from job `deliver-package` for the same reason. The offer artifact is packed by `packages.pack` (core packer). Both hostcalls need the manifest permission `manage_packages`.
 
 Rejections, checked at the receiver:
 
@@ -65,9 +65,9 @@ Rejections, checked at the receiver:
 | Daemon package, node without a runner | Installs but the daemon never starts |
 | Frontend package, node without npm | Bundle never forms, window opens empty |
 
-## Node capabilities (`Support/NodeCapabilities.php`)
+## Node capabilities (`packages.node-capabilities`, `crates/dlabs-http/src/package_admin.rs`)
 
-Reported by `GET /self`: `kernel_version`, `frontend_build` (has `npm`), `daemon_runner` (`Runner::installed()` or `launchctl`), `os`.
+Reported by `GET /self`: `kernel_version` (host kernel), `frontend_build` (`npm` on the build path: bundled `runtime/`, newest nvm node, Homebrew/Linuxbrew, `PATH`), `daemon_runner` (core supervisor listening on the runner port), `os` (PHP `PHP_OS_FAMILY` names).
 
 ## Endpoints
 
@@ -85,7 +85,7 @@ Prefix `api/plugins/dchat` (`browser.origin` guard; no route-model binding).
 | GET/POST | `/auto-senders` | list / enable |
 | DELETE | `/auto-senders/{endpointId}` | revoke |
 
-Errors: `{message,key,params}` (`App\Support\ApiMessage`); catalogs `lang/{en,id}/errors.php`, mirrored to `frontend/lang/*.json`.
+Errors: `{message,key,params}`; catalogs `lang/{en,id}.json` (backend), mirrored to `frontend/lang/*.json`.
 
 ## Card UI
 
@@ -97,6 +97,6 @@ Only a pointer flows in the message: sentinel `dlabsos:card:{"kind":"dchat.packa
 
 - No timing guarantee: at-least-once mailbox; a dead node receives on return.
 - The offerer must be online at accept time (bytes pushed then).
-- Install triggers `RebuildAssetsJob` (`npm run build` + `octane:reload`); the window appears after a page reload.
+- Install emits `PluginChanged` and loads the backend; a source-only frontend still needs a frontend build before its window renders.
 - `install-result` carries `reason` as text translated at the producing node (its locale, not the reader's).
-- Processing failures do not hold the ack: `p2p:listen` acks if `event()` does not throw and this listener swallows its errors; real state is in `dchat_package_jobs`.
+- Processing failures do not hold the ack: the guest swallows and logs per-frame errors, so the core inbound loop acks; real state is in `dchat_package_jobs`.

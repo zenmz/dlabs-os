@@ -154,7 +154,7 @@
                 </button>
             {/if}
             {#if mine && m.status}
-                <MessageStatus status={m.status} onRetry={() => chat.retry(m)} />
+                <MessageStatus status={m.status} peerName={chat.selected?.kind === 'direct' ? chat.selected.title : ''} onRetry={() => chat.retry(m)} />
             {/if}
         </span>
 

@@ -29,6 +29,7 @@ A `msg:` value carries `sys: {type, members}` next to a human-readable `text`. P
 
 - **Add**: new member gets a normal 1:1 invite, then `sys.add` is written.
 - **Remove**: `sys.remove` is written first (old key, so the removed member can read it), then the key rotates. The removed node marks the group `inactive`: history readable, composer replaced by a notice.
+- **Replace key**: a manager can rotate the key without removing anyone (member list > Replace group key). Only later messages are protected; older messages keep the old key.
 - **Leave** (`sys.leave`): written with the current key, then the node is `inactive`. Afterwards **only the longest-standing admin** rotates the key, so two admins never create different keys in one epoch. Trigger: a `leave` newer than the group's `keyRotatedAt`. If that admin is offline, rotation waits and the leaver can still read new messages. Legacy groups do not auto-rotate. "Delete group" sends `sys.leave` first if still a member.
 - **Photo**: cropped to 256x256 JPEG in the browser (`lib/avatar.js`, max 64 KB), stored inside the system message, not as a blob, so it reaches members who are not contacts of the sender.
 - **Files/photos/voice**: bytes go to each member over the 1:1 blob path (`sendFile`, max 3 in parallel), so offline recipients and custody work as in 1:1. File metadata is written once in the group doc. Blob id = sha256 of content, identical for all recipients. Bytes to a member who is not the sender's contact may be refused by the daemon.
@@ -44,7 +45,7 @@ Group messages are written to the group doc and also carried through the mailbox
 - **Sender** (`carryGroup`, `stores/conversations.svelte.js`): copy only to members not seen connected on the topic; after 30 s, also to members with no `delivered`/`read` receipt. System messages go once, no recheck; `sys.remove` also goes to the removed member.
 - **Recipient** folds **server-side** in `Listeners/GroupMailboxFoldListener.php`: only server frames carry the kernel's `sender`, so only there can it check sender = message author and sender is a group member (per `dchat_groups`). The browser sees the result through the normal doc `change` event.
 - Before writing, the listener registers the **whole** key history, oldest to newest (`P2pService::setDocKeyHex`): the kernel encrypts with the last registered key and re-registering an old key moves it to the front. If registration fails, nothing is written, so no plaintext lands in the group doc.
-- The type is deliberately not `msg`: core's `MailboxMessageFoldListener` folds `msg` as 1:1 and calls `setDocKey(topic, peer)`, which would put the 1:1 ECDH key ahead of the group key.
+- The type is deliberately not `msg`: `Listeners/MailboxMessageFoldListener` folds `msg` as 1:1 and calls `setDocKey(topic, peer)`, which would put the 1:1 ECDH key ahead of the group key.
 - Limits: groups unknown to the server (invite not yet received) are ignored; messages still arrive by doc sync. If the server's key copy lags the browser (rotation not yet sent to `/groups`), folded messages use an old key still held by all members, including removed ones.
 
 ## Node-side storage (`dchat_groups`)

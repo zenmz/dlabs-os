@@ -6,13 +6,14 @@
 
     export let status = 'sent'; // sending|sent|delivered|read|queued|failed
     export let onRetry = null;
+    export let peerName = ''; // 1:1 only; a group has no single peer to wait for
 
     $: MAP = {
         sending: { icon: 'loader', label: $t('ui.status.sending') },
         sent: { icon: 'check', label: $t('ui.status.sent') },
         delivered: { icon: 'check-check', label: $t('ui.status.delivered') },
         read: { icon: 'check-check', label: $t('ui.status.read') },
-        queued: { icon: 'clock', label: $t('ui.status.queued') },
+        queued: { icon: 'clock', label: peerName ? $t('ui.status.queuedFor', { name: peerName }) : $t('ui.status.queued') },
         failed: { icon: 'circle-alert', label: $t('ui.status.failed') },
     };
     $: meta = MAP[status] || MAP.sent;

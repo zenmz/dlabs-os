@@ -139,6 +139,9 @@
             <button class="dcv-member dcv-member-resend" type="button" on:click={() => view.inviteToGroup(g)}>
                 <Icon name="send" size={13} /> {$t('ui.thread.resendInvites')}
             </button>
+            <button class="dcv-member dcv-member-resend" type="button" on:click={() => view.rotateGroupKey(g)}>
+                <Icon name="key-round" size={13} /> {$t('ui.thread.rotateKey')}
+            </button>
         {/if}
         {#if !g?.inactive}
             <button class="dcv-member dcv-member-resend" type="button" on:click={() => view.openRenameGroupDialog(g)}>

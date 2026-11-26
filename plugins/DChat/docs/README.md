@@ -32,6 +32,7 @@ YAML artifacts of manual browser testing (not Pest results). Read to reuse the s
 - [`20261120-dchat-optimization-and-features.md`](20261120-dchat-optimization-and-features.md) — DChat optimizations and features in general, including the owner's notes N1–N6.
 - [`20261120-dchat-group-chat-analysis.md`](20261120-dchat-group-chat-analysis.md) — group chat analysis and the WhatsApp-style status model.
 - [`20261123-dchat-delete-for-everyone.md`](20261123-dchat-delete-for-everyone.md) — deleting a message for everyone (F2): built, not yet tested between nodes.
+- [`20261123-dchat-search-all-conversations.md`](20261123-dchat-search-all-conversations.md) — searching messages across all conversations (F5): built.
 - [`20261123-dchat-unread-after-reload.md`](20261123-dchat-unread-after-reload.md) — unread counts rebuilt from own read receipts after a reload.
 - [`20261123-dchat-forward-message.md`](20261123-dchat-forward-message.md) — forwarding a message or file (F4): built, not yet tested between two nodes.
 - [`20261123-dchat-new-message-notifications.md`](20261123-dchat-new-message-notifications.md) — OS notification and tone for new messages (phase 1, browser); phase 2 (no open tab) not started.

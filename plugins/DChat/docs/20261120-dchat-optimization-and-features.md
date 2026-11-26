@@ -2,9 +2,11 @@
 
 Date: 2026-11-20. Read to see which DChat optimizations and features are done, open, or waiting on a decision.
 
+Status as of 2026-11-24: F5 (search across conversations) is built; see `20261123-dchat-search-all-conversations.md`. O5 is built: `delivered` receipts are collected for 50 ms and written with `putMany`, same keys. F6 already exists (paste or pick a QR image; no camera). F7 needs its own plan. The queued status reads "Saved, will be sent when X is online" in 1:1.
+
 Status as of 2026-11-23: F2 (delete for everyone) and F4 (forward) are built and pushed (`10acfe2`); plans in `20261123-dchat-delete-for-everyone.md` and `20261123-dchat-forward-message.md`. O3 is deferred: the owner's node has 6 docs and 167 entries, one doc loads in about 2 ms; revisit past about 5,000 entries in one conversation or a DChat boot over 1 second. Groups need their full history at boot anyway (membership, admins, key rotation). Unread counts lost on reload, found during the O3 analysis, are fixed separately (`20261123-dchat-unread-after-reload.md`).
 
-Status as of 2026-11-20: O1, O2, O4, O6, F3, and N3 are implemented and pushed to `main` (`2ced5b8`, `d09c20e`). F1 and F9 were built as part of the group chat work (`0b1457f`); see `20261120-dchat-group-chat-analysis.md`. None of it is tested in a browser yet. The rest is analysis only; details in §6.
+Status as of 2026-11-20: O1, O2, O4, O6, F3, and N3 are implemented and pushed to `main` (`2ced5b8`, `d09c20e`). F1 and F9 were built as part of the group chat work (`0b1457f`); see `20261120-dchat-group-chat-analysis.md`. The group chat work was tested by the owner on 2026-11-23, OK. The rest is analysis only; details in §6.
 
 Sources: code in `frontend/stores/conversations.svelte.js`, `frontend/service.js`, `frontend/stores/presence.svelte.js`, `frontend/stores/view.svelte.js`, and the findings register `20261119-temuan-awal-dchat.yml`. No new browser measurements; the load figures below are estimated from the code shape.
 
@@ -13,8 +15,8 @@ Sources: code in `frontend/stores/conversations.svelte.js`, `frontend/service.js
 | Item | State |
 |---|---|
 | Mac → Windows call stuck on "Connecting…" | Late ICE candidate fix landed (`9ca2d8c`). Needs two-way testing. TURN is held until reviewed. |
-| Auto-scroll on incoming message | Fixed, not tested with a real peer. |
-| Document preview (pdf/docx/xlsx/text) | Fixed, not tested with real documents. |
+| Auto-scroll on incoming message | Fixed; tested by the owner on 2026-11-23, OK. |
+| Document preview (pdf/docx/xlsx/text) | Fixed; tested by the owner on 2026-11-23, OK. |
 | Status text for queued messages | Proposal: "Saved, will be sent when X is online". Unanswered. |
 
 ## 2. Optimizations
@@ -100,7 +102,7 @@ Six proposals from the workspace owner, matched against existing code.
 
 ## 6. Implemented (2026-11-20)
 
-Uncommitted. Build clean, all JS unit tests pass. Not tested in a browser.
+Pushed to `main` (`2ced5b8`, `d09c20e`). Build clean, all JS unit tests pass. No browser test recorded for these items.
 
 ### Incoming-message optimization (O1, O2, O4, O6)
 

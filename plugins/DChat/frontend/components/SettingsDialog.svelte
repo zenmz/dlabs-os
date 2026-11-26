@@ -1,13 +1,13 @@
 <script>
     // Only categories the P2P model supports: Profile, Account, Privacy, Notifications, About.
-    import { Button, Icon, Muted, Input, Toggle } from '@dlabsos/ui';
+    import { Button, Icon, Muted, Input, SegmentedControl, Textarea, Toggle } from '@dlabsos/ui';
     import PeerSigil from './PeerSigil.svelte';
     import QRCode from 'qrcode';
     import { onMount } from 'svelte';
     import { shortId } from '../lib/format.js';
     import { scopedT } from '@dlabsos/i18n';
-    import { readNotifyPrefs, writeNotifyPrefs } from '@dlabsos/kernel/lib/chatNotify.js';
-    import { notificationPermission, requestNotificationPermission } from '@dlabsos/kernel/desktop/p2pNotify.js';
+    import { readNotifyPrefs, writeNotifyPrefs } from '../lib/chatNotify.js';
+    import { notificationPermission, requestNotificationPermission } from '../notify/messages.js';
     const t = scopedT('dchat');
 
     export let chat;           // facade (myId, convList)
@@ -39,6 +39,13 @@
     }
 
     onMount(() => { if (chat.myId) generateQr(chat.myId); });
+    onMount(async () => {
+        if (!(await identity.loadDelegate())) return;
+        delegateMode = identity.delegateMode;
+        about = aboutSaved = identity.delegateAbout;
+        delegateProgress = identity.delegateProgress;
+        delegateLoaded = true;
+    });
     $: if (chat.myId && !qrSvg) generateQr(chat.myId);
     // QR encodes {endpoint_id, nonce}: a short-lived (2 min) daemon nonce verified in real time by the scanning side, proving "just saw this screen".
     async function generateQr(id) {
@@ -47,6 +54,33 @@
             qrSvg = await QRCode.toString(JSON.stringify({ endpoint_id: id, nonce }), { type: 'svg', margin: 0, width: 160 });
         }
         catch (_) { qrSvg = ''; }
+    }
+
+    const ABOUT_MAX = 2000;
+    let delegateMode = identity.delegateMode;
+    let aboutSaved = identity.delegateAbout;
+    let about = aboutSaved;
+    let savingAbout = false;
+    let delegateProgress = identity.delegateProgress;
+    // The dialog can open before the store has booted; editing unloaded values would overwrite the saved ones.
+    let delegateLoaded = false;
+    $: delegateModes = [
+        { value: 'off', label: $t('ui.settings.delegateOff') },
+        { value: 'away', label: $t('ui.settings.delegateAway') },
+        { value: 'always', label: $t('ui.settings.delegateAlways') },
+    ];
+    async function setDelegateMode(mode) {
+        await identity.updateDelegate({ mode });
+        delegateMode = identity.delegateMode;
+    }
+    async function setDelegateProgress(progress) {
+        await identity.updateDelegate({ progress });
+        delegateProgress = identity.delegateProgress;
+    }
+    async function saveAbout() {
+        savingAbout = true;
+        try { if (await identity.updateDelegate({ about })) about = aboutSaved = identity.delegateAbout; }
+        finally { savingAbout = false; }
     }
 
     let notifyPrefs = readNotifyPrefs(localStorage);
@@ -141,12 +175,28 @@
             <h3 class="sd-title">{$t('ui.settings.privacy')}</h3>
             <Muted>{$t('ui.settings.privacyBody')}</Muted>
             <div class="sd-block">
-                <Toggle
-                    checked={identity.delegateEnabled}
-                    label={$t('ui.settings.delegate')}
-                    on:change={(e) => identity.updateDelegateEnabled(e.target.checked)}
-                />
+                <span class="sd-label">{$t('ui.settings.delegate')}</span>
+                {#if delegateLoaded}
+                    <SegmentedControl size="sm" options={delegateModes} bind:value={delegateMode} on:change={(e) => setDelegateMode(e.detail)} />
+                {/if}
                 <Muted>{$t('ui.settings.delegateNote')}</Muted>
+            </div>
+            <div class="sd-block">
+                <span class="sd-label">{$t('ui.settings.delegateAbout')}</span>
+                <Textarea bind:value={about} disabled={!delegateLoaded} rows={5} maxlength={ABOUT_MAX} placeholder={$t('ui.settings.delegateAboutHint')} />
+                <div class="sd-actions-row">
+                    <Button size="sm" variant="primary" disabled={!delegateLoaded || savingAbout || about.trim() === aboutSaved} on:click={saveAbout}>{savingAbout ? $t('ui.settings.saving') : $t('ui.settings.save')}</Button>
+                </div>
+                <Muted>{$t('ui.settings.delegateAboutNote')}</Muted>
+            </div>
+            <div class="sd-block">
+                <Toggle
+                    label={$t('ui.settings.delegateProgress')}
+                    checked={delegateProgress}
+                    disabled={!delegateLoaded}
+                    on:change={(e) => setDelegateProgress(e.target.checked)}
+                />
+                <Muted>{$t('ui.settings.delegateProgressNote')}</Muted>
             </div>
 
         {:else if section === 'notifications'}

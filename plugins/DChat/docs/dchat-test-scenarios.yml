@@ -697,6 +697,23 @@ skenario:
     status: belum-diuji
     catatan: "Plan: docs/20261123-dchat-unread-after-reload.md. Checked once on the owner's node (1 unread from 2026-11-22 survived two reloads)."
 
+  - id: fitur-cari-semua-percakapan
+    kategori: fitur-pesan
+    judul: "Sidebar search finds messages in every conversation"
+    prakondisi: "At least two conversations with a common word, one received file, one group invite."
+    langkah:
+      - "Type one character, then the common word, in the sidebar search box."
+      - "Click a result."
+      - "Search part of a file name and click the result."
+      - "Search 'dchat:invite'."
+    diharapkan:
+      - "One character: no message results. The word: results of both conversations, newest first, own messages labelled 'You'."
+      - "The conversation opens with the thread search filled and the message listed, for file names too."
+    jangan_sampai:
+      - "An invite listed as a result (its text carries the group key)."
+    status: ok
+    catatan: "Checked on one node 2026-11-24: results across 4 conversations, invites skipped, text and file name results open filtered, own messages labelled You. Single node is enough: nothing crosses the wire. Plan: docs/20261123-dchat-search-all-conversations.md."
+
   - id: fitur-notif-setelan
     kategori: fitur-pesan
     judul: "Settings > Notifications: allow button, desktop / sound / preview toggles"

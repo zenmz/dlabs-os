@@ -33,6 +33,6 @@ ctx.openWindow({
 - `kind`/`ref` must pass `parseCard`; `nonce` = 16-64 hex chars, new per click. Invalid: "This share request is not valid".
 - **Share mode is decided by `instanceKey`** starting with `share:`. An open share window replaces its request on `ctx.window.onArgs`. Other DChat windows receiving `args.share` stay normal and drop it with `ctx.window.setArgs()`. Only a request via `onArgs` opens a window; one in a saved layout is dropped (every tab mounts it, which would duplicate windows).
 - Light view: loads only identity and contacts (read-only, no localStorage writes, no join-all, no `surfaceOfflineDocs`); lists only **direct** conversations (`sendCard` needs a 1:1 topic); joins only the chosen one; no call signals, no read marks, no daemon events.
-- **Only the main window answers calls**; the kernel notifier (`kernel/lib/callWindow.js`) counts only it.
+- **Only the main window answers calls**; the call notifier (`frontend/lib/callWindow.js`) counts only it.
 - After `sendCard` succeeds the nonce goes to `dchatv2.shared` (last 200), toast "Sent to {name}", `ctx.window.close()`. A recorded nonce shows "Already shared" and closes without resending.
 - DChat windows coexist (main, share, peer map): `main.js` keeps an instance per container; kernel 1.5.0 passes the container to `unmount`.

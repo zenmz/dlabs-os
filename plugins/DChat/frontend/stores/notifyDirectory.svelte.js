@@ -1,8 +1,8 @@
-// Shares names, mutes and the open conversation with the kernel notifier, which runs even when this window is closed.
-import { writeNotifyDirectory } from '@dlabsos/kernel/lib/chatNotify.js';
-import { releaseViewingConversation, reportViewingConversation } from '@dlabsos/kernel/desktop/p2pNotify.js';
+// Shares names, mutes and the open conversation with the boot-time notifier, which runs even when this window is closed.
+import { writeNotifyDirectory } from '../lib/chatNotify.js';
+import { releaseViewingConversation, reportViewingConversation } from '../notify/messages.js';
 
-export function startNotifyDirectory(hub, windowId) {
+export function startNotifyDirectory(hub, windowId, notify) {
     const stopEffects = $effect.root(() => {
         $effect(() => {
             const self = hub.identity.myId;
@@ -20,7 +20,10 @@ export function startNotifyDirectory(hub, windowId) {
             });
         });
         $effect(() => {
-            reportViewingConversation(windowId, hub.conversations.currentTopic);
+            const topic = hub.conversations.currentTopic;
+            reportViewingConversation(windowId, topic);
+            // Opening a conversation reads it, so its notifications leave the unread count.
+            if (topic) notify?.resolve({ group_key: topic }).catch(() => {});
         });
     });
     return () => {

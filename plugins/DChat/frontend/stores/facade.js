@@ -16,6 +16,7 @@ export function createChatFacade(hub) {
         get selected() { return hub.conversations.selected; },
         get messages() { return hub.conversations.messages; },
         filterConversations: (...a) => hub.conversations.filterConversations(...a),
+        searchMessages: (q) => hub.conversations.searchMessages(q),
         tabCounts: () => hub.conversations.tabCounts(),
         threadRows: (...a) => hub.conversations.threadRows(...a),
         mentionCandidatesFor: (q) => hub.conversations.mentionCandidatesFor(q),

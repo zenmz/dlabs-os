@@ -220,7 +220,7 @@ export function createGroupsStore({ svc, toast, hub, api = null }) {
         finally { rotating.delete(topic); }
     }
 
-    async function rotateAndShare(group, goneId) {
+    async function rotateAndShare(group, goneId = null) {
         const res = removeMemberAndRotate(myId(), group.topic, goneId);
         if (!res) return null;
         groups = loadGroups(myId());
@@ -231,6 +231,16 @@ export function createGroupsStore({ svc, toast, hub, api = null }) {
         });
         const sent = await sendToEach(res.remaining.filter((m) => m !== myId()), text);
         return { rotated: true, sent, epoch: res.epoch };
+    }
+
+    /** Replace the group key without removing anyone. */
+    async function rotateKey(group) {
+        if (!group?.topic || group.inactive || !myId() || !canManage(group, myId()) || rotating.has(group.topic)) {
+            return { rotated: false, sent: 0 };
+        }
+        rotating.add(group.topic);
+        try { return (await rotateAndShare(group)) ?? { rotated: false, sent: 0 }; }
+        finally { rotating.delete(group.topic); }
     }
 
     // Leaving is written under the current key so everyone can read it; the admin then rotates.
@@ -341,6 +351,6 @@ export function createGroupsStore({ svc, toast, hub, api = null }) {
         get groups() { return groups; },
         boot, stop, syncWithNode, createGroup, acceptInvite, removeGroupLocal, inviteToGroup,
         removeMember, acceptGroupKey, addMembers, applyMembership, applyLog, setAdmin,
-        leaveGroup, renameGroup, setPhoto,
+        leaveGroup, renameGroup, setPhoto, rotateKey,
     };
 }

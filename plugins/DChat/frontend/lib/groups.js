@@ -119,13 +119,13 @@ export function addGroup(myId, { title, members, t }) {
 }
 
 /**
- * Remove one member and rotate the key in one operation. Returns `{ group, keyHex, epoch, remaining }`
+ * Rotate the key, removing `memberId` in the same operation when given. Returns `{ group, keyHex, epoch, remaining }`
  * (null if the group/member is missing); the caller sends the new key to `remaining`.
  */
-export function removeMemberAndRotate(myId, topic, memberId) {
+export function removeMemberAndRotate(myId, topic, memberId = null) {
     const groups = loadGroups(myId);
     const g = groups.find((x) => x.topic === topic);
-    if (!g || !memberId) return null;
+    if (!g) return null;
 
     g.members = (g.members || []).filter((m) => m !== memberId);
     const hex = genGroupKey();

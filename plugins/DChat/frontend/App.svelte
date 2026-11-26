@@ -18,8 +18,7 @@
     import { createFocusStore } from './stores/focus.svelte.js';
     import { createStores } from './stores/index.js';
     import { provideDchat } from './context.js';
-    import { takePendingCallOffer } from '@dlabsos/kernel/desktop/p2pCallNotify.js';
-    import { onOpenConversation, takePendingConversation } from '@dlabsos/kernel/desktop/p2pNotify.js';
+    import { takePendingCallOffer } from './notify/calls.js';
     import { startNotifyDirectory } from './stores/notifyDirectory.svelte.js';
     import { windows } from '@dlabsos/kernel/desktop/windowStore.js';
     import { ensureOwnerCatalog, kinds, ready as cardsReady } from '@dlabsos/kernel/lib/cardRegistry.js';
@@ -86,12 +85,22 @@
         }
     }
 
-    let teardown = null, unsubSignal = null, offArgs = null, stopNotifyDirectory = null, offOpenConversation = null;
+    // A notification click opens this window with `{topic}` (openIntent); the topic is consumed once.
+    function takeTopic(args) {
+        if (role !== 'main' || typeof args?.topic !== 'string') return;
+        const { topic, ...rest } = args;
+        ctx.window?.setArgs?.(Object.keys(rest).length ? rest : null);
+        if (booted) openTopic(topic);
+        else pendingTopic = topic;
+    }
+
+    let pendingTopic = null;
+    let teardown = null, unsubSignal = null, offArgs = null, stopNotifyDirectory = null;
     onMount(async () => {
         if (!engine) return;
         if (!shareMode) {
             clearShare(ctx.args);
-            offArgs = ctx.window?.onArgs?.(moveShareOut) ?? null;
+            offArgs = ctx.window?.onArgs?.((args) => { moveShareOut(args); takeTopic(args); }) ?? null;
         }
         const isAlive = () => alive;
         await (shareMode ? engine.bootLight(isAlive) : engine.boot(isAlive));
@@ -104,13 +113,17 @@
             // The offer behind a call notification arrived before the listener above existed, so it is drained here.
             const pendingOffer = takePendingCallOffer();
             if (pendingOffer) view.onCallSignal(pendingOffer);
-            stopNotifyDirectory = startNotifyDirectory(hub, ctx.windowId);
-            offOpenConversation = onOpenConversation(openTopic);
-            const pendingTopic = takePendingConversation();
+            stopNotifyDirectory = startNotifyDirectory(hub, ctx.windowId, ctx.notify);
+            takeTopic(ctx.args);
             if (pendingTopic) openTopic(pendingTopic);
+            pendingTopic = null;
             // onActive (blur→focus): mark read + close PiP. onInactive (focus→blur): show PiP if a video call is active.
             focus.start(
-                () => { hub.conversations.flushRead(); view.onWindowFocused(); },
+                () => {
+                    hub.conversations.flushRead();
+                    if (hub.conversations.currentTopic) ctx.notify.resolve({ group_key: hub.conversations.currentTopic }).catch(() => {});
+                    view.onWindowFocused();
+                },
                 view.onWindowBlurred,
             );
         }
@@ -121,7 +134,6 @@
         if (offArgs) offArgs();
         if (teardown) teardown();
         if (unsubSignal) unsubSignal();
-        if (offOpenConversation) offOpenConversation();
         if (stopNotifyDirectory) stopNotifyDirectory();
         engine?.destroy();
         focus.stop();

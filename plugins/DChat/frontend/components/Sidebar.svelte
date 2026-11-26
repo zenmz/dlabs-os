@@ -133,12 +133,33 @@
             <div class="dcv-threads-empty"><Muted>{$t('ui.side.empty')}</Muted></div>
         {:else}
             {@const list = chat.filterConversations(view.search, view.filterTab)}
-            {#if list.length === 0}
+            {@const found = chat.searchMessages(view.search)}
+            {#if list.length === 0 && found.hits.length === 0}
                 <div class="dcv-threads-empty"><Muted>{$t('ui.side.noMatch')}</Muted></div>
             {:else}
                 {#each list as conv (conv.id)}
                     {@render convRow(conv)}
                 {/each}
+            {/if}
+            {#if found.hits.length}
+                <div class="dcv-search-head">{$t('ui.side.messages')}</div>
+                {#each found.hits as h (h.m.id)}
+                    <button class="dcv-row dcv-search-hit" type="button" on:click={() => view.openSearchResult(h.conv, view.search)}>
+                        {#if h.conv.kind === 'group'}
+                            <GroupAvatar group={h.conv.group} topic={h.conv.topic} size={32} />
+                        {:else}
+                            <PeerSigil id={h.conv.peer} variant="peer" size={32} />
+                        {/if}
+                        <span class="dcv-row-body">
+                            <span class="dcv-row-top">
+                                <span class="dcv-row-name">{h.conv.title}</span>
+                                <span class="dcv-row-time">{fmtRelative(h.m.sent_at, $t, $locale)}</span>
+                            </span>
+                            <span class="dcv-row-preview"><span class="dcv-row-preview-text">{chat.senderName(h.m.author)}: {h.snippet}</span></span>
+                        </span>
+                    </button>
+                {/each}
+                {#if found.capped}<div class="dcv-search-cap"><Muted>{$t('ui.side.messagesCapped', { n: found.hits.length })}</Muted></div>{/if}
             {/if}
         {/if}
     </div>

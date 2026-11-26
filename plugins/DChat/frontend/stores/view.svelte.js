@@ -327,6 +327,11 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         return false;
     }
     const onComposerKey = composerKeydown({ send: sendMsg, before: mentionMenuKeydown });
+    async function openSearchResult(c, query) {
+        chatSearchOpen = true;
+        chatQuery = query.trim();
+        await selectConversation(c);
+    }
     function toggleChatSearch() {
         chatSearchOpen = !chatSearchOpen;
         if (!chatSearchOpen) chatQuery = '';
@@ -511,6 +516,22 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
             : { message: tr('store.memberRemovedPending', { name: nama }), variant: 'warn' });
     }
 
+    async function rotateGroupKey(group) {
+        if (!group) return;
+        const ok = await ctx?.ui?.confirm?.({
+            message: tr('store.rotateKeyConfirm', { title: group.title }),
+            confirmLabel: tr('store.rotateKey'),
+        });
+        if (!ok) return;
+        const total = (group.members || []).filter((m) => m !== hub.identity.myId).length;
+        const res = await hub.groups.rotateKey(group);
+        if (!res.rotated) {
+            toast({ message: tr('store.rotateKeyFailed'), variant: 'warn' });
+            return;
+        }
+        toast({ message: tr('store.keyRotated', { sent: res.sent, total }), variant: res.sent === total ? 'success' : 'warn' });
+    }
+
     async function leaveGroup(group) {
         if (!group) return;
         const ok = await ctx?.ui?.confirm?.({
@@ -635,7 +656,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         loadOlder, resetWindow,
         onCallSignal, startCall, endCall, minimizeCall, expandCall, closeViewer,
         setRemoteStream, onWindowBlurred, onWindowFocused,
-        selectConversation, sendMsg, startReply, cancelReply, startEdit, cancelEdit,
+        selectConversation, openSearchResult, sendMsg, startReply, cancelReply, startEdit, cancelEdit,
         toggleReactBar, reactAndClose, toggleReaders,
         doSendFile, doSendVoice, onDrop, openViewer,
         startRecording, finishRecording, cancelRecording,
@@ -645,7 +666,7 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         openSettingsDialog, openComposeDialog, openPeerMap, openRenameContactDialog, openDocument,
         canForward, openForwardDialog, forwardTo, deleteForEveryone,
         canDelete: (m) => conv().canDelete(m),
-        createGroup, inviteToGroup, openAddMembersDialog, acceptInvite, removeGroupMember, setGroupAdmin, leaveGroup, openRenameGroupDialog, changeGroupPhoto, removeConv, copyId,
+        createGroup, inviteToGroup, openAddMembersDialog, acceptInvite, removeGroupMember, setGroupAdmin, rotateGroupKey, leaveGroup, openRenameGroupDialog, changeGroupPhoto, removeConv, copyId,
         destroy,
     };
     return api;

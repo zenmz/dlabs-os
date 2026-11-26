@@ -9,6 +9,7 @@ import { createConversationsStore } from './conversations.svelte.js';
 import { createViewStore } from './view.svelte.js';
 import { createChatFacade } from './facade.js';
 import { createApi } from '../lib/packageApi.js';
+import { tSync } from '@dlabsos/i18n';
 
 export function createStores({ svc, focus, ctx, dialogs }) {
     const toast = (m) => ctx?.ui?.toast?.(m);
@@ -16,7 +17,7 @@ export function createStores({ svc, focus, ctx, dialogs }) {
 
     hub.identity = createIdentityStore({ svc, toast });
     hub.presence = createPresenceStore({ svc, toast, hub });
-    hub.contacts = createContactsStore({ svc, toast, hub });
+    hub.contacts = createContactsStore({ svc, toast, hub, t: (key, params) => tSync(key, params, 'dchat') });
     hub.groups = createGroupsStore({ svc, toast, hub, api: createApi(ctx?.apiBase ?? '/api/plugins/dchat') });
     hub.conversations = createConversationsStore({ svc, focus, toast, hub });
     hub.chat = createChatFacade(hub); // thin domain facade for components (no logic)

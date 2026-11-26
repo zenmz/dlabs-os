@@ -56,6 +56,17 @@ test('removing a member rotates the key WITHOUT dropping the old key', () => {
     assert.equal(after.keyHex, res.keyHex, 'keyHex mirrors the newest key');
 });
 
+test('rotating without a member keeps everyone and the old key', () => {
+    resetStorage();
+    const g = addGroup(ME, { title: 'Tim', members: [A, B] });
+    const first = g.keyHex;
+
+    const res = removeMemberAndRotate(ME, g.topic);
+    assert.deepEqual(res.remaining, [A, B]);
+    assert.equal(res.epoch, 1);
+    assert.deepEqual(groupKeys(loadGroups(ME)[0]).map((k) => k.hex), [res.keyHex, first]);
+});
+
 test('key with higher epoch is accepted; older/equal epoch is rejected', () => {
     resetStorage();
     const g = addGroup(ME, { title: 'Tim', members: [A] });

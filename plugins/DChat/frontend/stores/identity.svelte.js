@@ -1,7 +1,9 @@
 // Own identity and preferences (runes).
 //   myId            : our P2P endpoint_id (64-hex)
 //   nickname        : presence/mDNS broadcast handle (P2pService::presenceNickname)
-//   delegateEnabled : HUMAN→AI proxy toggle ("reply while I am away")
+//   delegateMode    : when the assistant may reply to contacts (off | away | always)
+//   delegateAbout   : what the assistant may tell contacts about the owner
+//   delegateProgress: whether it may tell project members the progress of shared projects
 // Kept apart from the conversation engine: zero coupling to threads/receipts.
 
 import { tSync } from '@dlabsos/i18n';
@@ -13,7 +15,9 @@ export function createIdentityStore({ svc, toast }) {
 
     let myId = $state(null);
     let nickname = $state('');
-    let delegateEnabled = $state(false);
+    let delegateMode = $state('off');
+    let delegateAbout = $state('');
+    let delegateProgress = $state(false);
 
     let statusUnsub = null;
 
@@ -22,7 +26,7 @@ export function createIdentityStore({ svc, toast }) {
         statusUnsub = svc.status.subscribe((s) => { if (s.endpointId) myId = s.endpointId; });
         myId = await svc.identity();
         try { nickname = (await svc.getConfig())?.nickname || ''; } catch (_) {}
-        try { delegateEnabled = !!(await svc.getDelegateConfig())?.enabled; } catch (_) {}
+        await loadDelegate();
         return myId;
     }
     function stop() { if (statusUnsub) statusUnsub(); statusUnsub = null; }
@@ -38,13 +42,22 @@ export function createIdentityStore({ svc, toast }) {
             emitToast({ message: tr('store.nicknameFailed'), variant: 'danger' });
         }
     }
-    async function updateDelegateEnabled(enabled) {
+    function applyDelegate(config) {
+        delegateMode = config?.mode || 'off';
+        delegateAbout = config?.about || '';
+        delegateProgress = !!config?.progress;
+    }
+    async function loadDelegate() {
+        try { applyDelegate(await svc.getDelegateConfig()); return true; } catch (_) { return false; }
+    }
+    async function updateDelegate(changes) {
         try {
-            await svc.setDelegateEnabled(enabled);
-            delegateEnabled = enabled;
-            emitToast({ message: tr(enabled ? 'store.assistantProxyOn' : 'store.assistantProxyOff') });
+            applyDelegate(await svc.setDelegateConfig(changes));
+            emitToast({ message: tr('store.assistantProxySaved') });
+            return true;
         } catch (_) {
             emitToast({ message: tr('store.assistantProxyFailed'), variant: 'danger' });
+            return false;
         }
     }
     // QR trust-binding nonce; called by SettingsDialog on every open/refresh of its own QR.
@@ -53,7 +66,9 @@ export function createIdentityStore({ svc, toast }) {
     return {
         get myId() { return myId; },
         get nickname() { return nickname; },
-        get delegateEnabled() { return delegateEnabled; },
-        boot, stop, updateNickname, updateDelegateEnabled, issueQrNonce,
+        get delegateMode() { return delegateMode; },
+        get delegateAbout() { return delegateAbout; },
+        get delegateProgress() { return delegateProgress; },
+        boot, stop, updateNickname, loadDelegate, updateDelegate, issueQrNonce,
     };
 }

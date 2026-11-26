@@ -74,7 +74,7 @@ Consequence: the group doc grows with messages x members (G-O2), the price of "d
 
 ## 6. Done (2026-11-20)
 
-Pushed in `0b1457f`; build clean, all JS unit tests pass, no browser test yet.
+Pushed in `0b1457f`; build clean, all JS unit tests pass, tested by the owner on 2026-11-23, OK.
 
 | # | Result |
 |---|---|

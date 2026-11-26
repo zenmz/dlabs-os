@@ -88,6 +88,8 @@ body[data-theme='dark'] .dcv {
     cursor: pointer; text-align: left; color: inherit;
     transition: background var(--dlabsos-dur-fast, 0.15s) ease;
 }
+.dcv-search-head { padding: var(--dlabsos-space-3) var(--dlabsos-space-3) var(--dlabsos-space-1); font-size: var(--dlabsos-fs-xs); font-weight: var(--dlabsos-fw-semibold); color: var(--dlabsos-text-muted); }
+.dcv-search-cap { padding: var(--dlabsos-space-2) var(--dlabsos-space-3); }
 .dcv-row:hover { background: var(--dlabsos-surface-soft); }
 .dcv-row.active { background: var(--dlabsos-surface-strong); }
 .dcv-row.active::before {

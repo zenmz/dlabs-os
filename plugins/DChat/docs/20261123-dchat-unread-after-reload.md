@@ -1,6 +1,6 @@
 # DChat: unread counts survive a reload
 
-Status 2026-11-23: built, not yet committed. Checked in the browser on `127.0.0.1:5758`: after two reloads the Boss DLabs conversation shows 1 unread (the 2026-11-22 15.02 WIB message) and the Unread tab shows 1; no console errors. Built as planned: `readByMe` in `crdtHistory` (+ history test), `restoreUnread()` after `joinAndLoad` in `stores/conversations.svelte.js`.
+Status 2026-11-23: built and pushed (`824ae44`). Checked in the browser on `127.0.0.1:5758`: after two reloads the Boss DLabs conversation shows 1 unread (the 2026-11-22 15.02 WIB message) and the Unread tab shows 1; no console errors. Built as planned: `readByMe` in `crdtHistory` (+ history test), `restoreUnread()` after `joinAndLoad` in `stores/conversations.svelte.js`.
 
 ## 1. Request
 

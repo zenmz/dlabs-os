@@ -16,12 +16,14 @@ import { get } from 'svelte/store';
 import { parseGroupKey } from '../lib/groupkeys.js';
 import { groupKeys, isAdminMode } from '../lib/groups.js';
 import { deletedBy, deletionAllowed, parseDelKey } from '../lib/deletion.js';
-import { mentionsMe, MENTION_ALL_ID, MENTION_ALL_NAME } from '../lib/mentions.js';
+import { editedText, parseEditKey, withEdit } from '../lib/edit.js';
+import { decodeMentions, mentionsMe, MENTION_ALL_ID, MENTION_ALL_NAME } from '../lib/mentions.js';
 import { parseSys, mapLimit } from '../lib/groupsys.js';
 import { mediaKind } from '../lib/media.js';
 import { createBlobTracker } from '../lib/blobs.js';
 import { isLockedValue } from '../lib/crypto.js';
 import { windowMessages } from '../lib/window.js';
+import { matchMessage, searchConversations } from '../lib/search.js';
 import { msgKey, insertSorted, indexList, findOwnEcho, orderTs, receiptStatus } from '../lib/thread.js';
 
 // Status never moves backwards; 'failed' is locked so the user can retry.
@@ -99,13 +101,18 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
             groups: convList.filter((c) => c.kind === 'group').length,
         };
     }
+    const decodeForSearch = (text) => decodeMentions(text, senderName);
+    function searchMessages(query) {
+        void convMeta; // `byTopic` is not reactive; a new message also replaces convMeta
+        return searchConversations(convList, (topic) => byTopic.get(topic), query, decodeForSearch);
+    }
     // Thread rows = day separators + messages (grouped runs) + search match count.
     // `shown` caps how many LAST messages become rows (lib/window.js); the window applies to messages, not rows,
     // so a day separator is never cut off from its message. `matchCount` counts all matches, not just rendered ones.
     function threadRows(searchOpen, query, shown) {
         const q = (query || '').trim().toLowerCase();
         const semua = searchOpen && q
-            ? messages.filter((m) => (m.text || '').toLowerCase().includes(q))
+            ? messages.filter((m) => matchMessage(m, q, decodeForSearch))
             : messages;
         const w = windowMessages(semua, shown);
         const list = w.list;
@@ -346,7 +353,30 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         } else if (key.startsWith('del:')) {
             const d = parseDelKey(key);
             if (d) applyDeletion(topic, d.author, d.ts, deletedBy(value));
+        } else if (key.startsWith('edit:')) {
+            const d = parseEditKey(key);
+            if (d) applyEdit(topic, d.author, d.ts, editedText(value));
         }
+    }
+
+    // — edits —
+    // Kept for the whole session: a late mailbox fold may re-put the original `msg:` at any time.
+    const knownEdits = new Map(); // `${topic}|${author}:${ts}` → edited text
+    function rememberEdit(topic, m) {
+        if (m.editText != null) knownEdits.set(`${topic}|${m.author}:${Number(m.ts)}`, m.editText);
+    }
+    function applyEdit(topic, author, ts, text) {
+        if (text == null) return;
+        knownEdits.set(`${topic}|${author}:${ts}`, text);
+        const m = findMsg(topic, author, ts);
+        if (!m || m.deleted || m.sys || m.locked || (m.edited && m.text === text)) return;
+        m.text = text;
+        m.edited = true;
+        m.invite = parseInvite(text);
+        m.card = parseCard(text);
+        const list = byTopic.get(topic) ?? [];
+        bump(topic, list);
+        if (list[list.length - 1] === m) touchMeta(topic, m);
     }
 
     // — delete for everyone —
@@ -387,7 +417,8 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         return list.filter((m) => m.sys).map((m) => ({ author: m.author, ts: m.server_ts ?? m.sent_at, sys: m.sys }));
     }
 
-    function applyMsg(topic, author, ts, val) {
+    function applyMsg(topic, author, ts, raw) {
+        const val = withEdit(raw, knownEdits.get(`${topic}|${author}:${ts}`));
         // Group key rotation rides a 1:1 message (sentinel `dchat:groupkey:`); consumed here and kept out of the
         // message list since it holds a raw key. The sender is verified in `groups.acceptGroupKey`.
         const rotation = val?.text ? parseGroupKey(val.text) : null;
@@ -524,8 +555,10 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
                 if (found) {
                     const by = m.deleted ? m.author : m.deletedBy;
                     if (by && !found.deleted) applyDeletion(topic, m.author, Number(m.ts), by);
+                    else applyEdit(topic, m.author, Number(m.ts), m.editText);
                     continue;
                 }
+                rememberEdit(topic, m);
                 const msg = fromCrdt(m);
                 insertSorted(list, msg);
                 track(topic, msg);
@@ -776,6 +809,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
                     if (m.author !== myId()) hub.groups.acceptGroupKey(rotation, m.author);
                     continue;
                 }
+                rememberEdit(conv.topic, m);
                 loaded.push(fromCrdt(m));
             }
             if (conv.kind === 'group') hub.groups.applyLog(conv.topic, sysEvents(loaded));
@@ -917,7 +951,7 @@ export function createConversationsStore({ svc, focus, toast, hub }) {
         get selectedId() { return selectedId; },
         get convList() { return convList; },
         get selected() { return selected; },
-        filterConversations, tabCounts, threadRows, mentionCandidatesFor,
+        filterConversations, searchMessages, tabCounts, threadRows, mentionCandidatesFor,
         senderName, reactionChips, messageInfo, resolveQuote, mediaSrc, blobStatus, ensureBlob, retryBlob,
         // event handlers (di-wire orchestrator)
         onChange, onPresence, onMailboxDelivered, onFile, onFileProgress, onResync,

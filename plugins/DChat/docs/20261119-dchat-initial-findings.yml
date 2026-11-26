@@ -124,7 +124,8 @@ bugs:
       - "B comes online; compare the text on A and B after both sync."
     environment: "Reasoned from the code; not reproduced yet."
     severity: medium
-    status: open
+    status: fixed
     catatan: >-
-      Direction: the fold writes only when the key is absent, or edits move to their own key
-      (`edit:{author}:{ts}`) the way deletions did. Decided separately from F2 by the owner on 2026-11-23.
+      Edits live in their own key `edit:{author}:{ts}` and win over `msg:` (`frontend/lib/edit.js`). Writing the
+      fold only when the key is absent was rejected: the key is absent exactly in the failing case. Unit tests
+      pass; not tested between two nodes. Members on older versions can still show the original text.
