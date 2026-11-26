@@ -423,11 +423,10 @@ impl Config {
         }
         let executable = std::env::current_exe().ok();
         let current_dir = std::env::current_dir().ok();
-        let found = executable
+        let found = current_dir
             .as_deref()
-            .and_then(std::path::Path::parent)
             .into_iter()
-            .chain(current_dir.as_deref())
+            .chain(executable.as_deref().and_then(std::path::Path::parent))
             .flat_map(std::path::Path::ancestors)
             .find(|path| path.join("plugins").is_dir())
             .map(PathBuf::from);

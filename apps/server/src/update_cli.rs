@@ -69,21 +69,25 @@ fn resolve_context(args: &[String]) -> (Option<String>, dlabs_config::Config, Pa
     }
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let config = dlabs_config::Config::load(None, None).unwrap_or_else(|_| dlabs_config::Config::for_data_dir(cwd.clone()));
+    let mut config = dlabs_config::Config::load(None, None)
+        .unwrap_or_else(|_| dlabs_config::Config::for_data_dir(cwd.clone()));
 
-    let workspace_root = custom_workspace.unwrap_or_else(|| {
-        if cwd.join(".git").exists() {
-            cwd.clone()
-        } else {
-            config.workspace_root.clone()
-        }
-    });
+    if let Some(ws) = custom_workspace {
+        config.workspace_root = ws;
+    } else {
+        config.adopt_package_workspace_root();
+    }
+    let workspace_root = config.workspace_root.clone();
 
     (only_repo, config, workspace_root)
 }
 
 fn get_updater(workspace_root: &Path, config: &dlabs_config::Config) -> Updater {
-    let roots: Vec<PathBuf> = config.package_roots().roots().map(Path::to_path_buf).collect();
+    let mut roots: Vec<PathBuf> = config.package_roots().roots().map(Path::to_path_buf).collect();
+    let ws = workspace_root.to_path_buf();
+    if !roots.contains(&ws) {
+        roots.insert(0, ws);
+    }
     let repos = repo_inventory(workspace_root, &roots);
     Updater::new(repos)
 }
@@ -122,20 +126,38 @@ pub async fn handle_apply(args: &[String]) -> ExitCode {
     let terjadwal = args.iter().any(|a| a == "--terjadwal");
 
     if terjadwal {
-        let auto_enabled = if let Ok(pool) = dlabs_db::DbPool::connect(&config.core_db_path()).await {
-            use dlabs_core::support::updater::AUTO_KEY;
-            let val: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
-                .bind(AUTO_KEY)
-                .fetch_optional(pool.inner())
-                .await
-                .ok()
-                .flatten();
-            val.and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-                .and_then(|v| v.get("auto").and_then(serde_json::Value::as_bool))
-                .unwrap_or(true)
-        } else {
-            true
+        let db_path = config.core_db_path();
+        if !db_path.exists() {
+            eprintln!("Automatic update check failed: database not found at {}", db_path.display());
+            return ExitCode::from(1);
+        }
+        let opts = dlabs_db::DbPoolOptions {
+            create_if_missing: false,
+            ..Default::default()
         };
+        let pool = match dlabs_db::DbPool::connect_with_options(&db_path, &opts).await {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("Automatic update check failed: could not connect to database: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        use dlabs_core::support::updater::AUTO_KEY;
+        let val: Option<String> = match sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+            .bind(AUTO_KEY)
+            .fetch_optional(pool.inner())
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("Automatic update check failed: could not read {AUTO_KEY}: {e}");
+                return ExitCode::from(1);
+            }
+        };
+        let auto_enabled = val
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| v.get("auto").and_then(serde_json::Value::as_bool))
+            .unwrap_or(true);
 
         if !auto_enabled {
             println!("Automatic updates are disabled; nothing pulled.");
@@ -196,13 +218,29 @@ async fn run_rebuild(workspace_root: &Path, config: &dlabs_config::Config) -> Re
         return Err(format!("frontend build: {e}"));
     }
 
-    if config.core_db_path().exists() {
-        if let Ok(pool) = dlabs_db::DbPool::connect(&config.core_db_path()).await {
-            if let Err(e) = dlabs_db::migrate(&pool).await {
-                return Err(format!("database migrate: {e}"));
-            }
-        }
+    let db_path = config.core_db_path();
+    if db_path.exists() {
+        let opts = dlabs_db::DbPoolOptions {
+            create_if_missing: false,
+            ..Default::default()
+        };
+        let pool = dlabs_db::DbPool::connect_with_options(&db_path, &opts)
+            .await
+            .map_err(|e| format!("database connect: {e}"))?;
+        dlabs_db::migrate(&pool)
+            .await
+            .map_err(|e| format!("database migrate: {e}"))?;
     }
+
+    let runner = dlabs_core::RunnerClient::from_config(config);
+    if runner.installed() {
+        runner
+            .reload()
+            .await
+            .map_err(|e| format!("daemon sync: {e}"))?;
+    }
+
+    crate::p2p_cli::reload_listener()?;
 
     Ok(())
 }

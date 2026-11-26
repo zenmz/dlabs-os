@@ -1,0 +1,26 @@
+{
+    "slug": "core-self-update",
+    "name": "DLabsOS — node update from git",
+    "kind": "core",
+    "bundle": false,
+    "description": "Pulls new commits for the core repo and every package with its own repo, then rebuilds the install. bundle is false because release bundles carry no .git.",
+    "daemon": {
+        "name": "core-self-update",
+        "type": "oneshot",
+        "schedule": {
+            "cron": "*/15 * * * *",
+            "overlap": "skip",
+            "timeout": "30m"
+        },
+        "cwd": "{ROOT}",
+        "program": [
+            "dlabs-server{EXE}",
+            "update",
+            "apply",
+            "--terjadwal"
+        ],
+        "env": {
+            "HOME": "{HOME}"
+        }
+    }
+}

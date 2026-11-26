@@ -38,15 +38,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 ## U1 - Core
 
 ### U1.1 Real `update` CLI
-- **Status:** todo
-- **Done:** `apps/server/src/update_cli.rs` runs the real `Updater`, matches upstream output, honours the auto switch for `--terjadwal`, and tests fast-forward on a temporary repo.
-- **Remaining:**
-  - Core detection treats the current directory as core whenever it has `.git` (`update_cli.rs:75`): run from `plugins/DProject` it fast-forwards that repo and runs `pnpm build` there. Resolve core from config like the other CLI commands.
-  - Package repos come from `config.package_roots()` without `adopt_package_workspace_root()` (`:86`), so DProject and DCode are skipped.
-  - `run_rebuild` (`:195-208`) only runs `pnpm build` and migrations and silently skips migrations when the DB is unreachable; upstream also syncs daemons and reloads. Database errors in the `--terjadwal` auto check (`:125-137`) are swallowed and assume "auto on".
-  - No scheduled unit calls `update apply --terjadwal`.
-  - Tests for skip reasons and package repos.
-- **Verify:** `cargo test -p dlabs-server --test core_commands_test`.
+- **Status:** done
+- **Done:** `apps/server/src/update_cli.rs` resolves core & package roots via `Config::adopt_package_workspace_root` (preventing nested `.git` folders like `plugins/DProject` from impersonating core and discovering DProject/DCode), propagates DB errors in `--terjadwal` and `run_rebuild` migrations instead of assuming auto-on/skipping silently, invokes `RunnerClient::reload` + `p2p_cli::reload_listener` on rebuild, ships `daemons/drunner/units.d/core-self-update.json` calling `dlabs-server update apply --terjadwal`, and verifies workspace adoption, package repos, skip reasons, `--terjadwal` DB errors, and scheduled unit discovery in `core_commands_test`.
 
 ### U1.2 Desktop core updates through the Tauri updater
 - **Status:** todo

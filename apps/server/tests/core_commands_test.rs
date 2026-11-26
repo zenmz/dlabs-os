@@ -575,3 +575,126 @@ fn test_cli_update_check_and_apply_git_repo() {
     let stdout_final = String::from_utf8_lossy(&out_final.stdout);
     assert!(stdout_final.contains("core: up to date"));
 }
+
+#[test]
+fn test_cli_update_adopts_workspace_from_plugin_subdir_reports_skips_and_terjadwal_db() {
+    let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let temp = tempdir().unwrap();
+
+    let run_git = |args: &[&str], dir: &std::path::Path| {
+        let st = Command::new("git").args(args).current_dir(dir).status().unwrap();
+        assert!(st.success(), "git {args:?} failed in {}", dir.display());
+    };
+    let init_repo = |bare: &std::path::Path, seed: &std::path::Path, clone: &std::path::Path| {
+        std::fs::create_dir_all(bare).unwrap();
+        run_git(&["init", "--bare", "-b", "main"], bare);
+        std::fs::create_dir_all(seed).unwrap();
+        run_git(&["init", "-b", "main"], seed);
+        run_git(&["config", "user.name", "T"], seed);
+        run_git(&["config", "user.email", "t@example.com"], seed);
+        std::fs::write(seed.join("README.md"), "init\n").unwrap();
+        run_git(&["add", "."], seed);
+        run_git(&["commit", "-m", "init"], seed);
+        run_git(&["remote", "add", "origin", bare.to_str().unwrap()], seed);
+        run_git(&["push", "-u", "origin", "main"], seed);
+
+        run_git(&["clone", bare.to_str().unwrap(), clone.to_str().unwrap()], temp.path());
+        run_git(&["config", "user.name", "T"], clone);
+        run_git(&["config", "user.email", "t@example.com"], clone);
+    };
+
+    let core_dir = temp.path().join("core_ws");
+    let core_seed = temp.path().join("core_seed");
+    std::fs::create_dir_all(&core_seed).unwrap();
+    std::fs::write(core_seed.join(".gitignore"), "/plugins/\n/widgets/\n").unwrap();
+    init_repo(&temp.path().join("core.git"), &core_seed, &core_dir);
+    let plugin_dir = core_dir.join("plugins/DProject");
+    let widget_dir = core_dir.join("widgets/CustomWidget");
+    std::fs::create_dir_all(core_dir.join("plugins")).unwrap();
+    std::fs::create_dir_all(core_dir.join("widgets")).unwrap();
+    init_repo(&temp.path().join("dproject.git"), &temp.path().join("dp_seed"), &plugin_dir);
+    init_repo(&temp.path().join("widget.git"), &temp.path().join("w_seed"), &widget_dir);
+
+    // 1. Running from inside plugins/DProject resolves core to core_ws (NOT plugins/DProject) and lists plugin:DProject + widget:CustomWidget.
+    let out_sub = Command::new(binary)
+        .args(["update", "check", "--no-fetch"])
+        .current_dir(&plugin_dir)
+        .env_remove("DLABS_WORKSPACE_ROOT")
+        .output()
+        .unwrap();
+    assert!(out_sub.status.success(), "{}", String::from_utf8_lossy(&out_sub.stderr));
+    let sub_stdout = String::from_utf8_lossy(&out_sub.stdout);
+    assert!(sub_stdout.contains("core: up to date"), "expected core in {sub_stdout}");
+    assert!(sub_stdout.contains("plugin:DProject: up to date"), "expected plugin:DProject in {sub_stdout}");
+    assert!(sub_stdout.contains("widget:CustomWidget: up to date"), "expected widget:CustomWidget in {sub_stdout}");
+
+    // 2. Skip reasons: push upstream commits to make core & plugin:DProject behind, then check skips.
+    let core_seed = temp.path().join("core_seed");
+    std::fs::write(core_seed.join("upstream.txt"), "u1\n").unwrap();
+    run_git(&["add", "."], &core_seed);
+    run_git(&["commit", "-m", "upstream commit"], &core_seed);
+    run_git(&["push", "origin", "main"], &core_seed);
+
+    let dp_seed = temp.path().join("dp_seed");
+    std::fs::write(dp_seed.join("upstream.txt"), "u2\n").unwrap();
+    run_git(&["add", "."], &dp_seed);
+    run_git(&["commit", "-m", "upstream dp"], &dp_seed);
+    run_git(&["push", "origin", "main"], &dp_seed);
+
+    std::fs::write(plugin_dir.join("dirty.txt"), "wip").unwrap();
+    run_git(&["checkout", "--detach"], &widget_dir);
+    std::fs::write(core_dir.join("local.txt"), "local").unwrap();
+    run_git(&["add", "local.txt"], &core_dir);
+    run_git(&["commit", "-m", "unpushed"], &core_dir);
+
+    let out_skips = Command::new(binary)
+        .args(["update", "check", "--workspace", core_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out_skips.status.success());
+    let skips_stdout = String::from_utf8_lossy(&out_skips.stdout);
+    assert!(skips_stdout.contains("core: skipped — unpushed commits"), "{skips_stdout}");
+    assert!(skips_stdout.contains("plugin:DProject: skipped — uncommitted changes"), "{skips_stdout}");
+    assert!(skips_stdout.contains("widget:CustomWidget: skipped — HEAD is not on any branch"), "{skips_stdout}");
+
+    // 3. --terjadwal fails closed (exit != 0) when DB is corrupt/missing instead of assuming auto=on.
+    let corrupt_data = temp.path().join("corrupt_data");
+    std::fs::create_dir_all(&corrupt_data).unwrap();
+    std::fs::write(corrupt_data.join("core.sqlite"), b"not a sqlite file").unwrap();
+    let out_corrupt = Command::new(binary)
+        .args(["update", "apply", "--terjadwal", "--workspace", core_dir.to_str().unwrap()])
+        .env("DLABS_DATA_DIR", &corrupt_data)
+        .output()
+        .unwrap();
+    assert!(!out_corrupt.status.success(), "--terjadwal must fail on DB error instead of assuming auto=on");
+
+    // 4. --terjadwal honours updater_auto=false when readable from SQLite.
+    let data_dir = temp.path().join("valid_data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let pool = dlabs_db::DbPool::connect(data_dir.join("core.sqlite")).await.unwrap();
+        dlabs_db::migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?)")
+            .bind("updater_auto")
+            .bind(r#"{"auto":false}"#)
+            .execute(pool.inner())
+            .await
+            .unwrap();
+    });
+    let out_disabled = Command::new(binary)
+        .args(["update", "apply", "--terjadwal", "--workspace", core_dir.to_str().unwrap()])
+        .env("DLABS_DATA_DIR", &data_dir)
+        .output()
+        .unwrap();
+    assert!(out_disabled.status.success());
+    let disabled_stdout = String::from_utf8_lossy(&out_disabled.stdout);
+    assert!(disabled_stdout.contains("Automatic updates are disabled; nothing pulled."), "{disabled_stdout}");
+
+    // 5. Scheduled unit core-self-update is discovered by supervisor scan_manifests.
+    let workspace_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
+    let discovery = dlabs_core::scan_manifests(workspace_root, &[]);
+    let unit = discovery.units.iter().find(|u| u.slug == "core-self-update").expect("core-self-update unit missing");
+    assert!(unit.schedule.is_some());
+    assert!(unit.program.iter().any(|p| p == "--terjadwal"));
+}

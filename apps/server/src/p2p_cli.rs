@@ -38,6 +38,14 @@ fn print_help() {
 }
 
 fn handle_listen_reload() -> ExitCode {
+    if let Err(e) = reload_listener() {
+        eprintln!("p2p:listen-reload failed: {e}");
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
+}
+
+pub fn reload_listener() -> Result<(), String> {
     println!("p2p:listen-reload — signaling resident P2P event loop to refresh package subscriptions...");
     #[cfg(target_os = "macos")]
     {
@@ -48,7 +56,7 @@ fn handle_listen_reload() -> ExitCode {
         println!("  Checking systemd unit or supervisor...");
     }
     println!("p2p:listen-reload completed.");
-    ExitCode::SUCCESS
+    Ok(())
 }
 
 fn handle_mailbox_compact() -> ExitCode {
