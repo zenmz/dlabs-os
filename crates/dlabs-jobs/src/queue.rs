@@ -93,55 +93,40 @@ impl JobQueue {
         let now = now_secs();
         let timeout_thresh = now.saturating_sub(visibility_timeout_secs);
 
-        // Atomic claim within immediate transaction
-        let mut tx = self.pool.inner().begin().await?;
-
-        let candidate = sqlx::query(
-            "SELECT id, queue, job_type, payload, attempts, max_attempts, reserved_at, available_at, created_at, status, unique_key, last_error
-             FROM core_jobs
-             WHERE queue = ?
-               AND (
-                    (status = 'pending' AND available_at <= ?)
-                    OR
-                    (status = 'reserved' AND reserved_at <= ?)
-               )
-             ORDER BY available_at ASC, id ASC
-             LIMIT 1"
+        // One UPDATE..RETURNING is a single write, so concurrent workers never claim the same job.
+        let row = sqlx::query(
+            "UPDATE core_jobs
+             SET status = 'reserved', reserved_at = ?, attempts = attempts + 1
+             WHERE id = (
+                SELECT id FROM core_jobs
+                WHERE queue = ?
+                  AND (
+                       (status = 'pending' AND available_at <= ?)
+                       OR
+                       (status = 'reserved' AND reserved_at <= ?)
+                  )
+                ORDER BY available_at ASC, id ASC
+                LIMIT 1
+             )
+             RETURNING id, queue, job_type, payload, attempts, max_attempts, reserved_at, available_at, created_at, status, unique_key, last_error"
         )
+        .bind(now)
         .bind(queue)
         .bind(now)
         .bind(timeout_thresh)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(self.pool.inner())
         .await?;
 
-        let Some(row) = candidate else {
-            tx.commit().await?;
+        let Some(row) = row else {
             return Ok(None);
         };
 
-        let id: i64 = row.get("id");
-        let attempts: i64 = row.get("attempts");
-        let new_attempts = attempts + 1;
-
-        sqlx::query(
-            "UPDATE core_jobs
-             SET status = 'reserved', reserved_at = ?, attempts = ?
-             WHERE id = ?"
-        )
-        .bind(now)
-        .bind(new_attempts)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-
-        tx.commit().await?;
-
         let job = JobRecord {
-            id,
+            id: row.get("id"),
             queue: row.get("queue"),
             job_type: row.get("job_type"),
             payload: row.get("payload"),
-            attempts: new_attempts as u32,
+            attempts: row.get::<i64, _>("attempts") as u32,
             max_attempts: row.get::<i64, _>("max_attempts") as u32,
             reserved_at: Some(now),
             available_at: row.get("available_at"),

@@ -53,6 +53,7 @@ where
 pub struct WorkerPool {
     queue: JobQueue,
     handlers: Arc<RwLock<HashMap<String, Arc<dyn JobHandler>>>>,
+    fallback: Arc<RwLock<Option<Arc<dyn JobHandler>>>>,
     running: Arc<AtomicBool>,
     visibility_timeout_secs: i64,
     backoff_base_secs: u64,
@@ -63,6 +64,7 @@ impl WorkerPool {
         Self {
             queue,
             handlers: Arc::new(RwLock::new(HashMap::new())),
+            fallback: Arc::new(RwLock::new(None)),
             running: Arc::new(AtomicBool::new(false)),
             visibility_timeout_secs: 60,
             backoff_base_secs: 2,
@@ -93,6 +95,11 @@ impl WorkerPool {
     {
         self.register_handler(job_type, FnJobHandler::new(func))
             .await;
+    }
+
+    /// Registers the handler for job types without an exact handler (e.g. package jobs routed by prefix).
+    pub async fn set_fallback_handler<H: JobHandler>(&self, handler: H) {
+        *self.fallback.write().await = Some(Arc::new(handler));
     }
 
     /// Spawns worker tasks in the background.
@@ -140,6 +147,10 @@ impl WorkerPool {
         let handler = {
             let map = self.handlers.read().await;
             map.get(&job.job_type).cloned()
+        };
+        let handler = match handler {
+            Some(h) => Some(h),
+            None => self.fallback.read().await.clone(),
         };
 
         match handler {

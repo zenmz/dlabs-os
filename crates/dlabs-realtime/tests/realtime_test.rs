@@ -178,9 +178,30 @@ async fn test_reverb_http_publish_api() {
         "data": "{\"text\":\"Hello via HTTP Reverb API\"}",
     });
 
+    let body = http_payload.to_string();
+    let path = format!("/apps/{}/events", config.app_id);
+    let params = format!(
+        "auth_key={}&auth_timestamp=1700000000&auth_version=1.0&body_md5={}",
+        config.app_key,
+        dlabs_realtime::md5_hex(body.as_bytes())
+    );
+    let signature = dlabs_realtime::hmac_sha256_hex(
+        config.app_secret.as_bytes(),
+        format!("POST\n{path}\n{params}").as_bytes(),
+    );
+
+    let unsigned = client
+        .post(format!("http://{addr}{path}"))
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsigned.status(), 401);
+
     let res = client
-        .post(format!("http://{addr}/apps/{}/events", config.app_id))
-        .json(&http_payload)
+        .post(format!("http://{addr}{path}?{params}&auth_signature={signature}"))
+        .header("content-type", "application/json")
+        .body(body)
         .send()
         .await
         .unwrap();

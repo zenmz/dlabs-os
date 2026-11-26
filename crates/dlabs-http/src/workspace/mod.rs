@@ -4,6 +4,7 @@ pub mod activities;
 pub mod artifacts;
 pub mod system;
 pub mod tasks;
+pub mod workflow_relay;
 pub mod workflows;
 
 /// Formats the current UTC timestamp as ISO-8601 with fractional microseconds (`YYYY-MM-DDTHH:MM:SS.ffffffZ`).

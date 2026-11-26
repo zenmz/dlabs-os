@@ -478,6 +478,12 @@ pub async fn update_task(
         )
         .await;
     }
+    if status == "done" && old_status != "done" {
+        crate::workspace::workflow_relay::report_step_done(&state, pool, task_id).await;
+    }
+    if status != old_status {
+        crate::agent_mesh::report_card_status(&state, pool, task_id, &status).await;
+    }
 
     let updated_row = sqlx::query("SELECT * FROM workspace_tasks WHERE id = ?")
         .bind(task_id)
@@ -543,6 +549,10 @@ pub async fn toggle_task(
         },
     )
     .await;
+    if new_status == "done" {
+        crate::workspace::workflow_relay::report_step_done(&state, pool, task_id).await;
+    }
+    crate::agent_mesh::report_card_status(&state, pool, task_id, new_status).await;
 
     let updated_row = sqlx::query("SELECT * FROM workspace_tasks WHERE id = ?")
         .bind(task_id)

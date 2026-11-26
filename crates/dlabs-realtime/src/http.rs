@@ -34,15 +34,14 @@ pub async fn publish_events_handler(
             .into_response();
     }
 
-    if query.contains_key("auth_signature")
-        && !verify_http_signature(
-            "POST",
-            &format!("/apps/{app_id}/events"),
-            &query,
-            &body_str,
-            &state.config.app_secret,
-        )
-    {
+    // Reverb semantics: an unsigned publish is refused, otherwise any web page could post into local channels.
+    if !verify_http_signature(
+        "POST",
+        &format!("/apps/{app_id}/events"),
+        &query,
+        &body_str,
+        &state.config.app_secret,
+    ) {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "Authentication signature invalid." })),
@@ -87,7 +86,8 @@ pub async fn publish_events_handler(
 pub async fn batch_events_handler(
     State(state): State<RealtimeState>,
     AxumPath(app_id): AxumPath<String>,
-    Json(payload): Json<Value>,
+    Query(query): Query<HashMap<String, String>>,
+    body_str: String,
 ) -> Response {
     if app_id != state.config.app_id {
         return (
@@ -97,6 +97,30 @@ pub async fn batch_events_handler(
             .into_response();
     }
 
+    if !verify_http_signature(
+        "POST",
+        &format!("/apps/{app_id}/batch_events"),
+        &query,
+        &body_str,
+        &state.config.app_secret,
+    ) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Authentication signature invalid." })),
+        )
+            .into_response();
+    }
+
+    let payload: Value = match serde_json::from_str(&body_str) {
+        Ok(p) => p,
+        Err(e) => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "error": format!("Invalid JSON payload: {e}") })),
+            )
+                .into_response();
+        }
+    };
     let batch = payload
         .get("batch")
         .and_then(Value::as_array)

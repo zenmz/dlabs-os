@@ -51,6 +51,7 @@ pub const CORE_TABLES: &[&str] = &[
     "license_trials",
     "license_gate_snapshots",
     "dmarket_orders",
+    "sdk_notifications",
 ];
 
 /// Laravel framework tables to be dropped
@@ -74,7 +75,9 @@ pub fn table_package_owner(table: &str) -> Option<&'static str> {
     } else if table.starts_with("dcode_") {
         Some("dcode")
     } else if table.starts_with("ai_chat_") {
-        Some("aichat")
+        Some("ai-chat")
+    } else if table.starts_with("dnote_") {
+        Some("dnote")
     } else if table.starts_with("dcalendar_") {
         Some("dcalendar")
     } else if table.starts_with("dchat_") {
@@ -151,8 +154,7 @@ pub async fn split_legacy_database(
             )
             .await?;
 
-            // Create schema in package DB from legacy sqlite_master DDL
-            ensure_table_schema(&legacy_pool, &pkg_pool, table).await?;
+            ensure_table_with_parents(&legacy_pool, &pkg_pool, table, &mut report, package).await?;
             let count = copy_table_data(&legacy_pool, &pkg_pool, table).await?;
 
             report
@@ -233,11 +235,53 @@ async fn copy_table_data(
     Ok(count)
 }
 
+/// Package DBs are separate files, so FK parents (e.g. core `projects`) are mirrored in with their rows.
+async fn ensure_table_with_parents(
+    source_pool: &DbPool,
+    target_pool: &DbPool,
+    table: &str,
+    report: &mut SplitReport,
+    package: &str,
+) -> Result<(), DbError> {
+    let mut pending = vec![table.to_string()];
+    let mut ordered: Vec<String> = Vec::new();
+    while let Some(current) = pending.pop() {
+        if ordered.contains(&current) {
+            continue;
+        }
+        let parents: Vec<String> = sqlx::query(&format!("PRAGMA foreign_key_list(\"{current}\");"))
+            .fetch_all(source_pool.inner())
+            .await?
+            .into_iter()
+            .filter_map(|r| r.try_get::<String, _>("table").ok())
+            .filter(|parent| parent != &current)
+            .collect();
+        ordered.push(current);
+        pending.extend(parents);
+    }
+    for name in ordered.iter().rev() {
+        ensure_table_schema(source_pool, target_pool, name).await?;
+        if name != table {
+            let count = copy_table_data(source_pool, target_pool, name).await?;
+            report.packages.entry(package.to_string()).or_default().insert(name.clone(), count);
+        }
+    }
+    Ok(())
+}
+
 async fn ensure_table_schema(
     source_pool: &DbPool,
     target_pool: &DbPool,
     table: &str,
 ) -> Result<(), DbError> {
+    let exists = sqlx::query("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ? LIMIT 1;")
+        .bind(table)
+        .fetch_optional(target_pool.inner())
+        .await?
+        .is_some();
+    if exists {
+        return Ok(());
+    }
     let ddl: Option<String> = sqlx::query(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name = ? LIMIT 1;",
     )

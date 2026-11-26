@@ -46,11 +46,13 @@ async fn test_split_legacy_database() -> Result<(), Box<dyn std::error::Error>> 
          CREATE TABLE projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR, slug VARCHAR UNIQUE, path VARCHAR, created_at DATETIME, updated_at DATETIME, php_version VARCHAR DEFAULT '8.5', db_name VARCHAR, db_user VARCHAR, db_password VARCHAR, db_engine VARCHAR DEFAULT 'mariadb', db_host VARCHAR, db_port INT, redis_enabled INT DEFAULT 0, redis_prefix VARCHAR, description TEXT, icon_path VARCHAR, hero_image_path VARCHAR, types TEXT);
          INSERT INTO projects (name, slug, path) VALUES ('Alpha', 'alpha-proj', '/tmp/alpha');
 
-         CREATE TABLE project_processes (id INTEGER PRIMARY KEY, project_id INT, name VARCHAR, command TEXT);
+         CREATE TABLE project_processes (id INTEGER PRIMARY KEY, project_id INT REFERENCES projects(id) ON DELETE CASCADE, name VARCHAR, command TEXT);
          INSERT INTO project_processes VALUES (1, 1, 'worker', 'php artisan queue:work');
 
          CREATE TABLE ai_chat_sessions (id VARCHAR PRIMARY KEY, claude_session_id VARCHAR, started INT DEFAULT 0, created_at DATETIME, updated_at DATETIME, message_count INT DEFAULT 0, total_cost_usd NUMERIC DEFAULT 0, last_message_at DATETIME, peer_data_at DATETIME, scope TEXT);
-         INSERT INTO ai_chat_sessions (id, claude_session_id) VALUES ('sess-1', 'claude-uuid-1');"
+         INSERT INTO ai_chat_sessions (id, claude_session_id) VALUES ('sess-1', 'claude-uuid-1');
+         CREATE TABLE dnote_pages (id INTEGER PRIMARY KEY, title TEXT);
+         INSERT INTO dnote_pages VALUES (1, 'Note');"
     )
     .execute(legacy_pool.inner())
     .await?;
@@ -72,10 +74,13 @@ async fn test_split_legacy_database() -> Result<(), Box<dyn std::error::Error>> 
         Some(&1)
     );
     assert_eq!(
-        report.packages.get("aichat").and_then(|m| m.get("ai_chat_sessions")),
+        report.packages.get("ai-chat").and_then(|m| m.get("ai_chat_sessions")),
         Some(&1)
     );
-
+    assert_eq!(
+        report.packages.get("dnote").and_then(|m| m.get("dnote_pages")),
+        Some(&1)
+    );
     // 4. Connect to generated core.sqlite
     let core_pool = DbPool::connect(&report.core_db_path).await?;
     assert!(is_migrated(&core_pool).await?);
@@ -108,6 +113,13 @@ async fn test_split_legacy_database() -> Result<(), Box<dyn std::error::Error>> 
         .await?
         .try_get("cnt")?;
     assert_eq!(proc_cnt, 1);
+
+    // FK parent mirrored into the package DB so its rows insert under foreign_keys=ON
+    let mirrored: String = sqlx::query("SELECT slug FROM projects WHERE id = 1;")
+        .fetch_one(pkg_pool.inner())
+        .await?
+        .try_get("slug")?;
+    assert_eq!(mirrored, "alpha-proj");
 
     Ok(())
 }

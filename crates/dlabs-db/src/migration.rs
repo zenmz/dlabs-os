@@ -7,6 +7,19 @@ use sqlx::SqlitePool;
 /// Embedded authoritative baseline SQL migration for core.sqlite.
 pub const BASELINE_SQL: &str = include_str!("../migrations/0001_baseline.sql");
 
+/// Ordered core migrations: (name, SQL).
+pub const CORE_MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_baseline", BASELINE_SQL),
+    (
+        "0002_workspace_tables",
+        include_str!("../migrations/0002_workspace_tables.sql"),
+    ),
+    (
+        "0003_sdk_notifications",
+        include_str!("../migrations/0003_sdk_notifications.sql"),
+    ),
+];
+
 /// Runs all pending core migrations on the provided database pool.
 pub async fn migrate(pool: &DbPool) -> Result<(), DbError> {
     migrate_pool(pool.inner()).await
@@ -14,7 +27,6 @@ pub async fn migrate(pool: &DbPool) -> Result<(), DbError> {
 
 /// Runs all pending core migrations on a raw sqlx SqlitePool.
 pub async fn migrate_pool(pool: &SqlitePool) -> Result<(), DbError> {
-    // 1. Ensure migrations tracking table exists
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS _dlabs_migrations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -25,50 +37,42 @@ pub async fn migrate_pool(pool: &SqlitePool) -> Result<(), DbError> {
     .execute(pool)
     .await?;
 
-    // 2. Check if 0001_baseline has been applied
-    let applied: bool = sqlx::query(
-        "SELECT 1 FROM _dlabs_migrations WHERE name = '0001_baseline' LIMIT 1;",
-    )
-    .fetch_optional(pool)
-    .await?
-    .is_some();
+    for (name, sql) in CORE_MIGRATIONS {
+        let applied = sqlx::query("SELECT 1 FROM _dlabs_migrations WHERE name = ? LIMIT 1;")
+            .bind(name)
+            .fetch_optional(pool)
+            .await?
+            .is_some();
+        if applied {
+            continue;
+        }
 
-    if !applied {
-        tracing::info!("Applying core migration: 0001_baseline");
-
-        // Strip single-line comments first, then split statements by ';'
-        let clean_sql: String = BASELINE_SQL
+        tracing::info!("Applying core migration: {name}");
+        let clean_sql: String = sql
             .lines()
             .filter(|line| !line.trim_start().starts_with("--"))
             .collect::<Vec<_>>()
             .join("\n");
 
-        let statements = clean_sql
-            .split(';')
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty());
-
         let mut tx = pool.begin().await?;
-        for stmt in statements {
+        for stmt in clean_sql.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             sqlx::query(stmt).execute(&mut *tx).await.map_err(|e| {
                 DbError::SchemaExecution(format!(
-                    "Failed to execute statement in 0001_baseline: {stmt} -> {e}"
+                    "Failed to execute statement in {name}: {stmt} -> {e}"
                 ))
             })?;
         }
-
-        sqlx::query("INSERT INTO _dlabs_migrations (name) VALUES ('0001_baseline');")
+        sqlx::query("INSERT INTO _dlabs_migrations (name) VALUES (?);")
+            .bind(name)
             .execute(&mut *tx)
             .await?;
-
         tx.commit().await?;
-        tracing::info!("Core migration 0001_baseline applied successfully.");
     }
 
     Ok(())
 }
 
-/// Returns true if core migrations have been applied to this pool.
+/// Returns true if every core migration has been applied to this pool.
 pub async fn is_migrated(pool: &DbPool) -> Result<bool, DbError> {
     let row = sqlx::query(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_dlabs_migrations';",
@@ -80,12 +84,9 @@ pub async fn is_migrated(pool: &DbPool) -> Result<bool, DbError> {
         return Ok(false);
     }
 
-    let applied: bool = sqlx::query(
-        "SELECT 1 FROM _dlabs_migrations WHERE name = '0001_baseline' LIMIT 1;",
-    )
-    .fetch_optional(pool.inner())
-    .await?
-    .is_some();
+    let applied: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _dlabs_migrations;")
+        .fetch_one(pool.inner())
+        .await?;
 
-    Ok(applied)
+    Ok(usize::try_from(applied).unwrap_or(0) >= CORE_MIGRATIONS.len())
 }

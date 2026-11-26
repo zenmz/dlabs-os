@@ -1,0 +1,22 @@
+-- Workspace tasks, workflows, artifacts, and activities (reference migrations 2026_11_10..2026_11_11).
+CREATE TABLE IF NOT EXISTS "workspace_tasks" ("id" integer primary key autoincrement not null, "title" varchar not null, "description" text, "status" varchar not null default 'todo', "priority" varchar not null default 'medium', "due_date" date, "tags" text, "metadata" text, "completed_at" datetime, "created_at" datetime, "updated_at" datetime, "workflow_id" integer, "workflow_step_id" varchar, "uuid" varchar);
+CREATE INDEX IF NOT EXISTS "workspace_tasks_due_date_index" on "workspace_tasks" ("due_date");
+CREATE INDEX IF NOT EXISTS "workspace_tasks_priority_index" on "workspace_tasks" ("priority");
+CREATE INDEX IF NOT EXISTS "workspace_tasks_status_index" on "workspace_tasks" ("status");
+CREATE UNIQUE INDEX IF NOT EXISTS "workspace_tasks_uuid_unique" on "workspace_tasks" ("uuid");
+CREATE INDEX IF NOT EXISTS "workspace_tasks_workflow_id_index" on "workspace_tasks" ("workflow_id");
+CREATE INDEX IF NOT EXISTS "workspace_tasks_workflow_step_id_index" on "workspace_tasks" ("workflow_step_id");
+CREATE TABLE IF NOT EXISTS "workspace_workflows" ("id" integer primary key autoincrement not null, "uuid" varchar not null, "title" varchar not null, "description" text, "status" varchar not null default 'active', "current_step_index" integer not null default '0', "steps" text not null, "context" text, "created_by" varchar, "completed_at" datetime, "created_at" datetime, "updated_at" datetime);
+CREATE INDEX IF NOT EXISTS "workspace_workflows_status_index" on "workspace_workflows" ("status");
+CREATE UNIQUE INDEX IF NOT EXISTS "workspace_workflows_uuid_unique" on "workspace_workflows" ("uuid");
+CREATE TABLE IF NOT EXISTS "workspace_workflow_artifacts" ("id" integer primary key autoincrement not null, "uuid" varchar not null, "workflow_id" integer, "workflow_step_id" varchar, "task_id" integer, "name" varchar not null, "hash" varchar not null, "mime_type" varchar not null default 'application/octet-stream', "size_bytes" integer not null default '0', "creator_type" varchar not null default 'agent', "creator_name" varchar not null default 'AI Assistant', "metadata" text, "created_at" datetime, "updated_at" datetime, foreign key("workflow_id") references "workspace_workflows"("id") on delete set null, foreign key("task_id") references "workspace_tasks"("id") on delete set null);
+CREATE INDEX IF NOT EXISTS "workspace_workflow_artifacts_hash_index" on "workspace_workflow_artifacts" ("hash");
+CREATE UNIQUE INDEX IF NOT EXISTS "workspace_workflow_artifacts_uuid_unique" on "workspace_workflow_artifacts" ("uuid");
+CREATE INDEX IF NOT EXISTS "workspace_workflow_artifacts_workflow_step_id_index" on "workspace_workflow_artifacts" ("workflow_step_id");
+CREATE TABLE IF NOT EXISTS "workspace_activities" ("id" integer primary key autoincrement not null, "uuid" varchar not null, "activity_type" varchar not null, "entity_type" varchar not null, "entity_id" integer, "entity_uuid" varchar, "actor_type" varchar not null default 'agent', "actor_name" varchar not null, "actor_endpoint_id" varchar, "summary" varchar not null, "details" text, "severity" varchar not null default 'info', "created_at" datetime, "updated_at" datetime);
+CREATE INDEX IF NOT EXISTS "workspace_activities_activity_type_index" on "workspace_activities" ("activity_type");
+CREATE INDEX IF NOT EXISTS "workspace_activities_actor_type_index" on "workspace_activities" ("actor_type");
+CREATE INDEX IF NOT EXISTS "workspace_activities_entity_id_index" on "workspace_activities" ("entity_id");
+CREATE INDEX IF NOT EXISTS "workspace_activities_entity_type_index" on "workspace_activities" ("entity_type");
+CREATE INDEX IF NOT EXISTS "workspace_activities_entity_uuid_index" on "workspace_activities" ("entity_uuid");
+CREATE UNIQUE INDEX IF NOT EXISTS "workspace_activities_uuid_unique" on "workspace_activities" ("uuid");

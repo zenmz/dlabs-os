@@ -11,6 +11,8 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use sqlx::Row;
 use std::collections::HashMap;
+use crate::workspace::workflow_relay;
+use dlabs_db::DbPool;
 
 pub fn default_pipeline() -> Vec<Value> {
     vec![
@@ -196,7 +198,20 @@ pub async fn store_workflow(State(state): State<AppState>, Json(payload): Json<V
         .cloned()
         .unwrap_or_else(|| json!({ "step_outputs": {} }));
 
-    let steps = default_pipeline();
+    let assignees = match payload.get("assignees") {
+        Some(Value::Object(map)) => map.clone(),
+        _ => serde_json::Map::new(),
+    };
+    let steps = match workflow_relay::steps_for(&state, &assignees).await {
+        Ok(steps) => steps,
+        Err(error) => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "ok": false, "error": error })),
+            )
+                .into_response();
+        }
+    };
     let steps_json = serde_json::to_string(&steps).unwrap_or_else(|_| "[]".to_string());
     let context_json = serde_json::to_string(&initial_context).unwrap_or_else(|_| "{}".to_string());
     let wf_uuid = uuid::Uuid::new_v4().to_string();
@@ -234,6 +249,16 @@ pub async fn store_workflow(State(state): State<AppState>, Json(payload): Json<V
         "info",
     )
     .await;
+
+    workflow_relay::start(&state, pool, wf_id).await;
+    let steps: Vec<Value> = sqlx::query_scalar::<_, String>("SELECT steps FROM workspace_workflows WHERE id = ?")
+        .bind(wf_id)
+        .fetch_optional(pool.inner())
+        .await
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(steps);
 
     (
         StatusCode::CREATED,
@@ -337,31 +362,14 @@ pub async fn show_workflow(
         .into_response()
 }
 
-pub async fn advance_workflow(
-    State(state): State<AppState>,
-    AxumPath(uuid): AxumPath<String>,
-    Json(payload): Json<Value>,
-) -> Response {
-    let pool_opt = state.pool().await;
-    let Some(pool) = pool_opt.as_ref() else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-
-    let row_opt = sqlx::query("SELECT * FROM workspace_workflows WHERE uuid = ? LIMIT 1")
-        .bind(&uuid)
+/// Completes the active step with `output` and moves to the next one; `Some(true)` while the workflow stays active.
+pub async fn mark_step_advanced(pool: &DbPool, id: i64, output: &Value) -> Option<bool> {
+    let row = sqlx::query("SELECT * FROM workspace_workflows WHERE id = ? LIMIT 1")
+        .bind(id)
         .fetch_optional(pool.inner())
         .await
-        .unwrap_or(None);
-
-    let Some(row) = row_opt else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "ok": false, "error": "Workflow not found." })),
-        )
-            .into_response();
-    };
-
-    let id: i64 = row.try_get("id").unwrap_or(0);
+        .ok()??;
+    let uuid: String = row.try_get("uuid").unwrap_or_default();
     let title: String = row.try_get("title").unwrap_or_default();
     let current_idx: usize = row.try_get::<i64, _>("current_step_index").unwrap_or(0) as usize;
     let steps_raw: Option<String> = row.try_get("steps").ok();
@@ -369,12 +377,10 @@ pub async fn advance_workflow(
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
 
-    if current_idx < steps.len()
-        && let Some(step) = steps.get_mut(current_idx)
-    {
+    if let Some(step) = steps.get_mut(current_idx) {
         step["status"] = json!("completed");
         step["completed_at"] = json!(iso_now());
-        step["output"] = payload.clone();
+        step["output"] = output.clone();
     }
 
     let next_idx = current_idx + 1;
@@ -427,6 +433,62 @@ pub async fn advance_workflow(
     )
     .await;
 
+    Some(new_status == "active")
+}
+
+pub async fn advance_workflow(
+    State(state): State<AppState>,
+    AxumPath(uuid): AxumPath<String>,
+    Json(payload): Json<Value>,
+) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let row_opt = sqlx::query("SELECT * FROM workspace_workflows WHERE uuid = ? LIMIT 1")
+        .bind(&uuid)
+        .fetch_optional(pool.inner())
+        .await
+        .unwrap_or(None);
+
+    let Some(row) = row_opt else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "Workflow not found." })),
+        )
+            .into_response();
+    };
+
+    let id: i64 = row.try_get("id").unwrap_or(0);
+    let current_idx: usize = row.try_get::<i64, _>("current_step_index").unwrap_or(0) as usize;
+    let task_id = row
+        .try_get::<Option<String>, _>("steps")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
+        .and_then(|steps| steps.get(current_idx).and_then(|s| s["task_id"].as_i64()));
+
+    mark_step_advanced(pool, id, &payload).await;
+    workflow_relay::close_task(pool, task_id).await;
+    workflow_relay::dispatch_current_step(&state, pool, id).await;
+
+    let Some(row) = sqlx::query("SELECT * FROM workspace_workflows WHERE id = ?")
+        .bind(id)
+        .fetch_optional(pool.inner())
+        .await
+        .ok()
+        .flatten()
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let steps: Vec<Value> = row
+        .try_get::<Option<String>, _>("steps")
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
     (
         StatusCode::OK,
         Json(json!({
@@ -434,8 +496,8 @@ pub async fn advance_workflow(
             "workflow": {
                 "id": id,
                 "uuid": uuid,
-                "current_step_index": new_idx,
-                "status": new_status,
+                "current_step_index": row.try_get::<i64, _>("current_step_index").unwrap_or(0),
+                "status": row.try_get::<String, _>("status").unwrap_or_default(),
                 "steps": steps,
             }
         })),
