@@ -408,19 +408,32 @@ impl AgentDriver for AnthropicApiDriver {
     }
 
     async fn probe_models(&self) -> Result<Vec<ModelInfo>, AgentError> {
-        Ok(vec![
-            ModelInfo {
-                id: "claude-3-5-sonnet-20241022".to_string(),
-                name: "Claude 3.5 Sonnet".to_string(),
-                desc: "High performance Anthropic API model".to_string(),
-                efforts: vec![],
-            },
-            ModelInfo {
-                id: "claude-3-7-sonnet-20250219".to_string(),
-                name: "Claude 3.7 Sonnet".to_string(),
-                desc: "Next-gen Anthropic API model with hybrid reasoning".to_string(),
-                efforts: vec!["low".to_string(), "medium".to_string(), "high".to_string()],
-            },
-        ])
+        let key = self.resolve_api_key(&SessionConfig::default())?;
+        let url = self.endpoint.trim_end_matches("/messages").to_string() + "/models";
+        let resp = self
+            .client
+            .get(&url)
+            .header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01")
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(AgentError::Api(format!("model list request failed: {}", resp.status())));
+        }
+        let body: serde_json::Value = resp.json().await?;
+        Ok(body
+            .get("data")
+            .and_then(|d| d.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|m| {
+                        let id = m.get("id")?.as_str()?.to_string();
+                        let name = m.get("display_name").and_then(|v| v.as_str()).unwrap_or(&id).to_string();
+                        Some(ModelInfo { id, name, desc: String::new(), efforts: vec![] })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 }

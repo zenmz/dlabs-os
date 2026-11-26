@@ -80,48 +80,57 @@ pub struct WriteGuardPermissionChecker {
 }
 
 impl WriteGuardPermissionChecker {
+    pub const DENY_REASON: &'static str = "This chat contains data from other people, so it cannot write or edit files. Tell the owner; they can make the change in a new chat.";
+
     pub fn new(peer_state_url: Option<String>) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(2))
+                .build()
+                .unwrap_or_default(),
             peer_state_url,
         }
     }
 
     fn is_write_tool(name: &str) -> bool {
-        let lowered = name.to_ascii_lowercase();
-        lowered.contains("write")
-            || lowered.contains("edit")
-            || lowered.contains("bash")
-            || lowered.contains("terminal")
+        matches!(name, "Write" | "Edit" | "MultiEdit" | "NotebookEdit")
+    }
+
+    async fn tainted(&self, url: &str) -> Result<bool, reqwest::Error> {
+        let json: Value = self
+            .client
+            .get(url)
+            .header("Accept", "application/json")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(json.get("peer_data").is_some_and(|v| match v {
+            Value::Bool(b) => *b,
+            Value::Null => false,
+            _ => true,
+        }))
+    }
+}
+
+impl WriteGuardPermissionChecker {
+    /// Whether a write may run now; an unknown state counts as tainted, like the core's own rule.
+    pub async fn writes_allowed(&self) -> bool {
+        match &self.peer_state_url {
+            Some(url) => !self.tainted(url).await.unwrap_or(true),
+            None => true,
+        }
     }
 }
 
 #[async_trait]
 impl PermissionChecker for WriteGuardPermissionChecker {
     async fn check_tool_permission(&self, tool_name: &str, _input: &Value) -> ToolDecision {
-        if !Self::is_write_tool(tool_name) {
-            return ToolDecision::Allow;
-        }
-
-        let Some(ref url) = self.peer_state_url else {
-            return ToolDecision::Allow;
-        };
-
-        // Query peer state endpoint
-        match self.client.get(url).send().await {
-            Ok(resp) => {
-                if let Ok(json) = resp.json::<serde_json::Value>().await
-                    && json.get("peer_data").and_then(|v| v.as_bool()).unwrap_or(false) {
-                        return ToolDecision::deny(
-                            "This chat contains data from other people, so it cannot write or edit files.",
-                        );
-                    }
-                ToolDecision::Allow
-            }
-            Err(_) => {
-                // Unknown state treated as tainted for security
-                ToolDecision::deny("Failed to verify peer data status; write denied for safety.")
-            }
+        if !Self::is_write_tool(tool_name) || self.writes_allowed().await {
+            ToolDecision::Allow
+        } else {
+            ToolDecision::deny(Self::DENY_REASON)
         }
     }
 }

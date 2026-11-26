@@ -9,6 +9,14 @@ pub enum AgentError {
     #[error("CLI process error: {0}")]
     Process(String),
 
+    /// The CLI reported an error for this turn; the turn may still have cost money.
+    #[error("{message}")]
+    Turn {
+        message: String,
+        cost_usd: f64,
+        budget_exceeded: bool,
+    },
+
     /// Failure communicating with Anthropic Messages API.
     #[error("API driver error: {0}")]
     Api(String),

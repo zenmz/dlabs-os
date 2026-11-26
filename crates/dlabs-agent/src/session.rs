@@ -48,6 +48,10 @@ impl AgentSession {
             active_cancel: None,
         }
     }
+    pub fn refresh_config(&mut self, mut config: SessionConfig) {
+        config.started |= self.config.started || !self.history.is_empty();
+        self.config = config;
+    }
 
     pub fn is_isolated(&self) -> bool {
         self.config.isolated

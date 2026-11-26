@@ -2,13 +2,14 @@
 //!
 //! Provides conversation sessions, streaming events, tool permission checks,
 //! and turn cancellation driving the headless Claude Code CLI with a direct
-//! Anthropic Messages API fallback.
+//! Anthropic Messages API fallback, plus the Antigravity and Codex CLI providers.
 
 pub mod api;
 pub mod driver;
 pub mod error;
 pub mod manager;
 pub mod permission;
+pub mod provider;
 pub mod session;
 pub mod types;
 
@@ -23,6 +24,7 @@ pub use permission::{
     AllowAllPermissionChecker, CallbackPermissionChecker, PermissionChecker, ToolDecision,
     WriteGuardPermissionChecker,
 };
+pub use provider::{AgyDriver, CodexDriver, ProviderDriver, Providers, SessionSpec, TurnCode, TurnError};
 pub use session::AgentSession;
 pub use types::{
     AgentEvent, ContentBlock, McpServerConfig, Message, ModelInfo, Role, SessionConfig,

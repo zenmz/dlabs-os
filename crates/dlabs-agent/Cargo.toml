@@ -34,3 +34,11 @@ dlabs-config = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 reqwest = { workspace = true, features = ["stream"] }
+
+# Test double for the Antigravity CLI (`agy acp`), driven by tests/provider_test.rs.
+[[bin]]
+name = "fake-agy"
+path = "tests/support/fake_agy.rs"
+test = false
+doc = false
+bench = false

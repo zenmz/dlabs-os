@@ -1,25 +1,42 @@
-//! Headless Claude Code CLI execution driver with stream-json protocol.
+//! Headless Claude Code CLI driver speaking the stream-json control protocol (port of aichatd claude_client.py).
 
 use super::AgentDriver;
 use crate::error::AgentError;
-use crate::permission::PermissionChecker;
-use crate::types::{
-    AgentEvent, Message, ModelInfo, SessionConfig, TokenUsage, TurnResult,
-};
+use crate::permission::{PermissionChecker, ToolDecision, WriteGuardPermissionChecker};
+use crate::types::{AgentEvent, Message, ModelInfo, SessionConfig, TokenUsage, TurnResult};
 use async_trait::async_trait;
-use std::collections::HashMap;
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{ChildStdin, Command};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
+use crate::provider::binaries::{self, env_nonempty, home_dir, is_runnable};
 
-/// Driver running headless Claude Code CLI subprocesses using stream-json protocol.
+pub const SCOPED_SERVER: &str = "scope";
+pub const WRITE_TOOLS: &str = "Write|Edit|MultiEdit|NotebookEdit";
+/// Models an isolated (contact) turn may ask for; a closed list, so a caller can never raise the cost.
+pub const ISOLATED_MODELS: [&str; 2] = ["haiku", "sonnet"];
+pub const MISSING_TRANSCRIPT_MARKER: &str = "No conversation found with session ID";
+const CREDENTIAL_ERROR_MARKERS: [&str; 3] = ["not logged in", "login expired", "please run /login"];
+const ISOLATED_ENV: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+    ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+];
+const OAUTH_TOKEN_ENV: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+
+/// Driver running one headless Claude Code CLI process per turn; `--resume` carries the conversation.
 #[derive(Debug, Clone)]
 pub struct ClaudeCliDriver {
     pub cli_path: Option<PathBuf>,
+    pub workspace_dir: PathBuf,
+    pub isolated_model: String,
+    pub isolated_max_budget_usd: f64,
+    fallback_token: Option<String>,
+    fallback_active: Arc<AtomicBool>,
 }
 
 impl Default for ClaudeCliDriver {
@@ -30,8 +47,18 @@ impl Default for ClaudeCliDriver {
 
 impl ClaudeCliDriver {
     pub fn new() -> Self {
+        let home = home_dir();
         Self {
             cli_path: Self::detect_cli_path(),
+            workspace_dir: env_nonempty("AICHAT_WORKSPACE")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".dlabsos/ai-chat/workspace")),
+            isolated_model: env_nonempty("AICHATD_ISOLATED_MODEL").unwrap_or_else(|| "haiku".to_string()),
+            isolated_max_budget_usd: env_nonempty("AICHATD_ISOLATED_MAX_BUDGET_USD")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.05),
+            fallback_token: env_nonempty(OAUTH_TOKEN_ENV),
+            fallback_active: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -40,77 +67,318 @@ impl ClaudeCliDriver {
         self
     }
 
-    /// Resolves the path to the `claude` executable across OS environments.
+    pub fn with_workspace_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.workspace_dir = dir.into();
+        self
+    }
+
+    /// Mirror of aichatd `resolve_claude_cli_path`: explicit override, then common install dirs plus PATH.
     pub fn detect_cli_path() -> Option<PathBuf> {
-        if let Ok(p) = std::env::var("CLAUDE_CLI_PATH") {
-            let path = PathBuf::from(p);
-            if path.is_file() {
-                return Some(path);
-            }
-        }
-
-        // Check common home directories first
-        if let Ok(home) = std::env::var("HOME") {
-            let local_bin = PathBuf::from(&home).join(".local/bin/claude");
-            if local_bin.is_file() {
-                return Some(local_bin);
-            }
-        }
-
-        let candidates = [
-            "/usr/local/bin/claude",
-            "/opt/homebrew/bin/claude",
-            "/usr/bin/claude",
-        ];
-        for candidate in candidates {
-            let path = Path::new(candidate);
-            if path.is_file() {
-                return Some(path.to_path_buf());
-            }
-        }
-
-        // On Windows
-        #[cfg(target_os = "windows")]
-        {
-            if let Ok(appdata) = std::env::var("APPDATA") {
-                let win_path = PathBuf::from(appdata).join("npm").join("claude.cmd");
-                if win_path.is_file() {
-                    return Some(win_path);
-                }
-            }
-        }
-
-        None
+        binaries::resolve("claude", Some("CLAUDE_CLI_PATH"))
     }
 
     pub fn is_available(&self) -> bool {
-        self.cli_path.as_ref().map(|p| p.is_file()).unwrap_or(false)
+        self.cli_path.as_ref().is_some_and(|p| is_runnable(p))
     }
 
-    fn ensure_identity_env(cmd: &mut Command) {
-        #[cfg(not(target_os = "windows"))]
+    /// `keychain`/`cli_login` normally, `fallback_token` once the .env token took over.
+    pub fn auth_mode(&self) -> &'static str {
+        if self.fallback_active.load(Ordering::SeqCst) {
+            "fallback_token"
+        } else if cfg!(windows) {
+            "cli_login"
+        } else {
+            "keychain"
+        }
+    }
+
+    pub fn fallback_token_configured(&self) -> bool {
+        self.fallback_token.is_some()
+    }
+
+    fn activate_fallback(&self, reason: &str) -> bool {
+        if self.fallback_token.is_none() || self.fallback_active.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        tracing::warn!(
+            "CLI login credentials unreadable ({reason}); switching to CLAUDE_CODE_OAUTH_TOKEN. Restore the login with `claude login`."
+        );
+        true
+    }
+
+    fn base_command(&self, cli_path: &Path, isolated: bool) -> Command {
+        let mut cmd = Command::new(cli_path);
+        cmd.arg("-p")
+            .arg("--verbose")
+            .arg("--output-format")
+            .arg("stream-json")
+            .arg("--input-format")
+            .arg("stream-json");
+        // The CLI ranks the token above the Keychain login, so it is only passed once the fallback is active.
+        cmd.env_remove(OAUTH_TOKEN_ENV);
+        if self.fallback_active.load(Ordering::SeqCst)
+            && let Some(ref token) = self.fallback_token
         {
-            if std::env::var("USER").is_err() {
-                let user = std::env::var("LOGNAME")
-                    .unwrap_or_else(|_| "zen".to_string());
-                cmd.env("USER", user);
+            cmd.env(OAUTH_TOKEN_ENV, token);
+        }
+        apply_identity_env(&mut cmd);
+        if isolated {
+            for (k, v) in ISOLATED_ENV {
+                cmd.env(k, v);
             }
-            if std::env::var("HOME").is_err()
-                && let Some(home) = dirs_home() {
-                    cmd.env("HOME", home);
+        }
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        cmd.kill_on_drop(true);
+        cmd
+    }
+
+    /// Builds the CLI arguments like aichatd `build_options`; returns the MCP config temp file to keep alive.
+    fn apply_options(
+        &self,
+        cmd: &mut Command,
+        config: &SessionConfig,
+        started: bool,
+    ) -> Result<Option<tempfile::NamedTempFile>, AgentError> {
+        let mut mcp_servers = config.mcp_servers.clone();
+        if config.isolated {
+            cmd.current_dir(contact_dir(&self.workspace_dir)?);
+            cmd.arg("--tools").arg("");
+            mcp_servers = mcp_servers.filter(|m| m.len() == 1 && m.contains_key(SCOPED_SERVER));
+            let model = config.model.as_deref().filter(|m| ISOLATED_MODELS.contains(m)).unwrap_or(&self.isolated_model);
+            cmd.arg("--model").arg(model);
+            cmd.arg("--strict-mcp-config");
+            cmd.arg("--setting-sources").arg("");
+            cmd.arg("--permission-mode").arg("default");
+            cmd.arg("--restricted");
+            cmd.arg("--max-budget-usd").arg(self.isolated_max_budget_usd.to_string());
+            if mcp_servers.is_some() {
+                cmd.arg("--allowedTools").arg(format!("mcp__{SCOPED_SERVER}"));
+            }
+        } else {
+            let cwd = config.cwd.clone().unwrap_or_else(|| self.workspace_dir.clone());
+            std::fs::create_dir_all(&cwd)?;
+            cmd.current_dir(cwd);
+            cmd.arg("--permission-mode").arg("bypassPermissions");
+            cmd.arg("--setting-sources").arg("user");
+            let tools = config
+                .tools
+                .clone()
+                .unwrap_or_else(|| vec!["Read".into(), "Write".into(), "Edit".into()]);
+            cmd.arg("--tools").arg(tools.join(","));
+            cmd.arg("--dangerously-skip-permissions");
+            if let Some(ref model) = config.model {
+                cmd.arg("--model").arg(model);
+            }
+            if let Some(ref effort) = config.effort {
+                cmd.arg("--effort").arg(effort);
+            }
+            if let Some(budget) = config.max_budget_usd {
+                cmd.arg("--max-budget-usd").arg(budget.to_string());
+            }
+        }
+        if let Some(ref prompt) = config.system_prompt
+            && !prompt.is_empty()
+        {
+            // A raw system prompt replaces the Claude Code prompt, like the SDK's string system_prompt.
+            cmd.arg("--system-prompt").arg(prompt);
+        }
+        if started {
+            cmd.arg("--resume").arg(&config.session_id);
+        } else {
+            cmd.arg("--session-id").arg(&config.session_id);
+        }
+
+        let Some(servers) = mcp_servers.filter(|m| !m.is_empty()) else {
+            return Ok(None);
+        };
+        let mut map = serde_json::Map::new();
+        for (name, srv) in servers {
+            map.insert(name, serde_json::to_value(srv)?);
+        }
+        let mut tmp = tempfile::NamedTempFile::new()?;
+        std::io::Write::write_all(&mut tmp, serde_json::to_string(&json!({ "mcpServers": map }))?.as_bytes())?;
+        cmd.arg("--mcp-config").arg(tmp.path());
+        Ok(Some(tmp))
+    }
+
+    async fn run_once(
+        &self,
+        config: &SessionConfig,
+        started: bool,
+        prompt: &str,
+        event_tx: &mpsc::Sender<AgentEvent>,
+        cancel: &CancellationToken,
+        checker: Option<(Arc<dyn PermissionChecker>, Option<&'static str>)>,
+    ) -> Result<TurnResult, AgentError> {
+        let cli_path = self
+            .cli_path
+            .as_ref()
+            .ok_or_else(|| AgentError::Process("The claude CLI binary was not found by aichatd.".into()))?;
+        let mut cmd = self.base_command(cli_path, config.isolated);
+        let _mcp_file = self.apply_options(&mut cmd, config, started)?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| AgentError::Process(format!("Failed to spawn Claude CLI ({}): {e}", cli_path.display())))?;
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| AgentError::Process("Child stdin pipe unavailable".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| AgentError::Process("Child stdout pipe unavailable".into()))?;
+
+        let hooks = checker.as_ref().map(|(_, matcher)| {
+            json!({ "PreToolUse": [{ "matcher": matcher, "hookCallbackIds": ["hook_0"] }] })
+        });
+        write_line(
+            &mut stdin,
+            &json!({
+                "type": "control_request",
+                "request_id": "req_init",
+                "request": { "subtype": "initialize", "hooks": hooks },
+            }),
+        )
+        .await?;
+        write_line(
+            &mut stdin,
+            &json!({
+                "type": "user",
+                "session_id": "",
+                "parent_tool_use_id": null,
+                "message": { "role": "user", "content": prompt },
+            }),
+        )
+        .await?;
+
+        let mut stdin = Some(stdin);
+        let mut lines = BufReader::new(stdout).lines();
+        let mut outcome: Option<Result<TurnResult, AgentError>> = None;
+
+        while outcome.is_none() {
+            let line = tokio::select! {
+                _ = cancel.cancelled() => {
+                    let _ = child.kill().await;
+                    let _ = event_tx.send(AgentEvent::Done { stop_reason: Some("cancelled".into()), cancelled: true }).await;
+                    return Err(AgentError::Cancelled);
                 }
-        }
-        #[cfg(target_os = "windows")]
-        {
-            if std::env::var("USERNAME").is_err() {
-                cmd.env("USERNAME", "dlabs");
+                res = lines.next_line() => match res? {
+                    Some(line) => line,
+                    None => break,
+                }
+            };
+            let Ok(val) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            match val.get("type").and_then(Value::as_str).unwrap_or("") {
+                "assistant" => {
+                    let blocks = val.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default();
+                    for block in blocks {
+                        match block.get("type").and_then(Value::as_str) {
+                            Some("text") => {
+                                if let Some(text) = block.get("text").and_then(Value::as_str) {
+                                    let _ = event_tx.send(AgentEvent::TextDelta { delta: text.to_string() }).await;
+                                }
+                            }
+                            Some("tool_use") => {
+                                let _ = event_tx
+                                    .send(AgentEvent::ToolUse {
+                                        id: str_field(&block, "id"),
+                                        name: str_field(&block, "name"),
+                                        input: block.get("input").cloned().unwrap_or_else(|| json!({})),
+                                    })
+                                    .await;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "user" => {
+                    let blocks = val.pointer("/message/content").and_then(Value::as_array).cloned().unwrap_or_default();
+                    for block in blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result")) {
+                        let output = match block.get("content") {
+                            Some(Value::String(s)) => s.clone(),
+                            Some(other) => other.to_string(),
+                            None => String::new(),
+                        };
+                        let _ = event_tx
+                            .send(AgentEvent::ToolResult {
+                                id: str_field(block, "tool_use_id"),
+                                output,
+                                is_error: block.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+                            })
+                            .await;
+                    }
+                }
+                "control_request" => {
+                    let request_id = str_field(&val, "request_id");
+                    let request = val.get("request").cloned().unwrap_or_default();
+                    let response = match request.get("subtype").and_then(Value::as_str) {
+                        Some("hook_callback") => {
+                            let input = request.get("input").cloned().unwrap_or_default();
+                            let tool = input.get("tool_name").and_then(Value::as_str).unwrap_or("");
+                            let tool_input = input.get("tool_input").cloned().unwrap_or_default();
+                            match checker.as_ref() {
+                                Some((c, _)) => match c.check_tool_permission(tool, &tool_input).await {
+                                    ToolDecision::Deny { reason } => json!({ "hookSpecificOutput": {
+                                        "hookEventName": "PreToolUse",
+                                        "permissionDecision": "deny",
+                                        "permissionDecisionReason": reason,
+                                    }}),
+                                    _ => json!({}),
+                                },
+                                None => json!({}),
+                            }
+                        }
+                        Some("can_use_tool") => json!({ "behavior": "deny", "message": "Tool not allowed in this session." }),
+                        _ => json!({}),
+                    };
+                    if let Some(ref mut w) = stdin {
+                        write_line(
+                            w,
+                            &json!({
+                                "type": "control_response",
+                                "response": { "subtype": "success", "request_id": request_id, "response": response },
+                            }),
+                        )
+                        .await?;
+                    }
+                }
+                "result" => {
+                    let cost_usd = val.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0);
+                    let subtype = val.get("subtype").and_then(Value::as_str).unwrap_or("");
+                    let text = val.get("result").and_then(Value::as_str).unwrap_or("").to_string();
+                    let is_error = val.get("is_error").and_then(Value::as_bool).unwrap_or(false) || subtype.starts_with("error");
+                    if is_error {
+                        let message = if text.is_empty() { "Claude Code CLI reported an error.".to_string() } else { text };
+                        let _ = event_tx.send(AgentEvent::Error { message: message.clone() }).await;
+                        outcome = Some(Err(AgentError::Turn {
+                            message,
+                            cost_usd,
+                            budget_exceeded: subtype == "error_max_budget_usd",
+                        }));
+                    } else {
+                        let usage = TokenUsage {
+                            input_tokens: val.pointer("/usage/input_tokens").and_then(Value::as_u64).unwrap_or(0),
+                            output_tokens: val.pointer("/usage/output_tokens").and_then(Value::as_u64).unwrap_or(0),
+                        };
+                        let _ = event_tx.send(AgentEvent::Usage { input_tokens: usage.input_tokens, output_tokens: usage.output_tokens }).await;
+                        let _ = event_tx.send(AgentEvent::Cost { cost_usd }).await;
+                        let _ = event_tx.send(AgentEvent::Done { stop_reason: Some("stop".into()), cancelled: false }).await;
+                        outcome = Some(Ok(TurnResult { reply: text, cost_usd, usage, cancelled: false }));
+                    }
+                    // Closing stdin ends the CLI's input stream so the process exits.
+                    stdin = None;
+                }
+                _ => {}
             }
         }
+        drop(stdin);
+        let _ = child.wait().await;
+        outcome.unwrap_or_else(|| {
+            Err(AgentError::Turn { message: "No reply from the Claude Code CLI.".into(), cost_usd: 0.0, budget_exceeded: false })
+        })
     }
-}
-
-fn dirs_home() -> Option<PathBuf> {
-    directories::UserDirs::new().map(|u| u.home_dir().to_path_buf())
 }
 
 #[async_trait]
@@ -124,292 +392,154 @@ impl AgentDriver for ClaudeCliDriver {
         cancel: CancellationToken,
         permission_checker: Option<Arc<dyn PermissionChecker>>,
     ) -> Result<TurnResult, AgentError> {
-        let cli_path = self.cli_path.as_ref().ok_or_else(|| {
-            AgentError::Process("Claude Code CLI executable not found on host".to_string())
-        })?;
-
-        let mut cmd = Command::new(cli_path);
-        cmd.arg("-p")
-            .arg("--verbose")
-            .arg("--output-format")
-            .arg("stream-json")
-            .arg("--input-format")
-            .arg("stream-json")
-            .arg("--include-partial-messages")
-            .arg("--dangerously-skip-permissions");
-
-        if config.started {
-            cmd.arg("--resume").arg(&config.session_id);
-        } else {
-            cmd.arg("--session-id").arg(&config.session_id);
+        let checker: Option<(Arc<dyn PermissionChecker>, Option<&'static str>)> = match (&config.peer_state_url, config.isolated) {
+            (Some(url), false) => Some((Arc::new(WriteGuardPermissionChecker::new(Some(url.clone()))), Some(WRITE_TOOLS))),
+            _ => permission_checker.map(|c| (c, None)),
+        };
+        let mut started = config.started;
+        let mut result = self.run_once(config, started, prompt, &event_tx, &cancel, checker.clone()).await;
+        // The transcript can be gone (CLI cleanup, other machine); start fresh under the same id.
+        if started && matches!(&result, Err(AgentError::Turn { message, .. }) if message.contains(MISSING_TRANSCRIPT_MARKER)) {
+            started = false;
+            result = self.run_once(config, started, prompt, &event_tx, &cancel, checker.clone()).await;
         }
-
-        if let Some(ref model) = config.model {
-            cmd.arg("--model").arg(model);
-        }
-
-        if let Some(ref prompt_str) = config.system_prompt {
-            cmd.arg("--system-prompt").arg(prompt_str);
-        }
-
-        if let Some(budget) = config.max_budget_usd {
-            cmd.arg("--max-budget-usd").arg(budget.to_string());
-        }
-
-        if let Some(ref cwd) = config.cwd {
-            cmd.current_dir(cwd);
-        }
-
-        let mut _temp_mcp_file = None;
-        if let Some(ref mcp_map) = config.mcp_servers {
-            let mut servers = HashMap::new();
-            for (name, srv) in mcp_map {
-                let mut srv_val = serde_json::json!({
-                    "type": srv.server_type,
-                });
-                if let Some(ref url) = srv.url {
-                    srv_val["url"] = serde_json::Value::String(url.clone());
+        if let Err(AgentError::Turn { message, cost_usd, budget_exceeded: false }) = &result
+            && is_credential_error(message)
+            && self.activate_fallback(message)
+        {
+            let first_cost = *cost_usd;
+            result = match self.run_once(config, started, prompt, &event_tx, &cancel, checker).await {
+                Ok(mut r) => {
+                    r.cost_usd += first_cost;
+                    Ok(r)
                 }
-                if let Some(ref headers) = srv.headers {
-                    srv_val["headers"] = serde_json::to_value(headers).unwrap_or_default();
+                Err(AgentError::Turn { message, cost_usd, budget_exceeded }) => {
+                    Err(AgentError::Turn { message, cost_usd: cost_usd + first_cost, budget_exceeded })
                 }
-                if let Some(ref c) = srv.command {
-                    srv_val["command"] = serde_json::Value::String(c.clone());
-                }
-                if let Some(ref a) = srv.args {
-                    srv_val["args"] = serde_json::to_value(a).unwrap_or_default();
-                }
-                servers.insert(name.clone(), srv_val);
-            }
-
-            let mcp_json = serde_json::json!({ "mcpServers": servers });
-            let mut tmp = tempfile::NamedTempFile::new()
-                .map_err(AgentError::Io)?;
-            std::io::Write::write_all(&mut tmp, serde_json::to_string(&mcp_json)?.as_bytes())
-                .map_err(AgentError::Io)?;
-
-            cmd.arg("--mcp-config").arg(tmp.path());
-            cmd.arg("--strict-mcp-config");
-            _temp_mcp_file = Some(tmp);
-        }
-
-        Self::ensure_identity_env(&mut cmd);
-
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let mut child = cmd.spawn().map_err(|e| {
-            AgentError::Process(format!("Failed to spawn Claude CLI ({}): {e}", cli_path.display()))
-        })?;
-
-        // Write stdin JSON line
-        let stdin_payload = serde_json::json!({
-            "type": "user",
-            "message": {
-                "role": "user",
-                "content": [{"type": "text", "text": prompt}]
-            }
-        });
-
-        if let Some(mut stdin) = child.stdin.take() {
-            let line = format!("{}\n", serde_json::to_string(&stdin_payload)?);
-            stdin.write_all(line.as_bytes()).await.map_err(|e| {
-                AgentError::Process(format!("Failed to write prompt to child stdin: {e}"))
-            })?;
-            stdin.flush().await.map_err(|e| {
-                AgentError::Process(format!("Failed to flush child stdin: {e}"))
-            })?;
-        }
-
-        let stdout = child.stdout.take().ok_or_else(|| {
-            AgentError::Process("Child stdout pipe unavailable".to_string())
-        })?;
-
-        let mut reader = BufReader::new(stdout).lines();
-        let mut reply = String::new();
-        let mut cost_usd = 0.0f64;
-        let mut usage = TokenUsage::default();
-        let mut child_exited = false;
-
-        loop {
-            let next_line = tokio::select! {
-                _ = cancel.cancelled() => {
-                    let _ = child.kill().await;
-                    let _ = event_tx.send(AgentEvent::Done {
-                        stop_reason: Some("cancelled".to_string()),
-                        cancelled: true,
-                    }).await;
-                    return Err(AgentError::Cancelled);
-                }
-                res = reader.next_line() => {
-                    match res {
-                        Ok(Some(line)) => line,
-                        Ok(None) => break,
-                        Err(e) => return Err(AgentError::Io(e)),
-                    }
-                }
+                Err(e) => Err(e),
             };
-
-            let trimmed = next_line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                let msg_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
-
-                match msg_type {
-                    "assistant" => {
-                        if let Some(message) = val.get("message")
-                            && let Some(content) = message.get("content").and_then(|c| c.as_array()) {
-                                for block in content {
-                                    let b_type = block.get("type").and_then(|v| v.as_str()).unwrap_or("");
-                                    if b_type == "text" {
-                                        if let Some(txt) = block.get("text").and_then(|v| v.as_str()) {
-                                            reply.push_str(txt);
-                                            let _ = event_tx.send(AgentEvent::TextDelta {
-                                                delta: txt.to_string(),
-                                            }).await;
-                                        }
-                                    } else if b_type == "tool_use" {
-                                        let tool_id = block.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                        let tool_name = block.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                        let tool_input = block.get("input").cloned().unwrap_or_else(|| serde_json::json!({}));
-
-                                        if let Some(ref checker) = permission_checker {
-                                            let decision = checker.check_tool_permission(&tool_name, &tool_input).await;
-                                            if !decision.is_allowed() {
-                                                let reason = match decision {
-                                                    crate::permission::ToolDecision::Deny { reason } => reason,
-                                                    _ => "Denied".to_string(),
-                                                };
-                                                let _ = child.kill().await;
-                                                let _ = event_tx.send(AgentEvent::Error {
-                                                    message: format!("Tool {tool_name} denied: {reason}"),
-                                                }).await;
-                                                return Err(AgentError::PermissionDenied(reason));
-                                            }
-                                        }
-
-                                        let _ = event_tx.send(AgentEvent::ToolUse {
-                                            id: tool_id,
-                                            name: tool_name,
-                                            input: tool_input,
-                                        }).await;
-                                    }
-                                }
-                            }
-                    }
-                    "tool_use" => {
-                        let tool_id = val.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let tool_name = val.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let tool_input = val.get("input").cloned().unwrap_or_else(|| serde_json::json!({}));
-
-                        if let Some(ref checker) = permission_checker {
-                            let decision = checker.check_tool_permission(&tool_name, &tool_input).await;
-                            if !decision.is_allowed() {
-                                let reason = match decision {
-                                    crate::permission::ToolDecision::Deny { reason } => reason,
-                                    _ => "Denied".to_string(),
-                                };
-                                let _ = child.kill().await;
-                                let _ = event_tx.send(AgentEvent::Error {
-                                    message: format!("Tool {tool_name} denied: {reason}"),
-                                }).await;
-                                return Err(AgentError::PermissionDenied(reason));
-                            }
-                        }
-
-                        let _ = event_tx.send(AgentEvent::ToolUse {
-                            id: tool_id,
-                            name: tool_name,
-                            input: tool_input,
-                        }).await;
-                    }
-                    "tool_result" => {
-                        let tool_id = val.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let output = val.get("output").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let is_err = val.get("is_error").and_then(|v| v.as_bool()).unwrap_or(false);
-
-                        let _ = event_tx.send(AgentEvent::ToolResult {
-                            id: tool_id,
-                            output,
-                            is_error: is_err,
-                        }).await;
-                    }
-                    "result" => {
-                        child_exited = true;
-                        cost_usd = val.get("total_cost_usd").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                        if let Some(u) = val.get("usage") {
-                            usage.input_tokens = u.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-                            usage.output_tokens = u.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-                        }
-
-                        let is_err = val.get("is_error").and_then(|v| v.as_bool()).unwrap_or(false);
-                        let result_txt = val.get("result").and_then(|v| v.as_str()).unwrap_or("");
-
-                        if is_err {
-                            let _ = event_tx.send(AgentEvent::Error {
-                                message: result_txt.to_string(),
-                            }).await;
-                            return Err(AgentError::Process(result_txt.to_string()));
-                        }
-
-                        if reply.is_empty() && !result_txt.is_empty() {
-                            reply = result_txt.to_string();
-                        }
-
-                        let _ = event_tx.send(AgentEvent::Usage {
-                            input_tokens: usage.input_tokens,
-                            output_tokens: usage.output_tokens,
-                        }).await;
-
-                        let _ = event_tx.send(AgentEvent::Cost {
-                            cost_usd,
-                        }).await;
-
-                        let _ = event_tx.send(AgentEvent::Done {
-                            stop_reason: Some("stop".to_string()),
-                            cancelled: false,
-                        }).await;
-                    }
-                    _ => {}
-                }
-            }
         }
-
-        let _ = child.wait().await;
-
-        if !child_exited {
-            let _ = event_tx.send(AgentEvent::Done {
-                stop_reason: Some("closed".to_string()),
-                cancelled: false,
-            }).await;
-        }
-
-        Ok(TurnResult {
-            reply,
-            cost_usd,
-            usage,
-            cancelled: false,
-        })
+        result
     }
 
+    /// Reads the CLI's own model menu from the `initialize` control response without sending a turn.
     async fn probe_models(&self) -> Result<Vec<ModelInfo>, AgentError> {
-        Ok(vec![
-            ModelInfo {
-                id: "claude-3-7-sonnet-20250219".to_string(),
-                name: "Claude 3.7 Sonnet (CLI)".to_string(),
-                desc: "Headless Claude CLI model with agentic reasoning".to_string(),
-                efforts: vec!["low".to_string(), "medium".to_string(), "high".to_string()],
-            },
-            ModelInfo {
-                id: "claude-3-5-sonnet-20241022".to_string(),
-                name: "Claude 3.5 Sonnet (CLI)".to_string(),
-                desc: "Balanced speed and intelligence".to_string(),
-                efforts: vec![],
-            },
-        ])
+        let cli_path = self
+            .cli_path
+            .as_ref()
+            .ok_or_else(|| AgentError::Process("The claude CLI binary was not found by aichatd.".into()))?;
+        let mut cmd = self.base_command(cli_path, false);
+        std::fs::create_dir_all(&self.workspace_dir)?;
+        cmd.current_dir(&self.workspace_dir)
+            .arg("--setting-sources")
+            .arg("user")
+            .arg("--tools")
+            .arg("")
+            .arg("--strict-mcp-config");
+        let mut child = cmd.spawn().map_err(|e| AgentError::Process(format!("Failed to spawn Claude CLI: {e}")))?;
+        let mut stdin = child.stdin.take().ok_or_else(|| AgentError::Process("Child stdin pipe unavailable".into()))?;
+        let stdout = child.stdout.take().ok_or_else(|| AgentError::Process("Child stdout pipe unavailable".into()))?;
+        write_line(
+            &mut stdin,
+            &json!({ "type": "control_request", "request_id": "req_models", "request": { "subtype": "initialize", "hooks": null } }),
+        )
+        .await?;
+        let mut lines = BufReader::new(stdout).lines();
+        let mut models = None;
+        while let Some(line) = lines.next_line().await? {
+            let Ok(val) = serde_json::from_str::<Value>(line.trim()) else { continue };
+            if val.get("type").and_then(Value::as_str) == Some("control_response") {
+                if val.pointer("/response/subtype").and_then(Value::as_str) == Some("error") {
+                    let _ = child.kill().await;
+                    return Err(AgentError::Process(val.pointer("/response/error").and_then(Value::as_str).unwrap_or("initialize failed").into()));
+                }
+                models = Some(models_from_server_info(val.pointer("/response/response").unwrap_or(&Value::Null)));
+                break;
+            }
+        }
+        drop(stdin);
+        let _ = child.kill().await;
+        models.ok_or_else(|| AgentError::Process("Claude CLI exited before reporting its models".into()))
+    }
+}
+
+/// The CLI's model menu reshaped like aichatd; entries without a value are dropped.
+pub fn models_from_server_info(info: &Value) -> Vec<ModelInfo> {
+    info.get("models")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|m| {
+                    let value = m.get("value").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    if value.is_empty() {
+                        return None;
+                    }
+                    Some(ModelInfo {
+                        name: m.get("displayName").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(&value).to_string(),
+                        desc: m.get("description").and_then(Value::as_str).unwrap_or("").to_string(),
+                        efforts: m
+                            .get("supportedEffortLevels")
+                            .and_then(Value::as_array)
+                            .map(|e| e.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                            .unwrap_or_default(),
+                        id: value,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn is_credential_error(message: &str) -> bool {
+    let lowered = message.to_lowercase();
+    CREDENTIAL_ERROR_MARKERS.iter().any(|m| lowered.contains(m))
+}
+
+async fn write_line(stdin: &mut ChildStdin, value: &Value) -> Result<(), AgentError> {
+    let mut line = serde_json::to_string(value)?;
+    line.push('\n');
+    stdin
+        .write_all(line.as_bytes())
+        .await
+        .map_err(|e| AgentError::Process(format!("Failed to write to Claude CLI stdin: {e}")))?;
+    stdin.flush().await.map_err(|e| AgentError::Process(format!("Failed to flush Claude CLI stdin: {e}")))
+}
+
+fn str_field(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// Isolated-session folder, emptied on every use because `@file` references in cwd stay readable.
+fn contact_dir(workspace: &Path) -> Result<PathBuf, AgentError> {
+    let path = workspace.parent().unwrap_or(workspace).join("contact");
+    std::fs::create_dir_all(&path)?;
+    for entry in std::fs::read_dir(&path)? {
+        let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_dir() && !ft.is_symlink() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    if std::fs::read_dir(&path)?.next().is_some() {
+        return Err(AgentError::Internal(format!("Contact folder {} could not be emptied.", path.display())));
+    }
+    Ok(path)
+}
+
+/// `claude` looks up Keychain credentials by USER; supervised children may lack USER/HOME.
+fn apply_identity_env(cmd: &mut Command) {
+    let (user_var, home_var) = if cfg!(windows) { ("USERNAME", "USERPROFILE") } else { ("USER", "HOME") };
+    let home = home_dir();
+    if env_nonempty(user_var).is_none() {
+        let name = env_nonempty("LOGNAME")
+            .or_else(|| home.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .unwrap_or_default();
+        cmd.env(user_var, name);
+    }
+    if env_nonempty(home_var).is_none() {
+        cmd.env(home_var, &home);
     }
 }

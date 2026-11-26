@@ -205,6 +205,75 @@ async fn test_session_manager_lru_and_conflict() {
 }
 
 #[tokio::test]
+async fn test_session_manager_refreshes_existing_session_config() {
+    let manager = AgentManager::new(Arc::new(MockDriver::new()));
+    let mut initial = SessionConfig::default();
+    initial.session_id = "refresh-session".to_string();
+    initial.model = Some("model-a".to_string());
+    let session = manager.get_or_create(initial).await.unwrap();
+
+    let mut refreshed = SessionConfig::default();
+    refreshed.session_id = "refresh-session".to_string();
+    refreshed.model = Some("model-b".to_string());
+    refreshed.system_prompt = Some("new prompt".to_string());
+    let same_session = manager.get_or_create(refreshed).await.unwrap();
+
+    assert!(Arc::ptr_eq(&session, &same_session));
+    let session = session.lock().await;
+    assert_eq!(session.config.model.as_deref(), Some("model-b"));
+    assert_eq!(session.config.system_prompt.as_deref(), Some("new prompt"));
+    assert!(!session.config.started);
+}
+
+#[tokio::test]
+async fn test_session_manager_uses_fallback_driver_after_primary_failure() {
+    struct FailingDriver;
+
+    #[async_trait::async_trait]
+    impl AgentDriver for FailingDriver {
+        async fn run_turn(
+            &self,
+            _config: &SessionConfig,
+            _history: &[dlabs_agent::Message],
+            _prompt: &str,
+            _event_tx: mpsc::Sender<AgentEvent>,
+            _cancel: CancellationToken,
+            _permission_checker: Option<Arc<dyn PermissionChecker>>,
+        ) -> Result<dlabs_agent::TurnResult, dlabs_agent::AgentError> {
+            Err(dlabs_agent::AgentError::Process("primary failed".into()))
+        }
+
+        async fn probe_models(&self) -> Result<Vec<dlabs_agent::ModelInfo>, dlabs_agent::AgentError> {
+            Err(dlabs_agent::AgentError::Process("primary probe failed".into()))
+        }
+    }
+
+    let manager = AgentManager::new(Arc::new(FailingDriver))
+        .with_fallback(Arc::new(MockDriver::with_response("fallback response")));
+    let mut config = SessionConfig::default();
+    config.session_id = "fallback-session".into();
+    let session = manager.get_or_create(config).await.unwrap();
+    let result = session.lock().await.run_turn_sync("hello").await.unwrap();
+
+    assert_eq!(result.reply, "fallback response");
+}
+
+#[tokio::test]
+async fn test_session_manager_refresh_keeps_started_state() {
+    let manager = AgentManager::new(Arc::new(MockDriver::new()));
+    let mut initial = SessionConfig::default();
+    initial.session_id = "started-session".to_string();
+    initial.started = true;
+    let session = manager.get_or_create(initial).await.unwrap();
+
+    let mut refreshed = SessionConfig::default();
+    refreshed.session_id = "started-session".to_string();
+    let _ = manager.get_or_create(refreshed).await.unwrap();
+
+    assert!(session.lock().await.config.started);
+}
+
+#[tokio::test]
 async fn test_write_guard_permission_checker() {
     let checker = WriteGuardPermissionChecker::new(None);
     // Non-write tool is allowed
