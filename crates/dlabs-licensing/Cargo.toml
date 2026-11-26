@@ -6,7 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-ed25519-dalek = { workspace = true, features = ["fast"] }
+ed25519-dalek = { workspace = true, features = ["fast", "zeroize"] }
 sha2 = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
@@ -14,9 +14,15 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 chrono = { workspace = true }
-sqlx = { workspace = true, optional = true }
-dlabs-crypt = { workspace = true, optional = true }
+subtle = { workspace = true }
+rand = { workspace = true }
+zeroize = { version = "1", features = ["derive"] }
+
+# The DB-backed store is host-only; the wasm guests only use the pure domain types.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+sqlx = { workspace = true }
 
 [dev-dependencies]
+dlabs-db = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

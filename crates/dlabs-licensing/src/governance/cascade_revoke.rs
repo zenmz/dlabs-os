@@ -10,14 +10,14 @@ pub const MODE_ALL: &str = "all";
 pub struct CascadeRevoke {
     pub reseller_cert_id: String,
     pub mode: String,
-    pub from_issue_counter: Option<u64>,
+    pub from_issue_counter: Option<i64>,
     pub product_scope: Option<Vec<String>>,
     pub effective_at: i64,
     pub reason_code: String,
 }
 
 impl CascadeRevoke {
-    pub fn applies_to(&self, issue_counter: u64) -> bool {
+    pub fn applies_to(&self, issue_counter: i64) -> bool {
         match self.mode.as_str() {
             MODE_NONE => false,
             MODE_ALL => true,

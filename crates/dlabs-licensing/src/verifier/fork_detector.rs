@@ -17,7 +17,7 @@ impl ForkDetector {
         let mut forks = Vec::new();
 
         // 1. Same sequence with different event hashes
-        let mut by_seq: HashMap<u64, HashSet<String>> = HashMap::new();
+        let mut by_seq: HashMap<i64, HashSet<String>> = HashMap::new();
         for e in events {
             if let Ok(h) = e.event_hash() {
                 by_seq.entry(e.sequence).or_default().insert(h);

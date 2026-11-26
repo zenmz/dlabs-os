@@ -20,6 +20,18 @@ impl EntitlementState {
             Self::Quarantined => "quarantined",
         }
     }
+
+    /// `EntitlementState::from()`; `None` for a value PHP would reject.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "absent" => Some(Self::Absent),
+            "active" => Some(Self::Active),
+            "expired" => Some(Self::Expired),
+            "revoked" => Some(Self::Revoked),
+            "quarantined" => Some(Self::Quarantined),
+            _ => None,
+        }
+    }
 }
 
 /// Final folded entitlement state matching `App\Licensing\License\Entitlement`.

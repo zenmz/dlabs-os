@@ -26,7 +26,7 @@ impl QuotaVerifier {
 
     /// Issue must raise issue_counter by 1 within effective quota; other actions keep it unchanged.
     pub fn is_issue_counter_transition_valid(
-        previous_issue_counter: u64,
+        previous_issue_counter: i64,
         event: &IssuerEvent,
         effective_quota: i64,
     ) -> bool {

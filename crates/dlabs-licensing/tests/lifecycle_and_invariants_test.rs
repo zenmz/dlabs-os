@@ -56,12 +56,12 @@ fn make_payload(
 }
 
 fn make_event(
-    sequence: u64,
+    sequence: i64,
     action: &str,
     commitment: &str,
     prev_hash: Option<&str>,
     replaces: Option<&str>,
-    issue_counter: u64,
+    issue_counter: i64,
     signer_seed_n: u64,
 ) -> IssuerEvent {
     let (seed, pubkey) = keypair(signer_seed_n);
@@ -79,7 +79,7 @@ fn make_event(
         issued_at: 2000,
         authorization_refs: vec![],
         signature: None,
-        schema_version: domain_separation::SCHEMA_VERSION,
+        schema_version: i64::from(domain_separation::SCHEMA_VERSION),
     };
     let sig = event.sign_with(&seed).unwrap();
     event.signature = Some(sig);
@@ -714,7 +714,7 @@ fn test_invariant_8_runtime_enforcement_fail_closed_and_trial_policy() {
 
     let trial_decision = service.decide("plugin:dnote", None, Some(&trial_eval), true);
     assert!(trial_decision.allowed);
-    assert_eq!(trial_decision.status, "active");
+    assert_eq!(trial_decision.status, "trial");
 
     // Tampered trial record fails closed
     record.expires_at = 999999; // Attacker extends trial without valid MAC
@@ -723,7 +723,7 @@ fn test_invariant_8_runtime_enforcement_fail_closed_and_trial_policy() {
 
     let tampered_decision = service.decide("plugin:dnote", None, Some(&tampered_eval), true);
     assert!(!tampered_decision.allowed);
-    assert_eq!(tampered_decision.status, "tampered");
+    assert_eq!(tampered_decision.status, "trial-tampered");
 }
 
 // -----------------------------------------------------------------------------

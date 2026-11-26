@@ -128,7 +128,7 @@ impl ChainVerifier {
 
     pub fn verify_event_not_after_revoke_cutoff(
         event: &IssuerEvent,
-        last_valid_issuer_sequence: Option<u64>,
+        last_valid_issuer_sequence: Option<i64>,
     ) -> bool {
         match last_valid_issuer_sequence {
             Some(cutoff) => event.sequence <= cutoff,

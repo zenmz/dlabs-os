@@ -1,6 +1,7 @@
 //! DLabsOS Licensing Domain Crate (P4.1)
 //! Byte-for-byte compatible port of `app/Licensing`.
 
+mod php;
 pub mod canonical;
 pub mod capability;
 pub mod cert;
