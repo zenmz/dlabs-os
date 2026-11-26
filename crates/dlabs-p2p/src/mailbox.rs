@@ -2,7 +2,7 @@
 //! store-and-forward via swarm. The kernel never interprets `app`/`msg_type`/`payload`.
 
 use std::collections::{HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -518,6 +518,103 @@ impl MailboxInboxStore {
         }
         n
     }
+}
+
+/// Disk-level view of both mailbox directories, for operator diagnostics.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct MailboxDiskStats {
+    pub outbox_count: usize,
+    pub inbox_pending: usize,
+    pub disk_bytes: u64,
+    pub app_distribution: std::collections::BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct MailboxCompactReport {
+    pub files_removed: u64,
+    pub bytes_freed: u64,
+    pub remaining_outbox: u64,
+    pub remaining_inbox: u64,
+}
+
+fn json_files(dir: &Path) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+}
+
+/// Outbox envelopes carry the app only inside `wire.msg_id` (`{sender}:{app}:{id}`).
+fn entry_app(v: &Value) -> Option<String> {
+    v.get("app").and_then(Value::as_str).map(str::to_string).or_else(|| {
+        v.pointer("/wire/msg_id")
+            .and_then(Value::as_str)
+            .and_then(|m| m.split(':').nth(1))
+            .map(str::to_string)
+    })
+}
+
+pub(crate) fn mailbox_disk_stats(node: &Node) -> MailboxDiskStats {
+    let mut stats = MailboxDiskStats {
+        outbox_count: node.mailbox_outbox.all().len(),
+        inbox_pending: node.mailbox_inbox.count(),
+        ..Default::default()
+    };
+    for dir in [&node.mailbox_outbox.dir, &node.mailbox_inbox.dir] {
+        for path in json_files(dir) {
+            stats.disk_bytes += std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if bytes.is_empty() {
+                continue;
+            }
+            let app = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .as_ref()
+                .and_then(entry_app)
+                .unwrap_or_else(|| "unknown".to_string());
+            *stats.app_distribution.entry(app).or_default() += 1;
+        }
+    }
+    stats
+}
+
+/// Evicts expired entries, entries received before `now - max_age_ms`, and empty/unreadable files.
+pub(crate) fn mailbox_compact_internal(node: &Node, max_age_ms: i64, dry_run: bool) -> MailboxCompactReport {
+    let now = now_ms();
+    let cutoff = now - max_age_ms;
+    let mut report = MailboxCompactReport::default();
+    for (is_outbox, dir) in [(true, &node.mailbox_outbox.dir), (false, &node.mailbox_inbox.dir)] {
+        for path in json_files(dir) {
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            let evict = bytes.is_empty() || {
+                let v = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
+                let ts = |top: &str, nested: &str| {
+                    v.get(top)
+                        .or_else(|| v.pointer(nested))
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0)
+                };
+                let expires_at = ts("expires_at", "/wire/expires_at");
+                let received_at = ts("received_at", "/wire/timestamp");
+                (expires_at > 0 && expires_at < now) || (received_at > 0 && received_at < cutoff)
+            };
+            if evict {
+                report.files_removed += 1;
+                report.bytes_freed += size;
+                if !dry_run {
+                    let _ = std::fs::remove_file(&path);
+                }
+            } else if is_outbox {
+                report.remaining_outbox += 1;
+            } else {
+                report.remaining_inbox += 1;
+            }
+        }
+    }
+    report
 }
 
 

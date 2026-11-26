@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tracing::{info, warn};
 
-use iroh::EndpointId;
+use iroh::{EndpointId, Watcher};
 use rand_core::{OsRng, RngCore};
 use serde_json::json;
 
@@ -708,6 +708,57 @@ async fn reap_ghost_presence(node: &Node, strikes: &mut std::collections::HashMa
     );
 }
 
+const RELAY_WATCH_INTERVAL: Duration = Duration::from_secs(30);
+/// How long no home relay may be connected before the DNS view is rebuilt.
+const RELAY_DOWN_BEFORE_RESET: Duration = Duration::from_secs(90);
+const RELAY_RESET_BACKOFF: Duration = Duration::from_secs(300);
+
+/// A reset is due once the relay has been down long enough and the previous reset is old enough.
+pub(crate) fn relay_reset_due(down_for: Duration, since_last_reset: Option<Duration>) -> bool {
+    down_for >= RELAY_DOWN_BEFORE_RESET && since_last_reset.is_none_or(|d| d >= RELAY_RESET_BACKOFF)
+}
+
+/// Rebuilds the DNS resolver when no relay connects for a while.
+///
+/// iroh only resets its resolver on a network change it detects itself. After moving between networks the node can keep
+/// asking the old network's DNS, which may filter iroh domains (e.g. FortiGuard SDNS answers with its block page, whose
+/// self-signed CA certificate then fails TLS as `CaUsedAsEndEntity`); relay and pkarr stay down until restart.
+pub(crate) fn spawn_relay_watchdog(node: Node) {
+    tokio::spawn(async move {
+        let mut down_since: Option<std::time::Instant> = None;
+        let mut last_reset: Option<std::time::Instant> = None;
+        loop {
+            tokio::time::sleep(RELAY_WATCH_INTERVAL).await;
+            if Settings::load(&node.config_path).relay_disabled() {
+                down_since = None;
+                continue;
+            }
+            let status = node.endpoint.home_relay_status().get();
+            if status.iter().any(|s| s.is_connected()) {
+                if down_since.take().is_some() {
+                    info!("relay watchdog: relay connected again");
+                }
+                continue;
+            }
+            let now = std::time::Instant::now();
+            let since = *down_since.get_or_insert(now);
+            if !relay_reset_due(now - since, last_reset.map(|t| now - t)) {
+                continue;
+            }
+            let error = status
+                .iter()
+                .find_map(|s| s.last_error().map(|e| e.to_string()))
+                .unwrap_or_else(|| "no home relay".into());
+            warn!(down_secs = (now - since).as_secs(), %error, "relay watchdog: no relay connected, resetting DNS and signalling a network change");
+            if let Ok(resolver) = node.endpoint.dns_resolver() {
+                resolver.reset();
+            }
+            node.endpoint.network_change().await;
+            last_reset = Some(now);
+        }
+    });
+}
+
 /// Swarm membership safety net: subscribed topics with ZERO neighbors are rejoined.
 ///
 /// Covers the case resubscribe-at-boot cannot: both peers stay alive but gossip membership silently dies (network
@@ -1138,4 +1189,18 @@ pub(crate) fn spawn_directory_discovery(node: Node) {
             sync_bounded(&node, new_candidates).await;
         }
     });
+}
+
+#[cfg(test)]
+mod relay_watchdog_tests {
+    use super::*;
+
+    #[test]
+    fn reset_waits_for_sustained_outage_and_backs_off() {
+        let s = Duration::from_secs;
+        assert!(!relay_reset_due(s(30), None), "a short outage is left to iroh");
+        assert!(relay_reset_due(s(90), None));
+        assert!(!relay_reset_due(s(600), Some(s(60))), "no reset storm while the relay stays down");
+        assert!(relay_reset_due(s(600), Some(s(300))));
+    }
 }

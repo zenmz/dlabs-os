@@ -18,7 +18,7 @@ use tracing::{info, warn};
 use crate::cli::{Args, P2pConfig};
 use crate::diagnostics::{
     connect, get_config, gossip_stats, identity, lan_list_neighbors, presence_online,
-    presence_search, refresh_nickname, set_config,
+    presence_search, refresh_nickname, relay_status, set_config,
     PingPong, PING_ALPN,
 };
 use crate::blob::{
@@ -172,18 +172,7 @@ async fn join_network(args: &Args, local: PreparedLocal) -> Result<(Node, Option
     // N0 preset = pkarr/DNS discovery + default n0 relay (dial-by-key through NAT).
     let mut builder = Endpoint::builder(iroh::endpoint::presets::N0).secret_key(local.secret_key);
 
-    let relay_disabled = local
-        .settings
-        .relay_mode
-        .as_deref()
-        .is_some_and(|m| m.eq_ignore_ascii_case("disabled"))
-        || local
-            .settings
-            .relay_url
-            .as_deref()
-            .is_some_and(|u| u.eq_ignore_ascii_case("disabled") || u.eq_ignore_ascii_case("none"));
-
-    if relay_disabled {
+    if local.settings.relay_disabled() {
         builder = builder.relay_mode(iroh::RelayMode::Disabled);
         info!("relay dinonaktifkan (direct-only mode)");
     } else if let Some(url) = local.settings.relay_url.as_deref().filter(|s| !s.is_empty()) {
@@ -439,6 +428,30 @@ impl P2pHandle {
         crate::doc::doc_get_entries_internal(&self.node, topic).await
     }
 
+    /// Same contract as `POST /docs/key`: the 1:1 ECDH key with `peer`, or a group `key_hex`.
+    pub async fn doc_set_key(&self, topic: &str, peer: Option<&str>, key_hex: Option<&str>) -> Result<()> {
+        if crate::util::parse_topic(topic).is_none() {
+            anyhow::bail!("topic is not 32-byte hex");
+        }
+        let key = if let Some(kh) = key_hex.filter(|s| !s.is_empty()) {
+            crate::util::decode_hex32(kh).ok_or_else(|| anyhow::anyhow!("key_hex is not 32-byte hex"))?
+        } else if let Some(peer) = peer.filter(|s| !s.is_empty()) {
+            let peer_pub = self
+                .node
+                .contacts
+                .lock()
+                .await
+                .enc_pubkey_of(peer)
+                .ok_or_else(|| anyhow::anyhow!("peer unknown / enc_pubkey not verified"))?;
+            crate::crypto::derive_shared_key(&self.node.enc_secret, &peer_pub)
+                .ok_or_else(|| anyhow::anyhow!("failed to derive shared key"))?
+        } else {
+            anyhow::bail!("one of peer (1:1) or key_hex (group) is required");
+        };
+        self.node.remember_topic_key(topic, key).await;
+        Ok(())
+    }
+
     // --- Feed API ---
     pub async fn feed_append(
         &self,
@@ -476,32 +489,142 @@ impl P2pHandle {
         std::fs::read(path).ok().map(bytes::Bytes::from)
     }
 
+    pub fn blob_has(&self, id: &str) -> bool {
+        crate::blob::is_valid_blob_id(id) && self.node.incoming_dir.join(id).exists()
+    }
+
     pub async fn blob_pull(&self, peer: &str, id: &str) -> Result<()> {
         crate::blob::blob_pull_internal(&self.node, peer, id).await
     }
 
+    /// Same as `PUT /blobs/{id}/pin`: pinned ids are immune to sweeping; unpinning never deletes bytes.
+    pub fn blob_pin(&self, id: &str, pinned: bool) -> Result<bool> {
+        if !crate::blob::is_valid_blob_id(id) {
+            anyhow::bail!("id is not valid sha256 hex");
+        }
+        Ok(crate::blob_store::lock_pins(&self.node.blob_pins).set(id, pinned))
+    }
+
     // --- Contacts API ---
-    pub async fn contact_list(&self) -> Vec<serde_json::Value> {
-        crate::contacts::list_contacts_internal(&self.node, false)
+    pub async fn contact_list(&self, include_stale: bool) -> Vec<serde_json::Value> {
+        crate::contacts::list_contacts_internal(&self.node, include_stale)
             .await
             .unwrap_or_default()
     }
 
+    /// Adds a contact; `trusted` is granted only on physical proof (mDNS neighbor or a QR nonce verified over P2P).
+    pub async fn contact_add(&self, endpoint_id: &str, trusted: bool, qr_nonce: Option<&str>) -> Result<()> {
+        crate::contacts::contact_upsert_verified_internal(&self.node, endpoint_id, trusted, qr_nonce).await
+    }
+
+    /// Unchecked upsert: only for callers that already proved the peer out of band (PIN pairing approved by the owner).
     pub async fn contact_upsert(&self, endpoint_id: &str, trusted: bool) -> Result<()> {
         crate::contacts::contact_upsert_internal(&self.node, endpoint_id, trusted).await
     }
 
     pub async fn contact_remove(&self, endpoint_id: &str) -> Result<()> {
-        let mut store = self.node.contacts.lock().await;
-        store.remove(endpoint_id)?;
-        store.save()?;
+        {
+            let mut store = self.node.contacts.lock().await;
+            store.remove(endpoint_id)?;
+            store.save()?;
+        }
+        self.node.trust.lock().await.set(endpoint_id, false)?;
+        self.node.local_names.lock().await.set(endpoint_id, None)?;
+        let mut liveness = self.node.liveness.lock().await;
+        liveness.forget(endpoint_id);
+        liveness.flush()?;
         Ok(())
     }
 
-    pub async fn contact_search(&self, query: &str) -> Vec<serde_json::Value> {
-        crate::contacts::search_contacts_internal(&self.node, query)
+    /// Visible contacts matching `query`, at most `limit` (clamped to 1..=100).
+    pub async fn contact_search(&self, query: &str, limit: usize) -> Result<Vec<serde_json::Value>> {
+        crate::contacts::search_contacts_internal(&self.node, query, limit, false).await
+    }
+
+    pub async fn contact_set_local_name(&self, endpoint_id: &str, local_name: Option<&str>) -> Result<()> {
+        self.node.local_names.lock().await.set(endpoint_id, local_name)
+    }
+
+    // --- Pins API ---
+    pub async fn pins_list(&self) -> Vec<String> {
+        self.node.pins.lock().await.list()
+    }
+
+    pub async fn pin_set(&self, endpoint_id: &str, pinned: bool) -> Result<()> {
+        self.node.pins.lock().await.set(endpoint_id, pinned)
+    }
+
+    // --- Trust API ---
+    /// Short-lived QR trust-binding nonce: `{nonce, expires_at}` (ms).
+    pub async fn issue_trust_qr_nonce(&self) -> serde_json::Value {
+        let (nonce, expires_at) = crate::trust::issue_qr_nonce_internal(&self.node).await;
+        serde_json::json!({ "nonce": nonce, "expires_at": expires_at })
+    }
+
+    // --- Config API ---
+    pub fn settings(&self) -> Settings {
+        Settings::load(&self.node.config_path)
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<()> {
+        settings.save(&self.node.config_path)
+    }
+
+    pub async fn self_nickname(&self) -> Option<String> {
+        self.node.contacts.lock().await.nickname_of(&self.node.self_id)
+    }
+
+    /// Applies `presence_name` from config.json to the own nickname and pushes it to connected peers.
+    pub async fn refresh_nickname(&self) -> Result<bool> {
+        crate::diagnostics::refresh_nickname_internal(&self.node).await
+    }
+
+    // --- CA API ---
+    pub fn ca_status(&self) -> serde_json::Value {
+        crate::ca::ca_status_internal(&self.node)
+    }
+
+    /// Issues a membership cert for `member_endpoint_id`; returns the cert JSON.
+    pub fn ca_issue(&self, member_endpoint_id: &str) -> Result<serde_json::Value> {
+        let cert = crate::ca::ca_issue_internal(&self.node, member_endpoint_id)?;
+        Ok(serde_json::to_value(cert)?)
+    }
+
+    pub fn ca_import_cert(&self, cert: serde_json::Value) -> Result<()> {
+        let cert: crate::ca::MembershipCert =
+            serde_json::from_value(cert).context("invalid membership cert")?;
+        crate::ca::ca_import_cert_internal(&self.node, &cert)
+    }
+
+    pub fn ca_trust_list(&self) -> Vec<String> {
+        crate::ca::ca_trust_list_internal(&self.node)
+    }
+
+    pub fn ca_trust_add(&self, ca_pubkey: &str) -> Result<()> {
+        crate::ca::ca_trust_add_internal(&self.node, ca_pubkey)
+    }
+
+    pub fn ca_trust_remove(&self, ca_pubkey: &str) -> Result<()> {
+        crate::ca::ca_trust_remove_internal(&self.node, ca_pubkey)
+    }
+
+    // --- LAN API ---
+    pub async fn lan_neighbors(&self) -> Vec<serde_json::Value> {
+        crate::diagnostics::lan_neighbors_internal(&self.node)
             .await
-            .unwrap_or_default()
+            .into_iter()
+            .map(|n| serde_json::to_value(n).unwrap_or(serde_json::Value::Null))
+            .collect()
+    }
+
+    // --- Mailbox maintenance API ---
+    pub fn mailbox_disk_stats(&self) -> crate::mailbox::MailboxDiskStats {
+        crate::mailbox::mailbox_disk_stats(&self.node)
+    }
+
+    pub fn mailbox_compact(&self, max_age_hours: u64, dry_run: bool) -> crate::mailbox::MailboxCompactReport {
+        let max_age_ms = i64::try_from(max_age_hours.saturating_mul(3_600_000)).unwrap_or(i64::MAX);
+        crate::mailbox::mailbox_compact_internal(&self.node, max_age_ms, dry_run)
     }
 
     // --- Signal API ---
@@ -580,6 +703,7 @@ impl P2pNode {
         spawn_forwarders(node.clone());
         crate::tasks::spawn_resubscribe_known_topics(node.clone());
         crate::tasks::spawn_gossip_health(node.clone());
+        crate::tasks::spawn_relay_watchdog(node.clone());
         crate::tasks::spawn_presence_heartbeat(node.clone());
         crate::tasks::spawn_maintenance(node.clone());
         crate::tasks::spawn_pin_keepalive(node.clone());
@@ -593,6 +717,7 @@ impl P2pNode {
 
         let app = AxumRouter::new()
             .route("/healthz", get(|| async { "ok" }))
+            .route("/relay", get(relay_status))
             .route("/identity", get(identity))
             .route("/config", get(get_config).post(set_config))
             .route("/config/nickname/refresh", post(refresh_nickname))

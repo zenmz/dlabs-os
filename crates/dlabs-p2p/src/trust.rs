@@ -60,17 +60,19 @@ fn gen_nonce() -> String {
     crate::util::to_hex(&buf)
 }
 
-/// Side A (shows the QR): issues a short-lived nonce.
-pub(crate) async fn issue_qr_nonce(State(node): State<Node>) -> impl IntoResponse {
+/// Side A (shows the QR): issues a short-lived nonce; returns `(nonce, expires_at_ms)`.
+pub(crate) async fn issue_qr_nonce_internal(node: &Node) -> (String, i64) {
     let now = now_ms();
-    let nonce = {
-        let mut nonces = node.qr_nonces.lock().await;
-        nonces.retain(|_, exp| *exp > now);
-        let nonce = gen_nonce();
-        nonces.insert(nonce.clone(), now + QR_NONCE_TTL_MS);
-        nonce
-    };
-    Json(json!({ "nonce": nonce, "expires_at": now + QR_NONCE_TTL_MS }))
+    let mut nonces = node.qr_nonces.lock().await;
+    nonces.retain(|_, exp| *exp > now);
+    let nonce = gen_nonce();
+    nonces.insert(nonce.clone(), now + QR_NONCE_TTL_MS);
+    (nonce, now + QR_NONCE_TTL_MS)
+}
+
+pub(crate) async fn issue_qr_nonce(State(node): State<Node>) -> impl IntoResponse {
+    let (nonce, expires_at) = issue_qr_nonce_internal(&node).await;
+    Json(json!({ "nonce": nonce, "expires_at": expires_at }))
 }
 
 /// Side B (scanner): dials A, sends the nonce and waits for "ok" within the timeout.

@@ -113,17 +113,17 @@ async fn test_p2p_node_in_process_lifecycle_and_api() {
         .await
         .expect("upsert contact");
 
-    let contacts = handle.contact_list().await;
+    let contacts = handle.contact_list(true).await;
     assert!(contacts.iter().any(|c| c["endpoint_id"] == contact_peer));
 
-    let search_results = handle.contact_search("aaaa").await;
+    let search_results = handle.contact_search("aaaa", 20).await.expect("search contacts");
     assert!(search_results.iter().any(|c| c["endpoint_id"] == contact_peer));
 
     handle
         .contact_remove(contact_peer)
         .await
         .expect("remove contact");
-    let contacts_after = handle.contact_list().await;
+    let contacts_after = handle.contact_list(true).await;
     assert!(!contacts_after.iter().any(|c| c["endpoint_id"] == contact_peer));
 
     // 6. Test Rust Mailbox API

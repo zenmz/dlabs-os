@@ -333,28 +333,20 @@ pub(crate) struct SearchContactsQuery {
 const SEARCH_LIMIT_DEFAULT: usize = 20;
 const SEARCH_LIMIT_MAX: usize = 100;
 
-/// Searches the (possibly large) contact directory server-side.
-pub(crate) async fn search_contacts(
-    State(node): State<Node>,
-    axum::extract::Query(params): axum::extract::Query<SearchContactsQuery>,
-) -> impl IntoResponse {
-    let q = params.q.trim().to_lowercase();
-    let limit = params
-        .limit
-        .unwrap_or(SEARCH_LIMIT_DEFAULT)
-        .clamp(1, SEARCH_LIMIT_MAX);
-    let list = {
-        let mut store = node.contacts.lock().await;
-        match store.list() {
-            Ok(list) => list,
-            Err(e) => return bad_request(&e.to_string()),
-        }
-    };
-    let vis = Visibility::build(&node).await;
-    let include_stale = wants_stale(&params.include_stale);
+/// Directory search (case-insensitive on nickname, local name, endpoint_id) with the `list_contacts` visibility rule; `limit` is clamped to 1..=100.
+pub(crate) async fn search_contacts_internal(
+    node: &Node,
+    query: &str,
+    limit: usize,
+    include_stale: bool,
+) -> anyhow::Result<Vec<serde_json::Value>> {
+    let q = query.trim().to_lowercase();
+    let limit = limit.clamp(1, SEARCH_LIMIT_MAX);
+    let list = node.contacts.lock().await.list()?;
+    let vis = Visibility::build(node).await;
     let trust = node.trust.lock().await;
     let local_names = node.local_names.lock().await;
-    let out: Vec<_> = list
+    Ok(list
         .into_iter()
         .filter(|c| {
             q.is_empty()
@@ -366,7 +358,6 @@ pub(crate) async fn search_contacts(
                     .is_some_and(|n| n.to_lowercase().contains(&q))
                 || c.endpoint_id.to_lowercase().contains(&q)
         })
-        // Same visibility predicate as `list_contacts`.
         .filter_map(|c| {
             let trusted = trust.is_trusted(&c.endpoint_id);
             let stale = vis.stale(&c.endpoint_id, trusted);
@@ -381,8 +372,19 @@ pub(crate) async fn search_contacts(
             }))
         })
         .take(limit)
-        .collect();
-    Json(json!({ "contacts": out })).into_response()
+        .collect())
+}
+
+/// Searches the (possibly large) contact directory server-side.
+pub(crate) async fn search_contacts(
+    State(node): State<Node>,
+    axum::extract::Query(params): axum::extract::Query<SearchContactsQuery>,
+) -> impl IntoResponse {
+    let limit = params.limit.unwrap_or(SEARCH_LIMIT_DEFAULT);
+    match search_contacts_internal(&node, &params.q, limit, wants_stale(&params.include_stale)).await {
+        Ok(out) => Json(json!({ "contacts": out })).into_response(),
+        Err(e) => bad_request(&e.to_string()),
+    }
 }
 
 #[derive(Deserialize)]
@@ -394,48 +396,39 @@ pub(crate) struct UpsertContactReq {
     qr_nonce: Option<String>,
 }
 
+/// Upsert that only grants `trusted` on physical proof: the peer is an mDNS neighbor or `qr_nonce` verifies over P2P.
+pub(crate) async fn contact_upsert_verified_internal(
+    node: &Node,
+    endpoint_id: &str,
+    trusted: bool,
+    qr_nonce: Option<&str>,
+) -> anyhow::Result<()> {
+    if crate::util::decode_hex32(endpoint_id).is_none() {
+        anyhow::bail!("endpoint_id is not valid 32-byte hex");
+    }
+    if trusted {
+        let via_mdns = node.lan_neighbors.lock().await.contains_key(endpoint_id);
+        let via_qr = match (qr_nonce, endpoint_id.parse()) {
+            (Some(nonce), Ok(peer)) => crate::trust::verify_qr_nonce(node, peer, nonce).await,
+            _ => false,
+        };
+        if !via_mdns && !via_qr {
+            anyhow::bail!("trusted may only come from an mDNS neighbor or a verified QR");
+        }
+    }
+    contact_upsert_internal(node, endpoint_id, trusted).await
+}
+
 pub(crate) async fn upsert_contact(
     State(node): State<Node>,
     Json(req): Json<UpsertContactReq>,
 ) -> impl IntoResponse {
-    if crate::util::decode_hex32(&req.endpoint_id).is_none() {
-        return bad_request("endpoint_id is not valid 32-byte hex");
-    }
-    if req.trusted {
-        let via_mdns = node.lan_neighbors.lock().await.contains_key(&req.endpoint_id);
-        let via_qr = match (&req.qr_nonce, req.endpoint_id.parse()) {
-            (Some(nonce), Ok(peer)) => crate::trust::verify_qr_nonce(&node, peer, nonce).await,
-            _ => false,
-        };
-        if !via_mdns && !via_qr {
-            return bad_request("trusted may only come from an mDNS neighbor or a verified QR");
-        }
-    }
-    let ts = now_ms();
+    match contact_upsert_verified_internal(&node, &req.endpoint_id, req.trusted, req.qr_nonce.as_deref())
+        .await
     {
-        let mut store = node.contacts.lock().await;
-        if let Err(e) = store.upsert(&req.endpoint_id, ts).and_then(|_| store.save()) {
-            return bad_request(&e.to_string());
-        }
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(e) => bad_request(&e.to_string()),
     }
-    if req.trusted {
-        if let Err(e) = node.trust.lock().await.set(&req.endpoint_id, true) {
-            return bad_request(&e.to_string());
-        }
-    }
-    // New contact: best-effort initial contact-sync so enc_pubkey/nickname are fetched; offline peers are retried by the maintenance tick.
-    if let Some(peer) = req
-        .endpoint_id
-        .parse::<iroh::EndpointId>()
-        .ok()
-        .filter(|_| req.endpoint_id != node.self_id)
-    {
-        let node = node.clone();
-        tokio::spawn(async move {
-            let _ = sync_contacts_with_peer(&node, peer).await;
-        });
-    }
-    Json(json!({ "ok": true })).into_response()
 }
 
 pub(crate) async fn contact_upsert_internal(node: &Node, endpoint_id: &str, trusted: bool) -> anyhow::Result<()> {
@@ -492,24 +485,6 @@ pub(crate) async fn list_contacts_internal(node: &Node, include_stale: bool) -> 
         })
         .collect();
     Ok(out)
-}
-
-pub(crate) async fn search_contacts_internal(node: &Node, query: &str) -> anyhow::Result<Vec<serde_json::Value>> {
-    let all = list_contacts_internal(node, false).await?;
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return Ok(all);
-    }
-    let filtered = all
-        .into_iter()
-        .filter(|c| {
-            let eid = c.get("endpoint_id").and_then(|v| v.as_str()).unwrap_or_default().to_lowercase();
-            let nick = c.get("nickname").and_then(|v| v.as_str()).unwrap_or_default().to_lowercase();
-            let lname = c.get("local_name").and_then(|v| v.as_str()).unwrap_or_default().to_lowercase();
-            eid.contains(&q) || nick.contains(&q) || lname.contains(&q)
-        })
-        .collect();
-    Ok(filtered)
 }
 
 pub(crate) async fn remove_contact(

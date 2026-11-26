@@ -7,23 +7,33 @@ use serde::{Deserialize, Serialize};
 
 use crate::util::atomic_write;
 
-#[derive(Serialize, Deserialize, Default, Clone)]
-pub(crate) struct Settings {
+#[derive(Debug, Serialize, Deserialize, Default, Clone)]
+pub struct Settings {
     #[serde(default)]
-    pub(crate) relay_mode: Option<String>,
+    pub relay_mode: Option<String>,
     #[serde(default)]
-    pub(crate) relay_url: Option<String>,
+    pub relay_url: Option<String>,
     #[serde(default)]
-    pub(crate) direct_addrs: std::collections::HashMap<String, Vec<String>>,
+    pub direct_addrs: std::collections::HashMap<String, Vec<String>>,
     #[serde(default)]
-    pub(crate) presence_url: Option<String>,
+    pub presence_url: Option<String>,
     #[serde(default)]
-    pub(crate) presence_name: Option<String>,
+    pub presence_name: Option<String>,
     #[serde(default)]
-    pub(crate) trusted_ca_pubkeys: Vec<String>,
+    pub trusted_ca_pubkeys: Vec<String>,
 }
 
 impl Settings {
+    /// Relay is off via `relay_mode: "disabled"` or `relay_url: "disabled" | "none"` (direct-only mode).
+    pub fn relay_disabled(&self) -> bool {
+        self.relay_mode
+            .as_deref()
+            .is_some_and(|m| m.eq_ignore_ascii_case("disabled"))
+            || self.relay_url.as_deref().is_some_and(|u| {
+                u.eq_ignore_ascii_case("disabled") || u.eq_ignore_ascii_case("none")
+            })
+    }
+
     pub(crate) fn load(path: &Path) -> Self {
         std::fs::read(path)
             .ok()
@@ -37,5 +47,25 @@ impl Settings {
         }
         atomic_write(path, &serde_json::to_vec_pretty(self)?).context("write config")?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod relay_disabled_tests {
+    use super::Settings;
+
+    #[test]
+    fn relay_disabled_by_mode_or_url() {
+        let with = |mode: Option<&str>, url: Option<&str>| Settings {
+            relay_mode: mode.map(Into::into),
+            relay_url: url.map(Into::into),
+            ..Default::default()
+        };
+        assert!(!with(None, None).relay_disabled());
+        assert!(!with(None, Some("")).relay_disabled());
+        assert!(!with(None, Some("https://relay.example./")).relay_disabled());
+        assert!(with(Some("Disabled"), None).relay_disabled());
+        assert!(with(None, Some("none")).relay_disabled());
+        assert!(with(None, Some("DISABLED")).relay_disabled());
     }
 }

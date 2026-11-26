@@ -31,6 +31,29 @@ pub(crate) async fn identity(State(node): State<Node>) -> impl IntoResponse {
     }))
 }
 
+/// `/relay`: home relay connectivity, so "relay down" can be told apart from "peer down" without reading logs.
+pub(crate) async fn relay_status(State(node): State<Node>) -> impl IntoResponse {
+    use iroh::Watcher;
+    let relays: Vec<Value> = node
+        .endpoint
+        .home_relay_status()
+        .get()
+        .iter()
+        .map(|s| {
+            json!({
+                "url": s.url().to_string(),
+                "connected": s.is_connected(),
+                "last_error": s.last_error().map(|e| e.to_string()),
+            })
+        })
+        .collect();
+    Json(json!({
+        "disabled": Settings::load(&node.config_path).relay_disabled(),
+        "connected": relays.iter().any(|r| r["connected"] == true),
+        "relays": relays,
+    }))
+}
+
 pub(crate) async fn get_config(State(node): State<Node>) -> impl IntoResponse {
     Json(Settings::load(&node.config_path))
 }
@@ -53,35 +76,43 @@ pub(crate) async fn set_config(
     }
 }
 
-/// `POST /config/nickname/refresh` — re-reads the nickname from config.json, stores it and pushes it to peers now.
-pub(crate) async fn refresh_nickname(State(node): State<Node>) -> impl IntoResponse {
+/// Re-reads the nickname from config.json, stores it and pushes it to peers now; `false` = no nickname configured.
+pub(crate) async fn refresh_nickname_internal(node: &Node) -> anyhow::Result<bool> {
     // Must fire before the empty-nickname early return: the signal means "config changed", not "nickname set".
     node.config_ready.notify_waiters();
     let cfg = Settings::load(&node.config_path);
     let Some(name) = cfg.presence_name.filter(|s| !s.is_empty()) else {
-        return Json(json!({ "ok": true, "skipped": "empty nickname" })).into_response();
+        return Ok(false);
     };
     {
         let mut store = node.contacts.lock().await;
-        if let Err(e) = store
-            .upsert_nickname(&node.self_id, &name, crate::util::now_ms())
-            .and_then(|_| store.save())
-        {
-            return bad_request(&e.to_string());
-        }
+        store.upsert_nickname(&node.self_id, &name, crate::util::now_ms())?;
+        store.save()?;
     }
-    crate::tasks::push_self_nickname(&node).await;
+    crate::tasks::push_self_nickname(node).await;
     let nickname = node.contacts.lock().await.nickname_of(&node.self_id);
     crate::util::emit(
         &node.events,
         json!({ "type": "identity", "endpoint_id": node.self_id, "nickname": nickname }),
     );
-    Json(json!({ "ok": true })).into_response()
+    Ok(true)
+}
+
+/// `POST /config/nickname/refresh`.
+pub(crate) async fn refresh_nickname(State(node): State<Node>) -> impl IntoResponse {
+    match refresh_nickname_internal(&node).await {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => Json(json!({ "ok": true, "skipped": "empty nickname" })).into_response(),
+        Err(e) => bad_request(&e.to_string()),
+    }
+}
+
+pub(crate) async fn lan_neighbors_internal(node: &Node) -> Vec<NeighborInfo> {
+    node.lan_neighbors.lock().await.values().cloned().collect()
 }
 
 pub(crate) async fn lan_list_neighbors(State(node): State<Node>) -> impl IntoResponse {
-    let list: Vec<NeighborInfo> = node.lan_neighbors.lock().await.values().cloned().collect();
-    Json(json!({ "neighbors": list }))
+    Json(json!({ "neighbors": lan_neighbors_internal(&node).await }))
 }
 
 pub(crate) async fn presence_online(State(node): State<Node>) -> impl IntoResponse {
