@@ -3,13 +3,13 @@
 use crate::ai_routes;
 use crate::health::check_health;
 use crate::licensing_routes;
-use crate::locale::{ResolvedLocale, locale_negotiation_middleware};
+use crate::locale::locale_negotiation_middleware;
 use crate::lock;
 use crate::origin::verify_browser_origin;
 use crate::p2p_routes;
 use crate::preferences;
 use crate::request_id::request_id_middleware;
-use crate::shell::{render_shell_html, resolve_boot_payload};
+use crate::shell::shell_handler;
 use crate::static_files::serve_static_file;
 use crate::workspace;
 use axum::Router;
@@ -605,36 +605,6 @@ pub fn create_app(state: AppState) -> Router {
 
 async fn health_handler() -> impl axum::response::IntoResponse {
     check_health(0).await
-}
-
-async fn shell_handler(State(state): State<AppState>, req: Request) -> Response {
-    let locale = req
-        .extensions()
-        .get::<ResolvedLocale>()
-        .map(|l| l.0.as_str())
-        .unwrap_or("en");
-
-    let pool = state.pool().await;
-    let boot = resolve_boot_payload(pool.as_ref(), locale, &state.config).await;
-
-    let host = req
-        .headers()
-        .get(axum::http::header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("");
-    let base_url = if host.is_empty() {
-        String::new()
-    } else {
-        format!("http://{host}")
-    };
-
-    let html = render_shell_html(&state.workspace_root, &boot, &base_url);
-    (
-        StatusCode::OK,
-        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
-        html,
-    )
-        .into_response()
 }
 
 async fn build_handler(

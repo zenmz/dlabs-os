@@ -110,3 +110,56 @@ fn test_render_import_map_dev_and_prod() {
     assert!(map_prod.contains(r#""svelte":"/build/assets/svelte-xyz789.js""#));
     assert!(map_prod.contains(r#""@dlabsos/ui":"/build/assets/ui-abc123.js""#));
 }
+
+#[tokio::test]
+async fn test_shell_handler_snapshots_license_gate_once_per_day() {
+    use tower::ServiceExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let pool = dlabs_db::DbPool::connect(tmp.path().join("core.sqlite")).await.unwrap();
+    dlabs_db::migrate(&pool).await.unwrap();
+
+    let state = dlabs_http::AppState::new().with_db_pool(pool.clone());
+    let app = dlabs_http::create_app(state);
+
+    let count: i64 = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM license_gate_snapshots")
+        .fetch_one(pool.inner())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    let response1 = app
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response1.status(), StatusCode::OK);
+
+    let count_after_first: i64 = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM license_gate_snapshots")
+        .fetch_one(pool.inner())
+        .await
+        .unwrap();
+    assert_eq!(count_after_first, 1);
+
+    let response2 = app
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response2.status(), StatusCode::OK);
+
+    let count_after_second: i64 = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM license_gate_snapshots")
+        .fetch_one(pool.inner())
+        .await
+        .unwrap();
+    assert_eq!(count_after_second, 1, "Snapshot must be recorded at most once per day");
+}

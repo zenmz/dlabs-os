@@ -257,7 +257,7 @@ pub fn installed_surfaces(roots: dlabs_config::PackageRoots<'_>) -> GateSurfaces
     GateSurfaces { plugins: slugs("plugins"), widgets: slugs("widgets") }
 }
 
-fn gate_readiness<'a>(pool: &dlabs_db::DbPool, license: &'a LicenseService, surfaces: GateSurfaces) -> GateReadiness<'a> {
+pub(crate) fn gate_readiness<'a>(pool: &dlabs_db::DbPool, license: &'a LicenseService, surfaces: GateSurfaces) -> GateReadiness<'a> {
     GateReadiness::new(pool.inner().clone(), license, surfaces, RECOVERY_SURFACES, core_gate_enabled())
 }
 

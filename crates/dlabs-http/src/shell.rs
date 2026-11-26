@@ -1,5 +1,8 @@
 //! Desktop shell route (`GET /`) and boot payload generator.
 
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use dlabs_db::DbPool;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
@@ -432,4 +435,53 @@ pub fn render_shell_html(workspace_root: &Path, boot: &BootPayload, base_url: &s
 "#,
         locale = boot.locale
     )
+}
+
+/// Records one gate-readiness snapshot per UTC day on desktop load, ignoring any error so page load never fails.
+pub async fn record_gate_snapshot_if_needed(
+    pool: Option<&DbPool>,
+    license: &dlabs_licensing::LicenseService,
+    roots: dlabs_config::PackageRoots<'_>,
+) {
+    let Some(pool) = pool else { return };
+    let surfaces = crate::licensing_routes::installed_surfaces(roots);
+    let gate = crate::licensing_routes::gate_readiness(pool, license, surfaces);
+    if let Err(e) = gate.snapshot_today().await {
+        tracing::debug!("gate snapshot skipped or failed on shell load: {e}");
+    }
+}
+
+/// Desktop shell route handler (`GET /`).
+pub async fn shell_handler(
+    State(state): State<crate::AppState>,
+    req: Request,
+) -> Response {
+    let locale = req
+        .extensions()
+        .get::<crate::locale::ResolvedLocale>()
+        .map(|l| l.0.as_str())
+        .unwrap_or("en");
+
+    let pool = state.pool().await;
+    record_gate_snapshot_if_needed(pool.as_ref(), &state.license_service, state.package_roots()).await;
+    let boot = resolve_boot_payload(pool.as_ref(), locale, &state.config).await;
+
+    let host = req
+        .headers()
+        .get(axum::http::header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let base_url = if host.is_empty() {
+        String::new()
+    } else {
+        format!("http://{host}")
+    };
+
+    let html = render_shell_html(&state.workspace_root, &boot, &base_url);
+    (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/html; charset=UTF-8")],
+        html,
+    )
+        .into_response()
 }
