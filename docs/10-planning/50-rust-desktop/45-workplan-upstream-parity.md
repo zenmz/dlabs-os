@@ -226,8 +226,8 @@ Defects found while checking U0-U9. Fix each with a regression test.
 - **Done:** added `pinned-blobs` (`list`) extension to `plugins/DMarket` (`manifest.json`, `lib.rs`, `delivery::pinned_blobs_json`, rebuilt `backend.wasm`) reporting verified non-withdrawn release `artifact_hash` and order `proof_blob_id`, and updated `dlabs-http::p2p_pins` to check declared `pinned-blobs` providers and refuse pruning whenever any pin source fails (`dmarket_plugin_test`).
 
 ### U10.5 Interrupted DChat install is stuck
-- **Status:** todo
-- **Do:** the atomic `accepted → installing` claim (`plugins/DChat/src/transfer.rs:684-690`) makes a retried job return `Ok` when the state is already `installing`, so after a crash the job stays `installing` and its blob stays pinned. Allow a re-delivered job to claim from `installing`.
+- **Status:** done
+- **Done:** updated `transfer::install_pushed` claim query to `state IN ('accepted', 'installing')` so interrupted jobs recover when re-delivered instead of returning `Ok` no-op; covered by native DChat test + `dchat_plugin_test`.
 
 ### U10.6 Job unique keys are global
 - **Status:** todo

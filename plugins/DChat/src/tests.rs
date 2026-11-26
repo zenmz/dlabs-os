@@ -579,7 +579,7 @@ fn inbound_dispatch_runs_every_listener() {
 }
 
 #[test]
-fn duplicate_install_ready_is_deduplicated_and_second_install_claim_is_noop() {
+fn duplicate_install_ready_is_deduplicated_and_settled_job_is_noop() {
     let env = MockEnv::new();
     let zip = zip_of(&[("manifest.json", r#"{"slug":"dkit","version":"1.0.0"}"#)]);
     let id = staged(&env, "dkit", zip, "accepted");
@@ -588,10 +588,11 @@ fn duplicate_install_ready_is_deduplicated_and_second_install_claim_is_noop() {
     assert_eq!(env.jobs.borrow().len(), 1, "unique-key guard keeps one queued install job");
     assert!(env.enqueued_unique.borrow().contains(&(transfer::INSTALL_JOB.into(), format!("install-pushed:{id}"))));
 
-    // Once claimed as 'installing', a concurrent second worker skips instead of double-importing.
-    env.execute("UPDATE dchat_package_jobs SET state = 'installing' WHERE job_id = ?", &[&id]).unwrap();
+    // First run completes and settles the job; subsequent re-delivery is a no-op.
     transfer::install_pushed(&env, &id).unwrap();
-    assert!(env.imports.borrow().is_empty());
+    assert_eq!(env.imports.borrow().len(), 1);
+    transfer::install_pushed(&env, &id).unwrap();
+    assert_eq!(env.imports.borrow().len(), 1);
 }
 
 #[test]
@@ -623,4 +624,20 @@ fn job_failure_reasons_use_the_user_locale() {
     assert_eq!(job.reason.as_deref(), Some(err.as_str()));
     let report = env.sent.borrow().last().cloned().unwrap();
     assert_eq!(report.payload["reason"], err);
+}
+
+#[test]
+fn redelivered_install_job_recovers_from_stuck_installing_state() {
+    let env = MockEnv::new();
+    let zip = zip_of(&[
+        ("manifest.json", r#"{"slug":"dkit","name":"DKit","version":"1.0.0"}"#),
+        ("frontend/dist/main.js", "export function mount() {}"),
+    ]);
+    let id = staged(&env, "dkit", zip, "installing");
+    assert_eq!(transfer::in_flight_pins(&env).unwrap().len(), 1);
+
+    transfer::install_pushed(&env, &id).unwrap();
+    let job = transfer::find_job(&env, &id).unwrap().unwrap();
+    assert_eq!(job.state, "done");
+    assert!(transfer::in_flight_pins(&env).unwrap().is_empty());
 }

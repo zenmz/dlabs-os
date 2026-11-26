@@ -674,7 +674,7 @@ pub fn in_flight_pins(env: &dyn Env) -> Result<Vec<String>, String> {
 }
 
 /// Err means "retry per tries/backoff"; the job row already carries the failure.
-/// Atomic `accepted -> installing` claim acts as a unique-job guard even under duplicate queue dispatches.
+/// Claims from `accepted` or `installing` so a job interrupted mid-install by a crash recovers when re-delivered.
 pub fn install_pushed(env: &dyn Env, job_id: &str) -> Result<(), String> {
     let Some(mut job) = find_job(env, job_id)? else { return Ok(()) };
     if job.is_settled() {
@@ -682,8 +682,8 @@ pub fn install_pushed(env: &dyn Env, job_id: &str) -> Result<(), String> {
     }
     let now = db_time(env.now());
     let claimed = env.execute(
-        "UPDATE dchat_package_jobs SET state = ?, updated_at = ? WHERE job_id = ? AND state = ?",
-        &[INSTALLING, &now, job_id, ACCEPTED],
+        "UPDATE dchat_package_jobs SET state = ?, updated_at = ? WHERE job_id = ? AND state IN (?, ?)",
+        &[INSTALLING, &now, job_id, ACCEPTED, INSTALLING],
     )?;
     if claimed == 0 {
         return Ok(());

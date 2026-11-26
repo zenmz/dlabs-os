@@ -211,4 +211,22 @@ async fn hardening_dedupes_install_jobs_exposes_pins_and_localizes_failures() {
     // PinnedBlobRegistry source includes in-flight 'sent' blob hash.
     let pins_after = dlabs_http::p2p_pins::collect_package_pins(&manager).await.unwrap();
     assert_eq!(pins_after, vec!["ee".repeat(32)]);
+
+    // Simulate a job interrupted mid-install (stuck in 'installing'): re-delivering install job must claim and settle it.
+    let dchat_pool2 = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(sqlx::sqlite::SqliteConnectOptions::new().filename(&dchat_db_path))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE dchat_package_jobs SET state = 'installing' WHERE job_id = 'JOB-OUT'")
+        .execute(&dchat_pool2)
+        .await
+        .unwrap();
+    dchat_pool2.close().await;
+
+    let retry = manager.dispatch_job("dchat", "install-pushed-package", &json!({ "job_id": "JOB-OUT" }).to_string()).await;
+    assert!(retry.is_err(), "stuck 'installing' job must be claimed on re-delivery instead of returning Ok noop");
+    let (_, retried_body) = call(&app, "GET", "/api/plugins/dchat/jobs/JOB-OUT").await;
+    assert_eq!(retried_body["job"]["state"], "failed");
+    assert!(dlabs_http::p2p_pins::collect_package_pins(&manager).await.unwrap().is_empty());
 }
