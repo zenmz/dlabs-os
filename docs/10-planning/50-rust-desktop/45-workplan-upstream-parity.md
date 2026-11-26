@@ -83,8 +83,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 - **Done:** updated `apps/server/src/key_cli.rs` (`dlabs-server key issue` / `key:issue`) to English messages, reads passphrases from stdin by default (suppressing echo via `stty -echo` guard and prompting twice on TTY or verifying two piped lines) while deprecating `--passphrase`, fails closed when `Config::load` errs instead of falling back to relative `./storage`, rejects missing option values and unknown flags, rejects unsupported `--network` values outside `NETWORK_ID`, and verified CLI issuance + end-to-end DMarket signed order submission in `apps/server/tests/core_commands_test.rs` (`14 passed`).
 
 ### U2.4 Remaining DMarket gaps
-- **Status:** todo
-- **Remaining:** record in [70-decisions-and-risks](70-decisions-and-risks.md) the decisions on seller-side accept, reject, and expire; the upstream DMarket console commands (`catalog:catch-up`, see U1.4); and pin registration (U10.4).
+- **Status:** done
+- **Done:** recorded decisions D15–D17 in [70-decisions-and-risks](70-decisions-and-risks.md) covering seller-side accept/reject/expire separation, omitted upstream DMarket console commands (`catalog:catch-up` replaced by `P2pInbound::sync_feeds()`), and explicit fail-closed `"pinned-blobs"` pin registration (U10.4).
 
 ## U3 - DCalendar
 
