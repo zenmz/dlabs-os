@@ -1,9 +1,15 @@
-#![allow(clippy::result_large_err, clippy::needless_borrow)]
+#![allow(clippy::result_large_err)]
 
 pub mod catalog;
+pub mod db;
+pub mod delivery;
+pub mod host;
+pub mod inbound;
 pub mod order;
 pub mod package;
 pub mod routes;
+pub mod trust;
+pub mod wire;
 
 use dlabs_plugin_sdk::prelude::*;
 
@@ -11,7 +17,11 @@ pub fn package() -> Package {
     let mut router = Router::new();
     routes::register_routes(&mut router);
 
-    Package::new().router(router)
+    // catalog and releases arrive via the feed, orders and bundles via mailbox, all as `p2p.inbound`
+    Package::new()
+        .router(router)
+        .event("p2p.inbound", inbound::on_p2p_inbound)
+        .job(inbound::FETCH_ARTIFACT_JOB, inbound::run_fetch_artifact_job)
 }
 
 export_package!(package);

@@ -1,19 +1,91 @@
-//! DMarket Orders: Order wire structs, lifecycle state machine, and persistence.
+//! DMarket orders: signed wire objects, order rows, the shared order protocol and the buyer-side license inbox.
 
-use dlabs_licensing::canonical::Canonical;
+use dlabs_licensing::canonical::{Canonical, CanonicalError};
 use dlabs_licensing::domain_separation::{
-    NETWORK_ID, OBJECT_ORDER_ACCEPTED, OBJECT_ORDER_APPROVED, OBJECT_ORDER_REQUEST,
-    OBJECT_PAYMENT_REPORTED, SCHEMA_VERSION, TAG,
+    NETWORK_ID, OBJECT_ORDER_ACCEPTED, OBJECT_ORDER_APPROVED, OBJECT_ORDER_REQUEST, OBJECT_PAYMENT_REPORTED, SCHEMA_VERSION,
 };
-use dlabs_plugin_sdk::capabilities::db;
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use dlabs_licensing::signed_struct::SignedStruct;
+use dlabs_plugin_sdk::capabilities::{db, p2p};
+use serde_json::{Map, Value, json};
+
+use crate::catalog::MarketStore;
+use crate::db::{int, json as json_col, opt_int, opt_text, text};
+use crate::trust::Trust;
+use crate::wire::Fields;
+
+pub const ORDER_APP: &str = "dmarket-order";
+pub const MSG_ORDER_REQUEST: &str = "order-request";
+pub const MSG_ORDER_ACCEPTED: &str = "order-accepted";
+pub const MSG_PAYMENT_REPORTED: &str = "payment-reported";
+pub const MSG_ORDER_APPROVED: &str = "order-approved";
+pub const MSG_ORDER_STATUS: &str = "order-status";
+
+pub const ROLE_BUYER: &str = "buyer";
+pub const ROLE_SELLER: &str = "seller";
+pub const VERTICAL_LICENSE: &str = "license";
+pub const KIND_SUBSCRIPTION: &str = "subscription";
+
+/// Wide enough for a nervous double click, far narrower than a genuine second purchase.
+const DOUBLE_SUBMIT_WINDOW_SECONDS: i64 = 30;
+
+// ==========================================
+// STATUS + STATE MACHINE
+// ==========================================
+
+pub mod status {
+    pub const SUBMITTED: &str = "submitted";
+    pub const ACCEPTED: &str = "accepted";
+    pub const REJECTED: &str = "rejected";
+    pub const CANCELLED: &str = "cancelled";
+    pub const PAYMENT_REPORTED: &str = "payment_reported";
+    pub const EXPIRED: &str = "expired";
+    pub const APPROVED: &str = "approved";
+    pub const PAYMENT_PROBLEM: &str = "payment_problem";
+    pub const DELIVERED: &str = "delivered";
+    pub const SHIPPED: &str = "shipped";
+    pub const RECEIVED: &str = "received";
+    pub const DISPUTED: &str = "disputed";
+
+    pub const ALL: [&str; 12] = [
+        SUBMITTED, ACCEPTED, REJECTED, CANCELLED, PAYMENT_REPORTED, EXPIRED, APPROVED, PAYMENT_PROBLEM, DELIVERED, SHIPPED,
+        RECEIVED, DISPUTED,
+    ];
+}
+
+/// `OrderStateMachine`: shared transitions plus the terminal ones of each vertical.
+pub fn transition_allowed(vertical: &str, from: &str, to: &str) -> bool {
+    use status::*;
+    let shared = match from {
+        SUBMITTED => matches!(to, ACCEPTED | REJECTED | CANCELLED),
+        ACCEPTED => matches!(to, PAYMENT_REPORTED | EXPIRED),
+        PAYMENT_REPORTED => to == PAYMENT_PROBLEM,
+        PAYMENT_PROBLEM => to == PAYMENT_REPORTED,
+        _ => false,
+    };
+    if shared {
+        return true;
+    }
+    if vertical == "marketplace" {
+        matches!((from, to), (PAYMENT_REPORTED, SHIPPED) | (SHIPPED, RECEIVED | DISPUTED) | (RECEIVED, DISPUTED))
+    } else {
+        matches!((from, to), (PAYMENT_REPORTED, APPROVED) | (APPROVED, DELIVERED))
+    }
+}
+
+fn assert_transition(vertical: &str, from: &str, to: &str) -> Result<(), String> {
+    if transition_allowed(vertical, from, to) {
+        Ok(())
+    } else {
+        Err(format!("Illegal order transition {from} -> {to} for vertical {vertical}."))
+    }
+}
 
 // ==========================================
 // WIRE OBJECTS
 // ==========================================
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Where the seller sends replies: this node's endpoint and encryption key.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuyerReplyAddress {
     pub endpoint_id: String,
     pub encryption_pubkey: String,
@@ -21,52 +93,67 @@ pub struct BuyerReplyAddress {
 }
 
 impl BuyerReplyAddress {
-    pub fn new(endpoint_id: impl Into<String>, encryption_pubkey: impl Into<String>, valid_until: i64) -> Self {
-        Self {
-            endpoint_id: endpoint_id.into(),
-            encryption_pubkey: encryption_pubkey.into(),
-            valid_until,
-        }
+    pub fn to_array(&self) -> Value {
+        json!({ "endpoint_id": self.endpoint_id, "encryption_pubkey": self.encryption_pubkey, "valid_until": self.valid_until })
     }
 
-    pub fn to_value(&self) -> Value {
-        json!({
-            "endpoint_id": self.endpoint_id,
-            "encryption_pubkey": self.encryption_pubkey,
-            "valid_until": self.valid_until,
-        })
+    pub fn from_array(data: &Value) -> Result<Self, String> {
+        let f = Fields(data);
+        Ok(Self { endpoint_id: f.string("endpoint_id")?, encryption_pubkey: f.string("encryption_pubkey")?, valid_until: f.int("valid_until")? })
     }
 }
 
-/// Wire object #1: OrderRequest (Buyer -> Seller)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+macro_rules! signed_wire {
+    ($ty:ty, $object:expr) => {
+        impl SignedStruct for $ty {
+            fn object_type(&self) -> &'static str {
+                $object
+            }
+
+            fn payload(&self) -> Result<Value, CanonicalError> {
+                Ok(self.payload_value())
+            }
+        }
+
+        impl $ty {
+            pub fn to_array(&self) -> Value {
+                let mut value = self.payload_value();
+                value["signature"] = json!(self.signature);
+                value
+            }
+
+            /// Signs with a hex Ed25519 seed (an unlocked role key).
+            pub fn signed_with(mut self, seed_hex: &str) -> Result<Self, String> {
+                self.signature = self.sign_with(seed_hex).map_err(|e| e.to_string())?;
+                Ok(self)
+            }
+        }
+    };
+}
+
+/// Wire object #1: buyer -> seller.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderRequest {
     pub network_id: String,
     pub order_id: String,
     pub offer_hash: String,
     pub seller_endpoint_id: String,
-    pub signer_endpoint_binding_hash: Option<String>,
+    pub signer_endpoint_binding_hash: String,
     pub buyer_node_pubkey: String,
     pub requested_product_id: String,
     pub requested_kind: String,
-    pub requested_term_days: Option<u32>,
+    pub requested_term_days: Option<i64>,
     pub accepted_terms_hash: String,
     pub buyer_reply_address: BuyerReplyAddress,
     pub buyer_note: Option<String>,
     pub created_at: i64,
     pub nonce: String,
-    #[serde(default)]
     pub signature: String,
-    #[serde(default = "default_schema_version")]
-    pub schema_version: u32,
-}
-
-fn default_schema_version() -> u32 {
-    SCHEMA_VERSION
+    pub schema_version: i64,
 }
 
 impl OrderRequest {
-    pub fn payload(&self) -> Value {
+    fn payload_value(&self) -> Value {
         json!({
             "schema_version": self.schema_version,
             "network_id": self.network_id,
@@ -79,103 +166,97 @@ impl OrderRequest {
             "requested_kind": self.requested_kind,
             "requested_term_days": self.requested_term_days,
             "accepted_terms_hash": self.accepted_terms_hash,
-            "buyer_reply_address": self.buyer_reply_address.to_value(),
+            "buyer_reply_address": self.buyer_reply_address.to_array(),
             "buyer_note": self.buyer_note,
             "created_at": self.created_at,
             "nonce": self.nonce,
         })
     }
 
-    pub fn signing_bytes(&self) -> Result<Vec<u8>, String> {
-        Canonical::signing_bytes(TAG, OBJECT_ORDER_REQUEST, &self.payload()).map_err(|e| e.to_string())
-    }
-
-    pub fn sign(&mut self, seed_hex: &str) -> Result<(), String> {
-        let bytes = self.signing_bytes()?;
-        self.signature = Canonical::sign(&bytes, seed_hex).map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn verify_signature(&self, public_key_hex: &str) -> bool {
-        if self.signature.is_empty() {
-            return false;
-        }
-        match self.signing_bytes() {
-            Ok(bytes) => Canonical::verify(&bytes, &self.signature, public_key_hex),
-            Err(_) => false,
-        }
+    pub fn from_array(data: &Value) -> Result<Self, String> {
+        let f = Fields(data);
+        Ok(Self {
+            network_id: f.string("network_id")?,
+            order_id: f.string("order_id")?,
+            offer_hash: f.string("offer_hash")?,
+            seller_endpoint_id: f.string("seller_endpoint_id")?,
+            signer_endpoint_binding_hash: f.string("signer_endpoint_binding_hash")?,
+            buyer_node_pubkey: f.string("buyer_node_pubkey")?,
+            requested_product_id: f.string("requested_product_id")?,
+            requested_kind: f.string("requested_kind")?,
+            requested_term_days: f.opt_int("requested_term_days")?,
+            accepted_terms_hash: f.string("accepted_terms_hash")?,
+            buyer_reply_address: BuyerReplyAddress::from_array(data.get("buyer_reply_address").unwrap_or(&Value::Null))?,
+            buyer_note: f.opt_string("buyer_note")?,
+            created_at: f.int("created_at")?,
+            nonce: f.string("nonce")?,
+            signature: f.opt_string("signature")?.unwrap_or_default(),
+            schema_version: f.int("schema_version")?,
+        })
     }
 }
+signed_wire!(OrderRequest, OBJECT_ORDER_REQUEST);
 
-/// Wire object #2: OrderAccepted (Seller -> Buyer)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Wire object #2: seller -> buyer.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderAccepted {
     pub network_id: String,
     pub order_id: String,
-    pub offer_hash: String,
-    pub payment_amount_minor: u64,
-    pub payment_currency: String,
-    pub payment_due_at: i64,
+    pub accepted_offer_hash: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub payment_deadline: i64,
     pub payment_instructions: String,
-    #[serde(default)]
     pub signature: String,
-    #[serde(default = "default_schema_version")]
-    pub schema_version: u32,
+    pub schema_version: i64,
 }
 
 impl OrderAccepted {
-    pub fn payload(&self) -> Value {
+    fn payload_value(&self) -> Value {
         json!({
             "schema_version": self.schema_version,
             "network_id": self.network_id,
             "order_id": self.order_id,
-            "offer_hash": self.offer_hash,
-            "payment_amount_minor": self.payment_amount_minor,
-            "payment_currency": self.payment_currency,
-            "payment_due_at": self.payment_due_at,
+            "accepted_offer_hash": self.accepted_offer_hash,
+            "amount_minor": self.amount_minor,
+            "currency": self.currency,
+            "payment_deadline": self.payment_deadline,
             "payment_instructions": self.payment_instructions,
         })
     }
 
-    pub fn signing_bytes(&self) -> Result<Vec<u8>, String> {
-        Canonical::signing_bytes(TAG, OBJECT_ORDER_ACCEPTED, &self.payload()).map_err(|e| e.to_string())
-    }
-
-    pub fn sign(&mut self, seed_hex: &str) -> Result<(), String> {
-        let bytes = self.signing_bytes()?;
-        self.signature = Canonical::sign(&bytes, seed_hex).map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn verify_signature(&self, public_key_hex: &str) -> bool {
-        if self.signature.is_empty() {
-            return false;
-        }
-        match self.signing_bytes() {
-            Ok(bytes) => Canonical::verify(&bytes, &self.signature, public_key_hex),
-            Err(_) => false,
-        }
+    pub fn from_array(data: &Value) -> Result<Self, String> {
+        let f = Fields(data);
+        Ok(Self {
+            network_id: f.string("network_id")?,
+            order_id: f.string("order_id")?,
+            accepted_offer_hash: f.string("accepted_offer_hash")?,
+            amount_minor: f.int("amount_minor")?,
+            currency: f.string("currency")?,
+            payment_deadline: f.int("payment_deadline")?,
+            payment_instructions: f.string("payment_instructions")?,
+            signature: f.opt_string("signature")?.unwrap_or_default(),
+            schema_version: f.int("schema_version")?,
+        })
     }
 }
+signed_wire!(OrderAccepted, OBJECT_ORDER_ACCEPTED);
 
-/// Wire object #3: PaymentReported (Buyer -> Seller)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Wire object #3: buyer -> seller.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaymentReported {
     pub network_id: String,
     pub order_id: String,
     pub transfer_reference: String,
     pub transfer_time_claimed: i64,
-    pub amount_claimed: u64,
+    pub amount_claimed: i64,
     pub proof_blob_id: Option<String>,
-    pub reported_at: i64,
-    #[serde(default)]
     pub signature: String,
-    #[serde(default = "default_schema_version")]
-    pub schema_version: u32,
+    pub schema_version: i64,
 }
 
 impl PaymentReported {
-    pub fn payload(&self) -> Value {
+    fn payload_value(&self) -> Value {
         json!({
             "schema_version": self.schema_version,
             "network_id": self.network_id,
@@ -184,276 +265,560 @@ impl PaymentReported {
             "transfer_time_claimed": self.transfer_time_claimed,
             "amount_claimed": self.amount_claimed,
             "proof_blob_id": self.proof_blob_id,
-            "reported_at": self.reported_at,
         })
     }
 
-    pub fn signing_bytes(&self) -> Result<Vec<u8>, String> {
-        Canonical::signing_bytes(TAG, OBJECT_PAYMENT_REPORTED, &self.payload()).map_err(|e| e.to_string())
-    }
-
-    pub fn sign(&mut self, seed_hex: &str) -> Result<(), String> {
-        let bytes = self.signing_bytes()?;
-        self.signature = Canonical::sign(&bytes, seed_hex).map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn verify_signature(&self, public_key_hex: &str) -> bool {
-        if self.signature.is_empty() {
-            return false;
-        }
-        match self.signing_bytes() {
-            Ok(bytes) => Canonical::verify(&bytes, &self.signature, public_key_hex),
-            Err(_) => false,
-        }
+    pub fn from_array(data: &Value) -> Result<Self, String> {
+        let f = Fields(data);
+        Ok(Self {
+            network_id: f.string("network_id")?,
+            order_id: f.string("order_id")?,
+            transfer_reference: f.string("transfer_reference")?,
+            transfer_time_claimed: f.int("transfer_time_claimed")?,
+            amount_claimed: f.int("amount_claimed")?,
+            proof_blob_id: f.opt_string("proof_blob_id")?,
+            signature: f.opt_string("signature")?.unwrap_or_default(),
+            schema_version: f.int("schema_version")?,
+        })
     }
 }
+signed_wire!(PaymentReported, OBJECT_PAYMENT_REPORTED);
 
-/// Wire object #4: OrderApproved (Seller -> Buyer)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Wire object #4: seller -> buyer.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderApproved {
     pub network_id: String,
     pub order_id: String,
+    pub approval_id: String,
     pub license_id: String,
     pub license_event_hash: String,
     pub approved_at: i64,
-    #[serde(default)]
     pub signature: String,
-    #[serde(default = "default_schema_version")]
-    pub schema_version: u32,
+    pub schema_version: i64,
 }
 
 impl OrderApproved {
-    pub fn payload(&self) -> Value {
+    fn payload_value(&self) -> Value {
         json!({
             "schema_version": self.schema_version,
             "network_id": self.network_id,
             "order_id": self.order_id,
+            "approval_id": self.approval_id,
             "license_id": self.license_id,
             "license_event_hash": self.license_event_hash,
             "approved_at": self.approved_at,
         })
     }
 
-    pub fn signing_bytes(&self) -> Result<Vec<u8>, String> {
-        Canonical::signing_bytes(TAG, OBJECT_ORDER_APPROVED, &self.payload()).map_err(|e| e.to_string())
+    pub fn from_array(data: &Value) -> Result<Self, String> {
+        let f = Fields(data);
+        Ok(Self {
+            network_id: f.string("network_id")?,
+            order_id: f.string("order_id")?,
+            approval_id: f.string("approval_id")?,
+            license_id: f.string("license_id")?,
+            license_event_hash: f.string("license_event_hash")?,
+            approved_at: f.int("approved_at")?,
+            signature: f.opt_string("signature")?.unwrap_or_default(),
+            schema_version: f.int("schema_version")?,
+        })
+    }
+}
+signed_wire!(OrderApproved, OBJECT_ORDER_APPROVED);
+
+// ==========================================
+// ORDER ROWS
+// ==========================================
+
+const ORDER_COLUMNS: &str = "id, order_id, role, vertical, counterparty_endpoint_id, seller_cert_id, status, request_json, \
+    accepted_json, payment_reported_json, approved_json, fulfillment_json, receipt_issued_at, license_id, \
+    license_event_hash, payment_note, reason_code, created_at, updated_at";
+
+/// One `dmarket_orders` row; one row per order per role on this node.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrderRecord {
+    pub id: i64,
+    pub order_id: String,
+    pub role: String,
+    pub vertical: String,
+    pub counterparty_endpoint_id: Option<String>,
+    pub seller_cert_id: Option<String>,
+    pub status: String,
+    pub request_json: Value,
+    pub accepted_json: Value,
+    pub payment_reported_json: Value,
+    pub approved_json: Value,
+    pub fulfillment_json: Value,
+    pub receipt_issued_at: Option<i64>,
+    pub license_id: Option<String>,
+    pub license_event_hash: Option<String>,
+    pub payment_note: Option<String>,
+    pub reason_code: Option<String>,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
+
+impl OrderRecord {
+    fn from_row(row: &db::DbRow) -> Self {
+        Self {
+            id: int(row, "id"),
+            order_id: text(row, "order_id"),
+            role: text(row, "role"),
+            // rows written before the vertical column read as license
+            vertical: opt_text(row, "vertical").unwrap_or_else(|| VERTICAL_LICENSE.to_string()),
+            counterparty_endpoint_id: opt_text(row, "counterparty_endpoint_id"),
+            seller_cert_id: opt_text(row, "seller_cert_id"),
+            status: text(row, "status"),
+            request_json: json_col(row, "request_json"),
+            accepted_json: json_col(row, "accepted_json"),
+            payment_reported_json: json_col(row, "payment_reported_json"),
+            approved_json: json_col(row, "approved_json"),
+            fulfillment_json: json_col(row, "fulfillment_json"),
+            receipt_issued_at: opt_int(row, "receipt_issued_at"),
+            license_id: opt_text(row, "license_id"),
+            license_event_hash: opt_text(row, "license_event_hash"),
+            payment_note: opt_text(row, "payment_note"),
+            reason_code: opt_text(row, "reason_code"),
+            created_at: opt_text(row, "created_at"),
+            updated_at: opt_text(row, "updated_at"),
+        }
     }
 
-    pub fn sign(&mut self, seed_hex: &str) -> Result<(), String> {
-        let bytes = self.signing_bytes()?;
-        self.signature = Canonical::sign(&bytes, seed_hex).map_err(|e| e.to_string())?;
-        Ok(())
+    /// The row as the Laravel model serializes it (JSON columns decoded, ISO timestamps).
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "order_id": self.order_id,
+            "role": self.role,
+            "vertical": self.vertical,
+            "counterparty_endpoint_id": self.counterparty_endpoint_id,
+            "seller_cert_id": self.seller_cert_id,
+            "status": self.status,
+            "request_json": self.request_json,
+            "accepted_json": self.accepted_json,
+            "payment_reported_json": self.payment_reported_json,
+            "approved_json": self.approved_json,
+            "fulfillment_json": self.fulfillment_json,
+            "receipt_issued_at": self.receipt_issued_at,
+            "license_id": self.license_id,
+            "license_event_hash": self.license_event_hash,
+            "payment_note": self.payment_note,
+            "reason_code": self.reason_code,
+            "created_at": self.created_at.as_deref().map(iso_timestamp),
+            "updated_at": self.updated_at.as_deref().map(iso_timestamp),
+        })
     }
 
-    pub fn verify_signature(&self, public_key_hex: &str) -> bool {
-        if self.signature.is_empty() {
-            return false;
+    /// `OrderRecords::counterpartyOf()`: the counterparty column, never a vertical-specific request field.
+    pub fn counterparty(&self) -> String {
+        self.counterparty_endpoint_id.clone().unwrap_or_default()
+    }
+
+    pub fn requested_product_id(&self) -> Option<&str> {
+        self.request_json.get("requested_product_id").and_then(Value::as_str)
+    }
+}
+
+fn iso_timestamp(raw: &str) -> String {
+    chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S")
+        .map(|dt| dt.and_utc().format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string())
+        .unwrap_or_else(|_| raw.to_string())
+}
+
+fn stamp(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0).unwrap_or_default().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+pub struct OrderRecords;
+
+impl OrderRecords {
+    pub fn find(order_id: &str, role: &str) -> Result<Option<OrderRecord>, String> {
+        Ok(db::query(
+            &format!("SELECT {ORDER_COLUMNS} FROM dmarket_orders WHERE order_id = ? AND role = ? LIMIT 1"),
+            &[order_id, role],
+        )?
+        .first()
+        .map(OrderRecord::from_row))
+    }
+
+    pub fn require(order_id: &str, role: &str) -> Result<OrderRecord, String> {
+        Self::find(order_id, role)?.ok_or_else(|| format!("Order {order_id} ({role}) not found."))
+    }
+
+    /// One row per order_id per node (buyer XOR seller).
+    pub fn find_any(order_id: &str) -> Result<Option<OrderRecord>, String> {
+        Ok(db::query(&format!("SELECT {ORDER_COLUMNS} FROM dmarket_orders WHERE order_id = ? LIMIT 1"), &[order_id])?
+            .first()
+            .map(OrderRecord::from_row))
+    }
+
+    /// Buyer orders, newest first.
+    pub fn buyer_orders() -> Result<Vec<OrderRecord>, String> {
+        Ok(db::query(
+            &format!("SELECT {ORDER_COLUMNS} FROM dmarket_orders WHERE role = ? ORDER BY created_at DESC, id DESC"),
+            &[ROLE_BUYER],
+        )?
+        .iter()
+        .map(OrderRecord::from_row)
+        .collect())
+    }
+
+    /// Latest buyer order of a product that did not end without entitlement (cancelled/rejected/expired excluded).
+    pub fn latest_buyer_order_for(product_id: &str) -> Result<Option<OrderRecord>, String> {
+        Ok(db::query(
+            &format!(
+                "SELECT {ORDER_COLUMNS} FROM dmarket_orders WHERE role = ? AND status NOT IN (?, ?, ?) \
+                 AND json_extract(request_json, '$.requested_product_id') = ? ORDER BY created_at DESC, id DESC LIMIT 1"
+            ),
+            &[ROLE_BUYER, status::CANCELLED, status::REJECTED, status::EXPIRED, product_id],
+        )?
+        .first()
+        .map(OrderRecord::from_row))
+    }
+
+    /// Sets the given columns (JSON values are stored encoded; `null` stores NULL) and bumps `updated_at`.
+    pub fn update(record: &OrderRecord, changes: &[(&str, Value)]) -> Result<OrderRecord, String> {
+        let mut sets = Vec::new();
+        let mut params: Vec<String> = Vec::new();
+        for (column, value) in changes {
+            sets.push(format!("{column} = NULLIF(?, '')"));
+            params.push(match value {
+                Value::Null => String::new(),
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                other => other.to_string(),
+            });
         }
-        match self.signing_bytes() {
-            Ok(bytes) => Canonical::verify(&bytes, &self.signature, public_key_hex),
-            Err(_) => false,
+        sets.push("updated_at = ?".to_string());
+        params.push(crate::db::now_stamp());
+        params.push(record.id.to_string());
+        let refs: Vec<&str> = params.iter().map(String::as_str).collect();
+        db::execute(&format!("UPDATE dmarket_orders SET {} WHERE id = ?", sets.join(", ")), &refs)?;
+        Self::find(&record.order_id, &record.role)?.ok_or_else(|| "order vanished after update".to_string())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create(
+        order_id: &str,
+        role: &str,
+        vertical: &str,
+        counterparty: Option<&str>,
+        seller_cert_id: Option<&str>,
+        status: &str,
+        request: &Value,
+        created_at: &str,
+    ) -> Result<OrderRecord, String> {
+        db::execute(
+            "INSERT INTO dmarket_orders (order_id, role, vertical, counterparty_endpoint_id, seller_cert_id, status, request_json, created_at, updated_at) \
+             VALUES (?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?)",
+            &[
+                order_id,
+                role,
+                vertical,
+                counterparty.unwrap_or(""),
+                seller_cert_id.unwrap_or(""),
+                status,
+                &request.to_string(),
+                created_at,
+                created_at,
+            ],
+        )?;
+        Self::require(order_id, role)
+    }
+}
+
+// ==========================================
+// MESSENGER
+// ==========================================
+
+/// Single send path so the known-contact gate lives in one place.
+pub struct OrderMessenger;
+
+impl OrderMessenger {
+    pub fn assert_known_contact(endpoint_id: &str) -> Result<(), String> {
+        let contacts: Value = serde_json::from_str(&p2p::contacts()).unwrap_or(Value::Null);
+        let known = contacts
+            .as_array()
+            .is_some_and(|list| list.iter().any(|c| c.get("endpoint_id").and_then(Value::as_str) == Some(endpoint_id)));
+        if known {
+            Ok(())
+        } else {
+            Err(format!("Recipient {endpoint_id} is not a known contact; add the contact before sending an order."))
         }
+    }
+
+    pub fn send(recipient: &str, msg_type: &str, order_id: &str, payload: &Value) -> Result<(), String> {
+        Self::assert_known_contact(recipient)?;
+        p2p::mailbox::send_frame(recipient, ORDER_APP, msg_type, &format!("{order_id}:{msg_type}"), &payload.to_string())
+    }
+
+    pub fn send_status_notice(recipient: &str, order_id: &str, status: &str, reason_code: &str, now: i64) -> Result<(), String> {
+        Self::send(
+            recipient,
+            MSG_ORDER_STATUS,
+            order_id,
+            &json!({ "order_id": order_id, "status": status, "reason_code": reason_code, "at": now }),
+        )
     }
 }
 
 // ==========================================
 // ORDER SERVICE
 // ==========================================
-pub struct OrderService;
 
-impl OrderService {
-    pub fn list_buyer_orders() -> Result<Vec<Value>, String> {
-        let rows = db::query(
-            "SELECT id, order_id, role, vertical, counterparty_endpoint_id, seller_cert_id, status, \
-                    request_json, accepted_json, payment_reported_json, approved_json, fulfillment_json, \
-                    receipt_issued_at, license_id, license_event_hash, payment_note, reason_code, created_at, updated_at \
-             FROM dmarket_orders WHERE role = 'buyer' ORDER BY id DESC",
-            &[],
-        ).map_err(|e| e.to_string())?;
+/// An unlocked buyer key: public key + hex seed.
+#[derive(Debug, Clone)]
+pub struct SigningKey {
+    pub public_key: String,
+    pub seed_hex: String,
+}
 
-        let mut list = Vec::new();
-        for r in rows {
-            let id: i64 = r.get("id").and_then(|v| v.parse().ok()).unwrap_or(0);
-            let order_id = r.get("order_id").unwrap_or("");
-            let role = r.get("role").unwrap_or("buyer");
-            let status = r.get("status").unwrap_or("requested");
-            let req_json = r.get("request_json").and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or(Value::Null);
-            let accepted_json = r.get("accepted_json").and_then(|s| serde_json::from_str::<Value>(s).ok());
-            let payment_json = r.get("payment_reported_json").and_then(|s| serde_json::from_str::<Value>(s).ok());
-            let approved_json = r.get("approved_json").and_then(|s| serde_json::from_str::<Value>(s).ok());
-            let created_at = r.get("created_at").map(|s| s.to_string());
-            let updated_at = r.get("updated_at").map(|s| s.to_string());
+/// Shared order protocol for both roles; the end of a license transaction belongs to the inbox below.
+pub struct OrderService<'a> {
+    trust: &'a dyn Trust,
+}
 
-            list.push(json!({
-                "id": id,
-                "order_id": order_id,
-                "role": role,
-                "vertical": r.get("vertical").unwrap_or("license"),
-                "status": status,
-                "counterparty_endpoint_id": r.get("counterparty_endpoint_id"),
-                "seller_cert_id": r.get("seller_cert_id"),
-                "request_json": req_json,
-                "accepted_json": accepted_json,
-                "payment_reported_json": payment_json,
-                "approved_json": approved_json,
-                "license_id": r.get("license_id"),
-                "license_event_hash": r.get("license_event_hash"),
-                "created_at": created_at,
-                "updated_at": updated_at,
-            }));
-        }
-
-        Ok(list)
+impl<'a> OrderService<'a> {
+    pub fn new(trust: &'a dyn Trust) -> Self {
+        Self { trust }
     }
 
     pub fn submit(
+        &self,
         offer_id: &str,
-        requested_term_days: Option<u32>,
-        buyer_reply_address: BuyerReplyAddress,
+        requested_term_days: Option<i64>,
+        reply_address: BuyerReplyAddress,
         buyer_note: Option<String>,
-        buyer_seed_hex: &str,
+        key: &SigningKey,
         now: i64,
-    ) -> Result<Value, String> {
-        let (buyer_pubkey, _) = Canonical::keypair_from_seed(buyer_seed_hex).map_err(|e| e.to_string())?;
+    ) -> Result<OrderRecord, String> {
+        let market = MarketStore::new(self.trust);
+        let offer = market
+            .verified_offer_by_id(offer_id)?
+            .ok_or_else(|| format!("Offer \"{offer_id}\" not found or not yet verified in MarketStore."))?;
+        if !offer.is_valid_at(now) {
+            return Err(format!("Offer \"{offer_id}\" is not valid now (expired or not yet started)."));
+        }
+        let product = market
+            .verified_product(&offer.product_id)?
+            .ok_or_else(|| format!("ProductDefinition \"{}\" not found or not verified in MarketStore.", offer.product_id))?;
 
-        // Find offer
-        let rows = db::query(
-            "SELECT o.content_hash, o.product_id, o.kind, p.terms_hash, o.seller_endpoint_id, o.seller_cert_id, o.signer_endpoint_binding_hash \
-             FROM dmarket_catalog_offers o \
-             JOIN dmarket_catalog_products p ON o.product_id = p.product_id \
-             WHERE o.offer_id = ? AND o.verify_status = 'valid'",
-            &[offer_id],
-        ).map_err(|e| e.to_string())?;
-
-        let row = rows.first().ok_or_else(|| "Offer not found or not verified".to_string())?;
-        let offer_hash = row.get("content_hash").unwrap_or("");
-        let product_id = row.get("product_id").unwrap_or("");
-        let kind = row.get("kind").unwrap_or("lifetime");
-        let terms_hash = row.get("terms_hash").unwrap_or("");
-        let seller_endpoint_id = row.get("seller_endpoint_id").unwrap_or("");
-        let seller_cert_id = row.get("seller_cert_id").unwrap_or("");
-        let binding_hash = row.get("signer_endpoint_binding_hash").map(|s| s.to_string());
-
-        let order_id = format!("order-{}", uuid::Uuid::new_v4());
-        let nonce = format!("nonce-{}", uuid::Uuid::new_v4());
-
-        let mut req = OrderRequest {
-            network_id: NETWORK_ID.to_string(),
-            order_id: order_id.clone(),
-            offer_hash: offer_hash.to_string(),
-            seller_endpoint_id: seller_endpoint_id.to_string(),
-            signer_endpoint_binding_hash: binding_hash,
-            buyer_node_pubkey: buyer_pubkey,
-            requested_product_id: product_id.to_string(),
-            requested_kind: kind.to_string(),
-            requested_term_days,
-            accepted_terms_hash: terms_hash.to_string(),
-            buyer_reply_address: buyer_reply_address.clone(),
-            buyer_note,
-            created_at: now,
-            nonce,
-            signature: String::new(),
-            schema_version: SCHEMA_VERSION,
+        let term_days = if offer.kind == KIND_SUBSCRIPTION {
+            let Some(days) = requested_term_days else {
+                return Err("requestedTermDays is required for offers of kind=subscription.".to_string());
+            };
+            if let Some(offer_days) = offer.term_days
+                && days != offer_days
+            {
+                return Err(format!("requestedTermDays ({days}) does not match the offer term_days ({offer_days})."));
+            }
+            if !product.allows_term_days(Some(days)) {
+                return Err("requestedTermDays is not in the ProductDefinition allowed_terms_days.".to_string());
+            }
+            Some(days)
+        } else {
+            None
         };
 
-        req.sign(buyer_seed_hex)?;
+        OrderMessenger::assert_known_contact(&offer.seller_endpoint_id)?;
 
-        let req_json = serde_json::to_string(&req.payload()).map_err(|e| e.to_string())?;
-        let now_str = chrono::Utc::now().to_rfc3339();
+        // a time window, not a permanent ban: ordering the same offer twice is legal, twice within seconds is not
+        let offer_hash = offer.offer_hash();
+        let duplicate = db::query(
+            &format!(
+                "SELECT {ORDER_COLUMNS} FROM dmarket_orders WHERE role = ? AND status = ? \
+                 AND json_extract(request_json, '$.offer_hash') = ? AND created_at >= ? ORDER BY created_at DESC LIMIT 1"
+            ),
+            &[ROLE_BUYER, status::SUBMITTED, &offer_hash, &stamp(now - DOUBLE_SUBMIT_WINDOW_SECONDS)],
+        )?;
+        if let Some(row) = duplicate.first() {
+            return Ok(OrderRecord::from_row(row));
+        }
 
-        db::execute(
-            "INSERT INTO dmarket_orders \
-             (order_id, role, vertical, counterparty_endpoint_id, seller_cert_id, status, request_json, created_at, updated_at) \
-             VALUES (?, 'buyer', 'license', ?, ?, 'requested', ?, ?, ?)",
-            &[&order_id, seller_endpoint_id, seller_cert_id, &req_json, &now_str, &now_str],
-        ).map_err(|e| e.to_string())?;
+        let request = OrderRequest {
+            network_id: NETWORK_ID.to_string(),
+            order_id: uuid::Uuid::new_v4().to_string(),
+            offer_hash,
+            seller_endpoint_id: offer.seller_endpoint_id.clone(),
+            signer_endpoint_binding_hash: offer.signer_endpoint_binding_hash.clone(),
+            buyer_node_pubkey: key.public_key.clone(),
+            requested_product_id: offer.product_id.clone(),
+            requested_kind: offer.kind.clone(),
+            requested_term_days: term_days,
+            accepted_terms_hash: product.terms_hash.clone(),
+            buyer_reply_address: reply_address,
+            buyer_note,
+            created_at: now,
+            nonce: random_hex(16),
+            signature: String::new(),
+            schema_version: i64::from(SCHEMA_VERSION),
+        }
+        .signed_with(&key.seed_hex)?;
 
-        // Send P2P mailbox message to seller
-        let p2p_payload = json!({
-            "type": "order_request",
-            "order": req,
-        });
-        let msg_bytes = serde_json::to_vec(&p2p_payload).unwrap_or_default();
-        let _ = dlabs_plugin_sdk::capabilities::p2p::mailbox::send(seller_endpoint_id, "dmarket:order", &msg_bytes);
-
-        Ok(json!({
-            "order_id": order_id,
-            "role": "buyer",
-            "status": "requested",
-            "request_json": req.payload(),
-            "created_at": now_str,
-        }))
+        let record = OrderRecords::create(
+            &request.order_id,
+            ROLE_BUYER,
+            VERTICAL_LICENSE,
+            Some(&offer.seller_endpoint_id),
+            Some(&offer.seller_cert_id),
+            status::SUBMITTED,
+            &request.to_array(),
+            &stamp(now),
+        )?;
+        OrderMessenger::send(&offer.seller_endpoint_id, MSG_ORDER_REQUEST, &request.order_id, &request.to_array())?;
+        Ok(record)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn report_payment(
+        &self,
         order_id: &str,
         transfer_reference: &str,
         transfer_time_claimed: i64,
-        amount_claimed: u64,
+        amount_claimed: i64,
         proof_blob_id: Option<String>,
-        buyer_seed_hex: &str,
-        now: i64,
-    ) -> Result<Value, String> {
-        let rows = db::query(
-            "SELECT id, status, counterparty_endpoint_id, request_json, accepted_json \
-             FROM dmarket_orders WHERE order_id = ? AND role = 'buyer'",
-            &[order_id],
-        ).map_err(|e| e.to_string())?;
-
-        let row = rows.first().ok_or_else(|| "Order not found".to_string())?;
-        let seller_ep = row.get("counterparty_endpoint_id").unwrap_or("");
-
-        let mut p_rep = PaymentReported {
-            network_id: NETWORK_ID.to_string(),
+        key: &SigningKey,
+    ) -> Result<OrderRecord, String> {
+        let record = OrderRecords::require(order_id, ROLE_BUYER)?;
+        assert_transition(&record.vertical, &record.status, status::PAYMENT_REPORTED)?;
+        let network_id = record.request_json.get("network_id").and_then(Value::as_str).unwrap_or(NETWORK_ID).to_string();
+        let reported = PaymentReported {
+            network_id,
             order_id: order_id.to_string(),
             transfer_reference: transfer_reference.to_string(),
             transfer_time_claimed,
             amount_claimed,
             proof_blob_id,
-            reported_at: now,
             signature: String::new(),
-            schema_version: SCHEMA_VERSION,
+            schema_version: i64::from(SCHEMA_VERSION),
+        }
+        .signed_with(&key.seed_hex)?;
+        let record = OrderRecords::update(
+            &record,
+            &[("status", json!(status::PAYMENT_REPORTED)), ("payment_reported_json", reported.to_array())],
+        )?;
+        OrderMessenger::send(&record.counterparty(), MSG_PAYMENT_REPORTED, order_id, &reported.to_array())?;
+        Ok(record)
+    }
+
+    /// A local transition with no new buyer signature.
+    pub fn cancel(&self, order_id: &str, reason_code: &str, now: i64) -> Result<OrderRecord, String> {
+        let record = OrderRecords::require(order_id, ROLE_BUYER)?;
+        assert_transition(&record.vertical, &record.status, status::CANCELLED)?;
+        let record = OrderRecords::update(&record, &[("status", json!(status::CANCELLED)), ("reason_code", json!(reason_code))])?;
+        OrderMessenger::send_status_notice(&record.counterparty(), order_id, status::CANCELLED, reason_code, now)?;
+        Ok(record)
+    }
+
+    /// Idempotent (mailbox is at-least-once); the receiver decides the vertical, never the message.
+    pub fn ingest_incoming_request(&self, request: &Value) -> Result<(), String> {
+        let order_id = request.get("order_id").and_then(Value::as_str).ok_or("order-request without order_id")?;
+        if OrderRecords::find(order_id, ROLE_SELLER)?.is_some() {
+            return Ok(());
+        }
+        let counterparty = request.pointer("/buyer_reply_address/endpoint_id").and_then(Value::as_str);
+        // derived locally from the verified catalog, never claimed by the sender
+        let seller_cert = match request.get("offer_hash").and_then(Value::as_str).filter(|h| !h.is_empty()) {
+            Some(hash) => MarketStore::seller_cert_for_offer_hash(hash)?,
+            None => None,
         };
-
-        p_rep.sign(buyer_seed_hex)?;
-
-        let prep_json = serde_json::to_string(&p_rep.payload()).map_err(|e| e.to_string())?;
-        let now_str = chrono::Utc::now().to_rfc3339();
-
-        db::execute(
-            "UPDATE dmarket_orders SET status = 'payment_reported', payment_reported_json = ?, updated_at = ? \
-             WHERE order_id = ? AND role = 'buyer'",
-            &[&prep_json, &now_str, order_id],
-        ).map_err(|e| e.to_string())?;
-
-        let p2p_payload = json!({
-            "type": "payment_reported",
-            "payment": p_rep,
-        });
-        let msg_bytes = serde_json::to_vec(&p2p_payload).unwrap_or_default();
-        let _ = dlabs_plugin_sdk::capabilities::p2p::mailbox::send(seller_ep, "dmarket:order", &msg_bytes);
-
-        Ok(json!({
-            "order_id": order_id,
-            "status": "payment_reported",
-            "payment_reported_json": p_rep.payload(),
-            "updated_at": now_str,
-        }))
+        OrderRecords::create(
+            order_id,
+            ROLE_SELLER,
+            VERTICAL_LICENSE,
+            counterparty,
+            seller_cert.as_deref(),
+            status::SUBMITTED,
+            request,
+            &crate::db::now_stamp(),
+        )?;
+        Ok(())
     }
 
-    pub fn cancel(order_id: &str, reason_code: &str, _now: i64) -> Result<Value, String> {
-        let now_str = chrono::Utc::now().to_rfc3339();
-        db::execute(
-            "UPDATE dmarket_orders SET status = 'cancelled', reason_code = ?, updated_at = ? \
-             WHERE order_id = ? AND role = 'buyer'",
-            &[reason_code, &now_str, order_id],
-        ).map_err(|e| e.to_string())?;
-
-        Ok(json!({
-            "order_id": order_id,
-            "status": "cancelled",
-            "reason_code": reason_code,
-            "updated_at": now_str,
-        }))
+    pub fn ingest_accepted(&self, accepted: &Value) -> Result<(), String> {
+        let order_id = accepted.get("order_id").and_then(Value::as_str).ok_or("order-accepted without order_id")?;
+        let Some(record) = OrderRecords::find(order_id, ROLE_BUYER)? else { return Ok(()) };
+        if record.status != status::SUBMITTED {
+            return Ok(());
+        }
+        OrderRecords::update(&record, &[("status", json!(status::ACCEPTED)), ("accepted_json", accepted.clone())])?;
+        Ok(())
     }
+
+    pub fn ingest_payment_reported(&self, reported: &Value) -> Result<(), String> {
+        let order_id = reported.get("order_id").and_then(Value::as_str).ok_or("payment-reported without order_id")?;
+        let Some(record) = OrderRecords::find(order_id, ROLE_SELLER)? else { return Ok(()) };
+        if record.status != status::ACCEPTED {
+            return Ok(());
+        }
+        OrderRecords::update(&record, &[("status", json!(status::PAYMENT_REPORTED)), ("payment_reported_json", reported.clone())])?;
+        Ok(())
+    }
+
+    pub fn ingest_status_notice(&self, notice: &Value) -> Result<(), String> {
+        let (Some(order_id), Some(next)) = (
+            notice.get("order_id").and_then(Value::as_str),
+            notice.get("status").and_then(Value::as_str).filter(|s| status::ALL.contains(s)),
+        ) else {
+            return Ok(());
+        };
+        let Some(record) = OrderRecords::find_any(order_id)? else { return Ok(()) };
+        if !transition_allowed(&record.vertical, &record.status, next) {
+            return Ok(());
+        }
+        let reason = notice.get("reason_code").cloned().unwrap_or(Value::Null);
+        OrderRecords::update(&record, &[("status", json!(next)), ("reason_code", reason)])?;
+        Ok(())
+    }
+}
+
+/// Buyer side of the license order: receiving a license needs no issuance classes.
+pub struct LicenseOrderInbox;
+
+impl LicenseOrderInbox {
+    pub fn ingest_approved(approved: &Value) -> Result<(), String> {
+        let order_id = approved.get("order_id").and_then(Value::as_str).ok_or("order-approved without order_id")?;
+        let Some(record) = OrderRecords::find(order_id, ROLE_BUYER)? else { return Ok(()) };
+        if record.status != status::PAYMENT_REPORTED {
+            return Ok(());
+        }
+        OrderRecords::update(
+            &record,
+            &[
+                ("status", json!(status::APPROVED)),
+                ("approved_json", approved.clone()),
+                ("license_id", approved.get("license_id").cloned().unwrap_or(Value::Null)),
+                ("license_event_hash", approved.get("license_event_hash").cloned().unwrap_or(Value::Null)),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// After a successful bundle import, via `LicensePayload::order_ref_hash`.
+    pub fn mark_delivered(order_id: &str) -> Result<(), String> {
+        let Some(record) = OrderRecords::find(order_id, ROLE_BUYER)? else { return Ok(()) };
+        if record.status != status::APPROVED {
+            return Ok(());
+        }
+        OrderRecords::update(&record, &[("status", json!(status::DELIVERED))])?;
+        Ok(())
+    }
+}
+
+fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut buf);
+    hex::encode(buf)
+}
+
+/// Fields that must merge into `fulfillment_json`, which other writers share.
+pub fn merged_fulfillment(record: &OrderRecord, key: &str, value: Value) -> Value {
+    let mut map = record.fulfillment_json.as_object().cloned().unwrap_or_else(Map::new);
+    map.insert(key.to_string(), value);
+    Value::Object(map)
+}
+
+/// Public key of a hex seed (tests and fixtures).
+pub fn public_key_of(seed_hex: &str) -> Result<String, String> {
+    Canonical::keypair_from_seed(seed_hex).map(|(public, _)| public).map_err(|e| e.to_string())
 }

@@ -18,8 +18,13 @@
             "db": true,
             "kv": true,
             "settings": ["*"],
+            "bus": true,
+            "licensing": true,
+            "keyvault": ["buyer"],
+            "manage_packages": true,
+            "realtime": ["dmarket-orders", "licenses"],
             "p2p": {
-                "mailboxes": ["dmarket", "dmarket:order", "dmarket:bundle"]
+                "mailboxes": ["dmarket-order", "dmarket-license", "dmarket-catalog"]
             },
             "files": [
                 {
