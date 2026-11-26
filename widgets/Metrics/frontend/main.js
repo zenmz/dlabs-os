@@ -1,21 +1,16 @@
 import { mount, unmount } from 'svelte';
-import CPUWidget from './CPUWidget.svelte';
-import StorageWidget from './StorageWidget.svelte';
-import MemoryWidget from './MemoryWidget.svelte';
-import SystemMonitorDetail from './SystemMonitorDetail.svelte';
+import OverviewWidget from './OverviewWidget.svelte';
+import SystemMonitorApp from './SystemMonitorApp.svelte';
+import { DETAIL_WINDOW } from './surfaces.js';
 
 export const surfaces = [
-    { id: 'cpu', kind: 'rail', order: 1 },
-    { id: 'storage', kind: 'rail', order: 2 },
-    { id: 'memory', kind: 'rail', order: 3 },
-    { id: 'system-monitor', kind: 'window', title: 'System Monitor', width: 460, height: 680 },
+    { id: 'overview', kind: 'rail', order: 1 },
+    { id: DETAIL_WINDOW.pluginSlug, kind: 'window', title: DETAIL_WINDOW.title, width: DETAIL_WINDOW.width, height: DETAIL_WINDOW.height },
 ];
 
 const COMPONENTS = {
-    cpu: CPUWidget,
-    storage: StorageWidget,
-    memory: MemoryWidget,
-    'system-monitor': SystemMonitorDetail,
+    overview: OverviewWidget,
+    [DETAIL_WINDOW.pluginSlug]: SystemMonitorApp,
 };
 
 const instances = new Map();

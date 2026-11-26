@@ -1,45 +1,27 @@
 {
     "slug": "metrics",
     "name": "System Metrics",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "compat": {
         "min_kernel": "1.3.0"
     },
-    "description": "Kartu rail CPU/Storage/Memory + window System Monitor (CPU per-core, RAM, Storage). Data dari daemon metricsd via SSE.",
+    "description": "One rail card (CPU, RAM, storage, network with sparklines) that opens the System Monitor window: live and historical charts, per-core load, per-interface throughput, top processes and threshold events. Data from the metricsd daemon over SSE.",
     "backend": "Metrics",
     "surfaces": [
         {
-            "id": "cpu",
+            "id": "overview",
             "kind": "rail",
             "order": 1,
             "grid": {
                 "colSpan": 6,
-                "rowSpan": 2
-            }
-        },
-        {
-            "id": "storage",
-            "kind": "rail",
-            "order": 2,
-            "grid": {
-                "colSpan": 6,
-                "rowSpan": 4
-            }
-        },
-        {
-            "id": "memory",
-            "kind": "rail",
-            "order": 3,
-            "grid": {
-                "colSpan": 6,
-                "rowSpan": 4
+                "rowSpan": 6
             }
         },
         {
             "id": "system-monitor",
             "kind": "window",
             "title": "System Monitor",
-            "width": 460,
+            "width": 980,
             "height": 680
         }
     ],

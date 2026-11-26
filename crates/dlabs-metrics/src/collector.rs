@@ -1,283 +1,418 @@
-//! Metric sampling collector using sysinfo, ring buffer, and dynamic subscriber cadence.
+//! Host sampling, in-memory ring buffer, SSE fan-out and subscriber-driven cadence.
 
-use crate::store::MetricsStore;
-use crate::types::{round2, HostInfo, Sample, Usage};
+use crate::config::MetricsConfig;
+use crate::net::NetSampler;
+use crate::procs::{ProcSampler, TOP_LIMIT};
+use crate::recorder::Recorder;
+use crate::types::{round2, HostInfo, ProcTop, Sample, Usage};
 use chrono::Utc;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, RefreshKind, System};
-use tokio::sync::{broadcast, mpsc, RwLock};
-use tracing::{debug, error, info};
+use tokio::sync::{broadcast, mpsc, watch, Notify};
+use tracing::debug;
 
-/// Guard that automatically decrements active subscribers count when an SSE stream drops.
+/// Tokio intervals panic on a zero period.
+const MIN_PERIOD: Duration = Duration::from_millis(1);
+
+fn read<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T> {
+    lock.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
+    lock.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One sample pre-encoded once per subscriber kind; a kind without subscribers is not encoded.
+#[derive(Debug)]
+pub struct Frame {
+    lean: Option<String>,
+    detail: Option<String>,
+}
+
+impl Frame {
+    pub fn payload(&self, detail: bool) -> Option<&str> {
+        if detail {
+            self.detail.as_deref()
+        } else {
+            self.lean.as_deref()
+        }
+    }
+}
+
+/// Keeps an SSE subscriber counted until its stream drops.
 #[derive(Debug)]
 pub struct SubscriberGuard {
-    active_subs: Arc<AtomicUsize>,
-    wake_tx: mpsc::Sender<()>,
+    collector: Arc<Collector>,
+    detail: bool,
 }
 
 impl Drop for SubscriberGuard {
     fn drop(&mut self) {
-        let prev = self.active_subs.fetch_sub(1, Ordering::SeqCst);
-        let remaining = prev.saturating_sub(1);
-        let _ = self.wake_tx.try_send(());
-        debug!(remaining, "SSE subscriber disconnected");
+        self.collector.subs.fetch_sub(1, Ordering::SeqCst);
+        if self.detail {
+            self.collector.detail_subs.fetch_sub(1, Ordering::SeqCst);
+        }
+        debug!(detail = self.detail, "SSE subscriber disconnected");
     }
 }
 
-/// Collector holding in-memory state and sampling CPU/RAM/Disk via sysinfo.
+/// Samples the host, keeps an in-memory ring buffer and fans samples out to SSE subscribers.
 #[derive(Debug)]
 pub struct Collector {
     mountpoint: PathBuf,
     history_size: usize,
+    host: HostInfo,
+    interfaces: RwLock<Vec<String>>,
     ring: RwLock<VecDeque<Sample>>,
-    latest: RwLock<Option<Sample>>,
-    host_info: HostInfo,
-    active_subs: Arc<AtomicUsize>,
+    top: RwLock<Option<Arc<ProcTop>>>,
+    subs: AtomicUsize,
+    detail_subs: AtomicUsize,
     wake_tx: mpsc::Sender<()>,
-    broadcast_tx: broadcast::Sender<Sample>,
+    proc_wake: Notify,
+    broadcast_tx: broadcast::Sender<Arc<Frame>>,
 }
 
 impl Collector {
-    /// Creates a new Collector with the specified mountpoint and history capacity.
-    pub fn new(mountpoint: PathBuf, history_size: usize) -> (Arc<Self>, mpsc::Receiver<()>) {
-        let hist_size = history_size.max(1);
-        let (wake_tx, wake_rx) = mpsc::channel(8);
-        let (broadcast_tx, _) = broadcast::channel(64);
+    /// Creates a collector; the receiver feeds `run_loop` with 0 -> 1 subscriber edges.
+    pub fn new(cfg: &MetricsConfig) -> (Arc<Self>, mpsc::Receiver<()>) {
+        let history_size = cfg.history_size.max(1);
+        let (wake_tx, wake_rx) = mpsc::channel(1);
+        let (broadcast_tx, _) = broadcast::channel(8);
 
-        // Detect initial host information
-        let mut sys = System::new_with_specifics(
-            RefreshKind::nothing().with_cpu(CpuRefreshKind::everything()),
-        );
-        sys.refresh_cpu_all();
+        let sys =
+            System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing()));
         let model = sys
             .cpus()
             .first()
             .map(|c| c.brand().trim().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "Unknown CPU".to_string());
-        let cores = sys.cpus().len();
-        let host_info = HostInfo { model, cores };
 
         let collector = Arc::new(Self {
-            mountpoint,
-            history_size: hist_size,
-            ring: RwLock::new(VecDeque::with_capacity(hist_size)),
-            latest: RwLock::new(None),
-            host_info,
-            active_subs: Arc::new(AtomicUsize::new(0)),
+            mountpoint: cfg.mountpoint.clone(),
+            history_size,
+            host: HostInfo {
+                model,
+                cores: sys.cpus().len(),
+                mount: cfg.mountpoint.to_string_lossy().into_owned(),
+                interval_ms: u64::try_from(cfg.interval.as_millis()).unwrap_or(u64::MAX),
+                interfaces: Vec::new(),
+                processes: true,
+            },
+            interfaces: RwLock::new(Vec::new()),
+            ring: RwLock::new(VecDeque::with_capacity(history_size)),
+            top: RwLock::new(None),
+            subs: AtomicUsize::new(0),
+            detail_subs: AtomicUsize::new(0),
             wake_tx,
+            proc_wake: Notify::new(),
             broadcast_tx,
         });
 
         (collector, wake_rx)
     }
 
-    /// Returns static host metadata.
-    pub fn host_info(&self) -> &HostInfo {
-        &self.host_info
+    /// Host metadata with the current physical interfaces.
+    pub fn host_info(&self) -> HostInfo {
+        HostInfo {
+            interfaces: read(&self.interfaces).clone(),
+            ..self.host.clone()
+        }
     }
 
-    /// Returns the most recently sampled metrics snapshot.
-    pub async fn latest(&self) -> Option<Sample> {
-        self.latest.read().await.clone()
+    fn top(&self) -> Option<Arc<ProcTop>> {
+        read(&self.top).clone()
     }
 
-    /// Returns a copy of the in-memory ring buffer (up to history_size).
-    pub async fn history(&self) -> Vec<Sample> {
-        self.ring.read().await.iter().cloned().collect()
+    /// Newest sample including the current top-process table.
+    pub fn latest(&self) -> Option<Sample> {
+        let mut s = read(&self.ring).back()?.clone();
+        s.procs = self.top();
+        Some(s)
     }
 
-    /// Subscribes to new samples over a broadcast channel. Returns a guard tracking active subscriber count.
-    pub fn subscribe(&self) -> (broadcast::Receiver<Sample>, SubscriberGuard) {
-        let prev = self.active_subs.fetch_add(1, Ordering::SeqCst);
-        let guard = SubscriberGuard {
-            active_subs: Arc::clone(&self.active_subs),
-            wake_tx: self.wake_tx.clone(),
-        };
+    /// Copy of the in-memory ring buffer, oldest first.
+    pub fn history(&self) -> Vec<Sample> {
+        read(&self.ring).iter().cloned().collect()
+    }
 
-        // If edge 0 -> 1, wake collector immediately for fast cadence
-        if prev == 0 {
+    /// Registers an SSE subscriber; `detail` also enables process sampling.
+    pub fn subscribe(self: &Arc<Self>, detail: bool) -> (broadcast::Receiver<Arc<Frame>>, SubscriberGuard) {
+        let rx = self.broadcast_tx.subscribe();
+        if self.subs.fetch_add(1, Ordering::SeqCst) == 0 {
             let _ = self.wake_tx.try_send(());
         }
-
-        (self.broadcast_tx.subscribe(), guard)
+        if detail && self.detail_subs.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.proc_wake.notify_one();
+        }
+        let guard = SubscriberGuard {
+            collector: Arc::clone(self),
+            detail,
+        };
+        (rx, guard)
     }
 
-    /// Returns current active subscriber count.
     pub fn subscriber_count(&self) -> usize {
-        self.active_subs.load(Ordering::SeqCst)
+        self.subs.load(Ordering::SeqCst)
     }
 
-    /// Samples the host metrics once using sysinfo.
-    fn sample_once(
-        sys: &mut System,
-        disks: &mut Disks,
-        mountpoint: &Path,
-    ) -> Sample {
-        sys.refresh_cpu_all();
-        sys.refresh_memory_specifics(MemoryRefreshKind::everything());
-        disks.refresh(false);
+    pub fn detail_subscriber_count(&self) -> usize {
+        self.detail_subs.load(Ordering::SeqCst)
+    }
 
-        let ts = Utc::now().timestamp();
-        let cpu_pct = round2(sys.global_cpu_usage() as f64);
-        let per_cpu_pct: Vec<f64> = sys.cpus().iter().map(|c| round2(c.cpu_usage() as f64)).collect();
-
-        // RAM
-        let ram_used = sys.used_memory();
-        let ram_total = sys.total_memory();
-        let ram_pct = if ram_total > 0 {
-            round2((ram_used as f64 / ram_total as f64) * 100.0)
+    /// Renders the payload a subscriber kind receives; lean drops per-core, interfaces and processes.
+    pub fn encode(&self, s: &Sample, detail: bool) -> String {
+        let json = if detail {
+            let mut full = s.clone();
+            full.procs = self.top();
+            serde_json::to_string(&full)
         } else {
-            0.0
+            serde_json::to_string(&s.lean())
         };
+        json.unwrap_or_default()
+    }
 
-        // Swap
-        let swap_used = sys.used_swap();
-        let swap_total = sys.total_swap();
-        let swap_pct = if swap_total > 0 {
-            round2((swap_used as f64 / swap_total as f64) * 100.0)
-        } else {
-            0.0
-        };
+    /// Encodes `s` once per subscriber kind that is currently connected.
+    fn frame(&self, s: &mut Sample) -> Option<Frame> {
+        let all = self.subscriber_count();
+        if all == 0 {
+            return None;
+        }
+        let detail_n = self.detail_subscriber_count();
+        let lean = (all > detail_n)
+            .then(|| serde_json::to_string(&s.lean()).unwrap_or_default());
+        let detail = (detail_n > 0).then(|| {
+            s.procs = self.top();
+            let json = serde_json::to_string(&*s).unwrap_or_default();
+            s.procs = None;
+            json
+        });
+        Some(Frame { lean, detail })
+    }
 
-        // Disk (match closest mountpoint)
-        let disk_usage = {
-            let matching_disk = disks
-                .iter()
-                .filter(|d| mountpoint.starts_with(d.mount_point()))
-                .max_by_key(|d| d.mount_point().as_os_str().len())
-                .or_else(|| disks.first());
-
-            if let Some(d) = matching_disk {
-                let total = d.total_space();
-                let avail = d.available_space();
-                let used = total.saturating_sub(avail);
-                let pct = if total > 0 {
-                    round2((used as f64 / total as f64) * 100.0)
-                } else {
-                    0.0
-                };
-                Usage {
-                    used,
-                    total,
-                    pct,
-                }
-            } else {
-                Usage::default()
+    fn publish(&self, mut s: Sample) -> Sample {
+        let frame = self.frame(&mut s);
+        let lean = s.lean();
+        {
+            let mut ring = write(&self.ring);
+            if ring.len() >= self.history_size {
+                ring.pop_front();
             }
-        };
+            ring.push_back(s);
+        }
+        if let Some(frame) = frame {
+            let _ = self.broadcast_tx.send(Arc::new(frame));
+        }
+        lean
+    }
 
-        Sample {
-            ts,
-            cpu_pct,
-            per_cpu_pct: Some(per_cpu_pct),
-            ram: Usage {
-                used: ram_used,
-                total: ram_total,
-                pct: ram_pct,
-            },
-            swap: Usage {
-                used: swap_used,
-                total: swap_total,
-                pct: swap_pct,
-            },
-            disk: disk_usage,
+    fn set_interfaces(&self, list: Option<Vec<String>>) {
+        if let Some(list) = list {
+            *write(&self.interfaces) = list;
         }
     }
 
-    /// Background loop running dynamic sampling and persistence.
+    /// Samples until shutdown: `interval` while SSE subscribers exist, `idle_interval` otherwise.
+    /// Upshift is eager via the wake channel; downshift is lazy on the next tick.
     pub async fn run_loop(
         self: Arc<Self>,
         mut wake_rx: mpsc::Receiver<()>,
-        store: Option<Arc<MetricsStore>>,
+        mut recorder: Option<Recorder>,
         interval: Duration,
         idle_interval: Duration,
-        persist_interval: Duration,
-        mut shutdown_rx: tokio::sync::oneshot::Receiver<()>,
+        mut shutdown: watch::Receiver<bool>,
     ) {
-        let mut sys = System::new_with_specifics(
-            RefreshKind::nothing()
-                .with_cpu(CpuRefreshKind::everything())
-                .with_memory(MemoryRefreshKind::everything()),
-        );
-        let mut disks = Disks::new_with_refreshed_list();
+        let interval = interval.max(MIN_PERIOD);
+        let idle_interval = idle_interval.max(MIN_PERIOD);
+        let mut sampler = HostSampler::new(self.mountpoint.clone());
+        self.set_interfaces(sampler.prime(Instant::now()));
 
-        // Prime CPU baseline so first read delta is accurate
-        sys.refresh_cpu_all();
-
-        let mut current_cadence = if self.subscriber_count() > 0 {
+        let mut cur = if self.subscriber_count() > 0 {
             interval
         } else {
             idle_interval
         };
-
-        let mut ticker = tokio::time::interval(current_cadence);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-        let mut last_persist = tokio::time::Instant::now();
+        let mut ticker = tokio::time::interval(cur);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
             tokio::select! {
-                _ = &mut shutdown_rx => {
-                    info!("metrics collector loop received shutdown signal");
-                    break;
-                }
-                // Edge trigger: new subscriber connected or disconnected
+                _ = shutdown.changed() => break,
                 Some(()) = wake_rx.recv() => {
-                    let subs = self.subscriber_count();
-                    let target_cadence = if subs > 0 { interval } else { idle_interval };
-
-                    if target_cadence != current_cadence {
-                        if subs > 0 {
-                            // Re-prime CPU before fast cadence begins
-                            sys.refresh_cpu_all();
-                        }
-                        current_cadence = target_cadence;
-                        ticker = tokio::time::interval(current_cadence);
-                        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                        debug!(cadence = ?current_cadence, subs, "metrics collector cadence shifted");
+                    if self.subscriber_count() == 0 || cur == interval {
+                        continue;
                     }
+                    // re-prime so the first fast sample is a ~interval delta, not an idle-gap average
+                    self.set_interfaces(sampler.prime(Instant::now()));
+                    cur = interval;
+                    ticker = delayed_interval(cur);
+                    debug!(cadence = ?cur, "metrics collector upshifted");
                 }
                 _ = ticker.tick() => {
-                    let sample = Self::sample_once(&mut sys, &mut disks, &self.mountpoint);
-
-                    // Update in-memory state
-                    {
-                        let mut latest = self.latest.write().await;
-                        *latest = Some(sample.clone());
-
-                        let mut ring = self.ring.write().await;
-                        ring.push_back(sample.clone());
-                        while ring.len() > self.history_size {
-                            ring.pop_front();
-                        }
+                    let (sample, ifaces) = sampler.sample(Instant::now());
+                    self.set_interfaces(ifaces);
+                    let lean = self.publish(sample);
+                    if let Some(rec) = recorder.as_mut() {
+                        rec.add(&lean).await;
                     }
-
-                    // Broadcast to active SSE subscribers (non-blocking)
-                    let _ = self.broadcast_tx.send(sample.clone());
-
-                    // Persist to SQLite ring buffer if cadence reached
-                    if let Some(store) = &store.as_ref().filter(|_| last_persist.elapsed() >= persist_interval) {
-                        if let Err(e) = store.insert(&sample).await {
-                            error!(error = %e, "failed to persist metric sample to sqlite");
-                        }
-                        last_persist = tokio::time::Instant::now();
-                    }
-
-                    // Adjust cadence if subscribers changed
-                    let subs = self.subscriber_count();
-                    let target = if subs > 0 { interval } else { idle_interval };
-                    if target != current_cadence {
-                        current_cadence = target;
-                        ticker = tokio::time::interval(current_cadence);
-                        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    let want = if self.subscriber_count() > 0 { interval } else { idle_interval };
+                    if want != cur {
+                        cur = want;
+                        ticker = delayed_interval(cur);
                     }
                 }
             }
         }
+
+        if let Some(rec) = recorder.as_mut() {
+            rec.flush().await;
+        }
+    }
+
+    /// Refreshes the top-process table only while a detail subscriber is connected.
+    pub async fn run_procs(self: Arc<Self>, every: Duration, mut shutdown: watch::Receiver<bool>) {
+        let every = every.max(MIN_PERIOD);
+        let sampler = Arc::new(Mutex::new(ProcSampler::new(TOP_LIMIT, every / 2)));
+        let mut ticker = delayed_interval(every);
+
+        loop {
+            if self.detail_subscriber_count() == 0 {
+                sampler.lock().unwrap_or_else(PoisonError::into_inner).reset();
+                *write(&self.top) = None;
+                tokio::select! {
+                    _ = shutdown.changed() => return,
+                    () = self.proc_wake.notified() => {
+                        self.refresh_procs(&sampler).await;
+                        // restart so the next delta spans a full interval
+                        ticker = delayed_interval(every);
+                        continue;
+                    }
+                }
+            }
+            tokio::select! {
+                _ = shutdown.changed() => return,
+                () = self.proc_wake.notified() => {}
+                _ = ticker.tick() => self.refresh_procs(&sampler).await,
+            }
+        }
+    }
+
+    async fn refresh_procs(&self, sampler: &Arc<Mutex<ProcSampler>>) {
+        let sampler = Arc::clone(sampler);
+        let refreshed = tokio::task::spawn_blocking(move || {
+            sampler
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .refresh(Instant::now(), Utc::now().timestamp())
+        })
+        .await;
+        if let Ok(top) = refreshed {
+            *write(&self.top) = Some(Arc::new(top));
+        }
+    }
+}
+
+/// Like Go's `time.NewTicker`: the first tick comes one period from now.
+fn delayed_interval(period: Duration) -> tokio::time::Interval {
+    let mut t = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    t
+}
+
+fn pct(part: u64, whole: u64) -> f64 {
+    if whole == 0 {
+        0.0
+    } else {
+        round2(part as f64 / whole as f64 * 100.0)
+    }
+}
+
+fn clamp_pct(v: f32) -> f64 {
+    round2(f64::from(v).clamp(0.0, 100.0))
+}
+
+/// CPU, memory, disk and network readers; CPU and network report deltas since the previous call.
+#[derive(Debug)]
+struct HostSampler {
+    sys: System,
+    disks: Disks,
+    net: NetSampler,
+    mountpoint: PathBuf,
+}
+
+impl HostSampler {
+    fn new(mountpoint: PathBuf) -> Self {
+        Self {
+            sys: System::new_with_specifics(
+                RefreshKind::nothing()
+                    .with_cpu(CpuRefreshKind::nothing().with_cpu_usage())
+                    .with_memory(MemoryRefreshKind::everything()),
+            ),
+            disks: Disks::new_with_refreshed_list(),
+            net: NetSampler::new(),
+            mountpoint,
+        }
+    }
+
+    /// Resets the CPU and network delta baselines; returns the interface list when it was refreshed.
+    fn prime(&mut self, now: Instant) -> Option<Vec<String>> {
+        self.sys.refresh_cpu_usage();
+        self.net.prime(now)
+    }
+
+    fn sample(&mut self, now: Instant) -> (Sample, Option<Vec<String>>) {
+        self.sys.refresh_cpu_usage();
+        self.sys
+            .refresh_memory_specifics(MemoryRefreshKind::everything());
+        self.disks.refresh(true);
+        let (net, ifaces) = self.net.sample(now);
+
+        let ram_used = self.sys.used_memory();
+        let ram_total = self.sys.total_memory();
+        let swap_used = self.sys.used_swap();
+        let swap_total = self.sys.total_swap();
+
+        let sample = Sample {
+            ts: Utc::now().timestamp(),
+            cpu_pct: clamp_pct(self.sys.global_cpu_usage()),
+            per_cpu_pct: self.sys.cpus().iter().map(|c| clamp_pct(c.cpu_usage())).collect(),
+            ram: Usage {
+                used: ram_used,
+                total: ram_total,
+                pct: pct(ram_used, ram_total),
+            },
+            swap: Usage {
+                used: swap_used,
+                total: swap_total,
+                pct: pct(swap_used, swap_total),
+            },
+            disk: disk_usage(&self.disks, &self.mountpoint),
+            net,
+            ..Default::default()
+        };
+        (sample, ifaces)
+    }
+}
+
+/// Usage of the filesystem holding `mountpoint` (longest matching mount point).
+fn disk_usage(disks: &Disks, mountpoint: &Path) -> Usage {
+    let disk = disks
+        .iter()
+        .filter(|d| mountpoint.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().as_os_str().len())
+        .or_else(|| disks.first());
+    let Some(d) = disk else {
+        return Usage::default();
+    };
+    let total = d.total_space();
+    let used = total.saturating_sub(d.available_space());
+    Usage {
+        used,
+        total,
+        pct: pct(used, total),
     }
 }
