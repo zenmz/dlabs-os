@@ -65,32 +65,62 @@ impl RecallQuery {
         dedup
     }
 
-    pub fn score(content: &str, _role: &str, tokens: &[String], age_days: i64) -> f64 {
+    /// Token coverage dominates; repeats add a sqrt bonus; recency is an additive tie-breaker (max +2, gone at day 360).
+    pub fn score(content: &str, role: &str, tokens: &[String], age_days: i64) -> f64 {
         if tokens.is_empty() {
             return 0.0;
         }
 
         let haystack = content.to_lowercase();
-        let mut coverage = 0;
-        let mut repeats = 0;
-
+        let mut coverage = 0usize;
+        let mut repeats = 0usize;
         for token in tokens {
-            let hits = haystack.matches(token).count();
+            let hits = haystack.matches(token.as_str()).count();
             if hits > 0 {
                 coverage += 1;
-                repeats += hits - 1;
+                repeats += hits;
             }
         }
-
         if coverage == 0 {
             return 0.0;
         }
 
-        let coverage_score = (coverage as f64) * 10.0;
-        let repeat_bonus = (repeats as f64).sqrt();
-        let recency_bonus = (2.0 - (age_days as f64 * 0.1)).max(0.0);
+        let mut score = coverage as f64 * 10.0 + (repeats.saturating_sub(coverage) as f64).sqrt();
+        if role == "user" {
+            score += 0.5;
+        }
+        score + 2.0 * (1.0 - age_days.max(0) as f64 / 360.0).max(0.0)
+    }
 
-        coverage_score + repeat_bonus + recency_bonus
+    /// Excerpt around the first match rather than the message start, so the hit stays visible.
+    pub fn snippet(content: &str, tokens: &[String], radius: usize) -> String {
+        let content = content.split_whitespace().collect::<Vec<_>>().join(" ");
+        let chars: Vec<char> = content.chars().collect();
+        let max = radius * 2;
+        if chars.len() <= max {
+            return content;
+        }
+
+        let lower: Vec<char> = content.to_lowercase().chars().collect();
+        let position = tokens
+            .iter()
+            .filter_map(|token| {
+                let needle: Vec<char> = token.chars().collect();
+                (!needle.is_empty()).then(|| lower.windows(needle.len()).position(|w| w == needle.as_slice())).flatten()
+            })
+            .min();
+        let Some(position) = position else {
+            return chars[..max].iter().collect::<String>() + "…";
+        };
+
+        let start = position.saturating_sub(radius);
+        let end = (start + max).min(chars.len());
+        let excerpt: String = chars[start..end].iter().collect();
+        format!(
+            "{}{excerpt}{}",
+            if start > 0 { "…" } else { "" },
+            if start + max < chars.len() { "…" } else { "" }
+        )
     }
 
     pub fn search(query: &str, limit: usize) -> Result<Vec<RecallResult>, String> {

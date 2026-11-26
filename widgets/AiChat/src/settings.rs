@@ -1,42 +1,95 @@
-//! AiChat settings, guard config, rate-limiting, and cost caps.
+//! AiChat settings: guard limits, provider choices and the daily cost accumulators.
 
-use chrono::Utc;
-use dlabs_plugin_sdk::capabilities::kv;
+use crate::host::host;
+use crate::support::{RateLimiter, cache_add, cache_float, today};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
-pub const DEFAULT_MODELS: &[&str] = &[
-    "claude-3-5-sonnet-20241022",
-    "claude-3-5-haiku-20241022",
-    "claude-3-opus-20240229",
-];
+pub const EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
-pub const EFFORT_LEVELS: &[&str] = &["low", "medium", "high"];
+pub const PROVIDERS: [&str; 3] = ["claude", "agy", "codex"];
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+const CONFIG_KEY: &str = "ai_chat_config";
+
+pub fn provider_label(provider: &str) -> &'static str {
+    match provider {
+        "agy" => "Antigravity",
+        "codex" => "Codex",
+        _ => "Claude Code",
+    }
+}
+
+/// The provider when it is one we know, else Claude.
+pub fn known_provider(provider: &str) -> &'static str {
+    PROVIDERS.iter().copied().find(|p| *p == provider).unwrap_or("claude")
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProviderSettings {
+    pub models: Vec<String>,
+    pub default_model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GuardConfig {
+    pub enabled: bool,
     pub rate_per_minute: u32,
     pub daily_cost_cap: f64,
+    /// Display-only: cost is always computed and stored in USD.
     pub currency: String,
     pub usd_to_idr_rate: f64,
     pub default_provider: String,
-    pub default_model: String,
+    /// Peers are answered only by a provider that keeps them away from the owner's data and money.
+    pub isolated_provider: String,
     pub system_message: String,
-    pub enabled: bool,
+    pub timeout: u64,
+    pub contact_rate_per_minute: u32,
+    pub contact_global_rate_per_minute: u32,
+    pub contact_daily_cost_cap: f64,
+    /// The model the DChat assistant answers contacts with (isolated models: haiku or sonnet).
+    pub dchat_model: String,
+    pub providers: BTreeMap<String, ProviderSettings>,
 }
 
 impl Default for GuardConfig {
     fn default() -> Self {
+        let provider = |models: &[&str], default_model: &str| ProviderSettings {
+            models: models.iter().map(|m| m.to_string()).collect(),
+            default_model: default_model.to_string(),
+        };
         Self {
+            enabled: true,
             rate_per_minute: 12,
             daily_cost_cap: 5.0,
-            currency: "usd".to_string(),
-            usd_to_idr_rate: 16000.0,
-            default_provider: "claude".to_string(),
-            default_model: "claude-3-5-sonnet-20241022".to_string(),
+            currency: "usd".into(),
+            usd_to_idr_rate: 16300.0,
+            default_provider: "claude".into(),
+            isolated_provider: "claude".into(),
             system_message: String::new(),
-            enabled: true,
+            timeout: 600,
+            contact_rate_per_minute: 6,
+            contact_global_rate_per_minute: 30,
+            contact_daily_cost_cap: 1.0,
+            dchat_model: "sonnet".into(),
+            providers: BTreeMap::from([
+                ("claude".to_string(), provider(&["sonnet", "opus"], "sonnet")),
+                ("agy".to_string(), provider(&[], "gemini-3.8-flash-medium")),
+                ("codex".to_string(), provider(&["gpt-5.5", "gpt-5.4", "gpt-5.4-mini"], "gpt-5.5")),
+            ]),
         }
+    }
+}
+
+impl GuardConfig {
+    pub fn provider(&self, provider: &str) -> ProviderSettings {
+        self.providers.get(provider).cloned().unwrap_or_default()
+    }
+
+    /// New owner chats run on the default provider.
+    pub fn owner_provider(&self) -> &'static str {
+        known_provider(&self.default_provider)
     }
 }
 
@@ -44,96 +97,51 @@ pub struct SettingsStore;
 
 impl SettingsStore {
     pub fn get_config() -> GuardConfig {
-        kv::get_json::<GuardConfig>("ai_chat_config")
-            .ok()
-            .flatten()
-            .unwrap_or_default()
+        let mut cfg: GuardConfig = host().kv_get(CONFIG_KEY).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        // providers stored before a provider existed still get its defaults
+        for (name, defaults) in GuardConfig::default().providers {
+            cfg.providers.entry(name).or_insert(defaults);
+        }
+        cfg
     }
 
     pub fn update_config(cfg: &GuardConfig) -> Result<(), String> {
-        kv::set_json("ai_chat_config", cfg, None)
+        let raw = serde_json::to_string(cfg).map_err(|e| e.to_string())?;
+        host().kv_set(CONFIG_KEY, &raw, None)
     }
 
     pub fn daily_cost_key() -> String {
-        let today = Utc::now().format("%Y-%m-%d").to_string();
-        format!("ai-chat:cost:{today}")
+        format!("ai-chat:cost:{}", today())
+    }
+
+    pub fn contact_daily_cost_key() -> String {
+        format!("ai-chat:contact-cost:{}", today())
     }
 
     pub fn get_spent_today() -> f64 {
-        let key = Self::daily_cost_key();
-        kv::get(&key)
-            .and_then(|s| s.parse::<f64>().ok())
-            .unwrap_or(0.0)
+        cache_float(&Self::daily_cost_key())
     }
 
-    pub fn add_cost(cost: f64) {
-        if cost <= 0.0 {
-            return;
+    pub fn contact_spent_today() -> f64 {
+        cache_float(&Self::contact_daily_cost_key())
+    }
+
+    pub fn add_cost(cost: f64, contact: bool) {
+        if cost > 0.0 {
+            cache_add(&if contact { Self::contact_daily_cost_key() } else { Self::daily_cost_key() }, cost);
         }
-        let key = Self::daily_cost_key();
-        let curr = Self::get_spent_today();
-        let new_total = curr + cost;
-        let _ = kv::set(&key, &new_total.to_string(), None);
     }
 
-    /// Checks rate limit for a session. Returns Ok(()) if allowed, or Err(seconds_to_wait) if limited.
-    pub fn check_rate_limit(session_id: &str, limit_per_minute: u32) -> Result<(), u64> {
+    /// Owner anti-flood: `Err(seconds)` to wait when the per-session limit is reached.
+    pub fn check_rate_limit(session_id: &str, limit_per_minute: u32) -> Result<(), i64> {
         if limit_per_minute == 0 {
             return Ok(());
         }
-
-        let now_minute = Utc::now().timestamp() / 60;
-        let key = format!("ai-chat:rate:{session_id}:{now_minute}");
-        let current_count: u32 = kv::get(&key)
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-
-        if current_count >= limit_per_minute {
-            let now_sec = Utc::now().timestamp();
-            let sec_remaining = 60 - (now_sec % 60);
-            return Err(sec_remaining as u64);
+        let key = format!("ai-chat:{session_id}");
+        if RateLimiter::too_many_attempts(&key, i64::from(limit_per_minute)) {
+            return Err(RateLimiter::available_in(&key).max(1));
         }
-
-        let _ = kv::set(&key, &(current_count + 1).to_string(), Some(120));
+        RateLimiter::hit(&key, 60);
         Ok(())
-    }
-
-    pub fn payload() -> Value {
-        let cfg = Self::get_config();
-        let spent = Self::get_spent_today();
-
-        json!({
-            "enabled": cfg.enabled,
-            "connection": {
-                "daemon_running": true,
-                "claude_cli": "claude",
-                "claude_detected": true,
-                "auth": "logged_in",
-                "active_sessions": 1,
-            },
-            "rate_per_minute": cfg.rate_per_minute,
-            "daily_cost_cap": cfg.daily_cost_cap,
-            "currency": cfg.currency,
-            "usd_to_idr_rate": cfg.usd_to_idr_rate,
-            "spent_today": spent,
-            "default_provider": cfg.default_provider,
-            "system_message": cfg.system_message,
-            "providers": {
-                "claude": {
-                    "label": "Claude Code",
-                    "models": DEFAULT_MODELS,
-                    "default_model": cfg.default_model,
-                    "available": true,
-                    "binary": "claude",
-                },
-                "codex": {
-                    "label": "Codex",
-                    "models": [],
-                    "default_model": "",
-                    "available": false,
-                    "binary": "",
-                }
-            }
-        })
     }
 }

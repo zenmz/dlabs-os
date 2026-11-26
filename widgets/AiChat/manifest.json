@@ -40,6 +40,8 @@
             "kv": true,
             "settings": ["*"],
             "http": ["127.0.0.1", "localhost"],
+            "bus": true,
+            "p2p": {"mailboxes": ["dchat", "dagent"]},
             "files": [
                 {
                     "scope": "data",
@@ -48,6 +50,14 @@
                 {
                     "scope": "storage",
                     "access": "read-write"
+                },
+                {
+                    "scope": "projects",
+                    "access": "read"
+                },
+                {
+                    "scope": "home",
+                    "access": "read"
                 }
             ]
         }

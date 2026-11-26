@@ -157,10 +157,10 @@
     let commandMenuDismissed = false;
 
     // edited in `settingsDraft`, a copy of `settingsData`, so Cancel discards changes without refetching
-    const PROVIDER_OPTIONS = [
-        { value: 'claude', label: 'Claude Code' },
-        { value: 'codex', label: 'Codex' },
-    ];
+    $: providerOptions = Object.entries(settingsDraft?.providers ?? {}).map(([value, p]) => ({
+        value,
+        label: !p.available ? $t('aiChat.providerMissing', { label: p.label }) : p.daemon?.experimental ? $t('aiChat.providerExperimental', { label: p.label }) : p.label,
+    }));
     let settingsOpen = false;
     let settingsLoading = false;
     let settingsSaving = false;
@@ -301,14 +301,7 @@
             })
             .catch(() => {});
 
-        fetch(`${API_BASE}/models`)
-            .then((res) => res.json())
-            .then((data) => {
-                if (Array.isArray(data.models)) models = data.models;
-                if (typeof data.default_model === 'string') defaultModel = data.default_model;
-                if (data.efforts?.length) efforts = data.efforts;
-            })
-            .catch(() => {});
+
 
         fetch(`${API_BASE}/commands`)
             .then((res) => res.json())
@@ -327,6 +320,23 @@
 
     $: sessions = embedded ? $chatState.sessions.filter((s) => scopeKey(s.scope) === scopeKey(scope)) : $chatState.sessions;
     $: activeSession = $chatState.sessions.find((s) => s.id === activeId) ?? null;
+
+    // a chat keeps the provider it started with, so its model menu comes from that provider
+    // a value no session id can equal, so the first pass always loads
+    let modelsFor = {};
+    $: if (activeId !== modelsFor) loadModels(activeId);
+    function loadModels(id) {
+        modelsFor = id;
+        fetch(`${API_BASE}/models${id ? `?session=${encodeURIComponent(id)}` : ''}`)
+            .then((res) => res.json())
+            .then((data) => {
+                if (modelsFor !== id) return;
+                if (Array.isArray(data.models)) models = data.models;
+                if (typeof data.default_model === 'string') defaultModel = data.default_model;
+                if (data.efforts?.length) efforts = data.efforts;
+            })
+            .catch(() => {});
+    }
     // a stored pick the platform no longer offers falls back to its default
     // before /models answers (or when it is empty) the stored pick is sent as is and the server decides
     $: effectiveModel = models.length === 0 ? $chatState.model : models.some((m) => m.id === $chatState.model) ? $chatState.model : defaultModel || null;
@@ -860,7 +870,7 @@
                             <svelte:fragment slot="trailing">
                                 <Select
                                     size="sm"
-                                    options={PROVIDER_OPTIONS}
+                                    options={providerOptions}
                                     bind:value={settingsDraft.default_provider}
                                     on:change={onProviderChange}
                                 />

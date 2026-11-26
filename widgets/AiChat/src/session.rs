@@ -1,21 +1,45 @@
-//! Session management, scope binding, and turn taint tracking for AiChat.
+//! `ai_chat_sessions` rows: the daemon key, the provider a chat is locked to, scope binding and peer-data taint.
 
-use chrono::Utc;
-use dlabs_plugin_sdk::capabilities::db;
+use crate::host::host;
+use crate::support::now_ts;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+const COLUMNS: &str = "json_object('id', id, 'agent_session_id', agent_session_id, 'provider', provider, \
+    'provider_session_id', provider_session_id, 'started', started, 'message_count', message_count, \
+    'total_cost_usd', total_cost_usd, 'last_message_at', last_message_at, 'peer_data_at', peer_data_at, 'scope', scope) AS j";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AiChatSession {
     pub id: String,
-    pub claude_session_id: String,
+    pub agent_session_id: String,
+    pub provider: String,
+    pub provider_session_id: Option<String>,
     pub started: bool,
     pub message_count: i64,
     pub total_cost_usd: f64,
     pub last_message_at: Option<String>,
     pub peer_data_at: Option<String>,
     pub scope: Option<Value>,
+}
+
+impl AiChatSession {
+    fn from_row(row: &Value) -> Self {
+        let s = |k: &str| row.get(k).and_then(Value::as_str).map(str::to_string);
+        Self {
+            id: s("id").unwrap_or_default(),
+            agent_session_id: s("agent_session_id").unwrap_or_default(),
+            provider: s("provider").unwrap_or_else(|| "claude".into()),
+            provider_session_id: s("provider_session_id").filter(|h| !h.is_empty()),
+            started: row.get("started").and_then(Value::as_i64).unwrap_or(0) != 0,
+            message_count: row.get("message_count").and_then(Value::as_i64).unwrap_or(0),
+            total_cost_usd: row.get("total_cost_usd").and_then(Value::as_f64).unwrap_or(0.0),
+            last_message_at: s("last_message_at"),
+            peer_data_at: s("peer_data_at"),
+            scope: s("scope").and_then(|raw| serde_json::from_str(&raw).ok()),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,107 +51,106 @@ pub enum ScopeBindError {
 pub struct SessionStore;
 
 impl SessionStore {
-    pub fn get_or_create(id: &str) -> Result<AiChatSession, String> {
-        let rows = db::query(
-            "SELECT id, claude_session_id, started, message_count, total_cost_usd, last_message_at, peer_data_at, scope \
-             FROM ai_chat_sessions WHERE id = ?",
-            &[id],
-        )?;
+    pub fn find(id: &str) -> Result<Option<AiChatSession>, String> {
+        let rows = host().db_query(&format!("SELECT {COLUMNS} FROM ai_chat_sessions WHERE id = ?"), &[id])?;
+        Ok(rows.first().map(AiChatSession::from_row))
+    }
 
-        if let Some(row) = rows.first() {
-            let started_num: i64 = row.get("started").and_then(|s: &str| s.parse().ok()).unwrap_or(0);
-            let msg_count: i64 = row.get("message_count").and_then(|s: &str| s.parse().ok()).unwrap_or(0);
-            let total_cost: f64 = row.get("total_cost_usd").and_then(|s: &str| s.parse().ok()).unwrap_or(0.0);
-            let scope_val = row.get("scope").and_then(|s: &str| serde_json::from_str::<Value>(s).ok());
-
-            return Ok(AiChatSession {
-                id: row.get("id").unwrap_or("").to_string(),
-                claude_session_id: row.get("claude_session_id").unwrap_or("").to_string(),
-                started: started_num != 0,
-                message_count: msg_count,
-                total_cost_usd: total_cost,
-                last_message_at: row.get("last_message_at").map(|s: &str| s.to_string()),
-                peer_data_at: row.get("peer_data_at").map(|s: &str| s.to_string()),
-                scope: scope_val,
-            });
+    /// The row, created with a fresh daemon key on `provider` when missing.
+    pub fn first_or_create(id: &str, provider: &str) -> Result<AiChatSession, String> {
+        if let Some(found) = Self::find(id)? {
+            return Ok(found);
         }
-
-        let claude_session_id = Uuid::new_v4().to_string();
-        let now_str = Utc::now().to_rfc3339();
-
-        db::execute(
-            "INSERT INTO ai_chat_sessions \
-             (id, claude_session_id, started, message_count, total_cost_usd, created_at, updated_at) \
-             VALUES (?, ?, 0, 0, 0.0, ?, ?)",
-            &[id, &claude_session_id, &now_str, &now_str],
+        let now = now_ts();
+        host().db_execute(
+            "INSERT INTO ai_chat_sessions (id, agent_session_id, provider, started, message_count, total_cost_usd, created_at, updated_at) \
+             VALUES (?, ?, ?, 0, 0, 0, ?, ?)",
+            &[id, &Uuid::new_v4().to_string(), provider, &now, &now],
         )?;
+        Self::find(id)?.ok_or_else(|| "session vanished".to_string())
+    }
 
-        Ok(AiChatSession {
-            id: id.to_string(),
-            claude_session_id,
-            started: false,
-            message_count: 0,
-            total_cost_usd: 0.0,
-            last_message_at: None,
-            peer_data_at: None,
-            scope: None,
-        })
+    /// A chat that never ran follows the provider it is asked for; a fresh key too, the old one may still be live in aichatd.
+    pub fn move_to_provider(id: &str, provider: &str) -> Result<AiChatSession, String> {
+        host().db_execute(
+            "UPDATE ai_chat_sessions SET provider = ?, provider_session_id = NULL, agent_session_id = ?, updated_at = ? WHERE id = ?",
+            &[provider, &Uuid::new_v4().to_string(), &now_ts(), id],
+        )?;
+        Self::find(id)?.ok_or_else(|| "session vanished".to_string())
+    }
+
+    /// A new, unstarted conversation under the same id (DChat replies carry their own transcript).
+    pub fn renew(id: &str, provider: &str) -> Result<AiChatSession, String> {
+        Self::first_or_create(id, provider)?;
+        host().db_execute(
+            "UPDATE ai_chat_sessions SET agent_session_id = ?, started = 0, provider = ?, provider_session_id = NULL, updated_at = ? WHERE id = ?",
+            &[&Uuid::new_v4().to_string(), provider, &now_ts(), id],
+        )?;
+        Self::find(id)?.ok_or_else(|| "session vanished".to_string())
+    }
+
+    /// One successful turn: counters, cost and the provider's resume handle.
+    pub fn record_usage(session: &AiChatSession, cost_usd: f64, resume_handle: Option<&str>) -> Result<(), String> {
+        let now = now_ts();
+        let handle = resume_handle.filter(|h| !h.is_empty()).map(str::to_string).or_else(|| session.provider_session_id.clone());
+        host().db_execute(
+            "UPDATE ai_chat_sessions SET started = 1, message_count = message_count + 1, total_cost_usd = total_cost_usd + ?, \
+             last_message_at = ?, provider_session_id = ?, updated_at = ? WHERE id = ?",
+            &[&cost_usd.to_string(), &now, handle.as_deref().unwrap_or(""), &now, &session.id],
+        )?;
+        Ok(())
+    }
+
+    /// Best-effort: a logging failure must not fail an already successful reply.
+    pub fn log_turn(session_id: &str, user_text: &str, reply: &str) {
+        let now = now_ts();
+        let h = host();
+        for (role, content) in [("user", user_text), ("assistant", reply)] {
+            if let Err(e) = h.db_execute(
+                "INSERT INTO ai_chat_messages (session_id, role, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                &[session_id, role, content, &now, &now],
+            ) {
+                h.log_error(&format!("ai-chat: turn not logged: {e}"));
+            }
+        }
     }
 
     /// The scope is the session's, fixed at its first scoped send; a request can only repeat it.
-    /// Unscoped first -> later scoped is rejected (422).
-    /// Scoped first -> later different scope is rejected (422).
-    /// Scoped first -> later unscoped keeps pinned scope.
-    pub fn bind_scope(session_id: &str, requested: Option<&Value>) -> Result<Option<Value>, ScopeBindError> {
-        let session = Self::get_or_create(session_id)
-            .map_err(ScopeBindError::DatabaseError)?;
-
-        match (session.scope.as_ref(), requested) {
-            // Already scoped session
-            (Some(pinned), None) => Ok(Some(pinned.clone())),
+    /// Unscoped first -> later scoped is rejected; scoped first -> another scope is rejected; scoped first -> unscoped keeps it.
+    pub fn bind_scope(session_id: &str, requested: Option<&Value>, owner_provider: &str) -> Result<Option<Value>, ScopeBindError> {
+        let session = Self::find(session_id).map_err(ScopeBindError::DatabaseError)?;
+        match (session.as_ref().and_then(|s| s.scope.clone()), requested) {
+            (Some(pinned), None) => Ok(Some(pinned)),
             (Some(pinned), Some(req)) => {
-                let p_provider = pinned.get("provider").and_then(Value::as_str);
-                let r_provider = req.get("provider").and_then(Value::as_str);
-                let p_ref = pinned.get("ref");
-                let r_ref = req.get("ref");
-
-                if p_provider == r_provider && p_ref == r_ref {
-                    Ok(Some(pinned.clone()))
-                } else {
-                    Err(ScopeBindError::Conflict)
-                }
+                let same = pinned.get("provider") == req.get("provider") && pinned.get("ref") == req.get("ref");
+                if same { Ok(Some(pinned)) } else { Err(ScopeBindError::Conflict) }
             }
-            // Not yet scoped session
             (None, None) => Ok(None),
             (None, Some(req)) => {
-                if session.started {
-                    // Chat already ran unscoped
+                if session.as_ref().is_some_and(|s| s.started || s.message_count > 0) {
                     return Err(ScopeBindError::Conflict);
                 }
-                let clean_scope = json!({
+                let clean = json!({
                     "provider": req.get("provider").and_then(Value::as_str).unwrap_or(""),
                     "ref": req.get("ref").cloned().unwrap_or(Value::Null),
                 });
-                let scope_str = serde_json::to_string(&clean_scope)
-                    .map_err(|e| ScopeBindError::DatabaseError(e.to_string()))?;
-                let now_str = Utc::now().to_rfc3339();
-
-                db::execute(
-                    "UPDATE ai_chat_sessions SET scope = ?, updated_at = ? WHERE id = ?",
-                    &[&scope_str, &now_str, session_id],
-                )
-                .map_err(ScopeBindError::DatabaseError)?;
-
-                Ok(Some(clean_scope))
+                Self::first_or_create(session_id, owner_provider).map_err(ScopeBindError::DatabaseError)?;
+                host()
+                    .db_execute(
+                        "UPDATE ai_chat_sessions SET scope = ?, updated_at = ? WHERE id = ?",
+                        &[&clean.to_string(), &now_ts(), session_id],
+                    )
+                    .map_err(ScopeBindError::DatabaseError)?;
+                Ok(Some(clean))
             }
         }
     }
 
     pub fn mark_peer_data(session_id: &str) -> Result<(), String> {
-        let now_str = Utc::now().to_rfc3339();
-        db::execute(
-            "UPDATE ai_chat_sessions SET peer_data_at = ?, updated_at = ? WHERE id = ?",
-            &[&now_str, &now_str, session_id],
+        let now = now_ts();
+        host().db_execute(
+            "UPDATE ai_chat_sessions SET peer_data_at = COALESCE(peer_data_at, ?), updated_at = ? WHERE id = ?",
+            &[&now, &now, session_id],
         )?;
         Ok(())
     }
@@ -136,54 +159,6 @@ impl SessionStore {
         if session_id.starts_with("p2p-") {
             return false;
         }
-
-        let Ok(rows) = db::query(
-            "SELECT peer_data_at FROM ai_chat_sessions WHERE id = ?",
-            &[session_id],
-        ) else {
-            return false;
-        };
-
-        rows.first()
-            .and_then(|r| r.get("peer_data_at"))
-            .is_some()
-    }
-
-    pub fn record_turn(
-        session_id: &str,
-        user_text: &str,
-        assistant_reply: &str,
-        cost_usd: f64,
-    ) -> Result<(), String> {
-        let now_str = Utc::now().to_rfc3339();
-
-        // 1. Insert user message
-        db::execute(
-            "INSERT INTO ai_chat_messages (session_id, role, content, created_at, updated_at) \
-             VALUES (?, 'user', ?, ?, ?)",
-            &[session_id, user_text, &now_str, &now_str],
-        )?;
-
-        // 2. Insert assistant reply
-        db::execute(
-            "INSERT INTO ai_chat_messages (session_id, role, content, created_at, updated_at) \
-             VALUES (?, 'assistant', ?, ?, ?)",
-            &[session_id, assistant_reply, &now_str, &now_str],
-        )?;
-
-        // 3. Update session
-        let cost_str = cost_usd.to_string();
-        db::execute(
-            "UPDATE ai_chat_sessions \
-             SET started = 1, \
-                 message_count = message_count + 1, \
-                 total_cost_usd = total_cost_usd + ?, \
-                 last_message_at = ?, \
-                 updated_at = ? \
-             WHERE id = ?",
-            &[&cost_str, &now_str, &now_str, session_id],
-        )?;
-
-        Ok(())
+        Self::find(session_id).ok().flatten().is_some_and(|s| s.peer_data_at.is_some())
     }
 }

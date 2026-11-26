@@ -15,10 +15,26 @@ serde_json = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.10", features = ["v4"] }
 rand = "0.8"
+sha2 = "0.10"
+hex = "0.4"
+chrono-tz = "0.10"
 
 [dev-dependencies]
 dlabs-plugin-sdk = { path = "../../crates/dlabs-plugin-sdk" }
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [[test]]
 name = "aichat_parity_test"
 path = "Tests/aichat_parity_test.rs"
+
+[[test]]
+name = "contact_reply_test"
+path = "Tests/contact_reply_test.rs"
+
+[[test]]
+name = "confirmations_test"
+path = "Tests/confirmations_test.rs"
+
+[[test]]
+name = "mcp_tools_test"
+path = "Tests/mcp_tools_test.rs"
