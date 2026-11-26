@@ -71,9 +71,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 ## U2 - DMarket
 
 ### U2.1 Manifest permissions
-- **Status:** todo
-- **Done:** every new grant is used.
-- **Remaining:** remove unused grants from `plugins/DMarket/manifest.json`: `kv` (no `kv::` calls), `files` data/storage (no file calls), and narrow `settings: ["*"]` to `dmarket_mirror_enabled` (`delivery.rs:106`).
+- **Status:** done
+- **Done:** removed unused `kv` and `files` (`data`/`storage`) grants and narrowed `settings: ["*"]` to `settings: ["dmarket_mirror_enabled"]` in `plugins/DMarket/manifest.json`; verified with `dmarket_plugin_test` parsing the real manifest.
 
 ### U2.2 Rewrite the DMarket HTTP test
 - **Status:** todo

@@ -19,8 +19,7 @@
         "entry": "server/backend.wasm",
         "permissions": {
             "db": true,
-            "kv": true,
-            "settings": ["*"],
+            "settings": ["dmarket_mirror_enabled"],
             "bus": true,
             "licensing": true,
             "keyvault": ["buyer"],
@@ -29,17 +28,7 @@
             "p2p": {
                 "mailboxes": ["dmarket-order", "dmarket-license"],
                 "feeds": ["dmarket-catalog"]
-            },
-            "files": [
-                {
-                    "scope": "data",
-                    "access": "read-write"
-                },
-                {
-                    "scope": "storage",
-                    "access": "read-write"
-                }
-            ]
+            }
         }
     }
 }
