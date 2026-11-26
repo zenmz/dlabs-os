@@ -428,8 +428,235 @@ async fn test_dcalendar_events_recurrence_and_reminders() {
     .body(Body::empty())
     .unwrap();
 
-    let res = app.oneshot(req).await.unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn test_dcalendar_following_split_all_day_reminders_and_claim_conflict() {
+    let (app, _temp) = setup_wave_a_app().await;
+
+    // 1. Recurring event with COUNT=4: bogus original_start must return 422 without modifying series.
+    let res = app
+        .clone()
+        .oneshot(
+            test_req("POST", "/api/plugins/dcalendar/events")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "title": "Team Sync",
+                        "all_day": false,
+                        "starts_at": "2026-11-10T09:00:00Z",
+                        "ends_at": "2026-11-10T10:00:00Z",
+                        "tzid": "UTC",
+                        "rrule": "FREQ=DAILY;COUNT=4"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let val: Value = serde_json::from_slice(&res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let sync_id = val["event"]["id"].as_i64().unwrap();
+
+    let bogus_split = app
+        .clone()
+        .oneshot(
+            test_req("PUT", format!("/api/plugins/dcalendar/events/{sync_id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "title": "Bad Split",
+                        "scope": "following",
+                        "original_start": "2026-11-11T08:00:00Z"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bogus_split.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Invalid payload in following split must also leave original 4 occurrences untouched.
+    let bad_payload_split = app
+        .clone()
+        .oneshot(
+            test_req("PUT", format!("/api/plugins/dcalendar/events/{sync_id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "title": "",
+                        "scope": "following",
+                        "original_start": "2026-11-11T09:00:00Z"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_payload_split.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let occs_before = app
+        .clone()
+        .oneshot(
+            test_req("GET", "/api/plugins/dcalendar/events?from=2026-11-09T00:00:00Z&to=2026-11-20T00:00:00Z")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let occs_before_val: Value =
+        serde_json::from_slice(&occs_before.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(occs_before_val["occurrences"].as_array().unwrap().len(), 4);
+
+    // Valid following split from 2nd occurrence keeps 1 before + 3 in tail = 4 total occurrences.
+    let good_split = app
+        .clone()
+        .oneshot(
+            test_req("PUT", format!("/api/plugins/dcalendar/events/{sync_id}"))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "title": "Team Sync Afternoon",
+                        "starts_at": "2026-11-11T13:00:00Z",
+                        "ends_at": "2026-11-11T14:00:00Z",
+                        "scope": "following",
+                        "original_start": "2026-11-11T09:00:00Z"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(good_split.status(), StatusCode::OK);
+
+    let occs_after = app
+        .clone()
+        .oneshot(
+            test_req("GET", "/api/plugins/dcalendar/events?from=2026-11-09T00:00:00Z&to=2026-11-20T00:00:00Z")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let occs_after_val: Value =
+        serde_json::from_slice(&occs_after.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let occs_arr = occs_after_val["occurrences"].as_array().unwrap();
+    assert_eq!(occs_arr.len(), 4);
+    assert_eq!(occs_arr.iter().filter(|o| o["title"] == "Team Sync").count(), 1);
+    assert_eq!(occs_arr.iter().filter(|o| o["title"] == "Team Sync Afternoon").count(), 3);
+
+    // 2. Recurring all-day event yields distinct upcoming reminder occurrence_starts,
+    // and timed event due right now can be claimed once while duplicate/second claim gets "taken".
+    let now = chrono::Utc::now();
+    let today_s = now.format("%Y-%m-%d").to_string();
+    let tomorrow_s = (now + chrono::Duration::days(1)).format("%Y-%m-%d").to_string();
+    let all_day_res = app
+        .clone()
+        .oneshot(
+            test_req("POST", "/api/plugins/dcalendar/events")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "title": "Daily AllDay",
+                        "all_day": true,
+                        "start_date": tomorrow_s,
+                        "end_date": (now + chrono::Duration::days(2)).format("%Y-%m-%d").to_string(),
+                        "tzid": "UTC",
+                        "rrule": "FREQ=DAILY;COUNT=3",
+                        "reminders": [0]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(all_day_res.status(), StatusCode::CREATED);
+    let all_day_val: Value =
+        serde_json::from_slice(&all_day_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let all_day_id = all_day_val["event"]["id"].as_i64().unwrap();
+
+    let upcoming_all_day = app
+        .clone()
+        .oneshot(
+            test_req("GET", "/api/plugins/dcalendar/reminders/upcoming?horizon=4320")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let upcoming_val: Value =
+        serde_json::from_slice(&upcoming_all_day.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let all_day_starts: Vec<String> = upcoming_val["reminders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["event_id"] == all_day_id)
+        .map(|r| r["occurrence_start"].as_str().unwrap().to_string())
+        .collect();
+    assert!(all_day_starts.len() >= 2, "expected multiple upcoming all-day occurrences, got {all_day_starts:?} (today={today_s})");
+    assert_ne!(all_day_starts[0], all_day_starts[1]);
+
+    // Due timed reminder: starts in 10m10s, offset 10m -> due in ~10s (past created_at - 60s and inside claim's +60s early window).
+    let due_start = (now + chrono::Duration::minutes(10) + chrono::Duration::seconds(10))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let due_end = (now + chrono::Duration::minutes(40) + chrono::Duration::seconds(10))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let timed_res = app
+        .clone()
+        .oneshot(
+            test_req("POST", "/api/plugins/dcalendar/events")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "title": "Imminent Event",
+                        "all_day": false,
+                        "starts_at": due_start,
+                        "ends_at": due_end,
+                        "tzid": "UTC",
+                        "reminders": [10]
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(timed_res.status(), StatusCode::CREATED);
+    let timed_val: Value =
+        serde_json::from_slice(&timed_res.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let timed_id = timed_val["event"]["id"].as_i64().unwrap();
+
+    let claim_body = json!({
+        "event_id": timed_id,
+        "occurrence_start": due_start,
+        "offset_minutes": 10
+    })
+    .to_string();
+    let req1 = test_req("POST", "/api/plugins/dcalendar/reminders/claim")
+        .header("content-type", "application/json")
+        .body(Body::from(claim_body.clone()))
+        .unwrap();
+    let req2 = test_req("POST", "/api/plugins/dcalendar/reminders/claim")
+        .header("content-type", "application/json")
+        .body(Body::from(claim_body))
+        .unwrap();
+    let (r1, r2) = tokio::join!(app.clone().oneshot(req1), app.oneshot(req2));
+    let v1: Value = serde_json::from_slice(&r1.unwrap().into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let v2: Value = serde_json::from_slice(&r2.unwrap().into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let claimed_flags = [v1["claimed"].as_bool().unwrap(), v2["claimed"].as_bool().unwrap()];
+    assert!(
+        (claimed_flags == [true, false] || claimed_flags == [false, true]),
+        "expected exactly one winner on concurrent claim: v1={v1}, v2={v2}"
+    );
+    let loser = if v1["claimed"] == false { &v1 } else { &v2 };
+    assert_eq!(loser["reason"], "taken");
 }
 
 // =========================================================================

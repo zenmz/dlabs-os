@@ -115,14 +115,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 ## U3 - DCalendar
 
 ### U3.1 Finish the interrupted DCalendar fixes
-- **Status:** todo
-- **Done:** "this and following" splits the series (`plugins/DCalendar/src/lib.rs:797`), scope `all` writes every field, occurrences keep their duration.
-- **Remaining:**
-  - Recurring all-day reminders never fire after the first occurrence: every expanded occurrence carries the series' first `start_date`, and `occurrence_key` / `start_of_occurrence` use it (`lib.rs:396`, `:994-1010`). Use each occurrence's own date, as upstream `ReminderScheduler` does.
-  - Expansion runs in UTC (`DTSTART…Z`, `lib.rs:360`, `:621`) instead of the event's timezone as in upstream `OccurrenceExpander::rule()`; times drift across DST and weekday rules are wrong outside UTC. `count_occurrences_before` repeats this.
-  - A "following" edit accepts any `original_start` (upstream `assertOccurrence`) and is not atomic: the series is cut before the tail event is inserted.
-  - `claim_reminder` (`lib.rs:1175`) discards the duplicate-insert error, so two tabs both get `claimed: true`; upstream answers `taken`.
-  - Tests that call DCalendar code for the "following" split, upcoming reminders and claims. `test_reminder_start_of_occurrence_calculation` exercises only chrono.
+- **Status:** done
+- **Done:** "this and following" splits the series (`plugins/DCalendar/src/lib.rs`), scope `all` writes every field, occurrences keep their duration, expanded recurring all-day occurrences carry per-occurrence `start_date`/`end_date`, `expand_event_with` and `count_occurrences_before` share timezone-aware `build_rrule_set` (`DTSTART;TZID=...`), `"following"` validates `original_start` and payload before mutating (inserting tail before truncating head with rollback), `claim_reminder` catches SQLite `UNIQUE` constraint conflicts (and concurrent scheduler races) as `taken`, and real unit + WASM HTTP tests pass (`recurrence_parity_test`: 12, `availability_test`: 3, `wave_a_plugins_test`: 5).
 
 ### U3.2 Proposals
 - **Status:** todo
