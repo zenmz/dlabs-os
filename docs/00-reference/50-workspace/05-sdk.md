@@ -16,7 +16,7 @@ Internal: `@dlabsos/kernel/*`, `@dlabsos/shared/*`, relative imports into `resou
 
 - `dlabs_plugin_host::sdk::SDK_VERSION` (`1.1.0`) and `SDK_VERSION` in `resources/js/kernel/sdk/capabilities.js` carry the same value; `crates/dlabs-plugin-host/tests/sdk_test.rs` keeps them, and the capability lists, equal. The kernel contract version is `CURRENT_KERNEL_VERSION` (`1.9.0`: 1.8.0 added the SDK, 1.9.0 notifications, boot hooks and `ctx.windows`).
 - A package opts in with manifest `"sdk": "^1.0"` (`sdk::satisfies` reads `^`, `~`, `>=` and an exact version; a bare `1` means `1.0.0`) and lists its capabilities in `"permissions"` as a list of strings. It also declares `compat.min_kernel` `"1.8.0"`, because older kernels only read `compat`.
-- In Rust manifests an **object** `"permissions"` is the native host permission map of the WASM backend (`db`, `files`, `process`, …); only a **list** holds SDK capabilities. An SDK package with a WASM backend therefore cannot list SDK capabilities yet.
+- In Rust manifests an **object** `"permissions"` is the native host permission map of the WASM backend (`db`, `files`, `process`, `secrets`, `keyvault`, `licensing`, `manage_packages`, `p2p` frame/blob calls, `packages`, … — see `wit/dlabsos-plugin/`); only a **list** holds JS SDK capabilities. An SDK package with a WASM backend therefore cannot mix list-form SDK capabilities into its host permission map.
 - **Legacy mode:** a manifest without `"sdk"` gets the full ctx with every capability. Legacy mode ends with SDK 2.0.
 - Additive changes bump the minor version. A removal is deprecated for at least one minor first and lands no earlier than the next major. `/api/sdk/v1` stays frozen once released; a breaking HTTP change opens `/api/sdk/v2` next to it.
 

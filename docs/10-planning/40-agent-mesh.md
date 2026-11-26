@@ -20,6 +20,12 @@ Core contracts                 AgentRegistry, ProjectRoster, AgentPolicy, AgentA
 Kernel mailbox                 apps "dagent", "dtask", "droster"; opaque to Rust
 ```
 
+**Rust implementation (`crates/dlabs-agent-mesh`, `crates/dlabs-http/src/agent_mesh*.rs`):**
+
+- Packages register `agent_mesh` capabilities, `schedule_sources`, `task_kinds` (`task:receive`, `task:update`, `task:unassign` extensions), and `availability` via the `agent-mesh` extension point.
+- Core exposes SDK routes under `/api/sdk/v1/agent-mesh/` (`status`, `shared-projects/{endpoint_id}`, `preflight`, `decide`, `invoke`, `audit`, `cards`, `capability/{id}`, `rosters`, `member`, `peer-cards/{endpoint_id}`, `outbound`, `ask`, `action`, `threads`, `threads/{id}`, `threads/{id}/stop`, `threads/{id}/ask`, `threads/{id}/ask-opener`, `legacy-ask`, `legacy-gate`, `legacy-reply`, `complete`, `tasks/report`, `tasks/{id}/link`) gated by capability `agents.mesh`.
+- Capabilities declaring `scoped_tools` serve read-only tools to isolated model sessions on loopback `POST /mcp/agent` behind short-lived `agent_scoped_tokens`.
+
 ## 3. Core contracts
 
 ### 3.1 AgentRegistry

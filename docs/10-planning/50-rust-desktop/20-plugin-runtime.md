@@ -47,12 +47,20 @@ world package {
   import bus;            // publish package events; enqueue jobs; schedule one-off jobs
   import i18n;           // translate(key, params, locale?) against package + kernel catalogs
   import secrets;        // encrypt/decrypt with the node data key; KeyVault/DVault custody calls
-  import licensing;      // license status for this package; signed-struct verify; domain separation
+  import licensing;      // get-status, verify-signature, resolve-cert, revoked-cert-ids, root-policy, overview, import-bundle
+  import keyvault;       // unlock(role, passphrase) gated by manifest keyvault roles
   import core;           // core entities: projects, workspace tasks, agent mesh, commerce orders
-  import packages;       // call another package's extension (cross-package contracts)
+  import packages;       // call extension points; plus list-installed, pack, install, node-capabilities (manage_packages)
   import log;            // structured logs tagged with the package slug
 }
 ```
+
+### Live WIT permissions & hostcalls (`wit/dlabsos-plugin/`)
+
+- **`keyvault` (`keyvault.wit`):** `unlock(role, passphrase)` unlocks a role key envelope on this node; requires `"keyvault": ["<role>"]` (or `"*"` in legacy defaults).
+- **`licensing` (`licensing.wit`):** `get-status`, `verify-signature`, `resolve-cert`, `revoked-cert-ids`, `root-policy`, `overview`, and `import-bundle`; enabled via `"licensing": true` (own-slug status is allowed by default).
+- **`packages` (`packages.wit`):** cross-package `call` gated by `"packages": [...]`, plus package-admin hostcalls `list-installed`, `pack`, `install`, and `node-capabilities` gated by `"manage_packages": true`.
+- **`p2p` (`p2p.wit`):** `mailbox-send`, `mailbox-send-frame`, `doc-get`, `doc-put`, `doc-set-key`, `blob-get`, `blob-has`, `blob-pull`, `blob-send`, `blob-pin`, `identity`, and `contacts`, gated by `"p2p"` (`true` or `{ "mailboxes": [...] }`).
 
 Rules for the WIT:
 

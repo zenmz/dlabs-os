@@ -99,4 +99,5 @@ Platform only: desktop kernel, package system, P2P kernel, runner, license gate.
 | [20-research/20261119-daemon-build-path-with-spaces](20-research/20261119-daemon-build-path-with-spaces.md) | Daemon build with spaces in path |
 | [20-research/20261119-p2p-agent-and-dchat-communication](20-research/20261119-p2p-agent-and-dchat-communication.md) | Agent/human P2P communication, DChat |
 | [20-research/20261119-p2p-outbox-windows](20-research/20261119-p2p-outbox-windows.md) | Mailbox outbox file names on Windows |
+| [20-research/20261126-parity-e2e](20-research/20261126-parity-e2e.md) | Upstream parity E2E & test snapshot |
 | [30-sessions/10-session-context](30-sessions/10-session-context.md) | This machine: `.env`, Supervisor logs, recovery |

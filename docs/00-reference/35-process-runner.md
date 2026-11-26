@@ -1,12 +1,12 @@
 # Process runner: DRunner
 
 > [!NOTE]
-> **Phase 6 Update (P6.3):**
-> The legacy Go process runner daemon (`drunnerd` at `daemons/drunner/`), along with package Go daemons (`termd`, `metricsd`) and Python workers (`aichatd`, `dcode-agent`, `dcode-audit`), has been permanently removed. Process supervision, PTY sessions, system metrics, and background task scheduling are now executed natively by the Rust core runtime (`crates/dlabs-supervisor`, `crates/dlabs-pty`, `crates/dlabs-metrics`, and `crates/dlabs-agent-runtime`). This document is retained for historical architectural reference until Phase 7.4.
+> **Rust core runtime (live):**
+> The legacy Go process runner daemon (`drunnerd` at `daemons/drunner/`), along with package Go daemons (`termd`, `metricsd`) and Python workers (`aichatd`, `dcode-agent`, `dcode-audit`), has been permanently removed. Process supervision, PTY sessions, system metrics, and agent execution run **in-process** inside `dlabs-server` and the desktop app (`crates/dlabs-supervisor`, `crates/dlabs-pty`, `crates/dlabs-metrics`, `crates/dlabs-agent`; disabled by `--no-sidecars` or `DLABS_NO_SIDECARS=1`). `dlabs-server runner install` was removed; use `dlabs-server runner status [--json]` and `dlabs-server daemon` to inspect/control supervised units on `127.0.0.1:{ports.runner}`. The section below documents the manifest `daemon` / `schedule` contract and legacy `drunnerd` background.
 
 How `drunnerd` discovers, runs, and supervises package daemons: manifest contract, schedules, scan, split with `daemon:sync`, limits.
 
-One Go daemon, `drunnerd` (`daemons/drunner/`, slug `drunner`, `kind: "core"`), runs every package daemon, discovered from manifests, and serves state over HTTP + SSE at `127.0.0.1:3034`. Daemons are owned by their package; no per-app plist/systemd units. launchd runs only the runner (`deploy/launchd/com.dlabs.server-test.runner.plist`); Laravel-side plists are in [`30-runtime-paths.md`](30-runtime-paths.md). Package internals: [`daemons/drunner/README.md`](../../daemons/drunner/README.md), [`CLAUDE.md`](../../daemons/drunner/CLAUDE.md).
+One legacy Go daemon, `drunnerd` (`daemons/drunner/`, slug `drunner`, `kind: "core"`), originally ran package daemons discovered from manifests on `127.0.0.1:3034`; in Rust core that role is now handled in-process by `crates/dlabs-supervisor`. Daemons are owned by their package; no per-app plist/systemd units. Legacy launchd templates live in [`30-runtime-paths.md`](30-runtime-paths.md).
 
 ## Units
 

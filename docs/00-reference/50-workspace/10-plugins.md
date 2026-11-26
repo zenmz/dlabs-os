@@ -110,8 +110,8 @@ A not-yet-runes child (`export let`, `$:`) still compiles to signals, so `let ti
 Logic: `app/Support/PluginPackager.php` (shared with widget commands). Each installation is a separate deployment: a manually sent zip suffices, no central marketplace.
 
 - **Import validation:** the target folder is strictly validated against the slug and the `protected` flag against the installed package, closing path traversal (`../../app`) and overwrite of protected packages by a crafted zip.
-- **Legacy zip shape** (`backend/{Name}/` + `frontend/` + single `daemon/`) is still accepted and flattened on import; generated zips are always the new shape. Kernel < 1.2.0 cannot read the new shape.
-- After a frontend package lands: `npm run build` + `php artisan octane:reload` (packages ship as source; `vite.config.js` scans `plugins/*/frontend/main.js`).
+- **Legacy zip shape** (`backend/{Name}/` + `frontend/` + single `daemon/`) is still accepted and flattened on import; generated `.dlpkg` archives carry prebuilt `frontend/dist/` bundles ([D14](../../10-planning/50-rust-desktop/70-decisions-and-risks.md#decisions)) and `server/backend.wasm`. Kernel < 1.2.0 cannot read the new shape.
+- In Rust core, `PackageInstaller::pack` and `PackageArchive::open` require prebuilt `frontend/dist/` inside non-headless archives that carry frontend sources, so installed windows render immediately via `/api/{plugins|widgets}/{slug}/frontend/dist/main.js` without a Vite build step.
 
 ## One repo per package
 
