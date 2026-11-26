@@ -262,6 +262,35 @@ pub fn has_clash(start: DateTime<Utc>, end: DateTime<Utc>) -> bool {
     false
 }
 
+fn failed_proposal(corr_id: &str, summary: impl Into<String>) -> String {
+    json!({
+        "status": "failed",
+        "corr_id": corr_id,
+        "result": {
+            "summary": summary.into(),
+        }
+    })
+    .to_string()
+}
+
+/// Replaces ASCII control character runs with a single space and trims, matching upstream `CalendarAgent::proposeSlot`.
+pub fn sanitize_proposal_title(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_ctrl = false;
+    for ch in raw.chars() {
+        if ch <= '\x1f' || ch == '\x7f' {
+            if !in_ctrl {
+                out.push(' ');
+                in_ctrl = true;
+            }
+        } else {
+            in_ctrl = false;
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
+}
+
 /// `dcalendar.propose_slot` (`agent-mesh` extension):
 /// Stores meeting proposal and returns `{"status": "pending", "corr_id": corr_id}`.
 pub fn handle_propose_slot(raw: &str) -> Result<String, String> {
@@ -272,39 +301,34 @@ pub fn handle_propose_slot(raw: &str) -> Result<String, String> {
     let corr_id = input.get("corr_id").and_then(Value::as_str).unwrap_or_default();
 
     if is_owner || project.is_null() || project["provider"].is_null() {
-        return Ok(json!({
-            "status": "failed",
-            "corr_id": corr_id,
-            "summary": "Meeting proposals come from project members."
-        }).to_string());
+        return Ok(failed_proposal(corr_id, "Meeting proposals come from project members."));
     }
 
     let args = &input["args"];
-    let title = args.get("title").and_then(Value::as_str).unwrap_or("").trim();
+    let title = sanitize_proposal_title(args.get("title").and_then(Value::as_str).unwrap_or(""));
     if title.is_empty() || title.chars().count() > 255 {
-        return Ok(json!({
-            "status": "failed",
-            "corr_id": corr_id,
-            "summary": "The proposal is not valid: title is required and must be <= 255 characters."
-        }).to_string());
+        return Ok(failed_proposal(
+            corr_id,
+            "The proposal is not valid: title is required and must be <= 255 characters.",
+        ));
     }
 
     let duration_minutes = args.get("duration_minutes").and_then(Value::as_i64).unwrap_or(0);
     if !(5..=720).contains(&duration_minutes) {
-        return Ok(json!({
-            "status": "failed",
-            "corr_id": corr_id,
-            "summary": "The proposal is not valid: duration_minutes must be between 5 and 720."
-        }).to_string());
+        return Ok(failed_proposal(
+            corr_id,
+            "The proposal is not valid: duration_minutes must be between 5 and 720.",
+        ));
     }
 
     let candidates = match args.get("candidates").and_then(Value::as_array) {
         Some(c) if !c.is_empty() && c.len() <= 5 => c,
-        _ => return Ok(json!({
-            "status": "failed",
-            "corr_id": corr_id,
-            "summary": "The proposal is not valid: candidates must have between 1 and 5 slots."
-        }).to_string()),
+        _ => {
+            return Ok(failed_proposal(
+                corr_id,
+                "The proposal is not valid: candidates must have between 1 and 5 slots.",
+            ));
+        }
     };
 
     let now = Utc::now();
@@ -313,48 +337,38 @@ pub fn handle_propose_slot(raw: &str) -> Result<String, String> {
 
     for c in candidates {
         let (Some(start_str), Some(end_str)) = (c.get("start").and_then(Value::as_str), c.get("end").and_then(Value::as_str)) else {
-            return Ok(json!({
-                "status": "failed",
-                "corr_id": corr_id,
-                "summary": "The proposal is not valid: each candidate must have start and end."
-            }).to_string());
+            return Ok(failed_proposal(
+                corr_id,
+                "The proposal is not valid: each candidate must have start and end.",
+            ));
         };
 
         let start = match DateTime::parse_from_rfc3339(start_str) {
             Ok(dt) => dt.with_timezone(&Utc),
-            Err(_) => return Ok(json!({
-                "status": "failed",
-                "corr_id": corr_id,
-                "summary": "The proposal is not valid: invalid start date format."
-            }).to_string()),
+            Err(_) => return Ok(failed_proposal(corr_id, "The proposal is not valid: invalid start date format.")),
         };
 
         let end = match DateTime::parse_from_rfc3339(end_str) {
             Ok(dt) => dt.with_timezone(&Utc),
-            Err(_) => return Ok(json!({
-                "status": "failed",
-                "corr_id": corr_id,
-                "summary": "The proposal is not valid: invalid end date format."
-            }).to_string()),
+            Err(_) => return Ok(failed_proposal(corr_id, "The proposal is not valid: invalid end date format.")),
         };
 
         if start < now || start > max_future || (end - start).num_minutes() != duration_minutes {
-            return Ok(json!({
-                "status": "failed",
-                "corr_id": corr_id,
-                "summary": "Each slot must start within the next 31 days and last exactly duration_minutes."
-            }).to_string());
+            return Ok(failed_proposal(
+                corr_id,
+                "Each slot must start within the next 31 days and last exactly duration_minutes.",
+            ));
         }
 
         validated_candidates.push(json!({
-            "start": start.to_rfc3339(),
-            "end": end.to_rfc3339(),
+            "start": start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            "end": end.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         }));
     }
 
     let peer = caller.get("peer").and_then(Value::as_str).unwrap_or_default();
-    let now_str = now.to_rfc3339();
-    let candidates_json = serde_json::to_string(&validated_candidates).unwrap_or_default();
+    let now_str = now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let candidates_json = serde_json::to_string(&validated_candidates).map_err(|e| e.to_string())?;
 
     let sql = r#"
         INSERT OR IGNORE INTO dcalendar_proposals (
@@ -363,7 +377,7 @@ pub fn handle_propose_slot(raw: &str) -> Result<String, String> {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
     "#;
 
-    let _ = crate::db::execute(
+    crate::db::execute(
         sql,
         &[
             peer,
@@ -371,18 +385,19 @@ pub fn handle_propose_slot(raw: &str) -> Result<String, String> {
             project.get("provider").and_then(Value::as_str).unwrap_or("core"),
             project.get("uid").and_then(Value::as_str).unwrap_or(""),
             project.get("creator").and_then(Value::as_str).unwrap_or(""),
-            title,
+            &title,
             &duration_minutes.to_string(),
             &candidates_json,
             &now_str,
             &now_str,
         ],
-    );
+    )?;
 
     Ok(json!({
         "status": "pending",
         "corr_id": corr_id
-    }).to_string())
+    })
+    .to_string())
 }
 
 fn core_sdk_post(path: &str, payload: &Value) -> Result<Value, String> {

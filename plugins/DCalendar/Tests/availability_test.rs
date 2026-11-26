@@ -4,8 +4,8 @@
 use chrono::{TimeZone, Utc};
 use chrono_tz::Tz;
 use dcalendar::Occurrence;
-use dcalendar::availability::{bounds, clip, owner_zone, summary};
-use serde_json::json;
+use dcalendar::availability::{bounds, clip, handle_propose_slot, owner_zone, sanitize_proposal_title, summary};
+use serde_json::{Value, json};
 
 fn all_day(start: &str, end: &str, tzid: &str) -> Occurrence {
     Occurrence {
@@ -54,4 +54,35 @@ fn the_range_never_reaches_into_the_past_or_beyond_31_days() {
     assert_eq!((start, end), (now, now + chrono::Duration::days(7)));
     let data = json!({ "range": { "from": "a", "to": "b" }, "presence": "online", "blocks": [{ "kind": "busy" }], "shared": [] });
     assert!(summary(&data).contains("1 busy, 0 focus"));
+}
+
+#[test]
+fn propose_slot_strips_control_chars_and_places_refusal_summary_in_result() {
+    assert_eq!(sanitize_proposal_title("  Team\x07\nSync\x1b  "), "Team Sync");
+    assert_eq!(sanitize_proposal_title("\x00\x01\x7f"), "");
+
+    let owner_refusal: Value = serde_json::from_str(
+        &handle_propose_slot(&json!({
+            "corr_id": "c-owner",
+            "caller": { "is_owner": true, "peer": "p", "project_ref": null },
+            "args": {}
+        }).to_string())
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(owner_refusal["status"], "failed");
+    assert!(owner_refusal.get("summary").is_none());
+    assert!(owner_refusal["result"]["summary"].as_str().unwrap().contains("project members"));
+
+    let empty_title: Value = serde_json::from_str(
+        &handle_propose_slot(&json!({
+            "corr_id": "c-ctrl",
+            "caller": { "is_owner": false, "peer": "p", "project_ref": { "provider": "core", "uid": "u", "creator": "c" } },
+            "args": { "title": "\x01\x02", "duration_minutes": 30, "candidates": [] }
+        }).to_string())
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(empty_title["status"], "failed");
+    assert!(empty_title["result"]["summary"].as_str().unwrap().contains("title"));
 }

@@ -988,6 +988,88 @@ async fn dcalendar_proposals_honor_sharing_roster_preferences_reject_and_sweep()
         .await
         .unwrap();
     assert_eq!(ev_count, 1);
-    let sent = node.sent.lock().unwrap();
-    assert!(sent.iter().any(|(to, kind, body)| to == MEMBER && kind == "agent.action_result" && body["reason"] == "not_member"));
+    {
+        let sent = node.sent.lock().unwrap();
+        assert!(sent.iter().any(|(to, kind, body)| to == MEMBER && kind == "agent.action_result" && body["reason"] == "not_member"));
+    }
+
+    // 6. U3.4: `dcalendar.propose_slot` extension sanitizes title, stores UTC 'Z' slots, puts refusals in `result.summary`, and surfaces DB errors.
+    let s1 = (now + chrono::Duration::hours(48)).format("%Y-%m-%dT%H:%M:%S+00:00").to_string();
+    let e1 = (now + chrono::Duration::hours(48) + chrono::Duration::minutes(30))
+        .format("%Y-%m-%dT%H:%M:%S+00:00")
+        .to_string();
+    let ok_raw = plugin_manager
+        .dispatch_extension(
+            "dcalendar",
+            "agent-mesh",
+            "dcalendar.propose_slot",
+            &json!({
+                "corr_id": "corr-ext-ok",
+                "caller": { "is_owner": false, "peer": MEMBER, "project_ref": project().to_value() },
+                "args": {
+                    "title": "  Planning\x07\nMeeting\x1f ",
+                    "duration_minutes": 30,
+                    "candidates": [{ "start": s1, "end": e1 }]
+                }
+            })
+            .to_string(),
+        )
+        .await
+        .unwrap();
+    let ok_json: Value = serde_json::from_str(&ok_raw).unwrap();
+    assert_eq!(ok_json["status"], "pending");
+    let (saved_title, saved_cands): (String, String) =
+        sqlx::query_as("SELECT title, candidates FROM dcalendar_proposals WHERE corr_id = 'corr-ext-ok'")
+            .fetch_one(&dcal_pool)
+            .await
+            .unwrap();
+    assert_eq!(saved_title, "Planning Meeting");
+    let parsed_cands: Value = serde_json::from_str(&saved_cands).unwrap();
+    let stored_start = parsed_cands[0]["start"].as_str().unwrap();
+    assert!(stored_start.ends_with('Z') && !stored_start.contains("+00:00"), "expected Z format, got {stored_start}");
+
+    let bad_raw = plugin_manager
+        .dispatch_extension(
+            "dcalendar",
+            "agent-mesh",
+            "dcalendar.propose_slot",
+            &json!({
+                "corr_id": "corr-ext-bad",
+                "caller": { "is_owner": false, "peer": MEMBER, "project_ref": project().to_value() },
+                "args": { "title": "Bad", "duration_minutes": 1, "candidates": [] }
+            })
+            .to_string(),
+        )
+        .await
+        .unwrap();
+    let bad_json: Value = serde_json::from_str(&bad_raw).unwrap();
+    assert_eq!(bad_json["status"], "failed");
+    assert!(bad_json["result"]["summary"].as_str().is_some_and(|s| s.contains("duration_minutes")));
+
+    sqlx::query("ALTER TABLE dcalendar_proposals RENAME TO dcalendar_proposals_bak")
+        .execute(&dcal_pool)
+        .await
+        .unwrap();
+    let db_err = plugin_manager
+        .dispatch_extension(
+            "dcalendar",
+            "agent-mesh",
+            "dcalendar.propose_slot",
+            &json!({
+                "corr_id": "corr-ext-dberr",
+                "caller": { "is_owner": false, "peer": MEMBER, "project_ref": project().to_value() },
+                "args": {
+                    "title": "Should Fail",
+                    "duration_minutes": 30,
+                    "candidates": [{ "start": s1, "end": e1 }]
+                }
+            })
+            .to_string(),
+        )
+        .await;
+    sqlx::query("ALTER TABLE dcalendar_proposals_bak RENAME TO dcalendar_proposals")
+        .execute(&dcal_pool)
+        .await
+        .unwrap();
+    assert!(db_err.is_err(), "DB insert failure must error instead of returning pending");
 }

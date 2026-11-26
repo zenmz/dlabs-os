@@ -100,8 +100,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 - **Status:** done
 
 ### U3.4 `dcalendar.propose_slot`
-- **Status:** todo
-- **Remaining:** refusals put `summary` at the top level while core reads `out.result`, so the peer sees `failed` with no reason (`availability.rs:274-345`); the insert error is discarded (`:366`), so a failed store still answers `pending`; control characters in the title are not stripped; slots are stored as `+00:00` instead of `Z`; no tests.
+- **Status:** done
+- **Done:** wrapped `handle_propose_slot` failure responses in `{ status: "failed", corr_id, result: { summary } }` matching `agent_mesh_runtime.rs`, propagated `db::execute` errors instead of discarding them, stripped/collapsed ASCII control characters in titles via `sanitize_proposal_title`, formatted candidate slots in UTC `Z` (`SecondsFormat::Secs`) instead of `+00:00`, rebuilt `plugins/DCalendar/server/backend.wasm`, and added unit + live WASM tests in `availability_test` (4 passed) and `agent_mesh_test` (14 passed).
 
 ## U4 - AiChat
 
