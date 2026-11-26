@@ -15,8 +15,13 @@ tauri-build = { workspace = true }
 [dependencies]
 dlabs-config = { workspace = true }
 dlabs-http = { workspace = true }
+dlabs-db = { workspace = true }
 dlabs-supervisor = { workspace = true }
+dlabs-p2p = { workspace = true }
+dlabs-events = { workspace = true }
 dlabs-core = { workspace = true }
+dlabs-i18n = { workspace = true }
+base64 = { workspace = true }
 
 tauri = { workspace = true }
 tauri-plugin-single-instance = { workspace = true }

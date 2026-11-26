@@ -3,7 +3,8 @@
 #![allow(clippy::print_stdout)]
 
 use dlabs_config::{Config, Profile};
-use dlabs_http::{AppState, create_app, run_server};
+use dlabs_db::{migrate, DbPool};
+use dlabs_http::{AppState, create_app, initialize_plugin_host, run_server};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -28,14 +29,14 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let mut profile_opt: Option<Profile> = None;
     let mut config_path_opt: Option<PathBuf> = None;
-    let mut _no_sidecars = false;
+    let mut no_sidecars = false;
     let mut print_config = false;
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--no-sidecars" => {
-                _no_sidecars = true;
+                no_sidecars = true;
             }
             "--print-config" => {
                 print_config = true;
@@ -95,13 +96,21 @@ fn main() -> ExitCode {
         i += 1;
     }
 
-    let config = match Config::load(profile_opt, config_path_opt.as_deref()) {
+    let mut config = match Config::load(profile_opt, config_path_opt.as_deref()) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("Failed to load configuration: {e}");
             return ExitCode::from(1);
         }
     };
+    let context = tauri::generate_context!();
+    // A packaged app ships its UI and built-in packages as resources; dev builds keep discovering the checkout.
+    let bundled = !tauri::is_dev()
+        && tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default())
+            .is_ok_and(|dir| config.adopt_bundle_root(&dir.join("resources").join("bundle")));
+    if !bundled {
+        config.adopt_package_workspace_root();
+    }
 
     if print_config {
         println!("DLabsOS Configuration:");
@@ -109,7 +118,13 @@ fn main() -> ExitCode {
         println!("  Data Dir:      {}", config.data_dir.display());
         println!("  Core Port:     {}", config.ports.core);
         println!("  Legacy Port:   {}", config.ports.legacy);
+        println!("  Workspace:     {}", config.workspace_root.display());
+        println!("  Installs:      {}", config.package_roots().installed.display());
         return ExitCode::SUCCESS;
+    }
+    if let Err(e) = config.ensure_secrets() {
+        eprintln!("Failed to provision node secrets: {e}");
+        return ExitCode::from(1);
     }
 
     let _ = tracing_subscriber::fmt()
@@ -212,14 +227,116 @@ fn main() -> ExitCode {
                 let listener = match TcpListener::bind(&bind_addr).await {
                     Ok(l) => l,
                     Err(e) => {
-                        eprintln!("Desktop: failed to bind core listener on {bind_addr}: {e}");
+                        // Another DLabsOS core (e.g. dlabs-server) already serves this port: open it instead of failing.
+                        let existing = format!("http://127.0.0.1:{}/", config_clone.ports.core);
+                        let up = reqwest::get(format!("{existing}_core/up")).await.is_ok_and(|r| r.status().is_success());
+                        if up {
+                            reveal_main_window(&handle, &existing);
+                        } else {
+                            reveal_startup_error(&handle, &format!("Port {bind_addr} is in use: {e}"));
+                        }
                         return;
                     }
                 };
 
-                let http_state = AppState::new();
+                if let Err(e) = tokio::fs::create_dir_all(&config_clone.data_dir).await {
+                    reveal_startup_error(
+                        &handle,
+                        &format!("Failed to create data directory {}: {e}", config_clone.data_dir.display()),
+                    );
+                    return;
+                }
 
+                let db_path = config_clone.core_db_path();
+                let pool = match DbPool::connect(&db_path).await {
+                    Ok(pool) => pool,
+                    Err(e) => {
+                        reveal_startup_error(&handle, &format!("Failed to open core database {}: {e}", db_path.display()));
+                        return;
+                    }
+                };
+                if let Err(e) = migrate(&pool).await {
+                    reveal_startup_error(&handle, &format!("Failed to migrate core database {}: {e}", db_path.display()));
+                    return;
+                }
+                let event_bus = Arc::new(dlabs_events::EventBus::new(100));
+                let p2p_node = match dlabs_core::start_p2p_node(&config_clone).await {
+                    Ok(node) => Arc::new(node),
+                    Err(e) => {
+                        reveal_startup_error(&handle, &format!("Failed to start embedded P2P node: {e}"));
+                        return;
+                    }
+                };
+                let p2p_shutdown = Arc::clone(&p2p_node);
+                let realtime = match dlabs_http::realtime::start_realtime_service(&config_clone).await {
+                    Ok(handle) => Some(handle),
+                    Err(e) => {
+                        eprintln!("Desktop: realtime server not started (live updates fall back to polling): {e}");
+                        None
+                    }
+                };
+                let broadcaster = realtime.as_ref().map(|handle| Arc::clone(&handle.broadcaster));
+                let plugin_manager = match initialize_plugin_host(
+                    &config_clone,
+                    &pool,
+                    Arc::clone(&event_bus),
+                    Arc::clone(&p2p_node),
+                    broadcaster.clone(),
+                )
+                .await
+                {
+                    Ok(manager) => manager,
+                    Err(e) => {
+                        reveal_startup_error(&handle, &format!("Failed to initialize plugin host: {e}"));
+                        return;
+                    }
+                };
+                let supervisor = if no_sidecars {
+                    None
+                } else {
+                    match dlabs_core::start_supervisor_service(&config_clone).await {
+                        Ok(handle) => Some(handle),
+                        Err(e) => {
+                            eprintln!("Desktop: package daemon supervisor not started (daemons will not run): {e}");
+                            None
+                        }
+                    }
+                };
+                let mut http_state = AppState::new()
+                    .with_config(Arc::new(config_clone.clone()))
+                    .with_db_pool(pool)
+                    .with_event_bus(event_bus)
+                    .with_p2p_node(p2p_node)
+                    .with_plugin_manager(plugin_manager);
+                if !no_sidecars {
+                    // A supervisor that failed to bind may still be another runner answering on the configured port.
+                    http_state = http_state.with_runner(supervisor.as_ref().map_or_else(
+                        || dlabs_core::RunnerClient::from_config(&config_clone),
+                        dlabs_core::RunnerClient::from_handle,
+                    ));
+                }
+                if let Some(broadcaster) = broadcaster {
+                    http_state = http_state.with_broadcaster(broadcaster);
+                }
+                http_state.load_ai_config().await;
+                let http_state = dlabs_http::agent_mesh::start(http_state).await;
+
+                let package_runtime = dlabs_http::plugin_runtime::start_package_runtime(&http_state).await;
                 let router = create_app(http_state);
+                let metrics = match dlabs_core::start_metrics_service(&config_clone).await {
+                    Ok(handle) => Some(handle),
+                    Err(e) => {
+                        eprintln!("Desktop: metrics service not started: {e}");
+                        None
+                    }
+                };
+                let agent = match dlabs_core::start_agent_service(&config_clone, None).await {
+                    Ok(handle) => Some(handle),
+                    Err(e) => {
+                        eprintln!("Desktop: agent runtime not started: {e}");
+                        None
+                    }
+                };
                 let (tx, rx) = tokio::sync::oneshot::channel::<()>();
                 {
                     let mut guard = state_for_task.shutdown_tx.lock().await;
@@ -236,6 +353,20 @@ fn main() -> ExitCode {
                         }
                         _ = rx => {}
                     }
+                    if let Some(handle) = supervisor {
+                        handle.shutdown().await;
+                    }
+                    if let Some(handle) = metrics {
+                        handle.shutdown().await;
+                    }
+                    if let Some(handle) = agent {
+                        handle.shutdown();
+                    }
+                    package_runtime.shutdown();
+                    if let Some(handle) = realtime {
+                        handle.shutdown();
+                    }
+                    p2p_shutdown.shutdown().await;
                 });
 
                 // Poll /_core/up until healthy
@@ -260,20 +391,7 @@ fn main() -> ExitCode {
                     eprintln!("Desktop: core did not become healthy in time");
                 }
 
-                // Navigate main window and reveal
-                let app_url = format!("http://127.0.0.1:{}/", config_clone.ports.core);
-                if let Some(main_win) = handle.get_webview_window("main") {
-                    if let Ok(url) = tauri::Url::parse(&app_url) {
-                        let _ = main_win.navigate(url);
-                    }
-                    let _ = main_win.show();
-                    let _ = main_win.set_focus();
-                }
-
-                // Close splash screen
-                if let Some(splash_win) = handle.get_webview_window("splash") {
-                    let _ = splash_win.close();
-                }
+                reveal_main_window(&handle, &format!("http://127.0.0.1:{}/", config_clone.ports.core));
             });
 
             Ok(())
@@ -286,7 +404,7 @@ fn main() -> ExitCode {
                 api.prevent_close();
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
     {
         Ok(a) => a,
         Err(e) => {
@@ -322,4 +440,37 @@ fn main() -> ExitCode {
     });
 
     ExitCode::SUCCESS
+}
+
+/// Shows the main window on `url` and closes the splash.
+fn reveal_main_window(handle: &tauri::AppHandle, url: &str) {
+    if let Some(main_win) = handle.get_webview_window("main") {
+        if let Ok(url) = tauri::Url::parse(url) {
+            let _ = main_win.navigate(url);
+        }
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+    }
+    if let Some(splash_win) = handle.get_webview_window("splash") {
+        let _ = splash_win.close();
+    }
+}
+
+/// Replaces the endless splash with a readable error page when the core cannot start.
+fn reveal_startup_error(handle: &tauri::AppHandle, detail: &str) {
+    use base64::Engine;
+    eprintln!("Desktop: {detail}");
+    let locale = if std::env::var("LANG").unwrap_or_default().starts_with("id") { "id" } else { "en" };
+    let i18n = dlabs_i18n::I18n::default();
+    let title = i18n.translate_or_key("desktop.startup_failed", &Default::default(), locale);
+    let hint = i18n.translate_or_key("desktop.startup_failed_hint", &Default::default(), locale);
+    let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let html = format!(
+        "<!doctype html><meta charset=\"utf-8\"><body style=\"font-family:system-ui;padding:2rem;color:#222\"><h2>{}</h2><p>{}</p><pre style=\"white-space:pre-wrap;background:#f4f4f4;padding:1rem;border-radius:8px\">{}</pre></body>",
+        escape(&title),
+        escape(&hint),
+        escape(detail)
+    );
+    let url = format!("data:text/html;charset=utf-8;base64,{}", base64::engine::general_purpose::STANDARD.encode(html));
+    reveal_main_window(handle, &url);
 }

@@ -2,6 +2,8 @@
 
 #![allow(clippy::print_stdout)]
 
+mod desktop_bundle;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -92,6 +94,13 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
+        "desktop-bundle" => {
+            if let Err(e) = desktop_bundle::run(&args[1..]) {
+                eprintln!("Error assembling desktop bundle: {e}");
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
         "prune-noncore" | "package-prune-noncore" => {
             if let Err(e) = run_prune_noncore(&args[1..]) {
                 eprintln!("Error pruning non-core packages: {e}");
@@ -175,6 +184,9 @@ fn print_help() {
     );
     println!(
         "  core-bundle-verify   Verify integrity and signature of a core release artifact"
+    );
+    println!(
+        "  desktop-bundle       Build UI + built-in package WASM into apps/desktop/resources/bundle [--out <dir>]"
     );
     println!(
         "  prune-noncore        Remove non-core packages from source tree (manifest protected != true)"
