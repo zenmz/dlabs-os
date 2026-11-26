@@ -1,9 +1,8 @@
-use crate::error::AgentMeshError;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// Project identity on the mesh; `creator` is part of it,
-/// so the same provider uid under another creator is another project.
+/// Project identity on the mesh; `creator` is part of it, so the same provider uid under another creator is another project.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProjectRef {
     pub provider: String,
@@ -12,57 +11,40 @@ pub struct ProjectRef {
 }
 
 impl ProjectRef {
-    pub fn new(
-        provider: impl Into<String>,
-        uid: impl Into<String>,
-        creator: impl Into<String>,
-    ) -> Result<Self, AgentMeshError> {
-        let provider = provider.into();
-        let uid = uid.into();
-        let creator = creator.into();
-
-        if provider.is_empty() || uid.is_empty() || provider.len() > 64 || uid.len() > 128 {
-            return Err(AgentMeshError::InvalidProjectRef(
-                "provider or uid length out of bounds".to_string(),
-            ));
+    /// A validated reference; `None` for an empty, oversized or non-printable provider/uid or a creator that is no endpoint id.
+    #[must_use]
+    pub fn new(provider: &str, uid: &str, creator: &str) -> Option<Self> {
+        let printable = |s: &str| !s.chars().any(|c| (c as u32) < 0x20 || c == '\u{7f}');
+        if provider.is_empty() || uid.is_empty() || provider.len() > 64 || uid.len() > 128 || !printable(provider) || !printable(uid) {
+            return None;
         }
-
-        // Must be printable UTF-8 without control characters
-        let combined = format!("{provider}{uid}");
-        if combined.chars().any(|c| c.is_control()) {
-            return Err(AgentMeshError::InvalidProjectRef(
-                "provider and uid must not contain control characters".to_string(),
-            ));
+        if !Self::is_endpoint_id(creator) {
+            return None;
         }
-
-        if !Self::is_endpoint_id(&creator) {
-            return Err(AgentMeshError::InvalidProjectRef(
-                "creator must be a 64-character lowercase hex string".to_string(),
-            ));
-        }
-
-        Ok(Self {
-            provider,
-            uid,
-            creator,
-        })
+        Some(Self { provider: provider.to_string(), uid: uid.to_string(), creator: creator.to_string() })
     }
 
+    /// `{provider, uid, creator}` with string fields, else `None`.
+    #[must_use]
+    pub fn try_from_value(value: &Value) -> Option<Self> {
+        let obj = value.as_object()?;
+        Self::new(obj.get("provider")?.as_str()?, obj.get("uid")?.as_str()?, obj.get("creator")?.as_str()?)
+    }
+
+    /// sha256 of the JSON array `[provider, uid, creator]` (unescaped unicode and slashes).
+    #[must_use]
     pub fn key(&self) -> String {
-        // Deterministic sha256 of [provider, uid, creator]
-        let json_str = format!(
-            "[\"{}\",\"{}\",\"{}\"]",
-            self.provider, self.uid, self.creator
-        );
-        let mut hasher = Sha256::new();
-        hasher.update(json_str.as_bytes());
-        hex::encode(hasher.finalize())
+        let encoded = serde_json::to_string(&[&self.provider, &self.uid, &self.creator]).unwrap_or_default();
+        hex::encode(Sha256::digest(encoded.as_bytes()))
     }
 
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        json!({ "provider": self.provider, "uid": self.uid, "creator": self.creator })
+    }
+
+    #[must_use]
     pub fn is_endpoint_id(value: &str) -> bool {
-        value.len() == 64
-            && value
-                .chars()
-                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+        value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     }
 }

@@ -2,27 +2,16 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum AgentMeshError {
-    #[error("Invalid project ref: {0}")]
-    InvalidProjectRef(String),
+    /// A caller error (`InvalidArgumentException` upstream).
+    #[error("{0}")]
+    Invalid(String),
 
-    #[error("Invalid capability: {0}")]
-    InvalidCapability(String),
+    #[error("database: {0}")]
+    Db(#[from] sqlx::Error),
 
-    #[error("Invalid endpoint id: {0}")]
-    InvalidEndpoint(String),
-
-    #[error("Refusal: {0}")]
-    Refused(String),
-
-    #[error("Not found: {0}")]
-    NotFound(String),
-
-    #[error("Conflict: {0}")]
-    Conflict(String),
-
-    #[error("Serialization error: {0}")]
-    Serialization(#[from] serde_json::Error),
-
-    #[error("Internal error: {0}")]
-    Internal(String),
+    /// A failure that must leave the inbound frame un-acked so it is replayed.
+    #[error("{0}")]
+    Retry(String),
 }
+
+pub type MeshResult<T> = Result<T, AgentMeshError>;
