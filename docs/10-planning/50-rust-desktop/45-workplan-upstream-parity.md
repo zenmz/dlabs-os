@@ -50,13 +50,9 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 
 ### U1.2 Desktop core updates through the Tauri updater
 - **Status:** todo
-- **Done:** `DesktopUpdater` trait, Tauri implementation (`apps/desktop/src/main.rs:479-507`), "core" row.
+- **Done:** `DesktopUpdater` trait (`check`, non-restarting `apply`, `restart`), Tauri implementation (`apps/desktop/src/main.rs`), `"core"` row in `/updates`, apply persists `last_run` and returns the HTTP response before scheduling asynchronous restart (`crates/dlabs-http/src/packages/mod.rs`), `check()` errors surface during apply, headless bundles without `.git` or `DesktopUpdater` omit `"core"` and return `state: "unavailable"` on `/updates/core`, ordered test in `packages_test`, and desktop updater documentation in [80-updates](../../00-reference/80-updates.md).
 - **Remaining:**
-  - Apply restarts the app (`main.rs:504`) before the HTTP response is sent and before the last-run record is saved (`crates/dlabs-http/src/packages/mod.rs:630-645`). Answer first, save the record, then restart (for example a short delayed restart task). The mock in the test returns normally, so the test cannot catch this: make the test assert the order of response and restart.
-  - An updater `check()` error during apply is dropped (`packages/mod.rs:630`).
-  - With no git checkout and no desktop updater (headless bundle), `dsystem_updates` still adds a "core" row (`:546`) and `/updates/core` answers `state: "current"` (`:698`) without checking. Report `unavailable`.
   - Manual test on a packaged build against a test release feed, recorded in the E2E doc.
-  - Document the desktop updater in [80-updates](../../00-reference/80-updates.md).
 
 ### U1.3 Daily license gate snapshot on desktop load
 - **Status:** done

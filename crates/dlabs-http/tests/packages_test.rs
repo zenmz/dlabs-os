@@ -564,15 +564,22 @@ async fn test_bundle_and_install_roots_are_both_served() {
 
 #[tokio::test]
 async fn test_desktop_updater_integration_for_non_git_installs() {
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     struct MockDesktopUpdater {
         applied: AtomicBool,
+        restarted: AtomicBool,
+        check_error: AtomicBool,
+        events: Mutex<Vec<&'static str>>,
     }
 
     #[async_trait::async_trait]
     impl dlabs_http::DesktopUpdater for MockDesktopUpdater {
         async fn check(&self) -> Result<Option<dlabs_http::DesktopUpdateInfo>, String> {
+            if self.check_error.load(Ordering::SeqCst) {
+                return Err("release feed unreachable".into());
+            }
             Ok(Some(dlabs_http::DesktopUpdateInfo {
                 current_version: "1.0.0".into(),
                 target_version: "1.1.0".into(),
@@ -580,20 +587,70 @@ async fn test_desktop_updater_integration_for_non_git_installs() {
             }))
         }
 
-        async fn apply(&self) -> Result<(), String> {
+        async fn apply(&self) -> Result<bool, String> {
             self.applied.store(true, Ordering::SeqCst);
-            Ok(())
+            self.events.lock().unwrap().push("apply");
+            Ok(true)
+        }
+
+        fn restart(&self) {
+            self.restarted.store(true, Ordering::SeqCst);
+            self.events.lock().unwrap().push("restart");
         }
     }
 
     let temp = tempdir().unwrap();
-    let mut config = dlabs_config::Config::for_data_dir(temp.path().join("data"));
+    let data_dir = temp.path().join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let pool = dlabs_db::DbPool::connect(data_dir.join("core.sqlite")).await.unwrap();
+    dlabs_db::migrate(&pool).await.unwrap();
+    let mut config = dlabs_config::Config::for_data_dir(data_dir);
     config.workspace_root = temp.path().join("installed_bundle");
     std::fs::create_dir_all(&config.workspace_root).unwrap();
 
-    let updater_mock = std::sync::Arc::new(MockDesktopUpdater { applied: AtomicBool::new(false) });
+    // 0. Headless bundle (no .git and no DesktopUpdater) omits "core" from /updates and reports "unavailable" on /updates/core
+    let headless_app = dlabs_http::create_app(
+        dlabs_http::AppState::new()
+            .with_config(std::sync::Arc::new(config.clone()))
+            .with_db_pool(pool.clone()),
+    );
+    let headless_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let headless_addr = headless_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(headless_listener, headless_app).await;
+    });
+
+    let client = reqwest::Client::new();
+    let headless_list = client
+        .get(format!("http://{headless_addr}/api/plugins/dsystem/updates"))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    assert!(!headless_list["repos"].as_array().unwrap().iter().any(|r| r["name"] == "core"));
+
+    let headless_core = client
+        .get(format!("http://{headless_addr}/api/plugins/dsystem/updates/core"))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    assert_eq!(headless_core["state"], "unavailable");
+
+    // 1. With DesktopUpdater attached: list includes core row
+    let updater_mock = std::sync::Arc::new(MockDesktopUpdater {
+        applied: AtomicBool::new(false),
+        restarted: AtomicBool::new(false),
+        check_error: AtomicBool::new(false),
+        events: Mutex::new(Vec::new()),
+    });
     let state = dlabs_http::AppState::new()
         .with_config(std::sync::Arc::new(config))
+        .with_db_pool(pool.clone())
         .with_desktop_updater(updater_mock.clone());
     let app = dlabs_http::create_app(state);
 
@@ -603,9 +660,6 @@ async fn test_desktop_updater_integration_for_non_git_installs() {
         let _ = axum::serve(listener, app).await;
     });
 
-    let client = reqwest::Client::new();
-
-    // 1. DSystem updates list reports "core" row even without git
     let list_res = client
         .get(format!("http://{addr}/api/plugins/dsystem/updates"))
         .send()
@@ -633,7 +687,22 @@ async fn test_desktop_updater_integration_for_non_git_installs() {
     assert_eq!(core_status["behind"], 1);
     assert!(core_status["incoming"][0].as_str().unwrap().contains("v1.1.0 available"));
 
-    // 3. Applying updates invokes DesktopUpdater::apply()
+    // 3. Apply check() error surfaces ok: false instead of being dropped
+    updater_mock.check_error.store(true, Ordering::SeqCst);
+    let err_apply = client
+        .post(format!("http://{addr}/api/plugins/dsystem/updates/apply"))
+        .header("origin", format!("http://{addr}"))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    assert_eq!(err_apply["ok"], false);
+    assert!(err_apply["output"].as_str().unwrap().contains("release feed unreachable"));
+    updater_mock.check_error.store(false, Ordering::SeqCst);
+
+    // 4. Applying updates installs first, writes last_run, returns HTTP response, THEN restarts asynchronously
     let apply_res = client
         .post(format!("http://{addr}/api/plugins/dsystem/updates/apply"))
         .header("origin", format!("http://{addr}"))
@@ -645,7 +714,36 @@ async fn test_desktop_updater_integration_for_non_git_installs() {
         .unwrap();
 
     assert_eq!(apply_res["ok"], true);
-    assert!(updater_mock.applied.load(Ordering::SeqCst), "apply() must have been called");
+    assert!(updater_mock.applied.load(Ordering::SeqCst), "apply() must have completed");
+    assert!(
+        !updater_mock.restarted.load(Ordering::SeqCst),
+        "restart() must not fire before HTTP response is returned"
+    );
+    updater_mock.events.lock().unwrap().push("response_received");
+
+    let list_after = client
+        .get(format!("http://{addr}/api/plugins/dsystem/updates"))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+    assert!(list_after["last_run"].is_object(), "last_run must be persisted before restart");
+
+    let mut waited_restart = false;
+    for _ in 0..40 {
+        if updater_mock.restarted.load(Ordering::SeqCst) {
+            waited_restart = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(waited_restart, "delayed restart() must run after HTTP response");
+    assert_eq!(
+        *updater_mock.events.lock().unwrap(),
+        vec!["apply", "response_received", "restart"]
+    );
 }
 
 #[tokio::test]

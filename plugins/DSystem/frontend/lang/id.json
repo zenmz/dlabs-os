@@ -85,6 +85,7 @@
     "updates.state.current": "terbaru",
     "updates.state.skipped": "dilewati",
     "updates.state.updated": "diperbarui",
+    "updates.state.unavailable": "tidak tersedia",
     "updates.columnRepo": "Repo",
     "updates.columnState": "Keadaan",
     "updates.columnDetail": "Keterangan",

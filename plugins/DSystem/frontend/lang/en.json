@@ -85,6 +85,7 @@
     "updates.state.current": "up to date",
     "updates.state.skipped": "skipped",
     "updates.state.updated": "updated",
+    "updates.state.unavailable": "unavailable",
     "updates.columnRepo": "Repo",
     "updates.columnState": "State",
     "updates.columnDetail": "Details",

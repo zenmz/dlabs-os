@@ -83,7 +83,7 @@
 
     function variant(state) {
         if (state === 'behind') return 'warning';
-        if (state === 'skipped') return 'danger';
+        if (state === 'skipped' || state === 'unavailable') return 'danger';
         return 'success';
     }
 

@@ -493,7 +493,7 @@ impl dlabs_http::DesktopUpdater for TauriDesktopUpdater {
         }))
     }
 
-    async fn apply(&self) -> Result<(), String> {
+    async fn apply(&self) -> Result<bool, String> {
         use tauri_plugin_updater::UpdaterExt;
         let updater = self.handle.updater().map_err(|e| e.to_string())?;
         if let Some(update) = updater.check().await.map_err(|e| e.to_string())? {
@@ -501,8 +501,12 @@ impl dlabs_http::DesktopUpdater for TauriDesktopUpdater {
                 .download_and_install(|_, _| {}, || {})
                 .await
                 .map_err(|e| e.to_string())?;
-            self.handle.restart();
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
+    }
+
+    fn restart(&self) {
+        self.handle.restart();
     }
 }

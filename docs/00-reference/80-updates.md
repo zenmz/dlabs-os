@@ -56,8 +56,16 @@ System Center → **Updates** (plugin DSystem panel): switch, per-repo table, ch
 
 Per-repo requests fire in parallel so rows render before any state is known; one merged request would hold an Octane worker for every `git fetch` (over a minute with ~20 repos).
 
+## Desktop bundle updates (Tauri updater)
+
+Packaged desktop installs (`Dlabs OS`) contain no `.git` directory. When `apps/desktop` boots the embedded core server, it attaches `TauriDesktopUpdater` (`dlabs_http::DesktopUpdater`) backed by `tauri-plugin-updater` and the release endpoint/pubkey in `apps/desktop/tauri.conf.json`:
+
+- `GET /api/plugins/dsystem/updates` includes the `"core"` row whenever `.git` OR `DesktopUpdater` is present; headless bundles without either omit `"core"` (and `GET /api/plugins/dsystem/updates/core` reports `"state": "unavailable"`).
+- `GET/POST /api/plugins/dsystem/updates/core` delegates to `DesktopUpdater::check()`, translating available versions into `"state": "behind"` (`"v{version} available"`) or `"state": "current"`, and `"state": "skipped"` on feed error.
+- `POST /api/plugins/dsystem/updates/apply` runs `DesktopUpdater::check()` -> `apply()` (downloads and installs without restarting synchronously), propagates check/install errors into `"ok": false`, persists `last_run` (`dlabs_core::support::updater::LAST_RUN_KEY`), returns the HTTP response, and triggers `DesktopUpdater::restart()` (`AppHandle::restart()`) asynchronously ~250ms later.
+
 ## Limits
 
-- `core:bundle` installs are untouched (no `.git`); an artifact-based update channel is separate work.
-- No rollback beyond `git` on the machine.
-- No commit-signature check; trust rests on the clone's configured remote.
+- Headless binary bundles without `DesktopUpdater` and without `.git` report `"unavailable"` on `/updates/core` and cannot self-update through git.
+- No rollback beyond `git` on clone installs or OS installer replacement on desktop bundles.
+- No commit-signature check on git clones; desktop bundle updates are verified by the `minisign` public key in `apps/desktop/tauri.conf.json`.

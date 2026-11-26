@@ -50,7 +50,10 @@ pub struct AppState {
 #[async_trait::async_trait]
 pub trait DesktopUpdater: Send + Sync {
     async fn check(&self) -> Result<Option<DesktopUpdateInfo>, String>;
-    async fn apply(&self) -> Result<(), String>;
+    /// Downloads and installs a pending update without restarting; returns `true` if a restart is needed.
+    async fn apply(&self) -> Result<bool, String>;
+    /// Restarts the desktop application after the HTTP response has been sent.
+    fn restart(&self) {}
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

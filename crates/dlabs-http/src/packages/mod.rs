@@ -542,7 +542,8 @@ pub async fn dsystem_updates(State(state): State<AppState>) -> Response {
         None => None,
     };
     let mut repos = updater(&state).repos().to_vec();
-    if !repos.iter().any(|r| r.name == "core") {
+    let has_core_updater = state.workspace_root.join(".git").exists() || state.desktop_updater.is_some();
+    if has_core_updater && !repos.iter().any(|r| r.name == "core") {
         repos.insert(
             0,
             dlabs_core::support::updater::RepoRef {
@@ -624,16 +625,30 @@ pub async fn dsystem_updates_apply(State(state): State<AppState>) -> Response {
         json!({ "ok": ok, "output": log.join("\n") })
     };
 
+    let mut restart_updater: Option<std::sync::Arc<dyn crate::router::DesktopUpdater>> = None;
     if let Some(ref du) = state.desktop_updater
         && !state.workspace_root.join(".git").exists()
     {
-        if let Ok(Some(_)) = du.check().await {
-            lines.push("  core: downloading and applying desktop update...".into());
-            if let Err(e) = du.apply().await {
+        match du.check().await {
+            Ok(Some(_)) => {
+                lines.push("  core: downloading and applying desktop update...".into());
+                match du.apply().await {
+                    Ok(installed) => {
+                        if installed {
+                            lines.push("  core: update installed, restarting...".into());
+                            restart_updater = Some(du.clone());
+                        }
+                    }
+                    Err(e) => {
+                        ok = false;
+                        lines.push(format!("desktop updater failed: {e}"));
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(e) => {
                 ok = false;
-                lines.push(format!("desktop updater failed: {e}"));
-            } else {
-                lines.push("  core: update installed, restarting...".into());
+                lines.push(format!("desktop updater check failed: {e}"));
             }
         }
     }
@@ -644,7 +659,14 @@ pub async fn dsystem_updates_apply(State(state): State<AppState>) -> Response {
             tracing::warn!(%error, "Could not record the update run");
         }
     }
-    (StatusCode::OK, Json(json!({ "ok": ok, "output": lines.join("\n") }))).into_response()
+    let response = (StatusCode::OK, Json(json!({ "ok": ok, "output": lines.join("\n") }))).into_response();
+    if let Some(du) = restart_updater {
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            du.restart();
+        });
+    }
+    response
 }
 
 /// State of ONE repo including its fetch; one screen row = one request.
@@ -693,9 +715,9 @@ pub async fn dsystem_updates_repo(State(state): State<AppState>, AxumPath(name):
             let status = json!({
                 "name": "core",
                 "path": state.workspace_root.to_string_lossy(),
-                "state": "current",
+                "state": "unavailable",
                 "behind": 0,
-                "reason": "binary installation (desktop updater)",
+                "reason": "binary installation (no updater available)",
                 "incoming": [],
                 "fetched": false,
             });
