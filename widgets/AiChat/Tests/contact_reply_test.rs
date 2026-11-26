@@ -57,6 +57,7 @@ impl Fake {
             mesh: RefCell::new(None),
         });
         set_host(fake.clone());
+        fake.set("ai", json!({"enabled": true}));
         fake.set("dchat_ai_delegate", json!({"mode": "away"}));
         fake.set("desktop_presence", json!({"state": "locked", "at": 0}));
         fake
@@ -168,9 +169,13 @@ impl Host for Fake {
         Ok(Vec::new())
     }
 
-    fn http(&self, _method: &str, url: &str, _headers: &[(&str, &str)], body: Option<&[u8]>) -> Result<HttpReply, String> {
+    fn http(&self, method: &str, url: &str, _headers: &[(&str, &str)], body: Option<&[u8]>) -> Result<HttpReply, String> {
         let body: Value = body.and_then(|b| serde_json::from_slice(b).ok()).unwrap_or(Value::Null);
-        self.posts.borrow_mut().push((url.to_string(), body));
+        self.posts.borrow_mut().push((url.to_string(), body.clone()));
+        if method == "PUT" && url.ends_with("/api/ai/config") {
+            self.settings.borrow_mut().insert("ai".into(), body.to_string());
+            return Ok(HttpReply { status: 200, body: body.to_string().into_bytes() });
+        }
         let reply = if url.ends_with("/healthz") {
             self.healthz.borrow().clone()
         } else if url.contains("/v1/models") {

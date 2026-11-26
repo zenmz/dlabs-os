@@ -114,13 +114,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 - **Done:** attached a live `AgentMesh` with local capability handler, project roster, and peer `AgentCard` in `setup_aichat_app_with_mesh` (`aichat_widget_test.rs`) asserting upstream `done` (local) and `pending` + outbound `agent.action_request` (peer) outcomes, alongside a separate 503 unavailable case (`test_agent_confirmations_returns_failed_when_mesh_unavailable`).
 
 ### U4.3 One AI config for core and AiChat
-- **Status:** todo
-- **Done:** AiChat reads `setting("ai")`, writes through `PUT /api/ai/config`, and the value survives a restart.
-- **Remaining:**
-  - The PUT result is ignored (`widgets/AiChat/src/settings.rs:187`); return an error when core refuses.
-  - No one-time migration: the old `ai_chat_config` KV is still a fallback (`:162`) and still written on every save. Migrate once, then stop writing it.
-  - Before the first save AiChat reports `enabled=true` while core's default is `false` (`crates/dlabs-core/src/services/ai_config_service.rs:134`). Use core's value.
-  - Restore the deleted initial `enabled` assertion (`crates/dlabs-http/tests/aichat_widget_test.rs` near line 270) as a check that both sides agree.
+- **Status:** done
+- **Done:** aligned `GuardConfig::default().enabled` (`false`) with `ai_config_service.rs`, propagated HTTP transport and non-2xx refusal errors from `PUT /api/ai/config` in `SettingsStore::update_config` (`widgets/AiChat/src/settings.rs`), replaced continuous `ai_chat_config` KV fallback/writes with a one-time migration (deleting legacy KV once pushed), rebuilt `widgets/AiChat/server/backend.wasm`, and restored initial `enabled` agreement + migration + refusal tests in `aichat_widget_test` and `aichat_parity_test`.
 
 ## U5 - DProject and DCode (own repos)
 

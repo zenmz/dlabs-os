@@ -60,7 +60,7 @@ impl Default for GuardConfig {
             default_model: default_model.to_string(),
         };
         Self {
-            enabled: true,
+            enabled: false,
             rate_per_minute: 12,
             daily_cost_cap: 5.0,
             currency: "usd".into(),
@@ -160,9 +160,15 @@ impl SettingsStore {
                 }
             }
         } else if let Some(raw) = host().kv_get(CONFIG_KEY) {
-            // 2. Fall back to local KV if core setting("ai") is not set
+            // One-time migration from legacy local KV into core setting("ai"), then clear KV.
             if let Ok(c) = serde_json::from_str::<GuardConfig>(&raw) {
                 cfg = c;
+                for (name, defaults) in GuardConfig::default().providers {
+                    cfg.providers.entry(name).or_insert(defaults);
+                }
+                if Self::update_config(&cfg).is_ok() {
+                    let _ = host().kv_delete(CONFIG_KEY);
+                }
             }
         }
 
@@ -175,16 +181,23 @@ impl SettingsStore {
 
     pub fn update_config(cfg: &GuardConfig) -> Result<(), String> {
         let raw = serde_json::to_string(cfg).map_err(|e| e.to_string())?;
-        host().kv_set(CONFIG_KEY, &raw, None)?;
-
         let core_port = crate::service::kernel_port("core", 5758);
         let url = format!("http://127.0.0.1:{core_port}/api/ai/config");
         let headers = [
             ("content-type", "application/json"),
             ("accept", "application/json"),
+            ("x-dlabsos-request", "1"),
         ];
 
-        let _ = host().http("PUT", &url, &headers, Some(raw.as_bytes()));
+        let reply = host().http("PUT", &url, &headers, Some(raw.as_bytes()))?;
+        if reply.failed() {
+            return Err(format!(
+                "core refused AI config update (HTTP {}): {}",
+                reply.status,
+                String::from_utf8_lossy(&reply.body)
+            ));
+        }
+        let _ = host().kv_delete(CONFIG_KEY);
         Ok(())
     }
 

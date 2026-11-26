@@ -241,3 +241,41 @@ fn test_handle_commands_precedence_and_plugin_install_paths() {
 
     assert!(cmds.iter().all(|c| c["id"] != "evil-cmd"), "outside-home installPath must be rejected");
 }
+
+#[test]
+fn test_update_config_fails_when_core_refuses_and_default_disabled_matches_core() {
+    assert!(!ai_chat::settings::GuardConfig::default().enabled);
+
+    struct RefusingHost;
+    impl Host for RefusingHost {
+        fn db_query(&self, _: &str, _: &[&str]) -> Result<Vec<Value>, String> { Ok(Vec::new()) }
+        fn db_execute(&self, _: &str, _: &[&str]) -> Result<u64, String> { Ok(0) }
+        fn kv_get(&self, _: &str) -> Option<String> { None }
+        fn kv_set(&self, _: &str, _: &str, _: Option<u64>) -> Result<(), String> { Ok(()) }
+        fn kv_delete(&self, _: &str) -> Result<(), String> { Ok(()) }
+        fn setting(&self, _: &str) -> Option<String> { None }
+        fn file_read(&self, _: &str, _: &str) -> Option<Vec<u8>> { None }
+        fn file_write(&self, _: &str, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
+        fn file_delete(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+        fn file_list(&self, _: &str, _: &str) -> Result<Vec<String>, String> { Ok(Vec::new()) }
+        fn http(&self, _: &str, _: &str, _: &[(&str, &str)], _: Option<&[u8]>) -> Result<HttpReply, String> {
+            Ok(HttpReply { status: 422, body: b"rejected".to_vec() })
+        }
+        fn package_call(&self, _: &str, _: &str, _: &str, _: &str) -> Result<String, String> { Err("unused".into()) }
+        fn translate(&self, key: &str, _: Option<&str>) -> String { key.to_string() }
+        fn now(&self) -> chrono::DateTime<chrono::Utc> { chrono::Utc::now() }
+        fn log_error(&self, _: &str) {}
+        fn log_warning(&self, _: &str) {}
+        fn p2p_identity(&self) -> String { String::new() }
+        fn p2p_doc_entries(&self, _: &str) -> Result<BTreeMap<String, String>, String> { Ok(BTreeMap::new()) }
+        fn p2p_doc_put(&self, _: &str, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+        fn p2p_doc_set_key(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+        fn p2p_contacts(&self) -> Result<Vec<Value>, String> { Ok(Vec::new()) }
+        fn enqueue(&self, _: &str, _: &str, _: Option<u64>) -> Result<String, String> { Ok("0".into()) }
+        fn agent_mesh(&self) -> Option<Rc<dyn ai_chat::contact::progress::AgentMesh>> { None }
+    }
+
+    set_host(Rc::new(RefusingHost));
+    let err = SettingsStore::update_config(&ai_chat::settings::GuardConfig::default()).unwrap_err();
+    assert!(err.contains("422"), "unexpected error: {err}");
+}

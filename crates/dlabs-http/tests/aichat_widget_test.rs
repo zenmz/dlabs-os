@@ -370,9 +370,19 @@ async fn test_memory_and_persona_read_write() {
 
 #[tokio::test]
 async fn test_settings_and_guard_config() {
-    let (app, temp, _pool) = setup_aichat_app().await;
+    let (app, temp, pool) = setup_aichat_app().await;
 
-    // 1. Initial settings
+    // 1. Initial settings: core and AiChat must agree on default enabled=false before first save.
+    let core_initial_resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/ai/config").method("GET").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(core_initial_resp.status(), StatusCode::OK);
+    let core_initial: Value =
+        serde_json::from_slice(&core_initial_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(core_initial["enabled"], false);
+
     let req = Request::builder()
         .uri("/api/ai-chat/settings")
         .method("GET")
@@ -382,6 +392,7 @@ async fn test_settings_and_guard_config() {
     assert_eq!(resp.status(), StatusCode::OK);
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(val["enabled"], core_initial["enabled"]);
     assert_eq!(val["rate_per_minute"], 12);
     assert_eq!(val["daily_cost_cap"], 5.0);
     assert_eq!(val["default_provider"], "claude");
@@ -392,7 +403,29 @@ async fn test_settings_and_guard_config() {
     assert_eq!(val["providers"]["claude"]["available"], true);
     assert_eq!(val["providers"]["agy"]["daemon"]["isolated_ok"], false);
 
-    // 2. Update settings: toggle AI enabled to false
+    // 1b. One-time migration: legacy ai_chat_config KV migrates into core setting("ai") once and is deleted from KV.
+    sqlx::query("INSERT OR REPLACE INTO _kv (key, value, expires_at) VALUES ('ai_chat_config', ?, NULL)")
+        .bind(json!({ "enabled": true, "rate_per_minute": 42, "system_message": "Legacy prompt" }).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let migrated_resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/ai-chat/settings").method("GET").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(migrated_resp.status(), StatusCode::OK);
+    let migrated: Value = serde_json::from_slice(&migrated_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(migrated["enabled"], true);
+    assert_eq!(migrated["rate_per_minute"], 42);
+    assert_eq!(migrated["system_message"], "Legacy prompt");
+    let remaining_legacy: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _kv WHERE key = 'ai_chat_config'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining_legacy, 0, "legacy KV entry must be removed once migrated");
+
+    // 2. Update settings: toggle AI enabled to false (and confirm legacy KV is NOT recreated on save)
     let req = Request::builder()
         .uri("/api/ai-chat/settings")
         .method("PUT")
@@ -416,6 +449,11 @@ async fn test_settings_and_guard_config() {
     assert_eq!(val["rate_per_minute"], 30);
     assert_eq!(val["daily_cost_cap"], 10.0);
     assert_eq!(val["system_message"], "Always answer concisely.");
+    let kv_after_save: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM _kv WHERE key = 'ai_chat_config'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kv_after_save, 0, "saving settings must stop writing legacy ai_chat_config KV");
 
     // 3. Verify core GET /api/ai/config received the toggle
     let req = Request::builder()
@@ -605,6 +643,21 @@ async fn test_agent_confirmations_returns_failed_when_mesh_unavailable() {
 #[tokio::test]
 async fn test_session_scope_binding_and_message_turn() {
     let (app, _temp, _pool) = setup_aichat_app().await;
+
+    // Enable AI via settings endpoint (core default is disabled).
+    let enable_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/ai-chat/settings")
+                .method("PUT")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "enabled": true }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(enable_resp.status(), StatusCode::OK);
 
     // 1. Initial state
     let req = Request::builder()
