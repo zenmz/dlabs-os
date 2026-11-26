@@ -54,7 +54,17 @@ impl HotKeyVault {
     }
 
     pub fn generate(&self, passphrase: &str) -> Result<KeyEnvelope, KeyVaultError> {
-        if self.exists() {
+        self.generate_or_replace(passphrase, false)
+    }
+
+    /// Generates a new hot key and writes its sealed envelope atomically via a temporary file.
+    /// When `force` is true, replaces an existing envelope only after sealing succeeds and resets failed attempts.
+    pub fn generate_or_replace(
+        &self,
+        passphrase: &str,
+        force: bool,
+    ) -> Result<KeyEnvelope, KeyVaultError> {
+        if !force && self.exists() {
             return Err(KeyVaultError::Vault(format!(
                 "Envelope role \"{}\" already exists at {:?}; use rewrap/rotate instead of generating again.",
                 self.key_role, self.envelope_path
@@ -79,6 +89,7 @@ impl HotKeyVault {
         )?;
 
         self.save_envelope(&envelope)?;
+        self.attempts.record_success()?;
         Ok(envelope)
     }
 
@@ -163,9 +174,16 @@ impl HotKeyVault {
             fs::create_dir_all(parent)?;
         }
         let json_str = envelope.to_json()?;
-        let tmp_path = self.envelope_path.with_extension("tmp");
-        fs::write(&tmp_path, json_str)?;
-        fs::rename(&tmp_path, &self.envelope_path)?;
+        let nonce: u64 = rand::random();
+        let tmp_path = self.envelope_path.with_extension(format!("tmp.{nonce:016x}"));
+        if let Err(err) = fs::write(&tmp_path, &json_str) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
+        if let Err(err) = fs::rename(&tmp_path, &self.envelope_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(err.into());
+        }
         Ok(())
     }
 }

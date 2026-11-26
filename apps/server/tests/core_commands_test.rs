@@ -374,7 +374,30 @@ fn test_cli_key_issue_command() {
     let err_dup = String::from_utf8_lossy(&out_dup.stderr);
     assert!(err_dup.contains("sudah ada"));
 
-    // 5. Duplicate succeeds with force
+    let original_bytes = std::fs::read(&envelope_path).unwrap();
+
+    // 4b. Force with a weak passphrase leaves existing envelope intact
+    let out_force_weak = Command::new(binary)
+        .args([
+            "key",
+            "issue",
+            "buyer",
+            "--storage",
+            storage_dir.to_str().unwrap(),
+            "--passphrase",
+            "short",
+            "--force",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out_force_weak.status.success());
+    assert_eq!(std::fs::read(&envelope_path).unwrap(), original_bytes);
+
+    // Seed failed attempts file to ensure --force resets it when issuing a valid key
+    let attempts_path = storage_dir.join("licensing/keys/buyer.attempts.json");
+    std::fs::write(&attempts_path, r#"{"count":6,"last_attempt_at":1700000000}"#).unwrap();
+
+    // 5. Duplicate succeeds with force, atomically replacing envelope and resetting attempts
     let out_force = Command::new(binary)
         .args([
             "key",
@@ -383,12 +406,17 @@ fn test_cli_key_issue_command() {
             "--storage",
             storage_dir.to_str().unwrap(),
             "--passphrase",
-            "correct horse battery staple 123",
+            "correct horse battery staple 456",
             "--force",
         ])
         .output()
         .unwrap();
     assert!(out_force.status.success());
+    assert_ne!(std::fs::read(&envelope_path).unwrap(), original_bytes);
+    let attempts_raw = std::fs::read_to_string(&attempts_path).unwrap();
+    let attempts_json: serde_json::Value = serde_json::from_str(&attempts_raw).unwrap();
+    assert_eq!(attempts_json["count"], 0);
+    assert!(attempts_json["last_attempt_at"].is_null());
 }
 
 #[test]

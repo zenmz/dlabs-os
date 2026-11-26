@@ -117,15 +117,12 @@ pub async fn handle_issue(args: &[String]) -> ExitCode {
     let envelope_path = KeyVaultPaths::envelope(&storage_dir, role);
     let attempts_path = KeyVaultPaths::attempts(&storage_dir, role);
 
-    if envelope_path.exists() {
-        if !force {
-            eprintln!(
-                "Envelope role \"{}\" sudah ada. Pakai `key:rewrap` (ganti passphrase) atau `key:rotate` (ganti key).",
-                role
-            );
-            return ExitCode::FAILURE;
-        }
-        let _ = fs::remove_file(&envelope_path);
+    if envelope_path.exists() && !force {
+        eprintln!(
+            "Envelope role \"{}\" sudah ada. Pakai `key:rewrap` (ganti passphrase) atau `key:rotate` (ganti key).",
+            role
+        );
+        return ExitCode::FAILURE;
     }
 
     let passphrase = match passphrase_opt {
@@ -161,7 +158,7 @@ pub async fn handle_issue(args: &[String]) -> ExitCode {
         FailedAttemptTracker::new(attempts_path),
     );
 
-    let envelope = match vault.generate(&passphrase) {
+    let envelope = match vault.generate_or_replace(&passphrase, force) {
         Ok(env) => env,
         Err(e) => {
             eprintln!("Gagal membuat envelope: {e}");

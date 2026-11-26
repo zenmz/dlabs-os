@@ -218,9 +218,8 @@ Defects found while checking U0-U9. Fix each with a regression test.
 - **Done:** fixed array-shaped `surfaces` detection on archive open/install (`crates/dlabs-plugin-host/src/installer.rs`), extracted shared `prebuiltLoader.js`, synchronized `widgetLoader.js` with `GET /api/widgets` via reactive `widgetSurfaces` store (`WidgetHost.svelte`, `Window.svelte`, `Desktop.svelte`, `intentStore.js`), and covered runtime widget install + serving in `packages_test::test_packed_widget_install_lists_and_serves_prebuilt_frontend`.
 
 ### U10.3 `key issue --force` destroys the existing key
-- **Status:** todo
-- **Do:** `apps/server/src/key_cli.rs:120-129` deletes the envelope before the new passphrase is read and checked and before the new key is generated; the delete error is ignored and the failed-attempts file is not reset. Generate and write the new envelope to a temporary file first, then replace atomically; reset the attempts file.
-- **Verify:** a test where `--force` with a weak passphrase leaves the old envelope intact.
+- **Status:** done
+- **Done:** removed premature `remove_file`, validated passphrase and sealed new envelope before atomic temporary-file write + rename in `HotKeyVault::generate_or_replace`, and reset `FailedAttemptTracker` only after replacement succeeds (`core_commands_test`, `hot_vault_test`).
 
 ### U10.4 Pin prune unpins DMarket artifacts
 - **Status:** todo
