@@ -38,10 +38,12 @@ for (const [path, mod] of Object.entries(manifestModules)) {
     }
 
     if (manifest.frontend?.dist || manifest.bundle_url) {
-        const available = manifest.i18n?.available ?? ['en'];
+        const declared = Array.isArray(manifest.i18n?.available);
+        const available = declared ? manifest.i18n.available : ['en'];
         for (const code of available) {
             registerCatalogLoader(slug, code, () =>
                 fetch(`/api/widgets/${slug}/frontend/lang/${code}.json`).then((r) => {
+                    if (r.status === 404 && !declared) return {};
                     if (!r.ok) throw new Error(`Catalog ${code} not found for ${slug}`);
                     return r.json();
                 })
