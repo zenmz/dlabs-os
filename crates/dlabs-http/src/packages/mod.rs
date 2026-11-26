@@ -550,8 +550,18 @@ pub async fn dsystem_updates(State(state): State<AppState>) -> Response {
         Some(pool) => crate::preferences::get_setting_json::<Value>(&pool, dlabs_core::support::updater::LAST_RUN_KEY).await,
         None => None,
     };
+    let mut repos = updater(&state).repos().to_vec();
+    if !repos.iter().any(|r| r.name == "core") {
+        repos.insert(
+            0,
+            dlabs_core::support::updater::RepoRef {
+                name: "core".to_string(),
+                path: state.workspace_root.to_string_lossy().into_owned(),
+            },
+        );
+    }
     let body = json!({
-        "repos": updater(&state).repos(),
+        "repos": repos,
         "auto": updates_auto(&state).await,
         "last_run": last_run.filter(Value::is_object),
     });
@@ -623,6 +633,20 @@ pub async fn dsystem_updates_apply(State(state): State<AppState>) -> Response {
         json!({ "ok": ok, "output": log.join("\n") })
     };
 
+    if let Some(ref du) = state.desktop_updater
+        && !state.workspace_root.join(".git").exists()
+    {
+        if let Ok(Some(_)) = du.check().await {
+            lines.push("  core: downloading and applying desktop update...".into());
+            if let Err(e) = du.apply().await {
+                ok = false;
+                lines.push(format!("desktop updater failed: {e}"));
+            } else {
+                lines.push("  core: update installed, restarting...".into());
+            }
+        }
+    }
+
     if let Some(pool) = state.pool().await {
         let record = json!({ "at": crate::workspace::iso_now(), "repos": result.repos, "changed": result.changed, "rebuild": rebuild });
         if let Err(error) = state.set_setting(&pool, dlabs_core::support::updater::LAST_RUN_KEY, &record).await {
@@ -634,6 +658,60 @@ pub async fn dsystem_updates_apply(State(state): State<AppState>) -> Response {
 
 /// State of ONE repo including its fetch; one screen row = one request.
 pub async fn dsystem_updates_repo(State(state): State<AppState>, AxumPath(name): AxumPath<String>) -> Response {
+    if name == "core" && !state.workspace_root.join(".git").exists() {
+        if let Some(ref du) = state.desktop_updater {
+            match du.check().await {
+                Ok(Some(info)) => {
+                    let status = json!({
+                        "name": "core",
+                        "path": state.workspace_root.to_string_lossy(),
+                        "state": "behind",
+                        "behind": 1,
+                        "reason": null,
+                        "incoming": [format!("v{} available", info.target_version)],
+                        "fetched": true,
+                    });
+                    return (StatusCode::OK, Json(status)).into_response();
+                }
+                Ok(None) => {
+                    let status = json!({
+                        "name": "core",
+                        "path": state.workspace_root.to_string_lossy(),
+                        "state": "current",
+                        "behind": 0,
+                        "reason": null,
+                        "incoming": [],
+                        "fetched": true,
+                    });
+                    return (StatusCode::OK, Json(status)).into_response();
+                }
+                Err(err) => {
+                    let status = json!({
+                        "name": "core",
+                        "path": state.workspace_root.to_string_lossy(),
+                        "state": "skipped",
+                        "behind": 0,
+                        "reason": format!("desktop updater error: {err}"),
+                        "incoming": [],
+                        "fetched": false,
+                    });
+                    return (StatusCode::OK, Json(status)).into_response();
+                }
+            }
+        } else {
+            let status = json!({
+                "name": "core",
+                "path": state.workspace_root.to_string_lossy(),
+                "state": "current",
+                "behind": 0,
+                "reason": "binary installation (desktop updater)",
+                "incoming": [],
+                "fetched": false,
+            });
+            return (StatusCode::OK, Json(status)).into_response();
+        }
+    }
+
     match updater(&state).check_one(&name, true).await {
         Some(status) => (StatusCode::OK, Json(json!(status))).into_response(),
         None => (StatusCode::NOT_FOUND, Json(json!({ "message": format!("Repo \"{name}\" is not in this installation.") })))

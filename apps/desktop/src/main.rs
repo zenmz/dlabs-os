@@ -318,6 +318,7 @@ fn main() -> ExitCode {
                 if let Some(broadcaster) = broadcaster {
                     http_state = http_state.with_broadcaster(broadcaster);
                 }
+                http_state = http_state.with_desktop_updater(Arc::new(TauriDesktopUpdater { handle: handle.clone() }));
                 http_state.load_ai_config().await;
                 let http_state = dlabs_http::agent_mesh::start(http_state).await;
 
@@ -473,4 +474,35 @@ fn reveal_startup_error(handle: &tauri::AppHandle, detail: &str) {
     );
     let url = format!("data:text/html;charset=utf-8;base64,{}", base64::engine::general_purpose::STANDARD.encode(html));
     reveal_main_window(handle, &url);
+}
+
+struct TauriDesktopUpdater {
+    handle: tauri::AppHandle,
+}
+
+#[async_trait::async_trait]
+impl dlabs_http::DesktopUpdater for TauriDesktopUpdater {
+    async fn check(&self) -> Result<Option<dlabs_http::DesktopUpdateInfo>, String> {
+        use tauri_plugin_updater::UpdaterExt;
+        let updater = self.handle.updater().map_err(|e| e.to_string())?;
+        let update = updater.check().await.map_err(|e| e.to_string())?;
+        Ok(update.map(|u| dlabs_http::DesktopUpdateInfo {
+            current_version: u.current_version.clone(),
+            target_version: u.version.clone(),
+            body: u.body.clone(),
+        }))
+    }
+
+    async fn apply(&self) -> Result<(), String> {
+        use tauri_plugin_updater::UpdaterExt;
+        let updater = self.handle.updater().map_err(|e| e.to_string())?;
+        if let Some(update) = updater.check().await.map_err(|e| e.to_string())? {
+            update
+                .download_and_install(|_, _| {}, || {})
+                .await
+                .map_err(|e| e.to_string())?;
+            self.handle.restart();
+        }
+        Ok(())
+    }
 }

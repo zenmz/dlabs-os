@@ -560,3 +560,89 @@ async fn test_bundle_and_install_roots_are_both_served() {
     assert!(installs.join("plugins/ZzFresh/manifest.json").is_file());
     assert!(!bundle.join("plugins/ZzFresh").exists());
 }
+
+#[tokio::test]
+async fn test_desktop_updater_integration_for_non_git_installs() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct MockDesktopUpdater {
+        applied: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl dlabs_http::DesktopUpdater for MockDesktopUpdater {
+        async fn check(&self) -> Result<Option<dlabs_http::DesktopUpdateInfo>, String> {
+            Ok(Some(dlabs_http::DesktopUpdateInfo {
+                current_version: "1.0.0".into(),
+                target_version: "1.1.0".into(),
+                body: Some("Release notes".into()),
+            }))
+        }
+
+        async fn apply(&self) -> Result<(), String> {
+            self.applied.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    let temp = tempdir().unwrap();
+    let mut config = dlabs_config::Config::for_data_dir(temp.path().join("data"));
+    config.workspace_root = temp.path().join("installed_bundle");
+    std::fs::create_dir_all(&config.workspace_root).unwrap();
+
+    let updater_mock = std::sync::Arc::new(MockDesktopUpdater { applied: AtomicBool::new(false) });
+    let state = dlabs_http::AppState::new()
+        .with_config(std::sync::Arc::new(config))
+        .with_desktop_updater(updater_mock.clone());
+    let app = dlabs_http::create_app(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let client = reqwest::Client::new();
+
+    // 1. DSystem updates list reports "core" row even without git
+    let list_res = client
+        .get(format!("http://{addr}/api/plugins/dsystem/updates"))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+
+    let repos = list_res["repos"].as_array().unwrap();
+    assert!(repos.iter().any(|r| r["name"] == "core"), "updates list must include core row");
+
+    // 2. Fetching status for core delegates to DesktopUpdater::check()
+    let core_status = client
+        .get(format!("http://{addr}/api/plugins/dsystem/updates/core"))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+
+    assert_eq!(core_status["name"], "core");
+    assert_eq!(core_status["state"], "behind");
+    assert_eq!(core_status["behind"], 1);
+    assert!(core_status["incoming"][0].as_str().unwrap().contains("v1.1.0 available"));
+
+    // 3. Applying updates invokes DesktopUpdater::apply()
+    let apply_res = client
+        .post(format!("http://{addr}/api/plugins/dsystem/updates/apply"))
+        .header("origin", format!("http://{addr}"))
+        .send()
+        .await
+        .unwrap()
+        .json::<serde_json::Value>()
+        .await
+        .unwrap();
+
+    assert_eq!(apply_res["ok"], true);
+    assert!(updater_mock.applied.load(Ordering::SeqCst), "apply() must have been called");
+}

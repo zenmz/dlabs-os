@@ -43,6 +43,21 @@ pub struct AppState {
     pub handover_gate: Option<crate::workspace::workflow_relay::HandoverGate>,
     pub broadcaster: Option<Arc<dlabs_realtime::Broadcaster>>,
     pub agent_mesh: Option<Arc<dlabs_agent_mesh::AgentMesh>>,
+    pub desktop_updater: Option<Arc<dyn DesktopUpdater>>,
+}
+
+/// Integration hook for desktop app updater (e.g. Tauri updater plugin) in non-git checkout environments.
+#[async_trait::async_trait]
+pub trait DesktopUpdater: Send + Sync {
+    async fn check(&self) -> Result<Option<DesktopUpdateInfo>, String>;
+    async fn apply(&self) -> Result<(), String>;
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DesktopUpdateInfo {
+    pub current_version: String,
+    pub target_version: String,
+    pub body: Option<String>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -90,7 +105,13 @@ impl AppState {
             handover_gate: None,
             broadcaster: None,
             agent_mesh: None,
+            desktop_updater: None,
         }
+    }
+
+    pub fn with_desktop_updater(mut self, updater: Arc<dyn DesktopUpdater>) -> Self {
+        self.desktop_updater = Some(updater);
+        self
     }
     pub fn with_p2p_node(mut self, node: Arc<dlabs_p2p::P2pHandle>) -> Self {
         self.p2p = Arc::new((*self.p2p).clone().with_endpoint_id(node.endpoint_id().to_string()));

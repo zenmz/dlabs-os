@@ -35,7 +35,7 @@ pub use message::{ApiError, ApiMessage, ValidationErrorResponse};
 pub use origin::verify_browser_origin;
 pub use registry::{RegisteredRoute, RouteRegistry};
 pub use request_id::{RequestId, request_id_middleware};
-pub use router::{AppState, create_app};
+pub use router::{AppState, DesktopUpdateInfo, DesktopUpdater, create_app};
 pub use server::run_server;
 pub use shell::{BootPayload, ReverbBootConfig, record_gate_snapshot_if_needed, render_shell_html, resolve_boot_payload, shell_handler};
 pub use static_files::serve_static_file;

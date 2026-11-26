@@ -21,6 +21,7 @@ dlabs-p2p = { workspace = true }
 dlabs-events = { workspace = true }
 dlabs-core = { workspace = true }
 dlabs-i18n = { workspace = true }
+async-trait = { workspace = true }
 base64 = { workspace = true }
 
 tauri = { workspace = true }
