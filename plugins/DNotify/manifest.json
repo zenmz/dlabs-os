@@ -1,0 +1,21 @@
+{
+    "slug": "dnotify",
+    "name": "Notifications",
+    "backend": "DNotify",
+    "version": "1.0.0",
+    "compat": {
+        "min_kernel": "1.9.0"
+    },
+    "sdk": "^1.1",
+    "permissions": ["notifications.manage"],
+    "description": "Notification center: history from every package, per-package switches, do-not-disturb, and desktop notification permission.",
+    "icon": "bell",
+    "category": "system",
+    "width": 760,
+    "height": 560,
+    "protected": true,
+    "i18n": {
+        "default": "en",
+        "available": ["en", "id"]
+    }
+}
