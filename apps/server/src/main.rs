@@ -64,6 +64,9 @@ async fn main() -> ExitCode {
             "key:issue" => return key_cli::handle_issue(&args[2..]).await,
             "p2p" => return p2p_cli::handle_p2p_command(&args[2..]).await,
             "update" => return update_cli::handle_update_command(&args[2..]).await,
+            "update:check" => return update_cli::handle_check(&args[2..]).await,
+            "update:apply" => return update_cli::handle_apply(&args[2..]).await,
+            "update:rebuild" => return update_cli::handle_rebuild_cmd(&args[2..]).await,
             "provision" => return provision_cli::handle_provision_command(&args[2..]).await,
             "import" => return import_cli::handle_import_command(&args[2..]).await,
             "--help" | "-h" | "help" => {

@@ -267,7 +267,7 @@ fn test_cli_update_and_provision_commands() {
         .unwrap();
     assert!(output_upd.status.success());
     let stdout_upd = String::from_utf8_lossy(&output_upd.stdout);
-    assert!(stdout_upd.contains("Checking for incoming repository updates..."));
+    assert!(stdout_upd.contains("core:") || stdout_upd.contains("No git clones in this installation"));
 
     // Provision sync
     let output_prov = Command::new(binary)
@@ -389,4 +389,161 @@ fn test_cli_key_issue_command() {
         .output()
         .unwrap();
     assert!(out_force.status.success());
+}
+
+#[test]
+fn test_cli_update_help() {
+    let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let output = Command::new(binary)
+        .args(["update", "--help"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("DLabsOS Installation Update CLI"));
+    assert!(stdout.contains("check"));
+    assert!(stdout.contains("apply"));
+    assert!(stdout.contains("rebuild"));
+}
+
+#[test]
+fn test_cli_update_no_git_clones() {
+    let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let temp = tempdir().unwrap();
+
+    let output = Command::new(binary)
+        .args([
+            "update",
+            "check",
+            "--workspace",
+            temp.path().to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("No git clones in this installation"));
+}
+
+#[test]
+fn test_cli_update_check_and_apply_git_repo() {
+    let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let temp = tempdir().unwrap();
+    let remote_dir = temp.path().join("remote.git");
+    let local_dir = temp.path().join("local");
+    let work_dir = temp.path().join("work");
+
+    let run_cmd = |args: &[&str], cwd: &std::path::Path| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} in {:?} failed: {}",
+            args,
+            cwd,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    // 1. Create bare repo and initial commit
+    std::fs::create_dir_all(&remote_dir).unwrap();
+    run_cmd(&["init", "--bare", "-b", "main"], &remote_dir);
+
+    run_cmd(&["clone", remote_dir.to_str().unwrap(), work_dir.to_str().unwrap()], temp.path());
+    run_cmd(&["config", "user.name", "Test"], &work_dir);
+    run_cmd(&["config", "user.email", "test@example.com"], &work_dir);
+    std::fs::write(work_dir.join("README.md"), "init").unwrap();
+    run_cmd(&["add", "README.md"], &work_dir);
+    run_cmd(&["commit", "-m", "initial commit"], &work_dir);
+    run_cmd(&["push", "origin", "main"], &work_dir);
+
+    // 2. Clone to local (our test workspace)
+    run_cmd(&["clone", remote_dir.to_str().unwrap(), local_dir.to_str().unwrap()], temp.path());
+    run_cmd(&["config", "user.name", "Test"], &local_dir);
+    run_cmd(&["config", "user.email", "test@example.com"], &local_dir);
+
+    // Initial check: up to date
+    let out_init = Command::new(binary)
+        .args([
+            "update",
+            "check",
+            "--workspace",
+            local_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_init.status.success());
+    let stdout_init = String::from_utf8_lossy(&out_init.stdout);
+    assert!(stdout_init.contains("core: up to date"));
+
+    // 3. Push a new commit from work_dir to remote
+    std::fs::write(work_dir.join("feature.txt"), "new feature").unwrap();
+    run_cmd(&["add", "feature.txt"], &work_dir);
+    run_cmd(&["commit", "-m", "add feature"], &work_dir);
+    run_cmd(&["push", "origin", "main"], &work_dir);
+
+    // 4. Check on local: should be 1 commit behind
+    let out_check = Command::new(binary)
+        .args([
+            "update",
+            "check",
+            "--workspace",
+            local_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_check.status.success());
+    let stdout_check = String::from_utf8_lossy(&out_check.stdout);
+    assert!(stdout_check.contains("core: 1 commits behind"));
+    assert!(stdout_check.contains("add feature"));
+
+    // 5. Dry-run apply: should report behind (dry-run) and not pull
+    let out_dry = Command::new(binary)
+        .args([
+            "update",
+            "apply",
+            "--dry-run",
+            "--workspace",
+            local_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_dry.status.success());
+    let stdout_dry = String::from_utf8_lossy(&out_dry.stdout);
+    assert!(stdout_dry.contains("core: 1 commits behind (dry-run)"));
+    assert!(!local_dir.join("feature.txt").exists());
+
+    // 6. Real apply with --no-rebuild: should fast-forward and pull
+    let out_apply = Command::new(binary)
+        .args([
+            "update",
+            "apply",
+            "--no-rebuild",
+            "--workspace",
+            local_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_apply.status.success());
+    let stdout_apply = String::from_utf8_lossy(&out_apply.stdout);
+    assert!(stdout_apply.contains("core: pulled 1 commits"));
+    assert!(local_dir.join("feature.txt").exists());
+
+    // 7. Check again: up to date
+    let out_final = Command::new(binary)
+        .args([
+            "update:check",
+            "--workspace",
+            local_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(out_final.status.success());
+    let stdout_final = String::from_utf8_lossy(&out_final.stdout);
+    assert!(stdout_final.contains("core: up to date"));
 }

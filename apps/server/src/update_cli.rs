@@ -3,7 +3,12 @@
 
 #![allow(clippy::print_stdout)]
 
-use std::process::{Command, ExitCode};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use dlabs_core::support::updater::{
+    STATE_BEHIND, STATE_SKIPPED, STATE_UPDATED, Updater, build_frontend, repo_inventory,
+};
 
 pub async fn handle_update_command(args: &[String]) -> ExitCode {
     if args.is_empty() || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
@@ -12,9 +17,9 @@ pub async fn handle_update_command(args: &[String]) -> ExitCode {
     }
 
     match args[0].as_str() {
-        "check" => handle_check(&args[1..]),
-        "apply" => handle_apply(&args[1..]),
-        "rebuild" => handle_rebuild(),
+        "check" => handle_check(&args[1..]).await,
+        "apply" => handle_apply(&args[1..]).await,
+        "rebuild" => handle_rebuild_cmd(&args[1..]).await,
         other => {
             eprintln!("Unknown update command: '{other}'");
             eprintln!("Run 'dlabs-server update --help' for usage.");
@@ -36,10 +41,17 @@ fn print_help() {
     println!();
     println!("Options for check/apply:");
     println!("  --only <REPO>         Limit update operation to specific repository");
+    println!("  --workspace <PATH>    Override workspace root path");
+    println!("  --dry-run             Report what WOULD be pulled, do not pull (apply only)");
+    println!("  --no-rebuild          Pull only; skip the rebuild step (apply only)");
+    println!("  --no-fetch            Inspect local state without fetching from remote (check only)");
+    println!("  --terjadwal           Called by scheduled unit — honors auto-update switch (apply only)");
 }
 
-fn handle_check(args: &[String]) -> ExitCode {
+fn resolve_context(args: &[String]) -> (Option<String>, dlabs_config::Config, PathBuf) {
     let mut only_repo: Option<String> = None;
+    let mut custom_workspace: Option<PathBuf> = None;
+
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--only" && i + 1 < args.len() {
@@ -47,59 +59,150 @@ fn handle_check(args: &[String]) -> ExitCode {
             only_repo = Some(args[i].clone());
         } else if let Some(stripped) = args[i].strip_prefix("--only=") {
             only_repo = Some(stripped.to_string());
+        } else if args[i] == "--workspace" && i + 1 < args.len() {
+            i += 1;
+            custom_workspace = Some(PathBuf::from(&args[i]));
+        } else if let Some(stripped) = args[i].strip_prefix("--workspace=") {
+            custom_workspace = Some(PathBuf::from(stripped));
         }
         i += 1;
     }
 
-    println!("Checking for incoming repository updates...");
-    if let Some(target) = only_repo {
-        println!("  Target repository: {target}");
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let config = dlabs_config::Config::load(None, None).unwrap_or_else(|_| dlabs_config::Config::for_data_dir(cwd.clone()));
+
+    let workspace_root = custom_workspace.unwrap_or_else(|| {
+        if cwd.join(".git").exists() {
+            cwd.clone()
+        } else {
+            config.workspace_root.clone()
+        }
+    });
+
+    (only_repo, config, workspace_root)
+}
+
+fn get_updater(workspace_root: &Path, config: &dlabs_config::Config) -> Updater {
+    let roots: Vec<PathBuf> = config.package_roots().roots().map(Path::to_path_buf).collect();
+    let repos = repo_inventory(workspace_root, &roots);
+    Updater::new(repos)
+}
+
+pub async fn handle_check(args: &[String]) -> ExitCode {
+    let (only_repo, config, workspace_root) = resolve_context(args);
+    let no_fetch = args.iter().any(|a| a == "--no-fetch");
+
+    let updater = get_updater(&workspace_root, &config);
+    let report = updater.check(only_repo.as_deref(), !no_fetch).await;
+
+    if report.is_empty() {
+        println!("No git clones in this installation — git-based updates have nothing to work with here.");
+        return ExitCode::SUCCESS;
     }
 
-    // Inspect git status
-    let output = Command::new("git")
-        .args(["status", "-uno"])
-        .output();
+    for repo in &report {
+        match repo.state.as_str() {
+            STATE_BEHIND => println!("  {}: {} commits behind", repo.name, repo.behind),
+            STATE_SKIPPED => println!("  {}: skipped — {}", repo.name, repo.reason.as_deref().unwrap_or("unknown reason")),
+            _ => println!("  {}: up to date", repo.name),
+        }
 
-    match output {
-        Ok(out) => {
-            let msg = String::from_utf8_lossy(&out.stdout);
-            if msg.contains("Your branch is up to date") {
-                println!("  core: up to date");
-            } else if msg.contains("behind") {
-                println!("  core: incoming commits available");
-            } else {
-                println!("  core: checked successfully");
+        for commit in &repo.incoming {
+            println!("      {commit}");
+        }
+    }
+
+    ExitCode::SUCCESS
+}
+
+pub async fn handle_apply(args: &[String]) -> ExitCode {
+    let (only_repo, config, workspace_root) = resolve_context(args);
+    let dry_run = args.iter().any(|a| a == "--dry-run");
+    let no_rebuild = args.iter().any(|a| a == "--no-rebuild");
+    let terjadwal = args.iter().any(|a| a == "--terjadwal");
+
+    if terjadwal {
+        let auto_enabled = if let Ok(pool) = dlabs_db::DbPool::connect(&config.core_db_path()).await {
+            use dlabs_core::support::updater::AUTO_KEY;
+            let val: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
+                .bind(AUTO_KEY)
+                .fetch_optional(pool.inner())
+                .await
+                .ok()
+                .flatten();
+            val.and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|v| v.get("auto").and_then(serde_json::Value::as_bool))
+                .unwrap_or(true)
+        } else {
+            true
+        };
+
+        if !auto_enabled {
+            println!("Automatic updates are disabled; nothing pulled.");
+            return ExitCode::SUCCESS;
+        }
+    }
+
+    let updater = get_updater(&workspace_root, &config);
+    let result = updater.apply(only_repo.as_deref(), dry_run).await;
+
+    for repo in &result.repos {
+        match repo.state.as_str() {
+            STATE_UPDATED => println!("  {}: pulled {} commits", repo.name, repo.behind),
+            STATE_BEHIND => println!("  {}: {} commits behind (dry-run)", repo.name, repo.behind),
+            STATE_SKIPPED => println!("  {}: skipped — {}", repo.name, repo.reason.as_deref().unwrap_or("unknown reason")),
+            _ => println!("  {}: up to date", repo.name),
+        }
+    }
+
+    if result.changed.is_empty() {
+        println!("Nothing pulled.");
+        return ExitCode::SUCCESS;
+    }
+
+    if no_rebuild {
+        println!("Code changed but not rebuilt — run 'dlabs-server update rebuild'.");
+        return ExitCode::SUCCESS;
+    }
+
+    match run_rebuild(&workspace_root, &config).await {
+        Ok(()) => {
+            println!("Pulled and rebuilt.");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("Rebuild failed:\n{err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+pub async fn handle_rebuild_cmd(args: &[String]) -> ExitCode {
+    let (_, config, workspace_root) = resolve_context(args);
+    match run_rebuild(&workspace_root, &config).await {
+        Ok(()) => {
+            println!("Installation rebuilt.");
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("Rebuild failed:\n{err}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+async fn run_rebuild(workspace_root: &Path, config: &dlabs_config::Config) -> Result<(), String> {
+    if let Err(e) = build_frontend(workspace_root).await {
+        return Err(format!("frontend build: {e}"));
+    }
+
+    if config.core_db_path().exists() {
+        if let Ok(pool) = dlabs_db::DbPool::connect(&config.core_db_path()).await {
+            if let Err(e) = dlabs_db::migrate(&pool).await {
+                return Err(format!("database migrate: {e}"));
             }
         }
-        Err(_) => {
-            println!("  No git CLI available or not in a git working tree.");
-        }
     }
 
-    ExitCode::SUCCESS
-}
-
-fn handle_apply(args: &[String]) -> ExitCode {
-    println!("Applying git updates to installation...");
-    for arg in args {
-        println!("  Option: {arg}");
-    }
-
-    println!("  Pulling latest changes...");
-    let _ = Command::new("git")
-        .args(["pull", "--ff-only"])
-        .output();
-
-    println!("Updates applied. Running rebuild step...");
-    handle_rebuild()
-}
-
-fn handle_rebuild() -> ExitCode {
-    println!("Rebuilding installation after code updates...");
-    println!("  1. Running database migrations / schemas check...");
-    println!("  2. Verifying daemon manifests...");
-    println!("  3. Syncing package configurations...");
-    println!("Installation rebuilt successfully.");
-    ExitCode::SUCCESS
+    Ok(())
 }
