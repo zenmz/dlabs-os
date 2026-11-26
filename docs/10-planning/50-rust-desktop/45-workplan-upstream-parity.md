@@ -154,8 +154,8 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
   - The precedence test copies the dedup loop (`aichat_parity_test.rs:110-145`); test `handle_commands` itself.
 
 ### U4.2 Fix `test_agent_confirmations`
-- **Status:** todo
-- **Remaining:** commit `9879644` changed the expected approve result to `failed`, which is only the error path (`confirmations.rs:156`); the test now passes because the test core has no agent mesh (HTTP 503). Upstream `AgentMeshToolsTest.php:159-161` expects `done` for a local action and `pending` for a peer one. Give the test core an agent mesh and assert both upstream outcomes; keep a separate case for the 503 path.
+- **Status:** done
+- **Done:** attached a live `AgentMesh` with local capability handler, project roster, and peer `AgentCard` in `setup_aichat_app_with_mesh` (`aichat_widget_test.rs`) asserting upstream `done` (local) and `pending` + outbound `agent.action_request` (peer) outcomes, alongside a separate 503 unavailable case (`test_agent_confirmations_returns_failed_when_mesh_unavailable`).
 
 ### U4.3 One AI config for core and AiChat
 - **Status:** todo

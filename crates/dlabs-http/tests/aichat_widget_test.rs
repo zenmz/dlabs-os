@@ -11,14 +11,69 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 const AICHAT_WASM: &[u8] = include_bytes!("../../../widgets/AiChat/server/backend.wasm");
+const SELF_PEER: &str = "a4000000000000000000000000000000000000000000000000000000000000a4";
+const TEAM_MEMBER: &str = "b4000000000000000000000000000000000000000000000000000000000000b4";
+
+#[derive(Default)]
+struct TestMeshNode {
+    sent: std::sync::Mutex<Vec<(String, String, Value)>>,
+}
+
+#[async_trait::async_trait]
+impl dlabs_agent_mesh::MeshNode for TestMeshNode {
+    fn endpoint_id(&self) -> String {
+        SELF_PEER.to_string()
+    }
+
+    async fn send(&self, to: &str, _app: &str, msg_type: &str, _id: &str, payload: &Value) -> Result<(), String> {
+        self.sent.lock().unwrap().push((to.to_string(), msg_type.to_string(), payload.clone()));
+        Ok(())
+    }
+
+    async fn contacts(&self) -> Result<Vec<String>, String> {
+        Ok(vec![TEAM_MEMBER.to_string()])
+    }
+
+    async fn broadcast(&self, _channel: &str, _event: &str, _data: &Value) {}
+}
 
 async fn setup_aichat_app() -> (axum::Router, tempfile::TempDir, sqlx::SqlitePool) {
+    let (app, temp, pool, _, _) = setup_aichat_app_inner(false).await;
+    (app, temp, pool)
+}
+
+async fn setup_aichat_app_with_mesh() -> (
+    axum::Router,
+    tempfile::TempDir,
+    sqlx::SqlitePool,
+    Arc<dlabs_agent_mesh::AgentMesh>,
+    Arc<TestMeshNode>,
+) {
+    let (app, temp, pool, mesh, node) = setup_aichat_app_inner(true).await;
+    (app, temp, pool, mesh.unwrap(), node.unwrap())
+}
+
+async fn setup_aichat_app_inner(
+    with_mesh: bool,
+) -> (
+    axum::Router,
+    tempfile::TempDir,
+    sqlx::SqlitePool,
+    Option<Arc<dlabs_agent_mesh::AgentMesh>>,
+    Option<Arc<TestMeshNode>>,
+) {
     let temp_dir = tempfile::tempdir().expect("create tempdir");
     let workspace_root = temp_dir.path().to_path_buf();
 
-    // Ensure storage and data directories exist
+    // Ensure storage, manifest, and data directories exist
     std::fs::create_dir_all(workspace_root.join("storage").join("ai-chat")).expect("create storage dir");
     std::fs::create_dir_all(workspace_root.join("packages").join("ai-chat")).expect("create package dir");
+    std::fs::create_dir_all(workspace_root.join("widgets").join("AiChat")).expect("create widget dir");
+    std::fs::write(
+        workspace_root.join("widgets").join("AiChat").join("manifest.json"),
+        include_str!("../../../widgets/AiChat/manifest.json"),
+    )
+    .expect("write AiChat manifest");
 
     let engine = Arc::new(HostEngine::new().expect("create host engine"));
     let cache = Arc::new(CompileCache::new(workspace_root.join("cache")));
@@ -86,12 +141,30 @@ async fn setup_aichat_app() -> (axum::Router, tempfile::TempDir, sqlx::SqlitePoo
         .expect("connect core db");
     dlabs_db::migrate(&core_pool).await.expect("migrate core db");
 
-    let state = dlabs_http::router::AppState::new()
+    let mut cfg = dlabs_config::Config::for_data_dir(workspace_root.clone());
+    cfg.workspace_root = workspace_root.clone();
+    let mut state = dlabs_http::router::AppState::new()
+        .with_config(Arc::new(cfg))
         .with_workspace_root(workspace_root.clone())
         .with_db_pool(core_pool)
         .with_plugin_manager(manager.clone());
     state.load_ai_config().await;
 
+    let mesh_node = if with_mesh {
+        state.p2p_service().add_contact(TEAM_MEMBER.to_string(), true, None);
+        let node = Arc::new(TestMeshNode::default());
+        state = dlabs_http::agent_mesh::attach(
+            state,
+            node.clone(),
+            dlabs_agent_mesh::MeshConfig { enabled: true, async_max_minutes: 240 },
+        )
+        .await;
+        Some(node)
+    } else {
+        None
+    };
+
+    let mesh = state.agent_mesh.clone();
     let app = dlabs_http::router::create_app(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -108,7 +181,7 @@ async fn setup_aichat_app() -> (axum::Router, tempfile::TempDir, sqlx::SqlitePoo
         json!({"ai_chat": aichatd, "core": core_port}).to_string(),
     );
 
-    (app, temp_dir, pool)
+    (app, temp_dir, pool, mesh, mesh_node)
 }
 
 /// A fake aichatd: echoes turns, reports providers and model menus.
@@ -354,27 +427,118 @@ async fn test_settings_and_guard_config() {
 
 #[tokio::test]
 async fn test_agent_confirmations() {
-    let (app, _temp, pool) = setup_aichat_app().await;
+    use dlabs_agent_mesh::{AgentCard, Capability, HandlerOutput, Mode, ProjectRef};
+    let (app, _temp, pool, mesh, node) = setup_aichat_app_with_mesh().await;
+
+    // Register local action capability & peer card + project roster matching upstream AgentMeshToolsTest.php:154-164.
+    mesh.registry
+        .register(AgentCard::new(
+            "tracker",
+            "Tracker",
+            vec![
+                Capability::new(
+                    "tracker.plant",
+                    Mode::Action,
+                    false,
+                    "Plant a task",
+                    Arc::new(|_| Box::pin(async {
+                        Ok(HandlerOutput::Fields(json!({ "summary": "Planted", "status": "done" }).as_object().unwrap().clone()))
+                    })),
+                )
+                .unwrap(),
+            ],
+        ))
+        .unwrap();
+    let project = ProjectRef::new("dproject", "uid-1", SELF_PEER).unwrap();
+    mesh.roster_publish(&project, "Proj", None, &json!([{ "endpoint_id": TEAM_MEMBER, "display_name": "Rifan" }]))
+        .await
+        .unwrap();
+    let stored = mesh
+        .peer_cards_store(
+            TEAM_MEMBER,
+            &json!({ "agent": "tracker", "capabilities": [{ "id": "tracker.plant", "mode": "action", "model": false }] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stored, "stored");
 
     // 1. Initial confirmations empty
+    let req = Request::builder().uri("/api/ai-chat/agent/confirmations").method("GET").body(Body::empty()).unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(val["confirmations"].as_array().unwrap().is_empty());
+
+    // 2. Insert local & peer pending confirmations
+    sqlx::query(
+        "INSERT INTO ai_chat_agent_confirmations (
+            id, kind, target, peer, capability, project_ref, args, question, thread_id,
+            summary, status, corr_id, result, created_at, updated_at
+        ) VALUES
+        ('conf-local-1', 'action', 'local', NULL, 'tracker.plant', NULL, '{}', '', '', 'Plant a task', 'pending', 'c-local', NULL, '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z'),
+        ('conf-peer-1', 'action', 'peer', ?, 'tracker.plant', ?, '{}', '', '', 'Ask Rifan to plant', 'pending', 'c-peer', NULL, '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')",
+    )
+    .bind(TEAM_MEMBER)
+    .bind(project.to_value().to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 3. Confirmations list has 2 items
+    let req = Request::builder().uri("/api/ai-chat/agent/confirmations").method("GET").body(Body::empty()).unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(val["confirmations"].as_array().unwrap().len(), 2);
+
+    // 4. Approve local confirmation -> sent + done
     let req = Request::builder()
-        .uri("/api/ai-chat/agent/confirmations")
-        .method("GET")
+        .uri("/api/ai-chat/agent/confirmations/conf-local-1/approve")
+        .method("POST")
+        .header("x-dlabsos-request", "1")
         .body(Body::empty())
         .unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let val: Value = serde_json::from_slice(&body).unwrap();
-    assert!(val["confirmations"].as_array().unwrap().is_empty());
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(val["confirmation"]["status"], "sent");
+    assert_eq!(val["confirmation"]["result"]["status"], "done");
 
-    // 2. Insert pending confirmation
+    // 5. Duplicate approve -> 409
+    let req = Request::builder()
+        .uri("/api/ai-chat/agent/confirmations/conf-local-1/approve")
+        .method("POST")
+        .header("x-dlabsos-request", "1")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+
+    // 6. Approve peer confirmation -> sent + pending and dispatches agent.action_request over mailbox
+    let req = Request::builder()
+        .uri("/api/ai-chat/agent/confirmations/conf-peer-1/approve")
+        .method("POST")
+        .header("x-dlabsos-request", "1")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(val["confirmation"]["status"], "sent");
+    assert_eq!(val["confirmation"]["result"]["status"], "pending");
+    let sent = node.sent.lock().unwrap();
+    assert_eq!(sent.iter().filter(|(to, msg_type, _)| to == TEAM_MEMBER && msg_type == "agent.action_request").count(), 1);
+}
+
+#[tokio::test]
+async fn test_agent_confirmations_returns_failed_when_mesh_unavailable() {
+    let (app, _temp, pool) = setup_aichat_app().await;
     sqlx::query(
         "INSERT INTO ai_chat_agent_confirmations (
             id, kind, target, peer, capability, project_ref, args, question, thread_id,
             summary, status, corr_id, result, created_at, updated_at
         ) VALUES (
-            'conf-test-1', 'action', 'local', NULL, 'dproject.create_file', NULL, '{}',
+            'conf-503-1', 'action', 'local', NULL, 'dproject.create_file', NULL, '{}',
             'Allow file creation?', 't-1', 'Create main.rs', 'pending', 'c-1', NULL,
             '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z'
         )",
@@ -383,44 +547,17 @@ async fn test_agent_confirmations() {
     .await
     .unwrap();
 
-    // 3. Confirmations list has 1 item
     let req = Request::builder()
-        .uri("/api/ai-chat/agent/confirmations")
-        .method("GET")
-        .body(Body::empty())
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let val: Value = serde_json::from_slice(&body).unwrap();
-    let list = val["confirmations"].as_array().unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0]["id"], "conf-test-1");
-    assert_eq!(list[0]["status"], "pending");
-
-    // 4. Approve confirmation
-    let req = Request::builder()
-        .uri("/api/ai-chat/agent/confirmations/conf-test-1/approve")
+        .uri("/api/ai-chat/agent/confirmations/conf-503-1/approve")
         .method("POST")
         .header("x-dlabsos-request", "1")
         .body(Body::empty())
         .unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = resp.into_body().collect().await.unwrap().to_bytes();
-    let val: Value = serde_json::from_slice(&body).unwrap();
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(val["confirmation"]["status"], "failed");
     assert_eq!(val["confirmation"]["result"]["status"], "failed");
-
-    // 5. Duplicate approve -> 409
-    let req = Request::builder()
-        .uri("/api/ai-chat/agent/confirmations/conf-test-1/approve")
-        .method("POST")
-        .header("x-dlabsos-request", "1")
-        .body(Body::empty())
-        .unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::CONFLICT);
 }
 
 #[tokio::test]
