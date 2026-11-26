@@ -242,3 +242,202 @@ pub fn handle(raw: &str) -> Result<String, String> {
     let data = answer(&input["args"], &input["caller"]["project_ref"], &input["presence"], Utc::now());
     Ok(json!({ "text": summary(&data), "data": data }).to_string())
 }
+
+/// Checks if a candidate interval clashes with existing busy/focus occurrences.
+#[must_use]
+pub fn has_clash(start: DateTime<Utc>, end: DateTime<Utc>) -> bool {
+    let prefs = preferences();
+    let zone = owner_zone(&prefs);
+    let from_ts = start.timestamp();
+    let to_ts = end.timestamp();
+    for occ in occurrences(start, end) {
+        let Some((s, e)) = bounds(&occ, zone) else { continue };
+        if e <= from_ts || s >= to_ts {
+            continue;
+        }
+        if occ.show_as == "busy" || occ.show_as == "focus" {
+            return true;
+        }
+    }
+    false
+}
+
+/// `dcalendar.propose_slot` (`agent-mesh` extension):
+/// Stores meeting proposal and returns `{"status": "pending", "corr_id": corr_id}`.
+pub fn handle_propose_slot(raw: &str) -> Result<String, String> {
+    let input: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let caller = &input["caller"];
+    let is_owner = caller.get("is_owner").and_then(Value::as_bool).unwrap_or(false);
+    let project = &caller["project_ref"];
+    let corr_id = input.get("corr_id").and_then(Value::as_str).unwrap_or_default();
+
+    if is_owner || project.is_null() || project["provider"].is_null() {
+        return Ok(json!({
+            "status": "failed",
+            "corr_id": corr_id,
+            "summary": "Meeting proposals come from project members."
+        }).to_string());
+    }
+
+    let args = &input["args"];
+    let title = args.get("title").and_then(Value::as_str).unwrap_or("").trim();
+    if title.is_empty() || title.chars().count() > 255 {
+        return Ok(json!({
+            "status": "failed",
+            "corr_id": corr_id,
+            "summary": "The proposal is not valid: title is required and must be <= 255 characters."
+        }).to_string());
+    }
+
+    let duration_minutes = args.get("duration_minutes").and_then(Value::as_i64).unwrap_or(0);
+    if !(5..=720).contains(&duration_minutes) {
+        return Ok(json!({
+            "status": "failed",
+            "corr_id": corr_id,
+            "summary": "The proposal is not valid: duration_minutes must be between 5 and 720."
+        }).to_string());
+    }
+
+    let candidates = match args.get("candidates").and_then(Value::as_array) {
+        Some(c) if !c.is_empty() && c.len() <= 5 => c,
+        _ => return Ok(json!({
+            "status": "failed",
+            "corr_id": corr_id,
+            "summary": "The proposal is not valid: candidates must have between 1 and 5 slots."
+        }).to_string()),
+    };
+
+    let now = Utc::now();
+    let max_future = now + chrono::Duration::days(MAX_DAYS);
+    let mut validated_candidates = Vec::new();
+
+    for c in candidates {
+        let (Some(start_str), Some(end_str)) = (c.get("start").and_then(Value::as_str), c.get("end").and_then(Value::as_str)) else {
+            return Ok(json!({
+                "status": "failed",
+                "corr_id": corr_id,
+                "summary": "The proposal is not valid: each candidate must have start and end."
+            }).to_string());
+        };
+
+        let start = match DateTime::parse_from_rfc3339(start_str) {
+            Ok(dt) => dt.with_timezone(&Utc),
+            Err(_) => return Ok(json!({
+                "status": "failed",
+                "corr_id": corr_id,
+                "summary": "The proposal is not valid: invalid start date format."
+            }).to_string()),
+        };
+
+        let end = match DateTime::parse_from_rfc3339(end_str) {
+            Ok(dt) => dt.with_timezone(&Utc),
+            Err(_) => return Ok(json!({
+                "status": "failed",
+                "corr_id": corr_id,
+                "summary": "The proposal is not valid: invalid end date format."
+            }).to_string()),
+        };
+
+        if start < now || start > max_future || (end - start).num_minutes() != duration_minutes {
+            return Ok(json!({
+                "status": "failed",
+                "corr_id": corr_id,
+                "summary": "Each slot must start within the next 31 days and last exactly duration_minutes."
+            }).to_string());
+        }
+
+        validated_candidates.push(json!({
+            "start": start.to_rfc3339(),
+            "end": end.to_rfc3339(),
+        }));
+    }
+
+    let peer = caller.get("peer").and_then(Value::as_str).unwrap_or_default();
+    let now_str = now.to_rfc3339();
+    let candidates_json = serde_json::to_string(&validated_candidates).unwrap_or_default();
+
+    let sql = r#"
+        INSERT OR IGNORE INTO dcalendar_proposals (
+            sender, corr_id, project_provider, project_uid, project_creator,
+            title, duration_minutes, candidates, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+    "#;
+
+    let _ = crate::db::execute(
+        sql,
+        &[
+            peer,
+            corr_id,
+            project.get("provider").and_then(Value::as_str).unwrap_or("core"),
+            project.get("uid").and_then(Value::as_str).unwrap_or(""),
+            project.get("creator").and_then(Value::as_str).unwrap_or(""),
+            title,
+            &duration_minutes.to_string(),
+            &candidates_json,
+            &now_str,
+            &now_str,
+        ],
+    );
+
+    Ok(json!({
+        "status": "pending",
+        "corr_id": corr_id
+    }).to_string())
+}
+
+/// Completes approval/action result through core SDK endpoint `POST /api/sdk/v1/agent-mesh/complete`.
+pub fn complete_proposal_with_core(
+    caller: &str,
+    corr_id: &str,
+    status: &str,
+    summary: &str,
+    reason: Option<&str>,
+    artifacts: Option<Value>,
+) -> bool {
+    let mut payload = json!({
+        "caller": caller,
+        "corr_id": corr_id,
+        "capability": "dcalendar.propose_slot",
+        "result": {
+            "status": status,
+            "result": {
+                "summary": summary,
+            }
+        }
+    });
+
+    if let Some(r) = reason {
+        payload["result"]["reason"] = json!(r);
+    }
+    if let Some(art) = artifacts {
+        payload["result"]["result"]["artifacts"] = art;
+    }
+
+    let port = dlabs_plugin_sdk::capabilities::settings::get("kernel.ports")
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|p| p.get("core").and_then(Value::as_u64))
+        .and_then(|p| u16::try_from(p).ok())
+        .unwrap_or(5758);
+
+    let url = format!("http://127.0.0.1:{port}/api/sdk/v1/agent-mesh/complete");
+    let body = serde_json::to_vec(&payload).unwrap_or_default();
+
+    match dlabs_plugin_sdk::capabilities::http_client::send(
+        "POST",
+        &url,
+        &[("Content-Type", "application/json")],
+        Some(&body),
+    ) {
+        Ok(resp) => {
+            if let Ok(val) = serde_json::from_slice::<Value>(&resp.body) {
+                val.get("completed").and_then(Value::as_bool).unwrap_or(resp.status == 200)
+            } else {
+                resp.status == 200
+            }
+        }
+        Err(e) => {
+            dlabs_plugin_sdk::capabilities::log::error(&format!("Failed to complete proposal with core: {e}"));
+            false
+        }
+    }
+}

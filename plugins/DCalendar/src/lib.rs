@@ -14,10 +14,6 @@ use uuid::Uuid;
 const MAX_RANGE_DAYS: i64 = 400;
 const WEEKDAYS: [&str; 7] = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
-fn now_iso() -> String {
-    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
-
 fn now_sec_iso() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
@@ -976,6 +972,7 @@ fn list_projects(_req: Request) -> Result<Response, ApiError> {
                         "provider": provider,
                         "uid": uid,
                         "creator": creator,
+                        "title": p.name,
                         "name": p.name,
                         "path": p.path
                     });
@@ -984,6 +981,7 @@ fn list_projects(_req: Request) -> Result<Response, ApiError> {
             json!({
                 "provider": "core",
                 "uid": p.id,
+                "title": p.name,
                 "name": p.name,
                 "path": p.path
             })
@@ -1267,8 +1265,29 @@ fn dismiss_reminders(req: Request) -> Result<Response, ApiError> {
     Ok(Response::json(&json!({ "dismissed": count })))
 }
 
+fn sweep_proposals() {
+    let now = Utc::now();
+    let rows = db::query(
+        "SELECT id, created_at FROM dcalendar_proposals WHERE status = 'pending'",
+        &[],
+    )
+    .unwrap_or_default();
+
+    for r in rows {
+        let (Some(id), Some(created_at_str)) = (r.get("id"), r.get("created_at")) else { continue };
+        if let Ok(dt) = DateTime::parse_from_rfc3339(created_at_str) {
+            // Proposals expire after 7 days (proposal lifetime)
+            if (now - dt.with_timezone(&Utc)).num_minutes() > 60 * 24 * 7 {
+                let _ = db::execute("UPDATE dcalendar_proposals SET status = 'expired' WHERE id = ?", &[id]);
+            }
+        }
+    }
+}
+
 /// GET /proposals
 fn list_proposals(_req: Request) -> Result<Response, ApiError> {
+    sweep_proposals();
+
     let rows = db::query(
         "SELECT id, corr_id, sender, project_provider, project_uid, project_creator, title, duration_minutes, candidates, created_at FROM dcalendar_proposals WHERE status = 'pending' ORDER BY created_at",
         &[],
@@ -1278,7 +1297,27 @@ fn list_proposals(_req: Request) -> Result<Response, ApiError> {
     let mut proposals = Vec::new();
     for r in rows {
         let cands_str = r.get("candidates").unwrap_or("[]");
-        let candidates: Value = serde_json::from_str(cands_str).unwrap_or(json!([]));
+        let raw_cands: Value = serde_json::from_str(cands_str).unwrap_or(json!([]));
+        let mut candidates_with_conflicts = Vec::new();
+
+        if let Some(arr) = raw_cands.as_array() {
+            for c in arr {
+                let mut cand_obj = c.clone();
+                let conflict = if let (Some(s_str), Some(e_str)) = (c.get("start").and_then(Value::as_str), c.get("end").and_then(Value::as_str)) {
+                    if let (Ok(s), Ok(e)) = (DateTime::parse_from_rfc3339(s_str), DateTime::parse_from_rfc3339(e_str)) {
+                        availability::has_clash(s.with_timezone(&Utc), e.with_timezone(&Utc))
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                if let Some(map) = cand_obj.as_object_mut() {
+                    map.insert("conflict".to_string(), json!(conflict));
+                }
+                candidates_with_conflicts.push(cand_obj);
+            }
+        }
 
         proposals.push(json!({
             "id": r.get("id").and_then(|s| s.parse::<i64>().ok()),
@@ -1286,8 +1325,13 @@ fn list_proposals(_req: Request) -> Result<Response, ApiError> {
             "sender": r.get("sender"),
             "title": r.get("title"),
             "duration_minutes": r.get("duration_minutes").and_then(|s| s.parse::<i64>().ok()),
-            "candidates": candidates,
+            "candidates": candidates_with_conflicts,
             "created_at": r.get("created_at"),
+            "project_ref": {
+                "provider": r.get("project_provider"),
+                "uid": r.get("project_uid"),
+                "creator": r.get("project_creator"),
+            }
         }));
     }
 
@@ -1305,50 +1349,132 @@ fn accept_proposal(req: Request) -> Result<Response, ApiError> {
     let id_str = req.path_params.get("id").cloned().unwrap_or_default();
     let payload: AcceptProposalPayload = req.json()?;
 
-    let rows = db::query("SELECT id, title, duration_minutes, candidates FROM dcalendar_proposals WHERE id = ?", &[&id_str])
-        .map_err(|e| ApiError::internal("db_error", e))?;
-    let prop = rows.first().ok_or_else(|| ApiError::not_found("not_found", "Proposal not found"))?;
+    // 1. Claim proposal atomically out of 'pending'
+    let claimed = db::execute(
+        "UPDATE dcalendar_proposals SET status = 'accepting' WHERE id = ? AND status = 'pending'",
+        &[&id_str],
+    )
+    .map_err(|e| ApiError::internal("db_error", e))?;
 
+    if claimed == 0 {
+        return Err(ApiError::unprocessable("proposal", "The proposal is closed or already decided."));
+    }
+
+    let rows = db::query(
+        "SELECT id, corr_id, sender, project_provider, project_uid, project_creator, title, duration_minutes, candidates FROM dcalendar_proposals WHERE id = ?",
+        &[&id_str],
+    )
+    .map_err(|e| ApiError::internal("db_error", e))?;
+    let prop = match rows.first() {
+        Some(p) => p,
+        None => {
+            let _ = db::execute("UPDATE dcalendar_proposals SET status = 'expired' WHERE id = ?", &[&id_str]);
+            return Err(ApiError::not_found("not_found", "Proposal not found"));
+        }
+    };
+
+    let corr_id = prop.get("corr_id").unwrap_or_default();
+    let sender = prop.get("sender").unwrap_or_default();
     let title = prop.get("title").unwrap_or("Meeting");
-    let duration: i64 = prop.get("duration_minutes").and_then(|s| s.parse().ok()).unwrap_or(30);
     let cands_str = prop.get("candidates").unwrap_or("[]");
-    let cands: Vec<String> = serde_json::from_str(cands_str).unwrap_or_default();
+    let cands: Vec<Value> = serde_json::from_str(cands_str).unwrap_or_default();
 
-    let chosen_start = cands.get(payload.index).cloned().unwrap_or_else(now_sec_iso);
-    let start_dt = DateTime::parse_from_rfc3339(&chosen_start)
+    let candidate = match cands.get(payload.index) {
+        Some(c) => c,
+        None => {
+            let _ = db::execute("UPDATE dcalendar_proposals SET status = 'expired' WHERE id = ?", &[&id_str]);
+            return Err(ApiError::unprocessable("index", "The selected slot does not exist."));
+        }
+    };
+
+    let start_str = candidate.get("start").and_then(Value::as_str).unwrap_or("");
+    let end_str = candidate.get("end").and_then(Value::as_str).unwrap_or("");
+    let start_dt = DateTime::parse_from_rfc3339(start_str)
         .map(|dt| dt.with_timezone(&Utc))
         .unwrap_or_else(|_| Utc::now());
-    let end_dt = start_dt + chrono::Duration::minutes(duration);
+    let end_dt = DateTime::parse_from_rfc3339(end_str)
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|_| start_dt + chrono::Duration::minutes(30));
 
-    // Create event
+    // Check shared project
+    let should_share = payload.share.unwrap_or(false);
+    let proj_provider = prop.get("project_provider").unwrap_or("");
+    let proj_uid = prop.get("project_uid").unwrap_or("");
+    let proj_creator = prop.get("project_creator").unwrap_or("");
+
+    let shared = should_share && core::get_projects().into_iter().any(|p| {
+        if let Ok(val) = serde_json::from_str::<Value>(&p.id) {
+            val["provider"].as_str() == Some(proj_provider)
+                && val["uid"].as_str() == Some(proj_uid)
+                && val["creator"].as_str() == Some(proj_creator)
+        } else {
+            p.id == proj_uid
+        }
+    });
+
+    let visibility = if shared { "shared" } else { "private" };
     let ev_uuid = Uuid::new_v4().to_string();
     let created_at = now_sec_iso();
     let sql = r#"
         INSERT INTO dcalendar_events (
-            uuid, title, all_day, starts_at, ends_at, tzid, show_as, visibility, created_at, updated_at
-        ) VALUES (?, ?, 0, ?, ?, 'UTC', 'busy', 'private', ?, ?)
+            uuid, title, all_day, starts_at, ends_at, tzid, show_as, visibility,
+            project_provider, project_uid, project_creator, created_at, updated_at
+        ) VALUES (?, ?, 0, ?, ?, 'UTC', 'busy', ?, ?, ?, ?, ?, ?)
     "#;
-    db::execute(
+
+    if let Err(e) = db::execute(
         sql,
         &[
             &ev_uuid,
             title,
             &start_dt.to_rfc3339(),
             &end_dt.to_rfc3339(),
+            visibility,
+            if shared { proj_provider } else { "" },
+            if shared { proj_uid } else { "" },
+            if shared { proj_creator } else { "" },
             &created_at,
             &created_at,
         ],
-    )
-    .map_err(|e| ApiError::internal("db_error", e))?;
+    ) {
+        let _ = db::execute("UPDATE dcalendar_proposals SET status = 'expired' WHERE id = ?", &[&id_str]);
+        return Err(ApiError::internal("db_error", e));
+    }
 
     let ev_row = db::query("SELECT id FROM dcalendar_events WHERE uuid = ?", &[&ev_uuid])
-        .map_err(|e| ApiError::internal("db_error", e))?;
+        .unwrap_or_default();
     let ev_id: i64 = ev_row.first().and_then(|r| r.get("id")).and_then(|s| s.parse().ok()).unwrap_or_default();
     let ev_id_str = ev_id.to_string();
 
     let _ = db::execute(
-        "UPDATE dcalendar_proposals SET status = 'accepted', chosen_start = ?, event_id = ? WHERE id = ?",
-        &[&chosen_start, &ev_id_str, &id_str],
+        "INSERT INTO dcalendar_reminders (event_id, offset_minutes) VALUES (?, 10)",
+        &[&ev_id_str],
+    );
+
+    let summary = format!("Accepted: {} to {} (UTC).", start_str, end_str);
+    let artifacts = json!({
+        "start": start_str,
+        "end": end_str,
+    });
+
+    let completed = availability::complete_proposal_with_core(
+        sender,
+        corr_id,
+        "done",
+        &summary,
+        None,
+        Some(artifacts),
+    );
+
+    if !completed {
+        let _ = db::execute("DELETE FROM dcalendar_events WHERE id = ?", &[&ev_id_str]);
+        let _ = db::execute("UPDATE dcalendar_proposals SET status = 'expired' WHERE id = ?", &[&id_str]);
+        return Err(ApiError::unprocessable("proposal", "The proposal has expired."));
+    }
+
+    let _ = db::execute(
+        "UPDATE dcalendar_proposals SET status = 'accepted', chosen_start = ?, event_id = ?, updated_at = ? WHERE id = ?",
+        &[start_str, &ev_id_str, &created_at, &id_str],
     );
 
     Ok(Response::json(&json!({ "event": { "id": ev_id } })))
@@ -1357,7 +1483,46 @@ fn accept_proposal(req: Request) -> Result<Response, ApiError> {
 /// POST /proposals/:id/reject
 fn reject_proposal(req: Request) -> Result<Response, ApiError> {
     let id_str = req.path_params.get("id").cloned().unwrap_or_default();
-    let _ = db::execute("UPDATE dcalendar_proposals SET status = 'rejected' WHERE id = ?", &[&id_str]);
+
+    let claimed = db::execute(
+        "UPDATE dcalendar_proposals SET status = 'rejecting' WHERE id = ? AND status = 'pending'",
+        &[&id_str],
+    )
+    .map_err(|e| ApiError::internal("db_error", e))?;
+
+    if claimed == 0 {
+        return Err(ApiError::unprocessable("proposal", "The proposal is closed or already decided."));
+    }
+
+    let rows = db::query("SELECT corr_id, sender FROM dcalendar_proposals WHERE id = ?", &[&id_str])
+        .unwrap_or_default();
+    let prop = match rows.first() {
+        Some(p) => p,
+        None => {
+            let _ = db::execute("UPDATE dcalendar_proposals SET status = 'expired' WHERE id = ?", &[&id_str]);
+            return Err(ApiError::not_found("not_found", "Proposal not found"));
+        }
+    };
+
+    let corr_id = prop.get("corr_id").unwrap_or_default();
+    let sender = prop.get("sender").unwrap_or_default();
+    let now_str = now_sec_iso();
+
+    let completed = availability::complete_proposal_with_core(
+        sender,
+        corr_id,
+        "rejected",
+        "Declined by the owner.",
+        Some("owner_rejected"),
+        None,
+    );
+
+    let final_status = if completed { "rejected" } else { "expired" };
+    let _ = db::execute(
+        "UPDATE dcalendar_proposals SET status = ?, updated_at = ? WHERE id = ?",
+        &[final_status, &now_str, &id_str],
+    );
+
     Ok(Response::json(&json!({ "ok": true })))
 }
 
@@ -1434,6 +1599,7 @@ pub fn package() -> Package {
         .router(router)
         .extension("agent-mesh", "availability", |_input| Ok(current_block(Utc::now()).to_string()))
         .extension("agent-mesh", "dcalendar.availability", availability::handle)
+        .extension("agent-mesh", "dcalendar.propose_slot", availability::handle_propose_slot)
 }
 
 /// The owner's current busy/focus block for core presence (`AvailabilitySource`): `{state, until}` or `null`.
