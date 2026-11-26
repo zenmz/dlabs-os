@@ -23,6 +23,10 @@ pub enum ConfigError {
     #[error("Invalid port value in environment variable {var}: {value}")]
     InvalidPort { var: String, value: String },
 
+    /// Failed to serialize configuration to TOML.
+    #[error("Failed to serialize configuration: {0}")]
+    TomlSerialize(#[from] toml::ser::Error),
+
     /// Unknown profile string.
     #[error("Unknown profile: {0}. Expected 'dev' or 'production'")]
     UnknownProfile(String),

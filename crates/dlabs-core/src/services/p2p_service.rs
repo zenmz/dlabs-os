@@ -1,9 +1,21 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Digest;
+
+/// Presence cache used when no override is configured.
+pub const DEFAULT_PRESENCE_URL: &str = "http://dietnyaman.co.id:8084";
+
+/// Effective presence URL: a non-empty override, except the retired `presence.dlabs.id` host.
+pub fn effective_presence_url(configured: Option<&str>) -> String {
+    configured
+        .map(str::trim)
+        .filter(|url| !url.is_empty() && !url.contains("presence.dlabs.id"))
+        .unwrap_or(DEFAULT_PRESENCE_URL)
+        .to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct P2pContact {
@@ -30,8 +42,9 @@ pub struct P2pCaStatus {
 pub struct P2pService {
     pub daemon_base: String,
     pub public_daemon_base: String,
+    endpoint_id: String,
     contacts: Arc<RwLock<HashMap<String, P2pContact>>>,
-    pins: Arc<RwLock<HashMap<String, String>>>,
+    pins: Arc<RwLock<BTreeSet<String>>>,
     config: Arc<RwLock<Value>>,
     delegate_config: Arc<RwLock<Value>>,
     ca_status_val: Arc<RwLock<P2pCaStatus>>,
@@ -47,56 +60,35 @@ impl Default for P2pService {
 
 impl P2pService {
     pub fn new(daemon_base: impl Into<String>, public_daemon_base: impl Into<String>) -> Self {
-        let default_ca = P2pCaStatus {
-            founder: true,
-            ca_public_key: "ca_pk_founder_sample_89abcdef".to_string(),
-            node_certificate: "cert_node_sample_01234567".to_string(),
-            trusted_cas_count: 1,
-            is_valid: true,
-        };
-
-        let mut initial_contacts = HashMap::new();
-        initial_contacts.insert(
-            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
-            P2pContact {
-                endpoint_id: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
-                name: Some("Architect Node".to_string()),
-                local_name: None,
-                trusted: true,
-                role: Some("architect".to_string()),
-                online: true,
-                is_stale: false,
-                last_seen: Some("2026-11-24T12:00:00Z".to_string()),
-            },
-        );
-
         Self {
             daemon_base: daemon_base.into(),
             public_daemon_base: public_daemon_base.into(),
-            contacts: Arc::new(RwLock::new(initial_contacts)),
-            pins: Arc::new(RwLock::new(HashMap::new())),
-            config: Arc::new(RwLock::new(json!({
-                "relay_enabled": true,
-                "presence_url": "http://dietnyaman.co.id:8084",
-                "lan_discovery": true,
-            }))),
-            delegate_config: Arc::new(RwLock::new(json!({
-                "auto_accept_tasks": false,
-                "allowed_roles": ["qa", "backend"],
-            }))),
-            ca_status_val: Arc::new(RwLock::new(default_ca)),
-            trusted_cas: Arc::new(RwLock::new(vec!["ca_pk_founder_sample_89abcdef".to_string()])),
-            agent_profile: Arc::new(RwLock::new(json!({
-                "name": "DLabs Local Node",
-                "role": "core",
-                "capabilities": ["tasks", "workflows"],
-            }))),
+            endpoint_id: String::new(),
+            contacts: Arc::new(RwLock::new(HashMap::new())),
+            pins: Arc::new(RwLock::new(BTreeSet::new())),
+            config: Arc::new(RwLock::new(json!({}))),
+            delegate_config: Arc::new(RwLock::new(json!({}))),
+            ca_status_val: Arc::new(RwLock::new(P2pCaStatus {
+                founder: false,
+                ca_public_key: String::new(),
+                node_certificate: String::new(),
+                trusted_cas_count: 0,
+                is_valid: false,
+            })),
+            trusted_cas: Arc::new(RwLock::new(Vec::new())),
+            agent_profile: Arc::new(RwLock::new(json!({}))),
         }
     }
 
     pub fn endpoint_id(&self) -> String {
-        "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff".to_string()
+        self.endpoint_id.clone()
     }
+
+    pub fn with_endpoint_id(mut self, endpoint_id: String) -> Self {
+        self.endpoint_id = endpoint_id;
+        self
+    }
+
 
     pub fn list_contacts(&self, include_stale: bool) -> Vec<P2pContact> {
         self.contacts
@@ -143,13 +135,20 @@ impl P2pService {
         false
     }
 
-    pub fn pins(&self) -> HashMap<String, String> {
-        self.pins.read().map(|g| g.clone()).unwrap_or_default()
+    pub fn pins(&self) -> Vec<String> {
+        self.pins
+            .read()
+            .map(|g| g.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
-    pub fn set_pin(&self, endpoint_id: String, pin: String) {
+    pub fn set_pin(&self, endpoint_id: String, pinned: bool) {
         if let Ok(mut g) = self.pins.write() {
-            g.insert(endpoint_id, pin);
+            if pinned {
+                g.insert(endpoint_id);
+            } else {
+                g.remove(&endpoint_id);
+            }
         }
     }
 
@@ -192,11 +191,11 @@ impl P2pService {
             .read()
             .map(|g| g.clone())
             .unwrap_or_else(|_| P2pCaStatus {
-                founder: true,
-                ca_public_key: "".to_string(),
-                node_certificate: "".to_string(),
+                founder: false,
+                ca_public_key: String::new(),
+                node_certificate: String::new(),
                 trusted_cas_count: 0,
-                is_valid: true,
+                is_valid: false,
             })
     }
 
@@ -270,5 +269,29 @@ impl P2pService {
             "compacted_items": 0,
             "bytes_freed": 0
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::P2pService;
+
+    #[test]
+    fn new_starts_without_fabricated_peer_data() {
+        let service = P2pService::default();
+
+        assert!(service.endpoint_id().is_empty());
+        assert!(service.list_contacts(true).is_empty());
+        assert!(service.ca_trust_list().is_empty());
+        assert!(service.config().as_object().is_some_and(|config| config.is_empty()));
+        assert!(service.delegate_config().as_object().is_some_and(|config| config.is_empty()));
+        assert!(service.agent_profile().as_object().is_some_and(|profile| profile.is_empty()));
+
+        let ca = service.ca_status();
+        assert!(!ca.founder);
+        assert!(ca.ca_public_key.is_empty());
+        assert!(ca.node_certificate.is_empty());
+        assert_eq!(ca.trusted_cas_count, 0);
+        assert!(!ca.is_valid);
     }
 }

@@ -20,7 +20,10 @@ pub async fn start_p2p_node(config: &Config) -> Result<P2pHandle, CoreError> {
     let p2p_config = P2pConfig {
         addr,
         identity,
-        allow_origin: "*".to_string(),
+        allow_origin: format!(
+            "http://server.test:{port},http://localhost:{port},http://127.0.0.1:{port}",
+            port = config.ports.core
+        ),
         p2p_port: 0,
         config: p2p_config_file,
         mailbox_router: None,

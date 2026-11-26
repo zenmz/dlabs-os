@@ -16,9 +16,14 @@ async fn test_core_starts_embedded_p2p_node() {
     let config = Config {
         profile: Profile::Dev,
         data_dir,
+        workspace_root: Default::default(),
+        install_root: None,
         legacy_path: None,
         log_level: "info".to_string(),
+        port_offset: 0,
         ports,
+        secrets: Default::default(),
+        realtime: Default::default(),
         legacy: Default::default(),
     };
 

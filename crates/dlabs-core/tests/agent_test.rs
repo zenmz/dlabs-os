@@ -14,9 +14,14 @@ async fn test_core_agent_service_lifecycle() {
     let mut config = Config {
         profile: Profile::Dev,
         data_dir: tmp.path().to_path_buf(),
+        workspace_root: Default::default(),
+        install_root: None,
         legacy_path: None,
         log_level: "info".to_string(),
+        port_offset: 0,
         ports: PortLayout::for_profile(Profile::Dev),
+        secrets: Default::default(),
+        realtime: Default::default(),
         legacy: Default::default(),
     };
 

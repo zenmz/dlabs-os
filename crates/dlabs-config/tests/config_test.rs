@@ -17,6 +17,21 @@ fn test_default_production_ports() {
 }
 
 #[test]
+fn fresh_install_generates_secrets_once_and_keeps_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = Config::for_data_dir(tmp.path().to_path_buf());
+    assert!(config.ensure_secrets().unwrap());
+    let key = config.secrets.app_key.clone().unwrap();
+    assert!(key.starts_with("base64:"));
+    assert!(config.realtime.is_complete());
+
+    let mut reloaded = Config::load(None, Some(&config.config_file_path())).unwrap();
+    assert!(!reloaded.ensure_secrets().unwrap());
+    assert_eq!(reloaded.secrets.app_key.as_deref(), Some(key.as_str()));
+    assert_eq!(reloaded.realtime, config.realtime);
+}
+
+#[test]
 fn test_dev_profile_ports_offset() {
     let prod = PortLayout::for_profile(Profile::Production);
     let dev = PortLayout::for_profile(Profile::Dev);

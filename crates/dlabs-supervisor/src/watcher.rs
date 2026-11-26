@@ -1,6 +1,7 @@
 //! Unit watcher managing individual child process lifecycle, status, and health.
 
 use crate::error::SupervisorError;
+use crate::memory::{footprint, size_text, MemoryJudge, MEMORY_APPLIES, MEMORY_STRIKES};
 use crate::process::{ChildProcess, ProcessSpec};
 use crate::unit::{RunResult, Unit, UnitKind, UnitSummary};
 use chrono::{DateTime, Utc};
@@ -50,6 +51,10 @@ pub struct Watcher {
     pub history: Vec<RunResult>,
     pub stdout_path: PathBuf,
     pub stderr_path: PathBuf,
+    /// Last footprint read by `sample_memory`, bytes; 0 = not read yet.
+    pub memory_bytes: u64,
+    memory_judge: MemoryJudge,
+    last_memory_sample: Option<Instant>,
 }
 
 impl Watcher {
@@ -80,6 +85,9 @@ impl Watcher {
             history: Vec::new(),
             stdout_path,
             stderr_path,
+            memory_bytes: 0,
+            memory_judge: MemoryJudge::default(),
+            last_memory_sample: None,
         }
     }
 
@@ -102,39 +110,13 @@ impl Watcher {
         }
 
         // 1. Build if ready file does not exist
-        if !self.unit.build.is_empty() {
-            let needs_build = match &self.unit.ready {
-                Some(ready_path) => !Path::new(ready_path).exists(),
-                None => false,
-            };
-
-            if needs_build {
-                self.status = UnitStatus::Building;
-                info!(slug = %self.unit.slug, "running build commands for unit");
-                if let Some(parent) = self.unit.ready.as_ref().and_then(|r| Path::new(r).parent()) {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-
-                for b in &self.unit.build {
-                    let mut cmd = if cfg!(target_os = "windows") {
-                        let mut c = Command::new("cmd.exe");
-                        c.args(["/C", b]);
-                        c
-                    } else {
-                        let mut c = Command::new("sh");
-                        c.args(["-c", b]);
-                        c
-                    };
-                    cmd.current_dir(&self.unit.cwd);
-
-                    let status = cmd.status().await?;
-                    if !status.success() {
-                        self.status = UnitStatus::Failed;
-                        let msg = format!("build command failed: {b}");
-                        self.last_reason = Some(msg.clone());
-                        return Err(SupervisorError::General(msg));
-                    }
-                }
+        if !self.unit.build.is_empty() && self.unit.ready.as_ref().is_some_and(|r| !Path::new(r).exists()) {
+            self.status = UnitStatus::Building;
+            info!(slug = %self.unit.slug, "running build commands for unit");
+            if let Err(e) = build_unit(&self.unit, false).await {
+                self.status = UnitStatus::Failed;
+                self.last_reason = Some(e.to_string());
+                return Err(e);
             }
         }
 
@@ -167,6 +149,10 @@ impl Watcher {
                 self.last_reason = None;
                 self.health_status = Some("probing".to_string());
                 self.health_failures = 0;
+                self.reset_memory();
+                if !MEMORY_APPLIES && self.unit.memory_max > 0 {
+                    error!(slug = %self.unit.slug, memory_max = %size_text(self.unit.memory_max), "memory_max is NOT enforced: footprint cannot be read on this platform");
+                }
                 info!(slug = %self.unit.slug, pid = ?pid, "started supervised unit");
                 Ok(())
             }
@@ -189,6 +175,7 @@ impl Watcher {
         self.pid = None;
         self.start_time = None;
         self.health_status = None;
+        self.reset_memory();
         Ok(())
     }
 
@@ -254,6 +241,7 @@ impl Watcher {
                 self.pid = None;
                 self.start_time = None;
                 self.health_status = None;
+                self.reset_memory();
 
                 if status.success() {
                     self.status = UnitStatus::Stopped;
@@ -302,6 +290,45 @@ impl Watcher {
         }
     }
 
+    /// Reads the footprint once `memory_interval` has passed; true when it stayed above `memory_max` long enough to restart.
+    /// Readings happen with or without a ceiling, so a leak shows up in `/units` before anyone sets one.
+    pub fn sample_memory(&mut self) -> bool {
+        if self.status != UnitStatus::Running || !MEMORY_APPLIES {
+            return false;
+        }
+        let Some(pid) = self.pid else {
+            return false;
+        };
+        let interval = self.unit.memory_interval;
+        if self.last_memory_sample.or(self.start_time).is_some_and(|t| t.elapsed() < interval) {
+            return false;
+        }
+        self.last_memory_sample = Some(Instant::now());
+        // Process gone or not ours to read: poll_exit notices a death.
+        let Ok(bytes) = footprint(pid) else {
+            return false;
+        };
+        self.memory_bytes = bytes;
+
+        let max = self.unit.memory_max;
+        let (over, act) = self.memory_judge.record(bytes, max);
+        if over == 1 {
+            warn!(slug = %self.unit.slug, memory = %size_text(bytes), memory_max = %size_text(max), "memory above memory_max 1/{MEMORY_STRIKES}, unit left running");
+        }
+        if !act {
+            return false;
+        }
+        error!(slug = %self.unit.slug, pid, memory = %size_text(bytes), memory_max = %size_text(max), readings = over, interval = ?interval, "memory above memory_max while the process is alive, stopping it to be restarted");
+        self.last_reason = Some(format!("memory {} above memory_max {}", size_text(bytes), size_text(max)));
+        true
+    }
+
+    fn reset_memory(&mut self) {
+        self.memory_bytes = 0;
+        self.memory_judge = MemoryJudge::default();
+        self.last_memory_sample = None;
+    }
+
     /// Generates summary representation matching drunnerd API output.
     pub fn summary(&self) -> UnitSummary {
         let uptime_detik = if self.status == UnitStatus::Running || self.status == UnitStatus::Building {
@@ -330,6 +357,8 @@ impl Watcher {
             sehat: self.health_status.clone(),
             dikelola: true,
             sehat_gagal: if self.health_failures > 0 { Some(self.health_failures) } else { None },
+            memori_byte: (self.memory_bytes > 0).then_some(self.memory_bytes),
+            memori_maks: (self.unit.memory_max > 0).then_some(self.unit.memory_max),
             rusak: self.unit.broken.clone(),
             program: self.unit.program.clone(),
             cwd: self.unit.cwd.to_string_lossy().into_owned(),
@@ -341,5 +370,64 @@ impl Watcher {
             berikutnya_unix,
             run_terakhir: self.last_run.clone(),
         }
+    }
+}
+
+/// Runs a unit's build steps when its `ready` artifact is missing (or always with `force`); `Ok(false)` when nothing ran.
+///
+/// # Errors
+/// A step could not start or exited unsuccessfully.
+pub async fn build_unit(unit: &Unit, force: bool) -> Result<bool, SupervisorError> {
+    let missing = unit.ready.as_ref().is_some_and(|ready| !Path::new(ready).exists());
+    if unit.build.is_empty() || !(force || missing) {
+        return Ok(false);
+    }
+    if let Some(parent) = unit.ready.as_ref().and_then(|r| Path::new(r).parent()) {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    for step in &unit.build {
+        let mut cmd = build_command(step);
+        cmd.current_dir(&unit.cwd);
+        if !cmd.status().await?.success() {
+            return Err(SupervisorError::General(format!("build command failed: {step}")));
+        }
+    }
+    Ok(true)
+}
+
+/// Build steps run through a shell because manifests carry quoting like `-ldflags="-s -w"`.
+fn build_command(step: &str) -> Command {
+    #[cfg(windows)]
+    {
+        // Raw command line: std escapes quotes as \", which cmd.exe does not understand.
+        let comspec = std::env::var("COMSPEC").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "cmd.exe".to_string());
+        let mut cmd = Command::new(comspec);
+        cmd.raw_arg(format!("/D /S /C \"{step}\""));
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", step]);
+        cmd
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_command;
+
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn quoted_build_argument_reaches_the_program_whole() {
+        let status = build_command(r#"test "$(printf '%s' "-s -w")" = "-s -w""#).status().await;
+        assert!(status.is_ok_and(|s| s.success()));
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn quoted_build_argument_reaches_cmd_unescaped() {
+        let status = build_command(r#"if "a b"=="a b" (exit 0) else (exit 3)"#).status().await;
+        assert!(status.is_ok_and(|s| s.success()));
     }
 }

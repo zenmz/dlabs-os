@@ -5,6 +5,76 @@ use serde_json::json;
 use std::net::SocketAddr;
 use tempfile::tempdir;
 
+#[cfg(unix)]
+#[tokio::test]
+async fn taken_runner_port_fails_before_any_unit_starts() {
+    let tmp = tempdir().expect("tempdir");
+    let root = tmp.path().to_path_buf();
+    let marker = root.join("started");
+    let widget_dir = root.join("widgets").join("Marker");
+    std::fs::create_dir_all(&widget_dir).expect("create widget dir");
+    let manifest = json!({
+        "slug": "marker",
+        "daemon": {
+            "name": "marker",
+            "cwd": "{ROOT}",
+            "program": ["/bin/sh", "-c", format!("touch '{}'", marker.display())]
+        }
+    });
+    std::fs::write(widget_dir.join("manifest.json"), manifest.to_string()).expect("write manifest");
+
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("occupy port");
+    let cfg = SupervisorConfig {
+        addr: occupied.local_addr().expect("addr"),
+        root: root.clone(),
+        package_roots: Vec::new(),
+        log_dir: root.join("logs"),
+        token: "test_runner_secret_token_abcdef123456".to_string(),
+        allow_origin: "http://127.0.0.1:5758".to_string(),
+        in_process: Vec::new(),
+    };
+
+    assert!(start_supervisor_server(cfg).await.is_err());
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!marker.exists(), "a unit was spawned although the runner port was taken");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn in_process_units_are_never_spawned() {
+    let tmp = tempdir().expect("tempdir");
+    let root = tmp.path().to_path_buf();
+    let marker = root.join("started");
+    let core_dir = root.join("daemons").join("p2p");
+    std::fs::create_dir_all(&core_dir).expect("create daemon dir");
+    let manifest = json!({
+        "slug": "p2p",
+        "kind": "core",
+        "daemon": {
+            "name": "p2p",
+            "cwd": "{ROOT}",
+            "program": ["/bin/sh", "-c", format!("touch '{}'", marker.display())]
+        }
+    });
+    std::fs::write(core_dir.join("manifest.json"), manifest.to_string()).expect("write manifest");
+
+    let cfg = SupervisorConfig {
+        addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+        root: root.clone(),
+        package_roots: Vec::new(),
+        log_dir: root.join("logs"),
+        token: "test_runner_secret_token_abcdef123456".to_string(),
+        allow_origin: "http://127.0.0.1:5758".to_string(),
+        in_process: vec!["p2p".to_string()],
+    };
+
+    let handle = start_supervisor_server(cfg).await.expect("start supervisor");
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!marker.exists(), "in-process unit was spawned as a daemon");
+    assert!(handle.manager().summary("p2p").await.is_none());
+    handle.shutdown().await;
+}
+
 #[tokio::test]
 async fn test_supervisor_manifest_discovery_and_runner_api() {
     let tmp = tempdir().expect("tempdir");
@@ -55,9 +125,11 @@ async fn test_supervisor_manifest_discovery_and_runner_api() {
     let cfg = SupervisorConfig {
         addr: SocketAddr::from(([127, 0, 0, 1], 0)),
         root: root.clone(),
+        package_roots: Vec::new(),
         log_dir,
         token: token.clone(),
         allow_origin: "http://localhost:5758,http://127.0.0.1:5758".to_string(),
+        in_process: Vec::new(),
     };
 
     let handle = start_supervisor_server(cfg).await.expect("start supervisor");

@@ -4,10 +4,11 @@
 
 use dlabs_config::{Config, Profile};
 use dlabs_events::EventBus;
-use dlabs_http::{AppState, create_app, run_server};
+use dlabs_http::{AppState, create_app, initialize_plugin_host, run_server};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
+use dlabs_db::{DbPool, migrate};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -30,8 +31,8 @@ fn print_top_help() {
     println!("Operator Subcommands:");
     println!("  package               Manage, install, pack, and inspect packages (.dlpkg)");
     println!("  env                   Environment and credential initialization (env:init)");
-    println!("  daemon                Widget daemon artifact build and sync (daemon:sync/build)");
-    println!("  runner                Background daemon operational health and installation");
+    println!("  daemon                Package daemon build and supervisor sync (daemon:sync/build)");
+    println!("  runner                Package daemon supervisor and host health status");
     println!("  license               Core license gate readiness check and root policy seeding");
     println!("  p2p                   P2P daemon listener reload and mailbox compaction");
     println!("  update                Check, apply, and rebuild repository updates");
@@ -42,7 +43,7 @@ fn print_top_help() {
     println!("  --profile <dev|production> Run with specific configuration profile");
     println!("  --config <path>            Explicit path to server configuration TOML");
     println!("  --bind <ip>                Address to bind server listener to (default: 127.0.0.1, or DLABS_HOST)");
-    println!("  --no-sidecars              Run standalone without launching legacy sidecars");
+    println!("  --no-sidecars              Run without the package daemon supervisor (also DLABS_NO_SIDECARS=1)");
     println!("  --print-config             Print resolved server configuration and exit");
     println!("  --help, -h                 Show this help message");
 }
@@ -72,7 +73,7 @@ async fn main() -> ExitCode {
     let mut config_path_opt: Option<PathBuf> = None;
     let mut bind_host_opt: Option<String> = None;
     let mut print_config = false;
-    let mut _no_sidecars = std::env::var("DLABS_NO_SIDECARS")
+    let mut no_sidecars = std::env::var("DLABS_NO_SIDECARS")
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
 
@@ -80,7 +81,7 @@ async fn main() -> ExitCode {
     while i < args.len() {
         match args[i].as_str() {
             "--no-sidecars" => {
-                _no_sidecars = true;
+                no_sidecars = true;
             }
             "--bind" => {
                 if i + 1 < args.len() {
@@ -168,7 +169,7 @@ async fn main() -> ExitCode {
     }
 
     let config_path = config_path_opt.as_deref();
-    let config = match Config::load(profile_opt, config_path) {
+    let mut config = match Config::load(profile_opt, config_path) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("Failed to load configuration: {e}");
@@ -176,9 +177,24 @@ async fn main() -> ExitCode {
         }
     };
 
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(&config.log_level)
+        .try_init();
+
+    if !config.adopt_package_workspace_root() {
+        tracing::warn!(
+            configured_workspace_root = %config.workspace_root.display(),
+            "Could not find package workspace root containing plugins/; keeping configured workspace_root"
+        );
+    }
+
     if print_config {
         print_resolved_config(&config);
         return ExitCode::SUCCESS;
+    }
+    if let Err(e) = config.ensure_secrets() {
+        eprintln!("Failed to provision node secrets: {e}");
+        return ExitCode::FAILURE;
     }
 
     let _ = tracing_subscriber::fmt()
@@ -204,12 +220,101 @@ async fn main() -> ExitCode {
         bind_addr, config.profile
     );
 
+    let data_dir = &config.data_dir;
+    if let Err(e) = tokio::fs::create_dir_all(data_dir).await {
+        eprintln!("Failed to create data directory {}: {e}", data_dir.display());
+        return ExitCode::FAILURE;
+    }
+
+    let db_path = config.core_db_path();
+    let pool = match DbPool::connect(&db_path).await {
+        Ok(pool) => pool,
+        Err(e) => {
+            eprintln!("Failed to open core database {}: {e}", db_path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Err(e) = migrate(&pool).await {
+        eprintln!("Failed to migrate core database {}: {e}", db_path.display());
+        return ExitCode::FAILURE;
+    }
+
     let event_bus = Arc::new(EventBus::new(100));
-    let state = AppState::new()
-        .with_event_bus(event_bus);
-
+    let p2p_node = match dlabs_core::start_p2p_node(&config).await {
+        Ok(node) => Arc::new(node),
+        Err(e) => {
+            eprintln!("Failed to start embedded P2P node: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let realtime = match dlabs_http::realtime::start_realtime_service(&config).await {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!("Realtime server not started (live updates fall back to polling): {e}");
+            None
+        }
+    };
+    let broadcaster = realtime.as_ref().map(|handle| Arc::clone(&handle.broadcaster));
+    let plugin_manager = match initialize_plugin_host(
+        &config,
+        &pool,
+        Arc::clone(&event_bus),
+        Arc::clone(&p2p_node),
+        broadcaster.clone(),
+    )
+    .await
+    {
+        Ok(manager) => manager,
+        Err(e) => {
+            eprintln!("Failed to initialize plugin host: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let supervisor = if no_sidecars {
+        None
+    } else {
+        match dlabs_core::start_supervisor_service(&config).await {
+            Ok(handle) => Some(handle),
+            Err(e) => {
+                eprintln!("Package daemon supervisor not started (daemons will not run): {e}");
+                None
+            }
+        }
+    };
+    let mut state = AppState::new()
+        .with_config(Arc::new(config.clone()))
+        .with_db_pool(pool)
+        .with_event_bus(event_bus)
+        .with_p2p_node(Arc::clone(&p2p_node))
+        .with_plugin_manager(plugin_manager);
+    if !no_sidecars {
+        // A supervisor that failed to bind may still be another runner answering on the configured port.
+        state = state.with_runner(supervisor.as_ref().map_or_else(
+            || dlabs_core::RunnerClient::from_config(&config),
+            dlabs_core::RunnerClient::from_handle,
+        ));
+    }
+    if let Some(broadcaster) = broadcaster {
+        state = state.with_broadcaster(broadcaster);
+    }
+    state.load_ai_config().await;
+    let state = dlabs_http::agent_mesh::start(state).await;
+    let package_runtime = dlabs_http::plugin_runtime::start_package_runtime(&state).await;
     let app = create_app(state);
-
+    let metrics = match dlabs_core::start_metrics_service(&config).await {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!("Metrics service not started: {e}");
+            None
+        }
+    };
+    let agent = match dlabs_core::start_agent_service(&config, None).await {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!("Agent runtime not started: {e}");
+            None
+        }
+    };
     // 2. Graceful shutdown handler
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     tokio::spawn(async move {
@@ -246,6 +351,20 @@ async fn main() -> ExitCode {
         }
         _ = shutdown_rx => {}
     }
+    if let Some(handle) = supervisor {
+        handle.shutdown().await;
+    }
+    if let Some(handle) = metrics {
+        handle.shutdown().await;
+    }
+    if let Some(handle) = agent {
+        handle.shutdown();
+    }
+    package_runtime.shutdown();
+    if let Some(handle) = realtime {
+        handle.shutdown();
+    }
+    p2p_node.shutdown().await;
 
     println!("DLabsOS core server shut down cleanly.");
     ExitCode::SUCCESS
@@ -275,7 +394,4 @@ fn print_resolved_config(config: &Config) {
     println!("  Runner:        {}", config.ports.runner);
     println!("  AI Chat:       {}", config.ports.ai_chat);
     println!("  Code Server:   {}", config.ports.code_server);
-    if !config.legacy.force_legacy.is_empty() {
-        println!("  Force Legacy:  {}", config.legacy.force_legacy.join(", "));
-    }
 }

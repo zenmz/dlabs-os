@@ -2,6 +2,7 @@ pub mod desktop_icons;
 pub mod dock_order;
 pub mod package_guard;
 pub mod sidebar_widths;
+pub mod updater;
 pub mod widget_layout;
 pub mod window_layout;
 

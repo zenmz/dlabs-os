@@ -1,7 +1,7 @@
 //! Legacy DLabsOS Importer
 //!
 //! Handles first-launch and CLI migration from a legacy Laravel/PHP installation:
-//! - Validates legacy directory structure (artisan, .env, database/database.sqlite)
+//! - Validates legacy data layout (.env, database/database.sqlite); the PHP code itself may already be gone
 //! - Reads .env and securely provisions config.toml and credentials
 //! - Splits monolithic database.sqlite into core.sqlite and per-package databases
 //! - Copies P2P endpoint identity, contacts, and daemon states
@@ -75,15 +75,6 @@ pub fn validate_source(path: &Path) -> Result<(), ImporterError> {
     if !path.is_dir() {
         return Err(ImporterError::Validation(format!(
             "Source path '{}' is not a directory",
-            path.display()
-        )));
-    }
-
-    let artisan = path.join("artisan");
-    let composer = path.join("composer.json");
-    if !artisan.is_file() && !composer.is_file() {
-        return Err(ImporterError::Validation(format!(
-            "Missing artisan or composer.json in '{}'",
             path.display()
         )));
     }
@@ -184,42 +175,55 @@ pub async fn run_import(options: &ImportOptions) -> Result<ImportSummary, Import
     let env_path = options.source_path.join(".env");
     let env_vars = parse_env_file(&env_path)?;
 
-    let sensitive_keys = [
-        "APP_KEY",
-        "APP_PREVIOUS_KEYS",
-        "REVERB_APP_ID",
-        "REVERB_APP_KEY",
-        "REVERB_APP_SECRET",
-        "AICHAT_MCP_TOKEN",
-        "P2P_TURN_SECRET",
-        "UNSPLASH_ACCESS_KEY",
-    ];
-
-    let mut config_toml = String::from("# DLabsOS Native Server Configuration\n# Imported from legacy .env\n\n[server]\n");
-    for &key in &sensitive_keys {
-        if let Some(val) = env_vars.get(key) {
+    // Legacy values win over anything generated earlier: existing encrypted rows need the legacy APP_KEY.
+    let mut node_config = dlabs_config::Config::for_data_dir(options.target_data_dir.clone());
+    if let Ok(loaded) = dlabs_config::Config::load(None, Some(&node_config.config_file_path())) {
+        node_config.secrets = loaded.secrets;
+        node_config.realtime = loaded.realtime;
+    }
+    let mut import = |key: &str, target: &mut String| {
+        if let Some(val) = env_vars.get(key).filter(|v| !v.is_empty()) {
             summary.env_keys_imported.push(key.to_string());
-            config_toml.push_str(&format!("{key} = \"{val}\"\n"));
+            *target = val.clone();
+        }
+    };
+    let secrets = &mut node_config.secrets;
+    for (key, slot) in [
+        ("APP_KEY", &mut secrets.app_key),
+        ("APP_PREVIOUS_KEYS", &mut secrets.app_previous_keys),
+        ("AICHAT_MCP_TOKEN", &mut secrets.mcp_token),
+        ("P2P_TURN_SECRET", &mut secrets.p2p_turn_secret),
+        ("UNSPLASH_ACCESS_KEY", &mut secrets.unsplash_access_key),
+    ] {
+        let mut value = slot.clone().unwrap_or_default();
+        import(key, &mut value);
+        if !value.is_empty() {
+            *slot = Some(value);
         }
     }
-
-    let config_file = options.target_data_dir.join("config.toml");
-    if !config_file.exists() {
-        std::fs::write(&config_file, config_toml)?;
-        summary.files_copied += 1;
-    }
+    let realtime = &mut node_config.realtime;
+    import("REVERB_APP_ID", &mut realtime.app_id);
+    import("REVERB_APP_KEY", &mut realtime.app_key);
+    import("REVERB_APP_SECRET", &mut realtime.app_secret);
+    node_config
+        .persist_secrets()
+        .map_err(|e| ImporterError::Validation(format!("Failed to write config.toml: {e}")))?;
+    summary.files_copied += 1;
 
     // 3. Database split: database.sqlite -> core.sqlite + per-package databases
     let legacy_db = options.source_path.join("database").join("database.sqlite");
-    let split_report = split_legacy_database(&legacy_db, &storage_dir).await?;
-
+    let split_report = split_legacy_database(&legacy_db, &options.target_data_dir).await?;
+    for package in split_report.packages.keys() {
+        let package_dir = options.target_data_dir.join("packages").join(package);
+        std::fs::rename(package_dir.join("db.sqlite"), package_dir.join("data.sqlite"))?;
+    }
     summary.core_tables_migrated = split_report.core_tables;
     summary.dropped_framework_tables = split_report.dropped_framework_tables;
     summary.packages_migrated = split_report.packages.keys().cloned().collect();
 
     // 4. Copy P2P daemon identity and state
     let src_p2p = options.source_path.join("storage").join("daemons").join("p2p");
-    let dst_p2p = storage_dir.join("p2p");
+    let dst_p2p = options.target_data_dir.join("p2p");
     if src_p2p.is_dir() {
         let copied = copy_dir_all(&src_p2p, &dst_p2p)?;
         summary.files_copied += copied;
@@ -242,7 +246,7 @@ pub async fn run_import(options: &ImportOptions) -> Result<ImportSummary, Import
             let entry = entry?;
             if entry.file_type()?.is_dir() {
                 let slug = entry.file_name();
-                let dst_pkg_files = storage_dir.join("packages").join(&slug).join("files");
+                let dst_pkg_files = options.target_data_dir.join("packages").join(&slug).join("files");
                 let copied = copy_dir_all(&entry.path(), &dst_pkg_files)?;
                 summary.files_copied += copied;
             }
@@ -264,7 +268,7 @@ pub async fn verify_import(
     env_vars: &HashMap<String, String>,
 ) -> Result<(), ImporterError> {
     // 1. Verify core.sqlite exists and is fully migrated
-    let core_db_path = summary.target_data_dir.join("storage").join("core.sqlite");
+    let core_db_path = summary.target_data_dir.join("core.sqlite");
     if !core_db_path.is_file() {
         return Err(ImporterError::VerificationFailed(
             "core.sqlite was not generated".to_string(),

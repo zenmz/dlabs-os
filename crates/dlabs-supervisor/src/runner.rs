@@ -5,7 +5,7 @@ use crate::error::SupervisorError;
 use crate::unit::{RestartPolicy, RunResult, UnitKind, UnitSummary};
 use crate::watcher::{UnitStatus, Watcher};
 use dlabs_jobs::scheduler::schedule::due;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,9 @@ use tracing::{debug, info, warn};
 /// Central manager orchestrating all discovered units.
 pub struct SupervisorManager {
     root: PathBuf,
+    package_roots: Vec<PathBuf>,
     log_dir: PathBuf,
+    in_process: HashSet<String>,
     watchers: Arc<RwLock<HashMap<String, Arc<RwLock<Watcher>>>>>,
     missing_deps: Arc<RwLock<Vec<String>>>,
     shutdown_flag: Arc<std::sync::atomic::AtomicBool>,
@@ -25,17 +27,21 @@ impl std::fmt::Debug for SupervisorManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SupervisorManager")
             .field("root", &self.root)
+            .field("package_roots", &self.package_roots)
             .field("log_dir", &self.log_dir)
             .finish()
     }
 }
 
 impl SupervisorManager {
-    /// Creates a new SupervisorManager.
-    pub fn new(root: PathBuf, log_dir: PathBuf) -> Arc<Self> {
+    /// Creates a new SupervisorManager; `package_roots` add installed `plugins/` + `widgets/` beside `root`,
+    /// and `in_process` slugs are served by the host itself and never spawned.
+    pub fn new(root: PathBuf, package_roots: Vec<PathBuf>, log_dir: PathBuf, in_process: HashSet<String>) -> Arc<Self> {
         let mgr = Arc::new(Self {
             root,
+            package_roots,
             log_dir,
+            in_process,
             watchers: Arc::new(RwLock::new(HashMap::new())),
             missing_deps: Arc::new(RwLock::new(Vec::new())),
             shutdown_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -52,7 +58,8 @@ impl SupervisorManager {
 
     /// Performs discovery and reconciles live watchers against disk manifests.
     pub async fn load(&self) -> Result<(), SupervisorError> {
-        let DiscoveryResult { units, missing_dependencies } = scan_manifests(&self.root);
+        let DiscoveryResult { mut units, missing_dependencies } = scan_manifests(&self.root, &self.package_roots);
+        units.retain(|unit| !self.in_process.contains(&unit.slug));
 
         {
             let mut missing_guard = self.missing_deps.write().await;
@@ -91,16 +98,19 @@ impl SupervisorManager {
 
             if let Some(existing_w) = current_watchers.get(&slug) {
                 let mut w = existing_w.write().await;
-                let old_fingerprint = w.unit.fingerprint();
-                let new_fingerprint = unit.fingerprint();
+                let changed = w.unit.fingerprint() != unit.fingerprint() || w.unit.broken != unit.broken;
 
-                if old_fingerprint != new_fingerprint {
+                if changed {
                     info!(slug = %slug, "restarting modified daemon unit");
                     let _ = w.stop().await;
                     w.unit = unit;
                     if w.unit.enabled && w.unit.kind == UnitKind::Service {
                         let _ = w.start().await;
                     }
+                } else {
+                    // Outside the fingerprint, so applied to the live process without restarting it.
+                    w.unit.memory_max = unit.memory_max;
+                    w.unit.memory_interval = unit.memory_interval;
                 }
             } else {
                 let should_start = unit.enabled && unit.kind == UnitKind::Service;
@@ -267,6 +277,16 @@ impl SupervisorManager {
                                 debug!(slug = %w.unit.slug, delay = ?delay, "backing off restart");
                                 let _ = w.start().await;
                             }
+                        }
+                    } else if w.sample_memory() {
+                        // Restarted even under `restart: never`: the process was alive, the runner stopped it.
+                        let _ = w.stop().await;
+                        w.restart_count += 1;
+                        if w.unit.crashloop.record_failure(std::time::Instant::now()) {
+                            w.status = UnitStatus::Crashloop;
+                            warn!(slug = %w.unit.slug, "unit entered crashloop");
+                        } else {
+                            let _ = w.start().await;
                         }
                     } else if should_check_health {
                         w.probe_health().await;

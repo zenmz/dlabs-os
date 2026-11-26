@@ -1,9 +1,13 @@
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use serde_json::{json, Value};
+use dlabs_agent::provider::binaries;
+use serde_json::{Map, Value, json};
 
+/// AI provider settings (`ai` setting) and CLI discovery for Claude Code, Antigravity and Codex.
 #[derive(Debug, Clone)]
 pub struct AiConfigService {
+    home: PathBuf,
     config: Arc<RwLock<Value>>,
 }
 
@@ -14,99 +18,268 @@ impl Default for AiConfigService {
 }
 
 impl AiConfigService {
-    pub const PROVIDERS: [&'static str; 2] = ["claude", "codex"];
+    pub const PROVIDERS: [&'static str; 3] = ["claude", "agy", "codex"];
 
     pub fn new() -> Self {
-        Self {
-            config: Arc::new(RwLock::new(Self::defaults())),
+        Self::with_home(binaries::home_dir())
+    }
+
+    /// Reads the CLIs' own settings (models) under `home`.
+    pub fn with_home(home: impl Into<PathBuf>) -> Self {
+        let home = home.into();
+        let defaults = defaults(&home);
+        Self { home, config: Arc::new(RwLock::new(defaults)) }
+    }
+
+    pub fn label(provider: &str) -> &'static str {
+        match provider {
+            "agy" => "Antigravity",
+            "codex" => "Codex",
+            _ => "Claude Code",
         }
     }
 
-    pub fn defaults() -> Value {
-        json!({
-            "enabled": true,
-            "default_provider": "claude",
-            "providers": {
-                "claude": {
-                    "default_model": "claude-3-5-sonnet-20241022",
-                    "models": [
-                        "claude-3-5-sonnet-20241022",
-                        "claude-3-5-haiku-20241022",
-                        "claude-3-opus-20240229"
-                    ]
-                },
-                "codex": {
-                    "default_model": "gpt-4o",
-                    "models": [
-                        "gpt-4o",
-                        "gpt-4o-mini",
-                        "o1-preview",
-                        "o1-mini"
-                    ]
-                }
-            },
-            "mcp_endpoints": []
-        })
+    /// The provider when it is one we know, else Claude.
+    pub fn known_provider(provider: Option<&str>) -> &'static str {
+        Self::PROVIDERS.iter().copied().find(|p| Some(*p) == provider).unwrap_or("claude")
+    }
+
+    pub fn defaults(&self) -> Value {
+        defaults(&self.home)
     }
 
     pub fn get(&self) -> Value {
-        self.config.read().map(|g| g.clone()).unwrap_or_else(|_| Self::defaults())
+        self.config.read().map(|g| g.clone()).unwrap_or_else(|_| self.defaults())
     }
 
-    pub fn update(&self, new_data: Value) -> Value {
-        if let Ok(mut g) = self.config.write()
-            && let Some(obj) = new_data.as_object()
-        {
-            for (k, v) in obj {
-                g[k] = v.clone();
+    /// Adopts the persisted `ai` setting over the defaults (startup); a non-object is ignored.
+    pub fn load(&self, stored: &Value) {
+        let mut config = self.defaults();
+        if stored.is_object() {
+            merge(&mut config, stored);
+        }
+        if let Ok(mut g) = self.config.write() {
+            *g = config;
+        }
+    }
+
+    pub fn update(&self, data: Value) -> Value {
+        let mut config = self.get();
+        merge(&mut config, &data);
+        let endpoints = config.get("mcp_endpoints").and_then(Value::as_array).cloned().unwrap_or_default();
+        config["mcp_endpoints"] = Value::Array(normalize_mcp_endpoints(&endpoints));
+        for provider in Self::PROVIDERS {
+            if let Some(given) = data.get("providers").and_then(|p| p.get(provider)) {
+                config["providers"][provider]["models"] = given.get("models").cloned().unwrap_or_else(|| json!([]));
+                if let Some(default_model) = given.get("default_model") {
+                    config["providers"][provider]["default_model"] = default_model.clone();
+                }
             }
+            let models = config["providers"][provider]["models"].as_array().cloned().unwrap_or_default();
+            config["providers"][provider]["models"] = json!(normalize_models(models.iter().filter_map(Value::as_str)));
         }
-        self.get()
+        if let Ok(mut g) = self.config.write() {
+            *g = config.clone();
+        }
+        config
     }
 
+    /// Diagnostics: the common install paths searched (PATH is reported separately).
     pub fn candidate_paths(&self, provider: &str) -> Vec<String> {
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/zen".to_string());
-        match provider {
-            "claude" => vec![
-                format!("{home}/.local/bin/claude"),
-                format!("{home}/.nvm/versions/node/current/bin/claude"),
-                "/opt/homebrew/bin/claude".to_string(),
-                "/usr/local/bin/claude".to_string(),
-            ],
-            "codex" => vec![
-                format!("{home}/.local/bin/codex"),
-                "/opt/homebrew/bin/codex".to_string(),
-                "/usr/local/bin/codex".to_string(),
-            ],
-            _ => Vec::new(),
-        }
+        binaries::candidate_dirs(provider)
+            .iter()
+            .flat_map(|dir| binaries::names(provider).into_iter().map(move |n| dir.join(n).to_string_lossy().into_owned()))
+            .collect()
     }
 
+    /// The configured `binary_path` when runnable, else the usual install dirs and PATH.
     pub fn binary_path(&self, provider: &str) -> Option<String> {
-        self.candidate_paths(provider)
-            .into_iter()
-            .find(|path| std::path::Path::new(path).exists())
+        let config = self.get();
+        let configured = config["providers"][provider]["binary_path"].as_str().unwrap_or("").trim().to_string();
+        if !configured.is_empty() && binaries::is_runnable(Path::new(&configured)) {
+            return Some(configured);
+        }
+        binaries::resolve(provider, None).map(|p| p.to_string_lossy().into_owned())
+    }
+
+    pub fn detect_models(&self, provider: &str) -> Vec<String> {
+        detect_models(&self.home, provider)
     }
 
     pub fn provider_status(&self) -> Value {
-        let claude_bin = self.binary_path("claude");
-        let codex_bin = self.binary_path("codex");
+        let path_env = std::env::var("PATH").unwrap_or_default();
+        let status: Map<String, Value> = Self::PROVIDERS
+            .iter()
+            .map(|provider| {
+                let binary = self.binary_path(provider);
+                (
+                    provider.to_string(),
+                    json!({
+                        "label": Self::label(provider),
+                        "available": binary.is_some(),
+                        "binary": binary,
+                        "models": self.detect_models(provider),
+                        "searched_paths": self.candidate_paths(provider),
+                        "path_env": path_env,
+                    }),
+                )
+            })
+            .collect();
+        Value::Object(status)
+    }
+}
 
-        json!({
+fn defaults(home: &Path) -> Value {
+    json!({
+        "enabled": false,
+        "default_provider": "claude",
+        // agent-mesh answers for peers; aichatd refuses a provider without the isolation guarantees
+        "isolated_provider": "claude",
+        "timeout": 600,
+        "system_message": "",
+        "mcp_endpoints": [],
+        "providers": {
             "claude": {
-                "label": "Claude Code",
-                "binary": claude_bin,
-                "available": claude_bin.is_some(),
-                "models": ["claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022"],
-                "searched_paths": self.candidate_paths("claude"),
+                "default_model": "sonnet",
+                "models": detect_models(home, "claude"),
+                "binary_path": "",
+            },
+            "agy": {
+                "default_model": agy_models(home).into_iter().next().unwrap_or_else(|| "gemini-3.8-flash-medium".into()),
+                "models": detect_models(home, "agy"),
+                "binary_path": "",
             },
             "codex": {
-                "label": "OpenAI / Codex",
-                "binary": codex_bin,
-                "available": codex_bin.is_some(),
-                "models": ["gpt-4o", "gpt-4o-mini"],
-                "searched_paths": self.candidate_paths("codex"),
+                "default_model": Some(codex_default_model(home)).filter(|m| !m.is_empty()).unwrap_or_else(|| "gpt-5.5".into()),
+                "models": detect_models(home, "codex"),
+                "binary_path": "",
+            },
+        },
+    })
+}
+
+/// Objects merge key by key; anything else is replaced.
+fn merge(base: &mut Value, data: &Value) {
+    match (base, data) {
+        (Value::Object(b), Value::Object(d)) => {
+            for (k, v) in d {
+                match b.get_mut(k) {
+                    Some(existing) if existing.is_object() && v.is_object() => merge(existing, v),
+                    _ => {
+                        b.insert(k.clone(), v.clone());
+                    }
+                }
             }
-        })
+        }
+        (b, d) => *b = d.clone(),
     }
+}
+
+pub fn normalize_models<'a>(models: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in models.into_iter().map(str::trim).filter(|m| !m.is_empty()) {
+        if !out.iter().any(|o| o == m) {
+            out.push(m.to_string());
+        }
+    }
+    out
+}
+
+fn normalize_mcp_endpoints(endpoints: &[Value]) -> Vec<Value> {
+    endpoints
+        .iter()
+        .filter(|e| e.is_object())
+        .filter_map(|e| {
+            let field = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let (name, url) = (field("name"), field("url"));
+            if (name.is_empty() && url.is_empty()) || is_local_mcp_url(&url) {
+                return None;
+            }
+            Some(json!({"name": name, "url": url, "bearer_token_env": field("bearer_token_env")}))
+        })
+        .collect()
+}
+
+/// This node's own MCP servers already join the assistant with its session; a second copy would skip that tracking.
+pub fn is_local_mcp_url(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else { return false };
+    if !parsed.path().starts_with("/mcp/") {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or("").trim_matches(|c| c == '[' || c == ']').to_lowercase();
+    host == "localhost" || host == "::1" || host == "0.0.0.0" || host.starts_with("127.") || host.ends_with(".localhost")
+}
+
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn detect_models(home: &Path, provider: &str) -> Vec<String> {
+    match provider {
+        "claude" => claude_models(home),
+        "agy" => agy_models(home),
+        "codex" => codex_models(home),
+        _ => Vec::new(),
+    }
+}
+
+fn claude_models(home: &Path) -> Vec<String> {
+    let mut models = vec!["sonnet".to_string(), "opus".to_string()];
+    if let Some(settings) = read_json(&home.join(".claude/settings.json")) {
+        for key in ["model", "defaultModel"] {
+            if let Some(m) = settings.get(key).and_then(Value::as_str).map(str::trim).filter(|m| !m.is_empty()) {
+                models.insert(0, m.to_string());
+            }
+        }
+    }
+    normalize_models(models.iter().map(String::as_str))
+}
+
+/// The model the user last picked in the agy CLI; the full list comes from aichatd (`agy models`).
+fn agy_models(home: &Path) -> Vec<String> {
+    let name = read_json(&home.join(".gemini/antigravity-cli/settings.json"))
+        .and_then(|s| s.get("model").and_then(Value::as_str).map(|m| m.trim().to_lowercase()))
+        .unwrap_or_default();
+    // settings.json keeps the display name ("Gemini 4 Hydrogen (Medium)"); `agy models` ids are its slug
+    let mut slug = String::new();
+    for c in name.chars() {
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' {
+            slug.push(c);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() { Vec::new() } else { vec![slug] }
+}
+
+fn codex_default_model(home: &Path) -> String {
+    let Ok(contents) = std::fs::read_to_string(home.join(".codex/config.toml")) else { return String::new() };
+    contents
+        .lines()
+        .filter_map(|line| line.strip_prefix("model"))
+        .filter_map(|rest| rest.trim_start().strip_prefix('='))
+        .filter_map(|rest| rest.trim().strip_prefix('"').and_then(|r| r.split('"').next()))
+        .map(|m| m.trim().to_string())
+        .next()
+        .unwrap_or_default()
+}
+
+fn codex_models(home: &Path) -> Vec<String> {
+    let mut models: Vec<String> = read_json(&home.join(".codex/models_cache.json"))
+        .and_then(|j| j.get("models").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter(|m| m.get("visibility").and_then(Value::as_str).unwrap_or("list") == "list")
+        .filter_map(|m| m.get("slug").and_then(Value::as_str).map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let default = codex_default_model(home);
+    if !default.is_empty() {
+        models.insert(0, default);
+    }
+    if models.is_empty() {
+        models = vec!["gpt-5.5".into(), "gpt-5.4".into(), "gpt-5.4-mini".into()];
+    }
+    normalize_models(models.iter().map(String::as_str))
 }

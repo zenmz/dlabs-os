@@ -102,10 +102,12 @@ fn test_cli_env_init_idempotent_and_dry_run() {
 #[test]
 fn test_cli_runner_status_and_json() {
     let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let data = tempdir().unwrap();
 
     // Text status
     let output = Command::new(binary)
         .args(["runner", "status"])
+        .env("DLABS_DATA_DIR", data.path())
         .output()
         .unwrap();
     if !output.status.success() {
@@ -116,25 +118,31 @@ fn test_cli_runner_status_and_json() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("DLabsOS Daemon & System Health Status"));
     assert!(stdout.contains("Runner Host"));
+    assert!(stdout.contains("Host Resource Summary"));
 
-    // JSON status
+    // JSON status: a fresh node has no supervisor token, so nothing is installed or online.
     let output_json = Command::new(binary)
         .args(["runner", "status", "--json"])
+        .env("DLABS_DATA_DIR", data.path())
         .output()
         .unwrap();
     assert!(output_json.status.success());
     let json_val: serde_json::Value = serde_json::from_slice(&output_json.stdout).unwrap();
     assert!(json_val["runner_url"].is_string());
+    assert_eq!(json_val["runner_installed"], false);
     assert!(json_val["daemons"].is_array());
+    assert!(json_val["system"]["disk"]["total_bytes"].as_u64().unwrap() > 0);
 }
 
 #[test]
 fn test_cli_daemon_sync_and_build() {
     let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let data = tempdir().unwrap();
 
-    // Daemon sync dry run
+    // Daemon sync dry run lists declared units without touching the supervisor
     let output = Command::new(binary)
         .args(["daemon", "sync", "--dry-run"])
+        .env("DLABS_DATA_DIR", data.path())
         .output()
         .unwrap();
     if !output.status.success() {
@@ -146,23 +154,35 @@ fn test_cli_daemon_sync_and_build() {
     assert!(stdout.contains("Synchronizing daemon units..."));
     assert!(stdout.contains("dry-run"));
 
-    // Daemon build
-    let output_build = Command::new(binary)
-        .args(["daemon", "build", "--slug", "metricsd"])
+    // A real sync needs a supervisor; a fresh node has none
+    let output_sync = Command::new(binary)
+        .args(["daemon", "sync"])
+        .env("DLABS_DATA_DIR", data.path())
         .output()
         .unwrap();
-    assert!(output_build.status.success());
-    let stdout_build = String::from_utf8_lossy(&output_build.stdout);
-    assert!(stdout_build.contains("Building daemon artifact for: metricsd"));
+    assert!(!output_sync.status.success());
+
+    // Building a slug no manifest declares fails
+    let output_build = Command::new(binary)
+        .args(["daemon", "build", "--slug", "no-such-daemon"])
+        .env("DLABS_DATA_DIR", data.path())
+        .output()
+        .unwrap();
+    assert!(!output_build.status.success());
+    let stderr_build = String::from_utf8_lossy(&output_build.stderr);
+    assert!(stderr_build.contains("Slug not declared by any manifest: no-such-daemon"));
 }
 
 #[test]
 fn test_cli_license_gate_check_and_seed() {
     let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let data = tempdir().unwrap();
 
-    // Gate check JSON
+    // Gate check JSON records today's observation on a fresh node
     let output = Command::new(binary)
         .args(["license", "gate-check", "--json"])
+        .env("DLABS_DATA_DIR", data.path())
+        .env_remove("LICENSING_CORE_GATE")
         .output()
         .unwrap();
     if !output.status.success() {
@@ -171,17 +191,45 @@ fn test_cli_license_gate_check_and_seed() {
     }
     assert!(output.status.success());
     let val: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(val["core_allowed"], true);
+    assert_eq!(val["armed"], false);
+    assert_eq!(val["core_status"], "absent");
+    assert_eq!(val["core_allowed"], false);
+    assert_eq!(val["observed_days"], 1);
+    assert!(val["would_block"]["slugs"].is_array());
 
-    // Seed root policy dry run
+    // Text report, with the simulated closed surfaces
+    let output_text = Command::new(binary)
+        .args(["license", "gate-check", "--simulate"])
+        .env("DLABS_DATA_DIR", data.path())
+        .output()
+        .unwrap();
+    assert!(output_text.status.success());
+    let text = String::from_utf8_lossy(&output_text.stdout);
+    for needle in ["CORE LICENSE GATE READINESS DIAGNOSTICS", "Core Gate Status", "TRIAL STATUS", "RESTRICTED SHELL SIMULATION", "Recovery Surfaces:", "Closed Surfaces:"] {
+        assert!(text.contains(needle), "missing {needle}: {text}");
+    }
+
+    // Without a genesis the seed is a boot-safe no-op.
     let output_seed = Command::new(binary)
         .args(["license", "seed-root-policy", "--dry-run"])
+        .env_remove("LICENSING_ROOT_KEYS")
         .output()
         .unwrap();
     assert!(output_seed.status.success());
     let stdout = String::from_utf8_lossy(&output_seed.stdout);
-    assert!(stdout.contains("Seeding genesis RootPolicy..."));
-    assert!(stdout.contains("dry-run"));
+    assert!(stdout.contains("no genesis to seed, skipped"), "{stdout}");
+
+    // A present-but-broken genesis is a hard error, rejected before any write.
+    let genesis = std::env::temp_dir().join(format!("dlabs-genesis-{}.json", std::process::id()));
+    std::fs::write(&genesis, r#"{"threshold": 1, "root_keys": [{"key_id": "a", "pubkey": "not-hex"}]}"#).unwrap();
+    let output_bad = Command::new(binary)
+        .args(["license", "seed-root-policy", "--dry-run", "--file"])
+        .arg(&genesis)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&genesis);
+    assert!(!output_bad.status.success());
+    assert!(String::from_utf8_lossy(&output_bad.stderr).contains("64 hex characters"));
 }
 
 #[test]

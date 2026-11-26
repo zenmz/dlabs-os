@@ -139,9 +139,11 @@ async fn main() -> anyhow::Result<()> {
     let config = SupervisorConfig {
         addr,
         root,
+        package_roots: Vec::new(),
         log_dir,
         token,
         allow_origin,
+        in_process: Vec::new(),
     };
 
     info!(addr = %config.addr, "starting drunnerd");

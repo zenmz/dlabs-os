@@ -15,7 +15,7 @@ pub mod support;
 pub use agent::{create_agent_manager, start_agent_service};
 pub use dlabs_agent::{AgentHandle, AgentManager, AgentServerConfig};
 pub use dlabs_pty::{PtyConfig, PtyHandle};
-pub use dlabs_supervisor::{SupervisorConfig, SupervisorHandle};
+pub use dlabs_supervisor::{build_unit, scan_manifests, SupervisorConfig, SupervisorHandle, Unit};
 pub use error::CoreError;
 pub use legacy_stack::{LegacyStack, SidecarProcess};
 pub use mailbox_bridge::MailboxBridge;

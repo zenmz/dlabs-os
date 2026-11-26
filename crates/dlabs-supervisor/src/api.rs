@@ -403,9 +403,13 @@ impl SupervisorHandle {
 pub struct SupervisorConfig {
     pub addr: SocketAddr,
     pub root: PathBuf,
+    /// Further roots whose `plugins/` + `widgets/` hold installed packages (the writable install root).
+    pub package_roots: Vec<PathBuf>,
     pub log_dir: PathBuf,
     pub token: String,
     pub allow_origin: String,
+    /// Unit slugs the host already runs in-process; their manifests are not spawned.
+    pub in_process: Vec<String>,
 }
 
 /// Starts the supervisor HTTP API and manager background loops.
@@ -423,7 +427,14 @@ pub async fn start_supervisor_server(
         }
     }
 
-    let manager = SupervisorManager::new(config.root, config.log_dir);
+    // Bind first: a taken port (another runner) must fail before any unit is spawned.
+    let listener = tokio::net::TcpListener::bind(config.addr).await?;
+    let manager = SupervisorManager::new(
+        config.root,
+        config.package_roots,
+        config.log_dir,
+        config.in_process.into_iter().collect(),
+    );
     manager.load().await?;
 
     let state = Arc::new(ApiState {
@@ -444,7 +455,6 @@ pub async fn start_supervisor_server(
         .route("/stream", get(stream_handler))
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(config.addr).await?;
     let local_addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = oneshot::channel();
 

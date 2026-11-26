@@ -4,6 +4,7 @@ use crate::backoff::BackoffPolicy;
 use crate::crashloop::CrashLoopPolicy;
 use crate::health::HealthCheck;
 use crate::log::LogConfig;
+use crate::memory::DEFAULT_MEMORY_INTERVAL;
 use dlabs_jobs::scheduler::schedule::Schedule;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -99,6 +100,9 @@ pub struct Unit {
     pub health: Option<HealthConfig>,
     pub log: LogConfig,
     pub schedule: Option<Schedule>,
+    /// Ceiling on the process's physical footprint in bytes; 0 = none. Outside `fingerprint()`: a new ceiling restarts nothing.
+    pub memory_max: u64,
+    pub memory_interval: Duration,
     pub broken: Option<String>,
 }
 
@@ -143,6 +147,10 @@ pub struct UnitSummary {
     pub dikelola: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sehat_gagal: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memori_byte: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memori_maks: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rusak: Option<String>,
     pub program: Vec<String>,
@@ -242,6 +250,8 @@ pub fn from_manifest(root: &Path, manifest_path: &Path, origin: Origin, content:
                 health: None,
                 log: LogConfig::default(),
                 schedule: None,
+                memory_max: 0,
+                memory_interval: DEFAULT_MEMORY_INTERVAL,
                 broken: Some(format!("manifest cannot be parsed: {e}")),
             }];
         }
@@ -302,6 +312,8 @@ fn broken_unit(manifest_path: &Path, origin: Origin, slug: &str, reason: &str) -
         health: None,
         log: LogConfig::default(),
         schedule: None,
+        memory_max: 0,
+        memory_interval: DEFAULT_MEMORY_INTERVAL,
         broken: Some(reason.to_string()),
     }
 }
@@ -448,6 +460,27 @@ fn parse_block(root: &Path, manifest_path: &Path, origin: Origin, slug: &str, bl
         LogConfig::default()
     };
 
+    let mut broken = None;
+    let memory_max = match b.get("memory_max").map(parse_memory_max) {
+        None => 0,
+        Some(Ok(n)) => n,
+        Some(Err(e)) => {
+            broken = Some(format!("memory_max: {e}"));
+            0
+        }
+    };
+    let memory_interval = match b.get("memory_interval") {
+        None => DEFAULT_MEMORY_INTERVAL,
+        Some(v) => match v.as_str().and_then(parse_duration) {
+            Some(d) if d.is_zero() => DEFAULT_MEMORY_INTERVAL,
+            Some(d) => d,
+            None => {
+                broken.get_or_insert_with(|| format!("memory_interval: invalid duration {v}"));
+                DEFAULT_MEMORY_INTERVAL
+            }
+        },
+    };
+
     let schedule = parse_schedule(&b);
 
     Unit {
@@ -473,9 +506,24 @@ fn parse_block(root: &Path, manifest_path: &Path, origin: Origin, slug: &str, bl
         stop_timeout,
         health,
         log,
+        memory_max,
+        memory_interval,
         schedule,
-        broken: None,
+        broken,
     }
+}
+
+/// A ceiling that cannot be read makes the unit broken: a typo silently meaning "no ceiling" would leave the leak unguarded.
+fn parse_memory_max(v: &serde_json::Value) -> Result<u64, String> {
+    let n = match v {
+        serde_json::Value::String(s) => parse_byte_size(s).ok_or_else(|| format!("invalid size {s:?}"))?,
+        serde_json::Value::Number(n) => n.as_u64().ok_or_else(|| format!("invalid size {n}"))?,
+        other => return Err(format!("invalid size {other}")),
+    };
+    if n == 0 {
+        return Err("must be greater than zero".to_string());
+    }
+    Ok(n)
 }
 
 fn parse_health(b: &serde_json::Value, tok: &HashMap<String, String>) -> Option<HealthConfig> {

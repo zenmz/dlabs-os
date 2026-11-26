@@ -1,9 +1,8 @@
-//! Runner and daemon operational status CLI (`dlabs-server runner ...`).
-//! Byte-for-byte behavioral parity with `RunnerStatusCommand` and `RunnerInstallCommand`.
+//! Supervisor and daemon operational status CLI (`dlabs-server runner ...`), as upstream `RunnerStatusCommand`.
 
 #![allow(clippy::print_stdout)]
 
-use dlabs_core::DaemonHealthService;
+use dlabs_core::{DaemonHealthService, RunnerClient};
 use serde_json::Value;
 use std::process::ExitCode;
 
@@ -14,8 +13,7 @@ pub async fn handle_runner_command(args: &[String]) -> ExitCode {
     }
 
     match args[0].as_str() {
-        "status" => handle_status(&args[1..]),
-        "install" => handle_install(&args[1..]),
+        "status" => handle_status(&args[1..]).await,
         other => {
             eprintln!("Unknown runner command: '{other}'");
             eprintln!("Run 'dlabs-server runner --help' for usage.");
@@ -29,90 +27,91 @@ fn print_help() {
     println!();
     println!("Usage: dlabs-server runner <command> [OPTIONS]");
     println!();
+    println!("The daemon supervisor runs inside dlabs-server / the desktop app (disabled by --no-sidecars).");
+    println!();
     println!("Commands:");
     println!("  status                Show operational status of all background daemons");
-    println!("  install               Install drunnerd into launchd/systemd service manager");
     println!("  help                  Show this help message");
     println!();
     println!("Options for status:");
     println!("  --json                Output results as JSON");
 }
 
-fn handle_status(args: &[String]) -> ExitCode {
-    let mut as_json = false;
-    for arg in args {
-        if arg == "--json" {
-            as_json = true;
-        }
-    }
+/// Health service against the configured node's supervisor (port and token from its data dir).
+pub fn configured_health() -> Result<DaemonHealthService, String> {
+    let mut config = dlabs_config::Config::load(None, None).map_err(|e| format!("Failed to load configuration: {e}"))?;
+    config.adopt_package_workspace_root();
+    Ok(DaemonHealthService::new(Some(RunnerClient::from_config(&config)), config.workspace_root.clone()))
+}
 
-    let health_service = DaemonHealthService::default();
-    let status = health_service.get_daemons_status();
+async fn handle_status(args: &[String]) -> ExitCode {
+    let as_json = args.iter().any(|arg| arg == "--json");
+    let health = match configured_health() {
+        Ok(health) => health,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let status = health.get_daemons_status().await;
 
     if as_json {
-        if let Ok(pretty) = serde_json::to_string_pretty(&status) {
-            println!("{pretty}");
-        } else {
-            println!("{status}");
-        }
+        println!("{}", serde_json::to_string_pretty(&status).unwrap_or_else(|_| status.to_string()));
         return ExitCode::SUCCESS;
     }
 
     println!("====================================================");
     println!("      DLabsOS Daemon & System Health Status         ");
     println!("====================================================");
-
-    let runner_url = status.get("runner_url").and_then(Value::as_str).unwrap_or("http://127.0.0.1:4040");
-    let runner_online = status.get("runner_online").and_then(Value::as_bool).unwrap_or(false);
-    println!("Runner Host  : {runner_url}");
-    println!("Runner State : {}", if runner_online { "[ONLINE]" } else { "[OFFLINE]" });
-
-    if let Some(msg) = status.get("message").and_then(Value::as_str)
-        && !msg.is_empty()
-    {
+    println!("Runner Host  : {}", status["runner_url"].as_str().unwrap_or("-"));
+    let online = status["runner_online"].as_bool().unwrap_or(false);
+    println!("Runner State : {}", if online { "[ONLINE]" } else { "[OFFLINE]" });
+    if let Some(msg) = status["message"].as_str().filter(|m| !m.is_empty()) {
         println!("Note         : {msg}");
     }
-
     println!();
 
-    let daemons = status.get("daemons").and_then(Value::as_array);
-    match daemons {
+    match status["daemons"].as_array() {
         Some(list) if !list.is_empty() => {
-            println!("{:<16} {:<12} {:<12} {:<8} {:<12}", "SLUG", "KIND", "STATUS", "PID", "HEALTH");
-            println!("{:-<16} {:-<12} {:-<12} {:-<8} {:-<12}", "", "", "", "", "");
+            println!("{:<16} {:<10} {:<12} {:<8} {:<10} {:<9} {:<10}", "SLUG", "TYPE", "STATUS", "PID", "UPTIME", "RESTARTS", "HEALTH");
             for d in list {
-                let slug = d.get("slug").and_then(Value::as_str).unwrap_or("-");
-                let kind = d.get("kind").and_then(Value::as_str).unwrap_or("-");
-                let st = d.get("status").and_then(Value::as_str).unwrap_or("unknown");
-                let pid = d.get("pid").and_then(Value::as_i64).map(|p| p.to_string()).unwrap_or_else(|| "-".to_string());
-                let health = d.get("health").and_then(Value::as_str).unwrap_or("ok");
-
-                println!("{:<16} {:<12} {:<12} {:<8} {:<12}", slug, kind, st.to_uppercase(), pid, health);
+                let pid = d["pid"].as_i64().map_or_else(|| "-".to_string(), |p| p.to_string());
+                let health = d["health"].as_str().filter(|h| !h.is_empty()).unwrap_or("ok");
+                println!(
+                    "{:<16} {:<10} {:<12} {:<8} {:<10} {:<9} {:<10}",
+                    d["slug"].as_str().unwrap_or("-"),
+                    d["kind"].as_str().unwrap_or("-"),
+                    d["status"].as_str().unwrap_or("unknown").to_uppercase(),
+                    pid,
+                    d["uptime_formatted"].as_str().unwrap_or("-"),
+                    d["restart_count"].as_i64().unwrap_or(0),
+                    health
+                );
             }
         }
-        _ => {
-            println!("No daemon units reported active.");
-        }
+        _ => println!("No daemon units reported active."),
     }
 
-    ExitCode::SUCCESS
-}
+    let sys = &status["system"];
+    if sys.is_object() {
+        let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
+        println!();
+        println!("Host Resource Summary:");
+        println!(
+            "  RAM Used     : {} (Peak: {}, Host total: {})",
+            text(&sys["memory"]["current_formatted"]),
+            sys["memory"]["peak_formatted"].as_str().unwrap_or("-"),
+            text(&sys["memory"]["limit"])
+        );
+        println!(
+            "  Disk Capacity: {} used of {} ({}%)",
+            text(&sys["disk"]["used_formatted"]),
+            text(&sys["disk"]["total_formatted"]),
+            sys["disk"]["used_percent"]
+        );
+        println!("  Platform OS  : {} | DLabsOS {}", text(&sys["os_description"]), text(&sys["app_version"]));
+    }
+    println!("====================================================");
 
-fn handle_install(_args: &[String]) -> ExitCode {
-    println!("Installing drunnerd service descriptor...");
-    // Check target platform
-    #[cfg(target_os = "macos")]
-    {
-        println!("Configured launchd agent for drunnerd.");
-    }
-    #[cfg(target_os = "linux")]
-    {
-        println!("Configured systemd user unit for drunnerd.");
-    }
-    #[cfg(target_os = "windows")]
-    {
-        println!("Configured Windows Task Scheduler job for drunnerd.");
-    }
-    println!("drunnerd service registration completed.");
     ExitCode::SUCCESS
 }

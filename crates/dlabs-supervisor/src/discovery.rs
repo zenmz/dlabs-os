@@ -12,23 +12,25 @@ pub struct DiscoveryResult {
     pub missing_dependencies: Vec<String>,
 }
 
-/// Scans the given repository root directory for all declared units.
-pub fn scan_manifests(root: &Path) -> DiscoveryResult {
+/// Scans `root` for all declared units, plus `widgets/` and `plugins/` of every other package root (writable installs).
+/// Units of an extra root resolve `{ROOT}`/`{RUNTIME}` against that root, so they never write into a read-only bundle.
+pub fn scan_manifests(root: &Path, package_roots: &[PathBuf]) -> DiscoveryResult {
     let mut all_units = Vec::new();
 
-    // 1. widgets/*/manifest.json
-    let widget_manifests = scan_folder_manifests(&root.join("widgets"));
-    for path in widget_manifests {
-        if let Ok(bytes) = std::fs::read(&path) {
-            all_units.extend(from_manifest(root, &path, Origin::Widget, &bytes));
+    let extra_roots = package_roots.iter().map(PathBuf::as_path).filter(|extra| *extra != root);
+    for package_root in std::iter::once(root).chain(extra_roots) {
+        // 1. widgets/*/manifest.json
+        for path in scan_folder_manifests(&package_root.join("widgets")) {
+            if let Ok(bytes) = std::fs::read(&path) {
+                all_units.extend(from_manifest(package_root, &path, Origin::Widget, &bytes));
+            }
         }
-    }
 
-    // 2. plugins/*/manifest.json
-    let plugin_manifests = scan_folder_manifests(&root.join("plugins"));
-    for path in plugin_manifests {
-        if let Ok(bytes) = std::fs::read(&path) {
-            all_units.extend(from_manifest(root, &path, Origin::Plugin, &bytes));
+        // 2. plugins/*/manifest.json
+        for path in scan_folder_manifests(&package_root.join("plugins")) {
+            if let Ok(bytes) = std::fs::read(&path) {
+                all_units.extend(from_manifest(package_root, &path, Origin::Plugin, &bytes));
+            }
         }
     }
 
@@ -114,4 +116,35 @@ fn scan_units_d(dir: &Path) -> Vec<PathBuf> {
     }
     files.sort();
     files
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn write_daemon(dir: &Path, slug: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        let manifest = serde_json::json!({ "slug": slug, "daemon": { "program": ["{RUNTIME}/bin/run"] } });
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+    }
+
+    #[test]
+    fn installed_root_units_are_found_and_run_from_that_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let bundle = temp.path().join("bundle");
+        let installed = temp.path().join("installed");
+        write_daemon(&bundle.join("plugins/Shipped"), "shipped");
+        write_daemon(&installed.join("widgets/Extra"), "extra");
+        write_daemon(&installed.join("plugins/Clash"), "shipped");
+
+        let found = scan_manifests(&bundle, &[bundle.clone(), installed.clone()]);
+        let unit = |slug: &str| found.units.iter().find(|u| u.slug == slug && u.broken.is_none()).unwrap();
+
+        assert_eq!(unit("shipped").manifest_path, bundle.join("plugins/Shipped/manifest.json"), "bundle wins a clash");
+        let extra = unit("extra");
+        assert_eq!(extra.program[0], installed.join("storage/daemons/extra").join("bin/run").to_string_lossy());
+        assert_eq!(extra.cwd, installed.join("widgets/Extra/daemon/extra"));
+        assert_eq!(found.units.iter().filter(|u| u.broken.is_some()).count(), 1, "the installed duplicate is flagged");
+    }
 }
