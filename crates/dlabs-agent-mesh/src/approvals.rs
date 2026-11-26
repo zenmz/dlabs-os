@@ -60,6 +60,9 @@ impl AgentMesh {
         }
         let mut row = row;
         if self.gates.is_repo_scoped(&row.capability) {
+            if row.args.contains_key("repo") && !self.repo_matches(&project, row.args.get("repo")).await? {
+                return self.finish(&row, "rejected", Some(RefusalReason::RepoMismatch), Some("approved"), None).await;
+            }
             let Some(path) = self.repo_bound(&project).await? else {
                 return self.finish(&row, "rejected", Some(RefusalReason::RepoUnlinked), Some("approved"), None).await;
             };

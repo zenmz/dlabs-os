@@ -6,6 +6,7 @@ use crate::refusal_reason::RefusalReason;
 use crate::support::{db_now, db_time, parse_db_time};
 use dlabs_db::DbPool;
 use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -130,6 +131,14 @@ pub enum HandlerError {
 
 pub type CapabilityHandler = Arc<dyn Fn(AgentCall) -> BoxFuture<'static, Result<HandlerOutput, HandlerError>> + Send + Sync>;
 
+/// Metadata for a read-only MCP tool exposed only in isolated model sessions of this capability.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScopedToolSpec {
+    pub name: String,
+    pub description: String,
+    pub input_schema: Value,
+}
+
 /// One capability on an agent card.
 #[derive(Clone)]
 pub struct Capability {
@@ -139,6 +148,7 @@ pub struct Capability {
     pub description: String,
     pub input_schema: Value,
     pub handler: CapabilityHandler,
+    pub scoped_tools: Vec<ScopedToolSpec>,
     pub async_max_minutes: Option<u32>,
     pub peer_content: bool,
     pub owner_only: bool,
@@ -175,10 +185,17 @@ impl Capability {
             description: description.to_string(),
             input_schema: json!({}),
             handler,
+            scoped_tools: Vec::new(),
             async_max_minutes: None,
             peer_content: false,
             owner_only: false,
         })
+    }
+
+    #[must_use]
+    pub fn scoped_tools(mut self, tools: Vec<ScopedToolSpec>) -> Self {
+        self.scoped_tools = tools;
+        self
     }
 
     #[must_use]

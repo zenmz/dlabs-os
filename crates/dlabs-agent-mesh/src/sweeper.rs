@@ -37,7 +37,7 @@ impl AgentMesh {
             ("held_turns", count(self.sweep_held())),
             ("handovers_expired", count(self.tasks_expire_handovers())),
             ("cards_announced", count(async { Ok(i64::from(self.announce_if_changed().await?)) })),
-            ("tokens_pruned", count(self.token_prune())),
+            ("tokens_pruned", count(async { Ok(self.token_prune().await? + self.scoped_token_prune().await?) })),
             ("audit_pruned", count(self.audit_prune(90, 100_000))),
             (
                 // parked mailbox items are for diagnosis, not an archive

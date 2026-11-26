@@ -192,6 +192,25 @@ impl AgentMesh {
         Ok(self.task_find(task.id).await?.map(|t| t.state))
     }
 
+    /// Sets `local_ref` on an unlinked inbox task handled by `handler` once the package maps it locally.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn task_package_link(&self, handler: &str, id: i64, local_ref: &str) -> MeshResult<Option<String>> {
+        if handler == "core" || local_ref.is_empty() {
+            return Ok(None);
+        }
+        let Some(task) = self.task_find(id).await? else { return Ok(None) };
+        if task.handler != handler
+            || !matches!(task.state.as_str(), "review" | "accepted")
+            || task.local_ref.as_deref().is_some_and(|r| !r.is_empty())
+        {
+            return Ok(None);
+        }
+        self.task_update(task.id, "local_ref = ?", vec![json!(local_ref)]).await?;
+        Ok(self.task_find(id).await?.map(|t| t.state))
+    }
+
     // ---- assignee side: owner calls ----
 
     /// Inbox rows newest first, as the owner UI lists them.

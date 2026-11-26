@@ -5,14 +5,16 @@ use crate::locale::ResolvedLocale;
 use crate::router::AppState;
 use crate::sdk::{api_error, body_object, locale_of, validation_error};
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post, put};
 use axum::{Extension, Json, Router};
-use dlabs_agent_mesh::{AgentMesh, AuditEntry, Caller, MeshConfig, MeshNode, PolicyRequest, ProjectRef, RefusalReason};
+use dlabs_agent_mesh::{AgentCall, AgentMesh, AuditEntry, Caller, HandlerError, HandlerOutput, MeshConfig, MeshNode, PolicyRequest, ProjectRef, RefusalReason, ScopedCall, untrusted_line, validate_date_range};
+use dlabs_mcp::{DEFAULT_PROTOCOL_VERSION, INVALID_PARAMS, Implementation, InitializeResult, JsonRpcRequest, JsonRpcResponse, PARSE_ERROR, ToolCallResult, ToolDefinition, ToolsListResult};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 type Locale = Option<Extension<ResolvedLocale>>;
@@ -73,8 +75,16 @@ pub async fn attach(state: AppState, node: Arc<dyn MeshNode>, config: MeshConfig
     match AgentMesh::boot(pool, node, config).await {
         Ok(mesh) => {
             drop(mesh.spawn_sweeper());
+            if let Err(error) = mesh.set_scoped_mcp_url(&format!("http://127.0.0.1:{}/mcp/agent", state.config.ports.core)) {
+                tracing::warn!(%error, "agent mesh: invalid scoped mcp url");
+            }
             let base = format!("http://127.0.0.1:{}", state.config.ports.ai_chat);
-            let answerer = crate::agent_mesh_runtime::RuntimeAnswerer { base, ai_config: state.ai_config_service(), mesh: Arc::downgrade(&mesh) };
+            let answerer = crate::agent_mesh_runtime::RuntimeAnswerer {
+                base,
+                core_port: state.config.ports.core,
+                ai_config: state.ai_config_service(),
+                mesh: Arc::downgrade(&mesh),
+            };
             mesh.set_answerer(Arc::new(answerer));
             crate::agent_mesh_runtime::register_packages(&state, &mesh).await;
             let gate = mesh.handover_gate();
@@ -149,6 +159,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/agent-mesh/threads", get(threads))
         .route("/api/agent-mesh/threads/{id}", get(show_thread))
         .route("/api/agent-mesh/threads/{id}/stop", post(stop_thread))
+        .route("/mcp/agent", post(agent_mcp_endpoint).route_layer(axum::middleware::from_fn(loopback_only)))
 }
 
 /// The package SDK under `/api/sdk/v1/agent-mesh`, each route wrapped by `gate` (the `agents.mesh` capability check).
@@ -178,6 +189,7 @@ pub fn sdk_routes(gate: impl Fn(MethodRouter<AppState>) -> MethodRouter<AppState
         .route("/agent-mesh/legacy-reply", gate(post(sdk_legacy_reply)))
         .route("/agent-mesh/complete", gate(post(sdk_complete)))
         .route("/agent-mesh/tasks/report", gate(post(sdk_task_report)))
+        .route("/agent-mesh/tasks/{id}/link", gate(post(sdk_task_link)))
 }
 
 fn unavailable() -> Response {
@@ -777,4 +789,224 @@ pub async fn sdk_task_report(State(state): State<AppState>, caller: Option<Exten
     let note = body.get("note").and_then(Value::as_str);
     let state_after = tryr!(mesh.task_package_report(&handler, &local_ref, boolean(body.get("accept")), status, progress, note).await);
     json_ok(json!({ "state": state_after }))
+}
+
+/// A package links an unlinked inbox task `{local_ref}` it handles after confirming the repo binding.
+pub async fn sdk_task_link(
+    State(state): State<AppState>,
+    caller: Option<Extension<crate::sdk::PackageCaller>>,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let mesh = mesh!(state);
+    let Some(id) = numeric(&id) else { return not_found() };
+    let body = body_object(&body);
+    let handler = match &caller {
+        Some(Extension(caller)) => caller.slug.clone(),
+        None => body.get("handler").and_then(Value::as_str).unwrap_or_default().to_string(),
+    };
+    let local_ref = body.get("local_ref").map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string)).unwrap_or_default();
+    match tryr!(mesh.task_package_link(&handler, id, &local_ref).await) {
+        Some(task_state) => json_ok(json!({ "id": id, "state": task_state, "local_ref": local_ref })),
+        None => (StatusCode::CONFLICT, Json(json!({ "message": "Task cannot be linked." }))).into_response(),
+    }
+}
+
+async fn loopback_only(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let remote = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    if remote.is_some_and(|addr| !addr.ip().is_loopback()) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
+    }
+    next.run(request).await
+}
+
+/// Per-call scoped MCP server (`POST /mcp/agent`): loopback peers + live bearer `ScopedCall` token only.
+pub async fn agent_mcp_endpoint(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let Some(mesh) = state.agent_mesh.as_ref() else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response();
+    };
+    let bearer = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+        .map(str::trim)
+        .unwrap_or_default();
+    let scoped = match mesh.scoped_token_resolve(bearer).await {
+        Ok(Some(call)) => call,
+        Ok(None) => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Unauthorized" }))).into_response(),
+        Err(error) => return failed(&error),
+    };
+
+    let raw_value: Value = match serde_json::from_slice(&body) {
+        Ok(v) => v,
+        Err(err) => return (StatusCode::OK, Json(JsonRpcResponse::error(None, PARSE_ERROR, format!("Parse error: {err}")))).into_response(),
+    };
+    let request: JsonRpcRequest = match serde_json::from_value(raw_value) {
+        Ok(req) => req,
+        Err(err) => return (StatusCode::OK, Json(JsonRpcResponse::error(None, PARSE_ERROR, format!("Invalid JSON-RPC request: {err}")))).into_response(),
+    };
+
+    match request.method.as_str() {
+        "initialize" => {
+            let requested_version = request
+                .params
+                .as_ref()
+                .and_then(|p| p.get("protocolVersion"))
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_PROTOCOL_VERSION);
+            let result = InitializeResult {
+                protocol_version: requested_version.to_string(),
+                capabilities: json!({
+                    "tools": { "listChanged": false },
+                    "resources": { "listChanged": false },
+                    "prompts": { "listChanged": false },
+                }),
+                server_info: Implementation { name: "DLabsOS agent scope".into(), version: "1.0.0".into() },
+                instructions: Some("Read-only tools for one project of the asking peer. They return only data the owner shares with that project.".into()),
+            };
+            (StatusCode::OK, Json(JsonRpcResponse::success(request.id, serde_json::to_value(result).unwrap_or(Value::Null)))).into_response()
+        }
+        "notifications/initialized" => StatusCode::ACCEPTED.into_response(),
+        "ping" => (StatusCode::OK, Json(JsonRpcResponse::success(request.id, json!({})))).into_response(),
+        "tools/list" => {
+            let tools = scoped_tools_for(mesh, &scoped);
+            let result = ToolsListResult { tools, next_cursor: None };
+            (StatusCode::OK, Json(JsonRpcResponse::success(request.id, serde_json::to_value(result).unwrap_or(Value::Null)))).into_response()
+        }
+        "tools/call" => {
+            let Some(params) = request.params.as_ref() else {
+                return (StatusCode::OK, Json(JsonRpcResponse::error(request.id, INVALID_PARAMS, "Missing [name] parameter."))).into_response();
+            };
+            let Some(name) = params.get("name").and_then(Value::as_str) else {
+                return (StatusCode::OK, Json(JsonRpcResponse::error(request.id, INVALID_PARAMS, "Missing [name] parameter."))).into_response();
+            };
+            let empty = json!({});
+            let arguments = params.get("arguments").unwrap_or(&empty);
+            let res = invoke_scoped_tool(mesh, &scoped, name, arguments).await;
+            (StatusCode::OK, Json(JsonRpcResponse::success(request.id, serde_json::to_value(res).unwrap_or(Value::Null)))).into_response()
+        }
+        _ => (StatusCode::OK, Json(JsonRpcResponse::error(request.id, dlabs_mcp::METHOD_NOT_FOUND, format!("Unknown method: {}", request.method)))).into_response(),
+    }
+}
+
+fn scoped_tools_for(mesh: &AgentMesh, call: &ScopedCall) -> Vec<ToolDefinition> {
+    let Some(cap) = mesh.registry.capability(&call.capability).filter(|c| !c.owner_only) else {
+        return Vec::new();
+    };
+    cap.scoped_tools
+        .into_iter()
+        .map(|tool| ToolDefinition {
+            name: tool.name,
+            description: tool.description,
+            input_schema: tool.input_schema,
+        })
+        .collect()
+}
+
+async fn invoke_scoped_tool(mesh: &AgentMesh, scoped: &ScopedCall, tool_name: &str, arguments: &Value) -> ToolCallResult {
+    let Some(cap) = mesh.registry.capability(&scoped.capability).filter(|c| !c.owner_only) else {
+        return ToolCallResult::error("This capability is not available to peers.");
+    };
+    if !cap.scoped_tools.iter().any(|t| t.name == tool_name) {
+        return ToolCallResult::error(format!("Unknown scoped tool: {tool_name}"));
+    }
+
+    let mut args = arguments.as_object().cloned().unwrap_or_default();
+    args.insert("project_ref".into(), scoped.project.to_value());
+
+    if mesh.gates.is_repo_scoped(&scoped.capability) {
+        let bound = match mesh.repo_bound(&scoped.project).await {
+            Ok(Some(path)) => path,
+            _ => return ToolCallResult::error("This project's repo is not available here."),
+        };
+        if scoped.repo_path.as_deref() != Some(bound.as_str()) {
+            return ToolCallResult::error("This project's repo is not available here.");
+        }
+        args.insert("_repo_path".into(), json!(bound));
+    } else if let Some(path) = &scoped.repo_path {
+        args.insert("_repo_path".into(), json!(path));
+    }
+
+    match tool_name {
+        "repo_activity" => {
+            if let Err(msg) = validate_date_range(&args, 7, dlabs_agent_mesh::limits::ACTIVITY_RANGE_MAX_DAYS) {
+                return ToolCallResult::error(msg);
+            }
+        }
+        "member_activity" => {
+            if args.get("person").and_then(Value::as_str).map(str::trim).unwrap_or_default().is_empty() {
+                return ToolCallResult::error("person is required.");
+            }
+            if let Err(msg) = validate_date_range(&args, 6, dlabs_agent_mesh::limits::READ_RANGE_MAX_DAYS) {
+                return ToolCallResult::error(msg);
+            }
+        }
+        _ => {}
+    }
+
+    let corr_id = format!("scoped-{}", uuid::Uuid::new_v4().simple());
+    let call = AgentCall { capability: scoped.capability.clone(), args, caller: Caller::owner(), corr_id, question: None };
+    let out = match (cap.handler)(call).await {
+        Ok(out) => out,
+        Err(HandlerError::AnswererUnavailable) => return ToolCallResult::error("Answerer is unavailable."),
+        Err(HandlerError::AnswerFailed { .. }) => return ToolCallResult::error("The scoped tool could not complete."),
+        Err(HandlerError::Failed(err)) => return ToolCallResult::error(err),
+    };
+
+    let payload = match out {
+        HandlerOutput::Result(res) => {
+            if res.status != "answered" && res.status != "done" {
+                let msg = res.result.as_ref().and_then(|r| r.get("summary")).and_then(Value::as_str).unwrap_or("This request could not be completed.");
+                return ToolCallResult::error(msg);
+            }
+            res.result.map(|r| r.get("data").cloned().unwrap_or(Value::Object(r))).unwrap_or(Value::Null)
+        }
+        HandlerOutput::Fields(mut fields) => fields.remove("data").unwrap_or(Value::Object(fields)),
+        HandlerOutput::Text(text) => return ToolCallResult::text(text),
+    };
+
+    let sanitized = sanitize_scoped_output(tool_name, payload);
+    ToolCallResult::text(serde_json::to_string(&sanitized).unwrap_or_default())
+}
+
+fn sanitize_line_field(obj: &mut Map<String, Value>, key: &str, max: usize) {
+    if let Some(val) = obj.get(key).and_then(Value::as_str) {
+        obj.insert(key.into(), json!(untrusted_line(val, max)));
+    }
+}
+
+fn sanitize_scoped_output(tool_name: &str, mut value: Value) -> Value {
+    match tool_name {
+        "repo_activity" => {
+            if let Some(tasks) = value.get_mut("tasks").and_then(Value::as_array_mut) {
+                for task in tasks.iter_mut().filter_map(Value::as_object_mut) {
+                    sanitize_line_field(task, "title", 200);
+                }
+            }
+            if let Some(commits) = value.get_mut("commits").and_then(Value::as_array_mut) {
+                for commit in commits.iter_mut().filter_map(Value::as_object_mut) {
+                    sanitize_line_field(commit, "subject", 200);
+                    sanitize_line_field(commit, "refs", 200);
+                }
+            }
+        }
+        "member_activity" => {
+            if let Some(obj) = value.as_object_mut() {
+                sanitize_line_field(obj, "person", 120);
+                if let Some(tasks) = obj.get_mut("tasks").and_then(Value::as_array_mut) {
+                    for task in tasks.iter_mut().filter_map(Value::as_object_mut) {
+                        sanitize_line_field(task, "title", 200);
+                        sanitize_line_field(task, "module", 120);
+                    }
+                }
+                if let Some(changes) = obj.get_mut("status_changes").and_then(Value::as_array_mut) {
+                    for change in changes.iter_mut().filter_map(Value::as_object_mut) {
+                        sanitize_line_field(change, "task", 200);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    value
 }

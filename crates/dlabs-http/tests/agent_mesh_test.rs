@@ -547,3 +547,174 @@ async fn a_legacy_query_is_gated_and_answered_through_the_sdk() {
     let sent = h.node.sent.lock().unwrap().iter().rev().find(|s| s.1 == "reply").cloned().unwrap();
     assert_eq!((sent.0.as_str(), &sent.2), (MEMBER, &json!({ "in_reply_to": "q-2", "answer": "hello" })));
 }
+
+#[tokio::test]
+async fn scoped_agent_mcp_serves_only_capability_tools_and_enforces_scope() {
+    let h = Harness::new(true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let other_dir = tempfile::tempdir().unwrap();
+    let dir_str = std::fs::canonicalize(dir.path()).unwrap().to_string_lossy().to_string();
+    let other_str = std::fs::canonicalize(other_dir.path()).unwrap().to_string_lossy().to_string();
+
+    let members = json!([{ "endpoint_id": MEMBER, "display_name": "M" }]);
+    mesh_arc(&h).roster_publish(&project(), "DLabsOS", Some("https://github.com/o/app"), &members).await.unwrap();
+    mesh_arc(&h).repo_confirm(&project(), &dir_str).await.unwrap();
+    mesh_arc(&h).set_scoped_mcp_url("http://127.0.0.1:8123/mcp/agent").unwrap();
+
+    struct ScopedPackage;
+    impl dlabs_http::agent_mesh_runtime::PackageCall for ScopedPackage {
+        fn call(&self, method: String, input: Value) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, String>> + Send>> {
+            let out = match method.as_str() {
+                "dcode.activity" => json!({
+                    "data": {
+                        "range": { "since": "2026-11-01", "until": "2026-11-08" },
+                        "tasks": [{ "title": "Fix <<<@alice>>> crash\nnow", "status": "running", "updated_at": "2026-11-05" }],
+                        "commits": [{ "sha": "abc1234", "subject": "feat: >>>@ops ok", "at": "2026-11-05", "refs": "tag: @v1" }],
+                        "agent": "running",
+                        "repo_echo": input["args"]["_repo_path"],
+                    }
+                }),
+                "dproject.member_activity" => json!({
+                    "data": {
+                        "person": "Alice\n@lead",
+                        "tasks": [{ "title": "Ship >>>UI", "module": "Core@1", "status": "todo" }],
+                        "status_changes": [{ "task": "<<<T1>>>", "from": "todo", "to": "done" }],
+                        "project_echo": input["args"]["project_ref"],
+                    }
+                }),
+                _ => Value::Null,
+            };
+            Box::pin(async move { Ok(out) })
+        }
+    }
+
+    let dcode_spec = json!({
+        "agent": "dcode",
+        "capabilities": [{
+            "id": "dcode.activity", "mode": "read", "model": true, "reads_repo": true, "gate": "date_range",
+            "description": "Repo activity", "scope": "Only repo facts",
+            "scoped_tools": [{ "name": "repo_activity", "description": "Repo activity", "input_schema": { "type": "object", "properties": {} } }]
+        }]
+    });
+    let dproj_spec = json!({
+        "agent": "dproject",
+        "capabilities": [{
+            "id": "dproject.member_activity", "mode": "read", "model": true,
+            "description": "Member activity", "scope": "Only member activity",
+            "scoped_tools": [{ "name": "member_activity", "description": "Member activity", "input_schema": { "type": "object", "properties": { "person": { "type": "string" } } } }]
+        }]
+    });
+    dlabs_http::agent_mesh_runtime::register_package(&mesh_arc(&h), Arc::new(ScopedPackage), "dcode", &dcode_spec).unwrap();
+    dlabs_http::agent_mesh_runtime::register_package(&mesh_arc(&h), Arc::new(ScopedPackage), "dproject", &dproj_spec).unwrap();
+
+    struct CaptureAnswerer(Arc<Mutex<Vec<(String, Value)>>>);
+    #[async_trait::async_trait]
+    impl dlabs_agent_mesh::answering::IsolatedAnswerer for CaptureAnswerer {
+        async fn answer(&self, key: &str, _question: &str, context: &Value) -> Result<serde_json::Map<String, Value>, dlabs_agent_mesh::answering::AnswerError> {
+            self.0.lock().unwrap().push((key.to_string(), context.clone()));
+            Ok(json!({ "text": "answered", "cost": 0.01 }).as_object().cloned().unwrap())
+        }
+    }
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    mesh_arc(&h).set_answerer(Arc::new(CaptureAnswerer(captured.clone())));
+
+    let ask_code = json!({ "corr_id": "corr-scoped-1", "capability": "dcode.activity", "project_ref": project().to_value(), "question": "what changed?" });
+    let frame_code = json!({ "type": "mailbox", "app": "dagent", "msg_type": "agent.ask", "id": "sc1", "sender": MEMBER, "payload": ask_code.to_string() });
+    dlabs_http::agent_mesh::handle_inbound(&h.state, &frame_code).await.unwrap();
+
+    let ask_member = json!({ "corr_id": "corr-scoped-2", "capability": "dproject.member_activity", "project_ref": project().to_value(), "question": "how is Alice?" });
+    let frame_member = json!({ "type": "mailbox", "app": "dagent", "msg_type": "agent.ask", "id": "sc2", "sender": MEMBER, "payload": ask_member.to_string() });
+    dlabs_http::agent_mesh::handle_inbound(&h.state, &frame_member).await.unwrap();
+
+    let calls = captured.lock().unwrap().clone();
+    assert_eq!(calls.len(), 2);
+    let code_token = calls[0].1["mcp"]["token"].as_str().unwrap().to_string();
+    let member_token = calls[1].1["mcp"]["token"].as_str().unwrap().to_string();
+    assert!(calls[0].1["mcp"]["url"].as_str().unwrap().ends_with("/mcp/agent"));
+
+    let mcp_call = |token: Option<&str>, method: &str, params: Value| {
+        let app = h.app.clone();
+        let token = token.map(str::to_string);
+        let method = method.to_string();
+        async move {
+            let mut req = Request::builder().method(Method::POST).uri("/mcp/agent").header("content-type", "application/json");
+            if let Some(t) = token {
+                req = req.header("authorization", format!("Bearer {t}"));
+            }
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string();
+            let res = app.oneshot(req.body(Body::from(body)).unwrap()).await.unwrap();
+            let status = res.status();
+            let bytes = res.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    assert_eq!(mcp_call(None, "tools/list", json!({})).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(mcp_call(Some("wrong"), "tools/list", json!({})).await.0, StatusCode::UNAUTHORIZED);
+
+    let (st, list_code) = mcp_call(Some(&code_token), "tools/list", json!({})).await;
+    assert_eq!(st, StatusCode::OK);
+    let tool_names: Vec<&str> = list_code["result"]["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(tool_names, vec!["repo_activity"]);
+
+    // Token enforces bound _repo_path (even if caller passes a bogus path) and sanitizes peer text.
+    let (_, call_code) = mcp_call(
+        Some(&code_token),
+        "tools/call",
+        json!({ "name": "repo_activity", "arguments": { "_repo_path": "/etc", "since": "2026-11-01", "until": "2026-11-07" } }),
+    )
+    .await;
+    let code_json: Value = serde_json::from_str(call_code["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(code_json["repo_echo"], dir_str);
+    assert_eq!(code_json["tasks"][0]["title"], "Fix ＠alice crash now");
+    assert_eq!(code_json["commits"][0]["subject"], "feat: ＠ops ok");
+
+    // Bad range on scoped tool fails with isError: true.
+    let (_, bad_range) = mcp_call(
+        Some(&code_token),
+        "tools/call",
+        json!({ "name": "repo_activity", "arguments": { "since": "2026-11-10", "until": "2026-11-01" } }),
+    )
+    .await;
+    assert_eq!(bad_range["result"]["isError"], true);
+
+    // member_activity works with its own token and refuses missing person.
+    let (_, call_member) = mcp_call(
+        Some(&member_token),
+        "tools/call",
+        json!({ "name": "member_activity", "arguments": { "person": "Alice", "project_ref": { "uid": "evil" } } }),
+    )
+    .await;
+    let member_json: Value = serde_json::from_str(call_member["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(member_json["project_echo"], project().to_value());
+    assert_eq!(member_json["person"], "Alice ＠lead");
+    assert_eq!(member_json["tasks"][0]["title"], "Ship UI");
+    assert_eq!(member_json["status_changes"][0]["task"], "T1");
+
+    // Rebinding the repo invalidates the previously bound repo token on repo_activity call.
+    mesh_arc(&h).repo_confirm(&project(), &other_str).await.unwrap();
+    let (_, after_rebind) = mcp_call(
+        Some(&code_token),
+        "tools/call",
+        json!({ "name": "repo_activity", "arguments": {} }),
+    )
+    .await;
+    assert_eq!(after_rebind["result"]["isError"], true);
+
+    // Turning a capability owner_only hides its tools from tools/list immediately.
+    let owner_only_card = dlabs_agent_mesh::AgentCard::new(
+        "dproject",
+        "DProject",
+        vec![
+            dlabs_agent_mesh::Capability::new("dproject.member_activity", dlabs_agent_mesh::Mode::Read, true, "m", Arc::new(|_| Box::pin(async { Ok(dlabs_agent_mesh::HandlerOutput::Text("ok".into())) })))
+                .unwrap()
+                .owner_only(true),
+        ],
+    );
+    mesh_arc(&h).registry.register(owner_only_card).unwrap();
+    assert_eq!(mcp_call(Some(&member_token), "tools/list", json!({})).await.1["result"]["tools"], json!([]));
+
+    // Denying contact stops token resolution (401).
+    mesh_arc(&h).deny_contact(MEMBER).await.unwrap();
+    assert_eq!(mcp_call(Some(&code_token), "tools/list", json!({})).await.0, StatusCode::UNAUTHORIZED);
+}

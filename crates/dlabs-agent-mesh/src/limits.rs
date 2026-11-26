@@ -1,9 +1,20 @@
 //! Answering-node limits per peer (rate limiter) and package-owned policy gates.
 
 use crate::policy::PolicyRequest;
+use chrono::{Duration as ChronoDuration, NaiveDate, Utc};
+use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
+
+pub const AUDIT_MAX_ITEMS: usize = 100;
+pub const AUDIT_MAX_ACS: usize = 200;
+const AUDIT_MAX_TITLE: usize = 500;
+const AUDIT_MAX_AC_TEXT: usize = 4000;
+const AUDIT_MAX_SHORT: usize = 50;
+const AUDIT_MAX_FLAGS: usize = 5;
+pub const ACTIVITY_RANGE_MAX_DAYS: i64 = 367;
+pub const READ_RANGE_MAX_DAYS: i64 = 92;
 
 pub const REQUESTS_PER_MINUTE: usize = 6;
 pub const ACTIONS_PER_DAY: usize = 20;
@@ -104,4 +115,139 @@ impl PolicyGates {
         let gates: Vec<GateFn> = self.gates.read().map(|g| g.get(&request.capability).cloned().unwrap_or_default()).unwrap_or_default();
         gates.iter().any(|gate| !gate(request))
     }
+
+    /// Installs the upstream validation gates and repo-scope rules for shipped package capabilities.
+    pub fn install_default_gates(&self) {
+        self.reads_repo("dcode.activity");
+        self.reads_repo("dcode.schedule");
+        self.reads_repo("dcode.audit_repo");
+        self.register_rule("dcode.activity", "date_range", Some(ACTIVITY_RANGE_MAX_DAYS));
+        self.register_rule("dproject.member_activity", "date_range", Some(READ_RANGE_MAX_DAYS));
+        self.register_rule("dproject.schedule", "date_range", Some(READ_RANGE_MAX_DAYS));
+        self.register_rule("dcode.audit_repo", "audit_items", None);
+    }
+
+    /// Binds one of the built-in manifest gate rules (`date_range`, `audit_items`) to `capability_id`.
+    pub fn register_rule(&self, capability_id: &str, rule: &str, max_inclusive_days: Option<i64>) {
+        match rule {
+            "date_range" => {
+                let max_days = max_inclusive_days.unwrap_or(READ_RANGE_MAX_DAYS).max(1);
+                let default_days = if max_days >= ACTIVITY_RANGE_MAX_DAYS { 7 } else { 6 };
+                self.gate(capability_id, Arc::new(move |req| validate_date_range(&req.args, default_days, max_days).is_ok()));
+            }
+            "audit_items" => {
+                self.gate(capability_id, Arc::new(|req| validate_audit_items(req.args.get("items")).is_ok()));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn parse_iso_date(value: Option<&Value>, field: &str) -> Result<Option<NaiveDate>, String> {
+    let Some(val) = value else { return Ok(None) };
+    if val.is_null() {
+        return Ok(None);
+    }
+    let Some(raw) = val.as_str() else {
+        return Err(format!("{field} must be a YYYY-MM-DD date."));
+    };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let b = raw.as_bytes();
+    if b.len() != 10
+        || !b[..4].iter().all(u8::is_ascii_digit)
+        || b[4] != b'-'
+        || !b[5..7].iter().all(u8::is_ascii_digit)
+        || b[7] != b'-'
+        || !b[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return Err(format!("{field} must be a YYYY-MM-DD date."));
+    }
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .map(Some)
+        .map_err(|_| format!("{field} is not a real date."))
+}
+
+/// Validates optional `since`/`until` ISO dates: forwards order and within `max_inclusive_days`.
+///
+/// # Errors
+/// Descriptive validation failure matching upstream `ReadRange` / `ActivityRange`.
+pub fn validate_date_range(args: &Map<String, Value>, default_days: i64, max_inclusive_days: i64) -> Result<(NaiveDate, NaiveDate), String> {
+    let today = Utc::now().date_naive();
+    let until = parse_iso_date(args.get("until"), "until")?.unwrap_or(today);
+    let since = parse_iso_date(args.get("since"), "since")?.unwrap_or_else(|| until - ChronoDuration::days(default_days));
+    if since > until {
+        return Err("since must not be after until.".into());
+    }
+    if (until - since).num_days() >= max_inclusive_days {
+        return Err(format!("The range may span at most {max_inclusive_days} days."));
+    }
+    Ok((since, until))
+}
+
+fn scalar_text(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(true)) => "1".into(),
+        Some(Value::Bool(false)) | Some(Value::Null) | None => String::new(),
+        Some(Value::Array(_) | Value::Object(_)) => String::new(),
+    }
+}
+
+fn trunc_chars(text: String, max: usize) -> String {
+    if text.chars().count() <= max { text } else { text.chars().take(max).collect() }
+}
+
+/// Validates `dcode.audit_repo` `items` argument matching upstream `AuditItems::validate`.
+///
+/// # Errors
+/// Validation failure when empty, oversized, malformed, or containing duplicate `(requirement, ac.id)`.
+pub fn validate_audit_items(items: Option<&Value>) -> Result<Vec<Value>, String> {
+    let Some(Value::Array(list)) = items else {
+        return Err("items must be a non-empty list.".into());
+    };
+    if list.is_empty() {
+        return Err("items must be a non-empty list.".into());
+    }
+    if list.len() > AUDIT_MAX_ITEMS {
+        return Err("Too many requirements.".into());
+    }
+
+    let mut clean = Vec::with_capacity(list.len());
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for item in list {
+        let Some(obj) = item.as_object() else {
+            return Err("Each item needs an ac list.".into());
+        };
+        let ac_slice: &[Value] = match obj.get("ac") {
+            None | Some(Value::Null) => &[],
+            Some(Value::Array(acs)) => acs.as_slice(),
+            Some(_) => return Err("Each item needs an ac list.".into()),
+        };
+        let requirement = trunc_chars(scalar_text(obj.get("requirement")), AUDIT_MAX_TITLE);
+        let mut clean_acs = Vec::with_capacity(ac_slice.len());
+        for ac_val in ac_slice {
+            let Some(ac_obj) = ac_val.as_object() else {
+                return Err("Each ac must be an object.".into());
+            };
+            let id = trunc_chars(scalar_text(ac_obj.get("id")), AUDIT_MAX_SHORT);
+            if !seen.insert((requirement.clone(), id.clone())) {
+                return Err("Duplicate acceptance criterion.".into());
+            }
+            let text = trunc_chars(scalar_text(ac_obj.get("text")), AUDIT_MAX_AC_TEXT);
+            clean_acs.push(json!({ "id": id, "text": text }));
+        }
+        let title = trunc_chars(scalar_text(obj.get("title")), AUDIT_MAX_TITLE);
+        let flags: Vec<String> = match obj.get("flags") {
+            Some(Value::Array(arr)) => arr.iter().take(AUDIT_MAX_FLAGS).map(|f| trunc_chars(scalar_text(Some(f)), AUDIT_MAX_SHORT)).collect(),
+            _ => Vec::new(),
+        };
+        clean.push(json!({ "requirement": requirement, "title": title, "flags": flags, "ac": clean_acs }));
+    }
+    if seen.len() > AUDIT_MAX_ACS {
+        return Err("Too many acceptance criteria.".into());
+    }
+    Ok(clean)
 }

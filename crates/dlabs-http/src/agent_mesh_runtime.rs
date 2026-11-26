@@ -4,7 +4,7 @@
 use crate::router::AppState;
 use dlabs_agent_mesh::answering::{AnswerError, AvailabilitySource, IsolatedAnswerer};
 use dlabs_agent_mesh::tasks::{InboxTask, TaskKindHandler};
-use dlabs_agent_mesh::{AgentCard, AgentMesh, AgentMeshError, AgentResult, Capability, HandlerError, HandlerOutput, Mode, ProjectRef, RefusalReason};
+use dlabs_agent_mesh::{AgentCard, AgentMesh, AgentMeshError, AgentResult, Capability, HandlerError, HandlerOutput, Mode, ProjectRef, RefusalReason, ScopedToolSpec};
 use dlabs_plugin_host::PluginHostManager;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, Weak};
@@ -21,6 +21,7 @@ const QUESTION_MAX: usize = 4000;
 /// `isolated-messages` route, with the configured isolated provider.
 pub struct RuntimeAnswerer {
     pub base: String,
+    pub core_port: u16,
     pub ai_config: Arc<dlabs_core::AiConfigService>,
     pub mesh: Weak<AgentMesh>,
 }
@@ -61,10 +62,15 @@ impl IsolatedAnswerer for RuntimeAnswerer {
             prompt.push_str(scope);
         }
         let provider = config["isolated_provider"].as_str().unwrap_or("claude");
-        let body = json!({
+        let mut body = json!({
             "text": format!("<<<peer_question\n{question}\npeer_question>>>"),
             "started": started, "append_prompt": prompt, "provider": provider,
         });
+        if let Some(mcp) = context.get("mcp").filter(|m| m.is_object() && m["token"].is_string()) {
+            let fallback = format!("http://127.0.0.1:{}/mcp/agent", self.core_port);
+            let url = mcp["url"].as_str().unwrap_or(&fallback);
+            body["scoped_mcp"] = json!({ "url": url, "token": mcp["token"] });
+        }
         let reply = reqwest::Client::new()
             .post(format!("{}/v1/sessions/{uuid}/isolated-messages", self.base))
             .timeout(std::time::Duration::from_secs(config["timeout"].as_u64().unwrap_or(600) + 30))
@@ -189,6 +195,25 @@ pub fn register_package(mesh: &Arc<AgentMesh>, package: Arc<dyn PackageCall>, sl
             .peer_content(cap["peer_content"].as_bool().unwrap_or(false))
             .owner_only(cap["owner_only"].as_bool().unwrap_or(false));
         capability.input_schema = cap.get("input_schema").cloned().unwrap_or_else(|| json!({}));
+        let scoped_tools: Vec<ScopedToolSpec> = cap["scoped_tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                let name = t["name"].as_str()?.trim();
+                if name.is_empty() {
+                    return None;
+                }
+                Some(ScopedToolSpec {
+                    name: name.to_string(),
+                    description: t["description"].as_str().unwrap_or_default().to_string(),
+                    input_schema: t.get("input_schema").cloned().unwrap_or_else(|| json!({ "type": "object", "properties": {} })),
+                })
+            })
+            .collect();
+        if !scoped_tools.is_empty() {
+            capability = capability.scoped_tools(scoped_tools);
+        }
         if let Some(minutes) = cap["async_max_minutes"].as_u64().and_then(|m| u32::try_from(m).ok()) {
             capability = capability.async_max_minutes(minutes)?;
         }
@@ -197,6 +222,10 @@ pub fn register_package(mesh: &Arc<AgentMesh>, package: Arc<dyn PackageCall>, sl
         }
         if cap["reads_repo"] == true {
             mesh.gates.reads_repo(&id);
+        }
+        if let Some(rule) = cap["gate"].as_str() {
+            let max_days = cap["gate_max_days"].as_i64();
+            mesh.gates.register_rule(&id, rule, max_days);
         }
         capabilities.push(capability);
     }

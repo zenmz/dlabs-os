@@ -403,15 +403,8 @@ impl AgentMesh {
 
         let mut repo_path = None;
         if self.gates.is_repo_scoped(&request.capability) {
-            let remote = self.repo_of(&request.project).await?;
-            if mode == Mode::Action && request.args.contains_key("repo") {
-                let matches = match (request.args.get("repo").and_then(Value::as_str), remote.as_deref()) {
-                    (Some(arg), Some(remote)) => normalize_remote(arg) == normalize_remote(remote),
-                    _ => false,
-                };
-                if !matches {
-                    return Ok(PolicyDecision::refuse(RefusalReason::RepoMismatch));
-                }
+            if mode == Mode::Action && request.args.contains_key("repo") && !self.repo_matches(&request.project, request.args.get("repo")).await? {
+                return Ok(PolicyDecision::refuse(RefusalReason::RepoMismatch));
             }
             repo_path = self.repo_bound(&request.project).await?;
             if repo_path.is_none() {
@@ -426,6 +419,18 @@ impl AgentMesh {
             return Ok(PolicyDecision::refuse(RefusalReason::Budget));
         }
         Ok(if mode == Mode::Action { PolicyDecision::queue(repo_path) } else { PolicyDecision::allow(repo_path) })
+    }
+
+    /// Checks whether a supplied `repo` argument matches the project roster's normalized remote URL.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn repo_matches(&self, project: &ProjectRef, arg: Option<&Value>) -> MeshResult<bool> {
+        let remote = self.repo_of(project).await?;
+        Ok(match (arg.and_then(Value::as_str), remote.as_deref()) {
+            (Some(arg), Some(remote)) => normalize_remote(arg) == normalize_remote(remote),
+            _ => false,
+        })
     }
 
     /// State that can change while a request waits; checked again at approval.

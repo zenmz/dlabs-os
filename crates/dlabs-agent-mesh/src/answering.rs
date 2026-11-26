@@ -2,13 +2,96 @@
 //! calendar availability that feeds presence: the contracts packages and the agent runtime bind.
 
 use crate::AgentMesh;
+use crate::error::{AgentMeshError, MeshResult};
+use crate::project_ref::ProjectRef;
 use crate::registry::{AgentCall, HandlerError, HandlerOutput};
+use crate::support::{db_now, db_time};
 use crate::threads::AgentThread;
 use async_trait::async_trait;
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use sqlx::Row;
 use std::sync::Arc;
+
+pub const SCOPED_TOKEN_TTL_MINUTES: i64 = 30;
+
+/// What a scoped tool may see during one isolated model answer: sender, shared project, thread, and confirmed repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedCall {
+    pub capability: String,
+    pub sender: String,
+    pub project: ProjectRef,
+    pub thread_id: Option<String>,
+    pub repo_path: Option<String>,
+}
+
+/// Sanitizes a peer-written string for one line of a scoped tool result: no control chars, no `<<<`/`>>>`, no `@`.
+#[must_use]
+pub fn untrusted_line(text: &str, max: usize) -> String {
+    let mut cleaned = String::with_capacity(text.len());
+    let mut prev_space = false;
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if (ch == '<' || ch == '>') && i + 2 < chars.len() && chars[i + 1] == ch && chars[i + 2] == ch {
+            while i < chars.len() && chars[i] == ch {
+                i += 1;
+            }
+            continue;
+        }
+        if ch.is_control() || ch.is_whitespace() {
+            if !prev_space && !cleaned.is_empty() {
+                cleaned.push(' ');
+                prev_space = true;
+            }
+        } else {
+            cleaned.push(if ch == '@' { '＠' } else { ch });
+            prev_space = false;
+        }
+        i += 1;
+    }
+    let trimmed = cleaned.trim();
+    if max == 0 {
+        return String::new();
+    }
+    if trimmed.chars().count() > max {
+        let mut out: String = trimmed.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn normalize_scoped_mcp_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    let rest = trimmed.strip_prefix("http://").ok_or_else(|| "scoped_mcp_url must be a loopback http URL.".to_string())?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = if let Some(after) = authority.strip_prefix('[') {
+        let (h, tail) = after.split_once(']').ok_or_else(|| "scoped_mcp_url has invalid IPv6 host.".to_string())?;
+        if !tail.is_empty() && !tail.strip_prefix(':').is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+            return Err("scoped_mcp_url has invalid port.".into());
+        }
+        if h != "::1" {
+            return Err("scoped_mcp_url must use a loopback host.".into());
+        }
+        format!("[{h}]{tail}")
+    } else {
+        let (h, port) = authority.split_once(':').map_or((authority, None), |(h, p)| (h, Some(p)));
+        if !matches!(h, "127.0.0.1" | "localhost") {
+            return Err("scoped_mcp_url must use a loopback host.".into());
+        }
+        if let Some(p) = port
+            && (p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+        {
+            return Err("scoped_mcp_url has invalid port.".into());
+        }
+        authority.to_string()
+    };
+    Ok(format!("http://{host}/mcp/agent"))
+}
 
 /// Why an isolated answer did not come back.
 #[derive(Debug, Clone, PartialEq)]
@@ -77,17 +160,167 @@ impl AgentMesh {
         self.materials.read().ok()?.get(prefix).cloned()
     }
 
+    /// Configures the loopback `/mcp/agent` URL exposed to isolated sessions that need scoped tools.
+    ///
+    /// # Errors
+    /// Non-loopback or non-HTTP URLs.
+    pub fn set_scoped_mcp_url(&self, url: &str) -> MeshResult<()> {
+        let normalized = normalize_scoped_mcp_url(url).map_err(AgentMeshError::Invalid)?;
+        if let Ok(mut slot) = self.scoped_mcp_url.write() {
+            *slot = Some(normalized);
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn scoped_mcp_url(&self) -> Option<String> {
+        self.scoped_mcp_url.read().ok().and_then(|u| u.clone())
+    }
+
+    /// Issues (or reuses and refreshes for 30 minutes) a scoped bearer token bound to one isolated session & call scope.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn scoped_token_issue(&self, session_key: &str, call: &ScopedCall) -> MeshResult<String> {
+        let now = chrono::Utc::now();
+        let now_str = db_time(now);
+        let expires = db_time(now + chrono::Duration::minutes(SCOPED_TOKEN_TTL_MINUTES));
+        let rows = sqlx::query(
+            "SELECT token_hash, token, thread_id, repo_path FROM agent_scoped_tokens
+             WHERE session_key = ? AND capability = ? AND sender = ? AND project_key = ? AND expires_at > ?",
+        )
+        .bind(session_key)
+        .bind(&call.capability)
+        .bind(&call.sender)
+        .bind(call.project.key())
+        .bind(&now_str)
+        .fetch_all(self.pool.inner())
+        .await?;
+        for row in rows {
+            let thread_id: Option<String> = row.try_get("thread_id").unwrap_or(None);
+            let repo_path: Option<String> = row.try_get("repo_path").unwrap_or(None);
+            if thread_id == call.thread_id && repo_path == call.repo_path {
+                let hash: String = row.try_get("token_hash").unwrap_or_default();
+                let token: String = row.try_get("token").unwrap_or_default();
+                sqlx::query("UPDATE agent_scoped_tokens SET expires_at = ?, updated_at = ? WHERE token_hash = ?")
+                    .bind(&expires)
+                    .bind(&now_str)
+                    .bind(&hash)
+                    .execute(self.pool.inner())
+                    .await?;
+                return Ok(token);
+            }
+        }
+
+        let raw = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+        let token = raw[..48].to_string();
+        let token_hash = hex::encode(Sha256::digest(token.as_bytes()));
+        sqlx::query(
+            "INSERT INTO agent_scoped_tokens
+             (token_hash, token, session_key, capability, sender, project_key, project_ref, thread_id, repo_path, expires_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&token_hash)
+        .bind(&token)
+        .bind(session_key)
+        .bind(&call.capability)
+        .bind(&call.sender)
+        .bind(call.project.key())
+        .bind(call.project.to_value().to_string())
+        .bind(&call.thread_id)
+        .bind(&call.repo_path)
+        .bind(&expires)
+        .bind(&now_str)
+        .bind(&now_str)
+        .execute(self.pool.inner())
+        .await?;
+        Ok(token)
+    }
+
+    /// Resolves a bearer token only while unexpired and while the sender still shares the non-private project cleanly.
+    ///
+    /// # Errors
+    /// Database failures.
+    pub async fn scoped_token_resolve(&self, token: &str) -> MeshResult<Option<ScopedCall>> {
+        if token.is_empty() {
+            return Ok(None);
+        }
+        let hash = hex::encode(Sha256::digest(token.as_bytes()));
+        let row = sqlx::query("SELECT capability, sender, project_ref, thread_id, repo_path FROM agent_scoped_tokens WHERE token_hash = ? AND expires_at > ?")
+            .bind(&hash)
+            .bind(db_now())
+            .fetch_optional(self.pool.inner())
+            .await?;
+        let Some(row) = row else { return Ok(None) };
+        let capability: String = row.try_get("capability").unwrap_or_default();
+        let sender: String = row.try_get("sender").unwrap_or_default();
+        let project_raw: String = row.try_get("project_ref").unwrap_or_default();
+        let thread_id: Option<String> = row.try_get("thread_id").unwrap_or(None);
+        let repo_path: Option<String> = row.try_get("repo_path").unwrap_or(None);
+        let Some(project) = serde_json::from_str::<Value>(&project_raw).ok().and_then(|v| ProjectRef::try_from_value(&v)) else {
+            return Ok(None);
+        };
+        if !self.is_member(&sender, &project).await? || self.is_blocked(&sender) || self.is_private(&project).await? {
+            return Ok(None);
+        }
+        Ok(Some(ScopedCall { capability, sender, project, thread_id, repo_path }))
+    }
+
+    /// # Errors
+    /// Database failures.
+    pub async fn scoped_token_revoke(&self, sender: &str, project: Option<&ProjectRef>) -> MeshResult<u64> {
+        let done = match project {
+            Some(project) => {
+                sqlx::query("DELETE FROM agent_scoped_tokens WHERE sender = ? AND project_key = ?")
+                    .bind(sender)
+                    .bind(project.key())
+                    .execute(self.pool.inner())
+                    .await?
+            }
+            None => sqlx::query("DELETE FROM agent_scoped_tokens WHERE sender = ?").bind(sender).execute(self.pool.inner()).await?,
+        };
+        Ok(done.rows_affected())
+    }
+
+    /// # Errors
+    /// Database failures.
+    pub async fn scoped_token_revoke_project(&self, project: &ProjectRef) -> MeshResult<u64> {
+        Ok(sqlx::query("DELETE FROM agent_scoped_tokens WHERE project_key = ?").bind(project.key()).execute(self.pool.inner()).await?.rows_affected())
+    }
+
+    /// # Errors
+    /// Database failures.
+    pub async fn scoped_token_prune(&self) -> MeshResult<u64> {
+        Ok(sqlx::query("DELETE FROM agent_scoped_tokens WHERE expires_at < ?").bind(db_now()).execute(self.pool.inner()).await?.rows_affected())
+    }
+
     /// `ModelAnswers::answer`: a peer's question answered in its isolated session, limited to `scope`.
     ///
     /// # Errors
     /// `AnswererUnavailable` without an answerer or a peer caller (the request waits); `AnswerFailed` for a final failure.
     pub async fn model_answer(&self, call: &AgentCall, scope: &str) -> Result<HandlerOutput, HandlerError> {
         let answerer = self.answerer.read().ok().and_then(|a| a.clone());
-        let (Some(answerer), Some(_), Some(_)) = (answerer, &call.caller.peer, &call.caller.project) else {
+        let (Some(answerer), Some(sender), Some(project)) = (answerer, &call.caller.peer, &call.caller.project) else {
             return Err(HandlerError::AnswererUnavailable);
         };
-        let key = session_key(call, false);
-        let context = json!({ "scope": scope, "capability": call.capability });
+        let has_tools = self.registry.capability(&call.capability).is_some_and(|c| !c.scoped_tools.is_empty());
+        let key = session_key(call, has_tools);
+        let mut context = json!({ "scope": scope, "capability": call.capability });
+        if has_tools {
+            let Some(url) = self.scoped_mcp_url() else {
+                return Err(HandlerError::Failed("scoped_mcp_url must be configured for scoped agent tools.".into()));
+            };
+            let repo_path = call.args.get("_repo_path").and_then(Value::as_str).map(str::to_string);
+            let scoped = ScopedCall {
+                capability: call.capability.clone(),
+                sender: sender.clone(),
+                project: project.clone(),
+                thread_id: call.caller.thread_id.clone(),
+                repo_path,
+            };
+            let token = self.scoped_token_issue(&key, &scoped).await.map_err(|e| HandlerError::Failed(e.to_string()))?;
+            context["mcp"] = json!({ "url": url, "token": token });
+        }
         match answerer.answer(&key, call.question.as_deref().unwrap_or_default(), &context).await {
             Ok(fields) => Ok(HandlerOutput::Fields(fields)),
             Err(AnswerError::Unavailable) => Err(HandlerError::AnswererUnavailable),

@@ -689,3 +689,162 @@ async fn a_legacy_query_from_a_stranger_is_refused_and_audited_while_a_member_is
     assert_eq!((reply.0.as_str(), reply.1.as_str()), (MEMBER, "dagent"));
     assert_eq!(reply.3, json!({ "in_reply_to": "q-2", "answer": "busy today" }));
 }
+
+#[tokio::test]
+async fn policy_enforces_audit_item_range_and_repo_mismatch_gates() {
+    let h = Harness::new().await;
+    h.mesh
+        .roster_publish(&Harness::project(), "P", Some("https://github.com/o/r"), &json!([{ "endpoint_id": MEMBER }]))
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    h.mesh.repo_confirm(&Harness::project(), dir.path().to_str().unwrap()).await.unwrap();
+
+    h.mesh
+        .registry
+        .register(AgentCard::new(
+            "dcode",
+            "DCode",
+            vec![
+                Capability::new("dcode.activity", Mode::Read, false, "a", handler(json!({ "text": "ok" }))).unwrap(),
+                Capability::new("dcode.audit_repo", Mode::Action, false, "audit", handler(json!({ "summary": "done" }))).unwrap(),
+            ],
+        ))
+        .unwrap();
+    h.mesh
+        .registry
+        .register(AgentCard::new(
+            "dproject",
+            "DProject",
+            vec![
+                Capability::new("dproject.member_activity", Mode::Read, false, "m", handler(json!({ "text": "ok" }))).unwrap(),
+                Capability::new("dproject.schedule", Mode::Read, false, "s", handler(json!({ "text": "ok" }))).unwrap(),
+            ],
+        ))
+        .unwrap();
+
+    // Bad ISO date ranges are refused with PackageGate.
+    let ask_with = |cap: &str, args: serde_json::Map<String, Value>| PolicyRequest::new(MEMBER, "ask", Harness::project(), cap).with_args(args);
+    let bad_order: serde_json::Map<String, Value> = json!({ "since": "2026-11-10", "until": "2026-11-01" }).as_object().unwrap().clone();
+    let bad_date: serde_json::Map<String, Value> = json!({ "since": "last week" }).as_object().unwrap().clone();
+    let too_long_dproj: serde_json::Map<String, Value> = json!({ "since": "2026-01-01", "until": "2026-05-01" }).as_object().unwrap().clone();
+    let ok_range: serde_json::Map<String, Value> = json!({ "since": "2026-11-01", "until": "2026-11-07" }).as_object().unwrap().clone();
+    assert_eq!(h.mesh.decide(&ask_with("dcode.activity", bad_order.clone())).await.unwrap().reason, Some(RefusalReason::PackageGate));
+    assert_eq!(h.mesh.decide(&ask_with("dcode.activity", bad_date)).await.unwrap().reason, Some(RefusalReason::PackageGate));
+    assert_eq!(h.mesh.decide(&ask_with("dproject.member_activity", too_long_dproj)).await.unwrap().reason, Some(RefusalReason::PackageGate));
+    assert_eq!(h.mesh.decide(&ask_with("dproject.schedule", bad_order)).await.unwrap().reason, Some(RefusalReason::PackageGate));
+    assert_eq!(h.mesh.decide(&ask_with("dcode.activity", ok_range.clone())).await.unwrap().outcome, "allow");
+    assert_eq!(h.mesh.decide(&ask_with("dproject.member_activity", ok_range)).await.unwrap().outcome, "allow");
+
+    // Audit action: repo mismatch vs missing/invalid items vs valid items.
+    let audit = |args: Value| {
+        PolicyRequest::new(MEMBER, "action", Harness::project(), "dcode.audit_repo").with_args(args.as_object().unwrap().clone())
+    };
+    let valid_items = json!([{ "requirement": "Auth", "title": "Login", "flags": [], "ac": [{ "id": "AC-1", "text": "works" }] }]);
+    assert_eq!(
+        h.mesh.decide(&audit(json!({ "repo": "git@evil.test:x/y.git", "items": valid_items }))).await.unwrap().reason,
+        Some(RefusalReason::RepoMismatch)
+    );
+    assert_eq!(
+        h.mesh.decide(&audit(json!({ "repo": ["not-string"], "items": valid_items }))).await.unwrap().reason,
+        Some(RefusalReason::RepoMismatch)
+    );
+    assert_eq!(h.mesh.decide(&audit(json!({}))).await.unwrap().reason, Some(RefusalReason::PackageGate));
+    assert_eq!(h.mesh.decide(&audit(json!({ "items": [] }))).await.unwrap().reason, Some(RefusalReason::PackageGate));
+    let dup_acs = json!([{ "requirement": "R1", "ac": [{ "id": "1", "text": "a" }, { "id": "1", "text": "b" }] }]);
+    assert_eq!(h.mesh.decide(&audit(json!({ "items": dup_acs }))).await.unwrap().reason, Some(RefusalReason::PackageGate));
+    assert_eq!(
+        h.mesh.decide(&audit(json!({ "repo": "git@github.com:o/r.git", "items": valid_items }))).await.unwrap().outcome,
+        "queue"
+    );
+}
+
+#[tokio::test]
+async fn model_answers_issue_scoped_tokens_and_isolate_thread_sessions_for_tools() {
+    use dlabs_agent_mesh::answering::{AnswerError, IsolatedAnswerer};
+    use dlabs_agent_mesh::{AgentCall, ScopedCall, ScopedToolSpec};
+
+    struct Capture(Arc<Mutex<Vec<(String, Value)>>>);
+    #[async_trait::async_trait]
+    impl IsolatedAnswerer for Capture {
+        async fn answer(&self, session_key: &str, _q: &str, context: &Value) -> Result<serde_json::Map<String, Value>, AnswerError> {
+            self.0.lock().unwrap().push((session_key.to_string(), context.clone()));
+            Ok(json!({ "text": "ok", "cost": 0.01 }).as_object().cloned().unwrap())
+        }
+    }
+
+    let h = Harness::new().await;
+    h.share().await;
+    h.mesh.set_scoped_mcp_url("http://127.0.0.1:8123/mcp/agent").unwrap();
+    assert!(h.mesh.set_scoped_mcp_url("https://os.example.test/mcp/agent").is_err(), "non-loopback refused");
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    h.mesh.set_answerer(Arc::new(Capture(calls.clone())));
+
+    let spec = ScopedToolSpec {
+        name: "scoped_probe".into(),
+        description: "Probe".into(),
+        input_schema: json!({ "type": "object", "properties": {} }),
+    };
+    h.mesh
+        .registry
+        .register(AgentCard::new(
+            "tracker",
+            "Tracker",
+            vec![
+                Capability::new("tracker.summary", Mode::Read, true, "s", handler(json!({}))).unwrap().scoped_tools(vec![spec]),
+                Capability::new("tracker.plain", Mode::Read, true, "p", handler(json!({}))).unwrap(),
+            ],
+        ))
+        .unwrap();
+
+    let call = |cap: &str, thread: Option<&str>| AgentCall {
+        capability: cap.into(),
+        args: json!({ "_repo_path": "/work/app" }).as_object().unwrap().clone(),
+        caller: Caller::peer(MEMBER, Harness::project(), thread.map(str::to_string)),
+        corr_id: "c1".into(),
+        question: Some("What changed?".into()),
+    };
+
+    h.mesh.model_answer(&call("tracker.summary", None), "Only P.").await.unwrap();
+    h.mesh.model_answer(&call("tracker.summary", None), "Only P.").await.unwrap();
+    h.mesh.model_answer(&call("tracker.summary", Some("thread-1")), "Only P.").await.unwrap();
+    h.mesh.model_answer(&call("tracker.plain", Some("thread-1")), "Only P.").await.unwrap();
+
+    let recorded = calls.lock().unwrap().clone();
+    assert_eq!(recorded.len(), 4);
+    let t1 = recorded[0].1["mcp"]["token"].as_str().unwrap();
+    let t2 = recorded[1].1["mcp"]["token"].as_str().unwrap();
+    let t3 = recorded[2].1["mcp"]["token"].as_str().unwrap();
+    assert_eq!(t1, t2, "reuses live token within same session & scope");
+    assert_ne!(t1, t3);
+    assert!(recorded[3].1.get("mcp").is_none(), "no mcp config when capability has no scoped tools");
+    assert_ne!(recorded[2].0, recorded[3].0, "scoped-tool capability gets its own session inside a thread");
+
+    // Token resolves while valid, and fails once project becomes private or expired rows are pruned.
+    let resolved = h.mesh.scoped_token_resolve(t1).await.unwrap().unwrap();
+    assert_eq!(resolved.repo_path.as_deref(), Some("/work/app"));
+    h.mesh.set_private(&Harness::project(), true).await.unwrap();
+    assert!(h.mesh.scoped_token_resolve(t1).await.unwrap().is_none());
+
+    // Re-issue after unprivatizing and confirm prune only removes expired tokens.
+    h.mesh.set_private(&Harness::project(), false).await.unwrap();
+    let live = h.mesh
+        .scoped_token_issue(
+            "agent:other",
+            &ScopedCall { capability: "tracker.summary".into(), sender: MEMBER.into(), project: Harness::project(), thread_id: None, repo_path: None },
+        )
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agent_scoped_tokens (token_hash, token, session_key, capability, sender, project_key, project_ref, expires_at) VALUES (?, ?, 's', 'tracker.summary', ?, ?, ?, '2000-01-01 00:00:00')")
+        .bind("deadhash")
+        .bind("dead")
+        .bind(MEMBER)
+        .bind(Harness::project().key())
+        .bind(Harness::project().to_value().to_string())
+        .execute(h.mesh.pool().inner())
+        .await
+        .unwrap();
+    assert_eq!(h.mesh.scoped_token_prune().await.unwrap(), 1);
+    assert!(h.mesh.scoped_token_resolve(&live).await.unwrap().is_some());
+}

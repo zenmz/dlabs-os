@@ -23,14 +23,15 @@ pub mod sweeper;
 pub mod tasks;
 pub mod threads;
 
+pub use answering::{SCOPED_TOKEN_TTL_MINUTES, ScopedCall, untrusted_line};
 pub use audit::{AuditCompletion, AuditEntry};
 pub use error::{AgentMeshError, MeshResult};
-pub use limits::{MeshRateLimits, PolicyGates};
+pub use limits::{MeshRateLimits, PolicyGates, validate_audit_items, validate_date_range};
 pub use node::MeshNode;
 pub use policy::{PolicyDecision, PolicyRequest};
 pub use project_ref::ProjectRef;
 pub use refusal_reason::RefusalReason;
-pub use registry::{AgentCall, AgentCard, AgentRegistry, AgentResult, Caller, Capability, HandlerError, HandlerOutput, Mode};
+pub use registry::{AgentCall, AgentCard, AgentRegistry, AgentResult, Caller, Capability, HandlerError, HandlerOutput, Mode, ScopedToolSpec};
 pub use schedule::ScheduleSources;
 
 use dlabs_db::DbPool;
@@ -89,6 +90,7 @@ pub struct AgentMesh {
     legacy_replies: Mutex<HashMap<String, (String, Instant)>>,
     legacy_notify: tokio::sync::Notify,
     answerer: RwLock<Option<Arc<dyn answering::IsolatedAnswerer>>>,
+    scoped_mcp_url: RwLock<Option<String>>,
     availability: RwLock<Option<Arc<dyn answering::AvailabilitySource>>>,
     materials: RwLock<HashMap<String, (answering::MaterialsResolver, bool)>>,
     task_handlers: RwLock<HashMap<String, Arc<dyn tasks::TaskKindHandler>>>,
@@ -125,10 +127,12 @@ impl AgentMesh {
                 legacy_replies: Mutex::new(HashMap::new()),
                 legacy_notify: tokio::sync::Notify::new(),
                 answerer: RwLock::new(None),
+                scoped_mcp_url: RwLock::new(None),
                 availability: RwLock::new(None),
                 materials: RwLock::new(HashMap::new()),
                 task_handlers: RwLock::new(HashMap::new()),
             };
+            mesh.gates.install_default_gates();
             mesh.register_core(weak.clone(), pool);
             mesh
         });
