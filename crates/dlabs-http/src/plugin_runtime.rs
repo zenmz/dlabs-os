@@ -150,11 +150,7 @@ pub async fn load_package_backend(manager: &PluginHostManager, package_dir: &Pat
         .await
         .map_err(|error| format!("read {}: {error}", wasm_path.display()))?;
     let version = manifest.get("version").and_then(Value::as_str).unwrap_or("0.0.0");
-    let permissions = parse_permissions(
-        server
-            .and_then(|server| server.get("permissions"))
-            .or_else(|| manifest.get("permissions")),
-    );
+    let permissions = PackagePermissions::from_manifest_value(&manifest)?;
     let migrations_dir = package_dir.join("server").join("migrations");
     manager
         .load_package_with_options(slug, version, &wasm, None, Some(permissions), Some(&migrations_dir))
@@ -410,60 +406,13 @@ fn safe_package_path(package_dir: &Path, entry: &str) -> Option<PathBuf> {
     Some(package_dir.join(entry))
 }
 
-fn parse_permissions(value: Option<&Value>) -> PackagePermissions {
-    let mut permissions = PackagePermissions {
-        log: false,
-        i18n: false,
-        bus: false,
-        licensing: false,
-        ..PackagePermissions::default()
+#[cfg(test)]
+fn parse_permissions(value: Option<&Value>) -> Result<PackagePermissions, String> {
+    let manifest = match value {
+        Some(v) => serde_json::json!({ "server": { "permissions": v } }),
+        None => serde_json::json!({}),
     };
-    let Some(value) = value.filter(|value| value.is_object()) else {
-        return permissions;
-    };
-
-    macro_rules! permission {
-        ($field:ident) => {
-            if let Some(value) = value.get(stringify!($field)) {
-                if let Ok(parsed) = serde_json::from_value(value.clone()) {
-                    permissions.$field = parsed;
-                }
-            }
-        };
-    }
-    permission!(db);
-    permission!(kv);
-    permission!(settings);
-    permission!(log);
-    permission!(i18n);
-    permission!(files);
-    permission!(secrets);
-    permission!(process);
-    permission!(http);
-    permission!(realtime);
-    permission!(bus);
-    permission!(p2p);
-    permission!(licensing);
-    permission!(core);
-    permission!(packages);
-    permission!(events);
-    permission!(manage_packages);
-    permission!(keyvault);
-
-    if let Some(p2p) = value.get("p2p").and_then(Value::as_object) {
-        let declared = p2p.get("mailboxes").or_else(|| p2p.get("mailbox")).and_then(Value::as_array);
-        let feeds = p2p.get("feeds").or_else(|| p2p.get("feed")).and_then(Value::as_array);
-        permissions.mailboxes = declared
-            .into_iter()
-            .chain(feeds)
-            .flatten()
-            .filter_map(Value::as_str)
-            .filter(|app| !app.is_empty())
-            .map(str::to_string)
-            .collect();
-        permissions.p2p = !permissions.mailboxes.is_empty();
-    }
-    permissions
+    PackagePermissions::from_manifest_value(&manifest)
 }
 
 #[cfg(test)]
@@ -474,7 +423,7 @@ mod tests {
 
     #[test]
     fn manifest_permissions_are_deny_by_default_and_parse_known_fields() {
-        let denied = parse_permissions(None);
+        let denied = parse_permissions(None).unwrap();
         assert!(!denied.db && !denied.kv && !denied.log && !denied.i18n);
         assert!(!denied.bus && !denied.p2p && !denied.licensing && !denied.core);
         assert!(denied.settings.is_empty() && denied.files.is_empty());
@@ -483,7 +432,8 @@ mod tests {
             "db": true,
             "files": [{"scope": "data", "access": "read"}],
             "p2p": {"mailboxes": ["dmarket"]}
-        })));
+        })))
+        .unwrap();
         assert!(granted.db && granted.p2p);
         assert_eq!(granted.files.len(), 1);
         assert!(granted.receives_mailbox("dmarket", "dmarket"));
@@ -491,12 +441,13 @@ mod tests {
         let dispatch = parse_permissions(Some(&json!({
             "p2p": {"mailbox": ["dvault", "dvault-legacy"]},
             "events": ["dmarket.*"]
-        })));
+        })))
+        .unwrap();
         assert!(dispatch.receives_mailbox("dvault", "dvault-legacy"));
         assert!(!dispatch.receives_mailbox("dvault", "dchat"));
         assert!(dispatch.subscribes_event("dmarket.order_paid"));
         assert!(!dispatch.subscribes_event("dchat.message"));
-        assert!(parse_permissions(Some(&json!({"p2p": true}))).receives_mailbox("dchat", "dchat"));
+        assert!(parse_permissions(Some(&json!({"p2p": true}))).unwrap().receives_mailbox("dchat", "dchat"));
     }
 
     #[test]

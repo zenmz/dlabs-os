@@ -169,7 +169,7 @@ fn test_permission_diffing() {
             access: FileAccess::ReadWrite,
         }],
         http: ["api.github.com".to_string()].into_iter().collect(),
-        ..PackagePermissions::default()
+        ..PackagePermissions::deny_all()
     };
 
     // First install: all requested permissions are new
@@ -194,7 +194,7 @@ fn test_permission_diffing() {
             access: FileAccess::ReadWrite,
         }],
         http: ["api.github.com".to_string()].into_iter().collect(),
-        ..PackagePermissions::default()
+        ..PackagePermissions::deny_all()
     };
     let diff_elevated = PermissionDiff::diff(Some(&installed), &req);
     assert!(diff_elevated.has_new_permissions);
@@ -639,4 +639,175 @@ async fn pack_and_install_require_prebuilt_frontend_dist() {
     let report = PackageInstaller::install(&packed, PackageRoots::single(temp.path()), split_opts(&temp.path().join("pkg-data"))).await.unwrap();
     assert!(report.ok);
     assert!(temp.path().join("plugins/Unbuilt/frontend/dist/main.js").is_file());
+}
+
+#[tokio::test]
+async fn consent_required_for_every_server_and_top_level_permission_kind() {
+    let temp = tempdir().unwrap();
+    let kernel = dlabs_plugin_host::CURRENT_KERNEL_VERSION;
+
+    let cases = [
+        ("db", json!({ "db": true }), "database"),
+        ("kv", json!({ "kv": true }), "kv"),
+        ("settings", json!({ "settings": ["locale"] }), "settings"),
+        ("log", json!({ "log": true }), "log"),
+        ("i18n", json!({ "i18n": true }), "i18n"),
+        ("files", json!({ "files": [{ "scope": "projects", "access": "read" }] }), "files"),
+        ("secrets", json!({ "secrets": ["encrypt"] }), "secrets"),
+        ("process", json!({ "process": [{ "program": "git", "args": ["status"] }] }), "process"),
+        ("http_list", json!({ "http": ["api.example.com"] }), "http"),
+        ("http_outbound", json!({ "http": { "outbound": ["http://127.0.0.1:3050"] } }), "http"),
+        ("realtime", json!({ "realtime": ["dmarket-orders"] }), "realtime"),
+        ("bus", json!({ "bus": true }), "bus"),
+        ("p2p_bool", json!({ "p2p": true }), "p2p"),
+        ("p2p_object", json!({ "p2p": { "mailboxes": ["dchat", "dnode"] } }), "p2p"),
+        ("licensing", json!({ "licensing": true }), "licensing"),
+        ("core", json!({ "core": true }), "core"),
+        ("packages_list", json!({ "packages": ["dcode"] }), "packages"),
+        ("packages_bool", json!({ "packages": true }), "packages"),
+        ("events", json!({ "events": ["dmarket.*"] }), "events"),
+        ("manage_packages", json!({ "manage_packages": true }), "packages"),
+        ("keyvault", json!({ "keyvault": ["buyer"] }), "keyvault"),
+    ];
+
+    for (label, perm_obj, expected_category) in cases {
+        for use_server_block in [true, false] {
+            let ws = temp.path().join(format!("ws-{label}-{use_server_block}"));
+            let pkg_data = ws.join("packages");
+            let manifest = if use_server_block {
+                json!({
+                    "slug": "zz-probe",
+                    "name": "Probe",
+                    "server": { "entry": "server/backend.wasm", "permissions": perm_obj.clone() }
+                })
+            } else {
+                json!({ "permissions": perm_obj.clone() })
+            };
+
+            // 1. Fresh install without consent must fail with ConsentRequired and report expected category.
+            let fresh = sdk_package(temp.path(), manifest.clone());
+            let err = PackageInstaller::install(
+                &fresh,
+                PackageRoots::single(&ws),
+                InstallOptions {
+                    force: false,
+                    consent_granted: false,
+                    kernel_version: kernel,
+                    packages_dir: &pkg_data,
+                    event_bus: None,
+                },
+            )
+            .await
+            .expect_err(label);
+            match err {
+                PackageError::ConsentRequired(diff) => {
+                    assert!(diff.has_new_permissions, "{label} missing has_new_permissions");
+                    assert!(
+                        diff.new_permissions.iter().any(|p| p.category == expected_category),
+                        "{label}: expected category '{expected_category}' in {:?}",
+                        diff.new_permissions
+                    );
+                }
+                other => panic!("{label}: expected ConsentRequired, got {other:?}"),
+            }
+
+            // 2. Installing baseline with zero host permissions then upgrading to add perm_obj must require consent.
+            let empty_ws = temp.path().join(format!("up-{label}-{use_server_block}"));
+            let base = sdk_package(temp.path(), json!({}));
+            PackageInstaller::install(
+                &base,
+                PackageRoots::single(&empty_ws),
+                InstallOptions {
+                    force: false,
+                    consent_granted: false,
+                    kernel_version: kernel,
+                    packages_dir: &empty_ws.join("packages"),
+                    event_bus: None,
+                },
+            )
+            .await
+            .unwrap();
+            let upgrade_err = PackageInstaller::install(
+                &fresh,
+                PackageRoots::single(&empty_ws),
+                InstallOptions {
+                    force: false,
+                    consent_granted: false,
+                    kernel_version: kernel,
+                    packages_dir: &empty_ws.join("packages"),
+                    event_bus: None,
+                },
+            )
+            .await
+            .expect_err(label);
+            assert!(
+                matches!(upgrade_err, PackageError::ConsentRequired(ref d) if d.has_new_permissions),
+                "upgrade adding {label} (server_block={use_server_block}) skipped consent"
+            );
+
+            // 3. Re-inspecting after consenting finds zero new permissions.
+            PackageInstaller::install(
+                &fresh,
+                PackageRoots::single(&empty_ws),
+                InstallOptions {
+                    force: false,
+                    consent_granted: true,
+                    kernel_version: kernel,
+                    packages_dir: &empty_ws.join("packages"),
+                    event_bus: None,
+                },
+            )
+            .await
+            .unwrap();
+            let (_, same_diff) = PackageInstaller::inspect(&fresh, PackageRoots::single(&empty_ws), kernel).unwrap();
+            assert!(!same_diff.has_new_permissions, "re-inspect {label} should not ask consent again");
+        }
+    }
+
+    // Adding an extra mailbox app to an existing p2p object permission also requires consent.
+    let ws = temp.path().join("ws-p2p-expand");
+    let v1 = sdk_package(temp.path(), json!({ "server": { "permissions": { "p2p": { "mailboxes": ["dchat"] } } } }));
+    let v2 = sdk_package(temp.path(), json!({ "server": { "permissions": { "p2p": { "mailboxes": ["dchat", "dnode"] } } } }));
+    PackageInstaller::install(&v1, PackageRoots::single(&ws), split_opts(&ws.join("packages"))).await.unwrap();
+    let err = PackageInstaller::install(
+        &v2,
+        PackageRoots::single(&ws),
+        InstallOptions {
+            force: false,
+            consent_granted: false,
+            kernel_version: kernel,
+            packages_dir: &ws.join("packages"),
+            event_bus: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(err, PackageError::ConsentRequired(ref d) if d.new_permissions.iter().any(|p| p.detail.contains("dnode"))));
+}
+
+#[tokio::test]
+async fn malformed_permissions_fail_install_instead_of_defaulting() {
+    let temp = tempdir().unwrap();
+
+    for bad_manifest in [
+        json!({ "server": { "permissions": "all" } }),
+        json!({ "server": { "permissions": { "p2p": 123 } } }),
+        json!({ "server": { "permissions": { "p2p": { "mailboxes": "dchat" } } } }),
+        json!({ "permissions": { "db": "yes" } }),
+        json!({ "permissions": { "files": ["projects"] } }),
+        json!({ "permissions": { "keyvault": true } }),
+        json!({ "permissions": { "made_up_permission": true } }),
+    ] {
+        let archive = sdk_package(temp.path(), bad_manifest.clone());
+        let open_err = PackageArchive::open(&archive).unwrap_err();
+        assert!(matches!(open_err, PackageError::InvalidPackage(_)), "expected parse failure for {bad_manifest}");
+        let install_err = PackageInstaller::install(
+            &archive,
+            PackageRoots::single(temp.path()),
+            split_opts(&temp.path().join("packages")),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(install_err, PackageError::InvalidPackage(_)));
+    }
 }

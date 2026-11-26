@@ -179,98 +179,169 @@ impl PermissionDiff {
             }
         }
 
+        // 3-17. Remaining host permissions: string sets, scoped objects, and boolean capabilities
+        let mut ctx = (&mut all_permissions, &mut new_permissions);
+
         // 3. HTTP network
-        for host in &requested.http {
-            let item = PermissionItem {
-                category: "http".to_string(),
-                title: format!("Outbound HTTP network: {host}"),
-                detail: format!("Connect to network host {host}"),
-                danger: "medium".to_string(),
-            };
-            all_permissions.push(item.clone());
+        push_set_diffs(
+            &mut ctx,
+            &requested.http,
+            installed.map(|i| &i.http),
+            "http",
+            "medium",
+            |host| format!("Outbound HTTP network: {host}"),
+            |host| format!("Connect to network host {host}"),
+        );
 
-            let is_new = match installed {
-                None => true,
-                Some(inst) => !inst.http.contains(host) && !inst.http.contains("*"),
-            };
-            if is_new {
-                new_permissions.push(item);
-            }
-        }
+        // 4. P2P networking and mailbox/feed scopes
+        push_bool_diff(
+            &mut ctx,
+            requested.p2p,
+            installed.is_some_and(|i| i.p2p),
+            "p2p",
+            "Peer-to-peer networking",
+            "Participate in P2P mesh and send/receive mailbox messages",
+            "medium",
+        );
+        push_set_diffs(
+            &mut ctx,
+            &requested.mailboxes,
+            installed.map(|i| &i.mailboxes),
+            "p2p",
+            "medium",
+            |app| format!("P2P mailbox access: {app}"),
+            |app| format!("Send and receive P2P frames on app '{app}'"),
+        );
 
-        // 4. P2P networking
-        if requested.p2p {
-            let item = PermissionItem {
-                category: "p2p".to_string(),
-                title: "Peer-to-peer networking".to_string(),
-                detail: "Participate in P2P mesh and send/receive mailbox messages".to_string(),
-                danger: "medium".to_string(),
-            };
-            all_permissions.push(item.clone());
-            if installed.map(|i| !i.p2p).unwrap_or(true) {
-                new_permissions.push(item);
-            }
-        }
+        // 5. Database, key-value, settings, secrets, core, logs, i18n, bus
+        push_bool_diff(
+            &mut ctx,
+            requested.db,
+            installed.is_some_and(|i| i.db),
+            "database",
+            "Package database",
+            "Create and query package SQLite database",
+            "standard",
+        );
+        push_bool_diff(
+            &mut ctx,
+            requested.kv,
+            installed.is_some_and(|i| i.kv),
+            "kv",
+            "Package key-value store",
+            "Read and write entries in package key-value storage",
+            "standard",
+        );
+        push_set_diffs(
+            &mut ctx,
+            &requested.settings,
+            installed.map(|i| &i.settings),
+            "settings",
+            "medium",
+            |key| format!("Read core setting: {key}"),
+            |key| format!("Read host setting '{key}'"),
+        );
+        push_set_diffs(
+            &mut ctx,
+            &requested.secrets,
+            installed.map(|i| &i.secrets),
+            "secrets",
+            "high",
+            |sec| format!("Key vault: {sec}"),
+            |sec| format!("Access key vault to {sec} data"),
+        );
+        push_bool_diff(
+            &mut ctx,
+            requested.core,
+            installed.is_some_and(|i| i.core),
+            "core",
+            "Access core services",
+            "Read workspace projects and settings",
+            "standard",
+        );
+        push_bool_diff(
+            &mut ctx,
+            requested.log,
+            installed.is_some_and(|i| i.log),
+            "log",
+            "Structured logging",
+            "Write structured logs to host output",
+            "standard",
+        );
+        push_bool_diff(
+            &mut ctx,
+            requested.i18n,
+            installed.is_some_and(|i| i.i18n),
+            "i18n",
+            "Host translations",
+            "Translate strings using host i18n catalogs",
+            "standard",
+        );
+        push_bool_diff(
+            &mut ctx,
+            requested.bus,
+            installed.is_some_and(|i| i.bus),
+            "bus",
+            "Event & job bus",
+            "Publish package events and enqueue background jobs",
+            "standard",
+        );
 
-        // 5. Database access
-        if requested.db {
-            let item = PermissionItem {
-                category: "database".to_string(),
-                title: "Package database".to_string(),
-                detail: "Create and query package SQLite database".to_string(),
-                danger: "standard".to_string(),
-            };
-            all_permissions.push(item.clone());
-            if installed.map(|i| !i.db).unwrap_or(true) {
-                new_permissions.push(item);
-            }
-        }
-
-        // 6. Secrets access
-        for sec in &requested.secrets {
-            let item = PermissionItem {
-                category: "secrets".to_string(),
-                title: format!("Key vault: {sec}"),
-                detail: format!("Access key vault to {sec} data"),
-                danger: "high".to_string(),
-            };
-            all_permissions.push(item.clone());
-            let is_new = match installed {
-                None => true,
-                Some(inst) => !inst.secrets.contains(sec),
-            };
-            if is_new {
-                new_permissions.push(item);
-            }
-        }
-
-        // 7. Core access
-        if requested.core {
-            let item = PermissionItem {
-                category: "core".to_string(),
-                title: "Access core services".to_string(),
-                detail: "Read workspace projects and settings".to_string(),
-                danger: "standard".to_string(),
-            };
-            all_permissions.push(item.clone());
-            if installed.map(|i| !i.core).unwrap_or(true) {
-                new_permissions.push(item);
-            }
-        }
-
-        // 8. Package management
-        if requested.manage_packages {
-            let item = PermissionItem {
-                category: "packages".to_string(),
-                title: "Manage packages".to_string(),
-                detail: "List, pack and install plugins and widgets on this machine".to_string(),
-                danger: "high".to_string(),
-            };
-            all_permissions.push(item.clone());
-            if installed.map(|i| !i.manage_packages).unwrap_or(true) {
-                new_permissions.push(item);
-            }
-        }
+        // 6. Elevated & mesh capabilities: packages, manage_packages, keyvault, licensing, realtime, events
+        push_set_diffs(
+            &mut ctx,
+            &requested.packages,
+            installed.map(|i| &i.packages),
+            "packages",
+            "medium",
+            |pkg| format!("Call package extension: {pkg}"),
+            |pkg| format!("Invoke extension points on package '{pkg}'"),
+        );
+        push_bool_diff(
+            &mut ctx,
+            requested.manage_packages,
+            installed.is_some_and(|i| i.manage_packages),
+            "packages",
+            "Manage packages",
+            "List, pack and install plugins and widgets on this machine",
+            "high",
+        );
+        push_set_diffs(
+            &mut ctx,
+            &requested.keyvault,
+            installed.map(|i| &i.keyvault),
+            "keyvault",
+            "high",
+            |role| format!("Unlock KeyVault role: {role}"),
+            |role| format!("Unlock KeyVault role '{role}' with passphrase"),
+        );
+        push_bool_diff(
+            &mut ctx,
+            requested.licensing,
+            installed.is_some_and(|i| i.licensing),
+            "licensing",
+            "License verification store",
+            "Inspect node licenses, certs, policies, and import bundles",
+            "medium",
+        );
+        push_set_diffs(
+            &mut ctx,
+            &requested.realtime,
+            installed.map(|i| &i.realtime),
+            "realtime",
+            "medium",
+            |channel| format!("Publish realtime channel: {channel}"),
+            |channel| format!("Broadcast events on realtime channel '{channel}'"),
+        );
+        push_set_diffs(
+            &mut ctx,
+            &requested.events,
+            installed.map(|i| &i.events),
+            "events",
+            "standard",
+            |event| format!("Subscribe bus events: {event}"),
+            |event| format!("Receive host bus events matching '{event}'"),
+        );
 
         PermissionDiff {
             has_new_permissions: !new_permissions.is_empty(),
@@ -297,6 +368,55 @@ impl PermissionDiff {
         }
         self.has_new_permissions = !self.new_permissions.is_empty();
         self
+    }
+}
+
+fn push_set_diffs(
+    (all_permissions, new_permissions): &mut (&mut Vec<PermissionItem>, &mut Vec<PermissionItem>),
+    requested_set: &std::collections::HashSet<String>,
+    installed_set: Option<&std::collections::HashSet<String>>,
+    category: &str,
+    danger: &str,
+    make_title: impl Fn(&str) -> String,
+    make_detail: impl Fn(&str) -> String,
+) {
+    let mut sorted: Vec<&str> = requested_set.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    for entry in sorted {
+        let item = PermissionItem {
+            category: category.to_string(),
+            title: make_title(entry),
+            detail: make_detail(entry),
+            danger: danger.to_string(),
+        };
+        all_permissions.push(item.clone());
+        if !installed_set.is_some_and(|existing| existing.contains(entry) || existing.contains("*")) {
+            new_permissions.push(item);
+        }
+    }
+}
+
+fn push_bool_diff(
+    (all_permissions, new_permissions): &mut (&mut Vec<PermissionItem>, &mut Vec<PermissionItem>),
+    requested_flag: bool,
+    installed_flag: bool,
+    category: &str,
+    title: &str,
+    detail: &str,
+    danger: &str,
+) {
+    if !requested_flag {
+        return;
+    }
+    let item = PermissionItem {
+        category: category.to_string(),
+        title: title.to_string(),
+        detail: detail.to_string(),
+        danger: danger.to_string(),
+    };
+    all_permissions.push(item.clone());
+    if !installed_flag {
+        new_permissions.push(item);
     }
 }
 
@@ -428,12 +548,8 @@ impl PackageArchive {
                 .map(|c| c == "widget")
                 .unwrap_or(false);
 
-        let permissions = match manifest.get("permissions") {
-            Some(perms_val) if perms_val.is_object() => {
-                serde_json::from_value(perms_val.clone()).unwrap_or_default()
-            }
-            _ => PackagePermissions::default(),
-        };
+        let permissions = PackagePermissions::from_manifest_value(&manifest)
+            .map_err(PackageError::InvalidPackage)?;
         let sdk = manifest.get("sdk").and_then(Value::as_str).map(ToString::to_string);
         let capabilities = crate::sdk::declared(&manifest);
 
@@ -524,32 +640,8 @@ impl PackageArchive {
 }
 
 /// Native host permission map of a manifest; an SDK capability list (`"permissions": [...]`) grants no host access.
-fn host_permissions(manifest: &Value) -> PackagePermissions {
-    let permissions_val = manifest
-        .get("server")
-        .and_then(|server| server.get("permissions"))
-        .or_else(|| manifest.get("permissions"));
-    let Some(value) = permissions_val.filter(|p| p.is_object()) else {
-        return PackagePermissions::default();
-    };
-    let mut perms: PackagePermissions = serde_json::from_value(value.clone()).unwrap_or_default();
-    if let Some(p2p) = value.get("p2p").and_then(Value::as_object) {
-        let declared = p2p.get("mailboxes").or_else(|| p2p.get("mailbox")).and_then(Value::as_array);
-        let feeds = p2p.get("feeds").or_else(|| p2p.get("feed")).and_then(Value::as_array);
-        perms.mailboxes.extend(
-            declared
-                .into_iter()
-                .chain(feeds)
-                .flatten()
-                .filter_map(Value::as_str)
-                .filter(|app| !app.is_empty())
-                .map(str::to_string),
-        );
-        if !perms.mailboxes.is_empty() {
-            perms.p2p = true;
-        }
-    }
-    perms
+fn host_permissions(manifest: &Value) -> Result<PackagePermissions, PackageError> {
+    PackagePermissions::from_manifest_value(manifest).map_err(PackageError::InvalidPackage)
 }
 
 fn embedded_i18n() -> &'static dlabs_i18n::I18n {
@@ -677,7 +769,7 @@ impl PackageInstaller {
 
         // Look for existing package manifest to diff permissions
         let installed = Self::find_installed_manifest(roots, &archive.slug);
-        let installed_perms = installed.as_ref().map(host_permissions);
+        let installed_perms = installed.as_ref().map(host_permissions).transpose()?;
         let installed_grants = installed.as_ref().map(crate::sdk::granted);
         let diff = PermissionDiff::diff(installed_perms.as_ref(), &archive.permissions)
             .with_capabilities(installed_grants.as_ref(), &archive.capabilities);
@@ -690,7 +782,7 @@ impl PackageInstaller {
         roots: PackageRoots<'_>,
         slug: &str,
     ) -> Option<PackagePermissions> {
-        Self::find_installed_manifest(roots, slug).as_ref().map(host_permissions)
+        Self::find_installed_manifest(roots, slug).and_then(|m| host_permissions(&m).ok())
     }
 
     /// Finds the manifest of an installed package with this slug in any root's plugins/ or widgets/.

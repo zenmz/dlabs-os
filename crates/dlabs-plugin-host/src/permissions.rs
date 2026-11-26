@@ -121,6 +121,85 @@ impl Default for PackagePermissions {
 }
 
 impl PackagePermissions {
+    /// Permissions denying every host capability, matching manifest runtime defaults.
+    pub fn deny_all() -> Self {
+        Self {
+            log: false,
+            i18n: false,
+            bus: false,
+            licensing: false,
+            ..Self::default()
+        }
+    }
+
+    /// Parses host permissions from a package manifest JSON object using the same rules as the runtime
+    /// (`server.permissions`, falling back to top-level `permissions` when it is an object).
+    /// Returns an error if declared permission fields are malformed so installs fail closed instead of defaulting.
+    pub fn from_manifest_value(manifest: &serde_json::Value) -> Result<Self, String> {
+        let mut perms = Self::deny_all();
+        let server_perms = manifest.get("server").and_then(|s| s.get("permissions"));
+        let raw = if let Some(val) = server_perms.filter(|v| !v.is_null()) {
+            if !val.is_object() {
+                return Err("Manifest server.permissions must be a JSON object".to_string());
+            }
+            val
+        } else {
+            match manifest.get("permissions") {
+                Some(val) if val.is_object() => val,
+                // Arrays hold JS SDK capability lists; absent or null means no host permissions.
+                Some(val) if val.is_array() || val.is_null() => return Ok(perms),
+                None => return Ok(perms),
+                Some(_) => {
+                    return Err("Manifest permissions must be a JSON object or SDK capability list".to_string());
+                }
+            }
+        };
+
+        let obj = raw
+            .as_object()
+            .ok_or_else(|| "Manifest permissions must be a JSON object".to_string())?;
+        for (key, value) in obj {
+            match key.as_str() {
+                "db" => perms.db = parse_bool(key, value)?,
+                "kv" => perms.kv = parse_bool(key, value)?,
+                "log" => perms.log = parse_bool(key, value)?,
+                "i18n" => perms.i18n = parse_bool(key, value)?,
+                "bus" => perms.bus = parse_bool(key, value)?,
+                "licensing" => perms.licensing = parse_bool(key, value)?,
+                "core" => perms.core = parse_bool(key, value)?,
+                "manage_packages" => perms.manage_packages = parse_bool(key, value)?,
+                "settings" => perms.settings = parse_string_set(key, value)?,
+                "secrets" => perms.secrets = parse_string_set(key, value)?,
+                "realtime" => perms.realtime = parse_string_set(key, value)?,
+                "events" => perms.events = parse_string_set(key, value)?,
+                "keyvault" => perms.keyvault = parse_string_set(key, value)?,
+                "files" => {
+                    perms.files = serde_json::from_value(value.clone())
+                        .map_err(|e| format!("Invalid permissions.files: {e}"))?;
+                }
+                "process" => {
+                    perms.process = serde_json::from_value(value.clone())
+                        .map_err(|e| format!("Invalid permissions.process: {e}"))?;
+                }
+                "http" => {
+                    perms.http = parse_http_permission(value)?;
+                }
+                "packages" => {
+                    if let Some(enabled) = value.as_bool() {
+                        if enabled {
+                            perms.packages.insert("*".to_string());
+                        }
+                    } else {
+                        perms.packages = parse_string_set(key, value)?;
+                    }
+                }
+                "p2p" => parse_p2p_permission(value, &mut perms)?,
+                other => return Err(format!("Unknown host permission field '{other}'")),
+            }
+        }
+        Ok(perms)
+    }
+
     /// Create permissions granting access to all capabilities.
     pub fn allow_all() -> Self {
         let mut settings = HashSet::new();
@@ -397,4 +476,52 @@ impl PackagePermissions {
             None => pattern == name,
         })
     }
+}
+
+fn parse_bool(field: &str, value: &serde_json::Value) -> Result<bool, String> {
+    value
+        .as_bool()
+        .ok_or_else(|| format!("Invalid permissions.{field}: expected boolean"))
+}
+
+fn parse_string_set(field: &str, value: &serde_json::Value) -> Result<HashSet<String>, String> {
+    serde_json::from_value::<Vec<String>>(value.clone())
+        .map(|items| items.into_iter().collect())
+        .map_err(|e| format!("Invalid permissions.{field}: {e}"))
+}
+
+fn parse_http_permission(value: &serde_json::Value) -> Result<HashSet<String>, String> {
+    if let Some(obj) = value.as_object() {
+        for key in obj.keys() {
+            if key != "outbound" {
+                return Err(format!("Unknown field permissions.http.{key}"));
+            }
+        }
+        return match obj.get("outbound") {
+            Some(outbound) => parse_string_set("http.outbound", outbound),
+            None => Ok(HashSet::new()),
+        };
+    }
+    parse_string_set("http", value)
+}
+
+fn parse_p2p_permission(value: &serde_json::Value, perms: &mut PackagePermissions) -> Result<(), String> {
+    if let Some(enabled) = value.as_bool() {
+        perms.p2p = enabled;
+        return Ok(());
+    }
+    let Some(p2p) = value.as_object() else {
+        return Err("Invalid permissions.p2p: expected boolean or object".to_string());
+    };
+    for (key, entry) in p2p {
+        match key.as_str() {
+            "mailboxes" | "mailbox" | "feeds" | "feed" => {
+                let items = parse_string_set(&format!("p2p.{key}"), entry)?;
+                perms.mailboxes.extend(items.into_iter().filter(|app| !app.is_empty()));
+            }
+            other => return Err(format!("Unknown field permissions.p2p.{other}")),
+        }
+    }
+    perms.p2p = !perms.mailboxes.is_empty();
+    Ok(())
 }
