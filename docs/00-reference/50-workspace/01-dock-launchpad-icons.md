@@ -28,7 +28,7 @@ Degradation order, stop at the first that fits: (1) one column full size → (2)
 
 ## Desktop icons
 
-App shortcuts: double-click opens via `Desktop.svelte` `launch()` (handles `app.link` + dedup, **not** `openWindow()`), drag snaps to a grid, multi-select. Anchored from the left after the dock rail; positions persist server-side.
+App shortcuts: double-click opens via `Desktop.svelte` `launch()` (handles `app.link` + dedup, **not** `openWindow()`), drag snaps to a grid and shows the exact landing cell (collisions resolved) while dragging, multi-select. Delete or Backspace removes the selected shortcuts (`removeIcons()`), only while an icon or the icon layer holds focus so keys pressed in a window never reach them. Anchored from the left after the dock rail; positions persist server-side.
 
 | File | Role |
 |---|---|

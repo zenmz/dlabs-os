@@ -48,12 +48,15 @@ export function addIcon(slug, metrics) {
 }
 
 export function removeIcon(slug) {
-    saveDesktopIcons(get(desktopIcons).filter((i) => i.slug !== slug));
-    selectedIcons.update((set) => {
-        const next = new Set(set);
-        next.delete(slug);
-        return next;
-    });
+    removeIcons([slug]);
+}
+
+export function removeIcons(slugs) {
+    const gone = new Set(slugs);
+    if (gone.size === 0) return;
+
+    saveDesktopIcons(get(desktopIcons).filter((i) => !gone.has(i.slug)));
+    selectedIcons.update((set) => new Set([...set].filter((slug) => !gone.has(slug))));
 }
 
 export function arrangeIcons(metrics) {

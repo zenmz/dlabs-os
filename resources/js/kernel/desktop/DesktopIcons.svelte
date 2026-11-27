@@ -3,10 +3,12 @@
     import { ContextMenu } from '@dlabsos/ui';
     import { t } from '@dlabsos/i18n';
     import DesktopIcon from './DesktopIcon.svelte';
+    import { isEditableTarget } from '../lib/formKeys.js';
     import { cellToRect, cellsInRect, gridMetrics, moveSelection, pointToCell } from '../lib/desktopIcons.js';
     import {
         desktopIcons,
         removeIcon,
+        removeIcons,
         saveDesktopIcons,
         selectedIcons,
         clampIconsToGrid,
@@ -40,12 +42,10 @@
 
     let band = null;
 
-    // Visual drag offset; the final position is computed and saved on pointerup to avoid a PUT per pointermove.
-    function previewCell(item) {
-        if (!dragging || !$selectedIcons.has(item.slug)) return item;
-
-        return { col: item.col + dragDelta.col, row: item.row + dragDelta.row };
-    }
+    // Legacy-mode Svelte only tracks variables named in the template, so the drag state is read here rather than inside a helper; the preview is the exact landing spot, saved once on pointerup.
+    $: preview = dragging && (dragDelta.col || dragDelta.row)
+        ? new Map(moveSelection($desktopIcons, [...$selectedIcons], dragDelta, metrics).map((i) => [i.slug, i]))
+        : null;
 
     function selectOnly(slug) {
         selectedIcons.set(new Set([slug]));
@@ -95,9 +95,7 @@
     function onDragEnd() {
         window.removeEventListener('pointermove', onDragMove);
 
-        if (dragging && (dragDelta.col || dragDelta.row)) {
-            saveDesktopIcons(moveSelection($desktopIcons, [...$selectedIcons], dragDelta, metrics));
-        }
+        if (preview) saveDesktopIcons($desktopIcons.map((item) => preview.get(item.slug) ?? item));
 
         dragStart = null;
         dragDelta = { col: 0, row: 0 };
@@ -128,8 +126,19 @@
 
     // Escape with selected icons clears selection; bubble phase without stopPropagation so overlays like Launchpad can swallow their own Escape.
     function onKeydown(event) {
-        if (event.key !== 'Escape' || $selectedIcons.size === 0) return;
-        selectedIcons.set(new Set());
+        if ($selectedIcons.size === 0) return;
+
+        if (event.key === 'Escape') {
+            selectedIcons.set(new Set());
+        } else if ((event.key === 'Delete' || event.key === 'Backspace') && desktopHasFocus(event)) {
+            event.preventDefault();
+            removeIcons([...$selectedIcons]);
+        }
+    }
+
+    // Selection outlives focus, so a key pressed while working in a window must never delete shortcuts: only act while an icon or the layer holds focus.
+    function desktopHasFocus(event) {
+        return !isEditableTarget(event) && !!layerEl?.contains(document.activeElement);
     }
 
     function menuItems(item) {
@@ -163,13 +172,14 @@
     class="desktop-icons-layer"
     bind:this={layerEl}
     role="presentation"
+    tabindex="-1"
     on:pointerdown={onLayerPointerDown}
 >
     {#each tiles as item (item.slug)}
         <ContextMenu items={menuItems(item)} triggerClass="desktop-icon-trigger">
             <DesktopIcon
                 app={bySlug.get(item.slug)}
-                rect={cellToRect(previewCell(item), metrics)}
+                rect={cellToRect(preview?.get(item.slug) ?? item, metrics)}
                 selected={$selectedIcons.has(item.slug)}
                 onPointerDown={(event) => onIconPointerDown(event, item)}
                 onOpen={() => onLaunch(bySlug.get(item.slug))}
@@ -194,6 +204,7 @@
         position: absolute;
         inset: 0;
         z-index: 0;
+        outline: none;
     }
 
     /* Wrapper is removed from layout; otherwise a zero-height div per tile becomes a pointer target and breaks the empty-area check. */

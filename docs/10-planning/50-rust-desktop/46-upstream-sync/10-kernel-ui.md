@@ -191,7 +191,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `node --test resources/js/__tests__/design-system-audit.test.js`, `pnpm build`. Manual: open a long confirm dialog in a short window; the footer stays visible.
 
 ### S1.13 Desktop icons: live drag preview and Delete/Backspace removes the selection
-- **Status:** todo. Rust `DesktopIcons.svelte` computes the drag preview in a helper the template does not track, so a dragged tile jumps on release; the icon layer handles only Escape.
+- **Status:** done. Applied `48aabf2` and `41059d8`; `removeIcons()` has its own test.
 - **Upstream:** 48aabf2 (reactive preview through the same `moveSelection` collision resolution as the drop), 41059d8 (`removeIcons()` in `desktopIconStore.js`, `removeIcon()` delegates to it; the layer is focusable with `tabindex="-1"`; keys act only while an icon or the layer holds focus, never from a text field).
 - **Rust target:** `resources/js/kernel/desktop/{DesktopIcons.svelte,desktopIconStore.js}`, `docs/00-reference/50-workspace/01-dock-launchpad-icons.md`. Rust persists icons through `PUT /api/desktop-icons` in `crates/dlabs-http/src/preferences.rs`; one save covers the whole removal, so no backend change.
 - **Change:** apply clean, both commits in order, including the doc.
