@@ -21,6 +21,7 @@ The license engine (trust chain, license chain, delivery, runtime gate) lives in
 | [`35-order-protocol.md`](35-order-protocol.md) | Encrypted mailbox, order wire schema, order → approve → deliver flow. |
 | [`38-reputation-and-trust-graph.md`](38-reputation-and-trust-graph.md) | `TradeReceipt`, local trust-weighted score, anti-sybil. |
 | [`40-package-delivery.md`](40-package-delivery.md) | `Catalog/` + `Package/` modules, artifact byte path, "buyer pulls, seller never pushes". |
+| [`50-reseller-and-influencer.md`](50-reseller-and-influencer.md) | Reseller and influencer partnerships with any store or DLabs: settlement modes, negotiation, dynamic quota (planned, workplan S4.16). |
 | [`55-policy-and-operations.md`](55-policy-and-operations.md) | Terms, reseller agreement, refund/privacy/accounting, seller responsibility. |
 | [`60-operational-gates.md`](60-operational-gates.md) | Defaults, gates, residual risks. |
 | [`70-next-steps.md`](70-next-steps.md) | Phased implementation order with exit criteria. |

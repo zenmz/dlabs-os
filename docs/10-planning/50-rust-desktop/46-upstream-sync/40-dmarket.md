@@ -337,7 +337,7 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Rust target:** `plugins/DMarket/src/reseller.rs` (new), `inbound.rs`, `routes.rs`, the reseller signer in the signing module of S4.11 over `crates/dlabs-keyvault` and `crates/dlabs-licensing` (`TYPE_RESELLER`), a new append-only migration, the manifest mailbox grant for `dmarket-reseller`, `frontend/components/reseller/**`.
 - **Change:**
   - copy new: both reseller components at `e3b808c`.
-  - SRS: the repo rule is English only; translate the requirement files into `plugins/DMarket/docs/` (one requirements doc, not the per-file tree) or record the reseller requirements in the DMarket plan docs.
+  - SRS: done as a summary in English, [`plugins/DMarket/docs/50-reseller-and-influencer.md`](../../../../plugins/DMarket/docs/50-reseller-and-influencer.md). Port against it and the upstream code; do not copy the Indonesian `srs/` tree.
   - Port the service with the bd3c751 rules from the start; do not port the 0405567 behavior it corrected.
 - **Tests to port:** `DMarketResellerTest.php` at `e3b808c`: apply → counter-offer → dynamic quota → commission; store auto-approve activates an influencer `free_grant`; overview matches the store `endpoint_id`, scopes sales and syncs settled sales over mailbox; reseller and org controllers answer 422, not 500, on business-rule errors.
 - **Depends on:** S4.14 (`StoreDetail.svelte`), S4.11 (signing, issuance).
