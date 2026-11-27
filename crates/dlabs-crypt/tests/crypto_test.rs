@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::PathBuf;
-use std::process::Command;
 
 use dlabs_crypt::{Encrypter, Key, hash_pin, verify_pin};
 use serde::Deserialize;
@@ -58,61 +57,33 @@ fn test_decrypt_php_generated_vectors() {
 }
 
 #[test]
-fn test_rust_encrypted_values_decrypt_in_php() {
+fn test_rust_ciphertext_keeps_the_laravel_envelope_and_round_trips() {
+    // PHP left the product with Laravel, so the guarantee is the envelope format it wrote and
+    // `test_decrypt_php_generated_vectors` still reads: same JSON shape, same base64 fields.
     let vectors = load_vectors();
-    let encrypter =
-        Encrypter::from_env(&vectors.primary_key, None).expect("Failed to create encrypter");
+    let encrypter = Encrypter::from_env(&vectors.primary_key, None).expect("Failed to create encrypter");
 
-    let test_plaintexts = [
+    let plaintexts = [
         "Rust to PHP test string",
         "P@ssw0rd!#$*&^",
         "Halo dari Rust ke Laravel PHP! 🇮🇩",
-        "{\"type\":\"auth\",\"token\":\"abc-xyz-123\"}",
+        r#"{"type":"auth","token":"abc-xyz-123"}"#,
     ];
 
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workspace_root = manifest_dir
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("Failed to find workspace root");
-    let autoload_path = workspace_root.join("vendor/autoload.php");
+    for plaintext in plaintexts {
+        let encrypted = encrypter.encrypt_string(plaintext).expect("Failed to encrypt in Rust");
+        let outer = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encrypted.as_bytes())
+            .expect("envelope is base64");
+        let envelope: serde_json::Value = serde_json::from_slice(&outer).expect("envelope is JSON");
+        let field_len = |field: &str| envelope.get(field).and_then(|v| v.as_str()).map(str::len);
+        assert_eq!(field_len("iv"), Some(24), "Laravel envelope iv is a base64 16-byte value");
+        assert_eq!(field_len("mac"), Some(64), "Laravel envelope mac is a hex HMAC-SHA256");
+        assert!(field_len("value").is_some_and(|len| len > 0), "Laravel envelope value carries the ciphertext");
+        assert_eq!(envelope.get("tag").and_then(|v| v.as_str()).unwrap_or(""), "");
 
-    for plaintext in test_plaintexts {
-        let encrypted_in_rust = encrypter
-            .encrypt_string(plaintext)
-            .expect("Failed to encrypt in Rust");
-
-        // Decrypt using PHP CLI
-        let php_script = format!(
-            r#"
-require '{}';
-$key = base64_decode(substr('{}', 7));
-$enc = new \Illuminate\Encryption\Encrypter($key, 'aes-256-cbc');
-$decrypted = $enc->decryptString('{}');
-echo $decrypted;
-"#,
-            autoload_path.display(),
-            vectors.primary_key,
-            encrypted_in_rust
-        );
-
-        let output = Command::new("php")
-            .args(["-r", &php_script])
-            .current_dir(workspace_root)
-            .output()
-            .expect("Failed to execute php process");
-
-        assert!(
-            output.status.success(),
-            "PHP decrypt script failed.\nStdout: {}\nStderr: {}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
-
-        let php_decrypted = String::from_utf8(output.stdout).expect("PHP output is not UTF-8");
         assert_eq!(
-            php_decrypted, plaintext,
-            "Rust ciphertext decrypted in PHP did not match original plaintext"
+            encrypter.decrypt_string(&encrypted).expect("Rust decrypts its own ciphertext"),
+            plaintext
         );
     }
 }
@@ -134,37 +105,13 @@ fn test_verify_php_bcrypt_hashes() {
 }
 
 #[test]
-fn test_rust_bcrypt_hashes_verify_in_php() {
-    let test_pins = ["1234", "987654", "secret-pin-42"];
-
-    for pin in test_pins {
-        let rust_hash = hash_pin(pin, Some(10)).expect("Failed to hash pin in Rust");
-        assert!(
-            rust_hash.starts_with("$2y$"),
-            "Hash should use $2y$ prefix for Laravel"
-        );
-
-        // Verify with PHP password_verify
-        let php_script = format!(
-            r#"
-$valid = password_verify('{}', '{}');
-echo $valid ? 'VALID' : 'INVALID';
-"#,
-            pin, rust_hash
-        );
-
-        let output = Command::new("php")
-            .args(["-r", &php_script])
-            .output()
-            .expect("Failed to execute php");
-
-        assert!(output.status.success());
-        let res = String::from_utf8_lossy(&output.stdout);
-        assert_eq!(
-            res.trim(),
-            "VALID",
-            "PHP password_verify rejected Rust-generated bcrypt hash"
-        );
+fn test_rust_bcrypt_hashes_are_laravel_shaped_and_verify() {
+    for pin in ["1234", "987654", "secret-pin-42"] {
+        let hash = hash_pin(pin, Some(10)).expect("Failed to hash pin in Rust");
+        assert!(hash.starts_with("$2y$10$"), "Laravel hashes use the $2y$ prefix and the requested cost: {hash}");
+        assert_eq!(hash.len(), 60, "bcrypt hashes are 60 characters");
+        assert!(verify_pin(pin, &hash).expect("Bcrypt verify failed"));
+        assert!(!verify_pin("wrong-pin", &hash).expect("Bcrypt verify failed"));
     }
 }
 
