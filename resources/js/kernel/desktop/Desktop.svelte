@@ -2,7 +2,7 @@
     import { onMount, tick } from 'svelte';
     import { t } from '@dlabsos/i18n';
     import { flip } from 'svelte/animate';
-    import { windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace, centerAllWindows } from './windowStore.js';
+    import { windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace, centerAllWindows, appIsFocused, hideAllWindowsForApp } from './windowStore.js';
     import { dockHidden, dockOrder, loadDock, saveDockHidden, saveDockOrder, orderApps } from './dockStore.js';
     import { pluginRegistry } from './pluginRegistry.js';
     import { loadWidgets, reloadWidgets } from './widgetLoader.js';
@@ -476,6 +476,15 @@
         openWindow({ pluginSlug: app.slug, title: app.name, width: app.width, height: app.height });
     }
 
+    // Dock only (Launchpad and desktop shortcuts keep plain launch): clicking the app already in front minimizes it, like a taskbar.
+    function dockClick(app) {
+        if (!app.link && appIsFocused(app.slug)) {
+            hideAllWindowsForApp(app.slug);
+            return;
+        }
+        launch(app);
+    }
+
     function selectFromTaskbar(win) {
         if (win.minimized) {
             restoreWindow(win.id);
@@ -652,7 +661,7 @@
                         dragging={app.slug === dragSlug}
                         {menuOpen}
                         glyphSize={dockGlyphSize}
-                        onClick={() => launch(app)}
+                        onClick={() => dockClick(app)}
                         onPointerDown={(event) => onDockPointerDown(event, app.slug)}
                     />
                 </DockContextMenu>

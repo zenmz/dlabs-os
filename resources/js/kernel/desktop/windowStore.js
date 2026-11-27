@@ -1,4 +1,5 @@
 import { derived, get, writable } from 'svelte/store';
+import { isAppFocused, isWindowFocused } from './windowFocus.js';
 import { swallow, warn } from '../lib/log.js';
 import { cloneWindowArgs, createWindowArgsChannel, restoredWindowArgs } from '../lib/windowArgs.js';
 import { createSerialSaver } from '../lib/serialSave.js';
@@ -429,20 +430,12 @@ export function focusWindow(id) {
 
 /** Reactive: whether window `id` is focused inside the desktop (topmost non-minimized). Matches `topZIndex`/`is-active` in Desktop.svelte; does not reflect OS/tab focus. */
 export function windowFocused(id) {
-    return derived([windows, activeSpaceId], ([$list, $space]) => {
-        const me = $list.find((w) => w.id === id);
-        if (!me || me.minimized) return false;
-        // A fullscreen window is only visible while its own space is active.
-        if (me.mode === 'fullscreen') return $space === id;
-        // Normal windows are hidden while a fullscreen space is active.
-        if ($space !== null) return false;
-        // Focus = topmost among desktop windows (non-fullscreen, non-minimized).
-        const top = Math.max(
-            0,
-            ...$list.filter((w) => !w.minimized && w.mode !== 'fullscreen').map((w) => w.zIndex),
-        );
-        return me.zIndex === top;
-    });
+    return derived([windows, activeSpaceId], ([$list, $space]) => isWindowFocused($list, $space, id));
+}
+
+// Dock click on an app that is already in front minimizes it (taskbar behaviour); otherwise the caller opens/raises it.
+export function appIsFocused(pluginSlug) {
+    return isAppFocused(get(windows), get(activeSpaceId), pluginSlug);
 }
 
 export function moveWindow(id, x, y) {
