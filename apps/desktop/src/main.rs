@@ -131,6 +131,11 @@ fn main() -> ExitCode {
         .with_env_filter(&config.log_level)
         .try_init();
 
+    // Finder and Terminal start apps with a 256-descriptor soft limit; the P2P node and package hosts exhaust it.
+    if let Err(e) = dlabs_supervisor::raise_file_limit() {
+        eprintln!("Desktop: could not raise the open-file limit: {e}");
+    }
+
     let app_state = Arc::new(DesktopAppState {
         config: config.clone(),
         shutdown_tx: Mutex::new(None),

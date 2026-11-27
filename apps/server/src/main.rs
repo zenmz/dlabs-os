@@ -208,6 +208,11 @@ async fn main() -> ExitCode {
         .with_env_filter(&config.log_level)
         .try_init();
 
+    // A default 256/1024-descriptor soft limit is exhausted by the P2P node and package hosts.
+    if let Err(e) = dlabs_supervisor::raise_file_limit() {
+        tracing::warn!(error = %e, "Could not raise the open-file limit");
+    }
+
     // 1. Bind core gateway listener
     let bind_host = bind_host_opt
         .or_else(|| std::env::var("DLABS_HOST").ok())

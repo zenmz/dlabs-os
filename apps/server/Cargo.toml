@@ -16,6 +16,7 @@ dlabs-keyvault = { workspace = true }
 dlabs-http = { workspace = true }
 dlabs-plugin-host = { workspace = true }
 dlabs-events = { workspace = true }
+dlabs-supervisor = { workspace = true }
 hex = { workspace = true }
 rand = { workspace = true }
 tokio = { workspace = true }
