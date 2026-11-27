@@ -11,6 +11,7 @@ pub mod manager;
 pub mod permission;
 pub mod provider;
 pub mod session;
+pub mod turns;
 pub mod types;
 
 pub use api::{start_agent_server, AgentHandle, AgentServerConfig};

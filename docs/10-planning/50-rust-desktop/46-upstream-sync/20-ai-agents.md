@@ -3,7 +3,7 @@
 Port the AiChat background turns and the Codex-only-under-its-own-CODEX_HOME rule into crates/dlabs-agent, the AiChat guest and the core services. Rules, ranges and priority: [README](README.md).
 
 ### S2.1 aichatd owner-turn registry and routes (dlabs-agent)
-- **Status:** todo. Owner turns block today. `crates/dlabs-agent/src/api.rs:140-146` serves only `/healthz`, `/v1/models`, `/v1/invalidate` and `/v1/sessions/{id}/{messages,isolated-messages,stream}`. `send_message` (`api.rs:324-384`) awaits the whole turn.
+- **Status:** done. Owner turns block today. `crates/dlabs-agent/src/api.rs:140-146` serves only `/healthz`, `/v1/models`, `/v1/invalidate` and `/v1/sessions/{id}/{messages,isolated-messages,stream}`. `send_message` (`api.rs:324-384`) awaits the whole turn.
 - **Upstream:** 703772c: `widgets/AiChat/daemon/ai-chat/turns.py` (new), `main.py` (`TurnRequest`, `start_turn`, `turn_status`, `turns.prune()` in the eviction loop, `"turns"` in `/healthz` features), daemon `README.md` (turns contract), `tests/test_turns.py`. The `claude_client.py` change is the `peer_state_url()` validator that `start_turn` calls. Rust already exports this as `api::peer_state_url` (`api.rs:186-193`). I could not run git, so I read the file in the upstream working tree, not the diff. `[INFERENCE]` it carries no other behavior.
 - **Rust target:** new `crates/dlabs-agent/src/turns.rs`, `pub mod turns` in `crates/dlabs-agent/src/lib.rs`, `crates/dlabs-agent/src/api.rs`.
 - **Change:**

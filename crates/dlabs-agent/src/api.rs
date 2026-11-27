@@ -2,7 +2,8 @@
 
 use crate::error::AgentError;
 use crate::manager::AgentManager;
-use crate::provider::{self, McpHttp, ProviderTurn, SessionSpec, TurnError, TurnRequest, cap_names, peer_guard};
+use crate::provider::{self, McpHttp, ProviderTurn, SessionSpec, TurnError, cap_names, peer_guard};
+use crate::turns::{self, TurnRegistry};
 use crate::types::{McpServerConfig, SessionConfig, TurnResult};
 use axum::Router;
 use axum::extract::{Path, Query, State};
@@ -57,6 +58,7 @@ impl AgentHandle {
 #[derive(Clone)]
 struct AppState {
     manager: Arc<AgentManager>,
+    turns: Arc<TurnRegistry>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,6 +82,47 @@ pub struct MessageRequest {
     /// One-shot prompts: a non-Claude session is closed after the turn instead of idling in the pool.
     #[serde(default)]
     pub ephemeral: bool,
+}
+
+/// `MessageRequest` plus the turn id and callback; a separate struct because `MessageRequest` denies unknown fields.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnRequest {
+    pub text: String,
+    #[serde(default)]
+    pub started: bool,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub append_prompt: Option<String>,
+    pub mcp_servers: Option<HashMap<String, McpServerConfig>>,
+    pub cwd: Option<PathBuf>,
+    pub tools: Option<Vec<String>>,
+    pub peer_state_url: Option<String>,
+    pub provider: Option<String>,
+    pub resume_handle: Option<String>,
+    #[serde(default)]
+    pub ephemeral: bool,
+    pub turn_id: String,
+    pub callback_url: Option<String>,
+}
+
+impl TurnRequest {
+    fn into_message(self) -> MessageRequest {
+        MessageRequest {
+            text: self.text,
+            started: self.started,
+            model: self.model,
+            effort: self.effort,
+            append_prompt: self.append_prompt,
+            mcp_servers: self.mcp_servers,
+            cwd: self.cwd,
+            tools: self.tools,
+            peer_state_url: self.peer_state_url,
+            provider: self.provider,
+            resume_handle: self.resume_handle,
+            ephemeral: self.ephemeral,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -130,7 +173,18 @@ pub async fn start_agent_server(
 ) -> Result<AgentHandle, crate::error::AgentError> {
     manager.start_eviction_loop();
     manager.providers().start_sweeper();
-    let state = AppState { manager };
+    let state = AppState { manager, turns: Arc::new(TurnRegistry::with_http_notify()) };
+    {
+        // Finished turns are kept for an hour so a late poll still finds the reply.
+        let turns = Arc::clone(&state.turns);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                turns.prune();
+            }
+        });
+    }
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -142,6 +196,8 @@ pub async fn start_agent_server(
         .route("/v1/models", get(models))
         .route("/v1/invalidate", post(invalidate))
         .route("/v1/sessions/{id}/messages", post(send_message))
+        .route("/v1/sessions/{id}/turns", post(start_turn))
+        .route("/v1/turns/{turn_id}", get(turn_status))
         .route("/v1/sessions/{id}/isolated-messages", post(send_isolated_message))
         .route("/v1/sessions/{id}/stream", post(stream_message))
         .layer(cors)
@@ -177,11 +233,20 @@ fn provider_error(e: &TurnError) -> Response {
     (status, Json(json!({ "error": e.message, "code": e.code.as_str() }))).into_response()
 }
 
+fn fail(status: StatusCode, message: impl Into<String>) -> (StatusCode, Value) {
+    (status, json!({ "error": message.into() }))
+}
+
+fn provider_fail(e: &TurnError) -> (StatusCode, Value) {
+    let status = StatusCode::from_u16(e.code.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    (status, json!({ "error": e.message, "code": e.code.as_str() }))
+}
+
 /// `claude` when absent; anything outside the known list is a 422 like any invalid body.
-fn provider_of(requested: Option<&str>) -> Result<&'static str, Box<Response>> {
+fn provider_of(requested: Option<&str>) -> Result<&'static str, (StatusCode, Value)> {
     let name = requested.unwrap_or("claude");
     provider::PROVIDERS.iter().copied().find(|p| *p == name).ok_or_else(|| {
-        Box::new(error(StatusCode::UNPROCESSABLE_ENTITY, format!("provider must be one of: {}.", provider::PROVIDERS.join(", "))))
+        fail(StatusCode::UNPROCESSABLE_ENTITY, format!("provider must be one of: {}.", provider::PROVIDERS.join(", ")))
     })
 }
 
@@ -244,7 +309,7 @@ async fn healthz(State(state): State<AppState>) -> impl IntoResponse {
         "active_sessions": active,
         "auth": auth,
         "fallback_token_configured": cli.is_some_and(|c| c.fallback_token_configured()),
-        "features": ["isolated", "isolated_model", "models", "providers", "stream"],
+        "features": ["isolated", "isolated_model", "models", "providers", "stream", "turns"],
         "providers": providers,
     }))
 }
@@ -252,7 +317,7 @@ async fn healthz(State(state): State<AppState>) -> impl IntoResponse {
 async fn models(State(state): State<AppState>, Query(query): Query<ModelsQuery>) -> Response {
     let provider = match provider_of(query.provider.as_deref()) {
         Ok(p) => p,
-        Err(r) => return *r,
+        Err((status, body)) => return (status, Json(body)).into_response(),
     };
     if provider != "claude" {
         return match state.manager.providers().models(provider).await {
@@ -271,8 +336,8 @@ async fn invalidate(State(state): State<AppState>) -> impl IntoResponse {
     Json(json!({ "invalidated": count }))
 }
 
-fn claude_reply(res: TurnResult, session_id: &str) -> Response {
-    Json(MessageResponse {
+fn claude_body(res: TurnResult, session_id: &str) -> Value {
+    serde_json::to_value(MessageResponse {
         reply: res.reply,
         cost_usd: res.cost_usd,
         cost_known: true,
@@ -280,11 +345,11 @@ fn claude_reply(res: TurnResult, session_id: &str) -> Response {
         resume_handle: Some(session_id.to_string()),
         usage: MessageUsage { input_tokens: res.usage.input_tokens, output_tokens: res.usage.output_tokens },
     })
-    .into_response()
+    .unwrap_or(Value::Null)
 }
 
-fn provider_reply(res: ProviderTurn, provider: &str) -> Response {
-    Json(MessageResponse {
+fn provider_body(res: ProviderTurn, provider: &str) -> Value {
+    serde_json::to_value(MessageResponse {
         reply: res.reply,
         cost_usd: res.cost_usd,
         cost_known: res.cost_known,
@@ -292,45 +357,50 @@ fn provider_reply(res: ProviderTurn, provider: &str) -> Response {
         resume_handle: res.resume_handle,
         usage: MessageUsage { input_tokens: res.usage.input_tokens, output_tokens: res.usage.output_tokens },
     })
-    .into_response()
+    .unwrap_or(Value::Null)
 }
 
-async fn run_claude(state: &AppState, config: SessionConfig, text: &str) -> Response {
+async fn run_claude(state: &AppState, config: SessionConfig, text: &str) -> (StatusCode, Value) {
     let session_id = config.session_id.clone();
     let session_arc = match state.manager.get_or_create(config).await {
         Ok(s) => s,
         Err(AgentError::SessionModeConflict(_)) => {
-            return error(StatusCode::CONFLICT, "The session is live in the other mode (isolated vs regular).");
+            return fail(StatusCode::CONFLICT, "The session is live in the other mode (isolated vs regular).");
         }
-        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e) => return fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
     let mut session = session_arc.lock().await;
     match session.run_turn_sync(text).await {
-        Ok(res) => claude_reply(res, &session_id),
+        Ok(res) => (StatusCode::OK, claude_body(res, &session_id)),
         Err(AgentError::PermissionDenied(reason)) => {
-            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "error": reason, "cost_usd": 0.0 }))).into_response()
+            (StatusCode::UNPROCESSABLE_ENTITY, json!({ "error": reason, "cost_usd": 0.0 }))
         }
         Err(AgentError::Turn { message, cost_usd, budget_exceeded }) => (
             StatusCode::UNPROCESSABLE_ENTITY,
-            Json(json!({ "error": message, "cost_usd": cost_usd, "budget_exceeded": budget_exceeded })),
-        )
-            .into_response(),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+            json!({ "error": message, "cost_usd": cost_usd, "budget_exceeded": budget_exceeded }),
+        ),
+        Err(e) => fail(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
 async fn send_message(
     State(state): State<AppState>,
     Path(session_id): Path<String>,
-    Json(mut body): Json<MessageRequest>,
+    Json(body): Json<MessageRequest>,
 ) -> Response {
+    let (status, body) = run_message(state, session_id, body).await;
+    (status, Json(body)).into_response()
+}
+
+/// The whole owner turn, shared by `/messages` (blocking) and `/turns` (background).
+async fn run_message(state: AppState, session_id: String, mut body: MessageRequest) -> (StatusCode, Value) {
     let provider = match provider_of(body.provider.as_deref()) {
         Ok(p) => p,
-        Err(r) => return *r,
+        Err(r) => return r,
     };
     let peer_state = match body.peer_state_url.as_deref().map(peer_state_url).transpose() {
         Ok(url) => url,
-        Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, e),
+        Err(e) => return fail(StatusCode::UNPROCESSABLE_ENTITY, e),
     };
     if let Some(servers) = body.mcp_servers.as_mut() {
         state.manager.authorize_mcp(servers);
@@ -360,10 +430,10 @@ async fn send_message(
             write_guard: peer_state.map(peer_guard),
             env: Default::default(),
         };
-        let req = TurnRequest { key: session_id, text: body.text, started: body.started, ephemeral: body.ephemeral, spec };
+        let req = provider::TurnRequest { key: session_id, text: body.text, started: body.started, ephemeral: body.ephemeral, spec };
         return match state.manager.providers().run(provider, req).await {
-            Ok(res) => provider_reply(res, provider),
-            Err(e) => provider_error(&e),
+            Ok(res) => (StatusCode::OK, provider_body(res, provider)),
+            Err(e) => provider_fail(&e),
         };
     }
     let config = SessionConfig {
@@ -383,6 +453,44 @@ async fn send_message(
     run_claude(&state, config, &body.text).await
 }
 
+/// Starts an owner turn in the background: 202 now, result through `GET /v1/turns/{id}` and the callback.
+async fn start_turn(State(state): State<AppState>, Path(session_id): Path<String>, Json(body): Json<TurnRequest>) -> Response {
+    if !turns::valid_turn_id(&body.turn_id) {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "turn_id must be 8-64 letters, digits or dashes.");
+    }
+    let callback = match body.callback_url.as_deref().map(|url| turns::callback_url(url, &body.turn_id)).transpose() {
+        Ok(url) => url,
+        Err(e) => return error(StatusCode::UNPROCESSABLE_ENTITY, e),
+    };
+    if let Some(url) = body.peer_state_url.as_deref()
+        && let Err(e) = peer_state_url(url)
+    {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, e);
+    }
+
+    let turn_id = body.turn_id.clone();
+    let message = body.into_message();
+    let run_state = state.clone();
+    let work = Box::pin(async move {
+        let (status, body) = run_message(run_state, session_id, message).await;
+        (status.as_u16(), body)
+    });
+    match state.turns.start(&turn_id, work, callback) {
+        Ok(()) => (StatusCode::ACCEPTED, Json(json!({ "turn_id": turn_id, "status": "running" }))).into_response(),
+        Err(e) => error(StatusCode::CONFLICT, e),
+    }
+}
+
+async fn turn_status(State(state): State<AppState>, Path(turn_id): Path<String>) -> Response {
+    let Some(turn) = state.turns.get(&turn_id) else {
+        return error(StatusCode::NOT_FOUND, turns::UNKNOWN);
+    };
+    if turn.running {
+        return Json(json!({ "turn_id": turn_id, "status": "running" })).into_response();
+    }
+    Json(json!({ "turn_id": turn_id, "status": "done", "http_status": turn.http_status, "body": turn.body })).into_response()
+}
+
 async fn send_isolated_message(
     State(state): State<AppState>,
     Path(session_id): Path<String>,
@@ -390,7 +498,7 @@ async fn send_isolated_message(
 ) -> Response {
     let provider = match provider_of(body.provider.as_deref()) {
         Ok(p) => p,
-        Err(r) => return *r,
+        Err((status, body)) => return (status, Json(body)).into_response(),
     };
     if provider != "claude" {
         let e = state.manager.providers().refuse_isolated(provider, &session_id, &workspace_dir(&state.manager));
@@ -419,7 +527,8 @@ async fn send_isolated_message(
         peer_state_url: None,
         api_key: None,
     };
-    run_claude(&state, config, &body.text).await
+    let (status, body) = run_claude(&state, config, &body.text).await;
+    (status, Json(body)).into_response()
 }
 
 async fn stream_message(
