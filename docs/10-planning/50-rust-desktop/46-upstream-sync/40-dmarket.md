@@ -273,6 +273,30 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Depends on:** S4.1-S4.9 (behavior docs only). The plan docs can land first.
 - **Verify:** check links with `rg -n '\]\(' plugins/DMarket/docs docs/10-planning` and confirm each target exists.
 
+### S4.11 Store operation phases A-H: tiers, order flow, issuance, telemetry, device secrets, package consolidation
+- **Status:** todo. Upstream `20e6192` adds 128 files (about 10.7k lines): 7 migrations, `Submission/`, `Store/`, `Issuance/`, `Telemetry/`, `Package/`, `Signing/`, `Console/Commands/` (18), `app/KeyVault/DeviceSecret/` (5), `app/Commerce/Order/Models`, plus `docs/49-store-telemetry-and-error-traces.md` and updates to docs 00/32/35/45/46/47/48/55/70.
+- **Rust target:** `plugins/DMarket/src` (new modules mirroring the PHP namespaces: `store.rs`, `issuance.rs`, `telemetry.rs`, `submission.rs`, `signing.rs`, `package.rs`), `plugins/DMarket/server/migrations/0004_*.sql` onwards, `crates/dlabs-keyvault` (device secret), `crates/dlabs-commerce` (order models), and `crates/dlabs-http` for anything the console commands expose over HTTP.
+- **Change:** split into one sub-task per phase before coding (`git -C ../core-ori/core show 20e6192` and `plugins/DMarket/docs/pending-work.yml` name phases A-H). Keep each migration append-only and every new signed field out of `payload()` when `None`.
+- **Tests to port:** the 16 `plugins/DMarket/Tests/Feature/*` files added or changed in `20e6192`, plus `tests/Unit/KeyVault/*` and `tests/Unit/Commerce/OrderStateMachineTest.php`.
+- **Depends on:** S4.1-S4.7 (schema, order frames, offers). Land S4.1-S4.10 first; this is the largest single block.
+- **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, then the wasm rebuild plus `cargo test -p dlabs-http --test dmarket_plugin_test`.
+
+### S4.12 Local-plugin publishment simplified, store pages standardized
+- **Status:** todo. Upstream `caa958f` + `fb19def` rework the publisher flow (`DMarketSubmissionController`, `SubmitAppPage.svelte`, `DMarketLocalPluginSubmissionTest`) and delete the nine `frontend/components/store/*` files added by `20e6192`, folding them into the storefront pages (`Discover`, `MyLicenses`, `MyOrders`, `ProductDetail`, `PackagesPage`, `store/market.svelte.js`, `lang`).
+- **Rust target:** `plugins/DMarket/frontend/**` (copy the files at `fb19def`, not at `20e6192`: the store components no longer exist), `plugins/DMarket/src/routes.rs` (submission controller changes).
+- **Change:** apply the combined `20e6192..fb19def` diff for the frontend after S4.11 and S4.8; port the controller rule (a locally installed plugin is publishable without a manual manifest upload) and its test.
+- **Tests to port:** `DMarketLocalPluginSubmissionTest.php`.
+- **Depends on:** S4.4 (submission), S4.8 (UI).
+- **Verify:** `node scripts/build-package-frontend.mjs plugins/DMarket`, `pnpm build`, browser check of the Submit page.
+
+### S4.13 Storefront i18n cleanup
+- **Status:** todo. Upstream `fb19def` trims duplicate headings, unused i18n keys and the legacy store components; `plugins/DMarket/frontend/lang/{en,id}.json` in Rust still carries the pre-range keys plus whatever S4.8/S4.12 add.
+- **Rust target:** `plugins/DMarket/frontend/lang/{en,id}.json`, the affected `.svelte` files.
+- **Change:** apply the `fb19def` part of the diff; the two lang files must stay key-identical.
+- **Tests to port:** -
+- **Depends on:** S4.12.
+- **Verify:** compare the key sets of `plugins/DMarket/frontend/lang/en.json` and `id.json` (script in the commit), then `pnpm build`.
+
 ## Notes
 - Behavior was read from the `../core-ori/core` working tree at `57d0e9d`; per-commit file splits and the plan-doc mapping are [INFERENCE]. Run the apply checks in S4.8 before copying.
 - DB-backed behavior has to be tested through the wasm in `crates/dlabs-http/tests/dmarket_plugin_test.rs`. The native `db::query` stub returns `Vec::new()` (`crates/dlabs-plugin-sdk/src/capabilities/mod.rs:52-56`), so native tests only cover pure structs and verifiers. Rebuild `plugins/DMarket/server/backend.wasm` before every http test.

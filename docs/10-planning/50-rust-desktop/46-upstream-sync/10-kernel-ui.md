@@ -152,6 +152,19 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Depends on:** S1.1, S1.2.
 - **Verify:** `pnpm build`, `pnpm test:js`. Manual: in DSystem, back/forward across categories; install a zip and it lands on the right category.
 
+### S1.10 Move the daemon and P2P-trust panels to DSystem, delete the legacy kernel dialogs
+- **Status:** todo. Rust still ships every legacy dialog upstream removed: `resources/js/kernel/desktop/{ActivityTimelineModal,ArtifactPreviewModal,DaemonHealthDialog,P2pCaDialog,TaskDialog,WorkflowDialog,WorkflowStepper}.svelte`, `desktop/{activityStore,taskCrdtBridge,taskStore,workflowStore}.js`, and the tests `resources/js/__tests__/{task-crdt-bridge,task-store,workflow-store}.test.js`. `plugins/DSystem/frontend/components/` has only `LicensePanel`, `McpPanel`, `PermissionReview`, `UpdatePanel`.
+- **Upstream:** a21d417 (kernel refactor) plus the DSystem side of caa958f/fb19def. Files: `plugins/DSystem/frontend/components/{DaemonPanel,P2pTrustPanel}.svelte` (new), DSystem `App.svelte`, DSystem `lang/{en,id}.json`, `resources/js/kernel/{p2p/caStore.js, p2p/pairingStore.js, desktop/systemHealthStore.js}` (moved from `kernel/desktop/` and `kernel/stores/`), the deletions above, `ContextMenu.svelte`, `Desktop.svelte`, `intentStore.js`, `lib/openIntent.js`.
+- **Rust target:** the same paths. Grep `caStore`, `pairingStore`, `systemHealthStore` in `resources/js` before moving, because the Rust side may import them from the old paths.
+- **Change:**
+  - copy new: `DaemonPanel.svelte`, `P2pTrustPanel.svelte`, their DSystem `lang` entries.
+  - manual merge: DSystem `App.svelte` — keep the S1.9 PageHeader shell and add the two new categories; no per-panel headers.
+  - take the deletions only when nothing imports them: `rg -n 'TaskDialog|WorkflowDialog|WorkflowStepper|ActivityTimelineModal|ArtifactPreviewModal|DaemonHealthDialog|P2pCaDialog|taskStore|workflowStore|activityStore|taskCrdtBridge' resources/js` must be empty afterwards.
+  - move the three stores with `git mv` and update imports; keep any Rust-only additions inside them.
+- **Tests to port:** point `resources/js/__tests__/p2p-ca-store.test.js` at the new path; delete the three test files with their stores.
+- **Depends on:** S1.9 (DSystem `App.svelte` owner), S1.1.
+- **Verify:** `pnpm build`, `pnpm test:js`, then open DSystem and check the Daemon and P2P-trust categories render and act.
+
 ## Notes
 - **Apply labels are a scan result.** "apply clean", "copy new" and "manual merge" come from running `git apply --check` of each file's `684a272..57d0e9d` diff against the Rust tree; which commit a file belongs to is [INFERENCE] where several commits touch it. Re-run the check per file before applying.
 - **`Desktop.svelte` diverged because of Rust widget loading.** Rust loads widget manifests at runtime (`widgetLoader.js:78-126`: `widgetSurfaces` store, `loadWidgets()`/`reloadWidgets()` via `GET /api/widgets`), boots with `loadWidgets()` in `maybeBoot` (line 439), and has `refreshPackages` plus a `dlabs:packages-changed` listener. Upstream uses `listWidgetSurfaces()` once at module scope. Merge with `$: gridWidgetSurfaces = $widgetSurfaces.filter(s => s.kind==='rail'||s.kind==='overlay')`, a reactive `widgetLabel`, and keep all Rust boot and refresh code.

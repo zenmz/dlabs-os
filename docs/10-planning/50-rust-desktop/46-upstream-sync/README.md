@@ -6,8 +6,8 @@ Port the upstream Laravel commits that landed after the 1.0 parity sync into the
 
 | Repo | Rust checkout | Upstream ref | Range to port | Commits |
 |---|---|---|---|---|
-| core | `.` (branch `dev`) | `../core-ori/core` (`main`, `git.dlabs.id/dlabs-os/core`) | `684a272..57d0e9d` | 28 |
-| DCode | `plugins/DCode` | remote `origin/main` | `58ba7c1..e304093` | 12 |
+| core | `.` (branch `dev`) | `../core-ori/core` (`main`, `git.dlabs.id/dlabs-os/core`) | `684a272..fb19def` | 32 |
+| DCode | `plugins/DCode` | remote `origin/main` | `58ba7c1..9c3221c` | 13 |
 | DSpec | `plugins/DSpec` | remote `origin/main` | `e219056..2c7b48c` | 11 |
 | DProject | `plugins/DProject` | remote `origin/main` | `20a53d6..8211a5c` | 4 |
 | DVault | `plugins/DVault` | remote `origin/main` | `4e23713..5395743` | 3 |
@@ -68,7 +68,8 @@ Found while planning; these are faked or missing in the Rust port today, outside
 ## S0 - Baseline
 
 ### S0.1 Refresh upstream and confirm the ranges
-- **Status:** todo
+- **Status:** done
+- **Done:** upstream core moved to `fb19def` (4 more commits) and DCode to `9c3221c` (1 more); their work is S1.10, S4.11-S4.13 and S5.9. The other plugin repos are unchanged since the plan was written.
 - **Change:** pull `../core-ori/core`, fetch `origin` in each plugin repo, compare with the table above; add tasks for any newer upstream commit to the matching area file.
 - **Verify:** `git -C ../core-ori/core log --oneline 57d0e9d..origin/main`, `git -C plugins/X log --oneline <head>..origin/main` are empty or covered by tasks.
 

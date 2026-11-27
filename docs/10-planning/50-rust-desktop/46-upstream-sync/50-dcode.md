@@ -260,8 +260,16 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Depends on:** S4.1, S4.2 (DMarket storefront assets and image routes) for the images to show.
 - **Verify:** `cargo test -p dlabs-plugin-host --test installer_test`, `cargo run -p dlabs-server -- package pack plugins/DCode`.
 
+### S5.9 Developer workflow: quick open, search, explorer CRUD, git stash, task review, command palette, live activity
+- **Status:** todo. Upstream `a28c8a6` (merge `9c3221c`, 19 files, about 2k lines): `FileController.php` (+334), `GitController.php` (+94), `TaskController.php` (+114), `routes.php` (+12), `Tests/Feature/DeveloperWorkflowTest.php` (+153), `daemon/dcode-agent/{worker,scheduler}.py`, frontend `App.svelte` (+326), `CommandPaletteDialog.svelte` (+113), `QuickOpenDialog.svelte` (+151), `ExplorerLayout.svelte` (+325), `TaskPage.svelte` (+159), `SourceControl.svelte`, `AiPanel.svelte`, `api.js`, `lang`.
+- **Rust target:** `plugins/DCode/src/routes_files.rs` (find/search/create/rename/delete), `routes_git.rs` (stash), `routes_tasks.rs` (diff/merge/review), `routes.rs` (route table), `frontend/**`, `lang/*.json`; the worker and scheduler changes belong to S5.2's Rust worker.
+- **Change:** list every new route from `plugins/DCode/routes.php` at `9c3221c` with method, path and response; port each into the matching `routes_*` module with the same status codes; apply-clean the new frontend files (`CommandPaletteDialog`, `QuickOpenDialog`, `SourceControl`) and manual-merge `App.svelte`, `ExplorerLayout.svelte`, `TaskPage.svelte`.
+- **Tests to port:** `DeveloperWorkflowTest.php` cases (search, CRUD guardrails, stash, diff/merge) → `crates/dlabs-http/tests/dproject_and_dcode_test.rs`.
+- **Depends on:** S5.1 (task columns), S5.7 (frontend shell).
+- **Verify:** `cargo test --manifest-path plugins/DCode/Cargo.toml`, wasm rebuild, `cargo test -p dlabs-http --test dproject_and_dcode_test`.
+
 ## Notes
-- **Read upstream from the DCode repo, not the Laravel checkout.** The only Laravel checkout with DCode is `../core-gte/core/plugins/DCode`, and it is past the range: HEAD is `dcbf26c`, origin has `9c3221c`, and files are being edited live (AiPanel and TaskPage were 5 minutes old). It already holds out-of-range features such as `/files/find|search|create|rename|delete`, `/git/stash*`, `/tasks/{id}/diff|merge` and `QuickOpenDialog`. Use `git -C plugins/DCode show|diff 58ba7c1 origin/main` (`origin/main` = `e304093`).
+- **Read upstream from the DCode repo, not the Laravel checkout.** The only Laravel checkout with DCode is `../core-gte/core/plugins/DCode`, and it is being edited live. Use `git -C plugins/DCode show|diff 58ba7c1 origin/main` (`origin/main` = `9c3221c`).
 - **0b47296 PathGuard case: done.** Evidence: `plugins/DCode/src/path_guard.rs:144` (`path_key`), `:176` (`respell_under_root`), `:190` (`resolve_within`, exact spelling wins), and tests at `:322`, `:335`, `:343`, `:355`. Workplan U5.2 records it. The upstream case "an exact root wins over an earlier root spelled in another case" is covered by the code, but not by its own test. One optional test could be added.
 - **Not applicable in Rust:**
   - 39cfbed (Python `mcp<2` pin).
