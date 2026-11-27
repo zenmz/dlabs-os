@@ -339,7 +339,7 @@ fn parse_block(root: &Path, manifest_path: &Path, origin: Origin, slug: &str, bl
     #[allow(unused_mut)]
     let mut b = block.clone();
     #[cfg(target_os = "windows")]
-    if let Some(win) = b.get("windows").and_then(serde_json::Value::as_object) {
+    if let Some(win) = block.get("windows").and_then(serde_json::Value::as_object) {
         if let Some(obj) = b.as_object_mut() {
             for (k, v) in win {
                 obj.insert(k.clone(), v.clone());
