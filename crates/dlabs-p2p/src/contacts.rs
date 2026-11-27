@@ -145,6 +145,20 @@ impl ContactStore {
         Ok(())
     }
 
+    /// Removes multiple contacts in one pass; skips `self` and returns the IDs actually removed.
+    pub(crate) fn remove_many(&mut self, ids: &[String]) -> Vec<String> {
+        let mut removed = Vec::new();
+        for id in ids {
+            if self.is_own(id) {
+                continue;
+            }
+            if self.remove(id).is_ok() {
+                removed.push(id.clone());
+            }
+        }
+        removed
+    }
+
     pub(crate) fn list(&mut self) -> Result<Vec<Contact>> {
         use std::collections::BTreeMap;
         let mut acc: BTreeMap<String, Contact> = BTreeMap::new();
@@ -247,10 +261,11 @@ impl Visibility {
         }
     }
 
-    /// Read-time ghost verdict (non-destructive): hides contacts proven dead; self, trusted, pinned and online always show.
+    /// Read-time ghost verdict (non-destructive): hides contacts proven dead; self, pinned and online always show.
+    /// Trusted contacts (often auto-set via LAN mDNS) are NOT exempt so dead test nodes still hide after TTL.
     /// Ignores `hide_enabled` so the kill switch keeps the `stale` diagnostic; do not OR in `updated_at` (content change time, not last-seen).
-    fn stale(&self, id: &str, trusted: bool) -> bool {
-        if id == self.self_id || trusted || self.pinned.contains(id) || self.online.contains(id) {
+    fn stale(&self, id: &str, _trusted: bool) -> bool {
+        if id == self.self_id || self.pinned.contains(id) || self.online.contains(id) {
             return false;
         }
         crate::liveness::is_stale(self.liveness.get(id), self.now, self.policy)
@@ -886,5 +901,33 @@ mod tests {
         assert!(a.ensure_own().unwrap());
         assert_eq!(a.nickname_of(&id), Some("nama-baru".to_string()));
         std::fs::remove_file(&pa).ok();
+    }
+
+    #[test]
+    fn auto_delete_propagates_to_peer_via_sync() {
+        let (pa, pb, pc) = (tmp("gc-a"), tmp("gc-b"), tmp("gc-c"));
+        let mut a = ContactStore::load_or_create(&pa).unwrap();
+        let mut b = ContactStore::load_or_create(&pb).unwrap();
+        let mut c = ContactStore::load_or_create(&pc).unwrap();
+
+        let dead_id = "dead_dust_endpoint";
+        a.upsert_nickname(dead_id, "123456", 1000).unwrap();
+        drive_sync(&mut a, &mut b);
+        drive_sync(&mut b, &mut c);
+        assert!(b.is_known(dead_id));
+        assert!(c.is_known(dead_id));
+
+        // Node A auto-deletes the dead contact; tombstone propagates to B and then to C (no resurrection).
+        let removed = a.remove_many(&[dead_id.to_string()]);
+        assert_eq!(removed, vec![dead_id.to_string()]);
+        drive_sync(&mut a, &mut b);
+        assert!(!b.is_known(dead_id), "delete must propagate to B");
+        drive_sync(&mut b, &mut c);
+        assert!(!c.is_known(dead_id), "delete must propagate to C without resurrection");
+        assert!(!b.is_known(dead_id), "B must stay clean after syncing with C");
+
+        std::fs::remove_file(&pa).ok();
+        std::fs::remove_file(&pb).ok();
+        std::fs::remove_file(&pc).ok();
     }
 }

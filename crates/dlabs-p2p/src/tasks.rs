@@ -172,6 +172,9 @@ pub(crate) fn spawn_maintenance(node: Node) {
             // Liveness: seed new contacts, prune deleted ones, then probe some contacts untouched by other paths.
             probe_liveness(&node, &contacts, &pinned_set).await;
 
+            // Dust GC: permanently remove long-dead unpinned/unnamed contacts; Automerge tombstones propagate via sync.
+            gc_dead_contacts(&node, &contacts, &pinned_set).await;
+
             // Mailbox: forward stored messages to reachable recipients.
             for id in &contacts {
                 for wire in node.mailbox_outbox.list_pending_for_recipient(id) {
@@ -296,6 +299,96 @@ async fn probe_liveness(
     if let Err(e) = lv.flush() {
         warn!(error = %e, "failed to persist liveness.json");
     }
+}
+
+/// Max contacts permanently removed by Dust GC per 60s maintenance tick (bounds churn and protects against clock/network anomalies).
+const MAX_GC_PER_TICK: usize = 20;
+
+/// Permanently removes dead contacts from `ContactStore` (producing Automerge delete tombstones that spread across the mesh).
+/// Exempts `self_id`, currently `online` peers, `lan_neighbors`, `pinned` contacts, and contacts with a `local_name`.
+async fn gc_dead_contacts(
+    node: &Node,
+    contacts: &[String],
+    pinned: &std::collections::BTreeSet<String>,
+) {
+    if !node.liveness_policy.gc_enabled || contacts.is_empty() {
+        return;
+    }
+    let now = now_ms();
+    let online: std::collections::HashSet<String> =
+        node.online_peer_ids().await.into_iter().collect();
+    let lan: std::collections::HashSet<String> =
+        node.lan_neighbors.lock().await.keys().cloned().collect();
+    let named = node.local_names.lock().await.keys();
+    let snapshot = node.liveness.lock().await.snapshot();
+
+    let mut eligible: Vec<(i64, i64, String)> = contacts
+        .iter()
+        .filter(|id| {
+            *id != &node.self_id
+                && !pinned.contains(*id)
+                && !online.contains(*id)
+                && !lan.contains(*id)
+                && !named.contains(*id)
+        })
+        .filter_map(|id| {
+            let entry = snapshot.get(id);
+            crate::liveness::is_gc_eligible(entry, now, node.liveness_policy).then(|| {
+                let e = entry.unwrap();
+                (e.last_ok_ms, e.first_seen_ms, id.clone())
+            })
+        })
+        .collect();
+
+    if eligible.is_empty() {
+        return;
+    }
+    // Oldest dead contacts first so the backlog drains deterministically.
+    eligible.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    let batch: Vec<String> = eligible
+        .into_iter()
+        .take(MAX_GC_PER_TICK)
+        .map(|(_, _, id)| id)
+        .collect();
+
+    let removed = {
+        let mut store = node.contacts.lock().await;
+        let removed = store.remove_many(&batch);
+        if !removed.is_empty() {
+            if let Err(e) = store.save() {
+                warn!(error = %e, "gc: failed to save contacts after removal");
+                return;
+            }
+        }
+        removed
+    };
+
+    if removed.is_empty() {
+        return;
+    }
+
+    {
+        let mut trust = node.trust.lock().await;
+        for id in &removed {
+            if trust.is_trusted(id) {
+                let _ = trust.set(id, false);
+            }
+        }
+    }
+    {
+        let mut lv = node.liveness.lock().await;
+        for id in &removed {
+            lv.forget(id);
+        }
+        if let Err(e) = lv.flush() {
+            warn!(error = %e, "gc: failed to flush liveness.json");
+        }
+    }
+
+    for id in &removed {
+        info!(peer = %id, "gc: auto-deleted dead contact (tombstone will propagate via sync)");
+    }
+    emit(&node.events, json!({ "type": "contacts" }));
 }
 
 /// Dial+sync contact-sync to `ids` with concurrency `MAINTENANCE_CONCURRENCY` and per-candidate timeout

@@ -16,6 +16,12 @@ const DEFAULT_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_GRACE_MS: i64 = 6 * 60 * 60 * 1000;
 /// Consecutive reach failures before a contact is considered dead.
 const DEFAULT_FAIL_STREAK: u32 = 3;
+/// Default Dust GC TTL for previously-alive contacts — 14 days.
+const DEFAULT_GC_TTL_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+/// Default Dust GC TTL for contacts never seen alive (`last_ok_ms == 0`) — 48 hours.
+const DEFAULT_GC_NEVER_OK_MS: i64 = 48 * 60 * 60 * 1000;
+/// Consecutive reach failures before a dead contact is eligible for Dust GC.
+const DEFAULT_GC_FAIL_STREAK: u32 = 10;
 /// `mark_alive` from hot paths is coalesced: at most one write per peer every 30 seconds.
 const COALESCE_MS: i64 = 30_000;
 
@@ -41,7 +47,7 @@ struct LivenessFile {
     peers: BTreeMap<String, LivenessEntry>,
 }
 
-/// Hiding policy: read ONCE from env at boot, `Copy`, no Mutex.
+/// Hiding & Dust GC policy: read ONCE from env at boot, `Copy`, no Mutex.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LivenessPolicy {
     pub(crate) ttl_ms: i64,
@@ -49,6 +55,14 @@ pub(crate) struct LivenessPolicy {
     pub(crate) fail_streak_min: u32,
     /// Kill switch. `false` = keep collecting evidence but hide nothing.
     pub(crate) hide_enabled: bool,
+    /// Dust GC kill switch. `false` = never auto-delete contacts.
+    pub(crate) gc_enabled: bool,
+    /// Dust GC TTL for contacts that were previously reachable (`last_ok_ms > 0`).
+    pub(crate) gc_ttl_ms: i64,
+    /// Dust GC TTL for contacts never seen alive (`last_ok_ms == 0`), measured from `first_seen_ms`.
+    pub(crate) gc_never_ok_ms: i64,
+    /// Minimum consecutive failures required before Dust GC can delete a contact.
+    pub(crate) gc_fail_streak_min: u32,
 }
 
 impl Default for LivenessPolicy {
@@ -58,6 +72,10 @@ impl Default for LivenessPolicy {
             grace_ms: DEFAULT_GRACE_MS,
             fail_streak_min: DEFAULT_FAIL_STREAK,
             hide_enabled: true,
+            gc_enabled: true,
+            gc_ttl_ms: DEFAULT_GC_TTL_MS,
+            gc_never_ok_ms: DEFAULT_GC_NEVER_OK_MS,
+            gc_fail_streak_min: DEFAULT_GC_FAIL_STREAK,
         }
     }
 }
@@ -72,16 +90,25 @@ impl LivenessPolicy {
                 .filter(|v| *v >= 0)
                 .unwrap_or(default)
         }
+        fn env_bool(key: &str, default: bool) -> bool {
+            match std::env::var(key).as_deref().map(str::trim) {
+                Ok("0") | Ok("false") | Ok("no") => false,
+                Ok("1") | Ok("true") | Ok("yes") => true,
+                _ => default,
+            }
+        }
         let d = Self::default();
         Self {
             ttl_ms: env_i64("P2P_LIVENESS_TTL_MS", d.ttl_ms),
             grace_ms: env_i64("P2P_LIVENESS_GRACE_MS", d.grace_ms),
             fail_streak_min: env_i64("P2P_LIVENESS_FAIL_STREAK", d.fail_streak_min as i64).max(1)
                 as u32,
-            hide_enabled: !matches!(
-                std::env::var("P2P_LIVENESS_HIDE").as_deref().map(str::trim),
-                Ok("0") | Ok("false") | Ok("no")
-            ),
+            hide_enabled: env_bool("P2P_LIVENESS_HIDE", d.hide_enabled),
+            gc_enabled: env_bool("P2P_GC_ENABLED", d.gc_enabled),
+            gc_ttl_ms: env_i64("P2P_GC_TTL_MS", d.gc_ttl_ms),
+            gc_never_ok_ms: env_i64("P2P_GC_NEVER_OK_MS", d.gc_never_ok_ms),
+            gc_fail_streak_min: env_i64("P2P_GC_FAIL_STREAK", d.gc_fail_streak_min as i64).max(1)
+                as u32,
         }
     }
 }
@@ -95,6 +122,26 @@ pub(crate) fn is_stale(entry: Option<&LivenessEntry>, now: i64, policy: Liveness
         e.last_ok_ms > 0 && now.saturating_sub(e.last_ok_ms) <= policy.ttl_ms;
     let terbukti_mati = e.fail_streak >= policy.fail_streak_min;
     sudah_lewat_grace && !bukti_hidup_segar && terbukti_mati
+}
+
+/// Dust GC predicate, a PURE function; callers still enforce exemptions (self, online, pinned, local_name).
+pub(crate) fn is_gc_eligible(
+    entry: Option<&LivenessEntry>,
+    now: i64,
+    policy: LivenessPolicy,
+) -> bool {
+    if !policy.gc_enabled {
+        return false;
+    }
+    let Some(e) = entry else { return false };
+    if e.fail_streak < policy.gc_fail_streak_min {
+        return false;
+    }
+    if e.last_ok_ms > 0 {
+        now.saturating_sub(e.last_ok_ms) > policy.gc_ttl_ms
+    } else {
+        e.first_seen_ms > 0 && now.saturating_sub(e.first_seen_ms) > policy.gc_never_ok_ms
+    }
 }
 
 pub(crate) struct LivenessStore {
@@ -234,6 +281,10 @@ mod tests {
             grace_ms: 1_000,
             fail_streak_min: 2,
             hide_enabled: true,
+            gc_enabled: true,
+            gc_ttl_ms: 10_000,
+            gc_never_ok_ms: 3_000,
+            gc_fail_streak_min: 5,
         }
     }
 
@@ -350,5 +401,64 @@ mod tests {
         let p = LivenessPolicy::default();
         assert_eq!(p.ttl_ms, 24 * 60 * 60 * 1000);
         assert!(p.hide_enabled);
+        assert!(p.gc_enabled);
+        assert_eq!(p.gc_ttl_ms, 14 * 24 * 60 * 60 * 1000);
+        assert_eq!(p.gc_never_ok_ms, 48 * 60 * 60 * 1000);
+        assert_eq!(p.gc_fail_streak_min, 10);
+    }
+
+    #[test]
+    fn gc_disabled_never_eligible() {
+        let mut p = policy();
+        p.gc_enabled = false;
+        let e = LivenessEntry {
+            first_seen_ms: 1,
+            last_ok_ms: 0,
+            last_probe_ms: 99_999,
+            fail_streak: 99,
+        };
+        assert!(!is_gc_eligible(Some(&e), 100_000, p));
+    }
+
+    #[test]
+    fn gc_requires_min_fail_streak() {
+        let p = policy();
+        let e = LivenessEntry {
+            first_seen_ms: 1,
+            last_ok_ms: 0,
+            last_probe_ms: 99_999,
+            fail_streak: 4, // below gc_fail_streak_min (5)
+        };
+        assert!(!is_gc_eligible(Some(&e), 100_000, p));
+    }
+
+    #[test]
+    fn gc_never_ok_respects_ttl() {
+        let p = policy();
+        let e = LivenessEntry {
+            first_seen_ms: 1_000,
+            last_ok_ms: 0,
+            last_probe_ms: 3_500,
+            fail_streak: 5,
+        };
+        // 4_000 - 1_000 = 3_000 <= gc_never_ok_ms (3_000) -> not yet
+        assert!(!is_gc_eligible(Some(&e), 4_000, p));
+        // 4_001 - 1_000 = 3_001 > 3_000 -> eligible
+        assert!(is_gc_eligible(Some(&e), 4_001, p));
+    }
+
+    #[test]
+    fn gc_was_alive_respects_ttl() {
+        let p = policy();
+        let e = LivenessEntry {
+            first_seen_ms: 1,
+            last_ok_ms: 5_000,
+            last_probe_ms: 15_000,
+            fail_streak: 5,
+        };
+        // 15_000 - 5_000 = 10_000 <= gc_ttl_ms (10_000) -> not yet
+        assert!(!is_gc_eligible(Some(&e), 15_000, p));
+        // 15_001 - 5_000 = 10_001 > 10_000 -> eligible
+        assert!(is_gc_eligible(Some(&e), 15_001, p));
     }
 }

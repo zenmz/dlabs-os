@@ -31,3 +31,7 @@ DChat Settings → `setPresenceNickname()` writes `Setting p2p_nickname` → `wr
 **Laravel mirror:** the daemon pushes `{type:"identity", endpoint_id, nickname}` on `/events` (snapshot-on-connect); `p2p:listen` copies it to `Setting p2p_effective_nickname`. `P2pService::presenceNickname()` reads: override `p2p_nickname` → mirror → cold-start `GET /identity` (returns `nickname` too).
 
 Limit: no "reset to default". `P2pController::updateConfig` guards `if (! empty($nickname))`, so clearing the override is ignored.
+
+## Automatic removal
+
+Dead contacts are deleted for real by Dust GC once their liveness verdict is old enough and their fail streak is long enough; a named (`local_name`), pinned, online or LAN contact is exempt. The delete is a normal contact delete, so it propagates. Rules and env knobs: [`21-liveness-ghost-pruning.md#dust-gc-permanent-delete`](21-liveness-ghost-pruning.md#dust-gc-permanent-delete).

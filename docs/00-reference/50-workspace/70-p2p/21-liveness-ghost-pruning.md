@@ -54,6 +54,30 @@ The tick exits early if the contact list is empty (a transient `list()` error wo
 
 Effective values are logged at boot (`liveness policy aktif`); `docker-compose.yml` forwards all four (`x-liveness-env`).
 
+## Dust GC (permanent delete)
+
+Hiding is reversible; Dust GC is the only path that deletes a contact. It runs at the end of the same 60 s maintenance tick (`tasks.rs::gc_dead_contacts`), removes at most `MAX_GC_PER_TICK = 20` contacts per tick (oldest `last_ok_ms` first, then `first_seen_ms`, then id — a deterministic drain that bounds churn under a clock or network anomaly), and writes Automerge delete tombstones through `ContactStore::remove_many`, so a peer that still holds the contact applies the delete on the next contact sync instead of resurrecting it.
+
+| Exempt (never deleted) | Why |
+|---|---|
+| self | — |
+| online peers, LAN neighbors | reachable right now |
+| pinned contacts | the owner asked to keep them |
+| contacts with a `local_name` | the owner named them |
+
+Trusted is **not** an exemption: LAN mDNS auto-trusts peers, so dead test nodes would otherwise live forever.
+
+Eligible needs all of: `gc_enabled`, `fail_streak >= gc_fail_streak_min`, grace elapsed after the last live proof, and dead by TTL — `last_ok_ms > 0` uses `gc_ttl_ms`, a contact never seen alive uses `gc_never_ok_ms` from `first_seen_ms`. The predicate is `liveness.rs::is_gc_eligible` (pure); the exemptions live in the caller, which reads `online_peer_ids`, `lan_neighbors`, pins and `local_names` first.
+
+| Env | Default | Meaning |
+|---|---|---|
+| `P2P_GC_ENABLED` | 1 | `0` = never auto-delete |
+| `P2P_GC_TTL_MS` | 1209600000 (14 days) | dead after the last success |
+| `P2P_GC_NEVER_OK_MS` | 172800000 (48 h) | dead after first sight, never reached |
+| `P2P_GC_FAIL_STREAK` | 10 | minimum consecutive `fail_streak` |
+
+A failed `contacts.save()` leaves the store unchanged for that batch. `contacts.rs::auto_delete_propagates_to_peer_via_sync` covers A deleting, B and C receiving the tombstone, and no resurrection.
+
 ## API
 
 - `GET /crdt/contacts` and `GET /crdt/contacts/search` use the **same** predicate and accept `include_stale=1` (mark `"stale": true` instead of hiding).

@@ -36,6 +36,10 @@ impl LocalNameStore {
         self.data.names.get(id).cloned()
     }
 
+    pub(crate) fn keys(&self) -> std::collections::BTreeSet<String> {
+        self.data.names.keys().cloned().collect()
+    }
+
     /// Sets the override; an empty or `None` name removes the entry.
     pub(crate) fn set(&mut self, id: &str, name: Option<&str>) -> Result<()> {
         match name.map(str::trim).filter(|s| !s.is_empty()) {
