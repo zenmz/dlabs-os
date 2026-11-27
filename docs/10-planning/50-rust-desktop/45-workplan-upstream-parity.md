@@ -113,6 +113,7 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 ### U4.2 Fix `test_agent_confirmations`
 - **Status:** done
 - **Done:** attached a live `AgentMesh` with local capability handler, project roster, and peer `AgentCard` in `setup_aichat_app_with_mesh` (`aichat_widget_test.rs`) asserting upstream `done` (local) and `pending` + outbound `agent.action_request` (peer) outcomes, alongside a separate 503 unavailable case (`test_agent_confirmations_returns_failed_when_mesh_unavailable`).
+- **Note:** the inserted confirmations carried a hardcoded `created_at`, so they aged past the 24-hour TTL and both tests started failing a day later; the fixtures now use `datetime('now')`.
 
 ### U4.3 One AI config for core and AiChat
 - **Status:** done

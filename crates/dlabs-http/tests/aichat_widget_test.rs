@@ -555,8 +555,8 @@ async fn test_agent_confirmations() {
             id, kind, target, peer, capability, project_ref, args, question, thread_id,
             summary, status, corr_id, result, created_at, updated_at
         ) VALUES
-        ('conf-local-1', 'action', 'local', NULL, 'tracker.plant', NULL, '{}', '', '', 'Plant a task', 'pending', 'c-local', NULL, '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z'),
-        ('conf-peer-1', 'action', 'peer', ?, 'tracker.plant', ?, '{}', '', '', 'Ask Rifan to plant', 'pending', 'c-peer', NULL, '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z')",
+        ('conf-local-1', 'action', 'local', NULL, 'tracker.plant', NULL, '{}', '', '', 'Plant a task', 'pending', 'c-local', NULL, datetime('now'), datetime('now')),
+        ('conf-peer-1', 'action', 'peer', ?, 'tracker.plant', ?, '{}', '', '', 'Ask Rifan to plant', 'pending', 'c-peer', NULL, datetime('now'), datetime('now'))",
     )
     .bind(TEAM_MEMBER)
     .bind(project.to_value().to_string())
@@ -620,7 +620,7 @@ async fn test_agent_confirmations_returns_failed_when_mesh_unavailable() {
         ) VALUES (
             'conf-503-1', 'action', 'local', NULL, 'dproject.create_file', NULL, '{}',
             'Allow file creation?', 't-1', 'Create main.rs', 'pending', 'c-1', NULL,
-            '2026-11-25T00:00:00Z', '2026-11-25T00:00:00Z'
+            datetime('now'), datetime('now')
         )",
     )
     .execute(&pool)

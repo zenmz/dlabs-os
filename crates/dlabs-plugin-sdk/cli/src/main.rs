@@ -452,7 +452,9 @@ fn handle_build(args: &[String]) -> ExitCode {
     let pkg_name = get_package_name_from_cargo_toml();
     let profile = if release { "release" } else { "debug" };
     let wasm_name = format!("{}.wasm", pkg_name.replace('-', "_"));
-    let wasm_path = PathBuf::from("target")
+    // Cargo writes under `CARGO_TARGET_DIR` when it is set, so the artifact lookup has to follow it.
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), PathBuf::from);
+    let wasm_path = target_dir
         .join("wasm32-wasip2")
         .join(profile)
         .join(&wasm_name);
