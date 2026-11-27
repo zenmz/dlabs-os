@@ -293,6 +293,7 @@
     }
 
     function fail(msg) {
+        console.warn('[dchat-call] failed:', mode, phase, msg);
         errorMsg = msg;
         statusText = $t('ui.call.failed');
         phase = 'failed';
