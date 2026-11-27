@@ -352,6 +352,10 @@ pub fn create_app(state: AppState) -> Router {
             "/api/onboarding/complete",
             post(preferences::complete_onboarding),
         )
+        .route(
+            "/api/onboarding/tour-seen",
+            post(preferences::mark_tour_seen),
+        )
         // Unsplash proxy
         .route("/api/unsplash/search", get(preferences::search_unsplash))
         .route(

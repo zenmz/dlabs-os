@@ -200,7 +200,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `pnpm test:js`, `pnpm build`. Manual: drag an icon (the tile follows the pointer and previews its cell); rubber-band two icons and press Delete (both shortcuts go, the apps stay in Dock and Launchpad); typing Backspace in a window does nothing to the desktop.
 
 ### S1.14 Post-onboarding feature showcase
-- **Status:** todo. Rust has no `WelcomeShowcase.svelte`, no `featureTourSeen` in the boot payload, and no `POST /api/onboarding/tour-seen`.
+- **Status:** done. `WelcomeShowcase.svelte` ships with the four images bundled through Vite (`resources/assets/onboarding/`), the boot payload carries `featureTourSeen`, and `POST /api/onboarding/tour-seen` upserts the setting.
 - **Upstream:** e3b808c. Five pages shown once after onboarding and again from the desktop context menu (`desktopMenu.welcomeTour`); `?tour=1` previews it. Backend: `DesktopController` adds `featureTourSeen` (setting `feature_tour_seen === true`) to the boot data; `OnboardingController::markTourSeen` upserts the setting and returns `{"featureTourSeen": true}`; `completeOnboarding()` opens the tour.
 - **Rust target:** `crates/dlabs-http/src/shell.rs` (boot payload next to `onboarded`, same settings query), `crates/dlabs-http/src/preferences.rs` (`mark_tour_seen` beside `complete_onboarding`), `crates/dlabs-http/src/router.rs` (route), `resources/js/kernel/desktop/{WelcomeShowcase.svelte,onboardingStore.js,Desktop.svelte,ContextMenu.svelte}`, `resources/js/kernel/lang/{en,id}.json`, `docs/00-reference/50-workspace/60-lock-onboarding.md`.
 - **Change:**

@@ -719,6 +719,16 @@ pub async fn complete_onboarding(
     (StatusCode::OK, Json(json!({ "onboarded": true }))).into_response()
 }
 
+pub async fn mark_tour_seen(State(state): State<AppState>) -> Response {
+    let pool_opt = state.pool().await;
+    let Some(pool) = pool_opt.as_ref() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+
+    let _ = state.set_setting(pool, "feature_tour_seen", &true).await;
+    (StatusCode::OK, Json(json!({ "featureTourSeen": true }))).into_response()
+}
+
 // ==========================================
 // Unsplash Proxy
 // ==========================================

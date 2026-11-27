@@ -13,6 +13,7 @@
     export let onLock = null;
     export let onLockSettings = () => {};
     export let onArrangeIcons = () => {};
+    export let onOpenWelcomeTour = () => {};
     // [{ key, label }] of widgets the user hid; each gets its own "show" item.
     export let hiddenWidgets = [];
     export let onShowWidget = () => {};
@@ -35,6 +36,7 @@
         })),
         ...(onLock ? [{ label: $t('desktopMenu.lock'), onSelect: () => { onLock(); onClose(); } }] : []),
         { label: $t('desktopMenu.pinSettings'), onSelect: () => { onLockSettings(); onClose(); } },
+        { label: $t('desktopMenu.welcomeTour'), onSelect: () => { onOpenWelcomeTour(); onClose(); } },
     ];
 
     // Screen-edge placement: the menu first renders at the click point to be MEASURED (`visibility:hidden`, no flicker), then moves to a position that fits.

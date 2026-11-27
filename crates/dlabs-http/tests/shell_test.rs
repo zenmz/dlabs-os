@@ -9,6 +9,7 @@ use std::path::PathBuf;
 fn test_render_shell_html_matches_blade_template() {
     let boot = BootPayload {
         onboarded: true,
+        feature_tour_seen: false,
         lock_enabled: false,
         idle_minutes: 0,
         pin_length: 6,

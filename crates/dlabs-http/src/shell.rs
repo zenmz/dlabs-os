@@ -13,6 +13,8 @@ use std::path::Path;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BootPayload {
     pub onboarded: bool,
+    #[serde(rename = "featureTourSeen")]
+    pub feature_tour_seen: bool,
     #[serde(rename = "lockEnabled")]
     pub lock_enabled: bool,
     #[serde(rename = "idleMinutes")]
@@ -40,6 +42,7 @@ pub async fn resolve_boot_payload(
     config: &dlabs_config::Config,
 ) -> BootPayload {
     let mut onboarded = false;
+    let mut feature_tour_seen = false;
     let mut lock_enabled = false;
     let mut pin_length = 6;
     let mut idle_minutes = 0;
@@ -49,6 +52,7 @@ pub async fn resolve_boot_payload(
         let rows = sqlx::query(
             "SELECT key, value FROM settings WHERE key IN (
                 'onboarding_completed',
+                'feature_tour_seen',
                 'lock_pin',
                 'lock_idle_minutes',
                 'user_display_name'
@@ -66,6 +70,11 @@ pub async fn resolve_boot_payload(
             match key.as_str() {
                 "onboarding_completed" => {
                     onboarded = parsed_json
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(raw_val == "1" || raw_val == "true");
+                }
+                "feature_tour_seen" => {
+                    feature_tour_seen = parsed_json
                         .and_then(|v| v.as_bool())
                         .unwrap_or(raw_val == "1" || raw_val == "true");
                 }
@@ -99,6 +108,7 @@ pub async fn resolve_boot_payload(
 
     BootPayload {
         onboarded,
+        feature_tour_seen,
         lock_enabled,
         idle_minutes,
         pin_length,

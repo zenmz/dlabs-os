@@ -23,8 +23,9 @@
     import LockScreen from './LockScreen.svelte';
     import LockSettingsDialog from './LockSettingsDialog.svelte';
     import WelcomeWizard from './WelcomeWizard.svelte';
+    import WelcomeShowcase from './WelcomeShowcase.svelte';
     import { locked, pinEnabled, lock } from './lockStore.js';
-    import { onboarded } from './onboardingStore.js';
+    import { onboarded, featureTourOpen, openFeatureTour, dismissFeatureTour } from './onboardingStore.js';
     import { displayFullscreen, displayFullscreenSupported, toggleDisplayFullscreen, escapeBelongsToFullscreen } from './displayStore.js';
     import { isEditableTarget } from '../lib/formKeys.js';
     import { computeDockLayout, insertionIndex, DOCK_ICON_MAX, DOCK_ICON_MIN } from '../lib/dockLayout.js';
@@ -509,6 +510,10 @@
         <WidgetHost />
     </div>
 
+    {#if $featureTourOpen}
+        <WelcomeShowcase on:close={dismissFeatureTour} />
+    {/if}
+
     {#if contextMenu}
         <ContextMenu
             x={contextMenu.x}
@@ -525,6 +530,7 @@
             onLock={$pinEnabled ? lock : null}
             onLockSettings={openLockSettings}
             onArrangeIcons={() => arrangeIcons(desktopGridMetrics())}
+            onOpenWelcomeTour={openFeatureTour}
         />
     {/if}
 

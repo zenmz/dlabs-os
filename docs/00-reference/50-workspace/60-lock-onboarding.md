@@ -23,6 +23,7 @@ The desktop boots (plugin fetch, widgets, background) only when `onboarded && !l
 | `lock_pin` | `{ hash, length }` (bcrypt) | `LockService::setPin` |
 | `lock_idle_minutes` | idle → auto-lock (0 = off) | `LockService::setIdleMinutes` |
 | `onboarding_completed` | `true` after wizard | `OnboardingController` |
+| `feature_tour_seen` | `true` after post-onboarding tour | `OnboardingController` |
 | `user_display_name`, `workspace_name` | names | wizard |
 
 ## Backend
@@ -34,9 +35,10 @@ The desktop boots (plugin fetch, widgets, background) only when `onboarded && !l
 ## Frontend
 
 - `lockStore.js`: starts locked on every fresh load when a PIN exists; idle timer resets on pointer/keyboard activity, not armed while locked.
-- `onboardingStore.js`: `onboarded` + `completeOnboarding()`.
+- `onboardingStore.js`: `onboarded`, `featureTourOpen` (auto-opens after `completeOnboarding()`, or via `?tour=1` query param), and `dismissFeatureTour()`.
 - `LockScreen.svelte`: clock (`--dlabsos-fs-display`), `Avatar` + masked `PinInput`, blurred wallpaper (`backgroundStore`), shake on wrong PIN, fade on unlock (GSAP `@dlabsos/shared/motion`).
 - `WelcomeWizard.svelte`: macOS Setup Assistant style on `BrandBackdrop`; intro with `DlabsLogo` + cycling greeting + light↔dark showcase; full-screen steps (name `user` → optional PIN `lock` → appearance `palette`); Continue bottom-center, Back top-left, slide+fade (respects reduced motion).
+- `WelcomeShowcase.svelte`: post-onboarding 5-page fullscreen feature tour (`--dlabsos-glass-*` tokens) over the desktop: Page 1 auto-plays and settles on the reflective 5-squircle shelf, Pages 2–5 highlight DLabsOS pillars with bespoke illustrations, staggered GSAP animations, 3D pointer tilt, capability chips, keyboard nav (`←`/`→`/`Esc`), and `prefers-reduced-motion`/`prefers-reduced-transparency` fallbacks.
 - `LockSettingsDialog.svelte`: set/change/disable PIN + idle, from the desktop context menu ("PIN settings…"); "Lock" appears when a PIN is active.
 
 ## Routes (`routes/desktop.php`, group `api.`, CSRF-exempt)
@@ -49,5 +51,6 @@ The desktop boots (plugin fetch, widgets, background) only when `onboarded && !l
 | `PUT /api/lock/idle` | idle minutes 0–120 |
 | `POST /api/lock/verify` | `{ ok }`; `throttle:8,1` |
 | `POST /api/onboarding/complete` | name + optional PIN, mark done |
+| `POST /api/onboarding/tour-seen` | mark post-onboarding feature tour seen |
 
 Tests: `tests/Feature/LockTest.php`, `tests/Feature/OnboardingTest.php`.
