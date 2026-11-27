@@ -32,7 +32,6 @@
         "minHeight": 600,
         "center": true,
         "visible": false,
-        "maximized": true,
         "theme": "Dark",
         "titleBarStyle": "Transparent",
         "backgroundColor": "#000000"

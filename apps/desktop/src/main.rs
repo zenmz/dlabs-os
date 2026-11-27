@@ -156,6 +156,11 @@ fn main() -> ExitCode {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_denylist(&["splash"])
+                // Launch always goes fullscreen/maximized (`reveal_main_window`); only the windowed frame is remembered.
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        .difference(tauri_plugin_window_state::StateFlags::FULLSCREEN | tauri_plugin_window_state::StateFlags::MAXIMIZED),
+                )
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
@@ -467,6 +472,12 @@ fn reveal_main_window(handle: &tauri::AppHandle, url: &str) {
             let _ = main_win.navigate(url);
         }
         let _ = main_win.show();
+        // macOS fullscreen is a Space the user leaves with the green button; elsewhere it would hide the taskbar with no way out.
+        if cfg!(target_os = "macos") {
+            let _ = main_win.set_fullscreen(true);
+        } else {
+            let _ = main_win.maximize();
+        }
         let _ = main_win.set_focus();
     }
     if let Some(splash_win) = handle.get_webview_window("splash") {
