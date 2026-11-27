@@ -17,7 +17,7 @@ widgets/{Name}/
 ```
 
 - `surfaces`: `{ id, kind, order?, title?, width?, height?, grid? }`; `kind` = `rail` (card) · `overlay` (free panel) · `window` (opened via `ctx.openWindow`) · `embed` (mounted inside another package's element; `provides: "assistant"` backs the plugin `ctx.assistant`, so `mountSurface(id, container, ctx)` / `unmountSurface(id, container)` may run once per host element, with `ctx.args = {scope, focus, onTurnEnd}`). `backend` = PascalCase package folder; `apiBase` optional.
-- `grid?: { colSpan, rowSpan, minColSpan?, minRowSpan? }` (rail/overlay, default `{1,1}`): default size. `min*` fall back to `colSpan`/`rowSpan`; a widget without `min*` is not resizable (metrics rail cards). Actual position/size is a runtime preference ([grid](#desktop-widget-grid-rail--overlay)).
+- `grid?: { colSpan, rowSpan, minColSpan?, minRowSpan? }` (rail/overlay, default `{1,1}`): default size. `min*` fall back to `colSpan`/`rowSpan`, so a widget without `min*` can only grow; one with `min*` can also shrink. Actual position/size is a runtime preference ([grid](#desktop-widget-grid-rail--overlay)).
 - One package may have many surfaces sharing one store (metrics: 3 rail cards + 1 window, one SSE connection).
 - The kernel never hard-imports a widget; discovery is by `manifest.json` scan (`widgetLoader.js`). Catalog = filesystem + `widgets/{Name}/README.md`.
 
@@ -48,15 +48,17 @@ export function unmountSurface(surfaceId) { /* unmount stored instance */ }
 
 ## Desktop widget grid (rail & overlay)
 
-`rail` + `overlay` surfaces sit on a **24 × 14 virtual grid** over the desktop (`WidgetHost.svelte`, `position:fixed; inset:0; display:grid`). Users drag via a grip handle; `overlay` surfaces also resize via 8 handles. Position and size persist server-side.
+`rail` + `overlay` surfaces sit on a **24 × 14 virtual grid** over the desktop (`WidgetHost.svelte`, `position:fixed; inset:0; display:grid`). Users drag via a thin strip in the card's top padding (`.grid-slot-drag`, grabber pill on hover), so text and clickable cards are never a drag source; every surface resizes via 8 handles and hides via a close chip at its top-right. Position, size and visibility persist server-side.
 
 - Widgets are fluid via CSS (Fluid Grid + `@container`) following `rowSpan`/`colSpan`, not JS size observation.
 - `.grid-slot` STRETCHES to `colSpan × rowSpan`: every widget MUST be `width:100%; height:100%`, so collision detection matches what is visible.
-- `Setting` `widget_layout` = `{"slug:id": {"col","row","colSpan","rowSpan"}}` (`app/Support/WidgetLayout.php`); stored fields win over manifest defaults (`widgetLayoutStore.js::layoutFor`).
-- Resize only for `kind:'overlay'` (handles wrapped in `{#if s.kind === 'overlay'}`).
-- Anti-overlap: `findFreeSlot(target, span, others)` spiral-searches (Chebyshev) for a free cell; called in `stopDrag()` and `stopResize()` (a colliding resize shrinks first). Full grid → overlap allowed.
-- Defaults: rail auto-flows the right column by `order` with a 1-row gap; overlay uses legacy positions with buffers.
-- `GET/PUT /api/widget-layout` (`WidgetLayoutController`): fields `col,row,colSpan,rowSpan` validated `sometimes` (entries may be partial); keys not whitelisted against manifests; `widget:uninstall` calls `WidgetLayout::remove($slug)`.
+- `Setting` `widget_layout` = `{"slug:id": {"col","row","colSpan","rowSpan","hidden"}}`; stored fields win over manifest defaults (`widgetLayoutStore.js::layoutFor`), and the host resolves the same map for MCP (`crates/dlabs-mcp/src/tools/desktop_context.rs::resolve_widget_layout`).
+- Resize for rail and overlay; drag/resize start from the rendered geometry (`positioned`), since a never-moved rail sits at a stacked row `layoutFor` does not know.
+- Hide: the close chip sets `hidden: true`; hidden surfaces leave the grid and rails do not reserve their rows. The desktop context menu lists one "Show Widget: …" per hidden surface; a re-shown surface whose slot is taken moves to the nearest free slot.
+- Desktop context menu alternates two layout actions by `railsAreStacked()`: "Stack Widgets to the Right" (`stackRailsRight()`: rails flush against the right edge in `order`, keeping sizes; overlays move only when covered) and, once stacked, "Tidy Widgets" (`defaultWidgetLayout()`: a layout holding only the hidden flags, so every surface returns to its spaced default). Hidden flags survive both.
+- Anti-overlap: a drag snaps via `findFreeSlot(target, span, others)` (nearest free cell; full grid → overlap allowed). A resize never moves the widget: `clampResizeBox()` keeps the edge opposite the handle fixed and stops the dragged edges before the first neighbour.
+- Defaults: rail auto-flows the right column by `order` with a 1-row gap; overlays default to greeting `{8,3}` and panel `{6,8}`, mirrored in `widgetLayoutStore.js` and `resolve_widget_layout`.
+- `GET/PUT /api/widget-layout` (`crates/dlabs-http/src/preferences.rs`): `layout` is required and must be an object (an empty map resets); fields `col` 0-23, `row` 0-13, `colSpan` 1-24, `rowSpan` 1-14, `hidden` boolean, each optional and reported as `layout.<key>.<field>`; keys are not whitelisted against manifests; uninstalling a widget drops its entries (`remove_widget_layout_entries`).
 - MCP: `widget.get_layout`, `widget.set_position` (`{key,col,row}`, merges), `widget.set_size` (`{key,colSpan,rowSpan}`, merges) ([`50-mcp-tools.md`](50-mcp-tools.md)).
 - Store `widgetLayoutStore.js` (server-only, no localStorage): `loadWidgetLayout`, `saveWidgetLayout(key, patch)`, `layoutFor`/`spanFor`/`minSpanFor`/`clampToGrid`/`rectsOverlap`/`findFreeSlot`.
 

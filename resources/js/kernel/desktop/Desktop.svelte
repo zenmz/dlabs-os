@@ -5,7 +5,8 @@
     import { windows, openWindow, focusWindow, restoreWindow, activeSpaceId, goToSpace, exitSpace, centerAllWindows, appIsFocused, hideAllWindowsForApp } from './windowStore.js';
     import { dockHidden, dockOrder, loadDock, saveDockHidden, saveDockOrder, orderApps } from './dockStore.js';
     import { pluginRegistry } from './pluginRegistry.js';
-    import { loadWidgets, reloadWidgets } from './widgetLoader.js';
+    import { loadWidgets, reloadWidgets, widgetSurfaces } from './widgetLoader.js';
+    import { widgetLayout, setWidgetHidden, isWidgetHidden, stackRailsRight, railsAreStacked, defaultWidgetLayout, applyWidgetLayout } from './widgetLayoutStore.js';
     import Window from './Window.svelte';
     import Background from './Background.svelte';
     import DockIcon from './DockIcon.svelte';
@@ -36,6 +37,7 @@
     import { addIcon, arrangeIcons, loadDesktopIcons } from './desktopIconStore.js';
     import './themeStore.js';
     import './skinStore.js';
+    import './wallpaperTone.js';
 
     let apps = [];
     let contextMenu = null;
@@ -263,6 +265,16 @@
             draftOrder = next;
         }
     }
+
+    // Reactive: the Rust host loads widget manifests at runtime (`GET /api/widgets`).
+    $: gridWidgetSurfaces = $widgetSurfaces.filter((s) => s.kind === 'rail' || s.kind === 'overlay');
+    const widgetLabel = (s) => {
+        const sub = s.title ?? (gridWidgetSurfaces.filter((o) => o.slug === s.slug).length > 1 ? s.id : null);
+        return sub ? `${s.widgetName} \u00b7 ${sub.charAt(0).toUpperCase()}${sub.slice(1)}` : s.widgetName;
+    };
+    $: hiddenWidgets = gridWidgetSurfaces
+        .filter((s) => isWidgetHidden(`${s.slug}:${s.id}`, $widgetLayout))
+        .map((s) => ({ key: `${s.slug}:${s.id}`, label: widgetLabel(s) }));
 
     function openContextMenu(event) {
         // The background menu only applies when the right-click hits the empty desktop background.
@@ -538,6 +550,11 @@
             onOpenSystemHealth={openSystemHealthDialog}
             onChangeBackground={openBackgroundPicker}
             onChangeTheme={openThemeDialog}
+            {hiddenWidgets}
+            onShowWidget={(key) => setWidgetHidden(key, false)}
+            widgetsStacked={railsAreStacked(gridWidgetSurfaces, $widgetLayout)}
+            onStackWidgets={() => applyWidgetLayout(stackRailsRight(gridWidgetSurfaces, $widgetLayout))}
+            onTidyWidgets={() => applyWidgetLayout(defaultWidgetLayout($widgetLayout))}
             onLock={$pinEnabled ? lock : null}
             onLockSettings={openLockSettings}
             onArrangeIcons={() => arrangeIcons(desktopGridMetrics())}

@@ -1,8 +1,8 @@
 <script>
     // Renders rail/overlay widget surfaces on a 24x14 virtual grid spanning the desktop; `window` surfaces are mounted by Window.svelte.
-    // Only `overlay` surfaces get resize handles; `.grid-slot` stretches to the reserved colSpan/rowSpan so render size matches the size used for collision detection (findFreeSlot).
-    import { onDestroy, onMount, mount as mountComponent, unmount as unmountComponent } from 'svelte';
-    import GripVertical from '@lucide/svelte/icons/grip-vertical';
+    // Every grid surface gets resize handles; `.grid-slot` stretches to the reserved colSpan/rowSpan so render size matches the size used for collision detection.
+    import { onDestroy, onMount, tick, mount as mountComponent, unmount as unmountComponent } from 'svelte';
+    import XIcon from '@lucide/svelte/icons/x';
     import { loadWidget, widgetSurfaces } from './widgetLoader.js';
     import { buildCtx } from '../sdk/buildCtx.js';
     import { locale, ensureCatalog, t, tSync } from '@dlabsos/i18n';
@@ -17,16 +17,20 @@
         widgetLayout,
         loadWidgetLayout,
         saveWidgetLayout,
+        setWidgetHidden,
+        isWidgetHidden,
         layoutFor,
         minSpanFor,
         hasSavedPosition,
         clampToGrid,
         rectsOverlap,
         findFreeSlot,
+        clampResizeBox,
     } from './widgetLayoutStore.js';
 
-    const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
+    // The Rust host loads widget manifests at runtime, so the surface list is a store and must stay reactive.
     $: surfaces = $widgetSurfaces;
+    const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
     $: railSurfaces = surfaces.filter((s) => s.kind === 'rail').sort(byOrder);
     $: overlaySurfaces = surfaces.filter((s) => s.kind === 'overlay').sort(byOrder);
     $: gridSurfaces = [...railSurfaces, ...overlaySurfaces];
@@ -74,7 +78,7 @@
     let resizeBox = null;
 
     // Drag/resize preview is kept apart from $widgetLayout to avoid a store write per frame; saved once on pointerup.
-    $: visibleSurfaces = gridSurfaces.filter((s) => !coreBlocked.has(s.slug));
+    $: visibleSurfaces = gridSurfaces.filter((s) => !coreBlocked.has(s.slug) && !isWidgetHidden(keyOf(s), $widgetLayout));
 
     $: positioned = (() => {
         let cumulativeRailRow = 0;
@@ -101,12 +105,34 @@
             .map((p) => ({ col: p.col, row: p.row, colSpan: p.colSpan, rowSpan: p.rowSpan }));
     }
 
+    // A re-shown widget keeps its old slot, which another widget may have taken meanwhile: move it to the nearest free slot.
+    let prevHidden = null;
+    $: hiddenNow = new Set(gridSurfaces.map(keyOf).filter((k) => isWidgetHidden(k, $widgetLayout)));
+    $: {
+        if (prevHidden) {
+            for (const k of prevHidden) {
+                if (!hiddenNow.has(k)) tick().then(() => relocateIfOverlapping(k));
+            }
+        }
+        prevHidden = hiddenNow;
+    }
+
+    function relocateIfOverlapping(key) {
+        const me = positioned.find((p) => p.key === key);
+        if (!me) return;
+        const others = otherRects(key);
+        if (!others.some((o) => rectsOverlap(me, o))) return;
+        const slot = findFreeSlot({ col: me.col, row: me.row }, { colSpan: me.colSpan, rowSpan: me.rowSpan }, others);
+        saveWidgetLayout(key, { col: slot.col, row: slot.row });
+    }
+
     function startDrag(event, s) {
         event.preventDefault();
         if (!gridEl) return;
 
         const key = keyOf(s);
-        const layout = layoutFor(key, s, $widgetLayout);
+        // Rails never dragged sit at a stacked row that only `positioned` knows, not layoutFor.
+        const layout = positioned.find((p) => p.key === key) ?? layoutFor(key, s, $widgetLayout);
         const rect = gridEl.getBoundingClientRect();
         const { cellW, cellH } = cellSize(rect);
 
@@ -150,7 +176,8 @@
         if (!gridEl) return;
 
         const key = keyOf(s);
-        const layout = layoutFor(key, s, $widgetLayout);
+        // Rails never dragged sit at a stacked row that only `positioned` knows, not layoutFor.
+        const layout = positioned.find((p) => p.key === key) ?? layoutFor(key, s, $widgetLayout);
 
         resizeKey = key;
         resizeDir = dir;
@@ -169,51 +196,24 @@
         const { cellW, cellH } = cellSize(rect);
         const dCol = Math.round((event.clientX - resizeStartPx.x) / cellW);
         const dRow = Math.round((event.clientY - resizeStartPx.y) / cellH);
+        const s = resizeStart;
+        const west = resizeDir.includes('w');
+        const north = resizeDir.includes('n');
 
-        let { col, row, colSpan, rowSpan } = resizeStart;
+        let colSpan = s.colSpan;
+        let rowSpan = s.rowSpan;
+        if (west) colSpan -= dCol;
+        else if (resizeDir.includes('e')) colSpan += dCol;
+        if (north) rowSpan -= dRow;
+        else if (resizeDir.includes('s')) rowSpan += dRow;
 
-        if (resizeDir.includes('e')) colSpan = resizeStart.colSpan + dCol;
-        if (resizeDir.includes('s')) rowSpan = resizeStart.rowSpan + dRow;
-        if (resizeDir.includes('w')) {
-            colSpan = resizeStart.colSpan - dCol;
-            col = resizeStart.col + dCol;
-        }
-        if (resizeDir.includes('n')) {
-            rowSpan = resizeStart.rowSpan - dRow;
-            row = resizeStart.row + dRow;
-        }
+        // The edge opposite the handle is the anchor, so only the dragged edge may reach the grid border.
+        const maxColSpan = west ? s.col + s.colSpan : GRID_COLS - s.col;
+        const maxRowSpan = north ? s.row + s.rowSpan : GRID_ROWS - s.row;
+        colSpan = Math.min(Math.max(colSpan, resizeMinSpan.minColSpan), maxColSpan);
+        rowSpan = Math.min(Math.max(rowSpan, resizeMinSpan.minRowSpan), maxRowSpan);
 
-        // On hitting the minimum, pull back the moved edge so the opposite edge stays put.
-        if (colSpan < resizeMinSpan.minColSpan) {
-            if (resizeDir.includes('w')) col -= resizeMinSpan.minColSpan - colSpan;
-            colSpan = resizeMinSpan.minColSpan;
-        }
-        if (rowSpan < resizeMinSpan.minRowSpan) {
-            if (resizeDir.includes('n')) row -= resizeMinSpan.minRowSpan - rowSpan;
-            rowSpan = resizeMinSpan.minRowSpan;
-        }
-
-        col = Math.max(0, col);
-        row = Math.max(0, row);
-        if (col + colSpan > GRID_COLS) colSpan = GRID_COLS - col;
-        if (row + rowSpan > GRID_ROWS) rowSpan = GRID_ROWS - row;
-
-        // Resolve collisions live, same reason as drag.
-        resizeBox = resolveResizeCollision({ col, row, colSpan, rowSpan }, otherRects(resizeKey));
-    }
-
-    // On collision shrink first (down to the minimum), then findFreeSlot, which may allow overlap as a last resort.
-    function resolveResizeCollision(box, others) {
-        let { col, row, colSpan, rowSpan } = box;
-        while (
-            others.some((o) => rectsOverlap({ col, row, colSpan, rowSpan }, o)) &&
-            (colSpan > resizeMinSpan.minColSpan || rowSpan > resizeMinSpan.minRowSpan)
-        ) {
-            if (colSpan > resizeMinSpan.minColSpan) colSpan -= 1;
-            if (rowSpan > resizeMinSpan.minRowSpan) rowSpan -= 1;
-        }
-        const resolved = findFreeSlot({ col, row }, { colSpan, rowSpan }, others);
-        return { col: resolved.col, row: resolved.row, colSpan, rowSpan };
+        resizeBox = clampResizeBox(s, { colSpan, rowSpan }, { west, north }, otherRects(resizeKey));
     }
 
     function stopResize() {
@@ -282,27 +282,31 @@
                 class:is-resizing={resizeKey === s.key}
                 style="grid-column:{s.col + 1} / span {s.colSpan}; grid-row:{s.row + 1} / span {s.rowSpan};"
             >
+                <!-- Dedicated strip in the card's top padding: holds the pointer itself, so text and clickable cards below stay untouched. -->
+                <div class="grid-slot-drag" role="presentation" title={$t('widgetHost.drag')} on:pointerdown={(e) => startDrag(e, s)}>
+                    <span class="grid-slot-grabber" aria-hidden="true"></span>
+                </div>
                 <button
                     type="button"
-                    class="grid-slot-handle"
-                    aria-label={$t('widgetHost.move', { name: s.widgetName })}
-                    title={$t('widgetHost.drag')}
-                    on:pointerdown={(e) => startDrag(e, s)}
+                    class="grid-slot-close"
+                    aria-label={$t('widgetHost.hide', { name: s.widgetName })}
+                    title={$t('widgetHost.hideHint')}
+                    on:click={() => setWidgetHidden(s.key, true)}
                 >
-                    <GripVertical size={14} strokeWidth={2} aria-hidden="true" />
+                    <XIcon size={12} strokeWidth={2.75} aria-hidden="true" />
                 </button>
                 <div class="desktop-widget-slot" use:surface={s}></div>
 
-                {#if s.kind === 'overlay'}
-                    <div class="resize-edge resize-edge-n" on:pointerdown={(e) => startResize(e, 'n', s)}></div>
-                    <div class="resize-edge resize-edge-s" on:pointerdown={(e) => startResize(e, 's', s)}></div>
-                    <div class="resize-edge resize-edge-e" on:pointerdown={(e) => startResize(e, 'e', s)}></div>
-                    <div class="resize-edge resize-edge-w" on:pointerdown={(e) => startResize(e, 'w', s)}></div>
-                    <div class="resize-corner resize-corner-nw" on:pointerdown={(e) => startResize(e, 'nw', s)}></div>
-                    <div class="resize-corner resize-corner-ne" on:pointerdown={(e) => startResize(e, 'ne', s)}></div>
-                    <div class="resize-corner resize-corner-sw" on:pointerdown={(e) => startResize(e, 'sw', s)}></div>
-                    <div class="resize-corner resize-corner-se" on:pointerdown={(e) => startResize(e, 'se', s)}></div>
-                {/if}
+                <div class="resize-edge resize-edge-n" on:pointerdown={(e) => startResize(e, 'n', s)}></div>
+                <div class="resize-edge resize-edge-s" on:pointerdown={(e) => startResize(e, 's', s)}></div>
+                <div class="resize-edge resize-edge-e" on:pointerdown={(e) => startResize(e, 'e', s)}></div>
+                <div class="resize-edge resize-edge-w" on:pointerdown={(e) => startResize(e, 'w', s)}></div>
+                <div class="resize-corner resize-corner-nw" on:pointerdown={(e) => startResize(e, 'nw', s)}></div>
+                <div class="resize-corner resize-corner-ne" on:pointerdown={(e) => startResize(e, 'ne', s)}></div>
+                <div class="resize-corner resize-corner-sw" on:pointerdown={(e) => startResize(e, 'sw', s)}></div>
+                <div class="resize-corner resize-corner-se" on:pointerdown={(e) => startResize(e, 'se', s)}>
+                    <span class="resize-grip" aria-hidden="true"></span>
+                </div>
             </div>
         {/each}
     </div>
@@ -342,37 +346,121 @@
         display: contents;
     }
 
-    /* Drag grip, hidden until the slot is hovered; z-index 3 keeps it clickable over resize-corner-ne. */
-    .grid-slot-handle {
+    .grid-slot.is-dragging {
+        user-select: none;
+    }
+
+    /* Below resize-edge-n (top 0.25rem); thin enough to stay in every card's top padding. */
+    .grid-slot-drag {
         position: absolute;
         top: 0.25rem;
-        right: 0.25rem;
-        z-index: 3;
+        left: 1.4rem;
+        right: 1.4rem;
+        height: 0.6rem;
+        z-index: 2;
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 1.5rem;
-        height: 1.5rem;
-        padding: 0;
-        border: 1px solid var(--dlabsos-surface-border);
-        border-radius: var(--dlabsos-radius-sm);
-        background: var(--dlabsos-surface-strong);
-        color: var(--dlabsos-text);
-        opacity: 0;
         cursor: grab;
-        transition: opacity 0.15s ease;
     }
 
-    .grid-slot:hover .grid-slot-handle,
-    .grid-slot-handle:active {
-        opacity: 0.8;
-    }
-
-    .grid-slot-handle:active {
+    .grid-slot.is-dragging .grid-slot-drag {
         cursor: grabbing;
     }
 
-    /* Resize handle, rendered only for overlay surfaces; corners win over edges where they overlap. */
+    .grid-slot-grabber {
+        width: 2rem;
+        height: 0.25rem;
+        border-radius: var(--dlabsos-radius-full);
+        background: rgb(15 23 42 / 0.2);
+        opacity: 0;
+        transition:
+            opacity 0.16s ease,
+            width 0.2s ease,
+            background-color 0.15s ease;
+    }
+
+    :global(body[data-theme='dark']) .grid-slot-grabber {
+        background: rgb(255 255 255 / 0.25);
+    }
+
+    .grid-slot:hover .grid-slot-grabber {
+        opacity: 1;
+    }
+
+    /* .grid-slot prefix outweighs the dark-theme rule above. */
+    .grid-slot .grid-slot-drag:hover .grid-slot-grabber,
+    .grid-slot.is-dragging .grid-slot-grabber {
+        width: 2.75rem;
+        background: rgb(var(--dlabsos-blue-rgb) / 0.65);
+    }
+
+    /* Round chip straddling the top-right corner so it never covers content; z-index 4 keeps it clickable over resize-corner-ne. */
+    .grid-slot-close {
+        position: absolute;
+        top: -0.55rem;
+        right: -0.55rem;
+        z-index: 4;
+        display: grid;
+        place-items: center;
+        width: 1.375rem;
+        height: 1.375rem;
+        padding: 0;
+        border: none;
+        border-radius: var(--dlabsos-radius-full);
+        /* frosted glass: readable over both the card and the wallpaper without a solid disc */
+        background: rgb(255 255 255 / 0.14);
+        color: rgb(15 23 42 / 0.6);
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.4);
+        backdrop-filter: blur(8px) saturate(160%);
+        opacity: 0;
+        transform: scale(0.7);
+        cursor: pointer;
+        transition:
+            opacity 0.16s ease,
+            transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1),
+            background-color 0.15s ease,
+            color 0.15s ease,
+            box-shadow 0.15s ease;
+    }
+
+    :global(body[data-theme='dark']) .grid-slot-close {
+        background: rgb(255 255 255 / 0.06);
+        color: rgb(255 255 255 / 0.75);
+        box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+    }
+
+    .grid-slot:hover .grid-slot-close,
+    .grid-slot-close:focus-visible {
+        opacity: 1;
+        transform: scale(1);
+    }
+
+    /* .grid-slot prefix outweighs the dark-theme rule above. */
+    .grid-slot .grid-slot-close:hover {
+        background: var(--dlabsos-danger);
+        color: var(--dlabsos-text-on-accent);
+        box-shadow: 0 4px 12px -2px rgb(var(--dlabsos-danger-rgb) / 0.55);
+        transform: scale(1.08);
+    }
+
+    .grid-slot .grid-slot-close:active {
+        transform: scale(0.92);
+    }
+
+    .grid-slot-close:focus-visible {
+        outline: 2px solid rgb(var(--dlabsos-blue-rgb) / 0.6);
+        outline-offset: 2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .grid-slot-close {
+            transform: none;
+            transition: opacity 0.16s ease, background-color 0.15s ease, color 0.15s ease;
+        }
+    }
+
+    /* Resize handles; corners win over edges where they overlap. */
     .resize-edge,
     .resize-corner {
         position: absolute;
@@ -397,7 +485,8 @@
         cursor: ns-resize;
     }
 
-    .resize-edge-n { top: 0; }
+    /* Thinner than the other edges so the drag strip right below it stays easy to hit. */
+    .resize-edge-n { top: 0; height: 0.25rem; }
     .resize-edge-s { bottom: 0; }
 
     .resize-edge-e,
@@ -411,14 +500,36 @@
     .resize-edge-e { right: 0; }
     .resize-edge-w { left: 0; }
 
+    /* above the drag strip, so grabbing near a corner always resizes */
     .resize-corner {
-        z-index: 2;
-        width: 0.9rem;
-        height: 0.9rem;
+        z-index: 3;
+        width: 1.1rem;
+        height: 1.1rem;
     }
 
     .resize-corner-nw { top: 0; left: 0; cursor: nwse-resize; }
     .resize-corner-se { bottom: 0; right: 0; cursor: nwse-resize; }
     .resize-corner-ne { top: 0; right: 0; cursor: nesw-resize; }
     .resize-corner-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+
+    .resize-corner-se {
+        width: 1.1rem;
+        height: 1.1rem;
+    }
+
+    .resize-grip {
+        position: absolute;
+        right: 0.3rem;
+        bottom: 0.3rem;
+        width: 0.55rem;
+        height: 0.55rem;
+        border-right: 2px solid rgb(15 23 42 / 0.4);
+        border-bottom: 2px solid rgb(15 23 42 / 0.4);
+        border-bottom-right-radius: 3px;
+        pointer-events: none;
+    }
+
+    :global(body[data-theme='dark']) .resize-grip {
+        border-color: rgb(255 255 255 / 0.42);
+    }
 </style>

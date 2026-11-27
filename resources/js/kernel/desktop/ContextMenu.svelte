@@ -16,6 +16,13 @@
     export let onLock = null;
     export let onLockSettings = () => {};
     export let onArrangeIcons = () => {};
+    // [{ key, label }] of widgets the user hid; each gets its own "show" item.
+    export let hiddenWidgets = [];
+    export let onShowWidget = () => {};
+    // Stacked rails offer "Tidy" (back to the spaced default), otherwise "Stack"; the two alternate.
+    export let widgetsStacked = false;
+    export let onStackWidgets = () => {};
+    export let onTidyWidgets = () => {};
 
     $: items = [
         { label: $t('desktopMenu.applications'), onSelect: () => { onOpenLaunchpad(); onClose(); } },
@@ -25,6 +32,13 @@
         { label: $t('desktopMenu.background'), onSelect: () => { onChangeBackground(); onClose(); } },
         { label: $t('desktopMenu.theme'), onSelect: () => { onChangeTheme(); onClose(); } },
         { label: $t('desktopMenu.arrangeIcons'), onSelect: () => { onArrangeIcons(); onClose(); } },
+        widgetsStacked
+            ? { label: $t('desktopMenu.tidyWidgets'), onSelect: () => { onTidyWidgets(); onClose(); } }
+            : { label: $t('desktopMenu.stackWidgets'), onSelect: () => { onStackWidgets(); onClose(); } },
+        ...hiddenWidgets.map((w) => ({
+            label: $t('desktopMenu.showWidget', { name: w.label }),
+            onSelect: () => { onShowWidget(w.key); onClose(); },
+        })),
         ...(onLock ? [{ label: $t('desktopMenu.lock'), onSelect: () => { onLock(); onClose(); } }] : []),
         { label: $t('desktopMenu.pinSettings'), onSelect: () => { onLockSettings(); onClose(); } },
     ];

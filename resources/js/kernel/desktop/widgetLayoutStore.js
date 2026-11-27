@@ -36,6 +36,79 @@ export async function saveWidgetLayout(key, patch) {
     }
 }
 
+// Rail cards stacked flush against the right edge with no gap, in `order`, keeping their sizes; overlays stay put unless the stack now covers them.
+export function stackRailsRight(surfaces, layout) {
+    const keyOf = (s) => `${s.slug}:${s.id}`;
+    const byOrder = (a, b) => (a.order ?? 0) - (b.order ?? 0);
+    const visible = surfaces.filter((s) => !isWidgetHidden(keyOf(s), layout));
+    const rails = visible.filter((s) => s.kind === 'rail').sort(byOrder);
+    const overlays = visible.filter((s) => s.kind === 'overlay');
+    const next = { ...layout };
+    const placed = [];
+    let row = 0;
+
+    for (const s of rails) {
+        const key = keyOf(s);
+        const { colSpan, rowSpan } = layoutFor(key, s, layout);
+        const col = GRID_COLS - colSpan;
+        const pos = row + rowSpan <= GRID_ROWS ? { col, row } : findFreeSlot({ col, row: GRID_ROWS - rowSpan }, { colSpan, rowSpan }, placed);
+        row += rowSpan;
+        placed.push({ ...pos, colSpan, rowSpan });
+        next[key] = { ...layout[key], ...pos, colSpan, rowSpan };
+    }
+
+    for (const s of overlays) {
+        const key = keyOf(s);
+        const box = layoutFor(key, s, layout);
+        const pos = placed.some((p) => rectsOverlap(box, p)) ? findFreeSlot(box, box, placed) : { col: box.col, row: box.row };
+        placed.push({ ...box, ...pos });
+        next[key] = { ...layout[key], ...pos, colSpan: box.colSpan, rowSpan: box.rowSpan };
+    }
+
+    return next;
+}
+
+// True when every visible rail already sits where stackRailsRight would put it, so the menu can offer the opposite action.
+export function railsAreStacked(surfaces, layout) {
+    const keyOf = (s) => `${s.slug}:${s.id}`;
+    const rails = surfaces.filter((s) => s.kind === 'rail' && !isWidgetHidden(keyOf(s), layout));
+    if (rails.length === 0) return false;
+    const stacked = stackRailsRight(surfaces, layout);
+    return rails.every((s) => {
+        const key = keyOf(s);
+        const now = layout[key];
+        return Number.isFinite(now?.col) && now.col === stacked[key].col && now.row === stacked[key].row;
+    });
+}
+
+// Back to manifest/default geometry; only the hidden flags survive.
+export function defaultWidgetLayout(layout) {
+    return Object.fromEntries(
+        Object.entries(layout)
+            .filter(([, v]) => v?.hidden === true)
+            .map(([k]) => [k, { hidden: true }]),
+    );
+}
+
+export async function applyWidgetLayout(next) {
+    widgetLayout.set(next);
+    try {
+        await fetch('/api/widget-layout', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ layout: next }),
+        });
+    } catch (e) {
+        warn('widgetLayoutStore', 'failed to save widget layout', e);
+    }
+}
+
+export function setWidgetHidden(key, hidden) {
+    return saveWidgetLayout(key, { hidden });
+}
+
+export const isWidgetHidden = (key, layout) => layout?.[key]?.hidden === true;
+
 // DEFAULT size (manifest `grid`) for widgets never resized.
 export function spanFor(surface) {
     return {
@@ -44,7 +117,7 @@ export function spanFor(surface) {
     };
 }
 
-// MINIMUM resize size (manifest `grid.minColSpan/minRowSpan`); falls back to the default size, which means no resize handle.
+// MINIMUM resize size (manifest `grid.minColSpan/minRowSpan`); falls back to the default size, so such widgets can only grow.
 export function minSpanFor(surface) {
     const def = spanFor(surface);
     return {
@@ -56,8 +129,9 @@ export function minSpanFor(surface) {
 // Default position for widgets never dragged: rail = rightmost column, one card per row in `order` with a 1-row gap; overlay = legacy per-surface positions offset to avoid overlap.
 export const RAIL_ROW_GAP = 1;
 const OVERLAY_DEFAULTS = {
-    greeting: { col: 1, row: 0 },
-    panel: { col: 7, row: 7 },
+    // greeting sits right above the chat panel, both centred on column 11
+    greeting: { col: 8, row: 3 },
+    panel: { col: 6, row: 8 },
 };
 
 // Has a saved position (was dragged) or still uses the default? Used by WidgetHost.svelte for automatic rail stacking.
@@ -102,6 +176,34 @@ export function rectsOverlap(a, b) {
 }
 
 // Nearest (col,row) to the target inside the grid and not overlapping `others`; falls back to the clamped target (overlap allowed) when the grid is full.
+// Resize keeps the edge opposite the handle fixed and walks the dragged edges one cell at a time from `start`, stopping before the first neighbour, so the widget never moves.
+export function clampResizeBox(start, target, { west = false, north = false } = {}, others = []) {
+    // Neighbours already overlapping at the start (legacy layouts) are not walls, otherwise nothing could resize.
+    const walls = others.filter((o) => !rectsOverlap(start, o));
+    const free = (box) => !walls.some((o) => rectsOverlap(box, o));
+    const walk = (from, to, make) => {
+        let best = make(from);
+        for (let k = from; k !== to; ) {
+            k += to > k ? 1 : -1;
+            const candidate = make(k);
+            if (!free(candidate)) break;
+            best = candidate;
+        }
+        return best;
+    };
+
+    const cols = walk(start.colSpan, target.colSpan, (k) => ({
+        ...start,
+        colSpan: k,
+        col: west ? start.col + start.colSpan - k : start.col,
+    }));
+    return walk(start.rowSpan, target.rowSpan, (k) => ({
+        ...cols,
+        rowSpan: k,
+        row: north ? start.row + start.rowSpan - k : start.row,
+    }));
+}
+
 export function findFreeSlot(target, span, others) {
     const fits = (col, row) => {
         if (col < 0 || row < 0 || col + span.colSpan > GRID_COLS || row + span.rowSpan > GRID_ROWS) {
