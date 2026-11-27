@@ -65,6 +65,9 @@
         --dlabsos-surface-strong: rgb(255 255 255 / 1);
         /* Unfocused window frame: no backdrop blur, so more opaque than --dlabsos-surface to stay readable. */
         --dlabsos-surface-window: rgb(255 255 255 / 0.86);
+        /* PageHeader band material: the only window surface allowed a backdrop blur, small enough to stay off the GPU budget. */
+        --dlabsos-material-bar-bg: color-mix(in srgb, var(--dlabsos-surface-strong) 72%, transparent);
+        --dlabsos-material-bar-filter: blur(20px) saturate(180%);
         /* Opaque enough to keep --dlabsos-text readable over any background photo. */
         --dlabsos-surface-soft: rgb(255 255 255 / 0.6);
         --dlabsos-surface-hover: rgb(var(--dlabsos-blue-rgb) / 0.12);
@@ -669,6 +672,36 @@
         overscroll-behavior: contain;
     }
 
+    /* Sidebar actions (new folder, toggle sidebar): a row above the list, or the right end of the traffic-light strip in a leading sidebar. */
+    .dlabsos-sidebar-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: var(--dlabsos-space-1);
+        flex-shrink: 0;
+    }
+    .dlabsos-sidebar.is-window-root {
+        position: relative;
+    }
+    .dlabsos-sidebar.is-window-root > .dlabsos-sidebar-actions {
+        position: absolute;
+        top: 0;
+        right: 0.65rem;
+        left: var(--dlabsos-window-lights-w);
+        height: var(--dlabsos-window-bar-h);
+        pointer-events: none;
+    }
+    .dlabsos-sidebar.is-window-root > .dlabsos-sidebar-actions > * {
+        pointer-events: auto;
+    }
+    /* With the leading sidebar folded away, the next column's top band starts under the traffic lights; bands read the variable because their padding lives in a later layer. */
+    .dlabsos-sidebar.is-window-root.is-collapsed + :is(.dlabsos-list-pane, .dlabsos-content) > :is(.dlabsos-list-pane-header, .dlabsos-page-header, .dlabsos-toolbar.is-pane-bar):first-child {
+        --dlabsos-band-inset-start: var(--dlabsos-window-lights-w);
+    }
+    .dlabsos-sidebar.is-window-root.is-collapsed + .dlabsos-content:not(.is-flush):not(:has(> .dlabsos-page-header:first-child)) {
+        padding-top: var(--dlabsos-window-bar-h);
+    }
+
     /* The pill is the icon wrapper when present; its inner bare input must stay unstyled. */
     .dlabsos-sidebar .dlabsos-input-icon,
     .dlabsos-sidebar input[type='search']:not(.dlabsos-input-icon input) {
@@ -993,6 +1026,13 @@
         padding: 0 var(--dlabsos-space-4);
         font-size: var(--dlabsos-fs-lg);
     }
+    /* <Input variant="pill">: the sidebar search look anywhere, e.g. a detail-pane toolbar. */
+    .dlabsos-input-icon.is-pill,
+    input.is-pill {
+        border-color: transparent;
+        border-radius: var(--dlabsos-radius-full);
+        background: var(--dlabsos-fill-secondary);
+    }
     .dlabsos-input-icon:focus-within {
         border-color: rgb(var(--dlabsos-blue-rgb) / 0.55);
         box-shadow: 0 0 0 3px rgb(var(--dlabsos-blue-rgb) / 0.18);
@@ -1186,6 +1226,12 @@
         flex-shrink: 0;
         min-height: var(--dlabsos-window-bar-h);
         padding-left: var(--dlabsos-window-lights-w);
+    }
+    /* <Toolbar pane>: the top band of a detail column, same height as the window bar so it lines up with the list header and drags the window. */
+    .dlabsos-toolbar.is-pane-bar {
+        flex-shrink: 0;
+        min-height: var(--dlabsos-window-bar-h);
+        padding-left: var(--dlabsos-band-inset-start, var(--dlabsos-space-3));
     }
 
     /* Table: .dlabsos-table is absorbed into the native :where(table/th/td) baseline (including uppercase header + row hover). */

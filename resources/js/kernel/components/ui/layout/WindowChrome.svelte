@@ -110,8 +110,10 @@
         const target = event.target;
         if (target === root || target === titlebarEl || target === mainEl) return true;
         // Layout containers count as empty chrome too, so a window pushed off-screen left can still be grabbed by its right part.
-        if (target.matches?.('.is-window-root, .is-window-bar, .is-window-bar > .dlabsos-toolbar-spacer, .dlabsos-split, .dlabsos-content, .desktop-window-body, .dlabsos-window-inspector-head')) return true;
-        const header = target.closest('.dlabsos-page-header, [data-window-drag]');
+        if (target.matches?.('.is-window-root, .is-window-bar, .is-window-bar > .dlabsos-toolbar-spacer, .is-pane-bar, .is-pane-bar > .dlabsos-toolbar-spacer, .dlabsos-split, .dlabsos-content, .desktop-window-body, .dlabsos-window-inspector-head')) return true;
+        const header = target.closest('.dlabsos-page-header, .dlabsos-list-pane-header, [data-window-drag]');
+        // Wrapping a header in [data-no-window-drag] opts out sample headers (e.g. a component gallery) that scroll through the top zone.
+        if (header?.parentElement?.closest('[data-no-window-drag]')) return false;
         const control = target.closest(NO_DRAG);
         return !!header && !(control && header.contains(control) && control !== header);
     }
@@ -237,12 +239,16 @@
         --dlabsos-panel-bg: rgb(255 255 255 / 0.55);
         --dlabsos-panel-bg-muted: rgb(248 250 252 / 0.45);
         --dlabsos-input-bg: rgb(255 255 255 / 0.5);
+        --dlabsos-material-bar-bg: var(--dlabsos-surface-window);
+        --dlabsos-material-bar-filter: none;
     }
 
     :global(body[data-theme='dark'] .desktop-window:not(.is-fullscreen)) .dlabsos-window:not(.is-focused) {
         --dlabsos-panel-bg: rgb(20 26 34 / 0.55);
         --dlabsos-panel-bg-muted: rgb(26 33 43 / 0.45);
         --dlabsos-input-bg: rgb(10 15 21 / 0.5);
+        --dlabsos-material-bar-bg: var(--dlabsos-surface-window);
+        --dlabsos-material-bar-filter: none;
     }
 
     /* Overlay, not a row: sidebar and content run to the top edge; only the dots take pointer events. */

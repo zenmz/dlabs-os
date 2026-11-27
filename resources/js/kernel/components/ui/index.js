@@ -116,3 +116,6 @@ export { resolveIcon, ICONS } from '../icons.js';
 
 // --- Diagram (render functions in kernel/lib/diagram.js) ---
 export { renderDiagramSvg } from '../../lib/diagram.js';
+
+// --- Navigation history (drives PageHeader canBack/canForward) ---
+export { createNavHistory } from '../../lib/navHistory.js';
