@@ -4,7 +4,8 @@
     import { fly } from 'svelte/transition';
     import { cubicOut } from 'svelte/easing';
     import { get } from 'svelte/store';
-    import { activeSessionIdFor, appendMessage, chatState, createSession, deleteSession, clearSessions, scopeKey, selectSession, setEffort, setModel } from './chatStore.js';
+    import { followTurn } from './turnPoller.js';
+    import { activeSessionIdFor, appendMessage, chatState, completeTurn, createSession, setPendingTurn, deleteSession, clearSessions, scopeKey, selectSession, setEffort, setModel } from './chatStore.js';
     import ClaudeLogo from './ClaudeLogo.svelte';
     import ContextUsageChart from './ContextUsageChart.svelte';
     import { Modal, SettingsList, Row, Field, Input, Select, Textarea, Meter, Button, Icon, EmptyState, Toggle, Badge, Alert, CodeBlock } from '@dlabsos/ui';
@@ -159,7 +160,7 @@
     // edited in `settingsDraft`, a copy of `settingsData`, so Cancel discards changes without refetching
     $: providerOptions = Object.entries(settingsDraft?.providers ?? {}).map(([value, p]) => ({
         value,
-        label: !p.available ? $t('aiChat.providerMissing', { label: p.label }) : p.daemon?.experimental ? $t('aiChat.providerExperimental', { label: p.label }) : p.label,
+        label: p.reason === 'needs_own_login' ? $t('aiChat.providerNeedsLogin', { label: p.label }) : !p.available ? $t('aiChat.providerMissing', { label: p.label }) : p.daemon?.experimental ? $t('aiChat.providerExperimental', { label: p.label }) : p.label,
     }));
     let settingsOpen = false;
     let settingsLoading = false;
@@ -287,6 +288,7 @@
 
     onMount(() => {
         if (inputEl) singleLineHeight = inputEl.scrollHeight;
+        resumePendingTurns();
 
         // restore: jump to the last message after a remount
         tick().then(scrollToBottom);
@@ -320,6 +322,7 @@
 
     $: sessions = embedded ? $chatState.sessions.filter((s) => scopeKey(s.scope) === scopeKey(scope)) : $chatState.sessions;
     $: activeSession = $chatState.sessions.find((s) => s.id === activeId) ?? null;
+    $: waiting = sending || !!activeSession?.pendingTurn;
 
     // a chat keeps the provider it started with, so its model menu comes from that provider
     // a value no session id can equal, so the first pass always loads
@@ -437,7 +440,7 @@
 
     async function send() {
         const text = draft.trim();
-        if (!text || sending) return;
+        if (!text || waiting) return;
         ensureSession();
         const current = get(chatState);
         const sessionId = activeSessionIdFor(current, myScope);
@@ -451,6 +454,7 @@
         if (inputEl) inputEl.style.height = 'auto';
         scrollToBottom();
 
+        let handedOff = false;
         try {
             const res = await fetch(`${API_BASE}/${sessionId}/message`, {
                 method: 'POST',
@@ -468,6 +472,14 @@
             if (!res.ok) {
                 throw new Error(data?.message || $t('aiChat.requestFailed', { status: res.status }));
             }
+            if (res.status === 202 && data?.turn_id) {
+                // the reply is written by aichatd after this request; a reload resumes the wait (resumePendingTurns)
+                setPendingTurn(sessionId, data.turn_id);
+                handedOff = true;
+                sending = false;
+                await awaitTurn(sessionId, data.turn_id);
+                return;
+            }
             if (data.peer_data && !embedded) loadPeerReview();
             appendMessage(sessionId, {
                 role: 'ai',
@@ -484,9 +496,33 @@
             });
         } finally {
             sending = false;
-            await tick();
-            scrollToBottom();
-            if (embedded) onTurnEnd?.();
+            if (!handedOff) {
+                await tick();
+                scrollToBottom();
+                if (embedded) onTurnEnd?.();
+                else window.dispatchEvent(new CustomEvent('dlabsos:assistant-turn-end'));
+            }
+        }
+    }
+
+    async function awaitTurn(sessionId, turnId) {
+        const out = await followTurn(API_BASE, sessionId, turnId);
+        const message =
+            out.status === 'done'
+                ? { role: 'ai', text: out.reply || $t('aiChat.emptyReply'), time: Date.now(), usage: out.usage ?? null, costUsd: typeof out.cost_usd === 'number' ? out.cost_usd : null }
+                : { role: 'ai', text: `⚠️ ${out.message || $t('aiChat.turnLost')}`, time: Date.now() };
+        if (!completeTurn(sessionId, turnId, message)) return;
+        if (out.peer_data && !embedded) loadPeerReview();
+        await tick();
+        scrollToBottom();
+        if (embedded) onTurnEnd?.();
+        else window.dispatchEvent(new CustomEvent('dlabsos:assistant-turn-end'));
+    }
+
+    // turns still running when the page was left are followed again; completeTurn keeps two panels from adding the answer twice
+    function resumePendingTurns() {
+        for (const session of get(chatState).sessions) {
+            if (session.pendingTurn) awaitTurn(session.id, session.pendingTurn);
         }
     }
 
@@ -630,7 +666,7 @@
     <div class="ai-panel" class:is-ambient={!focused}>
         {#if hasBody}
             {#if view === 'chat'}
-                {#if activeSession && (activeSession.messages.length > 0 || sending)}
+                {#if activeSession && (activeSession.messages.length > 0 || waiting)}
                     <div class="ai-body" bind:this={bodyEl} on:scroll={onBodyScroll} on:click={focusInputIfBackground}>
                         {#each activeSession.messages as msg (msg.time)}
                             {#if msg.role === 'ai'}
@@ -655,7 +691,7 @@
                                 <div class="ai-msg {msg.role}" in:fly={{ y: 8, duration: 220, easing: cubicOut }}>{msg.text}</div>
                             {/if}
                         {/each}
-                        {#if sending}
+                        {#if waiting}
                             <div class="ai-msg ai is-typing" aria-label={$t('aiChat.typing')} in:fly={{ y: 8, duration: 220, easing: cubicOut }}>
                                 <span></span><span></span><span></span>
                             </div>
@@ -1703,7 +1739,7 @@
 
     /* Modal runs `bare` so this panel owns the frame: header and footer must stay visible and only .ai-settings-body scrolls */
     .ai-settings {
-        /* now a <form>: zero the UA margin */
+        /* a <form>: zero the UA margin */
         margin: 0;
         width: min(34rem, calc(100vw - 2rem));
         /* below the 85vh cap of .dlabsos-modal (still active under `bare`) so the outer modal never scrolls on its own */

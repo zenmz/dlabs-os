@@ -104,6 +104,28 @@ export function setEffort(effort) {
     chatState.update((state) => ({ ...state, effort }));
 }
 
+/** Marks the session as waiting for a turn that aichatd runs on its own (`turnId` null clears it). */
+export function setPendingTurn(sessionId, turnId) {
+    chatState.update((state) => ({
+        ...state,
+        sessions: state.sessions.map((s) => (s.id === sessionId ? { ...s, pendingTurn: turnId ?? undefined } : s)),
+    }));
+}
+
+/** Appends the turn's answer once, also when two panels waited on the same turn; false when it was already added. */
+export function completeTurn(sessionId, turnId, message) {
+    let added = false;
+    chatState.update((state) => ({
+        ...state,
+        sessions: state.sessions.map((s) => {
+            if (s.id !== sessionId || s.pendingTurn !== turnId) return s;
+            added = true;
+            return { ...s, pendingTurn: undefined, messages: [...s.messages, message], updatedAt: Date.now() };
+        }),
+    }));
+    return added;
+}
+
 export function appendMessage(sessionId, message) {
     chatState.update((state) => ({
         ...state,
