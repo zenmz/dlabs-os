@@ -9,7 +9,7 @@
     "permissions": ["notifications.manage"],
     "description": "Rail card with the unread count, the latest notifications and a do-not-disturb switch; opens the notification center.",
     "surfaces": [
-        { "id": "bell", "kind": "rail", "order": 3, "grid": { "colSpan": 6, "rowSpan": 4 } }
+        { "id": "bell", "kind": "rail", "order": 3, "grid": { "colSpan": 4, "rowSpan": 3, "minColSpan": 4, "minRowSpan": 3 } }
     ],
     "protected": true,
     "i18n": {

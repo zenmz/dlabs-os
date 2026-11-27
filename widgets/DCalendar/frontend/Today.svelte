@@ -234,10 +234,26 @@
     }
     .dcalendar-today-head {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
         gap: var(--dlabsos-space-2);
         min-width: 0;
+    }
+    .dcalendar-today-head > :global(*) {
+        min-width: 0;
+        max-width: 100%;
+    }
+    .dcalendar-today-date {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    /* a narrow card drops the "set by you until …" sublabel; the chosen expiry stays checked in the status menu */
+    @container (max-width: 26rem) {
+        .dcalendar-today-head :global(.dlabsos-picker-badge) {
+            display: none;
+        }
     }
     .dcalendar-today-date,
     .dcalendar-today-next {

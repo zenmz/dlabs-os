@@ -15,7 +15,7 @@
             "order": 1,
             "grid": {
                 "colSpan": 10,
-                "rowSpan": 6,
+                "rowSpan": 5,
                 "minColSpan": 5,
                 "minRowSpan": 3
             }

@@ -15,8 +15,8 @@
             "kind": "overlay",
             "order": 1,
             "grid": {
-                "colSpan": 5,
-                "rowSpan": 2,
+                "colSpan": 6,
+                "rowSpan": 4,
                 "minColSpan": 3,
                 "minRowSpan": 2
             }

@@ -41,9 +41,9 @@
         background: var(--dlabsos-surface-soft);
         overflow: hidden;
         container-type: size;
-        transform: perspective(700px) rotateX(0deg) rotateY(0deg) translateY(0) scale(1);
-        transform-origin: center bottom;
-        transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
+        transform: perspective(1200px) rotateX(0deg) rotateY(0deg) translateY(0) scale(1);
+        transform-origin: center center;
+        transition: transform 550ms cubic-bezier(0.25, 0.8, 0.25, 1);
         backdrop-filter: blur(4px) saturate(180%);
         box-shadow: 0 8px 20px -8px rgb(30 41 59 / 0.35);
         /* own GPU layer so hover start/stop does not re-promote it every frame */
@@ -61,7 +61,7 @@
         border-radius: inherit;
         box-shadow: 0 20px 36px -12px rgb(30 41 59 / 0.5);
         opacity: 0;
-        transition: opacity 320ms cubic-bezier(0.16, 1, 0.3, 1);
+        transition: opacity 550ms cubic-bezier(0.25, 0.8, 0.25, 1);
         pointer-events: none;
     }
 
@@ -71,12 +71,13 @@
         inset: 0;
         background: linear-gradient(115deg, transparent 0%, transparent 38%, rgb(255 255 255 / 0.65) 50%, transparent 62%, transparent 100%);
         transform: translateX(-130%);
-        transition: transform 650ms ease;
+        transition: transform 1100ms cubic-bezier(0.45, 0, 0.25, 1);
         will-change: transform;
         pointer-events: none;
     }
 
-    .dlabsos-widget-card:hover { transform: perspective(700px) rotateX(4deg) rotateY(-3deg) translateY(-5px) scale(1.015); }
+    /* a gentle lift: a stronger tilt on a large card reads as wobble */
+    .dlabsos-widget-card:hover { transform: perspective(1200px) rotateX(3.2deg) rotateY(-2.3deg) translateY(-4px) scale(1.012); }
     .dlabsos-widget-card:hover::after { opacity: 1; }
     .dlabsos-widget-card:hover::before { transform: translateX(130%); }
 

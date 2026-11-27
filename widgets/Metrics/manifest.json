@@ -13,8 +13,10 @@
             "kind": "rail",
             "order": 1,
             "grid": {
-                "colSpan": 6,
-                "rowSpan": 6
+                "colSpan": 4,
+                "rowSpan": 4,
+                "minColSpan": 4,
+                "minRowSpan": 3
             }
         },
         {

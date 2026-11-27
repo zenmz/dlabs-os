@@ -1,6 +1,6 @@
 <script>
     import { onMount } from 'svelte';
-    import { WidgetCard, StatTile, Sparkline, Meter, StatusDot } from '@dlabsos/ui';
+    import { WidgetCard, StatTile, Sparkline, Meter, Gauge, StatusDot } from '@dlabsos/ui';
     import { metrics } from './metricsStore.js';
     import { statusFor, splitBytes, splitRate, formatBytes, formatRate, formatPct, WARN_PCT, HIGH_PCT } from './metricsFormat.js';
     import { DETAIL_WINDOW } from './surfaces.js';
@@ -36,14 +36,17 @@
 
         <div class="ov-grid">
             <StatTile label="CPU" value={formatPct(m.cpu)} unit="%" tone={cpuStatus.tone} caption={$t(cpuStatus.labelKey)}>
+                <div class="ov-ring" slot="aside"><Gauge value={m.cpu} warnAt={WARN_PCT} dangerAt={HIGH_PCT} thickness={8} /></div>
                 <div class="ov-chart" slot="chart"><Sparkline data={m.trend.cpu} min={0} max={100} tone={cpuStatus.tone === 'success' ? 'info' : cpuStatus.tone} height="100%" /></div>
             </StatTile>
 
             <StatTile label={$t('metrics.memory')} value={ramUsed.value} unit={ramUsed.unit} tone={ramStatus.tone} caption={m.ram ? $t('metrics.ofTotal', { total: formatBytes(m.ram.total), pct: formatPct(m.ram.pct) }) : $t('metrics.status.waiting')}>
+                <div class="ov-ring" slot="aside"><Gauge value={m.ram?.pct ?? null} warnAt={WARN_PCT} dangerAt={HIGH_PCT} thickness={8} /></div>
                 <div class="ov-chart" slot="chart"><Sparkline data={m.trend.ram} min={0} max={100} tone="accent" height="100%" /></div>
             </StatTile>
 
             <StatTile label={$t('metrics.storage')} value={diskUsed.value} unit={diskUsed.unit} tone={diskStatus.tone} caption={m.disk ? $t('metrics.free', { free: formatBytes(m.disk.total - m.disk.used) }) : $t('metrics.status.waiting')}>
+                <div class="ov-ring" slot="aside"><Gauge value={m.disk?.pct ?? null} warnAt={WARN_PCT} dangerAt={HIGH_PCT} thickness={8} /></div>
                 <div class="ov-meter" slot="chart"><Meter value={m.disk?.pct ?? 0} warnAt={WARN_PCT} dangerAt={HIGH_PCT} /></div>
             </StatTile>
 
@@ -137,6 +140,44 @@
             grid-auto-rows: minmax(0, 1fr);
             align-items: center;
             gap: var(--dlabsos-space-1);
+        }
+    }
+
+    /* rings only exist on short cards; hiding the aside column too keeps full tiles from reserving room for them */
+    .ov-grid :global(.dlabsos-stattile-aside) {
+        display: none;
+    }
+
+    .ov-ring {
+        width: 2.75rem;
+        height: 2.75rem;
+    }
+
+    /* a short card keeps the four tiles but trades the bottom charts for a percent ring beside the detail text */
+    @container (max-height: 13rem) {
+        .ov-grid :global(.dlabsos-stattile) {
+            padding: 0.35rem var(--dlabsos-space-3);
+            justify-content: center;
+        }
+
+        .ov-grid :global(.dlabsos-stattile-chart) {
+            display: none;
+        }
+
+        .ov-grid :global(.dlabsos-stattile-label),
+        .ov-grid :global(.dlabsos-stattile-caption) {
+            font-size: var(--dlabsos-fs-xs);
+            line-height: 1.25;
+        }
+
+        .ov-grid :global(.dlabsos-stattile-value) {
+            font-size: var(--dlabsos-fs-lg);
+            line-height: 1.2;
+        }
+
+        .ov-grid :global(.dlabsos-stattile-aside) {
+            display: block;
+            width: 2.75rem;
         }
     }
 </style>
