@@ -19,6 +19,8 @@ impl Default for AiConfigService {
 
 impl AiConfigService {
     pub const PROVIDERS: [&'static str; 3] = ["claude", "agy", "codex"];
+    /// Codex is never pointed at the user's own `~/.codex`: its rules could run commands unsandboxed.
+    pub const CODEX_HOME: &'static str = ".codex-dlabsos";
 
     pub fn new() -> Self {
         Self::with_home(binaries::home_dir())
@@ -102,8 +104,29 @@ impl AiConfigService {
         binaries::resolve(provider, None).map(|p| p.to_string_lossy().into_owned())
     }
 
+    /// `DLABS_CODEX_HOME` wins, else a dedicated home under the profile this service was built for.
+    pub fn codex_home(&self) -> PathBuf {
+        std::env::var("DLABS_CODEX_HOME")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.home.join(Self::CODEX_HOME))
+    }
+
     pub fn detect_models(&self, provider: &str) -> Vec<String> {
-        detect_models(&self.home, provider)
+        detect_models(&self.home, provider, &self.codex_home())
+    }
+
+    /// Why a provider cannot run right now; `None` when it can.
+    pub fn unavailable_reason(&self, provider: &str) -> Option<&'static str> {
+        if self.binary_path(provider).is_none() {
+            return Some("not_installed");
+        }
+        if provider == "codex" && !self.codex_home().join("auth.json").is_file() {
+            return Some("needs_own_login");
+        }
+        None
     }
 
     pub fn provider_status(&self) -> Value {
@@ -112,24 +135,39 @@ impl AiConfigService {
             .iter()
             .map(|provider| {
                 let binary = self.binary_path(provider);
-                (
-                    provider.to_string(),
-                    json!({
-                        "label": Self::label(provider),
-                        "available": binary.is_some(),
-                        "binary": binary,
-                        "models": self.detect_models(provider),
-                        "searched_paths": self.candidate_paths(provider),
-                        "path_env": path_env,
-                    }),
-                )
+                let reason = self.unavailable_reason(provider);
+                let mut entry = json!({
+                    "label": Self::label(provider),
+                    "available": reason.is_none(),
+                    "reason": reason,
+                    "binary": binary,
+                    "models": self.detect_models(provider),
+                    "searched_paths": self.candidate_paths(provider),
+                    "path_env": path_env,
+                });
+                // The WASM guest cannot compute the codex home, so the core reports it.
+                if *provider == "codex" {
+                    entry["home"] = json!(self.codex_home().to_string_lossy().into_owned());
+                }
+                (provider.to_string(), entry)
             })
             .collect();
         Value::Object(status)
     }
 }
 
+/// The same resolution `AiConfigService::codex_home` uses, available where only the home is known.
+fn codex_home_of(home: &Path) -> PathBuf {
+    std::env::var("DLABS_CODEX_HOME")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(AiConfigService::CODEX_HOME))
+}
+
 fn defaults(home: &Path) -> Value {
+    let codex_home = codex_home_of(home);
     json!({
         "enabled": false,
         "default_provider": "claude",
@@ -141,17 +179,17 @@ fn defaults(home: &Path) -> Value {
         "providers": {
             "claude": {
                 "default_model": "sonnet",
-                "models": detect_models(home, "claude"),
+                "models": detect_models(home, "claude", &codex_home),
                 "binary_path": "",
             },
             "agy": {
                 "default_model": agy_models(home).into_iter().next().unwrap_or_else(|| "gemini-3.8-flash-medium".into()),
-                "models": detect_models(home, "agy"),
+                "models": detect_models(home, "agy", &codex_home),
                 "binary_path": "",
             },
             "codex": {
-                "default_model": Some(codex_default_model(home)).filter(|m| !m.is_empty()).unwrap_or_else(|| "gpt-5.5".into()),
-                "models": detect_models(home, "codex"),
+                "default_model": Some(codex_default_model(&codex_home)).filter(|m| !m.is_empty()).unwrap_or_else(|| "gpt-5.5".into()),
+                "models": detect_models(home, "codex", &codex_home),
                 "binary_path": "",
             },
         },
@@ -214,11 +252,11 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-fn detect_models(home: &Path, provider: &str) -> Vec<String> {
+fn detect_models(home: &Path, provider: &str, codex_home: &Path) -> Vec<String> {
     match provider {
         "claude" => claude_models(home),
         "agy" => agy_models(home),
-        "codex" => codex_models(home),
+        "codex" => codex_models(codex_home),
         _ => Vec::new(),
     }
 }
@@ -253,8 +291,8 @@ fn agy_models(home: &Path) -> Vec<String> {
     if slug.is_empty() { Vec::new() } else { vec![slug] }
 }
 
-fn codex_default_model(home: &Path) -> String {
-    let Ok(contents) = std::fs::read_to_string(home.join(".codex/config.toml")) else { return String::new() };
+fn codex_default_model(codex_home: &Path) -> String {
+    let Ok(contents) = std::fs::read_to_string(codex_home.join("config.toml")) else { return String::new() };
     contents
         .lines()
         .filter_map(|line| line.strip_prefix("model"))
@@ -265,8 +303,8 @@ fn codex_default_model(home: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn codex_models(home: &Path) -> Vec<String> {
-    let mut models: Vec<String> = read_json(&home.join(".codex/models_cache.json"))
+fn codex_models(codex_home: &Path) -> Vec<String> {
+    let mut models: Vec<String> = read_json(&codex_home.join("models_cache.json"))
         .and_then(|j| j.get("models").and_then(Value::as_array).cloned())
         .unwrap_or_default()
         .iter()
@@ -274,7 +312,7 @@ fn codex_models(home: &Path) -> Vec<String> {
         .filter_map(|m| m.get("slug").and_then(Value::as_str).map(|s| s.trim().to_string()))
         .filter(|s| !s.is_empty())
         .collect();
-    let default = codex_default_model(home);
+    let default = codex_default_model(codex_home);
     if !default.is_empty() {
         models.insert(0, default);
     }

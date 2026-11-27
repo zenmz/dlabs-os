@@ -98,8 +98,8 @@ fn test_ai_config_detects_models_and_normalizes_updates() {
     std::fs::write(home.path().join(".gemini/antigravity-cli/settings.json"), r#"{"model": "Gemini 4 Hydrogen (Medium)"}"#).unwrap();
     std::fs::create_dir_all(home.path().join(".claude")).unwrap();
     std::fs::write(home.path().join(".claude/settings.json"), r#"{"model": "opus"}"#).unwrap();
-    std::fs::create_dir_all(home.path().join(".codex")).unwrap();
-    std::fs::write(home.path().join(".codex/config.toml"), "model_provider = \"x\"\nmodel = \"gpt-5.6\"\n").unwrap();
+    std::fs::create_dir_all(home.path().join(".codex-dlabsos")).unwrap();
+    std::fs::write(home.path().join(".codex-dlabsos/config.toml"), "model_provider = \"x\"\nmodel = \"gpt-5.6\"\n").unwrap();
 
     let config = AiConfigService::with_home(home.path());
     let cfg = config.get();
@@ -124,9 +124,37 @@ fn test_ai_config_detects_models_and_normalizes_updates() {
     let status = config.provider_status();
     for (provider, label) in [("claude", "Claude Code"), ("agy", "Antigravity"), ("codex", "Codex")] {
         assert_eq!(status[provider]["label"], label);
-        assert_eq!(status[provider]["available"], status[provider]["binary"].is_string());
         assert!(status[provider]["searched_paths"].as_array().unwrap().iter().any(|p| p.as_str().unwrap().contains(provider)));
     }
+    // Codex is available only with a binary and its own login; the core reports the home it reads.
+    assert_eq!(status["codex"]["home"], home.path().join(".codex-dlabsos").to_string_lossy().into_owned());
+    assert_eq!(status["codex"]["reason"], if status["codex"]["binary"].is_string() { "needs_own_login" } else { "not_installed" });
+}
+
+#[test]
+fn test_codex_is_available_only_with_its_own_login() {
+    let home = tempfile::tempdir().unwrap();
+    let binary = home.path().join("codex");
+    std::fs::write(&binary, "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let config = AiConfigService::with_home(home.path());
+    config.update(json!({ "providers": { "codex": { "binary_path": binary.to_string_lossy() } } }));
+    let codex_home = home.path().join(".codex-dlabsos");
+
+    assert!(config.binary_path("codex").is_some());
+    assert_eq!(config.unavailable_reason("codex"), Some("needs_own_login"));
+    assert_eq!(config.provider_status()["codex"]["available"], false);
+
+    std::fs::create_dir_all(&codex_home).unwrap();
+    std::fs::write(codex_home.join("auth.json"), "{}").unwrap();
+    assert_eq!(config.unavailable_reason("codex"), None);
+    assert_eq!(config.provider_status()["codex"]["available"], true);
+    assert!(config.provider_status()["codex"]["reason"].is_null());
 }
 
 #[tokio::test]

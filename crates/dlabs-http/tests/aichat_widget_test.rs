@@ -1049,3 +1049,66 @@ async fn the_done_callback_closes_the_turn() {
     assert_eq!(closed["status"], "done");
     assert_eq!(closed["reply"], "via callback");
 }
+
+#[tokio::test]
+async fn codex_without_its_own_login_never_reaches_the_daemon() {
+    let (port, daemon) = fake_aichatd_turns().await;
+    let (app, temp, _pool) = setup_aichat_app_with_turns(port).await;
+    enable_ai(&app).await;
+
+    // A runnable binary with no `<home>/auth.json`: installed, but not logged in.
+    let binary = temp.path().join("codex");
+    std::fs::write(&binary, "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/ai/config")
+                .method("PUT")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "providers": { "codex": { "binary_path": binary.to_string_lossy() } } }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(resp.status().is_success());
+
+    // The settings payload carries the core's reason, so the panel can label the provider.
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/ai-chat/settings").method("GET").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let settings: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(settings["providers"]["codex"]["reason"], "needs_own_login", "{settings}");
+    assert_eq!(settings["providers"]["codex"]["available"], false);
+
+    let put = |body: Value| {
+        let app = app.clone();
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .uri("/api/ai-chat/settings")
+                    .method("PUT")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    assert!(put(json!({ "default_provider": "codex" })).await.status().is_success());
+
+    let (status, body) = send(&app, "session-codex", "hello").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("CODEX_HOME="), "{message}");
+    assert!(message.contains("codex login"), "{message}");
+    assert!(daemon.posts.lock().unwrap().is_empty(), "the gate refuses before any daemon call");
+}

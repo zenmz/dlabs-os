@@ -210,20 +210,25 @@ fn handle_persona_put(req: Request) -> Result<Response, ApiError> {
 fn settings_payload() -> Value {
     let cfg = SettingsStore::get_config();
     let status = service::connection_status();
+    // The core owns binary detection and the Codex home; the daemon report only says what it can run now.
+    let core = service::core_provider_status();
     let daemon = |p: &str| status["providers"].get(p).cloned().unwrap_or(Value::Null);
     let providers: Map<String, Value> = PROVIDERS
         .iter()
         .map(|p| {
             let settings = cfg.provider(p);
             let info = daemon(p);
+            let core_entry = &core[p];
             (
                 p.to_string(),
                 json!({
                     "label": provider_label(p),
                     "models": settings.models,
                     "default_model": settings.default_model,
-                    "available": info.get("available").and_then(Value::as_bool).unwrap_or(false),
-                    "binary": info.get("binary").and_then(Value::as_str).unwrap_or(""),
+                    "available": core_entry.get("available").and_then(Value::as_bool).unwrap_or(false),
+                    "reason": core_entry.get("reason").cloned().unwrap_or(Value::Null),
+                    "home": core_entry.get("home").cloned().unwrap_or(Value::Null),
+                    "binary": core_entry.get("binary").and_then(Value::as_str).unwrap_or(""),
                     // what aichatd itself reports: a provider without a write guard only gets read-only tools
                     "daemon": info,
                 }),

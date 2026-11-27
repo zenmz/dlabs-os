@@ -172,7 +172,7 @@ Port the AiChat background turns and the Codex-only-under-its-own-CODEX_HOME rul
 - **Verify:** `cargo test -p dlabs-agent --test provider_test`
 
 ### S2.5 Core AiConfigService and AiChat guest: `needs_own_login`
-- **Status:** todo.
+- **Status:** done.
   - `crates/dlabs-core/src/services/ai_config_service.rs:256-282` reads `~/.codex/config.toml` and `~/.codex/models_cache.json`.
   - `provider_status` (`:109-130`) has no `reason`.
   - The AiChat settings payload (`widgets/AiChat/src/routes.rs:207-249`) has no `reason`.

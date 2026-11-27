@@ -51,6 +51,28 @@ pub fn aichatd_base() -> String {
     format!("http://127.0.0.1:{}", kernel_port("ai_chat", 3037))
 }
 
+/// The core's provider report: binaries, `reason` and the Codex home the core itself will use.
+pub fn core_provider_status() -> Value {
+    let url = format!("http://127.0.0.1:{}/api/ai/status", kernel_port("core", 5758));
+    host()
+        .http("GET", &url, &[("accept", "application/json"), ("x-dlabsos-request", "1")], None)
+        .ok()
+        .map(|reply| reply.json())
+        .unwrap_or(Value::Null)
+}
+
+/// Codex is refused before any daemon call when it has no login of its own; the core knows the home.
+pub fn codex_login_refusal(status: &Value) -> Option<String> {
+    let codex = status.get("codex")?;
+    if codex.get("reason").and_then(Value::as_str) != Some("needs_own_login") {
+        return None;
+    }
+    let home = codex.get("home").and_then(Value::as_str).unwrap_or("the DLabsOS Codex home");
+    Some(format!(
+        "Codex needs its own login for DLabsOS: run `codex login` with CODEX_HOME={home} once in a terminal. Until then, start a new chat on another provider."
+    ))
+}
+
 /// Loopback URL of this session's state, asked by the daemon's write guard before each write.
 pub fn peer_state_url(session_id: &str) -> String {
     let encoded: String = session_id
@@ -203,6 +225,9 @@ pub fn describe_daemon_error(error: &str, provider: &str, code: &str) -> String 
         return "Antigravity is not logged in for the account aichatd runs as. Run `agy` once in a terminal, sign in, then resend this message.".into();
     }
     if code == "provider_unavailable" {
+        if provider == "codex" && error.contains("codex login") {
+            return format!("{error} Until then, start a new chat on another provider.");
+        }
         return format!("{} CLI was not found by aichatd. Install it, or choose another provider in AI Chat settings.", provider_label(provider));
     }
     if ["Not logged in", "Login expired", "Please run /login"].iter().any(|m| error.contains(m)) {
@@ -285,6 +310,11 @@ pub fn prepare_turn(cfg: &GuardConfig, session_id: &str) -> Result<AiChatSession
     let mut session = SessionStore::first_or_create(session_id, provider).map_err(TurnFailure::Validation)?;
     if !session.started && session.provider != provider {
         session = SessionStore::move_to_provider(session_id, provider).map_err(TurnFailure::Validation)?;
+    }
+    if known_provider(&session.provider) == "codex"
+        && let Some(refusal) = codex_login_refusal(&core_provider_status())
+    {
+        return Err(TurnFailure::Validation(refusal));
     }
     Ok(session)
 }
