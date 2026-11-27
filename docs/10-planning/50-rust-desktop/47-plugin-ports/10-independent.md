@@ -15,7 +15,7 @@ Plugins that depend on no other plugin. Rules, layout and order: [README](README
 - **Verify:** `cargo test --manifest-path plugins/DTabula/Cargo.toml`, `cargo test --manifest-path plugins/DTabula/daemon/dtabulad/Cargo.toml`, wasm build, frontend bundle; manual: browse a local Postgres table.
 
 ### P1.2 DChitChat — DeepSeek chat with personas
-- **Status:** todo
+- **Status:** done. `github.com/zenmz/DChitChat` `0c238da`: guest crate with `Env`/`HostEnv`/`MockEnv`, 11 parity tests, one SQLite baseline, encrypted key through `secrets`, DeepSeek through `http_client`, both MCP tools; the Laravel sources and `provision.sh` are gone.
 - **Upstream:** `5eb322d`. 920 PHP lines, 13 routes, 2 MCP tools (`AskDeepSeek`, `ListPersonas`), 7 migrations (personas, sessions, messages, settings, memory summary, last-read), no tests.
 - **Rust target:** `plugins/DChitChat/{src,server/migrations/0001_baseline.sql,frontend,manifest.json}`.
 - **Change:** fold the 7 migrations into one baseline (the `drop_default_persona_id` step means the column never appears); the DeepSeek call goes through the `http_client` capability with `permissions.http.outbound` = the DeepSeek API host; the API key stays in `secrets` (encrypt/decrypt), never in a response.
@@ -24,10 +24,10 @@ Plugins that depend on no other plugin. Rules, layout and order: [README](README
 - **Verify:** `cargo test --manifest-path plugins/DChitChat/Cargo.toml`, wasm build, frontend bundle.
 
 ### P1.3 DKit — component gallery for developers
-- **Status:** todo
+- **Status:** done. `github.com/zenmz/DKit` `07e92d3`: manifest `frontend.dist`/`frontend.css` with the committed bundle (`backend` kept like the frontend-only built-ins), the import test, README trial path; renders 108/108 entries in the Rust workspace.
 - **Upstream:** `e0f6c8a`. Frontend only (2 437 JS + 1 334 Svelte lines), no PHP, no routes.
 - **Rust target:** `plugins/DKit/{frontend,manifest.json}`; no backend crate.
-- **Change:** drop `"backend"` from the manifest (there is no backend to load); point the gallery at the components the kernel exports today (`@dlabsos/ui` gained `DialogHeader/Content/Footer`, `ListPane`, `ListSection` in S1.x), and fail the gallery build when an example imports a component that no longer exists.
+- **Change:** keep `"backend"` (a missing `backend.wasm` loads as no backend, as for DNotify and DSystem) and add `frontend.dist`; point the gallery at the components the kernel exports today (`@dlabsos/ui` gained `DialogHeader/Content/Footer`, `ListPane`, `ListSection` in S1.x), and fail the gallery build when an example imports a component that no longer exists.
 - **Tests to port:** none. Add one JS test that every gallery entry resolves to an export of `resources/js/kernel/components/ui/index.js`.
 - **Depends on:** P0.1.
 - **Verify:** `node scripts/build-package-frontend.mjs plugins/DKit`, the new JS test; manual: open DKit and preview every entry.
