@@ -152,17 +152,26 @@ fn codex_exec_options_precede_resume_and_the_prompt_comes_on_stdin() {
             .collect(),
         ..SessionSpec::new("k", "/work")
     };
-    let session = CodexSession::new(CodexDriver::new(), spec);
+    let session = CodexSession::new(CodexDriver::new().with_home("/codex-home"), spec);
     let (argv, env) = session.command();
-    assert_eq!(argv[1..8], tools(&["exec", "--json", "--skip-git-repo-check", "-C", "/work", "-s", "read-only"])[..]);
+    assert_eq!(
+        argv[1..9],
+        tools(&["exec", "--json", "--skip-git-repo-check", "--ignore-rules", "-C", "/work", "-s", "read-only"])[..]
+    );
     assert_eq!(argv[argv.len() - 3..], tools(&["resume", "t-1", "-"])[..]);
     assert!(!argv.join(" ").contains("secret"));
-    assert_eq!(env.into_iter().collect::<Vec<_>>(), vec![("DLABS_MCP_TOKEN_0".to_string(), "secret".to_string())]);
+    assert_eq!(
+        env.into_iter().collect::<Vec<_>>(),
+        vec![("CODEX_HOME".to_string(), "/codex-home".to_string()), ("DLABS_MCP_TOKEN_0".to_string(), "secret".to_string())]
+    );
     assert!(argv.contains(&"mcp_servers.dlabs.bearer_token_env_var=\"DLABS_MCP_TOKEN_0\"".to_string()));
     assert!(argv.contains(&"mcp_servers.dlabs.http_headers={\"X-A\" = \"b\"}".to_string()));
     assert_eq!(session.prompt("-c x"), "-c x");
 
-    let first = CodexSession::new(CodexDriver::new(), SessionSpec { system_prompt: Some("persona".into()), ..SessionSpec::new("k", "/work") });
+    let first = CodexSession::new(
+        CodexDriver::new().with_home("/codex-home"),
+        SessionSpec { system_prompt: Some("persona".into()), ..SessionSpec::new("k", "/work") },
+    );
     assert_eq!(first.command().0.last().map(String::as_str), Some("-"));
     assert_eq!(first.prompt("hi"), "persona\n\nhi");
 }
@@ -467,8 +476,11 @@ impl Daemon {
             .with_gemini_dir(tmp.path().join("gemini"))
             .with_env("FAKE_AGY_SCENARIO", scenario)
             .with_env("FAKE_AGY_LOG", log);
-        // any existing file stands in for codex: these routes refuse before it would run
-        let codex = CodexDriver::new().with_binary(FAKE_AGY);
+        // codex is logged in only with an auth.json in its own home; the fake binary stands in for the CLI
+        let codex_home = tmp.path().join("codex-home");
+        std::fs::create_dir_all(&codex_home).unwrap();
+        std::fs::write(codex_home.join("auth.json"), "{}").unwrap();
+        let codex = CodexDriver::new().with_binary(FAKE_AGY).with_home(codex_home);
         let mut drivers: HashMap<&'static str, Arc<dyn ProviderDriver>> = HashMap::new();
         drivers.insert("agy", Arc::new(agy));
         drivers.insert("codex", Arc::new(codex));
@@ -578,4 +590,56 @@ async fn resume_handle_from_the_core_reopens_the_conversation() {
 async fn agy_models_come_from_the_cli() {
     let d = Daemon::start("write").await;
     assert_eq!(d.get("/v1/models?provider=agy").await["models"][0]["id"], "gemini-3.8-flash-medium");
+}
+
+#[tokio::test]
+async fn codex_runs_only_with_its_own_logged_in_home() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("codex-home");
+    let driver = CodexDriver::new().with_binary(FAKE_AGY).with_home(&home);
+
+    let reason = driver.unavailable_reason().unwrap_or_default();
+    assert!(reason.contains("codex login"), "unexpected reason: {reason}");
+    assert!(reason.contains(&home.display().to_string()), "the reason names the home to log in to");
+    match driver.open(SessionSpec::new("k", temp.path())).await {
+        Ok(_) => panic!("codex without a login must refuse to open"),
+        Err(err) => assert_eq!(err.code, TurnCode::ProviderUnavailable),
+    }
+
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("auth.json"), "{}").unwrap();
+    assert_eq!(driver.unavailable_reason(), None);
+
+    let missing = CodexDriver::new().with_binary(temp.path().join("missing-codex")).with_home(&home);
+    assert!(missing.unavailable_reason().unwrap_or_default().contains("not found"));
+}
+
+#[tokio::test]
+async fn codex_home_wins_over_the_process_and_spec_env() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("codex-home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("auth.json"), "{}").unwrap();
+    let script = temp.path().join("codex-echo-home");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\ncat >/dev/null\nprintf '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"%s\"}}\\n' \"$CODEX_HOME\"\nprintf '{\"type\":\"turn.completed\",\"usage\":{}}\\n'\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let driver = CodexDriver::new()
+        .with_binary(&script)
+        .with_home(&home)
+        .with_env("CODEX_HOME", "/from-driver");
+    let session = driver
+        .open(SessionSpec { env: [("CODEX_HOME".to_string(), "/from-spec".to_string())].into_iter().collect(), ..SessionSpec::new("k", temp.path()) })
+        .await
+        .unwrap();
+    let turn = session.run_turn("hi").await.unwrap();
+    assert_eq!(turn.reply.trim(), home.display().to_string());
 }

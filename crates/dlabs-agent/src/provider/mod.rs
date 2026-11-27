@@ -235,6 +235,13 @@ pub trait ProviderDriver: Send + Sync {
 
     fn capabilities(&self) -> BTreeSet<Cap>;
 
+    /// Why the provider cannot run a turn right now; `None` when it can.
+    fn unavailable_reason(&self) -> Option<String> {
+        self.binary()
+            .is_none()
+            .then(|| format!("The {} CLI was not found on this machine.", self.name()))
+    }
+
     async fn models(&self) -> Vec<ModelInfo>;
 
     async fn open(&self, spec: SessionSpec) -> Result<Arc<dyn ProviderSession>, TurnError>;

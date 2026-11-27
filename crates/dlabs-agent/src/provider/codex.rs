@@ -89,12 +89,15 @@ impl CodexSession {
             "exec".into(),
             "--json".into(),
             "--skip-git-repo-check".into(),
+            // The user's ~/.codex rules do not apply to a DLabsOS turn; the package ships its own prompt.
+            "--ignore-rules".into(),
             "-C".into(),
             self.spec.cwd.to_string_lossy().into_owned(),
             "-s".into(),
             sandbox_for(self.spec.tools.as_deref()).into(),
         ];
         let mut env = BTreeMap::new();
+        env.insert("CODEX_HOME".to_string(), self.driver.home().to_string_lossy().into_owned());
         if let Some(model) = self.spec.model.as_deref().filter(|m| !m.is_empty()) {
             argv.extend(["-m".into(), model.to_string()]);
         }
@@ -204,6 +207,7 @@ impl ProviderSession for CodexSession {
 
 #[derive(Debug, Clone)]
 pub struct CodexDriver {
+    home: Option<PathBuf>,
     pub turn_timeout: Option<Duration>,
     binary: Option<PathBuf>,
     env: BTreeMap<String, String>,
@@ -217,12 +221,22 @@ impl Default for CodexDriver {
 
 impl CodexDriver {
     pub fn new() -> Self {
-        Self { turn_timeout: Some(Duration::from_secs(600)), binary: None, env: BTreeMap::new() }
+        Self { home: None, turn_timeout: Some(Duration::from_secs(600)), binary: None, env: BTreeMap::new() }
     }
 
     pub fn with_binary(mut self, path: impl Into<PathBuf>) -> Self {
         self.binary = Some(path.into());
         self
+    }
+
+    pub fn with_home(mut self, home: impl Into<PathBuf>) -> Self {
+        self.home = Some(home.into());
+        self
+    }
+
+    /// Codex keeps its credentials per home; DLabsOS gives it its own, never the user's `~/.codex`.
+    pub fn home(&self) -> PathBuf {
+        self.home.clone().unwrap_or_else(default_home)
     }
 
     pub fn with_env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
@@ -256,10 +270,32 @@ impl ProviderDriver for CodexDriver {
         Vec::new()
     }
 
-    async fn open(&self, spec: SessionSpec) -> Result<Arc<dyn ProviderSession>, TurnError> {
+    fn unavailable_reason(&self) -> Option<String> {
         if self.binary().is_none() {
-            return Err(TurnError::new(TurnCode::ProviderUnavailable, "The codex CLI was not found on this machine."));
+            return Some("The codex CLI was not found on this machine.".to_string());
+        }
+        if !self.home().join("auth.json").is_file() {
+            return Some(format!(
+                "Codex needs its own login for DLabsOS: run `codex login` with CODEX_HOME={} once in a terminal.",
+                self.home().display()
+            ));
+        }
+        None
+    }
+
+    async fn open(&self, spec: SessionSpec) -> Result<Arc<dyn ProviderSession>, TurnError> {
+        if let Some(reason) = self.unavailable_reason() {
+            return Err(TurnError::new(TurnCode::ProviderUnavailable, reason));
         }
         Ok(Arc::new(CodexSession::new(self.clone(), spec)))
     }
+}
+
+pub const HOME_DIR: &str = ".codex-dlabsos";
+
+/// `DLABS_CODEX_HOME` wins (tests, custom installs), else a dedicated home under the user profile.
+pub fn default_home() -> PathBuf {
+    binaries::env_nonempty("DLABS_CODEX_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| binaries::home_dir().join(HOME_DIR))
 }

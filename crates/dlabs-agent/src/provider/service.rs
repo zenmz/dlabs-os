@@ -55,10 +55,12 @@ impl Providers {
             .map(|name| {
                 let d = &self.drivers[*name];
                 let binary = d.binary().map(|p| p.to_string_lossy().into_owned());
+                let reason = d.unavailable_reason();
                 (
                     (*name).to_string(),
                     json!({
-                        "available": binary.is_some(),
+                        "available": reason.is_none(),
+                        "reason": reason,
                         "binary": binary,
                         "capabilities": cap_names(&d.capabilities()),
                         "isolated_ok": isolated_ok(d.as_ref()),
@@ -79,8 +81,8 @@ impl Providers {
             return Ok(found.clone());
         }
         let driver = self.driver(provider).ok_or_else(|| Self::unavailable(provider))?;
-        if driver.binary().is_none() {
-            return Err(Self::unavailable(provider));
+        if let Some(reason) = driver.unavailable_reason() {
+            return Err(TurnError::new(TurnCode::ProviderUnavailable, reason));
         }
         let found = driver.models().await;
         if !found.is_empty() {
@@ -102,8 +104,8 @@ impl Providers {
 
     pub async fn run(&self, provider: &str, mut req: TurnRequest) -> Result<ProviderTurn, TurnError> {
         let driver = self.driver(provider).ok_or_else(|| Self::unavailable(provider))?;
-        if driver.binary().is_none() {
-            return Err(Self::unavailable(provider));
+        if let Some(reason) = driver.unavailable_reason() {
+            return Err(TurnError::new(TurnCode::ProviderUnavailable, reason));
         }
         if !req.started {
             req.spec.resume_handle = None;
