@@ -1,0 +1,164 @@
+# Upstream sync: desktop kernel UI (S1)
+
+Port the upstream desktop kernel UI work (window anatomy, list panes, resizable widgets, dock, footer, CodeEditor) and the widget layout backend. Rules, ranges and priority: [README](README.md).
+
+### S1.1 Window anatomy: sticky glass PageHeader and createNavHistory
+- **Status:** todo. Rust `resources/js/kernel/components/ui/layout/PageHeader.svelte` is the old plain header: it has a hand-rolled `<button>` pill and no `position: sticky`, `align`, or `ButtonGroup`. `resources/js/kernel/lib/navHistory.js` does not exist.
+- **Upstream:** b02940d (file attribution is [INFERENCE] from content). Key files: `PageHeader.svelte`, `Content.svelte` (adds `.is-scrolled`), `Toolbar.svelte`, `WindowChrome.svelte`, `primitives/ButtonGroup.svelte` (`variant="capsule" separated`), `resources/css/app.css` (`--dlabsos-material-bar-bg`, `--dlabsos-material-bar-filter`, `--dlabsos-band-inset-start`), `lib/navHistory.js`, `components/ui/index.js`.
+- **Rust target:** the same paths under `resources/js/kernel/`. No Rust crate changes.
+- **Change:**
+  - apply clean: `PageHeader.svelte`, `Content.svelte`, `Toolbar.svelte`, `WindowChrome.svelte`, `ButtonGroup.svelte`, `resources/css/app.css`, `components/ui/index.js` (adds `export { createNavHistory } from '../../lib/navHistory.js'`).
+  - copy new: `resources/js/kernel/lib/navHistory.js`. `createNavHistory(initial, {same, limit=50})` returns a store `{current, canBack, canForward}` plus `push`, `replace`, `back`, `forward`. Pushing an entry that is shallow-equal to the current one does nothing.
+  - The i18n keys `ui.pageHeader.{back,forward,navigation}` already exist in `resources/js/kernel/lang/{en,id}.json`.
+  - Prebuilt package frontends pick up the new exports automatically, because `resources/js/kernel/shared/ui.js` is `export * from '../components/ui/index.js'`.
+- **Tests to port:** copy `resources/js/kernel/lib/__tests__/navHistory.test.js` as is. It covers push/back/forward, truncating the forward branch, dedupe of equal entries, object entries, `replace`, and `limit`.
+- **Depends on:** -
+- **Verify:** `node --test resources/js/kernel/lib/__tests__/navHistory.test.js`, then `pnpm build`.
+
+### S1.2 ListPane, ListSection, foldable Sidebar, columnResize
+- **Status:** todo. `ListPane.svelte`, `ListSection.svelte` and `lib/columnResize.js` are missing in Rust. Rust `Sidebar.svelte:9-12` has no `collapsed` prop.
+- **Upstream:** dcb8ed5, a78d41a. Key files: `layout/ListPane.svelte`, `layout/ListSection.svelte`, `layout/Sidebar.svelte` (`collapsed`, `actions` slot, uses `createColumnResize`), `layout/ListItem.svelte` (`tone="neutral"`, `caption`), `primitives/Input.svelte` (pill inside a sidebar), `components/icons.js`, `lib/columnResize.js`.
+- **Rust target:** `resources/js/kernel/components/ui/{layout,primitives}/`, `resources/js/kernel/lib/`.
+- **Change:**
+  - copy new: `ListPane.svelte`, `ListSection.svelte`, `lib/columnResize.js`.
+  - apply clean: `Sidebar.svelte`, `ListItem.svelte`, `Input.svelte`, `icons.js`, and `ui/index.js` (the `ListPane`/`ListSection` exports).
+  - `PinInput.svelte` and `keyvault/UnlockSignerDialog.svelte` are also in the range and also apply clean. Which commit they belong to is [INFERENCE] (probably this styling pass).
+  - Width persistence reuses `lib/sidebarWidth.js`. Rust already exports `getSidebarWidth`, `loadSidebarWidths`, `resetSidebarWidth` and `saveSidebarWidth` there, and serves `PUT /api/sidebar-widths` from `crates/dlabs-http/src/preferences.rs`. A ListPane `key` shares the `sidebar_widths` setting with Sidebar keys. No backend change.
+- **Tests to port:** copy `resources/js/kernel/lib/__tests__/columnResize.test.js` (`clampWidth` bounds, `createColumnResize` load/reset).
+- **Depends on:** S1.1, because `ui/index.js` is touched by both; apply S1.1 first.
+- **Verify:** `node --test resources/js/kernel/lib/__tests__/columnResize.test.js`, then `pnpm build`.
+
+### S1.3 Widget layout backend: validation, hidden flag, default geometry, uninstall cleanup
+- **Status:** todo.
+  - `update_widget_layout` (`crates/dlabs-http/src/preferences.rs:275-295`) only checks that `layout` exists, then stores any value. It does no per-entry validation, does not check the type, and ignores errors from `set_setting`.
+  - `resolve_widget_layout` (`crates/dlabs-mcp/src/tools/desktop_context.rs:26-79`) still uses the old rules: rail row is `(order-1)*(rowSpan+1)`, overlays default to greeting (1,0) and panel (7,7), surfaces are not sorted, and there is no `hidden` field.
+  - Uninstalling a package does not touch `widget_layout` (`crates/dlabs-plugin-host/src/installer.rs:976-1024`, `crates/dlabs-http/src/packages/mod.rs:446-482`).
+- **Upstream:** 50b6bfe. `app/Http/Controllers/Workspace/WidgetLayoutController.php`, `app/Support/WidgetLayout.php` (`resolveAll`, `remove`), `app/Console/Commands/WidgetUninstallCommand.php:83`.
+- **Rust target:** `crates/dlabs-http/src/preferences.rs`, `crates/dlabs-mcp/src/tools/desktop_context.rs`, `crates/dlabs-http/src/packages/mod.rs` (`uninstall_package`), `apps/server/src/package_cli.rs:322`.
+- **Change:**
+  - **Route:** `PUT /api/widget-layout` with body `{layout}`.
+    - Missing `layout` → 422 with `errors.layout` (already handled).
+    - `layout` must be an object, or an empty array, which means reset (PHP `present|array`). Anything else → 422 `errors.layout`.
+    - Each entry, all fields optional: `col` integer 0-23, `row` 0-13, `colSpan` 1-24, `rowSpan` 1-14, `hidden` boolean.
+    - Errors use the key `layout.<slug:id>.<field>`.
+    - Response is 200 `{layout}` echoing what was stored.
+    - Return 500 when `set_setting` fails instead of `let _ =`.
+    - `GET` stays `{layout}`, defaulting to `[]`.
+  - **resolve_widget_layout, ported from `resolveAll`:**
+    - Collect rail and overlay surfaces, then emit rails sorted by `order` (stable, default 0) followed by overlays sorted by `order`.
+    - Keep a running `rail_row` that starts at 0.
+    - `hidden = saved.hidden === true` (strict).
+    - With a saved col/row, use it. Otherwise a rail sits at col `24 - colSpan`, row `rail_row`, and an overlay uses greeting `{8,3}`, panel `{6,8}`, or `{0,0}`.
+    - After each rail that is not hidden, add `rowSpan + 1` to `rail_row`, whether or not that rail has a saved position.
+    - Output per key: `{col,row,colSpan,rowSpan,title,kind,hidden}`.
+  - **Uninstall:** when `report.package_type == "widget"`, drop every `widget_layout` key that starts with `"{slug}:"` (`WidgetLayout::remove`). The Rust copy of `20-widgets.md` already documented this, so the gap predates this range. Fix it here anyway.
+  - `dlabs-core/src/support/widget_layout.rs` (`WidgetLayoutManager`) is in-memory, only used by `core_services_test`, and not wired to HTTP. Leave it alone.
+- **Tests to port:**
+  - `tests/Feature/WidgetLayoutControllerTest.php` → new `crates/dlabs-http/tests/widget_layout_test.rs`, using the DB setup from `core_services_http_test.rs:98-111` (`TestDatabase::create` + `migrate` + `with_db_pool`). Cases: the hidden flag round-trips; `layout: []` resets and `GET` returns `[]`; a missing `layout` gives 422 `errors.layout`; `hidden: "maybe"` gives 422 `errors["layout.metrics:overview.hidden"]`. Add `col: 24` → 422.
+  - `tests/Unit/WidgetLayoutTest.php` → `crates/dlabs-mcp/tests/desktop_context_test.rs`, feeding the real `widgets/*/manifest.json` (read from `env!("CARGO_MANIFEST_DIR")/../../widgets`). Cases:
+    - `ai-chat:panel` never moved → `{6,8,<manifest spans>,"Panel","overlay",false}`.
+    - Saved `metrics:overview {17,1}` merges with the manifest spans.
+    - `hidden` is reported and the position is kept.
+    - `dcalendar-today:today` row 0; `metrics:overview` row = calendar rowSpan + 1 and col = 24 - colSpan. With the calendar hidden, metrics moves to row 0.
+    - `metrics:system-monitor` (a window surface) is excluded.
+  - Update the existing assertions at `desktop_context_test.rs:26-27`: add `"hidden": false`, and `metrics:cpu` row 3 becomes row 0 under cumulative stacking.
+- **Depends on:** S1.5, because the manifest spans feed the real-manifest test.
+- **Verify:** `cargo test -p dlabs-http --test widget_layout_test`, `cargo test -p dlabs-mcp --test desktop_context_test`, `cargo test -p dlabs-http --test packages_test`.
+
+### S1.4 Widget grid UI: resize every surface, hide/show, resize never moves a widget
+- **Status:** todo. The Rust `WidgetHost.svelte` only resizes overlays (`{#if s.kind === 'overlay'}`), uses `resolveResizeCollision` (shrink, then `findFreeSlot`, so the widget moves), and has no close chip or hidden filter. `widgetLayoutStore.js` has no `setWidgetHidden`, `isWidgetHidden` or `clampResizeBox`.
+- **Upstream:** 50b6bfe, 25ae666. Files: `desktop/WidgetHost.svelte`, `desktop/widgetLayoutStore.js`, `desktop/Desktop.svelte` (`hiddenWidgets`), `desktop/ContextMenu.svelte`, `kernel/lang/{en,id}.json`.
+- **Rust target:** `resources/js/kernel/desktop/{WidgetHost.svelte,widgetLayoutStore.js,Desktop.svelte,ContextMenu.svelte}`, `resources/js/kernel/lang/{en,id}.json`.
+- **Change:**
+  - apply clean: `widgetLayoutStore.js`. It adds `setWidgetHidden`, `isWidgetHidden`, `applyWidgetLayout`, `stackRailsRight`, `railsAreStacked`, `defaultWidgetLayout` and `clampResizeBox`, and changes `OVERLAY_DEFAULTS` to greeting `{8,3}`, panel `{6,8}`. It is the same upstream file for S1.6; apply it once here.
+  - apply clean: `ContextMenu.svelte` (props `hiddenWidgets`, `onShowWidget`, `widgetsStacked`, `onStackWidgets`, `onTidyWidgets`).
+  - apply clean: kernel lang. It adds `widgetHost.hide`, `widgetHost.hideHint`, `desktopMenu.showWidget`, `desktopMenu.stackWidgets` and `desktopMenu.tidyWidgets`, and removes `widgetHost.move`.
+  - manual merge: `WidgetHost.svelte`. Take upstream's drag strip (`.grid-slot-drag`, grabber pill), close chip (`XIcon`, `setWidgetHidden(key,true)`), resize handles on all surfaces, `clampResizeBox` in `onResize` (anchored opposite edge, max span up to the grid border), and drag/resize starting from `positioned` rather than `layoutFor`. Also take the `visibleSurfaces` hidden filter, the `hiddenNow`/`prevHidden` → `relocateIfOverlapping` block, the new CSS, and delete `resolveResizeCollision`. Keep the Rust reactive surface source (see Notes).
+  - manual merge: `Desktop.svelte`. Add the `widgetLayoutStore` imports, `gridWidgetSurfaces`, `widgetLabel`, `hiddenWidgets`, and the ContextMenu props `hiddenWidgets` / `onShowWidget={(key) => setWidgetHidden(key,false)}`. Keep the Rust boot/refresh code (see Notes).
+- **Tests to port:** copy `resources/js/kernel/desktop/__tests__/widgetResize.test.js` (free growth; east edge stops before a neighbour; west/north handles keep the right and bottom edges fixed; blocked on both axes keeps the start box; shrinking is never blocked).
+- **Depends on:** S1.3 (PUT must accept `hidden`).
+- **Verify:** `node --test resources/js/kernel/desktop/__tests__/widgetResize.test.js`, then `pnpm build`. Manual: hide a rail card, show it again from the right-click menu, and resize a rail.
+
+### S1.5 Widget manifests and compact rail cards (tilt, compact system card)
+- **Status:** todo. The Rust manifests still have the old grids: Metrics `overview` 6×6 with no min, DCalendar `today` 6×4 with no min, NotifyBell `bell` 6×4 with no min, Greeting 5×2, AiChat `panel` 10×6.
+- **Upstream:** 50b6bfe, 25ae666, 31651a4. Files: `widgets/{AiChat,DCalendar,Greeting,Metrics,NotifyBell}/manifest.json`, `widgets/DCalendar/frontend/Today.svelte`, `widgets/Metrics/frontend/OverviewWidget.svelte`, `layout/WidgetCard.svelte`.
+- **Rust target:** the same files. The Rust manifests keep their `server` (WASM) block. Upstream's `daemon` blocks are not ported.
+- **Change:**
+  - apply clean (the hunks touch only `grid`): Metrics `overview` {4,4,min 4,3}; DCalendar `today` {4,3,min 4,3}; NotifyBell `bell` {4,3,min 4,3}; Greeting `greeting` {6,4,min 3,2}; AiChat `panel` rowSpan 6→5 (min 5,3 unchanged).
+  - apply clean: `Today.svelte` and `OverviewWidget.svelte` (`@container` compact breakpoints), and `WidgetCard.svelte` (gentler tilt on large cards).
+  - The Rust desktop loads manifests from `GET /api/widgets` (`widgetLoader.js:96`), and the dlabs-mcp desktop context reads `installed.widgets`. Both read the package dirs, so editing the manifests is enough. [INFERENCE] An already-installed runtime copy keeps the old grid until it is reinstalled.
+- **Tests to port:** none upstream beyond S1.3's real-manifest tests.
+- **Depends on:** -
+- **Verify:** `pnpm build`, `cargo test -p dlabs-mcp --test desktop_context_test` (after S1.3).
+
+### S1.6 Stack/Tidy toggle and wallpaper-aware greeting
+- **Status:** todo. Rust has no `wallpaperTone.js`, no `lib/luminance.js`, and none of the stack/tidy helpers.
+- **Upstream:** 31651a4. Files: `desktop/widgetLayoutStore.js` (`stackRailsRight`, `railsAreStacked`, `defaultWidgetLayout`, `applyWidgetLayout`), `desktop/Desktop.svelte` (`import './wallpaperTone.js'`, ContextMenu `widgetsStacked`/`onStackWidgets`/`onTidyWidgets`), `desktop/wallpaperTone.js`, `lib/luminance.js`, `widgets/Greeting/frontend/Greeting.svelte`.
+- **Rust target:** `resources/js/kernel/desktop/`, `resources/js/kernel/lib/`, `widgets/Greeting/frontend/Greeting.svelte`.
+- **Change:**
+  - copy new: `wallpaperTone.js`. It subscribes to `background` from `backgroundStore.js`, samples a 32px canvas of the upper-centre band, and sets `body[data-wallpaper=light|dark]`, removing it on error. Rust `backgroundStore.js` already exports `background` (line 21) and `DEFAULT_PHOTO_URL` (line 8).
+  - copy new: `luminance.js` (`luminanceOf`, `toneFor` with `LIGHT_WALLPAPER_MIN = 0.58`, and `analysisUrl`, which shrinks Unsplash images to `w=64`).
+  - apply clean: `Greeting.svelte` (`:global(body[data-wallpaper=...])` ink, `@container greeting` breakpoints).
+  - manual merge: `Desktop.svelte` (the import plus the three ContextMenu props, inside the S1.4 merge).
+  - Tidy PUTs a layout that holds only `{hidden:true}` entries. S1.3 validation must accept entries that have nothing but `hidden`.
+- **Tests to port:** copy `desktop/__tests__/widgetStack.test.js` (stacking by order with no gap; user sizes kept and right-aligned; hidden rails leave no hole; overlays move only when covered; `railsAreStacked` is false on default, true after stacking, false after tidy). Copy `lib/__tests__/luminance.test.js`.
+- **Depends on:** S1.4.
+- **Verify:** `node --test resources/js/kernel/desktop/__tests__/widgetStack.test.js resources/js/kernel/lib/__tests__/luminance.test.js`, then `pnpm build`.
+
+### S1.7 Clicking the dock icon of the front app minimizes it
+- **Status:** todo. There is no `windowFocus.js`. Rust `windowStore.js:431` has its own `windowFocused` and no `appIsFocused`. Rust `Desktop.svelte` calls `launch` from the dock.
+- **Upstream:** e9eb351. Files: `desktop/windowFocus.js`, `desktop/windowStore.js` (`windowFocused` derived from `isWindowFocused`, plus `appIsFocused(slug)`), `desktop/Desktop.svelte` (`dockClick`).
+- **Rust target:** `resources/js/kernel/desktop/{windowFocus.js,windowStore.js,Desktop.svelte}`.
+- **Change:**
+  - copy new: `windowFocus.js`.
+  - apply clean: `windowStore.js`. `hideAllWindowsForApp` already exists at Rust `windowStore.js:585`.
+  - manual merge: `Desktop.svelte`. Add `appIsFocused` and `hideAllWindowsForApp` to the import, add `dockClick(app)` (when not a link and the app is focused, hide all its windows; otherwise `launch`), and use it for the dock `DockIcon` `onClick`, both user apps and `systemApp`. Launchpad and desktop icons keep calling `launch`.
+  - `sdk/buildCtx.js:73` uses `windowFocused`; its signature is unchanged.
+- **Tests to port:** copy `desktop/__tests__/windowFocus.test.js`.
+- **Depends on:** -
+- **Verify:** `node --test resources/js/kernel/desktop/__tests__/windowFocus.test.js`, then `pnpm build`.
+
+### S1.8 CodeEditor extensions and TypeScript, footer icons, catalog reload
+- **Status:** todo. Partly n/a: upstream's "serve passes HOME" is `ServeCommand::$passthroughVariables` (`app/Providers/AppServiceProvider.php:65`), which works around `php artisan serve` stripping the environment. The native Rust server inherits the process environment, so there is nothing to port.
+- **Upstream:** fb61d72, 57d0e9d. Files: `primitives/CodeEditor.svelte` (`typescript` language plus `ts` alias, `extensions` prop on an `extra` Compartment), `layout/WindowFooterItems.svelte` (icon fix, then zoom icons), `vite.config.js` (`reloadOnCatalogChange`), `docs/00-reference/50-workspace/32-code-editor.md`.
+- **Rust target:** the same frontend files and `vite.config.js`.
+- **Change:**
+  - apply clean: `CodeEditor.svelte`, `WindowFooterItems.svelte`, `32-code-editor.md`.
+  - **No new JS dependencies.** TypeScript is `@codemirror/lang-javascript` with `{typescript:true}`. The upstream and Rust `package.json` dependency lists are identical, and `package.json` is not in the range.
+  - manual merge: `vite.config.js`. Add only the `reloadOnCatalogChange` plugin (on `handleHotUpdate`, a file matching `/[\\/]lang[\\/][^\\/]+\.json$/` sends `full-reload` and returns `[]`) to the Rust `plugins: [hotFilePlugin(), tailwindcss(), svelte(), reloadOnCatalogChange]`.
+  - Do not bring back from upstream: `laravel()`, `bunny` fonts, `server.watch.ignored` for `storage/framework/views`.
+- **Tests to port:** none.
+- **Depends on:** -
+- **Verify:** `pnpm build`. With `pnpm dev`, editing `resources/js/kernel/lang/en.json` should reload the page.
+
+### S1.9 DSystem and DNotify on one PageHeader, plus reference docs
+- **Status:** todo. Rust `plugins/DSystem/frontend/App.svelte` still uses `<header class="dsys-header"><h2>` and `active = cat.key`. DNotify has no PageHeader or ListSection.
+- **Upstream:** f5d4240, ff6df48, 58f6f08. Files:
+  - `plugins/DSystem/frontend/{App.svelte,components/LicensePanel.svelte,McpPanel.svelte,UpdatePanel.svelte}`
+  - `plugins/DNotify/frontend/{App.svelte,components/Inbox.svelte}`
+  - `docs/00-reference/50-workspace/{20-widgets,30-design-system,31-ui-components,01-dock-launchpad-icons}.md`
+- **Rust target:** the same paths.
+- **Change:**
+  - apply clean: `LicensePanel.svelte` (exports `load()`, its reload button moves to the header), `McpPanel.svelte`, `UpdatePanel.svelte`.
+  - apply clean: DNotify `App.svelte` (`<PageHeader title={$t('nav.settings')} nav={false}/>`) and `Inbox.svelte` (PageHeader with actions, one `ListSection` per day).
+  - apply clean: `01-dock-launchpad-icons.md`.
+  - manual merge: DSystem `App.svelte`.
+    - Take upstream's `createNavHistory('widget')` with `$: active = $nav.current`, `nav.push(cat.key)` in NavItem, and a single `<PageHeader title={pageTitle} canBack canForward on:back on:forward>`. Its `actions` slot holds the Install button for widget/plugin and the license reload (`licensePanel?.load()`, `bind:this`). Take `SectionTitle` in place of the appearance `<h2>`s.
+    - Keep the Rust synchronous install/uninstall: `uninstalling` flag, `api.install(file, true)` (consent), `await load()`, `dispatchEvent('dlabs:packages-changed')`.
+    - Do not port upstream's `rebuild`, `pollTimer`, `startPolling` or `ctx.window.setStatus`. The Rust installer returns synchronously and there is no rebuild-status endpoint.
+    - Replace `active = res.type...` with `nav.push(...)`.
+  - manual merge: docs (see Notes). Take the upstream text, then replace PHP references: `WidgetLayoutController`/`WidgetLayout.php` → `crates/dlabs-http/src/preferences.rs` and `crates/dlabs-mcp/src/tools/desktop_context.rs::resolve_widget_layout`; `widget:uninstall` → `dlabs-server package` / `POST /api/packages/uninstall`.
+- **Tests to port:** none (UI).
+- **Depends on:** S1.1, S1.2.
+- **Verify:** `pnpm build`, `pnpm test:js`. Manual: in DSystem, back/forward across categories; install a zip and it lands on the right category.
+
+## Notes
+- **Apply labels are a scan result.** "apply clean", "copy new" and "manual merge" come from running `git apply --check` of each file's `684a272..57d0e9d` diff against the Rust tree; which commit a file belongs to is [INFERENCE] where several commits touch it. Re-run the check per file before applying.
+- **`Desktop.svelte` diverged because of Rust widget loading.** Rust loads widget manifests at runtime (`widgetLoader.js:78-126`: `widgetSurfaces` store, `loadWidgets()`/`reloadWidgets()` via `GET /api/widgets`), boots with `loadWidgets()` in `maybeBoot` (line 439), and has `refreshPackages` plus a `dlabs:packages-changed` listener. Upstream uses `listWidgetSurfaces()` once at module scope. Merge with `$: gridWidgetSurfaces = $widgetSurfaces.filter(s => s.kind==='rail'||s.kind==='overlay')`, a reactive `widgetLabel`, and keep all Rust boot and refresh code.
+- **`WidgetHost.svelte` diverged for the same reason.** Rust uses `$: surfaces = $widgetSurfaces` with reactive rail and overlay lists, and replaced the one-shot `onMount` core-gate check with `refreshCoreBlocked(gridSurfaces)` guarded by `gateSeq`. Keep both and port the rest of upstream around them.
+- **`vite.config.js` diverged** because Rust dropped `laravel-vite-plugin` and added `hotFilePlugin` (`public/hot`), `sharedEntries` (shims for prebuilt packages), `base: '/build/'`, `build.outDir`, `manifest`, and `preserveEntrySignatures: 'strict'`.
+- **`DSystem/App.svelte` diverged** because Rust replaced upstream's queued rebuild with a synchronous WASM install/uninstall that requires consent (`api.install(file, true)`), plus a `dlabs:packages-changed` broadcast.
+- **The docs diverged because they lag, not because of Rust-specific text.** The Rust copies never got earlier upstream doc edits, even where the code was ported: Rust `31-ui-components.md` lacks the SidebarProfile row and Row `iconTint`/`value`/`chevron`, although both exist in code; `20-widgets.md` still says "metrics: 3 rail cards" and `kernel/widgetContext.js`, while Rust uses `sdk/buildCtx.js`. I found no Rust-only content in these three docs, so take upstream wholesale and then fix the PHP paths.
+- **Pitfall in `widgetLayoutStore.js`.** `layoutFor` still computes the rail row from the order index. The cumulative stack exists only in WidgetHost `positioned` and in PHP `resolveAll`, so the Rust MCP port must follow `resolveAll`, not `layoutFor`. The ASCII diagrams in `desktop_ascii.rs` do not filter hidden widgets upstream either.
+- **Order:** apply `widgetLayoutStore.js` once (S1.4 already covers S1.6's helpers), and keep `Desktop.svelte` as a single manual merge covering S1.4, S1.6 and S1.7.
+- **AiChat:** other files in the range (`AiChat.svelte`, `chatStore.js`, `turnPoller.js`, lang, daemon) belong to the agent area. Only the AiChat manifest grid is in scope here.

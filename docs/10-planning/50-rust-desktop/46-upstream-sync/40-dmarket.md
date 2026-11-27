@@ -1,0 +1,286 @@
+# Upstream sync: DMarket App Store (S4)
+
+Port the DMarket App Store work: signed storefront assets and payment channels, publisher submission, P2P discovery and catch-up, offer versions, free offers, sender-checked order frames, the redesigned UI, the E2E harness and the plan docs. Rules, ranges and priority: [README](README.md).
+
+### S4.1 Catalog schema and signed storefront model (assets, payment channels, bundle metadata)
+- **Status:** todo. `plugins/DMarket/server/migrations` has only `0001_baseline.sql`, and `ProductDefinition`/`VendorOffer` in `plugins/DMarket/src/catalog.rs:30-217` have no optional fields.
+- **Upstream:** 32249bb, 29ec5cf: `Catalog/{ProductDefinition,VendorOffer,PaymentChannels,StorefrontAssets,CatalogVerifier}.php`, `Catalog/Models/Stored*.php`, migrations `2026_11_26_000001_add_storefront_meta…`, `2026_11_26_000003_add_assets_and_payment_channels…`.
+- **Rust target:** new `plugins/DMarket/server/migrations/0002_storefront_meta_assets_payment_channels.sql`; `src/catalog.rs` (structs, `payload`, `from_array`, `save_product`/`save_offer`, `product_from_row`/`offer_from_row`, `PRODUCT_COLUMNS`/`OFFER_COLUMNS`); new `src/storefront.rs` (`PaymentChannels`, `StorefrontAssets`).
+- **Change:**
+  - Migration: `ALTER TABLE dmarket_catalog_products ADD COLUMN category TEXT; tagline TEXT; icon TEXT; bundle_items TEXT; screenshots TEXT; assets TEXT`. `ALTER TABLE dmarket_catalog_offers ADD COLUMN original_amount_minor INTEGER; payment_channels TEXT`. JSON columns are stored as TEXT.
+  - `ProductDefinition` gets `category`, `tagline`, `icon: Option<String>`, `bundle_items`, `screenshots: Option<Vec<String>>` and `assets: Option<Vec<Value>>`. `payload()` adds each key **only when `Some`**, so v1 objects keep their hash.
+  - `VendorOffer` gets `original_amount_minor: Option<i64>` and `payment_channels: Option<Vec<Value>>`, also hashed only when present.
+  - `PaymentChannels::normalize`:
+    - `KINDS = bank_transfer|qris|ovo|gopay`, at most 8 channels, and the list must not be empty.
+    - Canonical keys in this order: `kind, label, account_name, account_number, qris_blob_id, note`. Nulls are kept and strings are trimmed; an empty string becomes null.
+    - Length limits: label 64, account_number 64, account_name 128, note 255.
+    - `qris` needs a lowercase sha256 `qris_blob_id`. Every other kind needs `account_number`.
+    - `kind:lowercase(label)` must be unique.
+  - `PaymentChannels::find_by_kind(channels, kind, label)`.
+  - `StorefrontAssets::normalize`: 1-12 entries of `{role, blob_id, mime}`. Roles `icon|banner|screenshot`, blob_id is sha256 hex, mime is one of `image/png|jpeg|webp|svg+xml`. Also `MAX_BYTES = 4 MiB` and `mime_for_filename`.
+  - `CatalogVerifier::verify_product`: return invalid `"ProductDefinition assets are malformed."` unless `Canonical(normalize(assets)) == Canonical(assets)`.
+  - `CatalogVerifier::verify_offer`: return invalid `"Offer payment_channels are malformed."` on the same canonical test. Reject rather than repair.
+  - `GET /catalog`: `product.to_array()`/`offer.to_array()` now carry the new fields. No shape change otherwise.
+- **Tests to port:**
+  - `Tests/Feature/PaymentChannelsAndAssetsTest.php` → `plugins/DMarket/Tests/dmarket_parity_test.rs`:
+    - normalize gives a fixed shape for all 4 kinds
+    - malformed-channels data set
+    - an offer without channels keeps its v1 hash
+    - signed offer with channels verifies and round-trips through `CatalogWireCodec`
+    - non-canonical channels are rejected
+    - product assets must be canonical images
+    - unknown roles and bad hashes are rejected
+  - `test_catalog_exposes_the_signed_payment_channels` → `crates/dlabs-http/tests/dmarket_plugin_test.rs`.
+- **Depends on:** -
+- **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml --test dmarket_parity_test`. Rebuild the wasm (playbook command), then `cargo test -p dlabs-http --test dmarket_plugin_test`.
+
+### S4.2 Blob host surface, storefront asset/QRIS/proof blobs, image routes, buyer key
+- **Status:** todo.
+  - WIT `crates/dlabs-plugin-sdk/wit/dlabsos-plugin/p2p.wit` has no local put, mime, contact, feed-subscribe, LAN or online calls.
+  - `keyvault.wit` has only `unlock`.
+  - Guest routes are missing (`src/routes.rs:21-36`).
+  - The SDK has no multipart parser.
+- **Upstream:** 29ec5cf, 32249bb: `Support/{LocalBlob,BlobImage}.php`, `Jobs/PullBlobJob.php`, `CatalogIngestPipeline::prefetchBlobs`, `DMarketBuyerController::{asset,pluginAsset,uploadPaymentProof,buyerKeyStatus,createBuyerKey}`, `DMarketServiceProvider::storefrontBlobIds`, `public/images/*` (11 files, about 2 MB of jpg).
+- **Rust target:**
+  - `crates/dlabs-plugin-sdk/wit/dlabsos-plugin/{p2p,keyvault}.wit` and `src/capabilities/mod.rs`.
+  - `crates/dlabs-plugin-host/src/capabilities/{mod,p2p,keyvault}.rs` and `permissions.rs`.
+  - `crates/dlabs-p2p/src/boot.rs` (`P2pHandle::blob_put_local`, `blob_mime`).
+  - `crates/dlabs-plugin-sdk/src/http.rs` (multipart helper).
+  - `crates/dlabs-http/src/{router.rs,packages/mod.rs}` (generic public-image route).
+  - `plugins/DMarket/src/{routes,catalog,delivery,lib}.rs`, new `src/blobs.rs`.
+  - `plugins/DMarket/public/images/*` (copy new), `manifest.json`.
+- **Change:**
+  - New WIT calls:
+    - `blob-put(bytes, mime) -> result<string>`: local store, writes the `.mime` sidecar, pins. Same rules as `LocalBlob::put`.
+    - `blob-mime(hash) -> option<string>`.
+    - `keyvault.exists(role) -> bool` and `keyvault.generate(role, passphrase) -> result<_, string>`, both on `dlabs_keyvault::hot_vault::{exists,generate}` and gated by `check_keyvault`.
+  - `GET /buyer-key` → `{exists}`.
+  - `POST /buyer-key {passphrase 14..512}` → 201 `{exists:true}`, or 409 `"This node already has a buyer key."`.
+  - `POST /orders/:orderId/payment-proof` (multipart `proof`, png/jpeg/webp, ≤4 MiB):
+    - 404 `"Order not found."` when there is no buyer row
+    - 201 `{proof_blob_id}`
+    - 502 on store error
+  - `GET /assets/:filename`:
+    - A 64-hex name goes to `BlobImage::respond(id, ?peer)`:
+      - invalid id → 404
+      - blob missing → queue a pull (when `peer` is given), 404 `"Image is being fetched from the peer; retry shortly."` with `Retry-After: 10`
+      - non-image mime → 415
+      - otherwise bytes with headers `Content-Type`, `Cache-Control: private, max-age=86400`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, `X-Content-Type-Options: nosniff`
+    - A name matching `^[a-z0-9-]+\.(svg|png|jpg|jpeg|webp)$` → bundled image. Any other name → 404 `"Invalid asset filename."`.
+  - `GET /plugins/:slug/assets/:filename?blob_id&peer`: installed package image, else blob fallback, else 404 `"Plugin asset not found."`.
+  - Bundled images `[INFERENCE design]`: the guest cannot read its package dir (the files scopes are only data/projects/home). Add a platform route `GET /api/{plugins|widgets}/{slug}/public/images/{file}` using `serve_static_file(package_dir.join("public/images"))`, plus image-only extensions. The guest answers 302 to it.
+  - `PullBlobJob` becomes guest job `pull-blob {peer, blob_id}`:
+    - `has || pull`, then `pin`; return `Err` so the job retries (upstream: 4 tries, backoff 30/120/600 s).
+    - `once()` dedupe uses a `kv` key `dmarket:blob-pull:{peer}:{blob}` with a 120 s TTL.
+  - Prefetch in `CatalogIngestPipeline::ingest_offer` after a valid save: the offer's `qris_blob_id`s, plus the product `assets[].blob_id` only when `offer.seller_cert_id == product.publisher_cert_id`.
+  - `pinned-blobs` extension (`delivery.rs:317`) adds valid product asset blob_ids, valid offer `qris_blob_id`s and the sha256 of sent pending/changes_requested submissions (S4.4).
+  - Manifest: no new permission keys beyond S4.4/S4.5.
+- **Tests to port:** `DMarketBuyerControllerTest.php` → `dmarket_plugin_test.rs`:
+  - `payment_proof_upload_lands_in_the_blob_store_pinned`
+  - `blob_asset_route_serves_only_sandboxed_images`
+  - `a_pure_buyer_node_can_create_its_buyer_key_once`
+  - `a_valid_offer_queues_its_qris_image_from_the_seller`
+  - `AppStoreRedesignTest::test_plugin_owned_asset_and_p2p_blob_fallback…` (asset part)
+- **Depends on:** S4.1
+- **Verify:** `cargo test -p dlabs-plugin-host`, `cargo test -p dlabs-p2p blob_store`, `cargo test -p dlabs-http --test dmarket_plugin_test` (after the wasm rebuild).
+
+### S4.3 Report payment with a signed payment channel; orders index `free`/`offer`
+- **Status:** todo. Rust `PaymentReported` has no `payment_channel` (`src/order.rs:251-327`, built at `:681-690`), and `/orders` returns bare records (`routes.rs:146`).
+- **Upstream:** 29ec5cf, ee04d4d: `Order/PaymentReported.php`, `OrderService::reportPayment`, `DMarketBuyerController::{reportPayment,orders,offerChannelFor}`.
+- **Rust target:** `plugins/DMarket/src/{order,routes}.rs`. Mirror the twin in `crates/dlabs-commerce/src/order/wire/payment_reported.rs`.
+- **Change:**
+  - `PaymentReported.payment_channel: Option<Value>` (`{kind, label}`), hashed only when present.
+  - `POST /orders/:orderId/report-payment` takes optional `payment_channel{kind in KINDS, label ≤64}` and `proof_blob_id` matching `^[0-9a-f]{64}$`.
+  - Look the channel up via the buyer row's `request_json.offer_hash` → stored offer `payment_channels` → `find_by_kind`. If it is missing, return 422 `"The chosen payment channel is not offered by the seller for this order."` **before** unlocking the key.
+  - Seller-side `ingest_payment_reported`: when `proof_blob_id` is a string, queue `pull-blob` (counterparty, id).
+  - `GET /orders`: each order gets `free` (whether `verified_offer_by_hash(request.offer_hash).amount_minor == 0`) and `offer: {payment_channels, seller_endpoint_id} | null`.
+- **Tests to port:**
+  - `DMarketBuyerControllerTest::{report_payment_signs_the_chosen_offer_channel, report_payment_rejects_a_channel_the_offer_does_not_list, orders_index_flags_an_order_for_a_free_offer}` → `dmarket_plugin_test.rs`.
+  - `OrderWireObjectsTest` (channel hash stability) → `dmarket_parity_test.rs`.
+- **Depends on:** S4.1, S4.2
+- **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, `cargo test -p dlabs-http --test dmarket_plugin_test`, `cargo test -p dlabs-commerce`.
+
+### S4.4 Publisher submission (outbound) and status replies
+- **Status:** todo. No submission code, table or routes exist in Rust.
+- **Upstream:** 29ec5cf: `Submission/{OutboundSubmission,PackageManifest,SubmissionTopic,SubmissionMailReceived,LocalSubmissionCreated}.php`, `Http/Controllers/DMarketSubmissionController.php`, `Listeners/{SubmissionMailboxListener,SubmissionStatusListener}.php`, migration `2026_11_26_000004_create_dmarket_outbound_submissions_table.php`.
+- **Rust target:** new `plugins/DMarket/server/migrations/0003_outbound_submissions.sql`, new `src/submission.rs`, `src/routes.rs`, `src/inbound.rs`, `manifest.json`, `crates/dlabs-plugin-sdk/src/http.rs` (multipart from S4.2).
+- **Change:**
+  - Table `dmarket_outbound_submissions`:
+    - `id INTEGER PK AUTOINCREMENT`, `submission_id TEXT UNIQUE NOT NULL`, `target_signer_endpoint_id TEXT`
+    - `product_id`, `display_name`, `payload_json TEXT NOT NULL`
+    - `artifact_path`, `artifact_sha256`, `artifact_size INTEGER`
+    - `status DEFAULT 'pending_review'`, `delivery DEFAULT 'local'`
+    - `reviewer_note`, `reviewed_at`, `created_at`, `updated_at`
+  - `GET /submissions` → `{submissions:[payload_json + target_signer_endpoint_id, status, delivery, reviewer_note, reviewed_at, created_at]}`, newest first.
+  - `POST /submissions` (multipart) validation:
+    - `publisher_name` ≤120
+    - `product_id` matching `^(plugin|widget):[a-z0-9-]+$` ≤120
+    - `display_name` ≤120
+    - `category` in `development|productivity|communication|utilities|operations|system`
+    - `icon` ≤60, default `package`
+    - `tagline` ≤200, `description` ≤4000
+    - `price_annual_idr` 0..1e8, `price_lifetime_idr` 0..5e8 or null
+    - `min_kernel` ≤32, defaulting to manifest `compat.min_kernel`, then `1.3.0`
+    - `artifact` zip ≤64 MiB
+    - `target_signer_endpoint_id` 64-hex, optional
+  - `POST /submissions` behavior:
+    - Read `manifest.json` from the zip root (existing `zip` dep). If it is missing, return 422 `"The archive has no manifest.json at its root; build it with plugin:pack or widget:pack."`.
+    - Store the zip at `files` scope `data`, `dmarket/submissions/{sha256}.zip`. Generate `submission_id = "sub-" + 12 lowercase chars`.
+    - A target equal to `p2p::identity()` is treated as null. With no target, emit `bus::publish("dmarket.local-submission-created", row)` and respond 201.
+    - With a target, `blob-put` the zip and `mailbox_send_frame(target, "dmarket-ops", "app-submission", submission_id, payload)`. Set `delivery=sent`, or `failed` if the send fails. Respond 201.
+  - `POST /submissions/:submissionId/resend`: 422 for a local row, 502 on failure, 200 with the record on success.
+  - Inbound handlers:
+    - `("mailbox","dmarket-ops")` + `app-submission` with a 64-hex sender → `bus::publish("dmarket.submission-mail-received", {payload, sender})`.
+    - `("mailbox","dmarket-submissions")` + `app-submission-status`, status in `changes_requested|rejected|published` → update the row only `WHERE submission_id=? AND target_signer_endpoint_id=frame.sender`. `reviewer_note` is cut to 1000 chars and `reviewed_at` is set to now.
+  - `manifest.json`:
+    - `p2p.mailboxes += ["dmarket-ops","dmarket-submissions"]`
+    - `files: [{scope:"data", access:"rw"}]` (match the `permissions.rs` file-scope format)
+    - `bus: true` is already granted
+  - The global `DefaultBodyLimit` is 25 MiB (`router.rs:630`), which is below upstream's 64 MiB artifact cap. Raise it for `/api/plugins/{slug}/{*path}`, or document 25 MiB.
+  - `PackageManifest::problem` is consumed only by DMarketOps (review side, not in this repo). Port it only when that consumer exists.
+- **Tests to port:** `AppStoreRedesignTest::{submission_to_a_remote_signer_pins_the_zip_and_sends_the_mailbox, review_status_is_only_accepted_from_the_signer_it_was_sent_to}` → `dmarket_plugin_test.rs`.
+- **Depends on:** S4.2
+- **Verify:** `cargo test -p dlabs-http --test dmarket_plugin_test`, `cargo test -p dlabs-plugin-sdk`.
+
+### S4.5 Nearby discovery, connect and catch-up from a peer
+- **Status:** todo. There are no `/discovery/*` guest routes. The host has `P2pHandle::lan_neighbors` (`crates/dlabs-p2p/src/boot.rs:659`), `contact_upsert` (`:568`) and `feed_subscribe` (`:456`), but none is exposed to guests.
+- **Upstream:** 32249bb, 29ec5cf: `Discovery/NearbyDiscoveryService.php`, `Jobs/CatchUpFromPeerJob.php`, `DMarketBuyerController::{discoveryNearby,discoveryConnect}`.
+- **Rust target:** `p2p.wit` and the SDK and host capability files from S4.2; new `plugins/DMarket/src/discovery.rs`, `src/routes.rs`, `src/lib.rs` (job), `manifest.json`.
+- **Change:**
+  - New WIT calls:
+    - `lan-neighbors() -> string` (JSON)
+    - `online-peers() -> string`; needs a new `P2pHandle` accessor over `online_peers`
+    - `contact-upsert(endpoint, trusted: bool)`
+    - `feed-subscribe(feed-id, members: list<string>)`, gated by `receives_feed`
+  - `GET /discovery/nearby` → `{reachable_contacts:[{endpoint_id, display_name, trusted, online:true, transport:"contact_p2p", apps}], nearby_peers:[{endpoint_id, display_name, transport:"lan_mdns", trust_status: verified_mirror|trusted_contact|unknown_peer, online:true, apps}]}`.
+    - `apps` = `{product_id, display_name, offer_id, amount_minor, currency}` for offers whose seller is that endpoint.
+    - A LAN neighbour is listed even when it is also a contact; self is excluded.
+    - A contact counts as reachable if it is online or its `last_ok` is within 15 min.
+    - Display-name order:
+      - LAN: `local_name`, `user_data`, `name`, `nickname`, `Peer-<8>`
+      - contact: `local_name`, `nickname`, `substr(id,0,12)`
+    - P2P errors give empty lists, never a failure.
+  - `POST /discovery/connect {endpoint_id 64-hex}`:
+    - upsert the contact as untrusted, then `feed_subscribe(license_forest_feed, [id])` and `feed_subscribe(catalog_feed_id, [id])`
+    - 502 `{message}` on error
+    - enqueue job `catch-up-peer {endpoint_id}` with delays 0, 20, 90 s
+    - respond `{connected:true, endpoint_id}`
+  - The catch-up job re-subscribes both feeds for that peer. `P2pInbound::sync_feeds`/`drain` (`crates/dlabs-http/src/plugin_runtime.rs:342`) replays the inventory.
+  - Manifest: `p2p.feeds += license forest app` (exact app name depends on core). `LicenseTopic::feedId = sha256("dlabsos-license-forest-v1:"+network)`, and no `license-forest` id exists in `crates/`.
+- **Tests to port:** `AppStoreRedesignTest::{nearby_discovery_lists_lan_neighbours_even_when_mdns_made_them_contacts, …_connect_feed_sync (asserts 3 catch-up jobs)}` → `dmarket_plugin_test.rs` with `start_test_p2p`.
+- **Depends on:** S4.2. Also core: a license-forest feed in Rust (outside S4). Until then, connect subscribes the catalog feed only and returns 502 if the license feed cannot be subscribed.
+- **Verify:** `cargo test -p dlabs-p2p`, `cargo test -p dlabs-http --test dmarket_plugin_test`.
+
+### S4.6 Offer versions, withdrawal by expiry, free offers
+- **Status:** todo.
+  - `MarketStore::verified_offer_by_id` takes `LIMIT 1` with no ordering (`catalog.rs:735-753`).
+  - `offers_for_product` does not deduplicate (`:756-770`).
+  - The verifier rejects expired offers (`catalog.rs:351`).
+  - `transition_allowed` lacks `submitted→approved` (`order.rs:56-73`; twin at `crates/dlabs-commerce/src/order/state_machine.rs:20-52`).
+  - `LicenseOrderInbox::ingest_approved` requires `payment_reported` (`order.rs:787`).
+- **Upstream:** ee04d4d: `Catalog/{MarketStore,CatalogVerifier}.php`, `Order/{OrderService,LicenseOrderInbox}.php`, `app/Commerce/Order/OrderStateMachine.php`, `DMarketBuyerController::storeOrder`.
+- **Rust target:** `plugins/DMarket/src/{catalog,order,routes}.rs`; mirror the state machine in `crates/dlabs-commerce/src/order/state_machine.rs`.
+- **Change:**
+  - Verifier: the time check becomes only `valid_from > now` → `"Offer is not valid now (not yet started)."`. An expired version still verifies.
+  - `versions(offer_id, now)`: `valid`, not revoked, `valid_from <= now`, `ORDER BY valid_from DESC, valid_until ASC, content_hash ASC`.
+  - `offers_for_product`: same order, deduplicate on `(seller_cert_id, offer_id)` first, then keep `valid_until >= now AND valid_until > valid_from`.
+  - `verified_offer_by_id(offer_id, now)` returns the current version, or `None` when more than one `seller_cert_id` uses the id.
+  - `is_current_offer(offer, now)`: the head of `versions` for its seller has the same hash, `is_valid_at(now)` holds, and `valid_until > valid_from`.
+  - `is_free_offer(hash, now: Option)` and `product_allowed_term_days(product_id, days)` (any verified version).
+  - `OrderService::submit(…, offer_hash: Option)`:
+    - The hash pins the version, and its `offer_id` must match.
+    - Errors: `"Offer \"{id}\" not found or not yet verified in MarketStore, or published by more than one seller."` and `"…is not on sale now (expired, withdrawn, replaced by a newer version, or not yet started)."`.
+  - `POST /orders` takes `offer_hash` (nullable, 64 chars).
+  - State machine (license vertical): add `submitted → approved`.
+  - `ingest_approved`: accept from `payment_reported`, or from `submitted` when `is_free_offer(request.offer_hash)`.
+  - Demo-row rule (32249bb): after a valid `ingest_product`, delete rows of that product whose `signature LIKE 'seed-%'` from products and offers.
+  - Demo seeder `[INFERENCE design]`: there is no package CLI hook. Port `CatalogSeeder` (entries, seed, purge) into `src/seeder.rs`, behind an extension `catalog-seed` `{seed|purge}` and a new `dlabs-server` subcommand. The production guard needs `--force`.
+- **Tests to port:**
+  - `OfferVersionTest.php` (4 cases) → `dmarket_plugin_test.rs`; the DB is only real under wasm, since the native `db::query` stub returns empty.
+  - `CatalogRevocationSweepTest` `verified_offer_by_id(…, now)` call sites.
+  - `OrderServiceTest::submit_offer_from_later_revoked_cert_is_rejected` (by-id path).
+  - `DMarketBuyerControllerTest::a_genuine_product_arriving_after_the_demo_seed_removes_the_demo_rows`.
+  - `AppStoreRedesignTest::{catalog_seeder_creates_pro_bundle…, demo_seed_never_shadows…}`.
+  - `transition_allowed` cases → `dmarket_parity_test.rs` and `crates/dlabs-commerce/tests/order_state_machine_test.rs`.
+- **Depends on:** S4.1, S3.6 (license `submitted → approved` transition in `dlabs-commerce` and the DMarket mirror)
+- **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, `cargo test -p dlabs-commerce --test order_state_machine_test`, `cargo test -p dlabs-http --test dmarket_plugin_test`.
+
+### S4.7 Sender-checked order frames
+- **Status:** todo. `handle_order_frame` (`src/inbound.rs:86-112`) never reads `frame.sender`, and every `ingest_*` (`order.rs:714-772`) accepts any sender. Hosts already pass `sender` (`crates/dlabs-p2p/src/mailbox.rs:695`).
+- **Upstream:** ee04d4d: `Listeners/LicenseOrderMailboxListener.php`, `OrderService::{ingestIncomingRequest,ingestAccepted,ingestPaymentReported,ingestStatusNotice}`, `LicenseOrderInbox::ingestApproved`, `app/Commerce/Order/OrderRecords::{sentByCounterparty,counterpartyOf}`.
+- **Rust target:** `plugins/DMarket/src/{inbound,order}.rs`.
+- **Change:**
+  - Pass `sender: Option<&str>` (`None` only for in-process callers).
+  - `sent_by_counterparty`: `None`, or non-empty and equal to `counterparty()`.
+  - `counterparty()` fallback: a buyer uses `request.seller_endpoint_id`, a seller uses `request.buyer_reply_address.endpoint_id`.
+  - Order request: drop it unless `sender == buyer_reply_address.endpoint_id`.
+  - Accepted, payment-reported and approved: drop unless `sent_by_counterparty`.
+  - Status notice:
+    - only `cancelled|rejected|expired`, never `approved`
+    - the record is `find_any`
+    - must be `sent_by_counterparty`
+    - the transition must be allowed
+- **Tests to port:**
+  - `LicenseOrderMailboxListenerTest::listener_drops_an_order_request_sent_by_another_node_than_its_reply_address`.
+  - `OrderServiceTest::{an_order_is_only_taken_from_the_node_it_names_as_reply_address, an_acceptance_from_anyone_but_the_seller_is_ignored, a_status_notice_never_approves_and_only_the_counterparty_may_close_an_order}`.
+  - All go to `dmarket_plugin_test.rs`, extending `signed_order_*_frame(…, sender)` (`:317`, `:340`).
+- **Depends on:** S4.6, S3.6 (`sent_by_counterparty`)
+- **Verify:** `cargo test -p dlabs-http --test dmarket_plugin_test`.
+
+### S4.8 App Store UI redesign (storefront, bundles, discovery, submit page, payment channels, buyer key)
+- **Status:** todo. Rust `plugins/DMarket/frontend` looks like the pre-range version: there is no `components/developer/`, `CreateBuyerKeyDialog.svelte` or `PaymentChannelList.svelte`, and the store has no `/discovery`, `/submissions` or `/buyer-key` calls (`store/market.svelte.js`). Every `@dlabsos/ui` primitive the new UI uses is exported in `resources/js/kernel/components/ui/index.js`.
+- **Upstream:** 32249bb, 29ec5cf, ee04d4d: `plugins/DMarket/frontend/**`.
+- **Rust target:** `plugins/DMarket/frontend/**`, `plugins/DMarket/frontend/dist/*` (rebuilt).
+- **Change:**
+  - For each file, check with `git -C ../core-ori/core diff 684a272 57d0e9d -- plugins/DMarket/frontend/<f> > /tmp/x.diff && git apply --check /tmp/x.diff`.
+  - Expected **apply clean**: `App.svelte`, `store/market.svelte.js` (FormData-aware `apiFetch`, discovery, submissions, buyer key), `lib/format.js` (asset URLs `/assets/{blob}?peer=`, `/plugins/{slug}/assets/{f}`), `lib/status.js`, `lang/{en,id}.json`, `components/storefront/{Catalog,Discover,MyOrders,MyLicenses,ProductCard,ProductDetail,ReportPaymentDialog}.svelte`, `components/packages/PackagesPage.svelte`.
+  - **Copy new**: `components/developer/SubmitAppPage.svelte`, `components/storefront/{CreateBuyerKeyDialog,PaymentChannelList}.svelte`.
+  - Any file that fails both `--check` and `--check -R` needs a **manual merge**.
+  - Backend parity needed for bundles (Packages page, 32249bb `DMarketPackageController::index`/`latestOrderFor`):
+    - `handle_packages_index` (`routes.rs:226-262`) expands an active license whose verified product has `bundle_items` into those items.
+    - `OrderRecords::latest_buyer_order_for` excludes cancelled, rejected and expired orders, and falls back to an order whose requested product's `bundle_items` contains the id.
+- **Tests to port:** none upstream (no `frontend/lib/__tests__`). Bundle expansion goes into the `dmarket_plugin_test.rs` `test_licenses_and_packages_routes` scenario.
+- **Depends on:** S4.2-S4.6 (routes the UI calls), S1.1, S1.2 (kernel `PageHeader`, `ListPane`, `ListSection` exports)
+- **Verify:** `node scripts/build-package-frontend.mjs plugins/DMarket`, `pnpm build`, a browser check of the Discover, Detail, Report-payment and Submit pages (`qa-verification-engineer`).
+
+### S4.9 Multi-node E2E harness
+- **Status:** todo. Rust `plugins/DMarket/harness/` has only the older `f3-e2e.sh`, `ceremony-dryrun.sh`, `docker-compose.f3.yml` and `Dockerfile.ceremony-dryrun`. `e2e.sh`, `docker-compose.e2e-local.yml` and `docker-compose.e2e-vps.yml` are missing, and upstream drives `artisan plugin:pack/install` and PHP ceremony scripts.
+- **Upstream:** 29ec5cf: `harness/{e2e.sh,docker-compose.e2e-local.yml,docker-compose.e2e-vps.yml}`, `docs/90-e2e-harness.md`.
+- **Rust target:** `plugins/DMarket/harness/{e2e.sh,docker-compose.e2e-local.yml,docker-compose.e2e-vps.yml}` (manual rewrite).
+- **Change:**
+  - Replace the artisan calls with `dlabs-server package {pack|install}`, `license seed-root-policy`, `p2p reload`, and the HTTP routes above.
+  - Keep the topology and env: blank `P2P_PRESENCE_URL`, `LICENSING_ROOT_*`, ports bound to 127.0.0.1.
+  - Steps 0 (mdns), 3 (discovery), 4 (assets) and 6 (bundle) are buyer-side and portable now.
+  - Steps 1, 2, 5, 7 and 8 need the seller and review packages (DMarketOps, DMarketIssuance/Governance), which do not exist in this repo.
+- **Tests to port:** n/a (shell harness).
+- **Depends on:** S4.1-S4.8, plus Rust ports of the seller packages.
+- **Verify:** `bash -n plugins/DMarket/harness/e2e.sh`; `plugins/DMarket/harness/e2e.sh up --fresh && … run` on the two hosts (owner action).
+
+### S4.10 Docs: implemented-behavior docs and plan docs
+- **Status:** todo. Five DMarket docs and one core plan are missing from Rust.
+- **Upstream:** 29ec5cf, 32249bb, ee04d4d (behavior docs); 9f1d2fa, 4384244, d552630 (plans).
+- **Rust target:** `plugins/DMarket/docs/`, `docs/10-planning/`, `docs/README.md`, `docs/00-reference/60-licensing/11-key-protection.md`.
+- **Change:**
+  - **Behavior docs**, written after S4.1-S4.9 and adapted to Rust module names (`src/catalog.rs::MarketStore`, not PHP classes):
+    - new `45-publisher-submission.md` and `90-e2e-harness.md`
+    - update `00-overview.md`, `32-market-catalog-and-discovery.md` (optional hashed fields, assets, offer versions), `35-order-protocol.md` (`Submitted→Approved` for free offers, sender rules), `70-next-steps.md`, `README.md`, `pending-work.yml`
+  - **Plan-only docs (no code):**
+    - copy `46-operator-package-consolidation.md`, `47-store-identity-trust-tiers-and-submission.md`, `48-seller-abilities-and-payment-profile.md` into `plugins/DMarket/docs/`
+    - copy `docs/10-planning/50-dmarket-single-store-key-and-pin.md` into core `docs/10-planning/`, plus the `docs/README.md` index row and the `11-key-protection.md` pointer line
+  - Which plan commit wrote which file is `[INFERENCE]`: 9f1d2fa → single store key + PIN plan; 4384244 → doc 47; d552630 → doc 48 and the cutover/boundary rules in 46.
+  - Rewrite PHP paths in the plans (`app/KeyVault/`, `CertResolver`, `ChainVerifier`) to `crates/dlabs-keyvault`, `crates/dlabs-licensing`.
+- **Tests to port:** -
+- **Depends on:** S4.1-S4.9 (behavior docs only). The plan docs can land first.
+- **Verify:** check links with `rg -n '\]\(' plugins/DMarket/docs docs/10-planning` and confirm each target exists.
+
+## Notes
+- Behavior was read from the `../core-ori/core` working tree at `57d0e9d`; per-commit file splits and the plan-doc mapping are [INFERENCE]. Run the apply checks in S4.8 before copying.
+- DB-backed behavior has to be tested through the wasm in `crates/dlabs-http/tests/dmarket_plugin_test.rs`. The native `db::query` stub returns `Vec::new()` (`crates/dlabs-plugin-sdk/src/capabilities/mod.rs:52-56`), so native tests only cover pure structs and verifiers. Rebuild `plugins/DMarket/server/backend.wasm` before every http test.
+- Hash compatibility: new signed fields must be left out of `payload()` when `None`, never set to `null`, or every stored v1 product and offer changes hash.
+- `crates/dlabs-commerce` has no consumers outside its own tests, but it duplicates the state machine and `PaymentReported`. Keep it in step with `plugins/DMarket/src/order.rs` (S4.3, S4.6) or remove it in a separate, agreed change.
+- The guest cannot read its package dir. Bundled `public/images` need the generic host route in S4.2; serving them through a wasm `include_bytes!` would add about 2 MB of jpg.
+- There is no license-forest feed in Rust: `LicenseTopic::feedId` is `sha256("dlabsos-license-forest-v1:"+network)`, and no `license-forest` id exists in `crates/`. Connect/catch-up (S4.5) covers only half of upstream until core ports it.
+- "Verifying signer unlock" (ee04d4d) lives in core `app/KeyVault/Console/UnlocksKey.php` and the seller packages, not in DMarket. It is n/a here.
+- The 25 MiB global body limit (`crates/dlabs-http/src/router.rs:630`) is below the 64 MiB submission cap.
+- The core plan is numbered `50-…` while Rust already has `docs/10-planning/50-rust-desktop/`. Pick a free number that follows `docs/00-naming-convention.md`.
+- Order: S4.1 → S4.2 → S4.3/S4.4/S4.5 → S4.6 → S4.7 → S4.8 → S4.9 → S4.10. Each migration is a new append-only file (0002, 0003).
