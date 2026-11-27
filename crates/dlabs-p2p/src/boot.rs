@@ -323,6 +323,8 @@ pub struct P2pHandle {
     pub(crate) local_addr: SocketAddr,
     pub(crate) shutdown_tx: Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
     pub(crate) server_task: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    // Dropping the iroh Router aborts its accept loop, so the handle owns it for the node's lifetime.
+    router: Router,
 }
 
 impl std::fmt::Debug for P2pHandle {
@@ -363,6 +365,9 @@ impl P2pHandle {
         };
         if let Some(handle) = task {
             let _ = handle.await;
+        }
+        if let Err(error) = self.router.shutdown().await {
+            tracing::warn!(%error, "p2p router shutdown failed");
         }
     }
 
@@ -730,7 +735,7 @@ impl P2pNode {
         let (node, mdns) = join_network(&config, local).await?;
 
         // ALPN router first, then background tasks: they dial peers immediately, so our own `GOSSIP_ALPN` and others must already accept.
-        let _router = Router::builder(node.endpoint.clone())
+        let router = Router::builder(node.endpoint.clone())
             .accept(GOSSIP_ALPN, node.gossip.clone())
             .accept(PING_ALPN, PingPong)
             .accept(MERGE_SYNC_ALPN, MergeSyncProto { node: node.clone() })
@@ -841,6 +846,7 @@ impl P2pNode {
             local_addr,
             shutdown_tx: Arc::new(std::sync::Mutex::new(Some(shutdown_tx))),
             server_task: Arc::new(Mutex::new(Some(server_task))),
+            router,
         })
     }
 
@@ -863,5 +869,48 @@ impl P2pNode {
             handle.shutdown().await;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn start_node(dir: &std::path::Path) -> P2pHandle {
+        let config_path = dir.join("config.json");
+        std::fs::write(&config_path, r#"{"relay_mode":"disabled"}"#).expect("write config");
+        P2pNode::start(P2pConfig {
+            addr: "127.0.0.1:0".parse().expect("addr"),
+            identity: dir.join("identity.key"),
+            allow_origin: "*".to_string(),
+            p2p_port: 0,
+            config: config_path,
+            mailbox_router: None,
+            mailbox_listener: None,
+        })
+        .await
+        .expect("start node")
+    }
+
+    #[tokio::test]
+    async fn test_node_accepts_inbound_connections_after_start_returns() {
+        let (dir_a, dir_b) = (tempfile::tempdir().expect("tmp"), tempfile::tempdir().expect("tmp"));
+        let (a, b) = (start_node(dir_a.path()).await, start_node(dir_b.path()).await);
+        let port = a.node.endpoint.bound_sockets().first().expect("bound socket").port();
+        let addr = iroh::EndpointAddr::new(a.node.endpoint.id()).with_ip_addr(SocketAddr::from(([127, 0, 0, 1], port)));
+
+        let pong = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let conn = b.node.endpoint.connect(addr, PING_ALPN).await.expect("connect");
+            let (mut send, mut recv) = conn.open_bi().await.expect("open stream");
+            send.write_all(b"ping").await.expect("write");
+            send.finish().expect("finish");
+            recv.read_to_end(64).await.expect("read")
+        })
+        .await
+        .expect("inbound connection must be accepted");
+        assert_eq!(pong, b"pong");
+
+        a.shutdown().await;
+        b.shutdown().await;
     }
 }
