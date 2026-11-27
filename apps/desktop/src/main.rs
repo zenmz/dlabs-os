@@ -2,6 +2,8 @@
 
 #![allow(clippy::print_stdout)]
 
+mod shell;
+
 use dlabs_config::{Config, Profile};
 use dlabs_db::{migrate, DbPool};
 use dlabs_http::{AppState, create_app, initialize_plugin_host, run_server};
@@ -157,6 +159,15 @@ fn main() -> ExitCode {
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("dlabs-shell")
+                .js_init_script(shell::init_script(std::env::consts::OS))
+                .build(),
+        )
+        .on_permission_request({
+            let core_port = config.ports.core;
+            move |webview, kind| shell::permission_response(&kind, webview.url().ok().as_ref(), core_port)
+        })
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),

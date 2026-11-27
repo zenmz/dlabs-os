@@ -53,6 +53,7 @@
     ],
     "macOS": {
       "infoPlist": "Info.plist",
+      "entitlements": "Entitlements.plist",
       "dmg": {
         "windowSize": {
           "width": 600,
