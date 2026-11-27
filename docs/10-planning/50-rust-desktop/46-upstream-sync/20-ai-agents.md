@@ -141,7 +141,7 @@ Port the AiChat background turns and the Codex-only-under-its-own-CODEX_HOME rul
   - `pnpm build`
 
 ### S2.4 Codex driver: own CODEX_HOME, login gate, `--ignore-rules`
-- **Status:** todo.
+- **Status:** done.
   - `crates/dlabs-agent/src/provider/codex.rs:84-96` has no `--ignore-rules` and sets no `CODEX_HOME`. The CLI therefore reads the user's `~/.codex`.
   - `CodexDriver` (`codex.rs:228-232`) has no `home`. `open` (`codex.rs:257-263`) checks only the binary.
   - `Providers::health` (`provider/service.rs:50-70`) reports `available` from the binary only, with no `reason`.
@@ -204,7 +204,7 @@ Port the AiChat background turns and the Codex-only-under-its-own-CODEX_HOME rul
 - **Verify:** `cargo test -p dlabs-core --test core_services_test`, the AiChat wasm rebuild from S2.2, `cargo test -p dlabs-http --test aichat_widget_test`, `pnpm build`
 
 ### S2.6 Reference doc: agent providers and aichatd contract
-- **Status:** todo. The Rust repo has no `docs/00-reference/55-agent-providers.md`, and neither `20261126-codex-app-server-spike.md` nor `20261126-agy-cli-spike.md` is in `docs/20-research/` (glob).
+- **Status:** done. The Rust repo has no `docs/00-reference/55-agent-providers.md`, and neither `20261126-codex-app-server-spike.md` nor `20261126-agy-cli-spike.md` is in `docs/20-research/` (glob).
 - **Upstream:** f5039b1 and 703772c: `docs/00-reference/55-agent-providers.md`, `docs/20-research/20261126-codex-app-server-spike.md`, `widgets/AiChat/daemon/ai-chat/README.md` (turns contract, lines 50-52).
 - **Rust target:** new `docs/00-reference/55-agent-providers.md`, copy new `docs/20-research/20261126-codex-app-server-spike.md` and `20261126-agy-cli-spike.md`, `docs/README.md` index row, `CLAUDE.md` "Touching X? Read Y" row, `docs/10-planning/50-rust-desktop/45-workplan-upstream-parity.md` (record S2.x).
 - **Change:**

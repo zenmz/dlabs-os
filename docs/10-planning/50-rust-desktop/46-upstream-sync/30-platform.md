@@ -3,7 +3,7 @@
 Port the core platform fixes: installer slug guard, package runtime refresh, KeyVault unlock throttle, commerce order state, process env, release pipeline and reference docs. Rules, ranges and priority: [README](README.md).
 
 ### S3.1 Installer refuses to overwrite a folder that holds another or a protected package
-- **Status:** todo
+- **Status:** done
 - **Upstream:** c98e19d. `app/Support/PluginPackager.php:104-106,234-248` adds `assertTargetBelongsToSlug()`, which runs before the `--force` check. It reads `{target}/manifest.json` and refuses when the manifest is protected (`ProtectedPackage::fromManifest`, `app/Support/ProtectedPackage.php:12-15`) or when its `slug` differs from the archive slug. The error text is `Folder {X} holds package "{slug}"; "{new}" cannot replace it.` Tests: `tests/Feature/Plugins/PluginPackagerInstallSafetyTest.php:316-335` (`test_force_never_replaces_a_different_or_protected_package`).
 - **Rust target:** `crates/dlabs-plugin-host/src/installer.rs` (`install`, lines 821-860; `PackageError` at line 29). Test file: `crates/dlabs-plugin-host/tests/installer_test.rs`.
 - **Change:**

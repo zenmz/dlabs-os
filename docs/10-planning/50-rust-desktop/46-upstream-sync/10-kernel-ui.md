@@ -3,7 +3,7 @@
 Port the upstream desktop kernel UI work (window anatomy, list panes, resizable widgets, dock, footer, CodeEditor) and the widget layout backend. Rules, ranges and priority: [README](README.md).
 
 ### S1.1 Window anatomy: sticky glass PageHeader and createNavHistory
-- **Status:** todo. Rust `resources/js/kernel/components/ui/layout/PageHeader.svelte` is the old plain header: it has a hand-rolled `<button>` pill and no `position: sticky`, `align`, or `ButtonGroup`. `resources/js/kernel/lib/navHistory.js` does not exist.
+- **Status:** done. Rust `resources/js/kernel/components/ui/layout/PageHeader.svelte` is the old plain header: it has a hand-rolled `<button>` pill and no `position: sticky`, `align`, or `ButtonGroup`. `resources/js/kernel/lib/navHistory.js` does not exist.
 - **Upstream:** b02940d (file attribution is [INFERENCE] from content). Key files: `PageHeader.svelte`, `Content.svelte` (adds `.is-scrolled`), `Toolbar.svelte`, `WindowChrome.svelte`, `primitives/ButtonGroup.svelte` (`variant="capsule" separated`), `resources/css/app.css` (`--dlabsos-material-bar-bg`, `--dlabsos-material-bar-filter`, `--dlabsos-band-inset-start`), `lib/navHistory.js`, `components/ui/index.js`.
 - **Rust target:** the same paths under `resources/js/kernel/`. No Rust crate changes.
 - **Change:**
@@ -16,7 +16,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `node --test resources/js/kernel/lib/__tests__/navHistory.test.js`, then `pnpm build`.
 
 ### S1.2 ListPane, ListSection, foldable Sidebar, columnResize
-- **Status:** todo. `ListPane.svelte`, `ListSection.svelte` and `lib/columnResize.js` are missing in Rust. Rust `Sidebar.svelte:9-12` has no `collapsed` prop.
+- **Status:** done. `ListPane.svelte`, `ListSection.svelte` and `lib/columnResize.js` are missing in Rust. Rust `Sidebar.svelte:9-12` has no `collapsed` prop.
 - **Upstream:** dcb8ed5, a78d41a. Key files: `layout/ListPane.svelte`, `layout/ListSection.svelte`, `layout/Sidebar.svelte` (`collapsed`, `actions` slot, uses `createColumnResize`), `layout/ListItem.svelte` (`tone="neutral"`, `caption`), `primitives/Input.svelte` (pill inside a sidebar), `components/icons.js`, `lib/columnResize.js`.
 - **Rust target:** `resources/js/kernel/components/ui/{layout,primitives}/`, `resources/js/kernel/lib/`.
 - **Change:**
@@ -29,7 +29,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `node --test resources/js/kernel/lib/__tests__/columnResize.test.js`, then `pnpm build`.
 
 ### S1.3 Widget layout backend: validation, hidden flag, default geometry, uninstall cleanup
-- **Status:** todo.
+- **Status:** done.
   - `update_widget_layout` (`crates/dlabs-http/src/preferences.rs:275-295`) only checks that `layout` exists, then stores any value. It does no per-entry validation, does not check the type, and ignores errors from `set_setting`.
   - `resolve_widget_layout` (`crates/dlabs-mcp/src/tools/desktop_context.rs:26-79`) still uses the old rules: rail row is `(order-1)*(rowSpan+1)`, overlays default to greeting (1,0) and panel (7,7), surfaces are not sorted, and there is no `hidden` field.
   - Uninstalling a package does not touch `widget_layout` (`crates/dlabs-plugin-host/src/installer.rs:976-1024`, `crates/dlabs-http/src/packages/mod.rs:446-482`).
@@ -66,7 +66,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `cargo test -p dlabs-http --test widget_layout_test`, `cargo test -p dlabs-mcp --test desktop_context_test`, `cargo test -p dlabs-http --test packages_test`.
 
 ### S1.4 Widget grid UI: resize every surface, hide/show, resize never moves a widget
-- **Status:** todo. The Rust `WidgetHost.svelte` only resizes overlays (`{#if s.kind === 'overlay'}`), uses `resolveResizeCollision` (shrink, then `findFreeSlot`, so the widget moves), and has no close chip or hidden filter. `widgetLayoutStore.js` has no `setWidgetHidden`, `isWidgetHidden` or `clampResizeBox`.
+- **Status:** done. The Rust `WidgetHost.svelte` only resizes overlays (`{#if s.kind === 'overlay'}`), uses `resolveResizeCollision` (shrink, then `findFreeSlot`, so the widget moves), and has no close chip or hidden filter. `widgetLayoutStore.js` has no `setWidgetHidden`, `isWidgetHidden` or `clampResizeBox`.
 - **Upstream:** 50b6bfe, 25ae666. Files: `desktop/WidgetHost.svelte`, `desktop/widgetLayoutStore.js`, `desktop/Desktop.svelte` (`hiddenWidgets`), `desktop/ContextMenu.svelte`, `kernel/lang/{en,id}.json`.
 - **Rust target:** `resources/js/kernel/desktop/{WidgetHost.svelte,widgetLayoutStore.js,Desktop.svelte,ContextMenu.svelte}`, `resources/js/kernel/lang/{en,id}.json`.
 - **Change:**
@@ -80,7 +80,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `node --test resources/js/kernel/desktop/__tests__/widgetResize.test.js`, then `pnpm build`. Manual: hide a rail card, show it again from the right-click menu, and resize a rail.
 
 ### S1.5 Widget manifests and compact rail cards (tilt, compact system card)
-- **Status:** todo. The Rust manifests still have the old grids: Metrics `overview` 6×6 with no min, DCalendar `today` 6×4 with no min, NotifyBell `bell` 6×4 with no min, Greeting 5×2, AiChat `panel` 10×6.
+- **Status:** done. The Rust manifests still have the old grids: Metrics `overview` 6×6 with no min, DCalendar `today` 6×4 with no min, NotifyBell `bell` 6×4 with no min, Greeting 5×2, AiChat `panel` 10×6.
 - **Upstream:** 50b6bfe, 25ae666, 31651a4. Files: `widgets/{AiChat,DCalendar,Greeting,Metrics,NotifyBell}/manifest.json`, `widgets/DCalendar/frontend/Today.svelte`, `widgets/Metrics/frontend/OverviewWidget.svelte`, `layout/WidgetCard.svelte`.
 - **Rust target:** the same files. The Rust manifests keep their `server` (WASM) block. Upstream's `daemon` blocks are not ported.
 - **Change:**
@@ -92,7 +92,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `pnpm build`, `cargo test -p dlabs-mcp --test desktop_context_test` (after S1.3).
 
 ### S1.6 Stack/Tidy toggle and wallpaper-aware greeting
-- **Status:** todo. Rust has no `wallpaperTone.js`, no `lib/luminance.js`, and none of the stack/tidy helpers.
+- **Status:** done. Rust has no `wallpaperTone.js`, no `lib/luminance.js`, and none of the stack/tidy helpers.
 - **Upstream:** 31651a4. Files: `desktop/widgetLayoutStore.js` (`stackRailsRight`, `railsAreStacked`, `defaultWidgetLayout`, `applyWidgetLayout`), `desktop/Desktop.svelte` (`import './wallpaperTone.js'`, ContextMenu `widgetsStacked`/`onStackWidgets`/`onTidyWidgets`), `desktop/wallpaperTone.js`, `lib/luminance.js`, `widgets/Greeting/frontend/Greeting.svelte`.
 - **Rust target:** `resources/js/kernel/desktop/`, `resources/js/kernel/lib/`, `widgets/Greeting/frontend/Greeting.svelte`.
 - **Change:**
@@ -106,7 +106,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `node --test resources/js/kernel/desktop/__tests__/widgetStack.test.js resources/js/kernel/lib/__tests__/luminance.test.js`, then `pnpm build`.
 
 ### S1.7 Clicking the dock icon of the front app minimizes it
-- **Status:** todo. There is no `windowFocus.js`. Rust `windowStore.js:431` has its own `windowFocused` and no `appIsFocused`. Rust `Desktop.svelte` calls `launch` from the dock.
+- **Status:** done. There is no `windowFocus.js`. Rust `windowStore.js:431` has its own `windowFocused` and no `appIsFocused`. Rust `Desktop.svelte` calls `launch` from the dock.
 - **Upstream:** e9eb351. Files: `desktop/windowFocus.js`, `desktop/windowStore.js` (`windowFocused` derived from `isWindowFocused`, plus `appIsFocused(slug)`), `desktop/Desktop.svelte` (`dockClick`).
 - **Rust target:** `resources/js/kernel/desktop/{windowFocus.js,windowStore.js,Desktop.svelte}`.
 - **Change:**
@@ -119,7 +119,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `node --test resources/js/kernel/desktop/__tests__/windowFocus.test.js`, then `pnpm build`.
 
 ### S1.8 CodeEditor extensions and TypeScript, footer icons, catalog reload
-- **Status:** todo. Partly n/a: upstream's "serve passes HOME" is `ServeCommand::$passthroughVariables` (`app/Providers/AppServiceProvider.php:65`), which works around `php artisan serve` stripping the environment. The native Rust server inherits the process environment, so there is nothing to port.
+- **Status:** done. Partly n/a: upstream's "serve passes HOME" is `ServeCommand::$passthroughVariables` (`app/Providers/AppServiceProvider.php:65`), which works around `php artisan serve` stripping the environment. The native Rust server inherits the process environment, so there is nothing to port.
 - **Upstream:** fb61d72, 57d0e9d. Files: `primitives/CodeEditor.svelte` (`typescript` language plus `ts` alias, `extensions` prop on an `extra` Compartment), `layout/WindowFooterItems.svelte` (icon fix, then zoom icons), `vite.config.js` (`reloadOnCatalogChange`), `docs/00-reference/50-workspace/32-code-editor.md`.
 - **Rust target:** the same frontend files and `vite.config.js`.
 - **Change:**
@@ -132,7 +132,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `pnpm build`. With `pnpm dev`, editing `resources/js/kernel/lang/en.json` should reload the page.
 
 ### S1.9 DSystem and DNotify on one PageHeader, plus reference docs
-- **Status:** todo. Rust `plugins/DSystem/frontend/App.svelte` still uses `<header class="dsys-header"><h2>` and `active = cat.key`. DNotify has no PageHeader or ListSection.
+- **Status:** done. Rust `plugins/DSystem/frontend/App.svelte` still uses `<header class="dsys-header"><h2>` and `active = cat.key`. DNotify has no PageHeader or ListSection.
 - **Upstream:** f5d4240, ff6df48, 58f6f08. Files:
   - `plugins/DSystem/frontend/{App.svelte,components/LicensePanel.svelte,McpPanel.svelte,UpdatePanel.svelte}`
   - `plugins/DNotify/frontend/{App.svelte,components/Inbox.svelte}`
