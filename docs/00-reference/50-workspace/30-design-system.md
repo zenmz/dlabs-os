@@ -47,6 +47,53 @@ Defined on `<body>` in `app.css`; used via `var()`, never `@theme` (they switch 
 
 `--dlabsos-panel-bg`, `--dlabsos-panel-bg-muted`, `--dlabsos-input-bg` become semi-transparent on unfocused non-fullscreen windows. Floating elements (`.dlabsos-menu`, `.dlabsos-modal`, `.dlabsos-dialog-frame`, `.dlabsos-cmdk`, `.dlabsos-floating`, `.dlabsos-popover-content`, `.dlabsos-tooltip-content`) stay opaque via one `:where(...)` rule in `app.css` resetting the tokens to `--dlabsos-panel-bg-solid`, `--dlabsos-panel-bg-muted-solid`, `--dlabsos-input-bg-solid`. **Register new floating elements in that rule.** Verify: click another window (glass), refocus (solid).
 
+## Standard window anatomy
+
+Every plugin window is assembled from `@dlabsos/ui` parts in this order; a plugin builds no title bar or content header of its own.
+
+```
+Split
+├─ Sidebar key="{slug}"      leading column: traffic lights in its top strip, optional <Input type="search">,
+│                            SidebarProfile, NavItem (tinted tile, solid blue when active), .dlabsos-nav-gap between groups
+└─ Content                   the scroller
+   ├─ PageHeader             sticky glass band: < | > pill, title, actions slot; content scrolls under it
+   ├─ SectionTitle           heading above each group
+   └─ SettingsList > Row     grouped rows: iconTint tile, title, value, chevron
+```
+
+Window types:
+
+| Type | Shape | Example |
+|---|---|---|
+| Settings | `Sidebar` + `PageHeader` + `SectionTitle`/`SettingsList` groups | DSystem |
+| Store / browse | `Sidebar` + `PageHeader align="center"` (title only) or with nav on detail pages; hero, grid or carousel scroll under the band | DMarket |
+| List / detail (three-pane) | `Sidebar` + `ListPane` + detail `Content flush` topped by `Toolbar pane`; tree below | DVault |
+| Toolbar-led | no leading sidebar; `Toolbar windowBar` fills the top zone beside the traffic lights | DCalendar, editors |
+
+The list / detail type:
+
+```
+Split
+├─ Sidebar key="{slug}" bind:collapsed   slot actions: round icon Buttons right of the traffic lights (new, toggle sidebar);
+│                                        SectionTitle group labels, NavItem tile={false} with a trailing count
+├─ ListPane key="{slug}-list"            bar-height header: title + subtitle, slot leading (toggle while folded), slot actions ("…")
+│  └─ ListSection title="Previous 7 Days"   sticky heading, inset hairlines
+│     └─ ListItem tone="neutral"         title, caption (date) + description (preview), slot footer (folder), slot trailing thumbnail
+└─ Content flush
+   ├─ Toolbar pane                       ButtonGroup variant="capsule" clusters, slot end: <Input variant="pill" icon="search">
+   └─ detail body                        its own scroller
+```
+
+Rules:
+
+- One `PageHeader` per page, as the **first child** of a padded `<Content>`; it cancels the padding, sticks to the top and gains a hairline once `Content` scrolls (`.is-scrolled`). Inside `<Content flush>` or another scroller it is not sticky. Its band is the one place a blur is allowed (`--dlabsos-material-bar-bg`/`--dlabsos-material-bar-filter`); an unfocused window resets the filter to `none`, and `prefers-reduced-transparency` turns the band solid.
+- Show the pill only when the window has history: drive `canBack`/`canForward` from `createNavHistory` (`@dlabsos/ui`, `kernel/lib/navHistory.js`), a store of `{ current, canBack, canForward }` with `push`/`replace`/`back`/`forward`; pushing the current entry again is ignored and objects compare shallowly. Entries restored while booting use `replace`, so they are not a step back. Otherwise `nav={false}`.
+- Page actions (install, reload, new) go in the `actions` slot, not in a second bar under the header.
+- Three-pane: one `ListPane` per window; the detail column starts with `<Toolbar pane>` when it carries tool clusters, or with a `PageHeader` when it is a page with a title. Every column's top band has the window-bar height, so the list header, the detail toolbar and the traffic lights share one line.
+- Folding the sidebar: the plugin owns `collapsed` (`<Sidebar bind:collapsed>`) and puts the same `panel-left` toggle in the Sidebar `actions` slot and, while folded, in the next column's `leading` slot (or the `PageHeader`/`Toolbar pane` start). Persisting the state is up to the plugin.
+- Grouped icon actions use `ButtonGroup variant="capsule"` (`separated` for hairlines), a lone round action `<Button iconOnly round variant="secondary">`, and a toolbar search field `<Input variant="pill" icon="search">`.
+- Drag: empty chrome, the `PageHeader` band, the `ListPane` header, a `Toolbar pane` and any `[data-window-drag]` element drag the window inside the top zone (`--dlabsos-window-bar-h`); buttons, inputs, links, `[role]`, `[tabindex]` and `[data-no-window-drag]` never start a drag. Double-click on the band zooms.
+
 ## Focus ring & form semantics
 
 - Focused form controls get one brand ring (`box-shadow` + `border-color` from `--dlabsos-blue`) defined in `app.css`. A bare input inside a composite (search pill, command palette) shows focus on the wrapper via `:focus-within`; use `<Input icon>` (`.dlabsos-input-icon`) for the search pill.
@@ -58,7 +105,7 @@ Wrapped and themed to tokens: `bits-ui`, `svelte-sonner`, `codemirror` 6 (+lint,
 
 ## Sidebar width
 
-`<Sidebar>` renders a `col-resize` handle (`.dlabsos-sidebar-resizer`) as a flex **sibling** of `<aside>`. Width (clamp 160–520 px, double-click = default 12rem) persists server-side across plugins: `GET`/`PUT /api/sidebar-widths` (`Workspace\SidebarWidthController`, `Setting` `sidebar_widths`, `{slug: px}`) via `kernel/lib/sidebarWidth.js` (one GET, debounced PUT at `pointerup`). Set prop `key` to the plugin slug (`<Sidebar key="dproject">`); without `key` it drags but does not persist. Props: `resizable`, `min`, `max`.
+`<Sidebar>` and `<ListPane>` share the drag logic in `kernel/lib/columnResize.js` and render a `col-resize` handle (`.dlabsos-sidebar-resizer`) as a flex **sibling** of `<aside>`. Width (clamp 160–520 px, double-click = default 12rem) persists server-side across plugins: `GET`/`PUT /api/sidebar-widths` (`Workspace\SidebarWidthController`, `Setting` `sidebar_widths`, `{slug: px}`) via `kernel/lib/sidebarWidth.js` (one GET, debounced PUT at `pointerup`). Set prop `key` to the plugin slug (`<Sidebar key="dproject">`); without `key` it drags but does not persist. Props: `resizable`, `min`, `max`.
 
 ## Toast
 
