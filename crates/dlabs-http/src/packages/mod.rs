@@ -460,6 +460,12 @@ pub async fn uninstall_package(
             if let Some(manager) = &state.plugin_manager {
                 manager.unload_package(&report.slug).await;
             }
+            // A widget's saved grid entries die with it, like `WidgetLayout::remove` in `widget:uninstall`.
+            if report.package_type == "widget"
+                && let Some(pool) = state.pool().await.as_ref()
+            {
+                crate::preferences::remove_widget_layout_entries(pool, &report.slug).await;
+            }
             (
                 StatusCode::OK,
                 Json(json!({

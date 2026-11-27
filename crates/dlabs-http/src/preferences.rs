@@ -272,6 +272,23 @@ pub async fn show_widget_layout(State(state): State<AppState>) -> Response {
     (StatusCode::OK, Json(json!({ "layout": layout }))).into_response()
 }
 
+/// Drops every saved `widget_layout` entry of `slug` (`WidgetLayout::remove`); true when something was removed.
+pub async fn remove_widget_layout_entries(pool: &DbPool, slug: &str) -> bool {
+    let Some(Value::Object(entries)) = get_setting_json::<Value>(pool, "widget_layout").await else {
+        return false;
+    };
+
+    let prefix = format!("{slug}:");
+    let total = entries.len();
+    let kept: serde_json::Map<String, Value> =
+        entries.into_iter().filter(|(key, _)| !key.starts_with(&prefix)).collect();
+    if kept.len() == total {
+        return false;
+    }
+
+    set_setting_json(pool, "widget_layout", &Value::Object(kept)).await.is_ok()
+}
+
 pub async fn update_widget_layout(
     State(state): State<AppState>,
     Json(payload): Json<Value>,
@@ -281,17 +298,81 @@ pub async fn update_widget_layout(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
 
-    let Some(layout) = payload.get("layout") else {
-        let mut errors = HashMap::new();
-        errors.insert(
-            "layout".to_string(),
-            vec!["The layout field is required.".to_string()],
-        );
-        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    // `present|array`: an empty map is a valid reset, a missing map is not.
+    let layout = match payload.get("layout") {
+        Some(Value::Object(map)) => Value::Object(map.clone()),
+        Some(Value::Array(arr)) if arr.is_empty() => Value::Array(Vec::new()),
+        _ => {
+            let mut errors = HashMap::new();
+            errors.insert(
+                "layout".to_string(),
+                vec!["The layout field is required.".to_string()],
+            );
+            return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+        }
     };
 
-    let _ = state.set_setting(pool, "widget_layout", layout).await;
+    let mut errors = HashMap::new();
+    if let Some(entries) = layout.as_object() {
+        for (key, entry) in entries {
+            match entry {
+                Value::Object(fields) => validate_widget_layout_entry(key, fields, &mut errors),
+                Value::Array(arr) if arr.is_empty() => {}
+                _ => {
+                    errors.insert(
+                        format!("layout.{key}"),
+                        vec!["The layout entry must be an object.".to_string()],
+                    );
+                }
+            }
+        }
+    }
+
+    if !errors.is_empty() {
+        return ValidationErrorResponse::new("The given data was invalid.", errors).into_response();
+    }
+
+    if let Err(e) = state.set_setting(pool, "widget_layout", &layout).await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiMessage::new("server.internal_error", format!("Failed to store the widget layout: {e}"))),
+        )
+            .into_response();
+    }
     (StatusCode::OK, Json(json!({ "layout": layout }))).into_response()
+}
+
+/// Per-entry rules of `WidgetLayoutController::update`: every field optional, numbers inside the 24x14 grid.
+fn validate_widget_layout_entry(key: &str, fields: &serde_json::Map<String, Value>, errors: &mut HashMap<String, Vec<String>>) {
+    let bounds = [("col", 0.0, 23.0), ("row", 0.0, 13.0), ("colSpan", 1.0, 24.0), ("rowSpan", 1.0, 14.0)];
+    for (field, min, max) in bounds {
+        let Some(value) = fields.get(field) else { continue };
+        let path = format!("layout.{key}.{field}");
+        match widget_layout_number(value) {
+            Some(n) if n >= min && n <= max => {}
+            _ => {
+                errors.insert(path, vec![format!("The {field} field must be an integer between {min} and {max}.")]);
+            }
+        }
+    }
+
+    if let Some(value) = fields.get("hidden")
+        && !value.is_boolean()
+    {
+        errors.insert(
+            format!("layout.{key}.hidden"),
+            vec!["The hidden field must be true or false.".to_string()],
+        );
+    }
+}
+
+/// JSON numbers and numeric strings are accepted, matching Laravel's `integer` rule on form input.
+fn widget_layout_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok().filter(|f| f.fract() == 0.0),
+        _ => None,
+    }
 }
 
 // ==========================================

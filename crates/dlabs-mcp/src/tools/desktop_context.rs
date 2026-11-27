@@ -23,8 +23,18 @@ fn int(value: Option<&Value>) -> Option<i64> {
 }
 
 /// Geometry of every installed rail/overlay widget surface: the saved override, else the manifest default.
+/// PHP port of `WidgetLayout::resolveAll`: rails sorted by `order`, then overlays, stacking rails one below the other.
 pub fn resolve_widget_layout(widget_manifests: &[Value], saved: &Map<String, Value>) -> Map<String, Value> {
-    let mut layout = Map::new();
+    struct Surface<'a> {
+        key: String,
+        id: String,
+        kind: &'a str,
+        order: i64,
+        surface: &'a Value,
+    }
+
+    let mut rails = Vec::new();
+    let mut overlays = Vec::new();
     for manifest in widget_manifests {
         let Some(slug) = manifest.get("slug").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
         for surface in manifest.get("surfaces").and_then(Value::as_array).into_iter().flatten() {
@@ -37,41 +47,65 @@ pub fn resolve_widget_layout(widget_manifests: &[Value], saved: &Map<String, Val
                 Some(other) if !other.is_null() => other.to_string(),
                 _ => String::new(),
             };
-            let key = format!("{slug}:{id}");
-            let saved_entry = saved.get(&key);
-            let over = |k: &str| saved_entry.and_then(|o| o.get(k));
-            let grid = |k: &str| surface.get("grid").and_then(|g| g.get(k));
-
-            let col_span = int(over("colSpan")).or_else(|| int(grid("colSpan"))).unwrap_or(1);
-            let row_span = int(over("rowSpan")).or_else(|| int(grid("rowSpan"))).unwrap_or(1);
-            let (col, row) = match (int(over("col")), int(over("row"))) {
-                (Some(col), Some(row)) => (col, row),
-                _ if kind == "rail" => {
-                    let order = int(surface.get("order")).unwrap_or(1).max(1);
-                    (GRID_COLS - col_span, (order - 1) * (row_span + RAIL_ROW_GAP))
-                }
-                _ => match id.as_str() {
-                    "greeting" => (1, 0),
-                    "panel" => (7, 7),
-                    _ => (0, 0),
-                },
+            let entry = Surface {
+                key: format!("{slug}:{id}"),
+                id,
+                kind,
+                order: int(surface.get("order")).unwrap_or(0),
+                surface,
             };
-            // a surface may omit its title; a tidied id reads better than the raw key
-            let title = surface.get("title").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| {
-                id.replace(['-', '_'], " ")
-                    .split(' ')
-                    .map(|w| {
-                        let mut chars = w.chars();
-                        chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
-                    })
-                    .collect::<Vec<String>>()
-                    .join(" ")
-            });
-            layout.insert(
-                key,
-                json!({ "col": col, "row": row, "colSpan": col_span, "rowSpan": row_span, "title": title, "kind": kind }),
-            );
+            if kind == "rail" {
+                rails.push(entry);
+            } else {
+                overlays.push(entry);
+            }
         }
+    }
+    // Stable, like `usort` on the equal `order` keys.
+    rails.sort_by_key(|s| s.order);
+    overlays.sort_by_key(|s| s.order);
+
+    let mut layout = Map::new();
+    let mut rail_row = 0;
+    for Surface { key, id, kind, surface, .. } in rails.into_iter().chain(overlays) {
+        let saved_entry = saved.get(&key);
+        let over = |k: &str| saved_entry.and_then(|o| o.get(k));
+        let grid = |k: &str| surface.get("grid").and_then(|g| g.get(k));
+
+        let hidden = matches!(over("hidden"), Some(Value::Bool(true)));
+        let col_span = int(over("colSpan")).or_else(|| int(grid("colSpan"))).unwrap_or(1);
+        let row_span = int(over("rowSpan")).or_else(|| int(grid("rowSpan"))).unwrap_or(1);
+
+        let (col, row) = match (int(over("col")), int(over("row"))) {
+            (Some(col), Some(row)) => (col, row),
+            _ if kind == "rail" => (GRID_COLS - col_span, rail_row),
+            _ => match id.as_str() {
+                "greeting" => (8, 3),
+                "panel" => (6, 8),
+                _ => (0, 0),
+            },
+        };
+
+        // Hidden rails take no room in the stack, as on the desktop.
+        if kind == "rail" && !hidden {
+            rail_row += row_span + RAIL_ROW_GAP;
+        }
+
+        // a surface may omit its title; a tidied id reads better than the raw key
+        let title = surface.get("title").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| {
+            id.replace(['-', '_'], " ")
+                .split(' ')
+                .map(|w| {
+                    let mut chars = w.chars();
+                    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+                })
+                .collect::<Vec<String>>()
+                .join(" ")
+        });
+        layout.insert(
+            key,
+            json!({ "col": col, "row": row, "colSpan": col_span, "rowSpan": row_span, "title": title, "kind": kind, "hidden": hidden }),
+        );
     }
     layout
 }

@@ -325,6 +325,13 @@ async fn handle_uninstall(args: &[String]) -> ExitCode {
                 "Successfully uninstalled {} '{}' (data purged: {})",
                 report.package_type, report.slug, report.data_purged
             );
+            // A widget's saved grid entries die with it, like `WidgetLayout::remove` in `widget:uninstall`.
+            if report.package_type == "widget"
+                && let Ok(config) = dlabs_config::Config::load(None, None)
+                && let Ok(pool) = dlabs_db::DbPool::connect(&config.core_db_path()).await
+            {
+                dlabs_http::preferences::remove_widget_layout_entries(&pool, &report.slug).await;
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
