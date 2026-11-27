@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { get } from 'svelte/store';
-import { caState } from '../kernel/p2p/caStore.js';
+import { caState } from '../../../plugins/DSystem/frontend/stores/caStore.js';
 
 test('caStore initial state has valid defaults', () => {
     const s = get(caState);

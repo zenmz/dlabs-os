@@ -153,7 +153,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `pnpm build`, `pnpm test:js`. Manual: in DSystem, back/forward across categories; install a zip and it lands on the right category.
 
 ### S1.10 Move the daemon and P2P-trust panels to DSystem, delete the legacy kernel dialogs
-- **Status:** todo. Rust still ships every legacy dialog upstream removed: `resources/js/kernel/desktop/{ActivityTimelineModal,ArtifactPreviewModal,DaemonHealthDialog,P2pCaDialog,TaskDialog,WorkflowDialog,WorkflowStepper}.svelte`, `desktop/{activityStore,taskCrdtBridge,taskStore,workflowStore}.js`, and the tests `resources/js/__tests__/{task-crdt-bridge,task-store,workflow-store}.test.js`. `plugins/DSystem/frontend/components/` has only `LicensePanel`, `McpPanel`, `PermissionReview`, `UpdatePanel`.
+- **Status:** done. The daemon and P2P-trust categories live in DSystem (`components/{DaemonPanel,P2pTrustPanel}.svelte`, `stores/{caStore,pairingStore,daemonStore}.js`); the seven legacy dialogs, their four stores and three tests are gone.
 - **Upstream:** a21d417 (kernel refactor) plus the DSystem side of caa958f/fb19def. Files: `plugins/DSystem/frontend/components/{DaemonPanel,P2pTrustPanel}.svelte` (new), DSystem `App.svelte`, DSystem `lang/{en,id}.json`, `resources/js/kernel/{p2p/caStore.js, p2p/pairingStore.js, desktop/systemHealthStore.js}` (moved from `kernel/desktop/` and `kernel/stores/`), the deletions above, `ContextMenu.svelte`, `Desktop.svelte`, `intentStore.js`, `lib/openIntent.js`.
 - **Rust target:** the same paths. Grep `caStore`, `pairingStore`, `systemHealthStore` in `resources/js` before moving, because the Rust side may import them from the old paths.
 - **Change:**

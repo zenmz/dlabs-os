@@ -1,7 +1,7 @@
 import { writable } from 'svelte/store';
 
-function createSystemHealthStore() {
-    const { subscribe, set, update } = writable({
+function createDaemonStore() {
+    const { subscribe, update } = writable({
         daemons: [],
         system: null,
         summary: { total: 0, running: 0, failed: 0, stopped: 0 },
@@ -10,7 +10,6 @@ function createSystemHealthStore() {
         runnerUrl: '',
         loading: false,
         error: null,
-        isModalOpen: false,
         selectedSlug: null,
         logs: [],
         logsLoading: false,
@@ -23,10 +22,10 @@ function createSystemHealthStore() {
         update((s) => ({ ...s, loading: true, error: null }));
         try {
             const res = await fetch('/api/workspace/system/daemons', {
-                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             });
             if (!res.ok) {
-                throw new Error(`HTTP ${res.status}: daemon status request failed`);
+                throw new Error(`HTTP ${res.status}`);
             }
             const data = await res.json();
             update((s) => ({
@@ -49,7 +48,7 @@ function createSystemHealthStore() {
         update((s) => ({ ...s, selectedSlug: slug, logsLoading: true, logs: [], logsError: null }));
         try {
             const res = await fetch(`/api/workspace/system/daemons/${encodeURIComponent(slug)}/logs?tail=${tail}`, {
-                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
             });
             if (!res.ok) {
                 throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
@@ -69,19 +68,20 @@ function createSystemHealthStore() {
         }
     }
 
-    async function restartDaemon(slug, reason = 'Restart manual dari Desktop') {
+    async function restartDaemon(slug, reason = 'Manual restart from DSystem') {
         try {
             const res = await fetch(`/api/workspace/system/daemons/${encodeURIComponent(slug)}/action`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
+                    Accept: 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
                 },
                 body: JSON.stringify({ action: 'restart', reason }),
             });
             const data = await res.json();
             if (!res.ok || !data.ok) {
-                throw new Error(data.error || '');
+                throw new Error(data.error || `HTTP ${res.status}`);
             }
             await fetchStatus();
             return { ok: true, data };
@@ -90,23 +90,18 @@ function createSystemHealthStore() {
         }
     }
 
-    function openModal(defaultSlug = null) {
-        update((s) => ({ ...s, isModalOpen: true, selectedSlug: defaultSlug }));
+    function startPolling() {
         fetchStatus();
-        if (defaultSlug) {
-            fetchLogs(defaultSlug);
-        }
         if (!pollInterval) {
             pollInterval = setInterval(fetchStatus, 4000);
         }
     }
 
-    function closeModal() {
+    function stopPolling() {
         if (pollInterval) {
             clearInterval(pollInterval);
             pollInterval = null;
         }
-        update((s) => ({ ...s, isModalOpen: false, selectedSlug: null, logs: [] }));
     }
 
     return {
@@ -114,9 +109,9 @@ function createSystemHealthStore() {
         fetchStatus,
         fetchLogs,
         restartDaemon,
-        openModal,
-        closeModal,
+        startPolling,
+        stopPolling,
     };
 }
 
-export const systemHealthStore = createSystemHealthStore();
+export const daemonStore = createDaemonStore();

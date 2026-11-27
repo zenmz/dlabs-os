@@ -15,11 +15,6 @@
     import Launchpad from './Launchpad.svelte';
     import BackgroundPickerDialog from './BackgroundPickerDialog.svelte';
     import ThemeDialog from './ThemeDialog.svelte';
-    import TaskDialog from './TaskDialog.svelte';
-    import { taskDialogRequest } from './intentStore.js';
-    import P2pCaDialog from './P2pCaDialog.svelte';
-    import DaemonHealthDialog from './DaemonHealthDialog.svelte';
-    import { systemHealthStore } from './systemHealthStore.js';
     import DialogHost from './DialogHost.svelte';
     import ToastHost from './ToastHost.svelte';
     import PipHost from './PipHost.svelte';
@@ -43,8 +38,6 @@
     let contextMenu = null;
     let backgroundPickerOpen = false;
     let themeDialogOpen = false;
-    let taskDialogOpen = false;
-    let p2pCaDialogOpen = false;
     let lockSettingsOpen = false;
     let launchpadOpen = false;
     let taskbarVisible = false;
@@ -305,29 +298,6 @@
         themeDialogOpen = false;
     }
 
-    function openTaskDialog() {
-        taskDialogOpen = true;
-    }
-
-    function closeTaskDialog() {
-        taskDialogOpen = false;
-        taskDialogRequest.set(null);
-    }
-
-    $: if ($taskDialogRequest) taskDialogOpen = true;
-
-    function openP2pCaDialog() {
-        p2pCaDialogOpen = true;
-    }
-
-    function closeP2pCaDialog() {
-        p2pCaDialogOpen = false;
-    }
-
-    function openSystemHealthDialog() {
-        systemHealthStore.openModal();
-    }
-
     function openLockSettings() {
         lockSettingsOpen = true;
     }
@@ -545,9 +515,6 @@
             y={contextMenu.y}
             onClose={closeContextMenu}
             onOpenLaunchpad={openLaunchpad}
-            onOpenTasks={openTaskDialog}
-            onOpenP2pCa={openP2pCaDialog}
-            onOpenSystemHealth={openSystemHealthDialog}
             onChangeBackground={openBackgroundPicker}
             onChangeTheme={openThemeDialog}
             {hiddenWidgets}
@@ -572,16 +539,6 @@
     {#if themeDialogOpen}
         <ThemeDialog onClose={closeThemeDialog} />
     {/if}
-
-    {#if taskDialogOpen}
-        <TaskDialog onClose={closeTaskDialog} focusTaskId={$taskDialogRequest?.taskId ?? null} focusAt={$taskDialogRequest?.at ?? 0} />
-    {/if}
-
-    {#if p2pCaDialogOpen}
-        <P2pCaDialog onClose={closeP2pCaDialog} />
-    {/if}
-
-    <DaemonHealthDialog />
 
     <DialogHost />
     <ToastHost />

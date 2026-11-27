@@ -10,6 +10,8 @@
     import Plug from '@lucide/svelte/icons/plug';
     import ShieldCheck from '@lucide/svelte/icons/shield-check';
     import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+    import Activity from '@lucide/svelte/icons/activity';
+    import Network from '@lucide/svelte/icons/network';
     import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner, PageHeader, SectionTitle, createNavHistory } from '@dlabsos/ui';
     import { skin, setSkin } from '@dlabsos/kernel/desktop/skinStore.js';
     import { resolveDescription } from '@dlabsos/kernel/lib/packageText.js';
@@ -17,6 +19,8 @@
     import McpPanel from './components/McpPanel.svelte';
     import LicensePanel from './components/LicensePanel.svelte';
     import UpdatePanel from './components/UpdatePanel.svelte';
+    import DaemonPanel from './components/DaemonPanel.svelte';
+    import P2pTrustPanel from './components/P2pTrustPanel.svelte';
     import PermissionReview from './components/PermissionReview.svelte';
 
     export let ctx;
@@ -30,6 +34,8 @@
         { key: 'widget', labelKey: 'nav.widget', icon: LayoutGrid },
         { key: 'plugin', labelKey: 'nav.plugin', icon: Puzzle },
         { key: 'appearance', labelKey: 'nav.appearance', icon: Palette },
+        { key: 'daemons', labelKey: 'nav.daemons', icon: Activity },
+        { key: 'p2p', labelKey: 'nav.p2p', icon: Network },
         { key: 'mcp', labelKey: 'nav.mcp', icon: Plug },
         { key: 'license', labelKey: 'nav.license', icon: ShieldCheck },
         { key: 'updates', labelKey: 'nav.updates', icon: RefreshCw },
@@ -50,7 +56,8 @@
     let themes = [];
     $: skinOptions = [DEFAULT_SKIN, ...themes];
 
-    const nav = createNavHistory('widget');
+    const initialSection = CATEGORIES.some((c) => c.key === ctx?.args?.section) ? ctx.args.section : 'widget';
+    const nav = createNavHistory(initialSection);
     $: active = $nav.current;
     let licensePanel;
 
@@ -272,6 +279,10 @@
                     </button>
                 {/each}
             </div>
+        {:else if active === 'daemons'}
+            <DaemonPanel {ctx} />
+        {:else if active === 'p2p'}
+            <P2pTrustPanel />
         {:else if active === 'mcp'}
             <McpPanel {api} />
         {:else if active === 'license'}

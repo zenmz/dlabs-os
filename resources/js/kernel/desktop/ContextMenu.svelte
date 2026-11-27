@@ -7,9 +7,6 @@
     export let y = 0;
     export let onClose = () => {};
     export let onOpenLaunchpad = () => {};
-    export let onOpenTasks = () => {};
-    export let onOpenP2pCa = () => {};
-    export let onOpenSystemHealth = () => {};
     export let onChangeBackground = () => {};
     export let onChangeTheme = () => {};
     // onLock null = PIN not active yet → the "Lock" item is hidden.
@@ -26,9 +23,6 @@
 
     $: items = [
         { label: $t('desktopMenu.applications'), onSelect: () => { onOpenLaunchpad(); onClose(); } },
-        { label: $t('desktopMenu.tasks'), onSelect: () => { onOpenTasks(); onClose(); } },
-        { label: $t('desktopMenu.p2pCa'), onSelect: () => { onOpenP2pCa(); onClose(); } },
-        { label: $t('desktopMenu.systemHealth'), onSelect: () => { onOpenSystemHealth(); onClose(); } },
         { label: $t('desktopMenu.background'), onSelect: () => { onChangeBackground(); onClose(); } },
         { label: $t('desktopMenu.theme'), onSelect: () => { onChangeTheme(); onClose(); } },
         { label: $t('desktopMenu.arrangeIcons'), onSelect: () => { onArrangeIcons(); onClose(); } },
