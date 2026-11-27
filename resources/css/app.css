@@ -263,16 +263,19 @@
     /* .dlabsos-btn* lives in the scoped <style> of Button.svelte: styled buttons come ONLY from <Button variant=...>, native <button> stays neutral. .dlabsos-modal-* below stays global (dialog footer/error layout, not buttons). */
 
     .dlabsos-modal-actions {
+        flex-shrink: 0;
         display: flex;
+        align-items: center;
         justify-content: flex-end;
-        gap: 0.4rem;
-        margin-top: 0.8rem;
+        flex-wrap: wrap;
+        gap: var(--dlabsos-space-2);
+        margin-top: var(--dlabsos-space-4);
     }
 
     .dlabsos-modal-error {
         color: var(--dlabsos-danger);
-        font-size: 0.72rem;
-        margin: 0 0 0.4rem;
+        font-size: var(--dlabsos-fs-sm);
+        margin: 0;
     }
 
     /* Content frame for chrome:false dialogs: the core wrapper (.dlabsos-modal-bare) resets background/border/padding/width, so panels needing a framed look supply their own opaque bg + border + padding with this class. Default width 46rem; override inline. */
@@ -280,13 +283,16 @@
         box-sizing: border-box;
         width: 46rem;
         max-width: calc(100vw - 2rem);
+        max-height: 85vh;
+        overflow-y: auto;
+        overflow-x: hidden;
         background: var(--dlabsos-panel-bg);
         border: 1px solid var(--dlabsos-panel-border);
-        border-radius: 0.8rem;
-        padding: 1rem;
-        box-shadow: 0 20px 40px -12px rgb(15 23 42 / 0.5);
+        border-radius: var(--dlabsos-radius-lg);
+        padding: var(--dlabsos-space-5);
+        box-shadow: var(--dlabsos-shadow-lg);
         color: var(--dlabsos-text);
-        font-size: 0.8rem;
+        font-size: var(--dlabsos-fs-md);
     }
 }
 

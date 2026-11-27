@@ -1,5 +1,5 @@
 <script>
-    import { Modal, Button, Input } from '@dlabsos/ui';
+    import { Modal, DialogHeader, DialogContent, DialogFooter, Button, Input } from '@dlabsos/ui';
     import { t } from '@dlabsos/i18n';
     import { dialogs } from './dialogStore.js';
 
@@ -64,22 +64,30 @@
                 </Button>
             </div>
         {:else if entry.chrome}
-            {#if entry.title}<div class="dlabsos-modal-title">{entry.title}</div>{/if}
-            <div class="dlabsos-modal-body">
+            {#if entry.title || entry.subtitle}
+                <DialogHeader
+                    title={entry.title ?? ''}
+                    subtitle={entry.subtitle ?? ''}
+                    dismissible={entry.dismissible !== false}
+                    on:close={() => settle(entry, undefined)}
+                />
+            {/if}
+            <DialogContent>
                 <svelte:component this={entry.component} {...entry.props} close={(value) => settle(entry, value)} />
-            </div>
+            </DialogContent>
             {#if entry.actions}
-                <div class="dlabsos-modal-actions">
+                <DialogFooter>
                     {#each entry.actions as action}
                         <Button
                             variant={action.variant ?? 'default'}
                             type={actionType(action)}
+                            disabled={action.disabled ?? false}
                             on:click={() => action.onClick((value) => settle(entry, value))}
                         >
                             {action.label}
                         </Button>
                     {/each}
-                </div>
+                </DialogFooter>
             {/if}
         {:else}
             <svelte:component this={entry.component} {...entry.props} close={(value) => settle(entry, value)} />
@@ -88,36 +96,15 @@
 {/each}
 
 <style>
-    .dlabsos-modal-title {
-        flex-shrink: 0;
-        font-size: var(--dlabsos-fs-lg);
-        font-weight: var(--dlabsos-fw-bold);
-        color: var(--dlabsos-text);
-        margin: 0 0 0.6rem;
-    }
-
     .dlabsos-modal-body-text {
-        margin: 0 0 0.5rem;
+        margin: 0 0 var(--dlabsos-space-2);
         font-size: var(--dlabsos-fs-md);
         color: var(--dlabsos-text);
     }
 
-    .dlabsos-modal-body {
-        flex: 1 1 auto;
-        min-height: 0;
-        min-width: 0;
-        overflow-y: auto;
-        overflow-x: hidden;
-        display: flex;
-        flex-direction: column;
-        gap: 0.5rem;
-    }
-
     .dlabsos-hint {
-        margin: 0.4rem 0 0.3rem;
-        font-size: 0.72rem;
+        margin: var(--dlabsos-space-2) 0 var(--dlabsos-space-1);
+        font-size: var(--dlabsos-fs-xs);
         color: var(--dlabsos-text-muted);
     }
-
-    /* .dlabsos-btn* / .dlabsos-input / .dlabsos-modal-actions are global (app.css); plugin field components rendered via <svelte:component> use them for their own footer/buttons. */
 </style>

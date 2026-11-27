@@ -56,3 +56,50 @@ Props and behaviors of the barrel `resources/js/kernel/components/ui/index.js` (
 | `MediaViewer` | viewerjs lightbox, lazy; `items` `[{src,thumb,alt,title}]`, `bind:open`/`bind:index`, `close`; styled via `:global(.dlabsos-mediaviewer …)` (overlay mounts on `body`). |
 | `MessageBubble` | `direction` in\|out, `sender`/`showSender`, `quote` `{sender,text}`, `time`, `status` sent\|delivered\|read, `query`, `highlight`; default slot = attachments, slot `text`. |
 | `DocumentPreview` | docx/spreadsheet/text; `src` or `data` ArrayBuffer, `kind` or from `filename`; libs lazy; sheet HTML sanitized by DOMPurify; event `error`. |
+
+## Dialogs (Header, Content, Footer)
+
+Plugins/widgets never render `<Modal>` or build overlays directly; they call `ctx.ui.confirm(...)` or `ctx.ui.dialog(...)`, which `DialogHost.svelte` renders inside `Modal` ([kernel](00-desktop-kernel.md#dialogs-and-confirmation-ctxui)).
+
+### Anatomy (`chrome: true`, default)
+
+Every standard dialog is a vertical flex column (`max-height: 85vh`) composed from `@dlabsos/ui` (`DialogHeader`, `DialogContent`, `DialogFooter`) inside `Modal`:
+
+```
+Modal (.dlabsos-modal, padding: var(--dlabsos-space-5))
+├─ DialogHeader                     flex-shrink: 0; pinned at top
+│  ├─ h2.dlabsos-modal-title        --dlabsos-fs-lg / --dlabsos-fw-bold
+│  ├─ p.dlabsos-modal-subtitle      optional, --dlabsos-fs-sm / --dlabsos-text-muted
+│  └─ Button (icon="x", iconOnly, round, ghost)   shown when dismissible !== false
+├─ DialogContent                    flex: 1 1 auto; min-height: 0; overflow-y: auto
+│  └─ <svelte:component ... />      plugin body (fields, Stack, alerts, .dlabsos-modal-error)
+└─ DialogFooter                     flex-shrink: 0; pinned at bottom (via `actions` prop)
+```
+
+### Header (`DialogHeader`)
+
+- Driven by `ctx.ui.dialog({ title, subtitle, dismissible })` — plugins do **not** render a duplicate `<h2>` or close button inside the body when `chrome: true`.
+- Props: `title`, `subtitle`, `dismissible` (default `false`; `DialogHost` passes `entry.dismissible !== false`), `level` (default `2`). Slots: `leading`, `actions`, default (replaces `title` when omitted). Emits `close`.
+- `title` uses `--dlabsos-fs-lg` bold; `subtitle` uses `--dlabsos-fs-sm` muted (`margin-top: var(--dlabsos-space-1)`). Bottom spacing is `var(--dlabsos-space-4)` before `DialogContent`.
+
+### Content (`DialogContent`)
+
+- `DialogContent` (`.dlabsos-modal-body`) is the **sole vertical scroller** (`flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; overflow-x: hidden;`) with `gap: var(--dlabsos-space-3)` (configurable via `gap` prop).
+- Focus-ring safety: applies `margin: calc(-1 * var(--dlabsos-space-1)) calc(-1 * var(--dlabsos-space-2))` and matching `padding` so 3 px focus rings (`box-shadow`) on `Input`/`Textarea`/`Select`/`Button` are never clipped while staying flush with header and footer. Pass `flush` to opt out for edge-to-edge tables/lists.
+- **Width & overflow rules for plugin bodies:**
+  - **Never** set `min-width` larger than the modal on a body root (e.g., `min-width: 26rem` inside a default `26rem` modal overflows its `2rem` horizontal padding and clips inputs/buttons). Use `min-width: 0; width: 100%;` on flex/grid children.
+  - Size the modal from the caller via `size`: `'sm'` (`22rem`), `'md'` (`26rem`, default), `'lg'` / `wide: true` (`min(52rem, calc(100vw - 3rem))`), `'xl'` (`min(68rem, calc(100vw - 3rem))`), `'full'`, or explicit `width`.
+  - **Never** wrap the body in `<form>` when `chrome: true` — `Modal` is already `<form>`. Nested `<form>` tags are invalid HTML.
+  - Inline validation/submit errors use `<p class="dlabsos-modal-error">{error}</p>`.
+
+### Footer (`DialogFooter`)
+
+- **Preferred:** pass `actions: [{ label, variant, disabled?, submit?, onClick(close) }]` to `ctx.ui.dialog(...)`. `DialogHost` renders them in `<DialogFooter>` **outside** `DialogContent`, keeping actions pinned when content scrolls.
+- **Custom footer in body** (when disabled/loading state is reactive inside the component): use `<DialogFooter>` (or `<div class="dlabsos-modal-actions">`) at the bottom of the body, with `<Button>` from `@dlabsos/ui` (`type="button"` for cancel/secondary, `type="submit"` with `on:click={submit}` for the primary action).
+- Props: `align="end" | "between"`; `leading` slot places helper text/secondary action on the left.
+- `.dlabsos-modal-actions` contract: `flex-shrink: 0; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--dlabsos-space-2); margin-top: var(--dlabsos-space-4);`. Secondary/cancel goes first (left), primary/danger goes last (right).
+
+### Custom chrome (`chrome: false`)
+
+- `Modal` uses `bare` (no background, border, or padding). The component supplies `.dlabsos-dialog-frame` (`display: flex; flex-direction: column; max-height: 85vh`) and composes `<DialogHeader>`, `<DialogContent>`, and `<DialogFooter>` directly from `@dlabsos/ui`, calling `close(value)`.
+- If the component has its own `<form>` or multiple `<form>`s, keep `chrome: false` (which sets `formShell = false` on `Modal`).

@@ -22,17 +22,18 @@ export function confirmFor(windowId) {
 }
 
 /**
- * Created per plugin window by Window.svelte via `ctx.ui.dialog({ title, component, props, actions, width, wide, chrome })`.
+ * Created per plugin window by Window.svelte via `ctx.ui.dialog({ title, subtitle, component, props, actions, width, size, wide, chrome, dismissible })`.
  * - `component`: plugin Svelte component (dialog body), required.
- * - `actions`: `{ label, variant, onClick(close), submit? }[]` rendered in the standard footer.
+ * - `subtitle`: optional muted line rendered under `title` in the standard header.
+ * - `actions`: `{ label, variant, onClick(close), submit?, disabled? }[]` rendered in the standard footer.
  * - `chrome`: default `true`; `false` means the component renders its own header/footer.
- * - `dismissible`: default `true`; `false` disables Escape and backdrop close.
+ * - `dismissible`: default `true`; `false` disables Escape, backdrop close, and header close button.
  * Enter clicks the first `submit: true` action (else the primary/danger one); a body with its own footer should
  * use `type="submit"` and not nest a `<form>`. Resolves with the value passed to `close(value)`.
  */
 export function openDialogFor(windowId) {
-    return ({ title = null, component, props = {}, actions = null, width, size = null, wide = false, chrome = true, dismissible = true }) =>
-        push({ windowId, kind: 'custom', title, component, props, actions, width, size, wide, chrome, dismissible });
+    return ({ title = null, subtitle = null, component, props = {}, actions = null, width, size = null, wide = false, chrome = true, dismissible = true }) =>
+        push({ windowId, kind: 'custom', title, subtitle, component, props, actions, width, size, wide, chrome, dismissible });
 }
 
 /** Called by Window.svelte on destroy to drop orphaned dialogs of a closed window. */

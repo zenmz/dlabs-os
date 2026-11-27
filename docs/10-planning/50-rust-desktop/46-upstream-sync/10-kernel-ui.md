@@ -178,7 +178,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `pnpm build`, `node scripts/build-package-frontend.mjs widgets/DCalendar`. Manual: right-click the desktop and open a Combobox; the menu shows the wallpaper through a blur. With "Reduce transparency" on, it is solid.
 
 ### S1.12 DialogHeader, DialogContent, DialogFooter and DialogHost without clipping
-- **Status:** todo. Rust has no `layout/Dialog{Header,Content,Footer}.svelte`; `DialogHost.svelte` lays out title, body and actions by hand, and long dialogs clip their action row.
+- **Status:** done. Applied `ba9a90d`; `DialogHost` now composes the three parts and the footer no longer shrinks away.
 - **Upstream:** ba9a90d.
 - **Rust target:** `resources/js/kernel/components/ui/layout/`, `components/ui/index.js`, `desktop/DialogHost.svelte`, `desktop/dialogStore.js`, `resources/css/app.css` (`.dlabsos-modal-actions { flex-shrink: 0 }`), docs `00-desktop-kernel.md`, `30-design-system.md`, `31-ui-components.md`.
 - **Change:**

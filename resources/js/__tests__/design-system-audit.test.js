@@ -286,6 +286,25 @@ describe('Design System Standard & DKit Compliance', () => {
         assert.match(read('layout/Modal.svelte'), /\.dlabsos-modal-xl/);
     });
 
+    it('DialogHeader, DialogContent, DialogFooter are exported from @dlabsos/ui and used by DialogHost', () => {
+        const barrel = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/index.js'), 'utf8');
+        const dialogHost = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/desktop/DialogHost.svelte'), 'utf8');
+        const appCss = fs.readFileSync(path.join(rootDir, 'resources/css/app.css'), 'utf8');
+
+        for (const name of ['DialogHeader', 'DialogContent', 'DialogFooter']) {
+            assert.match(barrel, new RegExp(`export \\{ default as ${name} \\} from '\\./layout/${name}\\.svelte'`));
+            const src = fs.readFileSync(path.join(rootDir, `resources/js/kernel/components/ui/layout/${name}.svelte`), 'utf8');
+            assert.match(src, /@layer dlabsos\.components/, `${name}.svelte styles live in dlabsos.components`);
+        }
+
+        const contentSrc = fs.readFileSync(path.join(rootDir, 'resources/js/kernel/components/ui/layout/DialogContent.svelte'), 'utf8');
+        assert.match(contentSrc, /padding:\s*var\(--dlabsos-space-1\)\s+var\(--dlabsos-space-2\)/);
+        assert.match(dialogHost, /<DialogHeader/);
+        assert.match(dialogHost, /<DialogContent>/);
+        assert.match(dialogHost, /<DialogFooter>/);
+        assert.match(appCss, /\.dlabsos-modal-actions\s*\{[^}]*flex-shrink:\s*0;/);
+    });
+
     it('metric primitives (Sparkline, Gauge, StatTile, WidgetCard) are exported, token-styled and in the DKit catalog', () => {
         const read = (rel) => fs.readFileSync(path.join(rootDir, rel), 'utf8');
         const barrel = read('resources/js/kernel/components/ui/index.js');

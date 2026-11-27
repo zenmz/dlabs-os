@@ -118,7 +118,7 @@ Each has a wrapper component:
 - Layout: `.dlabsos-split` `<Split>`, `-content` `<Content>`, `-grid` `<Grid>`, `-stack` `<Stack>`.
 - Nav/list: `-sidebar` (+`-resizer`), `-nav-item` (+`.is-active`/`.is-selected`), `-list`, `-row` (+`-icon/-main/-title/-desc`), `-row-kv`, `-menu` (+`-item/-sep/-chevron`), `-toolbar` (+`-spacer`), `-field*`, `-check`, `-vlist`.
 - Indicators: `-status-dot` (+`.is-*`, `-sm`), `-status-text` (+`.is-running/-stopped/-warn/-neutral`), `-badge` (+`-accent/-success/-warn/-neutral`), `-tag`, `-spin`, `-divider-line`, `-input-icon`.
-- Text/other: `-section-title`, `-muted`, `-empty`, `-modal-actions`, `-modal-error`.
+- Text/other: `-section-title` (bold content heading; small muted group label inside a sidebar), `-muted`, `-empty`, `-modal-actions`, `-modal-error` (dialog header/content/footer standard: [`31-ui-components.md`](31-ui-components.md#dialogs-header-content-footer)).
 
 ## CSS architecture (core · desktop · plugin · widget)
 

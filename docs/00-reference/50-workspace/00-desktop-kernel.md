@@ -157,13 +157,19 @@ const ok = await ctx.ui.confirm({ message: `Delete table "${name}"?`, confirmWor
 
 `confirmWord` (optional) gates the button until retyped. Resolves `true` on confirm, `false` on cancel/backdrop/window closed.
 
-**Dialog/form:** the body is a plain `.svelte` (gets injected `close` prop plus own props); core owns the shell.
+**Dialog/form:** the body is a plain `.svelte` (gets injected `close` prop plus own props); core owns the shell (header with `title`/`subtitle`/close button, scrollable content, pinned footer). Full layout contract: [`31-ui-components.md`](31-ui-components.md#dialogs-header-content-footer).
 
 ```js
-ctx.ui.dialog({ title: 'Create new table', component: CreateTableFields, props: { onSubmit: createTable } });
+ctx.ui.dialog({
+    title: 'Create new table',
+    subtitle: 'Optional helper text',
+    component: CreateTableFields,
+    props: { onSubmit: createTable },
+    size: 'md', // 'sm' | 'md' | 'lg' | 'xl' | 'full', or `width` / `wide: true`
+});
 ```
 
-Show errors with `.dlabsos-modal-error`; footer buttons use `<Button variant>` from `@dlabsos/ui`. No `.dlabsos-btn*` class exists; only `.dlabsos-modal-actions` and `.dlabsos-modal-error` are global.
+Show errors with `.dlabsos-modal-error`; footer buttons use `<Button variant>` from `@dlabsos/ui`. No `.dlabsos-btn*` class exists; only `.dlabsos-modal-actions` and `.dlabsos-modal-error` are global. Never set `min-width` larger than the modal on the body component (size the modal via `size`/`width`/`wide` instead).
 
 **`chrome: false`** = no title bar/footer from core (backdrop, drag, position, z-index, lifecycle stay); the component renders everything and calls `close()`:
 
