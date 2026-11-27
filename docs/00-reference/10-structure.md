@@ -41,3 +41,8 @@ Repository layout for DLabsOS 1.0 (pure Rust core).
 │   └── contract/            # Language-agnostic YAML contract test cases
 └── docs/                    # Architectural and operational reference documentation
 ```
+
+A raw checkout behaves like a packaged install: only `"protected": true` packages (the defaults) load and appear in
+the launcher, because `plugins/` and `widgets/` are also the working tree. Packages the owner installs into the data
+directory always load. To work on a non-default checkout package, name it in `DLABS_ENABLE_PACKAGES` (comma-separated
+slugs, e.g. `dcode,dnote`); `DLABS_ALL_PACKAGES=1` loads everything.

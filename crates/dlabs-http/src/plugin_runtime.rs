@@ -115,6 +115,9 @@ pub async fn initialize_plugin_host(
         .flat_map(|root| dlabs_config::PACKAGE_KINDS.map(|kind| root.join(kind)))
         .flat_map(|kind_dir| sorted_subdirectories(&kind_dir));
     for package_dir in package_dirs {
+        if !package_enabled(&roots, &package_dir).await {
+            continue;
+        }
         match load_package_backend(&manager, &package_dir).await {
             Ok(Some(slug)) => info!(slug, "Loaded installed plugin backend"),
             Ok(None) => {}
@@ -122,6 +125,17 @@ pub async fn initialize_plugin_host(
         }
     }
     Ok(manager)
+}
+
+/// Reads the manifest of a package directory; `None` when absent or unparsable.
+async fn package_enabled(roots: &dlabs_config::PackageRoots<'_>, package_dir: &Path) -> bool {
+    let Ok(bytes) = tokio::fs::read(package_dir.join("manifest.json")).await else {
+        return false;
+    };
+    let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    roots.is_enabled(package_dir, &manifest)
 }
 
 /// Loads the WASM backend declared by `package_dir/manifest.json`; `Ok(None)` when the package has no backend.

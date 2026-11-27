@@ -97,9 +97,11 @@ pub fn scan_raw_packages(roots: PackageRoots<'_>, kind: &str) -> Vec<(PathBuf, V
         dir_paths.sort();
 
         for dir in dir_paths {
-            if let Ok(content) = std::fs::read_to_string(dir.join("manifest.json"))
-                && let Ok(json_val) = serde_json::from_str::<Value>(&content)
-                && let Some(slug) = json_val.get("slug").and_then(Value::as_str)
+            let Some(json_val) = read_manifest_value(&dir) else { continue };
+            if !roots.is_enabled(&dir, &json_val) {
+                continue;
+            }
+            if let Some(slug) = json_val.get("slug").and_then(Value::as_str)
                 && seen.insert(slug.to_string())
             {
                 packages.push((dir, json_val));
@@ -108,4 +110,9 @@ pub fn scan_raw_packages(roots: PackageRoots<'_>, kind: &str) -> Vec<(PathBuf, V
     }
 
     packages
+}
+
+fn read_manifest_value(dir: &Path) -> Option<Value> {
+    let content = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
+    serde_json::from_str::<Value>(&content).ok()
 }
