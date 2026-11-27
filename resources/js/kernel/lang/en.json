@@ -205,6 +205,7 @@
     "daemonHealth.loadAverage": "Load Average (1m, 5m, 15m)",
     "daemonHealth.metricsLoading": "Loading system metrics...",
     "daemonHealth.runnerUrl": "Runner URL",
+    "daemonHealth.runnerUnknown": "not answering",
     "daemonHealth.autoRefresh": "Auto-refreshes every {seconds} seconds",
     "daemonHealth.confirmRestart": "Are you sure you want to restart daemon '{slug}'?",
     "daemonHealth.restartOk": "Daemon '{slug}' restarted successfully.",

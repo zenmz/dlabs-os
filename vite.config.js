@@ -75,6 +75,8 @@ export default defineConfig(({ command }) => ({
         emptyOutDir: true,
         manifest: 'manifest.json',
         rollupOptions: {
+            // Package frontends import named bindings from these shims; without this, rolldown treeshakes the re-exports.
+            preserveEntrySignatures: 'strict',
             input: [
                 'resources/css/app.css',
                 'resources/js/kernel/desktop/main.js',

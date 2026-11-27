@@ -341,7 +341,7 @@
 
             <!-- Modal Footer -->
             <div class="flex items-center justify-between px-6 py-3 border-t border-slate-800 bg-slate-900/90 text-xs text-slate-400">
-                <span class="font-mono">{$t('daemonHealth.runnerUrl')}: {state.runnerUrl || 'http://127.0.0.1:3034'}</span>
+                <span class="font-mono">{$t('daemonHealth.runnerUrl')}: {state.runnerUrl || $t('daemonHealth.runnerUnknown')}</span>
                 <span>{$t('daemonHealth.autoRefresh', { seconds: 4 })}</span>
             </div>
         </div>
