@@ -11,7 +11,7 @@ Left-edge rail (`position: fixed; left; top: 50%`), individual glass icons (`bor
 | `kernel/desktop/dockStore.js` | `dockOrder` + `dockHidden`; `loadDock()` once; `saveDockOrder()`/`saveDockHidden()` via `GET`/`PUT /api/dock-order` (`Setting dock_order`/`dock_hidden`, not `localStorage`). PUT sends **only changed fields** and the controller writes per field (else reorder empties the hidden list and vice versa). `orderApps()` merges stored order with live `/api/plugins`. |
 | `kernel/lib/dockLayout.js` | `computeDockLayout()` → `{icon, gap, cols, scroll}`; `insertionIndex()` for drag-reorder. Tested. |
 
-Reorder = press-and-hold then drag (short click opens the app; small threshold), `svelte/animate` `flip`. `dsystem` is **always pinned** below the divider, outside reorder.
+Reorder = press-and-hold then drag (short click opens the app; small threshold). A dock click on the app already in front (`appIsFocused`, same rule as the active-window highlight) minimizes its windows instead (`dockClick()`); a minimized or covered app is restored/raised. Launchpad and desktop shortcuts keep plain `launch()`, `svelte/animate` `flip`. `dsystem` is **always pinned** below the divider, outside reorder.
 
 ### Membership
 

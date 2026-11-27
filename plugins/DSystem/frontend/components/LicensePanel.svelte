@@ -1,8 +1,7 @@
 <script>
     import { onMount } from 'svelte';
     import { scopedT } from '@dlabsos/i18n';
-    import { SettingsList, Row, Badge, EmptyState, Button } from '@dlabsos/ui';
-    import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+    import { SettingsList, Row, Badge, EmptyState } from '@dlabsos/ui';
 
     const t = scopedT('dsystem');
 
@@ -15,7 +14,7 @@
 
     onMount(load);
 
-    async function load() {
+    export async function load() {
         loading = true;
         error = '';
         try {
@@ -48,11 +47,6 @@
         return $t('license.ageHours', { count: Math.floor(seconds / 3600) });
     }
 </script>
-
-<header class="dsys-header">
-    <h2>{$t('nav.license')}</h2>
-    <Button variant="ghost" icon={RefreshCw} on:click={load}>{$t('license.reload')}</Button>
-</header>
 
 {#if error}
     <div class="dsys-error">{error}</div>
@@ -114,13 +108,6 @@
 {/if}
 
 <style>
-    .dsys-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 0.6rem;
-    }
-
     .dsys-lic-subheading {
         margin: 1.1rem 0 0.5rem;
         font-size: 0.95rem;

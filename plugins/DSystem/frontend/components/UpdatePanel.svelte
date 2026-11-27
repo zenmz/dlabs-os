@@ -93,8 +93,6 @@
     }
 </script>
 
-<header class="dsys-header"><h2>{$t('nav.updates')}</h2></header>
-
 {#if error}<Alert variant="danger">{error}</Alert>{/if}
 
 <SettingsList>

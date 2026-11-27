@@ -90,8 +90,6 @@
     }
 </script>
 
-<header class="dsys-header"><h2>MCP</h2></header>
-
 {#if error}
     <div class="dsys-error">{error}</div>
 {/if}
@@ -217,18 +215,6 @@
 {/if}
 
 <style>
-    .dsys-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 0.6rem;
-    }
-    .dsys-header h2 {
-        font-size: 0.85rem;
-        font-weight: 700;
-        margin: 0;
-        color: var(--dlabsos-text);
-    }
     .dsys-error {
         color: var(--dlabsos-danger);
         font-size: 0.75rem;

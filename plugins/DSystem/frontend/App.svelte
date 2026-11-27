@@ -10,7 +10,7 @@
     import Plug from '@lucide/svelte/icons/plug';
     import ShieldCheck from '@lucide/svelte/icons/shield-check';
     import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-    import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner } from '@dlabsos/ui';
+    import { Sidebar, NavItem, SettingsList, Row, resolveIcon, Button, Split, Content, EmptyState, Badge, Spinner, PageHeader, SectionTitle, createNavHistory } from '@dlabsos/ui';
     import { skin, setSkin } from '@dlabsos/kernel/desktop/skinStore.js';
     import { resolveDescription } from '@dlabsos/kernel/lib/packageText.js';
     import { createApi } from './api.js';
@@ -50,7 +50,13 @@
     let themes = [];
     $: skinOptions = [DEFAULT_SKIN, ...themes];
 
-    let active = 'widget';
+    const nav = createNavHistory('widget');
+    $: active = $nav.current;
+    let licensePanel;
+
+    $: pageTitle = active === 'widget' ? $t('list.installedWidgets')
+        : active === 'plugin' ? $t('list.installedPlugins')
+        : $t(CATEGORIES.find((cat) => cat.key === active).labelKey);
     let widgets = [];
     let plugins = [];
     let selfSlug = 'dsystem';
@@ -153,7 +159,7 @@
 
             // Approving the review is the host-permission consent the installer requires.
             const res = await api.install(file, true);
-            active = res.type === 'widget' ? 'widget' : 'plugin';
+            nav.push(res.type === 'widget' ? 'widget' : 'plugin');
             await load();
             window.dispatchEvent(new CustomEvent('dlabs:packages-changed'));
         } catch (e2) {
@@ -171,23 +177,28 @@
 <Split>
     <Sidebar key="dsystem">
         {#each CATEGORIES as cat}
-            <NavItem icon={cat.icon} label={$t(cat.labelKey)} active={active === cat.key} on:click={() => (active = cat.key)} />
+            <NavItem icon={cat.icon} label={$t(cat.labelKey)} active={active === cat.key} on:click={() => nav.push(cat.key)} />
         {/each}
     </Sidebar>
 
     <Content>
+        <PageHeader title={pageTitle} canBack={$nav.canBack} canForward={$nav.canForward} on:back={nav.back} on:forward={nav.forward}>
+            <svelte:fragment slot="actions">
+                {#if active === 'widget' || active === 'plugin'}
+                    <Button variant="primary" disabled={busy || installing} on:click={() => fileInput.click()}>
+                        <Upload size={15} strokeWidth={2} /> {$t('list.installZip')}
+                    </Button>
+                {:else if active === 'license'}
+                    <Button variant="ghost" icon={RefreshCw} on:click={() => licensePanel?.load()}>{$t('license.reload')}</Button>
+                {/if}
+            </svelte:fragment>
+        </PageHeader>
+
         {#if error}
             <div class="dsys-error">{error}</div>
         {/if}
 
         {#if active === 'widget' || active === 'plugin'}
-            <header class="dsys-header">
-                <h2>{active === 'widget' ? $t('list.installedWidgets') : $t('list.installedPlugins')}</h2>
-                <Button variant="primary" disabled={busy || installing} on:click={() => fileInput.click()}>
-                    <Upload size={15} strokeWidth={2} /> {$t('list.installZip')}
-                </Button>
-            </header>
-
             {#if loading}
                 <EmptyState compact>{$t('common.loading')}</EmptyState>
             {:else if rows.length === 0}
@@ -214,7 +225,7 @@
                 </SettingsList>
             {/if}
         {:else if active === 'appearance'}
-            <header class="dsys-header"><h2>{$t('appearance.themeHeading')}</h2></header>
+            <SectionTitle text={$t('appearance.themeHeading')} />
             <p class="dsys-about-note" style="margin: 0 0 0.7rem;">
                 {$t('appearance.themeDescription')}
             </p>
@@ -243,7 +254,7 @@
                 {/each}
             </div>
 
-            <header class="dsys-header" style="margin-top: 1.1rem;"><h2>{$t('appearance.languageHeading')}</h2></header>
+            <SectionTitle text={$t('appearance.languageHeading')} style="margin-top: 1.1rem;" />
             <p class="dsys-about-note" style="margin: 0 0 0.7rem;">
                 {$t('appearance.languageDescription')}
             </p>
@@ -264,11 +275,10 @@
         {:else if active === 'mcp'}
             <McpPanel {api} />
         {:else if active === 'license'}
-            <LicensePanel />
+            <LicensePanel bind:this={licensePanel} />
         {:else if active === 'updates'}
             <UpdatePanel {api} />
         {:else if active === 'install'}
-            <header class="dsys-header"><h2>{$t('nav.installPackage')}</h2></header>
             <div class="dsys-install-card">
                 <Upload size={28} strokeWidth={1.3} />
                 <p>
@@ -280,7 +290,6 @@
                 </Button>
             </div>
         {:else if active === 'about'}
-            <header class="dsys-header"><h2>{$t('nav.about')}</h2></header>
             <SettingsList>
                 <Row title={$t('about.installedWidgets')}>
                     <span slot="trailing" class="dsys-count">{widgets.length}</span>
@@ -302,18 +311,6 @@
 
 <style>
     /* DSystem-specific styles not yet covered by design system primitives. */
-    .dsys-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 0.6rem;
-    }
-    .dsys-header h2 {
-        font-size: 0.85rem;
-        font-weight: 700;
-        margin: 0;
-        color: var(--dlabsos-text);
-    }
     .dsys-error {
         color: var(--dlabsos-danger);
         font-size: 0.75rem;

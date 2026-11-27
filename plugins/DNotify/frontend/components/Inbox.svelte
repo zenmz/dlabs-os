@@ -1,6 +1,6 @@
 <script>
     import { onDestroy, onMount } from 'svelte';
-    import { Toolbar, SegmentedControl, Select, Button, ListItem, DateSeparator, EmptyState, Spinner } from '@dlabsos/ui';
+    import { PageHeader, Toolbar, SegmentedControl, Select, Button, ListItem, ListSection, EmptyState, Spinner } from '@dlabsos/ui';
 
     export let ctx;
 
@@ -71,13 +71,15 @@
 </script>
 
 <div class="dn-inbox">
-    <Toolbar>
-        <SegmentedControl size="sm" value={show} options={[{ value: 'all', label: $t('inbox.all') }, { value: 'unread', label: $t('inbox.unread') }]} on:change={(e) => { show = e.detail; load(); }} />
-        <Select size="sm" bind:value={source} options={sources} on:change={load} />
-        <svelte:fragment slot="end">
+    <PageHeader title={$t('nav.inbox')} nav={false}>
+        <svelte:fragment slot="actions">
             <Button size="sm" on:click={markAll}>{$t('inbox.markAllRead')}</Button>
             <Button size="sm" variant="ghost" on:click={clearAll}>{$t('inbox.clear')}</Button>
         </svelte:fragment>
+    </PageHeader>
+    <Toolbar>
+        <SegmentedControl size="sm" value={show} options={[{ value: 'all', label: $t('inbox.all') }, { value: 'unread', label: $t('inbox.unread') }]} on:change={(e) => { show = e.detail; load(); }} />
+        <Select size="sm" bind:value={source} options={sources} on:change={load} />
     </Toolbar>
 
     <div class="dn-list">
@@ -87,17 +89,19 @@
             <EmptyState icon="bell" title={$t('inbox.emptyTitle')} description={$t('inbox.emptyBody')} />
         {:else}
             {#each groups as group (group.day)}
-                <DateSeparator label={group.day} />
-                {#each group.items as n (n.id)}
-                    <ListItem
-                        icon={n.icon ?? 'bell'}
-                        title={n.title ?? n.title_key ?? n.kind}
-                        description={n.body ?? ''}
-                        meta={`${names[n.source] ?? n.source} · ${timeFmt.format(new Date(n.created_at))}`}
-                        unread={!n.read_at}
-                        on:click={() => openItem(n)}
-                    />
-                {/each}
+                <ListSection title={group.day}>
+                    {#each group.items as n (n.id)}
+                        <ListItem
+                            tone="neutral"
+                            icon={n.icon ?? 'bell'}
+                            title={n.title ?? n.title_key ?? n.kind}
+                            description={n.body ?? ''}
+                            meta={`${names[n.source] ?? n.source} · ${timeFmt.format(new Date(n.created_at))}`}
+                            unread={!n.read_at}
+                            on:click={() => openItem(n)}
+                        />
+                    {/each}
+                </ListSection>
             {/each}
         {/if}
     </div>
@@ -105,5 +109,5 @@
 
 <style>
     .dn-inbox { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-    .dn-list { flex: 1; min-height: 0; overflow: auto; padding: var(--dlabsos-space-2, 0.5rem); }
+    .dn-list { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--dlabsos-space-2) var(--dlabsos-space-2); }
 </style>

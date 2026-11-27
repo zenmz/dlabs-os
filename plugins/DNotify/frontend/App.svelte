@@ -1,5 +1,5 @@
 <script>
-    import { Sidebar, NavItem, Split, Content } from '@dlabsos/ui';
+    import { Sidebar, NavItem, Split, Content, PageHeader } from '@dlabsos/ui';
     import Inbox from './components/Inbox.svelte';
     import Settings from './components/Settings.svelte';
 
@@ -15,10 +15,12 @@
         <NavItem icon="inbox" label={$unread ? `${$t('nav.inbox')} (${$unread})` : $t('nav.inbox')} active={active === 'inbox'} on:click={() => (active = 'inbox')} />
         <NavItem icon="sliders-horizontal" label={$t('nav.settings')} active={active === 'settings'} on:click={() => (active = 'settings')} />
     </Sidebar>
-    <Content>
+    <!-- The inbox owns its scroller so its sticky day headings sit under a fixed header. -->
+    <Content flush={active === 'inbox'}>
         {#if active === 'inbox'}
             <Inbox {ctx} />
         {:else}
+            <PageHeader title={$t('nav.settings')} nav={false} />
             <Settings {ctx} />
         {/if}
     </Content>
