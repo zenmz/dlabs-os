@@ -38,7 +38,13 @@ impl dlabs_agent_mesh::MeshNode for TestMeshNode {
 }
 
 async fn setup_aichat_app() -> (axum::Router, tempfile::TempDir, sqlx::SqlitePool) {
-    let (app, temp, pool, _, _) = setup_aichat_app_inner(false).await;
+    let (app, temp, pool, _, _) = setup_aichat_app_inner(false, None).await;
+    (app, temp, pool)
+}
+
+/// The same host with a scripted daemon, so a turn can be polled through running, done or lost.
+async fn setup_aichat_app_with_turns(port: u16) -> (axum::Router, tempfile::TempDir, sqlx::SqlitePool) {
+    let (app, temp, pool, _, _) = setup_aichat_app_inner(false, Some(port)).await;
     (app, temp, pool)
 }
 
@@ -49,12 +55,13 @@ async fn setup_aichat_app_with_mesh() -> (
     Arc<dlabs_agent_mesh::AgentMesh>,
     Arc<TestMeshNode>,
 ) {
-    let (app, temp, pool, mesh, node) = setup_aichat_app_inner(true).await;
+    let (app, temp, pool, mesh, node) = setup_aichat_app_inner(true, None).await;
     (app, temp, pool, mesh.unwrap(), node.unwrap())
 }
 
 async fn setup_aichat_app_inner(
     with_mesh: bool,
+    aichatd_port: Option<u16>,
 ) -> (
     axum::Router,
     tempfile::TempDir,
@@ -88,7 +95,10 @@ async fn setup_aichat_app_inner(
         workspace_dir: Some(workspace_root.clone()),
         ..Default::default()
     };
-    let aichatd = fake_aichatd().await;
+    let aichatd = match aichatd_port {
+        Some(port) => port,
+        None => fake_aichatd().await,
+    };
     {
         let mut settings = services.settings.write().await;
         settings.insert("kernel.ports".to_string(), json!({"ai_chat": aichatd, "core": 5758}).to_string());
@@ -135,6 +145,9 @@ async fn setup_aichat_app_inner(
 
     let migration = include_str!("../../../widgets/AiChat/server/migrations/0002_provider_neutral_sessions.sql");
     sqlx::raw_sql(migration).execute(&pool).await.expect("run ai-chat provider migration");
+
+    let turns_sql = include_str!("../../../widgets/AiChat/server/migrations/0003_ai_chat_turns.sql");
+    sqlx::raw_sql(turns_sql).execute(&pool).await.expect("run ai-chat turns migration");
 
     let core_pool = dlabs_db::DbPool::connect(workspace_root.join("core.sqlite"))
         .await
@@ -757,4 +770,282 @@ async fn test_session_scope_binding_and_message_turn() {
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let val: Value = serde_json::from_slice(&body).unwrap();
     assert!(!val["results"].as_array().unwrap().is_empty());
+}
+
+// ---------- background turns (AiChatTurnTest.php) ----------
+
+#[derive(Clone)]
+enum TurnReply {
+    Running,
+    Done(u16, Value),
+    Lost,
+}
+
+#[derive(Clone, Default)]
+struct TurnDaemon {
+    posts: Arc<std::sync::Mutex<Vec<Value>>>,
+    replies: Arc<std::sync::Mutex<std::collections::VecDeque<TurnReply>>>,
+}
+
+/// A daemon whose `/turns` answers 202 and whose `/v1/turns/{id}` follows a script.
+async fn fake_aichatd_turns() -> (u16, TurnDaemon) {
+    use axum::routing::{get, post};
+    let state = TurnDaemon::default();
+    let recorded = Arc::clone(&state.posts);
+    let script = Arc::clone(&state.replies);
+    let app = axum::Router::new()
+        .route(
+            "/v1/sessions/{id}/turns",
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let recorded = Arc::clone(&recorded);
+                async move {
+                    recorded.lock().unwrap().push(body);
+                    (axum::http::StatusCode::ACCEPTED, axum::Json(json!({ "turn_id": "t", "status": "running" })))
+                }
+            }),
+        )
+        .route(
+            "/v1/turns/{id}",
+            get(move |axum::extract::Path(id): axum::extract::Path<String>| {
+                let script = Arc::clone(&script);
+                async move {
+                    let reply = script.lock().unwrap().pop_front().unwrap_or(TurnReply::Running);
+                    match reply {
+                        TurnReply::Running => (axum::http::StatusCode::OK, axum::Json(json!({ "turn_id": id, "status": "running" }))),
+                        TurnReply::Done(status, body) => (
+                            axum::http::StatusCode::OK,
+                            axum::Json(json!({ "turn_id": id, "status": "done", "http_status": status, "body": body })),
+                        ),
+                        TurnReply::Lost => (
+                            axum::http::StatusCode::NOT_FOUND,
+                            axum::Json(json!({ "error": "Unknown turn; aichatd may have restarted since it began." })),
+                        ),
+                    }
+                }
+            }),
+        )
+        .route("/v1/models", get(|| async { axum::Json(json!({ "models": [{"id": "sonnet"}] })) }))
+        .route(
+            "/healthz",
+            get(|| async { axum::Json(json!({ "status": "ok", "providers": {} })) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (port, state)
+}
+
+async fn enable_ai(app: &axum::Router) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/ai-chat/settings")
+                .method("PUT")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "enabled": true }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+}
+
+async fn send(app: &axum::Router, session: &str, text: &str) -> (StatusCode, Value) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/ai-chat/{session}/message"))
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "text": text }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn get_turn(app: &axum::Router, session: &str, turn: &str) -> (StatusCode, Value) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/ai-chat/{session}/turns/{turn}"))
+                .method("GET")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn settings_spent(app: &axum::Router) -> f64 {
+    let resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/api/ai-chat/settings").method("GET").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    value["spent_today"].as_f64().unwrap_or(0.0)
+}
+
+async fn package_rows(pool: &sqlx::SqlitePool, sql: &str) -> i64 {
+    sqlx::query_scalar::<_, i64>(sql).fetch_one(pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_send_answers_202_and_hands_the_turn_to_the_daemon() {
+    let (port, daemon) = fake_aichatd_turns().await;
+    let (app, _temp, _pool) = setup_aichat_app_with_turns(port).await;
+    enable_ai(&app).await;
+
+    let (status, body) = send(&app, "session-t1", "hello").await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body} posts={:?}", daemon.posts.lock().unwrap());
+    assert_eq!(body["status"], "running");
+    assert!(body["turn_id"].as_str().is_some_and(|id| id.len() >= 8));
+
+    let posts = daemon.posts.lock().unwrap().clone();
+    assert_eq!(posts.len(), 1);
+    let posted = &posts[0];
+    assert_eq!(posted["turn_id"], body["turn_id"]);
+    let callback = posted["callback_url"].as_str().unwrap();
+    assert!(callback.ends_with(&format!("/api/ai-chat/turns/{}/done", body["turn_id"].as_str().unwrap())), "{callback}");
+}
+
+#[tokio::test]
+async fn a_finished_turn_is_closed_once_with_usage_and_history() {
+    let (port, daemon) = fake_aichatd_turns().await;
+    daemon.replies.lock().unwrap().extend([
+        TurnReply::Running,
+        TurnReply::Done(200, json!({ "reply": "hello back", "cost_usd": 0.25, "usage": { "input_tokens": 3, "output_tokens": 4 }, "resume_handle": "r-1" })),
+    ]);
+    let (app, _temp, pool) = setup_aichat_app_with_turns(port).await;
+    enable_ai(&app).await;
+
+    let (_, sent) = send(&app, "session-t2", "hello").await;
+    let turn = sent["turn_id"].as_str().unwrap().to_string();
+
+    let (status, running) = get_turn(&app, "session-t2", &turn).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(running["status"], "running");
+
+    let (status, done) = get_turn(&app, "session-t2", &turn).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["reply"], "hello back");
+    assert_eq!(done["usage"], json!({ "input_tokens": 3, "output_tokens": 4 }));
+    assert_eq!(done["cost_usd"], 0.25);
+
+    // A second poll reads the stored row; the turn is never booked twice.
+    let (_, again) = get_turn(&app, "session-t2", &turn).await;
+    assert_eq!(again["status"], "done");
+    assert_eq!(package_rows(&pool, "SELECT COUNT(*) FROM ai_chat_messages WHERE session_id = 'session-t2'").await, 2);
+    let spent: f64 = sqlx::query_scalar("SELECT total_cost_usd FROM ai_chat_sessions WHERE id = 'session-t2'").fetch_one(&pool).await.unwrap();
+    assert!((spent - 0.25).abs() < 1e-9, "cost booked once, got {spent}");
+}
+
+#[tokio::test]
+async fn a_failed_turn_reports_the_daemon_error_and_charges_its_cost() {
+    let (port, daemon) = fake_aichatd_turns().await;
+    daemon.replies.lock().unwrap().push_back(TurnReply::Done(422, json!({ "error": "The CLI refused.", "cost_usd": 0.5 })));
+    let (app, _temp, _pool) = setup_aichat_app_with_turns(port).await;
+    enable_ai(&app).await;
+
+    let (_, sent) = send(&app, "session-t3", "hello").await;
+    let turn = sent["turn_id"].as_str().unwrap().to_string();
+    let (_, failed) = get_turn(&app, "session-t3", &turn).await;
+    assert_eq!(failed["status"], "failed");
+    assert!(failed["message"].as_str().unwrap().contains("The CLI refused."), "{failed}");
+    // A failed turn charges the daily counter, not the chat's total.
+    let spent = settings_spent(&app).await;
+    assert!((spent - 0.5).abs() < 1e-9, "a failed turn still charges, got {spent}");
+}
+
+#[tokio::test]
+async fn a_turn_lost_by_a_restarted_daemon_fails() {
+    let (port, daemon) = fake_aichatd_turns().await;
+    daemon.replies.lock().unwrap().push_back(TurnReply::Lost);
+    let (app, _temp, _pool) = setup_aichat_app_with_turns(port).await;
+    enable_ai(&app).await;
+
+    let (_, sent) = send(&app, "session-t4", "hello").await;
+    let turn = sent["turn_id"].as_str().unwrap().to_string();
+    let (_, lost) = get_turn(&app, "session-t4", &turn).await;
+    assert_eq!(lost["status"], "failed", "{lost}");
+    assert!(lost["message"].as_str().unwrap().contains("restarted"), "{lost}");
+}
+
+#[tokio::test]
+async fn one_turn_at_a_time_per_chat_and_turns_are_private_to_their_chat() {
+    let (port, _daemon) = fake_aichatd_turns().await;
+    let (app, _temp, _pool) = setup_aichat_app_with_turns(port).await;
+    enable_ai(&app).await;
+
+    let (status, sent) = send(&app, "session-t5", "hello").await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let turn = sent["turn_id"].as_str().unwrap().to_string();
+
+    let (status, busy) = send(&app, "session-t5", "again").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{busy}");
+    assert!(busy["message"].as_str().unwrap().contains("still being written"));
+
+    let (status, _) = get_turn(&app, "session-other", &turn).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a turn is read only through its own chat");
+
+    // Another chat is free while the first is writing.
+    let (status, _) = send(&app, "session-t6", "hello").await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+}
+
+#[tokio::test]
+async fn an_unreachable_daemon_refuses_the_send_without_a_row() {
+    // Nothing listens on this port.
+    let port = {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let (app, _temp, pool) = setup_aichat_app_with_turns(port).await;
+    enable_ai(&app).await;
+
+    let (status, body) = send(&app, "session-t7", "hello").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(body["message"].as_str().unwrap().contains("aichatd is unreachable"), "{body}");
+    assert_eq!(package_rows(&pool, "SELECT COUNT(*) FROM ai_chat_turns").await, 0);
+}
+
+#[tokio::test]
+async fn the_done_callback_closes_the_turn() {
+    let (port, daemon) = fake_aichatd_turns().await;
+    daemon.replies.lock().unwrap().push_back(TurnReply::Done(200, json!({ "reply": "via callback", "cost_usd": 0.1 })));
+    let (app, _temp, _pool) = setup_aichat_app_with_turns(port).await;
+    enable_ai(&app).await;
+
+    let (_, sent) = send(&app, "session-t8", "hello").await;
+    let turn = sent["turn_id"].as_str().unwrap().to_string();
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/ai-chat/turns/{turn}/done"))
+                .method("POST")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let (_, closed) = get_turn(&app, "session-t8", &turn).await;
+    assert_eq!(closed["status"], "done");
+    assert_eq!(closed["reply"], "via callback");
 }

@@ -10,6 +10,7 @@ pub mod peer_review;
 pub mod recall;
 pub mod routes;
 pub mod service;
+pub mod turns;
 pub mod session;
 pub mod settings;
 pub mod support;

@@ -253,22 +253,16 @@ pub fn send_message(
     scope_context: Option<&str>,
 ) -> Result<Value, TurnFailure> {
     let cfg = SettingsStore::get_config();
-    let provider = session_provider(session_id);
-    let model = model.or_else(|| Some(cfg.provider(provider).default_model)).filter(|m| !m.is_empty());
-
     let peer_data = SessionStore::has_peer_data(session_id);
     let before = (!peer_data).then(PeerReview::snapshot);
-    let mut fields = Map::new();
-    fields.insert("model".into(), json!(model));
-    fields.insert("effort".into(), json!(effort.filter(|e| EFFORT_LEVELS.contains(e))));
-    fields.insert("append_prompt".into(), json!(append_prompt(&cfg)));
-    fields.insert("mcp_servers".into(), dlabs_mcp_servers(session_id));
-    if peer_data || !provider_has_write_guard(provider) {
-        fields.insert("tools".into(), json!(PEER_DATA_TOOLS));
-    } else {
-        fields.insert("peer_state_url".into(), json!(peer_state_url(session_id)));
-    }
-    let out = run_turn(&cfg, session_id, &with_scope(text, scope_context), "messages", fields, false, Some(text), provider);
+
+    let session = prepare_turn(&cfg, session_id)?;
+    let provider = known_provider(&session.provider);
+    let model = model.or_else(|| Some(cfg.provider(provider).default_model)).filter(|m| !m.is_empty());
+    let fields = owner_turn_fields(&cfg, session_id, model, effort);
+    let body = turn_body(&session, provider, &with_scope(text, scope_context), fields);
+
+    let out = run_turn(&cfg, &session, body, "messages", false, Some(text), provider);
     if let Some(before) = before
         && SessionStore::has_peer_data(session_id)
     {
@@ -282,6 +276,49 @@ pub fn send_message(
     }))
 }
 
+/// The enabled check plus the row's provider lock; every turn path starts here.
+pub fn prepare_turn(cfg: &GuardConfig, session_id: &str) -> Result<AiChatSession, TurnFailure> {
+    if !cfg.enabled {
+        return Err(TurnFailure::Validation("AI is not enabled. Enable it from the AI Config page.".into()));
+    }
+    let provider = session_provider(session_id);
+    let mut session = SessionStore::first_or_create(session_id, provider).map_err(TurnFailure::Validation)?;
+    if !session.started && session.provider != provider {
+        session = SessionStore::move_to_provider(session_id, provider).map_err(TurnFailure::Validation)?;
+    }
+    Ok(session)
+}
+
+/// The prompt, model, tools and write guard of an owner turn.
+pub fn owner_turn_fields(cfg: &GuardConfig, session_id: &str, model: Option<String>, effort: Option<&str>) -> Map<String, Value> {
+    let peer_data = SessionStore::has_peer_data(session_id);
+    let provider = session_provider(session_id);
+    let mut fields = Map::new();
+    fields.insert("model".into(), json!(model));
+    fields.insert("effort".into(), json!(effort.filter(|e| EFFORT_LEVELS.contains(e))));
+    fields.insert("append_prompt".into(), json!(append_prompt(cfg)));
+    fields.insert("mcp_servers".into(), dlabs_mcp_servers(session_id));
+    if peer_data || !provider_has_write_guard(provider) {
+        fields.insert("tools".into(), json!(PEER_DATA_TOOLS));
+    } else {
+        fields.insert("peer_state_url".into(), json!(peer_state_url(session_id)));
+    }
+    fields
+}
+
+/// The daemon body of one turn: only non-Claude turns name a provider, so a daemon that predates providers keeps accepting Claude turns.
+pub fn turn_body(session: &AiChatSession, provider: &str, text: &str, fields: Map<String, Value>) -> Map<String, Value> {
+    let mut body = Map::new();
+    body.insert("text".into(), json!(text));
+    body.insert("started".into(), json!(session.started));
+    if provider != "claude" {
+        body.insert("provider".into(), json!(provider));
+        body.insert("resume_handle".into(), json!(session.provider_session_id));
+    }
+    body.extend(fields);
+    body
+}
+
 /// Reply inside a DChat conversation. The session is new every turn: the prompt already carries the recent messages,
 /// so deleted ones and an outdated "about" text do not linger in a transcript.
 pub fn answer_dchat(topic: &str, conversation: &str, system_prompt: &str) -> Result<String, TurnFailure> {
@@ -290,10 +327,12 @@ pub fn answer_dchat(topic: &str, conversation: &str, system_prompt: &str) -> Res
     let provider = isolated_provider();
     SessionStore::renew(&session_id, provider).map_err(TurnFailure::Validation)?;
     let cfg = SettingsStore::get_config();
+    let session = SessionStore::first_or_create(&session_id, provider).map_err(TurnFailure::Validation)?;
     let mut fields = Map::new();
     fields.insert("append_prompt".into(), json!(system_prompt));
     fields.insert("model".into(), json!(cfg.dchat_model));
-    run_turn(&cfg, &session_id, conversation, "isolated-messages", fields, true, None, provider).map(|o| o.reply)
+    let body = turn_body(&session, provider, conversation, fields);
+    run_turn(&cfg, &session, body, "isolated-messages", true, None, provider).map(|o| o.reply)
 }
 
 /// Longest contact question answered.
@@ -310,9 +349,12 @@ pub fn answer_contact(session_id: &str, text: &str) -> Result<String, TurnFailur
     }
     guard_contact(session_id)?;
     let cfg = SettingsStore::get_config();
+    let provider = isolated_provider();
+    let session = SessionStore::first_or_create(session_id, provider).map_err(TurnFailure::Validation)?;
     let mut fields = Map::new();
     fields.insert("append_prompt".into(), json!(include_str!("../resources/contact-persona.md").trim()));
-    run_turn(&cfg, session_id, &wrap_contact_question(question), "isolated-messages", fields, true, None, isolated_provider()).map(|o| o.reply)
+    let body = turn_body(&session, provider, &wrap_contact_question(question), fields);
+    run_turn(&cfg, &session, body, "isolated-messages", true, None, provider).map(|o| o.reply)
 }
 
 /// Contact text between markers that change with every message, so the text cannot close them.
@@ -339,13 +381,11 @@ fn guard_contact(session_id: &str) -> Result<(), TurnFailure> {
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_turn(
     cfg: &GuardConfig,
-    session_id: &str,
-    text: &str,
+    session: &AiChatSession,
+    body: Map<String, Value>,
     route: &str,
-    fields: Map<String, Value>,
     contact: bool,
     log_text: Option<&str>,
     provider: &str,
@@ -353,38 +393,33 @@ fn run_turn(
     if !cfg.enabled {
         return Err(TurnFailure::Validation("AI is not enabled. Enable it from the AI Config page.".into()));
     }
-    let db = |e: String| TurnFailure::Validation(e);
-    let mut session = SessionStore::first_or_create(session_id, provider).map_err(db)?;
-    if !session.started && session.provider != provider {
-        session = SessionStore::move_to_provider(session_id, provider).map_err(db)?;
-    }
-    let provider = known_provider(&session.provider);
-
-    let mut body = Map::new();
-    body.insert("text".into(), json!(text));
-    body.insert("started".into(), json!(session.started));
-    // only non-Claude turns name a provider, so a daemon that predates providers keeps accepting Claude turns
-    if provider != "claude" {
-        body.insert("provider".into(), json!(provider));
-        body.insert("resume_handle".into(), json!(session.provider_session_id));
-    }
-    body.extend(fields);
     let payload = Value::Object(body).to_string();
     let url = format!("{}/v1/sessions/{}/{route}", aichatd_base(), session.agent_session_id);
     let reply = host()
         .http("POST", &url, &[("content-type", "application/json"), ("accept", "application/json")], Some(payload.as_bytes()))
         .map_err(|_| TurnFailure::Validation("aichatd is unreachable — make sure the agent runtime is running.".into()))?;
     let answer = reply.json();
+    handle_turn_response(reply.status, &answer, session, provider, contact, log_text.unwrap_or(&session.id))
+}
 
-    if reply.failed() {
+/// Usage, history, cost and the MEMORY guard of one finished daemon answer; the background poll runs the same code.
+pub fn handle_turn_response(
+    status: u16,
+    answer: &Value,
+    session: &AiChatSession,
+    provider: &str,
+    contact: bool,
+    log_text: &str,
+) -> Result<TurnOutcome, TurnFailure> {
+    if status >= 400 {
         SettingsStore::add_cost(answer.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0), contact);
     }
-    if contact && matches!(reply.status, 404 | 405) {
+    if contact && matches!(status, 404 | 405) {
         return Err(TurnFailure::Validation(
             "aichatd has no isolated-messages route yet — the contact path is closed until the daemon is updated.".into(),
         ));
     }
-    if reply.failed() {
+    if status >= 400 {
         let error = answer.get("error").and_then(Value::as_str).unwrap_or("");
         let code = answer.get("code").and_then(Value::as_str).unwrap_or("");
         return Err(TurnFailure::Validation(describe_daemon_error(error, provider, code)));
@@ -396,7 +431,7 @@ fn run_turn(
         output_tokens: answer.pointer("/usage/output_tokens").and_then(Value::as_u64).unwrap_or(0),
         cost_usd: answer.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0),
     };
-    record(&session, &outcome, answer.get("resume_handle").and_then(Value::as_str), contact, log_text.unwrap_or(text));
+    record(session, &outcome, answer.get("resume_handle").and_then(Value::as_str), contact, log_text);
     Ok(outcome)
 }
 

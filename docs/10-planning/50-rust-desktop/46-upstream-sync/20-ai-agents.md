@@ -45,7 +45,7 @@ Port the AiChat background turns and the Codex-only-under-its-own-CODEX_HOME rul
 - **Verify:** `cargo test -p dlabs-agent --test turns_test`, `cargo test -p dlabs-agent --test provider_test`
 
 ### S2.2 AiChat guest: `ai_chat_turns` table, start/poll/close, routes
-- **Status:** todo.
+- **Status:** done.
   - The owner turn holds the web request. `handle_send_message` (`widgets/AiChat/src/routes.rs:418-487`) calls `service::send_message` (`service.rs:248-285`), which calls `run_turn` (`service.rs:343-397`). `run_turn` makes a synchronous `host().http("POST", …/v1/sessions/{id}/messages)`.
   - The guest HTTP capability has a fixed 30 s timeout (`crates/dlabs-plugin-host/src/capabilities/mod.rs`, `wit_http_client::Host::send`, `Duration::from_secs(30)`).
   - The guest request is also killed at `http_timeout_s + 2` (`dlabs-plugin-host/src/manager.rs:448-450`). The default is 30 s (`package.rs:24`), and production passes `None` (`dlabs-http/src/plugin_runtime.rs:175`).
@@ -115,7 +115,7 @@ Port the AiChat background turns and the Codex-only-under-its-own-CODEX_HOME rul
   - `cargo test -p dlabs-http --test aichat_widget_test`
 
 ### S2.3 AiChat panel follows turns by polling
-- **Status:** todo. `widgets/AiChat/frontend` has no `turnPoller.js`, `followTurn`, `pendingTurn` or `aiChat.turnLost` (grep found nothing).
+- **Status:** done. `widgets/AiChat/frontend` has no `turnPoller.js`, `followTurn`, `pendingTurn` or `aiChat.turnLost` (grep found nothing).
 - **Upstream:** 703772c: `frontend/turnPoller.js` (new), `frontend/__tests__/turnPoller.test.js` (new), `frontend/chatStore.js` (`setPendingTurn`, `completeTurn`), `frontend/AiChat.svelte`, `frontend/lang/{en,id}.json`.
 - **Rust target:** `widgets/AiChat/frontend/{turnPoller.js, __tests__/turnPoller.test.js, chatStore.js, AiChat.svelte, lang/en.json, lang/id.json}`.
 - **Change:**

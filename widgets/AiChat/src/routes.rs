@@ -27,6 +27,9 @@ pub fn register_routes(router: &mut Router) {
     router.post("/peer-review/:id/accept", handle_peer_review_accept);
     router.post("/peer-review/:id/discard", handle_peer_review_discard);
     router.get("/recall", handle_recall);
+    // Literal paths before the `:session` ones, so `turns` is never read as a session id.
+    router.post("/turns/:turn/done", handle_turn_done);
+    router.get("/:session/turns/:turn", handle_turn_get);
     router.get("/:session/state", handle_session_state);
     router.post("/:session/peer-data", handle_mark_peer_data);
     router.post("/:session/message", handle_send_message);
@@ -440,7 +443,15 @@ fn handle_send_message(req: Request) -> Result<Response, ApiError> {
 
     let cfg = SettingsStore::get_config();
 
-    // 1. Anti-flood rate limit
+    // 1. One reply at a time per chat: a second send would interleave two turns in one transcript.
+    if let Some(turn) = crate::turns::busy_turn(session_id) {
+        return Ok(Response::status_json(
+            409,
+            &json!({ "message": "The previous reply in this chat is still being written.", "turn": turn }),
+        ));
+    }
+
+    // 2. Anti-flood rate limit
     if let Err(wait_sec) = SettingsStore::check_rate_limit(session_id, cfg.rate_per_minute) {
         return Err(ApiError::new(
             429,
@@ -449,7 +460,7 @@ fn handle_send_message(req: Request) -> Result<Response, ApiError> {
         ));
     }
 
-    // 2. Daily cost cap
+    // 3. Daily cost cap
     if cfg.daily_cost_cap > 0.0 {
         let spent = SettingsStore::get_spent_today();
         if spent >= cfg.daily_cost_cap {
@@ -461,7 +472,7 @@ fn handle_send_message(req: Request) -> Result<Response, ApiError> {
         }
     }
 
-    // 3. Bind scope: the session's, fixed at its first scoped send; a request can only repeat it
+    // 4. Bind scope: the session's, fixed at its first scoped send; a request can only repeat it
     let requested_scope = payload.scope.as_ref();
     match SessionStore::bind_scope(session_id, requested_scope, cfg.owner_provider()) {
         Ok(_) => {}
@@ -471,7 +482,7 @@ fn handle_send_message(req: Request) -> Result<Response, ApiError> {
         Err(ScopeBindError::DatabaseError(e)) => return Err(ApiError::internal("db", e)),
     }
 
-    // 4. A scope block holding member-written text marks the chat like any peer content
+    // 5. A scope block holding member-written text marks the chat like any peer content
     if let Some(sc) = requested_scope
         && (sc.get("peer_content").and_then(Value::as_bool).unwrap_or(false)
             || sc.get("focus").and_then(|f| f.get("peer_content")).and_then(Value::as_bool).unwrap_or(false))
@@ -480,8 +491,31 @@ fn handle_send_message(req: Request) -> Result<Response, ApiError> {
     }
 
     let model = service::accepted_model(payload.model.as_deref(), Some(service::session_provider(session_id)));
-    match service::send_message(session_id, &text, model, payload.effort.as_deref(), None) {
-        Ok(out) => Ok(Response::json(&out)),
+    // The turn runs in the daemon: 202 while it writes, the finished reply when it answered at once.
+    match crate::turns::start_message(session_id, &text, model, payload.effort.as_deref(), None) {
+        Ok(out) => {
+            let status = if out.get("status").and_then(Value::as_str) == Some("running") { 202 } else { 200 };
+            Ok(Response::status_json(status, &out))
+        }
         Err(TurnFailure::Validation(message) | TurnFailure::Refused(message)) => Err(ApiError::unprocessable("ai", message)),
     }
+}
+
+/// One turn of this chat: running, or the finished reply.
+fn handle_turn_get(req: Request) -> Result<Response, ApiError> {
+    let session_id = req.param("session").unwrap_or("");
+    let turn_id = req.param("turn").unwrap_or("");
+    match crate::turns::find(turn_id, session_id) {
+        Some(row) => Ok(Response::json(&crate::turns::turn_status(row))),
+        None => Err(ApiError::not_found("turn", "Unknown reply.")),
+    }
+}
+
+/// The daemon's completion callback; the answer is read back, so the body carries nothing.
+fn handle_turn_done(req: Request) -> Result<Response, ApiError> {
+    let turn_id = req.param("turn").unwrap_or("");
+    if let Some(row) = crate::turns::find_by_id(turn_id) {
+        crate::turns::turn_status(row);
+    }
+    Ok(Response::json(&json!({ "ok": true })))
 }
