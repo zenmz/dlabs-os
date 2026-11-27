@@ -165,8 +165,54 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Depends on:** S1.9 (DSystem `App.svelte` owner), S1.1.
 - **Verify:** `pnpm build`, `pnpm test:js`, then open DSystem and check the Daemon and P2P-trust categories render and act.
 
+### S1.11 Glass menus, pressed buttons, sticky sidebar header and glass-pill inputs
+- **Status:** todo. Rust `.dlabsos-menu` is the solid panel, `Button.svelte` shows no pressed state on `ghost`/`secondary`, and `Sidebar.svelte` has no sticky header.
+- **Upstream:** 9d8714d (pressed Button), bf6f7a0 (frosted `.dlabsos-menu`, tokens `--dlabsos-material-menu-bg`/`--dlabsos-material-menu-filter`, `prefers-reduced-transparency` fallback, DCalendar Today in `WidgetCard`), a6cc086 (layout props on `Content`/`ListPane`/`Split`, sticky `Sidebar` header, glass-pill `Input`, `Select` sizing).
+- **Rust target:** `resources/css/app.css`, `resources/js/kernel/components/ui/{primitives/Button,primitives/Input,primitives/Select,layout/Content,layout/ListPane,layout/Sidebar,layout/Split}.svelte`, `widgets/DCalendar/frontend/Today.svelte`. No Rust crate changes.
+- **Change:**
+  - apply clean: every file above, in commit order (`git -C ../core-ori/core diff fb19def a6cc086 -- <file>`).
+  - manual merge: `docs/00-reference/50-workspace/30-design-system.md` (menu material row); take the upstream text.
+  - The DMarket `App.svelte` part of a6cc086 belongs to S4.14.
+- **Tests to port:** none (styling).
+- **Depends on:** S1.2 (`ListPane`, `Sidebar`).
+- **Verify:** `pnpm build`, `node scripts/build-package-frontend.mjs widgets/DCalendar`. Manual: right-click the desktop and open a Combobox; the menu shows the wallpaper through a blur. With "Reduce transparency" on, it is solid.
+
+### S1.12 DialogHeader, DialogContent, DialogFooter and DialogHost without clipping
+- **Status:** todo. Rust has no `layout/Dialog{Header,Content,Footer}.svelte`; `DialogHost.svelte` lays out title, body and actions by hand, and long dialogs clip their action row.
+- **Upstream:** ba9a90d.
+- **Rust target:** `resources/js/kernel/components/ui/layout/`, `components/ui/index.js`, `desktop/DialogHost.svelte`, `desktop/dialogStore.js`, `resources/css/app.css` (`.dlabsos-modal-actions { flex-shrink: 0 }`), docs `00-desktop-kernel.md`, `30-design-system.md`, `31-ui-components.md`.
+- **Change:**
+  - copy new: `DialogHeader.svelte`, `DialogContent.svelte`, `DialogFooter.svelte`. Their styles sit in `@layer dlabsos.components`.
+  - apply clean: `ui/index.js` (three exports), `DialogHost.svelte`, `dialogStore.js`, `app.css`, `00-desktop-kernel.md`, `31-ui-components.md`.
+  - manual merge: `30-design-system.md`, after S1.11 touched the same file.
+  - Prebuilt package frontends get the new exports through `resources/js/kernel/shared/ui.js` (`export *`). The DMarket `StoreProfileDialog.svelte` part belongs to S4.14.
+- **Tests to port:** the new case in `resources/js/__tests__/design-system-audit.test.js` (barrel exports, `@layer`, `DialogHost` uses the three parts, `.dlabsos-modal-actions` does not shrink).
+- **Depends on:** S1.11 (`app.css` order).
+- **Verify:** `node --test resources/js/__tests__/design-system-audit.test.js`, `pnpm build`. Manual: open a long confirm dialog in a short window; the footer stays visible.
+
+### S1.13 Desktop icons: live drag preview and Delete/Backspace removes the selection
+- **Status:** todo. Rust `DesktopIcons.svelte` computes the drag preview in a helper the template does not track, so a dragged tile jumps on release; the icon layer handles only Escape.
+- **Upstream:** 48aabf2 (reactive preview through the same `moveSelection` collision resolution as the drop), 41059d8 (`removeIcons()` in `desktopIconStore.js`, `removeIcon()` delegates to it; the layer is focusable with `tabindex="-1"`; keys act only while an icon or the layer holds focus, never from a text field).
+- **Rust target:** `resources/js/kernel/desktop/{DesktopIcons.svelte,desktopIconStore.js}`, `docs/00-reference/50-workspace/01-dock-launchpad-icons.md`. Rust persists icons through `PUT /api/desktop-icons` in `crates/dlabs-http/src/preferences.rs`; one save covers the whole removal, so no backend change.
+- **Change:** apply clean, both commits in order, including the doc.
+- **Tests to port:** none upstream. Add a JS test for `removeIcons()` (removes every id in one save, leaves unknown ids alone) in `resources/js/kernel/desktop/__tests__/`.
+- **Depends on:** -
+- **Verify:** `pnpm test:js`, `pnpm build`. Manual: drag an icon (the tile follows the pointer and previews its cell); rubber-band two icons and press Delete (both shortcuts go, the apps stay in Dock and Launchpad); typing Backspace in a window does nothing to the desktop.
+
+### S1.14 Post-onboarding feature showcase
+- **Status:** todo. Rust has no `WelcomeShowcase.svelte`, no `featureTourSeen` in the boot payload, and no `POST /api/onboarding/tour-seen`.
+- **Upstream:** e3b808c. Five pages shown once after onboarding and again from the desktop context menu (`desktopMenu.welcomeTour`); `?tour=1` previews it. Backend: `DesktopController` adds `featureTourSeen` (setting `feature_tour_seen === true`) to the boot data; `OnboardingController::markTourSeen` upserts the setting and returns `{"featureTourSeen": true}`; `completeOnboarding()` opens the tour.
+- **Rust target:** `crates/dlabs-http/src/shell.rs` (boot payload next to `onboarded`, same settings query), `crates/dlabs-http/src/preferences.rs` (`mark_tour_seen` beside `complete_onboarding`), `crates/dlabs-http/src/router.rs` (route), `resources/js/kernel/desktop/{WelcomeShowcase.svelte,onboardingStore.js,Desktop.svelte,ContextMenu.svelte}`, `resources/js/kernel/lang/{en,id}.json`, `docs/00-reference/50-workspace/60-lock-onboarding.md`.
+- **Change:**
+  - copy new: `WelcomeShowcase.svelte`; apply clean: the other frontend files and the doc.
+  - backend: `POST /api/onboarding/tour-seen` is idempotent (one `feature_tour_seen` row).
+  - images: upstream adds four `public/images/onboarding/feature-{desktop,ai,plugins,p2p}.png` (about 1.2 MB each), all referenced by absolute `/images/...` paths. They 404 in Rust, because only `/build/*` is served. Import them from the component through Vite so they ship hashed in `public/build` and inside the desktop bundle. A generic `/images/*` route is the alternative; it also needs the desktop bundle to carry `public/images`.
+- **Tests to port:** `tests/Feature/OnboardingTest.php::test_mark_tour_seen_persists_and_is_idempotent` as a `crates/dlabs-http` test (two posts, one row, boot payload then reports `featureTourSeen: true`).
+- **Depends on:** S1.10 (`ContextMenu.svelte` and `Desktop.svelte` are touched there first).
+- **Verify:** `cargo test -p dlabs-http`, `pnpm build`. Manual: a fresh profile shows the tour once after onboarding; the context menu reopens it; the images load in the desktop app.
+
 ## Notes
-- **Apply labels are a scan result.** "apply clean", "copy new" and "manual merge" come from running `git apply --check` of each file's `684a272..57d0e9d` diff against the Rust tree; which commit a file belongs to is [INFERENCE] where several commits touch it. Re-run the check per file before applying.
+- **Apply labels are a scan result.** "apply clean", "copy new" and "manual merge" come from running `git apply --check` of each file's upstream diff (`684a272..57d0e9d`, and `fb19def..e3b808c` for S1.11-S1.14) against the Rust tree; which commit a file belongs to is [INFERENCE] where several commits touch it. Re-run the check per file before applying.
 - **`Desktop.svelte` diverged because of Rust widget loading.** Rust loads widget manifests at runtime (`widgetLoader.js:78-126`: `widgetSurfaces` store, `loadWidgets()`/`reloadWidgets()` via `GET /api/widgets`), boots with `loadWidgets()` in `maybeBoot` (line 439), and has `refreshPackages` plus a `dlabs:packages-changed` listener. Upstream uses `listWidgetSurfaces()` once at module scope. Merge with `$: gridWidgetSurfaces = $widgetSurfaces.filter(s => s.kind==='rail'||s.kind==='overlay')`, a reactive `widgetLabel`, and keep all Rust boot and refresh code.
 - **`WidgetHost.svelte` diverged for the same reason.** Rust uses `$: surfaces = $widgetSurfaces` with reactive rail and overlay lists, and replaced the one-shot `onMount` core-gate check with `refreshCoreBlocked(gridSurfaces)` guarded by `gateSeq`. Keep both and port the rest of upstream around them.
 - **`vite.config.js` diverged** because Rust dropped `laravel-vite-plugin` and added `hotFilePlugin` (`public/hot`), `sharedEntries` (shims for prebuilt packages), `base: '/build/'`, `build.outDir`, `manifest`, and `preserveEntrySignatures: 'strict'`.

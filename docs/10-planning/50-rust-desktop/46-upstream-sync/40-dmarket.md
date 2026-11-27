@@ -297,8 +297,54 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Depends on:** S4.12.
 - **Verify:** compare the key sets of `plugins/DMarket/frontend/lang/en.json` and `id.json` (script in the commit), then `pnpm build`.
 
+### S4.14 Stores directory, StoreDetail storefront and the StoreProfile gate
+- **Status:** todo. Rust has no store directory, no store profile routes, and `SubmitAppPage.svelte` does not exist yet (S4.8).
+- **Upstream:** a8bf5ea, plus the DMarket parts of ba9a90d (`StoreProfileDialog` on the new dialog parts) and a6cc086 (`App.svelte` layout props).
+  - `DMarketBuyerController`: `GET stores` (one bucket per store from catalog certs, contacts and nearby peers; own store first), `GET store-profile`, `PUT store-profile`. The model is `StoreProfile` on `dmarket_store_profiles`, created by S4.11.
+  - `DMarketSubmissionController`: `publisher_name` becomes optional and defaults to the own store profile's `display_name`; with neither, the response is 422 `Store profile must be created before submitting an app.`
+  - Frontend: `Stores.svelte`, `StoreDetail.svelte` (the store's storefront), `StoreProfileDialog.svelte`, changes to `Discover`, `ProductDetail`, `SubmitAppPage`, `store/market.svelte.js`.
+- **Rust target:** `plugins/DMarket/src/routes.rs` (three routes and the submission rule), a store-profile module next to `catalog.rs`, `plugins/DMarket/frontend/**`.
+- **Change:**
+  - copy new: `Stores.svelte`, `StoreDetail.svelte`, `StoreProfileDialog.svelte`.
+  - manual merge: `App.svelte`, `Discover.svelte`, `ProductDetail.svelte`, `store/market.svelte.js`, `lang/{en,id}.json`; take `SubmitAppPage.svelte` whole once S4.8 created it.
+- **Tests to port:** `DMarketStoresTest.php` (`test_store_profile_can_be_created_and_retrieved`, `test_stores_endpoint_includes_own_store_with_profile`) and `DMarketLocalPluginSubmissionTest.php` (`test_submit_without_store_profile_or_publisher_name_returns_422`, `test_submit_by_local_plugin_slug_uses_own_store_profile_and_auto_packs`), through the wasm in `crates/dlabs-http/tests/dmarket_plugin_test.rs`.
+- **Depends on:** S4.11 (`dmarket_store_profiles`), S4.12 (submission), S1.12 (dialog parts).
+- **Verify:** wasm rebuild, `cargo test -p dlabs-http --test dmarket_plugin_test`, `node scripts/build-package-frontend.mjs plugins/DMarket`. Manual: Stores lists the own store first; Submit without a profile asks for one.
+
+### S4.15 Member Organization mode (client of DLicenseOrg)
+- **Status:** todo. Nothing in Rust; DLicenseOrg (the organization side) is a separate package that is not in this repo.
+- **Upstream:** a3b0695, with the 422 handling of 3c1a4f6 and the `ctx.apiBase` fix of 37f03ad.
+  - `OrgClientService` talks to the organization over mailbox app `dlicense-org`. Outbound: `org-join-request`, `org-license-request`. Inbound (`OrgClientMailboxListener`): `org-join-decision`, `org-request-decision`, `org-seat-revoked`.
+  - Routes under `org/`: `GET status`, `POST join`, `POST leave`, `POST requests`.
+  - Tables (migration `2026_11_27_000004`): `dmarket_org_memberships` (org id/name/pubkey/endpoint, member id, member node pubkey, display name, department, status `pending|active|rejected|left`, `enrolled_at`) and `dmarket_org_client_requests` (request id, org, product id, offer hash, request type, term days, status).
+  - Frontend: `components/org/OrgWorkspace.svelte`, a new mode in `App.svelte`, lang keys.
+- **Rust target:** `plugins/DMarket/src/org.rs` (new), `inbound.rs` (route `dlicense-org` frames), `routes.rs`, a new append-only `plugins/DMarket/server/migrations/NNNN_org_client.sql` after the S4.x migrations, the DMarket manifest mailbox grant for `dlicense-org` (`receives_mailbox` in `crates/dlabs-plugin-host/src/permissions.rs`), `frontend/components/org/OrgWorkspace.svelte`.
+- **Change:** copy new `OrgWorkspace.svelte` at `e3b808c` (it already carries 37f03ad and 3c1a4f6); manual merge of `App.svelte` and lang. Port the service and listener; validation failures answer 422 with the upstream messages.
+- **Tests to port:** `DMarketOrgClientTest.php` ("member node can join organization, submit request, and receive decisions": join is `pending`, then inbound `org-join-decision` and `org-request-decision` frames update the rows), plus the org half of the 422 case in `DMarketResellerTest.php`. Upstream has no test for `org-seat-revoked`; add one.
+- **Depends on:** S4.14 (`App.svelte` modes), S4.11.
+- **Verify:** wasm rebuild, `cargo test -p dlabs-http --test dmarket_plugin_test`, `cargo test --manifest-path plugins/DMarket/Cargo.toml`.
+
+### S4.16 Reseller and Influencer mode: dynamic quota, negotiation, sales
+- **Status:** todo. Nothing in Rust.
+- **Upstream:** 0405567, fixed by bd3c751 (reseller identity matching, sales scoping, UI controls), 3c1a4f6 (422s, toast and props), 37f03ad (`ctx.apiBase`).
+  - Mailbox app `dmarket-reseller` (`ResellerTopic`): `reseller-apply`, `reseller-decision`, `reseller-counter-accept`, `reseller-quota-update`, `reseller-sale-request`, `reseller-sale-fulfilled`, `reseller-sale-settled`.
+  - `ResellerService`: apply to a store, store policy, review with a counter-offer (percentage or nominal commission), accept counter, dynamic quota adjust, record a sale or a free influencer grant (consignment or prepaid), settle a sale; each step has its `ingest*` side.
+  - Routes under `reseller/`: `GET overview`, `POST apply`, `POST agreements/{id}/accept-counter`, `POST agreements/{id}/issue`, `POST store/policy`, `POST store/agreements/{id}/review`, `POST store/agreements/{id}/quota`, `POST store/sales/{id}/settle`.
+  - Tables (migration `2026_11_27_000005`): `dmarket_reseller_store_policies`, `dmarket_reseller_agreements`, `dmarket_reseller_sales`.
+  - `CertSigning` gains `localResellers()` and `unlockReseller()` for `CertResolver::TYPE_RESELLER`.
+  - SRS under `plugins/DMarket/docs/srs/dmarket-reseller/` (Indonesian).
+  - Frontend: `components/reseller/{ResellerPage,BecomeResellerDialog}.svelte`, a mode in `App.svelte`, a "become reseller" entry in `StoreDetail.svelte`, lang keys.
+- **Rust target:** `plugins/DMarket/src/reseller.rs` (new), `inbound.rs`, `routes.rs`, the reseller signer in the signing module of S4.11 over `crates/dlabs-keyvault` and `crates/dlabs-licensing` (`TYPE_RESELLER`), a new append-only migration, the manifest mailbox grant for `dmarket-reseller`, `frontend/components/reseller/**`.
+- **Change:**
+  - copy new: both reseller components at `e3b808c`.
+  - SRS: the repo rule is English only; translate the requirement files into `plugins/DMarket/docs/` (one requirements doc, not the per-file tree) or record the reseller requirements in the DMarket plan docs.
+  - Port the service with the bd3c751 rules from the start; do not port the 0405567 behavior it corrected.
+- **Tests to port:** `DMarketResellerTest.php` at `e3b808c`: apply → counter-offer → dynamic quota → commission; store auto-approve activates an influencer `free_grant`; overview matches the store `endpoint_id`, scopes sales and syncs settled sales over mailbox; reseller and org controllers answer 422, not 500, on business-rule errors.
+- **Depends on:** S4.14 (`StoreDetail.svelte`), S4.11 (signing, issuance).
+- **Verify:** wasm rebuild, `cargo test -p dlabs-http --test dmarket_plugin_test`. Manual on two nodes: apply, counter, accept, record a sale, settle.
+
 ## Notes
-- Behavior was read from the `../core-ori/core` working tree at `57d0e9d`; per-commit file splits and the plan-doc mapping are [INFERENCE]. Run the apply checks in S4.8 before copying.
+- Behavior was read from the `../core-ori/core` working tree at `57d0e9d` (S4.1-S4.13) and `e3b808c` (S4.14-S4.16); per-commit file splits and the plan-doc mapping are [INFERENCE]. Run the apply checks in S4.8 before copying.
 - DB-backed behavior has to be tested through the wasm in `crates/dlabs-http/tests/dmarket_plugin_test.rs`. The native `db::query` stub returns `Vec::new()` (`crates/dlabs-plugin-sdk/src/capabilities/mod.rs:52-56`), so native tests only cover pure structs and verifiers. Rebuild `plugins/DMarket/server/backend.wasm` before every http test.
 - Hash compatibility: new signed fields must be left out of `payload()` when `None`, never set to `null`, or every stored v1 product and offer changes hash.
 - `crates/dlabs-commerce` has no consumers outside its own tests, but it duplicates the state machine and `PaymentReported`. Keep it in step with `plugins/DMarket/src/order.rs` (S4.3, S4.6) or remove it in a separate, agreed change.

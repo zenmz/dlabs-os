@@ -158,6 +158,44 @@ Port the core platform fixes: installer slug guard, package runtime refresh, Key
 - **Depends on:** -
 - **Verify:** `actionlint .gitea/workflows/build-bundle.yml`; a dry run on a `v0.0.0-test` tag (stays private, no publish)
 
+### S3.8 OS notification bridge, ringtone and DChat call/message notifications (upstream `notifyd`)
+- **Status:** todo. Rust shows OS notifications only from a live page: `resources/js/kernel/notify/host.js` calls `new Notification(...)`, which the desktop shell (`apps/desktop/src/shell.rs`) forwards to `tauri-plugin-notification`. There is no ringtone, no presence-aware delivery, no `os-status`/`os-send`/`ringtone-stop`/`presence` route, and package guests have no host call to raise a notification.
+- **Upstream:** 8d2bd7b. A Go daemon `daemons/notify` (`notifyd`, port 3039, supervised by drunnerd) polls the Laravel notification feed, shows OS notifications through per-OS drivers (`driver_{darwin,linux,windows}.go`), and loops a ringtone for `kind: "call"` until stopped. Laravel side:
+  - `OsBridge` (`status`, `nudge`, `sendDirect`, `stopRingtone`); `Notifier::broadcast` nudges the daemon.
+  - `NotificationController`: `POST /notifications/presence` (`focused`, cached 35 s), `GET /notifications/os-status`, `POST /notifications/os-send` (title, body, subtitle, click_url, tag, sound, is_call), `POST /notifications/ringtone-stop`; `feed` adds `browser_focused` and `prefs`.
+  - `NotificationRecord::toPayload` adds `resolved_title`/`resolved_body` (translated key with params, fallback to the raw text).
+  - `sdk_version` `1.1.0` → `1.2.0`; the SDK gains `notify.stopRingtone()`.
+  - Frontend: `notify/host.js` reports focus presence every 15 s, hands transient notifications to `os-send` while the daemon runs, and falls back to `Notification` otherwise; `desktop/main.js` opens `?intent=<json>` after the plugin registry is ready (the click URL of a daemon notification).
+  - DChat: `CallSignalNotifyListener` raises a high-priority `call` notification on an incoming `offer` when no tab is focused and stops the ringtone on `answer`/`reject`/`hangup`; the mailbox and group fold listeners raise a `message` notification. DChat `App.svelte` and `notify/calls.js` stop the ringtone when the call is picked up in the page.
+  - Windows launcher starts the daemon.
+- **Rust target:** no Go and no separate daemon.
+  - `crates/dlabs-http/src/sdk/notify.rs` and `sdk/mod.rs`: the four routes, the `feed` fields, `resolved_title`/`resolved_body` through `crates/dlabs-i18n`.
+  - An `OsNotifier` trait owned by core (`crates/dlabs-core` or `dlabs-http` state) with `status`, `send`, `stop_ringtone`. The desktop app implements it with `tauri-plugin-notification` plus a looping sound; `dlabs-server` implements it in-process (a crate such as `notify-rust`, or `osascript`/`notify-send`/PowerShell toasts; pick one and record why). `Notifier` calls it where upstream calls `nudge()`.
+  - `crates/dlabs-plugin-host`: a guest host call to raise and resolve notifications (gated by `notifications.manage` or a new capability; decide and mirror it in `capabilities.js`), and delivery of `signal` frames to the owning package next to mailbox/feed in `dispatch.rs`, so DChat can see an incoming `offer` without a page.
+  - `plugins/DChat/src/{fold.rs,groups.rs}` (message notifications) and a new call-signal handler; `SDK_VERSION` `1.2.0` in `crates/dlabs-plugin-host/src/sdk.rs` and `resources/js/kernel/sdk/capabilities.js`.
+- **Change:**
+  - apply clean: `resources/js/kernel/notify/host.js`, `desktop/main.js`, `sdk/capabilities.js`, `sdk/members.js`, DChat `frontend/App.svelte`, `frontend/notify/calls.js`, DNotify `Settings.svelte` and `lang/{en,id}.json`, `docs/00-reference/30-runtime-paths.md`.
+  - manual merge: `docs/00-reference/{00-architecture,40-feature-map}.md`, `50-workspace/{05-sdk,45-notifications}.md`. Replace `notifyd`/port 3039/drunnerd with the in-process notifier.
+  - n/a: `daemons/notify/**`, `launcher/windows/**`, `config/workspace.php` (the SDK version lives in the two Rust/JS constants).
+  - In the desktop app `os-status` reports `daemon_running: true` so `host.js` routes through `os-send` and the ringtone works with the window hidden.
+- **Tests to port:** `tests/Feature/Sdk/NotificationApiTest.php` (presence, os-status shape with the notifier down, os-send validation) as `crates/dlabs-http` tests; `daemons/notify/decide_test.go::TestShouldShowOS` (OS pref on, skipped while a tab is focused, DND blocks normal but lets high priority through, DND schedule across midnight, per-package OS off) as unit tests of the Rust `should_show_os`/`should_play_sound` pair; the SDK version mirror test.
+- **Depends on:** -
+- **Verify:** `cargo test -p dlabs-http`, `cargo test -p dlabs-plugin-host`, `pnpm test:js`, `cargo build -p dlabs-os`. Manual: hide the desktop window, call it from another node; the OS shows "Incoming DChat call" with a ringtone that stops when the call is answered or rejected.
+
+### S3.9 P2P contact Dust GC: auto-delete long-dead contacts and propagate the delete
+- **Status:** todo. `crates/dlabs-p2p` only hides stale contacts at read time; dead contacts stay in `ContactStore` forever.
+- **Upstream:** 6f04043, on `daemons/p2p/src/{contacts,liveness,local_names,tasks}.rs`. `ContactStore::remove_many` (skips self, returns the removed ids); `gc_dead_contacts` in the 60 s maintenance tick removes at most `MAX_GC_PER_TICK = 20` dead contacts, oldest first, exempting self, online peers, LAN neighbors, pinned contacts and contacts with a `local_name`. Trusted contacts are not exempt. The Automerge delete tombstones spread through contact sync, so a removed contact does not come back from a peer.
+- **Rust target:** the same four files under `crates/dlabs-p2p/src/`.
+- **Change:** apply clean. `crates/dlabs-p2p` is a port of `daemons/p2p`, so the upstream diff applies after rewriting the path: `git -C ../core-ori/core diff fb19def 6f04043 -- daemons/p2p/src | sed 's#daemons/p2p/src/#crates/dlabs-p2p/src/#g' | git apply`.
+- **Tests to port:** the upstream tests in the same diff, including `auto_delete_propagates_to_peer_via_sync` (A deletes, B and C receive the tombstone, no resurrection).
+- **Depends on:** -
+- **Verify:** `cargo test -p dlabs-p2p`.
+
+### S3.10 README quick start runs `env:init` for the Reverb keys
+- **Status:** n/a
+- **Done:** the Rust core generates the realtime app id, key and secret on first run (`crates/dlabs-config/src/config.rs`, "Fills secrets a fresh install lacks (what `env:init` did)"), so no quick-start step is missing.
+- **Upstream:** 7cade9c (`README.md`, `php artisan env:init --port=8000`).
+
 ## Notes
 - **Commit attribution:** behavior was read from the `../core-ori/core` working tree at `57d0e9d`. Which hunks each listed sha touched is [INFERENCE] where files changed across several commits (for example `boundary-allowlist.php` and `30-runtime-paths.md`); confirm with `git -C ../core-ori/core log --oneline 684a272..57d0e9d -- <file>`.
 - **S3.1 folder naming:** Rust names folders from the human-readable `name` (e.g. slug `zz-probe` → folder `Probe`, `installer_test.rs:571`). Porting upstream `assertSafeFolderName` (folder must equal the slug with `-`/`_` removed) would reject those fixtures. Leave it out unless the naming is decided; the slug-ownership check in S3.1 is the essential guard.

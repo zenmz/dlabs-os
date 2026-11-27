@@ -268,8 +268,57 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Depends on:** S5.1 (task columns), S5.7 (frontend shell).
 - **Verify:** `cargo test --manifest-path plugins/DCode/Cargo.toml`, wasm rebuild, `cargo test -p dlabs-http --test dproject_and_dcode_test`.
 
+### S5.10 Git page: inline diff of the selected change, branch switch menu, Git Graph toggle
+- **Status:** todo. Rust `src/git.rs::branches` runs `git branch -a --format=%(refname:short)%00%(HEAD)`, so it cannot tell `origin/x` from a local `feat/x` and lists `origin/HEAD` as a branch.
+- **Upstream:** fb50088.
+  - `GET /git/branches` formats `%(HEAD)%1f%(refname:short)%1f%(refname)%1f%(symref)`, drops symrefs (`origin/HEAD`), and adds `remote: true` for `refs/remotes/*`. Checking out a remote branch by its short name creates a tracking branch.
+  - Frontend: the Git layout shows the selected change's diff (removed red, added green, untracked all green); the first change is selected and stays selected across stage/unstage; a per-change header with status, staged state, +/- counts, open, stage/unstage, discard; clicking a change no longer jumps to the Explorer; working-tree diff tabs are gone (commit diffs stay tabs); the branch name is a switch menu (local, then remote without a local twin); Git Graph opens from a toggle saved in `ui_prefs.git_graph_open`.
+- **Rust target:** `plugins/DCode/src/git.rs` (`branches`, checkout of a remote short name), `routes_git.rs`, `frontend/{App.svelte,components/{DiffView,SourceControl}.svelte,layouts/{GitLayout,ExplorerLayout}.svelte}`, `frontend/lang/{en,id}.json`. `ui_prefs` already round-trips through the project state routes; check `routes_state.rs` keeps unknown keys.
+- **Change:** apply clean `DiffView.svelte`; manual merge `App.svelte`, `SourceControl.svelte`, `GitLayout.svelte`, `ExplorerLayout.svelte`, lang (the Rust frontend still lacks the S5.7 and S5.9 files these build on).
+- **Tests to port:** `GitControllerTest::test_branches_membedakan_lokal_dan_remote_dan_checkout_remote_membuat_branch_pelacak` (local vs remote, `origin/HEAD` dropped, checkout of a remote creates a tracking branch) as a `plugins/DCode` test over a temp repo with a bare remote.
+- **Depends on:** S5.9 (git routes and `SourceControl`), S5.7.
+- **Verify:** `cargo test --manifest-path plugins/DCode/Cargo.toml`, wasm rebuild, `node scripts/build-package-frontend.mjs plugins/DCode`. Manual: open the Git page on a repo with a remote; select, stage and discard a change; switch to a remote-only branch.
+
+### S5.11 Zoom controls stay in the status bar while a project is open
+- **Status:** todo.
+- **Upstream:** fb52b10 (`frontend/App.svelte`, 7 lines): the zoom controls showed only with a file tab active, so they vanished on the welcome screen and the Git page.
+- **Rust target:** `plugins/DCode/frontend/App.svelte`.
+- **Change:** manual merge into the `App.svelte` that S5.7, S5.9 and S5.10 produce; take it with S5.10.
+- **Tests to port:** -
+- **Depends on:** S5.7 (editor zoom).
+- **Verify:** `pnpm build`. Manual: with a project open and no file tab, the zoom controls are in the status bar and scale the Git diff.
+
+### S5.12 Orchestrator: the lead only coordinates; failed tasks go to another worker; broken blocks do not cost rounds
+- **Status:** todo. Amends S5.4, which is not ported yet; port S5.4 at `d953679` so these rules are there from the start.
+- **Upstream:** 9c98443 (lead instructions), d953679 (round accounting).
+  - The lead may read and check results but must not edit files or run commands that change anything; every change goes to a worker.
+  - A result with `ok="false"` is not done: the lead hands it out again next round, preferably to another worker, and never closes the job while a needed task is still failed. The final answer says which worker did what, or which task is still failed when the rounds run out.
+  - Only rounds that run workers count toward the 5-round limit. A broken block (cut JSON, unknown worker, 0 or more than 6 tasks) gets up to 2 fixes in a row of its own, then the lead must answer without a block.
+- **Rust target:** `crates/dlabs-pty/src/orchestrator.rs` (S5.4).
+- **Change:** take `orchestrationInstructions` verbatim from `daemon/dcode/orchestrator.go` at `d953679`; implement the fix counter separately from the round counter.
+- **Tests to port:** `TestOrchestratorInvalidBlockGetsFixesNotRounds`, `TestOrchestratorLimitCountsOnlyRoundsThatRun`, and the updated cases of `orchestrator_test.go` at `d953679`, into `crates/dlabs-pty/tests/orchestrator_test.rs`.
+- **Depends on:** S5.4.
+- **Verify:** `cargo test -p dlabs-pty --test orchestrator_test`.
+
+### S5.13 Tasks redesign; DCode AI plans tasks in Tasks; per-project chat history; who answered
+- **Status:** todo. Rust still ships the kernel-style Tasks assistant: `frontend/components/TaskAssistant.svelte` (imported by `layouts/TasksLayout.svelte`) and the MCP tools `dcode_create_task`, `dcode_update_task`, `dcode_list_files`, `dcode_read_file`, `dcode_search_code` in `src/mcp.rs`.
+- **Upstream:** 0755088.
+  - Tasks page: header with search, four summary cards that filter (Needs you, Running, Queued, Done), list grouped by status; `TaskRow.svelte` shows status icon, question/error/description, agent CLI + model, persona, branch, dependency wait and relative time; kanban uses the same card.
+  - DCode AI replaces the Tasks assistant: Tasks opens the AI panel; `/ai/run` takes `tasks: {project_id, focus}` and adds the task-queue context (`Support/Ai/AiTaskContext.php`). Peer and shared-project task text is only counted, never sent to the CLI. The agent proposes ```` ```dcode-task ```` blocks; the panel shows them as cards the owner applies (Create task / Apply / Apply all) through the normal task endpoints.
+  - Removed: `TaskAssistant.svelte`, `TaskAssistantScope`, `RepoFiles`, the abstract `AssistantRepoTool`, and the five MCP tools above. `RepoActivityTool` (`repo_activity`) stays for the mesh.
+  - Chat history per project: New chat files the open chat (with its engine sessions) into History, which reopens it and resumes the CLI session; at most 20, oldest dropped. The Tasks chat is separate and starts fresh each time Tasks opens.
+  - Every reply shows who answered: engine · model, or the orchestrator lead, whether it delegated, and to which workers. AI settings: the OpenAI-compatible connection is a titled, collapsible section naming who uses it.
+- **Rust target:** `plugins/DCode/src/mcp.rs` (delete the five tools and their tests; keep `dcode_repo` and `dcode_activity` unless a check shows they belong to the removed assistant), the `/ai/run` handler of S5.5 (task context), a new `src/support/ai_task_context.rs`, `frontend/**` (`TaskRow.svelte`, `lib/{chatHistory,taskProposals,taskView}.js`, `layouts/TasksLayout.svelte`, `components/{AiPanel,AiSettingsDialog,TaskPage}.svelte`, `App.svelte`, lang).
+- **Change:**
+  - copy new: `TaskRow.svelte`, `lib/chatHistory.js`, `lib/taskProposals.js` and their tests; apply clean: `layouts/TasksLayout.svelte`, `lib/taskView.js` and its test; manual merge: `App.svelte`, `TaskPage.svelte`, `ExplorerLayout.svelte`, lang; `AiPanel.svelte` and `AiSettingsDialog.svelte` arrive with S5.7, so take them at `d953679` there.
+  - delete `TaskAssistant.svelte` once nothing imports it.
+  - Task context rules: own tasks listed with ids and proposal instructions; peer tasks counted, never listed or described; an unknown or pathless project is refused; resumed sessions still get the context; in an orchestrator run only the lead gets it; tasks of a shared DProject project count as member text.
+- **Tests to port:** `AiTaskContextTest.php` (the seven rules above), `TaskOriginTest.php` (`marking_ready_refuses_text_the_owner_has_not_seen`, `pushed_work_is_born_like_any_task_and_tracker_edits_need_review`, `saving_a_dproject_task_without_a_module_keeps_its_link`), and the JS tests `chatHistory.test.js`, `taskProposals.test.js`, `taskView.test.js`. Delete the Rust counterparts of `TaskAssistantTest.php`.
+- **Depends on:** S5.5 (`/ai/run`), S5.7 (AI panel), S5.4/S5.12 (who answered for the orchestrator), S5.1 (task provider fields).
+- **Verify:** `cargo test --manifest-path plugins/DCode/Cargo.toml`, `node --test plugins/DCode/frontend/lib/__tests__/*.test.js`, wasm rebuild, `cargo test -p dlabs-http --test dproject_and_dcode_test`. Manual: Tasks → AI proposes a task card → Create task adds it to the queue.
+
 ## Notes
-- **Read upstream from the DCode repo, not the Laravel checkout.** The only Laravel checkout with DCode is `../core-gte/core/plugins/DCode`, and it is being edited live. Use `git -C plugins/DCode show|diff 58ba7c1 origin/main` (`origin/main` = `9c3221c`).
+- **Read upstream from the DCode repo, not the Laravel checkout.** The only Laravel checkout with DCode is `../core-gte/core/plugins/DCode`, and it is being edited live. Use `git -C plugins/DCode show|diff 58ba7c1 origin/main` (`origin/main` = `d953679`; S5.1-S5.9 were scanned at `9c3221c`, S5.10-S5.13 at `9c3221c..d953679`).
 - **0b47296 PathGuard case: done.** Evidence: `plugins/DCode/src/path_guard.rs:144` (`path_key`), `:176` (`respell_under_root`), `:190` (`resolve_within`, exact spelling wins), and tests at `:322`, `:335`, `:343`, `:355`. Workplan U5.2 records it. The upstream case "an exact root wins over an earlier root spelled in another case" is covered by the code, but not by its own test. One optional test could be added.
 - **Not applicable in Rust:**
   - 39cfbed (Python `mcp<2` pin).
