@@ -4,11 +4,12 @@ Plugins that depend on no other plugin. Rules, layout and order: [README](README
 
 ### P1.1 DTabula — lightweight MariaDB/PostgreSQL browser
 - **Status:** todo
-- **Upstream:** `fa8ad41`. 742 PHP lines, 11 routes, 6 MCP tools (`ListDatabases`, `ListTables`, `TableStructure`, `BrowseRows`, `RunQuery`, plus `Concerns`), no migrations, no tests, 1 150 Svelte lines.
+- **Upstream:** `fa8ad41`. 742 PHP lines, 11 routes (databases, tables, structure, rows read **and** write: create/drop/truncate table, insert/update/delete row, `POST /query`), 6 MCP tools (`ListDatabases`, `ListTables`, `TableStructure`, `BrowseRows`, `RunQuery`, plus `Concerns`), no migrations, no tests, 1 150 Svelte lines.
 - **Rust target:** `plugins/DTabula/{src,frontend,manifest.json}`.
 - **Change:**
   - The PHP opens remote databases with PDO. A WASM guest has no MySQL/PostgreSQL driver and no raw sockets, so the connection work runs in a Rust sidecar `daemon/dtabulad` (`sqlx` with `mysql` + `postgres`, loopback HTTP, token-auth like the other sidecars) and the guest proxies to it through `http_client`.
-  - Keep the read-only guard of `RunQueryTool` (same statement allow-list) and the row/page limits.
+  - Keep the read-only guard of `RunQueryTool` (same statement allow-list, one statement) and the row/page limits; the table and row writes take the same identifier validation the controller applies.
+  - Sidecar wiring is available today: the supervisor runs a manifest `daemon.build` step through `sh -c` (`crates/dlabs-supervisor/src/watcher.rs::build_command`), so `"runtime": "rust"` plus a `cargo build --release` step is enough; no core change is needed.
   - Port the six MCP tools with their names and schemas.
 - **Tests to port:** none upstream. Add sidecar tests against a SQLite-in-memory stand-in for the row paging and the read-only guard.
 - **Depends on:** P0.1.
