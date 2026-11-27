@@ -11,6 +11,7 @@ Guide for Claude Code in this repo (`dlabs-os/core`). Docs index: [`docs/README.
 | Daemons, process runner, supervisor | `docs/00-reference/35-process-runner.md` |
 | Desktop kernel, plugins, widgets, design system, i18n | `docs/00-reference/50-workspace/README.md` |
 | P2P (embedded node, mailbox) | `docs/00-reference/50-workspace/70-p2p/README.md` |
+| AI Chat providers, Codex home, aichatd contract | `docs/00-reference/55-agent-providers.md` |
 | Licensing, trust chain | `docs/00-reference/60-licensing/README.md` |
 | Native release, updates, Docker test harness | `docs/00-reference/75-native-release.md`, `80-updates.md`, `70-docker-test-harness.md` |
 | One package | `plugins/{Name}/docs/` + its README/CLAUDE.md |

@@ -24,6 +24,7 @@ Platform only: desktop kernel, package system, P2P kernel, runner, license gate.
 | [20-database](00-reference/20-database.md) | Internal SQLite schema, table ownership |
 | [30-runtime-paths](00-reference/30-runtime-paths.md) | Files/artifacts read and written, launchd, Octane, `aichatd` transport |
 | [35-process-runner](00-reference/35-process-runner.md) | `drunnerd`: discovery, supervision, manifest `daemon` contract, `ServiceManager` |
+| [55-agent-providers](00-reference/55-agent-providers.md) | Agent CLIs behind AI Chat: capabilities, the Codex own-home rule, aichatd errors |
 | [40-feature-map](00-reference/40-feature-map.md) | Route → controller → service → artifact per core feature |
 | [70-docker-test-harness](00-reference/70-docker-test-harness.md) | Four-peer Docker harness and its traps |
 | [72-container-image](00-reference/72-container-image.md) | Image build, prune, CI, runtime contents |
