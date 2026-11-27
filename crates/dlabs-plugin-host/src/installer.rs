@@ -69,6 +69,9 @@ pub enum PackageError {
     #[error("Package '{0}' is protected and cannot be uninstalled")]
     ProtectedPackage(String),
 
+    #[error("Folder {folder} holds package \"{installed_slug}\"; \"{slug}\" cannot replace it.")]
+    FolderOwnedByOther { folder: String, installed_slug: String, slug: String },
+
     #[error("Package '{0}' is built in and cannot be replaced by an installed package")]
     BuiltinPackage(String),
 
@@ -698,6 +701,36 @@ fn validate_prebuilt_frontend(manifest: &Value, has_entry: impl Fn(&str) -> bool
     Ok(())
 }
 
+/// Refuses when a folder that folds onto `folder_name` already holds another package or a protected one.
+/// macOS and Windows fold case, so a case-sensitive tree must not keep a clash they would merge.
+fn assert_target_belongs_to_slug(target_base: &Path, folder_name: &str, slug: &str) -> Result<(), PackageError> {
+    let fold = |name: &str| name.to_lowercase().replace(['-', '_'], "");
+    let wanted = fold(folder_name);
+
+    let Ok(entries) = std::fs::read_dir(target_base) else { return Ok(()) };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !path.is_dir() || name.starts_with('.') || fold(&name) != wanted {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(path.join("manifest.json")) else { continue };
+        let Ok(installed) = serde_json::from_str::<Value>(&raw) else { continue };
+
+        let installed_slug = installed.get("slug").and_then(Value::as_str).unwrap_or_default();
+        let protected = installed.get("protected") == Some(&Value::Bool(true))
+            || PROTECTED_SLUGS.contains(&installed_slug);
+        if protected || installed_slug != slug {
+            return Err(PackageError::FolderOwnedByOther {
+                folder: name,
+                installed_slug: installed_slug.to_string(),
+                slug: slug.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Converts a slug like "dnote" into StudlyCase ("Dnote").
 pub fn slug_to_studly(slug: &str) -> String {
     let mut result = String::new();
@@ -852,6 +885,9 @@ impl PackageInstaller {
             .map(str::to_string)
             .unwrap_or_else(|| slug_to_studly(&archive.slug));
         let target_dir = target_base.join(&folder_name);
+        // Folder names fold case and `-`/`_`, so `d-market` maps onto `DMarket`; --force may replace the same
+        // package, never another one or a protected one.
+        assert_target_belongs_to_slug(&target_base, &folder_name, &archive.slug)?;
         let was_upgrade = target_dir.exists();
 
         // 1. Unpack to staging directory

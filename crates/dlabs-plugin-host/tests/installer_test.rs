@@ -814,3 +814,45 @@ async fn malformed_permissions_fail_install_instead_of_defaulting() {
         assert!(matches!(install_err, PackageError::InvalidPackage(_)));
     }
 }
+
+#[tokio::test]
+async fn install_refuses_a_folder_that_holds_another_or_a_protected_package() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("repo");
+    let installed = temp.path().join("installed");
+    let roots = PackageRoots::new(&root, &installed);
+    let data = temp.path().join("packages");
+
+    // `d-market` folds onto `DMarket`: --force must not replace a protected package through the folded name.
+    write_manifest(&installed.join("plugins/DMarket"), &json!({ "slug": "dmarket", "name": "DMarket", "version": "1.0.0", "protected": true }));
+    let clash = sdk_package(temp.path(), json!({ "slug": "d-market", "name": "DMarket", "version": "2.0.0", "backend": "DMarket" }));
+    let err = PackageInstaller::install(&clash, roots, split_opts(&data)).await.unwrap_err();
+    assert!(
+        matches!(&err, PackageError::FolderOwnedByOther { folder, installed_slug, slug } if folder == "DMarket" && installed_slug == "dmarket" && slug == "d-market"),
+        "unexpected error: {err}"
+    );
+    let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(installed.join("plugins/DMarket/manifest.json")).unwrap()).unwrap();
+    assert_eq!(kept["slug"], "dmarket");
+    assert_eq!(kept["version"], "1.0.0");
+
+    // Same slug, same folder, but protected: still refused.
+    let upgrade = sdk_package(temp.path(), json!({ "slug": "dmarket", "name": "DMarket", "version": "1.0.1", "backend": "DMarket" }));
+    let err = PackageInstaller::install(&upgrade, roots, split_opts(&data)).await.unwrap_err();
+    assert!(matches!(err, PackageError::FolderOwnedByOther { .. }), "a protected package refuses replacement, got: {err}");
+}
+
+#[tokio::test]
+async fn install_refuses_a_folder_owned_by_a_different_slug() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("repo");
+    let installed = temp.path().join("installed");
+    let roots = PackageRoots::new(&root, &installed);
+    let data = temp.path().join("packages");
+
+    write_manifest(&installed.join("plugins/Store"), &json!({ "slug": "other-store", "name": "Store", "version": "1.0.0" }));
+    let stray = sdk_package(temp.path(), json!({ "slug": "stray", "name": "Stray", "version": "1.0.0", "backend": "Store" }));
+    let err = PackageInstaller::install(&stray, roots, split_opts(&data)).await.unwrap_err();
+    assert!(matches!(err, PackageError::FolderOwnedByOther { .. }), "unexpected error: {err}");
+    let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(installed.join("plugins/Store/manifest.json")).unwrap()).unwrap();
+    assert_eq!(kept["slug"], "other-store");
+}
