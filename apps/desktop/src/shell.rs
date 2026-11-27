@@ -32,9 +32,25 @@ pub fn init_script(os: &str) -> String {
     format!(
         r#"(() => {{
   if (window.__DLABS_DESKTOP__) return;
-  window.__DLABS_DESKTOP__ = Object.freeze({{ os: {os:?} }});
   const ipc = window.__TAURI_INTERNALS__;
-  if (!ipc || typeof ipc.invoke !== 'function') return;
+  const hasIpc = !!ipc && typeof ipc.invoke === 'function';
+  const privacyPanes = {{
+    macos: {{
+      camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera',
+      microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+    }},
+    windows: {{ camera: 'ms-settings:privacy-webcam', microphone: 'ms-settings:privacy-microphone' }},
+  }}[{os:?}] || null;
+  window.__DLABS_DESKTOP__ = Object.freeze({{
+    os: {os:?},
+    canOpenPrivacySettings: hasIpc && !!privacyPanes,
+    openPrivacySettings: (pane) => {{
+      const url = privacyPanes && privacyPanes[pane];
+      if (!hasIpc || !url) return Promise.resolve(false);
+      return ipc.invoke('plugin:opener|open_url', {{ url }}).then(() => true, () => false);
+    }},
+  }});
+  if (!hasIpc) return;
   class DesktopNotification extends EventTarget {{
     static permission = 'granted';
     static async requestPermission() {{
