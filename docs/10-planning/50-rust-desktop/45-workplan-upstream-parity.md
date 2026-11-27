@@ -45,7 +45,7 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 - **Status:** todo
 - **Done:** `DesktopUpdater` trait (`check`, non-restarting `apply`, `restart`), Tauri implementation (`apps/desktop/src/main.rs`), `"core"` row in `/updates`, apply persists `last_run` and returns the HTTP response before scheduling asynchronous restart (`crates/dlabs-http/src/packages/mod.rs`), `check()` errors surface during apply, headless bundles without `.git` or `DesktopUpdater` omit `"core"` and return `state: "unavailable"` on `/updates/core`, ordered test in `packages_test`, and desktop updater documentation in [80-updates](../../00-reference/80-updates.md).
 - **Remaining:**
-  - Manual test on a packaged build against a test release feed, recorded in the E2E doc.
+  - Manual test on a packaged build against a test release feed, recorded in the E2E doc. Owner action: the updater verifies a minisign signature, so this needs the release signing key (DVault/keychain) and a published feed; the current endpoint (`zenmz/dlabs-os` releases) answers 404.
 
 ### U1.3 Daily license gate snapshot on desktop load
 - **Status:** done
@@ -60,14 +60,14 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 - **Note:** the keyvault twin (`crates/dlabs-keyvault/tests/envelope_cross_verification_test.rs`) shelled out to `php` with the same absolute `vendor/autoload.php` path and died once the Laravel app left; it now asserts that the sealer rebuilds the recorded PHP AAD and opens what it sealed.
 
 ### U1.6 Frontend build and browser check of changed UI
-- **Status:** todo
-- **Remaining:** the E2E snapshot reports a single-node headless check but has no screenshots. Attach screenshots of the daemon panel (EN and ID) and DSystem install and uninstall to the E2E doc.
+- **Status:** done
+- **Done:** ran a dev-profile instance (`15758`, throwaway workspace, fresh data dir) in headless WebKit and attached four screenshots to [section 5 of the E2E snapshot](../../20-research/20261126-parity-e2e.md#5-ui-verification-2026-11-27-dev-profile): daemon panel in EN and ID, DSystem after installing a `.dlpkg`, and after uninstalling it.
+- **Note:** the pass exposed two real defects, both fixed: rolldown tree-shook the shared Svelte shim entries, so every package frontend using named `svelte` imports failed to load (DSystem crashed with "Importing binding name 'getContext' is not found"); and the daemon panel printed a hardcoded production runner URL instead of admitting the runner was offline.
 
 ### U1.7 Frontend of packages installed at runtime
-- **Status:** todo
+- **Status:** done
 - **Done:** decision D14 (prebuilt `frontend/dist` required); `validate_prebuilt_frontend` on open and pack; `bundle_url` and registry reload for plugins; `widgetLoader.js` synced with `GET /api/widgets` (U10.2); added `scripts/build-package-frontend.mjs`, `cargo xtask package-build`, `PackageInstaller::build_frontend_if_missing` invoked by `dlabs-server package pack` and `HostPackageAdmin::pack`, added missing `svelte/internal/init-operations` importmap shim in `shell.rs` + `vite.config.js`, and rebuilt all shareable package `frontend/dist` bundles (including replacing stale `DContainer` dist).
-- **Remaining:**
-  - Cross-node install of a real package (part of U9.1).
+- **Note:** a packed `dcontainer-0.1.0.dlpkg` installs and renders in a fresh workspace (section 5 of the E2E snapshot). The shared Svelte shim fix from U1.6 is what makes those prebuilt bundles link at all. Installing a package that arrived over P2P stays in U9.1.
 
 ## U2 - DMarket
 
@@ -145,10 +145,11 @@ Checked against the code on `parity` at `ef1efbb` (DProject `026607b`, DCode `21
 ### U9.1 End-to-end check on two nodes
 - **Status:** todo
 - **Remaining:** the checklist in section 4 of the [parity E2E snapshot](../../20-research/20261126-parity-e2e.md); record results in a new dated research file.
+- **Blocker:** two dev instances run side by side with distinct identities (section 6), but `lan-neighbors` is empty: mDNS is blocked on this Mac and no relay is configured, so the nodes cannot find each other. The checklist needs a second physical host on the LAN or the relay/TURN the infra team still owes for DChat calls.
 
 ### U9.2 Reference docs
-- **Status:** todo
-- **Remaining:** [80-updates](../../00-reference/80-updates.md) does not describe the desktop updater; `30-runtime-paths.md:21` and `75-native-release.md:102` still name `dlabs-os.app` / `dlabs-os.exe` (see U10.10).
+- **Status:** done
+- **Done:** [80-updates](../../00-reference/80-updates.md) documents the desktop updater (`TauriDesktopUpdater`, `"core"` row, `unavailable` for headless bundles); [30-runtime-paths](../../00-reference/30-runtime-paths.md) names the macOS bundle `DLabsOS.app`; [75-native-release](../../00-reference/75-native-release.md) keeps `dlabs-os.exe` because `mainBinaryName` pins the executable (D18).
 
 ## U10 - Review fixes
 
