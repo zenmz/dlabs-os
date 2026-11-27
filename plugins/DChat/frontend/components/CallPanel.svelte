@@ -3,6 +3,7 @@
     import { onMount, onDestroy } from 'svelte';
     import { Button, Icon } from '@dlabsos/ui';
     import * as ringtone from '../lib/ringtone.js';
+    import { mediaBlockedMessage } from '../lib/media.js';
     import { isReachableCandidate, waitFirstReachable, summarizeCandidates, sdpCandidateLines } from '../lib/callIce.js';
 
     // What reached this side from the peer, so a failed call shows whether candidates ever arrived.
@@ -122,7 +123,7 @@
             return $t('ui.call.needSecure');
         }
         if (name === 'NotAllowedError' || name === 'SecurityError') {
-            return kind === 'screen' ? $t('ui.call.screenDenied') : $t('ui.call.mediaBlocked');
+            return kind === 'screen' ? $t('ui.call.screenDenied') : mediaBlockedMessage($t, 'ui.call.mediaBlocked', 'ui.call.mediaBlockedDesktop');
         }
         if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return $t('ui.call.mediaNotFound');
         return e?.message || $t('ui.call.mediaFailed');

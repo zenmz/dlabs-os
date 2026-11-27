@@ -86,3 +86,18 @@ export function isEmojiOnly(t) {
         return false;
     }
 }
+
+/** Settings path to name when the desktop app is refused camera/microphone; null in a browser, which owns the prompt. */
+export function desktopPrivacySettingsKey(win = globalThis.window) {
+    const os = win?.__DLABS_DESKTOP__?.os;
+    if (!os) return null;
+    if (os === 'macos') return 'desktop.privacy.macos';
+    if (os === 'windows') return 'desktop.privacy.windows';
+    return 'desktop.privacy.linux';
+}
+
+/** Refused camera/microphone: the desktop app points at the OS privacy settings, a browser at its own site settings. */
+export function mediaBlockedMessage(t, browserKey, desktopKey, win = globalThis.window) {
+    const settingsKey = desktopPrivacySettingsKey(win);
+    return settingsKey ? t(desktopKey, { settings: t(settingsKey) }) : t(browserKey);
+}

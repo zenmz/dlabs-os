@@ -1,7 +1,7 @@
 // Unit test for lib/media.js: voice/image/video detection, size format, emoji-jumbo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVoiceName, mediaKind, docPreviewKind, fmtSize, isEmojiOnly, recordSupportReason } from '../media.js';
+import { parseVoiceName, mediaKind, docPreviewKind, fmtSize, isEmojiOnly, recordSupportReason, mediaBlockedMessage } from '../media.js';
 
 test('docPreviewKind: previewable documents', () => {
     assert.equal(docPreviewKind('Laporan.PDF'), 'pdf');
@@ -80,4 +80,12 @@ test('recordSupportReason: secure context + getUserMedia present → no reason',
     try {
         assert.equal(recordSupportReason((k) => k), '');
     } finally { asal(); }
+});
+
+test('mediaBlockedMessage: the desktop app names the OS privacy settings, a browser its own settings', () => {
+    const t = (key, params) => (params ? `${key}|${params.settings}` : key);
+    assert.equal(mediaBlockedMessage(t, 'browser', 'desktop', {}), 'browser');
+    assert.equal(mediaBlockedMessage(t, 'browser', 'desktop', { __DLABS_DESKTOP__: { os: 'macos' } }), 'desktop|desktop.privacy.macos');
+    assert.equal(mediaBlockedMessage(t, 'browser', 'desktop', { __DLABS_DESKTOP__: { os: 'windows' } }), 'desktop|desktop.privacy.windows');
+    assert.equal(mediaBlockedMessage(t, 'browser', 'desktop', { __DLABS_DESKTOP__: { os: 'linux' } }), 'desktop|desktop.privacy.linux');
 });
