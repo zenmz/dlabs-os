@@ -66,8 +66,8 @@ Match the already-ported packages (`plugins/DNote`, `plugins/DContainer`):
 ## P0 - Setup
 
 ### P0.1 Create the GitHub repos and the working checkouts
-- **Status:** todo. All 17 checkouts exist on branch `dev` with `origin` and `github` remotes; 10 GitHub repos exist (DKit and DChitChat pushed, `dev` + `main`). GitHub's creation rate limit refused the last 7 (DMarketOps, DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller, DMarketResellerAdmin, DMarketGoods).
-- **Remaining:** `gh repo create zenmz/<Name> --private` for those 7 once the limit resets.
+- **Status:** todo, blocked on GitHub. All 17 checkouts exist on branch `dev` with `origin` and `github` remotes. 10 GitHub repos exist: DTabula, DChitChat, DKit, DNetAdmin, DSSH, DataTracert, DAndroid, DLicenseOrg, DMarketIssuance, DMarketGovernance (DKit and DChitChat already pushed, `dev` + `main`). Two retry rounds still hit "You have created too many repositories, too quickly". GitHub's creation rate limit refused the last 7 (DMarketOps, DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller, DMarketResellerAdmin, DMarketGoods).
+- **Remaining:** `gh repo create zenmz/<Name> --private` for DMarketOps, DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller, DMarketResellerAdmin, DMarketGoods once the limit resets (they all belong to the P2 group, which waits on S4.11 anyway).
 - **Trap:** never install a port through `POST /api/packages/install` on a dev profile whose install root is this checkout: the installer replaces `plugins/<Name>` and deletes its `.git`. To see a port in the dev app, start it with `DLABS_ENABLE_PACKAGES=<slug>` instead.
 - **Change:** for each repo in Scope: `gh repo create zenmz/<Name> --private`; `git clone https://git.dlabs.id/dlabs-os/<Name>.git plugins/<Name>`; `git -C plugins/<Name> remote add github https://github.com/zenmz/<Name>.git`; `git -C plugins/<Name> switch -c dev`.
 - **Verify:** `git -C plugins/<Name> remote -v` lists `origin` and `github`; `git -C . status --short plugins/` is empty (core ignores them); `jq .protected plugins/<Name>/manifest.json` is `false` or `null`.
