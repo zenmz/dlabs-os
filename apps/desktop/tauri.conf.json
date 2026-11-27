@@ -31,7 +31,10 @@
         "minWidth": 800,
         "minHeight": 600,
         "center": true,
-        "visible": false
+        "visible": false,
+        "theme": "Dark",
+        "titleBarStyle": "Transparent",
+        "backgroundColor": "#000000"
       }
     ],
     "security": {
