@@ -8,6 +8,7 @@ mod fold;
 mod groups;
 mod host;
 mod i18n;
+mod notify;
 #[cfg(test)]
 mod testenv;
 #[cfg(test)]
@@ -94,6 +95,7 @@ pub fn on_inbound(env: &dyn env::Env, payload: &str) {
     transfer::on_frame(env, &frame);
     groups::fold_group_message(env, &frame);
     fold::handle(env, &frame);
+    notify::signal(env, &frame);
 }
 
 fn job_id_of(payload: &str) -> String {

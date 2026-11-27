@@ -99,6 +99,14 @@ pub trait Env {
     }
     fn log_warning(&self, message: &str, context: &Value);
 
+    /// Stores a workspace notification; the kernel decides whether it also reaches the OS.
+    fn notify_send(&self, _payload: &Value) -> Result<String, String> {
+        Ok(String::new())
+    }
+
+    /// Stops the ringtone of an incoming call.
+    fn stop_ringtone(&self) {}
+
     /// Configured user UI locale (`en` or `id`) for background job messages.
     fn locale(&self) -> String {
         "en".to_string()

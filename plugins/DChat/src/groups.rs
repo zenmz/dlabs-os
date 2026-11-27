@@ -292,6 +292,7 @@ pub fn fold_group_message(env: &dyn Env, frame: &Value) {
         return;
     }
     crate::fold::pull_file_bytes(env, &p, &author);
+    crate::notify::group_message(env, &group.title, &group.topic, &author, &ts.to_string(), &p);
 }
 
 pub fn index(env: &dyn Env, locale: &str) -> Result<Response, ApiError> {

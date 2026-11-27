@@ -9,6 +9,7 @@ pub mod keyvault;
 pub mod kv;
 pub mod licensing;
 pub mod log;
+pub mod notify;
 pub mod p2p;
 pub mod packages;
 pub mod process;
@@ -22,7 +23,9 @@ use crate::capabilities::bindings::dlabsos::plugin::{
     bus as wit_bus, core as wit_core, db as wit_db, files as wit_files,
     http_client as wit_http_client, i18n as wit_i18n, keyvault as wit_keyvault, kv as wit_kv,
     licensing as wit_licensing,
-    log as wit_log, p2p as wit_p2p, packages as wit_packages, process as wit_process,
+    log as wit_log,
+    notify as wit_notify,
+    p2p as wit_p2p, packages as wit_packages, process as wit_process,
     realtime as wit_realtime, secrets as wit_secrets, settings as wit_settings,
 };
 use crate::state::PluginCtx;
@@ -255,6 +258,18 @@ impl wit_realtime::Host for PluginCtx {
         } else {
             Ok(())
         }
+    }
+}
+
+impl wit_notify::Host for PluginCtx {
+    async fn send(&mut self, payload_json: String) -> Result<String, String> {
+        let sink = self.services.notify_sink().await?;
+        sink.send(&self.slug, &payload_json).await
+    }
+
+    async fn stop_ringtone(&mut self) -> Result<(), String> {
+        let sink = self.services.notify_sink().await?;
+        sink.stop_ringtone().await
     }
 }
 
@@ -537,6 +552,10 @@ pub fn add_capabilities_to_linker(linker: &mut Linker<PluginCtx>) -> wasmtime::R
         |ctx| ctx,
     )?;
     wit_bus::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(linker, |ctx| {
+        ctx
+    })?;
+
+    wit_notify::add_to_linker::<PluginCtx, wasmtime::component::HasSelf<PluginCtx>>(linker, |ctx| {
         ctx
     })?;
 

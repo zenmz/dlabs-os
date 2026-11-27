@@ -112,7 +112,10 @@
             unsubSignal = svc.on('signal', view.onCallSignal); // call signal = UI, separate wire
             // The offer behind a call notification arrived before the listener above existed, so it is drained here.
             const pendingOffer = takePendingCallOffer();
-            if (pendingOffer) view.onCallSignal(pendingOffer);
+            if (pendingOffer) {
+                ctx.notify.stopRingtone?.();
+                view.onCallSignal(pendingOffer);
+            }
             stopNotifyDirectory = startNotifyDirectory(hub, ctx.windowId, ctx.notify);
             takeTopic(ctx.args);
             if (pendingTopic) openTopic(pendingTopic);

@@ -8,6 +8,7 @@ Core notification service: a package sends, the kernel host decides how to show 
 |---|---|
 | Frontend | `ctx.notify.send({ kind, title, body?, title_key?, body_key?, params?, level?, priority?, dedupe_key?, group_key?, icon?, intent?, meta?, present?, transient? })` |
 | Core (Rust) | `dlabs_http::sdk::notify::send(&state, &pool, source, &data)` (never fails), `send_or_fail`, `resolve`, `resolve_group`, `forget` |
+| Package guest | `dlabs_plugin_sdk::capabilities::notify::send_json(&payload)` (capability `notifications.send`), `stop_ringtone()` |
 | HTTP | `POST /api/sdk/v1/notifications`; the source is the `X-DLabsOS-Package` caller (or `kernel`), never a body field |
 
 - `kind` `^[a-z0-9][a-z0-9._-]*$`; `title` ≤ 200 or `title_key` (`ns::key`, rendered by the host with `params`); `body` ≤ 1000.
@@ -27,6 +28,18 @@ Each stored notification is announced with the **id only**: `notification.create
 ## Kernel host
 
 `resources/js/kernel/notify/host.js` pulls `GET /api/sdk/v1/notifications/feed?after={cursor}` on the Echo event, on a cross-tab nudge, every 20 s without Echo (60 s with), and when the tab becomes visible. The feed also re-sends the last 30 s, because ids are minted before the insert and may land behind the cursor; the host drops ids it has seen. The first pull (no cursor) returns the newest 50 undelivered, unread rows of the last day. One tab presents (Web Lock `dlabsos-notify-presenter`) and marks pulled rows `delivered`.
+
+## OS delivery
+
+The kernel shows a banner itself when no workspace page has focus, so a closed tab still alerts. `os_notify.rs` owns it: an `OsNotifier` trait (one implementation serves `dlabs-os` and `dlabs-server`), a note type `{title, subtitle, body, click_url, tag, sound, is_call}`, and the page-focus lease.
+
+- Banners go through `notify-rust` (`notify-rust` on macOS via `mac-notification-sys`, toast on Windows, freedesktop D-Bus on Linux). macOS calls `set_application("id.dlabs.os")` once, so the banner carries the DLabsOS name and icon in an installed bundle; Windows sets the same app id on the toast.
+- The ringtone and chime are the bundled WAVs in `resources/assets/notify/`, played through `afplay` (macOS), `paplay`/`aplay` (Linux) or PowerShell `SoundPlayer` (Windows). A call loops the ringtone in a thread until `stop_ringtone`.
+- `POST /api/sdk/v1/notifications/presence {focused}` sets the lease (35 s, refreshed by `notify/host.js` every 15 s); a stale lease counts as unfocused.
+- `GET notifications/os-status` answers `{daemon_running, os, driver, available, last_error}`; `POST notifications/os-send {title, body?, subtitle?, click_url?, tag?, sound?, is_call?}` shows one banner directly; `POST notifications/ringtone-stop` stops the loop.
+- The feed reports `browser_focused` and `prefs`, and every item carries `resolved_title`/`resolved_body` (the key translated with `params`, else the raw text).
+- Delivery rules mirror `notify/decide.js`: no banner while a page is focused, `meta.present: silent|sound` suppresses the banner, DND (manual, `until`, schedule that may wrap midnight) blocks everything but `high` while `allow_high`, and `prefs.os` / `prefs.sound` plus the per-package overrides gate each channel.
+- Clicking opens `/?intent=<json>` after the plugin registry is ready (`desktop/main.js`). macOS has no click callback from the legacy notification API, so a `click_url` is only executed when `terminal-notifier` is installed; Windows toasts report the click.
 
 ## Preferences
 

@@ -641,3 +641,49 @@ fn redelivered_install_job_recovers_from_stuck_installing_state() {
     assert_eq!(job.state, "done");
     assert!(transfer::in_flight_pins(&env).unwrap().is_empty());
 }
+
+#[test]
+fn an_incoming_message_and_call_raise_one_notification_each() {
+    let env = MockEnv::new();
+    crate::on_inbound(
+        &env,
+        &json!({
+            "type": "mailbox",
+            "app": "dchat",
+            "msg_type": "msg",
+            "id": "m1",
+            "sender": ANI,
+            "payload": json!({ "topic": TOPIC, "author": ANI, "ts": 7, "text": "halo" }).to_string(),
+        })
+        .to_string(),
+    );
+    let notes = env.notifications.borrow();
+    assert_eq!(notes.len(), 1, "one message, one notification");
+    assert_eq!(notes[0]["kind"], "message");
+    assert_eq!(notes[0]["group_key"], TOPIC);
+    assert_eq!(notes[0]["body"], "halo");
+    assert_eq!(notes[0]["intent"]["args"]["topic"], TOPIC);
+    drop(notes);
+
+    crate::on_inbound(
+        &env,
+        &json!({
+            "type": "signal",
+            "from": PEER,
+            "data": { "t": "offer", "kind": "voice" },
+        })
+        .to_string(),
+    );
+    let notes = env.notifications.borrow();
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[1]["kind"], "call");
+    assert_eq!(notes[1]["priority"], "high");
+    assert_eq!(notes[1]["body"], "Incoming voice call");
+    drop(notes);
+
+    crate::on_inbound(
+        &env,
+        &json!({ "type": "signal", "from": PEER, "data": { "t": "hangup" } }).to_string(),
+    );
+    assert_eq!(env.ringtone_stops.get(), 1, "a hangup stops the ringtone");
+}

@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 /// Public package API version matched against manifest `"sdk"`; mirrored by `SDK_VERSION` in `resources/js/kernel/sdk/capabilities.js`.
-pub const SDK_VERSION: &str = "1.1.0";
+pub const SDK_VERSION: &str = "1.2.0";
 
 /// Capabilities a manifest may list in `"permissions"`; mirrored by `CAPABILITIES` in `capabilities.js`.
 pub const CAPABILITIES: &[&str] = &[
@@ -19,6 +19,7 @@ pub const CAPABILITIES: &[&str] = &[
     "appearance.write",
     "keyvault.sign",
     "notifications.manage",
+    "notifications.send",
     "background",
     "agents.mesh",
 ];

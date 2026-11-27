@@ -79,6 +79,9 @@ pub struct PackagePermissions {
     /// Extra P2P mailbox apps (beyond the package slug) whose inbound frames this package receives.
     #[serde(default)]
     pub mailboxes: HashSet<String>,
+    /// WebRTC signaling has no app name, so a package opts in explicitly to receive `signal` frames.
+    #[serde(default)]
+    pub signal: bool,
     /// P2P feed apps whose append-only feed frames this package receives.
     #[serde(default)]
     pub feeds: HashSet<String>,
@@ -116,6 +119,7 @@ impl Default for PackagePermissions {
             core: false,
             packages: HashSet::new(),
             mailboxes: HashSet::new(),
+            signal: false,
             feeds: HashSet::new(),
             events: HashSet::new(),
             manage_packages: false,
@@ -251,6 +255,7 @@ impl PackagePermissions {
             core: true,
             packages,
             mailboxes: HashSet::new(),
+            signal: false,
             feeds: HashSet::new(),
             events: HashSet::new(),
             manage_packages: true,
@@ -533,9 +538,12 @@ fn parse_p2p_permission(value: &serde_json::Value, perms: &mut PackagePermission
                 let items = parse_string_set(&format!("p2p.{key}"), entry)?;
                 perms.feeds.extend(items.into_iter().filter(|app| !app.is_empty()));
             }
+            "signal" => {
+                perms.signal = entry.as_bool().unwrap_or(false);
+            }
             other => return Err(format!("Unknown field permissions.p2p.{other}")),
         }
     }
-    perms.p2p = !perms.mailboxes.is_empty() || !perms.feeds.is_empty();
+    perms.p2p = !perms.mailboxes.is_empty() || !perms.feeds.is_empty() || perms.signal;
     Ok(())
 }

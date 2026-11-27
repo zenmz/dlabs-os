@@ -48,6 +48,7 @@ fn create_test_manager(temp_dir: &std::path::Path) -> Arc<PluginHostManager> {
         p2p: None,
         license_resolver: Arc::new(RwLock::new(None)),
         core_provider: Arc::new(RwLock::new(None)),
+        notify_sink: Arc::new(RwLock::new(None)),
         package_caller: Arc::new(RwLock::new(None)),
         package_admin: Arc::new(RwLock::new(None)),
         keyvault_storage: None,

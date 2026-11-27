@@ -62,6 +62,19 @@ impl PluginHostManager {
         owners
     }
 
+    /// Slugs of loaded packages holding `p2p.signal`; the frame itself names the peer, not the app.
+    pub async fn signal_owners(&self) -> Vec<String> {
+        let mut owners: Vec<String> = self
+            .loaded_packages()
+            .await
+            .into_iter()
+            .filter(|p| p.permissions.signal)
+            .map(|p| p.slug.clone())
+            .collect();
+        owners.sort();
+        owners
+    }
+
     /// Slugs of loaded packages that receive feed frames for `app`.
     pub async fn feed_owners(&self, app: &str) -> Vec<String> {
         let mut owners: Vec<String> = self
@@ -96,6 +109,8 @@ impl PluginHostManager {
         let owners = match frame_type {
             Some("mailbox") => self.mailbox_owners(app).await,
             Some("feed") => self.feed_owners(app).await,
+            // Signals carry no app: a package that declared `p2p.signal` sees every frame, so a call can ring a closed workspace.
+            Some("signal") => self.signal_owners().await,
             _ => return Ok(0),
         };
         let payload_json = frame.to_string();

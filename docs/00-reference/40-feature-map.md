@@ -10,6 +10,7 @@ Plugin **DWebEnv** (routes `api/plugins/dwebenv/*`) is the only web-env UI: Proj
 
 - **`metricsd`**: widget Metrics (`widgets/Metrics/README.md`), Go, streams to the browser via SSE ([daemon](../../widgets/Metrics/daemon/metrics/README.md)).
 - **`aichatd`**: widget AiChat, Python, reached privately by Laravel via Unix socket (POSIX) / loopback TCP (Windows) ([daemon](../../widgets/AiChat/daemon/ai-chat/README.md)).
+- **OS notifications have no daemon**: `crates/dlabs-http/src/os_notify.rs` shows the native banner and plays the call ringtone in-process, when no workspace page has focus ([`50-workspace/45-notifications.md`](50-workspace/45-notifications.md)).
 
 ## P2P kernel (`p2pd`)
 

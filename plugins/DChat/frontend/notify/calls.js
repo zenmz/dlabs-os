@@ -24,6 +24,10 @@ function dchatWindowOpen(ctx) {
 export function startCallNotify(ctx) {
     return ctx.p2p.on('signal', (evt) => {
         const data = evt?.data || {};
+        if (data.t === 'hangup' || data.t === 'reject' || data.t === 'answer') {
+            ctx.notify.stopRingtone?.();
+            return;
+        }
         if (data.t !== 'offer' || dchatWindowOpen(ctx)) return;
 
         pending = { evt, at: Date.now() };

@@ -26,6 +26,8 @@ pub struct PluginHostServices {
     pub license_resolver: Arc<RwLock<Option<Arc<dyn crate::capabilities::licensing::LicenseResolver>>>>,
     /// Backs the `core` hostcalls; unset until the host wires its database and agent mesh.
     pub core_provider: Arc<RwLock<Option<Arc<dyn crate::capabilities::core::CoreProvider>>>>,
+    /// Backs the `notify` hostcalls with the core notification store.
+    pub notify_sink: Arc<RwLock<Option<Arc<dyn crate::capabilities::notify::NotifySink>>>>,
     pub package_caller: Arc<RwLock<Option<Arc<dyn crate::capabilities::packages::PackageCaller>>>>,
     /// Backs the `packages` list/pack/install hostcalls; unset until the host wires its installer.
     pub package_admin: Arc<RwLock<Option<Arc<dyn crate::capabilities::packages::PackageAdmin>>>>,
@@ -63,6 +65,19 @@ impl PluginHostServices {
     /// The license resolver backing the license store hostcalls.
     pub(crate) async fn license_store(&self) -> Result<Arc<dyn crate::capabilities::licensing::LicenseResolver>, String> {
         self.license_resolver.read().await.clone().ok_or_else(|| "license-store-unavailable".to_string())
+    }
+
+    /// Configure the sink backing the `notify` hostcalls.
+    pub async fn set_notify_sink(&self, sink: Arc<dyn crate::capabilities::notify::NotifySink>) {
+        *self.notify_sink.write().await = Some(sink);
+    }
+
+    pub(crate) async fn notify_sink(&self) -> Result<Arc<dyn crate::capabilities::notify::NotifySink>, String> {
+        self.notify_sink
+            .read()
+            .await
+            .clone()
+            .ok_or_else(|| "notifications-unavailable".to_string())
     }
 
     /// Configure the provider backing the `core` hostcalls.
@@ -147,6 +162,7 @@ impl Default for PluginHostServices {
             p2p: None,
             license_resolver: Arc::new(RwLock::new(None)),
             core_provider: Arc::new(RwLock::new(None)),
+            notify_sink: Arc::new(RwLock::new(None)),
             package_caller: Arc::new(RwLock::new(None)),
             package_admin: Arc::new(RwLock::new(None)),
             keyvault_storage: None,

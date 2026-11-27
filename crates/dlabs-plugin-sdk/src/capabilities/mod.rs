@@ -527,6 +527,42 @@ pub mod realtime {
 }
 
 // ==========================================
+// NOTIFICATIONS CAPABILITY
+// ==========================================
+pub mod notify {
+    use serde::Serialize;
+
+    /// Stores a notification for this package and returns its id; `empty` means the dedupe key already existed.
+    pub fn send(payload_json: &str) -> Result<String, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::notify::send(payload_json)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = payload_json;
+            Err("notifications-unavailable".to_string())
+        }
+    }
+
+    pub fn send_json<T: Serialize>(payload: &T) -> Result<String, String> {
+        let json = serde_json::to_string(payload).map_err(|e| e.to_string())?;
+        send(&json)
+    }
+
+    pub fn stop_ringtone() -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::notify::stop_ringtone()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Err("notifications-unavailable".to_string())
+        }
+    }
+}
+
+// ==========================================
 // BUS CAPABILITY
 // ==========================================
 pub mod bus {

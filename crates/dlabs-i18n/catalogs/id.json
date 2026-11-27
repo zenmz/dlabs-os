@@ -515,6 +515,7 @@
   "sdk.capability.appearance_write": "Mengganti skin desktop",
   "sdk.capability.keyvault_sign": "Meminta Anda membuka kunci penandatangan",
   "sdk.capability.notifications_manage": "Membaca dan mengelola semua notifikasi",
+  "sdk.capability.notifications_send": "Mengirim notifikasi atas nama paket ini",
   "sdk.capability.background": "Berjalan di latar belakang saat jendelanya tertutup",
   "sdk.capability.agents_mesh": "Membaca proyek bersama dan kapabilitas agen melalui agent mesh atas nama Anda",
   "sdk.capability.p2p_mailbox": "Pesan dengan label P2P \":label\"",

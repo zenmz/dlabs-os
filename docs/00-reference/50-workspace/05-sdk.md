@@ -14,7 +14,7 @@ Internal: `@dlabsos/kernel/*`, `@dlabsos/shared/*`, relative imports into `resou
 
 ## Versioning
 
-- `dlabs_plugin_host::sdk::SDK_VERSION` (`1.1.0`) and `SDK_VERSION` in `resources/js/kernel/sdk/capabilities.js` carry the same value; `crates/dlabs-plugin-host/tests/sdk_test.rs` keeps them, and the capability lists, equal. The kernel contract version is `CURRENT_KERNEL_VERSION` (`1.9.0`: 1.8.0 added the SDK, 1.9.0 notifications, boot hooks and `ctx.windows`).
+- `dlabs_plugin_host::sdk::SDK_VERSION` (`1.2.0`) and `SDK_VERSION` in `resources/js/kernel/sdk/capabilities.js` carry the same value; `crates/dlabs-plugin-host/tests/sdk_test.rs` keeps them, and the capability lists, equal. The kernel contract version is `CURRENT_KERNEL_VERSION` (`1.9.0`: 1.8.0 added the SDK, 1.9.0 notifications, boot hooks and `ctx.windows`).
 - A package opts in with manifest `"sdk": "^1.0"` (`sdk::satisfies` reads `^`, `~`, `>=` and an exact version; a bare `1` means `1.0.0`) and lists its capabilities in `"permissions"` as a list of strings. It also declares `compat.min_kernel` `"1.8.0"`, because older kernels only read `compat`.
 - In Rust manifests an **object** `"permissions"` is the native host permission map of the WASM backend (`db`, `files`, `process`, `secrets`, `keyvault`, `licensing`, `manage_packages`, `p2p` frame/blob calls, `packages`, … — see `wit/dlabsos-plugin/`); only a **list** holds JS SDK capabilities. An SDK package with a WASM backend therefore cannot mix list-form SDK capabilities into its host permission map.
 - **Legacy mode:** a manifest without `"sdk"` gets the full ctx with every capability. Legacy mode ends with SDK 2.0.
@@ -37,7 +37,7 @@ Internal: `@dlabsos/kernel/*`, `@dlabsos/shared/*`, relative imports into `resou
 
 ## Capabilities
 
-`resources/js/kernel/sdk/capabilities.js` and `dlabs_plugin_host::sdk::CAPABILITIES` hold the vocabulary: `p2p.docs`, `p2p.files`, `p2p.signal`, `p2p.events`, `p2p.contacts`, `p2p.contacts.write`, `p2p.admin`, `windows.observe`, `cards.read`, `appearance.write`, `keyvault.sign`, `notifications.manage`, `background`, plus labelled `p2p.mailbox:{label}` and `p2p.feed:{label}`. `sdk::granted(manifest)` returns the `Grants`, dropping unknown names.
+`resources/js/kernel/sdk/capabilities.js` and `dlabs_plugin_host::sdk::CAPABILITIES` hold the vocabulary: `p2p.docs`, `p2p.files`, `p2p.signal`, `p2p.events`, `p2p.contacts`, `p2p.contacts.write`, `p2p.admin`, `windows.observe`, `cards.read`, `appearance.write`, `keyvault.sign`, `notifications.manage`, `notifications.send`, `background`, plus labelled `p2p.mailbox:{label}` and `p2p.feed:{label}`. `sdk::granted(manifest)` returns the `Grants`, dropping unknown names.
 
 Core does not sandbox package frontends: they share the JS realm and the origin. Capabilities keep honest packages on the contract and make their reach visible; they do not contain hostile code.
 

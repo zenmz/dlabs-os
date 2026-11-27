@@ -1,5 +1,5 @@
 // SdkVersionMirrorTest and CapabilitiesTest keep these equal to config('workspace.sdk_version') and App\Sdk\Capabilities.
-export const SDK_VERSION = '1.1.0';
+export const SDK_VERSION = '1.2.0';
 
 export const CAPABILITIES = [
     'p2p.docs',
@@ -14,6 +14,7 @@ export const CAPABILITIES = [
     'appearance.write',
     'keyvault.sign',
     'notifications.manage',
+    'notifications.send',
     'background',
     'agents.mesh',
 ];

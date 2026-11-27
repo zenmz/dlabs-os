@@ -101,6 +101,7 @@ pub async fn initialize_plugin_host(
         p2p: Some(p2p),
         license_resolver: Arc::new(RwLock::new(Some(crate::licensing_routes::package_license_resolver(pool.clone(), roots)))),
         core_provider: Arc::new(RwLock::new(None)),
+        notify_sink: Arc::new(RwLock::new(None)),
         package_caller: Arc::new(RwLock::new(None)),
         package_admin: Arc::new(RwLock::new(None)),
         keyvault_storage: Some(config.storage_dir()),
@@ -203,6 +204,7 @@ pub async fn start_package_runtime(state: &AppState) -> PackageRuntime {
         return PackageRuntime::default();
     };
     manager.services().set_core_provider(Arc::new(crate::core_provider::HostCore::new(state.clone()))).await;
+    manager.services().set_notify_sink(Arc::new(HostNotify { state: state.clone() })).await;
     crate::package_admin::attach(state).await;
     let mut tasks = Vec::new();
     if let Some(bus) = &state.event_bus {
@@ -283,6 +285,9 @@ impl P2pInbound {
                         let frame_type = frame.get("type").and_then(Value::as_str);
                         if frame_type == Some("mailbox") || frame_type == Some("feed") {
                             self.handle(frame, true).await;
+                        } else if frame_type == Some("signal") {
+                            // No mailbox item to ack: signaling is live only, so a package that missed it just misses the ring.
+                            let _ = self.manager.dispatch_p2p_frame(&frame).await;
                         }
                     }
                     Err(RecvError::Lagged(dropped)) => {
@@ -576,5 +581,35 @@ mod tests {
     fn backend_paths_cannot_escape_package_directory() {
         assert!(safe_package_path(Path::new("plugins/demo"), "server/backend.wasm").is_some());
         assert!(safe_package_path(Path::new("plugins/demo"), "../other/backend.wasm").is_none());
+    }
+}
+
+/// The `notify` hostcalls write through the same store as `POST /api/sdk/v1/notifications`.
+struct HostNotify {
+    state: AppState,
+}
+
+#[async_trait::async_trait]
+impl dlabs_plugin_host::capabilities::notify::NotifySink for HostNotify {
+    async fn send(&self, source: &str, payload_json: &str) -> Result<String, String> {
+        let Some(pool) = self.state.pool().await else {
+            return Err("notifications-unavailable".to_string());
+        };
+        let data: serde_json::Value =
+            serde_json::from_str(payload_json).map_err(|e| format!("invalid payload: {e}"))?;
+        match crate::sdk::notify::send_or_fail(&self.state, &pool, source, &data).await {
+            Ok(record) => Ok(record
+                .and_then(|r| r.get("id").and_then(|id| id.as_str()).map(ToString::to_string))
+                .unwrap_or_default()),
+            Err(crate::sdk::notify::NotifyError::Invalid(errors)) => {
+                Err(errors.iter().map(|(k, m)| format!("{k}: {m}")).collect::<Vec<_>>().join("; "))
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    async fn stop_ringtone(&self) -> Result<(), String> {
+        crate::os_notify::notifier().stop_ringtone();
+        Ok(())
     }
 }

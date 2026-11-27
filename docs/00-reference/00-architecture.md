@@ -17,6 +17,7 @@ Components, request flow, layering rules of the DLabsOS 1.0 native Rust core. La
 | In-Process Supervisor | Native Rust (`crates/dlabs-supervisor`) | Process management and sidecar health monitoring |
 | Package Runtime | wasmtime / WASI 0.2 (`crates/dlabs-plugin-host`) | Sandboxed WebAssembly guest execution for plugin backends |
 | Background Jobs | SQLite-backed (`crates/dlabs-jobs`) | In-process asynchronous task execution and scheduling |
+| OS notifications | `notify-rust` (`crates/dlabs-http/src/os_notify.rs`) | Native banners and the call ringtone when no workspace page has focus ([`50-workspace/45-notifications.md`](50-workspace/45-notifications.md)) |
 
 ## Request flow
 

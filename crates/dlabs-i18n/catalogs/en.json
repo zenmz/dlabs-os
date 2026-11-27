@@ -515,6 +515,7 @@
   "sdk.capability.appearance_write": "Change the desktop skin",
   "sdk.capability.keyvault_sign": "Ask you to unlock a signing key",
   "sdk.capability.notifications_manage": "Read and manage all notifications",
+  "sdk.capability.notifications_send": "Send notifications on behalf of this package",
   "sdk.capability.background": "Run in the background while its window is closed",
   "sdk.capability.agents_mesh": "Read shared projects and agent capabilities through the agent mesh on your behalf",
   "sdk.capability.p2p_mailbox": "Messages under the \":label\" P2P label",

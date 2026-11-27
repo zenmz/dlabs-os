@@ -11,6 +11,7 @@ pub mod locale;
 pub mod lock;
 pub mod message;
 pub mod origin;
+pub mod os_notify;
 pub mod mcp;
 pub mod package_admin;
 pub mod packages;

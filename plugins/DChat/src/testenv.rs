@@ -45,6 +45,8 @@ pub struct MockEnv {
     pub jobs: RefCell<Vec<(String, Value)>>,
     pub enqueued_unique: RefCell<HashSet<(String, String)>>,
     pub warnings: RefCell<Vec<String>>,
+    pub notifications: RefCell<Vec<Value>>,
+    pub ringtone_stops: Cell<u32>,
     pub locale: RefCell<String>,
 }
 
@@ -82,6 +84,8 @@ impl MockEnv {
             jobs: RefCell::default(),
             enqueued_unique: RefCell::default(),
             warnings: RefCell::default(),
+            notifications: RefCell::default(),
+            ringtone_stops: Cell::new(0),
             locale: RefCell::new("en".into()),
         }
     }
@@ -263,6 +267,15 @@ impl Env for MockEnv {
 
     fn log_warning(&self, message: &str, _context: &Value) {
         self.warnings.borrow_mut().push(message.into());
+    }
+
+    fn notify_send(&self, payload: &Value) -> Result<String, String> {
+        self.notifications.borrow_mut().push(payload.clone());
+        Ok(self.ulid())
+    }
+
+    fn stop_ringtone(&self) {
+        self.ringtone_stops.set(self.ringtone_stops.get() + 1);
     }
 
     fn locale(&self) -> String {

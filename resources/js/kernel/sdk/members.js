@@ -109,6 +109,7 @@ export function createNotify(api, slug, grants, host) {
         onPresent: (filter) => host.addFilter(slug, filter),
         permission: () => host.permission(),
         requestPermission: () => host.requestPermission(),
+        stopRingtone: () => host.stopRingtone?.(),
     };
 
     if (grants.has('notifications.manage')) {
@@ -122,6 +123,7 @@ export function createNotify(api, slug, grants, host) {
                 await host.changed();
             },
             prefs: () => api.sdk('notifications/prefs'),
+            osStatus: () => api.sdk('notifications/os-status'),
             async setPrefs(changes) {
                 const next = await api.sdk('notifications/prefs', { method: 'PUT', body: changes });
                 host.setPrefs(next);

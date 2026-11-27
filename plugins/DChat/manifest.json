@@ -21,7 +21,8 @@
             "mailboxes": [
                 "dchat",
                 "dnode"
-            ]
+            ],
+            "signal": true
         },
         "secrets": [
             "encrypt",

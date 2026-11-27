@@ -21,6 +21,7 @@ const changeListeners = new Set();
 const filters = new Map();
 const seen = new Set();
 let prefs = DEFAULT_PREFS;
+let osDaemonRunning = false;
 let cursor = null;
 let leader = typeof navigator === 'undefined' || !navigator.locks;
 let waiting = null;
@@ -97,11 +98,19 @@ function present(n) {
         });
     }
     if (channels.os) {
-        try {
-            const os = new Notification(title, { body, tag: `${n.source}:${n.group_key ?? n.id ?? n.kind}`, renotify: true });
-            os.onclick = () => { os.close(); open(n); };
-        } catch (err) {
-            console.warn('[notify] OS notification failed', err);
+        if (osDaemonRunning && n.transient) {
+            const clickUrl = n.intent ? `${window.location.origin}/?intent=${encodeURIComponent(JSON.stringify(n.intent))}` : window.location.origin;
+            call('/os-send', {
+                method: 'POST',
+                body: { title, body, click_url: clickUrl, tag: `${n.source}:${n.group_key ?? n.id ?? n.kind}`, sound: channels.sound, is_call: n.kind === 'call' },
+            }).catch(() => {});
+        } else if (!osDaemonRunning) {
+            try {
+                const os = new Notification(title, { body, tag: `${n.source}:${n.group_key ?? n.id ?? n.kind}`, renotify: true });
+                os.onclick = () => { os.close(); open(n); };
+            } catch (err) {
+                console.warn('[notify] OS notification failed', err);
+            }
         }
     }
     if (channels.sound) playMessageTone();
@@ -172,6 +181,20 @@ async function refreshPrefs() {
     try { prefs = await call('/prefs'); } catch { /* keep the last known prefs */ }
 }
 
+async function refreshOsStatus() {
+    try {
+        const res = await call('/os-status');
+        osDaemonRunning = !!res?.daemon_running;
+    } catch {
+        osDaemonRunning = false;
+    }
+}
+
+function sendPresence() {
+    if (!leader) return;
+    call('/presence', { method: 'POST', body: { focused: focused() } }).catch(() => {});
+}
+
 export async function changed() {
     await refreshUnread();
     emit([]);
@@ -210,6 +233,7 @@ export async function requestPermission() {
 }
 
 export function permission() {
+    if (osDaemonRunning) return 'granted';
     return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
 }
 
@@ -246,7 +270,11 @@ function hold(options = {}) {
     });
 }
 
-export const notifyHost = { unread: { subscribe: unread.subscribe }, pull, nudge, refreshUnread, changed, markRead, presentLocal, addFilter, onNotificationsChange, setPrefs, requestPermission, permission };
+export function stopRingtone() {
+    return call('/ringtone-stop', { method: 'POST' }).catch(() => {});
+}
+
+export const notifyHost = { unread: { subscribe: unread.subscribe }, pull, nudge, refreshUnread, changed, markRead, presentLocal, addFilter, onNotificationsChange, setPrefs, requestPermission, permission, stopRingtone };
 
 export async function initNotifyHost() {
     if (started) return;
@@ -265,10 +293,18 @@ export async function initNotifyHost() {
     }, { capture: true, once: true });
 
     await refreshPrefs();
+    await refreshOsStatus();
+    sendPresence();
     await pull();
 
     const echo = typeof window !== 'undefined' ? window.Echo : undefined;
     if (echo) echo.channel('notifications').listen('.notification.created', () => pull());
-    setInterval(() => { refreshPrefs(); pull(); }, echo ? POLL_WITH_ECHO_MS : POLL_MS);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
+    setInterval(() => { refreshPrefs(); refreshOsStatus(); sendPresence(); pull(); }, echo ? POLL_WITH_ECHO_MS : POLL_MS);
+    setInterval(() => { sendPresence(); }, 15_000);
+    window.addEventListener('focus', () => sendPresence());
+    window.addEventListener('blur', () => sendPresence());
+    document.addEventListener('visibilitychange', () => {
+        sendPresence();
+        if (document.visibilityState === 'visible') pull();
+    });
 }

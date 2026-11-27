@@ -1,0 +1,8 @@
+interface notify {
+    /// Stores a workspace notification for the calling package (payload is the `/api/sdk/v1/notifications`
+    /// body: kind, title, body, level, priority, group-key, dedupe-key, intent, meta); returns the id.
+    send: func(payload-json: string) -> result<string, string>;
+
+    /// Stops the ringtone of an incoming call this package started.
+    stop-ringtone: func() -> result<_, string>;
+}

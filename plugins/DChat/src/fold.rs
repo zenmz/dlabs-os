@@ -51,6 +51,7 @@ pub fn handle(env: &dyn Env, frame: &Value) {
     }
 
     pull_file_bytes(env, &p, &author);
+    crate::notify::message(env, &topic, &author, &ts, &p);
 }
 
 /// Best-effort and outside the fold: file bytes are pulled separately from the sender.

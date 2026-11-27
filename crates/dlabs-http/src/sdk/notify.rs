@@ -2,6 +2,7 @@
 
 use super::{PackageCaller, QueryMap, api_error, body_object, database_unavailable, locale_of, validation_error};
 use crate::locale::ResolvedLocale;
+use crate::os_notify::{self, OsNotice};
 use crate::router::AppState;
 use axum::body::Bytes;
 use axum::extract::{Query, State};
@@ -10,6 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use dlabs_db::DbPool;
+use dlabs_i18n::I18n;
 use serde_json::{Map, Value, json};
 use sqlx::{QueryBuilder, Row, Sqlite};
 use std::sync::Mutex;
@@ -252,7 +254,11 @@ pub async fn send_or_fail(state: &AppState, pool: &DbPool, source: &str, data: &
     }
     prune(pool).await?;
     broadcast(state, &id).await;
-    Ok(find(pool, &id).await?)
+    let record = find(pool, &id, &state.i18n, "en").await?;
+    if let Some(record) = record.as_ref() {
+        deliver_os(state, pool, record).await;
+    }
+    Ok(record)
 }
 
 /// Marks the source's unread notification with this dedupe key read.
@@ -310,12 +316,191 @@ async fn broadcast(state: &AppState, id: &str) {
     state.broadcast("notifications", "notification.created", &data).await;
 }
 
+/// Quiet hours from the preferences: manual, an explicit `until`, or a schedule that may wrap midnight.
+fn dnd_active(prefs: &Value, at: DateTime<Utc>) -> bool {
+    let Some(dnd) = prefs.get("dnd") else {
+        return false;
+    };
+    if dnd.get("manual").and_then(Value::as_bool).unwrap_or(false) {
+        return true;
+    }
+    if let Some(until) = dnd.get("until").and_then(Value::as_str).filter(|u| !u.is_empty())
+        && let Ok(until) = DateTime::parse_from_rfc3339(until)
+        && at < until.with_timezone(&Utc)
+    {
+        return true;
+    }
+    let Some(schedule) = dnd.get("schedule") else {
+        return false;
+    };
+    let from = schedule.get("from").and_then(Value::as_str).unwrap_or_default();
+    let to = schedule.get("to").and_then(Value::as_str).unwrap_or_default();
+    if !schedule.get("enabled").and_then(Value::as_bool).unwrap_or(false) || from.is_empty() || to.is_empty() || from == to {
+        return false;
+    }
+    let hm = at.format("%H:%M").to_string();
+    if from < to {
+        hm.as_str() >= from && hm.as_str() < to
+    } else {
+        hm.as_str() >= from || hm.as_str() < to
+    }
+}
+
+fn package_prefs(prefs: &Value, source: &str) -> Value {
+    prefs.get("packages").and_then(|p| p.get(source)).cloned().unwrap_or(Value::Null)
+}
+
+fn flag(value: &Value, key: &str, fallback: bool) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(fallback)
+}
+
+/// A notification the owner already saw or heard in a focused page is not repeated on the OS.
+fn os_gate(record: &Value, prefs: &Value, focused: bool, at: DateTime<Utc>) -> bool {
+    if focused {
+        return false;
+    }
+    let source = record.get("source").and_then(Value::as_str).unwrap_or("kernel");
+    let kind = record.get("kind").and_then(Value::as_str).unwrap_or("info");
+    let package = package_prefs(prefs, source);
+    if !flag(&package, "enabled", true) {
+        return false;
+    }
+    if let Some(enabled) = package.get("kinds").and_then(|k| k.get(kind)).and_then(Value::as_bool)
+        && !enabled
+    {
+        return false;
+    }
+    match record.get("meta").and_then(|m| m.get("present")).and_then(Value::as_str) {
+        Some("silent" | "sound") => return false,
+        _ => {}
+    }
+    if dnd_active(prefs, at) {
+        let high = record.get("priority").and_then(Value::as_str) == Some("high");
+        let allow_high = prefs.get("dnd").and_then(|d| d.get("allow_high")).and_then(Value::as_bool).unwrap_or(true);
+        if !(high && allow_high) {
+            return false;
+        }
+    }
+    flag(prefs, "os", true) && flag(&package, "os", true)
+}
+
+/// Sound follows the same rules, except a `present: "sound"` notification is allowed to play chime only.
+fn wants_sound(record: &Value, prefs: &Value, focused: bool, at: DateTime<Utc>) -> bool {
+    if focused {
+        return false;
+    }
+    if record.get("meta").and_then(|m| m.get("present")).and_then(Value::as_str) == Some("silent") {
+        return false;
+    }
+    let source = record.get("source").and_then(Value::as_str).unwrap_or("kernel");
+    let kind = record.get("kind").and_then(Value::as_str).unwrap_or("info");
+    let package = package_prefs(prefs, source);
+    if !flag(&package, "enabled", true) {
+        return false;
+    }
+    if let Some(enabled) = package.get("kinds").and_then(|k| k.get(kind)).and_then(Value::as_bool)
+        && !enabled
+    {
+        return false;
+    }
+    if dnd_active(prefs, at) {
+        let high = record.get("priority").and_then(Value::as_str) == Some("high");
+        let allow_high = prefs.get("dnd").and_then(|d| d.get("allow_high")).and_then(Value::as_bool).unwrap_or(true);
+        if !(high && allow_high) {
+            return false;
+        }
+    }
+    flag(prefs, "sound", true) && flag(&package, "sound", true)
+}
+
+/// The click target of a banner: the workspace with the notification's intent, so a click opens the app there.
+fn click_url(state: &AppState, record: &Value) -> Option<String> {
+    let intent = record.get("intent").filter(|i| !i.is_null())?;
+    let encoded = serde_json::to_string(intent).ok()?;
+    Some(format!(
+        "http://127.0.0.1:{}/?intent={}",
+        state.config.ports.core,
+        urlencode(&encoded)
+    ))
+}
+
+fn urlencode(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Shows the notification on the OS when no page is focused and the preferences allow it.
+async fn deliver_os(state: &AppState, pool: &DbPool, record: &Value) {
+    let at = now();
+    let focused = os_notify::browser_focused();
+    let prefs = prefs(pool).await;
+    let show = os_gate(record, &prefs, focused, at);
+    let sound = wants_sound(record, &prefs, focused, at);
+    if !show && !sound {
+        return;
+    }
+    let is_call = record.get("kind").and_then(Value::as_str) == Some("call");
+    let notifier = os_notify::notifier();
+    if show {
+        notifier.send(&OsNotice {
+            title: record
+                .get("resolved_title")
+                .and_then(Value::as_str)
+                .or_else(|| record.get("title").and_then(Value::as_str))
+                .unwrap_or_default()
+                .to_string(),
+            subtitle: None,
+            body: record
+                .get("resolved_body")
+                .and_then(Value::as_str)
+                .or_else(|| record.get("body").and_then(Value::as_str))
+                .map(ToString::to_string),
+            click_url: click_url(state, record),
+            tag: record.get("group_key").and_then(Value::as_str).map(|g| format!("{g}")),
+            sound,
+            is_call,
+        });
+    }
+    if is_call {
+        notifier.ring();
+    } else if sound {
+        notifier.chime();
+    }
+}
+
 const COLUMNS: &str = "id, source, kind, dedupe_key, group_key, title, body, title_key, body_key, params, level, priority, icon, intent, meta, created_at, read_at, delivered_at";
 
-fn payload(row: &sqlx::sqlite::SqliteRow) -> Value {
+/// Translated key, falling back to the raw text when the key is missing or unknown.
+fn resolved_text(i18n: &I18n, locale: &str, key: Option<String>, fallback: Option<String>, params: &Value) -> String {
+    let Some(key) = key.filter(|k| !k.is_empty()) else {
+        return fallback.unwrap_or_default();
+    };
+    let values: std::collections::BTreeMap<String, String> = params
+        .as_object()
+        .map(|map| {
+            map.iter()
+                .map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), ToString::to_string)))
+                .collect()
+        })
+        .unwrap_or_default();
+    match i18n.translate(&key, &values, locale) {
+        Ok(text) if text != key => text,
+        _ => fallback.filter(|f| !f.is_empty()).unwrap_or(key),
+    }
+}
+
+fn payload(row: &sqlx::sqlite::SqliteRow, i18n: &I18n, locale: &str) -> Value {
     let text = |c: &str| row.try_get::<Option<String>, _>(c).ok().flatten();
     let decoded = |c: &str| text(c).and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).unwrap_or(Value::Null);
+    let params = decoded("params");
     json!({
+        "resolved_title": resolved_text(i18n, locale, text("title_key"), text("title"), &params),
+        "resolved_body": resolved_text(i18n, locale, text("body_key"), text("body"), &params),
         "id": text("id"),
         "source": text("source"),
         "kind": text("kind"),
@@ -337,12 +522,12 @@ fn payload(row: &sqlx::sqlite::SqliteRow) -> Value {
     })
 }
 
-async fn find(pool: &DbPool, id: &str) -> Result<Option<Value>, sqlx::Error> {
+async fn find(pool: &DbPool, id: &str, i18n: &I18n, locale: &str) -> Result<Option<Value>, sqlx::Error> {
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM sdk_notifications WHERE id = ?"))
         .bind(id)
         .fetch_optional(pool.inner())
         .await?;
-    Ok(row.as_ref().map(payload))
+    Ok(row.as_ref().map(|row| payload(row, i18n, locale)))
 }
 
 async fn unread(pool: &DbPool) -> Result<i64, sqlx::Error> {
@@ -428,7 +613,12 @@ pub async fn resolve_request(
 }
 
 /// Boot (no `after`) gets the newest missed rows; later pulls also re-send the last LOOKBACK_SECS seconds.
-pub async fn feed(State(state): State<AppState>, Query(query): Query<QueryMap>) -> Response {
+pub async fn feed(
+    State(state): State<AppState>,
+    locale: Option<Extension<ResolvedLocale>>,
+    Query(query): Query<QueryMap>,
+) -> Response {
+    let locale = locale_of(locale.as_ref()).to_string();
     let mut errors = Errors::new();
     let after = query
         .get("after")
@@ -450,7 +640,7 @@ pub async fn feed(State(state): State<AppState>, Query(query): Query<QueryMap>) 
                 .bind(stamp(now() - Duration::days(1)))
                 .fetch_all(pool.inner())
                 .await?;
-                let items: Vec<Value> = rows.iter().rev().map(payload).collect();
+                let items: Vec<Value> = rows.iter().rev().map(|r| payload(r, &state.i18n, &locale)).collect();
                 let cursor: Option<String> =
                     sqlx::query_scalar("SELECT MAX(id) FROM sdk_notifications").fetch_one(pool.inner()).await?;
                 (items, json!(cursor))
@@ -464,11 +654,17 @@ pub async fn feed(State(state): State<AppState>, Query(query): Query<QueryMap>) 
                 .fetch_all(pool.inner())
                 .await?;
                 let newest = rows.iter().filter_map(|r| r.try_get::<String, _>("id").ok()).max().unwrap_or_default();
-                let items: Vec<Value> = rows.iter().map(payload).collect();
+                let items: Vec<Value> = rows.iter().map(|r| payload(r, &state.i18n, &locale)).collect();
                 (items, json!(newest.max(after.clone())))
             }
         };
-        Ok(json!({ "items": items, "cursor": cursor, "unread": unread(&pool).await? }))
+        Ok(json!({
+            "items": items,
+            "cursor": cursor,
+            "unread": unread(&pool).await?,
+            "browser_focused": os_notify::browser_focused(),
+            "prefs": prefs(&pool).await,
+        }))
     }
     .await;
     result.map_or_else(|e| storage_failed(&e), |body| Json(body).into_response())
@@ -495,7 +691,12 @@ fn bool_error(key: &str) -> (String, String) {
     (key.to_string(), format!("The {key} field must be true or false."))
 }
 
-pub async fn index(State(state): State<AppState>, Query(query): Query<QueryMap>) -> Response {
+pub async fn index(
+    State(state): State<AppState>,
+    locale: Option<Extension<ResolvedLocale>>,
+    Query(query): Query<QueryMap>,
+) -> Response {
+    let locale = locale_of(locale.as_ref()).to_string();
     let mut errors = Errors::new();
     let text = |k: &str| query.get(k).filter(|v| !v.is_empty());
     let source = text("source").cloned();
@@ -537,7 +738,10 @@ pub async fn index(State(state): State<AppState>, Query(query): Query<QueryMap>)
     }
     q.push(" ORDER BY id DESC LIMIT ").push_bind(limit);
     match q.build().fetch_all(pool.inner()).await {
-        Ok(rows) => Json(json!({ "items": rows.iter().map(payload).collect::<Vec<_>>() })).into_response(),
+        Ok(rows) => Json(json!({
+            "items": rows.iter().map(|r| payload(r, &state.i18n, &locale)).collect::<Vec<_>>(),
+        }))
+        .into_response(),
         Err(error) => storage_failed(&error),
     }
 }
@@ -806,6 +1010,61 @@ pub async fn prefs(pool: &DbPool) -> Value {
     prefs
 }
 
+/// Records whether a workspace page has focus; a stale report counts as unfocused.
+pub async fn presence(body: Bytes) -> Response {
+    let data = body_object(&body);
+    let Some(focused) = data.get("focused").and_then(Value::as_bool) else {
+        return validation_error(vec![bool_error("focused")]);
+    };
+    os_notify::set_presence(focused);
+    Json(json!({ "ok": true })).into_response()
+}
+
+pub async fn os_status() -> Response {
+    Json(json!(os_notify::notifier().status())).into_response()
+}
+
+/// Sends one banner directly, bypassing the stored feed (a call ringtone or a package's own toast).
+pub async fn os_send(state: State<AppState>, body: Bytes) -> Response {
+    let data = body_object(&body);
+    let mut errors = Errors::new();
+    let title = string_field(&data, "title", 200, &mut errors);
+    if field(&data, "title").is_none() {
+        errors.push(("title".into(), "The title field is required.".into()));
+    }
+    let body_text = string_field(&data, "body", 1000, &mut errors);
+    let subtitle = string_field(&data, "subtitle", 200, &mut errors);
+    let click_url = string_field(&data, "click_url", 500, &mut errors);
+    let tag = string_field(&data, "tag", 191, &mut errors);
+    if !errors.is_empty() {
+        return validation_error(errors);
+    }
+    let Some(title) = title else {
+        return validation_error(vec![("title".into(), "The title field is required.".into())]);
+    };
+    let notice = OsNotice {
+        title,
+        subtitle,
+        body: body_text,
+        click_url: click_url.filter(|url| url.starts_with("http://") || url.starts_with("https://") || url.starts_with('/')),
+        tag,
+        sound: data.get("sound").and_then(Value::as_bool).unwrap_or(false),
+        is_call: data.get("is_call").and_then(Value::as_bool).unwrap_or(false),
+    };
+    let notifier = os_notify::notifier();
+    if notice.is_call {
+        notifier.ring();
+    }
+    let ok = notifier.send(&notice);
+    let _ = &state;
+    Json(json!({ "ok": ok })).into_response()
+}
+
+pub async fn ringtone_stop() -> Response {
+    os_notify::notifier().stop_ringtone();
+    Json(json!({ "ok": true })).into_response()
+}
+
 pub async fn show_prefs(State(state): State<AppState>) -> Response {
     match state.pool().await {
         Some(pool) => Json(prefs(&pool).await).into_response(),
@@ -829,4 +1088,74 @@ pub async fn update_prefs(State(state): State<AppState>, body: Bytes) -> Respons
         return storage_failed(&error);
     }
     Json(merged).into_response()
+}
+
+#[cfg(test)]
+mod os_delivery_tests {
+    use super::*;
+
+    fn at(hour: u32, minute: u32) -> DateTime<Utc> {
+        chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 11, 27, hour, minute, 0).unwrap()
+    }
+
+    fn record(kind: &str, source: &str, priority: &str) -> Value {
+        json!({ "kind": kind, "source": source, "priority": priority })
+    }
+
+    #[test]
+    fn a_focused_page_suppresses_every_os_banner() {
+        let prefs = prefs_defaults();
+        assert!(!os_gate(&record("message", "dchat", "normal"), &prefs, true, at(12, 0)));
+        assert!(!wants_sound(&record("message", "dchat", "normal"), &prefs, true, at(12, 0)));
+    }
+
+    #[test]
+    fn quiet_hours_block_normal_but_let_high_priority_through() {
+        let mut prefs = prefs_defaults();
+        prefs["dnd"]["manual"] = json!(true);
+        assert!(!os_gate(&record("message", "dchat", "normal"), &prefs, false, at(12, 0)));
+        assert!(os_gate(&record("call", "dchat", "high"), &prefs, false, at(12, 0)));
+
+        prefs["dnd"]["allow_high"] = json!(false);
+        assert!(!os_gate(&record("call", "dchat", "high"), &prefs, false, at(12, 0)));
+    }
+
+    #[test]
+    fn a_schedule_wraps_midnight() {
+        let mut prefs = prefs_defaults();
+        prefs["dnd"]["schedule"] = json!({ "enabled": true, "from": "22:00", "to": "07:00" });
+        assert!(dnd_active(&prefs, at(23, 30)));
+        assert!(dnd_active(&prefs, at(6, 59)));
+        assert!(!dnd_active(&prefs, at(12, 0)));
+    }
+
+    #[test]
+    fn per_package_switches_win_over_the_global_one() {
+        let mut prefs = prefs_defaults();
+        prefs["packages"] = json!({ "dchat": { "os": false, "sound": false } });
+        assert!(!os_gate(&record("message", "dchat", "normal"), &prefs, false, at(12, 0)));
+        assert!(!wants_sound(&record("message", "dchat", "normal"), &prefs, false, at(12, 0)));
+        assert!(os_gate(&record("message", "dnote", "normal"), &prefs, false, at(12, 0)));
+    }
+
+    #[test]
+    fn a_silent_presentation_stays_in_the_feed() {
+        let prefs = prefs_defaults();
+        let mut silent = record("message", "dchat", "normal");
+        silent["meta"] = json!({ "present": "silent" });
+        assert!(!os_gate(&silent, &prefs, false, at(12, 0)));
+        assert!(!wants_sound(&silent, &prefs, false, at(12, 0)));
+    }
+
+    #[test]
+    fn resolved_text_prefers_the_translation_then_the_raw_text() {
+        let i18n = dlabs_i18n::I18n::new();
+        let params = json!({});
+        assert_eq!(resolved_text(&i18n, "en", None, Some("Raw".into()), &params), "Raw");
+        assert_eq!(
+            resolved_text(&i18n, "en", Some("missing.key".into()), Some("Raw".into()), &params),
+            "Raw"
+        );
+        assert_eq!(resolved_text(&i18n, "en", Some("missing.key".into()), None, &params), "missing.key");
+    }
 }

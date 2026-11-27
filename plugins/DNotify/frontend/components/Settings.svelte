@@ -8,6 +8,7 @@
     const center = ctx.notify.center;
 
     let prefs = null;
+    let osStatus = null;
     let packages = [];
     let permission = ctx.notify.permission();
 
@@ -31,6 +32,7 @@
 
     onMount(async () => {
         prefs = await center.prefs();
+        try { osStatus = await center.osStatus(); } catch { osStatus = null; }
         try {
             packages = (await ctx.api.sdk('packages')).filter((p) => p.slug !== 'dnotify');
         } catch { packages = []; }
@@ -55,6 +57,14 @@
                     {#if permission === 'default'}<Button size="sm" on:click={askPermission}>{$t('settings.allow')}</Button>{/if}
                 </svelte:fragment>
             </Row>
+            {#if osStatus}
+                <Row
+                    title={$t('settings.osDaemon')}
+                    description={osStatus.daemon_running && osStatus.available
+                        ? $t('settings.osDaemon.active', { os: osStatus.os, driver: osStatus.driver ?? 'native' })
+                        : $t('settings.osDaemon.offline')}
+                />
+            {/if}
             <Row title={$t('settings.test')}>
                 <Button slot="trailing" size="sm" on:click={sendTest}>{$t('settings.send')}</Button>
             </Row>

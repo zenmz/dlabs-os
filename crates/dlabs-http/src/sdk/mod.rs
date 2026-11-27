@@ -141,6 +141,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/notifications/read", gate(MANAGE, post(notify::read)))
         .route("/notifications/delete", gate(MANAGE, post(notify::delete)))
         .route("/notifications/delivered", gate(MANAGE, post(notify::delivered)))
+        .route("/notifications/presence", post(notify::presence))
+        .route("/notifications/os-status", gate(MANAGE, get(notify::os_status)))
+        .route("/notifications/os-send", post(notify::os_send))
+        .route("/notifications/ringtone-stop", post(notify::ringtone_stop))
         .route(
             "/notifications/prefs",
             gate(MANAGE, get(notify::show_prefs).put(notify::update_prefs)),

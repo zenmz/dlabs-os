@@ -37,5 +37,8 @@
     "test.title": "Test notification",
     "test.body": "Notifications work on this desktop.",
     "settings.dndSchedule": "Daily quiet hours",
-    "settings.dndScheduleHint": "Do not disturb between the times below."
+    "settings.dndScheduleHint": "Do not disturb between the times below.",
+    "settings.osDaemon": "Background OS service",
+    "settings.osDaemon.active": "Active ({os} · {driver})",
+    "settings.osDaemon.offline": "Offline (browser fallback only)"
 }

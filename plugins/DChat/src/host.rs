@@ -149,6 +149,14 @@ impl Env for HostEnv {
         log::warn(&format!("dchat: {message} {context}"));
     }
 
+    fn notify_send(&self, payload: &Value) -> Result<String, String> {
+        notify::send(&payload.to_string())
+    }
+
+    fn stop_ringtone(&self) {
+        let _ = notify::stop_ringtone();
+    }
+
     fn locale(&self) -> String {
         settings::get("locale")
             .map(|raw| raw.trim_matches('"').trim().to_ascii_lowercase())
