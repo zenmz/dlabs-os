@@ -38,7 +38,13 @@
     }
 
     function onInput(event, index) {
-        const raw = event.target.value.replace(/\D/g, '');
+        const typed = event.target.value;
+        const raw = typed.replace(/\D/g, '');
+        if (!raw && typed) {
+            // Non-digit typed: `value` is unchanged so Svelte will not repaint the box; restore it by hand or the masked char sticks.
+            event.target.value = digits[index];
+            return;
+        }
         if (!raw) {
             // Field was cleared (e.g. select+delete); drop the digit in this slot.
             commit(value.slice(0, index) + value.slice(index + 1));

@@ -12,7 +12,7 @@
     export let title = ''; // label override; empty = derived from certId/kind
     export let description = ''; // replacement for the cert meta text (reseller variant)
     export let checkboxLabel = '';
-    export let onUnlock; // async (passphrase) => void
+    export let onUnlock; // async (passphrase) => void | false; false keeps the dialog open
     export let close;
 
     let passphrase = '';
@@ -22,7 +22,11 @@
 
     async function submit() {
         if (!passphrase.trim() || signer.unlocking) return;
-        await onUnlock(passphrase);
+        // a host that verifies the passphrase returns false on a typo, so the dialog stays open for a retry
+        if ((await onUnlock(passphrase)) === false) {
+            passphrase = '';
+            return;
+        }
         close(true);
     }
 </script>

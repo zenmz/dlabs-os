@@ -100,12 +100,15 @@ import Tag from '@lucide/svelte/icons/tag';
 import Eye from '@lucide/svelte/icons/eye';
 import EyeOff from '@lucide/svelte/icons/eye-off';
 import FolderPlus from '@lucide/svelte/icons/folder-plus';
+import PanelLeft from '@lucide/svelte/icons/panel-left';
 import CalendarCheck from '@lucide/svelte/icons/calendar-check';
 // Footer items (ctx.window.setStatus) refer to icons by NAME through this registry.
 import CircleX from '@lucide/svelte/icons/circle-x';
 import CircleCheck from '@lucide/svelte/icons/circle-check';
 import GitBranch from '@lucide/svelte/icons/git-branch';
 import CircleEllipsis from '@lucide/svelte/icons/circle-ellipsis';
+import ZoomIn from '@lucide/svelte/icons/zoom-in';
+import ZoomOut from '@lucide/svelte/icons/zoom-out';
 
 export const ICONS = {
     'circle-x': CircleX,
@@ -209,6 +212,7 @@ export const ICONS = {
     eye: Eye,
     'eye-off': EyeOff,
     'folder-plus': FolderPlus,
+    'panel-left': PanelLeft,
     'calendar-check': CalendarCheck,
     // Used by the DCode manifest; missing here it silently fell back to AppWindow.
     code: Code,
@@ -216,6 +220,8 @@ export const ICONS = {
     power: Power,
     terminal: Terminal,
     activity: Activity,
+    'zoom-in': ZoomIn,
+    'zoom-out': ZoomOut,
 };
 
 export function resolveIcon(key) {

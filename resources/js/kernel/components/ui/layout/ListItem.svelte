@@ -6,7 +6,9 @@
   `trailing` = konten kanan (Tag, tanggal); `actions` = tombol yang muncul saat
   hover/fokus menggantikan meta+trailing, dan kliknya tidak memicu `click` item.
   `icon` boleh komponen atau string key. `truncate` membuat title & description
-  masing-masing satu baris berelipsis (tinggi baris tetap; default mati). Bagian dari @dlabsos/ui.
+  masing-masing satu baris berelipsis (tinggi baris tetap; default mati). `tone="neutral"` = pilihan abu
+  membulat tanpa garis biru (daftar ala Notes di <ListSection>); `caption` = teks tegas di depan description
+  (tanggal); slot `footer` = baris meta ketiga (folder). Bagian dari @dlabsos/ui.
 -->
 <script context="module">
     export const LISTBOX_CONTEXT = 'dlabsos:listbox';
@@ -28,6 +30,8 @@
     export let truncate = false;
     export let highlight = '';
     export let id = undefined;
+    export let tone = 'accent';
+    export let caption = '';
 
     const dispatch = createEventDispatcher();
     const inListBox = getContext(LISTBOX_CONTEXT) === true;
@@ -57,6 +61,7 @@
     class:is-unread={unread}
     class:is-disabled={disabled}
     class:is-truncate={truncate}
+    class:is-neutral={tone === 'neutral'}
     role={inListBox ? 'option' : 'button'}
     tabindex={inListBox || disabled ? -1 : 0}
     aria-selected={inListBox ? selected || active : undefined}
@@ -74,12 +79,14 @@
                     {#each titleParts as part}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
                 </div>
             {/if}
-            {#if description !== ''}
+            {#if description !== '' || caption !== ''}
                 <div class="dlabsos-listitem-desc">
+                    {#if caption !== ''}<span class="dlabsos-listitem-caption">{caption}</span>{/if}
                     {#each descriptionParts as part}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
                 </div>
             {/if}
         </slot>
+        {#if $$slots.footer}<div class="dlabsos-listitem-footer"><slot name="footer" /></div>{/if}
     </div>
     {#if meta !== '' || $$slots.trailing || $$slots.actions}
         <div class="dlabsos-listitem-end">
@@ -124,6 +131,20 @@
             box-shadow: inset 2px 0 0 var(--dlabsos-blue);
         }
 
+        .dlabsos-listitem.is-neutral {
+            border-radius: var(--dlabsos-radius-lg);
+        }
+
+        .dlabsos-listitem.is-neutral:hover,
+        .dlabsos-listitem.is-neutral.is-active {
+            background: var(--dlabsos-fill-secondary);
+        }
+
+        .dlabsos-listitem.is-neutral.is-selected {
+            background: var(--dlabsos-fill-secondary-hover);
+            box-shadow: none;
+        }
+
         .dlabsos-listitem:focus-visible {
             outline: 2px solid var(--dlabsos-blue);
             outline-offset: -2px;
@@ -159,6 +180,20 @@
             color: var(--dlabsos-text-muted);
             font-size: var(--dlabsos-fs-sm);
             overflow-wrap: anywhere;
+        }
+
+        .dlabsos-listitem-caption {
+            margin-right: var(--dlabsos-space-2);
+            color: var(--dlabsos-text);
+        }
+
+        .dlabsos-listitem-footer {
+            display: flex;
+            align-items: center;
+            gap: var(--dlabsos-space-1);
+            margin-top: 0.15rem;
+            color: var(--dlabsos-text-muted);
+            font-size: var(--dlabsos-fs-sm);
         }
 
         .dlabsos-listitem.is-truncate .dlabsos-listitem-title,

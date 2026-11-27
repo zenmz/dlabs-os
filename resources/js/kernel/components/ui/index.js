@@ -9,6 +9,8 @@ export { default as PageHeader } from './layout/PageHeader.svelte';
 export { default as SettingsList } from './layout/SettingsList.svelte';
 export { default as List } from './layout/SettingsList.svelte'; // alias: <List> = <SettingsList> (.dlabsos-list)
 export { default as Row } from './layout/Row.svelte';
+export { default as ListPane } from './layout/ListPane.svelte';
+export { default as ListSection } from './layout/ListSection.svelte';
 export { default as Split } from './layout/Split.svelte';
 export { default as Content } from './layout/Content.svelte';
 export { default as Card } from './layout/Card.svelte';
