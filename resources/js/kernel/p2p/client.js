@@ -263,10 +263,10 @@ export const p2p = {
             subscribe: (cb) =>
                 p2p.on('change', (e) => {
                     if (e.topic !== topic) return;
-                    if (e.value == null) { safe(cb, { key: e.key, value: null }); return; }
+                    if (e.value == null) { cb({ key: e.key, value: null }); return; }
                     let value = e.value;
                     try { value = JSON.parse(e.value); } catch (_) { /* biarkan mentah */ }
-                    safe(cb, { key: e.key, value });
+                    cb({ key: e.key, value });
                 }),
         };
     },
@@ -289,7 +289,7 @@ export const p2p = {
             on: (cb) =>
                 p2p.on('topic', (e) => {
                     if (e.topic !== id) return;
-                    safe(cb, b64decodeBytes(e.payload));
+                    cb(b64decodeBytes(e.payload));
                 }),
         };
     },
@@ -320,7 +320,7 @@ export const p2p = {
             on: (cb) =>
                 p2p.on('feed', (e) => {
                     if (e.app !== app) return;
-                    safe(cb, {
+                    cb({
                         feed_id: e.feed_id,
                         event_id: e.event_id,
                         refs: e.refs,
@@ -330,7 +330,7 @@ export const p2p = {
                     });
                 }),
             /** Listens to feed forks. cb({feed_id,seq,a,b}). @returns unsubscribe() */
-            onFork: (cb) => p2p.on('feed_fork', (e) => safe(cb, e)),
+            onFork: (cb) => p2p.on('feed_fork', cb),
         };
     },
 
@@ -352,7 +352,7 @@ export const p2p = {
                     if (e.app !== app) return;
                     let payload = e.payload;
                     try { payload = JSON.parse(e.payload); } catch (_) { /* biarkan mentah */ }
-                    safe(cb, { type: e.msg_type, id: e.id, payload });
+                    cb({ type: e.msg_type, id: e.id, payload });
                 });
             },
         };
