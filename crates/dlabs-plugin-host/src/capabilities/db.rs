@@ -25,6 +25,62 @@ pub async fn init_db(pool: &SqlitePool) -> Result<(), String> {
     Ok(())
 }
 
+/// Statements of a migration script: `;` ends a statement only outside quotes and `--` / `/* */` comments,
+/// which are dropped.
+pub fn split_sql_statements(sql: &str) -> Vec<String> {
+    let mut statements = Vec::new();
+    let mut current = String::new();
+    let mut chars = sql.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            current.push(c);
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' | '`' => {
+                quote = Some(c);
+                current.push(c);
+            }
+            '-' if chars.peek() == Some(&'-') => {
+                for skipped in chars.by_ref() {
+                    if skipped == '\n' {
+                        current.push('\n');
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = '\0';
+                for skipped in chars.by_ref() {
+                    if prev == '*' && skipped == '/' {
+                        break;
+                    }
+                    prev = skipped;
+                }
+                current.push(' ');
+            }
+            ';' => {
+                let stmt = current.trim();
+                if !stmt.is_empty() {
+                    statements.push(stmt.to_string());
+                }
+                current.clear();
+            }
+            _ => current.push(c),
+        }
+    }
+    let tail = current.trim();
+    if !tail.is_empty() {
+        statements.push(tail.to_string());
+    }
+    statements
+}
+
 /// Apply unapplied SQL migrations from `migrations_dir` in alphabetical order inside transactions.
 pub async fn run_migrations(pool: &SqlitePool, migrations_dir: &Path) -> Result<usize, String> {
     init_db(pool).await?;
@@ -70,14 +126,11 @@ pub async fn run_migrations(pool: &SqlitePool, migrations_dir: &Path) -> Result<
                 .await
                 .map_err(|e| format!("Failed to begin transaction for {name}: {e}"))?;
 
-            for stmt in sql.split(';') {
-                let trimmed = stmt.trim();
-                if !trimmed.is_empty() {
-                    sqlx::query(trimmed)
-                        .execute(&mut *tx)
-                        .await
-                        .map_err(|e| format!("Failed executing statement in {name}: {e}"))?;
-                }
+            for stmt in split_sql_statements(&sql) {
+                sqlx::query(&stmt)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| format!("Failed executing statement in {name}: {e}"))?;
             }
 
             sqlx::query("INSERT INTO _migrations (name) VALUES (?)")

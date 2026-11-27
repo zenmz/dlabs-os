@@ -277,3 +277,41 @@ fn test_secrets_permission_denied() {
         "permission-denied: secrets:decrypt"
     );
 }
+
+/// A `;` in a comment or a string literal is SQL text, not a statement boundary (AiChat 0003 failed on one).
+#[tokio::test]
+async fn migrations_keep_semicolons_inside_comments_and_strings() {
+    let pool = DbPool::connect_in_memory().await.unwrap();
+    let sqlite_pool = pool.inner().clone();
+    let temp_dir = tempfile::tempdir().unwrap();
+    tokio::fs::write(
+        temp_dir.path().join("0001_notes.sql"),
+        "-- `closing` is the claim; `review_before` restores the guard\n\
+         CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);\n\
+         INSERT INTO notes (body) VALUES ('a; b');\n\
+         CREATE INDEX idx_notes_body ON notes(body);\n",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(run_migrations(&sqlite_pool, temp_dir.path()).await.unwrap(), 1);
+    let body: String = sqlx::query_scalar("SELECT body FROM notes").fetch_one(&sqlite_pool).await.unwrap();
+    assert_eq!(body, "a; b");
+}
+
+/// A failing statement rolls the whole file back and leaves it unrecorded, so a fixed file applies on the next boot.
+#[tokio::test]
+async fn a_failed_migration_rolls_back_and_is_not_recorded() {
+    let pool = DbPool::connect_in_memory().await.unwrap();
+    let sqlite_pool = pool.inner().clone();
+    let temp_dir = tempfile::tempdir().unwrap();
+    let file = temp_dir.path().join("0001_half.sql");
+    tokio::fs::write(&file, "CREATE TABLE half (id INTEGER);\nTHIS IS NOT SQL;\n").await.unwrap();
+
+    assert!(run_migrations(&sqlite_pool, temp_dir.path()).await.is_err());
+    let tables: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'half'").fetch_one(&sqlite_pool).await.unwrap();
+    assert_eq!(tables, 0, "the half-applied file is rolled back");
+
+    tokio::fs::write(&file, "CREATE TABLE half (id INTEGER);\n").await.unwrap();
+    assert_eq!(run_migrations(&sqlite_pool, temp_dir.path()).await.unwrap(), 1);
+}
