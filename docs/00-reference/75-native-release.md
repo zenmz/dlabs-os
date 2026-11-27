@@ -3,7 +3,7 @@
 Assembling, publishing, verifying, and installing the self-contained bundle for machines without containers. Container path: [`72-container-image.md`](72-container-image.md).
 
 > [!NOTE]
-> **Phase 6 Native Release Pipeline:** The native release pipeline (`.gitea/workflows/build-bundle.yml` and `cargo xtask release` / `cargo xtask update-manifest`) replaces legacy `core:bundle` with:
+> **Phase 6 Native Release Pipeline:** The native release pipeline (`.github/workflows/release.yml` on GitHub Actions, plus `cargo xtask release` / `cargo xtask update-manifest`) replaces legacy `core:bundle` with:
 > - Tauri 2 desktop installers: `.dmg` on macOS, `.AppImage`/`.deb` on Linux, NSIS `.exe`/`.msi` on Windows.
 > - Headless server cross-target binaries: `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, and `x86_64-pc-windows-gnu` packages (`dlabs-server`).
 > - Signed update manifests: `latest.json`, `stable.json`, and `beta.json` generated per release channel.
@@ -27,18 +27,7 @@ php artisan core:bundle --cache-daemon=/cache-target    # persistent Rust target
 
 ## Publishing
 
-A push of tag `v*` assembles the official artifacts (separate from CI builds on `main`).
-
-| Target | Assembled by |
-|---|---|
-| `linux-amd64` | CI runner `vps-amd64`, native |
-| `linux-arm64` | same runner, cross (`gcc-aarch64-linux-gnu` + rustup target) |
-| `windows-amd64` | same runner, cross (mingw-w64 + downloaded Windows PHP/rr/node) |
-| `darwin-arm64` | **manual** on a Mac (`make bundle`), attached to the same release; macOS has no legitimate cross-compile path |
-
-- The three CI targets run in **one step, sequentially** (`.gitea/workflows/build-bundle.yml`); each artifact is checked by `.deploy/periksa-artefak.sh` before attaching to the release. The checker lives in the repo so it can run by hand on local artifacts.
-- Bundler image: `docker build -t dlabsos-bundler:local -f .deploy/docker/Dockerfile.bundler .deploy/docker`.
-- **Format is gzip, not zstd:** on fresh Debian 11, Ubuntu 20.04/24.04, Rocky 9, Alpine, `tar`+`gzip` exist and `zstd`/`xz` do not; a zstd artifact would require internet to install a tool.
+A push of a `v*` or `build*` tag runs `.github/workflows/release.yml` on GitHub Actions: one job per runner (`macos-latest` → `.dmg`/`.app` for `aarch64-apple-darwin`, `ubuntu-22.04` → `.deb`/`.AppImage`, `windows-latest` → NSIS `.exe`), each running `cargo xtask desktop-bundle` then `tauri-action`, which attaches the installers to the release of that tag. Jobs stop after 120 minutes. There is no other CI: the Gitea workflows were removed.
 
 ### Compatibility floor
 

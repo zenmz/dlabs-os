@@ -134,7 +134,8 @@ Port the core platform fixes: installer slug guard, package runtime refresh, Key
 - **Verify:** `cargo test -p dlabs-commerce`, `cargo test --manifest-path plugins/DMarket/Cargo.toml`
 
 ### S3.7 Release workflow parity and harness doc
-- **Status:** todo
+- **Status:** n/a
+- **Done:** the Gitea workflows were removed; desktop installers come only from `.github/workflows/release.yml` (see `docs/00-reference/75-native-release.md#publishing`), so there is no `build-bundle.yml` to keep in parity.
 - **Upstream:** 16605a9, bbeb402, a6e246d, 855baae, 3025478, plus `app/Support/CoreBundle.php` and `.gitea/workflows/build-bundle.yml`.
 - **Rust target:** `.gitea/workflows/build-bundle.yml`, `docs/00-reference/75-native-release.md`, `docs/00-reference/70-docker-test-harness.md`.
 - **Change:**

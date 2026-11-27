@@ -17,8 +17,7 @@
 #   .deploy/build-docker.sh --context homelab --push
 #   .deploy/build-docker.sh --toolchain          # rebuild base + builder first
 #
-# This script never touches credentials. CI publishes via .gitea/workflows/build-image.yml with
-# its run token; `--push` from your own machine needs a prior human `docker login git.dlabs.id`.
+# This script never touches credentials: `--push` needs a prior human `docker login git.dlabs.id`.
 
 set -euo pipefail
 

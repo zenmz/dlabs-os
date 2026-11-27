@@ -43,8 +43,8 @@ docker compose up
 `.deploy/build-docker.sh` wraps all three (`--toolchain`) and can push the result to the registry
 (`--push`).
 
-The image **published** to the registry is not built by these steps: that is CI work
-(`.gitea/workflows/build-image.yml`, runner `vps-amd64`, see
+The image **published** to the registry is not built by these steps: that is `.deploy/build-docker.sh`
+run on the `vps-amd64` build host (see
 [`docs/00-reference/72-container-image.md`](../../docs/00-reference/72-container-image.md)).
 The steps above build the harness on your own machine.
 

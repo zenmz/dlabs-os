@@ -3,7 +3,7 @@
 Building, pruning, and publishing the container image, and what it holds at runtime. Harness usage: [`70-docker-test-harness.md`](70-docker-test-harness.md); non-container installs: [`75-native-release.md`](75-native-release.md).
 
 > [!NOTE]
-> **Phase 6 Native Server Container:** The native image `dlabsos-server:latest` is built from `Dockerfile.server` (multi-stage Alpine image with non-root user `dlabs:1000`, containing `apps/server`). It eliminates PHP, Node.js, and Python runtimes from the container distribution. The pipeline (`.gitea/workflows/build-image.yml` and `.deploy/build-docker.sh`) builds both native and legacy images until Phase 7 cutover.
+> **Phase 6 Native Server Container:** The native image `dlabsos-server:latest` is built from `Dockerfile.server` (multi-stage Alpine image with non-root user `dlabs:1000`, containing `apps/server`). It eliminates PHP, Node.js, and Python runtimes from the container distribution. `.deploy/build-docker.sh` builds both native and legacy images until Phase 7 cutover; no CI job runs it.
 
 ## Build rules
 
@@ -11,8 +11,8 @@ Building, pruning, and publishing the container image, and what it holds at runt
 |---|---|---|
 | Daemon list comes from manifests | `php artisan daemon:build` reads each manifest's `"daemon"` block; the Dockerfile never names daemons | no drift when daemons move to packages |
 | Non-core packages pruned upstream | `php artisan package:prune-noncore` removes anything without `"protected": true` before classmap, daemons, assets | local non-built-in packages must not land in the public image |
-| Built by a self-hosted CI runner | `.gitea/workflows/build-image.yml` | BuildKit cache + native amd64/arm64 without QEMU |
-| No tests in the pipeline | `tests/` in `.dockerignore`; composer `--no-dev --no-scripts`; `tests/Feature/BuildExcludesTestsTest.php` rejects test commands in `Dockerfile`, `.deploy/`, `.gitea/workflows/` | tests already ran on the workstation. The "no non-core package slipped through" step checks the built artifact's composition and is allowed |
+| Built by hand on a build host | `.deploy/build-docker.sh` | BuildKit cache + native amd64/arm64 without QEMU |
+| No tests in the pipeline | `tests/` in `.dockerignore`; composer `--no-dev --no-scripts`; `tests/Feature/BuildExcludesTestsTest.php` rejects test commands in `Dockerfile` and `.deploy/` | tests already ran on the workstation. The "no non-core package slipped through" step checks the built artifact's composition and is allowed |
 | Toolchain ships in the image | `node` + `npm` (from `node:24-bookworm-slim` via a borrowed stage; `COPY --from` takes no variables), `composer`, `git` in `dlabsos-base` | packages ship as **source** and compile on the target node, so chunk hashes match the host kernel |
 
 ## Stages
@@ -42,7 +42,7 @@ A node receiving a package runs `PluginLifecycle::steps()` itself and recompiles
 
 ## Publishing
 
-`.gitea/workflows/build-image.yml` runs `.deploy/build-docker.sh` on `act_runner` labeled `vps-amd64`, pushing `git.dlabs.id/dlabs-os/core:latest` and `:{short-sha}`. Never built from a laptop.
+`.deploy/build-docker.sh` pushes `git.dlabs.id/dlabs-os/core:latest` and `:{short-sha}` when run on the `vps-amd64` build host. Never built from a laptop.
 
 - `dlabsos-base:local` / `dlabsos-builder:local` build only if absent; they change only on PHP/Go/Rust version bumps (`workflow_dispatch` input `toolchain`, default `false`, or `--toolchain`).
 - Runner is **host mode**: `docker build` uses the VPS's daemon and BuildKit cache (second build minutes vs hours; `docker` mode discards the cache).
