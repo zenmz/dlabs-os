@@ -5,7 +5,9 @@
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+#[cfg(unix)]
+use std::process::Command;
+use std::process::ExitCode;
 use std::sync::Arc;
 
 use dlabs_keyvault::{
