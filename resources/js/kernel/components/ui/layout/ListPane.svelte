@@ -5,19 +5,22 @@
     import { createColumnResize } from '../../../lib/columnResize.js';
 
     export let key = '';
+    export let width = undefined;
     export let title = '';
     export let subtitle = '';
     export let resizable = true;
     export let min = 200;
     export let max = 520;
 
-    let width = null;
-    const resize = createColumnResize(() => ({ key, min, max }), (w) => (width = w));
+    let savedWidth = null;
+    const resize = createColumnResize(() => ({ key, min, max }), (w) => (savedWidth = w));
+
+    $: widthCss = savedWidth !== null ? `${savedWidth}px` : typeof width === 'number' ? `${width}px` : width;
 
     onMount(() => resize.load());
 </script>
 
-<section class="dlabsos-list-pane" style={width === null ? null : `width:${width}px`}>
+<section class="dlabsos-list-pane" style={widthCss ? `width:${widthCss}` : null}>
     <header class="dlabsos-list-pane-header">
         {#if $$slots.leading}<div class="dlabsos-list-pane-leading"><slot name="leading" /></div>{/if}
         <div class="dlabsos-list-pane-heading">

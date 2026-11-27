@@ -7,18 +7,31 @@
 
     // A content heading belongs in <PageHeader>; there is no `title` prop.
     export let key = '';
+    export let width = undefined;
+    export let gap = undefined;
+    export let surface = undefined; // undefined | 'soft'
     export let resizable = true;
     export let min = 160;
     export let max = 520;
     export let collapsed = false;
 
     // Inline display:none when collapsed: plugin styles that set the sidebar's display are unlayered and would beat a class.
-    // null = use the default width from app.css (never dragged/saved).
-    let width = null;
+    // null = use the `width` prop or default width from app.css (never dragged/saved).
+    let savedWidth = null;
     let el;
     let rootWindow = null;
 
-    const resize = createColumnResize(() => ({ key, min, max }), (w) => (width = w));
+    const resize = createColumnResize(() => ({ key, min, max }), (w) => (savedWidth = w));
+
+    $: widthCss = savedWidth !== null ? `${savedWidth}px` : typeof width === 'number' ? `${width}px` : width;
+    $: gapCss = gap === 0 ? '0px' : typeof gap === 'number' ? `var(--dlabsos-space-${gap})` : gap;
+    $: sidebarStyle = collapsed
+        ? 'display:none'
+        : [
+              widthCss ? `width:${widthCss}` : '',
+              gapCss ? `gap:${gapCss}` : '',
+              surface === 'soft' ? 'background:var(--dlabsos-surface-soft)' : '',
+          ].filter(Boolean).join('; ') || null;
 
     onMount(() => {
         if (el.parentElement?.classList.contains('dlabsos-split') && el.parentElement.firstElementChild === el) rootWindow = findLeadingWindow(el);
@@ -30,9 +43,12 @@
     onDestroy(() => releaseWindowFlag(rootWindow, 'has-root-sidebar', '.dlabsos-sidebar.is-window-root', el));
 </script>
 
-<aside bind:this={el} class="dlabsos-sidebar" class:is-window-root={rootWindow !== null} class:is-collapsed={collapsed} aria-hidden={collapsed || undefined} style={collapsed ? 'display:none' : width === null ? null : `width:${width}px`}>
+<aside bind:this={el} class="dlabsos-sidebar" class:is-window-root={rootWindow !== null} class:is-collapsed={collapsed} aria-hidden={collapsed || undefined} style={sidebarStyle}>
     {#if $$slots.actions}<div class="dlabsos-sidebar-actions"><slot name="actions" /></div>{/if}
-    <div class="dlabsos-sidebar-scroll"><slot /></div>
+    <div class="dlabsos-sidebar-scroll">
+        {#if $$slots.header}<div class="dlabsos-sidebar-header"><slot name="header" /></div>{/if}
+        <slot />
+    </div>
 </aside>
 {#if resizable && !collapsed}
     <div

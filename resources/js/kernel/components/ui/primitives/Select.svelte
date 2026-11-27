@@ -14,6 +14,7 @@
     export let disabled = false;
     export let invalid = false;
     export let size = 'md'; // 'sm' | 'md' | 'lg'
+    export let variant = 'default'; // 'default' | 'glass' | 'pill'
     export let id = undefined;
 
     $: normalized = options.map((o) =>
@@ -26,6 +27,8 @@
     {disabled}
     class:sm={size === 'sm'}
     class:lg={size === 'lg'}
+    class:is-glass={variant === 'glass'}
+    class:is-pill={variant === 'pill'}
     class:invalid
     {...$$restProps}
     bind:value

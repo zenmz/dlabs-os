@@ -117,7 +117,8 @@
         cursor: not-allowed;
     }
 
-    .is-pressed {
+    /* Two classes, so a pressed toggle still shows on variants declared below (ghost, secondary…). */
+    .dlabsos-btn.is-pressed {
         background: rgb(var(--dlabsos-blue-rgb) / 0.14);
         color: var(--dlabsos-blue);
     }

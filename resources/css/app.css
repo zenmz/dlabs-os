@@ -68,14 +68,26 @@
         /* PageHeader band material: the only window surface allowed a backdrop blur, small enough to stay off the GPU budget. */
         --dlabsos-material-bar-bg: color-mix(in srgb, var(--dlabsos-surface-strong) 72%, transparent);
         --dlabsos-material-bar-filter: blur(20px) saturate(180%);
+        /* Menu material: menus are small and short-lived, so their backdrop blur stays cheap, unlike full windows. */
+        --dlabsos-material-menu-bg: color-mix(in srgb, var(--dlabsos-surface-strong) 58%, transparent);
+        --dlabsos-material-menu-filter: blur(28px) saturate(190%);
         /* Opaque enough to keep --dlabsos-text readable over any background photo. */
         --dlabsos-surface-soft: rgb(255 255 255 / 0.6);
         --dlabsos-surface-hover: rgb(var(--dlabsos-blue-rgb) / 0.12);
         --dlabsos-hover-bg: rgb(var(--dlabsos-blue-rgb) / 0.08);
         --dlabsos-surface-border: rgb(255 255 255 / 0.65);
         --dlabsos-divider: rgb(255 255 255 / 0.5);
-        --dlabsos-input-bg: rgb(255 255 255 / 0.8);
-        --dlabsos-input-bg-solid: rgb(255 255 255 / 0.8);
+        --dlabsos-input-bg: rgb(255 255 255 / 0.68);
+        --dlabsos-input-bg-solid: rgb(255 255 255 / 0.92);
+        --dlabsos-input-highlight: inset 0 1px 0 rgb(255 255 255 / 0.65);
+
+        /* Glassy control material (search pills, sticky sidebar inputs, glass fields). */
+        --dlabsos-glass-bg: rgb(255 255 255 / 0.36);
+        --dlabsos-glass-bg-focus: rgb(255 255 255 / 0.68);
+        --dlabsos-glass-border: rgb(255 255 255 / 0.68);
+        --dlabsos-glass-shadow: 0 2px 10px rgb(0 0 0 / 0.06), 0 0 0 0.5px rgb(0 0 0 / 0.08);
+        --dlabsos-glass-filter: blur(18px) saturate(180%);
+        --dlabsos-sidebar-scrim: color-mix(in srgb, var(--dlabsos-surface-strong) 91%, var(--dlabsos-text) 9%);
 
         --dlabsos-text: #1d1d1f;
         /* Neutral grays (muted ~6:1, dim ~5:1 on white); dim is for secondary hints, paler macOS grays read too faint over glass widgets and tinted cards. */
@@ -194,8 +206,15 @@
         --dlabsos-hover-bg: rgb(var(--dlabsos-blue-rgb) / 0.16);
         --dlabsos-surface-border: rgb(255 255 255 / 0.18);
         --dlabsos-divider: rgb(255 255 255 / 0.14);
-        --dlabsos-input-bg: rgb(10 15 21 / 0.8);
-        --dlabsos-input-bg-solid: rgb(10 15 21 / 0.8);
+        --dlabsos-input-bg: rgb(255 255 255 / 0.07);
+        --dlabsos-input-bg-solid: rgb(16 22 30 / 0.9);
+        --dlabsos-input-highlight: inset 0 1px 0 rgb(255 255 255 / 0.08);
+
+        --dlabsos-glass-bg: rgb(255 255 255 / 0.06);
+        --dlabsos-glass-bg-focus: rgb(20 27 37 / 0.72);
+        --dlabsos-glass-border: rgb(255 255 255 / 0.16);
+        --dlabsos-glass-shadow: 0 2px 10px rgb(0 0 0 / 0.28), 0 0 0 0.5px rgb(255 255 255 / 0.08);
+        --dlabsos-sidebar-scrim: color-mix(in srgb, var(--dlabsos-surface-strong) 82%, black 18%);
 
         --dlabsos-text: #f5f5f7;
         --dlabsos-text-muted: #a1a1a6;
@@ -279,13 +298,14 @@
         @apply transition-colors duration-150;
     }
 
-    /* macOS-style (HIG) focus ring: one soft ring in the brand --dlabsos-blue around the focused control. box-shadow, not border width, so layout does not shift. */
+    /* macOS Tahoe-style focus: deepens the glass + subtle border + accent caret without an outer blue ring. */
     input:focus,
     select:focus,
     textarea:focus {
         outline: none;
-        border-color: rgb(var(--dlabsos-blue-rgb) / 0.55);
-        box-shadow: 0 0 0 3px rgb(var(--dlabsos-blue-rgb) / 0.18);
+        background: var(--dlabsos-glass-bg-focus);
+        border-color: var(--dlabsos-glass-border);
+        box-shadow: var(--dlabsos-glass-shadow);
     }
 
     button,
@@ -322,20 +342,34 @@
     /* Form controls in @layer dlabsos-base: beat preflight by layer order, :where() (0,0,0) like table/typography. The :not() chain stays ONLY for function (excluding checkbox/radio/range/file/... from the field box look). Utilities (.w-full), component classes and scoped <style> still win. radius-md mimics macOS field rounding. */
     :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']), select, textarea) {
         box-sizing: border-box;
-        background: var(--dlabsos-input-bg);
-        border: 1px solid var(--dlabsos-input-border);
+        background: var(--dlabsos-glass-bg);
+        -webkit-backdrop-filter: var(--dlabsos-glass-filter);
+        backdrop-filter: var(--dlabsos-glass-filter);
+        border: 1px solid var(--dlabsos-glass-border);
         border-radius: var(--dlabsos-radius-md);
+        box-shadow: var(--dlabsos-glass-shadow);
         padding: var(--dlabsos-space-2) var(--dlabsos-space-3);
         font-size: var(--dlabsos-fs-body);
         font-weight: var(--dlabsos-fw-regular);
         color: var(--dlabsos-text);
+        caret-color: var(--dlabsos-blue);
         font-family: inherit;
+        transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     }
 
     :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']), select) {
         height: var(--dlabsos-control-h-md);
         line-height: 1.25;
         padding-block: 0;
+        border-radius: var(--dlabsos-radius-full);
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+        :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):not([type='reset']):not([type='image']), select, textarea) {
+            background: var(--dlabsos-input-bg-solid);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
     }
 
     textarea {
@@ -659,7 +693,7 @@
         flex-shrink: 0;
     }
     .dlabsos-sidebar.is-window-root {
-        padding-top: var(--dlabsos-window-bar-h);
+        padding: var(--dlabsos-window-bar-h) 0 0;
         overflow: hidden;
     }
     .dlabsos-sidebar.is-window-root > .dlabsos-sidebar-scroll {
@@ -668,6 +702,7 @@
         flex: 1 1 0;
         min-height: 0;
         gap: inherit;
+        padding: 0 0.65rem 0.6rem;
         overflow-y: auto;
         overscroll-behavior: contain;
     }
@@ -702,12 +737,37 @@
         padding-top: var(--dlabsos-window-bar-h);
     }
 
-    /* The pill is the icon wrapper when present; its inner bare input must stay unstyled. */
+    /* Pinned sticky header inside the sidebar scroller: solid scrim at the top fading to transparent below so scrolled items glide behind the glassy search pill. */
+    .dlabsos-sidebar-header {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        gap: inherit;
+        margin: 0 -0.65rem;
+        padding: 0 0.65rem var(--dlabsos-space-3);
+        background: linear-gradient(
+            to bottom,
+            var(--dlabsos-sidebar-scrim) 0%,
+            color-mix(in srgb, var(--dlabsos-sidebar-scrim) 72%, transparent) 55%,
+            transparent 100%
+        );
+        flex-shrink: 0;
+    }
+
+    /* Sidebar search inputs adopt the frosted glassy pill material; its inner bare input stays unstyled. */
     .dlabsos-sidebar .dlabsos-input-icon,
     .dlabsos-sidebar input[type='search']:not(.dlabsos-input-icon input) {
         border-radius: var(--dlabsos-radius-full);
-        background: var(--dlabsos-fill-secondary);
-        border-color: transparent;
+        background: var(--dlabsos-glass-bg);
+        -webkit-backdrop-filter: var(--dlabsos-glass-filter);
+        backdrop-filter: var(--dlabsos-glass-filter);
+        border-color: var(--dlabsos-glass-border);
+        box-shadow: var(--dlabsos-glass-shadow);
+    }
+    .dlabsos-sidebar-scroll > .dlabsos-input-icon,
+    .dlabsos-sidebar-scroll > input[type='search']:not(.dlabsos-input-icon input) {
         margin-bottom: 0.4rem;
     }
 
@@ -724,7 +784,7 @@
         margin: 0 -0.25rem;
         cursor: col-resize;
         position: relative;
-        z-index: 1;
+        z-index: 4;
     }
 
     .dlabsos-sidebar-resizer::after {
@@ -1002,7 +1062,7 @@
         color: var(--dlabsos-text-on-accent);
     }
 
-    /* "Input with icon" wrapper (search pill etc.): the focus ring moves to the wrapper via :focus-within and the inner input is bare (see Input.svelte). */
+    /* "Input with icon" wrapper: glass pill by default (matching single-line inputs); focus moves to wrapper and inner input stays bare. */
     .dlabsos-input-icon {
         box-sizing: border-box;
         display: flex;
@@ -1010,11 +1070,15 @@
         gap: var(--dlabsos-space-2);
         height: var(--dlabsos-control-h-md);
         padding: 0 var(--dlabsos-space-3);
-        background: var(--dlabsos-input-bg);
-        border: 1px solid var(--dlabsos-input-border);
-        border-radius: var(--dlabsos-radius-md);
+        background: var(--dlabsos-glass-bg);
+        -webkit-backdrop-filter: var(--dlabsos-glass-filter);
+        backdrop-filter: var(--dlabsos-glass-filter);
+        border: 1px solid var(--dlabsos-glass-border);
+        border-radius: var(--dlabsos-radius-full);
+        box-shadow: var(--dlabsos-glass-shadow);
         font-size: var(--dlabsos-fs-body);
         color: var(--dlabsos-text-muted);
+        transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     }
     .dlabsos-input-icon.sm {
         height: var(--dlabsos-control-h-sm);
@@ -1026,16 +1090,30 @@
         padding: 0 var(--dlabsos-space-4);
         font-size: var(--dlabsos-fs-lg);
     }
-    /* <Input variant="pill">: the sidebar search look anywhere, e.g. a detail-pane toolbar. */
+    /* variant="glass": rounded rectangle glass when pill is not desired; variant="pill" keeps full pill. */
+    .dlabsos-input-icon.is-glass,
+    input.is-glass,
+    select.is-glass {
+        border-radius: var(--dlabsos-radius-md);
+    }
     .dlabsos-input-icon.is-pill,
-    input.is-pill {
-        border-color: transparent;
+    input.is-pill,
+    select.is-pill {
         border-radius: var(--dlabsos-radius-full);
-        background: var(--dlabsos-fill-secondary);
     }
     .dlabsos-input-icon:focus-within {
-        border-color: rgb(var(--dlabsos-blue-rgb) / 0.55);
-        box-shadow: 0 0 0 3px rgb(var(--dlabsos-blue-rgb) / 0.18);
+        background: var(--dlabsos-glass-bg-focus);
+        border-color: var(--dlabsos-glass-border);
+        box-shadow: var(--dlabsos-glass-shadow);
+    }
+    @media (prefers-reduced-transparency: reduce) {
+        .dlabsos-input-icon,
+        .dlabsos-sidebar .dlabsos-input-icon,
+        .dlabsos-sidebar input[type='search']:not(.dlabsos-input-icon input) {
+            background: var(--dlabsos-input-bg-solid);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
     }
     .dlabsos-input-icon input {
         flex: 1;
@@ -1043,17 +1121,24 @@
         height: auto;
         min-height: 0;
         border: none;
+        border-radius: 0;
         background: transparent;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        box-shadow: none;
         color: var(--dlabsos-text);
+        caret-color: var(--dlabsos-blue);
         font-size: inherit;
         line-height: 1.25;
         outline: none;
         padding: 0;
         width: auto;
     }
-    .dlabsos-input-icon input:focus {
+    .dlabsos-input-icon input:focus,
+    .dlabsos-input-icon input:focus-visible {
         box-shadow: none;
         border-color: transparent;
+        background: transparent;
     }
 
     /* WebKit's native clear button on <input type="search"> is disabled GLOBALLY: it is a system-blue glyph outside every token/theme. A field needing one draws its own with <Button variant="ghost">. */
@@ -1245,12 +1330,21 @@
 
     /* Menu / dropdown: floating action list. */
     .dlabsos-menu {
-        background: var(--dlabsos-panel-bg);
-        border: 1px solid var(--dlabsos-panel-border);
-        border-radius: var(--dlabsos-radius-md);
+        background: var(--dlabsos-material-menu-bg);
+        -webkit-backdrop-filter: var(--dlabsos-material-menu-filter);
+        backdrop-filter: var(--dlabsos-material-menu-filter);
+        border: 1px solid var(--dlabsos-surface-border);
+        border-radius: var(--dlabsos-radius-lg);
         box-shadow: var(--dlabsos-shadow-md);
         padding: var(--dlabsos-space-1);
         min-width: 10rem;
+    }
+    @media (prefers-reduced-transparency: reduce) {
+        .dlabsos-menu {
+            background: var(--dlabsos-panel-bg-solid);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
     }
     .dlabsos-menu-item {
         display: flex;

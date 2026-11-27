@@ -10,6 +10,7 @@
 <script>
     let className = '';
     export { className as class };
+    export let fill = false;
 </script>
 
-<div class="dlabsos-split {className}" {...$$restProps}><slot /></div>
+<div class="dlabsos-split {className}" style={fill ? 'flex:1 1 0; min-height:0; min-width:0; height:auto;' : null} {...$$restProps}><slot /></div>

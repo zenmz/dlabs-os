@@ -166,7 +166,7 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Verify:** `pnpm build`, `pnpm test:js`, then open DSystem and check the Daemon and P2P-trust categories render and act.
 
 ### S1.11 Glass menus, pressed buttons, sticky sidebar header and glass-pill inputs
-- **Status:** todo. Rust `.dlabsos-menu` is the solid panel, `Button.svelte` shows no pressed state on `ghost`/`secondary`, and `Sidebar.svelte` has no sticky header.
+- **Status:** done. Applied `9d8714d`, `bf6f7a0` and `a6cc086` (DMarket `App.svelte` deferred to S4.14); the design-system paragraph was merged by hand.
 - **Upstream:** 9d8714d (pressed Button), bf6f7a0 (frosted `.dlabsos-menu`, tokens `--dlabsos-material-menu-bg`/`--dlabsos-material-menu-filter`, `prefers-reduced-transparency` fallback, DCalendar Today in `WidgetCard`), a6cc086 (layout props on `Content`/`ListPane`/`Split`, sticky `Sidebar` header, glass-pill `Input`, `Select` sizing).
 - **Rust target:** `resources/css/app.css`, `resources/js/kernel/components/ui/{primitives/Button,primitives/Input,primitives/Select,layout/Content,layout/ListPane,layout/Sidebar,layout/Split}.svelte`, `widgets/DCalendar/frontend/Today.svelte`. No Rust crate changes.
 - **Change:**

@@ -1,7 +1,7 @@
 <!-- Rail card: today's date, the next or current event, today's list; also hosts the reminder loop because it is always mounted. -->
 <script>
     import { onDestroy, onMount } from 'svelte';
-    import { Card, Row, Badge, EmptyState, Alert, Button, Muted } from '@dlabsos/ui';
+    import { WidgetCard, Row, Badge, EmptyState, Alert, Button, Muted } from '@dlabsos/ui';
     import { locale } from '@dlabsos/i18n';
     import { translateApiError } from '@dlabsos/kernel/lib/apiError.js';
     import { swallow } from '@dlabsos/kernel/lib/log.js';
@@ -163,7 +163,7 @@
 </script>
 
 <div class="dcalendar-today">
-    <Card flush>
+    <WidgetCard>
         <div class="dcalendar-today-body">
             <div class="dcalendar-today-head">
                 <button type="button" class="dcalendar-today-date" on:click={() => openCalendar(todayIso)}>{dateTitle}</button>
@@ -211,7 +211,7 @@
                 {/if}
             {/if}
         </div>
-    </Card>
+    </WidgetCard>
 </div>
 
 <style>
@@ -219,16 +219,18 @@
         width: 100%;
         height: 100%;
         container-type: size;
+        /* named: WidgetCard is a size container too, and the thresholds below are measured against the whole card */
+        container-name: dcalendar-today;
     }
-    .dcalendar-today :global(.dlabsos-card) {
-        height: 100%;
+    /* a tighter inset than the card default: the 4-column minimum card needs the width for the status picker */
+    .dcalendar-today :global(.dlabsos-widget-card) {
+        padding: var(--dlabsos-space-3);
     }
     .dcalendar-today-body {
         display: flex;
         flex-direction: column;
         gap: var(--dlabsos-space-2);
-        padding: var(--dlabsos-space-3);
-        height: 100%;
+        flex: 1;
         min-height: 0;
         box-sizing: border-box;
     }
@@ -250,7 +252,7 @@
         white-space: nowrap;
     }
     /* a narrow card drops the "set by you until …" sublabel; the chosen expiry stays checked in the status menu */
-    @container (max-width: 26rem) {
+    @container dcalendar-today (max-width: 26rem) {
         .dcalendar-today-head :global(.dlabsos-picker-badge) {
             display: none;
         }
@@ -274,7 +276,7 @@
         gap: var(--dlabsos-space-1);
         padding: var(--dlabsos-space-2);
         border-radius: var(--dlabsos-radius-md);
-        background: var(--dlabsos-panel-bg-muted);
+        background: var(--dlabsos-fill-secondary);
     }
     .dcalendar-today-next.is-now {
         border-left: 3px solid var(--dlabsos-blue);
@@ -313,7 +315,7 @@
         overflow-y: auto;
     }
     /* a short card keeps only the date and the next event */
-    @container (max-height: 9rem) {
+    @container dcalendar-today (max-height: 9rem) {
         .dcalendar-today-list,
         .dcalendar-today :global(.dlabsos-empty) {
             display: none;
