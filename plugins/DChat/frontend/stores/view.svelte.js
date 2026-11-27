@@ -9,7 +9,7 @@ import { MENTION_RE, encodeMentions as _encodeMentions, decodeMentions as _decod
 import PipCall from '../components/PipCall.svelte';
 import ForwardDialog from '../components/ForwardDialog.svelte';
 import { composerKeydown } from '@dlabsos/kernel/lib/formKeys.js';
-import { docPreviewKind, recordSupportReason, mediaBlockedMessage } from '../lib/media.js';
+import { docPreviewKind, recordSupportReason, mediaBlockedMessage, desktopPrivacyPane, openPrivacySettings } from '../lib/media.js';
 import { WINDOW_STEP } from '../lib/window.js';
 import { draftKey, readDrafts, withDraft } from '../lib/drafts.js';
 import { fileToAvatar } from '../lib/avatar.js';
@@ -253,7 +253,12 @@ export function createViewStore({ hub, svc, ctx, focus, ComposeDialog, SettingsD
         try {
             recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         } catch (_) {
-            toast({ message: mediaBlockedMessage(tr, 'store.micBlocked', 'store.micBlockedDesktop'), variant: 'danger' });
+            const pane = desktopPrivacyPane('voice');
+            toast({
+                message: mediaBlockedMessage(tr, 'store.micBlocked', 'store.micBlockedDesktop'),
+                variant: 'danger',
+                action: pane ? { label: tr('ui.call.openSettings'), onClick: () => openPrivacySettings(pane) } : undefined,
+            });
             return;
         }
         recChunks = [];

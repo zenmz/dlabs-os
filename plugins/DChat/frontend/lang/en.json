@@ -152,6 +152,7 @@
     "ui.call.needSecure": "Calls need a secure connection: open DLabsOS over https:// or http://localhost.",
     "ui.call.screenDenied": "Screen sharing permission denied.",
     "ui.call.mediaBlocked": "Camera/microphone access is blocked: allow it in the browser settings.",
+    "ui.call.openSettings": "Open Settings",
     "ui.call.mediaBlockedDesktop": "Camera/microphone access is blocked: allow DLabsOS under Camera and Microphone in {settings}, then try again.",
     "desktop.privacy.macos": "System Settings → Privacy & Security",
     "desktop.privacy.windows": "Settings → Privacy & security",

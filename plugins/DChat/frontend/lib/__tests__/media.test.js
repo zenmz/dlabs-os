@@ -1,7 +1,7 @@
 // Unit test for lib/media.js: voice/image/video detection, size format, emoji-jumbo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseVoiceName, mediaKind, docPreviewKind, fmtSize, isEmojiOnly, recordSupportReason, mediaBlockedMessage } from '../media.js';
+import { parseVoiceName, mediaKind, docPreviewKind, fmtSize, isEmojiOnly, recordSupportReason, mediaBlockedMessage, desktopPrivacyPane } from '../media.js';
 
 test('docPreviewKind: previewable documents', () => {
     assert.equal(docPreviewKind('Laporan.PDF'), 'pdf');
@@ -88,4 +88,12 @@ test('mediaBlockedMessage: the desktop app names the OS privacy settings, a brow
     assert.equal(mediaBlockedMessage(t, 'browser', 'desktop', { __DLABS_DESKTOP__: { os: 'macos' } }), 'desktop|desktop.privacy.macos');
     assert.equal(mediaBlockedMessage(t, 'browser', 'desktop', { __DLABS_DESKTOP__: { os: 'windows' } }), 'desktop|desktop.privacy.windows');
     assert.equal(mediaBlockedMessage(t, 'browser', 'desktop', { __DLABS_DESKTOP__: { os: 'linux' } }), 'desktop|desktop.privacy.linux');
+});
+
+test('desktopPrivacyPane: only the desktop app that can open settings offers a pane, camera for video calls', () => {
+    const app = { __DLABS_DESKTOP__: { os: 'macos', canOpenPrivacySettings: true } };
+    assert.equal(desktopPrivacyPane('camera', app), 'camera');
+    assert.equal(desktopPrivacyPane('voice', app), 'microphone');
+    assert.equal(desktopPrivacyPane('voice', { __DLABS_DESKTOP__: { os: 'linux', canOpenPrivacySettings: false } }), null);
+    assert.equal(desktopPrivacyPane('voice', {}), null);
 });

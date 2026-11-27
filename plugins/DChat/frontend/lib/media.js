@@ -101,3 +101,14 @@ export function mediaBlockedMessage(t, browserKey, desktopKey, win = globalThis.
     const settingsKey = desktopPrivacySettingsKey(win);
     return settingsKey ? t(desktopKey, { settings: t(settingsKey) }) : t(browserKey);
 }
+
+/** Privacy pane to offer when a call or voice note was refused: `camera` for video, `microphone` otherwise; null outside the desktop app. */
+export function desktopPrivacyPane(kind, win = globalThis.window) {
+    if (!win?.__DLABS_DESKTOP__?.canOpenPrivacySettings) return null;
+    return kind === 'camera' ? 'camera' : 'microphone';
+}
+
+/** Opens that pane in the OS settings, like a native app's "Open Settings" button. */
+export function openPrivacySettings(pane, win = globalThis.window) {
+    return win?.__DLABS_DESKTOP__?.openPrivacySettings?.(pane) ?? Promise.resolve(false);
+}

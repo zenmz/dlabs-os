@@ -3,7 +3,7 @@
     import { onMount, onDestroy } from 'svelte';
     import { Button, Icon } from '@dlabsos/ui';
     import * as ringtone from '../lib/ringtone.js';
-    import { mediaBlockedMessage } from '../lib/media.js';
+    import { mediaBlockedMessage, desktopPrivacyPane, openPrivacySettings } from '../lib/media.js';
     import { isReachableCandidate, waitFirstReachable, summarizeCandidates, sdpCandidateLines } from '../lib/callIce.js';
 
     // What reached this side from the peer, so a failed call shows whether candidates ever arrived.
@@ -32,6 +32,8 @@
     let phase = mode === 'callee' ? 'incoming' : 'ringing';
     let statusText = mode === 'callee' ? $t('ui.call.incoming') : $t('ui.call.calling');
     let errorMsg = '';
+    // Set when the OS refused camera/microphone in the desktop app: the failed call offers its settings pane.
+    let blockedPane = null;
     let reconnecting = false;
     let hasRemote = false;
     let micOn = true;
@@ -123,7 +125,9 @@
             return $t('ui.call.needSecure');
         }
         if (name === 'NotAllowedError' || name === 'SecurityError') {
-            return kind === 'screen' ? $t('ui.call.screenDenied') : mediaBlockedMessage($t, 'ui.call.mediaBlocked', 'ui.call.mediaBlockedDesktop');
+            if (kind === 'screen') return $t('ui.call.screenDenied');
+            blockedPane = desktopPrivacyPane(kind);
+            return mediaBlockedMessage($t, 'ui.call.mediaBlocked', 'ui.call.mediaBlockedDesktop');
         }
         if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return $t('ui.call.mediaNotFound');
         return e?.message || $t('ui.call.mediaFailed');
@@ -276,6 +280,7 @@
 
     function retry() {
         errorMsg = '';
+        blockedPane = null;
         reconnecting = false;
         hasRemote = false;
         remoteReady = false;
@@ -496,6 +501,9 @@
             <Button variant="danger" on:click={reject}><Icon name="phone-off" /> {$t('ui.call.reject')}</Button>
             <Button variant="primary" on:click={accept}><Icon name="phone" /> {$t('ui.call.accept')}</Button>
         {:else if phase === 'failed'}
+            {#if blockedPane}
+                <Button variant="primary" on:click={() => openPrivacySettings(blockedPane)}><Icon name="settings" /> {$t('ui.call.openSettings')}</Button>
+            {/if}
             {#if mode === 'caller'}
                 <Button variant="ghost" on:click={retry}><Icon name="rotate-cw" /> {$t('ui.call.retry')}</Button>
             {/if}
