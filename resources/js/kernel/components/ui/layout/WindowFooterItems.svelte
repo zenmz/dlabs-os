@@ -17,12 +17,12 @@
     {@const Icon = iconOf(item.icon)}
     {#if item.onClick}
         <button class="dlabsos-window-footer-item is-action" data-tone={item.tone ?? null} title={item.title ?? null} on:click={item.onClick}>
-            {#if item.spinner}<Spinner size={11} />{:else if Icon}<Icon size={12} strokeWidth={1.8} />{/if}
+            {#if item.spinner}<Spinner size={11} />{:else if Icon}<svelte:component this={Icon} size={12} strokeWidth={1.8} />{/if}
             {item.text ?? ''}
         </button>
     {:else}
         <span class="dlabsos-window-footer-item" data-tone={item.tone ?? null} title={item.title ?? null}>
-            {#if item.spinner}<Spinner size={11} />{:else if Icon}<Icon size={12} strokeWidth={1.8} />{/if}
+            {#if item.spinner}<Spinner size={11} />{:else if Icon}<svelte:component this={Icon} size={12} strokeWidth={1.8} />{/if}
             {item.text ?? ''}
         </span>
     {/if}

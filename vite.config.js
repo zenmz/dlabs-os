@@ -4,6 +4,16 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { globSync, mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 
+// i18n catalogs are registered once into a module-level registry, so hot-swapping a lang JSON would leave the old strings in place.
+const reloadOnCatalogChange = {
+    name: 'dlabsos-catalog-reload',
+    handleHotUpdate({ file, server }) {
+        if (!/[\\/]lang[\\/][^\\/]+\.json$/.test(file)) return;
+        server.ws.send({ type: 'full-reload' });
+        return [];
+    },
+};
+
 // Each plugin has its own entry (plugins/{Name}/frontend/main.js) so Vite splits it into a lazy chunk.
 // globSync yields backslash paths on Windows, and Vite keys the manifest by this literal.
 const pluginEntries = globSync('plugins/*/frontend/main.js').map((p) => p.split(path.sep).join('/'));
@@ -69,6 +79,7 @@ export default defineConfig(({ command }) => ({
         hotFilePlugin(),
         tailwindcss(),
         svelte(),
+        reloadOnCatalogChange,
     ],
     build: {
         outDir: 'public/build',

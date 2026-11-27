@@ -1,6 +1,6 @@
-<!-- CodeEditor: syntax-highlighting code editor on CodeMirror 6, themed with --dlabsos-* tokens. `language`: php|javascript|json|yaml|markdown|mermaid|dbml (else plain); bind:value, readonly, diagnostics, completions, revealLine/insertText/getSelection via bind:this. For light display-only use <CodeBlock>. -->
+<!-- CodeEditor: syntax-highlighting code editor on CodeMirror 6, themed with --dlabsos-* tokens. `language`: php|javascript|typescript|json|yaml|markdown|mermaid|dbml (else plain); bind:value, readonly, diagnostics, completions, extensions, revealLine/insertText/getSelection via bind:this. For light display-only use <CodeBlock>. -->
 <script context="module">
-    const ALIASES = { js: 'javascript', yml: 'yaml', md: 'markdown', mmd: 'mermaid' };
+    const ALIASES = { js: 'javascript', ts: 'typescript', yml: 'yaml', md: 'markdown', mmd: 'mermaid' };
     // Languages using --dlabsos-* token highlighting; older ones keep the CodeMirror default style.
     const TOKEN_STYLED = new Set(['markdown', 'mermaid', 'dbml']);
 
@@ -27,6 +27,7 @@
     const SUPPORT = {
         php: () => once('php', () => import('@codemirror/lang-php').then((m) => m.php())),
         javascript: () => once('javascript', () => import('@codemirror/lang-javascript').then((m) => m.javascript())),
+        typescript: () => once('typescript', () => import('@codemirror/lang-javascript').then((m) => m.javascript({ typescript: true }))),
         json: () => once('json', () => import('@codemirror/lang-json').then((m) => m.json())),
         yaml: () => once('yaml', () => import('@codemirror/lang-yaml').then((m) => m.yaml())),
         mermaid: () => streamSupport('mermaidStreamParser'),
@@ -140,6 +141,8 @@
     export let fill = false;
     /** @type {{trigger: RegExp|string, source: (query: string, opts: {signal: AbortSignal}) => Promise<Array<{label: string, detail?: string, insert?: string, kind?: string}>>, debounceMs?: number} | null} */
     export let completions = null;
+    /** Extra CodeMirror extensions (e.g. a package's highlight style), applied after the built-in theme; pass a stable reference, a new one reconfigures. */
+    export let extensions = [];
 
     const dispatch = createEventDispatcher();
     let el;
@@ -178,7 +181,7 @@
 
         cm = { EditorView, EditorState, EditorSelection };
         lib = pure;
-        comps = { lang: new Compartment(), ro: new Compartment(), wrap: new Compartment(), attr: new Compartment(), lint: new Compartment(), complete: new Compartment() };
+        comps = { lang: new Compartment(), ro: new Compartment(), wrap: new Compartment(), attr: new Compartment(), lint: new Compartment(), complete: new Compartment(), extra: new Compartment() };
         // Source is read from current props per query; installed via languageData to merge with basicSetup's autocompletion().
         completionRunner = pure.createQueryRunner();
         const completionSource = pure.createCompletionSource(() => completions, completionRunner);
@@ -209,6 +212,7 @@
                     comps.lint.of([]),
                     comps.complete.of(completionOn ? completionExt : []),
                     theme,
+                    comps.extra.of(extensions ?? []),
                     EditorView.updateListener.of((u) => {
                         if (u.docChanged) {
                             value = u.state.doc.toString();
@@ -332,6 +336,7 @@
     $: if (view) applyDiagnostics(diagnostics);
     // Only toggling the presence of completions reconfigures; new object contents are read by the source on the next query.
     $: if (view) setCompletions(completions);
+    $: if (view) view.dispatch({ effects: comps.extra.reconfigure(extensions ?? []) });
 </script>
 
 <div class="dlabsos-codemirror" class:fill bind:this={el}></div>

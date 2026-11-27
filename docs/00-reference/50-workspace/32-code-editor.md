@@ -7,7 +7,7 @@ CodeMirror modules, language packs, and `@codemirror/lint` load via `import()` o
 | Part | Contract |
 |---|---|
 | `value` | `bind:value`. An external value differing from the editor content replaces the whole document (cursor lost); typing does not. Comparison is normalized (`\r\n`/`\r` → `\n`), so CRLF files emit no false `change`; `change` sends `\n`. |
-| `language` | `php`, `javascript` (`js`), `json`, `yaml` (`yml`), `markdown` (`md`), `mermaid` (`mmd`), `dbml`; else plain. `markdown`/`mermaid`/`dbml` highlight from `--dlabsos-*` tokens; `markdown` also highlights fenced mermaid/dbml/javascript/json/yaml/php. `mermaid`/`dbml` are light stream tokenizers (highlight only; syntax errors come from `renderDiagramSvg` via `diagnostics`). |
+| `language` | `php`, `javascript` (`js`), `typescript` (`ts`), `json`, `yaml` (`yml`), `markdown` (`md`), `mermaid` (`mmd`), `dbml`; else plain. `markdown`/`mermaid`/`dbml` highlight from `--dlabsos-*` tokens; `markdown` also highlights fenced mermaid/dbml/javascript/json/yaml/php. `mermaid`/`dbml` are light stream tokenizers (highlight only; syntax errors come from `renderDiagramSvg` via `diagnostics`). |
 | `readonly` / `readOnly` | Same; `readOnly` wins. |
 | `lineWrapping`, `fill` | `fill` fills the parent height (parent needs a height). |
 | `ariaLabel` | Label of `.cm-content` via `t()`; empty = catalog `codeEditor.label`. |
@@ -16,6 +16,7 @@ CodeMirror modules, language packs, and `@codemirror/lint` load via `import()` o
 | `completions` | `null` or `{ trigger, source, debounceMs? }` (below). |
 | `insertText(text, { select? })` | Inserts at each cursor/selection (`\n` normalized), scrolls, focuses; `select: true` selects it. No-op when `readonly`. Queued before ready (lands at offset 0, before queued `revealLine`). |
 | `getSelection()` | `{ from, to, text }` (UTF-16 offsets) or `null` before ready. |
+| `extensions` | Extra CodeMirror extensions appended after the built-in theme, e.g. a package's `syntaxHighlighting(HighlightStyle.define(…))`, which replaces the default style for languages not styled from `--dlabsos-*` tokens. Import from the same `@codemirror/*` packages the kernel uses. Pass a stable reference: a new array reconfigures the editor. |
 | Event `change` | `detail` = latest content, including external `value` replacement. |
 
 ## `completions`
