@@ -164,6 +164,7 @@ fn main() -> ExitCode {
                 .js_init_script(shell::init_script(std::env::consts::OS))
                 .build(),
         )
+        .invoke_handler(tauri::generate_handler![shell::client_log])
         .on_permission_request({
             let core_port = config.ports.core;
             move |webview, kind| shell::permission_response(&kind, webview.url().ok().as_ref(), core_port)

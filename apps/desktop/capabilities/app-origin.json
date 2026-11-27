@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "app-origin",
-  "description": "The workspace served by the app's own core may raise native notifications and open the OS privacy settings, nothing else",
+  "description": "The workspace served by the app's own core may raise native notifications, open the OS privacy settings and write its warnings to the app log, nothing else",
   "windows": [
     "main"
   ],
@@ -12,6 +12,7 @@
     ]
   },
   "permissions": [
+    "allow-client-log",
     "notification:allow-is-permission-granted",
     "notification:allow-request-permission",
     "notification:allow-notify",

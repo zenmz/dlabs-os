@@ -11,6 +11,17 @@ pub fn is_app_origin(url: &Url, core_port: u16) -> bool {
         && url.port_or_known_default() == Some(core_port)
 }
 
+/// Webview warnings and errors in the app log: a desktop app has no console anyone can open.
+#[tauri::command]
+pub fn client_log(level: String, message: String) {
+    let message: String = message.chars().take(8000).collect();
+    if level == "error" {
+        tracing::error!(target: "webview", "{message}");
+    } else {
+        tracing::warn!(target: "webview", "{message}");
+    }
+}
+
 pub fn permission_response(kind: &PermissionKind, url: Option<&Url>, core_port: u16) -> PermissionResponse {
     let granted_kind = matches!(
         kind,
@@ -51,6 +62,25 @@ pub fn init_script(os: &str) -> String {
     }},
   }});
   if (!hasIpc) return;
+  let forwarding = false;
+  const describe = (value) => {{
+    if (typeof value === 'string') return value;
+    if (value instanceof Error) return `${{value.name}}: ${{value.message}}`;
+    try {{ return JSON.stringify(value); }} catch (_) {{ return String(value); }}
+  }};
+  const forward = (level, args) => {{
+    if (forwarding) return;
+    forwarding = true;
+    try {{
+      ipc.invoke('client_log', {{ level, message: args.map(describe).join(' ') }}).catch(() => {{}});
+    }} catch (_) {{}} finally {{ forwarding = false; }}
+  }};
+  for (const level of ['warn', 'error']) {{
+    const original = console[level].bind(console);
+    console[level] = (...args) => {{ original(...args); forward(level, args); }};
+  }}
+  window.addEventListener('error', (e) => forward('error', [e.message, `${{e.filename}}:${{e.lineno}}`]));
+  window.addEventListener('unhandledrejection', (e) => forward('error', ['Unhandled rejection', e.reason]));
   class DesktopNotification extends EventTarget {{
     static permission = 'granted';
     static async requestPermission() {{
