@@ -90,10 +90,48 @@
         color: var(--dlabsos-text);
         text-shadow: 0 1px 8px rgb(0 0 0 / 0.25);
         overflow: hidden;
+        isolation: isolate;
         /* children size against this card (cqw/cqh, @container), not the viewport */
         container-type: size;
         container-name: greeting;
     }
+
+    /* the text sits on the wallpaper, not on a themed surface: its ink follows the photo brightness set by the kernel (wallpaperTone.js) */
+    :global(body[data-wallpaper='light']) .greeting {
+        --greeting-scrim: rgb(255 255 255 / 0.55);
+        color: #1d1d1f;
+        text-shadow:
+            0 0 2px rgb(255 255 255 / 0.95),
+            0 0 6px rgb(255 255 255 / 0.75),
+            0 2px 16px rgb(255 255 255 / 0.6);
+    }
+
+    :global(body[data-wallpaper='dark']) .greeting {
+        --greeting-scrim: rgb(0 0 0 / 0.35);
+        color: #f5f5f7;
+        text-shadow:
+            0 0 2px rgb(0 0 0 / 0.7),
+            0 1px 4px rgb(0 0 0 / 0.55),
+            0 2px 16px rgb(0 0 0 / 0.45);
+    }
+
+    /* soft elliptical scrim, not a panel: evens out busy photos behind the text while still reading as wallpaper */
+    /* the small italic quote is the first thing lost on a busy photo: full opacity and a touch more weight once the ink is tuned to the wallpaper */
+    :global(body[data-wallpaper]) .greeting-quip {
+        opacity: 1;
+        font-weight: var(--dlabsos-fw-medium);
+    }
+
+    .greeting::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background: radial-gradient(ellipse 70% 65% at 50% 50%, var(--greeting-scrim, transparent), transparent 80%);
+        filter: blur(6px);
+        pointer-events: none;
+    }
+
 
     /* tabular-nums keeps the clock from jittering when the seconds change */
     .greeting-clock {
@@ -129,6 +167,8 @@
     }
 
     .greeting-title {
+        /* the global heading rule sets its own colour, so the title opts back into the greeting ink */
+        color: inherit;
         font-size: 1.9rem;
         font-weight: var(--dlabsos-fw-semibold);
         line-height: 1.15;
