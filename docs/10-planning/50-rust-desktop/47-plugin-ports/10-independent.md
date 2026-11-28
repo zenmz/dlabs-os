@@ -3,7 +3,8 @@
 Plugins that depend on no other plugin. Rules, layout and order: [README](README.md). Upstream heads are the shallow clones in `../plugin-upstream/<Name>`.
 
 ### P1.1 DTabula — lightweight MariaDB/PostgreSQL browser
-- **Status:** todo
+- **Status:** done. `github.com/zenmz/DTabula` `93c36b5`: `daemon/dtabula` (Rust sidecar on sqlx, loopback 3055, eleven operations, identifier and single-statement guards), the guest proxy with the five MCP tools, 12 guest + 6 sidecar tests, end-to-end against a throwaway PostgreSQL 16.
+- **Remaining:** the window renders an empty tree in the browser build although `/api/plugins/dtabula/databases` answers correctly; the frontend is unchanged from upstream, so the defect is upstream's to fix.
 - **Upstream:** `fa8ad41`. 742 PHP lines, 11 routes (databases, tables, structure, rows read **and** write: create/drop/truncate table, insert/update/delete row, `POST /query`), 6 MCP tools (`ListDatabases`, `ListTables`, `TableStructure`, `BrowseRows`, `RunQuery`, plus `Concerns`), no migrations, no tests, 1 150 Svelte lines.
 - **Rust target:** `plugins/DTabula/{src,frontend,manifest.json}`.
 - **Change:**
