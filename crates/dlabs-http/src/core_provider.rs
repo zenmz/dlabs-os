@@ -39,6 +39,10 @@ impl CoreProvider for HostCore {
     async fn machine_id(&self) -> Result<(String, String), String> {
         machine_identity()
     }
+
+    fn agent_base_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.state.config.ports.ai_chat)
+    }
     /// The rosters this node is a member of (empty when the mesh is not set up), with the owner-confirmed checkout path.
     async fn get_projects(&self) -> Vec<ProjectInfo> {
         let Some(mesh) = &self.state.agent_mesh else { return Vec::new() };

@@ -13,4 +13,7 @@ pub trait CoreProvider: Send + Sync {
 
     /// `(platform namespace, machine id)` from the KeyVault resolver, so a guest can bind an envelope to this machine.
     async fn machine_id(&self) -> Result<(String, String), String>;
+
+    /// Loopback base URL of the agent runtime, e.g. `http://127.0.0.1:3037`.
+    fn agent_base_url(&self) -> String;
 }

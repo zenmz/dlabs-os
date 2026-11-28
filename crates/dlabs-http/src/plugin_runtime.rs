@@ -102,6 +102,7 @@ pub async fn initialize_plugin_host(
         license_resolver: Arc::new(RwLock::new(Some(crate::licensing_routes::package_license_resolver(pool.clone(), roots)))),
         core_provider: Arc::new(RwLock::new(None)),
         notify_sink: Arc::new(RwLock::new(None)),
+        agent_base_url: Some(format!("http://127.0.0.1:{}", config.ports.ai_chat)),
         package_caller: Arc::new(RwLock::new(None)),
         package_admin: Arc::new(RwLock::new(None)),
         keyvault_storage: Some(config.storage_dir()),

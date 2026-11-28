@@ -483,6 +483,13 @@ impl wit_core::Host for PluginCtx {
         let provider = self.services.core_provider().await.ok_or_else(|| "core-unavailable".to_string())?;
         provider.machine_id().await
     }
+
+    async fn agent_base_url(&mut self) -> String {
+        self.services
+            .agent_base_url
+            .clone()
+            .unwrap_or_else(|| String::new())
+    }
 }
 
 impl wit_packages::Host for PluginCtx {

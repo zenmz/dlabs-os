@@ -936,6 +936,18 @@ pub mod core {
         }
     }
 
+    /// Loopback base URL of the in-process agent runtime; empty when the host has none.
+    pub fn agent_base_url() -> String {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::core::agent_base_url()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            String::new()
+        }
+    }
+
     pub fn update_task(task_id: &str, status: &str) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
         {

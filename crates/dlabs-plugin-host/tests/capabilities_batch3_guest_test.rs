@@ -49,6 +49,7 @@ fn create_test_manager(temp_dir: &std::path::Path) -> Arc<PluginHostManager> {
         license_resolver: Arc::new(RwLock::new(None)),
         core_provider: Arc::new(RwLock::new(None)),
         notify_sink: Arc::new(RwLock::new(None)),
+        agent_base_url: None,
         package_caller: Arc::new(RwLock::new(None)),
         package_admin: Arc::new(RwLock::new(None)),
         keyvault_storage: None,
@@ -83,6 +84,10 @@ impl CoreProvider for MemoryCore {
 
     async fn machine_id(&self) -> Result<(String, String), String> {
         Ok(("test".to_string(), "0000-test".to_string()))
+    }
+
+    fn agent_base_url(&self) -> String {
+        "http://127.0.0.1:9".to_string()
     }
 }
 

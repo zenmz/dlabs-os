@@ -28,6 +28,8 @@ pub struct PluginHostServices {
     pub core_provider: Arc<RwLock<Option<Arc<dyn crate::capabilities::core::CoreProvider>>>>,
     /// Backs the `notify` hostcalls with the core notification store.
     pub notify_sink: Arc<RwLock<Option<Arc<dyn crate::capabilities::notify::NotifySink>>>>,
+    /// Loopback base URL of the in-process agent runtime, for the `core.agent-base-url` hostcall.
+    pub agent_base_url: Option<String>,
     pub package_caller: Arc<RwLock<Option<Arc<dyn crate::capabilities::packages::PackageCaller>>>>,
     /// Backs the `packages` list/pack/install hostcalls; unset until the host wires its installer.
     pub package_admin: Arc<RwLock<Option<Arc<dyn crate::capabilities::packages::PackageAdmin>>>>,
@@ -163,6 +165,7 @@ impl Default for PluginHostServices {
             license_resolver: Arc::new(RwLock::new(None)),
             core_provider: Arc::new(RwLock::new(None)),
             notify_sink: Arc::new(RwLock::new(None)),
+            agent_base_url: None,
             package_caller: Arc::new(RwLock::new(None)),
             package_admin: Arc::new(RwLock::new(None)),
             keyvault_storage: None,
