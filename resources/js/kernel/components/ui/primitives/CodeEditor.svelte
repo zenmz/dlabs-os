@@ -147,6 +147,7 @@
     const dispatch = createEventDispatcher();
     let el;
     let view;
+    let contentObserver = null;
     let destroyed = false;
 
     // CodeMirror, languages and lint load via import() to stay out of the kernel boot bundle; references are kept for reactive blocks.
@@ -230,10 +231,16 @@
             revealLine(...pendingReveal);
             pendingReveal = null;
         }
+        // A CSS font-size change (editor zoom) moves every line, but CodeMirror only re-measures on scroller resizes;
+        // without this the gutter keeps the old line heights and the numbers drift.
+        contentObserver = new ResizeObserver(() => view?.requestMeasure());
+        contentObserver.observe(view.contentDOM);
     });
     onDestroy(() => {
         destroyed = true;
         completionRunner?.cancel();
+        contentObserver?.disconnect();
+        contentObserver = null;
         view?.destroy();
         view = null;
     });
