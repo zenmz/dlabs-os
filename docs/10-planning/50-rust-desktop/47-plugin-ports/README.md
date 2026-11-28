@@ -61,6 +61,20 @@ Match the already-ported packages (`plugins/DNote`, `plugins/DContainer`):
 | 2 | P1.1 DTabula, P1.2 DChitChat, P1.3 DKit | Done |
 | 5 | P2.x | After DMarket core S4.1-S4.11 in [46-upstream-sync/40-dmarket](../46-upstream-sync/40-dmarket.md) |
 
+## Upstream freshness (measured per commit, not by count)
+
+A repo can be "behind" while its content is already ported: DVault's three-pane layout was cherry-picked, so its commit
+still counts as missing. The check that matters is whether a commit's diff reverse-applies to the ported tree
+(`git -C plugins/X diff C^ C | git -C plugins/X apply -R --check`).
+
+| Repo | Up to date | Still missing |
+|---|---|---|
+| DNote, DContainer, DCodeServer, DWebEnv, DKit, DChitChat, DTabula | all | — |
+| DVault | yes | the two storefront commits (`c854221`, `5395743`), blocked on the DMarket storefront consumer |
+| DProject | no | AI Chat overlay (`95a33fb`, needs S7.1 MCP), storefront pair |
+| DSpec | no | 11 commits, S6 (backend is a stub; `33ef28c` is a PHP test that must be rewritten as JS) |
+| DCode | no | 19 commits, S5 (needs S5.3 terminal, S5.5 `/ai/run`, S5.7 AI panel first) |
+
 ## Package health (measured, not assumed)
 
 `cargo check` and `cargo test` per ported package: all of them are clean. DVault's 17 compile errors were repaired —
@@ -74,7 +88,7 @@ the host now exposes `core.machine-id` (`MachineIdResolver`, so the envelope bin
 ### P0.1 Create the GitHub repos and the working checkouts
 - **Status:** todo, blocked on GitHub. All 17 checkouts exist on branch `dev` with `origin` and `github` remotes. 10 GitHub repos exist: DTabula, DChitChat, DKit, DNetAdmin, DSSH, DataTracert, DAndroid, DLicenseOrg, DMarketIssuance, DMarketGovernance (DKit and DChitChat already pushed, `dev` + `main`). Two retry rounds still hit "You have created too many repositories, too quickly". GitHub's creation rate limit refused the last 7 (DMarketOps, DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller, DMarketResellerAdmin, DMarketGoods).
 - **Remaining:** `gh repo create zenmz/<Name> --private` for DMarketOps, DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller, DMarketResellerAdmin, DMarketGoods once the limit resets (they all belong to the P2 group, which waits on S4.11 anyway).
-- **Delete (owner decision, blocked on scope):** `zenmz/{DNetAdmin,DSSH,DataTracert,DAndroid}`. `gh` lacks the `delete_repo` scope, so run `gh auth refresh -h github.com -s delete_repo` once, then `gh repo delete zenmz/<Name> --yes`. Their local checkouts are already removed.
+- **Deleted:** `zenmz/{DNetAdmin,DSSH,DataTracert,DAndroid}` no longer exist (owner), and their local checkouts are gone.
 - **Trap:** never install a port through `POST /api/packages/install` on a dev profile whose install root is this checkout: the installer replaces `plugins/<Name>` and deletes its `.git`. To see a port in the dev app, start it with `DLABS_ENABLE_PACKAGES=<slug>` instead.
 - **Change:** for each repo in Scope: `gh repo create zenmz/<Name> --private`; `git clone https://git.dlabs.id/dlabs-os/<Name>.git plugins/<Name>`; `git -C plugins/<Name> remote add github https://github.com/zenmz/<Name>.git`; `git -C plugins/<Name> switch -c dev`.
 - **Verify:** `git -C plugins/<Name> remote -v` lists `origin` and `github`; `git -C . status --short plugins/` is empty (core ignores them); `jq .protected plugins/<Name>/manifest.json` is `false` or `null`.
