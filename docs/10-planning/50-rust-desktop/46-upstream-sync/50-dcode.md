@@ -237,9 +237,10 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
   `CommandPaletteDialog` on ⌘P / ⌘⇧P, and the palette's command list.
 - **Verified:** ⌘P lists the project, ⌘⇧P lists the commands, and "New Folder in Project Root" creates one that the
   Explorer then draws.
-- **Remaining from `a28c8a6`:** the in-file search (`/files/search` with git grep semantics and its Search sidebar
-  mode), the Explorer right-click menu wiring for the CRUD routes that already exist, git stash
-  (`/git/stashes|stash|stash/pop|apply|drop`), task review (`/tasks/{id}/diff|merge`), and the live activity line.
+- **Also done:** in-file search (`/files/search`, `git grep` with a file-scan fallback) with the sidebar's Search
+  mode and ⌘⇧F; Explorer header and per-row actions; git stash (`/git/stashes|stash|stash/{pop,apply,drop}`) with its
+  toolbar button and palette command — DCode `54c71e9` and the stash commit.
+- **Remaining from `a28c8a6`:** task review (`/tasks/{id}/diff|merge`) and the live activity line.
 - **Upstream account:** `a28c8a6`.
 
 ### S5.10 Git page: inline diff of the selected change, branch switch menu, Git Graph toggle
