@@ -61,6 +61,13 @@ Match the already-ported packages (`plugins/DNote`, `plugins/DContainer`):
 | 2 | P1.1 DTabula, P1.2 DChitChat, P1.3 DKit | Done |
 | 5 | P2.x | After DMarket core S4.1-S4.11 in [46-upstream-sync/40-dmarket](../46-upstream-sync/40-dmarket.md) |
 
+## Package health (measured, not assumed)
+
+`cargo check` per ported package: every one is clean except **DVault**, which fails with 17 errors — `src/vault.rs` has a
+duplicated `match` line and calls `core::machine_id`, a hostcall the SDK does not have; `src/routes.rs` imports
+`MasterVault`, `SessionStore` and `SESSION_HEADER`, which the other modules never define. The DVault backend therefore
+needs finishing before its upstream commits can land; the S9 three-pane layout (upstream `0717e64`) is already ported.
+
 ## P0 - Setup
 
 ### P0.1 Create the GitHub repos and the working checkouts
