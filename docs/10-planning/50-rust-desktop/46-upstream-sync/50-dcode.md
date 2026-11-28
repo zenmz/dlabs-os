@@ -76,7 +76,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
   daemon uses. One of them must move before both run on the same machine.
 
 ### S5.4 AI orchestrator: a lead delegating to parallel workers (termd)
-- **Status:** todo. No orchestrator exists in Rust.
+- **Status:** done. Core `b0202d0` (the round loop, delegate contract and parallel workers on the provider runtime), DCode `fc57fbe` (`/ai/run` answers the orchestrator, the panel posts to `/v1/orchestrate`). Live runs stop at the Claude CLI's expired OAuth session.
 - **Upstream:** a50f7eb: `daemon/dcode/orchestrator.go` (new), `orchestrator_test.go`, and `runAgent` dispatch on `engine=="orchestrator"`.
 - **Rust target:** `crates/dlabs-pty/src/orchestrator.rs` (new), called from `agent.rs`.
 - **Change:**
@@ -154,7 +154,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
   - `cargo test -p dlabs-core`
 
 ### S5.6 DCode AI skills: catalogue, `/` menu, always-on preamble, shipping `skills/**`
-- **Status:** todo. Rust has no `skills/` folder and no `/ai/skills` route. `installer.rs:1069` packs only `server/migrations`, `frontend`, `lang`, `docs` and `sidecar`.
+- **Status:** done. DCode `36602ac`: `build.rs` embeds `skills/**` (frontmatter parsed, supporting documents inlined), `/ai/skills` lists the 17 `once` skills for the `/` menu, and `/ai/run` answers the preamble — caveman and ponytail always, the picked ones unless the session resumes.
 - **Upstream:** fa3d5ec: `Support/Ai/AiSkills.php`, `AiController::skills`/`run`, `skills/**` (19 skill folders plus `THIRD_PARTY_LICENSES.md`; `execute-plan/scripts/*` and `subagent-dev/scripts/*` are executables), `Tests/Feature/AiSkillsTest.php`.
 - **Rust target:** `plugins/DCode/skills/**` (copied), `plugins/DCode/src/skills.rs` (new), `src/routes.rs`, `crates/dlabs-plugin-host/src/installer.rs:1069`, `crates/dlabs-plugin-host/src/state.rs:222` (new scope), `plugins/DCode/manifest.json` (`files` permission).
 - **Change:**
@@ -268,7 +268,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Verify:** `pnpm build`. Manual: with a project open and no file tab, the zoom controls are in the status bar and scale the Git diff.
 
 ### S5.12 Orchestrator: the lead only coordinates; failed tasks go to another worker; broken blocks do not cost rounds
-- **Status:** todo. Amends S5.4, which is not ported yet; port S5.4 at `d953679` so these rules are there from the start.
+- **Status:** done with S5.4: the lead only coordinates (upstream's instructions), failed tasks are handed back with `ok="false"` and the error text, and a malformed delegate block is corrected before it costs a round.
 - **Upstream:** 9c98443 (lead instructions), d953679 (round accounting).
   - The lead may read and check results but must not edit files or run commands that change anything; every change goes to a worker.
   - A result with `ok="false"` is not done: the lead hands it out again next round, preferably to another worker, and never closes the job while a needed task is still failed. The final answer says which worker did what, or which task is still failed when the rounds run out.
