@@ -311,6 +311,32 @@ pub mod files {
         }
     }
 
+    /// Creates one directory (and its parents).
+    pub fn create_dir(scope: &str, path: &str) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::files::create_dir(scope, path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (scope, path);
+            Ok(())
+        }
+    }
+
+    /// Renames or moves an entry inside the scope.
+    pub fn rename(scope: &str, from: &str, to: &str) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::files::rename(scope, from, to)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (scope, from, to);
+            Ok(())
+        }
+    }
+
     pub fn delete(scope: &str, path: &str) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
         {

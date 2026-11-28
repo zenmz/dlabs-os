@@ -158,3 +158,25 @@ pub async fn files_list_typed(root: &Path, path: &str) -> Result<Vec<(String, St
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
+
+/// Creates a directory (and missing parents) inside the scope.
+pub async fn files_create_dir(root: &Path, path: &str) -> Result<(), String> {
+    let target = resolve_scoped_path(root, path)?;
+    tokio::fs::create_dir_all(&target).await.map_err(|e| e.to_string())
+}
+
+/// Renames or moves an entry; both sides stay inside the scope.
+pub async fn files_rename(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let source = resolve_scoped_path(root, from)?;
+    let target = resolve_scoped_path(root, to)?;
+    if !source.exists() {
+        return Err(format!("no such entry: {from}"));
+    }
+    if target.exists() {
+        return Err(format!("already exists: {to}"));
+    }
+    if let Some(parent) = target.parent() {
+        tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+    }
+    tokio::fs::rename(&source, &target).await.map_err(|e| e.to_string())
+}

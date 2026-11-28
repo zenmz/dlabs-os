@@ -168,6 +168,18 @@ impl wit_files::Host for PluginCtx {
         let root = PluginCtx::scope_root(self.slug.clone(), self.services.clone(), self.db_pool.clone(), scope.clone()).await?;
         files::files_list_typed(&root, &path).await
     }
+
+    async fn create_dir(&mut self, scope: String, path: String) -> Result<(), String> {
+        self.permissions.check_files(&scope, true)?;
+        let root = PluginCtx::scope_root(self.slug.clone(), self.services.clone(), self.db_pool.clone(), scope.clone()).await?;
+        files::files_create_dir(&root, &path).await
+    }
+
+    async fn rename(&mut self, scope: String, source: String, target: String) -> Result<(), String> {
+        self.permissions.check_files(&scope, true)?;
+        let root = PluginCtx::scope_root(self.slug.clone(), self.services.clone(), self.db_pool.clone(), scope.clone()).await?;
+        files::files_rename(&root, &source, &target).await
+    }
 }
 
 impl wit_secrets::Host for PluginCtx {

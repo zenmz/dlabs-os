@@ -13,4 +13,10 @@ interface files {
 
     /// Directory entries with their kind ("dir" or "file"), so a browser can draw folders without guessing from names.
     list-typed: func(scope: string, path: string) -> result<list<tuple<string, string>>, string>;
+
+    /// Creates one directory (and its parents) within an authorized scope.
+    create-dir: func(scope: string, path: string) -> result<_, string>;
+
+    /// Renames or moves an entry within an authorized scope.
+    rename: func(scope: string, source: string, target: string) -> result<_, string>;
 }
