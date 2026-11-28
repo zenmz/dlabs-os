@@ -23,4 +23,7 @@ interface core {
 
     /// Updates task status or attributes.
     update-task: func(task-id: string, status: string) -> result<_, string>;
+
+    /// Host machine identity for envelope binding: (platform namespace, machine id).
+    machine-id: func() -> result<tuple<string, string>, string>;
 }

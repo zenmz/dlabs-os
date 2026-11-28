@@ -10,4 +10,7 @@ pub trait CoreProvider: Send + Sync {
     async fn get_task(&self, task_id: &str) -> Option<TaskInfo>;
 
     async fn update_task(&self, task_id: &str, status: &str) -> Result<(), String>;
+
+    /// `(platform namespace, machine id)` from the KeyVault resolver, so a guest can bind an envelope to this machine.
+    async fn machine_id(&self) -> Result<(String, String), String>;
 }

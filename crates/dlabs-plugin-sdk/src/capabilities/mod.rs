@@ -924,6 +924,18 @@ pub mod core {
         }
     }
 
+    /// `(platform namespace, machine id)` of the host, for envelope binding.
+    pub fn machine_id() -> Result<(String, String), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::core::machine_id()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Err("machine-id-unavailable".to_string())
+        }
+    }
+
     pub fn update_task(task_id: &str, status: &str) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
         {

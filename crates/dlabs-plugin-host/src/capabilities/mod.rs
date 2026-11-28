@@ -477,6 +477,12 @@ impl wit_core::Host for PluginCtx {
         let provider = self.services.core_provider().await.ok_or_else(|| "core-unavailable".to_string())?;
         provider.update_task(&task_id, &status).await
     }
+
+    async fn machine_id(&mut self) -> Result<(String, String), String> {
+        self.permissions.check_core()?;
+        let provider = self.services.core_provider().await.ok_or_else(|| "core-unavailable".to_string())?;
+        provider.machine_id().await
+    }
 }
 
 impl wit_packages::Host for PluginCtx {

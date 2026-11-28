@@ -80,6 +80,10 @@ impl CoreProvider for MemoryCore {
         task.status = status.to_string();
         Ok(())
     }
+
+    async fn machine_id(&self) -> Result<(String, String), String> {
+        Ok(("test".to_string(), "0000-test".to_string()))
+    }
 }
 
 /// Resolver over a real license store, with fixed manifest `license` blocks per slug.

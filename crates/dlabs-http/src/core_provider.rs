@@ -27,8 +27,18 @@ impl HostCore {
     }
 }
 
+/// `(platform namespace, machine id)` from the KeyVault resolver, the value an envelope binds to.
+fn machine_identity() -> Result<(String, String), String> {
+    let adapter = dlabs_keyvault::MachineIdResolver::detect();
+    let id = adapter.current().map_err(|e| e.to_string())?;
+    Ok((adapter.platform_namespace().to_string(), id.trim().to_string()))
+}
+
 #[async_trait]
 impl CoreProvider for HostCore {
+    async fn machine_id(&self) -> Result<(String, String), String> {
+        machine_identity()
+    }
     /// The rosters this node is a member of (empty when the mesh is not set up), with the owner-confirmed checkout path.
     async fn get_projects(&self) -> Vec<ProjectInfo> {
         let Some(mesh) = &self.state.agent_mesh else { return Vec::new() };

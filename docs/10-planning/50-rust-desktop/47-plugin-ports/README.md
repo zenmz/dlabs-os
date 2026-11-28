@@ -63,10 +63,11 @@ Match the already-ported packages (`plugins/DNote`, `plugins/DContainer`):
 
 ## Package health (measured, not assumed)
 
-`cargo check` per ported package: every one is clean except **DVault**, which fails with 17 errors — `src/vault.rs` has a
-duplicated `match` line and calls `core::machine_id`, a hostcall the SDK does not have; `src/routes.rs` imports
-`MasterVault`, `SessionStore` and `SESSION_HEADER`, which the other modules never define. The DVault backend therefore
-needs finishing before its upstream commits can land; the S9 three-pane layout (upstream `0717e64`) is already ported.
+`cargo check` and `cargo test` per ported package: all of them are clean. DVault's 17 compile errors were repaired —
+the host now exposes `core.machine-id` (`MachineIdResolver`, so the envelope binds to this machine), `vault.rs` gained the
+`MasterVault` wrappers `routes.rs` was written against and lost the duplicated `match`, `session.rs` gained
+`SessionStore`/`SESSION_HEADER`, `store.rs` moved to the package KV (core settings are read-only from a guest), and
+`lib.rs` registers `store`. Tests: 2 unit + 7 crypto parity; clippy clean; the wasm loads and `/status` answers.
 
 ## P0 - Setup
 
