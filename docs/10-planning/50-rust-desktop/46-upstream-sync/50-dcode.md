@@ -231,13 +231,16 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Depends on:** S4.1, S4.2 (DMarket storefront assets and image routes) for the images to show.
 - **Verify:** `cargo test -p dlabs-plugin-host --test installer_test`, `cargo run -p dlabs-server -- package pack plugins/DCode`.
 
-### S5.9 Developer workflow: quick open, search, explorer CRUD, git stash, task review, command palette, live activity
-- **Status:** todo. Upstream `a28c8a6` (merge `9c3221c`, 19 files, about 2k lines): `FileController.php` (+334), `GitController.php` (+94), `TaskController.php` (+114), `routes.php` (+12), `Tests/Feature/DeveloperWorkflowTest.php` (+153), `daemon/dcode-agent/{worker,scheduler}.py`, frontend `App.svelte` (+326), `CommandPaletteDialog.svelte` (+113), `QuickOpenDialog.svelte` (+151), `ExplorerLayout.svelte` (+325), `TaskPage.svelte` (+159), `SourceControl.svelte`, `AiPanel.svelte`, `api.js`, `lang`.
-- **Rust target:** `plugins/DCode/src/routes_files.rs` (find/search/create/rename/delete), `routes_git.rs` (stash), `routes_tasks.rs` (diff/merge/review), `routes.rs` (route table), `frontend/**`, `lang/*.json`; the worker and scheduler changes belong to S5.2's Rust worker.
-- **Change:** list every new route from `plugins/DCode/routes.php` at `9c3221c` with method, path and response; port each into the matching `routes_*` module with the same status codes; apply-clean the new frontend files (`CommandPaletteDialog`, `QuickOpenDialog`, `SourceControl`) and manual-merge `App.svelte`, `ExplorerLayout.svelte`, `TaskPage.svelte`.
-- **Tests to port:** `DeveloperWorkflowTest.php` cases (search, CRUD guardrails, stash, diff/merge) → `crates/dlabs-http/tests/dproject_and_dcode_test.rs`.
-- **Depends on:** S5.1 (task columns), S5.7 (frontend shell).
-- **Verify:** `cargo test --manifest-path plugins/DCode/Cargo.toml`, wasm rebuild, `cargo test -p dlabs-http --test dproject_and_dcode_test`.
+### S5.9 Developer workflow (partial, first slice done)
+- **Status:** partial. Core `901dd55` (files interface gains `create-dir` and `rename`), DCode `d8c3de8`:
+  `GET /files/find` with upstream's ranking, `POST /files/create|rename|delete`, the ported `QuickOpenDialog` and
+  `CommandPaletteDialog` on ⌘P / ⌘⇧P, and the palette's command list.
+- **Verified:** ⌘P lists the project, ⌘⇧P lists the commands, and "New Folder in Project Root" creates one that the
+  Explorer then draws.
+- **Remaining from `a28c8a6`:** the in-file search (`/files/search` with git grep semantics and its Search sidebar
+  mode), the Explorer right-click menu wiring for the CRUD routes that already exist, git stash
+  (`/git/stashes|stash|stash/pop|apply|drop`), task review (`/tasks/{id}/diff|merge`), and the live activity line.
+- **Upstream account:** `a28c8a6`.
 
 ### S5.10 Git page: inline diff of the selected change, branch switch menu, Git Graph toggle
 - **Status:** todo. Rust `src/git.rs::branches` runs `git branch -a --format=%(refname:short)%00%(HEAD)`, so it cannot tell `origin/x` from a local `feat/x` and lists `origin/HEAD` as a branch.
