@@ -141,26 +141,32 @@ impl wit_i18n::Host for PluginCtx {
 impl wit_files::Host for PluginCtx {
     async fn read(&mut self, scope: String, path: String) -> Result<Vec<u8>, String> {
         self.permissions.check_files(&scope, false)?;
-        let root = self.resolve_scope_root(&scope)?;
+        let root = PluginCtx::scope_root(self.slug.clone(), self.services.clone(), self.db_pool.clone(), scope.clone()).await?;
         files::files_read(&root, &path).await
     }
 
     async fn write(&mut self, scope: String, path: String, content: Vec<u8>) -> Result<(), String> {
         self.permissions.check_files(&scope, true)?;
-        let root = self.resolve_scope_root(&scope)?;
+        let root = PluginCtx::scope_root(self.slug.clone(), self.services.clone(), self.db_pool.clone(), scope.clone()).await?;
         files::files_write(&root, &path, &content).await
     }
 
     async fn delete(&mut self, scope: String, path: String) -> Result<(), String> {
         self.permissions.check_files(&scope, true)?;
-        let root = self.resolve_scope_root(&scope)?;
+        let root = PluginCtx::scope_root(self.slug.clone(), self.services.clone(), self.db_pool.clone(), scope.clone()).await?;
         files::files_delete(&root, &path).await
     }
 
     async fn list(&mut self, scope: String, path: String) -> Result<Vec<String>, String> {
         self.permissions.check_files(&scope, false)?;
-        let root = self.resolve_scope_root(&scope)?;
+        let root = PluginCtx::scope_root(self.slug.clone(), self.services.clone(), self.db_pool.clone(), scope.clone()).await?;
         files::files_list(&root, &path).await
+    }
+
+    async fn list_typed(&mut self, scope: String, path: String) -> Result<Vec<(String, String)>, String> {
+        self.permissions.check_files(&scope, false)?;
+        let root = PluginCtx::scope_root(self.slug.clone(), self.services.clone(), self.db_pool.clone(), scope.clone()).await?;
+        files::files_list_typed(&root, &path).await
     }
 }
 
@@ -199,7 +205,7 @@ impl wit_process::Host for PluginCtx {
             let mut resolved = None;
             for permission in &self.permissions.files {
                 self.permissions.check_files(&permission.scope, false)?;
-                let root = self.resolve_scope_root(&permission.scope)?;
+                let root = PluginCtx::scope_root(self.slug.clone(), self.services.clone(), self.db_pool.clone(), permission.scope.clone()).await?;
                 if let Ok(path) = process::resolve_scope_cwd(&root, &permission.scope, &dir) {
                     resolved = Some(path);
                     break;

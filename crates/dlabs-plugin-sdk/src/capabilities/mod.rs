@@ -298,6 +298,19 @@ pub mod files {
         }
     }
 
+    /// Directory entries with their kind ("dir" or "file").
+    pub fn list_typed(scope: &str, path: &str) -> Result<Vec<(String, String)>, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::files::list_typed(scope, path)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (scope, path);
+            Ok(Vec::new())
+        }
+    }
+
     pub fn delete(scope: &str, path: &str) -> Result<(), String> {
         #[cfg(target_arch = "wasm32")]
         {

@@ -10,4 +10,7 @@ interface files {
 
     /// Lists entries in a directory within an authorized scope.
     %list: func(scope: string, path: string) -> result<list<string>, string>;
+
+    /// Directory entries with their kind ("dir" or "file"), so a browser can draw folders without guessing from names.
+    list-typed: func(scope: string, path: string) -> result<list<tuple<string, string>>, string>;
 }

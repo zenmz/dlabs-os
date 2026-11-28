@@ -238,6 +238,10 @@ impl PackagePermissions {
                     access: FileAccess::ReadWrite,
                 },
                 FileScopePermission {
+                    scope: "project".to_string(),
+                    access: FileAccess::ReadWrite,
+                },
+                FileScopePermission {
                     scope: "home".to_string(),
                     access: FileAccess::ReadWrite,
                 },
@@ -351,7 +355,13 @@ impl PackagePermissions {
             return Ok(());
         }
 
-        let permitted = self.files.iter().find(|p| p.scope == scope);
+        // `project:<id>` is granted by a manifest entry for `project` (or `project:*`): the id is the host's, not the
+        // package's, so one entry covers whichever project the owner opened.
+        let family = scope.strip_prefix("project:").map(|_| "project");
+        let permitted = self
+            .files
+            .iter()
+            .find(|p| p.scope == scope || (family.is_some() && (p.scope == "project" || p.scope == "project:*")));
         match permitted {
             Some(perm) => {
                 if require_write && perm.access != FileAccess::ReadWrite {

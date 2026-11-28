@@ -132,3 +132,29 @@ pub async fn files_list(root: &Path, path: &str) -> Result<Vec<String>, String> 
     names.sort();
     Ok(names)
 }
+
+/// Directory entries with their kind, so a browser does not have to guess "folder" from the name.
+pub async fn files_list_typed(root: &Path, path: &str) -> Result<Vec<(String, String)>, String> {
+    let target = resolve_scoped_path(root, path)?;
+    if !target.exists() {
+        return Ok(Vec::new());
+    }
+    let mut entries = tokio::fs::read_dir(&target).await.map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    while let Some(entry) = entries.next_entry().await.map_err(|e| e.to_string())? {
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let kind = match entry.file_type().await {
+            Ok(t) if t.is_dir() => "dir",
+            Ok(t) if t.is_symlink() => {
+                // A link to a directory inside the scope browses like one; anything else stays a file.
+                if entry.path().is_dir() { "dir" } else { "file" }
+            }
+            _ => "file",
+        };
+        out.push((name, kind.to_string()));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}

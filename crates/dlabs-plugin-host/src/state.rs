@@ -46,6 +46,44 @@ impl PluginHostServices {
         *self.license_resolver.write().await = Some(resolver);
     }
 
+    pub fn resolve_scope_root(&self, slug: &str, scope: &str) -> Result<PathBuf, String> {
+        match scope {
+            "data" => {
+                let path = self.base_packages_dir.join(slug).join("files");
+                std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+                Ok(path)
+            }
+            "storage" => {
+                let root = self
+                    .base_packages_dir
+                    .parent()
+                    .unwrap_or(&self.base_packages_dir)
+                    .join("storage");
+                std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+                Ok(root)
+            }
+            "projects" => self
+                .projects_dir
+                .clone()
+                .ok_or_else(|| "projects directory not configured".to_string()),
+            "home" => self
+                .home_dir
+                .clone()
+                .ok_or_else(|| "home directory not configured".to_string()),
+            "home.claude" => self
+                .home_dir
+                .clone()
+                .map(|home| home.join(".claude"))
+                .ok_or_else(|| "home directory not configured".to_string()),
+            "workspace.claude" => self
+                .workspace_dir
+                .clone()
+                .map(|workspace| workspace.join(".claude"))
+                .ok_or_else(|| "workspace directory not configured".to_string()),
+            other => Err(format!("permission-denied: files:{other}")),
+        }
+    }
+
     /// License status for a package; unresolvable lookups fail closed.
     pub async fn license_status(
         &self,
@@ -155,7 +193,7 @@ impl Default for PluginHostServices {
             i18n: Arc::new(dlabs_i18n::I18n::default()),
             base_packages_dir: temp_dir,
             projects_dir: None,
-            home_dir: None,
+                home_dir: None,
             workspace_dir: None,
             http_client: reqwest::Client::new(),
             event_bus: Arc::new(dlabs_events::EventBus::default()),
@@ -183,6 +221,40 @@ pub struct PluginCtx {
     pub permissions: Arc<PackagePermissions>,
     pub db_pool: Option<sqlx::SqlitePool>,
     pub services: Arc<PluginHostServices>,
+}
+
+impl PluginCtx {
+    /// Root for a file scope, with everything it needs owned so the returned future is `Send` (`WasiCtx` is not
+    /// `Sync`, and a file hostcall must stay `Send`).
+    /// `project:<id>` is resolved against this package's own `projects` registry, so the id is one it registered
+    /// itself; every other scope comes from the host's fixed list.
+    pub async fn scope_root(
+        slug: String,
+        services: Arc<PluginHostServices>,
+        db_pool: Option<sqlx::SqlitePool>,
+        scope: String,
+    ) -> Result<PathBuf, String> {
+        let Some(raw) = scope.strip_prefix("project:") else {
+            return services.resolve_scope_root(&slug, &scope);
+        };
+        let id: i64 = raw.parse().map_err(|_| format!("permission-denied: files:{scope}"))?;
+        let pool = db_pool.ok_or_else(|| "package database not configured".to_string())?;
+        let path: Option<String> = sqlx::query_scalar("SELECT path FROM projects WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&pool)
+            .await
+            .map_err(|e| e.to_string())?
+            .flatten();
+        let path = path
+            .filter(|p| !p.trim().is_empty())
+            .ok_or_else(|| format!("unknown project: {id}"))?;
+        let root = PathBuf::from(path);
+        // A project whose folder moved away stays closed instead of handing back a root that no longer exists.
+        if !root.is_dir() {
+            return Err(format!("unknown project: {id}"));
+        }
+        Ok(root)
+    }
 }
 
 impl std::fmt::Debug for PluginCtx {
@@ -236,53 +308,6 @@ impl PluginCtx {
         }
     }
 
-    /// Resolve root directory path for a filesystem scope.
-    pub fn resolve_scope_root(&self, scope: &str) -> Result<PathBuf, String> {
-        match scope {
-            "data" => {
-                let path = self
-                    .services
-                    .base_packages_dir
-                    .join(&self.slug)
-                    .join("files");
-                std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-                Ok(path)
-            }
-            "storage" => {
-                let root = self
-                    .services
-                    .base_packages_dir
-                    .parent()
-                    .unwrap_or(&self.services.base_packages_dir)
-                    .join("storage");
-                std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-                Ok(root)
-            }
-            "projects" => self
-                .services
-                .projects_dir
-                .clone()
-                .ok_or_else(|| "projects directory not configured".to_string()),
-            "home" => self
-                .services
-                .home_dir
-                .clone()
-                .ok_or_else(|| "home directory not configured".to_string()),
-            "home.claude" => self
-                .services
-                .home_dir
-                .clone()
-                .map(|home| home.join(".claude"))
-                .ok_or_else(|| "home directory not configured".to_string()),
-            "workspace.claude" => self
-                .services
-                .workspace_dir
-                .clone()
-                .map(|workspace| workspace.join(".claude"))
-                .ok_or_else(|| "workspace directory not configured".to_string()),
-            other => Err(format!("permission-denied: files:{other}")),
-        }
-    }
 }
 
 #[cfg(test)]
