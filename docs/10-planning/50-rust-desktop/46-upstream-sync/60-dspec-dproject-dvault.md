@@ -119,7 +119,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `pnpm test:js`; `pnpm build:package plugins/DProject`; `pnpm build`.
 
 ### S7.3 DProject PageHeader with view history in project and hub windows
-- **Status:** todo
+- **Status:** done. DProject `39095a6`; `createNavHistory` and `PageHeader` back/forward already exist in the Rust kernel.
 - **Upstream:** `7c6505b` (+ the `95a33fb` lines above): `frontend/shell/{HubWindow,ProjectWindow}.svelte` use `createNavHistory` from `@dlabsos/ui` and `<PageHeader title canBack canForward on:back on:forward>`; `ProjectWindow` replaces `<PageHeader nav={false} …>`.
 - **Rust target:** the same two files.
 - **Change:** both apply clean (range diff). Rust `resources/js/kernel/components/ui/index.js` exports no `createNavHistory`.
@@ -137,7 +137,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `cargo test --manifest-path plugins/DProject/Cargo.toml --test notify_due_test`.
 
 ### S8.1 DVault three-pane shell with a foldable sidebar
-- **Status:** todo
+- **Status:** done. DVault `49b9ca4`.
 - **Upstream:** `0717e64`: `frontend/App.svelte` (184 lines changed) uses `ListPane`, `ListSection` and the foldable `Sidebar`.
 - **Rust target:** `plugins/DVault/frontend/App.svelte`.
 - **Change:** apply clean. Rust `@dlabsos/ui` has no `ListPane`/`ListSection`.
@@ -146,7 +146,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `pnpm build:package plugins/DVault`; `pnpm build`; browser check of the fold and three panes.
 
 ### S8.2 DVault list and detail panes with the pane toolbar
-- **Status:** todo
+- **Status:** done. DVault `49b9ca4` (backend repaired in `449ba05`, host `core.machine-id` in core `0f76693`).
 - **Upstream:** `0717e64`: `frontend/components/{EntryDetail,EntryForm,EntryList,IncomingList}.svelte`, `frontend/lang/{en,id}.json`.
 - **Rust target:** the same files under `plugins/DVault/frontend/`.
 - **Change:** all apply clean; no backend change.

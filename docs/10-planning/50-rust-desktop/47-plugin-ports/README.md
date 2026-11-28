@@ -67,13 +67,19 @@ A repo can be "behind" while its content is already ported: DVault's three-pane 
 still counts as missing. The check that matters is whether a commit's diff reverse-applies to the ported tree
 (`git -C plugins/X diff C^ C | git -C plugins/X apply -R --check`).
 
-| Repo | Up to date | Still missing |
+Measured 2026-11-28 after `git fetch origin` in every checkout and `git pull --ff-only` in `../core-ori/core`
+(`6328ae0`) and `../plugin-upstream/*`: no new upstream commits since the plan was written.
+
+| Repo | Still missing (non-merge commits) | Blocked on |
 |---|---|---|
-| DNote, DContainer, DCodeServer, DWebEnv, DKit, DChitChat, DTabula | all | — |
-| DVault | yes | the two storefront commits (`c854221`, `5395743`), blocked on the DMarket storefront consumer |
-| DProject | no | AI Chat overlay (`95a33fb`, needs S7.1 MCP), storefront pair |
-| DSpec | no | 11 commits, S6 (backend is a stub; `33ef28c` is a PHP test that must be rewritten as JS) |
-| DCode | no | 19 commits, S5 (needs S5.3 terminal, S5.5 `/ai/run`, S5.7 AI panel first) |
+| DNote, DContainer, DCodeServer, DWebEnv, DKit, DChitChat, DTabula | — | — |
+| DVault | `c854221`, `5395743` (storefront) | phase 11 |
+| DProject | `95a33fb` (AI Chat overlay); `a303bd3`, `8211a5c` (storefront) | phases 10, 11 |
+| DSpec | `8388501`, `33ef28c`, `90a6e14`, `d58833f`, `dc4d7d0`, `e682a37`, `09be61f`, `f459ec6` (S6); `3863d16`, `5bea0a2` (storefront) | phase 9 (S6.0 base parity first), 11 |
+| DCode | `7a0959f`, `3eb70ea` (S5.1/S5.2); `2107a76` (S5.5/S5.7); `0b47296` (PathGuard case); `39cfbed`, `4e15124` (Python agent: n/a, PWD only); `fa3d5ec` (S5.6); `a50f7eb`, `9c98443`, `d953679` (S5.4/S5.12); `5cb1f87`, `e304093`, `fb52b10` (S5.7/S5.11); `a28c8a6` (S5.9); `fb50088` (S5.10); `0755088` (S5.13); `c680d42`, `c4a9467` (storefront) | phases 3-8, 11 |
+
+Core (`46-upstream-sync`) tasks still `todo`: S1.15, S3.2-S3.6, S4.1-S4.16, S5.1-S5.13 (S5.5 partial), S6.0-S6.4,
+S7.1, S7.2, S7.4, S9.1. Plugins not ported at all: P2.1-P2.10 (DMarket family + DLicenseOrg), all after S4.11.
 
 ## Execution order for the remaining upstream commits
 
@@ -83,8 +89,8 @@ phase ends with something runnable.
 | Phase | Block | Why it comes here | Unblocks |
 |---|---|---|---|
 | 0 | **Transport decision (blocks phase 1).** Upstream `AiPanel.svelte` streams over `ws://{termd.host}:{termd.port}/agent?token=` with termd's own framing, after `POST /ai/run` answers `{engine, model, lead?, task_ids?}`. The core agent runtime speaks HTTP instead: `/v1/sessions/{id}/turns` (poll `/v1/turns/{id}`) and `/v1/sessions/{id}/stream` (SSE). One of the two must give: either a termd-compatible WebSocket facade over `dlabs-agent`, or the panel ported onto the core's HTTP/SSE contract. **Decided (owner): the panel follows the core's HTTP/SSE contract.** `AiPanel.svelte` is ported onto `/v1/sessions/{id}/stream`, and the browser talks to the agent server directly (its CORS list already allows the core origin, as `DCodeServer` does with code-server); the guest keeps `/ai` (config read/write), `/ai/models` and `/ai/run`, which only starts a turn and answers `{engine, model, turn_id}`. The upstream panel stops being byte-identical — one protocol in core is worth more. |
-| 1 | **S5.3, revised**: the agent runtime already exists in `crates/dlabs-agent` (Claude CLI, Anthropic API, Antigravity and Codex drivers, sessions, streaming, permissions, turn registry, its own HTTP API `/v1/models`, `/v1/sessions/{id}/turns`, `/v1/turns/{id}`). `start_agent_server` has **no caller**: nothing mounts it. The work is to mount it on the core router (or in-process) behind the DCode path the frontend speaks, not to port termd. | Nothing in DCode can run a model without a transport | `4e15124`, S5.5, S5.7 |
-| 2 | **S5.5** DCode `/ai/run` + engines/models/run-config routes | The panel and the tasks planner both call it | `2107a76`, S5.7, S5.13 |
+| 1 | **Done.** The agent runtime in `crates/dlabs-agent` is already started by `dlabs_core::agent::start_agent_service` on `ports.ai_chat` (`127.0.0.1:3037`, dev `13037`); guests get its base URL from the `core.agent-base-url` hostcall (core `4863523`). termd is not ported. | Nothing in DCode can run a model without a transport | `4e15124`, S5.5, S5.7 |
+| 2 | **S5.5, routes done (DCode `bef5292`)**; the panel half is phase 3 | The panel and the tasks planner both call it | `2107a76`, S5.7, S5.13 |
 | 3 | **S5.7** AI panel, settings dialog, editor zoom, bottom terminal | Frontend for phases 1-2 | `5cb1f87`, `e304093`, `fb52b10`, part of `2107a76` |
 | 4 | **S5.4 + S5.12** orchestrator (lead/workers, round accounting) | Needs phase 1 as its engine | `a50f7eb`, `9c98443`, `d953679` |
 | 5 | **S5.6** skills catalogue, `/` menu, preamble | Needs phase 2 | `fa3d5ec` |
@@ -95,24 +101,40 @@ phase ends with something runnable.
 | 10 | **S7.1** DProject MCP writes (real `dproject_write`, trusted project id) | The AI Chat overlay needs the tools to be real | `95a33fb` |
 | 11 | **S4.1/S4.2 + S5.8** storefront: manifest `storefront`, `public/` in the packer, a host route for package images | One change makes every package's banner usable | the storefront pair in DCode, DProject, DSpec, DVault |
 
-### Phase 2 detail (DCode AI panel, owner chose the HTTP/SSE contract)
+### Phase 2 and 3 detail (DCode AI panel on the core HTTP/SSE contract)
 
-`AiPanel.svelte` is 1 134 lines and its transport is one block: it posts `/ai/run`, then opens termd's WebSocket and
-feeds every frame to `onEvent(engine, evt)`. On the core contract the work is:
+**Done** (DCode `bef5292`, verified against the live dev app):
 
-1. **`frontend/lib/agentStream.js`** (new): `start({base, session, prompt, model, engine, cwd, onEvent})` → opens
-   `EventSource(\`${base}/v1/sessions/${session}/stream\`)` with the prompt as query/params, and maps the core events
-   (`delta`, `tool`, `usage`, `done`, `error` — see `crates/dlabs-agent/src/types.rs::AgentEvent`) onto the shapes
-   `onEvent` already handles, so the panel keeps its renderer.
-2. **`AiPanel.svelte`**: replace the `new WebSocket(...)` block with `agentStream.start(...)`, keep `run.engine`/
-   `run.model` for the "who answered" line, and drop `bin`/`env`/`token` (the core spawns the CLI itself).
-3. **Guest routes**: `/ai` (config: engine list, chosen engine/model, orchestrator lead+workers), `/ai/models`
-   (proxy `/v1/models?provider=`), `/ai/run` (map to `POST {base}/v1/sessions/{id}/turns` with `turn_id`, `provider`,
-   `cwd`, `mcp_servers`, and answer `{engine, model, turn_id}`). `core.agent-base-url` already returns the base.
-4. **`AiSettingsDialog.svelte`** (401 lines): apply upstream as-is; it only touches `/ai` and `/ai/models`.
+- `frontend/lib/agentStream.js`: `start({base, session, prompt, model, provider, cwd, appendPrompt, mcpServers,
+  resume, onEvent})` POSTs a `MessageRequest` to `${base}/v1/sessions/${session}/stream` (EventSource cannot POST),
+  reads the `event:`/`data:` frames and re-emits them in the panel's shapes: `text_delta` → `{type:'text', text,
+  delta:true}`, `tool_use` → `{type:'tool', id, name, detail}`, `tool_result` → `{type:'tool_result', id, ok, output}`,
+  `error` → `{type:'error', message}`, `done` → `{type:'done', cancelled}`. Returns `{stop}` (AbortController).
+- `src/routes_ai.rs`: `GET /ai` → `{available, base_url, engines, engine, model, effort, orchestrator}`; `PUT /ai`
+  stores engine/model/effort/orchestrator in KV `dcode.ai`; `GET /ai/models?engine=` proxies `/v1/models?provider=`;
+  `POST /ai/run` → `{engine, model, session, base_url}` (the prompt travels on the stream, not on `/ai/run`);
+  `engine=orchestrator` answers 503 `orchestrator_unavailable` until phase 4.
+- Manifest: `kv`, `core`; `http.outbound` = `127.0.0.1:3037`, `127.0.0.1:13037`.
 
-Verify: one turn against the live runtime (`crates/dlabs-agent` on `ports.ai_chat`), then the panel shows the reply and
-the "answered by engine · model" line.
+**Remaining** (phase 3, S5.7):
+
+1. Copy upstream `frontend/components/AiPanel.svelte` (1 134 lines, at DCode `origin/main`) and replace its
+   `new WebSocket(ws://…/agent)` block (`socket.onopen` sends `{type:'start', engine, bin, cwd, prompt, model, session,
+   env, openai?, lead?, workers?}`) with `agentStream.start({base: run.base_url, session: run.session, prompt, model:
+   run.model, provider: run.engine, cwd, appendPrompt: run.preamble, resume: sessions[run.engine], onEvent: (evt) =>
+   onEvent(run.engine, evt)})`. Drop `bin`, `env`, `token` and the `termConfig.available` gate for the AI path.
+   `stop()` replaces `ws.close()`. Events the core does not emit yet (`session`, `delegate`, `task_done`) stay handled
+   but unused until phase 4.
+2. Copy `AiSettingsDialog.svelte` (401 lines) as-is; it only calls `/ai` and `/ai/models`.
+3. Mount the panel the way upstream `App.svelte` does (window inspector), plus `api.js` (`aiGet`, `aiSave`,
+   `aiEngineModels`, `aiRun`, `aiSkills`; `aiSkills` 404s until phase 5, so the panel must tolerate it) and the
+   `ai.*` keys in `frontend/lang/{en,id}.json`.
+4. Editor zoom, bottom terminal panel (`5cb1f87`, `e304093`, `fb52b10`). The bottom terminal needs the S5.3 terminal
+   config shape.
+
+Verify: `node scripts/build-package-frontend.mjs plugins/DCode` is not used (DCode has `frontend: null`; it builds
+inside `pnpm build`); `pnpm build`; then in the dev app open DCode, send one prompt with engine `claude`, see the
+streamed reply and the "engine · model" line; Stop cancels the turn.
 
 ## Package health (measured, not assumed)
 

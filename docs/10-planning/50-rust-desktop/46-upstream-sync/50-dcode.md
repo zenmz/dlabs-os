@@ -64,7 +64,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Verify:** the new worker's crate tests, plus `cargo test -p dlabs-agent`.
 
 ### S5.3 termd `/agent` socket in dlabs-pty (CLI engines, OpenAI loop, PWD) and terminal config
-- **Status:** todo.
+- **Status:** superseded for the AI path (owner decision, see [47-plugin-ports](../47-plugin-ports/README.md#execution-order-for-the-remaining-upstream-commits)): the AI panel streams from the core agent runtime (`crates/dlabs-agent`, already started by `dlabs_core::agent::start_agent_service` on `ports.ai_chat`), which guests find through `core.agent-base-url` (core `4863523`). Still todo: the terminal config shape and `PWD` below, which the bottom terminal (S5.7) needs.
   - `crates/dlabs-pty/src/server.rs:459-462` only routes `/healthz`, `/sessions`, `/sessions/{id}/close` and `/ws`.
   - `plugins/DCode/src/routes_state.rs` `terminal_config` returns `{backend:"core",shell}`, but `frontend/components/Terminal.svelte:46-57` and the new AiPanel need `{available,host,port,token}`.
   - No `PWD` is set anywhere.
@@ -138,7 +138,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Verify:** `cargo test -p dlabs-pty --test orchestrator_test`
 
 ### S5.5 DCode AI settings, engines, models and run-config routes (guest)
-- **Status:** todo. There is no `/ai*` route in `plugins/DCode/src/routes.rs`.
+- **Status:** partial. Done in DCode `bef5292`: `src/routes_ai.rs` serves `GET/PUT /ai`, `GET /ai/models` (proxy of the core agent's `/v1/models?provider=`) and `POST /ai/run` (answers `{engine, model, session, base_url}`; the orchestrator answers 503 until S5.4); settings live in package KV `dcode.ai`; `frontend/lib/agentStream.js` adapts the core SSE stream. **Remaining:** the Codex login note (3eb70ea), `lang/{en,id}` keys for the AI errors, and the `AiControllerTest.php` cases as Rust tests in `plugins/DCode/src/`.
 - **Upstream:**
   - 2107a76 and a50f7eb: `Http/Controllers/AiController.php`, `Support/Ai/AiSettings.php`, `AiEngines.php`, `AiModels.php`, `routes.php` (`/ai`, `/ai/models`, `/ai/run`), `lang/{en,id}/ai.php`, `Tests/Feature/AiControllerTest.php`.
   - 3eb70ea: Codex needs its own login.
