@@ -63,58 +63,17 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Depends on:** S5.1, plus a decision on the worker's home. [INFERENCE] The worker must not live in core: CLAUDE.md says core has zero dependency on plugins.
 - **Verify:** the new worker's crate tests, plus `cargo test -p dlabs-agent`.
 
-### S5.3 termd `/agent` socket in dlabs-pty (CLI engines, OpenAI loop, PWD) and terminal config
-- **Status:** superseded for the AI path (owner decision, see [47-plugin-ports](../47-plugin-ports/README.md#execution-order-for-the-remaining-upstream-commits)): the AI panel streams from the core agent runtime (`crates/dlabs-agent`, already started by `dlabs_core::agent::start_agent_service` on `ports.ai_chat`), which guests find through `core.agent-base-url` (core `4863523`). Still todo: the terminal config shape and `PWD` below, which the bottom terminal (S5.7) needs.
-  - `crates/dlabs-pty/src/server.rs:459-462` only routes `/healthz`, `/sessions`, `/sessions/{id}/close` and `/ws`.
-  - `plugins/DCode/src/routes_state.rs` `terminal_config` returns `{backend:"core",shell}`, but `frontend/components/Terminal.svelte:46-57` and the new AiPanel need `{available,host,port,token}`.
-  - No `PWD` is set anywhere.
-- **Upstream:**
-  - 2107a76: `daemon/dcode/agent.go` (new, ~1200 lines), `main.go:83` (`mux.HandleFunc("/agent", …)`), `agent_unix.go`/`agent_windows.go` (process-group kill), `agent_test.go`.
-  - 4e15124: `agent.go:1204-1215` `childEnv`, test `TestRunCLIChildPWDIsTheProjectFolder`.
-  - Reference for terminal config: `Http/Controllers/TerminalController.php`.
-- **Rust target:** `crates/dlabs-pty/src/agent.rs` (new), `crates/dlabs-pty/src/server.rs` (route), `crates/dlabs-pty/Cargo.toml` (`reqwest` moves to normal deps), `plugins/DCode/src/routes_state.rs::terminal_config`, plus a core source for port and token (`crates/dlabs-core/src/pty.rs` writes `<data_dir>/daemons/dcode/token`).
-- **Change:**
-  - WS route `GET /agent?token=…` with the same origin and token check as `/ws`, and a 16 MiB read limit.
-    - The first frame is `{type:"start",engine,bin,cwd,prompt,model,session,env{},openai{base_url,api_key,model},history[{role,content}],lead,workers,worker_preamble}`. Any other first frame gets `error("first frame must be a start message")` then `done`.
-    - The client may send `{type:"cancel"}`. The run always ends with `done{session,cancelled}`.
-  - Frames emitted (exact JSON fields, from `MarshalJSON`):
-    - `session{id}`, deduplicated.
-    - `text{text,delta,task?}`
-    - `tool{id,name,detail≤200 runes,task?}`
-    - `tool_result{id,ok,output≤2000 runes,name?,detail?,task?}`
-    - `error{message,task?}`
-    - `delegate{round,tasks[]}` and `task_done{task,ok}` (orchestrator, S5.4)
-    - `done{session,cancelled}`
-  - A missing or non-directory `cwd` gives `error("cwd is not an existing directory: …")`.
-  - CLI argv per engine (port `agentArgs` exactly):
-    - claude: `-p P --output-format stream-json --verbose --dangerously-skip-permissions [--model M] [--resume S]`
-    - codex: `exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check [-m M] [resume S] P`
-    - antigravity: `--output-format stream-json --dangerously-skip-permissions [--model M] [--conversation S] -p P`
-    - opencode: `run --format json [-m M] [--session S] P`
-    - An empty `bin` gives `error("bin is required for engine X")`.
-  - Port the line normalizers `normalizeClaude`, `normalizeCodex`, `normalizeAntigravity` (also parses plain `error: …` lines) and `normalizeOpencode`, plus `toolDetail` (`agent.go:456-780`).
-  - Child environment: inherited env plus `NO_COLOR=1`, `TERM=dumb`, then client env whose keys match `^[A-Z_][A-Z0-9_]*$`, then `PWD=<cwd>` **last** (4e15124). Use the same env for `run_command`.
-  - Process handling:
-    - Run the child in its own process group. Cancel sends SIGTERM to the group, waits 3 s, then SIGKILL. On Windows, kill the tree.
-    - Keep the last 16 KiB of stderr. A non-zero exit emits the stderr tail (≤2000 runes), or else `exit status N` if no error was seen.
-  - OpenAI-compatible engine:
-    - `POST {base}/chat/completions` with `Bearer` when a key is set, 300 s timeout, at most 30 rounds, then `error("stopped after 30 tool rounds")`.
-    - System prompt: "You are a coding agent working in the project directory <root>. … Be concise." plus `history` (user and assistant only).
-    - Tools: `list_dir`, `read_file` (≤256 KB), `write_file`, `edit_file` (exactly one occurrence), `run_command` (120 s, 20 KiB). All are confined to the realpath of `cwd` (`confinePath`).
-    - HTTP errors become `HTTP <code>: <body tail>`.
-  - `terminal_config` returns `{available: token!="", host:"127.0.0.1", port: config.ports.pty, token}`. [INFERENCE] The guest cannot read `<data_dir>/daemons/dcode/token` with its scopes (`data/storage/projects/home`, `crates/dlabs-plugin-host/src/state.rs:222-260`). Add a loopback core route the guest calls through `mesh::core_request`. Keep FR-18 AC-4: no token without a local Origin.
-- **Tests to port:** `daemon/dcode/agent_test.go` → `crates/dlabs-pty/tests/agent_test.rs`. Cases:
-  - NormalizeClaudeVerifiedSample, ClaudeTools
-  - Antigravity sample and errors
-  - Codex, Opencode
-  - EventJSONShapes, AgentArgs
-  - ConfinePathRejectsEscapes, Tools
-  - OpenAILoop and OpenAIHTTPError (local axum stub)
-  - RunCLIExitError, RunCLIAntigravityPlainError
-  - RunCLIChildPWDIsTheProjectFolder
-  - AgentWebSocketCancel
-- **Depends on:** -
-- **Verify:** `cargo test -p dlabs-pty --test agent_test`, `cargo test -p dlabs-pty --test pty_service_test`.
+### S5.3 Terminal config and PWD (done, on the core's own PTY server)
+- **Status:** done. Core `772f511`: both apps start `dlabs_core::start_pty_service` (it had no caller outside its test),
+  its origin list names the core's port, and the plugin host publishes `kernel.pty = {host, port, token}` as a
+  host-owned setting. DCode `64aefc7`: `/terminal/config` answers that endpoint, and the editor column has a bottom
+  terminal panel (Cmd/Ctrl+J or the status bar).
+- **PWD:** the browser passes `cwd` to `/ws`, so the session starts in the project folder — verified: the PTY session
+  reports `cwd=/Users/zen/Dlabs/DApps/core`.
+- **Not ported, and not needed:** termd's `/agent` socket. The AI chat streams from `crates/dlabs-agent` instead (owner
+  decision, see 47-plugin-ports).
+- **Watch:** in the production profile the embedded PTY binds `ports.pty` (3031), the same port the legacy `termd`
+  daemon uses. One of them must move before both run on the same machine.
 
 ### S5.4 AI orchestrator: a lead delegating to parallel workers (termd)
 - **Status:** todo. No orchestrator exists in Rust.
@@ -228,7 +187,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Verify:** `cargo test --manifest-path plugins/DCode/Cargo.toml`, `cargo test -p dlabs-plugin-host --test installer_test`, `cargo test -p dlabs-http --test dproject_and_dcode_test`.
 
 ### S5.7 DCode frontend: AI panel, settings, bottom terminal panel, project switcher, VS Code colours, editor zoom
-- **Status:** partial (DCode `cd53a51`): `AiPanel.svelte` + `AiSettingsDialog.svelte` ported and mounted as an `AI chat` layout, streaming from the core agent runtime through `frontend/lib/agentStream.js`; engine availability is honest (Claude only, because the SSE stream serves the Claude CLI alone). Editor zoom landed in DCode `b1281bf` (kernel re-measure) and the next commit. **Remaining:** the bottom terminal panel (needs the S5.3 terminal config + PWD), the Tasks layout context, and a real reply — blocked in this environment by the Claude CLI's expired OAuth session.. `AiPanel.svelte`, `AiSettingsDialog.svelte` and `lib/vscodeTheme.js` are absent from `plugins/DCode/frontend`.
+- **Status:** partial (DCode `cd53a51`): `AiPanel.svelte` + `AiSettingsDialog.svelte` ported and mounted as an `AI chat` layout, streaming from the core agent runtime through `frontend/lib/agentStream.js`; engine availability is honest (Claude only, because the SSE stream serves the Claude CLI alone). Editor zoom landed in DCode `b1281bf` (kernel re-measure) and the next commit. **Remaining:** the Tasks layout context and a real reply — blocked in this environment by the Claude CLI's expired OAuth session.. `AiPanel.svelte`, `AiSettingsDialog.svelte` and `lib/vscodeTheme.js` are absent from `plugins/DCode/frontend`.
 - **Upstream:** 2107a76, fa3d5ec, a50f7eb, 5cb1f87, e304093, and 7a0959f (`TaskPage.svelte` provider picker).
 - **Rust target:** `plugins/DCode/frontend/**`
 - **Change:**
