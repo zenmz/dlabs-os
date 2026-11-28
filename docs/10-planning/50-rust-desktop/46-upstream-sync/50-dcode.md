@@ -244,13 +244,17 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Depends on:** S5.3 (terminal config, `/agent`), S5.5, S5.6, S5.1 (provider field).
 - **Verify:** `pnpm build`, then open DCode in the workspace and check the AI panel, the settings dialog, the bottom terminal panel and the zoom controls (`qa-verification-engineer`).
 
-### S5.7a The Explorer cannot list a project folder (found while verifying S5.7)
+### S5.7a The Explorer lists the open project (done)
 
-- **Status:** todo, blocks S5.9 and any file tab.
-- **Symptom:** `GET /api/plugins/dcode/files?path=/Users/zen/Dlabs/DApps/core` answers `{"items": []}`, so the Explorer is empty and no file can be opened.
-- **Cause:** `plugins/DCode/src/routes_files.rs` asks the `files` capability for scope `projects`, which the host resolves to `Services::projects_dir`, one configured directory. `resolve_scoped_path` strips the leading root, so an absolute project path becomes a child of that directory that does not exist.
-- **Decision needed:** how a plugin may read a project folder it was given (a per-project allowlist on the host, a `project` scope keyed by project id, or a host-issued token). DCode, DSpec and DVault all need it.
-- **Verify:** Explorer lists `Cargo.toml`, `docs/` … for the open project; opening a file shows it and the zoom controls appear in the status bar.
+- **Status:** done. Core `a5f45cb` (host `project:<id>` scope, typed listing), DCode `bd63a4a` (`/files` in
+  upstream's `{path, entries}` shape, project-relative paths).
+- **Why it was broken:** the routes asked for the `projects` scope, one sandbox directory; `resolve_scoped_path` strips
+  the root, so an absolute project path resolved to a child that never existed.
+- **Shape of the fix:** `project:<id>` is resolved against the calling package's own `projects` registry (the rows its
+  routes already read), granted by one `{"scope":"project"}` manifest entry. A package reaches only folders it
+  registered itself; a missing folder answers `unknown project: <id>`.
+- **Follow-up (not blocking):** DCode keeps its own `projects` copy in `packages/dcode/data.sqlite` while the core has
+  a `projects` table of its own; one registry would be better. Recorded, not done.
 
 ### S5.8 Storefront images and manifest metadata
 - **Status:** todo.
