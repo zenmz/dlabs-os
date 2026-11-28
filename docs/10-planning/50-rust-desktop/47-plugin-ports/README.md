@@ -82,7 +82,7 @@ phase ends with something runnable.
 
 | Phase | Block | Why it comes here | Unblocks |
 |---|---|---|---|
-| 1 | **S5.3** terminal `/agent` socket in `crates/dlabs-pty` (CLI engines, OpenAI loop, PWD) | Nothing in DCode can run a model without a transport | `4e15124`, `39cfbed` (nothing), S5.5, S5.7 |
+| 1 | **S5.3, revised**: the agent runtime already exists in `crates/dlabs-agent` (Claude CLI, Anthropic API, Antigravity and Codex drivers, sessions, streaming, permissions, turn registry, its own HTTP API `/v1/models`, `/v1/sessions/{id}/turns`, `/v1/turns/{id}`). `start_agent_server` has **no caller**: nothing mounts it. The work is to mount it on the core router (or in-process) behind the DCode path the frontend speaks, not to port termd. | Nothing in DCode can run a model without a transport | `4e15124`, S5.5, S5.7 |
 | 2 | **S5.5** DCode `/ai/run` + engines/models/run-config routes | The panel and the tasks planner both call it | `2107a76`, S5.7, S5.13 |
 | 3 | **S5.7** AI panel, settings dialog, editor zoom, bottom terminal | Frontend for phases 1-2 | `5cb1f87`, `e304093`, `fb52b10`, part of `2107a76` |
 | 4 | **S5.4 + S5.12** orchestrator (lead/workers, round accounting) | Needs phase 1 as its engine | `a50f7eb`, `9c98443`, `d953679` |
