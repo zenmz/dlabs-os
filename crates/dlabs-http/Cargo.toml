@@ -22,6 +22,7 @@ dlabs-events = { workspace = true }
 dlabs-mcp = { workspace = true }
 async-trait = { workspace = true }
 dlabs-p2p = { workspace = true }
+dlabs-pty = { workspace = true }
 dlabs-plugin-host = { workspace = true }
 dlabs-realtime = { workspace = true }
 sqlx = { workspace = true, features = ["sqlite", "runtime-tokio"] }

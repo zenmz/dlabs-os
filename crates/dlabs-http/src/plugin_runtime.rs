@@ -85,6 +85,20 @@ pub async fn initialize_plugin_host(
     if let Some(ref home) = home_dir {
         settings.insert("kernel.home_dir".to_string(), home.to_string_lossy().into_owned());
     }
+    // The terminal service is started after the plugin host, so its token is created here first: the same file backs
+    // both, and a guest reaches the socket only through the config its own route hands the browser.
+    let pty_token_path = config.data_dir.join("daemons").join("dcode").join("token");
+    if let Ok(token) = dlabs_pty::load_or_create_token(Some(&pty_token_path)) {
+        settings.insert(
+            "kernel.pty".to_string(),
+            serde_json::json!({
+                "host": "127.0.0.1",
+                "port": config.ports.pty,
+                "token": token,
+            })
+            .to_string(),
+        );
+    }
 
     let services = Arc::new(PluginHostServices {
         settings: Arc::new(RwLock::new(settings)),

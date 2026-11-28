@@ -320,6 +320,13 @@ async fn main() -> ExitCode {
             None
         }
     };
+    let terminal = match dlabs_core::start_pty_service(&config).await {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!("Terminal service not started: {e}");
+            None
+        }
+    };
     let agent = match dlabs_core::start_agent_service(&config, None).await {
         Ok(handle) => Some(handle),
         Err(e) => {
@@ -367,6 +374,9 @@ async fn main() -> ExitCode {
         handle.shutdown().await;
     }
     if let Some(handle) = metrics {
+        handle.shutdown().await;
+    }
+    if let Some(handle) = terminal {
         handle.shutdown().await;
     }
     if let Some(handle) = agent {

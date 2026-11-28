@@ -9,6 +9,12 @@ use std::net::SocketAddr;
 pub async fn start_pty_service(config: &Config) -> Result<PtyHandle, CoreError> {
     let mut pty_cfg = PtyConfig {
         addr: SocketAddr::from(([127, 0, 0, 1], config.ports.pty)),
+        // The workspace talks to this socket straight from the browser, so the core origin must be allowed
+        // (the default list carries only the production port).
+        allow_origin: format!(
+            "http://127.0.0.1:{core},http://localhost:{core},http://server.test:{core}",
+            core = config.ports.core
+        ),
         ..Default::default()
     };
 

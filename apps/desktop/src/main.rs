@@ -353,6 +353,13 @@ fn main() -> ExitCode {
                         None
                     }
                 };
+                let terminal = match dlabs_core::start_pty_service(&config_clone).await {
+                    Ok(handle) => Some(handle),
+                    Err(e) => {
+                        eprintln!("Desktop: terminal service not started: {e}");
+                        None
+                    }
+                };
                 let agent = match dlabs_core::start_agent_service(&config_clone, None).await {
                     Ok(handle) => Some(handle),
                     Err(e) => {
@@ -380,6 +387,9 @@ fn main() -> ExitCode {
                         handle.shutdown().await;
                     }
                     if let Some(handle) = metrics {
+                        handle.shutdown().await;
+                    }
+                    if let Some(handle) = terminal {
                         handle.shutdown().await;
                     }
                     if let Some(handle) = agent {
