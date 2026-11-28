@@ -228,7 +228,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Verify:** `cargo test --manifest-path plugins/DCode/Cargo.toml`, `cargo test -p dlabs-plugin-host --test installer_test`, `cargo test -p dlabs-http --test dproject_and_dcode_test`.
 
 ### S5.7 DCode frontend: AI panel, settings, bottom terminal panel, project switcher, VS Code colours, editor zoom
-- **Status:** todo. `AiPanel.svelte`, `AiSettingsDialog.svelte` and `lib/vscodeTheme.js` are absent from `plugins/DCode/frontend`.
+- **Status:** partial (DCode `cd53a51`): `AiPanel.svelte` + `AiSettingsDialog.svelte` ported and mounted as an `AI chat` layout, streaming from the core agent runtime through `frontend/lib/agentStream.js`; engine availability is honest (Claude only, because the SSE stream serves the Claude CLI alone). **Remaining:** editor zoom controls, the bottom terminal panel (needs the S5.3 terminal config + PWD), the Tasks layout context, and a real reply — blocked in this environment by the Claude CLI's expired OAuth session.. `AiPanel.svelte`, `AiSettingsDialog.svelte` and `lib/vscodeTheme.js` are absent from `plugins/DCode/frontend`.
 - **Upstream:** 2107a76, fa3d5ec, a50f7eb, 5cb1f87, e304093, and 7a0959f (`TaskPage.svelte` provider picker).
 - **Rust target:** `plugins/DCode/frontend/**`
 - **Change:**
