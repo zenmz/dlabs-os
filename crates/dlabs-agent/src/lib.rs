@@ -8,6 +8,7 @@ pub mod api;
 pub mod driver;
 pub mod error;
 pub mod manager;
+pub mod orchestrator;
 pub mod permission;
 pub mod provider;
 pub mod session;

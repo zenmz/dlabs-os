@@ -102,6 +102,31 @@ pub enum AgentEvent {
         stop_reason: Option<String>,
         cancelled: bool,
     },
+    /// The orchestrator's lead handed a round of tasks to its workers.
+    Delegate {
+        round: u32,
+        tasks: Vec<DelegateTask>,
+    },
+    /// Text produced by a worker inside one delegated task.
+    TaskText {
+        task: String,
+        delta: String,
+    },
+    /// A delegated task finished; `ok` is false when the worker failed.
+    TaskDone {
+        task: String,
+        ok: bool,
+        session: Option<String>,
+    },
+}
+
+/// One task of an orchestrator round, as the lead wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelegateTask {
+    pub id: String,
+    pub worker: String,
+    pub label: String,
+    pub task: String,
 }
 
 /// Configuration for an external MCP server connection.

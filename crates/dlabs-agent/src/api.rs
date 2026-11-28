@@ -200,6 +200,7 @@ pub async fn start_agent_server(
         .route("/v1/turns/{turn_id}", get(turn_status))
         .route("/v1/sessions/{id}/isolated-messages", post(send_isolated_message))
         .route("/v1/sessions/{id}/stream", post(stream_message))
+        .route("/v1/orchestrate", post(orchestrate))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state);
@@ -531,6 +532,97 @@ async fn send_isolated_message(
     (status, Json(body)).into_response()
 }
 
+/// `POST /v1/orchestrate` — one request for the whole orchestration: lead, workers, prompt.
+#[derive(Debug, Deserialize)]
+struct OrchestrateRequest {
+    cwd: Option<String>,
+    prompt: String,
+    #[serde(default)]
+    preamble: String,
+    #[serde(default)]
+    worker_preamble: String,
+    lead: OrchestrateMember,
+    workers: Vec<OrchestrateMember>,
+    #[serde(default)]
+    session: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct OrchestrateMember {
+    id: String,
+    #[serde(default)]
+    label: String,
+    provider: String,
+    #[serde(default)]
+    model: String,
+}
+
+impl OrchestrateMember {
+    fn into_member(self) -> crate::orchestrator::Member {
+        crate::orchestrator::Member { id: self.id, label: self.label, provider: self.provider, model: self.model }
+    }
+}
+
+async fn orchestrate(
+    State(state): State<AppState>,
+    Json(body): Json<OrchestrateRequest>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, (StatusCode, Json<Value>)> {
+    if body.workers.is_empty() {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": "the orchestrator needs at least one worker"})),
+        ));
+    }
+    let runner = std::sync::Arc::new(crate::orchestrator::ProviderRunner {
+        providers: state.manager.providers(),
+        manager: state.manager.clone(),
+        cwd: body.cwd.unwrap_or_default(),
+    });
+    let request = crate::orchestrator::Orchestration {
+        cwd: String::new(),
+        prompt: body.prompt,
+        preamble: body.preamble,
+        worker_preamble: body.worker_preamble,
+        lead: body.lead.into_member(),
+        workers: body.workers.into_iter().map(OrchestrateMember::into_member).collect(),
+        session: body.session,
+    };
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<crate::types::AgentEvent>(64);
+    tokio::spawn(async move {
+        let sink = tx.clone();
+        let outcome = crate::orchestrator::run(runner, request, move |event| {
+            let _ = sink.try_send(event);
+        })
+        .await;
+        match outcome {
+            Ok(_) => {}
+            Err(error) => {
+                let _ = tx.send(crate::types::AgentEvent::Error { message: error.to_string() }).await;
+            }
+        }
+        let _ = tx.send(crate::types::AgentEvent::Done { stop_reason: None, cancelled: false }).await;
+    });
+
+    let stream = ReceiverStream::new(rx).map(|event| {
+        let json_str = serde_json::to_string(&event).unwrap_or_default();
+        let event_name = match &event {
+            crate::types::AgentEvent::TextDelta { .. } => "text_delta",
+            crate::types::AgentEvent::ToolUse { .. } => "tool_use",
+            crate::types::AgentEvent::ToolResult { .. } => "tool_result",
+            crate::types::AgentEvent::Usage { .. } => "usage",
+            crate::types::AgentEvent::Cost { .. } => "cost",
+            crate::types::AgentEvent::Error { .. } => "error",
+            crate::types::AgentEvent::Done { .. } => "done",
+            crate::types::AgentEvent::Delegate { .. } => "delegate",
+            crate::types::AgentEvent::TaskText { .. } => "task_text",
+            crate::types::AgentEvent::TaskDone { .. } => "task_done",
+        };
+        Ok(Event::default().event(event_name).data(json_str))
+    });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
 async fn stream_message(
     State(state): State<AppState>,
     Path(session_id): Path<String>,
@@ -576,6 +668,9 @@ async fn stream_message(
             crate::types::AgentEvent::Cost { .. } => "cost",
             crate::types::AgentEvent::Error { .. } => "error",
             crate::types::AgentEvent::Done { .. } => "done",
+            crate::types::AgentEvent::Delegate { .. } => "delegate",
+            crate::types::AgentEvent::TaskText { .. } => "task_text",
+            crate::types::AgentEvent::TaskDone { .. } => "task_done",
         };
         Ok(Event::default().event(event_name).data(json_str))
     });
