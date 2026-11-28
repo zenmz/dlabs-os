@@ -95,6 +95,25 @@ phase ends with something runnable.
 | 10 | **S7.1** DProject MCP writes (real `dproject_write`, trusted project id) | The AI Chat overlay needs the tools to be real | `95a33fb` |
 | 11 | **S4.1/S4.2 + S5.8** storefront: manifest `storefront`, `public/` in the packer, a host route for package images | One change makes every package's banner usable | the storefront pair in DCode, DProject, DSpec, DVault |
 
+### Phase 2 detail (DCode AI panel, owner chose the HTTP/SSE contract)
+
+`AiPanel.svelte` is 1 134 lines and its transport is one block: it posts `/ai/run`, then opens termd's WebSocket and
+feeds every frame to `onEvent(engine, evt)`. On the core contract the work is:
+
+1. **`frontend/lib/agentStream.js`** (new): `start({base, session, prompt, model, engine, cwd, onEvent})` → opens
+   `EventSource(\`${base}/v1/sessions/${session}/stream\`)` with the prompt as query/params, and maps the core events
+   (`delta`, `tool`, `usage`, `done`, `error` — see `crates/dlabs-agent/src/types.rs::AgentEvent`) onto the shapes
+   `onEvent` already handles, so the panel keeps its renderer.
+2. **`AiPanel.svelte`**: replace the `new WebSocket(...)` block with `agentStream.start(...)`, keep `run.engine`/
+   `run.model` for the "who answered" line, and drop `bin`/`env`/`token` (the core spawns the CLI itself).
+3. **Guest routes**: `/ai` (config: engine list, chosen engine/model, orchestrator lead+workers), `/ai/models`
+   (proxy `/v1/models?provider=`), `/ai/run` (map to `POST {base}/v1/sessions/{id}/turns` with `turn_id`, `provider`,
+   `cwd`, `mcp_servers`, and answer `{engine, model, turn_id}`). `core.agent-base-url` already returns the base.
+4. **`AiSettingsDialog.svelte`** (401 lines): apply upstream as-is; it only touches `/ai` and `/ai/models`.
+
+Verify: one turn against the live runtime (`crates/dlabs-agent` on `ports.ai_chat`), then the panel shows the reply and
+the "answered by engine · model" line.
+
 ## Package health (measured, not assumed)
 
 `cargo check` and `cargo test` per ported package: all of them are clean. DVault's 17 compile errors were repaired —
