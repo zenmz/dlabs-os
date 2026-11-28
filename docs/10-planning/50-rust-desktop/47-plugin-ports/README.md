@@ -75,6 +75,25 @@ still counts as missing. The check that matters is whether a commit's diff rever
 | DSpec | no | 11 commits, S6 (backend is a stub; `33ef28c` is a PHP test that must be rewritten as JS) |
 | DCode | no | 19 commits, S5 (needs S5.3 terminal, S5.5 `/ai/run`, S5.7 AI panel first) |
 
+## Execution order for the remaining upstream commits
+
+Every remaining commit waits on a build block; the blocks themselves are ordered. Land them in this sequence and each
+phase ends with something runnable.
+
+| Phase | Block | Why it comes here | Unblocks |
+|---|---|---|---|
+| 1 | **S5.3** terminal `/agent` socket in `crates/dlabs-pty` (CLI engines, OpenAI loop, PWD) | Nothing in DCode can run a model without a transport | `4e15124`, `39cfbed` (nothing), S5.5, S5.7 |
+| 2 | **S5.5** DCode `/ai/run` + engines/models/run-config routes | The panel and the tasks planner both call it | `2107a76`, S5.7, S5.13 |
+| 3 | **S5.7** AI panel, settings dialog, editor zoom, bottom terminal | Frontend for phases 1-2 | `5cb1f87`, `e304093`, `fb52b10`, part of `2107a76` |
+| 4 | **S5.4 + S5.12** orchestrator (lead/workers, round accounting) | Needs phase 1 as its engine | `a50f7eb`, `9c98443`, `d953679` |
+| 5 | **S5.6** skills catalogue, `/` menu, preamble | Needs phase 2 | `fa3d5ec` |
+| 6 | **S5.9** developer workflow (quick open, search, CRUD, stash, task review) | Needs phase 3 | `a28c8a6`, `9c3221c` |
+| 7 | **S5.10 + S5.11** Git page, zoom in the status bar | Needs phase 6 | `fb50088`, `fb52b10` |
+| 8 | **S5.13** Tasks redesign, chat history, who answered | Needs phases 2, 3, 4 | `0755088` |
+| 9 | **S6** DSpec backend: generators, audits, members, tags, drift, sync, mesh follow-ups | The largest block after DMarket; 11 commits land on it | `8388501` … `2c7b48c` |
+| 10 | **S7.1** DProject MCP writes (real `dproject_write`, trusted project id) | The AI Chat overlay needs the tools to be real | `95a33fb` |
+| 11 | **S4.1/S4.2 + S5.8** storefront: manifest `storefront`, `public/` in the packer, a host route for package images | One change makes every package's banner usable | the storefront pair in DCode, DProject, DSpec, DVault |
+
 ## Package health (measured, not assumed)
 
 `cargo check` and `cargo test` per ported package: all of them are clean. DVault's 17 compile errors were repaired —
