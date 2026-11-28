@@ -228,7 +228,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Verify:** `cargo test --manifest-path plugins/DCode/Cargo.toml`, `cargo test -p dlabs-plugin-host --test installer_test`, `cargo test -p dlabs-http --test dproject_and_dcode_test`.
 
 ### S5.7 DCode frontend: AI panel, settings, bottom terminal panel, project switcher, VS Code colours, editor zoom
-- **Status:** partial (DCode `cd53a51`): `AiPanel.svelte` + `AiSettingsDialog.svelte` ported and mounted as an `AI chat` layout, streaming from the core agent runtime through `frontend/lib/agentStream.js`; engine availability is honest (Claude only, because the SSE stream serves the Claude CLI alone). **Remaining:** editor zoom controls, the bottom terminal panel (needs the S5.3 terminal config + PWD), the Tasks layout context, and a real reply — blocked in this environment by the Claude CLI's expired OAuth session.. `AiPanel.svelte`, `AiSettingsDialog.svelte` and `lib/vscodeTheme.js` are absent from `plugins/DCode/frontend`.
+- **Status:** partial (DCode `cd53a51`): `AiPanel.svelte` + `AiSettingsDialog.svelte` ported and mounted as an `AI chat` layout, streaming from the core agent runtime through `frontend/lib/agentStream.js`; engine availability is honest (Claude only, because the SSE stream serves the Claude CLI alone). Editor zoom landed in DCode `b1281bf` (kernel re-measure) and the next commit. **Remaining:** the bottom terminal panel (needs the S5.3 terminal config + PWD), the Tasks layout context, and a real reply — blocked in this environment by the Claude CLI's expired OAuth session.. `AiPanel.svelte`, `AiSettingsDialog.svelte` and `lib/vscodeTheme.js` are absent from `plugins/DCode/frontend`.
 - **Upstream:** 2107a76, fa3d5ec, a50f7eb, 5cb1f87, e304093, and 7a0959f (`TaskPage.svelte` provider picker).
 - **Rust target:** `plugins/DCode/frontend/**`
 - **Change:**
@@ -243,6 +243,14 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Tests to port:** none new in the range (`frontend/lib/__tests__` unchanged).
 - **Depends on:** S5.3 (terminal config, `/agent`), S5.5, S5.6, S5.1 (provider field).
 - **Verify:** `pnpm build`, then open DCode in the workspace and check the AI panel, the settings dialog, the bottom terminal panel and the zoom controls (`qa-verification-engineer`).
+
+### S5.7a The Explorer cannot list a project folder (found while verifying S5.7)
+
+- **Status:** todo, blocks S5.9 and any file tab.
+- **Symptom:** `GET /api/plugins/dcode/files?path=/Users/zen/Dlabs/DApps/core` answers `{"items": []}`, so the Explorer is empty and no file can be opened.
+- **Cause:** `plugins/DCode/src/routes_files.rs` asks the `files` capability for scope `projects`, which the host resolves to `Services::projects_dir`, one configured directory. `resolve_scoped_path` strips the leading root, so an absolute project path becomes a child of that directory that does not exist.
+- **Decision needed:** how a plugin may read a project folder it was given (a per-project allowlist on the host, a `project` scope keyed by project id, or a host-issued token). DCode, DSpec and DVault all need it.
+- **Verify:** Explorer lists `Cargo.toml`, `docs/` … for the open project; opening a file shows it and the zoom controls appear in the status bar.
 
 ### S5.8 Storefront images and manifest metadata
 - **Status:** todo.
