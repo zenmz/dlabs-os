@@ -35,7 +35,7 @@ Plugins that depend on no other plugin. Rules, layout and order: [README](README
 - **Verify:** `node scripts/build-package-frontend.mjs plugins/DKit`, the new JS test; manual: open DKit and preview every entry.
 
 ### P1.4 DNetAdmin — LAN scanner and quarantine
-- **Status:** todo. Split in four steps; do them in order and do not start the guest before the daemon answers, because the frontend talks to the daemon directly.
+- **Status:** dropped. Owner decision: not ported. The protocol facts below stay for reference only.
 - **Protocol facts measured from the Go sources** (`daemon/dnetadmin`, 3 241 lines):
   - HTTP on `127.0.0.1:{PORT}` with a token in the query (EventSource cannot send headers), an Origin allowlist, and endpoints `/healthz` (no auth), `/info`, `/interfaces`, `/hosts`, `/ports?ip=&ports=`, `/stream?cidr=` (SSE: `start`, `progress`, `host`, `done`), `/quarantine/{arm,disarm,status,target}`.
   - The token is created by the daemon at `{RUNTIME}/token` (0600); the guest hands it to the browser through `GET /config`.
@@ -58,7 +58,7 @@ Plugins that depend on no other plugin. Rules, layout and order: [README](README
 - **Verify:** both `cargo test` runs, wasm build, frontend bundle; manual: scan the LAN and open one host.
 
 ### P1.5 DSSH — SSH client with SFTP and port forwarding
-- **Status:** todo
+- **Status:** dropped. Owner decision: not ported.
 - **Upstream:** `10825c7`. 2 901 PHP + 2 042 Go lines, 37 routes, 2 migrations, 24 tests, daemon `dsshd` (persistent remote terminals, SFTP, forwards).
 - **Rust target:** `plugins/DSSH/{src,server/migrations,frontend,manifest.json}` plus `daemon/dsshd` (Rust sidecar on `russh` + `russh-sftp`).
 - **Change:** host/key manager and snippets in the guest (keys encrypted with `secrets`); sessions, SFTP and forwards in the sidecar with the same WebSocket frames the frontend speaks today; forwards bind to loopback only.
@@ -67,7 +67,7 @@ Plugins that depend on no other plugin. Rules, layout and order: [README](README
 - **Verify:** both `cargo test` runs, wasm build, frontend bundle; manual: connect to a test host, open SFTP, add a forward.
 
 ### P1.6 DataTracert — trace one user across related databases
-- **Status:** todo
+- **Status:** dropped. Owner decision: not ported.
 - **Upstream:** `6c211dc`. 2 695 PHP + 771 Go lines, 29 routes, 6 migrations, 6 tests, 2 console commands, daemon `datatracertd` (queries PostgreSQL/MySQL/SQLite).
 - **Rust target:** `plugins/DataTracert/{src,server/migrations,frontend,manifest.json}` plus `daemon/datatracertd` (Rust sidecar on `sqlx`).
 - **Change:** projects/machines/connections/entries/services stay in the guest DB; query execution moves to the sidecar; the two artisan commands become guest jobs.
@@ -76,7 +76,7 @@ Plugins that depend on no other plugin. Rules, layout and order: [README](README
 - **Verify:** both `cargo test` runs, wasm build, frontend bundle.
 
 ### P1.7 DAndroid — Android ecosystem manager and headless APK builder
-- **Status:** todo
+- **Status:** dropped. Owner decision: not ported.
 - **Upstream:** `81e7dcd`. 5 086 PHP lines, 69 routes, 7 migrations, 24 tests, 1 command, a scheduled PHP daemon `dandroid-proxy-renew` (`artisan dandroid:proxy-renew` every 6 h).
 - **Rust target:** `plugins/DAndroid/{src,server/migrations,frontend,manifest.json}`.
 - **Change:** builder and device actions call external tools through the `process` capability (allow-list the exact programs in `permissions.process`); the 6-hour renewal becomes a guest job, scheduled by the manifest-driven schedule that core still lacks (see the gaps in the 46 README) — until then the task stays open with that item under **Remaining**.

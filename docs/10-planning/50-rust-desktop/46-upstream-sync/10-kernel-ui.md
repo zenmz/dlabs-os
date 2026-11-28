@@ -211,6 +211,15 @@ Port the upstream desktop kernel UI work (window anatomy, list panes, resizable 
 - **Depends on:** S1.10 (`ContextMenu.svelte` and `Desktop.svelte` are touched there first).
 - **Verify:** `cargo test -p dlabs-http`, `pnpm build`. Manual: a fresh profile shows the tour once after onboarding; the context menu reopens it; the images load in the desktop app.
 
+### S1.15 Liquid Glass default material, menu and sidebar hover stability
+- **Status:** todo
+- **Upstream:** `6328ae0`. `resources/css/app.css` (+98), new `layout/LiquidGlassDefs.svelte` (SVG filter/turbulence definitions), `desktop/{Desktop,DesktopIcon,Background,DockContextMenu}.svelte`, `ui/index.js` (export), `WidgetCard`/`StatTile`, `ContextMenu`/`DropdownMenu` hover, `docs/00-reference/50-workspace/30-design-system.md`.
+- **Rust target:** the same paths; `WidgetCard`, `StatTile` and the menus already carry the S1.11 glass vocabulary, so this is a patch on top.
+- **Change:** apply clean per file; the CSS block replaces the S2.11 menu material tokens, so take the whole `app.css` hunk instead of merging line by line. `LiquidGlassDefs` is a new component that `Desktop.svelte` mounts once.
+- **Tests to port:** the design-system audit additions, if any.
+- **Depends on:** S1.11, S1.12.
+- **Verify:** `pnpm build`, `pnpm test:js`, `node scripts/build-package-frontend.mjs widgets/DCalendar`. Manual: menus, the sidebar hover, and the System/DCalendar widget cards under the reduce-transparency setting.
+
 ## Notes
 - **Apply labels are a scan result.** "apply clean", "copy new" and "manual merge" come from running `git apply --check` of each file's upstream diff (`684a272..57d0e9d`, and `fb19def..e3b808c` for S1.11-S1.14) against the Rust tree; which commit a file belongs to is [INFERENCE] where several commits touch it. Re-run the check per file before applying.
 - **`Desktop.svelte` diverged because of Rust widget loading.** Rust loads widget manifests at runtime (`widgetLoader.js:78-126`: `widgetSurfaces` store, `loadWidgets()`/`reloadWidgets()` via `GET /api/widgets`), boots with `loadWidgets()` in `maybeBoot` (line 439), and has `refreshPackages` plus a `dlabs:packages-changed` listener. Upstream uses `listWidgetSurfaces()` once at module scope. Merge with `$: gridWidgetSurfaces = $widgetSurfaces.filter(s => s.kind==='rail'||s.kind==='overlay')`, a reactive `widgetLabel`, and keep all Rust boot and refresh code.

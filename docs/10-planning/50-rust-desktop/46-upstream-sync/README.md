@@ -1,12 +1,12 @@
 # Workplan: upstream sync S0-S9
 
-Port the upstream Laravel commits that landed after the 1.0 parity sync into the Rust rewrite: core `684a272..e3b808c` (48 commits) and the newest commits of the DCode, DSpec, DProject and DVault repos. Read this file first, then the area file of the task you take. Task fields and the definition of done follow [45-workplan-upstream-parity](../45-workplan-upstream-parity.md) and [the plan README](../README.md#how-an-agent-executes-this-plan).
+Port the upstream Laravel commits that landed after the 1.0 parity sync into the Rust rewrite: core `684a272..6328ae0` (49 commits) and the newest commits of the DCode, DSpec, DProject and DVault repos. Read this file first, then the area file of the task you take. Task fields and the definition of done follow [45-workplan-upstream-parity](../45-workplan-upstream-parity.md) and [the plan README](../README.md#how-an-agent-executes-this-plan).
 
 ## Upstream ranges
 
 | Repo | Rust checkout | Upstream ref | Range to port | Commits |
 |---|---|---|---|---|
-| core | `.` (branch `dev`) | `../core-ori/core` (`main`, `git.dlabs.id/dlabs-os/core`) | `684a272..e3b808c` | 48 |
+| core | `.` (branch `dev`) | `../core-ori/core` (`main`, `git.dlabs.id/dlabs-os/core`) | `684a272..6328ae0` | 49 |
 | DCode | `plugins/DCode` | remote `origin/main` | `58ba7c1..d953679` | 19 |
 | DSpec | `plugins/DSpec` | remote `origin/main` | `e219056..2c7b48c` | 11 |
 | DProject | `plugins/DProject` | remote `origin/main` | `20a53d6..8211a5c` | 4 |
@@ -74,7 +74,7 @@ Found while planning; these are faked or missing in the Rust port today, outside
 
 ### S0.1 Refresh upstream and confirm the ranges
 - **Status:** done
-- **Done:** upstream core moved to `fb19def` (4 more commits) and DCode to `9c3221c` (1 more); their work is S1.10, S4.11-S4.13 and S5.9. A second refresh moved core to `e3b808c` (16 more: S1.11-S1.14, S3.8-S3.10, S4.14-S4.16) and DCode to `d953679` (5 more: S5.10-S5.13). DSpec, DProject and DVault are unchanged since the plan was written.
+- **Done:** upstream core moved to `fb19def` (4 more commits) and DCode to `9c3221c` (1 more); their work is S1.10, S4.11-S4.13 and S5.9. A second refresh moved core to `e3b808c` (16 more: S1.11-S1.14, S3.8-S3.10, S4.14-S4.16) and DCode to `d953679` (5 more: S5.10-S5.13). A third moved core to `6328ae0`: the Liquid Glass material (S1.15). DSpec, DProject and DVault are unchanged since the plan was written.
 - **Change:** pull `../core-ori/core`, fetch `origin` in each plugin repo, compare with the table above; add tasks for any newer upstream commit to the matching area file.
 - **Verify:** `git -C ../core-ori/core log --oneline e3b808c..origin/main`, `git -C plugins/X log --oneline <head>..origin/main` are empty or covered by tasks.
 

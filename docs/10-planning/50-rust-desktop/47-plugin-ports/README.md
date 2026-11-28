@@ -6,12 +6,12 @@ Port every DLabsOS plugin repo that still runs on Laravel to a Rust WASM guest, 
 
 | Group | Repos (`git.dlabs.id/dlabs-os/*`) | Area file |
 |---|---|---|
-| Independent | DTabula, DChitChat, DKit, DNetAdmin, DSSH, DataTracert, DAndroid | [10-independent](10-independent.md) |
+| Independent | DTabula, DChitChat, DKit (done) | [10-independent](10-independent.md) |
 | DMarket family | DLicenseOrg, DMarketIssuance, DMarketGovernance, DMarketOps, DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller, DMarketResellerAdmin, DMarketGoods | [20-dmarket-family](20-dmarket-family.md) |
 
 Already Rust, kept current by the upstream-sync workplan: DCode (S5), DSpec (S6), DProject (S7), DVault (S9), DNote, DCodeServer, DContainer, DWebEnv (no new upstream commits).
 
-Not ported (owner decision): **DMigrasi** (82k lines of Go daemon), **DWallet** and **DWalletIssuance** (they need `App\Wallet`, which upstream core deleted in `797c1ce`), and the old **DChat** repo (superseded by the built-in `plugins/DChat`). The non-plugin repos `core`, `docs`, `android-shell` and `dlabs-sync-server` are out of scope.
+Not ported (owner decision): **DNetAdmin**, **DSSH**, **DataTracert**, **DAndroid** (dropped from the plan; their GitHub repos are to be deleted), **DMigrasi** (82k lines of Go daemon), **DWallet** and **DWalletIssuance** (they need `App\Wallet`, which upstream core deleted in `797c1ce`), and the old **DChat** repo (superseded by the built-in `plugins/DChat`). The non-plugin repos `core`, `docs`, `android-shell` and `dlabs-sync-server` are out of scope.
 
 ## Packaging rule: ported plugins are never bundled
 
@@ -58,9 +58,7 @@ Match the already-ported packages (`plugins/DNote`, `plugins/DContainer`):
 | Order | Tasks | Why |
 |---|---|---|
 | 1 | P0.1 | Repos and checkouts for every port |
-| 2 | P1.1 DTabula, P1.2 DChitChat, P1.3 DKit | Small, no daemon: establish the recipe |
-| 3 | P1.4 DNetAdmin, P1.5 DSSH, P1.6 DataTracert | Go daemons become Rust sidecars |
-| 4 | P1.7 DAndroid | Largest independent port (69 routes, 24 tests) |
+| 2 | P1.1 DTabula, P1.2 DChitChat, P1.3 DKit | Done |
 | 5 | P2.x | After DMarket core S4.1-S4.11 in [46-upstream-sync/40-dmarket](../46-upstream-sync/40-dmarket.md) |
 
 ## P0 - Setup
@@ -68,6 +66,7 @@ Match the already-ported packages (`plugins/DNote`, `plugins/DContainer`):
 ### P0.1 Create the GitHub repos and the working checkouts
 - **Status:** todo, blocked on GitHub. All 17 checkouts exist on branch `dev` with `origin` and `github` remotes. 10 GitHub repos exist: DTabula, DChitChat, DKit, DNetAdmin, DSSH, DataTracert, DAndroid, DLicenseOrg, DMarketIssuance, DMarketGovernance (DKit and DChitChat already pushed, `dev` + `main`). Two retry rounds still hit "You have created too many repositories, too quickly". GitHub's creation rate limit refused the last 7 (DMarketOps, DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller, DMarketResellerAdmin, DMarketGoods).
 - **Remaining:** `gh repo create zenmz/<Name> --private` for DMarketOps, DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller, DMarketResellerAdmin, DMarketGoods once the limit resets (they all belong to the P2 group, which waits on S4.11 anyway).
+- **Delete (owner decision, blocked on scope):** `zenmz/{DNetAdmin,DSSH,DataTracert,DAndroid}`. `gh` lacks the `delete_repo` scope, so run `gh auth refresh -h github.com -s delete_repo` once, then `gh repo delete zenmz/<Name> --yes`. Their local checkouts are already removed.
 - **Trap:** never install a port through `POST /api/packages/install` on a dev profile whose install root is this checkout: the installer replaces `plugins/<Name>` and deletes its `.git`. To see a port in the dev app, start it with `DLABS_ENABLE_PACKAGES=<slug>` instead.
 - **Change:** for each repo in Scope: `gh repo create zenmz/<Name> --private`; `git clone https://git.dlabs.id/dlabs-os/<Name>.git plugins/<Name>`; `git -C plugins/<Name> remote add github https://github.com/zenmz/<Name>.git`; `git -C plugins/<Name> switch -c dev`.
 - **Verify:** `git -C plugins/<Name> remote -v` lists `origin` and `github`; `git -C . status --short plugins/` is empty (core ignores them); `jq .protected plugins/<Name>/manifest.json` is `false` or `null`.
