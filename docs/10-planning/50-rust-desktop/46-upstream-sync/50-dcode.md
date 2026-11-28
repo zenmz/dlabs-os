@@ -240,7 +240,11 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Also done:** in-file search (`/files/search`, `git grep` with a file-scan fallback) with the sidebar's Search
   mode and ⌘⇧F; Explorer header and per-row actions; git stash (`/git/stashes|stash|stash/{pop,apply,drop}`) with its
   toolbar button and palette command — DCode `54c71e9` and the stash commit.
-- **Remaining from `a28c8a6`:** task review (`/tasks/{id}/diff|merge`) and the live activity line.
+- **Task review done** (DCode `9a5c711`-area commit): `GET /tasks/{id}/diff`, `POST /tasks/{id}/merge`, a real
+  `worktree/remove`, the task page's Review diff / Merge branch panel, and the live activity line. `GET /tasks` answers
+  `{tasks: [...]}` again, so the Tasks layout is no longer empty.
+- **Remaining from `a28c8a6`:** nothing functional; the daemon-side scheduler changes (`scheduler.py`, `worker.py`)
+  belong to the Python agent, which this port does not carry.
 - **Upstream account:** `a28c8a6`.
 
 ### S5.10 Git page: inline diff of the selected change, branch switch menu, Git Graph toggle
