@@ -1894,6 +1894,7 @@ dependencies = [
  "dlabs-p2p",
  "dlabs-plugin-host",
  "dlabs-plugin-sdk",
+ "dlabs-pty",
  "dlabs-realtime",
  "futures-util",
  "hex",
