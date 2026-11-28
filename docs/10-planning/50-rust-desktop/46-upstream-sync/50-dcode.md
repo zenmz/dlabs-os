@@ -246,7 +246,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 
 ### S5.7a The Explorer lists the open project (done)
 
-- **Status:** done. Core `a5f45cb` (host `project:<id>` scope, typed listing), DCode `bd63a4a` (`/files` in
+- **Status:** done. Core `a5f45cb` (host `project:<id>` scope, typed listing), DCode `b8e0b93` (`/files` in
   upstream's `{path, entries}` shape, project-relative paths).
 - **Why it was broken:** the routes asked for the `projects` scope, one sandbox directory; `resolve_scoped_path` strips
   the root, so an absolute project path resolved to a child that never existed.
