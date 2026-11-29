@@ -43,6 +43,8 @@ Read core upstream with `git -C ../core-ori/core show <sha>` and `git -C ../core
 
 ## Priority order
 
+Most of the table below is done. The remaining S3.x, S4.x and S5.x-S9.x tasks run in the waves of [47-plugin-ports/30-php-exit-roadmap](../47-plugin-ports/30-php-exit-roadmap.md), which owns the sequence from here.
+
 | Order | Tasks | Why first |
 |---|---|---|
 | 1 | S3.1 | Installer can overwrite another package's folder (data loss) |

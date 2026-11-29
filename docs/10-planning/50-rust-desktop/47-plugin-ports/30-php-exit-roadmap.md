@@ -1,0 +1,92 @@
+# Roadmap: remove the last PHP
+
+Order of work that takes DLabsOS from "core is Rust" to "no Laravel code left in any package we run". Tasks stay in their area files; this file owns only the sequence, the gates between waves and the exit check. Read it before picking the next PHP-to-Rust task.
+
+## Exit check (definition of done)
+
+The port is finished when all four commands print nothing, from the core root:
+
+```bash
+# 1. no PHP/Go/Python source in any package we run (test fixtures excepted)
+for d in plugins/*/ widgets/*/; do git -C "$d" ls-files '*.php' '*.go' '*.py' 2>/dev/null | grep -v -E '^(Tests|tests)/(Fixtures|fixtures)/' | sed "s#^#$d#"; done
+# 2. no manifest runs PHP (DWebEnv's php/php-fpm grants manage the user's web projects and are exempt)
+grep -l -E 'artisan|"php"' plugins/*/manifest.json widgets/*/manifest.json | grep -v DWebEnv
+# 3. folded and removed DMarket repos are gone from plugins/ (they are reference checkouts until W6)
+ls -d plugins/DMarket{Issuance,Catalog,OrderApproval,ReleasePublishing,Reseller,ResellerAdmin} 2>/dev/null
+# 4. no handler answers "not available in this build" for a feature upstream has
+grep -rn 'not available in this build\|not ported' plugins/*/src
+```
+
+## Remaining PHP
+
+| Where | What | Size | Owning tasks |
+|---|---|---|---|
+| `plugins/DProject/manifest.json` | daily `php artisan dproject:notify-due`, `process: ["git","php"]` | 1 command | S7.4 |
+| `plugins/DMarket` (upstream core) | store operation phases A-H, storefront, submission, discovery, org and reseller modes | ~10.7k lines in `20e6192` plus S4.1-S4.16 | [40-dmarket](../46-upstream-sync/40-dmarket.md) |
+| `DMarketGovernance` + Root half of `DMarketIssuance` | ceremony, cert issue/revoke, Root shares | 1 977 + part of 4 874 lines | P2.1 |
+| `DMarketOps` | submission review queue | 1 060 lines | P2.2 |
+| `DLicenseOrg` | organization license management | 1 644 lines | P2.3 |
+| `DMarketGoods` | physical goods vertical | 6 546 lines | P2.4 |
+| Features ported packages still answer as missing | DCode task worker, Git page, Tasks redesign; DSpec fold, audits, DOCX; DProject shared-project proposals | see the area files | S5.x, S6.x, S7.x |
+
+Line counts are non-test `*.php` in `../plugin-upstream/<Name>`.
+
+## Decisions
+
+- **The DMarket family follows upstream's consolidation target** (upstream `plugins/DMarket/docs/46-operator-package-consolidation.md`, copied into the Rust tree by S4.10): `DMarket` carries the seller engine, `DMarket Ops` reviews submissions, `DMarketGovernance` is the only package touching Root, `DMarketGoods` stays a separate vertical. Reason: upstream core `20e6192` already moved issuance, signing, store and release publishing into `plugins/DMarket`, so porting the old repos one-to-one would port the same logic twice.
+- **Folded repos are not ported:** `DMarketCatalog`, `DMarketOrderApproval`, `DMarketReleasePublishing` and the store half of `DMarketIssuance` arrive through S4.11-S4.12 in `plugins/DMarket`. `DMarketReseller` and `DMarketResellerAdmin` are removed upstream until reseller delegation returns.
+- **DMarketGoods is ported last**, after the app store runs end to end.
+- **CLI wrappers are dropped, recovery commands stay:** an artisan command that wraps a workspace action is not ported; backup, restore, Root recovery export and the harness commands (`key:issue`, `catalog:catch-up`, `license:catch-up`) become `dlabs-server` subcommands or guest extensions.
+
+## Waves
+
+Each wave ends with something runnable in the dev app. A wave starts only when its gate holds.
+
+| Wave | Tasks | Gate to start | Runnable at the end |
+|---|---|---|---|
+| W0 Platform | guest job schedule (gap), S7.4, S3.2, S3.3, S3.4, S3.5, S3.6, P0.1 | - | DProject has no PHP; installing a package refreshes the running server; `dlabs-server p2p reload` reaches the server |
+| W1 DMarket foundation | S4.1, S4.2, S4.3, S4.6, S4.7, S4.4, S4.5 | S3.6 done | two dev nodes: publish a free offer, discover, order, approve, receive a license |
+| W2 Store operation | S4.10 (plan docs first), S4.11, S4.8, S4.12, S4.13 | W1 | My store (Products, Orders, Keys), signed release publishing and license issuance inside DMarket |
+| W3 Operator packages | P2.1 DMarketGovernance, P2.2 DMarketOps | S4.11 | Root ceremony and a submission reviewed end to end |
+| W4 Store modes | S4.14, S4.15 with P2.3 DLicenseOrg, S4.16 | W2, W3 | store directory and profile gate; org member joins an org and gets a seat |
+| W5 Proof and storefronts | S4.9 E2E harness, S4.10 behavior docs, S5.8, S9.1 | W4 | `harness/e2e.sh` green on Rust nodes; every package banner renders |
+| W6 Goods | P2.4 DMarketGoods | W5 | listing, follow, order with encrypted address exchange between two nodes |
+| Exit | remove Laravel sources from every ported repo (as DNote `a938c1f`); delete the folded reference checkouts; run the exit check | W6 | the four commands print nothing |
+
+### Parallel track (no dependency on DMarket)
+
+Run alongside W1-W4 when the DMarket track is blocked; each item is in its area file.
+
+| Order | Tasks | Gate |
+|---|---|---|
+| 1 | S5.11 zoom in the status bar, S5.10 Git page | - |
+| 2 | S5.1 + S5.2 DCode task worker | - |
+| 3 | S5.13 Tasks redesign (closes S5.5, S5.7) | S5.2 |
+| 4 | DSpec fold (`FoldRunner`, `Rebuilder`, `Ingestor`) → S6.0, S6.3 | guest job schedule (W0) |
+| 5 | S6.2, S6.4 | fold; owner decision D13 |
+| 6 | S7.1 shared projects, S7.2 | project sharing in DProject |
+| 7 | S1.15 Liquid Glass | - |
+
+## W0 detail
+
+| Item | Change | Verify |
+|---|---|---|
+| Guest job schedule | a manifest `jobs[].schedule` (cron, `overlap`, `timeout`, like the daemon `schedule` block that `crates/dlabs-supervisor` already reads) enqueues the guest job through `dlabs-jobs` | a test package job runs on schedule in `cargo test -p dlabs-plugin-host` |
+| S7.4 | port `DProjectNotifyDueCommand` as a DProject guest job on that schedule; drop the `daemon` block and `"php"` from `process` | exit check 2 skips nothing but DWebEnv; job test sends one reminder and dedupes the second run |
+| S3.2, S3.3 | installs refresh the in-process runtime; `reload_listener` in `apps/server/src/p2p_cli.rs` reaches the running server instead of printing | install a `.dlpkg` from the CLI while the app runs; its routes answer without restart |
+| S3.4-S3.6 | typed signer throttle, UnlockSignerDialog, free license transition and counterparty gate in `dlabs-commerce` | the tests each task names |
+| P0.1 | GitHub repos for `DMarketOps` and `DMarketGoods` (the other five refused repos are folded or removed) | `gh repo view zenmz/<Name>` |
+
+## Per-task rule
+
+Every task follows [46-upstream-sync rules](../46-upstream-sync/README.md#rules-for-the-executing-agent) and [50-porting-playbook](../50-porting-playbook.md): measure first, port with the upstream tests, verify in the dev app, one commit per task, status updated in the area file in the same commit, push to `github` only, no tag.
+
+## Open questions
+
+- **D13:** DSpec audits between Rust nodes need `dcode.audit_repo` back or another audit path ([70-decisions-and-risks](../70-decisions-and-risks.md)); blocks S6.2.
+- **License-forest feed in core:** S4.5 connect subscribes the catalog feed only until core has it.
+- **Upstream drift:** the folded repos still receive commits upstream (26-27 Nov). Before closing S4.12, diff each folded repo's features against DMarket and add a task for anything not covered.
+
+## Rejected alternatives
+
+- **Port all ten DMarket repos one-to-one:** about 26.8k PHP lines, much of it logic `20e6192` already placed in DMarket core; two copies of issuance and release publishing would drift.

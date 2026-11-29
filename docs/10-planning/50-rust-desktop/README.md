@@ -28,7 +28,7 @@ Plan to turn DLabsOS into a native desktop application whose backend, daemons, a
 | [41-workplan-packages](41-workplan-packages.md) | Phases P5-P7: package ports, Python/Go removal, final cutover |
 | [45-workplan-upstream-parity](45-workplan-upstream-parity.md) | Tasks U0-U10: open upstream-parity gaps, interrupted work, and stub removal after the 1.0 port |
 | [46-upstream-sync](46-upstream-sync/README.md) | Tasks S0-S9: port upstream Laravel `684a272..e3b808c` and the newest DCode, DSpec, DProject, DVault upstream commits |
-| [47-plugin-ports](47-plugin-ports/README.md) | Tasks P0-P2: port the remaining plugin repos (independent ones, then the DMarket family) to Rust; ports are never bundled |
+| [47-plugin-ports](47-plugin-ports/README.md) | Tasks P0-P2: port the remaining plugin repos to Rust (ports are never bundled); [30-php-exit-roadmap](47-plugin-ports/30-php-exit-roadmap.md) orders every remaining PHP-to-Rust task into waves with an exit check |
 | [50-porting-playbook](50-porting-playbook.md) | Every time you port a module: step-by-step recipe and Laravel-to-Rust mapping |
 | [60-engineering-rules](60-engineering-rules.md) | Always: Rust conventions, testing, commits, safety rules on this machine |
 | [70-decisions-and-risks](70-decisions-and-risks.md) | When a choice is unclear: adopted decisions, rejected alternatives, open questions, risks |
