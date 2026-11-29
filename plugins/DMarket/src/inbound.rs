@@ -83,17 +83,19 @@ pub fn sweep_after_governance(trust: &dyn Trust, now: i64) -> Result<(), String>
 
 fn handle_order_frame(trust: &dyn Trust, frame: &Value) -> Result<(), String> {
     let msg_type = frame.get("msg_type").and_then(Value::as_str).unwrap_or_default().to_string();
+    // The host fills `sender` from the mailbox envelope; a frame without one is treated as foreign.
+    let sender = frame.get("sender").and_then(Value::as_str);
     let Some(decoded) = frame.get("payload").and_then(Value::as_str).and_then(|p| serde_json::from_str::<Value>(p).ok()).filter(Value::is_object)
     else {
         return Ok(());
     };
     let orders = OrderService::new(trust);
     let outcome = match msg_type.as_str() {
-        MSG_ORDER_REQUEST => orders.ingest_incoming_request(&decoded),
-        MSG_ORDER_ACCEPTED => orders.ingest_accepted(&decoded),
-        MSG_PAYMENT_REPORTED => orders.ingest_payment_reported(&decoded),
-        MSG_ORDER_APPROVED => on_approved(&decoded),
-        MSG_ORDER_STATUS => orders.ingest_status_notice(&decoded),
+        MSG_ORDER_REQUEST => orders.ingest_incoming_request(&decoded, sender),
+        MSG_ORDER_ACCEPTED => orders.ingest_accepted(&decoded, sender),
+        MSG_PAYMENT_REPORTED => orders.ingest_payment_reported(&decoded, sender),
+        MSG_ORDER_APPROVED => on_approved(&decoded, sender),
+        MSG_ORDER_STATUS => orders.ingest_status_notice(&decoded, sender),
         // goods-vertical frames share this mailbox app and belong to DMarket Goods
         _ => return Ok(()),
     };
@@ -111,8 +113,8 @@ fn handle_order_frame(trust: &dyn Trust, frame: &Value) -> Result<(), String> {
 }
 
 /// Approval: record the license, then queue the byte pull (a blob pull must not stall inbound delivery).
-fn on_approved(decoded: &Value) -> Result<(), String> {
-    LicenseOrderInbox::ingest_approved(decoded)?;
+fn on_approved(decoded: &Value, sender: Option<&str>) -> Result<(), String> {
+    LicenseOrderInbox::ingest_approved(decoded, sender)?;
     if let Some(order_id) = decoded.get("order_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
         bus::enqueue_json(FETCH_ARTIFACT_JOB, &json!({ "order_id": order_id }), None)?;
     }

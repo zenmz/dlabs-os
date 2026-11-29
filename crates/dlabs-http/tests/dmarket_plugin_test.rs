@@ -887,6 +887,133 @@ async fn test_orders_passphrase_validation_and_lifecycle() {
     assert_eq!(val["status"], "cancelled");
 }
 
+/// An order request as the buyer's node would send it, signed and addressed to a seller.
+fn order_request_frame(order_id: &str, sender: &str, reply_endpoint: &str) -> Value {
+    let payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "order_id": order_id,
+        "offer_hash": "ff".repeat(32),
+        "seller_endpoint_id": reply_endpoint,
+        "requested_product_id": "plugin:gated",
+        "requested_kind": "lifetime",
+        "requested_term_days": null,
+        "terms_hash": "bb".repeat(32),
+        "buyer_reply_address": {
+            "endpoint_id": reply_endpoint,
+            "encryption_pubkey": "cc".repeat(32),
+            "valid_until": 9_999_999_999i64
+        },
+        "buyer_note": null,
+        "created_at": 1000,
+        "nonce": format!("nonce-{order_id}"),
+        "signature": "deadbeef"
+    });
+    json!({
+        "type": "mailbox",
+        "app": "dmarket-order",
+        "msg_type": "order-request",
+        "id": format!("{order_id}:req"),
+        "sender": sender,
+        "payload": payload.to_string(),
+    })
+}
+
+fn status_notice_frame(order_id: &str, status: &str, sender: &str) -> Value {
+    json!({
+        "type": "mailbox",
+        "app": "dmarket-order",
+        "msg_type": "order-status",
+        "id": format!("{order_id}:status:{status}"),
+        "sender": sender,
+        "payload": json!({ "order_id": order_id, "status": status, "reason_code": "expired" }).to_string(),
+    })
+}
+
+#[tokio::test]
+async fn an_order_is_only_taken_from_the_node_it_names_and_only_its_seller_may_advance_it() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("dlabsos-core").await;
+    let offer_hash = f.ingest_valid_offer("offer-gate", "dlabsos-core").await;
+
+    // A request whose sender is not the reply address it claims is dropped without a row.
+    let forged = order_request_frame("ord-forged", &"aa".repeat(32), &"bb".repeat(32));
+    assert_eq!(f.manager.dispatch_p2p_frame(&forged).await.unwrap(), 1);
+    let forged_row: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dmarket_orders WHERE order_id = 'ord-forged'")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(forged_row, 0, "a forged reply address is ignored");
+
+    // The buyer's own request is taken.
+    let buyer_endpoint = "b1".repeat(32);
+    let genuine = order_request_frame("ord-genuine", &buyer_endpoint, &buyer_endpoint);
+    assert_eq!(f.manager.dispatch_p2p_frame(&genuine).await.unwrap(), 1);
+    let seller_row: String = sqlx::query_scalar("SELECT status FROM dmarket_orders WHERE order_id = 'ord-genuine' AND role = 'seller'")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(seller_row, "submitted");
+    assert_eq!(
+        f.manager.dispatch_p2p_frame(&genuine).await.unwrap(),
+        1,
+        "a duplicate is acked but changes nothing"
+    );
+
+    // A buyer-side order for the acceptance/approval gate.
+    let create = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/orders")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "offer_id": "offer-gate", "passphrase": BUYER_PASSPHRASE }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create.status(), StatusCode::CREATED);
+    let order: Value = serde_json::from_slice(&create.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let order_id = order["order_id"].as_str().unwrap().to_string();
+    let buyer_status = || {
+        let pool = f.dmarket_pool.clone();
+        let order_id = order_id.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT status FROM dmarket_orders WHERE order_id = ? AND role = 'buyer'")
+                .bind(order_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+
+    // An acceptance from anyone but the seller is ignored.
+    let impostor = signed_order_accepted_frame(&order_id, &offer_hash, &"ee".repeat(32));
+    assert_eq!(f.manager.dispatch_p2p_frame(&impostor).await.unwrap(), 1);
+    assert_eq!(buyer_status().await, "submitted");
+
+    let accepted = signed_order_accepted_frame(&order_id, &offer_hash, &f.seller_endpoint_id);
+    assert_eq!(f.manager.dispatch_p2p_frame(&accepted).await.unwrap(), 1);
+    assert_eq!(buyer_status().await, "accepted");
+
+    // A status notice may close an order, never approve it, and only the seller may send it.
+    let approve_notice = status_notice_frame(&order_id, "approved", &f.seller_endpoint_id);
+    assert_eq!(f.manager.dispatch_p2p_frame(&approve_notice).await.unwrap(), 1);
+    assert_eq!(buyer_status().await, "accepted", "approval needs the signed order-approved frame");
+
+    let stranger_close = status_notice_frame(&order_id, "expired", &"ee".repeat(32));
+    assert_eq!(f.manager.dispatch_p2p_frame(&stranger_close).await.unwrap(), 1);
+    assert_eq!(buyer_status().await, "accepted");
+
+    // An accepted order may only be closed as expired; the seller alone may send it.
+    let seller_close = status_notice_frame(&order_id, "expired", &f.seller_endpoint_id);
+    assert_eq!(f.manager.dispatch_p2p_frame(&seller_close).await.unwrap(), 1);
+    assert_eq!(buyer_status().await, "expired");
+}
+
 #[tokio::test]
 async fn test_report_payment_uses_only_the_channel_the_offer_lists() {
     let f = setup_dmarket_fixture(true).await;

@@ -416,9 +416,29 @@ impl OrderRecord {
         })
     }
 
-    /// `OrderRecords::counterpartyOf()`: the counterparty column, never a vertical-specific request field.
+    /// `OrderRecords::counterpartyOf()`: the stored counterparty, else what the request itself names.
     pub fn counterparty(&self) -> String {
-        self.counterparty_endpoint_id.clone().unwrap_or_default()
+        if let Some(id) = self.counterparty_endpoint_id.as_deref().filter(|id| !id.is_empty()) {
+            return id.to_string();
+        }
+        if self.role == ROLE_BUYER {
+            self.request_json.get("seller_endpoint_id").and_then(Value::as_str).unwrap_or_default().to_string()
+        } else {
+            self.request_json
+                .pointer("/buyer_reply_address/endpoint_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        }
+    }
+
+    /// Whether an inbound frame really comes from this record's counterparty; `None` is an in-process caller.
+    pub fn sent_by_counterparty(&self, sender: Option<&str>) -> bool {
+        let Some(sender) = sender else { return true };
+        if sender.is_empty() {
+            return false;
+        }
+        self.counterparty() == sender
     }
 
     pub fn requested_product_id(&self) -> Option<&str> {
@@ -720,8 +740,15 @@ impl<'a> OrderService<'a> {
     }
 
     /// Idempotent (mailbox is at-least-once); the receiver decides the vertical, never the message.
-    pub fn ingest_incoming_request(&self, request: &Value) -> Result<(), String> {
+    pub fn ingest_incoming_request(&self, request: &Value, sender: Option<&str>) -> Result<(), String> {
         let order_id = request.get("order_id").and_then(Value::as_str).ok_or("order-request without order_id")?;
+        // The buyer must speak for the reply address it names, or the order could come from anyone.
+        let reply = request.pointer("/buyer_reply_address/endpoint_id").and_then(Value::as_str).unwrap_or_default();
+        if let Some(sender) = sender
+            && sender != reply
+        {
+            return Ok(());
+        }
         if OrderRecords::find(order_id, ROLE_SELLER)?.is_some() {
             return Ok(());
         }
@@ -744,20 +771,20 @@ impl<'a> OrderService<'a> {
         Ok(())
     }
 
-    pub fn ingest_accepted(&self, accepted: &Value) -> Result<(), String> {
+    pub fn ingest_accepted(&self, accepted: &Value, sender: Option<&str>) -> Result<(), String> {
         let order_id = accepted.get("order_id").and_then(Value::as_str).ok_or("order-accepted without order_id")?;
         let Some(record) = OrderRecords::find(order_id, ROLE_BUYER)? else { return Ok(()) };
-        if record.status != status::SUBMITTED {
+        if record.status != status::SUBMITTED || !record.sent_by_counterparty(sender) {
             return Ok(());
         }
         OrderRecords::update(&record, &[("status", json!(status::ACCEPTED)), ("accepted_json", accepted.clone())])?;
         Ok(())
     }
 
-    pub fn ingest_payment_reported(&self, reported: &Value) -> Result<(), String> {
+    pub fn ingest_payment_reported(&self, reported: &Value, sender: Option<&str>) -> Result<(), String> {
         let order_id = reported.get("order_id").and_then(Value::as_str).ok_or("payment-reported without order_id")?;
         let Some(record) = OrderRecords::find(order_id, ROLE_SELLER)? else { return Ok(()) };
-        if record.status != status::ACCEPTED {
+        if record.status != status::ACCEPTED || !record.sent_by_counterparty(sender) {
             return Ok(());
         }
         OrderRecords::update(&record, &[("status", json!(status::PAYMENT_REPORTED)), ("payment_reported_json", reported.clone())])?;
@@ -768,15 +795,19 @@ impl<'a> OrderService<'a> {
         Ok(())
     }
 
-    pub fn ingest_status_notice(&self, notice: &Value) -> Result<(), String> {
+    pub fn ingest_status_notice(&self, notice: &Value, sender: Option<&str>) -> Result<(), String> {
+        // A notice may only close an order; approval travels as its own signed frame.
         let (Some(order_id), Some(next)) = (
             notice.get("order_id").and_then(Value::as_str),
-            notice.get("status").and_then(Value::as_str).filter(|s| status::ALL.contains(s)),
+            notice
+                .get("status")
+                .and_then(Value::as_str)
+                .filter(|s| matches!(*s, status::CANCELLED | status::REJECTED | status::EXPIRED)),
         ) else {
             return Ok(());
         };
         let Some(record) = OrderRecords::find_any(order_id)? else { return Ok(()) };
-        if !transition_allowed(&record.vertical, &record.status, next) {
+        if !record.sent_by_counterparty(sender) || !transition_allowed(&record.vertical, &record.status, next) {
             return Ok(());
         }
         let reason = notice.get("reason_code").cloned().unwrap_or(Value::Null);
@@ -789,10 +820,10 @@ impl<'a> OrderService<'a> {
 pub struct LicenseOrderInbox;
 
 impl LicenseOrderInbox {
-    pub fn ingest_approved(approved: &Value) -> Result<(), String> {
+    pub fn ingest_approved(approved: &Value, sender: Option<&str>) -> Result<(), String> {
         let order_id = approved.get("order_id").and_then(Value::as_str).ok_or("order-approved without order_id")?;
         let Some(record) = OrderRecords::find(order_id, ROLE_BUYER)? else { return Ok(()) };
-        if record.status != status::PAYMENT_REPORTED {
+        if record.status != status::PAYMENT_REPORTED || !record.sent_by_counterparty(sender) {
             return Ok(());
         }
         OrderRecords::update(

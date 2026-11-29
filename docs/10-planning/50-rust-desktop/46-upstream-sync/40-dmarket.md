@@ -206,7 +206,7 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, `cargo test -p dlabs-commerce --test order_state_machine_test`, `cargo test -p dlabs-http --test dmarket_plugin_test`.
 
 ### S4.7 Sender-checked order frames
-- **Status:** todo. `handle_order_frame` (`src/inbound.rs:86-112`) never reads `frame.sender`, and every `ingest_*` (`order.rs:714-772`) accepts any sender. Hosts already pass `sender` (`crates/dlabs-p2p/src/mailbox.rs:695`).
+- **Status:** done. Every `ingest_*` takes `sender`; a request is dropped unless it speaks for its reply address, accept/payment/approval need `sent_by_counterparty`, and a status notice may only close (`cancelled|rejected|expired`) an order for its counterparty. `OrderRecord::counterparty()` falls back to the request fields. Test: `an_order_is_only_taken_from_the_node_it_names_and_only_its_seller_may_advance_it`.
 - **Upstream:** ee04d4d: `Listeners/LicenseOrderMailboxListener.php`, `OrderService::{ingestIncomingRequest,ingestAccepted,ingestPaymentReported,ingestStatusNotice}`, `LicenseOrderInbox::ingestApproved`, `app/Commerce/Order/OrderRecords::{sentByCounterparty,counterpartyOf}`.
 - **Rust target:** `plugins/DMarket/src/{inbound,order}.rs`.
 - **Change:**
