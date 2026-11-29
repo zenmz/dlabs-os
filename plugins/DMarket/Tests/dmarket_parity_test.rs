@@ -120,6 +120,12 @@ fn product(product_id: &str, publisher: &str, holder: u32, kinds: &[&str], terms
         publisher_cert_id: publisher.into(),
         signature: String::new(),
         schema_version: 1,
+        category: None,
+        tagline: None,
+        icon: None,
+        bundle_items: None,
+        screenshots: None,
+        assets: None,
     };
     product.signature = product.sign_with(&seed_hex(holder)).unwrap();
     product
@@ -162,6 +168,8 @@ fn offer(offer_id: &str, cert_id: &str, holder: u32, binding: &SignerEndpointBin
         valid_from: window.0,
         valid_until: window.1,
         note: None,
+        original_amount_minor: None,
+        payment_channels: None,
         signature: String::new(),
         schema_version: 1,
     };
@@ -568,4 +576,157 @@ fn artifact_bytes_are_checked_like_upstream() {
     w.artifact_format = "dlabsos-widget-zip".into();
     w.product_id = "widget:clock".into();
     assert!(verify(&w, &widget, "1.9.0").valid, "legacy widget manifests map to widget:{{slug}}");
+}
+
+// ---------------- PaymentChannelsAndAssetsTest ----------------
+
+use dmarket::storefront::{
+    normalize_assets, normalize_channels, ASSET_MIMES, CHANNEL_KINDS, MAX_ASSETS, MAX_CHANNELS,
+};
+
+#[test]
+fn every_channel_kind_normalizes_to_the_same_fixed_shape() {
+    let raw = json!([
+        { "kind": "bank_transfer", "label": "BCA", "account_name": "PT DLabs", "account_number": "1234567890", "note": "a.n. PT" },
+        { "kind": "qris", "label": "QRIS Toko", "qris_blob_id": "ab".repeat(32) },
+        { "kind": "ovo", "label": "OVO", "account_number": "0812", "note": "  " },
+        { "kind": "gopay", "label": "GoPay", "account_number": "0813", "account_name": "Rani" },
+    ]);
+    let channels = normalize_channels(raw.as_array().unwrap()).unwrap();
+    assert_eq!(channels.len(), 4);
+    for channel in &channels {
+        let keys: Vec<&str> = channel.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            ["kind", "label", "account_name", "account_number", "qris_blob_id", "note"],
+            "fixed keys in fixed order: {channel}"
+        );
+    }
+    assert_eq!(channels[1]["qris_blob_id"], json!("ab".repeat(32)));
+    assert!(channels[1]["account_number"].is_null());
+    assert!(channels[2]["note"].is_null(), "an all-space note is null");
+    assert!(CHANNEL_KINDS.contains(&"gopay"));
+}
+
+#[test]
+fn malformed_channel_lists_are_rejected_with_a_named_reason() {
+    let qris_ok = "ab".repeat(32);
+    let bank = json!({ "kind": "bank_transfer", "label": "BCA", "account_number": "1" });
+    let cases: Vec<(serde_json::Value, &str)> = vec![
+        (json!([]), "must not be empty"),
+        (serde_json::Value::Array(vec![bank.clone(); MAX_CHANNELS + 1]), "at most 8"),
+        (json!(["bca"]), "must be an object"),
+        (json!([{ "kind": "bitcoin", "label": "x", "account_number": "1" }]), "kind is not one of"),
+        (json!([{ "kind": "bank_transfer", "account_number": "1" }]), "label is required"),
+        (json!([{ "kind": "bank_transfer", "label": "BCA" }]), "account_number is required"),
+        (json!([{ "kind": "qris", "label": "QR" }]), "qris_blob_id must be the sha256"),
+        (json!([{ "kind": "qris", "label": "QR", "qris_blob_id": "AB".repeat(32) }]), "qris_blob_id"),
+        (json!([{ "kind": "ovo", "label": "x".repeat(65), "account_number": "1" }]), "exceeds 64"),
+        (json!([{ "kind": "ovo", "label": "x", "account_number": 42 }]), "must be a string"),
+        (json!([bank, { "kind": "bank_transfer", "label": "bca", "account_number": "2" }]), "repeats bank_transfer"),
+    ];
+    for (raw, expected) in cases {
+        let error = normalize_channels(raw.as_array().unwrap()).unwrap_err();
+        assert!(error.contains(expected), "expected {expected:?} in {error:?}");
+    }
+    let qris = json!([{ "kind": "qris", "label": "QR", "qris_blob_id": qris_ok }]);
+    assert!(normalize_channels(qris.as_array().unwrap()).is_ok());
+}
+
+#[test]
+fn an_offer_without_the_new_fields_keeps_its_v1_payload_and_hash() {
+    let b = binding("seller-1", 20, 21);
+    let offer = offer("offer-v1", "seller-1", 20, &b, "dlabsos-core", "lifetime", None, (1000, 999_999_999));
+    let array = offer.to_array();
+    assert!(array.get("original_amount_minor").is_none(), "absent, not null: {array}");
+    assert!(array.get("payment_channels").is_none(), "absent, not null: {array}");
+    // Pinned: adding a key when the field is None would change every stored v1 offer's hash.
+    assert_eq!(
+        offer.offer_hash(),
+        "bef2475df1fdaaf0b676cb30bfff21556851b073b2371a412287610ab8497374"
+    );
+}
+
+#[test]
+fn a_signed_offer_with_channels_verifies_and_round_trips() {
+    let (t, p, b) = offer_fixture(&["*"]);
+    let mut offer = offer("offer-ch", "seller-1", 20, &b, "dlabsos-core", "lifetime", None, (1000, 999_999_999));
+    offer.original_amount_minor = Some(15_000);
+    offer.payment_channels = Some(
+        normalize_channels(
+            json!([{ "kind": "qris", "label": "QRIS Utama", "qris_blob_id": "cd".repeat(32) },
+                   { "kind": "bank_transfer", "label": "BCA", "account_number": "123" }])
+            .as_array()
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    offer.signature = offer.sign_with(&seed_hex(20)).unwrap();
+
+    assert!(CatalogVerifier::new(&t).verify_offer(&offer, &b, &p, 1500).unwrap().valid);
+    let frame = CatalogWireCodec::encode_offer(&offer, &b);
+    let Some(CatalogEnvelope::Offer { offer: decoded, .. }) = CatalogWireCodec::decode_envelope(&frame) else {
+        panic!("offer envelope decodes");
+    };
+    assert_eq!(decoded, offer);
+    assert_eq!(decoded.offer_hash(), offer.offer_hash());
+    assert_eq!(decoded.to_array()["original_amount_minor"], json!(15_000));
+}
+
+#[test]
+fn channels_that_are_not_canonical_are_rejected_not_repaired() {
+    let (t, _, b) = offer_fixture(&["*"]);
+    let p = product("dlabsos-core", "seller-1", 20, &["lifetime"], None);
+    let mut v = CatalogVerifier::new(&t);
+
+    let mut missing_key = offer("offer-nc1", "seller-1", 20, &b, "dlabsos-core", "lifetime", None, (1000, 999_999_999));
+    missing_key.payment_channels = Some(vec![json!({ "kind": "bank_transfer", "label": "BCA", "account_number": "1" })]);
+    missing_key.signature = missing_key.sign_with(&seed_hex(20)).unwrap();
+    let reason = v.verify_offer(&missing_key, &b, &p, 1500).unwrap().reason.unwrap();
+    assert!(reason.contains("payment_channels are malformed"), "{reason}");
+
+    let mut extra_key = offer("offer-nc2", "seller-1", 20, &b, "dlabsos-core", "lifetime", None, (1000, 999_999_999));
+    extra_key.payment_channels = Some(vec![json!({
+        "kind": "bank_transfer", "label": "BCA", "account_name": null, "account_number": "1",
+        "qris_blob_id": null, "note": null, "holder": "Rani"
+    })]);
+    extra_key.signature = extra_key.sign_with(&seed_hex(20)).unwrap();
+    let reason = v.verify_offer(&extra_key, &b, &p, 1500).unwrap().reason.unwrap();
+    assert!(reason.contains("payment_channels are malformed"), "{reason}");
+}
+
+#[test]
+fn product_assets_must_be_canonical_images() {
+    let t = trust(vec![operational("publisher-1", 10, &["catalog.publish"], &["*"])]);
+    let mut v = CatalogVerifier::new(&t);
+    let icon = json!({ "role": "icon", "blob_id": "ef".repeat(32), "mime": "image/png" });
+    let banner = json!({ "role": "banner", "blob_id": "12".repeat(32), "mime": "image/webp" });
+
+    let mut ok = product("dlabsos-core", "publisher-1", 10, &["lifetime"], None);
+    ok.assets = Some(normalize_assets(&[icon.clone(), banner.clone()]).unwrap());
+    ok.signature = ok.sign_with(&seed_hex(10)).unwrap();
+    assert!(v.verify_product(&ok, 1500).unwrap().valid);
+
+    let mut non_canonical = ok.clone();
+    non_canonical.assets = Some(vec![json!({
+        "role": "icon", "blob_id": "ef".repeat(32), "mime": "image/png", "caption": "logo"
+    })]);
+    non_canonical.signature = non_canonical.sign_with(&seed_hex(10)).unwrap();
+    let reason = v.verify_product(&non_canonical, 1500).unwrap().reason.unwrap();
+    assert!(reason.contains("assets are malformed"), "{reason}");
+
+    for bad in [
+        json!([{ "role": "poster", "blob_id": "ef".repeat(32), "mime": "image/png" }]),
+        json!([{ "role": "icon", "blob_id": "EF".repeat(32), "mime": "image/png" }]),
+        json!([{ "role": "icon", "blob_id": "ef".repeat(32), "mime": "image/gif" }]),
+        serde_json::Value::Array(vec![
+            json!({ "role": "icon", "blob_id": "ef".repeat(32), "mime": "image/png" });
+            MAX_ASSETS + 1
+        ]),
+    ] {
+        assert!(normalize_assets(bad.as_array().unwrap()).is_err(), "{bad}");
+    }
+    assert!(ASSET_MIMES.contains(&"image/svg+xml"));
+    assert_eq!(dmarket::storefront::mime_for_filename("Logo.PNG"), Some("image/png"));
+    assert_eq!(dmarket::storefront::mime_for_filename("readme.txt"), None);
 }

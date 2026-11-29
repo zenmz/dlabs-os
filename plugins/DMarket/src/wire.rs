@@ -41,6 +41,18 @@ impl Fields<'_> {
             .collect()
     }
 
+    pub fn opt_strings(&self, key: &str) -> Result<Option<Vec<String>>, String> {
+        match self.0.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|v| v.as_str().map(str::to_string).ok_or_else(|| format!("field \"{key}\" must list strings")))
+                .collect::<Result<Vec<_>, _>>()
+                .map(Some),
+            Some(_) => Err(format!("field \"{key}\" must be a list or null")),
+        }
+    }
+
     pub fn opt_ints(&self, key: &str) -> Result<Option<Vec<i64>>, String> {
         match self.0.get(key) {
             None | Some(Value::Null) => Ok(None),

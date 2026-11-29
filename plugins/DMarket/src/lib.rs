@@ -8,6 +8,7 @@ pub mod inbound;
 pub mod order;
 pub mod package;
 pub mod routes;
+pub mod storefront;
 pub mod trust;
 pub mod wire;
 

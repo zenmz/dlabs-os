@@ -45,6 +45,13 @@ pub struct ProductDefinition {
     pub publisher_cert_id: String,
     pub signature: String,
     pub schema_version: i64,
+    /// Optional storefront metadata, hashed only when present so v1 structs keep identical hashes.
+    pub category: Option<String>,
+    pub tagline: Option<String>,
+    pub icon: Option<String>,
+    pub bundle_items: Option<Vec<String>>,
+    pub screenshots: Option<Vec<String>>,
+    pub assets: Option<Vec<Value>>,
 }
 
 impl SignedStruct for ProductDefinition {
@@ -53,22 +60,39 @@ impl SignedStruct for ProductDefinition {
     }
 
     fn payload(&self) -> Result<Value, CanonicalError> {
-        Ok(json!({
-            "schema_version": self.schema_version,
-            "network_id": self.network_id,
-            "product_id": self.product_id,
-            "display_name": self.display_name,
-            "description": self.description,
-            "available_kinds": self.available_kinds,
-            "allowed_terms_days": self.allowed_terms_days,
-            "compatibility": { "min_kernel": self.min_kernel, "max_kernel": self.max_kernel },
-            "terms_version": self.terms_version,
-            "terms_hash": self.terms_hash,
-            "status": self.status,
-            "catalog_version": self.catalog_version,
-            "published_at": self.published_at,
-            "publisher_cert_id": self.publisher_cert_id,
-        }))
+        let mut base = serde_json::Map::new();
+        base.insert("schema_version".into(), json!(self.schema_version));
+        base.insert("network_id".into(), json!(self.network_id));
+        base.insert("product_id".into(), json!(self.product_id));
+        base.insert("display_name".into(), json!(self.display_name));
+        base.insert("description".into(), json!(self.description));
+        base.insert("available_kinds".into(), json!(self.available_kinds));
+        base.insert("allowed_terms_days".into(), json!(self.allowed_terms_days));
+        base.insert("compatibility".into(), json!({ "min_kernel": self.min_kernel, "max_kernel": self.max_kernel }));
+        base.insert("terms_version".into(), json!(self.terms_version));
+        base.insert("terms_hash".into(), json!(self.terms_hash));
+        base.insert("status".into(), json!(self.status));
+        base.insert("catalog_version".into(), json!(self.catalog_version));
+        base.insert("published_at".into(), json!(self.published_at));
+        base.insert("publisher_cert_id".into(), json!(self.publisher_cert_id));
+        for (key, value) in [
+            ("category", &self.category),
+            ("tagline", &self.tagline),
+            ("icon", &self.icon),
+        ] {
+            if let Some(value) = value {
+                base.insert(key.into(), json!(value));
+            }
+        }
+        for (key, value) in [("bundle_items", &self.bundle_items), ("screenshots", &self.screenshots)] {
+            if let Some(value) = value {
+                base.insert(key.into(), json!(value));
+            }
+        }
+        if let Some(assets) = &self.assets {
+            base.insert("assets".into(), json!(assets));
+        }
+        Ok(Value::Object(base))
     }
 }
 
@@ -100,6 +124,12 @@ impl ProductDefinition {
             publisher_cert_id: f.string("publisher_cert_id")?,
             signature: f.string("signature")?,
             schema_version: f.int("schema_version")?,
+            category: f.opt_string("category")?,
+            tagline: f.opt_string("tagline")?,
+            icon: f.opt_string("icon")?,
+            bundle_items: f.opt_strings("bundle_items")?,
+            screenshots: f.opt_strings("screenshots")?,
+            assets: data.get("assets").and_then(Value::as_array).cloned(),
         })
     }
 
@@ -144,6 +174,9 @@ pub struct VendorOffer {
     pub note: Option<String>,
     pub signature: String,
     pub schema_version: i64,
+    /// Signed discount anchor and public payment channels, hashed only when present so v1 offers keep their hash.
+    pub original_amount_minor: Option<i64>,
+    pub payment_channels: Option<Vec<Value>>,
 }
 
 impl SignedStruct for VendorOffer {
@@ -152,24 +185,30 @@ impl SignedStruct for VendorOffer {
     }
 
     fn payload(&self) -> Result<Value, CanonicalError> {
-        Ok(json!({
-            "schema_version": self.schema_version,
-            "network_id": self.network_id,
-            "offer_id": self.offer_id,
-            "seller_signer_pubkey": self.seller_signer_pubkey,
-            "seller_cert_id": self.seller_cert_id,
-            "signer_endpoint_binding_hash": self.signer_endpoint_binding_hash,
-            "seller_endpoint_id": self.seller_endpoint_id,
-            "seller_encryption_pubkey": self.seller_encryption_pubkey,
-            "product_id": self.product_id,
-            "kind": self.kind,
-            "term_days": self.term_days,
-            "currency": self.currency,
-            "amount_minor": self.amount_minor,
-            "valid_from": self.valid_from,
-            "valid_until": self.valid_until,
-            "note": self.note,
-        }))
+        let mut base = serde_json::Map::new();
+        base.insert("schema_version".into(), json!(self.schema_version));
+        base.insert("network_id".into(), json!(self.network_id));
+        base.insert("offer_id".into(), json!(self.offer_id));
+        base.insert("seller_signer_pubkey".into(), json!(self.seller_signer_pubkey));
+        base.insert("seller_cert_id".into(), json!(self.seller_cert_id));
+        base.insert("signer_endpoint_binding_hash".into(), json!(self.signer_endpoint_binding_hash));
+        base.insert("seller_endpoint_id".into(), json!(self.seller_endpoint_id));
+        base.insert("seller_encryption_pubkey".into(), json!(self.seller_encryption_pubkey));
+        base.insert("product_id".into(), json!(self.product_id));
+        base.insert("kind".into(), json!(self.kind));
+        base.insert("term_days".into(), json!(self.term_days));
+        base.insert("currency".into(), json!(self.currency));
+        base.insert("amount_minor".into(), json!(self.amount_minor));
+        base.insert("valid_from".into(), json!(self.valid_from));
+        base.insert("valid_until".into(), json!(self.valid_until));
+        base.insert("note".into(), json!(self.note));
+        if let Some(value) = self.original_amount_minor {
+            base.insert("original_amount_minor".into(), json!(value));
+        }
+        if let Some(value) = &self.payment_channels {
+            base.insert("payment_channels".into(), json!(value));
+        }
+        Ok(Value::Object(base))
     }
 }
 
@@ -208,6 +247,8 @@ impl VendorOffer {
             note: f.opt_string("note")?,
             signature: f.string("signature")?,
             schema_version: f.int("schema_version")?,
+            original_amount_minor: f.opt_int("original_amount_minor")?,
+            payment_channels: data.get("payment_channels").and_then(Value::as_array).cloned(),
         })
     }
 }
@@ -289,6 +330,11 @@ impl<'a> CatalogVerifier<'a> {
             return Ok(CatalogVerifyResult::invalid(
                 "ProductDefinition signature is invalid for the publisher cert holder_pubkey.",
             ));
+        }
+        if let Some(assets) = &product.assets
+            && !crate::storefront::is_canonical(&Value::Array(assets.clone()), crate::storefront::normalize_assets(assets))
+        {
+            return Ok(CatalogVerifyResult::invalid("ProductDefinition assets are malformed."));
         }
         Ok(CatalogVerifyResult::ok())
     }
@@ -388,6 +434,11 @@ impl<'a> CatalogVerifier<'a> {
         if !product.allows_term_days(offer.term_days) {
             return Ok(CatalogVerifyResult::invalid("Offer term_days is not in the ProductDefinition allowed_terms_days."));
         }
+        if let Some(channels) = &offer.payment_channels
+            && !crate::storefront::is_canonical(&Value::Array(channels.clone()), crate::storefront::normalize_channels(channels))
+        {
+            return Ok(CatalogVerifyResult::invalid("Offer payment_channels are malformed."));
+        }
         Ok(CatalogVerifyResult::ok())
     }
 }
@@ -441,11 +492,13 @@ impl CatalogWireCodec {
 
 const PRODUCT_COLUMNS: &str = "content_hash, schema_version, network_id, product_id, display_name, description, \
     available_kinds, allowed_terms_days, min_kernel, max_kernel, terms_version, terms_hash, status, catalog_version, \
-    published_at, publisher_cert_id, signature, verify_status, missing_refs";
+    published_at, publisher_cert_id, signature, verify_status, missing_refs, category, tagline, icon, bundle_items, \
+    screenshots, assets";
 
 const OFFER_COLUMNS: &str = "content_hash, schema_version, network_id, offer_id, seller_signer_pubkey, seller_cert_id, \
     signer_endpoint_binding_hash, seller_endpoint_id, seller_encryption_pubkey, product_id, kind, term_days, currency, \
-    amount_minor, valid_from, valid_until, note, signature, signer_endpoint_binding_json, verify_status, missing_refs";
+    amount_minor, valid_from, valid_until, note, signature, signer_endpoint_binding_json, verify_status, missing_refs, \
+    original_amount_minor, payment_channels";
 
 fn product_from_row(row: &db::DbRow) -> Result<ProductDefinition, String> {
     let allowed = json_col(row, "allowed_terms_days");
@@ -466,6 +519,12 @@ fn product_from_row(row: &db::DbRow) -> Result<ProductDefinition, String> {
         publisher_cert_id: text(row, "publisher_cert_id"),
         signature: text(row, "signature"),
         schema_version: int(row, "schema_version"),
+        category: opt_text(row, "category"),
+        tagline: opt_text(row, "tagline"),
+        icon: opt_text(row, "icon"),
+        bundle_items: opt_string_list(row, "bundle_items"),
+        screenshots: opt_string_list(row, "screenshots"),
+        assets: opt_json_list(row, "assets"),
     })
 }
 
@@ -488,7 +547,19 @@ fn offer_from_row(row: &db::DbRow) -> VendorOffer {
         note: opt_text(row, "note"),
         signature: text(row, "signature"),
         schema_version: int(row, "schema_version"),
+        original_amount_minor: opt_int(row, "original_amount_minor"),
+        payment_channels: opt_json_list(row, "payment_channels"),
     }
+}
+
+fn opt_string_list(row: &db::DbRow, column: &str) -> Option<Vec<String>> {
+    let value = json_col(row, column);
+    serde_json::from_value::<Vec<String>>(value).ok()
+}
+
+fn opt_json_list(row: &db::DbRow, column: &str) -> Option<Vec<Value>> {
+    let value = json_col(row, column);
+    serde_json::from_value::<Vec<Value>>(value).ok()
 }
 
 fn save_product(product: &ProductDefinition, status: &str, missing: Option<&[String]>) -> Result<(), String> {
@@ -499,7 +570,8 @@ fn save_product(product: &ProductDefinition, status: &str, missing: Option<&[Str
     db::execute(
         &format!(
             "INSERT INTO dmarket_catalog_products ({PRODUCT_COLUMNS}, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), \
+                     NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?)"
         ),
         &[
             &product.content_hash().map_err(|e| e.to_string())?,
@@ -521,6 +593,12 @@ fn save_product(product: &ProductDefinition, status: &str, missing: Option<&[Str
             &product.signature,
             status,
             &missing,
+            &json_opt(product.category.as_deref()),
+            &json_opt(product.tagline.as_deref()),
+            &json_opt(product.icon.as_deref()),
+            &list_opt(product.bundle_items.as_ref()),
+            &list_opt(product.screenshots.as_ref()),
+            &list_opt(product.assets.as_ref()),
             &now,
             &now,
         ],
@@ -536,7 +614,8 @@ fn save_offer(offer: &VendorOffer, binding: &SignerEndpointBinding, status: &str
     db::execute(
         &format!(
             "INSERT INTO dmarket_catalog_offers ({OFFER_COLUMNS}, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, NULLIF(?, ''), ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, NULLIF(?, ''), \
+                     NULLIF(?, ''), NULLIF(?, ''), ?, ?)"
         ),
         &[
             &offer.offer_hash(),
@@ -560,11 +639,21 @@ fn save_offer(offer: &VendorOffer, binding: &SignerEndpointBinding, status: &str
             &binding_json,
             status,
             &missing,
+            &offer.original_amount_minor.map(|v| v.to_string()).unwrap_or_default(),
+            &list_opt(offer.payment_channels.as_ref()),
             &now,
             &now,
         ],
     )?;
     Ok(())
+}
+
+fn json_opt(value: Option<&str>) -> String {
+    value.unwrap_or_default().to_string()
+}
+
+fn list_opt<T: serde::Serialize>(value: Option<&Vec<T>>) -> String {
+    value.map(|v| json!(v).to_string()).unwrap_or_default()
 }
 
 /// Verifies before persisting: missing certs quarantine, invalid objects are rejected for good.
