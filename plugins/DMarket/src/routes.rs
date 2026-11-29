@@ -74,6 +74,13 @@ pub fn register_routes(router: &mut Router) {
     router.post("/stores/:storePubkey/trust", handle_store_trust);
     router.delete("/stores/:storePubkey/trust", handle_store_untrust);
 
+    // Device migration: one license moves to one new device, never forks.
+    router.get("/migrations", handle_migrations_index);
+    router.post("/migrations", handle_migration_request);
+    router.post("/migrations/:migrationId/accept", handle_migration_accept);
+    router.post("/migrations/:migrationId/reject", handle_migration_reject);
+    router.post("/migrations/:migrationId/claim", handle_migration_claim);
+
     // Telemetry and ratings: buyers report back, the store reads the aggregate.
     router.post("/telemetry/install", handle_telemetry_install);
     router.post("/telemetry/error", handle_telemetry_error);
@@ -535,6 +542,71 @@ fn handle_store_untrust(req: Request) -> Result<Response, ApiError> {
     let store = req.param("storePubkey").unwrap_or_default().to_string();
     crate::store::untrust(&store).map_err(internal)?;
     Ok(Response::json(&json!({ "trusted": false, "store_pubkey": store })))
+}
+
+fn handle_migrations_index(_req: Request) -> Result<Response, ApiError> {
+    Ok(Response::json(&json!({ "migrations": crate::migration::list().map_err(internal)? })))
+}
+
+/// The new device asks and signs with its own buyer key; the old device is named, not contacted yet.
+fn handle_migration_request(req: Request) -> Result<Response, ApiError> {
+    use dlabs_licensing::signed_struct::SignedStruct;
+    let body = body(&req);
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
+    let (Some(license_id), Some(product_id), Some(store_pubkey), Some(old_node)) =
+        (text("license_id"), text("product_id"), text("store_pubkey"), text("old_node_pubkey"))
+    else {
+        return Ok(validation("license_id", "license_id, product_id, store_pubkey and old_node_pubkey are required."));
+    };
+    let Some(key) = buyer_key(body.get("passphrase").and_then(Value::as_str).unwrap_or_default())? else {
+        return Ok(buyer_key_rejected());
+    };
+    let mut request = crate::migration::MigrationRequest {
+        network_id: dlabs_licensing::domain_separation::NETWORK_ID.to_string(),
+        migration_id: format!("mig-{}", uuid::Uuid::new_v4()),
+        license_id: license_id.to_string(),
+        product_id: product_id.to_string(),
+        store_pubkey: store_pubkey.to_string(),
+        old_node_pubkey: old_node.to_string(),
+        new_node_pubkey: key.public_key.clone(),
+        reason: text("reason").unwrap_or("new device").to_string(),
+        requested_at: now(),
+        signature: String::new(),
+    };
+    request.signature = request.sign_with(&key.seed_hex).map_err(|e| e.to_string()).map_err(internal)?;
+    let current_expiry = body.get("current_expiry").and_then(Value::as_i64);
+    match crate::migration::request(&request, &request.signature.clone(), current_expiry) {
+        Ok(row) => Ok(Response::status_json(201, &row)),
+        Err(error) => Ok(validation("signature", &error)),
+    }
+}
+
+fn handle_migration_accept(req: Request) -> Result<Response, ApiError> {
+    migration_answer(req, true)
+}
+
+fn handle_migration_reject(req: Request) -> Result<Response, ApiError> {
+    migration_answer(req, false)
+}
+
+fn migration_answer(req: Request, accept: bool) -> Result<Response, ApiError> {
+    let migration_id = req.param("migrationId").unwrap_or_default().to_string();
+    let body = body(&req);
+    let Some(key) = buyer_key(body.get("passphrase").and_then(Value::as_str).unwrap_or_default())? else {
+        return Ok(buyer_key_rejected());
+    };
+    match crate::migration::answer(&migration_id, &key, accept, now()) {
+        Ok(row) => Ok(Response::json(&row)),
+        Err(error) => Ok(message(422, "dmarket::errors.migration", error)),
+    }
+}
+
+fn handle_migration_claim(req: Request) -> Result<Response, ApiError> {
+    let migration_id = req.param("migrationId").unwrap_or_default().to_string();
+    match crate::migration::claim(&migration_id, now()) {
+        Ok(row) => Ok(Response::json(&row)),
+        Err(error) => Ok(message(422, "dmarket::errors.migration", error)),
+    }
 }
 
 /// Which store may keep a report: this node's own store profile, when it has one.

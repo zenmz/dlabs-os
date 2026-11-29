@@ -30,6 +30,8 @@ pub const OBJECT_STORE_PROFILE: &str = "store-profile";
 pub const OBJECT_REVIEW_ENDORSEMENT: &str = "review-endorsement";
 /// A real-buyer rating bound to a license id; only its holder can sign one.
 pub const OBJECT_BUYER_RATING: &str = "buyer-rating";
+/// A signed request to move one license to a new device.
+pub const OBJECT_MIGRATION_REQUEST: &str = "migration-request";
 pub const OBJECT_LISTING: &str = "listing";
 pub const OBJECT_LISTING_ORDER_REQUEST: &str = "listing-order-request";
 pub const OBJECT_LISTING_ORDER_ACCEPTED: &str = "listing-order-accepted";

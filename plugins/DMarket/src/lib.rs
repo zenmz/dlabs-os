@@ -6,6 +6,7 @@ pub mod delivery;
 pub mod host;
 pub mod inbound;
 pub mod issuance;
+pub mod migration;
 pub mod order;
 pub mod package;
 pub mod blobs;

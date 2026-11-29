@@ -702,6 +702,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         include_str!("../../../plugins/DMarket/server/migrations/0004_store_profiles_and_trust.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0005_issuance.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0006_telemetry_and_ratings.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0007_license_migrations.sql"),
     ];
     let package_opt = manager.get_package("dmarket").await;
     let dmarket_pool = package_opt
@@ -1027,6 +1028,78 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
     body.extend_from_slice(zip_bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
+}
+
+#[tokio::test]
+async fn a_license_moves_to_a_new_device_only_by_its_old_key_or_a_three_day_wait() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+
+    let post = |uri: String, body: Value| {
+        let app = f.app.clone();
+        let uri = if uri.starts_with("http") { uri } else { format!("http://x{uri}") };
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("x-dlabsos-request", "true")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    // The new device signs its own request through the guest, which holds its buyer key.
+    let body = json!({
+        "license_id": "lic-1",
+        "product_id": "plugin:moving",
+        "store_pubkey": "aa".repeat(32),
+        "old_node_pubkey": "bb".repeat(32),
+        "reason": "new laptop",
+        "passphrase": BUYER_PASSPHRASE
+    });
+    let resp = post("/api/plugins/dmarket/migrations".to_string(), body).await;
+    let status = resp.status();
+    let row: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(status, StatusCode::CREATED, "request failed: {row}");
+    assert_eq!(row["status"], "pending");
+    assert_eq!(row["old_node_pubkey"], "bb".repeat(32));
+    let migration_id = row["migration_id"].as_str().unwrap().to_string();
+
+    // The old device key here is not the buyer key, so an answer is refused.
+    let resp = post(
+        format!("http://x/api/plugins/dmarket/migrations/{migration_id}/accept"),
+        json!({ "passphrase": BUYER_PASSPHRASE }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["message"].as_str().unwrap_or_default().contains("old device key"), "{body}");
+
+    // Claiming before the wait is refused with the remaining time.
+    let resp = post(format!("http://x/api/plugins/dmarket/migrations/{migration_id}/claim"), json!({})).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["message"].as_str().unwrap_or_default().contains("3-day wait"), "{body}");
+
+    // A request older than the wait may be claimed.
+    sqlx::query("UPDATE dmarket_license_migrations SET claimable_after = 1000 WHERE migration_id = ?")
+        .bind(&migration_id)
+        .execute(&f.dmarket_pool)
+        .await
+        .unwrap();
+    let resp = post(format!("http://x/api/plugins/dmarket/migrations/{migration_id}/claim"), json!({})).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let row: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(row["status"], "claimed");
+
+    // Resolved migrations are not reopened.
+    let resp = post(format!("http://x/api/plugins/dmarket/migrations/{migration_id}/claim"), json!({})).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]
