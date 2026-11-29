@@ -43,6 +43,16 @@ impl CoreProvider for HostCore {
     fn agent_base_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.state.config.ports.ai_chat)
     }
+
+    /// The switch the owner flips in AI settings; unreadable counts as off.
+    fn ai_enabled(&self) -> bool {
+        self.state
+            .ai_config_service()
+            .get()
+            .get("enabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    }
     /// The rosters this node is a member of (empty when the mesh is not set up), with the owner-confirmed checkout path.
     async fn get_projects(&self) -> Vec<ProjectInfo> {
         let Some(mesh) = &self.state.agent_mesh else { return Vec::new() };

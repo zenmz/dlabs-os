@@ -29,4 +29,7 @@ interface core {
 
     /// Loopback base URL of the in-process agent runtime (`/v1/models`, `/v1/sessions/{id}/turns`).
     agent-base-url: func() -> string;
+
+    /// The machine-wide AI switch (`ai.enabled`), read live so a turn of the switch reaches every package.
+    ai-enabled: func() -> bool;
 }

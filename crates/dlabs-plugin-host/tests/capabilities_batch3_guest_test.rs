@@ -86,6 +86,10 @@ impl CoreProvider for MemoryCore {
         Ok(("test".to_string(), "0000-test".to_string()))
     }
 
+    fn ai_enabled(&self) -> bool {
+        false
+    }
+
     fn agent_base_url(&self) -> String {
         "http://127.0.0.1:9".to_string()
     }

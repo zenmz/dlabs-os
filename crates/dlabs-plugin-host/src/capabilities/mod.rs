@@ -508,6 +508,14 @@ impl wit_core::Host for PluginCtx {
             .clone()
             .unwrap_or_else(|| String::new())
     }
+
+    async fn ai_enabled(&mut self) -> bool {
+        let provider = self.services.core_provider.read().await.clone();
+        match provider {
+            Some(provider) => provider.ai_enabled(),
+            None => false,
+        }
+    }
 }
 
 impl wit_packages::Host for PluginCtx {

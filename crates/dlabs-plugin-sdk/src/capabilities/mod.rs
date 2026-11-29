@@ -976,6 +976,18 @@ pub mod core {
     }
 
     /// Loopback base URL of the in-process agent runtime; empty when the host has none.
+    /// The machine-wide AI switch; false when the host cannot answer.
+    pub fn ai_enabled() -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::core::ai_enabled()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            false
+        }
+    }
+
     pub fn agent_base_url() -> String {
         #[cfg(target_arch = "wasm32")]
         {

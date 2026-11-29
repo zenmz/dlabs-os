@@ -16,4 +16,7 @@ pub trait CoreProvider: Send + Sync {
 
     /// Loopback base URL of the agent runtime, e.g. `http://127.0.0.1:3037`.
     fn agent_base_url(&self) -> String;
+
+    /// The machine-wide AI switch; false when it cannot be read.
+    fn ai_enabled(&self) -> bool;
 }
