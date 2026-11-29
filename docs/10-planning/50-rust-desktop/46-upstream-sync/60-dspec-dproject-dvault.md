@@ -7,7 +7,8 @@ Ranges: DSpec `e219056..origin/main`, DProject `20a53d6..origin/main`, DVault `4
 Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` below refer to an extracted tree. Create it first: `mkdir -p /tmp/upstream-sync/X && git -C plugins/X archive origin/main | tar -x -C /tmp/upstream-sync/X` (X = DSpec, DProject, DVault).
 
 ### S6.0 DSpec base parity (re-open P5.7)
-- **Status:** todo. The workplan marks P5.7 as done, but `plugins/DSpec/src/routes.rs` is mostly stubs. `src/lib.rs` declares only `crypto`, `db_repo`, `mcp`, `models` and `routes`, so `src/support/` and `src/crypto_wip/` are not compiled. `Tests/` has only `dspec_parity_test.rs`.
+- **Status:** partial. Generators (this file), the ✨ gate and the AI switch are real; audits, members, tags, drift,
+  repo/sync and the long tail of stubs below are still returning fixed JSON. The workplan marks P5.7 as done, but `plugins/DSpec/src/routes.rs` is mostly stubs. `src/lib.rs` declares only `crypto`, `db_repo`, `mcp`, `models` and `routes`, so `src/support/` and `src/crypto_wip/` are not compiled. `Tests/` has only `dspec_parity_test.rs`.
 - **Upstream:** the controllers in `/tmp/upstream-sync/DSpec/Http/Controllers/`, the fold in `Fold/` (`FoldRunner`, `Rebuilder`, `Ingestor`, `Projection`), the agent in `Agent/` (`AuditRequest`, `RequirementScope`, `RosterPublisher`, `DSpecAgent`), and `Console/Commands/CatchUpCommand.php`.
 - **Rust target:** `plugins/DSpec/src/{routes,db_repo,lib}.rs`, new modules for the fold, the audit and catch-up.
 - **Change:** replace each stub that returns fixed JSON with the upstream behavior. Stubs found by grep in `routes.rs` (handler, line, upstream):
@@ -24,22 +25,16 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `cargo test --manifest-path plugins/DSpec/Cargo.toml`; `cargo test -p dlabs-http --test dspec_test`.
 
 ### S6.1 DSpec ✨ generator gate (AiGate) and discarding open proposals when AI is turned off
-- **Status:** todo
-- **Upstream:** `8388501`, plus `09be61f` (2 lines in `GeneratorController.php`, 8 in `Support/AiGate.php`).
-  - New `Support/AiGate.php` (51 lines): `refusal(projectUid, ?self)` returns `machine` when `AiConfigService::get()['enabled']` is false or throws, `project` when `dspec_projects.ai_allowed` is false, `role` when `self` is null or `AuditRequest::allowed()` fails (creator or `editor` member), else `null`. `machineEnabled()` replaces the private `DSpecAgent::machineAi()`.
-  - `GeneratorController.php`: `generateSrs`, `generateDiagram` and `chatToSrs` call the model only when `aiBlocked()` is null; otherwise the draft falls back to the template. The response stays **200** and gains `ai_blocked: "machine"|"project"|"role"|null`. `generateErd` is not gated.
-  - `AiGate::discardIfRevoked(projectUid)`: when `ai_allowed` is false, `dspec_ai_proposals` rows in `queued`/`running` become `state='failed'`, `error=__('dspec::errors.ai_revoked')`; `ready` rows stay. `FoldRunner` calls it after a fold that changed the projection (warning log on failure).
-  - Lang: `errors.ai_revoked` (en "The project creator turned AI off for this project.", id "AI dimatikan pembuat untuk project ini."). Frontend: `generator.aiBlocked.{machine,project,role}`.
-- **Rust target:** `plugins/DSpec/src/routes.rs` generate handlers, a new `src/ai_gate.rs`, the fold module from S6.0, `plugins/DSpec/lang/{en,id}.json` (nested like the existing `write_rejected`). Columns already exist: `dspec_projects.ai_allowed`, `dspec_ai_proposals.state/error` (`server/migrations/0001_baseline.sql:20,529-532`). The machine switch is `crates/dlabs-core/src/services/ai_config_service.rs`, reached through a core capability; default off when unreadable.
-- **Change:**
-  - Port `AiGate` and the three gated generators with the exact response keys.
-  - Call `discard_if_revoked` after a changed fold.
-  - Frontend, apply clean: `frontend/App.svelte`, `frontend/components/GenerateSrsDialog.svelte`, `frontend/components/ChartsEditorDialog.svelte`, `frontend/lang/{en,id}.json`.
-- **Tests to port:** `Tests/Feature/GeneratorControllerTest.php` → `plugins/DSpec/Tests/generator_gate_test.rs`:
-  - `generate/diagram` gives `ai_blocked=machine` with the switch off, `project` with the switch on and `ai_allowed=false`, and sends no prompt; with both on, `ai_blocked=null`, `ai_generated=true`, exactly one prompt.
-  - `discardIfRevoked` returns 2 for `queued`+`running`, leaves `ready`, sets `error` to `errors.ai_revoked`; returns 0 when `ai_allowed` is true.
-- **Depends on:** S6.0
-- **Verify:** `cargo test --manifest-path plugins/DSpec/Cargo.toml --test generator_gate_test`; rebuild the wasm (`CARGO_TARGET_DIR=$PWD/target/wasm-plugins cargo build --release --target wasm32-wasip2 --manifest-path plugins/DSpec/Cargo.toml`, copy to `plugins/DSpec/server/backend.wasm`); `cargo test -p dlabs-http --test dspec_test`.
+- **Status:** done. DSpec `3fb0353`: `src/ai_gate.rs` (machine → project → role, then `decide()`'s table with its own
+  test), the three gated generators with template fallbacks and upstream's response keys, `discard_if_revoked()`,
+  `errors.ai_revoked` in both locales, and the manifest's host `permissions`. Core `1ca14b8`: the `core.ai-enabled`
+  hostcall, because a guest's settings map is a startup snapshot.
+- **Verified live:** creator + machine on + project on → `ai_blocked: null`; stranger → `role`; project revoked →
+  `project`; machine off → `machine`. Generation itself falls back to the template (`ai_generated: false`) while the
+  Claude CLI's session is expired.
+- **Remaining from S6.1:** the frontend's `generator.aiBlocked.*` labels are already in the upstream files; the
+  GenerateSrs dialog still draws the old stub response shape, which S6.4's frontend pass covers.
+
 
 ### S6.2 DSpec "Start audit" with a DCode picker (fr-35), scope validation, fail-closed identity
 - **Status:** todo (blocked by D13 and S6.0). D13 (`docs/10-planning/50-rust-desktop/70-decisions-and-risks.md:21`) removed `dcode.audit_repo` from the Rust DCode card, and `crates/dlabs-agent-mesh` has no `dspec.audit_request` handler.
