@@ -7,8 +7,15 @@ Ranges: DSpec `e219056..origin/main`, DProject `20a53d6..origin/main`, DVault `4
 Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` below refer to an extracted tree. Create it first: `mkdir -p /tmp/upstream-sync/X && git -C plugins/X archive origin/main | tar -x -C /tmp/upstream-sync/X` (X = DSpec, DProject, DVault).
 
 ### S6.0 DSpec base parity (re-open P5.7)
-- **Status:** partial. Generators (this file), the ✨ gate and the AI switch are real; audits, members, tags, drift,
-  repo/sync and the long tail of stubs below are still returning fixed JSON. The workplan marks P5.7 as done, but `plugins/DSpec/src/routes.rs` is mostly stubs. `src/lib.rs` declares only `crypto`, `db_repo`, `mcp`, `models` and `routes`, so `src/support/` and `src/crypto_wip/` are not compiled. `Tests/` has only `dspec_parity_test.rs`.
+- **Status:** partial. Done: generators + ✨ gate (S6.1), documents (status/choose/restore), links (backlinks, broken,
+  targets), drift, tags + changelog, members (update/remove/reset), proposals (accept/reject with state gates), audits
+  (list/decide/stop with state gates), markdown import + preview, repo status from git, and honest 503s where the fold
+  is missing — DSpec `0b4edce`, plus `3fb0353` for the gate.
+- **Still stubbed:** meeting items and transcripts, plants/tracker, attachments, exports and returned files, signoffs,
+  signatures, notifications reading, `get_trace`/`get_srs_view`/ERD, `apply_template` beyond creating one document,
+  the steward/writer/fold itself, and the S6.2-S6.4 audit flow.
+- **Fixed on the way:** the project tag came from the uid's fixed prefix, so a second project could never be created;
+  the project's checkout path now goes to `dspec_local_projects`, which is where repo status reads it. The workplan marks P5.7 as done, but `plugins/DSpec/src/routes.rs` is mostly stubs. `src/lib.rs` declares only `crypto`, `db_repo`, `mcp`, `models` and `routes`, so `src/support/` and `src/crypto_wip/` are not compiled. `Tests/` has only `dspec_parity_test.rs`.
 - **Upstream:** the controllers in `/tmp/upstream-sync/DSpec/Http/Controllers/`, the fold in `Fold/` (`FoldRunner`, `Rebuilder`, `Ingestor`, `Projection`), the agent in `Agent/` (`AuditRequest`, `RequirementScope`, `RosterPublisher`, `DSpecAgent`), and `Console/Commands/CatchUpCommand.php`.
 - **Rust target:** `plugins/DSpec/src/{routes,db_repo,lib}.rs`, new modules for the fold, the audit and catch-up.
 - **Change:** replace each stub that returns fixed JSON with the upstream behavior. Stubs found by grep in `routes.rs` (handler, line, upstream):
