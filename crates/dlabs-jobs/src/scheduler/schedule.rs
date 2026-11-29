@@ -24,12 +24,14 @@ pub struct Schedule {
     pub every: Option<Duration>,
     pub overlap: Overlap,
     pub timeout: Duration,
+    /// `cron` is read on the machine's wall clock instead of UTC, so "08:00" means 08:00 where the user is.
+    pub local: bool,
 }
 
 impl Schedule {
     /// Parses a JSON map into a Schedule definition, rejecting unknown keys.
     pub fn parse_map(m: &HashMap<String, Value>) -> Result<Self, JobError> {
-        let known = ["cron", "every", "overlap", "timeout"];
+        let known = ["cron", "every", "overlap", "timeout", "timezone"];
         let mut unknown = Vec::new();
         for k in m.keys() {
             if !known.contains(&k.as_str()) {
@@ -116,18 +118,29 @@ impl Schedule {
             timeout = dur;
         }
 
+        let local = match m.get("timezone").and_then(Value::as_str) {
+            None | Some("utc") => false,
+            Some("local") => true,
+            Some(other) => {
+                return Err(JobError::ScheduleParse(format!(
+                    "schedule.timezone {other:?} unknown (utc|local)"
+                )));
+            }
+        };
+
         Ok(Schedule {
             cron: cron_opt,
             every: every_opt,
             overlap,
             timeout,
+            local,
         })
     }
 
     /// Computes the next scheduled time strictly after `after`.
     pub fn next(&self, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
         if let Some(ref c) = self.cron {
-            c.next(after)
+            if self.local { next_local(c, after) } else { c.next(after) }
         } else {
             self.every.as_ref().map(|e| after + *e)
         }
@@ -155,13 +168,23 @@ impl Schedule {
         } else {
             "?".to_string()
         };
+        let tz = if self.local { ", tz=local" } else { "" };
         let overlap_str = match self.overlap {
             Overlap::Skip => "skip",
             Overlap::Queue => "queue",
             Overlap::Parallel => "parallel",
         };
-        format!("{spec}, overlap={overlap_str}, timeout={}s", self.timeout.num_seconds())
+        format!("{spec}{tz}, overlap={overlap_str}, timeout={}s", self.timeout.num_seconds())
     }
+}
+
+/// A cron slot on the machine's wall clock, converted back to UTC. A DST gap resolves to the earliest
+/// instant that exists, so a daily job still runs once on the day the clock jumps.
+fn next_local(cron: &Cron, after: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    use chrono::{Local, NaiveDateTime, TimeZone};
+    let wall = Utc.from_utc_datetime(&after.with_timezone(&Local).naive_local());
+    let next_wall: NaiveDateTime = cron.next(wall)?.naive_utc();
+    Local.from_local_datetime(&next_wall).earliest().map(|t| t.with_timezone(&Utc))
 }
 
 /// Evaluates if a unit should fire at `now` given its last scheduled slot `next_scheduled`.

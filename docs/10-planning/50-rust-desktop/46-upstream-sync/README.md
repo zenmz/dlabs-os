@@ -65,8 +65,7 @@ Found while planning; these are faked or missing in the Rust port today, outside
 | DCode has no task worker: nothing calls `/agent/runnable-tasks`; claim has no compare-and-swap; orphan release returns `released: 0` | `plugins/DCode/src/routes_tasks.rs` | S5.1, S5.2 |
 | `dlabs-server p2p reload` only prints | `apps/server/src/p2p_cli.rs` | S3.3; U1.1 in [45-workplan-upstream-parity](../45-workplan-upstream-parity.md) relies on it |
 | DProject MCP takes the project from the model or the first project, trusts a model-supplied `tainted`, and `dproject_write` / `apply_proposal` report success without writing | `plugins/DProject/src/mcp.rs`, `routes.rs` | S7.1 |
-| DProject manifest still runs `php artisan dproject:notify-due` | `plugins/DProject/manifest.json` | S7.4 |
-| No manifest-driven schedule for package jobs | `crates/dlabs-plugin-host` | S6.3, S7.4 |
+| Package mailbox frames reach no Rust package that listens: DProject has no `p2p.inbound` handler, so assignment, due and comment notices are sent but never shown | `plugins/DProject/src/lib.rs` | S7.5, S7.2 |
 | D13 removed `dcode.audit_repo`, so DSpec audits between Rust nodes stay `unavailable` until the owner decides | [70-decisions-and-risks](../70-decisions-and-risks.md) | S6.2 |
 | Signal frames never reach packages: `p2p.inbound` carries mailbox and feed frames only | `crates/dlabs-plugin-host/src/dispatch.rs` (`P2P_INBOUND_EVENT`) | S3.8 (DChat incoming-call notification) |
 | No OS notification path when no workspace tab is open in server mode | `resources/js/kernel/notify/host.js` uses the page `Notification` only; the desktop shell shims it to `tauri-plugin-notification` | S3.8 |

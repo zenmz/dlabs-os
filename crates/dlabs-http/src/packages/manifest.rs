@@ -112,6 +112,50 @@ pub fn scan_raw_packages(roots: PackageRoots<'_>, kind: &str) -> Vec<(PathBuf, V
     packages
 }
 
+/// A recurring guest job declared by `jobs[]` in a manifest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ManifestJob {
+    pub name: String,
+    pub schedule: HashMap<String, Value>,
+    pub payload: Value,
+}
+
+/// `jobs[]` of a manifest, each with a name and a schedule the core scheduler accepts.
+pub fn manifest_jobs(value: &Value) -> Result<Vec<ManifestJob>, String> {
+    let Some(raw) = value.get("jobs").filter(|v| !v.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let Some(entries) = raw.as_array() else {
+        return Err("jobs must be an array".to_string());
+    };
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| format!("jobs[{index}].name is required"))?;
+            let schedule = entry
+                .get("schedule")
+                .and_then(Value::as_object)
+                .ok_or_else(|| format!("jobs[{index}].schedule is required"))?
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect::<HashMap<String, Value>>();
+            dlabs_jobs::Schedule::parse_map(&schedule)
+                .map_err(|e| format!("jobs[{index}].schedule: {e}"))?;
+            Ok(ManifestJob {
+                name: name.to_string(),
+                schedule,
+                payload: entry.get("payload").cloned().unwrap_or(Value::Null),
+            })
+        })
+        .collect()
+}
+
 fn read_manifest_value(dir: &Path) -> Option<Value> {
     let content = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
     serde_json::from_str::<Value>(&content).ok()

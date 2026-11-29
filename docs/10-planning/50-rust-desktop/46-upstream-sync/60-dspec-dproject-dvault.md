@@ -128,13 +128,17 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `pnpm build:package plugins/DProject`; `pnpm build`; browser check: back/forward between board, Gantt and hub screens.
 
 ### S7.4 DProject due-date reminders without PHP
-- **Status:** todo. `plugins/DProject/manifest.json:50` grants `process: ["git", "php"]` and the daemon at `:95-110` runs `php {ROOT}/artisan dproject:notify-due` (cron `0 8 * * *`), which does not exist on a Rust install.
+- **Status:** done. `plugins/DProject/src/reminders.rs` is the guest job `due-reminders`; the manifest declares it in `jobs[]` with `{"cron": "0 8 * * *", "timezone": "local"}`, and the PHP daemon plus `"php"` in `capabilities.process` are gone. Live: a queued `dproject.due-reminders` row ran the guest and wrote `dproject_due_reminders`.
 - **Upstream:** `Console/Commands/DProjectNotifyDueCommand.php` (not in the range): tasks with an assignee, a due date within `Workload::DUE_SOON_DAYS` or past, not `done`, in non-mirror projects; skip people without `p2p_endpoint_id` or with `notify_due` off; dedupe on `dproject_due_reminders` (kind `soon`/`overdue`, due date); `Notifier::notifyDue`; `--dry-run`.
-- **Rust target:** `plugins/DProject/src/` (a `.job("notify-due", …)`), `manifest.json`. The table exists (`server/migrations/0001_baseline.sql:212`).
-- **Change:** port the command as a guest job scheduled daily, then drop the PHP daemon and `"php"` from `process`. If no guest schedule is available, remove the daemon and record reminders as missing.
-- **Tests to port:** `Tests/Feature/NotifyDueCommandTest.php` → `plugins/DProject/Tests/notify_due_test.rs`: soon and overdue both remind; far due date not; done not; second run no duplicate; moving the due date re-arms; dry run sends and records nothing; no PIC or no due date skipped; switch off leaves no record; no p2p contact leaves no record; mirror projects do not remind.
-- **Depends on:** -
-- **Verify:** `cargo test --manifest-path plugins/DProject/Cargo.toml --test notify_due_test`.
+- **Covered by tests:** `plugins/DProject/Tests/due_reminders_test.rs`: soon and overdue both remind; far due date not; done not; second run no duplicate; moving the due date re-arms; dry run sends and records nothing; switch off leaves no record; no p2p contact leaves no record; mirror projects do not remind.
+- **Verify:** `cargo test --manifest-path plugins/DProject/Cargo.toml --test due_reminders_test`; `crates/dlabs-http/tests/package_job_schedule_test.rs` and `crates/dlabs-jobs/tests/scheduler_test.rs` for the schedule itself.
+
+### S7.5 DProject notification inbox
+- **Status:** todo. Every notice DProject sends (assigned, due, rescheduled, replan, comment) is a `p2p` mailbox frame under app `dproject`, and nothing in the Rust package listens: `plugins/DProject/src/lib.rs` registers no `p2p.inbound` handler, `dproject_notices` is never written, and `/p2p/notices` answers a fixed list.
+- **Upstream:** `Listeners/DProjectMailboxListener.php`, `Listeners/DProjectSyncMailboxListener.php` (not in the range).
+- **Rust target:** `plugins/DProject/src/lib.rs` (`.event("p2p.inbound", …)`), a notices writer, `routes.rs` (`list_notices`, `delete_notice`).
+- **Change:** store an incoming frame in `dproject_notices` with its kind and payload, answer it from `/p2p/notices`, and mark it read; a wire in [`45-notifications.md`](../../../00-reference/50-workspace/45-notifications.md) shows it when a workspace tab is open.
+- **Depends on:** S7.4 (the sender exists).
 
 ### S8.1 DVault three-pane shell with a foldable sidebar
 - **Status:** done. DVault `49b9ca4`.

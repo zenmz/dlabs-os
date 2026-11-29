@@ -198,6 +198,7 @@ pub async fn load_package_backend(manager: &PluginHostManager, package_dir: &Pat
 #[derive(Debug, Default)]
 pub struct PackageRuntime {
     worker: Option<WorkerPool>,
+    schedule: Option<crate::package_jobs::PackageJobSchedule>,
     tasks: Vec<JoinHandle<()>>,
 }
 
@@ -206,6 +207,9 @@ impl PackageRuntime {
     pub fn shutdown(self) {
         if let Some(worker) = &self.worker {
             worker.stop();
+        }
+        if let Some(schedule) = self.schedule {
+            schedule.shutdown();
         }
         for task in self.tasks {
             task.abort();
@@ -230,13 +234,15 @@ pub async fn start_package_runtime(state: &AppState) -> PackageRuntime {
         tasks.push(tokio::spawn(inbound.run()));
     }
     let worker = match manager.services().job_queue.clone() {
-        Some(queue) => Some(start_package_job_worker(manager, (*queue).clone()).await),
+        Some(queue) => Some(start_package_job_worker(manager.clone(), (*queue).clone()).await),
         None => None,
     };
+    // Manifest `jobs[]` replace the Laravel console schedules: registered after the guests load.
+    let schedule = Some(crate::package_jobs::start(state, manager).await);
     // Upstream runs `p2p:blob-pins:sync` from `p2p:listen` once the packages are known.
     let boot_state = state.clone();
     tasks.push(tokio::spawn(async move { crate::p2p_pins::sync_at_boot(&boot_state).await }));
-    PackageRuntime { worker, tasks }
+    PackageRuntime { worker, schedule, tasks }
 }
 
 const INBOX_DRAIN_EVERY: Duration = Duration::from_secs(60);

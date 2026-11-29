@@ -21,7 +21,6 @@ grep -rn 'not available in this build\|not ported' plugins/*/src
 
 | Where | What | Size | Owning tasks |
 |---|---|---|---|
-| `plugins/DProject/manifest.json` | daily `php artisan dproject:notify-due`, `process: ["git","php"]` | 1 command | S7.4 |
 | `plugins/DMarket` (upstream core) | store operation phases A-H, storefront, submission, discovery, org and reseller modes | ~10.7k lines in `20e6192` plus S4.1-S4.16 | [40-dmarket](../46-upstream-sync/40-dmarket.md) |
 | `DMarketGovernance` + Root half of `DMarketIssuance` | ceremony, cert issue/revoke, Root shares | 1 977 + part of 4 874 lines | P2.1 |
 | `DMarketOps` | submission review queue | 1 060 lines | P2.2 |
@@ -44,7 +43,7 @@ Each wave ends with something runnable in the dev app. A wave starts only when i
 
 | Wave | Tasks | Gate to start | Runnable at the end |
 |---|---|---|---|
-| W0 Platform | guest job schedule (gap), S7.4, S3.2, S3.3, S3.4, S3.5, S3.6, P0.1 | - | DProject has no PHP; installing a package refreshes the running server; `dlabs-server p2p reload` reaches the server |
+| W0 Platform | S3.2, S3.3, S3.4, S3.5, S3.6, P0.1. **Done:** manifest `jobs[]` with a second-tick scheduler and local-time cron (`crates/dlabs-http/src/package_jobs.rs`, `crates/dlabs-jobs/src/scheduler/schedule.rs`); S7.4 | - | DProject has no PHP; installing a package refreshes the running server; `dlabs-server p2p reload` reaches the server |
 | W1 DMarket foundation | S4.1, S4.2, S4.3, S4.6, S4.7, S4.4, S4.5 | S3.6 done | two dev nodes: publish a free offer, discover, order, approve, receive a license |
 | W2 Store operation | S4.10 (plan docs first), S4.11, S4.8, S4.12, S4.13 | W1 | My store (Products, Orders, Keys), signed release publishing and license issuance inside DMarket |
 | W3 Operator packages | P2.1 DMarketGovernance, P2.2 DMarketOps | S4.11 | Root ceremony and a submission reviewed end to end |
@@ -71,11 +70,18 @@ Run alongside W1-W4 when the DMarket track is blocked; each item is in its area 
 
 | Item | Change | Verify |
 |---|---|---|
-| Guest job schedule | a manifest `jobs[].schedule` (cron, `overlap`, `timeout`, like the daemon `schedule` block that `crates/dlabs-supervisor` already reads) enqueues the guest job through `dlabs-jobs` | a test package job runs on schedule in `cargo test -p dlabs-plugin-host` |
-| S7.4 | port `DProjectNotifyDueCommand` as a DProject guest job on that schedule; drop the `daemon` block and `"php"` from `process` | exit check 2 skips nothing but DWebEnv; job test sends one reminder and dedupes the second run |
 | S3.2, S3.3 | installs refresh the in-process runtime; `reload_listener` in `apps/server/src/p2p_cli.rs` reaches the running server instead of printing | install a `.dlpkg` from the CLI while the app runs; its routes answer without restart |
 | S3.4-S3.6 | typed signer throttle, UnlockSignerDialog, free license transition and counterparty gate in `dlabs-commerce` | the tests each task names |
 | P0.1 | GitHub repos for `DMarketOps` and `DMarketGoods` (the other five refused repos are folded or removed) | `gh repo view zenmz/<Name>` |
+
+## W0 progress
+
+| Item | State |
+|---|---|
+| Guest job schedule | done. `jobs[]` → `SchedulerService` → `core_jobs`, one pending row per occurrence; `timezone: "local"` makes a cron mean wall-clock time. Tests: `crates/dlabs-http/tests/package_job_schedule_test.rs`, `crates/dlabs-jobs/tests/scheduler_test.rs`. Documented in [`05-sdk.md`](../../../00-reference/50-workspace/05-sdk.md#scheduled-guest-jobs). |
+| S7.4 due reminders | done. `plugins/DProject/src/reminders.rs`, migration `0004_due_reminders_key.sql`; `php` dropped from `capabilities.process`, the daemon block removed. |
+| S7.5 notification inbox | todo. DProject sends notices that no Rust package receives; added with S7.4. |
+| S3.2, S3.3, S3.4, S3.5, S3.6, P0.1 | todo. |
 
 ## Per-task rule
 

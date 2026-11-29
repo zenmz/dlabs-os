@@ -183,3 +183,24 @@ fn test_registration_does_not_fire_immediately() {
     assert!(!should_fire, "New registration must not fire immediately");
     assert!(next_run.unwrap() > now);
 }
+
+#[test]
+fn test_a_local_cron_fires_at_the_wall_clock_hour() {
+    let map = HashMap::from([
+        ("cron".to_string(), json!("0 8 * * *")),
+        ("timezone".to_string(), json!("local")),
+    ]);
+    let schedule = Schedule::parse_map(&map).unwrap();
+    assert!(schedule.local);
+    let next = schedule.next(Utc::now()).unwrap();
+    assert_eq!(next.with_timezone(&chrono::Local).format("%H:%M").to_string(), "08:00");
+
+    // UTC keeps its meaning when the key is absent, and an unknown name is refused.
+    let utc_map = HashMap::from([("cron".to_string(), json!("0 8 * * *"))]);
+    assert!(!Schedule::parse_map(&utc_map).unwrap().local);
+    let bad = HashMap::from([
+        ("cron".to_string(), json!("0 8 * * *")),
+        ("timezone".to_string(), json!("Asia/Jakarta")),
+    ]);
+    assert!(Schedule::parse_map(&bad).is_err());
+}
