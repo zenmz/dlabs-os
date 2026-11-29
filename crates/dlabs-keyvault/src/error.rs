@@ -26,6 +26,9 @@ pub enum KeyVaultError {
     #[error("Licensing canonical error: {0}")]
     Canonical(#[from] dlabs_licensing::CanonicalError),
 
+    #[error("Too many failed attempts; try again in {seconds} seconds.")]
+    Throttled { seconds: i64 },
+
     #[error("Vault error: {0}")]
     Vault(String),
 }

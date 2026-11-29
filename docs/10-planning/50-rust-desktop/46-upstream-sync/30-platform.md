@@ -76,7 +76,7 @@ Port the core platform fixes: installer slug guard, package runtime refresh, Key
 - **Verify:** `cargo test -p dlabs-server --test core_commands_test`, `cargo test -p dlabs-server --test package_cli_test`, `cargo test -p dlabs-http --test packages_test`
 
 ### S3.4 Typed signer-unlock throttle error
-- **Status:** todo
+- **Status:** done. `KeyVaultError::Throttled { seconds }` replaces the prefixed `Vault(..)` message; the guest capability answers `Ok(None)` for `DecryptionFailed` and `PublicKeyMismatch` and `Err` for the throttle. Tests: `crates/dlabs-keyvault/tests/hot_vault_test.rs`, `crates/dlabs-plugin-host/tests/keyvault_throttle_test.rs`
 - **Upstream:** ee04d4d.
   - New `app/KeyVault/UnlockThrottledException.php`.
   - `HotKeyVault::unlock()` (`app/KeyVault/HotKeyVault.php:49-70`) throws it with `Too many failed attempts; try again in {N} seconds.` while the back-off runs. It is distinct from `EnvelopeDecryptionException`, so `UnlocksRoleKey` (`app/KeyVault/UnlocksRoleKey.php:27-31`) keeps returning `null` only for a wrong passphrase.
@@ -99,7 +99,7 @@ Port the core platform fixes: installer slug guard, package runtime refresh, Key
 - **Verify:** `cargo test -p dlabs-keyvault --test hot_vault_test`, `cargo test -p dlabs-plugin-host`
 
 ### S3.5 UnlockSignerDialog keeps the dialog open on rejection; PinInput restores a non-digit keystroke
-- **Status:** todo
+- **Status:** done. Both hunks are in the Rust tree; the upstream diff reverse-applies (`git apply -R --check /tmp/s35.diff`)
 - **Upstream:** ee04d4d, `resources/js/kernel/components/keyvault/UnlockSignerDialog.svelte` and `resources/js/kernel/components/ui/primitives/PinInput.svelte`.
 - **Rust target:** the same two paths under `resources/js/kernel/`.
 - **Change:**
@@ -113,7 +113,7 @@ Port the core platform fixes: installer slug guard, package runtime refresh, Key
 - **Verify:** `git -C ../core-ori/core diff 684a272 57d0e9d -- resources/js/kernel/components/keyvault/UnlockSignerDialog.svelte resources/js/kernel/components/ui/primitives/PinInput.svelte > /tmp/s35.diff && git apply --check /tmp/s35.diff`, then `pnpm build`
 
 ### S3.6 Free license offers go submitted → approved; counterparty sender gate
-- **Status:** todo
+- **Status:** done (core side). `OrderStateMachine::allows` adds `Submitted -> Approved` for the license vertical only, `OrderRecords::sent_by_counterparty` compares in constant time, and DMarket's mirror `transition_allowed` matches. Wiring the free-offer flow into `LicenseOrderInbox`/`OrderService` stays with S4.6/S4.7
 - **Upstream:** ee04d4d.
   - `app/Commerce/Order/OrderStateMachine.php:17-22`: the `license` vertical adds `submitted => approved`, because a free offer skips accept and payment. The signed price of 0 is checked by the callers.
   - `app/Commerce/Order/OrderRecords.php:37-41`: `sentByCounterparty($record, ?$sender)`, where `null` (an in-process caller) passes and otherwise the sender must be non-empty and `hash_equals(counterpartyOf(record), sender)`.

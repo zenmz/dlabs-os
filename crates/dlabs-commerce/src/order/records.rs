@@ -1,3 +1,4 @@
+use subtle::ConstantTimeEq;
 use super::record::OrderRecord;
 use super::state_machine::OrderStateMachine;
 use super::vertical::OrderVertical;
@@ -73,6 +74,18 @@ impl OrderRecords {
 
     pub fn state_machine_for(record: &OrderRecord) -> OrderStateMachine {
         OrderStateMachine::new(Self::vertical_of(record))
+    }
+
+    /// Whether an inbound frame really comes from this record's counterparty: an in-process caller (`None`) passes.
+    pub fn sent_by_counterparty(record: &OrderRecord, sender: Option<&str>) -> bool {
+        let Some(sender) = sender else {
+            return true;
+        };
+        if sender.is_empty() {
+            return false;
+        }
+        let expected = Self::counterparty_of(record);
+        expected.len() == sender.len() && expected.as_bytes().ct_eq(sender.as_bytes()).into()
     }
 
     pub fn counterparty_of(record: &OrderRecord) -> String {

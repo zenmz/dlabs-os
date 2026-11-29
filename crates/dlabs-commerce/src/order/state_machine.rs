@@ -39,6 +39,8 @@ impl OrderStateMachine {
         // Terminal transitions per vertical
         match self.vertical {
             OrderVertical::License => match from {
+                // A free offer (signed price 0) has no accept and no payment, so it goes straight to approved.
+                OrderStatus::Submitted => matches!(to, OrderStatus::Approved),
                 OrderStatus::PaymentReported => matches!(to, OrderStatus::Approved),
                 OrderStatus::Approved => matches!(to, OrderStatus::Delivered),
                 _ => false,

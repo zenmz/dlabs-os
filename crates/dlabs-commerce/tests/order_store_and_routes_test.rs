@@ -53,6 +53,19 @@ fn test_memory_order_store_and_records_helpers() {
     // State machine helper
     let sm = OrderRecords::state_machine_for(&found);
     assert_eq!(sm.vertical, OrderVertical::License);
+
+    // A frame from the counterparty passes; an in-process caller (no sender) too; anything else does not.
+    assert!(OrderRecords::sent_by_counterparty(&found, None));
+    assert!(OrderRecords::sent_by_counterparty(&found, Some("ep-seller-1")));
+    assert!(!OrderRecords::sent_by_counterparty(&found, Some("")));
+    assert!(!OrderRecords::sent_by_counterparty(&found, Some("ep-impostor")));
+
+    // Without a stored counterparty the request itself answers, so old rows keep working.
+    let mut legacy = found.clone();
+    legacy.counterparty_endpoint_id = None;
+    assert_eq!(OrderRecords::counterparty_of(&legacy), "ep-seller-1");
+    assert!(OrderRecords::sent_by_counterparty(&legacy, Some("ep-seller-1")));
+    assert!(!OrderRecords::sent_by_counterparty(&legacy, Some("ep-seller-2")));
 }
 
 #[tokio::test]

@@ -10,6 +10,8 @@ fn test_legal_transitions_license() {
         (OrderStatus::Submitted, OrderStatus::Accepted),
         (OrderStatus::Submitted, OrderStatus::Rejected),
         (OrderStatus::Submitted, OrderStatus::Cancelled),
+        // A free offer skips accept and payment: the signed price of 0 is checked by the caller.
+        (OrderStatus::Submitted, OrderStatus::Approved),
         (OrderStatus::Accepted, OrderStatus::PaymentReported),
         (OrderStatus::Accepted, OrderStatus::Expired),
         (OrderStatus::PaymentReported, OrderStatus::Approved),
@@ -29,7 +31,6 @@ fn test_illegal_transitions_license() {
     let license = OrderStateMachine::for_vertical(OrderVertical::License);
 
     let illegal = vec![
-        (OrderStatus::Submitted, OrderStatus::Approved),
         (OrderStatus::Submitted, OrderStatus::PaymentReported),
         (OrderStatus::Accepted, OrderStatus::Approved),
         (OrderStatus::Approved, OrderStatus::Approved),
@@ -88,4 +89,16 @@ fn test_marketplace_shipping_and_dispute_transitions() {
     // License vertical does NOT allow shipping
     let license = OrderStateMachine::for_vertical(OrderVertical::License);
     assert!(!license.allows(OrderStatus::PaymentReported, OrderStatus::Shipped));
+}
+
+#[test]
+fn a_marketplace_order_has_no_free_approval_and_no_direct_delivery() {
+    let market = OrderStateMachine::for_vertical(OrderVertical::Marketplace);
+    assert!(!market.allows(OrderStatus::Submitted, OrderStatus::Approved));
+    assert!(!market.allows(OrderStatus::Approved, OrderStatus::Delivered));
+
+    let err = market
+        .assert_allows(OrderStatus::PaymentReported, OrderStatus::Approved)
+        .unwrap_err();
+    assert!(err.to_string().contains("marketplace"), "{err}");
 }

@@ -96,10 +96,7 @@ impl HotKeyVault {
     pub fn unlock(&self, passphrase: &str, now: i64) -> Result<UnlockedKey, KeyVaultError> {
         let delay = self.attempts.delay_seconds_remaining(now);
         if delay > 0 {
-            return Err(KeyVaultError::Vault(format!(
-                "Too many failed attempts; try again in {} seconds.",
-                delay
-            )));
+            return Err(KeyVaultError::Throttled { seconds: delay });
         }
 
         let envelope = self.load_envelope()?;

@@ -83,7 +83,10 @@ Run alongside W1-W4 when the DMarket track is blocked; each item is in its area 
 | S7.5 notification inbox | todo. DProject sends notices that no Rust package receives; added with S7.4. |
 | S3.2 | done. An unowned mailbox frame is not acked; `AppState::package_refresh` wakes the drain after a load; `PluginChanged` is published by the callers after the backend loaded. Tests: `dmarket_plugin_test.rs` (two new). |
 | S3.3 | done. `POST /api/packages/reload` + `dlabs-server p2p reload` posting to it; `package install`/`uninstall` and `update rebuild` call it. Tests: `package_reload_test.rs`, `core_commands_test.rs`. |
-| S3.4, S3.5, S3.6, P0.1 | todo. |
+| S3.4 | done. Typed `KeyVaultError::Throttled`; the guest capability maps wrong passphrase to `None` and the throttle to `Err`. |
+| S3.5 | done. Both hunks are already in the kernel components. |
+| S3.6 | done for core and the DMarket mirror; the free-offer flow itself is S4.6/S4.7. |
+| P0.1 | todo. Needs the DMarketOps and DMarketGoods GitHub repos. |
 
 ## Per-task rule
 

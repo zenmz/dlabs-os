@@ -26,7 +26,9 @@ pub async fn keyvault_unlock(storage: &Path, role: &str, passphrase: &str) -> Re
         }
         match vault.unlock(&passphrase, chrono::Utc::now().timestamp()) {
             Ok(key) => Ok(Some(UnlockedKey { public_key: key.public_key().to_string(), seed_hex: key.seed_hex().to_string() })),
-            Err(KeyVaultError::DecryptionFailed) => Ok(None),
+            // A wrong passphrase and a mismatched public key look the same to the caller, as upstream's
+            // `EnvelopeDecryptionException` does; the throttle is the one failure worth naming.
+            Err(KeyVaultError::DecryptionFailed | KeyVaultError::PublicKeyMismatch) => Ok(None),
             Err(error) => Err(error.to_string()),
         }
     })

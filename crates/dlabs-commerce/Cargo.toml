@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+subtle.workspace = true
 dlabs-licensing = { workspace = true }
 dlabs-keyvault = { workspace = true, optional = true }
 serde = { workspace = true }

@@ -146,3 +146,48 @@ fn test_cert_vault_role_mapping_and_paths() {
         std::path::PathBuf::from("/storage/licensing/keys/admin.attempts.json")
     );
 }
+
+fn throttle_vault(dir: &std::path::Path) -> HotKeyVault {
+    HotKeyVault::new(
+        "operational-admin",
+        "dlabsos-production-v1",
+        &dir.join("throttle.envelope.json"),
+        Arc::new(MockMachineId::new("darwin", "test-mac-1234")),
+        FailedAttemptTracker::new(&dir.join("throttle.attempts.json")),
+    )
+}
+
+#[test]
+fn test_backoff_after_5_consecutive_failures_is_a_typed_error() {
+    let dir = tempdir().unwrap();
+    let vault = throttle_vault(dir.path());
+    let passphrase = "correct horse battery staple 3";
+    vault.generate(passphrase).expect("generate");
+
+    for second in 1001..=1005 {
+        let error = vault.unlock("wrong passphrase", second).expect_err("wrong passphrase fails");
+        assert!(matches!(error, dlabs_keyvault::KeyVaultError::DecryptionFailed), "{error:?}");
+    }
+
+    // The back-off answers a throttle, not a decryption failure: a caller must be able to tell them apart.
+    let throttled = vault.unlock(passphrase, 1006).expect_err("back-off refuses even the right passphrase");
+    assert!(matches!(throttled, dlabs_keyvault::KeyVaultError::Throttled { .. }), "{throttled:?}");
+    assert!(throttled.to_string().starts_with("Too many failed attempts"));
+}
+
+#[test]
+fn test_backoff_resets_after_a_successful_unlock() {
+    let dir = tempdir().unwrap();
+    let vault = throttle_vault(dir.path());
+    let passphrase = "correct horse battery staple 4";
+    vault.generate(passphrase).expect("generate");
+
+    for second in 1001..=1004 {
+        vault.unlock("wrong passphrase", second).expect_err("wrong passphrase fails");
+    }
+    vault.unlock(passphrase, 1005).expect("four failures do not throttle a correct passphrase");
+
+    // The counter cleared, so the next wrong attempt is the first one again.
+    let error = vault.unlock("wrong passphrase", 1006).expect_err("wrong passphrase fails");
+    assert!(matches!(error, dlabs_keyvault::KeyVaultError::DecryptionFailed));
+}

@@ -8,6 +8,7 @@ Purchase flow across packages, ceremony orchestration, `app/KeyVault/` implement
 root ceremony -> OperationalSignerCert / ResellerCert / ReleaseSignerCert
       `-> ProductDefinition + VendorOffer + PackageRelease -(CatalogTopic feed)-> buyer
 buyer:  OrderRequest -> OrderAccepted -> PaymentReported -> OrderApproved
+        (free offer, amount_minor = 0: OrderRequest -> OrderApproved)
         (mailbox app=dmarket-order, ECDH X25519 + ed25519)
 seller: approve() -> LicenseIssuanceService::issue()
         -> LicenseBundle -(mailbox app=dmarket-license)-> LicenseBundleImporter
