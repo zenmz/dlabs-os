@@ -166,7 +166,10 @@ mod tests {
                 "note": null
             })
         );
-        let encoded = dlabs_licensing::canonical::Canonical::encode(&channels[0]).unwrap();
-        assert!(encoded.starts_with("{\"kind\""), "{encoded}");
+        // Canonical encoding sorts keys, so the fixed order is a property of the JSON object itself.
+        let keys: Vec<&str> = channels[0].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["kind", "label", "account_name", "account_number", "qris_blob_id", "note"]);
+        let list = serde_json::Value::Array(channels.clone());
+        assert!(crate::storefront::is_canonical(&list, normalize_channels(&channels)));
     }
 }
