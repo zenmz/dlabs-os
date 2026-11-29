@@ -969,6 +969,77 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
 }
 
 #[tokio::test]
+async fn the_demo_catalog_fills_an_empty_store_and_never_shadows_a_signed_product() {
+    let f = setup_dmarket_fixture(true).await;
+    let post = |uri: &str, body: Value| {
+        let app = f.app.clone();
+        let uri = format!("http://x{uri}");
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("x-dlabsos-request", "true")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    // Seeding is a demo action: it needs an explicit force.
+    let resp = post("/api/plugins/dmarket/catalog/seed", json!({})).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let resp = post("/api/plugins/dmarket/catalog/seed", json!({ "force": true })).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let report: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(report["products"].as_u64().unwrap() >= 15, "{report}");
+    assert!(report["offers"].as_u64().unwrap() >= 15, "{report}");
+
+    let catalog = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/catalog").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let cat: Value = serde_json::from_slice(&catalog.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let products = cat["products"].as_array().unwrap();
+    assert!(products.iter().any(|p| p["product"]["product_id"] == "bundle:dlabs-pro-suite"));
+    let bundle = products.iter().find(|p| p["product"]["product_id"] == "bundle:dlabs-pro-suite").unwrap();
+    assert_eq!(bundle["product"]["category"], "system");
+    assert_eq!(bundle["offers"][0]["amount_minor"], 1_000_000);
+    assert_eq!(bundle["offers"][0]["original_amount_minor"], 2_500_000);
+
+    // A genuinely signed product of a seeded id wins: the demo rows give way on ingest.
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("plugin:dspec").await;
+    let catalog = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/catalog").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let cat: Value = serde_json::from_slice(&catalog.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let dspec = cat["products"].as_array().unwrap().iter().find(|p| p["product"]["product_id"] == "plugin:dspec").unwrap();
+    assert_eq!(dspec["product"]["display_name"], "Product plugin:dspec", "the signed row, not the demo one");
+
+    // Purge empties the store again, with the same force guard.
+    let resp = post("/api/plugins/dmarket/catalog/purge", json!({ "force": true })).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let catalog = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/catalog").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let cat: Value = serde_json::from_slice(&catalog.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(cat["products"].as_array().unwrap().iter().all(|p| p["product"]["signature"].as_str().unwrap_or_default() != "seed-signature-plugin:dspec"));
+}
+
+#[tokio::test]
 async fn discovery_lists_nothing_when_quiet_and_connect_queues_its_catch_ups() {
     let f = setup_dmarket_fixture(true).await;
     f.seed_root_and_certs().await;

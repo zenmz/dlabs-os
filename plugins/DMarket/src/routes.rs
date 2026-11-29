@@ -50,6 +50,10 @@ pub fn register_routes(router: &mut Router) {
     // Discovery: who is around, and connect to their store.
     router.get("/discovery/nearby", handle_discovery_nearby);
     router.post("/discovery/connect", handle_discovery_connect);
+
+    // Demo catalog: what a fresh store shows before a real publisher exists.
+    router.post("/catalog/seed", handle_catalog_seed);
+    router.post("/catalog/purge", handle_catalog_purge);
 }
 
 fn now() -> i64 {
@@ -123,6 +127,27 @@ fn serve_asset(name: &str, peer: Option<&str>) -> Response {
             "Bundled images are served by the package route.",
         ),
         _ => message(404, "dmarket::errors.asset_invalid", "Invalid asset filename."),
+    }
+}
+
+fn handle_catalog_seed(req: Request) -> Result<Response, ApiError> {
+    // Demo rows are unsigned: an explicit `force` keeps a route call from becoming an accident.
+    if body(&req).get("force").and_then(Value::as_bool) != Some(true) {
+        return Ok(validation("force", "Seeding the demo catalog requires {\"force\": true}."));
+    }
+    match crate::seeder::seed(now()) {
+        Ok(report) => Ok(Response::json(&report)),
+        Err(error) => Ok(message(500, "dmarket::errors.seed", error)),
+    }
+}
+
+fn handle_catalog_purge(req: Request) -> Result<Response, ApiError> {
+    if body(&req).get("force").and_then(Value::as_bool) != Some(true) {
+        return Ok(validation("force", "Purging the demo catalog requires {\"force\": true}."));
+    }
+    match crate::seeder::purge() {
+        Ok(report) => Ok(Response::json(&report)),
+        Err(error) => Ok(message(500, "dmarket::errors.seed", error)),
     }
 }
 

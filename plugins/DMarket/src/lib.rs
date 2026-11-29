@@ -10,6 +10,7 @@ pub mod package;
 pub mod blobs;
 pub mod discovery;
 pub mod routes;
+pub mod seeder;
 pub mod submission;
 pub mod storefront;
 pub mod trust;

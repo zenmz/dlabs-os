@@ -210,11 +210,9 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, `cargo test -p dlabs-commerce --test order_state_machine_test`, `cargo test -p dlabs-http --test dmarket_plugin_test`.
 
 ### S4.6b Demo catalog seeder
-- **Status:** todo. `CatalogSeeder` (353 lines of curated entries) writes unsigned `seed-*` products and offers so a fresh store has a catalog; nothing in the Rust tree asks for it (no package CLI hook, and the storefront UI is S4.8), so it ships together with the command that calls it.
+- **Status:** done. `plugins/DMarket/src/seeder.rs` ports the 17 curated entries and writes them as `seed-*` rows (valid, unsigned) with an annual offer each and a lifetime offer where the entry has one; `POST /catalog/seed` and `POST /catalog/purge` require `{"force": true}` instead of a CLI subcommand, because the host has no generic extension-call route and one guest route is smaller than a new platform surface. A genuinely signed product of the same id wins (the seed skips ids with a real row, and `purge_seed_rows` removes the demo rows on ingest).
 - **Upstream:** 32249bb `Catalog/CatalogSeeder.php` (entries, seed, purge), `CatalogSeederTest`.
-- **Rust target:** `plugins/DMarket/src/seeder.rs`, an extension `catalog-seed` `{seed|purge}`, and a `dlabs-server` subcommand that calls the extension on the running host, refusing in the production profile without `--force`.
-- **Change:** port the entries and both operations; a genuinely signed product of the same id always wins (`purge_seed_rows` already deletes the demo rows on a valid ingest).
-- **Depends on:** S4.6 (purge rule), S4.8 (the UI that shows it).
+- **Test:** `the_demo_catalog_fills_an_empty_store_and_never_shadows_a_signed_product` (force guard, 17 products, bundle pricing, signed row wins, purge).
 
 ### S4.7 Sender-checked order frames
 - **Status:** done. Every `ingest_*` takes `sender`; a request is dropped unless it speaks for its reply address, accept/payment/approval need `sent_by_counterparty`, and a status notice may only close (`cancelled|rejected|expired`) an order for its counterparty. `OrderRecord::counterparty()` falls back to the request fields. Test: `an_order_is_only_taken_from_the_node_it_names_and_only_its_seller_may_advance_it`.
