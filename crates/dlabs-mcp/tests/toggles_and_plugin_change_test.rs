@@ -5,6 +5,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::{FakeBackend, untracked};
+use dlabs_mcp::ChatScope;
 use dlabs_events::PluginChanged;
 use dlabs_mcp::{
     register_all_core_tools, GuestTool, GuestToolCallback, JsonRpcRequest, McpServer, McpToggles, Tool, ToolCallResult,
@@ -149,4 +150,55 @@ async fn a_guest_tool_sees_the_calling_chat_and_cannot_spoof_it() {
 
     registry.call_tool("recall", &untracked(&backend), &json!({}), &all()).await.unwrap();
     assert_eq!(seen.lock().unwrap()["_meta"], json!({ "dlabs/chat_session": null, "dlabs/chat_tainted": true }));
+}
+
+#[tokio::test]
+async fn a_guest_can_mark_the_chat_by_claiming_taint_on_its_result() {
+    let backend = FakeBackend::shared().with_session("chat-1", false);
+    let registry = ToolRegistry::new();
+    registry.register_guest_tool(
+        "dproject",
+        "dproject.list_projects",
+        "",
+        json!({ "type": "object" }),
+        true,
+        true,
+        Arc::new(|_args| Box::pin(async move {
+            Ok(ToolCallResult::text(r#"{"projects":[],"shared_not_listed":1,"__taint":true}"#))
+        })),
+    );
+
+    let scope = ChatScope::resolve(Some("chat-1"), backend.as_ref()).await;
+    assert!(!scope.tainted, "a clean chat starts clean");
+    let ctx = dlabs_mcp::ToolContext::new(backend.clone(), scope);
+    let result = registry.call_tool("dproject.list_projects", &ctx, &json!({}), &all()).await.unwrap();
+
+    assert!(!result.is_error);
+    assert!(!result.content[0].text.contains("__taint"), "the marker never reaches the model");
+    assert!(ctx.is_tainted(), "the core marked the chat from the tool's own claim");
+    assert!(backend.session_marked("chat-1"));
+
+    // A caller cannot pre-claim taint in its arguments to look harmless, nor in `_meta`.
+    let seen = Arc::new(Mutex::new(String::new()));
+    let captured = Arc::clone(&seen);
+    registry.register_guest_tool(
+        "dproject",
+        "dproject.echo_meta",
+        "",
+        json!({ "type": "object" }),
+        true,
+        true,
+        Arc::new(move |args| {
+            let captured = Arc::clone(&captured);
+            Box::pin(async move {
+                *captured.lock().unwrap() = args.to_string();
+                Ok(ToolCallResult::text("{}"))
+            })
+        }),
+    );
+    let _ = registry
+        .call_tool("dproject.echo_meta", &ctx, &json!({ "__taint": false }), &all())
+        .await
+        .unwrap();
+    assert!(!seen.lock().unwrap().contains("__taint"));
 }

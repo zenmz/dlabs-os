@@ -67,6 +67,10 @@ pub type GuestToolCallback = Arc<dyn Fn(Value) -> GuestToolFuture + Send + Sync>
 /// Argument key the core sets on every package tool call; the caller's own value is replaced, so it cannot be spoofed.
 pub const GUEST_META_KEY: &str = "_meta";
 
+/// Result key a package may return to say "this reply carries member data": the core then marks the calling chat as
+/// tainted, and the key is removed before the model sees the result. Only the core can untaint.
+pub const GUEST_TAINT_KEY: &str = "__taint";
+
 /// A tool exported by a package backend (its WASM `mcp` interface).
 pub struct GuestTool {
     pub tool_name: String,
@@ -118,11 +122,14 @@ impl Tool for GuestTool {
             Value::Object(map) => map.clone(),
             _ => serde_json::Map::new(),
         };
+        // A caller's own `_meta` or `__taint` in the arguments is dropped, so neither can be spoofed.
+        args.remove(GUEST_TAINT_KEY);
         args.insert(
             GUEST_META_KEY.to_string(),
             json!({ "dlabs/chat_session": ctx.session(), "dlabs/chat_tainted": ctx.is_tainted() }),
         );
-        (self.handler)(Value::Object(args)).await
+        let result = (self.handler)(Value::Object(args)).await?;
+        Ok(apply_guest_taint(ctx, result).await)
     }
 }
 
@@ -314,4 +321,23 @@ impl ToolRegistry {
             | Err(ToolError::PeerDataGuardrail(msg)) => Ok(ToolCallResult::error(msg)),
         }
     }
+}
+
+/// Honours a package's `__taint` claim on its own result: the chat is marked before the model reads the text, and the
+/// marker itself never reaches it.
+async fn apply_guest_taint(ctx: &ToolContext, result: ToolCallResult) -> ToolCallResult {
+    let mut content = result.content.clone();
+    let mut claimed = false;
+    for item in content.iter_mut() {
+        let Ok(mut value) = serde_json::from_str::<Value>(&item.text) else { continue };
+        let Some(flag) = value.as_object_mut().and_then(|obj| obj.remove(GUEST_TAINT_KEY)) else { continue };
+        if flag.as_bool().unwrap_or(false) {
+            claimed = true;
+        }
+        item.text = value.to_string();
+    }
+    if claimed {
+        ctx.mark_tainted().await;
+    }
+    ToolCallResult { content, is_error: result.is_error }
 }
