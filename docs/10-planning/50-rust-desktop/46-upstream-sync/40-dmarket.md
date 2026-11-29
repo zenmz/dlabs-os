@@ -3,7 +3,8 @@
 Port the DMarket App Store work: signed storefront assets and payment channels, publisher submission, P2P discovery and catch-up, offer versions, free offers, sender-checked order frames, the redesigned UI, the E2E harness and the plan docs. Rules, ranges and priority: [README](README.md).
 
 ### S4.1 Catalog schema and signed storefront model (assets, payment channels, bundle metadata)
-- **Status:** todo. `plugins/DMarket/server/migrations` has only `0001_baseline.sql`, and `ProductDefinition`/`VendorOffer` in `plugins/DMarket/src/catalog.rs:30-217` have no optional fields.
+- **Status:** done. `0002_storefront_meta_assets_payment_channels.sql`, `src/storefront.rs` (`normalize_channels`, `normalize_assets`, `mime_for_filename`, `is_canonical`), optional hashed fields on both structs, verifier rejects non-canonical lists, and `/catalog` returns them through the database round trip. Tests: `dmarket_parity_test.rs` (6 new), `dmarket_plugin_test.rs::test_catalog_exposes_the_signed_payment_channels`
+- **Was:** `server/migrations` had only `0001_baseline.sql`, and `ProductDefinition`/`VendorOffer` in `plugins/DMarket/src/catalog.rs:30-217` had no optional fields.
 - **Upstream:** 32249bb, 29ec5cf: `Catalog/{ProductDefinition,VendorOffer,PaymentChannels,StorefrontAssets,CatalogVerifier}.php`, `Catalog/Models/Stored*.php`, migrations `2026_11_26_000001_add_storefront_meta…`, `2026_11_26_000003_add_assets_and_payment_channels…`.
 - **Rust target:** new `plugins/DMarket/server/migrations/0002_storefront_meta_assets_payment_channels.sql`; `src/catalog.rs` (structs, `payload`, `from_array`, `save_product`/`save_offer`, `product_from_row`/`offer_from_row`, `PRODUCT_COLUMNS`/`OFFER_COLUMNS`); new `src/storefront.rs` (`PaymentChannels`, `StorefrontAssets`).
 - **Change:**

@@ -232,6 +232,92 @@ fn signed_offer_envelope(
     (envelope, offer_hash)
 }
 
+/// The same signed product with storefront metadata merged into the payload (assets are hashed when present).
+fn signed_product_envelope_with(product_id: &str, publisher_cert_id: &str, signer_seed: u32, extra: Value) -> Value {
+    let mut payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "product_id": product_id,
+        "display_name": format!("Product {product_id}"),
+        "description": format!("Description for {product_id}"),
+        "available_kinds": ["lifetime", "subscription"],
+        "allowed_terms_days": [30, 365],
+        "compatibility": { "min_kernel": "0.0.0", "max_kernel": null },
+        "terms_version": "v1",
+        "terms_hash": "te".repeat(32),
+        "status": "active",
+        "catalog_version": 1,
+        "published_at": 1000,
+        "publisher_cert_id": publisher_cert_id,
+    });
+    if let Some(fields) = extra.as_object() {
+        for (key, value) in fields {
+            payload[key] = value.clone();
+        }
+    }
+    let mut data = payload.clone();
+    data["signature"] = json!(sign_struct(OBJECT_PRODUCT_DEFINITION, &payload, signer_seed));
+    json!({ "kind": "product-definition", "data": data })
+}
+
+/// The same signed offer with payment channels merged into the payload.
+fn signed_offer_envelope_with(
+    offer_id: &str,
+    product_id: &str,
+    seller_endpoint_id: &str,
+    extra: Value,
+) -> (Value, String) {
+    let mut binding = SignerEndpointBinding {
+        network_id: NETWORK_ID.into(),
+        binding_id: format!("binding-{offer_id}"),
+        signer_cert_id: SELLER_CERT_ID.into(),
+        signer_pubkey: pubkey(SELLER_SEED),
+        endpoint_id: seller_endpoint_id.into(),
+        encryption_pubkey: "ee".repeat(32),
+        binding_sequence: 1,
+        not_before: 1000,
+        not_after: 9_999_999_999,
+        signature_by_signer_key: String::new(),
+        signature_by_endpoint_key: None,
+        schema_version: SCHEMA_VERSION,
+    };
+    binding.signature_by_signer_key = binding.sign_with(&seed_hex(SELLER_SEED)).unwrap();
+
+    let mut payload = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "offer_id": offer_id,
+        "seller_signer_pubkey": pubkey(SELLER_SEED),
+        "seller_cert_id": SELLER_CERT_ID,
+        "signer_endpoint_binding_hash": binding.content_hash().unwrap(),
+        "seller_endpoint_id": seller_endpoint_id,
+        "seller_encryption_pubkey": binding.encryption_pubkey,
+        "product_id": product_id,
+        "kind": "lifetime",
+        "term_days": null,
+        "currency": "IDR",
+        "amount_minor": 15_000_000,
+        "valid_from": 1000,
+        "valid_until": 9_999_999_999i64,
+        "note": "Official offer",
+    });
+    if let Some(fields) = extra.as_object() {
+        for (key, value) in fields {
+            payload[key] = value.clone();
+        }
+    }
+    let canonical_offer = Canonical::encode(&payload).unwrap();
+    let offer_hash = Canonical::sha256_hex(canonical_offer.as_bytes());
+    let mut offer_data = payload.clone();
+    offer_data["signature"] = json!(sign_struct(OBJECT_VENDOR_OFFER, &payload, SELLER_SEED));
+    let envelope = json!({
+        "kind": "vendor-offer",
+        "data": offer_data,
+        "signer_endpoint_binding": serde_json::to_value(&binding).unwrap(),
+    });
+    (envelope, offer_hash)
+}
+
 fn build_package_zip(slug: &str, name: &str, product_id: Option<&str>) -> (Vec<u8>, String, String) {
     let mut manifest = json!({
         "slug": slug,
@@ -552,17 +638,23 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         .await
         .expect("load dmarket package");
 
-    let baseline_sql = include_str!("../../../plugins/DMarket/server/migrations/0001_baseline.sql");
+    // Every migration in filename order, the way the host applies them to an installed package.
+    let migrations = [
+        include_str!("../../../plugins/DMarket/server/migrations/0001_baseline.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0002_storefront_meta_assets_payment_channels.sql"),
+    ];
     let package_opt = manager.get_package("dmarket").await;
     let dmarket_pool = package_opt
         .as_ref()
         .and_then(|pkg| pkg.db_pool.clone())
         .expect("dmarket db pool");
 
-    sqlx::raw_sql(baseline_sql)
-        .execute(&dmarket_pool)
-        .await
-        .expect("run dmarket baseline migration");
+    for migration in migrations {
+        sqlx::raw_sql(migration)
+            .execute(&dmarket_pool)
+            .await
+            .expect("run dmarket migration");
+    }
 
     let mut state = dlabs_http::router::AppState::new()
         .with_config(config)
@@ -1176,6 +1268,80 @@ async fn a_package_load_wakes_the_inbox_drain_instead_of_waiting_for_the_ticker(
     }
     runner.abort();
     assert!(drained, "the refresh notification must drain the newly owned frame");
+}
+
+#[tokio::test]
+async fn test_catalog_exposes_the_signed_payment_channels() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+
+    let qris = "cc".repeat(32);
+    let channels = json!([
+        { "kind": "qris", "label": "QRIS Utama", "account_name": null, "account_number": null, "qris_blob_id": qris, "note": null },
+        { "kind": "bank_transfer", "label": "BCA", "account_name": "PT DLabs", "account_number": "1234567890", "qris_blob_id": null, "note": "a.n. PT DLabs" }
+    ]);
+    let assets = json!([
+        { "role": "icon", "blob_id": "ef".repeat(32), "mime": "image/png" },
+        { "role": "banner", "blob_id": "12".repeat(32), "mime": "image/webp" }
+    ]);
+
+    let (status, val) = f
+        .post_inbound(signed_product_envelope_with(
+            "plugin:storefront",
+            SELLER_CERT_ID,
+            SELLER_SEED,
+            json!({ "category": "developer-tools", "tagline": "Ringkas dan cepat", "assets": assets }),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK, "product ingest: {val}");
+    assert_eq!(val["outcome"], "valid");
+
+    let (envelope, offer_hash) = signed_offer_envelope_with(
+        "offer-channels",
+        "plugin:storefront",
+        &f.seller_endpoint_id,
+        json!({ "original_amount_minor": 20_000_000, "payment_channels": channels }),
+    );
+    let (status, val) = f.post_inbound(envelope).await;
+    assert_eq!(status, StatusCode::OK, "offer ingest: {val}");
+    assert_eq!(val["outcome"], "valid");
+
+    // The storefront fields survived the database round trip, which is what the buyer UI reads.
+    let resp = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/catalog").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let cat: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let product = cat["products"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["product"]["product_id"] == "plugin:storefront")
+        .expect("storefront product in catalog");
+    assert_eq!(product["product"]["category"], "developer-tools");
+    assert_eq!(product["product"]["tagline"], "Ringkas dan cepat");
+    assert_eq!(product["product"]["assets"], assets);
+
+    let offer = product["offers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["offer_hash"] == offer_hash)
+        .expect("storefront offer in catalog");
+    assert_eq!(offer["payment_channels"], channels);
+    assert_eq!(offer["original_amount_minor"], 20_000_000);
+
+    // A signer that skipped normalization is rejected instead of repaired.
+    let (envelope, _) = signed_offer_envelope_with(
+        "offer-channels-raw",
+        "plugin:storefront",
+        &f.seller_endpoint_id,
+        json!({ "payment_channels": [{ "kind": "bank_transfer", "label": "BRI", "account_number": "9" }] }),
+    );
+    let (status, val) = f.post_inbound(envelope).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{val}");
 }
 
 #[tokio::test]
