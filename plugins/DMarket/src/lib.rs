@@ -9,6 +9,7 @@ pub mod order;
 pub mod package;
 pub mod blobs;
 pub mod routes;
+pub mod submission;
 pub mod storefront;
 pub mod trust;
 pub mod wire;

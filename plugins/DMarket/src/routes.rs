@@ -41,6 +41,11 @@ pub fn register_routes(router: &mut Router) {
     router.post("/orders/:orderId/payment-proof", handle_payment_proof);
     router.get("/assets/:filename", handle_asset);
     router.get("/plugins/:slug/assets/:filename", handle_plugin_asset);
+
+    // Publisher submissions: one row per zip, reviewed here or by a remote signer.
+    router.get("/submissions", handle_submissions_index);
+    router.post("/submissions", handle_submissions_store);
+    router.post("/submissions/:submissionId/resend", handle_submission_resend);
 }
 
 fn now() -> i64 {
@@ -114,6 +119,84 @@ fn serve_asset(name: &str, peer: Option<&str>) -> Response {
             "Bundled images are served by the package route.",
         ),
         _ => message(404, "dmarket::errors.asset_invalid", "Invalid asset filename."),
+    }
+}
+
+fn handle_submissions_index(_req: Request) -> Result<Response, ApiError> {
+    Ok(Response::json(&json!({ "submissions": crate::submission::list().map_err(internal)? })))
+}
+
+/// The publisher form: one zip plus its storefront fields, delivered locally or to a signer.
+fn handle_submissions_store(req: Request) -> Result<Response, ApiError> {
+    let parts = req.multipart().map_err(|error| ApiError::bad_request("dmarket::errors.upload", error))?;
+    let field = |name: &str| {
+        parts
+            .iter()
+            .find(|part| part.name == name)
+            .and_then(|part| String::from_utf8(part.bytes.clone()).ok())
+            .map(|text| Value::String(text))
+    };
+    let Ok(artifact) = parts.iter().find(|part| part.name == "artifact").ok_or(()) else {
+        return Ok(validation("artifact", "The artifact field is required."));
+    };
+    if artifact.bytes.len() > crate::submission::MAX_ARTIFACT_BYTES {
+        return Ok(validation("artifact", "The artifact may not be larger than 64 MB."));
+    }
+    let Some(manifest) = crate::submission::read_manifest(&artifact.bytes) else {
+        return Ok(validation(
+            "artifact",
+            "The archive has no manifest.json at its root; build it with plugin:pack or widget:pack.",
+        ));
+    };
+
+    let mut body = serde_json::Map::new();
+    for name in [
+        "publisher_name",
+        "product_id",
+        "display_name",
+        "category",
+        "icon",
+        "tagline",
+        "description",
+        "min_kernel",
+        "target_signer_endpoint_id",
+    ] {
+        if let Some(value) = field(name) {
+            body.insert(name.to_string(), value);
+        }
+    }
+    for name in ["price_annual_idr", "price_lifetime_idr"] {
+        if let Some(part) = parts.iter().find(|part| part.name == name)
+            && let Ok(text) = String::from_utf8(part.bytes.clone())
+            && let Ok(amount) = text.trim().parse::<i64>()
+        {
+            body.insert(name.to_string(), json!(amount));
+        }
+    }
+    let body = Value::Object(body);
+    let draft = match crate::submission::validate(&body, &manifest) {
+        Ok(draft) => draft,
+        Err(message) => return Ok(validation("submission", &message)),
+    };
+    match crate::submission::create(draft, &artifact.bytes) {
+        Ok(row) => Ok(Response::status_json(201, &row)),
+        Err(error) => Ok(message(502, "dmarket::errors.submission", error)),
+    }
+}
+
+fn handle_submission_resend(req: Request) -> Result<Response, ApiError> {
+    let submission_id = req.param("submissionId").unwrap_or_default().to_string();
+    if crate::submission::find(&submission_id).map_err(internal)?.is_none() {
+        return Ok(message(404, "dmarket::errors.submission_missing", "Submission not found."));
+    }
+    match crate::submission::deliver(&submission_id) {
+        Ok(row) => Ok(Response::json(&row)),
+        Err(error) if error.contains("reviewed on this node") => Ok(message(
+            422,
+            "dmarket::errors.submission_local",
+            "This submission is reviewed on this node; there is nothing to resend.",
+        )),
+        Err(error) => Ok(message(502, "dmarket::errors.submission", error)),
     }
 }
 

@@ -642,6 +642,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
     let migrations = [
         include_str!("../../../plugins/DMarket/server/migrations/0001_baseline.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0002_storefront_meta_assets_payment_channels.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0003_outbound_submissions.sql"),
     ];
     let package_opt = manager.get_package("dmarket").await;
     let dmarket_pool = package_opt
@@ -928,6 +929,184 @@ fn status_notice_frame(order_id: &str, status: &str, sender: &str) -> Value {
         "sender": sender,
         "payload": json!({ "order_id": order_id, "status": status, "reason_code": "expired" }).to_string(),
     })
+}
+
+/// A package zip with a root manifest, as `plugin:pack` produces it.
+fn submission_zip(slug: &str, name: &str, with_manifest: bool) -> Vec<u8> {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        if with_manifest {
+            writer.start_file("manifest.json", opts).unwrap();
+            writer
+                .write_all(format!("{{\"slug\":\"{slug}\",\"name\":\"{name}\",\"description\":\"A tool\",\"compat\":{{\"min_kernel\":\"1.4.0\"}}}}").as_bytes())
+                .unwrap();
+        }
+        writer.start_file("frontend/dist/main.js", opts).unwrap();
+        writer.write_all(b"export function mount() {}").unwrap();
+        writer.finish().unwrap();
+    }
+    cursor.into_inner()
+}
+
+fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for (name, value) in fields {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+        );
+    }
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"artifact\"; filename=\"app.zip\"\r\nContent-Type: application/zip\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(zip_bytes);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    body
+}
+
+#[tokio::test]
+async fn a_submission_to_a_remote_signer_is_pinned_and_only_that_signer_may_review_it() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    let node = f.p2p_node.clone().unwrap();
+    let signer = "c7".repeat(32);
+    // A submission travels over the mailbox, which only talks to known contacts.
+    node.contact_add(&signer, false, None).await.expect("add signer contact");
+    let boundary = "----dlabsos-submit";
+    let fields = [
+        ("publisher_name", "Arta Studio"),
+        ("product_id", "plugin:kasir-desa"),
+        ("display_name", "Kasir Desa"),
+        ("category", "operations"),
+        ("tagline", "Kasir untuk desa"),
+        ("description", "Kasir ringan untuk warung desa."),
+        ("price_annual_idr", "150000"),
+        ("target_signer_endpoint_id", signer.as_str()),
+    ];
+    let zip_bytes = submission_zip("kasir-desa", "Kasir Desa", true);
+    let post = |form: Vec<u8>| {
+        let app = f.app.clone();
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/plugins/dmarket/submissions")
+                    .header("x-dlabsos-request", "true")
+                    .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                    .body(Body::from(form))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let resp = post(submission_form(boundary, &zip_bytes, &fields)).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let row: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let submission_id = row["submission_id"].as_str().expect("submission id").to_string();
+    // The signer id here has no reachable node behind it, so the mailbox step fails and says why;
+    // the zip is pinned first, and a real signer is one contact away (two-node acceptance in W1).
+    assert_eq!(row["delivery"], "failed", "a stalled signer is recorded, not hidden");
+    assert!(
+        row["delivery_error"].as_str().unwrap_or_default().contains("recipient unknown"),
+        "{}",
+        row["delivery_error"]
+    );
+    assert_eq!(row["target_signer_endpoint_id"], signer);
+    assert_eq!(row["min_kernel"], "1.4.0", "the manifest compat fills in");
+    let artifact = row["artifact_sha256"].as_str().unwrap();
+    assert!(node.blob_has(artifact), "the zip is a blob the signer can pull");
+    assert!(node.blob_pins().contains(&artifact.to_string()));
+
+    // A status frame from anyone but the target signer changes nothing.
+    let status = |sender: &str, state: &str| {
+        json!({
+            "type": "mailbox", "app": "dmarket-submissions", "msg_type": "app-submission-status",
+            "id": format!("{submission_id}:{state}:{sender}"), "sender": sender,
+            "payload": json!({ "submission_id": submission_id, "status": state, "reviewer_note": "fine" }).to_string(),
+        })
+    };
+    assert_eq!(f.manager.dispatch_p2p_frame(&status(&"ab".repeat(32), "rejected")).await.unwrap(), 1);
+    let listed: Value = serde_json::from_slice(
+        &f.app
+            .clone()
+            .oneshot(Request::builder().uri("/api/plugins/dmarket/submissions").body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(listed["submissions"][0]["status"], "pending_review");
+
+    assert_eq!(f.manager.dispatch_p2p_frame(&status(&signer, "changes_requested")).await.unwrap(), 1);
+    let after: Value = serde_json::from_slice(
+        &f.app
+            .clone()
+            .oneshot(Request::builder().uri("/api/plugins/dmarket/submissions").body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(after["submissions"][0]["status"], "changes_requested");
+    assert_eq!(after["submissions"][0]["reviewer_note"], "fine");
+
+    // An archive without a root manifest is refused before anything is stored.
+    let bad = submission_zip("kasir-desa", "Kasir Desa", false);
+    let resp = post(submission_form(boundary, &bad, &fields)).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["message"].as_str().unwrap().contains("no manifest.json"), "{body}");
+
+    // Resending an undeliverable row fails with a 502 and keeps the row.
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/plugins/dmarket/submissions/{submission_id}/resend"))
+                .header("x-dlabsos-request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+
+    // A local submission (no target) has nothing to resend.
+    let local_fields = [("publisher_name", "Arta Studio"), ("product_id", "plugin:kasir-kota"), ("display_name", "Kasir Kota"), ("price_annual_idr", "0")];
+    let resp = post(submission_form(boundary, &submission_zip("kasir-kota", "Kasir Kota", true), &local_fields)).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let local: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(local["delivery"], "local");
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/plugins/dmarket/submissions/{}/resend", local["submission_id"].as_str().unwrap()))
+                .header("x-dlabsos-request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]

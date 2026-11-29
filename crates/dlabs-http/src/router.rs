@@ -556,7 +556,9 @@ pub fn create_app(state: AppState) -> Router {
         )
         .route(
             "/api/plugins/{slug}/{*path}",
-            axum::routing::any(plugin_dispatch_path_handler),
+            axum::routing::any(plugin_dispatch_path_handler)
+                // A publisher submits a package zip through a guest route; the 25 MiB API default is too small.
+                .layer(DefaultBodyLimit::max(65 * 1024 * 1024)),
         )
         // AiChat package dispatch
         .route(

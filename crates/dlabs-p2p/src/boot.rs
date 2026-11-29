@@ -530,9 +530,11 @@ impl P2pHandle {
         crate::blob::blob_send_internal(&self.node, peer, mime, body).await
     }
 
-    /// Stores bytes locally (no peer) under their sha256 and pins nothing; returns the id.
+    /// Stores bytes locally (no peer) under their sha256 and pins them, as `LocalBlob::put` does; returns the id.
     pub fn blob_put_local(&self, mime: &str, body: &[u8]) -> Result<String, String> {
-        crate::blob::blob_put_local_internal(&self.node, mime, body).map_err(|e| e.to_string())
+        let id = crate::blob::blob_put_local_internal(&self.node, mime, body).map_err(|e| e.to_string())?;
+        let _ = self.blob_pin(&id, true);
+        Ok(id)
     }
 
     /// The mime a stored blob was saved with, when the sidecar exists.

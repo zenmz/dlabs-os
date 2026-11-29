@@ -13,21 +13,38 @@
     "height": 680,
     "protected": true,
     "extensions": {
-        "provides": ["pinned-blobs", "p2p-feeds"]
+        "provides": [
+            "pinned-blobs",
+            "p2p-feeds"
+        ]
     },
     "server": {
         "entry": "server/backend.wasm",
         "permissions": {
             "db": true,
-            "settings": ["dmarket_mirror_enabled"],
+            "settings": [
+                "dmarket_mirror_enabled"
+            ],
             "bus": true,
             "licensing": true,
-            "keyvault": ["buyer"],
+            "keyvault": [
+                "buyer"
+            ],
             "manage_packages": true,
-            "realtime": ["dmarket-orders", "licenses"],
+            "realtime": [
+                "dmarket-orders",
+                "licenses"
+            ],
             "p2p": {
-                "mailboxes": ["dmarket-order", "dmarket-license"],
-                "feeds": ["dmarket-catalog"]
+                "mailboxes": [
+                    "dmarket-order",
+                    "dmarket-license",
+                    "dmarket-ops",
+                    "dmarket-submissions"
+                ],
+                "feeds": [
+                    "dmarket-catalog"
+                ]
             }
         }
     }

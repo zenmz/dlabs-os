@@ -101,7 +101,8 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, `cargo test -p dlabs-http --test dmarket_plugin_test`, `cargo test -p dlabs-commerce`.
 
 ### S4.4 Publisher submission (outbound) and status replies
-- **Status:** todo. No submission code, table or routes exist in Rust.
+- **Status:** done. `0003_outbound_submissions.sql`; `src/submission.rs` (validation, root-manifest read, artifact store, local announce or mailbox+blob delivery with a recorded `sent|failed`, resend, inbound review answer guarded by the targeted signer); routes `GET/POST /submissions`, `POST /submissions/:id/resend`; the package route body limit is 65 MiB; mailboxes `dmarket-ops` and `dmarket-submissions` granted. Test: `a_submission_to_a_remote_signer_is_pinned_and_only_that_signer_may_review_it`.
+- **Was:** no submission code, table or routes existed in Rust.
 - **Upstream:** 29ec5cf: `Submission/{OutboundSubmission,PackageManifest,SubmissionTopic,SubmissionMailReceived,LocalSubmissionCreated}.php`, `Http/Controllers/DMarketSubmissionController.php`, `Listeners/{SubmissionMailboxListener,SubmissionStatusListener}.php`, migration `2026_11_26_000004_create_dmarket_outbound_submissions_table.php`.
 - **Rust target:** new `plugins/DMarket/server/migrations/0003_outbound_submissions.sql`, new `src/submission.rs`, `src/routes.rs`, `src/inbound.rs`, `manifest.json`, `crates/dlabs-plugin-sdk/src/http.rs` (multipart from S4.2).
 - **Change:**
