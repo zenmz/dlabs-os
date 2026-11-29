@@ -30,12 +30,14 @@ pub struct ChatScope {
     pub session: Option<String>,
     /// The chat already holds member-written data; also true for an unknown or contact (`p2p-*`) session and without a session.
     pub tainted: bool,
+    /// The project the chat belongs to (`{provider, ref, label}`), bound by the widget; `None` for the overlay.
+    pub scope: Option<Value>,
 }
 
 impl ChatScope {
     /// A caller that is not an assistant chat: keeps every tool, but sends toward peers still count as tainted.
     pub fn untracked() -> Self {
-        Self { session: None, tainted: true }
+        Self { session: None, tainted: true, scope: None }
     }
 
     pub async fn resolve(session: Option<&str>, backend: &dyn CoreBackend) -> Self {
@@ -43,7 +45,8 @@ impl ChatScope {
             return Self::untracked();
         };
         let tainted = session.starts_with("p2p-") || backend.session_peer_data(session).await.unwrap_or(true);
-        Self { session: Some(session.to_string()), tainted }
+        let scope = backend.session_scope(session).await;
+        Self { session: Some(session.to_string()), tainted, scope }
     }
 }
 
@@ -52,11 +55,13 @@ pub struct ToolContext {
     backend: Arc<dyn CoreBackend>,
     session: Option<String>,
     tainted: AtomicBool,
+    /// The chat's project scope, for tools that must not be told which project they are in.
+    scope: Option<Value>,
 }
 
 impl ToolContext {
     pub fn new(backend: Arc<dyn CoreBackend>, scope: ChatScope) -> Self {
-        Self { backend, session: scope.session, tainted: AtomicBool::new(scope.tainted) }
+        Self { backend, session: scope.session, tainted: AtomicBool::new(scope.tainted), scope: scope.scope }
     }
 
     pub fn backend(&self) -> &dyn CoreBackend {
@@ -71,6 +76,11 @@ impl ToolContext {
     /// The `X-AiChat-Session` of the calling chat.
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
+    }
+
+    /// The project this chat is bound to, as the widget stored it (`{provider, ref, label}`).
+    pub fn scope(&self) -> Option<&Value> {
+        self.scope.as_ref()
     }
 
     /// Sends toward peers need the owner: true for a marked chat and for any caller that is not an assistant chat.

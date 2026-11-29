@@ -126,7 +126,11 @@ impl Tool for GuestTool {
         args.remove(GUEST_TAINT_KEY);
         args.insert(
             GUEST_META_KEY.to_string(),
-            json!({ "dlabs/chat_session": ctx.session(), "dlabs/chat_tainted": ctx.is_tainted() }),
+            json!({
+                "dlabs/chat_session": ctx.session(),
+                "dlabs/chat_tainted": ctx.is_tainted(),
+                "dlabs/chat_scope": ctx.scope(),
+            }),
         );
         let result = (self.handler)(Value::Object(args)).await?;
         Ok(apply_guest_taint(ctx, result).await)

@@ -405,7 +405,13 @@ fn handle_recall(req: Request) -> Result<Response, ApiError> {
 fn handle_session_state(req: Request) -> Result<Response, ApiError> {
     let session_id = req.param("session").unwrap_or("");
     let peer_data = SessionStore::has_peer_data(session_id);
-    Ok(Response::json(&json!({ "peer_data": peer_data })))
+    // The chat's scope ({provider, ref, label}) tells the core which project this chat belongs to, so a scoped chat
+    // never has to name a project in its own arguments.
+    let scope = SessionStore::find(session_id)
+        .ok()
+        .flatten()
+        .and_then(|session| session.scope);
+    Ok(Response::json(&json!({ "peer_data": peer_data, "scope": scope })))
 }
 
 /// The core MCP server marks a chat once a tool handed it member-written content; a mark is never cleared.

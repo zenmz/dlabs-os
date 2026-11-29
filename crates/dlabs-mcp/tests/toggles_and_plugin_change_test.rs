@@ -146,10 +146,16 @@ async fn a_guest_tool_sees_the_calling_chat_and_cannot_spoof_it() {
     registry.call_tool("recall", &common::chat(&backend, "chat-1", true), &spoof, &all()).await.unwrap();
     let args = seen.lock().unwrap().clone();
     assert_eq!(args["query"], "x");
-    assert_eq!(args["_meta"], json!({ "dlabs/chat_session": "chat-1", "dlabs/chat_tainted": true }));
+    assert_eq!(
+        args["_meta"],
+        json!({ "dlabs/chat_session": "chat-1", "dlabs/chat_tainted": true, "dlabs/chat_scope": null })
+    );
 
     registry.call_tool("recall", &untracked(&backend), &json!({}), &all()).await.unwrap();
-    assert_eq!(seen.lock().unwrap()["_meta"], json!({ "dlabs/chat_session": null, "dlabs/chat_tainted": true }));
+    assert_eq!(
+        seen.lock().unwrap()["_meta"],
+        json!({ "dlabs/chat_session": null, "dlabs/chat_tainted": true, "dlabs/chat_scope": null })
+    );
 }
 
 #[tokio::test]
@@ -201,4 +207,42 @@ async fn a_guest_can_mark_the_chat_by_claiming_taint_on_its_result() {
         .await
         .unwrap();
     assert!(!seen.lock().unwrap().contains("__taint"));
+}
+
+#[tokio::test]
+async fn a_guest_sees_the_chat_scope_and_the_arguments_cannot_fake_it() {
+    let backend = FakeBackend::shared()
+        .with_session("chat-2", false)
+        .with_scope("chat-2", json!({ "provider": "dproject", "ref": "7", "label": "Rumah" }));
+    let seen = Arc::new(Mutex::new(String::new()));
+    let captured = Arc::clone(&seen);
+    let registry = ToolRegistry::new();
+    registry.register_guest_tool(
+        "dproject",
+        "dproject.scope_probe",
+        "",
+        json!({ "type": "object" }),
+        true,
+        true,
+        Arc::new(move |args| {
+            let captured = Arc::clone(&captured);
+            Box::pin(async move {
+                *captured.lock().unwrap() = args.to_string();
+                Ok(ToolCallResult::text("{}"))
+            })
+        }),
+    );
+    let ctx = dlabs_mcp::ToolContext::new(backend.clone(), ChatScope::resolve(Some("chat-2"), backend.as_ref()).await);
+    let _ = registry
+        .call_tool(
+            "dproject.scope_probe",
+            &ctx,
+            &json!({ "_meta": { "dlabs/chat_scope": { "provider": "evil", "ref": "1" } } }),
+            &all(),
+        )
+        .await
+        .unwrap();
+    let seen = seen.lock().unwrap().clone();
+    assert!(seen.contains("\"provider\":\"dproject\""), "the real scope reaches the tool: {seen}");
+    assert!(!seen.contains("evil"), "the caller's own scope is dropped");
 }

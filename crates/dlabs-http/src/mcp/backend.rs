@@ -799,6 +799,14 @@ impl CoreBackend for CoreMcpBackend {
         body.get("peer_data").and_then(Value::as_bool)
     }
 
+    async fn session_scope(&self, session: &str) -> Option<Value> {
+        let (status, body) = self.ai_chat(Method::GET, session, "state").await?;
+        if !status.is_success() {
+            return None;
+        }
+        body.get("scope").filter(|v| !v.is_null()).cloned()
+    }
+
     async fn mark_session_peer_data(&self, session: &str) {
         match self.ai_chat(Method::POST, session, "peer-data").await {
             Some((status, _)) if status.is_success() => {}

@@ -170,4 +170,10 @@ pub trait CoreBackend: Send + Sync {
     /// Whether an assistant chat holds member data; `None` for an unknown chat.
     async fn session_peer_data(&self, session: &str) -> Option<bool>;
     async fn mark_session_peer_data(&self, session: &str);
+
+    /// The project a chat is bound to (`{provider, ref, label}`); `None` for a chat without one (the overlay).
+    async fn session_scope(&self, session: &str) -> Option<Value> {
+        let _ = session;
+        None
+    }
 }

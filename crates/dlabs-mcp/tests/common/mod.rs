@@ -16,6 +16,8 @@ pub struct FakeBackend {
     pub settings: Mutex<HashMap<String, Value>>,
     /// Session id => holds member data.
     pub sessions: Mutex<HashMap<String, bool>>,
+    /// Session id => the project the chat is bound to.
+    pub scopes: Mutex<HashMap<String, Value>>,
     pub tasks: Mutex<Vec<Value>>,
     pub peer_agents: Mutex<Vec<Value>>,
     pub delegations: Mutex<Vec<(i64, String)>>,
@@ -49,7 +51,7 @@ pub fn untracked(backend: &Arc<FakeBackend>) -> ToolContext {
 }
 
 pub fn chat(backend: &Arc<FakeBackend>, session: &str, tainted: bool) -> ToolContext {
-    ToolContext::new(backend.clone(), ChatScope { session: Some(session.to_string()), tainted })
+    ToolContext::new(backend.clone(), ChatScope { session: Some(session.to_string()), tainted, scope: None })
 }
 
 #[async_trait]
@@ -196,7 +198,18 @@ impl CoreBackend for FakeBackend {
         self.sessions.lock().unwrap().get(session).copied()
     }
 
+    async fn session_scope(&self, session: &str) -> Option<Value> {
+        self.scopes.lock().unwrap().get(session).cloned()
+    }
+
     async fn mark_session_peer_data(&self, session: &str) {
         self.sessions.lock().unwrap().insert(session.to_string(), true);
+    }
+}
+
+impl FakeBackend {
+    pub fn with_scope(self: &Arc<Self>, session: &str, scope: Value) -> Arc<Self> {
+        self.scopes.lock().unwrap().insert(session.to_string(), scope);
+        Arc::clone(self)
     }
 }
