@@ -917,6 +917,34 @@ impl<'a> MarketStore<'a> {
         Ok(db::query(&sql, &params)?.first().map(offer_from_row))
     }
 
+    /// Every offer on sale now, one current version per `(seller, offer_id)`; used by discovery.
+    pub fn verified_offers(&self, now: i64) -> Result<Vec<VendorOffer>, String> {
+        let revoked = self.trust.revoked_cert_ids()?;
+        let now_text = now.to_string();
+        let sql = format!(
+            "SELECT {OFFER_COLUMNS} FROM dmarket_catalog_offers WHERE verify_status = ? \
+             AND seller_cert_id NOT IN ({}) AND valid_from <= ? \
+             ORDER BY valid_from DESC, valid_until ASC, content_hash ASC",
+            placeholders(revoked.len())
+        );
+        let mut params: Vec<&str> = vec![VERIFY_VALID];
+        params.extend(revoked.iter().map(String::as_str));
+        params.push(&now_text);
+        let mut seen: Vec<(String, String)> = Vec::new();
+        let mut offers = Vec::new();
+        for offer in db::query(&sql, &params)?.iter().map(offer_from_row) {
+            let key = (offer.seller_cert_id.clone(), offer.offer_id.clone());
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            if offer.valid_until >= now && offer.valid_until > offer.valid_from {
+                offers.push(offer);
+            }
+        }
+        Ok(offers)
+    }
+
     /// The version on sale now for each `(seller, offer_id)` of `product_id`, newest first.
     pub fn offers_for_product(&self, product_id: &str, now: i64) -> Result<Vec<VendorOffer>, String> {
         let revoked = self.trust.revoked_cert_ids()?;

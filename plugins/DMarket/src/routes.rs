@@ -46,6 +46,10 @@ pub fn register_routes(router: &mut Router) {
     router.get("/submissions", handle_submissions_index);
     router.post("/submissions", handle_submissions_store);
     router.post("/submissions/:submissionId/resend", handle_submission_resend);
+
+    // Discovery: who is around, and connect to their store.
+    router.get("/discovery/nearby", handle_discovery_nearby);
+    router.post("/discovery/connect", handle_discovery_connect);
 }
 
 fn now() -> i64 {
@@ -119,6 +123,29 @@ fn serve_asset(name: &str, peer: Option<&str>) -> Response {
             "Bundled images are served by the package route.",
         ),
         _ => message(404, "dmarket::errors.asset_invalid", "Invalid asset filename."),
+    }
+}
+
+fn handle_discovery_nearby(_req: Request) -> Result<Response, ApiError> {
+    match crate::discovery::nearby(now()) {
+        Ok(body) => Ok(Response::json(&body)),
+        // Discovery never fails the page: an empty list is the honest answer when the node is quiet.
+        Err(error) => {
+            dlabs_plugin_sdk::capabilities::log::warn(&format!("DMarket discovery listing failed: {error}"));
+            Ok(Response::json(&json!({ "reachable_contacts": [], "nearby_peers": [] })))
+        }
+    }
+}
+
+fn handle_discovery_connect(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let endpoint = body.get("endpoint_id").and_then(Value::as_str).unwrap_or_default().to_string();
+    match crate::discovery::connect(&endpoint) {
+        Ok(()) => Ok(Response::json(&json!({ "connected": true, "endpoint_id": endpoint }))),
+        Err(error) if error.contains("64 lowercase hex") || error.contains("this node") => {
+            Ok(validation("endpoint_id", &error))
+        }
+        Err(error) => Ok(message(502, "dmarket::errors.discovery", error)),
     }
 }
 

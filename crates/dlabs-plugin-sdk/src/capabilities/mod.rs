@@ -810,6 +810,56 @@ pub mod p2p {
         }
     }
 
+    /// LAN neighbours as a JSON array.
+    pub fn lan_neighbors() -> String {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::p2p::lan_neighbors()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            "[]".to_string()
+        }
+    }
+
+    /// Endpoint ids online right now as a JSON array.
+    pub fn online_peers() -> String {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::p2p::online_peers()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            "[]".to_string()
+        }
+    }
+
+    /// Adds an untrusted contact.
+    pub fn contact_upsert(endpoint: &str, trusted: bool) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::p2p::contact_upsert(endpoint, trusted)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (endpoint, trusted);
+            Err("p2p-unavailable".to_string())
+        }
+    }
+
+    /// Subscribes to a feed with these members.
+    pub fn feed_subscribe(feed_id: &str, members: &[String]) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::p2p::feed_subscribe(feed_id, members)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (feed_id, members);
+            Err("p2p-unavailable".to_string())
+        }
+    }
+
     pub fn identity() -> String {
         #[cfg(target_arch = "wasm32")]
         {

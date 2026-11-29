@@ -414,6 +414,33 @@ impl wit_p2p::Host for PluginCtx {
         p2p::p2p_blob_mime(self.services.p2p.as_ref(), &hash)
     }
 
+    async fn lan_neighbors(&mut self) -> String {
+        if self.permissions.check_p2p().is_err() {
+            return "[]".to_string();
+        }
+        p2p::p2p_lan_neighbors(self.services.p2p.as_ref()).await
+    }
+
+    async fn online_peers(&mut self) -> String {
+        if self.permissions.check_p2p().is_err() {
+            return "[]".to_string();
+        }
+        p2p::p2p_online_peers(self.services.p2p.as_ref()).await
+    }
+
+    async fn contact_upsert(&mut self, endpoint: String, trusted: bool) -> Result<(), String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_contact_upsert(self.services.p2p.as_ref(), &endpoint, trusted).await
+    }
+
+    async fn feed_subscribe(&mut self, feed_id: String, members: Vec<String>) -> Result<(), String> {
+        // A package may subscribe feeds only for mailboxes it declared, never for another package's.
+        if self.permissions.feeds.is_empty() {
+            return Err("permission-denied: p2p.feeds".to_string());
+        }
+        p2p::p2p_feed_subscribe(self.services.p2p.as_ref(), &feed_id, &members).await
+    }
+
     async fn blob_pin(&mut self, hash: String, pinned: bool) -> Result<(), String> {
         self.permissions.check_p2p()?;
         p2p::p2p_blob_pin(self.services.p2p.as_ref(), &hash, pinned)

@@ -40,4 +40,16 @@ interface p2p {
 
     /// The mime a stored blob was saved with, when it has one.
     blob-mime: func(hash: string) -> option<string>;
+
+    /// LAN neighbours seen over mDNS, as a JSON array.
+    lan-neighbors: func() -> string;
+
+    /// Endpoint ids that are online right now, as a JSON array.
+    online-peers: func() -> string;
+
+    /// Adds an untrusted contact (never trusted: trust needs an mDNS neighbor or a verified QR).
+    contact-upsert: func(endpoint: string, trusted: bool) -> result<_, string>;
+
+    /// Subscribes to `feed-id` with these member endpoints; the package must declare a feed.
+    feed-subscribe: func(feed-id: string, members: list<string>) -> result<_, string>;
 }

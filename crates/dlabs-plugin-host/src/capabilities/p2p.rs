@@ -110,6 +110,35 @@ pub fn p2p_blob_mime(handle: Option<&Arc<P2pHandle>>, hash: &str) -> Option<Stri
     handle?.blob_mime(hash)
 }
 
+/// LAN neighbours as a JSON array (empty without a node).
+pub async fn p2p_lan_neighbors(handle: Option<&Arc<P2pHandle>>) -> String {
+    let Some(p2p) = handle else { return "[]".to_string() };
+    serde_json::Value::Array(p2p.lan_neighbors().await).to_string()
+}
+
+/// Endpoint ids online right now as a JSON array.
+pub async fn p2p_online_peers(handle: Option<&Arc<P2pHandle>>) -> String {
+    let Some(p2p) = handle else { return "[]".to_string() };
+    serde_json::json!(p2p.online_peer_ids().await).to_string()
+}
+
+/// Adds a contact; trust is never granted from a guest, only from an mDNS neighbor or a verified QR.
+pub async fn p2p_contact_upsert(handle: Option<&Arc<P2pHandle>>, endpoint: &str, trusted: bool) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    if trusted {
+        return Err("trusted contacts come from an mDNS neighbor or a verified QR, not from a package".to_string());
+    }
+    p2p.contact_add(endpoint, false, None).await.map_err(|e| format!("p2p-contact-upsert-failed: {e}"))
+}
+
+pub async fn p2p_feed_subscribe(handle: Option<&Arc<P2pHandle>>, feed_id: &str, members: &[String]) -> Result<(), String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    if feed_id.is_empty() {
+        return Err("feed-subscribe needs a feed id".to_string());
+    }
+    p2p.feed_subscribe(feed_id, members).await.map_err(|e| format!("p2p-feed-subscribe-failed: {e}"))
+}
+
 pub fn p2p_blob_pin(handle: Option<&Arc<P2pHandle>>, hash: &str, pinned: bool) -> Result<(), String> {
     let p2p = handle.ok_or("p2p-unavailable")?;
     p2p.blob_pin(hash, pinned).map(|_| ()).map_err(|e| format!("p2p-blob-pin-failed: {e}"))

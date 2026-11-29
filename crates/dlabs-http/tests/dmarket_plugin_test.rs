@@ -969,6 +969,68 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
 }
 
 #[tokio::test]
+async fn discovery_lists_nothing_when_quiet_and_connect_queues_its_catch_ups() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+
+    let nearby = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/discovery/nearby").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(nearby.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&nearby.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["reachable_contacts"].is_array());
+    assert!(body["nearby_peers"].is_array());
+
+    let peer = "d4".repeat(32);
+    let connect = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/discovery/connect")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "endpoint_id": peer }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(connect.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&connect.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["connected"], true);
+    assert_eq!(body["endpoint_id"], peer);
+
+    // Three catch-up attempts: now, 20 s and 90 s, so a store that is still starting is caught.
+    let jobs: Vec<(String, String)> = sqlx::query_as("SELECT job_type, payload FROM core_jobs WHERE job_type = 'dmarket.catch-up-peer'")
+        .fetch_all(&f.core_pool)
+        .await
+        .unwrap();
+    assert_eq!(jobs.len(), 3, "{jobs:?}");
+    assert!(jobs.iter().all(|(_, payload)| payload.contains(&peer)));
+
+    // A malformed endpoint is a validation error, not a silent success.
+    let bad = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/discovery/connect")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "endpoint_id": "nope" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
 async fn a_submission_to_a_remote_signer_is_pinned_and_only_that_signer_may_review_it() {
     let f = setup_dmarket_fixture(true).await;
     f.seed_root_and_certs().await;

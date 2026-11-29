@@ -8,6 +8,7 @@ pub mod inbound;
 pub mod order;
 pub mod package;
 pub mod blobs;
+pub mod discovery;
 pub mod routes;
 pub mod submission;
 pub mod storefront;
@@ -26,6 +27,7 @@ pub fn package() -> Package {
         .event("p2p.inbound", inbound::on_p2p_inbound)
         .job(inbound::FETCH_ARTIFACT_JOB, inbound::run_fetch_artifact_job)
         .job(blobs::PULL_JOB, |payload| blobs::run_pull(&payload))
+        .job(discovery::CATCH_UP_JOB, |payload| discovery::run_catch_up(&payload))
         .extension("pinned-blobs", "list", |_params| delivery::pinned_blobs_json())
         .extension("p2p-feeds", "list", |_params| {
             Ok(serde_json::json!({

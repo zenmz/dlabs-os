@@ -537,6 +537,11 @@ impl P2pHandle {
         Ok(id)
     }
 
+    /// Endpoint ids with a live presence right now.
+    pub async fn online_peer_ids(&self) -> Vec<String> {
+        self.node.online_peer_ids().await
+    }
+
     /// The mime a stored blob was saved with, when the sidecar exists.
     pub fn blob_mime(&self, id: &str) -> Option<String> {
         if !crate::blob::is_valid_blob_id(id) {

@@ -144,7 +144,9 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `cargo test -p dlabs-http --test dmarket_plugin_test`, `cargo test -p dlabs-plugin-sdk`.
 
 ### S4.5 Nearby discovery, connect and catch-up from a peer
-- **Status:** todo. There are no `/discovery/*` guest routes. The host has `P2pHandle::lan_neighbors` (`crates/dlabs-p2p/src/boot.rs:659`), `contact_upsert` (`:568`) and `feed_subscribe` (`:456`), but none is exposed to guests.
+- **Status:** done, with one known limit. WIT `lan-neighbors`, `online-peers`, `contact-upsert` (trusted is refused: trust needs mDNS or a QR) and `feed-subscribe` (needs a declared feed); `P2pHandle::online_peer_ids`; `src/discovery.rs` lists reachable contacts and LAN neighbours with the offers they sell, connect upserts the contact, subscribes the catalog feed and queues `catch-up-peer` at 0/20/90 s; `MarketStore::verified_offers`. Tests: `discovery_lists_nothing_when_quiet_and_connect_queues_its_catch_ups` plus the module's unit tests.
+- **Limit:** the license-forest feed does not exist in core yet, so connect subscribes the catalog only (as this task allowed).
+- **Was:** there were no `/discovery/*` guest routes. The host has `P2pHandle::lan_neighbors` (`crates/dlabs-p2p/src/boot.rs:659`), `contact_upsert` (`:568`) and `feed_subscribe` (`:456`), but none is exposed to guests.
 - **Upstream:** 32249bb, 29ec5cf: `Discovery/NearbyDiscoveryService.php`, `Jobs/CatchUpFromPeerJob.php`, `DMarketBuyerController::{discoveryNearby,discoveryConnect}`.
 - **Rust target:** `p2p.wit` and the SDK and host capability files from S4.2; new `plugins/DMarket/src/discovery.rs`, `src/routes.rs`, `src/lib.rs` (job), `manifest.json`.
 - **Change:**
