@@ -100,9 +100,12 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Also done:** core `a507fb3` gives packages a way to taint the calling chat (`"__taint": true` in their result; the
   core marks it and strips the marker, and arguments cannot smuggle it), and DProject `929f4bb` adds the three read
   tools annotated read-only/peer-data-aware, with taint read from `_meta` instead of the model's own argument.
-- **Still needed:** `project_uid` targeting with the chat scope (a scoped chat uses its own project, the overlay must
-  name one), a chat-scope value in `_meta`, and the shared-project proposal rule (no shared projects exist in this port
-  yet, so the read tools do not claim taint — the channel is there for when they do).
+- **Also done:** core `2a60de9` carries the chat's scope (`{provider, ref, label}`, already stored on the AiChat
+  session) into `_meta["dlabs/chat_scope"]`, and DProject `7af5a1f` prefers it over the argument, refusing a
+  `module_id`/`task_id` that belongs to another project — before writing and before proposing. AiChat's
+  `GET /:session/state` answers `scope` for it.
+- **Still needed:** the shared-project proposal rule (no shared projects exist in this port yet, so reads never claim
+  taint; the channel is there for when they do), and S7.2's turn-end refresh.
 - **Upstream account:** `95a33fb`.
 
 
