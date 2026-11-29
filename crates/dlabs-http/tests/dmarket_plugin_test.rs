@@ -643,6 +643,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         include_str!("../../../plugins/DMarket/server/migrations/0001_baseline.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0002_storefront_meta_assets_payment_channels.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0003_outbound_submissions.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0004_store_profiles_and_trust.sql"),
     ];
     let package_opt = manager.get_package("dmarket").await;
     let dmarket_pool = package_opt
@@ -966,6 +967,117 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
     body.extend_from_slice(zip_bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
+}
+
+#[tokio::test]
+async fn a_node_signs_its_own_store_profile_once_per_version_and_the_buyer_chooses_trust() {
+    let f = setup_dmarket_fixture(true).await;
+    let send = |method: &'static str, uri: String, body: Option<Value>| {
+        let app = f.app.clone();
+        async move {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("x-dlabsos-request", "true");
+            let body = match body {
+                Some(value) => {
+                    request = request.header("content-type", "application/json");
+                    Body::from(value.to_string())
+                }
+                None => Body::empty(),
+            };
+            app.oneshot(request.body(body).unwrap()).await.unwrap()
+        }
+    };
+
+    // No profile and no key yet.
+    let resp = send("GET", "http://x/api/plugins/dmarket/store-profile".into(), None).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["profile"].is_null());
+
+    // The key is created once; the second attempt is a 409.
+    let resp = send(
+        "POST",
+        "http://x/api/plugins/dmarket/store-key".into(),
+        Some(json!({ "passphrase": "correct horse battery staple" })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let resp = send(
+        "POST",
+        "http://x/api/plugins/dmarket/store-key".into(),
+        Some(json!({ "passphrase": "correct horse battery staple" })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+
+    // The profile is signed with that key and its version moves forward.
+    let resp = send(
+        "PUT",
+        "http://x/api/plugins/dmarket/store-profile".into(),
+        Some(json!({
+            "display_name": "Arta Studio",
+            "description": "Aplikasi kasir untuk desa",
+            "passphrase": "correct horse battery staple"
+        })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let first: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(first["profile"]["display_name"], "Arta Studio");
+    assert_eq!(first["profile"]["store_version"], 1);
+    let store_pubkey = first["profile"]["store_pubkey"].as_str().unwrap().to_string();
+    assert_eq!(store_pubkey.len(), 64);
+    assert!(!first["profile"]["signature"].as_str().unwrap().is_empty());
+    assert_eq!(first["tier"], "community");
+
+    let resp = send(
+        "PUT",
+        "http://x/api/plugins/dmarket/store-profile".into(),
+        Some(json!({ "display_name": "Arta Studio ID", "passphrase": "correct horse battery staple" })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let second: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(second["profile"]["store_version"], 2);
+    assert_eq!(second["profile"]["store_pubkey"], store_pubkey, "the same key signs the new version");
+
+    // A wrong passphrase cannot republish.
+    let resp = send(
+        "PUT",
+        "http://x/api/plugins/dmarket/store-profile".into(),
+        Some(json!({ "display_name": "Hijack", "passphrase": "not the right passphrase" })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["key"], "dmarket::errors.store_key");
+
+    // The directory lists the own store first, community and untrusted until the buyer says otherwise.
+    let resp = send("GET", "http://x/api/plugins/dmarket/stores".into(), None).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let stores = body["stores"].as_array().unwrap();
+    assert_eq!(stores[0]["own"], true);
+    assert_eq!(stores[0]["tier"], "community");
+    assert_eq!(stores[0]["trusted"], false);
+
+    let resp = send("POST", format!("http://x/api/plugins/dmarket/stores/{store_pubkey}/trust"), Some(json!({}))).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = send("GET", "http://x/api/plugins/dmarket/stores".into(), None).await;
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["stores"][0]["trusted"], true);
+
+    let resp = send("DELETE", format!("http://x/api/plugins/dmarket/stores/{store_pubkey}/trust"), None).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = send("GET", "http://x/api/plugins/dmarket/stores".into(), None).await;
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["stores"][0]["trusted"], false);
+
+    // A malformed store key is a validation error, not a stored trust.
+    let resp = send("POST", "http://x/api/plugins/dmarket/stores/nope/trust".into(), Some(json!({}))).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]

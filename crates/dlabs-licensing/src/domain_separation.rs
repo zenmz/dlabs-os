@@ -24,6 +24,10 @@ pub const OBJECT_PAYMENT_REPORTED: &str = "payment-reported";
 pub const OBJECT_ORDER_APPROVED: &str = "order-approved";
 pub const OBJECT_PRODUCT_DEFINITION: &str = "product-definition";
 pub const OBJECT_VENDOR_OFFER: &str = "vendor-offer";
+/// A store's self-signed identity; `store` key only, never the node endpoint key.
+pub const OBJECT_STORE_PROFILE: &str = "store-profile";
+/// A review acknowledgement signed by whoever reviewed a submission.
+pub const OBJECT_REVIEW_ENDORSEMENT: &str = "review-endorsement";
 pub const OBJECT_LISTING: &str = "listing";
 pub const OBJECT_LISTING_ORDER_REQUEST: &str = "listing-order-request";
 pub const OBJECT_LISTING_ORDER_ACCEPTED: &str = "listing-order-accepted";

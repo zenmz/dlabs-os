@@ -28,7 +28,8 @@
             "bus": true,
             "licensing": true,
             "keyvault": [
-                "buyer"
+                "buyer",
+                "store"
             ],
             "manage_packages": true,
             "realtime": [

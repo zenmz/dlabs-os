@@ -283,12 +283,23 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** check links with `rg -n '\]\(' plugins/DMarket/docs docs/10-planning` and confirm each target exists.
 
 ### S4.11 Store operation phases A-H: tiers, order flow, issuance, telemetry, device secrets, package consolidation
-- **Status:** todo. Upstream `20e6192` adds 128 files (about 10.7k lines): 7 migrations, `Submission/`, `Store/`, `Issuance/`, `Telemetry/`, `Package/`, `Signing/`, `Console/Commands/` (18), `app/KeyVault/DeviceSecret/` (5), `app/Commerce/Order/Models`, plus `docs/49-store-telemetry-and-error-traces.md` and updates to docs 00/32/35/45/46/47/48/55/70.
-- **Rust target:** `plugins/DMarket/src` (new modules mirroring the PHP namespaces: `store.rs`, `issuance.rs`, `telemetry.rs`, `submission.rs`, `signing.rs`, `package.rs`), `plugins/DMarket/server/migrations/0004_*.sql` onwards, `crates/dlabs-keyvault` (device secret), `crates/dlabs-commerce` (order models), and `crates/dlabs-http` for anything the console commands expose over HTTP.
-- **Change:** split into one sub-task per phase before coding (`git -C ../core-ori/core show 20e6192` and `plugins/DMarket/docs/pending-work.yml` name phases A-H). Keep each migration append-only and every new signed field out of `payload()` when `None`.
-- **Tests to port:** the 16 `plugins/DMarket/Tests/Feature/*` files added or changed in `20e6192`, plus `tests/Unit/KeyVault/*` and `tests/Unit/Commerce/OrderStateMachineTest.php`.
-- **Depends on:** S4.1-S4.7 (schema, order frames, offers). Land S4.1-S4.10 first; this is the largest single block.
-- **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, then the wasm rebuild plus `cargo test -p dlabs-http --test dmarket_plugin_test`.
+- **Status:** todo, split into the sub-tasks below (one phase per commit, as upstream's `20e6192` groups them). 128 files, about 10.7k lines.
+- **Order:** A → B → C → D → E → F → G → H. A is what lets a node sign its own catalog, so W1's two-node acceptance and S4.8's storefront both wait on it.
+- **Rules for every phase:** migrations are new append-only files (`0004_*` onwards); a new signed field stays out of `payload()` when `None`; a phase is done only when its own tests and the previous phase's tests pass.
+
+| Phase | Scope | Rust target | Depends on |
+|---|---|---|---|
+| **S4.11.A** Store identity and keys — **done** | `StoreProfile` signed with the `store` role, tiers `dlabs|verified|community`, `0004_store_profiles_and_trust.sql`, monotonic `store_version` ingest, community trust/untrust, install guard; `crates/dlabs-licensing` gains `OBJECT_STORE_PROFILE`/`OBJECT_REVIEW_ENDORSEMENT`. The device-secret resolver and PIN vault are **not** ported yet: the host already wraps with `MachineIdResolver`, and the PIN flow belongs with the unlock UI (S4.8). Test: `a_node_signs_its_own_store_profile_once_per_version_and_the_buyer_chooses_trust` | | - |
+| **S4.11.B** Signed publishing | `CatalogPublishService`: build and sign a `ProductDefinition`/`VendorOffer` with an unlocked signer, canonical payment channels, storefront assets from a zip; the store/seller routes `status`, `signers`, `signer/verify`, `products`, `offers`, `payment-qris` | `plugins/DMarket/src/publish.rs`, routes | A |
+| **S4.11.C** Order flow | `dmarket_order_payments` (many payments per order), subscription periods, `AutoIssueFreeDelegation`, seller accept/reject/expire/approve commands and the approval controller incl. the proof view | `plugins/DMarket/src/order.rs`, `src/approval.rs`, migration | B |
+| **S4.11.D** Issuance | `Issuance/*`: journal + write-ahead payload vault, issuer event builder, license bundle assembler and mailbox sender, `LicenseIssuanceService`, `MigrationGuard`; key/license CLI commands as extensions | `plugins/DMarket/src/issuance.rs`, migration for the journal | C |
+| **S4.11.E** Release publishing | `ArtifactStore`, `ReleasePublishService`, release routes (`releases`, withdraw, `keys`, `certs`) | `plugins/DMarket/src/package.rs`, routes | B |
+| **S4.11.F** Telemetry and ratings | `TelemetryService`, `ErrorReport`, `InstallReport`, `TraceSanitizer`, buyer ratings (signed, real buyers only) | `plugins/DMarket/src/telemetry.rs`, `src/rating.rs`, migration | A |
+| **S4.11.G** Decentralized migration | `DecentralizedMigrationService`, `MigrationRequest`, `dmarket_license_migrations`, license migrate command | `plugins/DMarket/src/migration.rs`, migration | D |
+| **S4.11.H** Consolidation and docs | Delete the folded store components/frontend, move docs 45/46/47/48/49 and the core `50-dmarket-single-store-key-and-pin` plan, core gate prep (`config/licensing` → n/a until the gate is armed), `LicenseExpiryReminder` | `plugins/DMarket/docs`, `docs/10-planning`, `frontend/**` | A-G |
+
+- **Tests to port:** the 16 `plugins/DMarket/Tests/Feature/*` files added or changed in `20e6192` (grouped per phase above), plus `tests/Unit/KeyVault/*` and `tests/Unit/Commerce/OrderStateMachineTest.php` → `crates/dlabs-commerce`/`dlabs-keyvault`.
+- **Verify per phase:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, wasm rebuild, `cargo test -p dlabs-http --test dmarket_plugin_test`.
 
 ### S4.12 Local-plugin publishment simplified, store pages standardized
 - **Status:** todo. Upstream `caa958f` + `fb19def` rework the publisher flow (`DMarketSubmissionController`, `SubmitAppPage.svelte`, `DMarketLocalPluginSubmissionTest`) and delete the nine `frontend/components/store/*` files added by `20e6192`, folding them into the storefront pages (`Discover`, `MyLicenses`, `MyOrders`, `ProductDetail`, `PackagesPage`, `store/market.svelte.js`, `lang`).

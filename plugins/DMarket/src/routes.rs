@@ -51,6 +51,15 @@ pub fn register_routes(router: &mut Router) {
     router.get("/discovery/nearby", handle_discovery_nearby);
     router.post("/discovery/connect", handle_discovery_connect);
 
+    // Store identity: the key that signs this node's catalog entries, and the buyer's trust of others.
+    router.get("/store-key", handle_store_key_status);
+    router.post("/store-key", handle_store_key_create);
+    router.get("/store-profile", handle_store_profile_show);
+    router.put("/store-profile", handle_store_profile_put);
+    router.get("/stores", handle_stores_index);
+    router.post("/stores/:storePubkey/trust", handle_store_trust);
+    router.delete("/stores/:storePubkey/trust", handle_store_untrust);
+
     // Demo catalog: what a fresh store shows before a real publisher exists.
     router.post("/catalog/seed", handle_catalog_seed);
     router.post("/catalog/purge", handle_catalog_purge);
@@ -128,6 +137,90 @@ fn serve_asset(name: &str, peer: Option<&str>) -> Response {
         ),
         _ => message(404, "dmarket::errors.asset_invalid", "Invalid asset filename."),
     }
+}
+
+const STORE_KEY_HINT: &str = "Store key is not ready or the passphrase is wrong.";
+
+fn handle_store_key_status(_req: Request) -> Result<Response, ApiError> {
+    Ok(Response::json(&json!({ "exists": keyvault::exists(crate::store::STORE_ROLE) })))
+}
+
+fn handle_store_key_create(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or("").to_string();
+    if !(14..=512).contains(&passphrase.chars().count()) {
+        return Ok(validation("passphrase", "The passphrase field must be between 14 and 512 characters."));
+    }
+    if keyvault::exists(crate::store::STORE_ROLE) {
+        return Ok(message(409, "dmarket::errors.store_key_exists", "This node already has a store key."));
+    }
+    match keyvault::generate(crate::store::STORE_ROLE, &passphrase) {
+        Ok(()) => Ok(Response::status_json(201, &json!({ "exists": true }))),
+        Err(error) => Ok(message(422, "dmarket::errors.store_key", error)),
+    }
+}
+
+fn handle_store_profile_show(_req: Request) -> Result<Response, ApiError> {
+    match crate::store::own_profile().map_err(internal)? {
+        Some(profile) => Ok(Response::json(&json!({
+            "profile": profile.to_array(),
+            "tier": crate::store::tier_for(&profile.store_pubkey).unwrap_or(crate::store::TIER_COMMUNITY),
+        }))),
+        None => Ok(Response::json(&json!({ "profile": Value::Null }))),
+    }
+}
+
+/// Creates or bumps this node's signed profile; the key is unlocked here and never leaves the host.
+fn handle_store_profile_put(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let display_name = body.get("display_name").and_then(Value::as_str).map(str::trim).unwrap_or_default().to_string();
+    if display_name.is_empty() || display_name.chars().count() > 120 {
+        return Ok(validation("display_name", "The display name field is required and may not exceed 120 characters."));
+    }
+    let description = body.get("description").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    if description.is_some_and(|d| d.chars().count() > 2000) {
+        return Ok(validation("description", "The description field must not be greater than 2000 characters."));
+    }
+    let logo = body.get("logo_blob_sha256").and_then(Value::as_str).filter(|s| !s.is_empty());
+    if logo.is_some_and(|id| !crate::storefront::is_sha256(id)) {
+        return Ok(validation("logo_blob_sha256", "The logo must be a sha256 blob id."));
+    }
+    let contact = body.get("contact_method").and_then(Value::as_str).filter(|s| !s.is_empty());
+    if contact.is_some_and(|c| c.chars().count() > 255) {
+        return Ok(validation("contact_method", "The contact method field must not be greater than 255 characters."));
+    }
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or_default();
+    let Some(key) = keyvault::unlock(crate::store::STORE_ROLE, passphrase)
+        .map_err(internal)?
+        .map(|key| SigningKey { public_key: key.public_key, seed_hex: key.seed_hex })
+    else {
+        return Ok(message(422, "dmarket::errors.store_key", STORE_KEY_HINT));
+    };
+    match crate::store::publish_profile(&key, &display_name, description, logo, contact) {
+        Ok(profile) => Ok(Response::json(&json!({
+            "profile": profile.to_array(),
+            "tier": crate::store::tier_for(&profile.store_pubkey).unwrap_or(crate::store::TIER_COMMUNITY),
+        }))),
+        Err(error) => Ok(message(422, "dmarket::errors.store_profile", error)),
+    }
+}
+
+fn handle_stores_index(_req: Request) -> Result<Response, ApiError> {
+    Ok(Response::json(&json!({ "stores": crate::store::list().map_err(internal)? })))
+}
+
+fn handle_store_trust(req: Request) -> Result<Response, ApiError> {
+    let store = req.param("storePubkey").unwrap_or_default().to_string();
+    match crate::store::trust(&store) {
+        Ok(()) => Ok(Response::json(&json!({ "trusted": true, "store_pubkey": store }))),
+        Err(error) => Ok(validation("store_pubkey", &error)),
+    }
+}
+
+fn handle_store_untrust(req: Request) -> Result<Response, ApiError> {
+    let store = req.param("storePubkey").unwrap_or_default().to_string();
+    crate::store::untrust(&store).map_err(internal)?;
+    Ok(Response::json(&json!({ "trusted": false, "store_pubkey": store })))
 }
 
 fn handle_catalog_seed(req: Request) -> Result<Response, ApiError> {
