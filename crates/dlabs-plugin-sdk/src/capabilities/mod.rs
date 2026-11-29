@@ -860,6 +860,19 @@ pub mod p2p {
         }
     }
 
+    /// Appends payload bytes to the package's own app feed; returns the event id.
+    pub fn feed_append(app: &str, feed_id: &str, payload: &[u8]) -> Result<String, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::p2p::feed_append(app, feed_id, payload)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (app, feed_id, payload);
+            Err("p2p-unavailable".to_string())
+        }
+    }
+
     pub fn identity() -> String {
         #[cfg(target_arch = "wasm32")]
         {

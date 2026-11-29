@@ -52,4 +52,7 @@ interface p2p {
 
     /// Subscribes to `feed-id` with these member endpoints; the package must declare a feed.
     feed-subscribe: func(feed-id: string, members: list<string>) -> result<_, string>;
+
+    /// Appends `payload` to the package's own `app` feed and broadcasts it to subscribers; returns the event id.
+    feed-append: func(app: string, feed-id: string, payload: list<u8>) -> result<string, string>;
 }

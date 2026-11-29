@@ -9,6 +9,7 @@ pub mod order;
 pub mod package;
 pub mod blobs;
 pub mod discovery;
+pub mod publish;
 pub mod routes;
 pub mod seeder;
 pub mod store;

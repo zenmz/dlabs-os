@@ -51,6 +51,12 @@ pub fn register_routes(router: &mut Router) {
     router.get("/discovery/nearby", handle_discovery_nearby);
     router.post("/discovery/connect", handle_discovery_connect);
 
+    // Seller: publish signed catalog objects with a key this node holds.
+    router.post("/seller/key", handle_seller_key_create);
+    router.get("/seller/signers", handle_seller_signers);
+    router.post("/seller/products", handle_seller_product);
+    router.post("/seller/offers", handle_seller_offer);
+
     // Store identity: the key that signs this node's catalog entries, and the buyer's trust of others.
     router.get("/store-key", handle_store_key_status);
     router.post("/store-key", handle_store_key_create);
@@ -140,6 +146,158 @@ fn serve_asset(name: &str, peer: Option<&str>) -> Response {
 }
 
 const STORE_KEY_HINT: &str = "Store key is not ready or the passphrase is wrong.";
+/// The seller-side signer role; one key per node, matching the single-store-key plan.
+const SELLER_ROLE: &str = "operational";
+
+fn handle_seller_key_create(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or("").to_string();
+    if !(14..=512).contains(&passphrase.chars().count()) {
+        return Ok(validation("passphrase", "The passphrase field must be between 14 and 512 characters."));
+    }
+    if keyvault::exists(SELLER_ROLE) {
+        return Ok(message(409, "dmarket::errors.seller_key_exists", "This node already has a seller key."));
+    }
+    match keyvault::generate(SELLER_ROLE, &passphrase) {
+        Ok(()) => {
+            // The pubkey is what a cert request names; the dialog shows it right away.
+            let public_key = keyvault::unlock(SELLER_ROLE, &passphrase)
+                .map_err(internal)?
+                .map(|key| key.public_key)
+                .unwrap_or_default();
+            Ok(Response::status_json(201, &json!({ "exists": true, "public_key": public_key })))
+        }
+        Err(error) => Ok(message(422, "dmarket::errors.seller_key", error)),
+    }
+}
+
+/// Cert ids this node holds a key for and that the core trust store resolves; the seller form picks one.
+fn handle_seller_signers(_req: Request) -> Result<Response, ApiError> {
+    let mut signers = Vec::new();
+    for cert_id in seller_cert_ids()? {
+        let Some(cert) = licensing::resolve_cert(&cert_id).map_err(internal)? else { continue };
+        let kind = cert.get("cert_type").and_then(Value::as_str).unwrap_or_default();
+        if kind != "operational" {
+            continue;
+        }
+        let holder = cert.get("cert").and_then(|c| c.get("holder_pubkey")).and_then(Value::as_str).unwrap_or_default();
+        signers.push(json!({ "cert_id": cert_id, "holder_pubkey": holder, "cert_type": kind }));
+    }
+    Ok(Response::json(&json!({ "key_exists": keyvault::exists(SELLER_ROLE), "signers": signers })))
+}
+
+/// Cert ids the trust store knows, from the catalog objects this node already holds.
+fn seller_cert_ids() -> Result<Vec<String>, ApiError> {
+    use crate::db::VERIFY_VALID;
+    let rows = dlabs_plugin_sdk::capabilities::db::query(
+        "SELECT DISTINCT publisher_cert_id AS id FROM dmarket_catalog_products WHERE verify_status = ?          UNION SELECT DISTINCT seller_cert_id FROM dmarket_catalog_offers WHERE verify_status = ?",
+        &[VERIFY_VALID, VERIFY_VALID],
+    )
+    .map_err(internal)?;
+    Ok(rows.iter().map(|row| crate::db::text(row, "id")).filter(|id| !id.is_empty()).collect())
+}
+
+fn handle_seller_product(req: Request) -> Result<Response, ApiError> {
+    use dlabs_plugin_sdk::capabilities::db;
+    let body = body(&req);
+    let text = |key: &str| body.get(key).and_then(Value::as_str);
+    let (Some(product_id), Some(display_name), Some(cert_id)) =
+        (text("product_id"), text("display_name"), text("cert_id"))
+    else {
+        return Ok(validation("product_id", "product_id, display_name and cert_id are required."));
+    };
+    let Some(kinds) = body.get("available_kinds").and_then(Value::as_array) else {
+        return Ok(validation("available_kinds", "The available kinds field is required."));
+    };
+    let available_kinds: Vec<String> = kinds.iter().filter_map(Value::as_str).map(str::to_string).collect();
+    if available_kinds.is_empty() || available_kinds.iter().any(|k| k != "lifetime" && k != "subscription") {
+        return Ok(validation("available_kinds", "available_kinds must list lifetime and/or subscription."));
+    }
+    let allowed_terms_days = body
+        .get("allowed_terms_days")
+        .and_then(Value::as_array)
+        .map(|days| days.iter().filter_map(Value::as_i64).collect::<Vec<_>>());
+    let passphrase = text("passphrase").unwrap_or_default();
+    let Some(key) = keyvault::unlock(SELLER_ROLE, passphrase)
+        .map_err(internal)?
+        .map(|key| SigningKey { public_key: key.public_key, seed_hex: key.seed_hex })
+    else {
+        return Ok(message(422, "dmarket::errors.seller_key", "Seller key is not ready or the passphrase is wrong."));
+    };
+    let draft = crate::publish::ProductDraft {
+        product_id,
+        display_name,
+        description: text("description").unwrap_or_default(),
+        available_kinds,
+        allowed_terms_days,
+        min_kernel: text("min_kernel").unwrap_or("1.3.0"),
+        max_kernel: text("max_kernel"),
+        terms_version: text("terms_version").unwrap_or("v1"),
+        terms_hash: text("terms_hash").unwrap_or_default(),
+        status: text("status").unwrap_or("active"),
+        catalog_version: body.get("catalog_version").and_then(Value::as_i64).unwrap_or(1),
+        publisher_cert_id: cert_id,
+        category: text("category"),
+        tagline: text("tagline"),
+        icon: text("icon"),
+        bundle_items: body.get("bundle_items").and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+        screenshots: body.get("screenshots").and_then(Value::as_array).map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect()),
+        assets: body.get("assets").and_then(Value::as_array).cloned(),
+    };
+    match crate::publish::publish_product(&key, draft, now()) {
+        Ok(product) => Ok(Response::status_json(201, &json!({
+            "product": product.to_array(),
+            "content_hash": dlabs_licensing::signed_struct::SignedStruct::content_hash(&product).map_err(|e| e.to_string()).map_err(internal)?,
+        }))),
+        Err(error) => Ok(message(422, "dmarket::errors.publish", error)),
+    }
+}
+
+fn handle_seller_offer(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let text = |key: &str| body.get(key).and_then(Value::as_str);
+    let (Some(offer_id), Some(product_id), Some(cert_id)) = (text("offer_id"), text("product_id"), text("cert_id")) else {
+        return Ok(validation("offer_id", "offer_id, product_id and cert_id are required."));
+    };
+    let Some(amount) = body.get("amount_minor").and_then(Value::as_i64) else {
+        return Ok(validation("amount_minor", "The amount minor field is required."));
+    };
+    let valid_from = body.get("valid_from").and_then(Value::as_i64).unwrap_or_else(now);
+    let valid_until = body.get("valid_until").and_then(Value::as_i64).unwrap_or(now() + 365 * 86400);
+    if valid_until <= valid_from {
+        return Ok(validation("valid_until", "valid_until must be after valid_from."));
+    }
+    let passphrase = text("passphrase").unwrap_or_default();
+    let Some(key) = keyvault::unlock(SELLER_ROLE, passphrase)
+        .map_err(internal)?
+        .map(|key| SigningKey { public_key: key.public_key, seed_hex: key.seed_hex })
+    else {
+        return Ok(message(422, "dmarket::errors.seller_key", "Seller key is not ready or the passphrase is wrong."));
+    };
+    let draft = crate::publish::OfferDraft {
+        offer_id,
+        seller_cert_id: cert_id,
+        product_id,
+        kind: text("kind").unwrap_or("lifetime"),
+        term_days: body.get("term_days").and_then(Value::as_i64),
+        currency: text("currency").unwrap_or("idr"),
+        amount_minor: amount,
+        valid_from,
+        valid_until,
+        note: text("note"),
+        original_amount_minor: body.get("original_amount_minor").and_then(Value::as_i64),
+        payment_channels: body.get("payment_channels").and_then(Value::as_array).cloned(),
+        endpoint_id: text("endpoint_id"),
+        encryption_pubkey: text("encryption_pubkey"),
+    };
+    match crate::publish::publish_offer(&key, draft, now()) {
+        Ok(offer) => Ok(Response::status_json(201, &json!({
+            "offer": offer.to_array(),
+            "offer_hash": offer.offer_hash(),
+        }))),
+        Err(error) => Ok(message(422, "dmarket::errors.publish", error)),
+    }
+}
 
 fn handle_store_key_status(_req: Request) -> Result<Response, ApiError> {
     Ok(Response::json(&json!({ "exists": keyvault::exists(crate::store::STORE_ROLE) })))

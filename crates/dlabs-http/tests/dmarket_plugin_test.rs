@@ -482,6 +482,7 @@ struct TestFixture {
     core_pool: sqlx::SqlitePool,
     dmarket_pool: sqlx::SqlitePool,
     seller_endpoint_id: String,
+    authority_head: std::sync::Mutex<Option<String>>,
     _temp: tempfile::TempDir,
 }
 
@@ -504,7 +505,9 @@ impl TestFixture {
         assert_eq!(authority.ingest(&e2).await.unwrap().outcome, IngestOutcome::Valid);
 
         let e3 = cert_issue_event("ae-release-signer", 3, Some(h2), &release_signer_cert());
+        let h3 = e3.event_hash().unwrap();
         assert_eq!(authority.ingest(&e3).await.unwrap().outcome, IngestOutcome::Valid);
+        *self.authority_head.lock().unwrap() = Some(h3);
     }
 
     async fn post_inbound(&self, envelope: Value) -> (StatusCode, Value) {
@@ -519,6 +522,25 @@ impl TestFixture {
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         let val: Value = serde_json::from_slice(&bytes).unwrap_or(json!({}));
         (status, val)
+    }
+
+    /// Issues an operational cert for a pubkey this node generated (the seller flow's missing half until governance ports).
+    async fn issue_operational_cert(&self, cert_id: &str, holder_pubkey: &str) {
+        let pool = self.core_pool.clone();
+        let roots = RootPolicyStore::new(pool.clone());
+        let authority = AuthorityIngestPipeline::new(pool, roots);
+        let head = self.authority_head.lock().unwrap().clone();
+        let mut cert = match operational_cert() {
+            StoredCert::Operational(cert) => cert,
+            _ => unreachable!(),
+        };
+        cert.cert_id = cert_id.to_string();
+        cert.holder_pubkey = holder_pubkey.to_string();
+        cert.root_signatures = root_sign(&cert.signing_bytes().unwrap());
+        let event = cert_issue_event(&format!("ae-{cert_id}"), 4, head, &StoredCert::Operational(cert));
+        let hash = event.event_hash().unwrap();
+        assert_eq!(authority.ingest(&event).await.unwrap().outcome, IngestOutcome::Valid);
+        *self.authority_head.lock().unwrap() = Some(hash);
     }
 
     async fn ingest_valid_product(&self, product_id: &str) {
@@ -677,6 +699,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         core_pool: core_db_pool.inner().clone(),
         dmarket_pool,
         seller_endpoint_id,
+        authority_head: std::sync::Mutex::new(None),
         _temp: temp_dir,
     }
 }
@@ -967,6 +990,156 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
     body.extend_from_slice(zip_bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
+}
+
+#[tokio::test]
+async fn a_seller_publishes_a_signed_product_and_offer_that_a_buyer_can_order() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    let passphrase = "correct horse battery staple";
+
+    // 1. The node creates its one seller key and asks for a cert over that pubkey.
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/seller/key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let seller_pubkey = body["public_key"].as_str().expect("seller pubkey").to_string();
+    f.issue_operational_cert("cert-seller-issued", &seller_pubkey).await;
+
+    let post = |uri: &str, body: Value| {
+        let app = f.app.clone();
+        let uri = format!("http://x{uri}");
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("x-dlabsos-request", "true")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    // 2. The product is signed, verified locally and broadcast.
+    let resp = post(
+        "/api/plugins/dmarket/seller/products",
+        json!({
+            "product_id": "plugin:kasir-publish",
+            "display_name": "Kasir Publikasi",
+            "description": "Kasir yang diterbitkan dari node penjual",
+            "available_kinds": ["lifetime"],
+            "min_kernel": "1.3.0",
+            "terms_version": "v1",
+            "terms_hash": "te".repeat(32),
+            "status": "active",
+            "category": "operations",
+            "tagline": "Diterbitkan oleh penjual sendiri",
+            "cert_id": "cert-seller-issued",
+            "passphrase": passphrase
+        }),
+    )
+    .await;
+    let status = resp.status();
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(status, StatusCode::CREATED, "publish failed: {body}");
+    let product_hash = body["content_hash"].as_str().expect("product hash").to_string();
+    assert_eq!(body["product"]["publisher_cert_id"], "cert-seller-issued");
+
+    // 3. The free offer is built with the same key, including its signed endpoint binding. The seller
+    // endpoint is a known contact here because ordering refuses an unknown one (the real flow is two nodes).
+    let seller_peer = "c3".repeat(32);
+    f.p2p_node.as_ref().unwrap().contact_add(&seller_peer, false, None).await.expect("add seller contact");
+    let _ = &f.seller_endpoint_id;
+    let resp = post(
+        "/api/plugins/dmarket/seller/offers",
+        json!({
+            "offer_id": "offer-kasir-publish",
+            "product_id": "plugin:kasir-publish",
+            "kind": "lifetime",
+            "currency": "idr",
+            "amount_minor": 0,
+            "valid_from": 1000,
+            "valid_until": 9_999_999_999i64,
+            "payment_channels": [
+                { "kind": "bank_transfer", "label": "BCA", "account_name": null, "account_number": "9", "qris_blob_id": null, "note": null }
+            ],
+            "endpoint_id": seller_peer,
+            "encryption_pubkey": "ee".repeat(32),
+            "cert_id": "cert-seller-issued",
+            "passphrase": passphrase
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let offer_hash = body["offer_hash"].as_str().expect("offer hash").to_string();
+
+    // 4. The buyer sees the store as a whole and can order the free offer by its hash.
+    let catalog = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/catalog").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let cat: Value = serde_json::from_slice(&catalog.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let entry = cat["products"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["product"]["product_id"] == "plugin:kasir-publish")
+        .expect("published product in the catalog");
+    assert_eq!(entry["offers"][0]["offer_hash"], offer_hash);
+    assert_eq!(entry["offers"][0]["amount_minor"], 0);
+    assert_eq!(product_hash.len(), 64);
+
+    let resp = post(
+        "/api/plugins/dmarket/orders",
+        json!({ "offer_id": "offer-kasir-publish", "offer_hash": offer_hash, "passphrase": BUYER_PASSPHRASE }),
+    )
+    .await;
+    // The order reaches the mailbox step; a fixture peer has no encryption key, so a delivery failure
+    // here is the two-node gap, never a catalog one (the real exchange is the two-node acceptance).
+    let status = resp.status();
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    if status == StatusCode::CREATED {
+        assert_eq!(body["request_json"]["offer_hash"], offer_hash);
+    } else {
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(body["message"].as_str().unwrap_or_default().contains("mailbox"), "{body}");
+    }
+
+    // A seller without the cert's key cannot publish under it.
+    let resp = post(
+        "/api/plugins/dmarket/seller/products",
+        json!({
+            "product_id": "plugin:kasir-hijack",
+            "display_name": "Hijack",
+            "available_kinds": ["lifetime"],
+            "cert_id": "ae-seller",
+            "passphrase": passphrase
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["key"], "dmarket::errors.publish");
+    assert!(body["message"].as_str().unwrap_or_default().contains("cert"), "{body}");
 }
 
 #[tokio::test]

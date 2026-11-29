@@ -441,6 +441,14 @@ impl wit_p2p::Host for PluginCtx {
         p2p::p2p_feed_subscribe(self.services.p2p.as_ref(), &feed_id, &members).await
     }
 
+    async fn feed_append(&mut self, app: String, feed_id: String, payload: Vec<u8>) -> Result<String, String> {
+        // A package appends only to an app it declared; publishing under another package's name is refused.
+        if !self.permissions.receives_feed(&app) {
+            return Err(format!("permission-denied: p2p.feeds:{app}"));
+        }
+        p2p::p2p_feed_append(self.services.p2p.as_ref(), &app, &feed_id, &payload).await
+    }
+
     async fn blob_pin(&mut self, hash: String, pinned: bool) -> Result<(), String> {
         self.permissions.check_p2p()?;
         p2p::p2p_blob_pin(self.services.p2p.as_ref(), &hash, pinned)

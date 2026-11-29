@@ -29,7 +29,9 @@
             "licensing": true,
             "keyvault": [
                 "buyer",
-                "store"
+                "store",
+                "operational",
+                "release-signer"
             ],
             "manage_packages": true,
             "realtime": [

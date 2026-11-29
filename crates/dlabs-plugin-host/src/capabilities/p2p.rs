@@ -139,6 +139,14 @@ pub async fn p2p_feed_subscribe(handle: Option<&Arc<P2pHandle>>, feed_id: &str, 
     p2p.feed_subscribe(feed_id, members).await.map_err(|e| format!("p2p-feed-subscribe-failed: {e}"))
 }
 
+pub async fn p2p_feed_append(handle: Option<&Arc<P2pHandle>>, app: &str, feed_id: &str, payload: &[u8]) -> Result<String, String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    if feed_id.is_empty() {
+        return Err("feed-append needs a feed id".to_string());
+    }
+    p2p.feed_append(app, feed_id, payload, &[]).await.map_err(|e| format!("p2p-feed-append-failed: {e}"))
+}
+
 pub fn p2p_blob_pin(handle: Option<&Arc<P2pHandle>>, hash: &str, pinned: bool) -> Result<(), String> {
     let p2p = handle.ok_or("p2p-unavailable")?;
     p2p.blob_pin(hash, pinned).map(|_| ()).map_err(|e| format!("p2p-blob-pin-failed: {e}"))
