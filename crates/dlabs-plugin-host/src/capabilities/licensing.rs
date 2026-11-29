@@ -42,6 +42,11 @@ pub trait LicenseResolver: Send + Sync {
     ) -> LicenseStoreFuture<'a, serde_json::Value> {
         Box::pin(async { Err("license-store-unavailable".to_string()) })
     }
+
+    /// Appends a signed IssuerEvent to this node's license forest; the core verifies cert, signature and chain.
+    fn issue_issuer_event<'a>(&'a self, _event: serde_json::Value) -> LicenseStoreFuture<'a, serde_json::Value> {
+        Box::pin(async { Err("license-store-unavailable".to_string()) })
+    }
 }
 
 /// Maps a package decision to the hostcall record: packages without a product stay open (`free`), like manifests without `license`.

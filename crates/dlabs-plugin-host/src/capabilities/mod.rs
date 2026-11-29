@@ -509,6 +509,14 @@ impl wit_licensing::Host for PluginCtx {
         let store = self.services.license_store().await?;
         Ok(store.import_bundle(bundle, held).await?.to_string())
     }
+
+    async fn issue_issuer_event(&mut self, event_json: String) -> Result<String, String> {
+        self.permissions.check_license_store()?;
+        let event: serde_json::Value =
+            serde_json::from_str(&event_json).map_err(|e| format!("invalid IssuerEvent JSON: {e}"))?;
+        let store = self.services.license_store().await?;
+        Ok(store.issue_issuer_event(event).await?.to_string())
+    }
 }
 
 impl wit_keyvault::Host for PluginCtx {

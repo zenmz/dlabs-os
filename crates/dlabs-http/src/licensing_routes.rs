@@ -191,6 +191,17 @@ impl LicenseResolver for PackageLicenseResolver {
     fn import_bundle<'a>(&'a self, bundle: Value, held_payloads: Value) -> LicenseStoreFuture<'a, Value> {
         Box::pin(self.bundle_import(bundle, held_payloads))
     }
+
+    /// Appends one signed issuer event; the pipeline checks the cert capability, signature, revocation and chain.
+    fn issue_issuer_event<'a>(&'a self, event: Value) -> LicenseStoreFuture<'a, Value> {
+        Box::pin(async move {
+            let event: dlabs_licensing::license::IssuerEvent =
+                serde_json::from_value(event).map_err(|e| format!("IssuerEvent is malformed: {e}"))?;
+            let pipeline = dlabs_licensing::LicenseIngestPipeline::new(self.sqlite());
+            let result = pipeline.ingest(&event).await.map_err(|e| e.to_string())?;
+            serde_json::to_value(result).map_err(|e| e.to_string())
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]

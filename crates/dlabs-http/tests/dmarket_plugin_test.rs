@@ -700,6 +700,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         include_str!("../../../plugins/DMarket/server/migrations/0002_storefront_meta_assets_payment_channels.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0003_outbound_submissions.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0004_store_profiles_and_trust.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0005_issuance.sql"),
     ];
     let package_opt = manager.get_package("dmarket").await;
     let dmarket_pool = package_opt
@@ -1025,6 +1026,185 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
     body.extend_from_slice(zip_bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
+}
+
+#[tokio::test]
+async fn approving_a_free_order_issues_a_license_the_buyer_can_import() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    let passphrase = "correct horse battery staple";
+    let key_resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/seller/key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let key: Value = serde_json::from_slice(&key_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    f.issue_operational_cert("cert-issuer", key["public_key"].as_str().unwrap()).await;
+
+    let post = |uri: &str, body: Value| {
+        let app = f.app.clone();
+        let uri = format!("http://x{uri}");
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("x-dlabsos-request", "true")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    // A product and a free offer, published by this node's issuer key.
+    assert_eq!(
+        post(
+            "/api/plugins/dmarket/seller/products",
+            json!({
+                "product_id": "plugin:license-app",
+                "display_name": "License App",
+                "available_kinds": ["lifetime", "subscription"],
+                "allowed_terms_days": [365],
+                "cert_id": "cert-issuer",
+                "passphrase": passphrase
+            }),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let buyer_peer = "b8".repeat(32);
+    let seller_endpoint = f.seller_endpoint_id.clone();
+    f.p2p_node.as_ref().unwrap().contact_add(&buyer_peer, false, None).await.unwrap();
+    let offer = post(
+        "/api/plugins/dmarket/seller/offers",
+        json!({
+            "offer_id": "offer-license-app",
+            "product_id": "plugin:license-app",
+            "kind": "lifetime",
+            "currency": "idr",
+            "amount_minor": 0,
+            "valid_from": 1000,
+            "valid_until": 9_999_999_999i64,
+            "endpoint_id": seller_endpoint,
+            "encryption_pubkey": "ee".repeat(32),
+            "cert_id": "cert-issuer",
+            "passphrase": passphrase
+        }),
+    )
+    .await;
+    assert_eq!(offer.status(), StatusCode::CREATED);
+    let offer_body: Value = serde_json::from_slice(&offer.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let offer_hash = offer_body["offer_hash"].as_str().unwrap().to_string();
+
+    // The seller row that the buyer's request produced (a real two-node run creates it over the mailbox).
+    let request = json!({
+        "schema_version": SCHEMA_VERSION,
+        "network_id": NETWORK_ID,
+        "order_id": "ord-license-1",
+        "offer_hash": offer_hash,
+        "seller_endpoint_id": seller_endpoint,
+        "signer_endpoint_binding_hash": "ab".repeat(32),
+        "buyer_node_pubkey": pubkey(SELLER_SEED),
+        "requested_product_id": "plugin:license-app",
+        "requested_kind": "lifetime",
+        "requested_term_days": null,
+        "terms_hash": "bb".repeat(32),
+        "buyer_reply_address": { "endpoint_id": buyer_peer, "encryption_pubkey": "cc".repeat(32), "valid_until": 9_999_999_999i64 },
+        "buyer_note": null,
+        "created_at": 1000,
+        "nonce": "nonce-license-1",
+        "signature": "deadbeef"
+    });
+    sqlx::query(
+        "INSERT INTO dmarket_orders (order_id, role, vertical, counterparty_endpoint_id, status, request_json, created_at, updated_at) \
+         VALUES ('ord-license-1', 'seller', 'license', ?, 'submitted', ?, 'now', 'now')",
+    )
+    .bind(&buyer_peer)
+    .bind(request.to_string())
+    .execute(&f.dmarket_pool)
+    .await
+    .unwrap();
+
+    let resp = post(
+        "/api/plugins/dmarket/seller/orders/ord-license-1/approve",
+        json!({ "cert_id": "cert-issuer", "passphrase": passphrase }),
+    )
+    .await;
+    let status = resp.status();
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(status, StatusCode::OK, "approve failed: {body}");
+    assert_eq!(body["order"]["status"], "approved");
+    let license_id = body["order"]["license_id"].as_str().expect("license id").to_string();
+    assert!(!license_id.is_empty());
+    assert_eq!(body["bundle"]["payload"]["license_id"], license_id);
+    assert_eq!(body["bundle"]["payload"]["order_ref_hash"], "ord-license-1");
+
+    // The core accepted the issuer event, and the private payload is in this node's vault.
+    let stored: String = sqlx::query_scalar("SELECT status FROM license_issuer_events WHERE issuer_cert_id = 'cert-issuer'")
+        .fetch_one(&f.core_pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, "valid");
+    let payloads: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dmarket_license_payloads WHERE license_id = ?")
+        .bind(&license_id)
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(payloads, 1);
+
+    // Approving again is a no-op: same license, no second event.
+    let resp = post(
+        "/api/plugins/dmarket/seller/orders/ord-license-1/approve",
+        json!({ "cert_id": "cert-issuer", "passphrase": passphrase }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM license_issuer_events").fetch_one(&f.core_pool).await.unwrap();
+    assert_eq!(events, 1, "one license, one event");
+
+    // The buyer half: the same node holds the buyer order and imports the bundle the seller produced.
+    let buyer_request = json!({ "offer_hash": offer_hash, "requested_product_id": "plugin:license-app" });
+    sqlx::query(
+        "INSERT INTO dmarket_orders (order_id, role, vertical, counterparty_endpoint_id, status, request_json, created_at, updated_at) \
+         VALUES ('ord-license-1', 'buyer', 'license', ?, 'approved', ?, 'now', 'now')",
+    )
+    .bind(&seller_endpoint)
+    .bind(buyer_request.to_string())
+    .execute(&f.dmarket_pool)
+    .await
+    .unwrap();
+    let bundle = body["bundle"].clone();
+    let frame = json!({
+        "type": "mailbox", "app": "dmarket-license", "msg_type": "license-bundle",
+        "id": format!("{license_id}:bundle"), "sender": seller_endpoint,
+        "payload": bundle.to_string(),
+    });
+    assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+    let entitlement: (String, String) = sqlx::query_as("SELECT product_id, state FROM license_entitlement_cache WHERE license_id = ?")
+        .bind(&license_id)
+        .fetch_one(&f.core_pool)
+        .await
+        .expect("buyer entitlement after importing the bundle");
+    assert_eq!(entitlement.0, "plugin:license-app");
+    assert_eq!(entitlement.1, "active");
+    let buyer_status: String = sqlx::query_scalar("SELECT status FROM dmarket_orders WHERE order_id = 'ord-license-1' AND role = 'buyer'")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(buyer_status, "delivered", "the bundle closes the order");
 }
 
 #[tokio::test]

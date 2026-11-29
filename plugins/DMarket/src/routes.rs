@@ -60,6 +60,7 @@ pub fn register_routes(router: &mut Router) {
     router.post("/seller/orders/:orderId/accept", handle_seller_accept);
     router.post("/seller/orders/:orderId/reject", handle_seller_reject);
     router.post("/seller/orders/:orderId/expire", handle_seller_expire);
+    router.post("/seller/orders/:orderId/approve", handle_seller_approve);
     router.get("/seller/releases", handle_seller_releases);
     router.post("/seller/releases", handle_seller_release_publish);
     router.post("/seller/releases/:releaseId/withdraw", handle_seller_release_withdraw);
@@ -250,6 +251,23 @@ fn handle_seller_accept(req: Request) -> Result<Response, ApiError> {
     };
     match OrderService::new(&HostTrust).accept(&order_id, &instructions, deadline, &key, now()) {
         Ok(record) => Ok(Response::json(&record.to_json())),
+        Err(error) => Ok(message(422, "dmarket::errors.order", error)),
+    }
+}
+
+/// Issues the license for the order and hands back the bundle the buyer imports.
+fn handle_seller_approve(req: Request) -> Result<Response, ApiError> {
+    let order_id = req.param("orderId").unwrap_or_default().to_string();
+    let body = body(&req);
+    let cert_id = body.get("cert_id").and_then(Value::as_str).unwrap_or_default().to_string();
+    if cert_id.is_empty() {
+        return Ok(validation("cert_id", "The cert id field is required."));
+    }
+    let Some(key) = seller_key(body.get("passphrase").and_then(Value::as_str).unwrap_or_default())? else {
+        return Ok(message(422, "dmarket::errors.seller_key", "Seller key is not ready or the passphrase is wrong."));
+    };
+    match OrderService::new(&HostTrust).approve(&order_id, &cert_id, &key, now()) {
+        Ok((record, bundle)) => Ok(Response::json(&json!({ "order": record.to_json(), "bundle": bundle }))),
         Err(error) => Ok(message(422, "dmarket::errors.order", error)),
     }
 }

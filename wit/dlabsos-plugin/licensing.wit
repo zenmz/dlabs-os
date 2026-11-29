@@ -27,4 +27,8 @@ interface licensing {
     /// Verifies a LicenseBundle offline through the core ingest pipelines and recomputes its entitlement from
     /// `held-payloads-json` (LicensePayloads the caller already holds for that license); returns `{entitlement, changed}` JSON.
     import-bundle: func(bundle-json: string, held-payloads-json: string) -> result<string, string>;
+
+    /// Appends a signed IssuerEvent to this node's license forest; the core checks the cert capability, the
+    /// signature, revocation and chain continuity. Returns `{outcome, event_hash, reason}` JSON.
+    issue-issuer-event: func(event-json: string) -> result<string, string>;
 }

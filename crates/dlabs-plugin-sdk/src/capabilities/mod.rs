@@ -989,6 +989,20 @@ pub mod licensing {
     }
 
     /// Offline LicenseBundle import; returns `{entitlement, changed}` (the recomputed cache row and whether it moved).
+    /// Appends a signed IssuerEvent to this node's license forest; the core verifies it.
+    pub fn issue_issuer_event(event: &serde_json::Value) -> Result<serde_json::Value, String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let raw = crate::bindings::dlabsos::plugin::licensing::issue_issuer_event(&event.to_string())?;
+            serde_json::from_str(&raw).map_err(|e| e.to_string())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = event;
+            Err("licensing-unavailable".to_string())
+        }
+    }
+
     pub fn import_bundle(bundle: &serde_json::Value, held_payloads: &serde_json::Value) -> Result<serde_json::Value, String> {
         #[cfg(target_arch = "wasm32")]
         {

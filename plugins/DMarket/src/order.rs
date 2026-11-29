@@ -9,6 +9,8 @@ use dlabs_plugin_sdk::capabilities::{db, p2p};
 use serde_json::{Map, Value, json};
 
 use crate::catalog::MarketStore;
+use dlabs_licensing::license::KIND_LIFETIME;
+use crate::inbound::{LICENSE_APP, MSG_LICENSE_BUNDLE};
 use crate::db::{int, json as json_col, opt_int, opt_text, text};
 use crate::trust::{HostTrust, Trust};
 use crate::wire::Fields;
@@ -785,6 +787,94 @@ impl<'a> OrderService<'a> {
         )?;
         let _ = now;
         Ok(record)
+    }
+
+    /// Issues the license and approves the order; idempotent once approved or delivered.
+    pub fn approve(&self, order_id: &str, cert_id: &str, key: &SigningKey, now: i64) -> Result<(OrderRecord, Value), String> {
+        let record = OrderRecords::require(order_id, ROLE_SELLER)?;
+        if record.vertical != VERTICAL_LICENSE {
+            return Err(format!("Order {order_id} is not a license order; issuing a license does not apply."));
+        }
+        let market = MarketStore::new(self.trust);
+        let offer_hash = record.request_json.get("offer_hash").and_then(Value::as_str).unwrap_or_default().to_string();
+        let offer = market
+            .verified_offer_by_hash(&offer_hash)?
+            .ok_or_else(|| format!("Order {order_id}: the offer it names is not in this node's catalog; issuance is held."))?;
+        if offer.seller_cert_id != cert_id {
+            return Err(format!(
+                "Order {order_id} belongs to seller cert \"{}\" — it cannot be approved with cert \"{cert_id}\".",
+                offer.seller_cert_id
+            ));
+        }
+        if record.status == status::APPROVED || record.status == status::DELIVERED {
+            return Ok((record, Value::Null));
+        }
+        assert_transition(&record.vertical, &record.status, status::APPROVED)?;
+        // A submitted order may only be approved when the signed offer is free and still on sale.
+        if record.status == status::SUBMITTED && !market.is_free_offer(&offer_hash, Some(now))? {
+            return Err(format!(
+                "Order {order_id} is not for a free offer on sale — accept the order and wait for the payment report first."
+            ));
+        }
+        let kind = record.request_json.get("requested_kind").and_then(Value::as_str).unwrap_or(KIND_LIFETIME).to_string();
+        let term = record.request_json.get("requested_term_days").and_then(Value::as_i64);
+        let effective_expiry = (kind == KIND_SUBSCRIPTION).then_some(term).flatten().map(|days| now + days * 86400);
+        let node = record
+            .request_json
+            .pointer("/buyer_reply_address/endpoint_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let terms_hash = record
+            .request_json
+            .get("terms_hash")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let product_id = record.request_json.get("requested_product_id").and_then(Value::as_str).unwrap_or_default().to_string();
+
+        let (event, payload) = crate::issuance::issue(
+            key,
+            crate::issuance::IssueRequest {
+                cert_id,
+                product_id: &product_id,
+                kind: &kind,
+                node_pubkey: &node,
+                effective_expiry,
+                terms_hash: &terms_hash,
+                order_ref_hash: order_id,
+            },
+            now,
+        )?;
+        let event_hash = event.event_hash().map_err(|e| e.to_string())?;
+        let network_id = record.request_json.get("network_id").and_then(Value::as_str).unwrap_or(NETWORK_ID).to_string();
+        let mut approved = OrderApproved {
+            network_id,
+            order_id: order_id.to_string(),
+            approval_id: uuid::Uuid::new_v4().to_string(),
+            license_id: payload.license_id.clone(),
+            license_event_hash: event_hash.clone(),
+            approved_at: now,
+            signature: String::new(),
+            schema_version: i64::from(SCHEMA_VERSION),
+        };
+        approved.signature = approved.sign_with(&key.seed_hex).map_err(|e| e.to_string())?;
+        let record = OrderRecords::update(
+            &record,
+            &[
+                ("status", json!(status::APPROVED)),
+                ("approved_json", approved.to_array()),
+                ("license_id", json!(payload.license_id)),
+                ("license_event_hash", json!(event_hash)),
+            ],
+        )?;
+
+        // Upstream records the approval first: an unreachable buyer must still leave an issued license behind,
+        // which the resend/ catch-up paths can deliver later.
+        let _ = OrderMessenger::send(&node, MSG_ORDER_APPROVED, order_id, &approved.to_array());
+        let bundle = crate::issuance::assemble_bundle(key, &event, &payload, cert_id)?;
+        let _ = p2p::mailbox::send_frame(&node, LICENSE_APP, MSG_LICENSE_BUNDLE, &event_hash, &bundle.to_string());
+        Ok((record, bundle))
     }
 
     /// Seller closes a submitted order (`rejected`) or an accepted one (`expired`).
