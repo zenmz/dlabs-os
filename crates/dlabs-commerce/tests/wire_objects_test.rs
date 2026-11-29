@@ -101,11 +101,19 @@ fn test_payment_reported_signing_and_verification() {
         transfer_time_claimed: 1690005000,
         amount_claimed: 50000,
         proof_blob_id: Some("blob-receipt-123".to_string()),
+        payment_channel: None,
         signature: String::new(),
         schema_version: 1,
     };
 
     assert_eq!(payment.object_type(), "payment-reported");
+    // A v1 report has no channel key at all: adding one when the field is None would change every hash.
+    assert!(payment.payload().unwrap().get("payment_channel").is_none());
+    let v1_hash = payment.content_hash().unwrap();
+    payment.payment_channel = Some(serde_json::json!({ "kind": "qris", "label": "QRIS" }));
+    assert_ne!(payment.content_hash().unwrap(), v1_hash, "the chosen channel is signed");
+    payment.payment_channel = None;
+    assert_eq!(payment.content_hash().unwrap(), v1_hash, "and leaving it out restores the v1 hash");
     let hash = payment.content_hash().unwrap();
     assert!(!hash.is_empty());
 

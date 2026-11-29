@@ -888,6 +888,144 @@ async fn test_orders_passphrase_validation_and_lifecycle() {
 }
 
 #[tokio::test]
+async fn test_report_payment_uses_only_the_channel_the_offer_lists() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("plugin:kasir").await;
+
+    let channels = json!([
+        { "kind": "bank_transfer", "label": "BCA", "account_name": "PT Kasir", "account_number": "123", "qris_blob_id": null, "note": null },
+        { "kind": "qris", "label": "QRIS Toko", "account_name": null, "account_number": null, "qris_blob_id": "ef".repeat(32), "note": null }
+    ]);
+    let (envelope, offer_hash) = signed_offer_envelope_with(
+        "offer-channels-pay",
+        "plugin:kasir",
+        &f.seller_endpoint_id,
+        json!({ "payment_channels": channels }),
+    );
+    let (status, val) = f.post_inbound(envelope).await;
+    assert_eq!(status, StatusCode::OK, "{val}");
+
+    let create = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/orders")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "offer_id": "offer-channels-pay", "passphrase": BUYER_PASSPHRASE }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create.status(), StatusCode::CREATED);
+    let order: Value = serde_json::from_slice(&create.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let order_id = order["order_id"].as_str().unwrap().to_string();
+    assert_eq!(order["request_json"]["offer_hash"], offer_hash);
+
+    assert_eq!(
+        f.manager.dispatch_p2p_frame(&signed_order_accepted_frame(&order_id, &offer_hash, &f.seller_endpoint_id)).await.unwrap(),
+        1
+    );
+
+    let report = |body: Value| {
+        let f_app = f.app.clone();
+        let uri = format!("/api/plugins/dmarket/orders/{order_id}/report-payment");
+        async move {
+            f_app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(uri)
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+        }
+    };
+
+    // A channel the seller did not sign is refused before the passphrase is even tried.
+    let resp = report(json!({
+        "transfer_reference": "TRF-1",
+        "amount_claimed": 15_000_000,
+        "payment_channel": { "kind": "ovo", "label": "OVO" },
+        "passphrase": "wrong-horse-battery-staple-wrong"
+    }))
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(val["key"], "dmarket::errors.payment_channel");
+
+    // The signed channel goes into the report.
+    let resp = report(json!({
+        "transfer_reference": "TRF-2",
+        "amount_claimed": 15_000_000,
+        "payment_channel": { "kind": "bank_transfer", "label": "BCA" },
+        "passphrase": BUYER_PASSPHRASE
+    }))
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(val["status"], "payment_reported");
+    assert_eq!(val["payment_reported_json"]["payment_channel"]["label"], "BCA");
+}
+
+#[tokio::test]
+async fn test_orders_index_flags_a_free_offer_and_its_channels() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("plugin:gratis").await;
+
+    let channels = json!([
+        { "kind": "bank_transfer", "label": "BCA", "account_name": null, "account_number": "9", "qris_blob_id": null, "note": null }
+    ]);
+    let (envelope, _) = signed_offer_envelope_with(
+        "offer-free",
+        "plugin:gratis",
+        &f.seller_endpoint_id,
+        json!({ "amount_minor": 0, "payment_channels": channels }),
+    );
+    assert_eq!(f.post_inbound(envelope).await.0, StatusCode::OK);
+
+    let create = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/orders")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "offer_id": "offer-free", "passphrase": BUYER_PASSPHRASE }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create.status(), StatusCode::CREATED);
+
+    let index = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/orders").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let val: Value = serde_json::from_slice(&index.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let order = val["orders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["request_json"]["offer_hash"].as_str().is_some() && o["status"] == "submitted")
+        .expect("free order in the index");
+    assert_eq!(order["free"], true);
+    assert_eq!(order["offer"]["payment_channels"], channels);
+    assert_eq!(order["offer"]["seller_endpoint_id"], f.seller_endpoint_id);
+}
+
+#[tokio::test]
 async fn test_catalog_inbound_verification_and_feed_forwarding() {
     let f = setup_dmarket_fixture(true).await;
     f.seed_root_and_certs().await;

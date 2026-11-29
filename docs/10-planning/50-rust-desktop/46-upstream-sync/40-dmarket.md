@@ -85,7 +85,7 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `cargo test -p dlabs-plugin-host`, `cargo test -p dlabs-p2p blob_store`, `cargo test -p dlabs-http --test dmarket_plugin_test` (after the wasm rebuild).
 
 ### S4.3 Report payment with a signed payment channel; orders index `free`/`offer`
-- **Status:** todo. Rust `PaymentReported` has no `payment_channel` (`src/order.rs:251-327`, built at `:681-690`), and `/orders` returns bare records (`routes.rs:146`).
+- **Status:** done. `PaymentReported.payment_channel` (signed only when present, in DMarket and `dlabs-commerce`), report-payment validates the channel against the offer before unlocking the key and checks a sha256 proof id, the seller queues `pull-blob` for the proof, and `/orders` adds `free` + `offer.{payment_channels,seller_endpoint_id}`. Tests: `dmarket_plugin_test` (two), `dmarket_parity_test`, `wire_objects_test`.
 - **Upstream:** 29ec5cf, ee04d4d: `Order/PaymentReported.php`, `OrderService::reportPayment`, `DMarketBuyerController::{reportPayment,orders,offerChannelFor}`.
 - **Rust target:** `plugins/DMarket/src/{order,routes}.rs`. Mirror the twin in `crates/dlabs-commerce/src/order/wire/payment_reported.rs`.
 - **Change:**
