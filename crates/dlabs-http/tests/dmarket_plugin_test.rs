@@ -993,6 +993,100 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
 }
 
 #[tokio::test]
+async fn a_seller_accepts_or_closes_an_order_only_when_the_buyer_can_be_told() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    let passphrase = "correct horse battery staple";
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/seller/key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    f.issue_operational_cert("cert-seller-orders", body["public_key"].as_str().unwrap()).await;
+
+    // A seller row whose buyer is a contact without an encryption key: the notice cannot leave.
+    let counterparty = "d9".repeat(32);
+    f.p2p_node.as_ref().unwrap().contact_add(&counterparty, false, None).await.unwrap();
+    sqlx::query(
+        "INSERT INTO dmarket_orders (order_id, role, vertical, counterparty_endpoint_id, status, request_json, created_at, updated_at) \
+         VALUES ('ord-seller-1', 'seller', 'license', ?, 'submitted', ?, 'now', 'now')",
+    )
+    .bind(&counterparty)
+    .bind(json!({ "order_id": "ord-seller-1", "buyer_reply_address": { "endpoint_id": counterparty } }).to_string())
+    .execute(&f.dmarket_pool)
+    .await
+    .unwrap();
+
+    let post = |uri: &str, body: Value| {
+        let app = f.app.clone();
+        let uri = format!("http://x{uri}");
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("x-dlabsos-request", "true")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let resp = post(
+        "/api/plugins/dmarket/seller/orders/ord-seller-1/accept",
+        json!({ "payment_instructions": "Transfer ke BCA 9", "passphrase": passphrase }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["message"].as_str().unwrap_or_default().contains("mailbox"), "{body}");
+    let status: String = sqlx::query_scalar("SELECT status FROM dmarket_orders WHERE order_id = 'ord-seller-1'")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "submitted", "an untold acceptance is not an acceptance");
+
+    // The seller sees the row in its inbox, and rejecting needs no key.
+    let inbox = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/seller/orders").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&inbox.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["orders"][0]["order_id"], "ord-seller-1");
+
+    let resp = post("/api/plugins/dmarket/seller/orders/ord-seller-1/reject", json!({ "reason_code": "no-stock" })).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["message"].as_str().unwrap_or_default().contains("mailbox"), "{body}");
+
+    // A transition the state machine does not allow is refused before any send.
+    sqlx::query("UPDATE dmarket_orders SET status = 'delivered' WHERE order_id = 'ord-seller-1'")
+        .execute(&f.dmarket_pool)
+        .await
+        .unwrap();
+    let resp = post("/api/plugins/dmarket/seller/orders/ord-seller-1/expire", json!({})).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["message"].as_str().unwrap_or_default().contains("Illegal order transition"), "{body}");
+}
+
+#[tokio::test]
 async fn a_seller_publishes_a_signed_product_and_offer_that_a_buyer_can_order() {
     let f = setup_dmarket_fixture(true).await;
     f.seed_root_and_certs().await;

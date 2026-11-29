@@ -490,6 +490,17 @@ impl OrderRecords {
         .collect())
     }
 
+    /// Seller orders, newest first.
+    pub fn seller_orders() -> Result<Vec<OrderRecord>, String> {
+        Ok(db::query(
+            &format!("SELECT {ORDER_COLUMNS} FROM dmarket_orders WHERE role = ? ORDER BY created_at DESC, id DESC"),
+            &[ROLE_SELLER],
+        )?
+        .iter()
+        .map(OrderRecord::from_row)
+        .collect())
+    }
+
     /// Latest buyer order of a product that did not end without entitlement (cancelled/rejected/expired excluded).
     pub fn latest_buyer_order_for(product_id: &str) -> Result<Option<OrderRecord>, String> {
         Ok(db::query(
@@ -743,6 +754,46 @@ impl<'a> OrderService<'a> {
             &[("status", json!(status::PAYMENT_REPORTED)), ("payment_reported_json", reported.to_array())],
         )?;
         OrderMessenger::send(&record.counterparty(), MSG_PAYMENT_REPORTED, order_id, &reported.to_array())?;
+        Ok(record)
+    }
+
+    /// Seller accepts a submitted order: signs `OrderAccepted` with the seller key and sends it.
+    pub fn accept(&self, order_id: &str, payment_instructions: &str, payment_deadline: i64, key: &SigningKey, now: i64) -> Result<OrderRecord, String> {
+        let record = OrderRecords::require(order_id, ROLE_SELLER)?;
+        assert_transition(&record.vertical, &record.status, status::ACCEPTED)?;
+        let offer_hash = record.request_json.get("offer_hash").and_then(Value::as_str).unwrap_or_default().to_string();
+        let offer = MarketStore::new(self.trust).verified_offer_by_hash(&offer_hash)?;
+        let (amount_minor, currency) = offer.map_or((0, "idr".to_string()), |o| (o.amount_minor, o.currency));
+        let network_id = record.request_json.get("network_id").and_then(Value::as_str).unwrap_or(NETWORK_ID).to_string();
+        let accepted = OrderAccepted {
+            network_id,
+            order_id: order_id.to_string(),
+            accepted_offer_hash: offer_hash,
+            amount_minor,
+            currency,
+            payment_deadline,
+            payment_instructions: payment_instructions.to_string(),
+            signature: String::new(),
+            schema_version: i64::from(SCHEMA_VERSION),
+        };
+        let accepted = accepted.signed_with(&key.seed_hex)?;
+        // Send first: an acceptance the buyer never receives must not show as accepted on this node.
+        OrderMessenger::send(&record.counterparty(), MSG_ORDER_ACCEPTED, order_id, &accepted.to_array())?;
+        let record = OrderRecords::update(
+            &record,
+            &[("status", json!(status::ACCEPTED)), ("accepted_json", accepted.to_array())],
+        )?;
+        let _ = now;
+        Ok(record)
+    }
+
+    /// Seller closes a submitted order (`rejected`) or an accepted one (`expired`).
+    pub fn close(&self, order_id: &str, next: &str, reason_code: &str, now: i64) -> Result<OrderRecord, String> {
+        let record = OrderRecords::require(order_id, ROLE_SELLER)?;
+        assert_transition(&record.vertical, &record.status, next)?;
+        // The notice goes first, for the same reason as `accept`.
+        OrderMessenger::send_status_notice(&record.counterparty(), order_id, next, reason_code, now)?;
+        let record = OrderRecords::update(&record, &[("status", json!(next)), ("reason_code", json!(reason_code))])?;
         Ok(record)
     }
 

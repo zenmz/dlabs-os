@@ -56,6 +56,10 @@ pub fn register_routes(router: &mut Router) {
     router.get("/seller/signers", handle_seller_signers);
     router.post("/seller/products", handle_seller_product);
     router.post("/seller/offers", handle_seller_offer);
+    router.get("/seller/orders", handle_seller_orders);
+    router.post("/seller/orders/:orderId/accept", handle_seller_accept);
+    router.post("/seller/orders/:orderId/reject", handle_seller_reject);
+    router.post("/seller/orders/:orderId/expire", handle_seller_expire);
 
     // Store identity: the key that signs this node's catalog entries, and the buyer's trust of others.
     router.get("/store-key", handle_store_key_status);
@@ -146,6 +150,55 @@ fn serve_asset(name: &str, peer: Option<&str>) -> Response {
 }
 
 const STORE_KEY_HINT: &str = "Store key is not ready or the passphrase is wrong.";
+
+fn seller_key(passphrase: &str) -> Result<Option<SigningKey>, ApiError> {
+    Ok(keyvault::unlock(SELLER_ROLE, passphrase)
+        .map_err(internal)?
+        .map(|key| SigningKey { public_key: key.public_key, seed_hex: key.seed_hex }))
+}
+
+fn handle_seller_orders(_req: Request) -> Result<Response, ApiError> {
+    let orders: Vec<Value> = OrderRecords::seller_orders().map_err(internal)?.iter().map(|o| o.to_json()).collect();
+    Ok(Response::json(&json!({ "orders": orders })))
+}
+
+fn handle_seller_accept(req: Request) -> Result<Response, ApiError> {
+    let order_id = req.param("orderId").unwrap_or_default().to_string();
+    let body = body(&req);
+    let instructions = body.get("payment_instructions").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+    if instructions.is_empty() {
+        return Ok(validation("payment_instructions", "Tell the buyer how to pay before accepting."));
+    }
+    let deadline = body.get("payment_deadline").and_then(Value::as_i64).unwrap_or_else(|| now() + 3 * 86400);
+    let Some(key) = seller_key(body.get("passphrase").and_then(Value::as_str).unwrap_or_default())? else {
+        return Ok(message(422, "dmarket::errors.seller_key", "Seller key is not ready or the passphrase is wrong."));
+    };
+    match OrderService::new(&HostTrust).accept(&order_id, &instructions, deadline, &key, now()) {
+        Ok(record) => Ok(Response::json(&record.to_json())),
+        Err(error) => Ok(message(422, "dmarket::errors.order", error)),
+    }
+}
+
+fn handle_seller_reject(req: Request) -> Result<Response, ApiError> {
+    let order_id = req.param("orderId").unwrap_or_default().to_string();
+    let reason = body(&req)
+        .get("reason_code")
+        .and_then(Value::as_str)
+        .unwrap_or("rejected-by-seller")
+        .to_string();
+    match OrderService::new(&HostTrust).close(&order_id, crate::order::status::REJECTED, &reason, now()) {
+        Ok(record) => Ok(Response::json(&record.to_json())),
+        Err(error) => Ok(message(422, "dmarket::errors.order", error)),
+    }
+}
+
+fn handle_seller_expire(req: Request) -> Result<Response, ApiError> {
+    let order_id = req.param("orderId").unwrap_or_default().to_string();
+    match OrderService::new(&HostTrust).close(&order_id, crate::order::status::EXPIRED, "expired", now()) {
+        Ok(record) => Ok(Response::json(&record.to_json())),
+        Err(error) => Ok(message(422, "dmarket::errors.order", error)),
+    }
+}
 /// The seller-side signer role; one key per node, matching the single-store-key plan.
 const SELLER_ROLE: &str = "operational";
 
