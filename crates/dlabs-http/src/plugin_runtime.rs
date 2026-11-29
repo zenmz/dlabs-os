@@ -322,6 +322,10 @@ impl P2pInbound {
                     }
                     Err(RecvError::Closed) => break,
                 },
+                _ = self.state.package_refresh.notified() => {
+                    info!("package runtime changed; draining P2P inbox for the new owners");
+                    self.drain().await;
+                }
                 _ = ticker.tick() => self.drain().await,
             }
         }
@@ -434,6 +438,10 @@ impl P2pInbound {
             return false;
         }
 
+        // A mailbox frame nobody owns stays in the node inbox: acking it here loses it for a package that loads later.
+        if !is_feed && !self.has_owner(&frame).await {
+            return false;
+        }
         let mesh = if !is_feed {
             workflow_relay::handle_inbound(&self.state, &frame).await;
             crate::agent_mesh::handle_inbound(&self.state, &frame).await
@@ -460,6 +468,15 @@ impl P2pInbound {
         }
         self.remember_acked(key);
         true
+    }
+
+    /// Whether a live handler exists for this frame: a loaded package, the core handover relay or the agent mesh.
+    async fn has_owner(&self, frame: &Value) -> bool {
+        let app = frame.get("app").and_then(Value::as_str).unwrap_or_default();
+        if app == workflow_relay::DAGENT_APP || crate::agent_mesh::mailbox_apps().contains(&app) {
+            return true;
+        }
+        !self.manager.mailbox_owners(app).await.is_empty()
     }
 
     fn remember_acked(&mut self, key: MailboxKey) {

@@ -37,7 +37,7 @@ The guard is `App\Support\PackageRepoGuard`, also used by `plugin:uninstall`; it
 
 ## After pulling
 
-If any repo changed, `PluginLifecycle::rebuild()` runs **once**: composer autoload, `package:discover`, `npm run build`, `migrate --force`, `daemon:sync`, `p2p:listen-reload`, `octane:reload`. It runs as a **new process** (`php artisan update:rebuild`) because lazily autoloaded classes would otherwise come from a tree changed mid-flight; for the same reason **core is pulled last**.
+If any repo changed, `dlabs-server update rebuild` (`apps/server/src/update_cli.rs::run_rebuild`) runs **once**: rebuild the frontend bundle, migrate the core database, reload the daemon supervisor when one is installed, then ask any running server to rescan its packages (`POST /api/packages/reload`). It runs as a **separate process** because the running server cannot reload code it already executed; for the same reason **core is pulled last**. Package backends and jobs need nothing further: the job worker and the router resolve the guest through the live manager.
 
 ## Scheduling
 

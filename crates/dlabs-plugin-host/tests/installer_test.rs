@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
 use dlabs_config::PackageRoots;
-use dlabs_events::{EventBus, PluginChanged};
 use dlabs_plugin_host::installer::{
     InstallOptions, PackageArchive, PackageError, PackageInstaller, PermissionDiff, compare_version,
 };
@@ -11,7 +10,6 @@ use dlabs_plugin_host::permissions::{
 use serde_json::json;
 use std::fs::File;
 use std::io::Write;
-use std::sync::Arc;
 use tempfile::tempdir;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -37,7 +35,6 @@ async fn wasm_path_backend_installs_into_name_folder() {
             consent_granted: true,
             kernel_version: "1.3.0",
             packages_dir: &workspace_root.join("packages"),
-            event_bus: None,
         },
     )
     .await
@@ -209,8 +206,6 @@ async fn test_atomic_install_upgrade_and_rollback() {
     let plugins_dir = workspace_root.join("plugins");
     std::fs::create_dir_all(&plugins_dir).unwrap();
 
-    let event_bus = Arc::new(EventBus::new(100));
-    let mut rx = event_bus.subscribe::<PluginChanged>().await;
 
     // 1. Pack v1
     let src_v1 = temp.path().join("src_v1");
@@ -237,7 +232,6 @@ async fn test_atomic_install_upgrade_and_rollback() {
             consent_granted: false,
             kernel_version: "1.3.0",
             packages_dir: &workspace_root.join("packages"),
-            event_bus: Some(&event_bus),
         },
     )
     .await;
@@ -255,7 +249,6 @@ async fn test_atomic_install_upgrade_and_rollback() {
             consent_granted: true,
             kernel_version: "1.3.0",
             packages_dir: &workspace_root.join("packages"),
-            event_bus: Some(&event_bus),
         },
     )
     .await
@@ -273,11 +266,6 @@ async fn test_atomic_install_upgrade_and_rollback() {
     // Verify sqlite database was created and migrated
     let db_path = workspace_root.join("packages/dnote/data.sqlite");
     assert!(db_path.exists());
-
-    // Verify event received
-    let ev1 = rx.recv().await.unwrap();
-    assert_eq!(ev1.plugin_id, "dnote");
-    assert_eq!(ev1.action, "installed");
 
     // 2. Upgrade to v2
     let src_v2 = temp.path().join("src_v2");
@@ -308,7 +296,6 @@ async fn test_atomic_install_upgrade_and_rollback() {
             consent_granted: true,
             kernel_version: "1.3.0",
             packages_dir: &workspace_root.join("packages"),
-            event_bus: Some(&event_bus),
         },
     )
     .await
@@ -317,10 +304,6 @@ async fn test_atomic_install_upgrade_and_rollback() {
     assert!(rep2.ok);
     assert_eq!(rep2.version, "0.2.0");
     assert!(rep2.was_upgrade);
-
-    let ev2 = rx.recv().await.unwrap();
-    assert_eq!(ev2.plugin_id, "dnote");
-    assert_eq!(ev2.action, "updated");
 
     // 3. Rollback test with bad migration
     let src_v3_bad = temp.path().join("src_v3_bad");
@@ -352,7 +335,6 @@ async fn test_atomic_install_upgrade_and_rollback() {
             consent_granted: true,
             kernel_version: "1.3.0",
             packages_dir: &workspace_root.join("packages"),
-            event_bus: Some(&event_bus),
         },
     )
     .await;
@@ -376,8 +358,6 @@ async fn test_uninstall_and_purge() {
     let plugins_dir = workspace_root.join("plugins");
     std::fs::create_dir_all(&plugins_dir).unwrap();
 
-    let event_bus = Arc::new(EventBus::new(100));
-    let mut rx = event_bus.subscribe::<PluginChanged>().await;
 
     let src = temp.path().join("src");
     create_sample_package_dir(
@@ -399,15 +379,10 @@ async fn test_uninstall_and_purge() {
             consent_granted: true,
             kernel_version: "1.3.0",
             packages_dir: &workspace_root.join("packages"),
-            event_bus: Some(&event_bus),
         },
     )
     .await
     .unwrap();
-
-    // Consume install event
-    let ev_install = rx.recv().await.unwrap();
-    assert_eq!(ev_install.action, "installed");
 
     assert!(plugins_dir.join("Custom").exists());
     let data_dir = workspace_root.join("packages/custom");
@@ -415,14 +390,14 @@ async fn test_uninstall_and_purge() {
 
     // Protected package test
     let prot_err =
-        PackageInstaller::uninstall("dsystem", PackageRoots::single(workspace_root), &workspace_root.join("packages"), false, Some(&event_bus)).await;
+        PackageInstaller::uninstall("dsystem", PackageRoots::single(workspace_root), &workspace_root.join("packages"), false).await;
     assert!(matches!(
         prot_err.unwrap_err(),
         PackageError::ProtectedPackage(_)
     ));
 
     // Uninstall with purge: removes folder and data
-    let uninst = PackageInstaller::uninstall("custom", PackageRoots::single(workspace_root), &workspace_root.join("packages"), true, Some(&event_bus))
+    let uninst = PackageInstaller::uninstall("custom", PackageRoots::single(workspace_root), &workspace_root.join("packages"), true)
         .await
         .unwrap();
 
@@ -430,11 +405,6 @@ async fn test_uninstall_and_purge() {
     assert!(uninst.data_purged);
     assert!(!plugins_dir.join("Custom").exists());
     assert!(!data_dir.exists());
-
-    // Verify uninstalled event
-    let ev = rx.recv().await.unwrap();
-    assert_eq!(ev.plugin_id, "custom");
-    assert_eq!(ev.action, "uninstalled");
 }
 
 #[tokio::test]
@@ -514,7 +484,6 @@ async fn sdk_capabilities_need_consent_and_land_on_install() {
         consent_granted: consent,
         kernel_version: kernel,
         packages_dir: &root,
-        event_bus: None,
     };
     let refused = PackageInstaller::install(&archive, PackageRoots::single(&root), opts(false)).await.unwrap_err();
     assert!(matches!(refused, PackageError::ConsentRequired(_)));
@@ -555,7 +524,6 @@ fn split_opts(packages_dir: &std::path::Path) -> InstallOptions<'_> {
         consent_granted: true,
         kernel_version: dlabs_plugin_host::CURRENT_KERNEL_VERSION,
         packages_dir,
-        event_bus: None,
     }
 }
 
@@ -581,11 +549,11 @@ async fn split_roots_install_into_the_writable_root_and_keep_built_ins() {
     let kept = std::fs::read_to_string(installed.join("plugins/Probe/manifest.json")).unwrap();
     assert!(kept.contains("zz-probe"), "a refused install writes nothing");
 
-    let err = PackageInstaller::uninstall("zz-shipped", roots, &data, false, None).await.unwrap_err();
+    let err = PackageInstaller::uninstall("zz-shipped", roots, &data, false).await.unwrap_err();
     assert!(matches!(err, PackageError::ProtectedPackage(_)));
     assert!(bundle.join("plugins/DShipped/manifest.json").is_file());
 
-    let removed = PackageInstaller::uninstall("zz-probe", roots, &data, false, None).await.unwrap();
+    let removed = PackageInstaller::uninstall("zz-probe", roots, &data, false).await.unwrap();
     assert_eq!(removed.folder_name, "Probe");
     assert!(!installed.join("plugins/Probe").exists());
 }
@@ -602,7 +570,7 @@ async fn shared_root_refuses_replacing_a_protected_package() {
     let clash = sdk_package(temp.path(), json!({ "slug": "zz-guard" }));
     let err = PackageInstaller::install(&clash, roots, split_opts(&data)).await.unwrap_err();
     assert!(matches!(err, PackageError::BuiltinPackage(_)));
-    let err = PackageInstaller::uninstall("zz-guard", roots, &data, false, None).await.unwrap_err();
+    let err = PackageInstaller::uninstall("zz-guard", roots, &data, false).await.unwrap_err();
     assert!(matches!(err, PackageError::ProtectedPackage(_)));
 
     let upgrade = sdk_package(temp.path(), json!({ "slug": "zz-clone", "name": "Clone", "version": "1.1.0" }));
@@ -697,7 +665,6 @@ async fn consent_required_for_every_server_and_top_level_permission_kind() {
                     consent_granted: false,
                     kernel_version: kernel,
                     packages_dir: &pkg_data,
-                    event_bus: None,
                 },
             )
             .await
@@ -725,7 +692,6 @@ async fn consent_required_for_every_server_and_top_level_permission_kind() {
                     consent_granted: false,
                     kernel_version: kernel,
                     packages_dir: &empty_ws.join("packages"),
-                    event_bus: None,
                 },
             )
             .await
@@ -738,7 +704,6 @@ async fn consent_required_for_every_server_and_top_level_permission_kind() {
                     consent_granted: false,
                     kernel_version: kernel,
                     packages_dir: &empty_ws.join("packages"),
-                    event_bus: None,
                 },
             )
             .await
@@ -757,7 +722,6 @@ async fn consent_required_for_every_server_and_top_level_permission_kind() {
                     consent_granted: true,
                     kernel_version: kernel,
                     packages_dir: &empty_ws.join("packages"),
-                    event_bus: None,
                 },
             )
             .await
@@ -780,7 +744,6 @@ async fn consent_required_for_every_server_and_top_level_permission_kind() {
             consent_granted: false,
             kernel_version: kernel,
             packages_dir: &ws.join("packages"),
-            event_bus: None,
         },
     )
     .await

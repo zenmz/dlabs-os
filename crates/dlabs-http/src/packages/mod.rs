@@ -390,7 +390,6 @@ pub async fn install_package(State(state): State<AppState>, req: Request) -> Res
         consent_granted: pkg.consent,
         kernel_version: dlabs_plugin_host::CURRENT_KERNEL_VERSION,
         packages_dir: &packages_dir,
-        event_bus: state.event_bus.as_ref(),
     };
 
     match PackageInstaller::install(&pkg.path, state.package_roots(), opts).await {
@@ -400,10 +399,17 @@ pub async fn install_package(State(state): State<AppState>, req: Request) -> Res
                 let kind = if report.package_type == "widget" { "widgets" } else { "plugins" };
                 let package_dir = state.package_roots().installed.join(kind).join(&report.folder_name);
                 match crate::plugin_runtime::load_package_backend(manager, &package_dir).await {
-                    Ok(loaded) => backend_loaded = loaded.is_some(),
+                    Ok(Some(_)) => backend_loaded = true,
+                    // The new version ships no backend: the old wasm must stop answering for it.
+                    Ok(None) if report.was_upgrade => {
+                        manager.unload_package(&report.slug).await;
+                    }
+                    Ok(None) => {}
                     Err(error) => tracing::warn!(slug = %report.slug, %error, "Installed package backend failed to load"),
                 }
+                publish_plugin_changed(&state, &report.slug, if report.was_upgrade { "updated" } else { "installed" }).await;
             }
+            state.package_refresh.notify_one();
             (
                 StatusCode::OK,
                 Json(json!({
@@ -434,6 +440,58 @@ pub async fn install_package(State(state): State<AppState>, req: Request) -> Res
     }
 }
 
+async fn publish_plugin_changed(state: &AppState, slug: &str, action: &str) {
+    if let Some(bus) = &state.event_bus {
+        bus.publish(dlabs_events::PluginChanged { plugin_id: slug.to_string(), action: action.to_string() })
+            .await;
+    }
+}
+
+/// Rescans the package roots and reloads the runtime in place (`POST /api/packages/reload`).
+pub async fn reload_packages(State(state): State<AppState>) -> Response {
+    let Some(manager) = state.plugin_manager.clone() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false, "error": "plugin_host_inactive" })))
+            .into_response();
+    };
+    let mut wanted: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for kind in ["plugins", "widgets"] {
+        for (dir, value) in scan_raw_packages(state.package_roots(), kind) {
+            if let Some(slug) = value.get("slug").and_then(Value::as_str) {
+                wanted.push((slug.to_string(), dir));
+            }
+        }
+    }
+    let wanted_slugs: std::collections::HashSet<String> = wanted.iter().map(|(slug, _)| slug.clone()).collect();
+    let mut loaded = Vec::new();
+    let mut unloaded = Vec::new();
+    let mut failed = Vec::new();
+    for (slug, dir) in &wanted {
+        if manager.get_package(slug).await.is_some() {
+            continue;
+        }
+        match crate::plugin_runtime::load_package_backend(&manager, dir).await {
+            Ok(Some(_)) => loaded.push(slug.clone()),
+            Ok(None) => {}
+            Err(error) => failed.push(json!({ "slug": slug, "error": error })),
+        }
+    }
+    for pkg in manager.loaded_packages().await {
+        if !wanted_slugs.contains(&pkg.slug) && manager.unload_package(&pkg.slug).await {
+            unloaded.push(pkg.slug.clone());
+        }
+    }
+    state.package_refresh.notify_one();
+    // One event per changed slug: subscribers (MCP tools, skill lists) act on the slug, not on "something changed".
+    for slug in &loaded {
+        publish_plugin_changed(&state, slug, "installed").await;
+    }
+    for slug in &unloaded {
+        publish_plugin_changed(&state, slug, "uninstalled").await;
+    }
+    (StatusCode::OK, Json(json!({ "ok": failed.is_empty(), "loaded": loaded, "unloaded": unloaded, "failed": failed })))
+        .into_response()
+}
+
 #[derive(Debug, Deserialize)]
 pub struct UninstallPayload {
     pub slug: String,
@@ -447,19 +505,14 @@ pub async fn uninstall_package(
     Json(payload): Json<UninstallPayload>,
 ) -> Response {
     let purge = payload.purge.unwrap_or(false);
-    match PackageInstaller::uninstall(
-        &payload.slug,
-        state.package_roots(),
-        &state.config.packages_data_dir(),
-        purge,
-        state.event_bus.as_ref(),
-    )
-    .await
+    match PackageInstaller::uninstall(&payload.slug, state.package_roots(), &state.config.packages_data_dir(), purge).await
     {
         Ok(report) => {
             if let Some(manager) = &state.plugin_manager {
                 manager.unload_package(&report.slug).await;
             }
+            publish_plugin_changed(&state, &report.slug, "uninstalled").await;
+            state.package_refresh.notify_one();
             // A widget's saved grid entries die with it, like `WidgetLayout::remove` in `widget:uninstall`.
             if report.package_type == "widget"
                 && let Some(pool) = state.pool().await.as_ref()

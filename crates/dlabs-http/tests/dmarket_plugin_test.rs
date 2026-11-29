@@ -1079,6 +1079,106 @@ async fn test_mailbox_listener_ignores_other_types_and_apps_and_dedupes_requests
 }
 
 #[tokio::test]
+async fn an_unowned_mailbox_frame_is_not_acked_until_a_package_owns_it() {
+    let f = setup_dmarket_fixture(true).await;
+    let node = f.p2p_node.as_ref().expect("p2p handle required").clone();
+    let mut inbound = dlabs_http::plugin_runtime::P2pInbound::new(f.state.clone(), f.manager.clone(), node);
+
+    // Nobody receives `dproject` here: the frame stays for whoever loads later instead of being acked away.
+    let ownerless = json!({
+        "type": "mailbox",
+        "app": "dproject",
+        "id": "mb-ownerless",
+        "msg_type": "task_due",
+        "payload": "{}",
+        "sender": "peer-a"
+    });
+    assert!(!inbound.handle(ownerless.clone(), true).await);
+    assert!(!inbound.handle(ownerless, true).await, "still unowned, still unacked");
+
+    // The loaded package's app is dispatched and acked.
+    let owned = json!({
+        "type": "mailbox",
+        "app": "dmarket-order",
+        "id": "mb-owned",
+        "msg_type": "unknown-msg-type",
+        "payload": "{}",
+        "sender": "peer-a"
+    });
+    assert!(inbound.handle(owned, true).await);
+
+    // Once the owner is unloaded its frames are ownerless again, so they wait for the next load.
+    f.manager.unload_package("dmarket").await;
+    let after_unload = json!({
+        "type": "mailbox",
+        "app": "dmarket-order",
+        "id": "mb-after-unload",
+        "msg_type": "unknown-msg-type",
+        "payload": "{}",
+        "sender": "peer-a"
+    });
+    assert!(!inbound.handle(after_unload, true).await);
+}
+
+#[tokio::test]
+async fn a_package_load_wakes_the_inbox_drain_instead_of_waiting_for_the_ticker() {
+    let f = setup_dmarket_fixture(true).await;
+    let node = f.p2p_node.as_ref().expect("p2p handle required").clone();
+    let endpoint = node.endpoint_id().to_string();
+
+    // The owner goes away, so the next frame has nobody to deliver to.
+    f.manager.unload_package("dmarket").await;
+    let mut inbound = dlabs_http::plugin_runtime::P2pInbound::new(f.state.clone(), f.manager.clone(), node.clone());
+    let runner = tokio::spawn(inbound.run());
+
+    node.mailbox_send(&endpoint, "dmarket-order", "unknown-msg-type", "mb-refresh", "{}")
+        .await
+        .expect("send to own inbox");
+    let mut queued = 0;
+    for _ in 0..80 {
+        queued = node.mailbox_inbox_list("dmarket-order", 10).len();
+        if queued > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(queued, 1, "the frame lands in the inbox");
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert_eq!(
+        node.mailbox_inbox_list("dmarket-order", 10).len(),
+        1,
+        "an ownerless frame is not acked"
+    );
+
+    // Load the owner back and wake the loop: the frame is delivered now, not on the 60 s tick.
+    let manifest: Value = serde_json::from_str(include_str!("../../../plugins/DMarket/manifest.json")).unwrap();
+    let perms = PackagePermissions::from_manifest_value(&manifest).unwrap();
+    f.manager
+        .load_package_with_options(
+            "dmarket",
+            "0.1.0",
+            DMARKET_WASM,
+            Some(PackageLimits::default()),
+            Some(perms),
+            None,
+        )
+        .await
+        .expect("reload dmarket backend");
+    f.state.package_refresh.notify_one();
+
+    let mut drained = false;
+    for _ in 0..80 {
+        if node.mailbox_inbox_list("dmarket-order", 10).is_empty() {
+            drained = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    runner.abort();
+    assert!(drained, "the refresh notification must drain the newly owned frame");
+}
+
+#[tokio::test]
 async fn test_licenses_and_packages_routes() {
     let f = setup_dmarket_fixture(true).await;
 

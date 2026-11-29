@@ -63,7 +63,6 @@ Found while planning; these are faked or missing in the Rust port today, outside
 |---|---|---|
 | DSpec backend is a skeleton: generators, audits, members, tags, drift, sync return fixed JSON | `plugins/DSpec/src/routes.rs` (S6.0 lists each handler) | S6.0-S6.3 |
 | DCode has no task worker: nothing calls `/agent/runnable-tasks`; claim has no compare-and-swap; orphan release returns `released: 0` | `plugins/DCode/src/routes_tasks.rs` | S5.1, S5.2 |
-| `dlabs-server p2p reload` only prints | `apps/server/src/p2p_cli.rs` | S3.3; U1.1 in [45-workplan-upstream-parity](../45-workplan-upstream-parity.md) relies on it |
 | DProject MCP takes the project from the model or the first project, trusts a model-supplied `tainted`, and `dproject_write` / `apply_proposal` report success without writing | `plugins/DProject/src/mcp.rs`, `routes.rs` | S7.1 |
 | Package mailbox frames reach no Rust package that listens: DProject has no `p2p.inbound` handler, so assignment, due and comment notices are sent but never shown | `plugins/DProject/src/lib.rs` | S7.5, S7.2 |
 | D13 removed `dcode.audit_repo`, so DSpec audits between Rust nodes stay `unavailable` until the owner decides | [70-decisions-and-risks](../70-decisions-and-risks.md) | S6.2 |

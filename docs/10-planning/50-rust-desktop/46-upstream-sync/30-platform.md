@@ -18,7 +18,7 @@ Port the core platform fixes: installer slug guard, package runtime refresh, Key
 - **Verify:** `cargo test -p dlabs-plugin-host --test installer_test`
 
 ### S3.2 In-process package runtime refresh after install, uninstall and update
-- **Status:** todo
+- **Status:** done. Unowned mailbox frames stay un-acked (`P2pInbound::has_owner`), `AppState::package_refresh` wakes the drain right after a load or unload, and the HTTP install/uninstall/transfer paths publish `PluginChanged` only after the backend loaded or unloaded. The installer no longer publishes (its `event_bus` option is gone), so every caller owns the ordering
 - **Upstream:** bc3a9c1.
   - `app/Support/PluginLifecycle.php:25-29`: after `daemon:sync`, run `p2p:listen-reload` then `queue:restart`, then `octane:reload`. All three are optional. `PluginChanged` is dispatched only after every step (line 66).
   - `app/Support/Daemon/ResidentProcess.php`: the problem it fixes is that a resident `p2p:listen` booted before the package existed drains and ACKs its frames with no handler.
@@ -44,7 +44,7 @@ Port the core platform fixes: installer slug guard, package runtime refresh, Key
 - **Verify:** `cargo test -p dlabs-http --test dmarket_plugin_test`, `cargo test -p dlabs-http --test packages_test`, `cargo test -p dlabs-plugin-host --test installer_test`
 
 ### S3.3 Out-of-process reload: `dlabs-server p2p reload` and CLI install/uninstall/update reach the running server
-- **Status:** todo
+- **Status:** done. `POST /api/packages/reload` (alias `/api/plugins/dsystem/reload`) rescans the roots, loads new guests, unloads removed ones and answers `{ok, loaded, unloaded, failed}`; `p2p_cli::reload_listener` posts to it by core port (no server → "skipped", exit 0; non-2xx or a failed slug → exit 1), and `package install`/`uninstall` plus `update rebuild` call it
 - **Upstream:** bc3a9c1.
   - `app/Console/Commands/P2pListenReload.php`: when no runner holds the process, it prints `no runner holds p2p:listen ... skipped.` and exits 0. A failed restart exits non-zero.
   - `ResidentProcess.php`: drunnerd unit (with `Runner::action(..., timeout: 60)`), then launchd, then supervisor (container only).

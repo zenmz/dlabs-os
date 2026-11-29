@@ -2,7 +2,6 @@
 
 use crate::permissions::{FileAccess, PackagePermissions, ProcessArgs};
 use dlabs_config::{PACKAGE_KINDS, PackageRoots};
-use dlabs_events::{EventBus, PluginChanged};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use hex;
 use serde::{Deserialize, Serialize};
@@ -12,7 +11,6 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use thiserror::Error;
 use uuid::Uuid;
 use zip::write::SimpleFileOptions;
@@ -779,7 +777,6 @@ pub struct InstallOptions<'a> {
     pub kernel_version: &'a str,
     /// Per-package data root (`{data_dir}/packages`), the same directory the host opens at load time.
     pub packages_dir: &'a Path,
-    pub event_bus: Option<&'a Arc<EventBus>>,
 }
 
 /// An installed package located by slug.
@@ -967,16 +964,6 @@ impl PackageInstaller {
             let _ = std::fs::remove_dir_all(b);
         }
 
-        // 6. Dispatch PluginChanged event if event bus is active
-        if let Some(bus) = opts.event_bus {
-            let action = if was_upgrade { "updated" } else { "installed" };
-            bus.publish(PluginChanged {
-                plugin_id: archive.slug.clone(),
-                action: action.to_string(),
-            })
-            .await;
-        }
-
         Ok(InstallReport {
             ok: true,
             slug: archive.slug,
@@ -1014,7 +1001,6 @@ impl PackageInstaller {
         roots: PackageRoots<'_>,
         packages_dir: &Path,
         purge: bool,
-        event_bus: Option<&Arc<EventBus>>,
     ) -> Result<UninstallReport, PackageError> {
         if PROTECTED_SLUGS.contains(&slug) {
             return Err(PackageError::ProtectedPackage(slug.to_string()));
@@ -1036,15 +1022,6 @@ impl PackageInstaller {
 
         // 2. Remove package directory
         std::fs::remove_dir_all(&dir)?;
-
-        // 3. Dispatch PluginChanged event
-        if let Some(bus) = event_bus {
-            bus.publish(PluginChanged {
-                plugin_id: slug.to_string(),
-                action: "uninstalled".to_string(),
-            })
-            .await;
-        }
 
         Ok(UninstallReport {
             ok: true,

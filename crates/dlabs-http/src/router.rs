@@ -46,6 +46,8 @@ pub struct AppState {
     pub desktop_updater: Option<Arc<dyn DesktopUpdater>>,
     /// Sources whose blobs must stay pinned in the P2P blob store (upstream `PinnedBlobRegistry`), shared by the sync route and the boot sync.
     pub pinned_blobs: Arc<crate::p2p_pins::PinnedBlobRegistry>,
+    /// Wakes the P2P inbound loop after a package loads or unloads, so its frames are drained now instead of on the next tick.
+    pub package_refresh: Arc<tokio::sync::Notify>,
 }
 
 /// Integration hook for desktop app updater (e.g. Tauri updater plugin) in non-git checkout environments.
@@ -112,6 +114,7 @@ impl AppState {
             agent_mesh: None,
             desktop_updater: None,
             pinned_blobs: Arc::new(crate::p2p_pins::PinnedBlobRegistry::default()),
+            package_refresh: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -492,6 +495,10 @@ pub fn create_app(state: AppState) -> Router {
             "/api/packages/uninstall",
             post(crate::packages::uninstall_package),
         )
+        .route(
+            "/api/packages/reload",
+            post(crate::packages::reload_packages),
+        )
         // DSystem backward-compatible aliases
         .route(
             "/api/plugins/dsystem/inspect",
@@ -504,6 +511,10 @@ pub fn create_app(state: AppState) -> Router {
         .route(
             "/api/plugins/dsystem/uninstall",
             post(crate::packages::uninstall_package),
+        )
+        .route(
+            "/api/plugins/dsystem/reload",
+            post(crate::packages::reload_packages),
         )
         .route(
             "/api/plugins/dsystem/items",

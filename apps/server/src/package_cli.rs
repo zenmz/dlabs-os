@@ -3,13 +3,11 @@
 #![allow(clippy::print_stdout)]
 
 use dlabs_config::PackageRoots;
-use dlabs_events::EventBus;
 use dlabs_plugin_host::installer::{
     InstallOptions, PackageArchive, PackageError, PackageInstaller, PermissionDiff,
 };
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 
 pub async fn handle_package_command(args: &[String]) -> ExitCode {
     if args.is_empty() || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
@@ -227,7 +225,6 @@ async fn handle_install(args: &[String]) -> ExitCode {
         consent = true;
     }
 
-    let bus = Arc::new(EventBus::new(100));
     let packages_dir = match configured_packages_dir() {
         Ok(dir) => dir,
         Err(e) => {
@@ -240,7 +237,6 @@ async fn handle_install(args: &[String]) -> ExitCode {
         consent_granted: consent,
         kernel_version: &kernel_version,
         packages_dir: &packages_dir,
-        event_bus: Some(&bus),
     };
 
     match PackageInstaller::install(&archive_path, roots, opts).await {
@@ -249,6 +245,9 @@ async fn handle_install(args: &[String]) -> ExitCode {
                 "Successfully installed {} '{}' (v{}) into '{}'",
                 report.package_type, report.slug, report.version, report.folder_name
             );
+            if let Err(error) = crate::p2p_cli::reload_listener().await {
+                eprintln!("Installed, but the running server could not reload: {error}");
+            }
             ExitCode::SUCCESS
         }
         Err(PackageError::ConsentRequired(diff)) => {
@@ -310,7 +309,6 @@ async fn handle_uninstall(args: &[String]) -> ExitCode {
     let (bundle_root, install_root) = cli_roots(workspace_opt);
     let roots = PackageRoots::new(&bundle_root, install_root.as_deref().unwrap_or(&bundle_root));
 
-    let bus = Arc::new(EventBus::new(100));
     let packages_dir = match configured_packages_dir() {
         Ok(dir) => dir,
         Err(e) => {
@@ -319,7 +317,7 @@ async fn handle_uninstall(args: &[String]) -> ExitCode {
         }
     };
 
-    match PackageInstaller::uninstall(&slug, roots, &packages_dir, purge, Some(&bus)).await {
+    match PackageInstaller::uninstall(&slug, roots, &packages_dir, purge).await {
         Ok(report) => {
             println!(
                 "Successfully uninstalled {} '{}' (data purged: {})",
@@ -331,6 +329,9 @@ async fn handle_uninstall(args: &[String]) -> ExitCode {
                 && let Ok(pool) = dlabs_db::DbPool::connect(&config.core_db_path()).await
             {
                 dlabs_http::preferences::remove_widget_layout_entries(&pool, &report.slug).await;
+            }
+            if let Err(error) = crate::p2p_cli::reload_listener().await {
+                eprintln!("Uninstalled, but the running server could not reload: {error}");
             }
             ExitCode::SUCCESS
         }

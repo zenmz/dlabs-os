@@ -226,7 +226,6 @@ impl PackageAdmin for HostPackageAdmin {
             consent_granted: true,
             kernel_version: dlabs_plugin_host::CURRENT_KERNEL_VERSION,
             packages_dir: &packages_dir,
-            event_bus: self.state.event_bus.as_ref(),
         };
         let report = PackageInstaller::install(file.path(), self.roots(), opts).await.map_err(|e| e.to_string())?;
         let mut backend_loaded = false;
@@ -234,10 +233,22 @@ impl PackageAdmin for HostPackageAdmin {
             let kind_dir = if report.package_type == "widget" { "widgets" } else { "plugins" };
             let package_dir = self.roots().installed.join(kind_dir).join(&report.folder_name);
             match crate::plugin_runtime::load_package_backend(&manager, &package_dir).await {
-                Ok(loaded) => backend_loaded = loaded.is_some(),
+                Ok(Some(_)) => backend_loaded = true,
+                Ok(None) if report.was_upgrade => {
+                    manager.unload_package(&report.slug).await;
+                }
+                Ok(None) => {}
                 Err(error) => tracing::warn!(slug = %report.slug, %error, "Transferred package backend failed to load"),
             }
+            if let Some(bus) = &self.state.event_bus {
+                bus.publish(dlabs_events::PluginChanged {
+                    plugin_id: report.slug.clone(),
+                    action: if report.was_upgrade { "updated" } else { "installed" }.to_string(),
+                })
+                .await;
+            }
         }
+        self.state.package_refresh.notify_one();
         Ok(json!({
             "type": report.package_type,
             "slug": report.slug,

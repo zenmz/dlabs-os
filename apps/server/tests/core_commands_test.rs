@@ -968,3 +968,45 @@ async fn test_cli_issued_buyer_key_can_place_dmarket_order() {
     assert_eq!(body["status"], "submitted");
     assert_eq!(body["request_json"]["requested_product_id"], "dlabsos-core");
 }
+
+/// `dlabs-server p2p reload` talks to the running server: a machine without one is a skip, a failed reload is an error.
+#[test]
+fn p2p_reload_skips_without_a_server_and_fails_on_a_broken_reload() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let binary = env!("CARGO_BIN_EXE_dlabs-server");
+    let run = |data_dir: &std::path::Path| {
+        Command::new(binary)
+            .args(["p2p", "reload"])
+            .env("DLABS_DATA_DIR", data_dir)
+            .output()
+            .unwrap()
+    };
+
+    // 1. Nothing is listening on the configured port.
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed_port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let temp = tempdir().unwrap();
+    std::fs::write(temp.path().join("config.toml"), format!("[ports]\ncore = {closed_port}\n")).unwrap();
+    let out = run(temp.path());
+    assert!(out.status.success(), "no server is not a failure: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("skipped"));
+
+    // 2. A server that answers 500 fails the command.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy_port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 1024];
+        let _ = stream.read(&mut buf);
+        let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 2\r\n\r\n{}");
+    });
+    let temp = tempdir().unwrap();
+    std::fs::write(temp.path().join("config.toml"), format!("[ports]\ncore = {busy_port}\n")).unwrap();
+    let out = run(temp.path());
+    server.join().unwrap();
+    assert!(!out.status.success(), "a failed reload must exit non-zero");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("reload failed"));
+}

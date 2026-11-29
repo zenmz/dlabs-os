@@ -240,7 +240,7 @@ async fn run_rebuild(workspace_root: &Path, config: &dlabs_config::Config) -> Re
             .map_err(|e| format!("daemon sync: {e}"))?;
     }
 
-    crate::p2p_cli::reload_listener()?;
+    crate::p2p_cli::reload_listener().await?;
 
     Ok(())
 }

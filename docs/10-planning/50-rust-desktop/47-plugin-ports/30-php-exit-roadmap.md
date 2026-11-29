@@ -81,7 +81,9 @@ Run alongside W1-W4 when the DMarket track is blocked; each item is in its area 
 | Guest job schedule | done. `jobs[]` → `SchedulerService` → `core_jobs`, one pending row per occurrence; `timezone: "local"` makes a cron mean wall-clock time. Tests: `crates/dlabs-http/tests/package_job_schedule_test.rs`, `crates/dlabs-jobs/tests/scheduler_test.rs`. Documented in [`05-sdk.md`](../../../00-reference/50-workspace/05-sdk.md#scheduled-guest-jobs). |
 | S7.4 due reminders | done. `plugins/DProject/src/reminders.rs`, migration `0004_due_reminders_key.sql`; `php` dropped from `capabilities.process`, the daemon block removed. |
 | S7.5 notification inbox | todo. DProject sends notices that no Rust package receives; added with S7.4. |
-| S3.2, S3.3, S3.4, S3.5, S3.6, P0.1 | todo. |
+| S3.2 | done. An unowned mailbox frame is not acked; `AppState::package_refresh` wakes the drain after a load; `PluginChanged` is published by the callers after the backend loaded. Tests: `dmarket_plugin_test.rs` (two new). |
+| S3.3 | done. `POST /api/packages/reload` + `dlabs-server p2p reload` posting to it; `package install`/`uninstall` and `update rebuild` call it. Tests: `package_reload_test.rs`, `core_commands_test.rs`. |
+| S3.4, S3.5, S3.6, P0.1 | todo. |
 
 ## Per-task rule
 
