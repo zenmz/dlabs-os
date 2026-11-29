@@ -11,9 +11,12 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
   targets), drift, tags + changelog, members (update/remove/reset), proposals (accept/reject with state gates), audits
   (list/decide/stop with state gates), markdown import + preview, repo status from git, and honest 503s where the fold
   is missing — DSpec `0b4edce`, plus `3fb0353` for the gate.
-- **Still stubbed:** meeting items and transcripts, plants/tracker, attachments, exports and returned files, signoffs,
-  signatures, notifications reading, `get_trace`/`get_srs_view`/ERD, `apply_template` beyond creating one document,
-  the steward/writer/fold itself, and the S6.2-S6.4 audit flow.
+- **Also done** (DSpec `f9c88eb`): meeting items, transcript + preview, promotion, signoff; invites (join/decline with
+  409 on a closed one); plants and tracker; attachments and blobs (byte-identical roundtrip, stored under `data`);
+  exports (sources, markdown rendering, presets, creation); signoff requests, manual signatures, withdrawal, sign
+  preview; reading notifications; trace and SRS view from the real documents.
+- **Still stubbed:** `apply_template` beyond creating one document, the ERD generator, the returned-files pipeline,
+  bundle signing over real blobs, the steward/writer/fold itself, and the S6.2-S6.4 audit flow.
 - **Fixed on the way:** the project tag came from the uid's fixed prefix, so a second project could never be created;
   the project's checkout path now goes to `dspec_local_projects`, which is where repo status reads it. The workplan marks P5.7 as done, but `plugins/DSpec/src/routes.rs` is mostly stubs. `src/lib.rs` declares only `crypto`, `db_repo`, `mcp`, `models` and `routes`, so `src/support/` and `src/crypto_wip/` are not compiled. `Tests/` has only `dspec_parity_test.rs`.
 - **Upstream:** the controllers in `/tmp/upstream-sync/DSpec/Http/Controllers/`, the fold in `Fold/` (`FoldRunner`, `Rebuilder`, `Ingestor`, `Projection`), the agent in `Agent/` (`AuditRequest`, `RequirementScope`, `RosterPublisher`, `DSpecAgent`), and `Console/Commands/CatchUpCommand.php`.
