@@ -44,8 +44,8 @@ Each wave ends with something runnable in the dev app. A wave starts only when i
 | Wave | Tasks | Gate to start | Runnable at the end |
 |---|---|---|---|
 | W0 Platform | **Done:** manifest `jobs[]` with a second-tick scheduler and local-time cron; S7.4; S3.2-S3.6; P0.1 | - | met: DProject has no PHP, installing a package refreshes the running server, `dlabs-server p2p reload` reaches it |
-| W1 DMarket foundation | **Done:** S4.1-S4.7 and S4.6b (demo catalog). **Blocked:** the two-node acceptance needs a node that can sign its own catalog entry, which is the store key and issuance of S4.11 | S3.6 done | two dev nodes: publish a free offer, discover, order, approve, receive a license |
-| W2 Store operation | S4.10 (plan docs first), S4.11, S4.8, S4.12, S4.13 | W1 | My store (Products, Orders, Keys), signed release publishing and license issuance inside DMarket |
+| W1 DMarket foundation | **Done:** S4.1-S4.7, S4.6b (demo catalog), S4.11.A (store identity). **Blocked:** the two-node acceptance needs a *signed* catalog entry, and `CatalogPublishService` signs with an operational cert — so it needs P2.1 governance (ceremony + cert issue) and S4.11.B first. The acceptance therefore runs right after W3's P2.1 | S3.6 done, S4.11.A done | two dev nodes: publish a free offer, discover, order, approve, receive a license |
+| W2 Store operation | S4.10 (plan docs first), S4.11.B-S4.11.H one phase per commit, S4.8, S4.12, S4.13 | W1 | My store (Products, Orders, Keys), signed release publishing and license issuance inside DMarket |
 | W3 Operator packages | P2.1 DMarketGovernance, P2.2 DMarketOps | S4.11 | Root ceremony and a submission reviewed end to end |
 | W4 Store modes | S4.14, S4.15 with P2.3 DLicenseOrg, S4.16 | W2, W3 | store directory and profile gate; org member joins an org and gets a seat |
 | W5 Proof and storefronts | S4.9 E2E harness, S4.10 behavior docs, S5.8, S9.1 | W4 | `harness/e2e.sh` green on Rust nodes; every package banner renders |
