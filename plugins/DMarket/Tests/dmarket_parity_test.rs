@@ -298,10 +298,12 @@ fn accepted_payment_and_approved_round_trip() {
 fn order_state_machine_matches_upstream_verticals() {
     assert!(transition_allowed("license", "submitted", "accepted"));
     assert!(transition_allowed("license", "submitted", "cancelled"));
+    assert!(transition_allowed("license", "submitted", "approved"), "a free offer is approved without accept or payment");
     assert!(transition_allowed("license", "payment_reported", "approved"));
     assert!(transition_allowed("license", "approved", "delivered"));
     assert!(!transition_allowed("license", "payment_reported", "shipped"));
     assert!(!transition_allowed("marketplace", "payment_reported", "approved"), "physical goods never reach approved");
+    assert!(!transition_allowed("marketplace", "submitted", "approved"), "physical goods have no free-offer shortcut");
     assert!(!transition_allowed("license", "accepted", "cancelled"));
 }
 

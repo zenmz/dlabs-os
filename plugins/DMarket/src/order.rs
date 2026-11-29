@@ -68,7 +68,8 @@ pub fn transition_allowed(vertical: &str, from: &str, to: &str) -> bool {
     if vertical == "marketplace" {
         matches!((from, to), (PAYMENT_REPORTED, SHIPPED) | (SHIPPED, RECEIVED | DISPUTED) | (RECEIVED, DISPUTED))
     } else {
-        matches!((from, to), (PAYMENT_REPORTED, APPROVED) | (APPROVED, DELIVERED))
+        // A free offer (signed price 0) skips accept and payment and goes straight to approved.
+        matches!((from, to), (SUBMITTED, APPROVED) | (PAYMENT_REPORTED, APPROVED) | (APPROVED, DELIVERED))
     }
 }
 
