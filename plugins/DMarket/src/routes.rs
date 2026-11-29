@@ -60,6 +60,9 @@ pub fn register_routes(router: &mut Router) {
     router.post("/seller/orders/:orderId/accept", handle_seller_accept);
     router.post("/seller/orders/:orderId/reject", handle_seller_reject);
     router.post("/seller/orders/:orderId/expire", handle_seller_expire);
+    router.get("/seller/releases", handle_seller_releases);
+    router.post("/seller/releases", handle_seller_release_publish);
+    router.post("/seller/releases/:releaseId/withdraw", handle_seller_release_withdraw);
 
     // Store identity: the key that signs this node's catalog entries, and the buyer's trust of others.
     router.get("/store-key", handle_store_key_status);
@@ -157,6 +160,78 @@ fn seller_key(passphrase: &str) -> Result<Option<SigningKey>, ApiError> {
         .map(|key| SigningKey { public_key: key.public_key, seed_hex: key.seed_hex }))
 }
 
+fn handle_seller_releases(_req: Request) -> Result<Response, ApiError> {
+    let store = PackageStore::new(&HostTrust);
+    let released = store.verified_releases().map_err(internal)?;
+    let entries: Vec<Value> = released
+        .iter()
+        .map(|release| json!({ "release": release.to_array(), "withdrawn": store.is_withdrawn(&release.release_id).unwrap_or(false) }))
+        .collect();
+    Ok(Response::json(&json!({ "releases": entries })))
+}
+
+/// Multipart: the package zip plus its version/platform facts; the release signer key unlocks here.
+fn handle_seller_release_publish(req: Request) -> Result<Response, ApiError> {
+    let parts = req.multipart().map_err(|error| ApiError::bad_request("dmarket::errors.upload", error))?;
+    let field = |name: &str| {
+        parts
+            .iter()
+            .find(|part| part.name == name)
+            .and_then(|part| String::from_utf8(part.bytes.clone()).ok())
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    let Some(artifact) = parts.iter().find(|part| part.name == "artifact") else {
+        return Ok(validation("artifact", "The artifact field is required."));
+    };
+    if artifact.bytes.len() > crate::submission::MAX_ARTIFACT_BYTES {
+        return Ok(validation("artifact", "The artifact may not be larger than 64 MB."));
+    }
+    let (Some(product_id), Some(version), Some(cert_id)) = (field("product_id"), field("version"), field("cert_id")) else {
+        return Ok(validation("product_id", "product_id, version and cert_id are required."));
+    };
+    let passphrase = field("passphrase").unwrap_or_default();
+    let Some(key) = keyvault::unlock(RELEASE_SIGNER_ROLE, &passphrase)
+        .map_err(internal)?
+        .map(|key| SigningKey { public_key: key.public_key, seed_hex: key.seed_hex })
+    else {
+        return Ok(message(422, "dmarket::errors.release_key", "Release signer key is not ready or the passphrase is wrong."));
+    };
+    let platform = field("platform").unwrap_or_else(|| "any".to_string());
+    let source_protection = field("source_protection").unwrap_or_else(|| "none".to_string());
+    let draft = crate::publish::ReleaseDraft {
+        product_id: &product_id,
+        version: &version,
+        platform: &platform,
+        min_kernel: "1.3.0",
+        max_kernel: None,
+        source_protection: &source_protection,
+        release_signer_cert_id: &cert_id,
+    };
+    match crate::publish::publish_release(&key, draft, &artifact.bytes, now()) {
+        Ok(release) => Ok(Response::status_json(201, &json!({ "release": release.to_array() }))),
+        Err(error) => Ok(message(422, "dmarket::errors.publish", error)),
+    }
+}
+
+fn handle_seller_release_withdraw(req: Request) -> Result<Response, ApiError> {
+    let release_id = req.param("releaseId").unwrap_or_default().to_string();
+    let body = body(&req);
+    let reason = body.get("reason_code").and_then(Value::as_str).unwrap_or("withdrawn-by-publisher").to_string();
+    let cert_id = body.get("cert_id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or_default();
+    let Some(key) = keyvault::unlock(RELEASE_SIGNER_ROLE, passphrase)
+        .map_err(internal)?
+        .map(|key| SigningKey { public_key: key.public_key, seed_hex: key.seed_hex })
+    else {
+        return Ok(message(422, "dmarket::errors.release_key", "Release signer key is not ready or the passphrase is wrong."));
+    };
+    match crate::publish::withdraw_release(&key, &release_id, &reason, &cert_id, now()) {
+        Ok(withdrawal) => Ok(Response::json(&json!({ "withdrawal": withdrawal.to_array() }))),
+        Err(error) => Ok(message(422, "dmarket::errors.publish", error)),
+    }
+}
+
 fn handle_seller_orders(_req: Request) -> Result<Response, ApiError> {
     let orders: Vec<Value> = OrderRecords::seller_orders().map_err(internal)?.iter().map(|o| o.to_json()).collect();
     Ok(Response::json(&json!({ "orders": orders })))
@@ -201,6 +276,8 @@ fn handle_seller_expire(req: Request) -> Result<Response, ApiError> {
 }
 /// The seller-side signer role; one key per node, matching the single-store-key plan.
 const SELLER_ROLE: &str = "operational";
+/// Releases are signed by their own cert type, never by the catalog signer.
+const RELEASE_SIGNER_ROLE: &str = "release-signer";
 
 fn handle_seller_key_create(req: Request) -> Result<Response, ApiError> {
     let body = body(&req);
@@ -251,7 +328,6 @@ fn seller_cert_ids() -> Result<Vec<String>, ApiError> {
 }
 
 fn handle_seller_product(req: Request) -> Result<Response, ApiError> {
-    use dlabs_plugin_sdk::capabilities::db;
     let body = body(&req);
     let text = |key: &str| body.get(key).and_then(Value::as_str);
     let (Some(product_id), Some(display_name), Some(cert_id)) =

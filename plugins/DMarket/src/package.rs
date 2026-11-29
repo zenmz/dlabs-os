@@ -552,6 +552,11 @@ impl<'a> PackageStore<'a> {
         Ok(self.query_releases("release_id = ? AND", Some(release_id), "LIMIT 1")?.into_iter().next())
     }
 
+    /// Every verified release this node holds, newest first.
+    pub fn verified_releases(&self) -> Result<Vec<PackageRelease>, String> {
+        self.query_releases("", None, "ORDER BY issued_at DESC")
+    }
+
     /// All verified releases of one product, newest first.
     pub fn releases_for_product(&self, product_id: &str) -> Result<Vec<PackageRelease>, String> {
         self.query_releases("product_id = ? AND", Some(product_id), "ORDER BY issued_at DESC")

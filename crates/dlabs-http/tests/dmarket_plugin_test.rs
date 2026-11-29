@@ -483,6 +483,7 @@ struct TestFixture {
     dmarket_pool: sqlx::SqlitePool,
     seller_endpoint_id: String,
     authority_head: std::sync::Mutex<Option<String>>,
+    authority_sequence: std::sync::Mutex<u64>,
     _temp: tempfile::TempDir,
 }
 
@@ -524,6 +525,32 @@ impl TestFixture {
         (status, val)
     }
 
+    /// Issues a release-signer cert for a pubkey this node generated.
+    async fn issue_release_signer_cert(&self, cert_id: &str, holder_pubkey: &str) {
+        let pool = self.core_pool.clone();
+        let roots = RootPolicyStore::new(pool.clone());
+        let authority = AuthorityIngestPipeline::new(pool, roots);
+        let head = self.authority_head.lock().unwrap().clone();
+        let mut cert = match release_signer_cert() {
+            StoredCert::ReleaseSigner(cert) => cert,
+            _ => unreachable!(),
+        };
+        cert.cert_id = cert_id.to_string();
+        cert.holder_pubkey = holder_pubkey.to_string();
+        cert.product_scope = vec!["*".into()];
+        cert.root_signatures = root_sign(&cert.signing_bytes().unwrap());
+        let sequence = {
+            let mut next = self.authority_sequence.lock().unwrap();
+            *next += 1;
+            *next
+        };
+        let event = cert_issue_event(&format!("ae-{cert_id}"), sequence, head, &StoredCert::ReleaseSigner(cert));
+        let hash = event.event_hash().unwrap();
+        let result = authority.ingest(&event).await.unwrap();
+        assert_eq!(result.outcome, IngestOutcome::Valid, "{:?}", result.reason);
+        *self.authority_head.lock().unwrap() = Some(hash.clone());
+    }
+
     /// Issues an operational cert for a pubkey this node generated (the seller flow's missing half until governance ports).
     async fn issue_operational_cert(&self, cert_id: &str, holder_pubkey: &str) {
         let pool = self.core_pool.clone();
@@ -537,9 +564,16 @@ impl TestFixture {
         cert.cert_id = cert_id.to_string();
         cert.holder_pubkey = holder_pubkey.to_string();
         cert.root_signatures = root_sign(&cert.signing_bytes().unwrap());
-        let event = cert_issue_event(&format!("ae-{cert_id}"), 4, head, &StoredCert::Operational(cert));
+        let sequence = {
+            let mut next = self.authority_sequence.lock().unwrap();
+            *next += 1;
+            *next
+        };
+        let event = cert_issue_event(&format!("ae-{cert_id}"), sequence, head, &StoredCert::Operational(cert));
         let hash = event.event_hash().unwrap();
-        assert_eq!(authority.ingest(&event).await.unwrap().outcome, IngestOutcome::Valid);
+        let result = authority.ingest(&event).await.unwrap();
+        assert_eq!(result.outcome, IngestOutcome::Valid, "{:?}", result.reason);
+        *self.authority_head.lock().unwrap() = Some(hash.clone());
         *self.authority_head.lock().unwrap() = Some(hash);
     }
 
@@ -700,6 +734,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         dmarket_pool,
         seller_endpoint_id,
         authority_head: std::sync::Mutex::new(None),
+        authority_sequence: std::sync::Mutex::new(3),
         _temp: temp_dir,
     }
 }
@@ -990,6 +1025,159 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
     body.extend_from_slice(zip_bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
+}
+
+#[tokio::test]
+async fn a_seller_publishes_a_release_for_its_product_and_can_withdraw_it() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    let passphrase = "correct horse battery staple";
+
+    // A product to hang the release on: publish it with the seller key, exactly as the UI does.
+    let key_resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/seller/key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let key: Value = serde_json::from_slice(&key_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    f.issue_operational_cert("cert-rel-seller", key["public_key"].as_str().unwrap()).await;
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/seller/products")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "product_id": "plugin:rel-app",
+                        "display_name": "Rel App",
+                        "available_kinds": ["lifetime"],
+                        "cert_id": "cert-rel-seller",
+                        "passphrase": passphrase
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+
+    // The release signer generates its own key and cert, then publishes the zip.
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/seller/key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT, "still one seller key; the release key is separate");
+    let release_key_pubkey = {
+        // A second role is created through the same route family in the real UI; here the envelope
+        // for `release-signer` is created directly through the keyvault capability.
+        let dir = f.state.config.storage_dir();
+        let role = "release-signer";
+        assert!(!dlabs_keyvault::KeyVaultPaths::envelope(&dir, role).is_file());
+        let vault = dlabs_keyvault::HotKeyVault::new(
+            role,
+            dlabs_licensing::domain_separation::NETWORK_ID,
+            dlabs_keyvault::KeyVaultPaths::envelope(&dir, role),
+            std::sync::Arc::from(dlabs_keyvault::MachineIdResolver::detect()),
+            dlabs_keyvault::FailedAttemptTracker::new(dlabs_keyvault::KeyVaultPaths::attempts(&dir, role)),
+        );
+        vault.generate(passphrase).unwrap().public_key
+    };
+    f.issue_release_signer_cert("cert-rel-signer", &release_key_pubkey).await;
+
+    let boundary = "----dlabsos-release";
+    let zip_bytes = submission_zip("rel-app", "Rel App", true);
+    let body = submission_form(
+        boundary,
+        &zip_bytes,
+        &[
+            ("product_id", "plugin:rel-app"),
+            ("version", "1.0.0"),
+            ("platform", "any"),
+            ("cert_id", "cert-rel-signer"),
+            ("passphrase", passphrase),
+        ],
+    );
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/seller/releases")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(status, StatusCode::CREATED, "release publish failed: {body}");
+    let release_id = body["release"]["release_id"].as_str().unwrap().to_string();
+    assert_eq!(body["release"]["product_id"], "plugin:rel-app");
+    let artifact_hash = body["release"]["artifact_hash"].as_str().unwrap().to_string();
+    assert!(f.p2p_node.as_ref().unwrap().blob_has(&artifact_hash), "the bytes are shared as a blob");
+
+    // The catalog lists the release for its product.
+    let packages = f
+        .app
+        .clone()
+        .oneshot(Request::builder().uri("/api/plugins/dmarket/seller/releases").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let listed: Value = serde_json::from_slice(&packages.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(listed["releases"].as_array().unwrap().iter().any(|r| r["release"]["release_id"] == json!(release_id)));
+    assert_eq!(listed["releases"].as_array().unwrap().iter().find(|r| r["release"]["release_id"] == json!(release_id)).unwrap()["withdrawn"], false);
+
+    // Withdrawing needs the signing cert that published it.
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/plugins/dmarket/seller/releases/{release_id}/withdraw"))
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "cert_id": "cert-rel-signer", "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let status: String = sqlx::query_scalar(
+        "SELECT verify_status FROM dmarket_package_withdrawals WHERE release_id = ?",
+    )
+    .bind(&release_id)
+    .fetch_one(&f.dmarket_pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "valid");
 }
 
 #[tokio::test]

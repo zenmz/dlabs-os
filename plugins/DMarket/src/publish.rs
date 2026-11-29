@@ -1,6 +1,5 @@
 //! Signed publishing: build a catalog object, sign it with an unlocked signer, ingest it locally, then broadcast.
 
-use dlabs_licensing::canonical::Canonical;
 use dlabs_licensing::cert::SignerEndpointBinding;
 use dlabs_licensing::domain_separation::{NETWORK_ID, SCHEMA_VERSION};
 use dlabs_licensing::signed_struct::SignedStruct;
@@ -188,9 +187,93 @@ fn own_encryption_pubkey() -> Result<String, String> {
         .ok_or_else(|| "This node has no encryption pubkey in its contact directory; pass encryption_pubkey.".to_string())
 }
 
+/// A release as the seller form sends it: the artifact bytes carry the hashes.
+pub struct ReleaseDraft<'a> {
+    pub product_id: &'a str,
+    pub version: &'a str,
+    pub platform: &'a str,
+    pub min_kernel: &'a str,
+    pub max_kernel: Option<&'a str>,
+    pub source_protection: &'a str,
+    pub release_signer_cert_id: &'a str,
+}
+
+/// Signs a `PackageRelease` over already-verified artifact bytes, ingests it, shares the bytes and broadcasts.
+pub fn publish_release(
+    key: &SigningKey,
+    draft: ReleaseDraft<'_>,
+    artifact: &[u8],
+    now: i64,
+) -> Result<crate::package::PackageRelease, String> {
+    use crate::package::{ArtifactInspector, FORMAT_PLUGIN_ZIP, FORMAT_WIDGET_ZIP, PackageIngestPipeline, PackageWireCodec, PackageRelease};
+    let facts = ArtifactInspector::inspect(artifact)?;
+    let is_widget = facts.manifest.get("product_id").and_then(Value::as_str).is_some_and(|id| id.starts_with("widget:"))
+        || draft.product_id.starts_with("widget:");
+    let mut release = PackageRelease {
+        network_id: NETWORK_ID.to_string(),
+        release_id: format!("rel-{}", draft.version),
+        product_id: draft.product_id.to_string(),
+        version: draft.version.to_string(),
+        artifact_hash: facts.artifact_hash,
+        artifact_size: facts.artifact_size,
+        artifact_format: if is_widget { FORMAT_WIDGET_ZIP } else { FORMAT_PLUGIN_ZIP }.to_string(),
+        platform: draft.platform.to_string(),
+        min_kernel: draft.min_kernel.to_string(),
+        max_kernel: draft.max_kernel.map(str::to_string),
+        manifest_hash: facts.manifest_hash,
+        source_protection: draft.source_protection.to_string(),
+        release_signer_cert_id: draft.release_signer_cert_id.to_string(),
+        issued_at: now,
+        signature: String::new(),
+        schema_version: i64::from(SCHEMA_VERSION),
+    };
+    release.signature = release.sign_with(&key.seed_hex).map_err(|e| e.to_string())?;
+    let result = PackageIngestPipeline::new(&HostTrust).ingest_release(&release, now)?;
+    assert_publishable(&result, "PackageRelease", &release.release_id)?;
+    // The bytes are what the buyer fetches later; a release without them is a dead reference.
+    p2p::blob::put(artifact, "application/zip")?;
+    broadcast(CATALOG_APP, PackageWireCodec::encode_release(&release))?;
+    Ok(release)
+}
+
+/// Signs a `PackageWithdrawal` for a release this node published.
+pub fn withdraw_release(
+    key: &SigningKey,
+    release_id: &str,
+    reason_code: &str,
+    signer_cert_id: &str,
+    now: i64,
+) -> Result<crate::package::PackageWithdrawal, String> {
+    use crate::package::{PackageIngestPipeline, PackageStore, PackageWireCodec, PackageWithdrawal};
+    let store = PackageStore::new(&HostTrust);
+    let release = store.verified_release_by_id(release_id)?.ok_or_else(|| "Release not found.".to_string())?;
+    if release.release_signer_cert_id != signer_cert_id {
+        return Err(format!(
+            "Release {release_id} was signed by \"{}\" — only that signer can withdraw it.",
+            release.release_signer_cert_id
+        ));
+    }
+    let mut withdrawal = PackageWithdrawal {
+        network_id: NETWORK_ID.to_string(),
+        withdrawal_id: format!("wd-{release_id}-{}", now),
+        release_id: release_id.to_string(),
+        reason_code: reason_code.to_string(),
+        issued_at: now,
+        release_signer_cert_id: signer_cert_id.to_string(),
+        signature: String::new(),
+        schema_version: i64::from(SCHEMA_VERSION),
+    };
+    withdrawal.signature = withdrawal.sign_with(&key.seed_hex).map_err(|e| e.to_string())?;
+    let result = PackageIngestPipeline::new(&HostTrust).ingest_withdrawal(&withdrawal, now)?;
+    assert_publishable(&result, "PackageWithdrawal", &withdrawal.withdrawal_id)?;
+    broadcast(CATALOG_APP, PackageWireCodec::encode_withdrawal(&withdrawal))?;
+    Ok(withdrawal)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dlabs_licensing::canonical::Canonical;
 
     #[test]
     fn a_null_hyphen_free_binding_hash_is_stable_for_the_same_binding() {

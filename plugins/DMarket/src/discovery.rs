@@ -13,10 +13,6 @@ pub const CATCH_UP_DELAYS: [u64; 3] = [0, 20, 90];
 /// A contact whose last successful link is older than this is not "reachable".
 const REACHABLE_WITHIN_SECONDS: i64 = 15 * 60;
 
-fn short(id: &str) -> String {
-    id.chars().take(12).collect()
-}
-
 fn display_name(candidates: &[Option<&str>], id: &str) -> String {
     for candidate in candidates {
         if let Some(name) = candidate.map(str::trim).filter(|name| !name.is_empty()) {
@@ -172,10 +168,5 @@ mod tests {
     fn connecting_to_this_node_is_refused() {
         // `identity()` answers a placeholder outside the host, so this only proves the shape check runs.
         assert!(connect("not-hex").is_err());
-    }
-
-    #[test]
-    fn short_keeps_twelve_characters() {
-        assert_eq!(short("0123456789abcdef"), "0123456789ab");
     }
 }
