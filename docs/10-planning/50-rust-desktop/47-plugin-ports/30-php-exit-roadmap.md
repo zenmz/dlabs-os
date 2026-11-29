@@ -44,7 +44,7 @@ Each wave ends with something runnable in the dev app. A wave starts only when i
 | Wave | Tasks | Gate to start | Runnable at the end |
 |---|---|---|---|
 | W0 Platform | **Done:** manifest `jobs[]` with a second-tick scheduler and local-time cron; S7.4; S3.2-S3.6; P0.1 | - | met: DProject has no PHP, installing a package refreshes the running server, `dlabs-server p2p reload` reaches it |
-| W1 DMarket foundation | S4.1, S4.2, S4.3, S4.6, S4.7, S4.4, S4.5 | S3.6 done | two dev nodes: publish a free offer, discover, order, approve, receive a license |
+| W1 DMarket foundation | **Done:** S4.1, S4.2, S4.3, S4.7. **Left:** S4.6 (offer versions, free offer flow), S4.4 (publisher submission), S4.5 (discovery) | S3.6 done | two dev nodes: publish a free offer, discover, order, approve, receive a license |
 | W2 Store operation | S4.10 (plan docs first), S4.11, S4.8, S4.12, S4.13 | W1 | My store (Products, Orders, Keys), signed release publishing and license issuance inside DMarket |
 | W3 Operator packages | P2.1 DMarketGovernance, P2.2 DMarketOps | S4.11 | Root ceremony and a submission reviewed end to end |
 | W4 Store modes | S4.14, S4.15 with P2.3 DLicenseOrg, S4.16 | W2, W3 | store directory and profile gate; org member joins an org and gets a seat |
