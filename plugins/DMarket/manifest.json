@@ -43,7 +43,8 @@
                     "dmarket-order",
                     "dmarket-license",
                     "dmarket-ops",
-                    "dmarket-submissions"
+                    "dmarket-submissions",
+                    "dmarket-telemetry"
                 ],
                 "feeds": [
                     "dmarket-catalog"

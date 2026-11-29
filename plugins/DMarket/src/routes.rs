@@ -74,6 +74,15 @@ pub fn register_routes(router: &mut Router) {
     router.post("/stores/:storePubkey/trust", handle_store_trust);
     router.delete("/stores/:storePubkey/trust", handle_store_untrust);
 
+    // Telemetry and ratings: buyers report back, the store reads the aggregate.
+    router.post("/telemetry/install", handle_telemetry_install);
+    router.post("/telemetry/error", handle_telemetry_error);
+    router.post("/ratings", handle_rating_store);
+    router.get("/ratings/:productId", handle_rating_show);
+    router.post("/telemetry/report-install", handle_buyer_report_install);
+    router.post("/telemetry/report-error", handle_buyer_report_error);
+    router.post("/ratings/publish", handle_buyer_rating);
+
     // Demo catalog: what a fresh store shows before a real publisher exists.
     router.post("/catalog/seed", handle_catalog_seed);
     router.post("/catalog/purge", handle_catalog_purge);
@@ -526,6 +535,147 @@ fn handle_store_untrust(req: Request) -> Result<Response, ApiError> {
     let store = req.param("storePubkey").unwrap_or_default().to_string();
     crate::store::untrust(&store).map_err(internal)?;
     Ok(Response::json(&json!({ "trusted": false, "store_pubkey": store })))
+}
+
+/// Which store may keep a report: this node's own store profile, when it has one.
+fn own_store_pubkey() -> Result<Option<String>, ApiError> {
+    Ok(crate::store::own_profile().map_err(internal)?.map(|profile| profile.store_pubkey))
+}
+
+fn handle_telemetry_install(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let report = crate::telemetry::InstallReport::from_array(&body).map_err(|error| ApiError::unprocessable("dmarket::errors.report", error))?;
+    let signature = body.get("signature").and_then(Value::as_str).unwrap_or_default();
+    let Some(own) = own_store_pubkey()? else {
+        return Ok(message(409, "dmarket::errors.store_profile", "Create the store profile before collecting telemetry."));
+    };
+    match crate::telemetry::ingest_install(&report, signature, &own) {
+        Ok(true) => Ok(Response::status_json(201, &json!({ "accepted": true }))),
+        Ok(false) => Ok(message(422, "dmarket::errors.report_store", "This report is addressed to another store.")),
+        Err(error) => Ok(validation("signature", &error)),
+    }
+}
+
+fn handle_telemetry_error(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let report = crate::telemetry::ErrorReport::from_array(&body).map_err(|error| ApiError::unprocessable("dmarket::errors.report", error))?;
+    let signature = body.get("signature").and_then(Value::as_str).unwrap_or_default();
+    let Some(own) = own_store_pubkey()? else {
+        return Ok(message(409, "dmarket::errors.store_profile", "Create the store profile before collecting telemetry."));
+    };
+    match crate::telemetry::ingest_error(&report, signature, &own) {
+        Ok(true) => Ok(Response::status_json(201, &json!({ "accepted": true }))),
+        Ok(false) => Ok(Response::json(&json!({ "accepted": false, "reason": "duplicate-burst" }))),
+        Err(error) => Ok(validation("signature", &error)),
+    }
+}
+
+fn handle_rating_store(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let rating = crate::telemetry::BuyerRating::from_array(&body).map_err(|error| ApiError::unprocessable("dmarket::errors.rating", error))?;
+    let signature = body.get("signature").and_then(Value::as_str).unwrap_or_default();
+    match crate::telemetry::ingest_rating(&rating, signature) {
+        Ok(()) => Ok(Response::status_json(201, &json!({ "stored": true }))),
+        Err(error) => Ok(validation("rating", &error)),
+    }
+}
+
+/// Buyer side of telemetry: sign with the `buyer` key and send to the store's mailbox.
+fn handle_buyer_report_install(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let Some(key) = buyer_key(body.get("passphrase").and_then(Value::as_str).unwrap_or_default())? else {
+        return Ok(buyer_key_rejected());
+    };
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_string);
+    let report = crate::telemetry::InstallReport {
+        network_id: dlabs_licensing::domain_separation::NETWORK_ID.to_string(),
+        report_id: format!("rep-{}", uuid::Uuid::new_v4()),
+        order_id: text("order_id"),
+        store_pubkey: text("store_pubkey").unwrap_or_default(),
+        product_id: text("product_id").unwrap_or_default(),
+        version: text("version").unwrap_or_default(),
+        status: text("status").unwrap_or_else(|| "installed".to_string()),
+        os: text("os"),
+        dlabsos_version: text("dlabsos_version"),
+        error_code: text("error_code"),
+        error_detail: text("error_detail"),
+        reported_at: now(),
+        buyer_node_pubkey: key.public_key.clone(),
+    };
+    let signed = crate::telemetry::sign_install_report(&key, report).map_err(internal)?;
+    Ok(Response::status_json(201, &json!({ "report": signed })))
+}
+
+fn handle_buyer_report_error(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let Some(key) = buyer_key(body.get("passphrase").and_then(Value::as_str).unwrap_or_default())? else {
+        return Ok(buyer_key_rejected());
+    };
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_string);
+    let frames: Vec<String> = body
+        .get("sanitized_stack_trace")
+        .and_then(Value::as_array)
+        .map(|frames| frames.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let error_class = text("error_class").unwrap_or_else(|| "Error".to_string());
+    let runtime = text("runtime");
+    let fingerprint = crate::telemetry::fingerprint_for(
+        &text("product_id").unwrap_or_default(),
+        runtime.as_deref().unwrap_or(""),
+        &error_class,
+        &frames,
+    );
+    let report = crate::telemetry::ErrorReport {
+        network_id: dlabs_licensing::domain_separation::NETWORK_ID.to_string(),
+        report_id: format!("err-{}", uuid::Uuid::new_v4()),
+        store_pubkey: text("store_pubkey").unwrap_or_default(),
+        product_id: text("product_id").unwrap_or_default(),
+        version: text("version").unwrap_or_default(),
+        runtime,
+        error_class,
+        message: text("message").unwrap_or_default(),
+        sanitized_stack_trace: frames,
+        fingerprint,
+        buyer_node_pubkey: key.public_key.clone(),
+        occurred_at: now(),
+    };
+    let signed = crate::telemetry::sign_error_report(&key, report).map_err(internal)?;
+    Ok(Response::status_json(201, &json!({ "report": signed })))
+}
+
+fn handle_buyer_rating(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let Some(key) = buyer_key(body.get("passphrase").and_then(Value::as_str).unwrap_or_default())? else {
+        return Ok(buyer_key_rejected());
+    };
+    let text = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_string);
+    let rating = crate::telemetry::BuyerRating {
+        network_id: dlabs_licensing::domain_separation::NETWORK_ID.to_string(),
+        rating_id: format!("rat-{}", uuid::Uuid::new_v4()),
+        product_id: text("product_id").unwrap_or_default(),
+        store_pubkey: text("store_pubkey").unwrap_or_default(),
+        license_id: text("license_id").unwrap_or_default(),
+        buyer_node_pubkey: key.public_key.clone(),
+        stars: body.get("stars").and_then(Value::as_i64).unwrap_or(0),
+        comment: text("comment"),
+        rated_at: now(),
+    };
+    if !(1..=5).contains(&rating.stars) {
+        return Ok(validation("stars", "Rating stars must be between 1 and 5."));
+    }
+    let signed = crate::telemetry::sign_rating(&key, &rating).map_err(internal)?;
+    Ok(Response::status_json(201, &json!({ "rating": signed })))
+}
+
+fn buyer_key(passphrase: &str) -> Result<Option<SigningKey>, ApiError> {
+    keyvault::unlock(BUYER_ROLE, passphrase)
+        .map_err(internal)
+        .map(|key| key.map(|key| SigningKey { public_key: key.public_key, seed_hex: key.seed_hex }))
+}
+
+fn handle_rating_show(req: Request) -> Result<Response, ApiError> {
+    let product_id = req.param("productId").unwrap_or_default().to_string();
+    Ok(Response::json(&crate::telemetry::rating_summary(&product_id).map_err(internal)?))
 }
 
 fn handle_catalog_seed(req: Request) -> Result<Response, ApiError> {

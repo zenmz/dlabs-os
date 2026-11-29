@@ -17,6 +17,7 @@ use crate::package::{PackageEnvelope, PackageIngestPipeline, PackageWireCodec};
 use crate::trust::{HostTrust, Trust};
 
 pub const LICENSE_APP: &str = "dmarket-license";
+pub const TELEMETRY_APP: &str = "dmarket-telemetry";
 pub const MSG_LICENSE_BUNDLE: &str = "license-bundle";
 pub const FETCH_ARTIFACT_JOB: &str = "fetch-artifact";
 const ORDERS_CHANNEL: &str = "dmarket-orders";
@@ -37,6 +38,7 @@ pub fn on_p2p_inbound(payload_json: &str) -> Result<(), String> {
         ("mailbox", LICENSE_APP) => handle_bundle_frame(&frame),
         ("mailbox", crate::submission::APP_REVIEW) => crate::submission::ingest_mail_received(&frame),
         ("mailbox", crate::submission::APP_PUBLISHER) => crate::submission::ingest_status(&frame),
+        ("mailbox", TELEMETRY_APP) => handle_telemetry_frame(&trust, &frame),
         _ => Ok(()),
     }
 }
@@ -137,6 +139,37 @@ fn handle_bundle_frame(frame: &Value) -> Result<(), String> {
             "DMarket: failed to import mailbox bundle (id={}): {error}",
             frame.get("id").and_then(Value::as_str).unwrap_or_default()
         ));
+    }
+    Ok(())
+}
+
+/// Telemetry frame: the seller keeps the report only when its own store profile is the addressee.
+fn handle_telemetry_frame(trust: &dyn Trust, frame: &Value) -> Result<(), String> {
+    let _ = trust;
+    let msg_type = frame.get("msg_type").and_then(Value::as_str).unwrap_or_default();
+    let Some(payload) = frame.get("payload").and_then(Value::as_str).and_then(|p| serde_json::from_str::<Value>(p).ok()) else {
+        return Ok(());
+    };
+    let Some(own) = crate::store::own_profile()?.map(|profile| profile.store_pubkey) else {
+        return Ok(());
+    };
+    let signature = payload.get("signature").and_then(Value::as_str).unwrap_or_default();
+    match msg_type {
+        "install-report" => {
+            let report = crate::telemetry::InstallReport::from_array(&payload)?;
+            let _ = crate::telemetry::ingest_install(&report, signature, &own)?;
+        }
+        "error-report" => {
+            let report = crate::telemetry::ErrorReport::from_array(&payload)?;
+            let _ = crate::telemetry::ingest_error(&report, signature, &own)?;
+        }
+        "buyer-rating" => {
+            let rating = crate::telemetry::BuyerRating::from_array(&payload)?;
+            if rating.store_pubkey == own {
+                crate::telemetry::ingest_rating(&rating, signature)?;
+            }
+        }
+        _ => {}
     }
     Ok(())
 }

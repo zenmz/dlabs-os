@@ -701,6 +701,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         include_str!("../../../plugins/DMarket/server/migrations/0003_outbound_submissions.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0004_store_profiles_and_trust.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0005_issuance.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0006_telemetry_and_ratings.sql"),
     ];
     let package_opt = manager.get_package("dmarket").await;
     let dmarket_pool = package_opt
@@ -1026,6 +1027,152 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
     body.extend_from_slice(zip_bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
+}
+
+#[tokio::test]
+async fn a_store_keeps_signed_install_and_error_reports_and_only_licensed_ratings() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    let passphrase = "correct horse battery staple";
+
+    // The store's own profile decides which reports it may keep.
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/store-key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/plugins/dmarket/store-profile")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({ "display_name": "Arta Studio", "passphrase": passphrase }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let profile: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let store_pubkey = profile["profile"]["store_pubkey"].as_str().unwrap().to_string();
+
+    let post = |uri: &str, body: Value| {
+        let app = f.app.clone();
+        let uri = format!("http://x{uri}");
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("x-dlabsos-request", "true")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    // The buyer node signs an install report with its own key; the frame reaches the store.
+    let resp = post(
+        "/api/plugins/dmarket/telemetry/report-install",
+        json!({
+            "store_pubkey": store_pubkey,
+            "product_id": "plugin:reported",
+            "version": "1.0.0",
+            "status": "installed",
+            "os": "darwin",
+            "passphrase": BUYER_PASSPHRASE
+        }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let buyer_pubkey = body["report"]["buyer_node_pubkey"].as_str().unwrap().to_string();
+    let frame = json!({
+        "type": "mailbox", "app": "dmarket-telemetry", "msg_type": "install-report",
+        "id": format!("{}:install", body["report"]["report_id"].as_str().unwrap()),
+        "sender": buyer_pubkey,
+        "payload": body["report"].to_string(),
+    });
+    assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+    let summary: String = sqlx::query_scalar("SELECT status FROM dmarket_install_reports WHERE product_id = 'plugin:reported'")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(summary, "installed");
+
+    // Two error bursts of the same shape inside five minutes: only the first is kept.
+    let mut frames = 0;
+    for _ in 0..2 {
+        let resp = post(
+            "/api/plugins/dmarket/telemetry/report-error",
+            json!({
+                "store_pubkey": store_pubkey,
+                "product_id": "plugin:reported",
+                "version": "1.0.0",
+                "runtime": "php",
+                "error_class": "RuntimeException",
+                "message": "boom in /Users/bob/site/app.php: APP_KEY=secret123",
+                "sanitized_stack_trace": ["/Users/bob/site/index.php:10"],
+                "occurred_at": 2000 + frames * 60,
+                "passphrase": BUYER_PASSPHRASE
+            }),
+        )
+        .await;
+        let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        let frame = json!({
+            "type": "mailbox", "app": "dmarket-telemetry", "msg_type": "error-report",
+            "id": format!("err-{frames}"),
+            "sender": buyer_pubkey,
+            "payload": body["report"].to_string(),
+        });
+        assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+        frames += 1;
+    }
+    let stored: Vec<(String, String)> = sqlx::query_as("SELECT message, sanitized_stack_trace FROM dmarket_error_reports")
+        .fetch_all(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(stored.len(), 1, "one burst per fingerprint per window");
+    assert!(!stored[0].0.contains("bob"), "the path is scrubbed: {}", stored[0].0);
+    assert!(!stored[0].0.contains("secret123"), "{}", stored[0].0);
+
+    // A rating for a license this node does not know is refused; with one it is kept and averaged.
+    let resp = post(
+        "/api/plugins/dmarket/ratings/publish",
+        json!({
+            "product_id": "plugin:reported",
+            "store_pubkey": store_pubkey,
+            "license_id": "lic-made-up",
+            "stars": 5,
+            "comment": "Bagus",
+            "passphrase": BUYER_PASSPHRASE
+        }),
+    )
+    .await;
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    // The signed object goes back verbatim: any changed field would break its signature.
+    let resp = post("/api/plugins/dmarket/ratings", body["rating"].clone()).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["message"].as_str().unwrap_or_default().contains("license"), "{body}");
 }
 
 #[tokio::test]

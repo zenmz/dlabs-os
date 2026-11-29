@@ -14,6 +14,7 @@ pub mod publish;
 pub mod routes;
 pub mod seeder;
 pub mod store;
+pub mod telemetry;
 pub mod submission;
 pub mod storefront;
 pub mod trust;

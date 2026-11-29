@@ -28,6 +28,8 @@ pub const OBJECT_VENDOR_OFFER: &str = "vendor-offer";
 pub const OBJECT_STORE_PROFILE: &str = "store-profile";
 /// A review acknowledgement signed by whoever reviewed a submission.
 pub const OBJECT_REVIEW_ENDORSEMENT: &str = "review-endorsement";
+/// A real-buyer rating bound to a license id; only its holder can sign one.
+pub const OBJECT_BUYER_RATING: &str = "buyer-rating";
 pub const OBJECT_LISTING: &str = "listing";
 pub const OBJECT_LISTING_ORDER_REQUEST: &str = "listing-order-request";
 pub const OBJECT_LISTING_ORDER_ACCEPTED: &str = "listing-order-accepted";
