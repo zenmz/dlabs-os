@@ -931,6 +931,122 @@ fn status_notice_frame(order_id: &str, status: &str, sender: &str) -> Value {
 }
 
 #[tokio::test]
+async fn an_offer_version_replaces_the_old_one_and_a_free_order_skips_payment() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("plugin:versi").await;
+
+    // v1 sells now; v2 is published a moment later as a new object with the same offer_id.
+    let (v1, v1_hash) = signed_offer_envelope_with("offer-versioned", "plugin:versi", &f.seller_endpoint_id, json!({}));
+    assert_eq!(f.post_inbound(v1).await.0, StatusCode::OK);
+    // Published later but already started: it sorts ahead of v1 and becomes the current version.
+    let (v2, v2_hash) = signed_offer_envelope_with(
+        "offer-versioned",
+        "plugin:versi",
+        &f.seller_endpoint_id,
+        json!({ "valid_from": 1500 }),
+    );
+    assert_eq!(f.post_inbound(v2).await.0, StatusCode::OK);
+
+    let catalog = |f: &TestFixture| {
+        let app = f.app.clone();
+        async move {
+            let resp = app
+                .oneshot(Request::builder().uri("/api/plugins/dmarket/catalog").body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let cat: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+            cat["products"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["product"]["product_id"] == "plugin:versi")
+                .cloned()
+                .unwrap()
+        }
+    };
+    let entry = catalog(&f).await;
+    let listed: Vec<&str> = entry["offers"].as_array().unwrap().iter().filter_map(|o| o["offer_hash"].as_str()).collect();
+    assert!(listed.contains(&v2_hash.as_str()), "the newer version is on sale: {listed:?}");
+
+    // A buyer who saw the old version cannot buy it once a newer one exists.
+    let create = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/orders")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "offer_id": "offer-versioned",
+                        "offer_hash": v1_hash,
+                        "passphrase": BUYER_PASSPHRASE
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&create.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["message"].as_str().unwrap().contains("not on sale now"), "{body}");
+
+    // A free offer's order is approved straight from submitted, without accept or payment.
+    let (free, _) = signed_offer_envelope_with(
+        "offer-free-approve",
+        "plugin:versi",
+        &f.seller_endpoint_id,
+        json!({ "amount_minor": 0 }),
+    );
+    assert_eq!(f.post_inbound(free).await.0, StatusCode::OK);
+    let create = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/orders")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "offer_id": "offer-free-approve", "passphrase": BUYER_PASSPHRASE }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create.status(), StatusCode::CREATED);
+    let order: Value = serde_json::from_slice(&create.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let order_id = order["order_id"].as_str().unwrap().to_string();
+    let approved = signed_order_approved_frame(&order_id, "lic-free", "hash-free", &f.seller_endpoint_id);
+    assert_eq!(f.manager.dispatch_p2p_frame(&approved).await.unwrap(), 1);
+    let status: String = sqlx::query_scalar("SELECT status FROM dmarket_orders WHERE order_id = ? AND role = 'buyer'")
+        .bind(&order_id)
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "approved", "a free order needs no payment");
+
+    // A genuinely signed product removes the demo rows that shared its product_id.
+    sqlx::query(
+        "INSERT INTO dmarket_catalog_products \
+           (content_hash, schema_version, network_id, product_id, display_name, available_kinds, min_kernel, \
+            terms_version, terms_hash, status, catalog_version, published_at, publisher_cert_id, signature, verify_status, created_at, updated_at) \
+         VALUES ('seed-demo', 1, ?, 'plugin:versi-2', 'Demo', '[]', '0.0.0', 'v1', 'te', 'active', 1, 1000, 'seed-cert', 'seed-signature-x', 'valid', 'now', 'now')",
+    )
+    .bind(NETWORK_ID)
+    .execute(&f.dmarket_pool)
+    .await
+    .unwrap();
+    f.ingest_valid_product("plugin:versi-2").await;
+    let demo: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM dmarket_catalog_products WHERE signature LIKE 'seed-%'")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    assert_eq!(demo, 0, "the demo row gives way to the signed product");
+}
+
+#[tokio::test]
 async fn an_order_is_only_taken_from_the_node_it_names_and_only_its_seller_may_advance_it() {
     let f = setup_dmarket_fixture(true).await;
     f.seed_root_and_certs().await;

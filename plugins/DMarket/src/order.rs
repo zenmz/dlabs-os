@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::catalog::MarketStore;
 use crate::db::{int, json as json_col, opt_int, opt_text, text};
-use crate::trust::Trust;
+use crate::trust::{HostTrust, Trust};
 use crate::wire::Fields;
 
 pub const ORDER_APP: &str = "dmarket-order";
@@ -613,6 +613,7 @@ impl<'a> OrderService<'a> {
     pub fn submit(
         &self,
         offer_id: &str,
+        offer_hash: Option<&str>,
         requested_term_days: Option<i64>,
         reply_address: BuyerReplyAddress,
         buyer_note: Option<String>,
@@ -620,11 +621,26 @@ impl<'a> OrderService<'a> {
         now: i64,
     ) -> Result<OrderRecord, String> {
         let market = MarketStore::new(self.trust);
-        let offer = market
-            .verified_offer_by_id(offer_id)?
-            .ok_or_else(|| format!("Offer \"{offer_id}\" not found or not yet verified in MarketStore."))?;
-        if !offer.is_valid_at(now) {
-            return Err(format!("Offer \"{offer_id}\" is not valid now (expired or not yet started)."));
+        // A hash pins the exact version the buyer saw; without one the current version is used.
+        let offer = match offer_hash {
+            Some(hash) => {
+                let offer = market.verified_offer_by_hash(hash)?.ok_or_else(|| {
+                    format!("Offer \"{offer_id}\" not found or not yet verified in MarketStore, or published by more than one seller.")
+                })?;
+                if offer.offer_id != offer_id {
+                    return Err(format!("Offer \"{offer_id}\" not found or not yet verified in MarketStore, or published by more than one seller."));
+                }
+                offer
+            }
+            None => market.verified_offer_by_id(offer_id, now)?.ok_or_else(|| {
+                format!("Offer \"{offer_id}\" not found or not yet verified in MarketStore, or published by more than one seller.")
+            })?,
+        };
+        let current = market.is_current_offer(&offer, now)?;
+        if !offer.is_valid_at(now) || !current {
+            return Err(format!(
+                "Offer \"{offer_id}\" is not on sale now (expired, withdrawn, replaced by a newer version, or not yet started)."
+            ));
         }
         let product = market
             .verified_product(&offer.product_id)?
@@ -823,7 +839,19 @@ impl LicenseOrderInbox {
     pub fn ingest_approved(approved: &Value, sender: Option<&str>) -> Result<(), String> {
         let order_id = approved.get("order_id").and_then(Value::as_str).ok_or("order-approved without order_id")?;
         let Some(record) = OrderRecords::find(order_id, ROLE_BUYER)? else { return Ok(()) };
-        if record.status != status::PAYMENT_REPORTED || !record.sent_by_counterparty(sender) {
+        // A free offer skips accept and payment: its order waits for approval right after submission.
+        let state = record.status.as_str();
+        let free_from_submitted = state == status::SUBMITTED
+            && record
+                .request_json
+                .get("offer_hash")
+                .and_then(Value::as_str)
+                .is_some_and(|hash| {
+                    MarketStore::new(&HostTrust)
+                        .is_free_offer(hash, Some(chrono::Utc::now().timestamp()))
+                        .unwrap_or(false)
+                });
+        if (state != status::PAYMENT_REPORTED && !free_from_submitted) || !record.sent_by_counterparty(sender) {
             return Ok(());
         }
         OrderRecords::update(

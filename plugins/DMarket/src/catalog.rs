@@ -393,8 +393,9 @@ impl<'a> CatalogVerifier<'a> {
         if !offer.signature_valid_for(&offer.signature, &offer.seller_signer_pubkey) {
             return Ok(CatalogVerifyResult::invalid("VendorOffer signature is invalid for seller_signer_pubkey."));
         }
-        if !offer.is_valid_at(now) {
-            return Ok(CatalogVerifyResult::invalid("Offer is not valid now (expired or not yet started)."));
+        // Expiry is a sale window, not a forgery: an expired version still verifies and serves as history.
+        if now < offer.valid_from {
+            return Ok(CatalogVerifyResult::invalid("Offer is not valid now (not yet started)."));
         }
         if !binding.is_fully_valid() {
             return Ok(CatalogVerifyResult::invalid("SignerEndpointBinding is invalid (signature_by_signer_key failed)."));
@@ -656,6 +657,13 @@ fn list_opt<T: serde::Serialize>(value: Option<&Vec<T>>) -> String {
     value.map(|v| json!(v).to_string()).unwrap_or_default()
 }
 
+/// Removes the demo catalog rows (`signature` prefixed `seed-`) of one product; real rows never match.
+pub fn purge_seed_rows(product_id: &str) -> Result<(), String> {
+    db::execute("DELETE FROM dmarket_catalog_products WHERE product_id = ? AND signature LIKE 'seed-%'", &[product_id])?;
+    db::execute("DELETE FROM dmarket_catalog_offers WHERE product_id = ? AND signature LIKE 'seed-%'", &[product_id])?;
+    Ok(())
+}
+
 /// Verifies before persisting: missing certs quarantine, invalid objects are rejected for good.
 pub struct CatalogIngestPipeline<'a> {
     trust: &'a dyn Trust,
@@ -686,6 +694,8 @@ impl<'a> CatalogIngestPipeline<'a> {
             return Ok(IngestResult::invalid(result.reason.unwrap_or_else(|| "ProductDefinition rejected by verifier.".into())));
         }
         save_product(product, VERIFY_VALID, None)?;
+        // A genuinely signed product takes over from the curated demo rows of its product_id.
+        purge_seed_rows(&product.product_id)?;
         Ok(IngestResult::valid(hash))
     }
 
@@ -835,8 +845,60 @@ impl<'a> MarketStore<'a> {
     }
 
     /// `offer_id` is the human identifier the buyer picks, distinct from the content-addressed offer hash.
-    pub fn verified_offer_by_id(&self, offer_id: &str) -> Result<Option<VendorOffer>, String> {
-        self.first_offer("offer_id = ?", offer_id)
+    /// Every verified, already-started version of an `offer_id`, newest first.
+    pub fn versions(&self, offer_id: &str, now: i64) -> Result<Vec<VendorOffer>, String> {
+        let revoked = self.trust.revoked_cert_ids()?;
+        let now = now.to_string();
+        let sql = format!(
+            "SELECT {OFFER_COLUMNS} FROM dmarket_catalog_offers WHERE offer_id = ? AND verify_status = ? \
+             AND seller_cert_id NOT IN ({}) AND valid_from <= ? \
+             ORDER BY valid_from DESC, valid_until ASC, content_hash ASC",
+            placeholders(revoked.len())
+        );
+        let mut params: Vec<&str> = vec![offer_id, VERIFY_VALID];
+        params.extend(revoked.iter().map(String::as_str));
+        params.push(&now);
+        Ok(db::query(&sql, &params)?.iter().map(offer_from_row).collect())
+    }
+
+    /// The current version of `offer_id`; `None` when two sellers share the id, because the buyer must say which.
+    pub fn verified_offer_by_id(&self, offer_id: &str, now: i64) -> Result<Option<VendorOffer>, String> {
+        let versions = self.versions(offer_id, now)?;
+        let mut sellers: Vec<&str> = versions.iter().map(|o| o.seller_cert_id.as_str()).collect();
+        sellers.sort();
+        sellers.dedup();
+        if sellers.len() > 1 {
+            return Ok(None);
+        }
+        Ok(versions.into_iter().next())
+    }
+
+    /// Whether this exact version is the one currently on sale for its seller.
+    pub fn is_current_offer(&self, offer: &VendorOffer, now: i64) -> Result<bool, String> {
+        if offer.valid_until <= offer.valid_from {
+            return Ok(false);
+        }
+        let head = self
+            .versions(&offer.offer_id, now)?
+            .into_iter()
+            .find(|candidate| candidate.seller_cert_id == offer.seller_cert_id);
+        Ok(head.is_some_and(|head| head.offer_hash() == offer.offer_hash()))
+    }
+
+    /// Whether the offer behind `offer_hash` costs nothing (a free grant), when it is still verified.
+    pub fn is_free_offer(&self, offer_hash: &str, now: Option<i64>) -> Result<bool, String> {
+        let Some(offer) = self.verified_offer_by_hash(offer_hash)? else { return Ok(false) };
+        if let Some(now) = now
+            && !offer.is_valid_at(now)
+        {
+            return Ok(false);
+        }
+        Ok(offer.amount_minor == 0)
+    }
+
+    /// Whether any verified version of the product sells `days`-day subscriptions.
+    pub fn product_allowed_term_days(&self, product_id: &str, days: i64) -> Result<bool, String> {
+        Ok(self.verified_product(product_id)?.is_some_and(|p| p.allows_term_days(Some(days))))
     }
 
     pub fn verified_offer_by_hash(&self, offer_hash: &str) -> Result<Option<VendorOffer>, String> {
@@ -855,20 +917,32 @@ impl<'a> MarketStore<'a> {
         Ok(db::query(&sql, &params)?.first().map(offer_from_row))
     }
 
-    /// Verified offers of `product_id` within valid_from..valid_until.
+    /// The version on sale now for each `(seller, offer_id)` of `product_id`, newest first.
     pub fn offers_for_product(&self, product_id: &str, now: i64) -> Result<Vec<VendorOffer>, String> {
         let revoked = self.trust.revoked_cert_ids()?;
-        let now = now.to_string();
+        let now_text = now.to_string();
         let sql = format!(
             "SELECT {OFFER_COLUMNS} FROM dmarket_catalog_offers WHERE product_id = ? AND verify_status = ? \
-             AND seller_cert_id NOT IN ({}) AND valid_from <= ? AND valid_until >= ?",
+             AND seller_cert_id NOT IN ({}) AND valid_from <= ? \
+             ORDER BY valid_from DESC, valid_until ASC, content_hash ASC",
             placeholders(revoked.len())
         );
         let mut params: Vec<&str> = vec![product_id, VERIFY_VALID];
         params.extend(revoked.iter().map(String::as_str));
-        params.push(&now);
-        params.push(&now);
-        Ok(db::query(&sql, &params)?.iter().map(offer_from_row).collect())
+        params.push(&now_text);
+        let mut seen: Vec<(String, String)> = Vec::new();
+        let mut offers = Vec::new();
+        for offer in db::query(&sql, &params)?.iter().map(offer_from_row) {
+            let key = (offer.seller_cert_id.clone(), offer.offer_id.clone());
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            if offer.valid_until >= now && offer.valid_until > offer.valid_from {
+                offers.push(offer);
+            }
+        }
+        Ok(offers)
     }
 
     /// Same gate as `verified_*` so the summary never overstates what is buyable.

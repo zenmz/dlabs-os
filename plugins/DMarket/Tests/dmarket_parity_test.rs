@@ -380,8 +380,12 @@ fn verify_offer_valid_and_each_rejection_reason() {
     let bad_term = offer("offer-3", "seller-1", 20, &b, "dlabsos-core", "subscription", Some(999), (1000, 999_999_999));
     assert!(reason(&bad_term, &b, &p, 1500).contains("allowed_terms_days"));
 
+    // Expiry is a sale window, not a forgery: an old version still verifies, and only "not yet
+    // started" is refused (the version rules live in the store, not the verifier).
     let expired = offer("offer-4", "seller-1", 20, &b, "dlabsos-core", "lifetime", None, (1000, 2000));
-    assert!(reason(&expired, &b, &p, 5000).contains("not valid"));
+    assert!(v.verify_offer(&expired, &b, &p, 5000).unwrap().valid, "an expired version still verifies");
+    let not_started = offer("offer-5", "seller-1", 20, &b, "dlabsos-core", "lifetime", None, (4000, 9_999_999_999));
+    assert!(reason(&not_started, &b, &p, 1500).contains("not yet started"));
 
     let other = product("produk-lain", "seller-1", 20, &["lifetime"], None);
     assert!(reason(&valid, &b, &other, 1500).contains("product_id"));

@@ -172,7 +172,8 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `cargo test -p dlabs-p2p`, `cargo test -p dlabs-http --test dmarket_plugin_test`.
 
 ### S4.6 Offer versions, withdrawal by expiry, free offers
-- **Status:** todo.
+- **Status:** done (the demo seeder is S4.6b). `MarketStore::{versions,verified_offer_by_id,is_current_offer,is_free_offer,product_allowed_term_days}`; `offers_for_product` lists the current version per `(seller, offer_id)` newest first; the verifier now refuses only not-yet-started offers; `POST /orders` takes an optional `offer_hash` that pins the version; a free offer's order is approved straight from `submitted`; a valid product ingest deletes the `seed-%` demo rows of its id. Test: `an_offer_version_replaces_the_old_one_and_a_free_order_skips_payment` (+ the verifier case in `dmarket_parity_test`).
+- **Was:**
   - `MarketStore::verified_offer_by_id` takes `LIMIT 1` with no ordering (`catalog.rs:735-753`).
   - `offers_for_product` does not deduplicate (`:756-770`).
   - The verifier rejects expired offers (`catalog.rs:351`).
@@ -194,7 +195,7 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
   - State machine (license vertical): add `submitted → approved`.
   - `ingest_approved`: accept from `payment_reported`, or from `submitted` when `is_free_offer(request.offer_hash)`.
   - Demo-row rule (32249bb): after a valid `ingest_product`, delete rows of that product whose `signature LIKE 'seed-%'` from products and offers.
-  - Demo seeder `[INFERENCE design]`: there is no package CLI hook. Port `CatalogSeeder` (entries, seed, purge) into `src/seeder.rs`, behind an extension `catalog-seed` `{seed|purge}` and a new `dlabs-server` subcommand. The production guard needs `--force`.
+  - Demo seeder `[INFERENCE design]`: split out as **S4.6b** (below). It needs a new CLI subcommand nobody calls yet; the order/catalog rules above do not depend on it.
 - **Tests to port:**
   - `OfferVersionTest.php` (4 cases) → `dmarket_plugin_test.rs`; the DB is only real under wasm, since the native `db::query` stub returns empty.
   - `CatalogRevocationSweepTest` `verified_offer_by_id(…, now)` call sites.
@@ -204,6 +205,13 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
   - `transition_allowed` cases → `dmarket_parity_test.rs` and `crates/dlabs-commerce/tests/order_state_machine_test.rs`.
 - **Depends on:** S4.1, S3.6 (license `submitted → approved` transition in `dlabs-commerce` and the DMarket mirror)
 - **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, `cargo test -p dlabs-commerce --test order_state_machine_test`, `cargo test -p dlabs-http --test dmarket_plugin_test`.
+
+### S4.6b Demo catalog seeder
+- **Status:** todo. `CatalogSeeder` (353 lines of curated entries) writes unsigned `seed-*` products and offers so a fresh store has a catalog; nothing in the Rust tree asks for it (no package CLI hook, and the storefront UI is S4.8), so it ships together with the command that calls it.
+- **Upstream:** 32249bb `Catalog/CatalogSeeder.php` (entries, seed, purge), `CatalogSeederTest`.
+- **Rust target:** `plugins/DMarket/src/seeder.rs`, an extension `catalog-seed` `{seed|purge}`, and a `dlabs-server` subcommand that calls the extension on the running host, refusing in the production profile without `--force`.
+- **Change:** port the entries and both operations; a genuinely signed product of the same id always wins (`purge_seed_rows` already deletes the demo rows on a valid ingest).
+- **Depends on:** S4.6 (purge rule), S4.8 (the UI that shows it).
 
 ### S4.7 Sender-checked order frames
 - **Status:** done. Every `ingest_*` takes `sender`; a request is dropped unless it speaks for its reply address, accept/payment/approval need `sent_by_counterparty`, and a status notice may only close (`cancelled|rejected|expired`) an order for its counterparty. `OrderRecord::counterparty()` falls back to the request fields. Test: `an_order_is_only_taken_from_the_node_it_names_and_only_its_seller_may_advance_it`.

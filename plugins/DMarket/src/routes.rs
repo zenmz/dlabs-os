@@ -329,9 +329,16 @@ fn handle_orders_store(req: Request) -> Result<Response, ApiError> {
         if note.as_ref().is_some_and(|n| n.chars().count() > 1000) {
             return Err(validation("buyer_note", "The buyer note field must not be greater than 1000 characters."));
         }
-        Ok((offer_id, term, note, passphrase(&body)?))
+        // The hash pins the version the buyer saw; an offer republished since then is a different sale.
+        let offer_hash = opt_string(&body, "offer_hash")?;
+        if let Some(hash) = &offer_hash
+            && !crate::storefront::is_sha256(hash)
+        {
+            return Err(validation("offer_hash", "The offer hash must be a sha256."));
+        }
+        Ok((offer_id, offer_hash, term, note, passphrase(&body)?))
     })();
-    let (offer_id, term, note, pass) = match parsed {
+    let (offer_id, offer_hash, term, note, pass) = match parsed {
         Ok(parsed) => parsed,
         Err(response) => return Ok(response),
     };
@@ -345,7 +352,7 @@ fn handle_orders_store(req: Request) -> Result<Response, ApiError> {
         ));
     };
 
-    match OrderService::new(&HostTrust).submit(&offer_id, term, reply, note, &key, now()) {
+    match OrderService::new(&HostTrust).submit(&offer_id, offer_hash.as_deref(), term, reply, note, &key, now()) {
         Ok(record) => Ok(Response::status_json(201, &record.to_json())),
         Err(error) => Ok(message(422, "dmarket::errors.order", error)),
     }
