@@ -97,11 +97,12 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Status:** partial. DProject `aff832f`: `dproject_write` (which answered `{ok, action}` without writing) is deleted with
   its manifest entry; applying a proposal performs the stored write and marks it `failed` with a reason when the action
   has no writer; no tool falls back to "the first project" any more, and `create_task` requires `module_id`.
+- **Also done:** core `a507fb3` gives packages a way to taint the calling chat (`"__taint": true` in their result; the
+  core marks it and strips the marker, and arguments cannot smuggle it), and DProject `929f4bb` adds the three read
+  tools annotated read-only/peer-data-aware, with taint read from `_meta` instead of the model's own argument.
 - **Still needed:** `project_uid` targeting with the chat scope (a scoped chat uses its own project, the overlay must
-  name one), taint from `_meta["dlabs/chat_tainted"]` instead of a model-supplied argument, `mcp_tool_annotated`
-  registrations, the three read tools (`list_projects`, `read_project`, `list_tasks`), and the shared-project proposal
-  rule. The core passes only `dlabs/chat_session` and `dlabs/chat_tainted` today, and a read tool cannot mark the chat
-  tainted yet — that path has to exist before the read tools are honest.
+  name one), a chat-scope value in `_meta`, and the shared-project proposal rule (no shared projects exist in this port
+  yet, so the read tools do not claim taint — the channel is there for when they do).
 - **Upstream account:** `95a33fb`.
 
 
