@@ -94,25 +94,16 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `cargo test --manifest-path plugins/DSpec/Cargo.toml --test design_system_test`; `pnpm build:package plugins/DSpec`; `pnpm build`.
 
 ### S7.1 DProject MCP tools for the AI Chat overlay
-- **Status:** todo
-- **Upstream:** `95a33fb`. Tools registered in `DProjectServiceProvider.php`:
-  - Write (`#[AllowedWithPeerData]`, base `Mcp/Tools/ProjectWriteTool.php`), each gains `project_uid: string` ("Required in the AI Chat panel; ignored in the Assistant panel"): `dproject_create_module {project_uid, name*, description, parent_id, weight, status: todo|in_progress|done, start_date, end_date}`, `dproject_create_task {project_uid, module_id*, title*, description, assignee_id, status, priority, weight, estimated_hours, start_date, due_date}`, `dproject_update_module {project_uid, module_id*, name, description, parent_id, weight, progress_override, status, start_date, end_date}`, `dproject_update_task {project_uid, task_id*, title, description, assignee_id, status, priority, weight, progress, estimated_hours, start_date, due_date}`.
-  - Read (`#[IsReadOnly]`, base `Mcp/Tools/ProjectReadTool.php`): `dproject_list_projects {include_shared: bool}` (max 50; returns `shared_not_listed`, `truncated`, `projects[{project_uid,name,status,start_date,end_date,progress,task_count,task_by_status,overdue_count,shared}]`); `dproject_read_project {project_uid}` (progress read, `modules` max 80, `people` max 50, `*_truncated`, `shared`, `project_ref`; no notes); `dproject_list_tasks {project_uid, module_id, status, open, overdue, assignee (≤120), text (≤120), due_from, due_until (Y-m-d), include_shared}` (max 100, due date first; `today, total, truncated, shared_projects_not_read`; `description` only for tasks without `origin_ref`).
-  - Targeting (`Agent/AssistantScope.php`): `unscoped()` = no `AssistantScopeRegistry::current()`. A scoped chat always uses its own project and ignores `project_uid`; an unscoped chat (the overlay) must name an existing `project_uid`, else an error string. A chat of another app window gets `OTHER_PANEL`.
-  - Writes become proposals when the project is shared (`origin_endpoint_id` set or memberships exist) or the chat is tainted; otherwise they apply at once and return `{ok, project, …}`. Reads touching shared projects or people mark the chat tainted and wrap data in `UntrustedText`.
-- **Rust target:** `plugins/DProject/src/mcp.rs`, `src/routes.rs:593-598`, `src/db_repo.rs`, `manifest.json` `mcp.tools`; core `crates/dlabs-mcp/src/{tool.rs:28,registry.rs:115-123}`.
-- **Change** (current Rust code, verified):
-  - `resolve_project_id` (`mcp.rs:17-21`) takes an integer `project_id` arg and falls back to the first project. Replace with the upstream targeting on `project_uid`.
-  - All five tools read the model-supplied `tainted` arg (`mcp.rs:33,67,110,135,171`) and are registered with `mcp_tool_with_schema`, without annotations. Read taint from `_meta["dlabs/chat_tainted"]` (default true, as `widgets/AiChat/src/mcp/mod.rs:33`); register with `mcp_tool_annotated` (`crates/dlabs-plugin-sdk/src/package.rs:60`).
-  - `dproject_write` (`mcp.rs:100-124`) has no upstream counterpart and returns `{ok, action}` without writing. Delete it and its `manifest.json` entry.
-  - Add the three read tools. The core passes the chat scope to packages only as `dlabs/chat_session` and `dlabs/chat_tainted` (`registry.rs:115-123`); add the scope (null for the overlay) and a way for a read tool to taint the chat [INFERENCE: no such path seen in `registry.rs`].
-  - `apply_proposal` (`routes.rs:593-598`) only sets status `applied`; it must perform the write, or mark the proposal failed with a reason.
-- **Tests to port:**
-  - `Tests/Feature/AssistantOverlayTest.php` (260 lines) → `plugins/DProject/Tests/assistant_overlay_test.rs`: `read_tools_are_registered_and_read_only`, `list_projects_leaves_shared_ones_out_and_keeps_the_chat_clean`, `listing_shared_projects_wraps_them_and_marks_the_chat`, `an_invited_member_makes_a_project_shared`, `read_project_gives_ids_and_ref_without_notes`, `list_tasks_filters`, `tasks_of_a_named_shared_project_mark_the_chat`, `a_pic_also_used_in_a_shared_project_marks_the_chat`, `description_of_a_planted_task_stays_out`, `writes_to_an_unshared_project_happen_at_once`, `writes_to_a_shared_project_are_only_proposed_even_in_a_clean_chat`, `once_marked_the_chat_only_proposes`, `ids_of_another_project_are_refused`, `a_project_panel_reads_only_its_own_project`, `chats_of_other_windows_or_a_deleted_project_are_refused`.
-  - `AssistantPanelTest.php`: `unscoped_chat_without_a_known_project_uid_cannot_write` (`project_uid:'missing'` → error).
-  - Core: extend `crates/dlabs-mcp/tests/toggles_and_plugin_change_test.rs:144-151` so the scope `_meta` cannot be spoofed.
-- **Depends on:** -
-- **Verify:** `cargo test --manifest-path plugins/DProject/Cargo.toml`; `cargo test -p dlabs-mcp`; `cargo test -p dlabs-http --test mcp_backend_test --test dproject_and_dcode_test`; rebuild `plugins/DProject/server/backend.wasm`.
+- **Status:** partial. DProject `aff832f`: `dproject_write` (which answered `{ok, action}` without writing) is deleted with
+  its manifest entry; applying a proposal performs the stored write and marks it `failed` with a reason when the action
+  has no writer; no tool falls back to "the first project" any more, and `create_task` requires `module_id`.
+- **Still needed:** `project_uid` targeting with the chat scope (a scoped chat uses its own project, the overlay must
+  name one), taint from `_meta["dlabs/chat_tainted"]` instead of a model-supplied argument, `mcp_tool_annotated`
+  registrations, the three read tools (`list_projects`, `read_project`, `list_tasks`), and the shared-project proposal
+  rule. The core passes only `dlabs/chat_session` and `dlabs/chat_tainted` today, and a read tool cannot mark the chat
+  tainted yet — that path has to exist before the read tools are honest.
+- **Upstream account:** `95a33fb`.
+
 
 ### S7.2 DProject refresh after AI Chat turns, plus docs
 - **Status:** todo
