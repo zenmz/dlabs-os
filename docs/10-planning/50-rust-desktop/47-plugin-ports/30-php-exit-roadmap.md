@@ -43,7 +43,7 @@ Each wave ends with something runnable in the dev app. A wave starts only when i
 
 | Wave | Tasks | Gate to start | Runnable at the end |
 |---|---|---|---|
-| W0 Platform | S3.2, S3.3, S3.4, S3.5, S3.6, P0.1. **Done:** manifest `jobs[]` with a second-tick scheduler and local-time cron (`crates/dlabs-http/src/package_jobs.rs`, `crates/dlabs-jobs/src/scheduler/schedule.rs`); S7.4 | - | DProject has no PHP; installing a package refreshes the running server; `dlabs-server p2p reload` reaches the server |
+| W0 Platform | **Done:** manifest `jobs[]` with a second-tick scheduler and local-time cron; S7.4; S3.2-S3.6; P0.1 | - | met: DProject has no PHP, installing a package refreshes the running server, `dlabs-server p2p reload` reaches it |
 | W1 DMarket foundation | S4.1, S4.2, S4.3, S4.6, S4.7, S4.4, S4.5 | S3.6 done | two dev nodes: publish a free offer, discover, order, approve, receive a license |
 | W2 Store operation | S4.10 (plan docs first), S4.11, S4.8, S4.12, S4.13 | W1 | My store (Products, Orders, Keys), signed release publishing and license issuance inside DMarket |
 | W3 Operator packages | P2.1 DMarketGovernance, P2.2 DMarketOps | S4.11 | Root ceremony and a submission reviewed end to end |
@@ -86,7 +86,7 @@ Run alongside W1-W4 when the DMarket track is blocked; each item is in its area 
 | S3.4 | done. Typed `KeyVaultError::Throttled`; the guest capability maps wrong passphrase to `None` and the throttle to `Err`. |
 | S3.5 | done. Both hunks are already in the kernel components. |
 | S3.6 | done for core and the DMarket mirror; the free-offer flow itself is S4.6/S4.7. |
-| P0.1 | todo. Needs the DMarketOps and DMarketGoods GitHub repos. |
+| P0.1 | done. `gh repo create` cleared its rate limit: `zenmz/DMarketOps` and `zenmz/DMarketGoods` exist, both checkouts on `dev` with `origin` and `github`. |
 
 ## Per-task rule
 

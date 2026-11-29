@@ -71,8 +71,7 @@ the host now exposes `core.machine-id` (`MachineIdResolver`, so the envelope bin
 ## P0 - Setup
 
 ### P0.1 Create the GitHub repos and the working checkouts
-- **Status:** todo, blocked on GitHub. All checkouts exist on branch `dev` with `origin` and `github` remotes. GitHub repos exist for DTabula, DChitChat, DKit, DLicenseOrg, DMarketIssuance and DMarketGovernance. GitHub's creation rate limit ("You have created too many repositories, too quickly") refused the rest.
-- **Remaining:** `gh repo create zenmz/<Name> --private` for **DMarketOps** and **DMarketGoods** only. DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller and DMarketResellerAdmin are folded or removed ([20-dmarket-family](20-dmarket-family.md#not-ported-folded-or-removed)) and get no repo.
+- **Status:** done. Every checkout is on branch `dev` with `origin` (`git.dlabs.id`) and `github` (`zenmz/<Name>`, private) remotes. GitHub repos exist for DTabula, DChitChat, DKit, DLicenseOrg, DMarketIssuance, DMarketGovernance, **DMarketOps** and **DMarketGoods**. DMarketCatalog, DMarketOrderApproval, DMarketReleasePublishing, DMarketReseller and DMarketResellerAdmin are folded or removed ([20-dmarket-family](20-dmarket-family.md#not-ported-folded-or-removed)) and get no repo.
 - **Deleted:** `zenmz/{DNetAdmin,DSSH,DataTracert,DAndroid}` no longer exist (owner), and their local checkouts are gone.
 - **Trap:** never install a port through `POST /api/packages/install` on a dev profile whose install root is this checkout: the installer replaces `plugins/<Name>` and deletes its `.git`. To see a port in the dev app, start it with `DLABS_ENABLE_PACKAGES=<slug>` instead.
 - **Change:** for each repo in Scope: `gh repo create zenmz/<Name> --private`; `git clone https://git.dlabs.id/dlabs-os/<Name>.git plugins/<Name>`; `git -C plugins/<Name> remote add github https://github.com/zenmz/<Name>.git`; `git -C plugins/<Name> switch -c dev`.
