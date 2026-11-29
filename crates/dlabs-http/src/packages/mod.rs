@@ -91,6 +91,33 @@ async fn serve_frontend(state: &AppState, kind: &str, slug: &str, path: &str) ->
     Some(serve_static_file(&package_dir.join("frontend"), path, false).await)
 }
 
+/// Serves a package's bundled storefront images (`GET /api/{kind}/{slug}/public/images/{*path}`), image files only:
+/// a guest cannot read its own package directory, so the catalog links here.
+pub async fn serve_plugin_image(
+    State(state): State<AppState>,
+    AxumPath((slug, path)): AxumPath<(String, String)>,
+) -> Response {
+    serve_package_image(&state, "plugins", &slug, &path).await
+}
+
+/// `GET /api/widgets/{slug}/public/images/{*path}`: the widget equivalent of [`serve_plugin_image`].
+pub async fn serve_widget_image(
+    State(state): State<AppState>,
+    AxumPath((slug, path)): AxumPath<(String, String)>,
+) -> Response {
+    serve_package_image(&state, "widgets", &slug, &path).await
+}
+
+async fn serve_package_image(state: &AppState, kind: &str, slug: &str, path: &str) -> Response {
+    if !crate::packages::manifest::image_filename(path) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(package_dir) = find_package_dir(state.package_roots(), kind, slug) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    serve_static_file(&package_dir.join("public/images"), path, false).await
+}
+
 /// Returns all installed plugins for the desktop dock (`GET /api/plugins`).
 /// Packages with `headless: true` are excluded, matching Laravel's `PluginManager::all()`.
 pub async fn list_plugins(State(state): State<AppState>) -> Response {

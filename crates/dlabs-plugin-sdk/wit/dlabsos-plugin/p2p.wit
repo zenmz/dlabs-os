@@ -34,4 +34,10 @@ interface p2p {
 
     /// Pins a stored blob against sweeping, or releases it; unpinning never deletes bytes.
     blob-pin: func(hash: string, pinned: bool) -> result<_, string>;
+
+    /// Stores `bytes` locally under their sha256 with `mime`; returns the blob id.
+    blob-put: func(bytes: list<u8>, mime: string) -> result<string, string>;
+
+    /// The mime a stored blob was saved with, when it has one.
+    blob-mime: func(hash: string) -> option<string>;
 }

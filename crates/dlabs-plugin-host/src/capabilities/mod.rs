@@ -402,6 +402,18 @@ impl wit_p2p::Host for PluginCtx {
         p2p::p2p_blob_send(self.services.p2p.as_ref(), &peer, bytes, &mime).await
     }
 
+    async fn blob_put(&mut self, bytes: Vec<u8>, mime: String) -> Result<String, String> {
+        self.permissions.check_p2p()?;
+        p2p::p2p_blob_put_local(self.services.p2p.as_ref(), &mime, &bytes)
+    }
+
+    async fn blob_mime(&mut self, hash: String) -> Option<String> {
+        if self.permissions.check_p2p().is_err() {
+            return None;
+        }
+        p2p::p2p_blob_mime(self.services.p2p.as_ref(), &hash)
+    }
+
     async fn blob_pin(&mut self, hash: String, pinned: bool) -> Result<(), String> {
         self.permissions.check_p2p()?;
         p2p::p2p_blob_pin(self.services.p2p.as_ref(), &hash, pinned)
@@ -469,6 +481,19 @@ impl wit_keyvault::Host for PluginCtx {
         self.permissions.check_keyvault(&role)?;
         let storage = self.services.keyvault_storage.clone().ok_or("keyvault-unavailable")?;
         keyvault::keyvault_unlock(&storage, &role, &passphrase).await
+    }
+
+    async fn exists(&mut self, role: String) -> bool {
+        if self.permissions.check_keyvault(&role).is_err() {
+            return false;
+        }
+        self.services.keyvault_storage.as_deref().is_some_and(|storage| keyvault::keyvault_exists(storage, &role))
+    }
+
+    async fn generate(&mut self, role: String, passphrase: String) -> Result<(), String> {
+        self.permissions.check_keyvault(&role)?;
+        let storage = self.services.keyvault_storage.clone().ok_or("keyvault-unavailable")?;
+        keyvault::keyvault_generate(&storage, &role, &passphrase).await
     }
 }
 

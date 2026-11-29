@@ -1271,6 +1271,251 @@ async fn a_package_load_wakes_the_inbox_drain_instead_of_waiting_for_the_ticker(
 }
 
 #[tokio::test]
+async fn test_storefront_blob_routes_and_buyer_key() {
+    let f = setup_dmarket_fixture(true).await;
+    let node = f.p2p_node.clone().expect("p2p handle");
+    let get = |uri: String| {
+        let app = f.app.clone();
+        async move {
+            let resp = app
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = resp.status();
+            let headers = resp.headers().clone();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, headers, bytes)
+        }
+    };
+
+    // A stored image is served sandboxed with a long private cache; a non-image blob is refused.
+    let png = node.blob_put_local("image/png", b"\x89PNG\r\n\x1a\n fake").expect("put image");
+    let (status, headers, bytes) = get(format!("http://x/api/plugins/dmarket/assets/{png}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get("content-type").unwrap(), "image/png");
+    assert_eq!(headers.get("cache-control").unwrap(), "private, max-age=86400");
+    assert_eq!(
+        headers.get("content-security-policy").unwrap(),
+        "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    );
+    assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
+    assert_eq!(bytes.as_ref(), b"\x89PNG\r\n\x1a\n fake");
+
+    let pdf = node.blob_put_local("application/pdf", b"%PDF-1.7").expect("put pdf");
+    let (status, _, _) = get(format!("http://x/api/plugins/dmarket/assets/{pdf}")).await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "images only");
+
+    // Unknown blob with no peer: 404; with a peer: 404 + Retry-After while it is queued.
+    let missing = "ab".repeat(32);
+    let (status, _, _) = get(format!("http://x/api/plugins/dmarket/assets/{missing}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, headers, _) = get(format!("http://x/api/plugins/dmarket/assets/{missing}?peer={}", "cd".repeat(32))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers.get("retry-after").unwrap(), "10");
+
+    // Traversal and non-image names never reach the filesystem.
+    for bad in ["..%2Fsecret.png", "notes.txt", "UPPER.png"] {
+        let (status, _, _) = get(format!("http://x/api/plugins/dmarket/assets/{bad}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{bad}");
+    }
+
+    // A package's own image: the guest answers 302 to the kernel route, and a blob of the same name wins.
+    let images = f.state.workspace_root.join("plugins/DMarket/public/images");
+    std::fs::create_dir_all(&images).unwrap();
+    std::fs::write(images.join("logo.png"), b"logo-bytes").unwrap();
+    let (status, headers, _) = get("http://x/api/plugins/dmarket/plugins/dmarket/assets/logo.png".into()).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(headers.get("location").unwrap(), "/api/plugins/dmarket/public/images/logo.png");
+    let (status, _, bytes) = get("http://x/api/plugins/dmarket/public/images/logo.png".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(bytes.as_ref(), b"logo-bytes");
+
+    let (status, _, _) = get(format!(
+        "http://x/api/plugins/dmarket/plugins/dmarket/assets/logo.png?blob_id={png}"
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK, "a stored blob of the same name is served directly");
+    // An unknown package still redirects: the kernel route is the only place that can answer 404.
+    let (status, headers, _) = get("http://x/api/plugins/dmarket/plugins/no-such/assets/logo.png".into()).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(headers.get("location").unwrap(), "/api/plugins/no-such/public/images/logo.png");
+
+    // The buyer key already exists in the fixture (seed_root_and_certs creates it), so create answers 409.
+    let (status, _, body) = get("http://x/api/plugins/dmarket/buyer-key".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["exists"], true);
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/buyer-key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": "correct horse battery staple" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+
+    // On a node without a key the dialog creates one exactly once; the second attempt is a 409.
+    // The fixture keeps its storage under the temp workspace; the buyer envelope sits next to the core DB.
+    let envelope = KeyVaultPaths::envelope(&f.state.config.storage_dir(), "buyer");
+    std::fs::remove_file(&envelope).unwrap();
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/buyer-key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": "correct horse battery staple" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED, "a node without a key creates one");
+    let (status, _, body) = get("http://x/api/plugins/dmarket/buyer-key".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["exists"], true);
+    let too_short = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/buyer-key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": "short" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(too_short.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn test_payment_proof_upload_lands_pinned_in_the_blob_store() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    let order_id = "ord-proof-1";
+    sqlx::query(
+        "INSERT INTO dmarket_orders (order_id, role, vertical, status, request_json, created_at, updated_at) \
+         VALUES (?, 'buyer', 'license', 'accepted', '{}', 'now', 'now')",
+    )
+    .bind(order_id)
+    .execute(&f.dmarket_pool)
+    .await
+    .unwrap();
+
+    let boundary = "----dlabsos-test-boundary";
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"proof\"; filename=\"proof.png\"\r\nContent-Type: image/png\r\n\r\nPNG-fake-bytes\r\n--{boundary}--\r\n"
+    );
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/plugins/dmarket/orders/{order_id}/payment-proof"))
+                .header("x-dlabsos-request", "true")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let val: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let blob_id = val["proof_blob_id"].as_str().expect("proof id").to_string();
+    let node = f.p2p_node.clone().unwrap();
+    assert!(node.blob_has(&blob_id), "proof bytes are stored");
+    assert!(node.blob_pins().contains(&blob_id), "and pinned");
+
+    // A non-image part is refused before anything is stored.
+    let body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"proof\"; filename=\"proof.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF\r\n--{boundary}--\r\n"
+    );
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/plugins/dmarket/orders/{order_id}/payment-proof"))
+                .header("x-dlabsos-request", "true")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Unknown order: 404 before touching the blob store.
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/orders/no-such-order/payment-proof")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(format!("--{boundary}--\r\n")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_valid_offer_queues_its_qris_image_from_the_seller() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    f.ingest_valid_product("plugin:qris-shop").await;
+
+    // No QRIS image referenced: nothing to pull.
+    f.ingest_valid_offer("offer-no-qris", "plugin:qris-shop").await;
+    let jobs: Vec<String> = sqlx::query_scalar("SELECT job_type FROM core_jobs")
+        .fetch_all(&f.core_pool)
+        .await
+        .unwrap();
+    assert!(!jobs.iter().any(|j| j == "dmarket.pull-blob"), "{jobs:?}");
+
+    // A QRIS channel names its blob: the buyer node asks the seller for it once.
+    let qris = "cd".repeat(32);
+    let (envelope, _) = signed_offer_envelope_with(
+        "offer-qris",
+        "plugin:qris-shop",
+        &f.seller_endpoint_id,
+        json!({ "payment_channels": [{
+            "kind": "qris", "label": "QRIS", "account_name": null, "account_number": null,
+            "qris_blob_id": qris, "note": null
+        }] }),
+    );
+    let (status, val) = f.post_inbound(envelope).await;
+    assert_eq!(status, StatusCode::OK, "{val}");
+    assert_eq!(val["outcome"], "valid");
+
+    let payloads: Vec<String> = sqlx::query_scalar("SELECT payload FROM core_jobs WHERE job_type = 'dmarket.pull-blob'")
+        .fetch_all(&f.core_pool)
+        .await
+        .unwrap();
+    assert_eq!(payloads.len(), 1, "one pull for the QRIS image");
+    let payload: Value = serde_json::from_str(&payloads[0]).unwrap();
+    assert_eq!(payload["blob_id"], qris);
+    assert_eq!(payload["peer"], f.seller_endpoint_id);
+}
+
+#[tokio::test]
 async fn test_catalog_exposes_the_signed_payment_channels() {
     let f = setup_dmarket_fixture(true).await;
     f.seed_root_and_certs().await;

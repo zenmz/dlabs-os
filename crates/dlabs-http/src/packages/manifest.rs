@@ -79,6 +79,15 @@ pub fn scan_manifests_in_dir(parent_dir: &Path) -> Vec<PackageManifest> {
     manifests
 }
 
+/// Whether `path` names an image file with no traversal (`../`, absolute, odd extensions are refused).
+pub fn image_filename(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') || path.contains("..") || path.contains('\\') {
+        return false;
+    }
+    let extension = path.rsplit('.').next().map(str::to_ascii_lowercase).unwrap_or_default();
+    matches!(extension.as_str(), "svg" | "png" | "jpg" | "jpeg" | "webp")
+}
+
 /// `(package_dir, raw manifest)` of every `{root}/{kind}/*/manifest.json` with a slug, bundle root first;
 /// a slug already seen shadows later copies so a built-in wins over an install.
 pub fn scan_raw_packages(roots: PackageRoots<'_>, kind: &str) -> Vec<(PathBuf, Value)> {

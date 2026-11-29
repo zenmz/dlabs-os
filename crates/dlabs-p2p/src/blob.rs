@@ -666,6 +666,22 @@ pub(crate) async fn pull_blob(
     Json(json!({ "ok": true, "size": received })).into_response()
 }
 
+/// Stores bytes locally under their sha256 with the given mime, no network; used by a package that produces a blob.
+pub(crate) fn blob_put_local_internal(node: &Node, mime: &str, body: &[u8]) -> anyhow::Result<String> {
+    if body.len() > MAX_BLOB {
+        anyhow::bail!("bytes exceed the MAX_BLOB limit");
+    }
+    let id = hex_digest(Sha256::digest(body).as_slice());
+    let final_path = node.incoming_dir.join(&id);
+    if !final_path.exists() {
+        std::fs::write(&final_path, body)?;
+    }
+    let mime_str = if mime.trim().is_empty() { "application/octet-stream" } else { mime.trim() };
+    std::fs::write(node.incoming_dir.join(format!("{id}.mime")), mime_str.as_bytes())?;
+    node.blobs.stamp(&id, BlobOrigin::Local, now_ms());
+    Ok(id)
+}
+
 pub(crate) async fn blob_send_internal(
     node: &Node,
     peer_str: &str,

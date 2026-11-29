@@ -865,3 +865,57 @@ async fn test_packed_widget_install_lists_and_serves_prebuilt_frontend() {
     assert_eq!(bundle_res.status(), reqwest::StatusCode::OK);
     assert!(bundle_res.text().await.unwrap().contains("widget-ok:"));
 }
+
+/// A package's bundled storefront images are served by the core, image files only.
+#[tokio::test]
+async fn a_package_bundled_image_is_served_but_only_images() {
+    use dlabs_http::create_app;
+    use dlabs_http::router::AppState;
+    use tokio::net::TcpListener;
+
+    let temp = tempdir().unwrap();
+    let dir = temp.path().join("plugins").join("DMarket");
+    std::fs::create_dir_all(dir.join("public/images")).unwrap();
+    std::fs::write(
+        dir.join("manifest.json"),
+        r#"{"slug": "dmarket", "name": "DMarket"}"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("public/images/logo.png"), b"png-bytes").unwrap();
+    std::fs::write(dir.join("public/images/notes.txt"), b"text").unwrap();
+
+    let state = AppState::new().with_workspace_root(temp.path().to_path_buf());
+    let app = create_app(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let client = reqwest::Client::new();
+
+    let res = client
+        .get(format!("http://{addr}/api/plugins/dmarket/public/images/logo.png"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert_eq!(res.bytes().await.unwrap().as_ref(), b"png-bytes");
+
+    // A non-image and a traversal attempt never reach the filesystem.
+    for path in ["notes.txt", "..%2Fmanifest.json", "logo.js"] {
+        let res = client
+            .get(format!("http://{addr}/api/plugins/dmarket/public/images/{path}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 404, "{path}");
+    }
+
+    // An unknown package is a 404, not an empty directory listing.
+    let res = client
+        .get(format!("http://{addr}/api/plugins/nope/public/images/logo.png"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+}

@@ -266,6 +266,90 @@ impl Response {
     }
 }
 
+/// One uploaded part of a `multipart/form-data` request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upload {
+    pub name: String,
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
+    pub bytes: Vec<u8>,
+}
+
+impl Request {
+    /// The parts of a `multipart/form-data` body; an empty list when the request is not multipart.
+    pub fn multipart(&self) -> Result<Vec<Upload>, String> {
+        let content_type = self.headers.get("content-type").unwrap_or_default();
+        if !content_type.to_ascii_lowercase().starts_with("multipart/form-data") {
+            return Ok(Vec::new());
+        }
+        let boundary = content_type
+            .split(';')
+            .find_map(|part| part.trim().strip_prefix("boundary="))
+            .map(|value| value.trim_matches('"').to_string())
+            .ok_or_else(|| "multipart body has no boundary".to_string())?;
+        Ok(parse_multipart(&self.body, &boundary))
+    }
+}
+
+fn parse_multipart(body: &[u8], boundary: &str) -> Vec<Upload> {
+    let marker = format!("--{boundary}").into_bytes();
+    let mut parts = Vec::new();
+    let mut position = 0usize;
+    while let Some(start) = find_bytes(&body[position..], &marker) {
+        let after = position + start + marker.len();
+        if body[after..].starts_with(b"--") {
+            break;
+        }
+        // Skip the CRLF that follows the boundary.
+        let mut cursor = after;
+        if body[cursor..].starts_with(b"\r\n") {
+            cursor += 2;
+        }
+        let Some(header_end) = find_bytes(&body[cursor..], b"\r\n\r\n") else {
+            break;
+        };
+        let headers = String::from_utf8_lossy(&body[cursor..cursor + header_end]).to_string();
+        let content_start = cursor + header_end + 4;
+        let next = find_bytes(&body[content_start..], &marker).map_or(body.len(), |offset| content_start + offset);
+        let mut content_end = next;
+        if content_end >= 2 && &body[content_end - 2..content_end] == b"\r\n" {
+            content_end -= 2;
+        }
+        let mut upload = Upload { name: String::new(), filename: None, content_type: None, bytes: body[content_start..content_end].to_vec() };
+        for line in headers.split("\r\n") {
+            let Some((name, value)) = line.split_once(':') else { continue };
+            let value = value.trim();
+            match name.trim().to_ascii_lowercase().as_str() {
+                "content-type" => upload.content_type = Some(value.to_string()),
+                "content-disposition" => {
+                    for piece in value.split(';') {
+                        let piece = piece.trim();
+                        if let Some(field) = piece.strip_prefix("name=") {
+                            upload.name = field.trim_matches('"').to_string();
+                        } else if let Some(file) = piece.strip_prefix("filename=") {
+                            upload.filename = Some(file.trim_matches('"').to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        parts.push(upload);
+        position = next;
+        if position >= body.len() {
+            break;
+        }
+    }
+    parts
+}
+
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|window| window == needle)
+}
+
 /// Conversion into an HTTP Response.
 pub trait IntoResponse {
     fn into_response(self) -> Response;

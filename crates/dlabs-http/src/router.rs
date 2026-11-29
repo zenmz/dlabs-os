@@ -482,6 +482,15 @@ pub fn create_app(state: AppState) -> Router {
             "/api/widgets/{slug}/frontend/{*path}",
             get(crate::packages::serve_widget_frontend),
         )
+        // Bundled storefront images: a guest cannot read its package dir, so the catalog links here.
+        .route(
+            "/api/plugins/{slug}/public/images/{*path}",
+            get(crate::packages::serve_plugin_image),
+        )
+        .route(
+            "/api/widgets/{slug}/public/images/{*path}",
+            get(crate::packages::serve_widget_image),
+        )
         // Package installer endpoints
         .route(
             "/api/packages/inspect",

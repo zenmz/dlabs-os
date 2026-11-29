@@ -36,9 +36,8 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `cargo test --manifest-path plugins/DMarket/Cargo.toml --test dmarket_parity_test`. Rebuild the wasm (playbook command), then `cargo test -p dlabs-http --test dmarket_plugin_test`.
 
 ### S4.2 Blob host surface, storefront asset/QRIS/proof blobs, image routes, buyer key
-- **Status:** todo.
-  - WIT `crates/dlabs-plugin-sdk/wit/dlabsos-plugin/p2p.wit` has no local put, mime, contact, feed-subscribe, LAN or online calls.
-  - `keyvault.wit` has only `unlock`.
+- **Status:** done. `blob-put`/`blob-mime` and `keyvault.exists`/`generate` in both WIT copies with host and SDK wrappers; `P2pHandle::{blob_put_local,blob_mime}`; SDK `Request::multipart`; guest routes `/buyer-key` (GET/POST), `/orders/:orderId/payment-proof`, `/assets/:filename`, `/plugins/:slug/assets/:filename`; `pull-blob` guest job with a 120 s `kv` dedupe, QRIS/asset prefetch on a valid offer, and both kinds added to `pinned-blobs`; kernel route `/api/{plugins,widgets}/{slug}/public/images/{*path}` serves bundled images image-only. Tests: `dmarket_plugin_test` (three), `packages_test`, `p2p_node_test`, `keyvault_throttle_test`.
+  - **Was:** no local blob put or mime call, `keyvault.wit` had only `unlock`, no guest asset routes and no multipart parser.
   - Guest routes are missing (`src/routes.rs:21-36`).
   - The SDK has no multipart parser.
 - **Upstream:** 29ec5cf, 32249bb: `Support/{LocalBlob,BlobImage}.php`, `Jobs/PullBlobJob.php`, `CatalogIngestPipeline::prefetchBlobs`, `DMarketBuyerController::{asset,pluginAsset,uploadPaymentProof,buyerKeyStatus,createBuyerKey}`, `DMarketServiceProvider::storefrontBlobIds`, `public/images/*` (11 files, about 2 MB of jpg).

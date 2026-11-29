@@ -7,4 +7,10 @@ interface keyvault {
 
     /// Unlocks this node's `role` key (manifest `keyvault` roles only); none when the envelope is missing or the passphrase is wrong.
     unlock: func(role: string, passphrase: string) -> result<option<unlocked-key>, string>;
+
+    /// Whether this node already holds an envelope for `role`.
+    exists: func(role: string) -> bool;
+
+    /// Creates a fresh `role` key wrapped by `passphrase`; fails when the envelope already exists.
+    generate: func(role: string, passphrase: string) -> result<_, string>;
 }

@@ -53,3 +53,34 @@ async fn a_missing_envelope_is_none_not_an_error() {
         .expect("a missing envelope is not an error");
     assert!(missing.is_none());
 }
+
+#[tokio::test]
+async fn a_role_key_is_created_once_and_exists_answers_before_it_does() {
+    use dlabs_plugin_host::capabilities::keyvault::{keyvault_exists, keyvault_generate};
+
+    let dir = tempdir().unwrap();
+    let storage = dir.path();
+    assert!(!keyvault_exists(storage, "buyer"));
+
+    keyvault_generate(storage, "buyer", "correct horse battery staple 6")
+        .await
+        .expect("create the buyer key");
+    assert!(keyvault_exists(storage, "buyer"));
+
+    // Second create is refused: a wallet must never be replaced by accident.
+    let error = keyvault_generate(storage, "buyer", "another passphrase")
+        .await
+        .expect_err("generating over an existing key fails");
+    assert!(error.contains("already has a key"), "{error}");
+
+    // The key it created is usable, and a short passphrase is the caller's problem to validate.
+    let unlocked = keyvault_unlock_ok(storage, "buyer", "correct horse battery staple 6").await;
+    assert!(unlocked);
+}
+
+async fn keyvault_unlock_ok(storage: &std::path::Path, role: &str, passphrase: &str) -> bool {
+    dlabs_plugin_host::capabilities::keyvault::keyvault_unlock(storage, role, passphrase)
+        .await
+        .expect("unlock")
+        .is_some()
+}

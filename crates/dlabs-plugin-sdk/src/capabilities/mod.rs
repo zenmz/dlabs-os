@@ -770,6 +770,32 @@ pub mod p2p {
             }
         }
 
+        /// Stores `bytes` locally under their sha256 with `mime`; returns the blob id.
+        pub fn put(bytes: &[u8], mime: &str) -> Result<String, String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::blob_put(bytes, mime)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = (bytes, mime);
+                Err("p2p-unavailable".to_string())
+            }
+        }
+
+        /// The mime a stored blob was saved with, when it has one.
+        pub fn mime(hash: &str) -> Option<String> {
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::bindings::dlabsos::plugin::p2p::blob_mime(hash)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = hash;
+                None
+            }
+        }
+
         /// Pins a stored blob against sweeping, or releases it; unpinning never deletes bytes.
         pub fn pin(hash: &str, pinned: bool) -> Result<(), String> {
             #[cfg(target_arch = "wasm32")]
@@ -919,6 +945,32 @@ pub mod licensing {
 // ==========================================
 pub mod keyvault {
     pub use crate::bindings::dlabsos::plugin::keyvault::UnlockedKey;
+
+    /// Whether this node already holds an envelope for `role`.
+    pub fn exists(role: &str) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::keyvault::exists(role)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = role;
+            false
+        }
+    }
+
+    /// Creates a fresh `role` key wrapped by `passphrase`; fails when the envelope exists.
+    pub fn generate(role: &str, passphrase: &str) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::bindings::dlabsos::plugin::keyvault::generate(role, passphrase)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (role, passphrase);
+            Err("keyvault-unavailable".to_string())
+        }
+    }
 
     /// Unlocks this node's `role` key; `None` when the envelope is missing or the passphrase is wrong.
     pub fn unlock(role: &str, passphrase: &str) -> Result<Option<UnlockedKey>, String> {

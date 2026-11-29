@@ -144,3 +144,43 @@ async fn test_p2p_node_in_process_lifecycle_and_api() {
     let fail_resp = client.get(format!("http://{local_addr}/healthz")).send().await;
     assert!(fail_resp.is_err(), "server should be stopped after shutdown");
 }
+
+#[tokio::test]
+async fn a_local_put_stores_the_bytes_by_hash_with_its_mime() {
+    let tmp = tempdir().unwrap();
+    let runtime_dir = tmp.path().to_path_buf();
+    let config_path = runtime_dir.join("config.json");
+    std::fs::write(&config_path, r#"{"relay_mode":"disabled"}"#).unwrap();
+    let handle = P2pNode::start(P2pConfig {
+        addr: "127.0.0.1:0".parse().unwrap(),
+        identity: runtime_dir.join("identity.key"),
+        allow_origin: "*".to_string(),
+        p2p_port: 0,
+        config: config_path,
+        mailbox_router: None,
+        mailbox_listener: None,
+    })
+    .await
+    .expect("start P2P node");
+
+    let bytes = b"\x89PNG\r\n\x1a\n not really a png";
+    let id = handle.blob_put_local("image/png", bytes).expect("put");
+    {
+        use sha2::Digest;
+        let expected: String = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(id, expected, "content addressed");
+    }
+    assert!(handle.blob_has(&id));
+    assert_eq!(handle.blob_get(&id).await.unwrap().as_ref(), bytes);
+    assert_eq!(handle.blob_mime(&id).as_deref(), Some("image/png"));
+
+    // Same bytes again: one copy, same id; an empty mime falls back to octet-stream.
+    let again = handle.blob_put_local("", bytes).expect("put again");
+    assert_eq!(again, id);
+    assert_eq!(handle.blob_mime(&id).as_deref(), Some("application/octet-stream"));
+
+    // Unknown or malformed ids answer nothing instead of guessing.
+    assert_eq!(handle.blob_mime("nope"), None);
+    assert_eq!(handle.blob_mime(&"0".repeat(64)), None);
+    assert!(handle.blob_put_local("image/png", &vec![7u8; 64 * 1024 * 1024 + 1]).is_err());
+}

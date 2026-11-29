@@ -6,6 +6,35 @@ use dlabs_licensing::domain_separation::NETWORK_ID;
 
 use crate::capabilities::bindings::dlabsos::plugin::keyvault::UnlockedKey;
 
+/// Upstream `HotKeyVault::exists()`: an envelope file for the role, whether or not it can be unlocked.
+pub fn keyvault_exists(storage: &Path, role: &str) -> bool {
+    KeyVaultPaths::envelope(storage, role).is_file()
+}
+
+/// Creates a fresh role key wrapped by `passphrase`; refuses to overwrite an existing envelope.
+pub async fn keyvault_generate(storage: &Path, role: &str, passphrase: &str) -> Result<(), String> {
+    let envelope = KeyVaultPaths::envelope(storage, role);
+    let attempts = KeyVaultPaths::attempts(storage, role);
+    let role = role.to_string();
+    let passphrase = passphrase.to_string();
+    // Argon2id sealing is CPU-bound; keep it off the async workers.
+    tokio::task::spawn_blocking(move || {
+        let vault = HotKeyVault::new(
+            role,
+            NETWORK_ID,
+            envelope,
+            Arc::from(MachineIdResolver::detect()),
+            FailedAttemptTracker::new(attempts),
+        );
+        if vault.exists() {
+            return Err("This node already has a key for this role.".to_string());
+        }
+        vault.generate(&passphrase).map(|_| ()).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| format!("keyvault-generate-failed: {error}"))?
+}
+
 /// `UnlocksRoleKey::unlockRoleKey()`: `None` when the envelope is missing or the passphrase is wrong (deliberately indistinguishable).
 pub async fn keyvault_unlock(storage: &Path, role: &str, passphrase: &str) -> Result<Option<UnlockedKey>, String> {
     let envelope = KeyVaultPaths::envelope(storage, role);

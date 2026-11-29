@@ -99,6 +99,17 @@ pub async fn p2p_blob_send(handle: Option<&Arc<P2pHandle>>, peer: &str, bytes: V
     p2p.blob_send(peer, mime, bytes.into()).await.map_err(|e| format!("p2p-blob-send-failed: {e}"))
 }
 
+/// Stores bytes in this node's blob store under their sha256; returns the id.
+pub fn p2p_blob_put_local(handle: Option<&Arc<P2pHandle>>, mime: &str, bytes: &[u8]) -> Result<String, String> {
+    let p2p = handle.ok_or("p2p-unavailable")?;
+    p2p.blob_put_local(mime, bytes)
+}
+
+/// The mime a stored blob was saved with, when it has one.
+pub fn p2p_blob_mime(handle: Option<&Arc<P2pHandle>>, hash: &str) -> Option<String> {
+    handle?.blob_mime(hash)
+}
+
 pub fn p2p_blob_pin(handle: Option<&Arc<P2pHandle>>, hash: &str, pinned: bool) -> Result<(), String> {
     let p2p = handle.ok_or("p2p-unavailable")?;
     p2p.blob_pin(hash, pinned).map(|_| ()).map_err(|e| format!("p2p-blob-pin-failed: {e}"))

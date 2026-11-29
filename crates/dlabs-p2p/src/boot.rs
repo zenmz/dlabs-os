@@ -530,6 +530,21 @@ impl P2pHandle {
         crate::blob::blob_send_internal(&self.node, peer, mime, body).await
     }
 
+    /// Stores bytes locally (no peer) under their sha256 and pins nothing; returns the id.
+    pub fn blob_put_local(&self, mime: &str, body: &[u8]) -> Result<String, String> {
+        crate::blob::blob_put_local_internal(&self.node, mime, body).map_err(|e| e.to_string())
+    }
+
+    /// The mime a stored blob was saved with, when the sidecar exists.
+    pub fn blob_mime(&self, id: &str) -> Option<String> {
+        if !crate::blob::is_valid_blob_id(id) {
+            return None;
+        }
+        let mime = std::fs::read_to_string(self.node.incoming_dir.join(format!("{id}.mime"))).ok()?;
+        let mime = mime.trim().to_string();
+        (!mime.is_empty()).then_some(mime)
+    }
+
     pub async fn blob_get(&self, id: &str) -> Option<bytes::Bytes> {
         let path = self.node.incoming_dir.join(id);
         std::fs::read(path).ok().map(bytes::Bytes::from)
