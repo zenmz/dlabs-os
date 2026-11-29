@@ -703,6 +703,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         include_str!("../../../plugins/DMarket/server/migrations/0005_issuance.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0006_telemetry_and_ratings.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0007_license_migrations.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0008_order_payments.sql"),
     ];
     let package_opt = manager.get_package("dmarket").await;
     let dmarket_pool = package_opt
@@ -1028,6 +1029,132 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
     body.extend_from_slice(zip_bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     body
+}
+
+#[tokio::test]
+async fn a_paid_order_is_approved_only_when_the_transfers_cover_the_offer() {
+    let f = setup_dmarket_fixture(true).await;
+    f.seed_root_and_certs().await;
+    let passphrase = "correct horse battery staple";
+    let key_resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/seller/key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let key: Value = serde_json::from_slice(&key_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    f.issue_operational_cert("cert-paid", key["public_key"].as_str().unwrap()).await;
+    let post = |uri: &str, body: Value| {
+        let app = f.app.clone();
+        let uri = format!("http://x{uri}");
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("x-dlabsos-request", "true")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(
+        post(
+            "/api/plugins/dmarket/seller/products",
+            json!({ "product_id": "plugin:paid-app", "display_name": "Paid App", "available_kinds": ["lifetime"], "cert_id": "cert-paid", "passphrase": passphrase }),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let buyer_peer = "a7".repeat(32);
+    f.p2p_node.as_ref().unwrap().contact_add(&buyer_peer, false, None).await.unwrap();
+    assert_eq!(
+        post(
+            "/api/plugins/dmarket/seller/offers",
+            json!({
+                "offer_id": "offer-paid",
+                "product_id": "plugin:paid-app",
+                "kind": "lifetime",
+                "currency": "idr",
+                "amount_minor": 100_000,
+                "valid_from": 1000,
+                "valid_until": 9_999_999_999i64,
+                "endpoint_id": f.seller_endpoint_id,
+                "encryption_pubkey": "ee".repeat(32),
+                "cert_id": "cert-paid",
+                "passphrase": passphrase
+            }),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let offer_hash: String = sqlx::query_scalar("SELECT content_hash FROM dmarket_catalog_offers WHERE offer_id = 'offer-paid'")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap();
+    let request = json!({
+        "network_id": NETWORK_ID,
+        "order_id": "ord-paid-1",
+        "offer_hash": offer_hash,
+        "requested_product_id": "plugin:paid-app",
+        "requested_kind": "lifetime",
+        "requested_term_days": null,
+        "terms_hash": "bb".repeat(32),
+        "buyer_reply_address": { "endpoint_id": buyer_peer },
+        "created_at": 1000
+    });
+    sqlx::query(
+        "INSERT INTO dmarket_orders (order_id, role, vertical, counterparty_endpoint_id, status, request_json, created_at, updated_at) \
+         VALUES ('ord-paid-1', 'seller', 'license', ?, 'payment_reported', ?, 'now', 'now')",
+    )
+    .bind(&buyer_peer)
+    .bind(request.to_string())
+    .execute(&f.dmarket_pool)
+    .await
+    .unwrap();
+
+    // No transfer recorded: approval is refused with the arithmetic.
+    let resp = post(
+        "/api/plugins/dmarket/seller/orders/ord-paid-1/approve",
+        json!({ "cert_id": "cert-paid", "passphrase": passphrase }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["message"].as_str().unwrap_or_default().contains("do not cover"), "{body}");
+
+    // Two partial transfers that add up to the offer.
+    for (index, amount) in [40_000, 60_000].iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO dmarket_order_payments (order_id, amount_minor, transfer_reference, reported_at, created_at) VALUES ('ord-paid-1', ?, ?, 2000, 'now')",
+        )
+        .bind(amount)
+        .bind(format!("TRF-{index}"))
+        .execute(&f.dmarket_pool)
+        .await
+        .unwrap();
+    }
+    let resp = post(
+        "/api/plugins/dmarket/seller/orders/ord-paid-1/approve",
+        json!({ "cert_id": "cert-paid", "passphrase": passphrase }),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["order"]["status"], "approved");
 }
 
 #[tokio::test]

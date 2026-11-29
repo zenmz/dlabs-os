@@ -732,7 +732,7 @@ impl<'a> OrderService<'a> {
         transfer_reference: &str,
         transfer_time_claimed: i64,
         amount_claimed: i64,
-        proof_blob_id: Option<String>,
+        proof_blob_id: Option<&str>,
         payment_channel: Option<Value>,
         key: &SigningKey,
     ) -> Result<OrderRecord, String> {
@@ -745,7 +745,7 @@ impl<'a> OrderService<'a> {
             transfer_reference: transfer_reference.to_string(),
             transfer_time_claimed,
             amount_claimed,
-            proof_blob_id,
+            proof_blob_id: proof_blob_id.map(str::to_string),
             signature: String::new(),
             schema_version: i64::from(SCHEMA_VERSION),
             payment_channel,
@@ -754,6 +754,26 @@ impl<'a> OrderService<'a> {
         let record = OrderRecords::update(
             &record,
             &[("status", json!(status::PAYMENT_REPORTED)), ("payment_reported_json", reported.to_array())],
+        )?;
+        // Every transfer is kept: one order may be paid in parts, and approval adds them up.
+        let stamp = crate::db::now_stamp();
+        let channel = reported
+            .payment_channel
+            .as_ref()
+            .map(|channel| channel.to_string())
+            .unwrap_or_default();
+        db::execute(
+            "INSERT INTO dmarket_order_payments (order_id, amount_minor, transfer_reference, payment_channel, proof_blob_id, reported_at, created_at) \
+             VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?)",
+            &[
+                order_id,
+                &amount_claimed.to_string(),
+                transfer_reference,
+                &channel,
+                proof_blob_id.unwrap_or(""),
+                &transfer_time_claimed.to_string(),
+                &stamp,
+            ],
         )?;
         OrderMessenger::send(&record.counterparty(), MSG_PAYMENT_REPORTED, order_id, &reported.to_array())?;
         Ok(record)
@@ -814,6 +834,17 @@ impl<'a> OrderService<'a> {
         if record.status == status::SUBMITTED && !market.is_free_offer(&offer_hash, Some(now))? {
             return Err(format!(
                 "Order {order_id} is not for a free offer on sale — accept the order and wait for the payment report first."
+            ));
+        }
+        // A paid order is approved only once the claimed transfers cover the signed amount.
+        if offer.amount_minor > 0 && !payments_cover(order_id, offer.amount_minor)? {
+            let paid: i64 = crate::db::count(
+                "SELECT COALESCE(SUM(amount_minor), 0) FROM dmarket_order_payments WHERE order_id = ?",
+                &[order_id],
+            )?;
+            return Err(format!(
+                "Order {order_id}: the claimed payments ({paid}) do not cover the offer amount ({}).",
+                offer.amount_minor
             ));
         }
         let kind = record.request_json.get("requested_kind").and_then(Value::as_str).unwrap_or(KIND_LIFETIME).to_string();
@@ -945,6 +976,25 @@ impl<'a> OrderService<'a> {
             return Ok(());
         }
         OrderRecords::update(&record, &[("status", json!(status::PAYMENT_REPORTED)), ("payment_reported_json", reported.clone())])?;
+        let stamp = crate::db::now_stamp();
+        let amount = reported.get("amount_claimed").and_then(Value::as_i64).unwrap_or(0);
+        let channel = reported
+            .get("payment_channel")
+            .map(|channel| channel.to_string())
+            .unwrap_or_default();
+        db::execute(
+            "INSERT INTO dmarket_order_payments (order_id, amount_minor, transfer_reference, payment_channel, proof_blob_id, reported_at, created_at) \
+             VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?)",
+            &[
+                order_id,
+                &amount.to_string(),
+                reported.get("transfer_reference").and_then(Value::as_str).unwrap_or(""),
+                &channel,
+                reported.get("proof_blob_id").and_then(Value::as_str).unwrap_or(""),
+                &reported.get("transfer_time_claimed").and_then(Value::as_i64).unwrap_or(0).to_string(),
+                &stamp,
+            ],
+        )?;
         // The proof lives on the buyer's node: ask for it, pinned, so the seller can look at it later.
         if let Some(proof) = reported.get("proof_blob_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
             crate::blobs::queue_pull(&record.counterparty(), proof);
@@ -1016,6 +1066,23 @@ impl LicenseOrderInbox {
         OrderRecords::update(&record, &[("status", json!(status::DELIVERED))])?;
         Ok(())
     }
+}
+
+/// Whether the recorded transfers cover `amount_minor`; a legacy report without rows still counts.
+fn payments_cover(order_id: &str, amount_minor: i64) -> Result<bool, String> {
+    let rows: i64 = crate::db::count("SELECT COUNT(*) FROM dmarket_order_payments WHERE order_id = ?", &[order_id])?;
+    if rows == 0 {
+        // Older rows only kept one report; its amount is the whole payment.
+        let reported = OrderRecords::find_any(order_id)?
+            .and_then(|record| record.payment_reported_json.get("amount_claimed").and_then(Value::as_i64))
+            .unwrap_or(0);
+        return Ok(reported >= amount_minor);
+    }
+    let total: i64 = crate::db::count(
+        "SELECT COALESCE(SUM(amount_minor), 0) FROM dmarket_order_payments WHERE order_id = ?",
+        &[order_id],
+    )?;
+    Ok(total >= amount_minor)
 }
 
 fn random_hex(bytes: usize) -> String {

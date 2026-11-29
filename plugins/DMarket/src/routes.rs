@@ -1182,7 +1182,7 @@ fn handle_orders_report_payment(req: Request) -> Result<Response, ApiError> {
 
     let Some(key) = unlock_buyer_key(&pass)? else { return Ok(buyer_key_rejected()) };
     let now = now();
-    match OrderService::new(&HostTrust).report_payment(&order_id, &reference, claimed_at.unwrap_or(now), amount, proof, channel, &key) {
+    match OrderService::new(&HostTrust).report_payment(&order_id, &reference, claimed_at.unwrap_or(now), amount, proof.as_deref(), channel, &key) {
         Ok(record) => Ok(Response::json(&record.to_json())),
         Err(error) => Ok(message(422, "dmarket::errors.order", error)),
     }
