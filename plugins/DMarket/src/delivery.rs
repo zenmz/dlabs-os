@@ -348,5 +348,37 @@ pub fn pinned_blobs_json() -> Result<String, String> {
         }
     }
 
+    // Storefront images a verified catalog entry promises: they must survive a sweep while the entry exists.
+    let asset_rows = db::query(
+        "SELECT assets FROM dmarket_catalog_products WHERE verify_status = ? AND assets IS NOT NULL",
+        &[crate::db::VERIFY_VALID],
+    )?;
+    for row in asset_rows {
+        if let Some(raw) = row.get("assets")
+            && let Ok(parsed) = serde_json::from_str::<Value>(raw)
+        {
+            for asset in parsed.as_array().into_iter().flatten() {
+                if let Some(id) = asset.get("blob_id").and_then(Value::as_str) {
+                    blobs.insert(id.to_string());
+                }
+            }
+        }
+    }
+    let qris_rows = db::query(
+        "SELECT payment_channels FROM dmarket_catalog_offers WHERE verify_status = ? AND payment_channels IS NOT NULL",
+        &[crate::db::VERIFY_VALID],
+    )?;
+    for row in qris_rows {
+        if let Some(raw) = row.get("payment_channels")
+            && let Ok(parsed) = serde_json::from_str::<Value>(raw)
+        {
+            for channel in parsed.as_array().into_iter().flatten() {
+                if let Some(id) = channel.get("qris_blob_id").and_then(Value::as_str) {
+                    blobs.insert(id.to_string());
+                }
+            }
+        }
+    }
+
     Ok(json!({ "blobs": blobs.into_iter().collect::<Vec<_>>() }).to_string())
 }

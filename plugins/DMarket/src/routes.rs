@@ -34,10 +34,149 @@ pub fn register_routes(router: &mut Router) {
     router.post("/packages/:releaseId/install", handle_packages_install);
 
     router.post("/inbound", handle_inbound);
+
+    // Buyer key and storefront images: a buyer node without the package still sees what it bought.
+    router.get("/buyer-key", handle_buyer_key_status);
+    router.post("/buyer-key", handle_buyer_key_create);
+    router.post("/orders/:orderId/payment-proof", handle_payment_proof);
+    router.get("/assets/:filename", handle_asset);
+    router.get("/plugins/:slug/assets/:filename", handle_plugin_asset);
 }
 
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
+}
+
+/// Upstream `asset()`: a 64-hex name is a blob, a lowercase image filename is bundled, anything else is a 404.
+fn handle_asset(req: Request) -> Result<Response, ApiError> {
+    let filename = req.param("filename").unwrap_or_default().to_string();
+    let peer = req.query_params().get("peer").cloned();
+    Ok(serve_asset(&filename, peer.as_deref()))
+}
+
+/// Upstream `pluginAsset()`: an installed package's own image, else the blob of the same name.
+fn handle_plugin_asset(req: Request) -> Result<Response, ApiError> {
+    let slug = req.param("slug").unwrap_or_default().to_string();
+    let filename = req.param("filename").unwrap_or_default().to_string();
+    let query = req.query_params();
+    if crate::storefront::is_sha256(&filename) {
+        return Ok(serve_asset(&filename, query.get("peer").map(String::as_str)));
+    }
+    let extension = crate::storefront::mime_for_filename(&filename);
+    if extension.is_none() || !filename.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.') {
+        return Ok(message(404, "dmarket::errors.asset_invalid", "Invalid asset filename."));
+    }
+    // A blob of the same name wins: the package icon may have been updated after install.
+    if let Some(blob) = query.get("blob_id").filter(|id| crate::storefront::is_sha256(id))
+        && p2p::blob::has(blob)
+    {
+        return Ok(serve_asset(blob, None));
+    }
+    // Bundled images live in the package dir, which a guest cannot read: the kernel serves them and answers
+    // 404 itself for an unknown package or file.
+    let mut response = Response::new(302);
+    response.headers.set("location", format!("/api/plugins/{slug}/public/images/{filename}"));
+    Ok(response)
+}
+
+fn serve_asset(name: &str, peer: Option<&str>) -> Response {
+    if crate::storefront::is_sha256(name) {
+        let Some(mime) = p2p::blob::mime(name) else {
+            if let Some(peer) = peer.filter(|p| !p.is_empty()) {
+                crate::blobs::queue_pull(peer, name);
+                let mut response = message(
+                    404,
+                    "dmarket::errors.asset_fetching",
+                    "Image is being fetched from the peer; retry shortly.",
+                );
+                response.headers.set("retry-after", "10");
+                return response;
+            }
+            return message(404, "dmarket::errors.asset_missing", "Image not found.");
+        };
+        if !crate::storefront::ASSET_MIMES.contains(&mime.as_str()) {
+            return message(415, "dmarket::errors.asset_type", "Only image blobs are served here.");
+        }
+        let Some(bytes) = p2p::blob::get(name) else {
+            return message(404, "dmarket::errors.asset_missing", "Image not found.");
+        };
+        let mut response = Response::new(200).header("content-type", mime);
+        response.headers.set("cache-control", "private, max-age=86400");
+        response.headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+        response.headers.set("x-content-type-options", "nosniff");
+        response.body = bytes;
+        return response;
+    }
+    match crate::storefront::mime_for_filename(name) {
+        Some(_) if name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.') => message(
+            404,
+            "dmarket::errors.asset_missing",
+            "Bundled images are served by the package route.",
+        ),
+        _ => message(404, "dmarket::errors.asset_invalid", "Invalid asset filename."),
+    }
+}
+
+fn handle_buyer_key_status(_req: Request) -> Result<Response, ApiError> {
+    Ok(Response::json(&json!({ "exists": keyvault::exists(BUYER_ROLE) })))
+}
+
+fn handle_buyer_key_create(req: Request) -> Result<Response, ApiError> {
+    let body = body(&req);
+    let passphrase = body.get("passphrase").and_then(Value::as_str).unwrap_or("").to_string();
+    if !(14..=512).contains(&passphrase.chars().count()) {
+        return Ok(validation(
+            "passphrase",
+            "The passphrase field must be between 14 and 512 characters.",
+        ));
+    }
+    // The dialog asks for the passphrase twice; the confirmation never travels further than here.
+    if let Some(confirmation) = body.get("passphrase_confirmation").and_then(Value::as_str)
+        && confirmation != passphrase
+    {
+        return Ok(validation("passphrase", "The passphrase confirmation does not match."));
+    }
+    if keyvault::exists(BUYER_ROLE) {
+        return Ok(message(
+            409,
+            "dmarket::errors.buyer_key_exists",
+            "This node already has a buyer key.",
+        ));
+    }
+    match keyvault::generate(BUYER_ROLE, &passphrase) {
+        Ok(()) => Ok(Response::status_json(201, &json!({ "exists": true }))),
+        Err(error) => Ok(message(422, "dmarket::errors.buyer_key", error)),
+    }
+}
+
+/// Upstream `uploadPaymentProof`: the proof lands in the blob store pinned, and the order keeps its id.
+fn handle_payment_proof(req: Request) -> Result<Response, ApiError> {
+    let order_id = req.param("orderId").unwrap_or_default().to_string();
+    // An unknown order is answered before the body is read: nothing is stored for an order this node does not have.
+    if OrderRecords::find(&order_id, "buyer").map_err(internal)?.is_none() {
+        return Ok(message(404, "dmarket::errors.order_missing", "Order not found."));
+    }
+    let parts = req.multipart().map_err(|error| ApiError::bad_request("dmarket::errors.upload", error))?;
+    let Some(proof) = parts.into_iter().find(|part| part.name == "proof") else {
+        return Ok(validation("proof", "The proof field is required."));
+    };
+    let mime = proof
+        .content_type
+        .clone()
+        .or_else(|| proof.filename.as_deref().and_then(crate::storefront::mime_for_filename).map(str::to_string))
+        .unwrap_or_default();
+    if !matches!(mime.as_str(), "image/png" | "image/jpeg" | "image/webp") {
+        return Ok(validation("proof", "The proof must be a PNG, JPEG or WebP image."));
+    }
+    if proof.bytes.len() > crate::storefront::MAX_ASSET_BYTES {
+        return Ok(validation("proof", "The proof may not be larger than 4 MB."));
+    }
+    let id = match p2p::blob::put(&proof.bytes, &mime) {
+        Ok(id) => id,
+        Err(error) => return Ok(message(502, "dmarket::errors.proof_store", error)),
+    };
+    let _ = p2p::blob::pin(&id, true);
+    Ok(Response::status_json(201, &json!({ "proof_blob_id": id })))
 }
 
 fn message(status: u16, key: &str, text: impl Into<String>) -> Response {

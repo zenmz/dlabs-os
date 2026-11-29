@@ -714,6 +714,20 @@ impl<'a> CatalogIngestPipeline<'a> {
             return Ok(IngestResult::invalid(result.reason.unwrap_or_else(|| "VendorOffer rejected by verifier.".into())));
         }
         save_offer(offer, binding, VERIFY_VALID, None)?;
+        // Storefront images travel with the seller: prefetch the QRIS code it promised, and a product's
+        // assets only when the offer comes from the publisher itself.
+        for channel in offer.payment_channels.iter().flatten() {
+            if let Some(id) = channel.get("qris_blob_id").and_then(Value::as_str) {
+                crate::blobs::queue_pull(&offer.seller_endpoint_id, id);
+            }
+        }
+        if offer.seller_cert_id == product.publisher_cert_id {
+            for asset in product.assets.iter().flatten() {
+                if let Some(id) = asset.get("blob_id").and_then(Value::as_str) {
+                    crate::blobs::queue_pull(&offer.seller_endpoint_id, id);
+                }
+            }
+        }
         Ok(IngestResult::valid(hash))
     }
 
