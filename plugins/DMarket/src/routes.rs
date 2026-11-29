@@ -290,7 +290,33 @@ fn handle_catalog(_req: Request) -> Result<Response, ApiError> {
 }
 
 fn handle_orders_index(_req: Request) -> Result<Response, ApiError> {
-    let orders: Vec<Value> = OrderRecords::buyer_orders().map_err(internal)?.iter().map(|o| o.to_json()).collect();
+    let market = MarketStore::new(&HostTrust);
+    let orders: Vec<Value> = OrderRecords::buyer_orders()
+        .map_err(internal)?
+        .iter()
+        .map(|order| {
+            let mut entry = order.to_json();
+            // The UI marks a free order and shows the channels it may pay into, straight from the signed offer.
+            let offer = order
+                .request_json
+                .get("offer_hash")
+                .and_then(Value::as_str)
+                .filter(|hash| !hash.is_empty())
+                .map(|hash| market.verified_offer_by_hash(hash))
+                .transpose()
+                .map_err(internal)?
+                .flatten();
+            entry["free"] = json!(offer.as_ref().is_some_and(|o| o.amount_minor == 0));
+            entry["offer"] = match offer {
+                Some(offer) => json!({
+                    "payment_channels": offer.payment_channels,
+                    "seller_endpoint_id": offer.seller_endpoint_id,
+                }),
+                None => Value::Null,
+            };
+            Ok(entry)
+        })
+        .collect::<Result<Vec<_>, ApiError>>()?;
     Ok(Response::json(&json!({ "orders": orders })))
 }
 
@@ -336,16 +362,65 @@ fn handle_orders_report_payment(req: Request) -> Result<Response, ApiError> {
         let claimed_at = opt_int(&body, "transfer_time_claimed", i64::MIN)?;
         let amount = opt_int(&body, "amount_claimed", 1)?.ok_or_else(|| validation("amount_claimed", "The amount claimed field is required."))?;
         let proof = opt_string(&body, "proof_blob_id")?;
-        Ok((reference, claimed_at, amount, proof, passphrase(&body)?))
+        if let Some(proof) = &proof
+            && !crate::storefront::is_sha256(proof)
+        {
+            return Err(validation("proof_blob_id", "The proof blob id must be a sha256."));
+        }
+        let channel = match body.get("payment_channel") {
+            None | Some(Value::Null) => None,
+            Some(value) => {
+                let kind = value.get("kind").and_then(Value::as_str).unwrap_or_default();
+                if !crate::storefront::CHANNEL_KINDS.contains(&kind) {
+                    return Err(validation("payment_channel", "The chosen payment channel is not a known kind."));
+                }
+                let label = value.get("label").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+                if label.is_empty() || label.chars().count() > 64 {
+                    return Err(validation("payment_channel", "The chosen payment channel needs a label of at most 64 characters."));
+                }
+                Some(serde_json::json!({ "kind": kind, "label": label }))
+            }
+        };
+        Ok((reference, claimed_at, amount, proof, channel, passphrase(&body)?))
     })();
-    let (reference, claimed_at, amount, proof, pass) = match parsed {
+    let (reference, claimed_at, amount, proof, channel, pass) = match parsed {
         Ok(parsed) => parsed,
         Err(response) => return Ok(response),
     };
 
+    // The channel must be one the seller signed into this order's offer. Checked before the key is
+    // unlocked: a wrong channel is a client error, not a reason to spend an Argon2 unlock.
+    if let Some(channel) = &channel {
+        let offer_hash = OrderRecords::find(&order_id, "buyer")
+            .map_err(internal)?
+            .and_then(|row| row.request_json.get("offer_hash").and_then(Value::as_str).map(str::to_string));
+        let offered = match offer_hash {
+            Some(hash) => MarketStore::new(&HostTrust)
+                .verified_offer_by_hash(&hash)
+                .map_err(internal)?
+                .and_then(|offer| offer.payment_channels)
+                .is_some_and(|channels| {
+                    crate::storefront::find_channel(
+                        &channels,
+                        channel["kind"].as_str().unwrap_or_default(),
+                        channel["label"].as_str(),
+                    )
+                    .is_some()
+                }),
+            None => false,
+        };
+        if !offered {
+            return Ok(message(
+                422,
+                "dmarket::errors.payment_channel",
+                "The chosen payment channel is not offered by the seller for this order.",
+            ));
+        }
+    }
+
     let Some(key) = unlock_buyer_key(&pass)? else { return Ok(buyer_key_rejected()) };
     let now = now();
-    match OrderService::new(&HostTrust).report_payment(&order_id, &reference, claimed_at.unwrap_or(now), amount, proof, &key) {
+    match OrderService::new(&HostTrust).report_payment(&order_id, &reference, claimed_at.unwrap_or(now), amount, proof, channel, &key) {
         Ok(record) => Ok(Response::json(&record.to_json())),
         Err(error) => Ok(message(422, "dmarket::errors.order", error)),
     }

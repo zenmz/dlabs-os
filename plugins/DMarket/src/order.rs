@@ -254,19 +254,24 @@ pub struct PaymentReported {
     pub proof_blob_id: Option<String>,
     pub signature: String,
     pub schema_version: i64,
+    /// The public channel the buyer paid into (`{kind, label}`), hashed only when present.
+    pub payment_channel: Option<Value>,
 }
 
 impl PaymentReported {
     fn payload_value(&self) -> Value {
-        json!({
-            "schema_version": self.schema_version,
-            "network_id": self.network_id,
-            "order_id": self.order_id,
-            "transfer_reference": self.transfer_reference,
-            "transfer_time_claimed": self.transfer_time_claimed,
-            "amount_claimed": self.amount_claimed,
-            "proof_blob_id": self.proof_blob_id,
-        })
+        let mut base = serde_json::Map::new();
+        base.insert("schema_version".into(), json!(self.schema_version));
+        base.insert("network_id".into(), json!(self.network_id));
+        base.insert("order_id".into(), json!(self.order_id));
+        base.insert("transfer_reference".into(), json!(self.transfer_reference));
+        base.insert("transfer_time_claimed".into(), json!(self.transfer_time_claimed));
+        base.insert("amount_claimed".into(), json!(self.amount_claimed));
+        base.insert("proof_blob_id".into(), json!(self.proof_blob_id));
+        if let Some(channel) = &self.payment_channel {
+            base.insert("payment_channel".into(), channel.clone());
+        }
+        Value::Object(base)
     }
 
     pub fn from_array(data: &Value) -> Result<Self, String> {
@@ -280,6 +285,7 @@ impl PaymentReported {
             proof_blob_id: f.opt_string("proof_blob_id")?,
             signature: f.opt_string("signature")?.unwrap_or_default(),
             schema_version: f.int("schema_version")?,
+            payment_channel: data.get("payment_channel").filter(|v| v.is_object()).cloned(),
         })
     }
 }
@@ -678,6 +684,7 @@ impl<'a> OrderService<'a> {
         transfer_time_claimed: i64,
         amount_claimed: i64,
         proof_blob_id: Option<String>,
+        payment_channel: Option<Value>,
         key: &SigningKey,
     ) -> Result<OrderRecord, String> {
         let record = OrderRecords::require(order_id, ROLE_BUYER)?;
@@ -692,6 +699,7 @@ impl<'a> OrderService<'a> {
             proof_blob_id,
             signature: String::new(),
             schema_version: i64::from(SCHEMA_VERSION),
+            payment_channel,
         }
         .signed_with(&key.seed_hex)?;
         let record = OrderRecords::update(
@@ -753,6 +761,10 @@ impl<'a> OrderService<'a> {
             return Ok(());
         }
         OrderRecords::update(&record, &[("status", json!(status::PAYMENT_REPORTED)), ("payment_reported_json", reported.clone())])?;
+        // The proof lives on the buyer's node: ask for it, pinned, so the seller can look at it later.
+        if let Some(proof) = reported.get("proof_blob_id").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+            crate::blobs::queue_pull(&record.counterparty(), proof);
+        }
         Ok(())
     }
 

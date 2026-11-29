@@ -277,6 +277,7 @@ fn accepted_payment_and_approved_round_trip() {
         transfer_time_claimed: 1600,
         amount_claimed: 150_000,
         proof_blob_id: None,
+        payment_channel: None,
         signature: String::new(),
         schema_version: 1,
     }
@@ -285,6 +286,14 @@ fn accepted_payment_and_approved_round_trip() {
     assert!(reported.signature_valid_for(&reported.signature, &pubkey(40)));
     assert_eq!(PaymentReported::from_array(&reported.to_array()).unwrap(), reported);
     assert!(reported.to_array().get("reported_at").is_none(), "upstream payload has no reported_at");
+    assert!(reported.to_array().get("payment_channel").is_none(), "a v1 report keeps its hash");
+
+    // The chosen channel is signed with the report and round-trips.
+    let mut channelled = reported.clone();
+    channelled.payment_channel = Some(json!({ "kind": "bank_transfer", "label": "BCA" }));
+    let channelled = channelled.signed_with(&seed_hex(40)).unwrap();
+    assert_ne!(channelled.content_hash().unwrap(), reported.content_hash().unwrap());
+    assert_eq!(PaymentReported::from_array(&channelled.to_array()).unwrap(), channelled);
 
     let approved = OrderApproved {
         network_id: NETWORK.into(),
