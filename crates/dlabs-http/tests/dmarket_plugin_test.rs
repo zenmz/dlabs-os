@@ -1032,6 +1032,84 @@ fn submission_form(boundary: &str, zip_bytes: &[u8], fields: &[(&str, &str)]) ->
 }
 
 #[tokio::test]
+async fn a_locally_installed_plugin_is_packed_for_submission_without_a_zip_upload() {
+    let f = setup_dmarket_fixture(true).await;
+    // A real package folder the host can pack (manifest + frontend dist, nothing protected).
+    let dir = f.state.workspace_root.join("plugins/LocalApp");
+    std::fs::create_dir_all(dir.join("frontend/dist")).unwrap();
+    std::fs::write(
+        dir.join("manifest.json"),
+        json!({
+            "slug": "localapp",
+            "name": "Local App",
+            "version": "1.0.0",
+            "description": "An app installed on this node",
+            "frontend": { "dist": "frontend/dist/main.js" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("frontend/dist/main.js"), "export function mount() {}").unwrap();
+
+    let boundary = "----dlabsos-local";
+    let mut body = Vec::new();
+    for (name, value) in [
+        ("local_plugin_slug", "localapp"),
+        ("publisher_name", "Arta Studio"),
+        ("price_annual_idr", "0"),
+    ] {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+        );
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/submissions")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let row: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(status, StatusCode::CREATED, "local submission failed: {row}");
+    assert_eq!(row["product_id"], "plugin:localapp");
+    assert_eq!(row["delivery"], "local");
+    assert!(row["artifact_sha256"].as_str().is_some_and(|hash| hash.len() == 64));
+
+    // An unknown slug is refused, not packed as something else.
+    let mut body = Vec::new();
+    for (name, value) in [("local_plugin_slug", "nope"), ("publisher_name", "Arta Studio"), ("price_annual_idr", "0")] {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+        );
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/submissions")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
 async fn a_paid_order_is_approved_only_when_the_transfers_cover_the_offer() {
     let f = setup_dmarket_fixture(true).await;
     f.seed_root_and_certs().await;

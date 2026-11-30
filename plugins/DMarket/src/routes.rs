@@ -832,13 +832,29 @@ fn handle_submissions_store(req: Request) -> Result<Response, ApiError> {
             .and_then(|part| String::from_utf8(part.bytes.clone()).ok())
             .map(|text| Value::String(text))
     };
-    let Ok(artifact) = parts.iter().find(|part| part.name == "artifact").ok_or(()) else {
-        return Ok(validation("artifact", "The artifact field is required."));
+    // A locally installed plugin is packed here, so the form does not ask for a zip the owner already has.
+    let local_slug = parts
+        .iter()
+        .find(|part| part.name == "local_plugin_slug")
+        .and_then(|part| String::from_utf8(part.bytes.clone()).ok())
+        .map(|slug| slug.trim().to_string())
+        .filter(|slug| !slug.is_empty());
+    let artifact_bytes = match parts.iter().find(|part| part.name == "artifact") {
+        Some(part) => part.bytes.clone(),
+        None => match &local_slug {
+            Some(slug) => match packages::pack("plugin", slug) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    return Ok(validation("local_plugin_slug", &format!("Local plugin not found or cannot be packed: {error}")));
+                }
+            },
+            None => return Ok(validation("artifact", "The artifact field is required.")),
+        },
     };
-    if artifact.bytes.len() > crate::submission::MAX_ARTIFACT_BYTES {
+    if artifact_bytes.len() > crate::submission::MAX_ARTIFACT_BYTES {
         return Ok(validation("artifact", "The artifact may not be larger than 64 MB."));
     }
-    let Some(manifest) = crate::submission::read_manifest(&artifact.bytes) else {
+    let Some(manifest) = crate::submission::read_manifest(&artifact_bytes) else {
         return Ok(validation(
             "artifact",
             "The archive has no manifest.json at its root; build it with plugin:pack or widget:pack.",
@@ -846,6 +862,11 @@ fn handle_submissions_store(req: Request) -> Result<Response, ApiError> {
     };
 
     let mut body = serde_json::Map::new();
+    if let Some(slug) = &local_slug {
+        if let Some(product_id) = manifest.get("slug").and_then(Value::as_str) {
+            body.insert("product_id".to_string(), json!(format!("plugin:{product_id}")));
+        }
+    }
     for name in [
         "publisher_name",
         "product_id",
@@ -874,7 +895,7 @@ fn handle_submissions_store(req: Request) -> Result<Response, ApiError> {
         Ok(draft) => draft,
         Err(message) => return Ok(validation("submission", &message)),
     };
-    match crate::submission::create(draft, &artifact.bytes) {
+    match crate::submission::create(draft, &artifact_bytes) {
         Ok(row) => Ok(Response::status_json(201, &row)),
         Err(error) => Ok(message(502, "dmarket::errors.submission", error)),
     }

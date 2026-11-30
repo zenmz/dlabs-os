@@ -303,7 +303,8 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify per phase:** `cargo test --manifest-path plugins/DMarket/Cargo.toml`, wasm rebuild, `cargo test -p dlabs-http --test dmarket_plugin_test`.
 
 ### S4.12 Local-plugin publishment simplified, store pages standardized
-- **Status:** todo. Upstream `caa958f` + `fb19def` rework the publisher flow (`DMarketSubmissionController`, `SubmitAppPage.svelte`, `DMarketLocalPluginSubmissionTest`) and delete the nine `frontend/components/store/*` files added by `20e6192`, folding them into the storefront pages (`Discover`, `MyLicenses`, `MyOrders`, `ProductDetail`, `PackagesPage`, `store/market.svelte.js`, `lang`).
+- **Status:** done. The frontend copied at the working tree already folds the store pages (no `components/store/*`), and `POST /submissions` now packs a locally installed plugin when `local_plugin_slug` is sent instead of an `artifact` (`packages.pack` in the guest, product id from the packed manifest). Test: `a_locally_installed_plugin_is_packed_for_submission_without_a_zip_upload`.
+- **Was:** Upstream `caa958f` + `fb19def` rework the publisher flow (`DMarketSubmissionController`, `SubmitAppPage.svelte`, `DMarketLocalPluginSubmissionTest`) and delete the nine `frontend/components/store/*` files added by `20e6192`, folding them into the storefront pages (`Discover`, `MyLicenses`, `MyOrders`, `ProductDetail`, `PackagesPage`, `store/market.svelte.js`, `lang`).
 - **Rust target:** `plugins/DMarket/frontend/**` (copy the files at `fb19def`, not at `20e6192`: the store components no longer exist), `plugins/DMarket/src/routes.rs` (submission controller changes).
 - **Change:** apply the combined `20e6192..fb19def` diff for the frontend after S4.11 and S4.8; port the controller rule (a locally installed plugin is publishable without a manual manifest upload) and its test.
 - **Tests to port:** `DMarketLocalPluginSubmissionTest.php`.
@@ -311,7 +312,8 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `node scripts/build-package-frontend.mjs plugins/DMarket`, `pnpm build`, browser check of the Submit page.
 
 ### S4.13 Storefront i18n cleanup
-- **Status:** todo. Upstream `fb19def` trims duplicate headings, unused i18n keys and the legacy store components; `plugins/DMarket/frontend/lang/{en,id}.json` in Rust still carries the pre-range keys plus whatever S4.8/S4.12 add.
+- **Status:** done. The frontend (and its `lang/en.json`/`id.json`) is the worked-tree version, which already carries the `fb19def` cleanup; both files hold the same 298 keys.
+- **Was:** Upstream `fb19def` trims duplicate headings, unused i18n keys and the legacy store components; `plugins/DMarket/frontend/lang/{en,id}.json` in Rust still carries the pre-range keys plus whatever S4.8/S4.12 add.
 - **Rust target:** `plugins/DMarket/frontend/lang/{en,id}.json`, the affected `.svelte` files.
 - **Change:** apply the `fb19def` part of the diff; the two lang files must stay key-identical.
 - **Tests to port:** -
