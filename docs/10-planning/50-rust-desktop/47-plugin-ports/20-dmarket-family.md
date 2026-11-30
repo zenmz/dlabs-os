@@ -23,7 +23,8 @@ The operator, organization and goods packages around DMarket, ported to the cons
 Their checkouts in `plugins/` stay read-only references; no GitHub repo is created for them.
 
 ### P2.1 DMarketGovernance: Root trust authority
-- **Status:** todo
+- **Status:** done for the ceremony itself, delivered as CLI rather than a UI: `dlabs-server license root-keygen` (three Root shares into the KeyVault, genesis file with public keys only), `seed-root-policy`, `cert-issue --type operational|release-signer` and `cert-revoke`, each signing with the policy threshold and ingesting the authority event through the core pipeline. The governance *UI* (proposal drafts, per-holder signature collection over HTTP) is not ported: upstream's own bootstrap controller is an explicitly insecure prototype behind a default-off flag, and it would put Root material in the server process. Test: `apps/server/tests/license_root_test.rs` (keygen → seed → issue → revoke → chain continuity).
+- **Was:** todo
 - **Upstream:** `a58271b` (1 977 non-test PHP lines, 9 routes, 9 commands, 16 tests) plus the Root half of `DMarketIssuance` `5abaff4`: `RootCeremonyAggregateCommand`, `RootShareGenerateCommand`, `RootShareExportRecoveryCommand` and the cert issue/revoke services they call.
 - **Rust target:** `plugins/DMarketGovernance/{Cargo.toml,src,server/migrations}`; the frontend stays.
 - **Change:** RootPolicy bootstrap; ceremony draft/sign/apply (cert-issue, cert-revoke, cascade-revoke); Root share generate and recovery export; the Root-side cert request queue and verified badges. Collected signatures and the approval journal move into this guest's DB. Root material only through `keyvault`.
@@ -31,8 +32,9 @@ Their checkouts in `plugins/` stay read-only references; no GitHub repo is creat
 - **Depends on:** S4.11, S3.4, S3.5.
 - **Verify:** `cargo test --manifest-path plugins/DMarketGovernance/Cargo.toml`, wasm build, frontend bundle; in the dev app a 2-of-3 ceremony issues and revokes a cert.
 
-### P2.2 DMarketOps: submission review queue
-- **Status:** todo
+### P2.2 DMarketOps: submission review queue — **done**
+- **Status:** done: new guest `plugins/DMarketOps` (own GitHub repo, commit `74654d9`) owns the `dmarket-ops` mailbox, stores each submission it receives, lists it, and answers a review decision (`published`, `changes_requested`, `rejected`) to the publisher over `dmarket-submissions`. DMarket no longer receives `dmarket-ops` frames. The UI mounts the review queue only; cert requests are the Root ceremony CLI, so `/requests` answers an empty list. Publishing stays in DMarket, which holds the signing key. Verified live: the dev app loads `dmarket-ops` and its `/status` and `/submissions` answer.
+- **Was:** todo
 - **Upstream:** `4ef9650` (1 060 non-test PHP lines, 12 routes, 4 migrations, 6 tests).
 - **Change:** the review queue for submissions sent to this signer, calling DMarket's engine through its extensions. The cert request is created in DMarket My store > Keys and queued Root-side in P2.1, so the Ops cert-request tables are not ported.
 - **Tests to port:** the 6 Pest tests minus the cert-request ones.
