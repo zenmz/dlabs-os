@@ -85,9 +85,10 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
     let dproject_m1 = include_str!("../../../plugins/DProject/server/migrations/0001_baseline.sql");
     let dproject_m2 = include_str!("../../../plugins/DProject/server/migrations/0002_schedule_baseline_curve.sql");
     let dproject_m3 = include_str!("../../../plugins/DProject/server/migrations/0003_people_endpoint_and_deps.sql");
+    let dproject_m4 = include_str!("../../../plugins/DProject/server/migrations/0004_notices_mailbox_unique.sql");
     let dproject_pkg = manager.get_package("dproject").await.expect("dproject loaded");
     let dproject_pool = dproject_pkg.db_pool.clone().expect("dproject db pool");
-    for sql in [dproject_m1, dproject_m2, dproject_m3] {
+    for sql in [dproject_m1, dproject_m2, dproject_m3, dproject_m4] {
         sqlx::raw_sql(sql)
             .execute(&dproject_pool)
             .await
@@ -401,4 +402,83 @@ async fn test_dproject_u5_1_schedule_deps_baseline_holidays_and_curve_sqlite() {
     // Delete holiday cleanly
     let (st, _) = call("DELETE", &format!("/api/plugins/dproject/holidays/{hid}"), None).await;
     assert_eq!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn notices_from_the_mailbox_are_kept_listed_and_drained() {
+    let (app, _temp, manager) = setup_app().await;
+    // The replies must be idempotent by mailbox id; the fixture proves the index the guest relies on exists.
+    let pool = manager.get_package("dproject").await.unwrap().db_pool.clone().unwrap();
+    let indexes: Vec<(String,)> =
+        sqlx::query_as("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='dproject_notices'")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert!(
+        indexes.iter().any(|(name,)| name == "dproject_notices_mailbox_id_unique"),
+        "notices migration missing: {indexes:?}"
+    );
+    let mailbox_id = "dproject-due-1-task_due-2026-12-01";
+    let frame = json!({
+        "type": "mailbox",
+        "app": "dproject",
+        "msg_type": "task_due",
+        "id": mailbox_id,
+        "sender": "peer-endpoint",
+        "payload": json!({ "title": "Tugas jatuh tempo", "body": "Cek hari ini", "from": "Budi" }).to_string(),
+    });
+    assert!(manager.dispatch_p2p_frame(&frame).await.unwrap() >= 1, "DProject must own the dproject mailbox");
+    // At-least-once delivery: the second copy is a no-op, and an unknown kind is ignored.
+    manager.dispatch_p2p_frame(&frame).await.unwrap();
+    let unknown = json!({
+        "type": "mailbox", "app": "dproject", "msg_type": "chat_typing", "id": "x", "sender": "peer-endpoint",
+        "payload": json!({ "title": "bukan notifikasi" }).to_string(),
+    });
+    manager.dispatch_p2p_frame(&unknown).await.unwrap();
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dproject/p2p/notices")
+                .header("x-dlabsos-request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let notices = body["notices"].as_array().expect("notices array");
+    assert_eq!(notices.len(), 1, "{body}");
+    assert_eq!(notices[0]["mailbox_id"], mailbox_id);
+    assert_eq!(notices[0]["type"], "task_due");
+    assert_eq!(notices[0]["payload"]["title"], "Tugas jatuh tempo");
+    assert_eq!(notices[0]["read"], false);
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/plugins/dproject/p2p/notices/{mailbox_id}"))
+                .header("x-dlabsos-request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/plugins/dproject/p2p/notices")
+                .header("x-dlabsos-request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["notices"].as_array().unwrap().len(), 0);
 }

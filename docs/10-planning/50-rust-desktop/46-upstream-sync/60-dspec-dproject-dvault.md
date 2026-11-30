@@ -82,7 +82,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `cargo test --manifest-path plugins/DSpec/Cargo.toml`; `cargo test -p dlabs-http --test dspec_test`.
 
 ### S6.4 DSpec frontend, design-system guard (nfr-13), docs
-- **Status:** todo
+- **Status:** partial. `.docx` import is ported (`src/docx.rs`: headings 1-4, bold/italic runs, list items, tables, chapter split; preview and store endpoints); test `a_docx_becomes_markdown_with_headings_runs_lists_and_tables`. The design-system guard and the docs pass remain.
 - **Upstream:** `33ef28c`, `09be61f` (`Tests/Feature/DesignSystemConventionTest.php`, 128 lines), `f459ec6` (Charts preset follows the active kind), `e682a37` (docs).
 - **Rust target:** `plugins/DSpec/frontend/**`, `plugins/DSpec/Tests/design_system_test.rs` plus a `[[test]]` in `plugins/DSpec/Cargo.toml`, `plugins/DSpec/docs/**`, `README.md`.
 - **Change:**
@@ -110,7 +110,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 
 
 ### S7.2 DProject refresh after AI Chat turns, plus docs
-- **Status:** todo
+- **Status:** done. `onAssistantTurnEnd` in `plugins/DProject/frontend/lib/windowBus.js`, wired into `HubWindow.svelte` and `ProjectWindow.svelte`; the Rust AiChat already dispatches `dlabsos:assistant-turn-end` at both reply ends. Test: `node --test frontend/lib/__tests__/windowBus.test.js` (6 pass). README and the panel SRS gained the AC.
 - **Upstream:** `95a33fb`: `frontend/lib/windowBus.js` adds `onAssistantTurnEnd(fn, target)` listening to the window event `dlabsos:assistant-turn-end`; `HubWindow.svelte` and `ProjectWindow.svelte` call `refresh()` on it. Upstream AiChat dispatches the event (`core-ori/core/widgets/AiChat/frontend/AiChat.svelte:503,519`); the Rust repo has no dispatcher (grep in `resources/` and `widgets/*/frontend` finds none).
 - **Rust target:** `plugins/DProject/frontend/lib/{windowBus.js,__tests__/windowBus.test.js}`, `README.md`, `docs/srs/dproject/req/{fr-24-panel-asisten,nfr-04-tool-baca-saja}.md`; `widgets/AiChat/frontend/AiChat.svelte`.
 - **Change:** all six DProject files apply clean. Add `window.dispatchEvent(new CustomEvent('dlabsos:assistant-turn-end'))` at the end of each reply in Rust AiChat, at the two spots matching upstream.
@@ -134,7 +134,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `cargo test --manifest-path plugins/DProject/Cargo.toml --test due_reminders_test`; `crates/dlabs-http/tests/package_job_schedule_test.rs` and `crates/dlabs-jobs/tests/scheduler_test.rs` for the schedule itself.
 
 ### S7.5 DProject notification inbox
-- **Status:** todo. Every notice DProject sends (assigned, due, rescheduled, replan, comment) is a `p2p` mailbox frame under app `dproject`, and nothing in the Rust package listens: `plugins/DProject/src/lib.rs` registers no `p2p.inbound` handler, `dproject_notices` is never written, and `/p2p/notices` answers a fixed list.
+- **Status:** done. `plugins/DProject/src/notices.rs` is the `p2p.inbound` handler: the five kinds (`task_assigned`, `task_due`, `task_rescheduled`, `plan_revised`, `task_commented`) are stored idempotently by mailbox id (migration `0004` adds the unique index), `GET /p2p/notices` answers the queue newest-first, and `DELETE /p2p/notices/:id` drains one by mailbox id or row id. A frame with another app, an unknown kind, or no title is ignored. Test: `notices_from_the_mailbox_are_kept_listed_and_drained`.
 - **Upstream:** `Listeners/DProjectMailboxListener.php`, `Listeners/DProjectSyncMailboxListener.php` (not in the range).
 - **Rust target:** `plugins/DProject/src/lib.rs` (`.event("p2p.inbound", …)`), a notices writer, `routes.rs` (`list_notices`, `delete_notice`).
 - **Change:** store an incoming frame in `dproject_notices` with its kind and payload, answer it from `/p2p/notices`, and mark it read; a wire in [`45-notifications.md`](../../../00-reference/50-workspace/45-notifications.md) shows it when a workspace tab is open.
