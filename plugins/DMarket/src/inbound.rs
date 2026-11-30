@@ -36,7 +36,6 @@ pub fn on_p2p_inbound(payload_json: &str) -> Result<(), String> {
         ("feed", CATALOG_APP) => ingest_catalog_frame(&trust, &frame, now()),
         ("mailbox", ORDER_APP) => handle_order_frame(&trust, &frame),
         ("mailbox", LICENSE_APP) => handle_bundle_frame(&frame),
-        ("mailbox", crate::submission::APP_REVIEW) => crate::submission::ingest_mail_received(&frame),
         ("mailbox", crate::submission::APP_PUBLISHER) => crate::submission::ingest_status(&frame),
         ("mailbox", TELEMETRY_APP) => handle_telemetry_frame(&trust, &frame),
         _ => Ok(()),

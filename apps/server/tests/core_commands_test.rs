@@ -802,10 +802,21 @@ async fn test_cli_issued_buyer_key_can_place_dmarket_order() {
         .await
         .unwrap();
     let dm_pool = manager.get_package("dmarket").await.unwrap().db_pool.clone().unwrap();
-    sqlx::raw_sql(include_str!("../../../plugins/DMarket/server/migrations/0001_baseline.sql"))
-        .execute(&dm_pool)
-        .await
-        .unwrap();
+    for migration in [
+        include_str!("../../../plugins/DMarket/server/migrations/0001_baseline.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0002_storefront_meta_assets_payment_channels.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0003_outbound_submissions.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0004_store_profiles_and_trust.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0005_issuance.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0006_telemetry_and_ratings.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0007_license_migrations.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0008_order_payments.sql"),
+    ] {
+        sqlx::raw_sql(migration)
+            .execute(&dm_pool)
+            .await
+            .expect("run dmarket migration");
+    }
 
     let state = dlabs_http::router::AppState::new()
         .with_config(cfg)

@@ -994,6 +994,18 @@ fn status_notice_frame(order_id: &str, status: &str, sender: &str) -> Value {
     })
 }
 
+/// The frame a publisher sends to a signer's review inbox.
+fn review_frame(submission_id: &str, sender: &str) -> Value {
+    json!({
+        "type": "mailbox",
+        "app": "dmarket-ops",
+        "msg_type": "app-submission",
+        "id": format!("{submission_id}:review"),
+        "sender": sender,
+        "payload": json!({ "submission_id": submission_id, "product_id": "plugin:kasir-desa" }).to_string(),
+    })
+}
+
 /// A package zip with a root manifest, as `plugin:pack` produces it.
 fn submission_zip(slug: &str, name: &str, with_manifest: bool) -> Vec<u8> {
     let mut cursor = Cursor::new(Vec::new());
@@ -2329,6 +2341,14 @@ async fn a_submission_to_a_remote_signer_is_pinned_and_only_that_signer_may_revi
     assert!(node.blob_pins().contains(&artifact.to_string()));
 
     // A status frame from anyone but the target signer changes nothing.
+    // DMarket may send into the review inbox but ignores what lands there: the queue is DMarket Ops'.
+    assert_eq!(f.manager.dispatch_p2p_frame(&review_frame(&submission_id, &signer)).await.unwrap(), 1);
+    assert!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM dmarket_outbound_submissions")
+        .fetch_one(&f.dmarket_pool)
+        .await
+        .unwrap()
+        >= 1);
+
     let status = |sender: &str, state: &str| {
         json!({
             "type": "mailbox", "app": "dmarket-submissions", "msg_type": "app-submission-status",

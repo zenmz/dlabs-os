@@ -18,6 +18,9 @@ pub async fn handle_license_command(args: &[String]) -> ExitCode {
     match args[0].as_str() {
         "gate-check" => handle_gate_check(&args[1..]).await,
         "root-policy:seed" | "seed-root-policy" => handle_seed_root_policy(&args[1..]).await,
+        "root-keygen" => handle_root_keygen(&args[1..]).await,
+        "cert-issue" => handle_cert_issue(&args[1..]).await,
+        "cert-revoke" => handle_cert_revoke(&args[1..]).await,
         other => {
             eprintln!("Unknown license command: '{other}'");
             eprintln!("Run 'dlabs-server license --help' for usage.");
@@ -34,6 +37,9 @@ fn print_help() {
     println!("Commands:");
     println!("  gate-check            Check core license gate readiness and trial status");
     println!("  seed-root-policy      Seed genesis RootPolicy (public keys + threshold)");
+    println!("  root-keygen           Generate this machine's Root shares and a genesis file");
+    println!("  cert-issue            Issue a cert signed by the Root threshold");
+    println!("  cert-revoke           Revoke a cert signed by the Root threshold");
     println!("  help                  Show this help message");
     println!();
     println!("Options for gate-check:");
@@ -271,4 +277,427 @@ async fn handle_seed_root_policy(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `--name value` / `--name=value` pairs; a bare `--flag` becomes `("flag", "true")`.
+fn flags(args: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if let Some(rest) = arg.strip_prefix("--") {
+            if let Some((name, value)) = rest.split_once('=') {
+                out.push((name.to_string(), value.to_string()));
+            } else if index + 1 < args.len() && !args[index + 1].starts_with("--") {
+                out.push((rest.to_string(), args[index + 1].clone()));
+                index += 1;
+            } else {
+                out.push((rest.to_string(), "true".to_string()));
+            }
+        }
+        index += 1;
+    }
+    out
+}
+
+fn flag<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+}
+
+fn all<'a>(pairs: &'a [(String, String)], name: &str) -> Vec<String> {
+    pairs.iter().filter(|(key, _)| key == name).map(|(_, value)| value.clone()).collect()
+}
+
+/// The KeyVault role holding one Root share of this machine.
+fn root_role(index: usize) -> String {
+    format!("root-{index}")
+}
+
+fn root_passphrase(pairs: &[(String, String)]) -> String {
+    flag(pairs, "passphrase")
+        .map(str::to_string)
+        .or_else(|| std::env::var("DLABS_ROOT_PASSPHRASE").ok())
+        .unwrap_or_default()
+}
+
+fn vault(storage: &std::path::Path, role: &str) -> dlabs_keyvault::HotKeyVault {
+    dlabs_keyvault::HotKeyVault::new(
+        role,
+        dlabs_licensing::domain_separation::NETWORK_ID,
+        dlabs_keyvault::KeyVaultPaths::envelope(storage, role),
+        std::sync::Arc::from(dlabs_keyvault::MachineIdResolver::detect()),
+        dlabs_keyvault::FailedAttemptTracker::new(dlabs_keyvault::KeyVaultPaths::attempts(storage, role)),
+    )
+}
+
+/// Root shares never leave this process: the genesis file carries public keys only.
+async fn handle_root_keygen(args: &[String]) -> ExitCode {
+    let pairs = flags(args);
+    let shares: usize = flag(&pairs, "shares").and_then(|v| v.parse().ok()).unwrap_or(3);
+    let threshold: usize = flag(&pairs, "threshold").and_then(|v| v.parse().ok()).unwrap_or(2);
+    let force = pairs.iter().any(|(key, _)| key == "force");
+    let out = flag(&pairs, "out").map(std::path::PathBuf::from);
+    let passphrase = root_passphrase(&pairs);
+    if shares < 2 || threshold < 1 || threshold > shares {
+        eprintln!("root-keygen: need at least 2 shares and 1 <= threshold <= shares");
+        return ExitCode::FAILURE;
+    }
+    if !(14..=512).contains(&passphrase.chars().count()) {
+        eprintln!("root-keygen: passphrase must be 14..512 characters (--passphrase or DLABS_ROOT_PASSPHRASE)");
+        return ExitCode::FAILURE;
+    }
+    let config = match dlabs_config::Config::load(None, None) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("root-keygen: config: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let storage = config.storage_dir();
+    let mut keys = Vec::new();
+    for index in 1..=shares {
+        let role = root_role(index);
+        let path = dlabs_keyvault::KeyVaultPaths::envelope(&storage, &role);
+        if path.is_file() {
+            if !force {
+                eprintln!("root-keygen: {role} already exists (use --force to replace it)");
+                return ExitCode::FAILURE;
+            }
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(dlabs_keyvault::KeyVaultPaths::attempts(&storage, &role));
+        }
+        match vault(&storage, &role).generate(&passphrase) {
+            Ok(envelope) => keys.push((role, envelope.public_key)),
+            Err(error) => {
+                eprintln!("root-keygen: {role}: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let genesis = serde_json::json!({
+        "epoch": 1,
+        "threshold": threshold,
+        "root_keys": keys.iter().map(|(key_id, pubkey)| serde_json::json!({ "key_id": key_id, "pubkey": pubkey })).collect::<Vec<_>>(),
+    });
+    let text = serde_json::to_string_pretty(&genesis).unwrap_or_default();
+    match out {
+        Some(path) => {
+            if let Err(error) = std::fs::write(&path, text.as_bytes()) {
+                eprintln!("root-keygen: cannot write {}: {error}", path.display());
+                return ExitCode::FAILURE;
+            }
+            println!("Root shares stored in the KeyVault; genesis written to {}", path.display());
+            println!("Next: dlabs-server license seed-root-policy --file {} --force", path.display());
+        }
+        None => println!("{text}"),
+    }
+    ExitCode::SUCCESS
+}
+
+/// Unlocks `threshold` Root shares and signs `bytes` with them.
+fn root_signatures(
+    storage: &std::path::Path,
+    threshold: usize,
+    passphrase: &str,
+    bytes: &[u8],
+) -> Result<Vec<dlabs_licensing::SignatureEntry>, String> {
+    let mut signatures = Vec::new();
+    for index in 1..=8 {
+        if signatures.len() >= threshold {
+            break;
+        }
+        let role = root_role(index);
+        if !dlabs_keyvault::KeyVaultPaths::envelope(storage, &role).is_file() {
+            continue;
+        }
+        let key = vault(storage, &role)
+            .unlock(passphrase, chrono::Utc::now().timestamp())
+            .map_err(|error| format!("{role}: {error}"))?;
+        signatures.push(dlabs_licensing::SignatureEntry {
+            key_id: role,
+            signature: dlabs_licensing::Canonical::sign(bytes, key.seed_hex()).map_err(|e| e.to_string())?,
+        });
+    }
+    if signatures.len() < threshold {
+        return Err(format!("only {} Root share(s) unlocked, threshold is {threshold}", signatures.len()));
+    }
+    Ok(signatures)
+}
+
+/// `(next sequence, prev hash)` the next Root-authored event must continue.
+async fn root_chain_head(pool: &DbPool, authority_id: &str) -> Result<(u64, Option<String>), String> {
+    let row: Option<(i64, String)> = sqlx::query_as(
+        "SELECT authority_sequence, event_hash FROM license_authority_events WHERE authority_id = ? AND status = 'valid' \
+         ORDER BY authority_sequence DESC LIMIT 1",
+    )
+    .bind(authority_id)
+    .fetch_optional(pool.inner())
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(match row {
+        Some((sequence, hash)) => (u64::try_from(sequence).unwrap_or(0) + 1, Some(hash)),
+        None => (1, None),
+    })
+}
+
+async fn open_store() -> Result<(DbPool, dlabs_licensing::RootPolicyStore), String> {
+    let config = dlabs_config::Config::load(None, None).map_err(|e| e.to_string())?;
+    let pool = DbPool::connect(&config.core_db_path()).await.map_err(|e| e.to_string())?;
+    migrate(&pool).await.map_err(|e| e.to_string())?;
+    let roots = RootPolicyStore::new(pool.inner().clone());
+    Ok((pool, roots))
+}
+
+/// Builds a Root-authored event around `payload`, root-signs cert and event, then ingests it.
+async fn publish_root_event(pool: &DbPool, roots: &dlabs_licensing::RootPolicyStore, event: &mut dlabs_licensing::AuthorityEvent, storage: &std::path::Path, passphrase: &str) -> ExitCode {
+    use dlabs_licensing::SignedStruct;
+    let threshold = match roots.current().await {
+        Ok(policy) => policy.threshold,
+        Err(error) => {
+            eprintln!("RootPolicy unreadable: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let bytes = match event.signing_bytes() {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("event signing bytes: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match root_signatures(storage, threshold, passphrase, &bytes) {
+        Ok(signatures) => event.root_signatures = Some(signatures),
+        Err(error) => {
+            eprintln!("root signatures: {error}");
+            return ExitCode::FAILURE;
+        }
+    }
+    let pipeline = dlabs_licensing::AuthorityIngestPipeline::new(pool.inner().clone(), roots.clone());
+    match pipeline.ingest(event).await {
+        Ok(result) if matches!(result.outcome, dlabs_licensing::IngestOutcome::Valid | dlabs_licensing::IngestOutcome::Duplicate) => {
+            println!(
+                "{} {} accepted ({:?}, hash {})",
+                event.action,
+                event.event_id,
+                result.outcome,
+                result.event_hash.unwrap_or_default()
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(result) => {
+            eprintln!("{} rejected: {:?} {}", event.action, result.outcome, result.reason.unwrap_or_default());
+            ExitCode::FAILURE
+        }
+        Err(error) => {
+            eprintln!("{} failed: {error}", event.action);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn handle_cert_issue(args: &[String]) -> ExitCode {
+    use dlabs_licensing::cert::{OperationalSignerCert, ReleaseSignerCert};
+    use dlabs_licensing::{AuthorityEvent, SignedStruct};
+    let pairs = flags(args);
+    let (Some(kind), Some(cert_id), Some(holder)) = (flag(&pairs, "type"), flag(&pairs, "cert-id"), flag(&pairs, "holder")) else {
+        eprintln!("cert-issue: --type operational|release-signer, --cert-id and --holder are required");
+        return ExitCode::FAILURE;
+    };
+    let days: i64 = flag(&pairs, "days").and_then(|v| v.parse().ok()).unwrap_or(3650);
+    let scope = {
+        let scopes = all(&pairs, "scope");
+        if scopes.is_empty() { vec!["*".to_string()] } else { scopes }
+    };
+    let capabilities = all(&pairs, "capability");
+    let passphrase = root_passphrase(&pairs);
+    let config = match dlabs_config::Config::load(None, None) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("cert-issue: config: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let storage = config.storage_dir();
+    let (pool, roots) = match open_store().await {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("cert-issue: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let policy = match roots.current().await {
+        Ok(policy) if !policy.root_keys.is_empty() => policy,
+        Ok(_) => {
+            eprintln!("cert-issue: no RootPolicy yet — run root-keygen then seed-root-policy");
+            return ExitCode::FAILURE;
+        }
+        Err(error) => {
+            eprintln!("cert-issue: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let now = chrono::Utc::now().timestamp();
+    let not_after = now + days * 86400;
+
+    // The certificate carries its own Root signatures; the event carries a signature over itself.
+    let cert_value = match kind {
+        "operational" => {
+            if capabilities.is_empty() {
+                eprintln!("cert-issue: an operational cert needs at least one --capability");
+                return ExitCode::FAILURE;
+            }
+            let mut cert = OperationalSignerCert {
+                network_id: dlabs_licensing::domain_separation::NETWORK_ID.to_string(),
+                cert_id: cert_id.to_string(),
+                holder_pubkey: holder.to_string(),
+                capabilities: capabilities.clone(),
+                product_scope: scope.clone(),
+                quota: None,
+                not_before: now,
+                not_after,
+                root_epoch: policy.epoch,
+                root_signatures: Vec::new(),
+                schema_version: dlabs_licensing::domain_separation::SCHEMA_VERSION,
+            };
+            let bytes = match cert.signing_bytes() {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    eprintln!("cert-issue: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match root_signatures(&storage, policy.threshold, &passphrase, &bytes) {
+                Ok(signatures) => cert.root_signatures = signatures,
+                Err(error) => {
+                    eprintln!("cert-issue: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            serde_json::json!({ "cert_type": "operational-signer", "cert": cert })
+        }
+        "release-signer" => {
+            let mut cert = ReleaseSignerCert {
+                network_id: dlabs_licensing::domain_separation::NETWORK_ID.to_string(),
+                cert_id: cert_id.to_string(),
+                holder_pubkey: holder.to_string(),
+                product_scope: scope.clone(),
+                not_before: now,
+                not_after,
+                root_epoch: policy.epoch,
+                root_signatures: Vec::new(),
+                schema_version: dlabs_licensing::domain_separation::SCHEMA_VERSION,
+            };
+            let bytes = match cert.signing_bytes() {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    eprintln!("cert-issue: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match root_signatures(&storage, policy.threshold, &passphrase, &bytes) {
+                Ok(signatures) => cert.root_signatures = signatures,
+                Err(error) => {
+                    eprintln!("cert-issue: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            serde_json::json!({ "cert_type": "release-signer", "cert": cert })
+        }
+        other => {
+            eprintln!("cert-issue: unknown --type {other} (operational|release-signer)");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let authority_id = format!("root:epoch{}", policy.epoch);
+    let (sequence, prev) = match root_chain_head(&pool, &authority_id).await {
+        Ok(head) => head,
+        Err(error) => {
+            eprintln!("cert-issue: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut event = AuthorityEvent {
+        network_id: dlabs_licensing::domain_separation::NETWORK_ID.to_string(),
+        event_id: format!("ae-{cert_id}"),
+        action: dlabs_licensing::ACTION_CERT_ISSUE.to_string(),
+        authority_id,
+        authority_pubkey: None,
+        authority_sequence: sequence,
+        prev_authority_hash: prev,
+        payload: cert_value,
+        root_epoch: policy.epoch,
+        signature: None,
+        root_signatures: None,
+        schema_version: dlabs_licensing::domain_separation::SCHEMA_VERSION,
+    };
+    let code = publish_root_event(&pool, &roots, &mut event, &storage, &passphrase).await;
+    if code == ExitCode::SUCCESS {
+        println!("Issued {kind} cert {cert_id} for holder {holder} until {not_after} (scope {scope:?}).");
+    }
+    code
+}
+
+async fn handle_cert_revoke(args: &[String]) -> ExitCode {
+    use dlabs_licensing::AuthorityEvent;
+    let pairs = flags(args);
+    let (Some(cert_id), Some(reason)) = (flag(&pairs, "cert-id"), flag(&pairs, "reason")) else {
+        eprintln!("cert-revoke: --cert-id and --reason are required");
+        return ExitCode::FAILURE;
+    };
+    let passphrase = root_passphrase(&pairs);
+    let config = match dlabs_config::Config::load(None, None) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("cert-revoke: config: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let storage = config.storage_dir();
+    let (pool, roots) = match open_store().await {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("cert-revoke: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let policy = match roots.current().await {
+        Ok(policy) if !policy.root_keys.is_empty() => policy,
+        Ok(_) => {
+            eprintln!("cert-revoke: no RootPolicy yet");
+            return ExitCode::FAILURE;
+        }
+        Err(error) => {
+            eprintln!("cert-revoke: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let now = chrono::Utc::now().timestamp();
+    let authority_id = format!("root:epoch{}", policy.epoch);
+    let (sequence, prev) = match root_chain_head(&pool, &authority_id).await {
+        Ok(head) => head,
+        Err(error) => {
+            eprintln!("cert-revoke: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut event = AuthorityEvent {
+        network_id: dlabs_licensing::domain_separation::NETWORK_ID.to_string(),
+        event_id: format!("ae-revoke-{cert_id}-{now}"),
+        action: dlabs_licensing::ACTION_CERT_REVOKE.to_string(),
+        authority_id,
+        authority_pubkey: None,
+        authority_sequence: sequence,
+        prev_authority_hash: prev,
+        payload: serde_json::json!({ "cert_id": cert_id, "reason_code": reason, "revoked_at": now }),
+        root_epoch: policy.epoch,
+        signature: None,
+        root_signatures: None,
+        schema_version: dlabs_licensing::domain_separation::SCHEMA_VERSION,
+    };
+    let code = publish_root_event(&pool, &roots, &mut event, &storage, &passphrase).await;
+    if code == ExitCode::SUCCESS {
+        println!("Revoked cert {cert_id} ({reason}).");
+    }
+    code
 }

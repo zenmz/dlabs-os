@@ -42,9 +42,9 @@
                 "mailboxes": [
                     "dmarket-order",
                     "dmarket-license",
-                    "dmarket-ops",
                     "dmarket-submissions",
-                    "dmarket-telemetry"
+                    "dmarket-telemetry",
+                    "dmarket-ops"
                 ],
                 "feeds": [
                     "dmarket-catalog"

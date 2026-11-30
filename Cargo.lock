@@ -2207,6 +2207,7 @@ name = "dlabs-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "chrono",
  "dlabs-config",
  "dlabs-core",
  "dlabs-db",

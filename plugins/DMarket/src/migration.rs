@@ -3,7 +3,7 @@
 //! One license is one active device: the migration never forks the license, it moves the binding.
 
 use dlabs_licensing::canonical::CanonicalError;
-use dlabs_licensing::domain_separation::{NETWORK_ID, OBJECT_MIGRATION_REQUEST, SCHEMA_VERSION};
+use dlabs_licensing::domain_separation::{OBJECT_MIGRATION_REQUEST, SCHEMA_VERSION};
 use dlabs_licensing::signed_struct::SignedStruct;
 use dlabs_plugin_sdk::capabilities::db;
 use serde_json::{Value, json};
@@ -220,7 +220,7 @@ mod tests {
 
     fn request(new: &SigningKey, old: &SigningKey) -> MigrationRequest {
         MigrationRequest {
-            network_id: NETWORK_ID.to_string(),
+            network_id: dlabs_licensing::domain_separation::NETWORK_ID.to_string(),
             migration_id: "mig-1".to_string(),
             license_id: "lic-1".to_string(),
             product_id: "plugin:x".to_string(),

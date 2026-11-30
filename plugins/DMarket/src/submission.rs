@@ -10,7 +10,6 @@ pub const MSG_STATUS: &str = "app-submission-status";
 pub const MAX_ARTIFACT_BYTES: usize = 64 * 1024 * 1024;
 pub const CATEGORIES: [&str; 6] = ["development", "productivity", "communication", "utilities", "operations", "system"];
 pub const LOCAL_EVENT: &str = "dmarket.local-submission-created";
-pub const MAIL_EVENT: &str = "dmarket.submission-mail-received";
 const FILES_SCOPE: &str = "data";
 
 /// `SubmissionTopic::PRODUCT_ID_PATTERN`: `plugin:` or `widget:` plus a lowercase slug.
@@ -281,17 +280,6 @@ fn list_rows(sql: &str, params: &[&str]) -> Result<Vec<Value>, String> {
             value
         })
         .collect())
-}
-
-/// A signer received a submission for review: hand it to whoever listens on this node.
-pub fn ingest_mail_received(frame: &Value) -> Result<(), String> {
-    let sender = frame.get("sender").and_then(Value::as_str).unwrap_or_default();
-    if !crate::storefront::is_sha256(sender) {
-        return Ok(());
-    }
-    let payload = frame.get("payload").and_then(Value::as_str).and_then(|p| serde_json::from_str::<Value>(p).ok());
-    let _ = bus::publish_json(MAIL_EVENT, &json!({ "payload": payload.unwrap_or(Value::Null), "sender": sender }));
-    Ok(())
 }
 
 /// The signer's answer about one of our submissions; only the targeted signer may change the row.

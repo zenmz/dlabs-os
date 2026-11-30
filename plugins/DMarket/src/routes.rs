@@ -862,10 +862,10 @@ fn handle_submissions_store(req: Request) -> Result<Response, ApiError> {
     };
 
     let mut body = serde_json::Map::new();
-    if let Some(slug) = &local_slug {
-        if let Some(product_id) = manifest.get("slug").and_then(Value::as_str) {
-            body.insert("product_id".to_string(), json!(format!("plugin:{product_id}")));
-        }
+    if local_slug.is_some()
+        && let Some(product_id) = manifest.get("slug").and_then(Value::as_str)
+    {
+        body.insert("product_id".to_string(), json!(format!("plugin:{product_id}")));
     }
     for name in [
         "publisher_name",
