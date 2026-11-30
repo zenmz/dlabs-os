@@ -24,8 +24,12 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
 
     let engine = Arc::new(HostEngine::new().expect("create host engine"));
     let cache = Arc::new(CompileCache::new(workspace_root.join("cache")));
+    // The returned-scan pipeline seals at rest through the host encrypter, exactly like the real node.
+    let encrypter = dlabs_crypt::Encrypter::from_env("base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", None)
+        .expect("test app key");
     let services = dlabs_plugin_host::PluginHostServices {
         base_packages_dir: workspace_root.join("packages"),
+        encrypter: Some(Arc::new(encrypter)),
         ..Default::default()
     };
     let manager = Arc::new(PluginHostManager::with_services(
@@ -42,6 +46,8 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
         ..Default::default()
     };
     perms.settings.insert("*".to_string());
+    perms.secrets.insert("encrypt".to_string());
+    perms.secrets.insert("decrypt".to_string());
     perms.http.insert("*".to_string());
     perms.packages.insert("*".to_string());
     perms.files.push(FileScopePermission {
@@ -319,4 +325,187 @@ async fn fold_version_moves_only_through_rebuild_and_catch_up_reconciles() {
     let output = manager.dispatch_job("dspec", "catch-up", "{}").await.expect("catch-up job");
     let report: Value = serde_json::from_str(&output).unwrap();
     assert_eq!(report["reconciled"], 0, "a closed run must not be reopened");
+}
+
+#[tokio::test]
+async fn templates_bundles_and_returned_scans_are_real_artifacts() {
+    use sqlx::Row;
+
+    let (app, _temp, manager) = setup_app().await;
+    let post = |app: axum::Router, uri: String, body: Option<Value>| async move {
+        let mut request = Request::builder().method("POST").uri(uri);
+        let body = match body {
+            Some(value) => {
+                request = request.header("content-type", "application/json");
+                Body::from(value.to_string())
+            }
+            None => Body::empty(),
+        };
+        let resp = app.oneshot(request.body(body).unwrap()).await.unwrap();
+        let status = resp.status();
+        let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        (status, body)
+    };
+    let get = |app: axum::Router, uri: String| async move {
+        let resp = app.oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap()).await.unwrap();
+        let status = resp.status();
+        let headers = resp.headers().clone();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        (status, headers, bytes)
+    };
+
+    let (status, body) = post(
+        app.clone(),
+        "/api/plugins/dspec/projects".into(),
+        Some(json!({ "name": "Templates Project", "creator": "steward-zen", "repo_fingerprint": "fp-tpl" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let project = body["project"]["project_uid"].as_str().unwrap().to_string();
+
+    // The catalog lists the four industry packages, with their real document counts.
+    let (status, _, bytes) = get(app.clone(), "/api/plugins/dspec/templates".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    let templates = body["templates"].as_array().unwrap();
+    assert_eq!(templates.len(), 4, "{body}");
+    let egov = templates.iter().find(|t| t["id"] == "egov").expect("egov");
+    assert_eq!(egov["docs_count"], 4);
+
+    // Applying a template creates every document, filled for the chosen system.
+    let (status, body) = post(
+        app.clone(),
+        format!("/api/plugins/dspec/projects/{project}/templates/apply"),
+        Some(json!({ "template_id": "egov", "system_name": "Sipintar" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["created_count"], 4, "{body}");
+    let documents = body["documents"].as_array().unwrap();
+    assert!(documents.iter().all(|doc| doc["title"].as_str().unwrap().contains("Sipintar") || !doc["title"].as_str().unwrap().contains("Sistem")));
+    let first = documents[0]["entity_id"].as_str().unwrap().to_string();
+    let second = documents[1]["entity_id"].as_str().unwrap().to_string();
+    let (status, _, bytes) = get(app.clone(), format!("/api/plugins/dspec/projects/{project}/docs/{first}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+    let content = doc["revision"]["content_inline"].as_str().unwrap_or_default();
+    assert!(content.contains("Latar Belakang"), "{content}");
+    assert!(content.contains("Sipintar"), "{content}");
+
+    // Signing covers real versions: the preview computes the hash, and a signature is only taken for those bytes.
+    let pool = manager.get_package("dspec").await.unwrap().db_pool.clone().unwrap();
+    for entity in [&first, &second] {
+        sqlx::query("UPDATE dspec_entities SET status = 'review', materialized_rev = current_rev WHERE project_uid = ? AND entity_id = ?")
+            .bind(&project)
+            .bind(entity)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let (status, _, bytes) = get(
+        app.clone(),
+        format!("/api/plugins/dspec/projects/{project}/sign-preview?docs={first},{second}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let preview: Value = serde_json::from_slice(&bytes).unwrap();
+    let bundle_hash = preview["bundle_hash"].as_str().expect("bundle hash").to_string();
+    assert_eq!(bundle_hash.len(), 64);
+    let items = preview["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|item| item["blocked"].is_null()));
+    assert!(items.iter().all(|item| item["content_sha256"].as_str().unwrap().len() == 64));
+
+    let (status, body) = post(
+        app.clone(),
+        format!("/api/plugins/dspec/projects/{project}/signatures"),
+        Some(json!({ "signer": "steward-zen", "intent": "approve", "items": items, "bundle_hash": bundle_hash })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["item_count"], 2);
+    let stored: i64 = sqlx::query("SELECT COUNT(*) FROM dspec_bundle_items WHERE project_uid = ? AND bundle_hash = ?")
+        .bind(&project)
+        .bind(&bundle_hash)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(stored, 2);
+
+    // A supplied hash that does not match the items is refused; so is a changed document.
+    let (status, body) = post(
+        app.clone(),
+        format!("/api/plugins/dspec/projects/{project}/signatures"),
+        Some(json!({ "signer": "steward-zen", "intent": "approve", "items": items, "bundle_hash": "00".repeat(32) })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let mut tampered = items.clone();
+    tampered[0]["content_sha256"] = json!("11".repeat(32));
+    let (status, body) = post(
+        app.clone(),
+        format!("/api/plugins/dspec/projects/{project}/signatures"),
+        Some(json!({ "signer": "steward-zen", "intent": "approve", "items": tampered })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    // A signed scan is sealed at rest, served under its sha256, and referenced by a manual signature.
+    let png: Vec<u8> = {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend_from_slice(&[0u8; 24]);
+        bytes
+    };
+    let boundary = "----dspec-returned";
+    let mut form = Vec::new();
+    form.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"scan.png\"\r\nContent-Type: image/png\r\n\r\n").as_bytes());
+    form.extend_from_slice(&png);
+    form.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/plugins/dspec/projects/{project}/returned-files"))
+                .header("x-dlabsos-request", "true")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(form))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["mime"], "image/png");
+    let sha = body["returned_sha256"].as_str().unwrap().to_string();
+
+    let (status, headers, bytes) = get(
+        app.clone(),
+        format!("/api/plugins/dspec/projects/{project}/returned-files/{sha}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers.get("content-type").unwrap().to_str().unwrap(), "image/png");
+    assert_eq!(bytes.to_vec(), png, "the served bytes must be identical");
+
+    // A PDF-looking upload is accepted; anything else is refused by the sniffer.
+    let mut bogus = Vec::new();
+    bogus.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x.txt\"\r\nContent-Type: text/plain\r\n\r\n").as_bytes());
+    bogus.extend_from_slice(b"just text");
+    bogus.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/plugins/dspec/projects/{project}/returned-files"))
+                .header("x-dlabsos-request", "true")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(bogus))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

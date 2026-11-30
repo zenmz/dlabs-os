@@ -7,7 +7,8 @@ Ranges: DSpec `e219056..origin/main`, DProject `20a53d6..origin/main`, DVault `4
 Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` below refer to an extracted tree. Create it first: `mkdir -p /tmp/upstream-sync/X && git -C plugins/X archive origin/main | tar -x -C /tmp/upstream-sync/X` (X = DSpec, DProject, DVault).
 
 ### S6.0 DSpec base parity (re-open P5.7)
-- **Status:** partial. Done: generators + ✨ gate (S6.1), documents (status/choose/restore), links (backlinks, broken,
+- **Status:** done, with one honest exception (S6.2, blocked by D13). The last stubs are now real: `apply_template` builds all four industry packages (`src/templates.json`, `src/templates.rs`; catalog with real `docs_count`), returned files are a pipeline (PDF/JPEG/PNG sniffed, sealed through the host `secrets` key, named by sha256, served with the sniffed type, listed in `dspec_returned_files`), a manual signature accepts the scan as multipart, and signatures/bundles cover real versions (`src/bundle.rs`: `dspec.bundle/1` over sorted `doc|version|sha`, each item verified against the stored revision, client hash refused when it does not match, items persisted in `dspec_bundle_items`). ERD is real (DBML from `dspec_erd_tables`). Tests: `templates_bundles_and_returned_scans_are_real_artifacts`, `fold_version_moves_only_through_rebuild_and_catch_up_reconciles`.
+- **Was:** partial. Done: generators + ✨ gate (S6.1), documents (status/choose/restore), links (backlinks, broken,
   targets), drift, tags + changelog, members (update/remove/reset), proposals (accept/reject with state gates), audits
   (list/decide/stop with state gates), markdown import + preview, repo status from git, and honest 503s where the fold
   is missing — DSpec `0b4edce`, plus `3fb0353` for the gate.
@@ -83,7 +84,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `cargo test --manifest-path plugins/DSpec/Cargo.toml`; `cargo test -p dlabs-http --test dspec_test`.
 
 ### S6.4 DSpec frontend, design-system guard (nfr-13), docs
-- **Status:** partial. Done: `.docx` import (`src/docx.rs`, preview/store; test), and the nfr-13 guard as `plugins/DSpec/Tests/design_system_test.rs` (`befd624`) — six ACs with the upstream exceptions plus a test that the scan is not vacuous; `dist/`, `node_modules/` and `__tests__/` are skipped. Remaining: the docs pass (`README.md`, `docs/10-model-data.md`, `docs/50-ai.md`, `docs/pending-work.yml`) and any dialog shape drift; the Rust frontend already differs from `origin/main` by design (trimmed dialogs), so the upstream diffs are not apply-clean any more.
+- **Status:** done. `.docx` import; the nfr-13 guard (`plugins/DSpec/Tests/design_system_test.rs`, six ACs + a non-vacuity test); the GenerateSrs dialog now carries `ai_blocked` and the project window toasts `generator.aiBlocked.*`; `README`, `docs/10-model-data` (RebuildRequired) and `docs/50-ai` (server gate + catch-up reconcile) match the code; `frontend/dist` rebuilt and the guard still passes. The frontend keeps its Rust-trimmed dialogs, so upstream diffs are deliberately not apply-clean.
 - **Upstream:** `33ef28c`, `09be61f` (`Tests/Feature/DesignSystemConventionTest.php`, 128 lines), `f459ec6` (Charts preset follows the active kind), `e682a37` (docs).
 - **Rust target:** `plugins/DSpec/frontend/**`, `plugins/DSpec/Tests/design_system_test.rs` plus a `[[test]]` in `plugins/DSpec/Cargo.toml`, `plugins/DSpec/docs/**`, `README.md`.
 - **Change:**

@@ -61,7 +61,7 @@ Run alongside W1-W4 when the DMarket track is blocked; each item is in its area 
 | 1 | S5.11 zoom in the status bar, S5.10 Git page | - |
 | 2 | S5.1 + S5.2 DCode task worker | - |
 | 3 | S5.13 Tasks redesign (closes S5.5, S5.7) | S5.2 |
-| 4 | DSpec fold (`FoldRunner`, `Rebuilder`, `Ingestor`) → S6.0, S6.3 | guest job schedule (W0) |
+| 4 | **Done:** DSpec fold gate + catch-up (`src/fold.rs`, `src/audit.rs`), S6.0 stubs (templates, returned files, bundle signing) and S6.4 (guard, DOCX, dialogs, docs) | guest job schedule (W0) |
 | 5 | S6.2, S6.4 | fold; owner decision D13 |
 | 6 | S7.1 shared projects, S7.2 | project sharing in DProject |
 | 7 | S1.15 Liquid Glass | - |
