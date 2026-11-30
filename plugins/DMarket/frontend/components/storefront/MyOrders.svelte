@@ -1,6 +1,6 @@
-<!-- Buyer's orders with the full OrderService state machine: submitted -> accepted -> payment_reported -> approved/delivered, or rejected/cancelled/expired. -->
+<!-- Buyer's orders with the full OrderService state machine: submitted -> accepted -> payment_reported -> approved/delivered (a free offer goes submitted -> approved), or rejected/cancelled/expired. -->
 <script>
-    import { Toolbar, Select, Button, DataGrid, StatusText, EmptyState } from '@dlabsos/ui';
+    import { PageHeader, Stack, Toolbar, Select, Button, DataGrid, StatusText, EmptyState } from '@dlabsos/ui';
     import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
     import { statusState, statusLabel } from '../../lib/status.js';
@@ -37,10 +37,8 @@
     }
 </script>
 
-<div class="dm-orders-page">
-    <h2 class="dm-orders-title">{$t('orders.title')}</h2>
-
-    <Toolbar>
+<PageHeader title={$t('orders.title')} nav={false}>
+    <svelte:fragment slot="actions">
         <Select
             bind:value={statusFilter}
             options={[
@@ -52,11 +50,11 @@
                 { value: 'delivered', label: 'Delivered' },
             ]}
         />
-        <svelte:fragment slot="end">
-            <Button variant="ghost" size="sm" icon="rotate-cw" iconOnly title="Refresh" on:click={refresh} />
-        </svelte:fragment>
-    </Toolbar>
+        <Button variant="secondary" icon="rotate-cw" iconOnly title="Refresh" on:click={refresh} />
+    </svelte:fragment>
+</PageHeader>
 
+<Stack gap={3} fill>
     {#if list.length === 0}
         <EmptyState icon="mailbox" title={$t('orders.emptyTitle')} description={$t('orders.emptyDesc')} />
     {:else}
@@ -67,9 +65,10 @@
                         <StatusText state={statusState('order', row.status)} text={statusLabel('order', row.status)} />
                     {:else if column.key === 'action'}
                         {#if row.status === 'accepted'}
-                            <Button variant="secondary" size="sm" on:click={() => openReportPayment(row)}>{$t('orders.reportPay')}</Button>
+                            <Button variant="secondary" on:click={() => openReportPayment(row)}>{$t('orders.reportPay')}</Button>
                         {:else if row.status === 'submitted'}
-                            <Button variant="ghost" size="sm" on:click={() => cancel(row)}>{$t('orders.cancelLabel')}</Button>
+                            {#if row.free}<span class="dm-orders-hint">{$t('orders.freeWaiting')}</span>{/if}
+                            <Button variant="ghost" on:click={() => cancel(row)}>{$t('orders.cancelLabel')}</Button>
                         {/if}
                     {:else}
                         {row[column.key]}
@@ -78,12 +77,13 @@
             </DataGrid>
         </div>
     {/if}
-</div>
+</Stack>
 
 <style>
     @layer dlabsos.components {
         .dm-orders-page { display: flex; flex-direction: column; gap: var(--dlabsos-space-3); height: 100%; }
         .dm-orders-title { margin: 0; font-size: var(--dlabsos-fs-lg); }
         .dm-orders-grid-wrap { flex: 1; min-height: 0; overflow: auto; }
+        .dm-orders-hint { color: var(--dlabsos-text-muted); font-size: var(--dlabsos-fs-sm); margin-right: var(--dlabsos-space-2); }
     }
 </style>

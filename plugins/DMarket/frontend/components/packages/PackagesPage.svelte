@@ -4,7 +4,7 @@
 -->
 <script>
     import { onMount } from 'svelte';
-    import { Button, Card, EmptyState, Muted, StatusText } from '@dlabsos/ui';
+    import { PageHeader, Stack, SettingsList, Row, Button, Card, EmptyState, Muted, StatusText } from '@dlabsos/ui';
     import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
 
@@ -99,12 +99,13 @@
     });
 </script>
 
-<div class="dm-pkg-page">
-    <div class="dm-pkg-head">
-        <h2 class="dm-pkg-title">{$t('pkg.title')}</h2>
-        <Button variant="ghost" size="sm" icon="rotate-cw" iconOnly title={$t('pkg.reload')} on:click={refresh} />
-    </div>
+<PageHeader title={$t('pkg.title')} nav={false}>
+    <svelte:fragment slot="actions">
+        <Button variant="secondary" icon="rotate-cw" iconOnly title={$t('pkg.reload')} on:click={refresh} />
+    </svelte:fragment>
+</PageHeader>
 
+<Stack gap={3}>
     {#if rebuild && ['queued', 'running'].includes(rebuild.state)}
         <Card title={$t('pkg.applying')}>
             <Muted text={`${rebuild.step ?? $t('pkg.waitingWorker')} (${rebuild.index ?? 0}/${rebuild.total ?? 0})`} />
@@ -118,25 +119,22 @@
             description={$t('pkg.emptyDesc')}
         />
     {:else}
-        <!-- button list instead of <DataGrid>: rows must be clickable and DataGrid has no row event -->
-        <div class="dm-pkg-list">
-            <div class="dm-pkg-row dm-pkg-head-row">
-                <span>{$t('pkg.colProduct')}</span><span>{$t('pkg.colVersion')}</span><span>{$t('pkg.colSize')}</span><span>{$t('pkg.colStatus')}</span>
-            </div>
+        <SettingsList>
             {#each rows as row (row.product_id)}
-                <button
-                    type="button"
-                    class="dm-pkg-row"
-                    class:is-selected={selectedId === row.product_id}
+                <Row
+                    interactive
+                    icon="package"
+                    iconTint={selectedId === row.product_id ? 'blue' : 'gray'}
+                    title={row.product_id}
+                    description={`${row.version} · ${row.size}`}
                     on:click={() => select(row)}
                 >
-                    <span>{row.product_id}</span>
-                    <span>{row.version}</span>
-                    <span>{row.size}</span>
-                    <span><StatusText state={rowStatus(row).state} text={rowStatus(row).text} /></span>
-                </button>
+                    <svelte:fragment slot="trailing">
+                        <StatusText state={rowStatus(row).state} text={rowStatus(row).text} />
+                    </svelte:fragment>
+                </Row>
             {/each}
-        </div>
+        </SettingsList>
     {/if}
 
     {#if selected}
@@ -175,17 +173,17 @@
                 {/if}
 
                 <div class="dm-pkg-actions">
-                    <Button size="sm" disabled={!!busy} on:click={fetchBytes}>
+                    <Button disabled={!!busy} on:click={fetchBytes}>
                         {busy === selected.release_id ? $t('pkg.fetching') : $t('pkg.fetch')}
                     </Button>
-                    <Button size="sm" variant="primary" disabled={!detail?.installable || !!busy} on:click={install}>
+                    <Button variant="primary" disabled={!detail?.installable || !!busy} on:click={install}>
                         Install
                     </Button>
                 </div>
             {/if}
         </Card>
     {/if}
-</div>
+</Stack>
 
 <style>
     @layer dlabsos.components {

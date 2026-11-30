@@ -1,127 +1,199 @@
-<!-- Product card for Discover & Catalog, wrapped in a <button> (Card does not forward DOM click) for keyboard access; coming-soon cards are not clickable. -->
+<!-- App Store / Play Store ProductCard: supports `showcase` (16:9 banner + app icon + rating + price) and `compact` (app icon + rating + tag + price) modes using @dlabsos/ui Thumbnail, Rating, Card, Badge, Tag, Button. -->
 <script>
     import { createEventDispatcher } from 'svelte';
-    import { Card, Badge, Tag, Muted, Avatar, resolveIcon } from '@dlabsos/ui';
+    import { Card, Badge, Tag, Muted, Button, Thumbnail, Rating } from '@dlabsos/ui';
     import { scopedT } from '@dlabsos/i18n';
 
-    export let product;
+    let { product, compact = false, showcase = false } = $props();
 
     const t = scopedT('dmarket');
-
     const dispatch = createEventDispatcher();
 
-    $: IconCmp = resolveIcon(product.icon);
-
-    function handleClick() {
+    function handleSelect() {
         if (product.comingSoon) return;
         dispatch('select', product);
     }
 </script>
 
-<button
-    type="button"
-    class="dm-card"
-    class:is-coming-soon={product.comingSoon}
-    on:click={handleClick}
-    disabled={product.comingSoon}
->
-    <Card flush>
-        <div class="dm-card-body">
-            <div class="dm-card-icon">
-                <svelte:component this={IconCmp} size={22} strokeWidth={1.6} />
+{#if showcase}
+    <Card clickable={!product.comingSoon} flush on:click={handleSelect}>
+        <div class="dm-showcase-banner">
+            <Thumbnail
+                src={product.bannerUrl ?? ''}
+                alt={product.name}
+                icon={product.icon}
+                ratio="16 / 9"
+            />
+        </div>
+        <div class="dm-showcase-body">
+            <div class="dm-icon-box">
+                <Thumbnail
+                    src={product.iconUrl ?? ''}
+                    alt={product.name}
+                    icon={product.icon}
+                    ratio="1 / 1"
+                />
             </div>
-            <div class="dm-card-main">
-                <div class="dm-card-title-row">
-                    <span class="dm-card-name">{product.name}</span>
-                    {#if product.badge}<Tag text={product.badge} />{/if}
-                </div>
-                <Muted as="p" text={product.tagline} />
-                <div class="dm-card-footer">
-                    <span class="dm-card-vendor">
-                        <Avatar name={product.vendor} size={18} />
-                        {product.vendor}
-                        {#if product.vendorVerified}<Badge variant="accent" text="Verified" />{/if}
-                    </span>
-                    {#if product.comingSoon}
-                        <Muted text={$t('card.comingSoon')} />
-                    {:else}
-                        <span class="dm-card-price">{product.price}</span>
+            <div class="dm-row-main">
+                <div class="dm-row-title">
+                    <span class="dm-app-name">{product.name}</span>
+                    {#if product.discountPct}
+                        <Badge variant="accent" text={`-${product.discountPct}%`} />
                     {/if}
                 </div>
+                <div class="dm-rating-row">
+                    <Rating readonly value={Math.round(product.rating ?? 5)} size={13} />
+                    <Tag text={product.category} />
+                </div>
+            </div>
+            <div class="dm-row-cta">
+                {#if product.comingSoon}
+                    <Muted text={$t('card.comingSoon')} />
+                {:else}
+                    <Button variant={product.isBundle ? 'primary' : 'secondary'} on:click={handleSelect}>
+                        {product.isFree ? $t('card.free') : product.price}
+                    </Button>
+                {/if}
             </div>
         </div>
     </Card>
-</button>
+{:else if compact}
+    <Card clickable={!product.comingSoon} on:click={handleSelect}>
+        <div class="dm-row" class:is-coming-soon={product.comingSoon}>
+            <div class="dm-icon-box">
+                <Thumbnail
+                    src={product.iconUrl ?? ''}
+                    alt={product.name}
+                    icon={product.icon}
+                    ratio="1 / 1"
+                />
+            </div>
+            <div class="dm-row-main">
+                <div class="dm-row-title">
+                    <span class="dm-app-name">{product.name}</span>
+                    {#if product.discountPct}
+                        <Badge variant="accent" text={`-${product.discountPct}%`} />
+                    {:else if product.isBundle}
+                        <Tag text="Bundle" />
+                    {/if}
+                </div>
+                <Muted as="p" text={product.tagline} />
+                <div class="dm-rating-row">
+                    <Rating readonly value={Math.round(product.rating ?? 5)} size={12} />
+                    <Muted text={product.category} />
+                </div>
+            </div>
+            <div class="dm-row-cta">
+                {#if product.comingSoon}
+                    <Muted text={$t('card.comingSoon')} />
+                {:else}
+                    {#if product.originalPrice}
+                        <span class="dm-price-old">{product.originalPrice}</span>
+                    {/if}
+                    <Button variant={product.isBundle ? 'primary' : 'secondary'} on:click={handleSelect}>
+                        {product.isFree ? $t('card.free') : product.price}
+                    </Button>
+                {/if}
+            </div>
+        </div>
+    </Card>
+{:else}
+    <Card clickable={!product.comingSoon} on:click={handleSelect}>
+        <div class="dm-row" class:is-coming-soon={product.comingSoon}>
+            <div class="dm-icon-box">
+                <Thumbnail
+                    src={product.iconUrl ?? ''}
+                    alt={product.name}
+                    icon={product.icon}
+                    ratio="1 / 1"
+                />
+            </div>
+            <div class="dm-row-main">
+                <div class="dm-row-title">
+                    <span class="dm-app-name">{product.name}</span>
+                    {#if product.discountPct}
+                        <Badge variant="accent" text={`-${product.discountPct}%`} />
+                    {/if}
+                </div>
+                <Muted as="p" text={product.tagline} />
+            </div>
+            <div class="dm-row-cta">
+                <Button variant="secondary" on:click={handleSelect}>
+                    {product.isFree ? $t('card.free') : (product.price ?? $t('card.comingSoon'))}
+                </Button>
+            </div>
+        </div>
+    </Card>
+{/if}
 
 <style>
     @layer dlabsos.components {
-        .dm-card {
-            display: block;
+        .dm-showcase-banner {
             width: 100%;
-            text-align: left;
-            padding: 0;
-            border: none;
-            background: none;
-            cursor: pointer;
-            border-radius: var(--dlabsos-radius-md);
-            transition: transform 0.12s ease;
+            overflow: hidden;
         }
-        .dm-card:hover:not(:disabled) {
-            transform: translateY(-1px);
-        }
-        .dm-card:disabled {
-            cursor: default;
-        }
-        .dm-card.is-coming-soon :global(.dlabsos-card) {
-            opacity: 0.6;
-            border-style: dashed;
-        }
-        .dm-card-body {
+        .dm-showcase-body {
             display: flex;
+            align-items: center;
             gap: var(--dlabsos-space-3);
             padding: var(--dlabsos-space-3);
         }
-        .dm-card-icon {
-            flex: 0 0 auto;
-            width: 2.5rem;
-            height: 2.5rem;
-            border-radius: var(--dlabsos-radius-md);
-            background: rgb(var(--dlabsos-blue-rgb) / 0.12);
-            color: var(--dlabsos-blue);
+        .dm-row {
             display: flex;
             align-items: center;
-            justify-content: center;
+            gap: var(--dlabsos-space-3);
         }
-        .dm-card-main {
+        .dm-row.is-coming-soon {
+            opacity: 0.6;
+        }
+        .dm-icon-box {
+            flex: 0 0 auto;
+            width: 3.25rem;
+            height: 3.25rem;
+            border-radius: var(--dlabsos-radius-lg);
+            overflow: hidden;
+        }
+        .dm-row-main {
             flex: 1;
             min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 0.15rem;
         }
-        .dm-card-title-row {
+        .dm-row-main :global(p) {
+            margin: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .dm-row-title {
             display: flex;
             align-items: center;
             gap: var(--dlabsos-space-2);
-            margin-bottom: var(--dlabsos-space-1);
         }
-        .dm-card-name {
+        .dm-app-name {
             font-weight: 600;
             font-size: var(--dlabsos-fs-md);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
-        .dm-card-footer {
+        .dm-rating-row {
             display: flex;
             align-items: center;
-            justify-content: space-between;
             gap: var(--dlabsos-space-2);
-            margin-top: var(--dlabsos-space-2);
-            font-size: var(--dlabsos-fs-sm);
         }
-        .dm-card-vendor {
+        .dm-row-cta {
+            flex: 0 0 auto;
             display: flex;
-            align-items: center;
-            gap: var(--dlabsos-space-1);
-            color: var(--dlabsos-text-muted);
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 0.15rem;
         }
-        .dm-card-price {
-            font-weight: 600;
+        .dm-price-old {
+            font-size: var(--dlabsos-fs-xs);
+            color: var(--dlabsos-text-muted);
+            text-decoration: line-through;
         }
     }
 </style>

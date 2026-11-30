@@ -95,6 +95,7 @@ Platform only: desktop kernel, package system, P2P kernel, runner, license gate.
 | [10-planning/35-whatsapp-extraction-and-viewer-plan](10-planning/35-whatsapp-extraction-and-viewer-plan.md) | WhatsApp backup extraction plan |
 | [10-planning/40-agent-mesh](10-planning/40-agent-mesh.md) | Package agents, personal assistant, cross-peer tasks |
 | [10-planning/50-rust-desktop](10-planning/50-rust-desktop/README.md) | Rust desktop rewrite: target architecture, plugin runtime, migration, executable workplan |
+| [10-planning/60-dmarket-single-store-key-and-pin](10-planning/60-dmarket-single-store-key-and-pin.md) | One signing key per node and its PIN: the DMarket key model |
 | [20-research/20261117-go-iroh-interop](20-research/20261117-go-iroh-interop.md) | Rewriting p2pd in Go (deferred) |
 | [20-research/20261118-setup-localhost-windows](20-research/20261118-setup-localhost-windows.md) | Core on Windows localhost |
 | [20-research/20261119-daemon-build-path-with-spaces](20-research/20261119-daemon-build-path-with-spaces.md) | Daemon build with spaces in path |

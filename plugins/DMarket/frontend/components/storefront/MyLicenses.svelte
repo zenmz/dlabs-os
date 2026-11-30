@@ -1,6 +1,6 @@
 <!-- License Center: all entitlements (inactive ones with reasons), running trials, forest freshness and core gate readiness (observation only); runes because the state changes async. -->
 <script>
-    import { Button, DataGrid, StatusText, EmptyState } from '@dlabsos/ui';
+    import { PageHeader, Stack, SectionTitle, Button, DataGrid, StatusText, EmptyState } from '@dlabsos/ui';
     import { scopedT } from '@dlabsos/i18n';
     import { useDmarket } from '../../context.js';
     import { statusState, statusLabel } from '../../lib/status.js';
@@ -51,11 +51,13 @@
     }
 </script>
 
-<div class="dm-licenses-page">
-    <div class="dm-licenses-header">
-        <h2 class="dm-licenses-title">{$t('lic.title')}</h2>
-        <Button variant="ghost" size="sm" icon="rotate-cw" iconOnly title="Refresh" on:click={refresh} />
-    </div>
+<PageHeader title={$t('lic.title')} nav={false}>
+    <svelte:fragment slot="actions">
+        <Button variant="secondary" icon="rotate-cw" iconOnly title="Refresh" on:click={refresh} />
+    </svelte:fragment>
+</PageHeader>
+
+<Stack gap={3}>
 
     {#if freshness}
         <div class="dm-freshness" class:dm-freshness-warn={freshness.stale || freshness.forked}>
@@ -136,7 +138,7 @@
             </div>
         {/if}
     {/if}
-</div>
+</Stack>
 
 <style>
     @layer dlabsos.components {

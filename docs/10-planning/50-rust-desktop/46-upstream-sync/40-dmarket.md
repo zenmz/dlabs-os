@@ -237,7 +237,8 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `cargo test -p dlabs-http --test dmarket_plugin_test`.
 
 ### S4.8 App Store UI redesign (storefront, bundles, discovery, submit page, payment channels, buyer key)
-- **Status:** todo. Rust `plugins/DMarket/frontend` looks like the pre-range version: there is no `components/developer/`, `CreateBuyerKeyDialog.svelte` or `PaymentChannelList.svelte`, and the store has no `/discovery`, `/submissions` or `/buyer-key` calls (`store/market.svelte.js`). Every `@dlabsos/ui` primitive the new UI uses is exported in `resources/js/kernel/components/ui/index.js`.
+- **Status:** done for the shipped routes. The upstream frontend at the working tree is in place (`store/market.svelte.js`, `lib/format.js`, storefront components incl. `Discover`, `Catalog`, `ProductDetail`, `MyOrders`, `MyLicenses`, `Stores`, `StoreDetail`, `SubmitAppPage`, `PackagesPage`, `CreateBuyerKeyDialog`, `ReportPaymentDialog`, `PaymentChannelList`), plus `GET /local-plugins` for the submit shortcut. **Org and reseller modes are not mounted** (`OrgWorkspace`, `ResellerPage`): their routes are S4.15/S4.16 (W4). The bundle builds and the dev app serves it (155 KB); `lang/en.json` and `id.json` hold the same 298 keys.
+- **Was:** Rust `plugins/DMarket/frontend` looks like the pre-range version: there is no `components/developer/`, `CreateBuyerKeyDialog.svelte` or `PaymentChannelList.svelte`, and the store has no `/discovery`, `/submissions` or `/buyer-key` calls (`store/market.svelte.js`). Every `@dlabsos/ui` primitive the new UI uses is exported in `resources/js/kernel/components/ui/index.js`.
 - **Upstream:** 32249bb, 29ec5cf, ee04d4d: `plugins/DMarket/frontend/**`.
 - **Rust target:** `plugins/DMarket/frontend/**`, `plugins/DMarket/frontend/dist/*` (rebuilt).
 - **Change:**

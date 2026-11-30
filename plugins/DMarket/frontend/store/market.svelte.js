@@ -1,4 +1,4 @@
-// DMarket buyer domain model (Svelte 5 runes), backed by DMarketBuyerController.
+// DMarket buyer & developer domain model (Svelte 5 runes), backed by DMarketBuyerController & DMarketSubmissionController.
 import { tSync } from '@dlabsos/i18n';
 
 const t = (key, params) => tSync(key, params, 'dmarket');
@@ -7,9 +7,14 @@ export function createBuyerStore({ toast, apiBase } = {}) {
     const emitToast = (message, variant = 'info') => toast?.({ message, variant });
 
     async function apiFetch(path, options = {}) {
+        const isForm = options.body instanceof FormData;
+        const headers = isForm
+            ? { Accept: 'application/json', ...(options.headers ?? {}) }
+            : { 'Content-Type': 'application/json', Accept: 'application/json', ...(options.headers ?? {}) };
+
         const res = await fetch(`${apiBase}${path}`, {
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             ...options,
+            headers,
         });
         const body = res.status === 204 ? null : await res.json().catch(() => null);
         if (!res.ok) {
@@ -20,7 +25,6 @@ export function createBuyerStore({ toast, apiBase } = {}) {
 
     let product = $state(null);
     let offers = $state([]);
-    // `product`/`offers` above still point at `dlabsos-core` so the activation screen keeps its shape; both come from the same response
     let products = $state([]);
     let catalogSettling = $state(false);
     let orders = $state([]);
@@ -29,6 +33,20 @@ export function createBuyerStore({ toast, apiBase } = {}) {
     let gateReadiness = $state(null);
     let freshness = $state(null);
     let loadingCatalog = $state(false);
+
+    let reachableContacts = $state([]);
+    let nearbyPeers = $state([]);
+    let loadingNearby = $state(false);
+
+    let stores = $state([]);
+    let ownProfile = $state(null);
+    let ownEndpointId = $state(null);
+    let loadingStores = $state(false);
+    let savingProfile = $state(false);
+    let localPlugins = $state([]);
+    let loadingLocalPlugins = $state(false);
+    let submissions = $state([]);
+    let submittingApp = $state(false);
 
     const pendingOrders = $derived(orders.filter((o) => !['delivered', 'rejected', 'cancelled', 'expired'].includes(o.status)));
     const historyOrders = $derived(orders.filter((o) => ['delivered', 'rejected', 'cancelled', 'expired'].includes(o.status)));
@@ -48,6 +66,118 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         }
     }
 
+    async function loadNearby() {
+        loadingNearby = true;
+        try {
+            const data = await apiFetch('/discovery/nearby');
+            reachableContacts = data.reachable_contacts ?? [];
+            nearbyPeers = data.nearby_peers ?? [];
+        } catch {
+            reachableContacts = [];
+            nearbyPeers = [];
+        } finally {
+            loadingNearby = false;
+        }
+    }
+
+    async function connectPeer(endpointId) {
+        try {
+            await apiFetch('/discovery/connect', {
+                method: 'POST',
+                body: JSON.stringify({ endpoint_id: endpointId }),
+            });
+            emitToast(t('discovery.connected', { id: endpointId.slice(0, 10) }), 'success');
+            await loadNearby();
+            return true;
+        } catch (e) {
+            emitToast(e.message, 'danger');
+            return false;
+        }
+    }
+
+    async function loadStores() {
+        loadingStores = true;
+        try {
+            const data = await apiFetch('/stores');
+            stores = data.stores ?? [];
+            ownProfile = data.own_profile ?? null;
+            ownEndpointId = data.own_endpoint_id ?? null;
+        } catch {
+            stores = [];
+        } finally {
+            loadingStores = false;
+        }
+    }
+
+    async function saveStoreProfile(payload) {
+        savingProfile = true;
+        try {
+            const data = await apiFetch('/store-profile', {
+                method: 'PUT',
+                body: JSON.stringify(payload),
+            });
+            ownProfile = data.profile ?? null;
+            emitToast(t('stores.profileSaved'), 'success');
+            await loadStores();
+            return ownProfile;
+        } catch (e) {
+            emitToast(e.message, 'danger');
+            return null;
+        } finally {
+            savingProfile = false;
+        }
+    }
+
+    async function loadLocalPlugins() {
+        loadingLocalPlugins = true;
+        try {
+            const data = await apiFetch('/local-plugins');
+            localPlugins = data.plugins ?? [];
+        } catch {
+            localPlugins = [];
+        } finally {
+            loadingLocalPlugins = false;
+        }
+    }
+
+    async function loadSubmissions() {
+        try {
+            const data = await apiFetch('/submissions');
+            submissions = data.submissions ?? [];
+        } catch {
+            submissions = [];
+        }
+    }
+
+    async function resendSubmission(submissionId) {
+        try {
+            const updated = await apiFetch(`/submissions/${submissionId}/resend`, { method: 'POST' });
+            submissions = submissions.map((s) => (s.submission_id === submissionId ? updated : s));
+            return updated;
+        } catch (e) {
+            emitToast(e.message, 'danger');
+            return null;
+        }
+    }
+
+    async function submitApp(formData) {
+        submittingApp = true;
+        try {
+            const created = await apiFetch('/submissions', {
+                method: 'POST',
+                body: formData,
+            });
+            submissions = [created, ...submissions];
+            emitToast(t('submit.success', { name: created.display_name }), 'success');
+            return created;
+        } catch (e) {
+            emitToast(e.message, 'danger');
+            return null;
+        } finally {
+            submittingApp = false;
+        }
+    }
+
     async function loadOrders() {
         try {
             const data = await apiFetch('/orders');
@@ -60,7 +190,6 @@ export function createBuyerStore({ toast, apiBase } = {}) {
     async function loadLicenses() {
         try {
             const data = await apiFetch('/licenses');
-            // includes inactive licenses: a revoked/expired one vanishing explains nothing to its owner
             licenses = data.licenses ?? [];
             trials = data.trials ?? [];
             freshness = data.freshness ?? null;
@@ -70,13 +199,14 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         }
     }
 
-    async function submitOrder({ offerId, requestedTermDays, buyerNote, passphrase }) {
+    // offer_hash pins the exact version and seller the buyer is looking at
+    async function submitOrder({ offerId, offerHash, free, requestedTermDays, buyerNote, passphrase }) {
         try {
             const created = await apiFetch('/orders', {
                 method: 'POST',
-                body: JSON.stringify({ offer_id: offerId, requested_term_days: requestedTermDays ?? null, buyer_note: buyerNote ?? null, passphrase }),
+                body: JSON.stringify({ offer_id: offerId, offer_hash: offerHash ?? null, requested_term_days: requestedTermDays ?? null, buyer_note: buyerNote ?? null, passphrase }),
             });
-            orders = [created, ...orders];
+            orders = [{ ...created, free: !!free }, ...orders];
             emitToast(t('store.orderSubmitted', { orderId: created.order_id }), 'success');
             return created;
         } catch (e) {
@@ -85,7 +215,41 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         }
     }
 
-    async function reportPayment(orderId, { transferReference, transferTimeClaimed, amountClaimed, proofBlobId, passphrase }) {
+    async function buyerKeyExists() {
+        try {
+            return !!(await apiFetch('/buyer-key')).exists;
+        } catch {
+            return true;
+        }
+    }
+
+    async function createBuyerKey(passphrase) {
+        try {
+            await apiFetch('/buyer-key', { method: 'POST', body: JSON.stringify({ passphrase }) });
+            return true;
+        } catch (e) {
+            emitToast(e.message, 'danger');
+            return false;
+        }
+    }
+
+    async function uploadPaymentProof(orderId, file) {
+        const form = new FormData();
+        form.append('proof', file);
+        try {
+            const res = await fetch(`${apiBase}/orders/${orderId}/payment-proof`, { method: 'POST', headers: { Accept: 'application/json' }, body: form });
+            const body = await res.json().catch(() => null);
+            if (!res.ok) throw new Error(body?.message ?? `HTTP ${res.status}`);
+
+            return body.proof_blob_id;
+        } catch (e) {
+            emitToast(e.message, 'danger');
+
+            return null;
+        }
+    }
+
+    async function reportPayment(orderId, { transferReference, transferTimeClaimed, amountClaimed, proofBlobId, paymentChannel, passphrase }) {
         try {
             const updated = await apiFetch(`/orders/${orderId}/report-payment`, {
                 method: 'POST',
@@ -94,6 +258,7 @@ export function createBuyerStore({ toast, apiBase } = {}) {
                     transfer_time_claimed: transferTimeClaimed ?? null,
                     amount_claimed: amountClaimed,
                     proof_blob_id: proofBlobId ?? null,
+                    payment_channel: paymentChannel ? { kind: paymentChannel.kind, label: paymentChannel.label } : null,
                     passphrase,
                 }),
             });
@@ -121,11 +286,10 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         }
     }
 
-    // packages: license state and byte state are tracked separately (an active license with bytes not yet arrived is normal)
     let packages = $state([]);
     let packagePlatform = $state('');
     let packageDetail = $state(null);
-    let packageBusy = $state(''); // release_id being fetched/installed
+    let packageBusy = $state('');
     let rebuild = $state(null);
 
     async function loadPackages() {
@@ -138,7 +302,6 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         }
     }
 
-    /** Detail is the only place bytes are actually verified (sha256 up to 64 MB). */
     async function loadPackageDetail(releaseId) {
         packageDetail = null;
         try {
@@ -157,7 +320,6 @@ export function createBuyerStore({ toast, apiBase } = {}) {
             await Promise.all([loadPackages(), loadPackageDetail(releaseId)]);
             return result;
         } catch (e) {
-            // the sources already tried are in `delivery.attempts` and shown as-is
             emitToast(e.message, 'danger');
             await loadPackages();
             return null;
@@ -190,14 +352,12 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         return rebuild;
     }
 
-    // realtime sync: order/license objects arrive via P2P mailbox with no click here; works without Echo (manual refresh only)
     let unsubscribeRealtime = () => {};
     if (typeof window !== 'undefined' && typeof window.Echo !== 'undefined') {
         const orderChannel = window.Echo.channel('dmarket-orders');
         const licenseChannel = window.Echo.channel('licenses');
 
         orderChannel.listen('.dmarket.order-inbox-changed', () => loadOrders());
-        // a license change likely moves its order too (approved -> delivered), so reload both
         licenseChannel.listen('.license.entitlement-changed', () => {
             loadLicenses();
             loadOrders();
@@ -210,14 +370,21 @@ export function createBuyerStore({ toast, apiBase } = {}) {
     }
 
     return {
-        /** Called on plugin unmount so Echo listeners do not pile up. */
         destroy() { unsubscribeRealtime(); },
+        get apiBase() { return apiBase; },
         get product() { return product; },
         get offers() { return offers; },
         get products() { return products; },
-        /** Offers of one product, so the detail screen does not always show the OS activation offer. */
         offersFor(productId) {
             return products.find((e) => e.product?.product_id === productId)?.offers ?? [];
+        },
+        offerByHash(offerHash) {
+            for (const entry of products) {
+                const found = entry.offers?.find((o) => o.offer_hash === offerHash);
+                if (found) return found;
+            }
+
+            return null;
         },
         get catalogSettling() { return catalogSettling; },
         get orders() { return orders; },
@@ -228,16 +395,39 @@ export function createBuyerStore({ toast, apiBase } = {}) {
         get gateReadiness() { return gateReadiness; },
         get freshness() { return freshness; },
         get loadingCatalog() { return loadingCatalog; },
+        get reachableContacts() { return reachableContacts; },
+        get nearbyPeers() { return nearbyPeers; },
+        get loadingNearby() { return loadingNearby; },
+        get stores() { return stores; },
+        get ownProfile() { return ownProfile; },
+        get ownEndpointId() { return ownEndpointId; },
+        get loadingStores() { return loadingStores; },
+        get savingProfile() { return savingProfile; },
+        get localPlugins() { return localPlugins; },
+        get loadingLocalPlugins() { return loadingLocalPlugins; },
+        get submissions() { return submissions; },
+        get submittingApp() { return submittingApp; },
         get packages() { return packages; },
         get packagePlatform() { return packagePlatform; },
         get packageDetail() { return packageDetail; },
         get packageBusy() { return packageBusy; },
         get rebuild() { return rebuild; },
         loadCatalog,
+        loadStores,
+        saveStoreProfile,
+        loadNearby,
+        connectPeer,
+        loadLocalPlugins,
+        loadSubmissions,
+        submitApp,
         loadOrders,
         loadLicenses,
         submitOrder,
         reportPayment,
+        uploadPaymentProof,
+        buyerKeyExists,
+        createBuyerKey,
+        resendSubmission,
         cancelOrder,
         loadPackages,
         loadPackageDetail,

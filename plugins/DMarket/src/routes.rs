@@ -81,6 +81,9 @@ pub fn register_routes(router: &mut Router) {
     router.post("/migrations/:migrationId/reject", handle_migration_reject);
     router.post("/migrations/:migrationId/claim", handle_migration_claim);
 
+    // Locally installed plugins the owner may submit without zipping by hand.
+    router.get("/local-plugins", handle_local_plugins);
+
     // Telemetry and ratings: buyers report back, the store reads the aggregate.
     router.post("/telemetry/install", handle_telemetry_install);
     router.post("/telemetry/error", handle_telemetry_error);
@@ -542,6 +545,27 @@ fn handle_store_untrust(req: Request) -> Result<Response, ApiError> {
     let store = req.param("storePubkey").unwrap_or_default().to_string();
     crate::store::untrust(&store).map_err(internal)?;
     Ok(Response::json(&json!({ "trusted": false, "store_pubkey": store })))
+}
+
+/// Installed plugins that are not protected and can be packed: the submit form's shortcut.
+fn handle_local_plugins(_req: Request) -> Result<Response, ApiError> {
+    let Some(list) = packages::list_installed().ok().and_then(|value| value.as_array().cloned()) else {
+        return Ok(Response::json(&json!({ "plugins": [] })));
+    };
+    let plugins: Vec<Value> = list
+        .iter()
+        .filter(|package| package.get("kind").and_then(Value::as_str) == Some("plugin"))
+        .filter(|package| package.get("protected").and_then(Value::as_bool) != Some(true))
+        .filter(|package| package.get("has_frontend").and_then(Value::as_bool) == Some(true))
+        .map(|package| {
+            json!({
+                "slug": package.get("slug"),
+                "name": package.get("name"),
+                "product_id": package.get("slug").and_then(Value::as_str).map(|slug| format!("plugin:{slug}")),
+            })
+        })
+        .collect();
+    Ok(Response::json(&json!({ "plugins": plugins })))
 }
 
 fn handle_migrations_index(_req: Request) -> Result<Response, ApiError> {
