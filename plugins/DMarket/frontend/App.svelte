@@ -16,6 +16,8 @@
     import MyLicenses from './components/storefront/MyLicenses.svelte';
     import PackagesPage from './components/packages/PackagesPage.svelte';
     import SubmitAppPage from './components/developer/SubmitAppPage.svelte';
+    import OrgWorkspace from './components/org/OrgWorkspace.svelte';
+    import ResellerPage from './components/reseller/ResellerPage.svelte';
 
     let { ctx } = $props();
 
@@ -47,6 +49,8 @@
     const NAV_ACCOUNT = [
         { key: 'orders', label: 'nav.orders', icon: 'mailbox' },
         { key: 'licenses', label: 'nav.licenses', icon: 'shield-check' },
+        { key: 'organization', label: 'nav.organization', icon: 'building-2' },
+        { key: 'reseller', label: 'nav.reseller', icon: 'badge-percent' },
         { key: 'submit', label: 'nav.submit', icon: 'upload-cloud' },
     ];
     const TAB_LABEL = {
@@ -230,6 +234,10 @@
             <MyOrders />
         {:else if active === 'licenses'}
             <MyLicenses />
+        {:else if active === 'organization'}
+            <OrgWorkspace />
+        {:else if active === 'reseller'}
+            <ResellerPage />
         {:else if active === 'packages'}
             <PackagesPage />
         {:else if active === 'submit'}

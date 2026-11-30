@@ -38,6 +38,8 @@ pub fn on_p2p_inbound(payload_json: &str) -> Result<(), String> {
         ("mailbox", LICENSE_APP) => handle_bundle_frame(&frame),
         ("mailbox", crate::submission::APP_PUBLISHER) => crate::submission::ingest_status(&frame),
         ("mailbox", TELEMETRY_APP) => handle_telemetry_frame(&trust, &frame),
+        ("mailbox", crate::org::APP) => crate::org::ingest_frame(&frame),
+        ("mailbox", crate::reseller::APP) => crate::reseller::ingest_frame(&frame),
         _ => Ok(()),
     }
 }

@@ -41,8 +41,9 @@ Their checkouts in `plugins/` stay read-only references; no GitHub repo is creat
 - **Depends on:** S4.11, S4.12, P2.1.
 - **Verify:** guest tests, wasm build, frontend bundle; a submission from a second dev node is reviewed and published.
 
-### P2.3 DLicenseOrg: organization license management (org side)
-- **Status:** todo
+### P2.3 DLicenseOrg: organization license management (org side) — **done**
+- **Status:** done in `plugins/DLicenseOrg` (guest `dlicenseorg`, migration `0001_baseline.sql` with the ten upstream tables). All 17 console routes are ported (`overview`, `profile`, `profile/verify`, `members`, `invites`, `members/:id/decide|offboard`, `requests`, `requests/:id/review`, `batches`, `batches/:id/report-payment`, `pools/order`, `seats/:id/reclaim`, `policies`, `audit`), with the member frames `org-join-request`, `org-license-request`, `org-device-heartbeat` and the DLabs frames `org-verified`, `org-invoice`, `org-activation-receipt`, `org-pool-grant`, `org-batch-status`. The pair test drives both sides through one wasm host: invite → auto-approved member, pooled seat request → `org_approved`, activation receipt → seat, reclaim → `reclaimed`, plus the 422s. `org-register`, `org-activation-batch`, `org-payment-reported` and `org-revoke-request` are sent to the configured DLabs endpoint; without one, a batch or verification is refused (422), never silently accepted.
+- **Was:** todo
 - **Upstream:** `435b395` (1 644 non-test PHP lines, 17 routes, 1 migration, 2 tests).
 - **Change:** member enrollment, activation requests to DLabs, consolidated B2B billing, prepaid seats. It answers the member client of S4.15 over mailbox app `dlicense-org` (`org-join-request`, `org-license-request` in; `org-join-decision`, `org-request-decision`, `org-seat-revoked` out). Port both sides against the same frame shapes and test them together.
 - **Depends on:** S4.15.

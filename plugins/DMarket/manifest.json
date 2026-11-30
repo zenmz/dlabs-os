@@ -44,7 +44,9 @@
                     "dmarket-license",
                     "dmarket-submissions",
                     "dmarket-telemetry",
-                    "dmarket-ops"
+                    "dmarket-ops",
+                    "dlicense-org",
+                    "dmarket-reseller"
                 ],
                 "feeds": [
                     "dmarket-catalog"

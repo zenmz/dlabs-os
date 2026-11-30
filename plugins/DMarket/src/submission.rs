@@ -35,7 +35,7 @@ fn now_stamp() -> String {
     crate::db::now_stamp()
 }
 
-fn random_suffix() -> String {
+pub(crate) fn random_suffix() -> String {
     // 12 lowercase letters from the clock plus a counter: unique enough for a local id, and never a security token.
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);

@@ -704,6 +704,8 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         include_str!("../../../plugins/DMarket/server/migrations/0006_telemetry_and_ratings.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0007_license_migrations.sql"),
         include_str!("../../../plugins/DMarket/server/migrations/0008_order_payments.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0009_org_client.sql"),
+        include_str!("../../../plugins/DMarket/server/migrations/0010_reseller.sql"),
     ];
     let package_opt = manager.get_package("dmarket").await;
     let dmarket_pool = package_opt
@@ -1119,6 +1121,122 @@ async fn a_locally_installed_plugin_is_packed_for_submission_without_a_zip_uploa
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_submission_defaults_the_publisher_name_to_the_own_store_profile() {
+    let f = setup_dmarket_fixture(true).await;
+    let boundary = "----dlabsos-profile";
+    let fields = [("product_id", "plugin:kasir-desa"), ("display_name", "Kasir Desa"), ("price_annual_idr", "0")];
+    let post = |fields: Vec<(&'static str, &'static str)>, zip: Vec<u8>, boundary: &'static str| {
+        let app = f.app.clone();
+        async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/plugins/dmarket/submissions")
+                    .header("x-dlabsos-request", "true")
+                    .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                    .body(Body::from(submission_form(boundary, &zip, &fields)))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    // No profile and no publisher name: the form is refused before anything is stored.
+    let resp = post(fields.to_vec(), submission_zip("kasir-desa", "Kasir Desa", true), boundary).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(
+        body["message"].as_str().unwrap_or_default().contains("Store profile must be created"),
+        "{body}"
+    );
+
+    // A signed profile supplies the publisher name.
+    let passphrase = "correct horse battery staple";
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/store-key")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let store_key_status = resp.status();
+    let store_key_body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(store_key_status, StatusCode::CREATED, "{store_key_body}");
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/plugins/dmarket/store-profile")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "display_name": "DLabs Studio", "passphrase": passphrase }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let resp = post(fields.to_vec(), submission_zip("kasir-desa", "Kasir Desa", true), boundary).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let row: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(row["publisher_name"], "DLabs Studio");
+
+    // A locally installed plugin is packed here and uses the same profile, with no publisher field at all.
+    let dir = f.state.workspace_root.join("plugins/Dkit");
+    std::fs::create_dir_all(dir.join("frontend/dist")).unwrap();
+    std::fs::write(
+        dir.join("manifest.json"),
+        json!({
+            "slug": "dkit",
+            "name": "DKit",
+            "version": "1.0.0",
+            "description": "A local toolkit",
+            "frontend": { "dist": "frontend/dist/main.js" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("frontend/dist/main.js"), "export function mount() {}").unwrap();
+    let boundary = "----dlabsos-profile-pack";
+    let mut body = Vec::new();
+    for (name, value) in [("local_plugin_slug", "dkit"), ("price_annual_idr", "0")] {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+        );
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let resp = f
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/plugins/dmarket/submissions")
+                .header("x-dlabsos-request", "true")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let row: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{row}");
+    assert_eq!(row["product_id"], "plugin:dkit");
+    assert_eq!(row["publisher_name"], "DLabs Studio");
 }
 
 #[tokio::test]
@@ -2431,6 +2549,542 @@ async fn a_submission_to_a_remote_signer_is_pinned_and_only_that_signer_may_revi
         )
         .await
         .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+fn org_frame(msg_type: &str, sender: &str, payload: Value) -> Value {
+    json!({
+        "type": "mailbox",
+        "app": "dlicense-org",
+        "msg_type": msg_type,
+        "id": format!("{msg_type}:{}", payload.get("request_id").and_then(Value::as_str).or(payload.get("member_id").and_then(Value::as_str)).unwrap_or("x")),
+        "sender": sender,
+        "payload": payload.to_string(),
+    })
+}
+
+#[tokio::test]
+async fn a_member_joins_an_organization_requests_a_seat_and_loses_it_when_revoked() {
+    let f = setup_dmarket_fixture(true).await;
+    let send = |method: &'static str, path: &str, body: Option<Value>| {
+        let app = f.app.clone();
+        let uri = format!("http://x/api/plugins/dmarket{path}");
+        async move {
+            let mut request = Request::builder().method(method).uri(uri).header("x-dlabsos-request", "true");
+            let body = match &body {
+                Some(value) => {
+                    request = request.header("content-type", "application/json");
+                    Body::from(value.to_string())
+                }
+                None => Body::empty(),
+            };
+            app.oneshot(request.body(body).unwrap()).await.unwrap()
+        }
+    };
+
+    let resp = send("GET", "/org/status", None).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["membership"].is_null());
+    assert_eq!(body["requests"].as_array().unwrap().len(), 0);
+
+    // A join without an organization is a validation error, not a stored row.
+    let resp = send("POST", "/org/join", Some(json!({ "display_name": "Budi" }))).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let resp = send(
+        "POST",
+        "/org/join",
+        Some(json!({
+            "org_endpoint_id": "org-endpoint",
+            "display_name": "Budi",
+            "department": "Operasional",
+            "invite_token": "ORG-TOKEN"
+        })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["membership"]["status"], "pending");
+    let member_id = body["membership"]["member_id"].as_str().unwrap().to_string();
+
+    // A seat request needs an active membership.
+    let resp = send("POST", "/org/requests", Some(json!({ "product_id": "plugin:kasir" }))).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The organization's decision arrives over the mailbox.
+    let frame = org_frame(
+        "org-join-decision",
+        "org-endpoint",
+        json!({
+            "member_id": member_id,
+            "approved": true,
+            "org_id": "org_1",
+            "org_name": "PT Desa Digital",
+            "org_pubkey": "aa".repeat(32)
+        }),
+    );
+    assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+    let resp = send("GET", "/org/status", None).await;
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["membership"]["status"], "active");
+    assert_eq!(body["membership"]["org_name"], "PT Desa Digital");
+
+    // A decision from a different peer is ignored.
+    let forged = org_frame(
+        "org-join-decision",
+        "someone-else",
+        json!({ "member_id": member_id, "approved": false }),
+    );
+    assert_eq!(f.manager.dispatch_p2p_frame(&forged).await.unwrap(), 1);
+    let resp = send("GET", "/org/status", None).await;
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["membership"]["status"], "active");
+
+    // The seat request is clamped to a year and answered by the org.
+    let resp = send(
+        "POST",
+        "/org/requests",
+        Some(json!({ "product_id": "plugin:kasir", "request_type": "renew", "term_days": 400 })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["request"]["term_days"], "365");
+    assert_eq!(body["request"]["status"], "requested");
+    let request_id = body["request"]["request_id"].as_str().unwrap().to_string();
+
+    let frame = org_frame(
+        "org-request-decision",
+        "org-endpoint",
+        json!({ "request_id": request_id, "status": "active", "note": "seat issued" }),
+    );
+    assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+    let resp = send("GET", "/org/status", None).await;
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["requests"][0]["status"], "active");
+    assert_eq!(body["requests"][0]["review_note"], "seat issued");
+
+    // The org takes the seat back.
+    let frame = org_frame(
+        "org-seat-revoked",
+        "org-endpoint",
+        json!({ "product_id": "plugin:kasir", "reason": "employee_offboarded" }),
+    );
+    assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+    let resp = send("GET", "/org/status", None).await;
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["requests"][0]["status"], "revoked");
+    assert_eq!(body["requests"][0]["review_note"], "employee_offboarded");
+
+    // Leaving keeps the row for history and closes it.
+    let resp = send("POST", "/org/leave", None).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = send("GET", "/org/status", None).await;
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(body["membership"].is_null());
+}
+
+async fn load_license_org(f: &TestFixture) -> sqlx::SqlitePool {
+    let manifest: Value = serde_json::from_str(include_str!("../../../plugins/DLicenseOrg/manifest.json")).unwrap();
+    let perms = PackagePermissions::from_manifest_value(&manifest).expect("parse dlicense-org manifest permissions");
+    let wasm = include_bytes!("../../../plugins/DLicenseOrg/server/backend.wasm");
+    f.manager
+        .load_package_with_options(
+            "dlicense-org",
+            "0.1.0",
+            wasm,
+            Some(PackageLimits::default()),
+            Some(perms),
+            None,
+        )
+        .await
+        .expect("load dlicense-org package");
+    let pool = f
+        .manager
+        .get_package("dlicense-org")
+        .await
+        .expect("dlicense-org package")
+        .db_pool
+        .clone()
+        .expect("dlicense-org db pool");
+    sqlx::raw_sql(include_str!("../../../plugins/DLicenseOrg/server/migrations/0001_baseline.sql"))
+        .execute(&pool)
+        .await
+        .expect("run dlicense-org baseline migration");
+    pool
+}
+
+fn license_org_frame(msg_type: &str, sender: &str, payload: Value) -> Value {
+    json!({
+        "type": "mailbox",
+        "app": "dlicense-org",
+        "msg_type": msg_type,
+        "id": format!("{msg_type}:{}", payload.get("request_id").and_then(Value::as_str).unwrap_or("x")),
+        "sender": sender,
+        "payload": payload.to_string(),
+    })
+}
+
+#[tokio::test]
+async fn an_organization_enrolls_a_member_by_invite_and_answers_its_seat_request() {
+    let f = setup_dmarket_fixture(true).await;
+    load_license_org(&f).await;
+    let send = |method: &'static str, path: String, body: Option<Value>| {
+        let app = f.app.clone();
+        async move {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(format!("http://x{path}"))
+                .header("x-dlabsos-request", "true");
+            let body = match body {
+                Some(value) => {
+                    request = request.header("content-type", "application/json");
+                    Body::from(value.to_string())
+                }
+                None => Body::empty(),
+            };
+            app.oneshot(request.body(body).unwrap()).await.unwrap()
+        }
+    };
+    let json_of = |resp: axum::response::Response<axum::body::Body>| async move {
+        let status = resp.status();
+        let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        (status, body)
+    };
+
+    let (status, body) = json_of(send("GET", "/api/plugins/dlicense-org/overview".into(), None).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["profile"].is_null());
+    assert_eq!(body["summary"]["active_members"], 0);
+
+    // Verification needs a DLabs endpoint.
+    let (status, _) = json_of(
+        send(
+            "POST",
+            "/api/plugins/dlicense-org/profile".into(),
+            Some(json!({ "org_name": "PT Desa Digital" })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = json_of(send("POST", "/api/plugins/dlicense-org/profile/verify".into(), None).await).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body["message"].as_str().unwrap().contains("DLabs endpoint"));
+
+    // An invite auto-approves the member that presents it.
+    let (status, body) = json_of(
+        send(
+            "POST",
+            "/api/plugins/dlicense-org/invites".into(),
+            Some(json!({ "department": "Operasional", "max_uses": 2 })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let raw_token = body["raw_token"].as_str().unwrap().to_string();
+    assert!(raw_token.starts_with("ORG-"));
+
+    // The member node asks to join, and the org receives that frame.
+    let (status, body) = json_of(
+        send(
+            "POST",
+            "/api/plugins/dmarket/org/join".into(),
+            Some(json!({ "org_endpoint_id": f.seller_endpoint_id, "display_name": "Budi", "invite_token": raw_token })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let member_id = body["membership"]["member_id"].as_str().unwrap().to_string();
+    let join_frame = license_org_frame(
+        "org-join-request",
+        &f.seller_endpoint_id,
+        json!({
+            "member_id": member_id,
+            "member_node_pubkey": f.seller_endpoint_id,
+            "member_endpoint_id": f.seller_endpoint_id,
+            "display_name": "Budi",
+            "invite_token": raw_token
+        }),
+    );
+    assert!(f.manager.dispatch_p2p_frame(&join_frame).await.unwrap() >= 1);
+
+    let (status, body) = json_of(send("GET", "/api/plugins/dlicense-org/members".into(), None).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let member = body["members"].as_array().unwrap().first().expect("the enrolled member").clone();
+    assert_eq!(member["status"], "active");
+    assert_eq!(member["department"], "Operasional");
+    assert_eq!(body["invites"][0]["used_count"], "1");
+
+    // The member side learns the decision.
+    let decision = org_frame(
+        "org-join-decision",
+        &f.seller_endpoint_id,
+        json!({ "member_id": member_id, "approved": true, "org_id": "org_test", "org_name": "PT Desa Digital" }),
+    );
+    assert!(f.manager.dispatch_p2p_frame(&decision).await.unwrap() >= 1);
+    let (_, body) = json_of(send("GET", "/api/plugins/dmarket/org/status".into(), None).await).await;
+    assert_eq!(body["membership"]["status"], "active");
+
+    // A policy with a prepaid pool auto-approves the next seat request.
+    let (status, _) = json_of(
+        send(
+            "POST",
+            "/api/plugins/dlicense-org/policies".into(),
+            Some(json!({ "product_id": "plugin:kasir", "auto_approve": true, "max_term_days": 365 })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let grant = license_org_frame(
+        "org-pool-grant",
+        &f.seller_endpoint_id,
+        json!({ "pool_id": "pool_1", "product_id": "plugin:kasir", "total_seats": 5, "term_days": 365 }),
+    );
+    assert!(f.manager.dispatch_p2p_frame(&grant).await.unwrap() >= 1);
+
+    let (status, body) = json_of(
+        send(
+            "POST",
+            "/api/plugins/dmarket/org/requests".into(),
+            Some(json!({ "product_id": "plugin:kasir", "request_type": "issue", "term_days": 365 })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let request_id = body["request"]["request_id"].as_str().unwrap().to_string();
+    let request_frame = license_org_frame(
+        "org-license-request",
+        &f.seller_endpoint_id,
+        json!({
+            "request_id": request_id,
+            "member_node_pubkey": f.seller_endpoint_id,
+            "product_id": "plugin:kasir",
+            "request_type": "issue",
+            "term_days": 365
+        }),
+    );
+    assert!(f.manager.dispatch_p2p_frame(&request_frame).await.unwrap() >= 1);
+
+    let (status, body) = json_of(send("GET", "/api/plugins/dlicense-org/requests".into(), None).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let request = body["requests"].as_array().unwrap().first().expect("the seat request").clone();
+    assert_eq!(request["status"], "org_approved");
+    assert_eq!(request["reviewed_by"], "policy:auto");
+
+    // The seat is issued by DLabs, then reclaimed by the org.
+    let receipt = license_org_frame(
+        "org-activation-receipt",
+        &f.seller_endpoint_id,
+        json!({
+            "batch_id": "batch_1",
+            "seats": [{
+                "request_id": request_id,
+                "license_id": "lic_1",
+                "product_id": "plugin:kasir",
+                "member_id": member_id
+            }]
+        }),
+    );
+    assert!(f.manager.dispatch_p2p_frame(&receipt).await.unwrap() >= 1);
+    let (_, body) = json_of(send("GET", "/api/plugins/dlicense-org/overview".into(), None).await).await;
+    assert_eq!(body["summary"]["active_seats"], 1);
+    let seat_id = body["seats"][0]["seat_id"].as_str().unwrap().to_string();
+
+    let (status, body) = json_of(
+        send(
+            "POST",
+            format!("/api/plugins/dlicense-org/seats/{seat_id}/reclaim"),
+            Some(json!({ "reason": "employee_offboarded" })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["seat"]["status"], "reclaimed");
+
+    let (status, body) = json_of(send("GET", "/api/plugins/dlicense-org/audit".into(), None).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!body["logs"].as_array().unwrap().is_empty());
+
+    // A batch can only be submitted with approved requests, and a payment needs a batch.
+    let (status, _) = json_of(
+        send(
+            "POST",
+            "/api/plugins/dlicense-org/batches".into(),
+            Some(json!({ "request_ids": [request_id], "billing_mode": "invoice_transfer" })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "the request is already active, not approved");
+    let (status, _) = json_of(
+        send(
+            "POST",
+            "/api/plugins/dlicense-org/batches/batch_missing/report-payment".into(),
+            Some(json!({ "transfer_reference": "TRX-1", "amount_claimed": 100 })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+fn reseller_frame(msg_type: &str, sender: &str, payload: Value) -> Value {
+    json!({
+        "type": "mailbox",
+        "app": "dmarket-reseller",
+        "msg_type": msg_type,
+        "id": format!("{msg_type}:{}", payload.get("agreement_id").and_then(Value::as_str).unwrap_or("x")),
+        "sender": sender,
+        "payload": payload.to_string(),
+    })
+}
+
+#[tokio::test]
+async fn a_reseller_applies_gets_a_counter_offer_and_the_store_settles_the_sale() {
+    let f = setup_dmarket_fixture(true).await;
+    let send = |method: &'static str, path: String, body: Option<Value>| {
+        let app = f.app.clone();
+        async move {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(format!("http://x/api/plugins/dmarket{path}"))
+                .header("x-dlabsos-request", "true");
+            let body = match body {
+                Some(value) => {
+                    request = request.header("content-type", "application/json");
+                    Body::from(value.to_string())
+                }
+                None => Body::empty(),
+            };
+            app.oneshot(request.body(body).unwrap()).await.unwrap()
+        }
+    };
+
+    let resp = send("GET", "/reseller/overview".into(), None).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["my_agreements"].as_array().unwrap().len(), 0);
+    assert!(body["store_policy"].is_null());
+
+    let resp = send("POST", "/reseller/apply".into(), Some(json!({ "reseller_name": "Rina" }))).await;
+    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let store_pubkey = "cc".repeat(32);
+    let resp = send(
+        "POST",
+        "/reseller/apply".into(),
+        Some(json!({
+            "target_store_pubkey": store_pubkey,
+            "target_endpoint_id": "store-endpoint",
+            "target_name": "Arta Studio",
+            "reseller_name": "Rina",
+            "commission_value": 20
+        })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["agreement"]["status"], "pending_store");
+    let my_agreement = body["agreement"]["agreement_id"].as_str().unwrap().to_string();
+
+    // The store answers with a counter-offer, then the reseller accepts it.
+    let frame = reseller_frame(
+        "reseller-decision",
+        "store-endpoint",
+        json!({ "agreement_id": my_agreement, "status": "counter_offered", "commission_value": 25, "proposed_by": "store" }),
+    );
+    assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+    let resp = send(
+        "POST",
+        format!("/reseller/agreements/{my_agreement}/accept-counter"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["agreement"]["status"], "active");
+    assert_eq!(body["agreement"]["commission_value"], 25);
+
+    // A sale under the agreement splits the gross and consumes the quota.
+    let resp = send(
+        "POST",
+        format!("/reseller/agreements/{my_agreement}/issue"),
+        Some(json!({ "buyer_node_pubkey": "dd".repeat(32), "product_id": "plugin:kasir", "gross_amount_minor": 100000 })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["sale"]["reseller_share_minor"], 25000);
+    assert_eq!(body["sale"]["store_share_minor"], 75000);
+    let sale_id = body["sale"]["sale_id"].as_str().unwrap().to_string();
+
+    let resp = send("POST", format!("/reseller/store/sales/{sale_id}/settle"), Some(json!({}))).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["sale"]["settlement_status"], "settled");
+
+    // The store side: an application to this node, auto-approved by policy.
+    let resp = send(
+        "POST",
+        "/reseller/store/policy".into(),
+        Some(json!({ "open_for_reseller": true, "auto_approve": true, "default_commission_value": 30 })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["policy"]["auto_approve"], true);
+
+    let peer_agreement = "agr_peer_1";
+    let frame = reseller_frame(
+        "reseller-apply",
+        "peer-endpoint",
+        json!({
+            "agreement_id": peer_agreement,
+            "reseller_node_pubkey": "ee".repeat(32),
+            "reseller_endpoint_id": "peer-endpoint",
+            "reseller_name": "Peer Reseller",
+            "target_store_pubkey": f.seller_endpoint_id,
+            "target_endpoint_id": f.seller_endpoint_id,
+            "target_name": "DLabsOS Store",
+            "commission_value": 10
+        }),
+    );
+    assert_eq!(f.manager.dispatch_p2p_frame(&frame).await.unwrap(), 1);
+    let resp = send("GET", "/reseller/overview".into(), None).await;
+    let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let store_agreement = body["store_agreements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["agreement_id"] == peer_agreement)
+        .expect("the peer application is stored on the store side")
+        .clone();
+    assert_eq!(store_agreement["status"], "active", "auto-approve activates the agreement");
+    assert_eq!(store_agreement["commission_value"], 30, "the store policy wins over the proposer's terms");
+
+    // The quota is a hard stop, and an unknown agreement is a 422 rather than a 500.
+    let resp = send(
+        "POST",
+        format!("/reseller/store/agreements/{peer_agreement}/quota"),
+        Some(json!({ "dynamic_quota": 0 })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = send(
+        "POST",
+        format!("/reseller/store/agreements/{peer_agreement}/review"),
+        Some(json!({ "decision": "reject" })),
+    )
+    .await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let resp = send("POST", "/reseller/agreements/agr_missing/accept-counter".into(), Some(json!({}))).await;
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 

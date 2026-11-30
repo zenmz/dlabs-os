@@ -321,7 +321,7 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** compare the key sets of `plugins/DMarket/frontend/lang/en.json` and `id.json` (script in the commit), then `pnpm build`.
 
 ### S4.14 Stores directory, StoreDetail storefront and the StoreProfile gate
-- **Status:** todo. Rust has no store directory, no store profile routes, and `SubmitAppPage.svelte` does not exist yet (S4.8).
+- **Status:** done. The directory, the signed profile (GET/PUT `/store-profile`, GET `/stores`, trust), the storefront and the profile dialog are in; a submission without `publisher_name` takes the own profile's `display_name`, and with neither answers 422 `Store profile must be created before submitting an app.` Tests: `a_node_signs_its_own_store_profile_once_per_version_and_the_buyer_chooses_trust`, `a_locally_installed_plugin_is_packed_for_submission_without_a_zip_upload`, `a_submission_defaults_the_publisher_name_to_the_own_store_profile`.
 - **Upstream:** a8bf5ea, plus the DMarket parts of ba9a90d (`StoreProfileDialog` on the new dialog parts) and a6cc086 (`App.svelte` layout props).
   - `DMarketBuyerController`: `GET stores` (one bucket per store from catalog certs, contacts and nearby peers; own store first), `GET store-profile`, `PUT store-profile`. The model is `StoreProfile` on `dmarket_store_profiles`, created by S4.11.
   - `DMarketSubmissionController`: `publisher_name` becomes optional and defaults to the own store profile's `display_name`; with neither, the response is 422 `Store profile must be created before submitting an app.`
@@ -335,7 +335,7 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** wasm rebuild, `cargo test -p dlabs-http --test dmarket_plugin_test`, `node scripts/build-package-frontend.mjs plugins/DMarket`. Manual: Stores lists the own store first; Submit without a profile asks for one.
 
 ### S4.15 Member Organization mode (client of DLicenseOrg)
-- **Status:** todo. Nothing in Rust; DLicenseOrg (the organization side) is a separate package that is not in this repo.
+- **Status:** done. `plugins/DMarket/src/org.rs` + migration `0009_org_client.sql`: `GET /org/status`, `POST /org/join`, `POST /org/leave`, `POST /org/requests`; the `dlicense-org` frames `org-join-decision`, `org-request-decision`, `org-seat-revoked` are ingested (a decision from a peer that is not the joined org is ignored). The UI is the copied `components/org/OrgWorkspace.svelte` under a new sidebar mode. Test: `a_member_joins_an_organization_requests_a_seat_and_loses_it_when_revoked`.
 - **Upstream:** a3b0695, with the 422 handling of 3c1a4f6 and the `ctx.apiBase` fix of 37f03ad.
   - `OrgClientService` talks to the organization over mailbox app `dlicense-org`. Outbound: `org-join-request`, `org-license-request`. Inbound (`OrgClientMailboxListener`): `org-join-decision`, `org-request-decision`, `org-seat-revoked`.
   - Routes under `org/`: `GET status`, `POST join`, `POST leave`, `POST requests`.
@@ -348,7 +348,7 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** wasm rebuild, `cargo test -p dlabs-http --test dmarket_plugin_test`, `cargo test --manifest-path plugins/DMarket/Cargo.toml`.
 
 ### S4.16 Reseller and Influencer mode: dynamic quota, negotiation, sales
-- **Status:** todo. Nothing in Rust.
+- **Status:** done. `plugins/DMarket/src/reseller.rs` + migration `0010_reseller.sql`: `GET /reseller/overview`, `POST /reseller/apply`, `.../accept-counter`, `.../issue`, `POST /reseller/store/policy`, `.../agreements/:id/review`, `.../quota`, `.../sales/:id/settle`; frames `reseller-apply|decision|counter-accept|quota-update|sale-request|sale-settled`. `local_reseller_certs` resolves the cert ids of this node's agreements through the core cert store (the guest has no cert listing; upstream's `CertSigning::localResellers` needs a hostcall that does not exist). Test: `a_reseller_applies_gets_a_counter_offer_and_the_store_settles_the_sale`.
 - **Upstream:** 0405567, fixed by bd3c751 (reseller identity matching, sales scoping, UI controls), 3c1a4f6 (422s, toast and props), 37f03ad (`ctx.apiBase`).
   - Mailbox app `dmarket-reseller` (`ResellerTopic`): `reseller-apply`, `reseller-decision`, `reseller-counter-accept`, `reseller-quota-update`, `reseller-sale-request`, `reseller-sale-fulfilled`, `reseller-sale-settled`.
   - `ResellerService`: apply to a store, store policy, review with a counter-offer (percentage or nominal commission), accept counter, dynamic quota adjust, record a sale or a free influencer grant (consignment or prepaid), settle a sale; each step has its `ingest*` side.

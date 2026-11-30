@@ -81,6 +81,22 @@ pub fn register_routes(router: &mut Router) {
     router.post("/migrations/:migrationId/reject", handle_migration_reject);
     router.post("/migrations/:migrationId/claim", handle_migration_claim);
 
+    // Member organization mode: enroll, leave, and ask the org for a seat.
+    router.get("/org/status", handle_org_status);
+    router.post("/org/join", handle_org_join);
+    router.post("/org/leave", handle_org_leave);
+    router.post("/org/requests", handle_org_request);
+
+    // Reseller and influencer mode: both sides of an agreement, and the store's policy.
+    router.get("/reseller/overview", handle_reseller_overview);
+    router.post("/reseller/apply", handle_reseller_apply);
+    router.post("/reseller/agreements/:agreementId/accept-counter", handle_reseller_accept_counter);
+    router.post("/reseller/agreements/:agreementId/issue", handle_reseller_issue);
+    router.post("/reseller/store/policy", handle_reseller_policy);
+    router.post("/reseller/store/agreements/:agreementId/review", handle_reseller_review);
+    router.post("/reseller/store/agreements/:agreementId/quota", handle_reseller_quota);
+    router.post("/reseller/store/sales/:saleId/settle", handle_reseller_settle);
+
     // Locally installed plugins the owner may submit without zipping by hand.
     router.get("/local-plugins", handle_local_plugins);
 
@@ -547,6 +563,87 @@ fn handle_store_untrust(req: Request) -> Result<Response, ApiError> {
     Ok(Response::json(&json!({ "trusted": false, "store_pubkey": store })))
 }
 
+fn handle_reseller_overview(_req: Request) -> Result<Response, ApiError> {
+    Ok(Response::json(&crate::reseller::overview().map_err(internal)?))
+}
+
+fn handle_reseller_apply(req: Request) -> Result<Response, ApiError> {
+    match crate::reseller::apply(&body(&req)) {
+        Ok(value) => Ok(Response::json(&value)),
+        Err(error) => Ok(Response::status_json(422, &json!({ "message": error }))),
+    }
+}
+
+fn handle_reseller_accept_counter(req: Request) -> Result<Response, ApiError> {
+    let id = req.param("agreementId").unwrap_or_default().to_string();
+    match crate::reseller::accept_counter(&id) {
+        Ok(value) => Ok(Response::json(&value)),
+        Err(error) => Ok(Response::status_json(422, &json!({ "message": error }))),
+    }
+}
+
+fn handle_reseller_issue(req: Request) -> Result<Response, ApiError> {
+    let id = req.param("agreementId").unwrap_or_default().to_string();
+    match crate::reseller::record_sale(&id, &body(&req)) {
+        Ok(value) => Ok(Response::json(&value)),
+        Err(error) => Ok(Response::status_json(422, &json!({ "message": error }))),
+    }
+}
+
+fn handle_reseller_policy(req: Request) -> Result<Response, ApiError> {
+    match crate::reseller::update_policy(&body(&req)) {
+        Ok(value) => Ok(Response::json(&value)),
+        Err(error) => Ok(Response::status_json(422, &json!({ "message": error }))),
+    }
+}
+
+fn handle_reseller_review(req: Request) -> Result<Response, ApiError> {
+    let id = req.param("agreementId").unwrap_or_default().to_string();
+    match crate::reseller::review(&id, &body(&req)) {
+        Ok(value) => Ok(Response::json(&value)),
+        Err(error) => Ok(Response::status_json(422, &json!({ "message": error }))),
+    }
+}
+
+fn handle_reseller_quota(req: Request) -> Result<Response, ApiError> {
+    let id = req.param("agreementId").unwrap_or_default().to_string();
+    let quota = body(&req).get("dynamic_quota").and_then(Value::as_i64);
+    match crate::reseller::adjust_quota(&id, quota) {
+        Ok(value) => Ok(Response::json(&value)),
+        Err(error) => Ok(Response::status_json(422, &json!({ "message": error }))),
+    }
+}
+
+fn handle_reseller_settle(req: Request) -> Result<Response, ApiError> {
+    let id = req.param("saleId").unwrap_or_default().to_string();
+    match crate::reseller::settle_sale(&id) {
+        Ok(value) => Ok(Response::json(&value)),
+        Err(error) => Ok(Response::status_json(422, &json!({ "message": error }))),
+    }
+}
+
+fn handle_org_status(_req: Request) -> Result<Response, ApiError> {
+    Ok(Response::json(&crate::org::status().map_err(internal)?))
+}
+
+fn handle_org_join(req: Request) -> Result<Response, ApiError> {
+    match crate::org::join(&body(&req)) {
+        Ok(value) => Ok(Response::json(&value)),
+        Err(error) => Ok(Response::status_json(422, &json!({ "message": error }))),
+    }
+}
+
+fn handle_org_leave(_req: Request) -> Result<Response, ApiError> {
+    Ok(Response::json(&crate::org::leave().map_err(internal)?))
+}
+
+fn handle_org_request(req: Request) -> Result<Response, ApiError> {
+    match crate::org::submit_request(&body(&req)) {
+        Ok(value) => Ok(Response::json(&value)),
+        Err(error) => Ok(Response::status_json(422, &json!({ "message": error }))),
+    }
+}
+
 /// Installed plugins that are not protected and can be packed: the submit form's shortcut.
 fn handle_local_plugins(_req: Request) -> Result<Response, ApiError> {
     let Some(list) = packages::list_installed().ok().and_then(|value| value.as_array().cloned()) else {
@@ -889,6 +986,12 @@ fn handle_submissions_store(req: Request) -> Result<Response, ApiError> {
         {
             body.insert(name.to_string(), json!(amount));
         }
+    }
+    // The publisher name defaults to this node's own signed store profile.
+    if !body.get("publisher_name").and_then(Value::as_str).is_some_and(|name| !name.trim().is_empty())
+        && let Some(profile) = crate::store::own_profile().map_err(internal)?
+    {
+        body.insert("publisher_name".to_string(), json!(profile.display_name));
     }
     let body = Value::Object(body);
     let draft = match crate::submission::validate(&body, &manifest) {

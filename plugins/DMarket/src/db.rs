@@ -1,7 +1,7 @@
 //! Row helpers over the package SQLite hostcalls (values arrive as strings; NULL arrives as "").
 
 use dlabs_plugin_sdk::capabilities::db::DbRow;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub const VERIFY_VALID: &str = "valid";
 pub const VERIFY_QUARANTINED: &str = "quarantined";
@@ -39,6 +39,16 @@ pub fn placeholders(count: usize) -> String {
 /// Eloquent `freshTimestamp()` format so rows read like the Laravel ones.
 pub fn now_stamp() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+/// Every column as a JSON value; the hostcall renders NULL as "", which becomes `null`.
+pub fn row_json(row: &DbRow) -> Value {
+    let mut map = serde_json::Map::new();
+    for (index, column) in row.columns.iter().enumerate() {
+        let value = row.values.get(index).map(String::as_str).unwrap_or_default();
+        map.insert(column.clone(), if value.is_empty() { Value::Null } else { json!(value) });
+    }
+    Value::Object(map)
 }
 
 pub fn count(sql: &str, params: &[&str]) -> Result<i64, String> {
