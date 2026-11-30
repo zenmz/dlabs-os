@@ -484,6 +484,8 @@ struct TestFixture {
     seller_endpoint_id: String,
     authority_head: std::sync::Mutex<Option<String>>,
     authority_sequence: std::sync::Mutex<u64>,
+    /// Holds one of the four wasm slots; 33 concurrent engines make the host trap a guest ("Guest plugin execution failed").
+    _permit: tokio::sync::OwnedSemaphorePermit,
     _temp: tempfile::TempDir,
 }
 
@@ -612,6 +614,9 @@ async fn start_test_p2p(dir: &Path) -> Arc<P2pHandle> {
 }
 
 async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
+    static WASM_SLOTS: std::sync::OnceLock<Arc<tokio::sync::Semaphore>> = std::sync::OnceLock::new();
+    let slots = WASM_SLOTS.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(4))).clone();
+    let permit = slots.acquire_owned().await.expect("wasm slot");
     let temp_dir = tempfile::tempdir().expect("create tempdir");
     let workspace_root = temp_dir.path().to_path_buf();
     let storage_dir = workspace_root.join("storage");
@@ -741,6 +746,7 @@ async fn setup_dmarket_fixture(with_p2p: bool) -> TestFixture {
         seller_endpoint_id,
         authority_head: std::sync::Mutex::new(None),
         authority_sequence: std::sync::Mutex::new(3),
+        _permit: permit,
         _temp: temp_dir,
     }
 }
@@ -2550,6 +2556,349 @@ async fn a_submission_to_a_remote_signer_is_pinned_and_only_that_signer_may_revi
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+async fn load_goods(f: &TestFixture) {
+    use dlabs_keyvault::{HotKeyVault, KeyVaultPaths};
+    let manifest: Value = serde_json::from_str(include_str!("../../../plugins/DMarketGoods/manifest.json")).unwrap();
+    let perms = PackagePermissions::from_manifest_value(&manifest).expect("parse dmarket-goods manifest permissions");
+    let wasm = include_bytes!("../../../plugins/DMarketGoods/server/backend.wasm");
+    f.manager
+        .load_package_with_options(
+            "dmarket-goods",
+            "1.0.0",
+            wasm,
+            Some(PackageLimits::default()),
+            Some(perms),
+            None,
+        )
+        .await
+        .expect("load dmarket-goods package");
+    let pool = f
+        .manager
+        .get_package("dmarket-goods")
+        .await
+        .expect("dmarket-goods package")
+        .db_pool
+        .clone()
+        .expect("dmarket-goods db pool");
+    sqlx::raw_sql(include_str!("../../../plugins/DMarketGoods/server/migrations/0001_baseline.sql"))
+        .execute(&pool)
+        .await
+        .expect("run dmarket-goods baseline migration");
+    // The merchant key is issued by the CLI in real installs; here it is seeded like the buyer key.
+    let storage = f.state.config.storage_dir();
+    let envelope = KeyVaultPaths::envelope(&storage, "merchant");
+    let attempts = KeyVaultPaths::attempts(&storage, "merchant");
+    std::fs::create_dir_all(envelope.parent().unwrap()).unwrap();
+    let vault = HotKeyVault::new(
+        "merchant",
+        dlabs_licensing::domain_separation::NETWORK_ID,
+        envelope,
+        std::sync::Arc::from(dlabs_keyvault::MachineIdResolver::detect()),
+        dlabs_keyvault::FailedAttemptTracker::new(attempts),
+    );
+    if !vault.exists() {
+        vault.generate("uji-merchant-passphrase").expect("generate merchant key");
+    }
+}
+
+fn goods_frame(app: &str, msg_type: &str, sender: &str, payload: Value) -> Value {
+    json!({
+        "type": "mailbox",
+        "app": app,
+        "msg_type": msg_type,
+        "id": format!("{msg_type}:{}", payload.get("order_id").and_then(Value::as_str).unwrap_or("x")),
+        "sender": sender,
+        "payload": payload.to_string(),
+    })
+}
+
+#[tokio::test]
+async fn goods_listings_orders_and_the_contact_exchange_stay_pii_light() {
+    let f = setup_dmarket_fixture(true).await;
+    load_goods(&f).await;
+    let own = f.seller_endpoint_id.clone();
+    let send = |method: &'static str, path: String, body: Option<Value>| {
+        let app = f.app.clone();
+        async move {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(format!("http://x{path}"))
+                .header("x-dlabsos-request", "true");
+            let body = match body {
+                Some(value) => {
+                    request = request.header("content-type", "application/json");
+                    Body::from(value.to_string())
+                }
+                None => Body::empty(),
+            };
+            app.oneshot(request.body(body).unwrap()).await.unwrap()
+        }
+    };
+    let parse = |resp: axum::response::Response<axum::body::Body>| async move {
+        let status = resp.status();
+        let body: Value = serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+        (status, body)
+    };
+
+    let (status, body) = parse(
+        send(
+            "POST",
+            "/api/plugins/dmarket-goods/listings".into(),
+            Some(json!({
+                "title": "Sepatu bekas",
+                "description": "Ukuran 42, masih bagus",
+                "category": "fashion",
+                "currency": "IDR",
+                "amount_minor": 150000,
+                "shipping_regions": ["Jawa"],
+                "stock_hint": "available",
+                "passphrase": "uji-merchant-passphrase"
+            })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["self_signed"], true);
+    assert_eq!(body["is_mine"], true);
+    assert_eq!(body["following_seller"], true);
+    assert_eq!(body["seller_endpoint_id"], own);
+    let listing_id = body["listing_id"].as_str().unwrap().to_string();
+    let content_hash = body["content_hash"].as_str().unwrap().to_string();
+
+    // The list endpoint only serves sellers this node follows; publishing follows self.
+    let (status, body) = parse(send("GET", "/api/plugins/dmarket-goods/listings".into(), None).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["listings"].as_array().unwrap().len(), 1);
+    assert_eq!(body["following"].as_array().unwrap()[0], own);
+
+    // A buyer order is pinned to the signed listing version.
+    let (status, body) = parse(
+        send(
+            "POST",
+            "/api/plugins/dmarket-goods/orders".into(),
+            Some(json!({
+                "listing_id": listing_id,
+                "quantity": 1,
+                "shipping_region": "Jawa",
+                "passphrase": BUYER_PASSPHRASE
+            })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let order_id = body["order_id"].as_str().unwrap().to_string();
+    assert_eq!(body["status"], "submitted");
+    assert_eq!(body["request"]["listing_content_hash"], content_hash);
+    let request = body["request"].clone();
+
+    // The seller's copy is born from the mailbox frame.
+    let order_frame = goods_frame("dmarket-order", "listing-order-request", &own, request);
+    assert!(f.manager.dispatch_p2p_frame(&order_frame).await.unwrap() >= 1);
+
+    let (status, body) = parse(
+        send(
+            "POST",
+            format!("/api/plugins/dmarket-goods/orders/{order_id}/accept"),
+            Some(json!({
+                "item_minor": 150000,
+                "shipping_minor": 20000,
+                "currency": "IDR",
+                "payment_deadline_days": 3,
+                "payment_instructions": "Transfer BCA 1234",
+                "passphrase": "uji-merchant-passphrase"
+            })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "accepted");
+    let accepted = body["accepted"].clone();
+    let accepted_frame = goods_frame("dmarket-order", "listing-order-accepted", &own, accepted);
+    assert!(f.manager.dispatch_p2p_frame(&accepted_frame).await.unwrap() >= 1);
+
+    // The address is a separate, explicit disclosure — and never appears in a list.
+    let contact = json!({
+        "recipient_name": "Budi",
+        "phone": "081200000000",
+        "address_lines": ["Jl. Mawar 1"],
+        "postal_code": "40111"
+    });
+    let (status, body) = parse(
+        send(
+            "POST",
+            format!("/api/plugins/dmarket-goods/orders/{order_id}/contact"),
+            Some(contact.clone()),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["contact_hash"].as_str().unwrap().len(), 64);
+    assert_eq!(body["order"]["contact"]["present"], true);
+    assert!(body["order"]["contact"]["details"].is_null(), "the list/detail path must not leak the address");
+
+    let contact_frame = goods_frame(
+        "dmarket-order",
+        "order-contact",
+        &own,
+        json!({ "order_id": order_id, "contact": contact }),
+    );
+    assert!(f.manager.dispatch_p2p_frame(&contact_frame).await.unwrap() >= 1);
+
+    // Payment reported by the buyer, then shipped by the seller.
+    let (status, body) = parse(
+        send(
+            "POST",
+            format!("/api/plugins/dmarket-goods/orders/{order_id}/report-payment"),
+            Some(json!({
+                "transfer_reference": "TRX-1",
+                "amount_claimed": 170000,
+                "passphrase": BUYER_PASSPHRASE
+            })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "payment_reported");
+    let payment_frame = goods_frame("dmarket-order", "payment-reported", &own, body["payment_reported"].clone());
+    assert!(f.manager.dispatch_p2p_frame(&payment_frame).await.unwrap() >= 1);
+
+    let (status, body) = parse(
+        send(
+            "POST",
+            format!("/api/plugins/dmarket-goods/orders/{order_id}/ship"),
+            Some(json!({
+                "carrier": "JNE",
+                "tracking_ref": "JNE-1",
+                "passphrase": "uji-merchant-passphrase"
+            })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "shipped");
+    let shipment = body["fulfillment"]["shipment"].clone();
+    let shipment_frame = goods_frame("dmarket-order", "order-shipped", &own, shipment);
+    assert!(f.manager.dispatch_p2p_frame(&shipment_frame).await.unwrap() >= 1);
+
+    let (status, body) = parse(
+        send(
+            "POST",
+            format!("/api/plugins/dmarket-goods/orders/{order_id}/received"),
+            Some(json!({ "note": "Sampai dengan baik", "passphrase": BUYER_PASSPHRASE })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "received");
+    let delivery_frame = goods_frame("dmarket-order", "order-received", &own, body["fulfillment"]["delivery"].clone());
+    assert!(f.manager.dispatch_p2p_frame(&delivery_frame).await.unwrap() >= 1);
+
+    // The receipt starts as a claim and only counts after the counterparty signs it.
+    let (status, body) = parse(
+        send(
+            "POST",
+            "/api/plugins/dmarket-goods/receipts".into(),
+            Some(json!({
+                "order_id": order_id,
+                "outcome": "completed",
+                "rating": 5,
+                "note": "Penjual responsif",
+                "as": "buyer",
+                "passphrase": BUYER_PASSPHRASE
+            })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["countersigned"], false);
+    let receipt_id = body["receipt_id"].as_str().unwrap().to_string();
+
+    let (_, body) = parse(send("GET", "/api/plugins/dmarket-goods/receipts".into(), None).await).await;
+    assert_eq!(body["receipts"][0]["status"], "klaim");
+    assert_eq!(body["receipts"][0]["counts_toward_score"], false);
+
+    let (status, body) = parse(
+        send(
+            "POST",
+            format!("/api/plugins/dmarket-goods/receipts/{receipt_id}/countersign"),
+            Some(json!({ "as": "seller", "passphrase": "uji-merchant-passphrase" })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["countersigned"], true);
+
+    let (status, body) = parse(send("GET", format!("/api/plugins/dmarket-goods/reputation/{own}"), None).await).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["has_score"], true);
+    assert_eq!(body["full"], 1);
+
+    // A search query is dispatched asynchronously; an answer for it is ranked and stored.
+    let (status, body) = parse(
+        send(
+            "POST",
+            "/api/plugins/dmarket-goods/search".into(),
+            Some(json!({ "terms": "Sepatu" })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let query_id = body["query_id"].as_str().unwrap().to_string();
+    let answer = goods_frame(
+        "dmarket-search",
+        "search-answer",
+        "peer-endpoint",
+        json!({
+            "kind": "search-answer",
+            "answer": {
+                "query_id": query_id,
+                "answered_by": "peer-endpoint",
+                "hop": 1,
+                "listings": [ {
+                    "network_id": dlabs_licensing::domain_separation::NETWORK_ID,
+                    "listing_id": "lst_peer",
+                    "seller_signer_pubkey": "ab".repeat(32),
+                    "seller_endpoint_id": "peer-endpoint",
+                    "seller_encryption_pubkey": "ee".repeat(32),
+                    "title": "Sepatu kulit",
+                    "description": "Baru",
+                    "category": "fashion",
+                    "currency": "IDR",
+                    "amount_minor": 200000,
+                    "shipping_regions": [],
+                    "shipping_note": null,
+                    "media": [],
+                    "stock_hint": "available",
+                    "status": "active",
+                    "listing_version": 1,
+                    "published_at": 1,
+                    "signature": "00",
+                    "schema_version": dlabs_licensing::domain_separation::SCHEMA_VERSION
+                } ]
+            }
+        }),
+    );
+    // An unsigned listing is refused; the answer is stored but contributes nothing.
+    assert!(f.manager.dispatch_p2p_frame(&answer).await.unwrap() >= 1);
+    let (status, body) = parse(
+        send("GET", format!("/api/plugins/dmarket-goods/search/{query_id}"), None).await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["results"].as_array().unwrap().len(), 0);
+    assert_eq!(body["notice"]["incomplete"].as_str().unwrap().contains("TIDAK PERNAH LENGKAP"), true);
 }
 
 fn org_frame(msg_type: &str, sender: &str, payload: Value) -> Value {

@@ -25,7 +25,7 @@ grep -rn 'not available in this build\|not ported' plugins/*/src
 | `DMarketGovernance` + Root half of `DMarketIssuance` | **ceremony ported as CLI** (root-keygen, seed-root-policy, cert-issue, cert-revoke); the UI is not ported | 1 977 + part of 4 874 lines | P2.1 |
 | `DMarketOps` | **ported** to `plugins/DMarketOps` (review queue; see P2.2) | 1 060 lines | P2.2 |
 | `DLicenseOrg` | **ported** to `plugins/DLicenseOrg` (all 17 routes; see P2.3) | 1 644 lines | P2.3 |
-| `DMarketGoods` | physical goods vertical | 6 546 lines | P2.4 |
+| `DMarketGoods` | **ported** to `plugins/DMarketGoods` (20 routes, search fan-out, orders, receipts; see P2.4) | 6 546 lines | P2.4 |
 | Features ported packages still answer as missing | DCode task worker, Git page, Tasks redesign; DSpec fold, audits, DOCX; DProject shared-project proposals | see the area files | S5.x, S6.x, S7.x |
 
 Line counts are non-test `*.php` in `../plugin-upstream/<Name>`.
@@ -49,7 +49,7 @@ Each wave ends with something runnable in the dev app. A wave starts only when i
 | W3 Operator packages | **Done:** P2.1 (Root ceremony as CLI: root-keygen, seed-root-policy, cert-issue, cert-revoke) and P2.2 (`plugins/DMarketOps` review queue). The governance *UI* is not ported; upstream's is an insecure prototype behind a default-off flag | S4.11 | Root ceremony and a submission reviewed end to end |
 | W4 Store modes | **Done:** S4.14 (directory, profile gate), S4.15 (member org client) with P2.3 (`plugins/DLicenseOrg`, all 17 routes), S4.16 (reseller: policy, counter-offer, dynamic quota, sales) | W2, W3 | store directory and profile gate; org member joins an org and gets a seat |
 | W5 Proof and storefronts | **Done:** S4.9 (`harness/e2e.sh` + both composes, driven by `certs-export/import`), S4.10 (behavior docs + `90-e2e-harness.md`), S5.8, S9.1 (images in DCode/DSpec/DProject/DVault; the packer carries `public/`) | W4 | every package banner renders; the two-host harness run is still an owner action |
-| W6 Goods | P2.4 DMarketGoods | W5 | listing, follow, order with encrypted address exchange between two nodes |
+| W6 Goods | **Done:** P2.4 `plugins/DMarketGoods` (20 routes, eight tables, search fan-out, orders with the address only after `Accepted`, two-signature receipts and the local score) | W5 | listing, follow, order with encrypted address exchange between two nodes (pair test through the wasm host; a real two-node run rides on the W5 harness) |
 | Exit | remove Laravel sources from every ported repo (as DNote `a938c1f`); delete the folded reference checkouts; run the exit check | W6 | the four commands print nothing |
 
 ### Parallel track (no dependency on DMarket)
