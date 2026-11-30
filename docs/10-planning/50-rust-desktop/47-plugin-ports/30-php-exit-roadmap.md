@@ -50,7 +50,7 @@ Each wave ends with something runnable in the dev app. A wave starts only when i
 | W4 Store modes | **Done:** S4.14 (directory, profile gate), S4.15 (member org client) with P2.3 (`plugins/DLicenseOrg`, all 17 routes), S4.16 (reseller: policy, counter-offer, dynamic quota, sales) | W2, W3 | store directory and profile gate; org member joins an org and gets a seat |
 | W5 Proof and storefronts | **Done:** S4.9 (`harness/e2e.sh` + both composes, driven by `certs-export/import`), S4.10 (behavior docs + `90-e2e-harness.md`), S5.8, S9.1 (images in DCode/DSpec/DProject/DVault; the packer carries `public/`) | W4 | every package banner renders; the two-host harness run is still an owner action |
 | W6 Goods | **Done:** P2.4 `plugins/DMarketGoods` (20 routes, eight tables, search fan-out, orders with the address only after `Accepted`, two-signature receipts and the local score) | W5 | listing, follow, order with encrypted address exchange between two nodes (pair test through the wasm host; a real two-node run rides on the W5 harness) |
-| Exit | remove Laravel sources from every ported repo (as DNote `a938c1f`); delete the folded reference checkouts; run the exit check | W6 | the four commands print nothing |
+| Exit | **Done:** Laravel sources removed from the ported repos (DMarketGoods `486eac5`, DMarketOps `d09d417`, DLicenseOrg `d905007`), folded reference checkouts deleted, all four checks print nothing (check 4 closed by the real fold gate in S6.3) | W6 | the four commands print nothing |
 
 ### Parallel track (no dependency on DMarket)
 
