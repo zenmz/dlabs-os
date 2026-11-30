@@ -22,9 +22,9 @@ grep -rn 'not available in this build\|not ported' plugins/*/src
 | Where | What | Size | Owning tasks |
 |---|---|---|---|
 | `plugins/DMarket` (upstream core) | store operation phases A-H, storefront, submission, discovery, org and reseller modes | ~10.7k lines in `20e6192` plus S4.1-S4.16 | [40-dmarket](../46-upstream-sync/40-dmarket.md) |
-| `DMarketGovernance` + Root half of `DMarketIssuance` | ceremony, cert issue/revoke, Root shares | 1 977 + part of 4 874 lines | P2.1 |
-| `DMarketOps` | submission review queue | 1 060 lines | P2.2 |
-| `DLicenseOrg` | organization license management | 1 644 lines | P2.3 |
+| `DMarketGovernance` + Root half of `DMarketIssuance` | **ceremony ported as CLI** (root-keygen, seed-root-policy, cert-issue, cert-revoke); the UI is not ported | 1 977 + part of 4 874 lines | P2.1 |
+| `DMarketOps` | **ported** to `plugins/DMarketOps` (review queue; see P2.2) | 1 060 lines | P2.2 |
+| `DLicenseOrg` | **ported** to `plugins/DLicenseOrg` (all 17 routes; see P2.3) | 1 644 lines | P2.3 |
 | `DMarketGoods` | physical goods vertical | 6 546 lines | P2.4 |
 | Features ported packages still answer as missing | DCode task worker, Git page, Tasks redesign; DSpec fold, audits, DOCX; DProject shared-project proposals | see the area files | S5.x, S6.x, S7.x |
 
