@@ -83,7 +83,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `cargo test --manifest-path plugins/DSpec/Cargo.toml`; `cargo test -p dlabs-http --test dspec_test`.
 
 ### S6.4 DSpec frontend, design-system guard (nfr-13), docs
-- **Status:** partial. `.docx` import is ported (`src/docx.rs`: headings 1-4, bold/italic runs, list items, tables, chapter split; preview and store endpoints); test `a_docx_becomes_markdown_with_headings_runs_lists_and_tables`. The design-system guard and the docs pass remain.
+- **Status:** partial. Done: `.docx` import (`src/docx.rs`, preview/store; test), and the nfr-13 guard as `plugins/DSpec/Tests/design_system_test.rs` (`befd624`) — six ACs with the upstream exceptions plus a test that the scan is not vacuous; `dist/`, `node_modules/` and `__tests__/` are skipped. Remaining: the docs pass (`README.md`, `docs/10-model-data.md`, `docs/50-ai.md`, `docs/pending-work.yml`) and any dialog shape drift; the Rust frontend already differs from `origin/main` by design (trimmed dialogs), so the upstream diffs are not apply-clean any more.
 - **Upstream:** `33ef28c`, `09be61f` (`Tests/Feature/DesignSystemConventionTest.php`, 128 lines), `f459ec6` (Charts preset follows the active kind), `e682a37` (docs).
 - **Rust target:** `plugins/DSpec/frontend/**`, `plugins/DSpec/Tests/design_system_test.rs` plus a `[[test]]` in `plugins/DSpec/Cargo.toml`, `plugins/DSpec/docs/**`, `README.md`.
 - **Change:**
