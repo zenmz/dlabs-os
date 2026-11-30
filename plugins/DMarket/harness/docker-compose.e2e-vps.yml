@@ -1,0 +1,23 @@
+# DMarket multi-node E2E: the signer (Root shares, operational and release-signer keys, DMarket + DMarket Ops)
+# on a Linux Docker host. Presence is blank on purpose: peers meet through exchanged endpoint ids, never a
+# shared presence pool. Driven by plugins/DMarket/harness/e2e.sh; see plugins/DMarket/docs/90-e2e-harness.md.
+
+services:
+  signer:
+    image: dlabsos-server:e2e
+    restart: unless-stopped
+    mem_limit: 2g
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    ports:
+      - "127.0.0.1:15780:5758"
+    environment:
+      DLABS_HOST: 0.0.0.0
+      DLABS_DATA_DIR: /app/storage
+      DLABS_NO_SIDECARS: "1"
+      P2P_PRESENCE_URL: ""
+    volumes:
+      - e2e-signer-storage:/app/storage
+
+volumes:
+  e2e-signer-storage:

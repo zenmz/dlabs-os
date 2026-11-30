@@ -1,22 +1,22 @@
 # P2P Order Protocol
 
-Order wire objects, state machine, and flow (shared kernel + per-vertical ends). Read when touching `App\Commerce\Order\*`, the order mailbox, or approval. Payment stays manual.
+Order wire objects, state machine, and flow (one state machine, per-vertical tails). Read when touching `plugins/DMarket/src/order.rs`, the order mailbox, or approval. Payment stays manual.
 
 Limits:
 
-1. `buyer_node_pubkey`/`signature_by_buyer_node` is not the P2P endpoint identity: the node private key lives only in the Rust daemon, which exposes no arbitrary-sign API. The buyer uses KeyVault role `buyer` (`plugins/DMarketIssuance/KeyVault/`).
+1. `buyer_node_pubkey`/`signature_by_buyer_node` is not the P2P endpoint identity: the node key never leaves the core P2P node, which exposes no arbitrary-sign API. The buyer uses KeyVault role `buyer` (`crates/dlabs-keyvault`).
 2. `buyer_reply_address.signature_by_endpoint_key` does not exist (redundant with `signature_by_buyer_node`); its `endpoint_id` is only the mailbox transport address.
 
 ## Generic encrypted mailbox (kernel contract)
 
-Orders MUST NOT enter a broadcast store, and DMarket is FORBIDDEN to depend on DChat or send order JSON as chat messages. Use `ctx.p2p.mailbox` (contract: `docs/10-planning/30-p2p-mesh-fabric.md` §8; wire/ALPN: `docs/00-reference/50-workspace/70-p2p/40-mailbox.md`). DWallet is the second consumer (`plugins/DWallet/docs/35-transaction-protocol.md`).
+Orders MUST NOT enter a broadcast store, and DMarket is FORBIDDEN to depend on DChat or send order JSON as chat messages. Use the guest mailbox hostcall (contract: `docs/00-reference/50-workspace/70-p2p/40-mailbox.md`). DWallet is the second consumer (`plugins/DWallet/docs/35-transaction-protocol.md`).
 
 ```text
-ctx.p2p.mailbox("dmarket").send(recipient, type, id, payload)
-ctx.p2p.mailbox("dmarket").on(handler)   // handler({type, id, payload})
+p2p::mailbox::send_frame(recipient, "dmarket-order", type, id, payload_json)
+// inbound: the guest's p2p.inbound handler gets {type, app, msg_type, id, sender, payload}
 ```
 
-Properties (`daemons/p2p/src/mailbox.rs`, opaque courier):
+Properties (`crates/dlabs-p2p` + the kernel mailbox queue, opaque courier):
 
 - direct dial when online, store-and-forward relay when offline (delivered automatically by periodic tick);
 - idempotent by `(app,id)`: direct+relay duplicates are dropped;
@@ -30,17 +30,25 @@ Properties (`daemons/p2p/src/mailbox.rs`, opaque courier):
 stateDiagram-v2
     [*] --> Submitted
     Submitted --> Accepted: seller accepts + payment instructions
+    Submitted --> Approved: free offer (amount 0), no accept or payment
     Submitted --> Rejected: seller rejects
-    Accepted --> PaymentReported: buyer reports transfer
-    PaymentReported --> Approved: seller verifies manually
-    PaymentReported --> PaymentProblem: mismatch
-    PaymentProblem --> PaymentReported: buyer corrects
-    Approved --> Delivered: LicenseBundle receipt
     Submitted --> Cancelled: buyer cancels
+    Accepted --> PaymentReported: buyer reports the transfer
     Accepted --> Expired: payment deadline
+    PaymentReported --> Approved: seller verifies the total
+    PaymentReported --> PaymentProblem: underpaid or proof issue
+    PaymentProblem --> PaymentReported: buyer corrects
+    Approved --> Delivered: LicenseBundle received
 ```
 
-`Approved` MUST be idempotent: one order never yields two license issues.
+`Approved` MUST be idempotent: one order never yields two license issues (`transition_allowed` + the status row).
+
+Rules the implementation enforces:
+
+1. **Free offers skip payment.** A submitted order may be approved only when the signed offer it cites is free and still on sale; the store issues through the same approval path, and the buyer gets the bundle without `OrderAccepted` or `PaymentReported`.
+2. **Payment channels come from the signed offer.** `POST /orders/:id/report-payment` refuses a channel the offer does not list (checked before the buyer key is unlocked), and the offered channel is public in `VendorOffer`.
+3. **Status frames are sender-checked.** `order-status` may only move an order to `cancelled`, `rejected`, `payment_problem` or `expired`, and only from the order's counterparty (`sent_by_counterparty(sender)`); it can never move an order to `approved`. Approval is local to the seller's own record.
+4. **One offer version per sale.** The buyer may pin the version it saw with `offer_hash`; an offer republished since then is a different sale and the order is refused.
 
 ## Wire objects
 

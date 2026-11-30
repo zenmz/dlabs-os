@@ -254,7 +254,7 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `node scripts/build-package-frontend.mjs plugins/DMarket`, `pnpm build`, a browser check of the Discover, Detail, Report-payment and Submit pages (`qa-verification-engineer`).
 
 ### S4.9 Multi-node E2E harness
-- **Status:** todo. Rust `plugins/DMarket/harness/` has only the older `f3-e2e.sh`, `ceremony-dryrun.sh`, `docker-compose.f3.yml` and `Dockerfile.ceremony-dryrun`. `e2e.sh`, `docker-compose.e2e-local.yml` and `docker-compose.e2e-vps.yml` are missing, and upstream drives `artisan plugin:pack/install` and PHP ceremony scripts.
+- **Status:** done, with the run still an owner action. `plugins/DMarket/harness/e2e.sh` drives the Rust API and the `dlabs-server` CLI (`package pack`, `license root-keygen|cert-issue|certs-export`, `key issue`) over the native `dlabsos-server:e2e` image; `docker-compose.e2e-{local,vps}.yml` carry the topology. Steps 0-7: mDNS gate, ceremony, signed publish, discovery/connect, orders through approval, package fetch/install plus the S9.1 image check, submission review by DMarket Ops, free offer/version/withdrawal. Cross-node trust uses `license certs-export`/`certs-import` (new, same pipeline as P2P ingest) until the license-forest feed lands. `bash -n` passes; the two-host run has not been executed yet.
 - **Upstream:** 29ec5cf: `harness/{e2e.sh,docker-compose.e2e-local.yml,docker-compose.e2e-vps.yml}`, `docs/90-e2e-harness.md`.
 - **Rust target:** `plugins/DMarket/harness/{e2e.sh,docker-compose.e2e-local.yml,docker-compose.e2e-vps.yml}` (manual rewrite).
 - **Change:**
@@ -267,7 +267,7 @@ Port the DMarket App Store work: signed storefront assets and payment channels, 
 - **Verify:** `bash -n plugins/DMarket/harness/e2e.sh`; `plugins/DMarket/harness/e2e.sh up --fresh && … run` on the two hosts (owner action).
 
 ### S4.10 Docs: implemented-behavior docs and plan docs
-- **Status:** todo. Five DMarket docs and one core plan are missing from Rust.
+- **Status:** done. Added `90-e2e-harness.md`; updated `00-overview` (commerce scope, four modes), `32` (optional storefront fields/assets, offer versions, store-signed offers), `35` (implemented state machine, free offers, sender-checked status frames, channel check), `70` (Rust scoreboard), `README`, `pending-work.yml`; the single-store-key plan is already in core with its index row, and `11-key-protection.md` now points to it. All relative links resolve.
 - **Upstream:** 29ec5cf, 32249bb, ee04d4d (behavior docs); 9f1d2fa, 4384244, d552630 (plans).
 - **Rust target:** `plugins/DMarket/docs/`, `docs/10-planning/`, `docs/README.md`, `docs/00-reference/60-licensing/11-key-protection.md`.
 - **Change:**

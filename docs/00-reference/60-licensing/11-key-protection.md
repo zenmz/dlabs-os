@@ -1,6 +1,6 @@
 # Key protection: envelope, passphrase, root ceremony
 
-Storage, wrapping, backup and ceremonial use of signer/root private keys (`app/KeyVault/`, `RootShareEnvelope`). Implementation map: [`50-end-to-end-flow.md`](50-end-to-end-flow.md#keyvault-appkeyvault). Key classes: [`10-trust-chain.md`](10-trust-chain.md#key-classes).
+Storage, wrapping, backup and ceremonial use of signer/root private keys (`crates/dlabs-keyvault`, `RootShareEnvelope`). The DMarket key model (one store key per node, PIN, `auto_issue_free`): [`10-planning/60-dmarket-single-store-key-and-pin`](../../10-planning/60-dmarket-single-store-key-and-pin.md). Implementation map: [`50-end-to-end-flow.md`](50-end-to-end-flow.md#keyvault-appkeyvault). Key classes: [`10-trust-chain.md`](10-trust-chain.md#key-classes).
 
 ## KDF and machine ID
 

@@ -31,3 +31,20 @@ clusters:
           Arming impact: 8 surfaces (6 plugins + 2 widgets). The core trial itself has never started
           (require('dlabsos-core') is never called while the gate is off), so the recorded trial is
           dlabsos-dkit, same code path. Details: docs/00-reference/60-licensing/README.md §"Gerbang core: mode observasi".
+
+  appstore:
+    catatan: >-
+      Left after the storefront port; both are visible in the UI, neither blocks a sale.
+    items:
+      - id: appstore-default-rating
+        summary: "ProductCard/ProductDetail default to 5 stars when a product has no signed rating (`product.rating ?? 5`)"
+        status: open
+        priority: medium
+        notes: >-
+          lib/format.js passes `rating: product.rating ?? null`; the cards then render 5. Derive the aggregate from
+          the ratings route (`GET /ratings/:productId`) and show "no ratings" when it is empty.
+      - id: appstore-proof-privacy
+        summary: "Payment proof images sit unencrypted in the buyer's blob store; a peer that learns the sha256 can pull them"
+        status: open
+        priority: low
+        notes: The seller confirms every payment by hand from the proof, so a wrong claim cannot release a license by itself.

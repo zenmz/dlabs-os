@@ -6,6 +6,10 @@ License vertical: what DMarket is, local modes, component map, v1 scope. For ove
 
 A DLabsOS plugin that shows the signed catalog, sends orders to an admin/reseller over P2P, helps them verify manual transfers and issue licenses, shows license status on the buyer device, receives/verifies/installs publisher-signed artifacts, and manages reseller delegation, quota, top-up, revoke, and device migration. It does **not** process money; the operator presses **Approve** manually.
 
+## Commerce scope
+
+DMarket is the commerce layer: the product catalog, the store (identity and trust tiers), publishing of products, offers and releases, and recording and confirming payments through to fulfilment (license issued, package delivered). It never processes money — no gateway, escrow or commission; the seller confirms each payment by hand. License verification and gating, key custody and package install stay in core. Root shares, the ceremony and cert issue/revoke are `dlabs-server license ...` (the governance UI is not ported): [`30-php-exit-roadmap.md`](../../../docs/10-planning/50-rust-desktop/47-plugin-ports/30-php-exit-roadmap.md). Detail: [`48-seller-abilities-and-payment-profile.md`](48-seller-abilities-and-payment-profile.md).
+
 ## Packaging
 
 Protected system plugin: shipped with core, free, available in the restricted shell, not uninstallable via DSystem (else users could delete the only license-recovery UI). Only the storefront is in core's built-in set; publisher administration packages are separate ([`../README.md`](../README.md)) to keep end-user install weight small.
@@ -16,9 +20,10 @@ Every DLabsOS installs the same plugin and stays single-user; the cert held deci
 
 | Mode | Who | Capabilities |
 |---|---|---|
-| **Admin** | `OperationalSignerCert` holder | Manage catalog, approve any order, top-up/revoke resellers, request root operations. |
-| **Reseller** | `ResellerCert` holder | Approve orders within delegated products, terms, quota. |
-| **Buyer** | No issuer cert | Browse catalog, order, receive/view/migrate licenses. |
+| **DLabs signer / Ops** | `OperationalSignerCert` + `DMarket Ops` | Review submitted packages, sign `PackageRelease` and catalog objects, answer a submission. |
+| **Store / seller** | `store` key + `StoreProfile` | Set prices, subscription terms and `payment_channels`; publish products/offers/releases; verify payments manually and approve, which issues the license; read telemetry. |
+| **Reseller / influencer** | Agreement with a store (`dmarket-reseller`) | Sell within a dynamic quota, with percent or fixed commission; counter-offers are negotiated; free grants settle at zero. |
+| **Buyer** | Buyer key | Browse, order, pay manually, receive/view/renew/migrate licenses, emit telemetry. |
 
 One instance may hold several roles; the UI separates workspaces per mode. A separate website was rejected: DMarket is one plugin on every node.
 

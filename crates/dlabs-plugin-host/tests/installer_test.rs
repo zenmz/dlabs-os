@@ -819,3 +819,40 @@ async fn install_refuses_a_folder_owned_by_a_different_slug() {
     let kept: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(installed.join("plugins/Store/manifest.json")).unwrap()).unwrap();
     assert_eq!(kept["slug"], "other-store");
 }
+
+#[tokio::test]
+async fn pack_includes_public_storefront_images() {
+    let temp = tempdir().unwrap();
+    let src = temp.path().join("src-storefront");
+    create_sample_package_dir(&src, "storefront", "Storefront", "1.0.0", None, &[]);
+    let manifest_path = src.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    manifest["storefront"] = json!({
+        "banner": "public/images/banner.jpg",
+        "screenshots": ["public/images/preview.svg"]
+    });
+    std::fs::write(&manifest_path, serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+    std::fs::create_dir_all(src.join("public/images")).unwrap();
+    std::fs::write(src.join("public/images/banner.jpg"), b"\xff\xd8\xff\xe0jpeg").unwrap();
+    std::fs::write(src.join("public/images/preview.svg"), b"<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+
+    let archive = PackageInstaller::pack(&src, &temp.path().join("dist")).unwrap();
+    let mut zip = zip::ZipArchive::new(File::open(&archive).unwrap()).unwrap();
+    for name in ["public/images/banner.jpg", "public/images/preview.svg"] {
+        assert!(zip.by_name(name).is_ok(), "{name} must be inside the .dlpkg");
+    }
+
+    let report = PackageInstaller::install(
+        &archive,
+        PackageRoots::single(temp.path()),
+        split_opts(&temp.path().join("data")),
+    )
+    .await
+    .unwrap();
+    assert!(report.ok);
+    let installed = temp.path().join("plugins").join(&report.folder_name);
+    for name in ["public/images/banner.jpg", "public/images/preview.svg"] {
+        assert!(installed.join(name).is_file(), "{name} must be installed with the package");
+    }
+}

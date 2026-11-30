@@ -1079,7 +1079,7 @@ impl PackageInstaller {
             Self::add_file_to_zip(&mut zip, &wasm_path, "server/backend.wasm", options)?;
         }
 
-        for sub in &["server/migrations", "frontend", "lang", "docs", "sidecar"] {
+        for sub in &["server/migrations", "frontend", "lang", "docs", "sidecar", "public"] {
             let sub_path = package_dir.join(sub);
             if sub_path.is_dir() {
                 Self::add_dir_to_zip(&mut zip, &sub_path, sub, options)?;

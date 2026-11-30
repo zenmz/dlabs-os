@@ -29,7 +29,8 @@ The license engine (trust chain, license chain, delivery, runtime gate) lives in
 | [`49-store-telemetry-and-error-traces.md`](49-store-telemetry-and-error-traces.md) | Install reports, sanitized error bursts, buyer ratings. |
 | [`55-policy-and-operations.md`](55-policy-and-operations.md) | Terms, reseller agreement, refund/privacy/accounting, seller responsibility. |
 | [`60-operational-gates.md`](60-operational-gates.md) | Defaults, gates, residual risks. |
-| [`70-next-steps.md`](70-next-steps.md) | Phased implementation order with exit criteria. |
+| [`70-next-steps.md`](70-next-steps.md) | What remains, by wave, with exit criteria. |
+| [`90-e2e-harness.md`](90-e2e-harness.md) | Multi-host Docker E2E on Rust nodes and what it proves. |
 
 **Verticals:**
 

@@ -21,6 +21,8 @@ pub async fn handle_license_command(args: &[String]) -> ExitCode {
         "root-keygen" => handle_root_keygen(&args[1..]).await,
         "cert-issue" => handle_cert_issue(&args[1..]).await,
         "cert-revoke" => handle_cert_revoke(&args[1..]).await,
+        "certs-export" => handle_certs_export(&args[1..]).await,
+        "certs-import" => handle_certs_import(&args[1..]).await,
         other => {
             eprintln!("Unknown license command: '{other}'");
             eprintln!("Run 'dlabs-server license --help' for usage.");
@@ -40,6 +42,8 @@ fn print_help() {
     println!("  root-keygen           Generate this machine's Root shares and a genesis file");
     println!("  cert-issue            Issue a cert signed by the Root threshold");
     println!("  cert-revoke           Revoke a cert signed by the Root threshold");
+    println!("  certs-export          Write every accepted authority event as JSON (peer catch-up)");
+    println!("  certs-import          Ingest a JSON file from certs-export through the same pipeline");
     println!("  help                  Show this help message");
     println!();
     println!("Options for gate-check:");
@@ -490,6 +494,108 @@ async fn publish_root_event(pool: &DbPool, roots: &dlabs_licensing::RootPolicySt
         }
         Err(error) => {
             eprintln!("{} failed: {error}", event.action);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+
+/// Writes the authority events this store accepted so a peer can catch up through `certs-import`.
+async fn handle_certs_export(args: &[String]) -> ExitCode {
+    let pairs = flags(args);
+    let (pool, _roots) = match open_store().await {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("certs-export: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let events = match dlabs_licensing::export_events(pool.inner()).await {
+        Ok(events) => events,
+        Err(error) => {
+            eprintln!("certs-export: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let document = serde_json::json!({
+        "network_id": dlabs_licensing::domain_separation::NETWORK_ID,
+        "events": events,
+    });
+    let rendered = serde_json::to_string_pretty(&document).unwrap_or_else(|_| "{}".to_string());
+    match flag(&pairs, "out") {
+        Some(path) => {
+            if let Err(error) = std::fs::write(path, rendered) {
+                eprintln!("certs-export: {error}");
+                return ExitCode::FAILURE;
+            }
+            println!("Wrote {} authority events to {path}.", events.len());
+        }
+        None => println!("{rendered}"),
+    }
+    ExitCode::SUCCESS
+}
+
+/// Imports events from `certs-export`; the local RootPolicy decides every signature and chain link.
+async fn handle_certs_import(args: &[String]) -> ExitCode {
+    use dlabs_licensing::AuthorityEvent;
+    let pairs = flags(args);
+    let Some(path) = flag(&pairs, "file") else {
+        eprintln!("certs-import: --file <PATH> is required");
+        return ExitCode::FAILURE;
+    };
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            eprintln!("certs-import: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let document: serde_json::Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("certs-import: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let entries = document
+        .get("events")
+        .and_then(|events| events.as_array())
+        .cloned()
+        .or_else(|| document.as_array().cloned())
+        .unwrap_or_default();
+    let mut events = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match serde_json::from_value::<AuthorityEvent>(entry) {
+            Ok(event) => events.push(event),
+            Err(error) => {
+                eprintln!("certs-import: malformed event: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let (pool, roots) = match open_store().await {
+        Ok(store) => store,
+        Err(error) => {
+            eprintln!("certs-import: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match dlabs_licensing::import_events(pool.inner(), roots, &events).await {
+        Ok(report) => {
+            println!(
+                "Imported {} events ({} new, {} already known, {} refused).",
+                events.len(),
+                report.valid,
+                report.duplicate,
+                report.invalid.len()
+            );
+            for (event_id, reason) in &report.invalid {
+                eprintln!("  refused {event_id}: {reason}");
+            }
+            if report.invalid.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+        }
+        Err(error) => {
+            eprintln!("certs-import: {error}");
             ExitCode::FAILURE
         }
     }

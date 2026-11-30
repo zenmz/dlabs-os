@@ -2,7 +2,7 @@
 
 From ten DMarket packages to three active ones, so a small team has one place per job; the goods vertical is pending and untouched. Planned, not implemented: the packages named in [`../README.md`](../README.md) are what runs today. Abilities and the seller engine: [`48-seller-abilities-and-payment-profile.md`](48-seller-abilities-and-payment-profile.md). Key and cert design: `docs/10-planning/50-dmarket-single-store-key-and-pin.md` (core).
 
-**Port status (Rust):** this is the target the Rust family follows — only `DMarket`, `DMarket Ops`, `DMarketGovernance` and `DMarketGoods` are ported (see [47-plugin-ports/30-php-exit-roadmap](../../../../docs/10-planning/50-rust-desktop/47-plugin-ports/30-php-exit-roadmap.md)).
+**Port status (Rust):** this is the target the Rust family follows — only `DMarket`, `DMarket Ops`, `DMarketGovernance` and `DMarketGoods` are ported (see [47-plugin-ports/30-php-exit-roadmap](../../../docs/10-planning/50-rust-desktop/47-plugin-ports/30-php-exit-roadmap.md)).
 
 ## Target set
 

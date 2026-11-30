@@ -159,7 +159,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `pnpm build:package plugins/DVault`; `cargo test -p dlabs-http --test dvault_plugin_test` (regression only).
 
 ### S9.1 Storefront images and manifest `storefront` metadata (DSpec, DProject, DVault)
-- **Status:** todo
+- **Status:** done. DSpec `3ba8bc4`, DProject `9fa7f90`, DVault `ba34f8f`: the images from each `origin/main` plus the upstream `storefront` block (DSpec: banner + screenshot; DProject/DVault: screenshots, as upstream declares). The packer carries `public/` and the installer test asserts every declared path is inside the `.dlpkg` and on disk after install.
 - **Upstream:** DSpec `3863d16`, `5bea0a2`; DProject `a303bd3`, `8211a5c`; DVault `c854221`, `5395743`. DCode: see S5.8.
 - **Rust target:** `plugins/{DSpec,DProject,DVault}/public/images/*`, the three `manifest.json`, `crates/dlabs-plugin-host/src/installer.rs:1066`.
 - **Change:**

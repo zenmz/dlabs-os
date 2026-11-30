@@ -2,7 +2,7 @@
 
 Public signed discovery data: catalog, vendor offers, bootstrap directory, per-seller feeds, P2P search. Private orders: [`35-order-protocol.md`](35-order-protocol.md).
 
-**In code:** `ProductDefinition`/`VendorOffer`/`CatalogVerifier`/`MarketStore`/`CatalogIngestPipeline` in `plugins/DMarket/Catalog/`; publish via `CatalogPublishService` + CLI `catalog:publish-product`/`catalog:publish-offer`; `OrderService::submit()` resolves verified offers. Open items: `docs/00-reference/60-licensing/README.md` (core).
+**In code:** `ProductDefinition`/`VendorOffer`/`MarketStore` in `plugins/DMarket/src/catalog.rs`, publishing in `src/publish.rs` (`publish_product`, `publish_offer`, `publish_release`) behind `POST /seller/products|offers|releases`; `OrderService::submit()` (`src/order.rs`) resolves verified offers. Verification is `crates/dlabs-licensing` (`CertResolver`, `Canonical`) through the guest `licensing` capability. Open items: `docs/00-reference/60-licensing/README.md` (core).
 
 Raw `DocStore` is unfit for an authoritative catalog (unrestricted delete, persist-before-validation); the catalog uses a validated, content-addressed `MarketStore` with signed retirement/supersession, not tombstones.
 
@@ -24,9 +24,17 @@ ProductDefinition {
   catalog_version,
   published_at,
   publisher_cert_id,
+  category | null,
+  tagline | null,
+  icon | null,
+  bundle_items | null,
+  screenshots | null,
+  assets: [{ role: "icon"|"banner"|"screenshot", blob_id: sha256, mime }] | null,
   signature,
 }
 ```
+
+Optional fields are hashed only when present, so a product published without them keeps its hash. `assets` are image blobs the store pins; a buyer without the package pulls them from the seller by `blob_id` (`GET /plugins/:slug/assets/:filename?blob_id=`). The route serves only allowlisted image types with `Content-Security-Policy: sandbox`, because the bytes come from peers.
 
 Topic:
 
@@ -69,9 +77,13 @@ BootstrapDirectory {
 - Existing licenses verify offline regardless; browse/update/revoke catch-up needs one reachable peer.
 - A reseller may opt in as bootstrap peer with no extra cryptographic capability.
 
+## Offer versions
+
+For one `(seller_cert_id, offer_id)` only the version with the latest `valid_from` is on sale (`MarketStore::verified_offers`); ties go to the earlier `valid_until`, then the lower `offer_hash`, so every peer picks the same version from signed fields alone. A seller changes price or payment channels by publishing a new version with the same `offer_id`, and withdraws an offer by publishing a version that is already expired: the expired version still verifies and replicates, and it hides every older version. The verifier therefore refuses only a version that has not started yet, never an expired one, so a withdrawal still verifies on a peer that receives it late.
+
 ## VendorOffer
 
-Published by admin/reseller:
+Published by the store (`seller_cert_id` is the operational cert the store holds; `endpoint_id`/`encryption_pubkey` come from this node unless the caller names another):
 
 ```text
 VendorOffer {

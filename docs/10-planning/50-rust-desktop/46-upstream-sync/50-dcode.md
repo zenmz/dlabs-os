@@ -216,11 +216,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
   a `projects` table of its own; one registry would be better. Recorded, not done.
 
 ### S5.8 Storefront images and manifest metadata
-- **Status:** todo.
-  - `plugins/DCode/manifest.json` has no `storefront` block, and `plugins/DCode/public/` does not exist.
-  - The Rust packer skips `public/` (`installer.rs:1069`).
-  - No Rust consumer exists (no `storefront` or `banner` match in `plugins/DMarket/src` or `crates/`).
-  - Upstream consumer: `core-ori/core/plugins/DMarket/Catalog/StorefrontAssetExtractor.php`.
+- **Status:** done. DCode `c0ea22f` copies `public/images/{banner.jpg,icon.jpg,preview.svg}` from `origin/main` and declares `storefront.banner` + `storefront.screenshots`; the packer now carries `public/` (`installer.rs`), and `GET /api/plugins/<slug>/public/images/<name>` serves it from an install (DMarket redirects bundled `assets/:filename` there). Test: `pack_includes_public_storefront_images`. The upstream PHP extractor is not ported: a store declares blob ids in `assets` instead.
 - **Upstream:** c680d42, c4a9467: `public/images/{banner.jpg,icon.jpg,preview.svg}` and `manifest.json` → `"storefront":{"banner":"public/images/banner.jpg","screenshots":["public/images/preview.svg"]}`.
 - **Rust target:** `plugins/DCode/manifest.json`, `plugins/DCode/public/images/*`, `crates/dlabs-plugin-host/src/installer.rs:1069` (add `"public"`).
 - **Change:**

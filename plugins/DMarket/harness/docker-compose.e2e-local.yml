@@ -1,0 +1,40 @@
+# DMarket multi-node E2E: buyer and publisher on the local Docker host, one bridge so they meet via LAN mDNS.
+# The signer's genesis and its authority chain arrive through `certs-export`/`certs-import`; nothing here
+# knows about Root. Driven by plugins/DMarket/harness/e2e.sh; see plugins/DMarket/docs/90-e2e-harness.md.
+
+x-e2e-node: &e2e-node
+  image: dlabsos-server:e2e
+  restart: unless-stopped
+  networks:
+    - e2e-lan
+  environment: &e2e-env
+    DLABS_HOST: 0.0.0.0
+    DLABS_DATA_DIR: /app/storage
+    DLABS_NO_SIDECARS: "1"
+    P2P_PRESENCE_URL: ""
+
+services:
+  buyer:
+    <<: *e2e-node
+    ports:
+      - "127.0.0.1:15781:5758"
+    environment:
+      <<: *e2e-env
+    volumes:
+      - e2e-buyer-storage:/app/storage
+
+  publisher:
+    <<: *e2e-node
+    ports:
+      - "127.0.0.1:15782:5758"
+    environment:
+      <<: *e2e-env
+    volumes:
+      - e2e-publisher-storage:/app/storage
+
+networks:
+  e2e-lan:
+
+volumes:
+  e2e-buyer-storage:
+  e2e-publisher-storage:

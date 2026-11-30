@@ -1,4 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
+pub mod authority_export;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod authority_ingest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod bundle_importer;
@@ -17,6 +19,8 @@ pub mod root_policy_store;
 pub mod stored_cert;
 pub mod wire_codec;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use authority_export::{ImportReport, export_events, import_events};
 #[cfg(not(target_arch = "wasm32"))]
 pub use authority_ingest::AuthorityIngestPipeline;
 #[cfg(not(target_arch = "wasm32"))]

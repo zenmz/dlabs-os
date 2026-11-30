@@ -108,3 +108,53 @@ fn the_root_ceremony_issues_and_revokes_a_cert_with_two_of_three_shares() {
         assert_eq!(sequences, vec![1, 2, 3]);
     });
 }
+
+#[test]
+fn a_second_node_catches_up_the_authority_chain_through_export_and_import() {
+    let temp = tempdir().unwrap();
+    let signer = temp.path().join("signer");
+    let genesis = temp.path().join("genesis.json");
+    let certs = temp.path().join("certs.json");
+
+    assert!(run(&signer, &["license", "root-keygen", "--out", genesis.to_str().unwrap()]).status.success());
+    assert!(
+        run(&signer, &["license", "seed-root-policy", "--file", genesis.to_str().unwrap(), "--force"])
+            .status
+            .success()
+    );
+    let holder = "cd".repeat(32);
+    let out = run(
+        &signer,
+        &[
+            "license", "cert-issue", "--type", "operational", "--cert-id", "cert-replicated", "--holder", &holder,
+            "--capability", "catalog.publish",
+        ],
+    );
+    assert!(out.status.success(), "cert-issue failed: {}", text_of(&out));
+    let out = run(&signer, &["license", "certs-export", "--out", certs.to_str().unwrap()]);
+    assert!(out.status.success(), "certs-export failed: {}", text_of(&out));
+    let document: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&certs).unwrap()).unwrap();
+    assert_eq!(document["events"].as_array().unwrap().len(), 1);
+
+    // A node that trusts the same Root policy accepts the chain.
+    let buyer = temp.path().join("buyer");
+    std::fs::create_dir_all(&buyer).unwrap();
+    assert!(
+        run(&buyer, &["license", "seed-root-policy", "--file", genesis.to_str().unwrap(), "--force"]).status.success()
+    );
+    let out = run(&buyer, &["license", "certs-import", "--file", certs.to_str().unwrap()]);
+    let report = text_of(&out);
+    assert!(out.status.success(), "certs-import failed: {report}");
+    assert!(report.contains("1 new"), "{report}");
+
+    // Re-importing the same chain is a duplicate, never an error.
+    let out = run(&buyer, &["license", "certs-import", "--file", certs.to_str().unwrap()]);
+    assert!(out.status.success(), "{}", text_of(&out));
+    assert!(text_of(&out).contains("1 already known"), "{}", text_of(&out));
+
+    // A node without the Root policy cannot accept it.
+    let stranger = temp.path().join("stranger");
+    std::fs::create_dir_all(&stranger).unwrap();
+    let out = run(&stranger, &["license", "certs-import", "--file", certs.to_str().unwrap()]);
+    assert!(!out.status.success(), "a node without the genesis must refuse: {}", text_of(&out));
+}
