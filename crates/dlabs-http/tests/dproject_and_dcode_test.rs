@@ -835,3 +835,52 @@ async fn ai_skills_menu_and_unknown_picks_through_the_guest() {
     assert_eq!(status, 422, "{body}");
     assert_eq!(body["key"], "invalid_skills");
 }
+
+#[tokio::test]
+async fn marking_ready_refuses_text_the_owner_has_not_seen() {
+    let (app, _temp, _manager) = setup_app().await;
+    let call = |app: axum::Router, method: &str, uri: String, body: Option<serde_json::Value>| {
+        let request = axum::http::Request::builder().method(method).uri(uri);
+        let request = match body {
+            Some(body) => request.header("content-type", "application/json").body(axum::body::Body::from(body.to_string())),
+            None => request.body(axum::body::Body::empty()),
+        };
+        let request = request.unwrap();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status().as_u16();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (status, serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default())
+        }
+    };
+
+    let (status, body) = call(
+        app.clone(),
+        "POST",
+        "/api/plugins/dcode/tasks".into(),
+        Some(serde_json::json!({"project_id": 1, "title": "Ship it", "description": "one"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let id = body["id"].as_i64().expect("task id");
+
+    let (status, body) = call(
+        app.clone(),
+        "PATCH",
+        format!("/api/plugins/dcode/tasks/{id}"),
+        Some(serde_json::json!({"is_configured": true, "expected_title": "Older title", "expected_description": "one"})),
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["key"], "dcode::tasks.ready_stale");
+
+    let (status, body) = call(
+        app,
+        "PATCH",
+        format!("/api/plugins/dcode/tasks/{id}"),
+        Some(serde_json::json!({"is_configured": true, "expected_title": "Ship it", "expected_description": "one"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["is_configured"], true);
+}
