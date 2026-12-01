@@ -98,7 +98,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 - **Verify:** `cargo test --manifest-path plugins/DSpec/Cargo.toml --test design_system_test`; `pnpm build:package plugins/DSpec`; `pnpm build`.
 
 ### S7.1 DProject MCP tools for the AI Chat overlay
-- **Status:** partial. DProject `aff832f`: `dproject_write` (which answered `{ok, action}` without writing) is deleted with
+- **Status:** done. DProject `aff832f`: `dproject_write` (which answered `{ok, action}` without writing) is deleted with
   its manifest entry; applying a proposal performs the stored write and marks it `failed` with a reason when the action
   has no writer; no tool falls back to "the first project" any more, and `create_task` requires `module_id`.
 - **Also done:** core `a507fb3` gives packages a way to taint the calling chat (`"__taint": true` in their result; the
@@ -108,8 +108,12 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
   session) into `_meta["dlabs/chat_scope"]`, and DProject `7af5a1f` prefers it over the argument, refusing a
   `module_id`/`task_id` that belongs to another project — before writing and before proposing. AiChat's
   `GET /:session/state` answers `scope` for it.
-- **Still needed:** the shared-project proposal rule (no shared projects exist in this port yet, so reads never claim
-  taint; the channel is there for when they do), and S7.2's turn-end refresh.
+- **Shared projects (2026-12-01):** `dproject_list_projects` takes `include_shared` and, without it, only
+  counts mirrored/member projects (`shared_not_listed`); each row carries `shared`. Reading a shared project
+  (`dproject_read_project`) or its tasks (`dproject_list_tasks`) adds `"__taint": true`, so the core marks the chat and
+  every later write becomes a proposal; a clean project read never taints. Shared detection is `origin_endpoint_id` or a
+  `dproject_memberships` row, the same rule the write path already used. Tests: `Tests/read_tools_test.rs`.
+  **S7.2's turn-end refresh** is done (see S7.2).
 - **Upstream account:** `95a33fb`.
 
 
