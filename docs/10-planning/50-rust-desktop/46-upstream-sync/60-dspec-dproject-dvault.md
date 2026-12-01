@@ -159,6 +159,7 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 
 ### S8.2 DVault list and detail panes with the pane toolbar
 - **Status:** done. DVault `49b9ca4` (backend repaired in `449ba05`, host `core.machine-id` in core `0f76693`).
+  - **Verified (2026-12-01):** the committed `server/backend.wasm` was stale and `dvault_plugin_test` failed at setup with `core-unavailable`; the rebuilt wasm plus a fixture that grants the manifest's `core` permission and wires `HostCore` (the real `core.machine-id` provider) make all 3 HTTP tests pass again. The plugin builds (`build-package-frontend`), and the dev app shows the locked vault screen; the three panes could not be opened because the owner's vault needs its passphrase.
 - **Upstream:** `0717e64`: `frontend/components/{EntryDetail,EntryForm,EntryList,IncomingList}.svelte`, `frontend/lang/{en,id}.json`.
 - **Rust target:** the same files under `plugins/DVault/frontend/`.
 - **Change:** all apply clean; no backend change.

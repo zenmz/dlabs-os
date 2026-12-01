@@ -37,6 +37,8 @@ async fn setup_dvault_app() -> (axum::Router, tempfile::TempDir) {
         db: true,
         kv: true,
         p2p: true,
+        // The manifest grants `core`; setup derives the vault namespace from `core.machine-id`.
+        core: true,
         ..Default::default()
     };
     perms.settings.insert("*".to_string());
@@ -76,7 +78,12 @@ async fn setup_dvault_app() -> (axum::Router, tempfile::TempDir) {
 
     let state = dlabs_http::router::AppState::new()
         .with_workspace_root(workspace_root.clone())
-        .with_plugin_manager(manager);
+        .with_plugin_manager(manager.clone());
+    // Setup derives the vault namespace from `core.machine-id`; production wires this provider too.
+    manager
+        .services()
+        .set_core_provider(Arc::new(dlabs_http::core_provider::HostCore::new(state.clone())))
+        .await;
 
     let app = dlabs_http::router::create_app(state);
     (app, temp_dir)
@@ -107,8 +114,9 @@ async fn test_dvault_setup_and_unlock_flow() {
         .body(Body::from(json!({ "passphrase": "Correct-Horse-Battery-Staple-2026!" }).to_string()))
         .unwrap();
     let resp = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
+    let status = resp.status();
     let body = resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(status, StatusCode::OK, "setup body: {}", String::from_utf8_lossy(&body));
     let val: Value = serde_json::from_slice(&body).unwrap();
     assert!(val["session_token"].is_string());
     assert!(val["box_public_key"].is_string());
