@@ -274,7 +274,10 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Upstream account:** `a28c8a6`.
 
 ### S5.10 Git page: inline diff of the selected change, branch switch menu, Git Graph toggle
-- **Status:** todo. Rust `src/git.rs::branches` runs `git branch -a --format=%(refname:short)%00%(HEAD)`, so it cannot tell `origin/x` from a local `feat/x` and lists `origin/HEAD` as a branch.
+- **Status:** done. DCode `src/git.rs`: `branches` uses `%(HEAD)%1f%(refname:short)%1f%(refname)%1f%(symref)`, drops symrefs and marks `refs/remotes/*` with `remote`; checkout of a remote short name creates a tracking branch (`-b <name> --track <remote>/<name>`). `status` now answers the shape the Git page reads (`branch/upstream/ahead/behind/changes[{path,index,work,staged,untracked,orig_path}]`) — before this it answered `files`, so the page always said "No changes".
+  - Frontend: the Git page shows the selected change's inline diff (untracked: every line added), with a header (status, +/- counts, Open/Stage/Unstage/Discard); the selection survives stage/unstage and the first change is selected; clicking a change stays on the page and working-tree diff tabs are gone. The branch name is a switch menu (local branches, then remotes without a local twin). The main pane toggles between Changes and Git Graph, remembered as `ui_prefs.git_graph_open`.
+  - Also fixed: the project state route answers the state itself (Laravel wrapped it in `{state}`), so layout, tabs and `ui_prefs` now restore at all; `persistState` waits until the prefs are loaded.
+  - Tests: `Tests/git_test.rs` (branch parsing/symrefs/remote flag, tracking decision, status kinds and ahead/behind). Verified in the dev app: untracked diff, stage keeps the selection, branch menu, graph toggle survives a reload, zoom controls stay on the Git page.
 - **Upstream:** fb50088.
   - `GET /git/branches` formats `%(HEAD)%1f%(refname:short)%1f%(refname)%1f%(symref)`, drops symrefs (`origin/HEAD`), and adds `remote: true` for `refs/remotes/*`. Checking out a remote branch by its short name creates a tracking branch.
   - Frontend: the Git layout shows the selected change's diff (removed red, added green, untracked all green); the first change is selected and stays selected across stage/unstage; a per-change header with status, staged state, +/- counts, open, stage/unstage, discard; clicking a change no longer jumps to the Explorer; working-tree diff tabs are gone (commit diffs stay tabs); the branch name is a switch menu (local, then remote without a local twin); Git Graph opens from a toggle saved in `ui_prefs.git_graph_open`.
@@ -285,7 +288,7 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Verify:** `cargo test --manifest-path plugins/DCode/Cargo.toml`, wasm rebuild, `node scripts/build-package-frontend.mjs plugins/DCode`. Manual: open the Git page on a repo with a remote; select, stage and discard a change; switch to a remote-only branch.
 
 ### S5.11 Zoom controls stay in the status bar while a project is open
-- **Status:** todo.
+- **Status:** done (with S5.10). The zoom entries show whenever a project is open, not only with a file tab; verified on the Git page with no file tab (`100%` plus the −/+ buttons).
 - **Upstream:** fb52b10 (`frontend/App.svelte`, 7 lines): the zoom controls showed only with a file tab active, so they vanished on the welcome screen and the Git page.
 - **Rust target:** `plugins/DCode/frontend/App.svelte`.
 - **Change:** manual merge into the `App.svelte` that S5.7, S5.9 and S5.10 produce; take it with S5.10.
