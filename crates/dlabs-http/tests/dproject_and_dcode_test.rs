@@ -700,3 +700,77 @@ async fn a_worker_heartbeat_says_no_cli_only_when_not_one_provider_runs() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["state"], "ready");
 }
+
+#[tokio::test]
+async fn ai_settings_round_trip_and_validation_through_the_guest() {
+    let (app, _temp, _manager) = setup_app().await;
+    let call = |app: axum::Router, method: &str, uri: &str, body: Option<serde_json::Value>| {
+        let request = axum::http::Request::builder().method(method).uri(uri);
+        let request = match body {
+            Some(body) => request.header("content-type", "application/json").body(axum::body::Body::from(body.to_string())),
+            None => request.body(axum::body::Body::empty()),
+        };
+        let request = request.unwrap();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status().as_u16();
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (status, serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default())
+        }
+    };
+
+    let (status, body) = call(app.clone(), "GET", "/api/plugins/dcode/ai", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["settings"]["engine"], "claude");
+    assert_eq!(body["settings"]["openai"]["base_url"], "https://api.openai.com/v1");
+    assert_eq!(body["settings"]["orchestrator"]["enabled"], false);
+    assert_eq!(body["engines"].as_array().map(Vec::len), Some(5));
+    assert_eq!(body["engines"][0]["id"], "claude");
+    assert_eq!(body["engines"][3]["id"], "opencode");
+    assert_eq!(body["engines"][4]["id"], "openai");
+    assert_eq!(body["orchestrator"]["available"], false);
+    assert!(body["orchestrator"]["reason"].as_str().unwrap().contains("worker"));
+
+    let (status, body) = call(
+        app.clone(),
+        "PUT",
+        "/api/plugins/dcode/ai",
+        Some(serde_json::json!({"engine": "gemini"})),
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["key"], "invalid_engine");
+
+    let (status, body) = call(
+        app.clone(),
+        "PUT",
+        "/api/plugins/dcode/ai",
+        Some(serde_json::json!({
+            "engine": "codex",
+            "openai": {"base_url": " https://api.example.com/v1/ ", "models": ["gpt-5", "gpt-5", ""]},
+            "orchestrator": {"enabled": true, "method": "claude", "lead": {"engine": "claude"}, "workers": [{"engine": "claude"}]},
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["settings"]["engine"], "codex");
+    assert_eq!(body["settings"]["openai"]["base_url"], "https://api.example.com/v1");
+    assert_eq!(body["settings"]["openai"]["models"], serde_json::json!(["gpt-5"]));
+    assert_eq!(body["settings"]["orchestrator"]["enabled"], true);
+    assert_eq!(body["orchestrator"]["available"], false, "the agent runtime is not running in this test");
+
+    let (status, body) = call(app.clone(), "GET", "/api/plugins/dcode/ai", None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["settings"]["engine"], "codex", "the update persisted in package KV");
+    assert_eq!(body["settings"]["openai"]["base_url"], "https://api.example.com/v1");
+
+    let (status, body) = call(
+        app,
+        "GET",
+        "/api/plugins/dcode/ai/models?engine=openai&source=endpoint",
+        None,
+    )
+    .await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(body["key"], "dcode::ai.models_failed");
+}

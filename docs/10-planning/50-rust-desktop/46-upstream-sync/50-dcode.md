@@ -113,7 +113,13 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
 - **Verify:** `cargo test -p dlabs-pty --test orchestrator_test`
 
 ### S5.5 DCode AI settings, engines, models and run-config routes (guest)
-- **Status:** partial. Done in DCode `bef5292`: `src/routes_ai.rs` serves `GET/PUT /ai`, `GET /ai/models` (proxy of the core agent's `/v1/models?provider=`) and `POST /ai/run` (answers `{engine, model, session, base_url}`; the orchestrator answers 503 until S5.4); settings live in package KV `dcode.ai`; `frontend/lib/agentStream.js` adapts the core SSE stream. **Remaining:** the Codex login note (3eb70ea), `lang/{en,id}` keys for the AI errors, and the `AiControllerTest.php` cases as Rust tests in `plugins/DCode/src/`.
+- **Status:** done for settings, engines, models and run config. Done in DCode `bef5292`: `src/routes_ai.rs` serves `GET/PUT /ai`, `GET /ai/models` and `POST /ai/run`; settings live in package KV `dcode.ai`; `frontend/lib/agentStream.js` adapts the core SSE stream.
+  - Config update: the pure `normalize`/`apply_update` pair implements the upstream rules (engine list, ≤200-char models, trimmed/stripped http(s) base URL ≤500, key keep/clear/`secrets::encrypt`, ≤500 trimmed unique OpenAI models, orchestrator method/lead/workers with ≤6 workers). Tests: `plugins/DCode/Tests/ai_test.rs` (11 cases).
+  - Engines: availability and reasons come from the agent runtime's `/healthz` per provider, so the Codex login note (`CODEX_HOME`, `codex login`) surfaces in the picker and in the `/ai/run` 422; the chat stream still serves Claude only and says so.
+  - Models: OpenAI lists its saved models, or `source=endpoint` calls `{base}/models` with the decrypted Bearer key (422 `dcode::ai.models_failed`, `dcode::ai.openai_unconfigured`); CLI catalogues cache for 600 s in KV.
+  - i18n: `dcode::ai.{engine_missing,engine_needs_login,openai_unconfigured,models_failed,skill_unknown,orchestrator_lead_unavailable,orchestrator_no_workers}` in `lang/{en,id}.json`.
+  - Route tests: `ai_settings_round_trip_and_validation_through_the_guest` in `crates/dlabs-http/tests/dproject_and_dcode_test.rs`.
+  - **Still open (not in this task):** the chat stream runs Claude only, so a Codex/agy/opencode *orchestrator member* works through the provider pool but a plain chat engine cannot pick them yet; OpenAI chat needs the same provider-stream path.
 - **Upstream:**
   - 2107a76 and a50f7eb: `Http/Controllers/AiController.php`, `Support/Ai/AiSettings.php`, `AiEngines.php`, `AiModels.php`, `routes.php` (`/ai`, `/ai/models`, `/ai/run`), `lang/{en,id}/ai.php`, `Tests/Feature/AiControllerTest.php`.
   - 3eb70ea: Codex needs its own login.
