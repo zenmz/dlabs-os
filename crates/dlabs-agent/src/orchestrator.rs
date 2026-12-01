@@ -13,7 +13,7 @@ use crate::provider::{SessionSpec, TurnError};
 use crate::types::{AgentEvent, DelegateTask};
 
 const MAX_ROUNDS: u32 = 5;
-const MAX_FIXES: u32 = 3;
+const MAX_FIXES: u32 = 2;
 const MAX_TASKS: usize = 6;
 const PARALLEL: usize = 4;
 const RESULT_CHARS: usize = 6000;
@@ -274,7 +274,14 @@ dcode-delegate block."
                 prompt = format!("Delegation error: {reason}. Fix the block or answer without it.");
                 continue;
             }
-            Delegate::Tasks(tasks) => tasks,
+            Delegate::Tasks(tasks) => {
+                if rounds >= MAX_ROUNDS {
+                    prompt = "Delegation limit reached. Give the final answer now without a dcode-delegate block.".into();
+                    let _ = runner.run(&req.lead, prompt, Some(lead_session.clone()), req.cancel.clone()).await?;
+                    return Ok(lead_session);
+                }
+                tasks
+            }
         };
         fixes = 0;
         rounds += 1;
@@ -490,6 +497,10 @@ mod tests {
         {
             Box::pin(async move {
                 self.calls.lock().unwrap().push(format!("{}:{}", member.id, prompt));
+                if member.id != "lead" {
+                    // Only the lead is scripted; a worker always answers so it never eats a lead reply.
+                    return Ok(MemberOutcome { text: "did it".into(), ok: true, error: String::new(), session });
+                }
                 let text = {
                     let mut replies = self.replies.lock().unwrap();
                     if replies.len() > 1 { replies.remove(0) } else { replies[0].clone() }
@@ -618,5 +629,60 @@ mod tests {
         // five rounds of work, each followed by a lead turn, then the closing turn
         assert!(calls.iter().filter(|c| c.starts_with("lead:")).count() <= (MAX_ROUNDS + 2) as usize);
         assert!(calls.last().unwrap().contains("Delegation limit") || calls.last().unwrap().contains("Worker results"));
+    }
+
+    #[tokio::test]
+    async fn a_broken_block_is_fixed_without_running_a_round() {
+        let (runner, orchestration) = request(&[
+            "```dcode-delegate\n{oops}\n```",
+            "```dcode-delegate\n{\"tasks\":[{\"worker\":\"w1\",\"task\":\"edit\"}]}\n```",
+            "done",
+        ]);
+        let events = Mutex::new(Vec::new());
+        run(runner.clone(), orchestration, |e| events.lock().unwrap().push(e)).await.unwrap();
+        let events = events.into_inner().unwrap();
+        let rounds: Vec<u32> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Delegate { round, .. } => Some(*round),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rounds, vec![1], "the fixed block runs round 1, not round 2");
+        let calls = runner.calls.lock().unwrap();
+        assert!(calls.iter().any(|c| c.starts_with("lead:Delegation error:")));
+        assert!(calls.iter().any(|c| c.starts_with("w1:")));
+    }
+
+    #[tokio::test]
+    async fn a_third_broken_block_makes_the_lead_answer_without_one() {
+        let bad = "```dcode-delegate\n{oops}\n```";
+        let (runner, orchestration) = request(&[bad, bad, bad, "final"]);
+        run(runner.clone(), orchestration, |_| {}).await.unwrap();
+        let calls = runner.calls.lock().unwrap();
+        assert_eq!(calls.len(), 4, "{calls:?}");
+        assert!(calls[2].contains("Delegation error:"));
+        assert!(calls[3].contains("delegation block is still invalid"));
+    }
+
+    #[tokio::test]
+    async fn the_round_limit_counts_only_rounds_that_run_workers() {
+        let delegation = "```dcode-delegate\n{\"tasks\":[{\"worker\":\"w1\",\"task\":\"go\"}]}\n```";
+        // one broken block, then five delegations: the fixes must not make a sixth delegation hit the limit early
+        let (runner, orchestration) = request(&["```dcode-delegate\n{oops}\n```", delegation, delegation, delegation, delegation, delegation, delegation, "final"]);
+        run(runner.clone(), orchestration, |_| {}).await.unwrap();
+        let calls = runner.calls.lock().unwrap();
+        let worker_calls = calls.iter().filter(|c| c.starts_with("w1:")).count();
+        assert_eq!(worker_calls, MAX_ROUNDS as usize, "{calls:?}");
+        assert!(calls.last().unwrap().contains("Delegation limit"), "{calls:?}");
+    }
+
+    #[test]
+    fn the_lead_is_told_not_to_change_the_project_and_to_hand_failed_tasks_back() {
+        let text = instructions(&[member("w1", "claude")]);
+        assert!(text.contains("You must NOT edit"), "{text}");
+        assert!(text.contains("ok=\"false\""), "{text}");
+        assert!(text.contains("Never close the job"), "{text}");
+        assert!(text.contains("At most 5 delegation rounds."), "{text}");
     }
 }
