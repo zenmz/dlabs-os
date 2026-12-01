@@ -48,7 +48,9 @@ Upstream PHP is only in git objects; paths written `/tmp/upstream-sync/X/...` be
 
 
 ### S6.2 DSpec "Start audit" with a DCode picker (fr-35), scope validation, fail-closed identity
-- **Status:** todo (blocked by D13 and S6.0). D13 (`docs/10-planning/50-rust-desktop/70-decisions-and-risks.md:21`) removed `dcode.audit_repo` from the Rust DCode card, and `crates/dlabs-agent-mesh` has no `dspec.audit_request` handler.
+- **Status:** done for what D13 allows, honest otherwise. D13 removed `dcode.audit_repo` from the Rust DCode card, so this node never has an audit agent: `GET /audits/candidates` answers `{candidates: [], blocked: "unavailable"}`, `POST /audits` answers 422 `dspec::api.write_rejected` without writing a run (malformed `requirements` is a 422 validation first), and the new `dspec.audit_request` mesh handler returns `{status:"unavailable",reason:"unavailable"}` instead of pretending. The audit dialog, `api.js` and lang came in with the clean upstream patch and render the blocked state rather than a Start button.
+  - **Remaining (blocked by D13/U5.3):** candidates from peer cards and a local DCode capability, requirement-scope validation against the documents, peer dispatch and the `package_gate`/`private`/`expired`/`repo_unlinked` reasons.
+  - **Tests:** `Tests/audit_request_test.rs` (candidates shape, refused start writes no run, malformed requirements, mesh refusal, 404 on both routes); DSpec suite 17 pass; frontend rebuild clean.
 - **Upstream:** `dc4d7d0`, `f459ec6`, `09be61f`.
   - `routes.php:95-96`: `GET /api/plugins/dspec/projects/{project}/audits/candidates` and `POST /api/plugins/dspec/projects/{project}/audits` (JsonBody).
   - `AuditController::candidates` (55): `{candidates: [{endpoint_id, name, local}], blocked}`. `blocked` is `unavailable` with no agent registry or unreadable self, `package_gate` when `AuditRequest::allowed()` fails, `private` when the project is private, else `null`.
