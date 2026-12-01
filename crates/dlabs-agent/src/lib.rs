@@ -11,6 +11,7 @@ pub mod manager;
 pub mod orchestrator;
 pub mod permission;
 pub mod provider;
+pub mod tasks;
 pub mod session;
 pub mod turns;
 pub mod types;

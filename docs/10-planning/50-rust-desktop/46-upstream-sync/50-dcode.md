@@ -3,7 +3,11 @@
 Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravity, Codex), the DCode AI chat panel and orchestrator, skills, PathGuard case folding, and the editor/terminal UI. DCode is its own git repo at `plugins/DCode`; its upstream Go and Python daemons map to the Rust guest and `crates/dlabs-agent`. Rules, ranges and priority: [README](README.md).
 
 ### S5.1 Task provider column and agent routes (backend)
-- **Status:** todo. Rust has no `provider` column: `plugins/DCode/server/migrations/0001_baseline.sql:36-66` and `0002_*` only. `agent_claim` only sets `running` (`plugins/DCode/src/routes_tasks.rs:335-340`). `tasks_answer_feedback` always sets `running` (`routes_tasks.rs:89-104`). There is no `/agent/tasks/:task/provider-session` route (`src/routes.rs:88-101`).
+- **Status:** done. Migration `0003_add_provider_to_dcode_tasks.sql`; `provider`/`provider_session_id` on the model;
+  `PATCH /tasks/:task` validates and locks the provider while running and drops both sessions on any change;
+  `claim` is a `todo→running` CAS with a fresh UUID and a nulled provider session; `POST /agent/tasks/:task/provider-session`
+  checks the session/provider pair (409 `Stale agent session.`); `answer-feedback` is fresh (`todo`) or resumes its context.
+  Tests: `a_task_picks_its_provider_and_the_worker_holds_the_session`. Rust has no `provider` column: `plugins/DCode/server/migrations/0001_baseline.sql:36-66` and `0002_*` only. `agent_claim` only sets `running` (`plugins/DCode/src/routes_tasks.rs:335-340`). `tasks_answer_feedback` always sets `running` (`routes_tasks.rs:89-104`). There is no `/agent/tasks/:task/provider-session` route (`src/routes.rs:88-101`).
 - **Upstream:** 7a0959f. Files: `database/migrations/2026_11_26_140000_add_provider_to_dcode_tasks_table.php`, `Http/Controllers/TaskController.php` (update, answerFeedback, retry, present), `Http/Controllers/AgentController.php` (claim, providerSession), `Models/DCodeTask.php` (fillable), `routes.php`, `lang/{en,id}/tasks.php`, `Tests/Feature/TaskProviderTest.php`.
 - **Rust target:** `plugins/DCode/server/migrations/0003_add_provider_to_dcode_tasks.sql` (new), `src/models.rs`, `src/db_repo.rs`, `src/routes_tasks.rs`, `src/routes.rs`, `lang/{en,id}.json`.
 - **Change:**
@@ -41,7 +45,17 @@ Port the newest DCode upstream commits: multi-provider tasks (Claude, Antigravit
   - `cargo test -p dlabs-http --test dproject_and_dcode_test`
 
 ### S5.2 Task runs on Claude, agy or Codex; worker heartbeat providers
-- **Status:** todo, blocked. Rust has no DCode task worker: nothing calls `/agent/runnable-tasks` (grep over `crates/`, `apps/`). `agent_release_orphans` returns `released:0` (`routes_tasks.rs:331`). No heartbeat exists. `docs/10-planning/50-rust-desktop/41-workplan-packages.md:24,80` says the workers "move onto the core agent runtime", but that was never built.
+- **Status:** done for the worker's rules and heartbeat; a live CLI turn was not exercised here.
+  - `crates/dlabs-agent/src/tasks.rs` holds the provider-agnostic loop (`run_once`): unknown provider fails,
+    a provider that cannot run is skipped, claim CAS skips a race, the handle is reported to `provider-session`,
+    a lost resume retries once with the upstream prefix, and an error turn completes `failed` with the ≤500-char auto summary.
+    Heartbeat: `providers:{claude,agy,codex}`, Codex needs `<codex_home>/auth.json`, `no_cli` only when none can run.
+  - The worker binary is `apps/dcode-worker` (plugin-owned composition: it speaks HTTP to the DCode API and the agent
+    runtime, so no core crate depends on a package). Env: `DLABS_CORE_API`, `DLABS_AGENT_API`, `DLABS_DCODE_POLL_SECS`.
+    It is not auto-started by a manifest daemon yet.
+  - DCode `POST/GET /agent/heartbeat` (+ migration `0004_agent_heartbeats.sql`) stores the providers map and state.
+  - Not ported yet: the per-task loopback MCP tools (`local_mcp.py`) and cancel-by-state interrupt/close;
+    the worker passes the task prompt without `mcp_servers`, and the agent runtime has no cancel endpoint. Rust has no DCode task worker: nothing calls `/agent/runnable-tasks` (grep over `crates/`, `apps/`). `agent_release_orphans` returns `released:0` (`routes_tasks.rs:331`). No heartbeat exists. `docs/10-planning/50-rust-desktop/41-workplan-packages.md:24,80` says the workers "move onto the core agent runtime", but that was never built.
 - **Upstream:**
   - 7a0959f: `daemon/dcode-agent/worker.py` (`task_drivers`, `_run_driver_turn`), `local_mcp.py` (new; four task tools over loopback HTTP MCP), `api_client.py` (`provider_session`), `tests/test_worker_providers.py`.
   - 3eb70ea: `heartbeat.py` (`providers` map; `no_cli` only when no provider can run), `scheduler.py:30` (`provider_availability`, Claude-only skip), `Support/AgentHeartbeat.php`, `Tests/Feature/AgentHeartbeatTest.php` (`test_no_cli_only_when_no_provider_is_available`).

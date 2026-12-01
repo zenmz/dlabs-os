@@ -108,13 +108,20 @@ async fn setup_app() -> (axum::Router, tempfile::TempDir, Arc<PluginHostManager>
         .await
         .expect("load dcode package");
 
-    let dcode_sql = include_str!("../../../plugins/DCode/server/migrations/0001_baseline.sql");
+    let dcode_migrations = [
+        include_str!("../../../plugins/DCode/server/migrations/0001_baseline.sql"),
+        include_str!("../../../plugins/DCode/server/migrations/0002_add_peer_due_to_dcode_tasks.sql"),
+        include_str!("../../../plugins/DCode/server/migrations/0003_add_provider_to_dcode_tasks.sql"),
+        include_str!("../../../plugins/DCode/server/migrations/0004_agent_heartbeats.sql"),
+    ];
     let dcode_pkg = manager.get_package("dcode").await.expect("dcode loaded");
     let dcode_pool = dcode_pkg.db_pool.clone().expect("dcode db pool");
-    sqlx::raw_sql(dcode_sql)
-        .execute(&dcode_pool)
-        .await
-        .expect("run dcode baseline migration");
+    for sql in dcode_migrations {
+        sqlx::raw_sql(sql)
+            .execute(&dcode_pool)
+            .await
+            .expect("run dcode migration");
+    }
 
     let state = dlabs_http::router::AppState::new()
         .with_workspace_root(workspace_root.clone())

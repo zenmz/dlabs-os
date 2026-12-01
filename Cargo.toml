@@ -29,6 +29,7 @@ members = [
     "crates/dlabs-p2p/terowongand",
     "crates/xtask",
     "apps/server",
+    "apps/dcode-worker",
     "apps/desktop",
 ]
 
